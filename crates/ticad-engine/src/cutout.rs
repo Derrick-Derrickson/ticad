@@ -1,8 +1,9 @@
 //! Internal cut-outs (`outline.cutout`) and routed slots (`outline.slot`) (T2.427, REQ_BRD_006, REQ_BRD_007).
 
 use ticad_core::Op;
-use ticad_geom::contour::{chain, Body};
-use ticad_geom::prim::{pt_in_poly, P};
+use ticad_geom::contour::chain;
+use ticad_geom::poly::{difference, ring_area, stroke, End, Join, Polys, Rule};
+use ticad_geom::prim::P;
 use ticad_model::board::{Drill, DrillInfo, Footprint, Graphic, GraphicGeom, PadKind, PadShape, Shape, UnusedLayers};
 use ticad_model::footprint::{Attrs, FootprintOverrides, Heights, MountType};
 use ticad_model::layer::{LayerId, LayerSet};
@@ -24,7 +25,18 @@ pub enum CutoutShape {
     Poly(Vec<(f64, f64)>),
 }
 
-fn cutout_geometry(shape: &CutoutShape) -> Result<(GraphicGeom, Vec<Point>, &'static str), EngineError> {
+fn circle_poly(cx: f64, cy: f64, radius_mm: f64) -> Polys {
+    const N: usize = 64;
+    let pts: Vec<P> = (0..N)
+        .map(|i| {
+            let ang = (i as f64) * std::f64::consts::TAU / (N as f64);
+            P::from(Point::mm(cx + radius_mm * ang.cos(), cy + radius_mm * ang.sin()))
+        })
+        .collect();
+    Polys::ring(&pts)
+}
+
+fn cutout_geometry(shape: &CutoutShape) -> Result<(GraphicGeom, Polys, &'static str), EngineError> {
     match shape {
         CutoutShape::Rect { x0, y0, x1, y1 } => {
             if !x0.is_finite() || !y0.is_finite() || !x1.is_finite() || !y1.is_finite() {
@@ -33,34 +45,29 @@ fn cutout_geometry(shape: &CutoutShape) -> Result<(GraphicGeom, Vec<Point>, &'st
             if (x1 - x0).abs() <= 1e-4 || (y1 - y0).abs() <= 1e-4 {
                 return Err(EngineError("cutout rectangle must have non-zero width and height".into()));
             }
-            let samples = vec![
-                Point::mm(*x0, *y0),
-                Point::mm(*x1, *y0),
-                Point::mm(*x1, *y1),
-                Point::mm(*x0, *y1),
-                Point::mm((x0 + x1) * 0.5, (y0 + y1) * 0.5),
-            ];
+            let poly = Polys::ring(&[
+                P::from(Point::mm(*x0, *y0)),
+                P::from(Point::mm(*x1, *y0)),
+                P::from(Point::mm(*x1, *y1)),
+                P::from(Point::mm(*x0, *y1)),
+            ]);
             let geom = GraphicGeom::Simple(Shape::Rect {
                 a: Point::mm(*x0, *y0),
                 b: Point::mm(*x1, *y1),
             });
-            Ok((geom, samples, "rectangle"))
+            Ok((geom, poly, "rectangle"))
         }
         CutoutShape::Circle { cx, cy, radius } => {
             if !cx.is_finite() || !cy.is_finite() || !radius.is_finite() || *radius <= 1e-4 {
                 return Err(EngineError("cutout circle radius must be positive".into()));
             }
             let r_nm = (*radius * 1e6).round() as Nm;
-            let mut samples = vec![Point::mm(*cx, *cy)];
-            for i in 0..8 {
-                let ang = (i as f64) * std::f64::consts::FRAC_PI_4;
-                samples.push(Point::mm(cx + radius * ang.cos(), cy + radius * ang.sin()));
-            }
+            let poly = circle_poly(*cx, *cy, *radius);
             let geom = GraphicGeom::Simple(Shape::Circle {
                 center: Point::mm(*cx, *cy),
                 radius: r_nm,
             });
-            Ok((geom, samples, "circle"))
+            Ok((geom, poly, "circle"))
         }
         CutoutShape::Poly(pts) => {
             if pts.len() < 3 {
@@ -81,25 +88,26 @@ fn cutout_geometry(shape: &CutoutShape) -> Result<(GraphicGeom, Vec<Point>, &'st
                 return Err(EngineError("cutout polygon has zero area".into()));
             }
             let samples: Vec<Point> = pts.iter().map(|&(x, y)| Point::mm(x, y)).collect();
-            let geom = GraphicGeom::Poly(samples.clone());
-            Ok((geom, samples, "polygon"))
+            let poly_pts: Vec<P> = samples.iter().map(|&p| P::from(p)).collect();
+            let geom = GraphicGeom::Poly(samples);
+            Ok((geom, Polys::ring(&poly_pts), "polygon"))
         }
     }
 }
 
-fn point_inside_body(pt: P, body: &Body) -> bool {
-    pt_in_poly(pt, &body.outer) && !body.holes.iter().any(|h| pt_in_poly(pt, h))
-}
-
-fn points_inside_some_body(b: &Board, pts: &[Point]) -> Result<(), EngineError> {
+fn shape_inside_some_body(b: &Board, shape: &Polys) -> Result<(), EngineError> {
     let outline = chain(b);
     if outline.bodies.is_empty() {
         return Err(EngineError("board has no closed outline body".into()));
     }
-    let inside = outline
-        .bodies
-        .iter()
-        .any(|body| pts.iter().all(|p| point_inside_body(P::from(*p), body)));
+    let inside = outline.bodies.iter().any(|body| {
+        let mut body_polys = Polys::ring(&body.outer);
+        for hole in &body.holes {
+            body_polys.push_ring(hole);
+        }
+        let outside = difference(shape.clone(), body_polys, Rule::EvenOdd);
+        outside.rings().iter().map(|r| ring_area(r).abs()).sum::<f64>() <= 1.0
+    });
     if !inside {
         return Err(EngineError("cutout lies outside every board body".into()));
     }
@@ -136,10 +144,10 @@ fn copper_layers(b: &Board) -> LayerSet {
 impl Engine {
     /// Add a closed internal cut-out shape on `Edge.Cuts` inside an existing board body.
     pub fn add_cutout(&mut self, shape: CutoutShape) -> Result<String, EngineError> {
-        let (geom, samples, kind_name) = cutout_geometry(&shape)?;
+        let (geom, poly, kind_name) = cutout_geometry(&shape)?;
         {
             let b = self.board()?;
-            points_inside_some_body(b, &samples)?;
+            shape_inside_some_body(b, &poly)?;
         }
         let uuid = ticad_core::new_uuid();
         let g = Graphic {
@@ -175,9 +183,15 @@ impl Engine {
         let p0 = Point::mm(start.0, start.1);
         let p1 = Point::mm(end.0, end.1);
 
+        let slot_poly = if p0 == p1 {
+            circle_poly(start.0, start.1, (width_nm as f64) / 2e6)
+        } else {
+            stroke(&[P::from(p0), P::from(p1)], (width_nm as f64) * 0.5, Join::Round, End::Round)
+        };
+
         let (reference, copper, ring) = {
             let b = self.board()?;
-            points_inside_some_body(b, &[p0, p1])?;
+            shape_inside_some_body(b, &slot_poly)?;
             let ref_name = next_slot_reference(b);
             let copper = copper_layers(b);
             let ring = b.rules.min_annular_ring.max(MIN_PLATED_SLOT_RING_NM);
@@ -263,8 +277,10 @@ impl Engine {
             net_tie_groups: Vec::new(),
             jumper_groups: Vec::new(),
             attrs: Attrs {
-                mount: MountType::ThroughHole,
+                mount: MountType::Other,
                 board_only: true,
+                exclude_from_pos_files: true,
+                exclude_from_bom: true,
                 ..Attrs::default()
             },
             description: String::new(),

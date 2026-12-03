@@ -7,6 +7,7 @@ use ticad_core::Op;
 use ticad_engine::cutout::CutoutShape;
 use ticad_engine::{Engine, Outline};
 use ticad_fab::drill::table::{DrillTable, HoleShape};
+use ticad_fab::outputs::{render_output, Kind, OutputSpec, Quote};
 use ticad_geom::contour::chain;
 use ticad_geom::poly::{contains, Polys};
 use ticad_geom::prim::P;
@@ -130,8 +131,8 @@ fn req_brd_006_arbitrary_cutout_is_hole_in_body() {
             "zone fill must not cover interior of cutout at ({x}, {y})"
         );
     }
-    // Just outside the cutout by half the edge clearance must also be cleared.
-    let near_cutout = P::from(Point::mm(19.95, 25.0));
+    // A point at 0.9 * min_copper_edge_clearance outside the cutout's left edge (x = 20.0) must be cleared.
+    let near_cutout = P::from(Point::mm(20.0 - 0.9 * edge_clear_mm, 25.0));
     assert!(
         !contains(&fill_polys, near_cutout),
         "zone fill must avoid cutout by edge clearance ({edge_clear_mm} mm)"
@@ -190,6 +191,39 @@ fn req_brd_007_plated_and_unplated_slot_created_and_reloaded() {
     assert_eq!(pth_slots[0].finished_size, 2_000_000);
     assert_eq!(npth_slots[0].finished_size, 1_500_000);
 
+    // Slots must be excluded from pick-and-place and BOM outputs, and appear once each in drill files.
+    let pos_csv = ticad_fab::position_csv(b);
+    assert!(!pos_csv.contains("SLOT1") && !pos_csv.contains("SLOT2"), "position_csv must omit slots:\n{pos_csv}");
+
+    let bom_spec = OutputSpec {
+        file: "{board}-bom.csv".into(),
+        kind: Kind::Bom,
+        columns: vec![("Ref".into(), "{refs}".into()), ("Val".into(), "{value}".into())],
+        group_by: vec![],
+        skip: vec!["dnp".into(), "exclude_from_bom".into()],
+        sort: None,
+        separator: ",".into(),
+        quote: Quote::Needed,
+        refs_separator: ",".into(),
+        name: None,
+    };
+    let (_, bom_csv) = render_output(b, "board", &bom_spec).unwrap();
+    assert!(!bom_csv.contains("SLOT1") && !bom_csv.contains("SLOT2"), "BOM must omit slots:\n{bom_csv}");
+
+    let pth_drl = ticad_fab::excellon(b, true);
+    let npth_drl = ticad_fab::excellon(b, false);
+    assert_eq!(pth_drl.lines().filter(|l| l.contains("G85")).count(), 1, "PTH drill file must have 1 slot:\n{pth_drl}");
+    assert_eq!(npth_drl.lines().filter(|l| l.contains("G85")).count(), 1, "NPTH drill file must have 1 slot:\n{npth_drl}");
+
+    let fab_dir = dir.0.join("fab");
+    e.fab_export(&fab_dir).unwrap();
+    let exported_pos = std::fs::read_to_string(fab_dir.join("board-pos.csv")).unwrap();
+    assert!(!exported_pos.contains("SLOT1") && !exported_pos.contains("SLOT2"), "exported pos.csv must omit slots");
+    let exported_pth = std::fs::read_to_string(fab_dir.join("board-PTH.drl")).unwrap();
+    let exported_npth = std::fs::read_to_string(fab_dir.join("board-NPTH.drl")).unwrap();
+    assert_eq!(exported_pth.lines().filter(|l| l.contains("G85")).count(), 1);
+    assert_eq!(exported_npth.lines().filter(|l| l.contains("G85")).count(), 1);
+
     // Save to KiCad .kicad_pcb and reload in a fresh Engine.
     let saved_path = dir.0.join("reloaded.kicad_pcb");
     e.save(Some(&saved_path)).unwrap();
@@ -213,10 +247,14 @@ fn req_brd_007_plated_and_unplated_slot_created_and_reloaded() {
     let ud = unplated_pad.drill.as_ref().expect("unplated slot must have drill");
     assert_eq!(ud.size, (11_500_000, 1_500_000));
 
-    // Drill table after reload still has exactly 1 PTH slot and 1 NPTH slot.
+    // Drill table, position_csv and BOM after reload still exclude slots and keep 1 PTH + 1 NPTH slot.
     let table2 = DrillTable::from_board(b2, 0);
     assert_eq!(table2.tools().iter().filter(|t| t.plated && t.shape == HoleShape::Slot).map(|t| t.quantity).sum::<usize>(), 1);
     assert_eq!(table2.tools().iter().filter(|t| !t.plated && t.shape == HoleShape::Slot).map(|t| t.quantity).sum::<usize>(), 1);
+    let pos_csv2 = ticad_fab::position_csv(b2);
+    assert!(!pos_csv2.contains("SLOT1") && !pos_csv2.contains("SLOT2"));
+    let (_, bom_csv2) = render_output(b2, "board", &bom_spec).unwrap();
+    assert!(!bom_csv2.contains("SLOT1") && !bom_csv2.contains("SLOT2"));
 }
 
 #[test]
@@ -246,5 +284,15 @@ fn cutout_outside_every_body_reported() {
         err2.0.to_lowercase().contains("outside") || err2.0.to_lowercase().contains("body"),
         "expected error mentioning outside/body, got: {}",
         err2.0
+    );
+
+    // Slot whose endpoints are inside the body but whose width crosses the edge must fail.
+    let err3 = e
+        .add_slot((10.0, 0.5), (30.0, 0.5), 2_000_000, false)
+        .expect_err("slot whose width crosses board edge must fail");
+    assert!(
+        err3.0.to_lowercase().contains("outside") || err3.0.to_lowercase().contains("body"),
+        "expected error mentioning outside/body, got: {}",
+        err3.0
     );
 }
