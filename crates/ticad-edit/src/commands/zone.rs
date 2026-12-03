@@ -88,7 +88,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     r.register(s, Box::new(|e, p| add(e, Some(p.str("net").unwrap_or("")).filter(|n| !n.is_empty()), p)))?;
 
     let mut s = CommandSpec::new("zone.keepout", "Add rule area");
-    s.description = "Add a rule area (keepout) on `layers`, bounded by `rect`, `points` or the board outline, with `settings` as bare key=value words (tracks=no vias=yes pads=yes pour=no footprints=yes name=N), the same form as `area.add keepout` with the same parameters.".into();
+    s.description = "Add a rule area (keepout) on `layers`, bounded by `rect`, `points` or the board outline, with `settings` as bare key=value words (tracks=no vias=yes pads=yes fill=no|pour=no footprints=yes name=N), the same form as `area.add keepout` with the same parameters.".into();
     s.keywords = vec!["rule area".into(), "keep out".into()];
     s.menu = Some("Edit/Add rule area".into());
     s.aliases = vec!["keepout".into()];

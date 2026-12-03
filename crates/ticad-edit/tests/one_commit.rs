@@ -255,6 +255,11 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             assert!(!r.is_error, "setup zone.add: {}", r.text);
             Params::new().text("select", &t.net).text("settings", "clearance=0.4")
         }
+        "zone.cutout" => {
+            let r = e.invoke("zone.add", Params::new().text("net", &t.net).text("layers", "F.Cu").text("points", "120,100 135,100 135,115 120,115").text("settings", "name=zc1"));
+            assert!(!r.is_error, "setup zone.add: {}", r.text);
+            Params::new().text("zone", "zc1").text("layer", "F.Cu").text("polygon", "124,104 130,104 130,110 124,110")
+        }
         "zone.duplicate" => {
             let r = e.invoke("zone.add", Params::new().text("net", &t.net).text("layers", "F.Cu").text("points", "120,100 130,100 130,110").text("settings", "name=zd1"));
             assert!(!r.is_error, "setup zone.add: {}", r.text);

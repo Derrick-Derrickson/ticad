@@ -6,6 +6,7 @@
 //! single outlines (KiCad's `filled_polygon` form).
 
 pub mod cleanup;
+pub mod exclude;
 pub mod job;
 pub mod thermal;
 
@@ -667,15 +668,8 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: Laye
             }
         }
     }
-    // Keepouts that forbid copper pours on this layer.
-    for kz in &b.zones {
-        if let Some(k) = &kz.keepout
-            && k.copperpour && kz.layers.contains(l) {
-                for r in &kz.outline {
-                    knock.add_raw(&r.iter().map(|p| P::from(*p)).collect::<Vec<_>>());
-                }
-            }
-    }
+    // Zone cut-outs on this layer and keepouts that forbid copper pours on this layer.
+    exclude::add_exclusions(b, z, l, &mut knock);
     // Already-filled higher-priority zones of other nets on this layer.
     for (oz, ol, polys) in done {
         let o = &b.zones[*oz];

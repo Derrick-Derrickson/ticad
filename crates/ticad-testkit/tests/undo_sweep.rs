@@ -184,6 +184,7 @@ const CASES: &[Case] = &[
     Case { id: "vertex.delete", setup: &[], line: "vertex.delete {Z0} 0", setup_may_refuse: true },
     Case { id: "edge.move", setup: &[], line: "edge.move {Z0} 0 1,0", setup_may_refuse: true },
     Case { id: "edge.to_arc", setup: &[], line: "edge.to_arc {Z0} 0 1mm", setup_may_refuse: true },
+    Case { id: "zone.cutout", setup: &["zone.add {N0} F.Cu 10,10 25,25 name=zc1"], line: "zone.cutout zc1 F.Cu 14,14 20,14 20,20 14,20", setup_may_refuse: true },
     Case { id: "zone.duplicate", setup: &[], line: "zone.duplicate F.Cu zone={Z0}", setup_may_refuse: true },
     Case { id: "zone.merge", setup: &["zone.add {N0} F.Cu 10,10 20,20 name=zm1", "zone.add {N0} F.Cu 15,15 25,25 name=zm2"], line: "zone.merge zm1 zm2", setup_may_refuse: true },
     Case { id: "stack.load_template", setup: &["stack.save_template {DIR}/stack.toml", "stack.fit_thickness 2.0mm"], line: "stack.load_template {DIR}/stack.toml", setup_may_refuse: false },

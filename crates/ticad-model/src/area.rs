@@ -23,6 +23,8 @@ use ticad_sexpr::Sexpr;
 pub const KEY: &str = "keep_in";
 /// Board-level extension property holding the height limits, keyed by zone uuid.
 pub const HEIGHT_KEY: &str = "height_limit";
+/// Board-level extension property holding per-layer zone cut-outs, keyed by zone uuid.
+pub const CUTOUTS_KEY: &str = "zone_cutouts";
 
 /// Named area (rule area, room). Empty for now; later tasks add the fields.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -329,6 +331,36 @@ pub fn read(b: &mut Board, root: &Sexpr) {
     if let Some(v) = ext::get_value(root, ROOMS_KEY) {
         b.rooms = rooms_from(&v);
     }
+    read_cutouts(b, root);
+}
+
+fn read_cutouts(b: &mut Board, root: &Sexpr) {
+    let Some(Value::Map(m)) = ext::get_value(root, CUTOUTS_KEY) else { return };
+    for (uuid, val) in m {
+        let Value::List(items) = val else { continue };
+        let mut list = Vec::new();
+        for item in items {
+            let Value::Map(entry) = item else { continue };
+            let Some(Value::Str(lname)) = entry.get("layer") else { continue };
+            let Some(lid) = LayerId::from_name(lname) else { continue };
+            let Some(Value::List(pts_val)) = entry.get("pts") else { continue };
+            let mut pts = Vec::new();
+            for pv in pts_val {
+                if let Value::List(xy) = pv
+                    && xy.len() == 2
+                    && let (Value::Length(x), Value::Length(y)) = (&xy[0], &xy[1])
+                {
+                    pts.push(Point::new(*x, *y));
+                }
+            }
+            if pts.len() >= 3 {
+                list.push((lid, pts));
+            }
+        }
+        if !list.is_empty() {
+            b.zone_cutouts.insert(uuid, list);
+        }
+    }
 }
 
 fn read_heights(b: &mut Board, root: &Sexpr) {
@@ -363,6 +395,7 @@ fn read_marks(b: &mut Board, root: &Sexpr) {
 /// property is removed, so data whose zone was deleted does not survive.
 pub fn write(b: &Board, root: &mut Sexpr) -> Result<(), ExtError> {
     write_marks(b, root)?;
+    write_cutouts(b, root)?;
     let rule_zones: std::collections::HashSet<&str> =
         b.zones.iter().filter(|z| z.keepout.is_some()).map(|z| z.uuid.as_str()).collect();
     let rooms: BTreeMap<String, RoomBinding> = b
@@ -376,6 +409,36 @@ pub fn write(b: &Board, root: &mut Sexpr) -> Result<(), ExtError> {
         return Ok(());
     }
     ext::set_value(root, ROOMS_KEY, &rooms_value(&rooms))
+}
+
+fn write_cutouts(b: &Board, root: &mut Sexpr) -> Result<(), ExtError> {
+    let live_zones: std::collections::HashSet<&str> =
+        b.zones.iter().map(|z| z.uuid.as_str()).collect();
+    let mut m = BTreeMap::new();
+    for (uuid, list) in &b.zone_cutouts {
+        if !live_zones.contains(uuid.as_str()) || list.is_empty() {
+            continue;
+        }
+        let entries: Vec<Value> = list
+            .iter()
+            .map(|(lid, pts)| {
+                let mut e = BTreeMap::new();
+                e.insert("layer".into(), Value::Str(lid.name()));
+                let pts_val = pts
+                    .iter()
+                    .map(|p| Value::List(vec![Value::Length(p.x), Value::Length(p.y)]))
+                    .collect();
+                e.insert("pts".into(), Value::List(pts_val));
+                Value::Map(e)
+            })
+            .collect();
+        m.insert(uuid.clone(), Value::List(entries));
+    }
+    if m.is_empty() {
+        ext::remove(root, CUTOUTS_KEY);
+        return Ok(());
+    }
+    ext::set_value(root, CUTOUTS_KEY, &Value::Map(m))
 }
 
 fn write_marks(b: &Board, root: &mut Sexpr) -> Result<(), ExtError> {
@@ -395,9 +458,12 @@ fn write_marks(b: &Board, root: &mut Sexpr) -> Result<(), ExtError> {
     ext::set_value(root, HEIGHT_KEY, &Value::Map(h))
 }
 
-/// True if the keep-in marks, the height data or the rooms differ between `a` and `b`.
+/// True if the keep-in marks, the height data, the rooms or the zone cut-outs differ between `a` and `b`.
 pub fn changed(a: &Board, b: &Board) -> bool {
-    marks(a) != marks(b) || heights(a) != heights(b) || a.rooms != b.rooms
+    marks(a) != marks(b)
+        || heights(a) != heights(b)
+        || a.rooms != b.rooms
+        || a.zone_cutouts != b.zone_cutouts
 }
 
 // Integer geometry in i128, so coordinates in nanometres cannot overflow the products.

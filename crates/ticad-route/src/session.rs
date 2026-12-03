@@ -339,17 +339,24 @@ impl Route {
                     }
                 }
             }
-            // Keepouts.
-            for z in &b.zones {
-                let Some(k) = &z.keepout else { continue };
-                if !z.layers.contains(l) || !(if is_via { k.vias } else { k.tracks }) {
+            // Rule areas (keepouts) that forbid tracks or vias on this layer.
+            for a in b.areas() {
+                if !a.layers.contains(l) || !(if is_via { a.forbids.via } else { a.forbids.track }) {
                     continue;
                 }
-                for ring in &z.outline {
-                    let poly = Prim::Poly { pts: ring.iter().map(|p| P::from(*p)).collect() };
-                    if gap(prim, &poly) <= 0.0 {
+                let Some(outer) = a.outline.first().filter(|r| r.len() >= 3) else { continue };
+                let outer_poly = Prim::Poly { pts: outer.iter().map(|p| P::from(*p)).collect() };
+                if gap(prim, &outer_poly) <= 0.0 {
+                    let (pa, pb) = prim.ends();
+                    let in_hole = a.outline[1..].iter().any(|hole| {
+                        let hp: Vec<P> = hole.iter().map(|p| P::from(*p)).collect();
+                        ticad_geom::prim::pt_in_poly(pa, &hp)
+                            && ticad_geom::prim::pt_in_poly(pb, &hp)
+                            && gap(prim, &Prim::Poly { pts: hp }) < 0.0
+                    });
+                    if !in_hole {
                         let what = if is_via { "vias" } else { "tracks" };
-                        return Some(Blocker { item: None, what: format!("rule area '{}' on {} (no {what} allowed)", z.name, l), required: 0, actual: 0, at: ring[0] });
+                        return Some(Blocker { item: None, what: format!("rule area '{}' on {} (no {what} allowed)", a.name, l), required: 0, actual: 0, at: outer[0] });
                     }
                 }
             }

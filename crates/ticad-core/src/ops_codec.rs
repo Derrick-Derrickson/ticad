@@ -792,6 +792,7 @@ impl Codec for BoardPart {
             BoardPart::Grids(g) => { enc.u8(6); g.encode(enc); }
             BoardPart::Sizes(s) => { enc.u8(7); s.encode(enc); }
             BoardPart::TextGraphicDefaults(d) => { enc.u8(8); d.encode(enc); }
+            BoardPart::ZoneCutouts(c) => { enc.u8(9); c.encode(enc); }
         }
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
@@ -805,6 +806,7 @@ impl Codec for BoardPart {
             6 => Ok(BoardPart::Grids(GridList::decode(dec)?)),
             7 => Ok(BoardPart::Sizes(PredefinedSizes::decode(dec)?)),
             8 => Ok(BoardPart::TextGraphicDefaults(TextGraphicDefaults::decode(dec)?)),
+            9 => Ok(BoardPart::ZoneCutouts(BTreeMap::<String, Vec<(LayerId, Vec<Point>)>>::decode(dec)?)),
             v => Err(err(format!("invalid BoardPart tag {v}"))),
         }
     }

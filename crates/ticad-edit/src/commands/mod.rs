@@ -55,6 +55,7 @@ pub mod variant;
 pub mod vertex;
 pub mod view;
 pub mod zone;
+pub mod zone_cutout;
 pub mod zone_edit;
 
 pub mod query;
@@ -121,6 +122,7 @@ pub(crate) fn build_registry_with_macro(
     history::register(&mut reg).expect("history command family");
     object::register(&mut reg).expect("object command family");
     zone::register(&mut reg).expect("zone command family");
+    zone_cutout::register(&mut reg).expect("zone cutout command");
     zone_edit::register(&mut reg).expect("zone edit command family");
     area::register(&mut reg).expect("area command family");
     convert::register(&mut reg).expect("convert command family");
