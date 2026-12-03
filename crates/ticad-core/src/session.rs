@@ -681,7 +681,7 @@ impl Session {
                 self.board.truncate_nets(self.net_mark);
                 let prev = std::mem::replace(&mut self.board, *b);
                 self.net_mark = self.board.nets.len();
-                self.hist.push_payload(title.clone(), user, Payload::WholeBoard(Box::new(prev)), Vec::new(), Touched::default(), kind);
+                self.hist.push_payload(title.clone(), user, Payload::WholeBoard(Box::new(prev)), Vec::new(), Touched::whole(), kind);
                 let c = self.whole_board_changeset(title, user);
                 self.touch(c);
                 Ok(())
@@ -721,10 +721,42 @@ impl Session {
         if self.scope_depth > 0 || self.scope.is_empty() {
             return;
         }
-        let commits = std::mem::take(&mut self.scope);
-        if commits.len() == 1 && matches!(commits[0].payload, Payload::WholeBoard(_)) {
-            let c = commits.into_iter().next().unwrap();
-            self.hist.push_payload(title.to_owned(), self.user, c.payload, c.nets, c.touched, Kind::Change);
+        let mut commits = std::mem::take(&mut self.scope);
+        if let Some(wb_idx) = commits.iter().position(|c| matches!(c.payload, Payload::WholeBoard(_))) {
+            let earlier_nets: usize = commits[..wb_idx].iter().map(|c| c.nets.len()).sum();
+            let older_ops: Vec<Op> = commits[..wb_idx]
+                .iter_mut()
+                .rev()
+                .flat_map(|c| match std::mem::replace(&mut c.payload, Payload::Ops(Vec::new())) {
+                    Payload::Ops(ops) => ops,
+                    Payload::WholeBoard(_) => unreachable!(),
+                })
+                .collect();
+            let Payload::WholeBoard(mut pre_board) =
+                std::mem::replace(&mut commits[wb_idx].payload, Payload::Ops(Vec::new()))
+            else {
+                unreachable!()
+            };
+            for op in older_ops {
+                let r = ops::apply(&mut pre_board, op);
+                debug_assert!(r.is_ok(), "end_scope unwind failed: {r:?}");
+            }
+            if earlier_nets > 0 {
+                pre_board.truncate_nets(pre_board.nets.len().saturating_sub(earlier_nets));
+            }
+            if wb_idx > 0 {
+                ticad_model::annot::dimension::refresh_all(&mut pre_board);
+                ticad_model::annot::leader::refresh_all(&mut pre_board);
+                ticad_model::annot::table_gen::refresh_all(&mut pre_board);
+            }
+            self.hist.push_payload(
+                title.to_owned(),
+                self.user,
+                Payload::WholeBoard(pre_board),
+                Vec::new(),
+                Touched::whole(),
+                Kind::Change,
+            );
             return;
         }
         let mut inv = Vec::new();
@@ -757,6 +789,7 @@ impl Session {
         let removed = self.scope.split_off(mark);
         let mut inv = Vec::new();
         let mut count = 0;
+        let mut rolled_back_whole = false;
         for c in removed.into_iter().rev() {
             match c.payload {
                 Payload::WholeBoard(b) => {
@@ -764,6 +797,7 @@ impl Session {
                     self.net_mark = self.board.nets.len();
                     inv.clear();
                     count = 0;
+                    rolled_back_whole = true;
                 }
                 Payload::Ops(ops) => {
                     inv.extend(ops);
@@ -779,8 +813,12 @@ impl Session {
         let (_, mut changes) = self.replay(inv);
         self.board.truncate_nets(self.board.nets.len().saturating_sub(count));
         self.net_mark = self.board.nets.len();
-        changes.removed_nets = count;
-        self.touch(changes);
+        if rolled_back_whole {
+            self.touch_whole_board();
+        } else {
+            changes.removed_nets = count;
+            self.touch(changes);
+        }
     }
 
     /// Names interned since history last moved, which the commit being made takes over.
@@ -814,7 +852,7 @@ impl Session {
             self.scope.push(ScopedCommit {
                 payload: Payload::WholeBoard(Box::new(old_board)),
                 nets: Vec::new(),
-                touched: Touched::default(),
+                touched: Touched::whole(),
             });
         } else {
             self.hist.push_payload(
@@ -822,7 +860,7 @@ impl Session {
                 self.user,
                 Payload::WholeBoard(Box::new(old_board)),
                 Vec::new(),
-                Touched::default(),
+                Touched::whole(),
                 Kind::Change,
             );
         }
@@ -1196,7 +1234,7 @@ fn netclass_state(b: &Board) -> netfile::NetclassState {
 
 /// The objects a change set added, removed or changed, and the settings it changed.
 fn touched_of(c: &ChangeSet) -> Touched {
-    Touched { items: c.added.iter().chain(&c.removed).chain(&c.modified).cloned().collect(), settings: c.settings.clone() }
+    Touched { whole: false, items: c.added.iter().chain(&c.removed).chain(&c.modified).cloned().collect(), settings: c.settings.clone() }
 }
 
 /// Describe an undo group by what the forward edit did (the group holds its inverse).

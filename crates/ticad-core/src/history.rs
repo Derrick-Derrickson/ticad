@@ -35,17 +35,31 @@ pub(crate) enum Kind {
 }
 
 /// What a commit changed, for the conflict check of a per-user undo or redo: the objects it
-/// added, removed or changed, and the design settings it changed by path.
+/// added, removed or changed, the design settings it changed by path, or a whole-board
+/// replacement that touches everything.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Touched {
+    pub(crate) whole: bool,
     pub(crate) items: Vec<ItemRef>,
     pub(crate) settings: BTreeSet<String>,
 }
 
 impl Touched {
-    /// What this and `later` both changed, as `kind uuid` for objects and `setting path` for
-    /// settings. Empty when they do not clash.
+    pub(crate) fn whole() -> Self {
+        Self { whole: true, items: Vec::new(), settings: BTreeSet::new() }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        !self.whole && self.items.is_empty() && self.settings.is_empty()
+    }
+
+    /// What this and `later` both changed, as `kind uuid` for objects, `setting path` for
+    /// settings, and `whole board` when a whole-board replacement is involved. Empty when they do
+    /// not clash.
     pub(crate) fn clashes(&self, later: &Touched) -> Vec<String> {
+        if (self.whole && !later.is_empty()) || (later.whole && !self.is_empty()) {
+            return vec!["whole board".to_owned()];
+        }
         let mut out: BTreeSet<String> = self
             .items
             .iter()

@@ -62,3 +62,24 @@ fn edit_undo_redo_and_reload() {
     s.restore("a").unwrap();
     assert_eq!(s.board.footprint(&fp).unwrap().pads[0].pos, p0);
 }
+
+#[test]
+fn abort_scope_after_whole_board_and_earlier_ops_publishes_whole_board_changeset() {
+    let mut s = Session::open(board("pic_programmer/pic_programmer.kicad_pcb")).unwrap();
+    let fp = s.board.footprints[0].reference.clone();
+    let p0 = s.board.footprints[0].pos;
+    let replacement = s.board.clone();
+    let rx = s.subscribe();
+
+    let mark = s.begin_scope();
+    s.apply(vec![Op::PlaceFootprint { reference: fp.clone(), pos: Point::mm(50.0, 50.0), angle: 0.0 }]).unwrap();
+    s.replace_board_undoable("Revert", replacement);
+    while rx.try_recv().is_ok() {}
+
+    s.abort_scope(mark);
+    assert_eq!(s.board.footprint(&fp).unwrap().pos, p0);
+    let sets: Vec<_> = rx.try_iter().collect();
+    assert_eq!(sets.len(), 1);
+    assert!(sets[0].whole_board_kicad.is_some());
+    assert!(sets[0].area.is_none());
+}

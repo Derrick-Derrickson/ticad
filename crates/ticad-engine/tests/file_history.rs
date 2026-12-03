@@ -112,3 +112,36 @@ fn restore_can_be_undone() {
     engine.redo().unwrap();
     assert_eq!(engine.board().unwrap().footprint("U3").unwrap().pos, v1_pos);
 }
+
+#[test]
+fn scoped_move_then_revert_undoes_to_pre_scope_board() {
+    let (_dir, board) = setup_board("scoped_revert");
+    let mut engine = Engine::new();
+    engine.open(&board).unwrap();
+
+    // Save baseline.
+    engine.place("U3", Some(135.0), Some(55.0), None).unwrap();
+    engine.save(None).unwrap();
+    let saved_pos = engine.board().unwrap().footprint("U3").unwrap().pos;
+
+    // Unsaved edit before the scope opens.
+    engine.place("U3", Some(160.0), Some(80.0), None).unwrap();
+    let pre_scope_pos = engine.board().unwrap().footprint("U3").unwrap().pos;
+    let pre_scope_text = engine.s().unwrap().to_kicad_string();
+
+    // One outer scope containing a move and a whole-board revert.
+    engine.s_mut().unwrap().begin_scope();
+    engine.place("U3", Some(170.0), Some(90.0), None).unwrap();
+    engine.revert_to_saved().unwrap();
+    engine.s_mut().unwrap().end_scope("move and revert");
+    assert_eq!(engine.board().unwrap().footprint("U3").unwrap().pos, saved_pos);
+
+    // Undoing the scope restores the exact pre-scope board, not the saved board with the move undone.
+    engine.undo().unwrap();
+    assert_eq!(engine.board().unwrap().footprint("U3").unwrap().pos, pre_scope_pos);
+    assert_eq!(engine.s().unwrap().to_kicad_string(), pre_scope_text);
+
+    // Redoing re-applies the revert.
+    engine.redo().unwrap();
+    assert_eq!(engine.board().unwrap().footprint("U3").unwrap().pos, saved_pos);
+}
