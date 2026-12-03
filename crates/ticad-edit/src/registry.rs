@@ -271,7 +271,7 @@ impl Registry {
         self.generation
     }
 
-    /// The active canvas view handle; clone the handle into handlers that pan or zoom the view.
+    /// The active canvas view handle; clone the handle into handlers that pan, zoom, or flip the view.
     pub fn view(&self) -> ViewHandle {
         self.view.clone()
     }

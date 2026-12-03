@@ -56,7 +56,7 @@ pub struct FieldStyle {
     pub mirror: bool,
     /// Justification words as written, e.g. "left bottom".
     pub justify: String,
-    /// Rotation in degrees, relative to the footprint.
+    /// Rotation in degrees (absolute board angle).
     pub angle: f64,
 }
 

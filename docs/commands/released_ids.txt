@@ -126,6 +126,7 @@ view.config_load
 view.config_save
 view.delete
 view.fill
+view.flip
 view.forward
 view.pan_down
 view.pan_left
@@ -163,6 +164,7 @@ keys.unbind
 netlist.apply
 netlist.log
 netlist.plan
+netlist.rule_diff
 ui.language
 ui.theme
 prefs.export

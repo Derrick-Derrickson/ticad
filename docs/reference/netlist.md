@@ -71,6 +71,17 @@
 - `class` (optional): net class name to assign to this net (e.g. `"Power"`). `"Default"` (or empty) is treated as no explicit assignment and never creates a `Default` class; nets already in the requested class via a pattern are left unchanged.
 - `node` (repeatable): connects `(ref, pin)` to this net. Optional `pinfunction` and `pintype` override the corresponding `libpart` pin metadata (`"~"` or `""` means unnamed).
 
+## Rules carried in the netlist
+
+A netlist may optionally carry schematic-originated design rules under `(export ...)`:
+
+- `(netclasses (netclass "Power" (clearance 0.3mm) (track_width 0.5mm) (via_diameter 0.8mm) (via_drill 0.4mm) (patterns "PWR_*") (nets "VCC")))`: net class definitions and explicit member nets.
+- `(diffpairs (diffpair "USB" (positive "USB_P") (negative "USB_N")))`: explicit differential pair definitions.
+- `(rules (rule "HV_clearance" (condition "A.NetClass == 'Power'") (constraint clearance (min 0.45mm))))`: custom design-rule directives in `.kicad_dru` S-expression syntax.
+- `(length_groups (group "DDR_DATA" (nets "D0" "D1") (diffpairs "CLK") (measure length) (reference longest) (tolerance 0.5mm)))`: length/delay-matched net groups.
+
+Imported rules carry their schematic origin so subsequent netlist updates replace or remove only schematic-originated rules without overwriting board-originated rules. `netlist.rule_diff` reports differences between the netlist's rules and the board's rules in three categories: `only in netlist`, `only on board`, and `different value`.
+
 ## Update behaviour
 
 - Existing footprints are matched by persistent `symbol_path` first, falling back to `ref`.

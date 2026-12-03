@@ -48,28 +48,30 @@ fn fnv(bytes: &[u8], mut h: u64) -> u64 {
 /// T2.413: negative mask/paste margins that shrink an opening to zero or negative size now omit
 /// the opening instead of emitting a zero-size flash/region (jetson-agx-thor-baseboard has
 /// `solder_paste_margin_ratio -1` and vme-wren has `solder_paste_margin -1518.485687`; the
-/// other 17 boards are byte-identical).
+/// other 17 boards are byte-identical). Re-recorded for T2.516 review fixes: stroke text layout
+/// now uses the KiCad `GetEffectiveTextPenWidth` rule (width/8 or bold width/5 when thickness <= 0,
+/// explicit thickness otherwise, capped at min(h, w)/4) and `lines()` splitting.
 const PREVIOUS_OUTPUT: &[(&str, &str)] = &[
-    ("CM5_MINIMA_3", "f7675c4e3fb1f3b1"),
+    ("CM5_MINIMA_3", "f9d98c356c61c1be"),
     ("RoyalBlue54L-NFC-Antenna", "e064c22c01711662"),
-    ("RoyalBlue54L-Feather", "bc5f09d5d221f418"),
+    ("RoyalBlue54L-Feather", "32fe7328d4aada11"),
     ("StickHub", "279c7e44eedfa6a8"),
     ("complex_hierarchy", "696fe5ed0947db2d"),
     ("ecc83-pp", "b7498db76585da4c"),
     ("ecc83-pp_v2", "84bc87c4f8154213"),
     ("interf_u", "3565e97387de362b"),
     // T1.091: the footprint text "${REFERENCE}" on F.Fab is plotted as the designator now.
-    ("jetson-agx-thor-baseboard", "44363b51fe7f0f1e"),
-    ("kit-dev-coldfire-xilinx_5213", "f3ca8b945a6a2fca"),
-    ("microwave", "b5ffa0dd7ea3673a"),
-    ("multichannel_mixer-unrouted", "5e674c0ec8a56a7a"),
-    ("multichannel_mixer", "c09fd6ea7a4b217a"),
-    ("One-Air-Max", "327f31501c3dd0da"),
+    ("jetson-agx-thor-baseboard", "d477530c1b99b832"),
+    ("kit-dev-coldfire-xilinx_5213", "1ad1dde556d76405"),
+    ("microwave", "3f36a2d8571be08e"),
+    ("multichannel_mixer-unrouted", "b3a4407903d6c308"),
+    ("multichannel_mixer", "dcf31badc74d5128"),
+    ("One-Air-Max", "f7d99eba9d4121fd"),
     ("pic_programmer", "b0a732712fab92ec"),
     ("sonde xilinx", "d280d1d911a2cb7d"),
-    ("tinytapeout-demo", "59fc12d9a1ca4512"),
-    ("video", "63d0cc26eddfbd00"),
-    ("vme-wren", "7a794211de1f00ea"),
+    ("tinytapeout-demo", "ac71f78f2f5a3fe9"),
+    ("video", "75421ffcff182448"),
+    ("vme-wren", "b0f197ac42174f82"),
 ];
 
 // req: REQ_UI_293

@@ -26,6 +26,7 @@ pub mod pad;
 pub mod padshape;
 pub mod padstack;
 pub mod pinpair;
+pub mod rule_origins;
 pub mod rule_sets;
 pub mod par;
 pub mod netclass;

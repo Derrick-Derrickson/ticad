@@ -456,6 +456,7 @@ fn commands_query_make_no_commit() {
             "view.fill",
             Params::new().text("class", "track").text("mode", "outline"),
         ),
+        ("view.flip", Params::new()),
         ("view.preset", Params::new().text("name", "copper")),
         ("view.preset_save", Params::new().text("name", "query_test_preset")),
         ("view.preset_list", Params::new()),
@@ -496,6 +497,7 @@ fn commands_query_make_no_commit() {
         ("keys.import", Params::new().text("file", &keys_export_str)),
         ("keys.list", Params::new().text("file", &keys_list_str)),
         ("netlist.plan", Params::new().text("path", &net_str)),
+        ("netlist.rule_diff", Params::new().text("path", &net_str)),
         (
             "prefs.get",
             Params::new().text("path", "display.anti_alias"),

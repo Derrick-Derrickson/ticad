@@ -70,6 +70,8 @@ pub struct Netlist {
     pub net_classes: BTreeMap<String, String>,
     /// Raw netlist text as read from disk, for keeping the last imported netlist with the project.
     pub source_text: String,
+    /// Design rules carried in the netlist (net classes, diff pairs, directives, length groups).
+    pub rules: crate::eco::rules::NetlistRules,
 }
 
 fn comp_symbol_path(comp: &Sexpr) -> String {
@@ -177,7 +179,8 @@ pub fn read_netlist(path: &Path) -> R<Netlist> {
             pin_info.entry((c.reference.clone(), num.clone())).or_insert((function.clone(), ty.clone()));
         }
     }
-    Ok(Netlist { comps, pins, no_connect, pin_info, net_classes, source_text: src })
+    let rules = crate::eco::rules::parse_netlist_rules(&tree);
+    Ok(Netlist { comps, pins, no_connect, pin_info, net_classes, source_text: src, rules })
 }
 
 
@@ -512,6 +515,13 @@ impl Engine {
         let mut eco = crate::eco::plan_update(&snap, &nl, &opts)?;
         eco.source_path = Some(path.to_path_buf());
         eco.apply(self)
+    }
+
+    /// Report differences between the rules carried in `path` and the rules on the board.
+    pub fn netlist_rule_diff(&self, path: &Path) -> R<String> {
+        let nl = read_netlist(path)?;
+        let board = self.board()?;
+        Ok(crate::eco::rules::rule_diff(board, &nl).format())
     }
 
     /// Place footprints from a table: CSV/TSV with a header naming ref, x, y and optionally

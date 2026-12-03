@@ -1,4 +1,4 @@
-//! Netlist ECO commands: `netlist.plan`, `netlist.apply`, and `netlist.log`.
+//! Netlist ECO commands: `netlist.plan`, `netlist.apply`, `netlist.log`, and `netlist.rule_diff`.
 
 use super::reply;
 use crate::params::{ParamSpec, ParamType};
@@ -103,5 +103,28 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     s.mcp_name = Some("netlist_log".into());
     s.read_only = true;
     s.example = Some("netlist.log".into());
-    reg.register(s, Box::new(|e: &mut Engine, _p| reply(e.netlist_log())))
+    reg.register(s, Box::new(|e: &mut Engine, _p| reply(e.netlist_log())))?;
+
+    let mut s = spec(
+        "netlist.rule_diff",
+        "Netlist rule diff",
+        "Report differences between design rules carried in a netlist (.net) and the rules on the board (only in netlist, only on board, different value).",
+    );
+    s.keywords = ["netlist", "rule", "diff", "schematic", "compare"]
+        .iter()
+        .map(|k| k.to_string())
+        .collect();
+    s.menu = Some("File/Netlist rule differences".into());
+    s.params = vec![
+        ParamSpec::required("path", ParamType::Text).doc("Path to the .net file."),
+    ];
+    s.mcp_name = Some("netlist_rule_diff".into());
+    s.read_only = true;
+    s.example = Some("netlist.rule_diff path=board.net".into());
+    reg.register(
+        s,
+        Box::new(|e: &mut Engine, p| {
+            reply(e.netlist_rule_diff(Path::new(p.str("path").unwrap_or_default())))
+        }),
+    )
 }

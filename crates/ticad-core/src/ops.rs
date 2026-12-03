@@ -375,26 +375,7 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
             }
             let f = b.footprints.get_mut(id).expect("indexed footprint is live");
             let inv = Op::PlaceFootprint { reference: reference.clone(), pos: f.pos, angle: f.angle };
-            let (old_pos, old_angle) = (f.pos, f.angle);
-            let delta = angle - old_angle;
-            let xf = |p: Point| (p - old_pos).rotated(delta) + pos;
-            for p in &mut f.pads {
-                p.pos = xf(p.pos);
-                p.angle = norm_angle(p.angle + delta);
-                if let PadShape::Custom { prims, .. } = &mut p.shape {
-                    for g in prims {
-                        transform_graphic(g, &xf, delta);
-                    }
-                }
-            }
-            for g in f.graphics.iter_mut() {
-                transform_graphic(g, &xf, delta);
-            }
-            for fl in &mut f.fields {
-                fl.style.angle = norm_angle(fl.style.angle + delta);
-            }
-            f.pos = pos;
-            f.angle = norm_angle(angle);
+            place_footprint_in_place(f, pos, angle);
             Ok(inv)
         }
         Op::SetPadNet { reference, pad, net } => {
@@ -998,6 +979,11 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
             let Value::Str(text) = value else { return Err(bad("expected text")) };
             Value::Str(std::mem::replace(&mut b.rule_sets, text))
         }
+        // Schematic-originated rule names (REQ_RUL_025), as JSON text, replaced as a whole.
+        "rules.schematic_origins" => {
+            let Value::Str(text) = value else { return Err(bad("expected text")) };
+            Value::Str(std::mem::replace(&mut b.schematic_rule_origins, text))
+        }
         // The object-pair clearance table (REQ_RUL_031) as JSON text, `[[a, b, nanometres], ...]`,
         // replaced as a whole.
         "rules.clearance_pairs" => {
@@ -1179,4 +1165,29 @@ fn transform_graphic(g: &mut Graphic, xf: &impl Fn(Point) -> Point, delta: f64) 
             item.angle = norm_angle(item.angle + delta);
         }
     }
+}
+
+/// Move and rotate a footprint in place from its current `(pos, angle)` to `(pos, angle)`,
+/// transforming its pads, graphics, and absolute field angles to match `Op::PlaceFootprint`.
+pub fn place_footprint_in_place(f: &mut Footprint, pos: Point, angle: f64) {
+    let (old_pos, old_angle) = (f.pos, f.angle);
+    let delta = angle - old_angle;
+    let xf = |p: Point| (p - old_pos).rotated(delta) + pos;
+    for p in &mut f.pads {
+        p.pos = xf(p.pos);
+        p.angle = norm_angle(p.angle + delta);
+        if let PadShape::Custom { prims, .. } = &mut p.shape {
+            for g in prims {
+                transform_graphic(g, &xf, delta);
+            }
+        }
+    }
+    for g in f.graphics.iter_mut() {
+        transform_graphic(g, &xf, delta);
+    }
+    for fl in &mut f.fields {
+        fl.style.angle = norm_angle(fl.style.angle + delta);
+    }
+    f.pos = pos;
+    f.angle = norm_angle(angle);
 }
