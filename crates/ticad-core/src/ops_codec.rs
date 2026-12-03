@@ -50,7 +50,7 @@ pub const CODEC_MAGIC: &[u8; 4] = b"TCOP";
 /// Magic header for encoded commit payloads (ops + net table delta).
 pub const COMMIT_CODEC_MAGIC: &[u8; 4] = b"TCOC";
 /// Current canonical codec format version.
-pub const CODEC_VERSION: u16 = 2;
+pub const CODEC_VERSION: u16 = 3;
 
 /// Decoded commit payload carrying operations and the commit's net-table delta.
 #[derive(Clone, Debug, PartialEq)]
@@ -3054,5 +3054,37 @@ mod tests {
 
         bytes[0] = b'X';
         assert!(decode_ops(&bytes).is_err());
+    }
+
+    #[test]
+    fn ops_codec_grid_list_with_overrides_round_trip() {
+        let mut overrides = std::collections::BTreeMap::new();
+        overrides.insert(GridObjectType::Components, "coarse".to_string());
+        overrides.insert(GridObjectType::Routing, "fine".to_string());
+        let grid_list = GridList {
+            grids: vec![
+                Grid {
+                    name: "coarse".to_string(),
+                    spacing_x: 1_000_000,
+                    spacing_y: 1_000_000,
+                    origin: Point::new(0, 0),
+                    kind: GridKind::Cartesian,
+                },
+                Grid {
+                    name: "fine".to_string(),
+                    spacing_x: 100_000,
+                    spacing_y: 200_000,
+                    origin: Point::new(50_000, -50_000),
+                    kind: GridKind::Polar,
+                },
+            ],
+            active: 1,
+            overrides,
+            overrides_enabled: false,
+        };
+        let ops = vec![Op::SetBoardPart(BoardPart::Grids(grid_list))];
+        let encoded = encode_ops(&ops).unwrap();
+        let decoded = decode_ops(&encoded).unwrap();
+        assert_eq!(decoded, ops);
     }
 }
