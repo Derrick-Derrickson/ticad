@@ -3,6 +3,8 @@
 //! Later set-up tasks add operations in their own files of this module.
 
 use crate::{mm, Engine, EngineError, R};
+
+pub mod symmetry;
 use ticad_core::ops::BoardPart;
 use ticad_core::Op;
 use ticad_model::fab::EdgeConnector;
@@ -13,7 +15,7 @@ use ticad_model::{Board, Value, ValueType};
 
 /// Reflected design settings reachable via `setup.set` / `setup.get` and `object.set design` /
 /// `object.get design`, with their types.
-pub const SETTINGS: [(&str, ValueType); 34] = [
+pub const SETTINGS: [(&str, ValueType); 35] = [
     ("rules.clearance", ValueType::Length),
     ("rules.track_width", ValueType::Length),
     ("rules.via_size", ValueType::Length),
@@ -34,6 +36,7 @@ pub const SETTINGS: [(&str, ValueType); 34] = [
     ("rules.min_resolved_spokes", ValueType::Int),
     ("stack.copper_finish", ValueType::Str),
     ("stack.via_plating", ValueType::Length),
+    ("stack.symmetric", ValueType::Bool),
     ("fab.plated_edge", ValueType::Bool),
     ("fab.castellation", ValueType::Bool),
     ("fab.press_fit", ValueType::Bool),
@@ -119,6 +122,7 @@ pub fn setting_get(b: &Board, path: &str) -> Option<Value> {
     Some(match path {
         "stack.copper_finish" => Value::Str(b.stack.copper_finish.clone()),
         "stack.via_plating" => Value::Length(b.stack.via_plating),
+        "stack.symmetric" => Value::Bool(b.stack.symmetric),
         "rules.clearance" => Value::Length(r.clearance),
         "rules.track_width" => Value::Length(r.track_width),
         "rules.via_size" => Value::Length(r.via_size),
@@ -274,6 +278,11 @@ impl Engine {
         let b = self.board()?;
         let ops = plan_design_set(b, "setup.set", &[(name, value.to_owned())]).map_err(EngineError)?;
         self.apply(ops)?;
+        if name == "stack.symmetric"
+            && let Some(note) = symmetry::symmetry_note(&self.board()?.stack)
+        {
+            return Ok(format!("{name} set ({note})"));
+        }
         Ok(format!("{name} set"))
     }
 

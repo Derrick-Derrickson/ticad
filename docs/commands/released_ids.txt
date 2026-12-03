@@ -94,6 +94,7 @@ script.run
 silk.ref
 silk.refs_auto
 stack.add_span
+stack.check_symmetry
 stack.insert_layer
 stack.move_layer
 stack.remove_layer

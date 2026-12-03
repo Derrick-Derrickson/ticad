@@ -50,7 +50,7 @@ pub const CODEC_MAGIC: &[u8; 4] = b"TCOP";
 /// Magic header for encoded commit payloads (ops + net table delta).
 pub const COMMIT_CODEC_MAGIC: &[u8; 4] = b"TCOC";
 /// Current canonical codec format version.
-pub const CODEC_VERSION: u16 = 1;
+pub const CODEC_VERSION: u16 = 2;
 
 /// Decoded commit payload carrying operations and the commit's net-table delta.
 #[derive(Clone, Debug, PartialEq)]
@@ -2855,6 +2855,7 @@ impl Codec for LayerStack {
         self.dielectric_constraints.encode(enc);
         self.spans.encode(enc);
         self.unresolved_spans.encode(enc);
+        self.symmetric.encode(enc);
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
         let mut s = LayerStack::default();
@@ -2864,6 +2865,7 @@ impl Codec for LayerStack {
         s.dielectric_constraints = bool::decode(dec)?;
         s.spans = Vec::decode(dec)?;
         s.unresolved_spans = Vec::decode(dec)?;
+        s.symmetric = bool::decode(dec)?;
         s.assign_uids();
         Ok(s)
     }
