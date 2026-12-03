@@ -126,6 +126,7 @@ view.config_load
 view.config_save
 view.delete
 view.fill
+view.flip
 view.forward
 view.pan_down
 view.pan_left

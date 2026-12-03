@@ -456,6 +456,7 @@ fn commands_query_make_no_commit() {
             "view.fill",
             Params::new().text("class", "track").text("mode", "outline"),
         ),
+        ("view.flip", Params::new()),
         ("view.preset", Params::new().text("name", "copper")),
         ("view.preset_save", Params::new().text("name", "query_test_preset")),
         ("view.preset_list", Params::new()),
