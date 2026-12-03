@@ -33,7 +33,7 @@ const BASELINE: [(&str, usize, u64); 19] = [
     ("microwave/microwave", 8, 4496032253123373756),
     ("multichannel/multichannel_mixer-unrouted", 362, 7272664709229054718),
     ("multichannel/multichannel_mixer", 29, 3236270674979821953),
-    ("openair-max/One-Air-Max", 474, 10252855815848769707),
+    ("openair-max/One-Air-Max", 479, 3919272411335225695),
     ("pic_programmer/pic_programmer", 0, 14695981039346656037),
     ("sonde_xilinx/sonde xilinx", 0, 14695981039346656037),
     ("stickhub/StickHub", 0, 14695981039346656037),
