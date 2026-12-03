@@ -157,3 +157,34 @@ fn unknown_property_errors_list_types() {
     let r = call(&mut e, "object.set", &[("target", "design"), ("props", "Bogus=1")]);
     assert!(r.is_error && r.text.contains("[length") , "{}", r.text);
 }
+
+#[test]
+fn object_add_and_set_zone_defaults_and_duplicate_name_note() {
+    let mut e = engine();
+    e.setup_set("defaults.zone.clearance", "0.42mm").unwrap();
+    e.setup_set("defaults.zone.min_width", "0.33mm").unwrap();
+    e.setup_set("defaults.zone.fill_mode", "hatch").unwrap();
+
+    let r1 = call(&mut e, "object.add", &[("kind", "zone"), ("props", "Name=POUR_A")]);
+    assert!(!r1.is_error, "{}", r1.text);
+    assert!(!r1.text.contains("duplicate"), "first zone should not warn: {}", r1.text);
+    let u1 = added_uuid(&r1);
+    let b = e.board().unwrap();
+    let z1 = b.zones.iter().find(|z| z.uuid == u1).unwrap();
+    assert_eq!(z1.clearance, 420_000);
+    assert_eq!(z1.min_thickness, 330_000);
+    assert!(b.zone_fill_styles.contains_key(&u1));
+
+    // Duplicate name via object.add is allowed and reported.
+    let r2 = call(&mut e, "object.add", &[("kind", "zone"), ("props", "Name=POUR_A")]);
+    assert!(!r2.is_error, "{}", r2.text);
+    assert!(r2.text.contains("duplicate"), "duplicate name should be reported on object.add: {}", r2.text);
+
+    // Rename via object.set also reports duplicate zone names.
+    let r3 = call(&mut e, "object.add", &[("kind", "zone"), ("props", "Name=POUR_B")]);
+    assert!(!r3.is_error, "{}", r3.text);
+    let u3 = added_uuid(&r3);
+    let r4 = call(&mut e, "object.set", &[("target", &u3), ("props", "Name=POUR_A")]);
+    assert!(!r4.is_error, "{}", r4.text);
+    assert!(r4.text.contains("duplicate"), "duplicate name should be reported on object.set: {}", r4.text);
+}

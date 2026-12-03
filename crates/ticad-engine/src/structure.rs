@@ -1120,6 +1120,11 @@ impl Engine {
                 }
             }
         };
+        let zone_defaults = b.zone_defaults;
+        let dup_note = z
+            .name
+            .as_deref()
+            .and_then(|n| crate::setup::zone_defaults::duplicate_name_note(b, n, &[]));
         let s = self.s_mut()?;
         let mut tree = s.current_tree();
         let list = tree.as_list_mut().ok_or_else(|| EngineError("bad board tree".into()))?;
@@ -1150,12 +1155,36 @@ impl Engine {
         }
         node.push(uuid_node());
         node.push(l(vec![at("hatch"), at("edge"), at("0.5")]));
-        node.push(l(vec![at("connect_pads"), l(vec![at("clearance"), at(if net.is_some() { "0.2" } else { "0" })])]));
-        node.push(l(vec![at("min_thickness"), at("0.25")]));
-        node.push(l(vec![at("filled_areas_thickness"), at("no")]));
         if net.is_some() {
-            node.push(l(vec![at("fill"), at("yes"), l(vec![at("thermal_gap"), at("0.5")]), l(vec![at("thermal_bridge_width"), at("0.5")])]));
+            let mut cp = vec![at("connect_pads")];
+            match zone_defaults.pad_connection {
+                ticad_model::board::ZoneConnection::Full => cp.push(at("yes")),
+                ticad_model::board::ZoneConnection::None => cp.push(at("no")),
+                ticad_model::board::ZoneConnection::ThtThermal => cp.push(at("thru_hole_only")),
+                ticad_model::board::ZoneConnection::Thermal => {}
+            }
+            cp.push(l(vec![at("clearance"), at(&crate::mm(zone_defaults.clearance))]));
+            node.push(l(cp));
+            node.push(l(vec![at("min_thickness"), at(&crate::mm(zone_defaults.min_width))]));
+            node.push(l(vec![at("filled_areas_thickness"), at("no")]));
+            let mut fill_node = vec![
+                at("fill"),
+                at("yes"),
+                l(vec![at("thermal_gap"), at(&crate::mm(zone_defaults.thermal_gap))]),
+                l(vec![at("thermal_bridge_width"), at(&crate::mm(zone_defaults.thermal_bridge_width))]),
+            ];
+            if zone_defaults.fill_mode == ticad_model::defaults::ZoneFillMode::Hatch {
+                fill_node.push(l(vec![at("mode"), at("hatch")]));
+                fill_node.push(l(vec![at("hatch_thickness"), at(&crate::mm(zone_defaults.hatch_width))]));
+                fill_node.push(l(vec![at("hatch_gap"), at(&crate::mm(zone_defaults.hatch_gap))]));
+                let deg = zone_defaults.hatch_orientation as f64 / ticad_model::numeric::UDEG_PER_DEG as f64;
+                fill_node.push(l(vec![at("hatch_orientation"), at(&format!("{deg}"))]));
+            }
+            node.push(l(fill_node));
         } else {
+            node.push(l(vec![at("connect_pads"), l(vec![at("clearance"), at("0")])]));
+            node.push(l(vec![at("min_thickness"), at("0.25")]));
+            node.push(l(vec![at("filled_areas_thickness"), at("no")]));
             let a = |h: &str, v: Option<bool>, d: bool| l(vec![at(h), at(if v.unwrap_or(d) { "allowed" } else { "not_allowed" })]);
             node.push(l(vec![
                 at("keepout"),
@@ -1188,10 +1217,19 @@ impl Engine {
                 return Err(e);
             }
         };
-        if let (Some(room), Some(uuid)) = (&mark.room, zone_uuid) {
+        if let (Some(room), Some(uuid)) = (&mark.room, zone_uuid.as_ref()) {
             let mut rooms = self.board()?.rooms.clone();
-            rooms.insert(uuid, room.clone());
+            rooms.insert(uuid.clone(), room.clone());
             group.push(Op::SetRooms(rooms));
+        }
+        if net.is_some()
+            && let Some(uuid) = zone_uuid.as_deref()
+        {
+            let b_now = self.board()?;
+            let style = ticad_model::defaults::ZoneFillStyle::from_defaults(&zone_defaults);
+            if let Some(op) = crate::setup::zone_defaults::fill_style_op_for_new_zone(b_now, uuid, style) {
+                group.push(op);
+            }
         }
         self.s_mut()?.apply(group).map_err(|e| EngineError(e.0))?;
         self.scene = None;
@@ -1211,7 +1249,8 @@ impl Engine {
                     "\n  the fill is empty: copper not connected to a pad or via of the net is removed as an island (islands=remove); add vias to the net's pads, or set islands=keep"
                 });
             }
-        Ok(format!("added {what} on {} ({} corners){fill}. One undo step.", layers.join(", "), pts.len()))
+        let extra = dup_note.map(|n| format!(" ({n})")).unwrap_or_default();
+        Ok(format!("added {what} on {} ({} corners){fill}{extra}. One undo step.", layers.join(", "), pts.len()))
     }
 
     /// Add a per-layer cut-out polygon inside a copper zone, then refill (T2.462, REQ_RTE_124).
@@ -1265,6 +1304,10 @@ impl Engine {
         if uuids.is_empty() {
             return Err(EngineError(format!("no zone matches '{sel}' (use a zone name, NET, NET@LAYER or a uuid prefix; ?z lists them)")));
         }
+        let dup_note = z
+            .name
+            .as_deref()
+            .and_then(|n| crate::setup::zone_defaults::duplicate_name_note(b, n, &uuids));
         let s = self.s_mut()?;
         let numbers = s.legacy_nets();
         let mut tree = s.current_tree();
@@ -1290,7 +1333,8 @@ impl Engine {
         self.scene = None;
         self.route = None;
         self.invalidate_drc();
-        Ok(format!("updated {} zone(s) matching '{sel}'; {fill}. One undo step.", uuids.len()))
+        let extra = dup_note.map(|n| format!(" ({n})")).unwrap_or_default();
+        Ok(format!("updated {} zone(s) matching '{sel}'; {fill}{extra}. One undo step.", uuids.len()))
     }
 
     /// One line per zone and rule area.

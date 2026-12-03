@@ -96,6 +96,10 @@ pub enum BoardPart {
     TextGraphicDefaults(ticad_model::defaults::TextGraphicDefaults),
     /// Per-layer zone cut-outs (REQ_RTE_124), keyed by zone uuid.
     ZoneCutouts(std::collections::BTreeMap<String, Vec<(LayerId, Vec<Point>)>>),
+    /// Default properties applied to every new copper zone (REQ_BRD_079).
+    ZoneDefaults(ticad_model::defaults::ZoneDefaults),
+    /// Per-zone fill mode and hatch parameters (REQ_BRD_079), keyed by zone uuid.
+    ZoneFillStyles(std::collections::BTreeMap<String, ticad_model::defaults::ZoneFillStyle>),
     /// Back-annotation swap log (REQ_LIB_160).
     SwapLog(Vec<ticad_model::swap_log::SwapLogEntry>),
 }
@@ -114,6 +118,8 @@ impl BoardPart {
             BoardPart::Sizes(_) => "sizes",
             BoardPart::TextGraphicDefaults(_) => "text_graphic_defaults",
             BoardPart::ZoneCutouts(_) => "zone_cutouts",
+            BoardPart::ZoneDefaults(_) => "zone_defaults",
+            BoardPart::ZoneFillStyles(_) => "zone_fill_styles",
             BoardPart::SwapLog(_) => "swap_log",
         }
     }
@@ -131,6 +137,8 @@ fn swap_board_part(b: &mut Board, part: BoardPart) -> BoardPart {
         BoardPart::Sizes(s) => BoardPart::Sizes(std::mem::replace(&mut b.sizes, s)),
         BoardPart::TextGraphicDefaults(d) => BoardPart::TextGraphicDefaults(std::mem::replace(&mut b.text_graphic_defaults, d)),
         BoardPart::ZoneCutouts(c) => BoardPart::ZoneCutouts(std::mem::replace(&mut b.zone_cutouts, c)),
+        BoardPart::ZoneDefaults(d) => BoardPart::ZoneDefaults(std::mem::replace(&mut b.zone_defaults, d)),
+        BoardPart::ZoneFillStyles(s) => BoardPart::ZoneFillStyles(std::mem::replace(&mut b.zone_fill_styles, s)),
         BoardPart::SwapLog(l) => BoardPart::SwapLog(std::mem::replace(&mut b.swap_log, l)),
     }
 }
@@ -1041,6 +1049,7 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
         "dimension.text_size" => length!(b.dim_defaults.text_size),
         "dimension.text_offset" => length!(b.dim_defaults.text_offset),
         "dimension.ext_offset" => length!(b.dim_defaults.ext_offset),
+        p if p.starts_with("defaults.zone.") => apply_zone_default(b, p, value)?,
         p if p.starts_with("defaults.") => apply_tg_default(b, p, value)?,
         "sheet.size" => {
             let Value::Str(s) = value else { return Err(bad("expected text")) };
@@ -1130,6 +1139,82 @@ fn apply_tg_default(b: &mut Board, path: &str, value: Value) -> Result<Value, Op
         "keep_upright" => {
             let Value::Bool(v) = value else { return Err(bad("expected a bool")) };
             Value::Bool(std::mem::replace(&mut cls.keep_upright, v))
+        }
+        _ => return Err(bad("unknown setting")),
+    })
+}
+
+fn apply_zone_default(b: &mut Board, path: &str, value: Value) -> Result<Value, OpError> {
+    use ticad_model::defaults::{zone_connection_from_name, zone_connection_name, ZoneFillMode};
+    use ticad_model::numeric::UDEG_PER_DEG;
+    let bad = |msg: &str| OpError(format!("set {path}: {msg}"));
+    let field = path.strip_prefix("defaults.zone.").ok_or_else(|| bad("unknown setting"))?;
+    let d = &mut b.zone_defaults;
+    Ok(match field {
+        "clearance" => {
+            let Value::Length(n) = value else { return Err(bad("expected a length")) };
+            if n < 0 {
+                return Err(bad("clearance must be non-negative"));
+            }
+            Value::Length(std::mem::replace(&mut d.clearance, n))
+        }
+        "min_width" => {
+            let Value::Length(n) = value else { return Err(bad("expected a length")) };
+            if n <= 0 {
+                return Err(bad("min_width must be positive"));
+            }
+            Value::Length(std::mem::replace(&mut d.min_width, n))
+        }
+        "pad_connection" => {
+            let Value::Str(s) = value else { return Err(bad("expected text")) };
+            let next = zone_connection_from_name(&s).ok_or_else(|| bad("expected thermal, solid, none, or thru_hole_only"))?;
+            let old = std::mem::replace(&mut d.pad_connection, next);
+            Value::Str(zone_connection_name(old).into())
+        }
+        "thermal_gap" => {
+            let Value::Length(n) = value else { return Err(bad("expected a length")) };
+            if n < 0 {
+                return Err(bad("thermal_gap must be non-negative"));
+            }
+            Value::Length(std::mem::replace(&mut d.thermal_gap, n))
+        }
+        "thermal_bridge_width" => {
+            let Value::Length(n) = value else { return Err(bad("expected a length")) };
+            if n <= 0 {
+                return Err(bad("thermal_bridge_width must be positive"));
+            }
+            Value::Length(std::mem::replace(&mut d.thermal_bridge_width, n))
+        }
+        "fill_mode" => {
+            let Value::Str(s) = value else { return Err(bad("expected text")) };
+            let next = ZoneFillMode::from_name(&s).ok_or_else(|| bad("expected solid or hatch"))?;
+            let old = std::mem::replace(&mut d.fill_mode, next);
+            Value::Str(old.name().into())
+        }
+        "hatch_width" => {
+            let Value::Length(n) = value else { return Err(bad("expected a length")) };
+            if n <= 0 {
+                return Err(bad("hatch_width must be positive"));
+            }
+            Value::Length(std::mem::replace(&mut d.hatch_width, n))
+        }
+        "hatch_gap" => {
+            let Value::Length(n) = value else { return Err(bad("expected a length")) };
+            if n <= 0 {
+                return Err(bad("hatch_gap must be positive"));
+            }
+            Value::Length(std::mem::replace(&mut d.hatch_gap, n))
+        }
+        "hatch_orientation" => {
+            let Value::Angle(deg) = value else { return Err(bad("expected an angle")) };
+            let next = (deg * UDEG_PER_DEG as f64).round() as i64;
+            let old = std::mem::replace(&mut d.hatch_orientation, next);
+            Value::Angle(old as f64 / UDEG_PER_DEG as f64)
+        }
+        "hatch_offset" => {
+            let Value::Point(pt) = value else { return Err(bad("expected a point")) };
+            let old = std::mem::replace(&mut d.hatch_offset, (pt.x, pt.y));
+            Value::Point(Point::new(old.0, old.1))
         }
         _ => return Err(bad("unknown setting")),
     })

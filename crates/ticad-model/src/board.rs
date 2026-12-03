@@ -580,6 +580,10 @@ pub struct Board {
     pub sizes: crate::defaults::PredefinedSizes,
     /// Per-layer-class defaults for new text and graphics (REQ_BRD_073).
     pub text_graphic_defaults: crate::defaults::TextGraphicDefaults,
+    /// Default properties applied to every new copper zone (REQ_BRD_079).
+    pub zone_defaults: crate::defaults::ZoneDefaults,
+    /// Per-zone fill mode and hatch parameters (REQ_BRD_079), keyed by zone uuid.
+    pub zone_fill_styles: std::collections::BTreeMap<String, crate::defaults::ZoneFillStyle>,
     /// Leaders: an arrow to a board object with callout text (REQ_BRD_226, REQ_OUT_111).
     pub leaders: Store<crate::annot::Leader>,
     pub tables: Store<crate::annot::Table>,

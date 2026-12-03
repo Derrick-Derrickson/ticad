@@ -583,6 +583,11 @@ fn add(e: &mut Engine, kind: &str, props: &str) -> Result<String, String> {
     let prop_list = pairs(props)?;
     let dim_defaults = board(e)?.dim_defaults.clone();
     let mut item = new_item(kind, uuid.clone(), &dim_defaults).ok_or_else(|| format!("object.add: a {} belongs to a footprint and is not added alone", kind.name()))?;
+    // Apply board zone defaults for new zones before any explicit property overrides.
+    if let Item::Zone(z) = &mut item {
+        let b = board(e)?;
+        ticad_engine::setup::zone_defaults::apply_defaults_to_new_zone(&b.zone_defaults, z);
+    }
     // Apply layer-class defaults for new graphics and text before any explicit property overrides.
     if matches!(kind, ItemKind::Graphic | ItemKind::Text) {
         if let Some((_, layer_text)) = prop_list.iter().find(|(k, _)| *k == "Layer") {
@@ -597,8 +602,27 @@ fn add(e: &mut Engine, kind: &str, props: &str) -> Result<String, String> {
     for (name, text) in prop_list {
         set_item_prop(e, &mut item, "object.add", name, &text)?;
     }
-    e.apply(vec![Op::Add(item)]).map_err(|x| x.0)?;
-    Ok(format!("added {} {uuid}", kind.name()))
+    let (style_op, extra) = if let Item::Zone(z) = &item {
+        let b = board(e)?;
+        let style_op = if z.keepout.is_none() {
+            let style = ticad_model::defaults::ZoneFillStyle::from_defaults(&b.zone_defaults);
+            ticad_engine::setup::zone_defaults::fill_style_op_for_new_zone(b, &uuid, style)
+        } else {
+            None
+        };
+        let extra = ticad_engine::setup::zone_defaults::duplicate_name_note(b, &z.name, &[])
+            .map(|note| format!(" ({note})"))
+            .unwrap_or_default();
+        (style_op, extra)
+    } else {
+        (None, String::new())
+    };
+    let mut ops = vec![Op::Add(item)];
+    if let Some(op) = style_op {
+        ops.push(op);
+    }
+    e.apply(ops).map_err(|x| x.0)?;
+    Ok(format!("added {} {uuid}{extra}", kind.name()))
 }
 
 /// The operations a `set` makes: one replacement per item, one setting change per setting, or
@@ -646,9 +670,17 @@ fn set(e: &mut Engine, target: &str, props: &str) -> Result<String, String> {
         return Err("object.set: give at least one name=value".into());
     }
     let ops = plan_set(e, target, &list)?;
+    let dup_note = if list.iter().any(|(k, _)| *k == "Name")
+        && let Some(Op::Replace(Item::Zone(z))) = ops.first()
+    {
+        ticad_engine::setup::zone_defaults::duplicate_name_note(board(e)?, &z.name, std::slice::from_ref(&z.uuid))
+    } else {
+        None
+    };
     e.apply(ops).map_err(|x| x.0)?;
     let n = list.len();
-    let msg = format!("set {n} propert{} on {target}", if n == 1 { "y" } else { "ies" });
+    let extra = dup_note.map(|note| format!(" ({note})")).unwrap_or_default();
+    let msg = format!("set {n} propert{} on {target}{extra}", if n == 1 { "y" } else { "ies" });
     if target == "design" && list.iter().any(|(k, _)| *k == "stack.symmetric")
         && let Some(note) = ticad_engine::setup::symmetry::symmetry_note(&board(e)?.stack)
     {
