@@ -316,6 +316,12 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             assert!(!r.is_error, "setup grid.add fine: {}", r.text);
             Params::new().text("name", "fine")
         }
+        "grid.override" => {
+            let r = e.invoke("grid.add", grid_add_params("fine", 100_000, 200_000));
+            assert!(!r.is_error, "setup grid.add fine: {}", r.text);
+            Params::new().text("object_type", "routing").text("grid", "fine")
+        }
+        "grid.overrides" => Params::new().text("state", "off"),
         "setup.set" => Params::new().text("name", "sheet.size").text("value", "A3 portrait"),
         "setup.origin" => Params::new().text("kind", "drill").text("at", "10,20"),
         "text.add" => Params::new().text("text", "REV A"),

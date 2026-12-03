@@ -8,6 +8,7 @@ pub mod canvas_theme_edit;
 pub mod commands;
 pub mod context;
 pub mod grid;
+pub mod grid_types;
 pub mod group_scope;
 pub mod keymap;
 pub mod language;
