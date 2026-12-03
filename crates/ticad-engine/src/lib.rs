@@ -61,6 +61,7 @@ pub use ticad_route::{ConflictMode, CornerStyle, OptimiserEffort, Posture, Route
 /// How long a query waits for a pipeline stage before it reports a stall.
 const STAGE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
+pub mod bulk_edit;
 pub mod clipboard;
 pub mod command;
 pub mod convert;
@@ -295,6 +296,18 @@ fn parse_layer(s: &str) -> R<LayerId> {
     LayerId::from_name(&s2).ok_or_else(|| EngineError(format!("unknown layer '{s}'")))
 }
 
+/// Resolve a layer name, mapping `"L1".."Ln"` to `b`'s copper stack.
+pub fn resolve_layer(b: &Board, s: &str) -> R<LayerId> {
+    if let Some(n) = s.strip_prefix(['L', 'l']).and_then(|n| n.parse::<usize>().ok()) {
+        let st = b.copper_stack();
+        return st
+            .get(n.wrapping_sub(1))
+            .copied()
+            .ok_or_else(|| EngineError(format!("board has {} copper layers", st.len())));
+    }
+    parse_layer(s)
+}
+
 impl Engine {
     pub fn new() -> Engine {
         Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), undo_depth: usize::MAX }
@@ -332,11 +345,7 @@ impl Engine {
 
     /// Resolve a layer name, mapping "L1".."Ln" to the copper stack.
     pub fn layer(&self, s: &str) -> R<LayerId> {
-        if let Some(n) = s.strip_prefix(['L', 'l']).and_then(|n| n.parse::<usize>().ok()) {
-            let st = self.board()?.copper_stack();
-            return st.get(n.wrapping_sub(1)).copied().ok_or_else(|| EngineError(format!("board has {} copper layers", st.len())));
-        }
-        parse_layer(s)
+        resolve_layer(self.board()?, s)
     }
 
     // ------------------------------------------------------------------ board

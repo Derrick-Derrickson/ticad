@@ -173,6 +173,7 @@ edit.move
 edit.rotate
 edit.rotate_by
 edit.rotation_step
+edit.set
 edit.unlock
 setup.get
 setup.origin

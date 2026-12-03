@@ -10,6 +10,7 @@ use ticad_engine::{EngineError, Reply};
 pub mod area;
 pub mod annot;
 pub mod board;
+mod bulk_edit;
 pub mod check;
 pub mod clipboard;
 pub mod component;
@@ -97,6 +98,7 @@ pub(crate) fn build_registry_with_macro(
     edit::register(&mut reg).expect("edit command family");
     duplicate::register(&mut reg).expect("duplicate command family");
     transform::register(&mut reg).expect("transform command family");
+    bulk_edit::register(&mut reg).expect("bulk edit command family");
     flip::register(&mut reg).expect("flip command family");
     clipboard::register(&mut reg).expect("clipboard command family");
     component::register(&mut reg).expect("component command family");
