@@ -196,6 +196,7 @@ pub(crate) fn canvas_ui(
             .view
             .fit_rect(snap.board.bbox(), viewport, 0.04);
         state.fitted = true;
+        state.push_view_to_handle();
         view_changed = true;
     }
 
@@ -236,6 +237,7 @@ pub(crate) fn canvas_ui(
         vh.set_context(viewport, cursor);
     }
 
+    let mut gesture_changed = false;
     if scroll_y != 0.0 && pointer_on_canvas {
         let anchor_pos = hover_pos.unwrap_or_else(|| rect.center());
         let anchor = to_screen_point(anchor_pos, rect);
@@ -247,7 +249,7 @@ pub(crate) fn canvas_ui(
             viewport,
             zoom_settings,
         );
-        view_changed = true;
+        gesture_changed = true;
     }
 
     // Middle-mouse drag pan (acts on View only).
@@ -258,12 +260,18 @@ pub(crate) fn canvas_ui(
                 .editor
                 .view
                 .pan_screen(ScreenPoint::new(delta.x as f64, delta.y as f64));
-            view_changed = true;
+            gesture_changed = true;
         }
     }
 
-    if view_changed {
-        state.push_view_to_handle();
+    if gesture_changed {
+        state.record_view_gesture();
+        view_changed = true;
+    }
+    if response.drag_stopped_by(egui::PointerButton::Middle)
+        && let Some(vh) = &state.view_handle
+    {
+        vh.settle_history();
     }
 
     // Dispatch pointer and keyboard events through the view transform to the active tool.

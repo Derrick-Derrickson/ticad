@@ -398,10 +398,23 @@ impl ShellState {
             .unwrap_or_default()
     }
 
+    /// Shared view handle for synchronous view commands and history.
+    pub fn view_handle(&self) -> Option<&ViewHandle> {
+        self.view_handle.as_ref()
+    }
+
     /// Push local `editor.view` changes to the shared [`ViewHandle`] and update status zoom.
     pub(crate) fn push_view_to_handle(&mut self) {
         if let Some(vh) = &self.view_handle {
             self.last_view_rev = vh.set_state(self.editor.view.clone());
+        }
+        self.status.zoom_pct = Some(zoom_percent(&self.editor.view));
+    }
+
+    /// Push local `editor.view` changes from a continuous pan or zoom gesture to [`ViewHandle`].
+    pub(crate) fn record_view_gesture(&mut self) {
+        if let Some(vh) = &self.view_handle {
+            self.last_view_rev = vh.record_continuous(self.editor.view.clone(), Instant::now());
         }
         self.status.zoom_pct = Some(zoom_percent(&self.editor.view));
     }
@@ -505,6 +518,9 @@ impl ShellState {
         }
         if self.sync_antialiasing() {
             changed = true;
+        }
+        if let Some(vh) = &self.view_handle {
+            vh.settle_history_if_idle(Instant::now());
         }
         if self.sync_view_from_handle() {
             changed = true;

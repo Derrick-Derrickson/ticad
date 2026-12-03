@@ -663,3 +663,113 @@ fn arch_ui_005_view_zoom_in_bypasses_blocked_commit_thread() {
         .expect("test.block completes after release");
     assert_eq!(reply.text, "released");
 }
+
+// Infrastructure test, no requirement (T2.040: canvas wheel burst & middle-drag pan record one history entry).
+#[test]
+fn canvas_wheel_zoom_and_middle_pan_record_single_history_entry_each() {
+    let size = [800u32, 600u32];
+    let mut shell = HeadlessShell::new(None, size).expect("headless shell starts");
+    let (dir, pcb) = make_temp_board("view-history-canvas");
+    setup_board_via_tl(&mut shell, &pcb);
+    shell.render_initial();
+
+    let canvas_rect = shell.regions().canvas.expect("canvas region");
+    let anchor_pos = canvas_rect.center();
+    let vh = shell
+        .shell
+        .state
+        .view_handle()
+        .cloned()
+        .expect("view handle wired");
+    let initial_view = shell.shell.state.editor.view.clone();
+
+    shell.step_input(
+        egui::Event::PointerMoved(anchor_pos),
+        Duration::from_millis(100),
+    );
+    // Burst of 5 wheel notches within the settle window.
+    for i in 1..=5 {
+        shell.step_input(
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, 24.0),
+                modifiers: egui::Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+            },
+            Duration::from_millis(100 + i * 16),
+        );
+    }
+
+    let zoomed_view = shell.shell.state.editor.view.clone();
+    assert_ne!(zoomed_view, initial_view);
+    assert_eq!(
+        vh.history_len(),
+        1,
+        "wheel burst must remain pending until settled"
+    );
+    assert!(vh.can_back());
+
+    // view.back settles the wheel burst into ONE entry and returns to initial_view.
+    shell
+        .shell
+        .state
+        .send_command("view.back", ticad_engine::command::Params::default());
+    assert_eq!(vh.history_len(), 2);
+    assert_eq!(shell.shell.state.editor.view, initial_view);
+
+    // view.forward returns to the final zoomed view of the burst.
+    shell
+        .shell
+        .state
+        .send_command("view.forward", ticad_engine::command::Params::default());
+    assert_eq!(shell.shell.state.editor.view, zoomed_view);
+
+    // Middle-drag pan across multiple frames settles into ONE entry on drag release.
+    shell.step_input(
+        egui::Event::PointerButton {
+            pos: anchor_pos,
+            button: egui::PointerButton::Middle,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(300),
+    );
+    shell.step_input(
+        egui::Event::PointerMoved(anchor_pos + egui::vec2(20.0, 10.0)),
+        Duration::from_millis(316),
+    );
+    shell.step_input(
+        egui::Event::PointerMoved(anchor_pos + egui::vec2(45.0, 25.0)),
+        Duration::from_millis(332),
+    );
+    assert_eq!(
+        vh.history_len(),
+        2,
+        "in-progress middle drag must not commit intermediate entries"
+    );
+    shell.step_input(
+        egui::Event::PointerButton {
+            pos: anchor_pos + egui::vec2(45.0, 25.0),
+            button: egui::PointerButton::Middle,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(348),
+    );
+    assert_eq!(
+        vh.history_len(),
+        3,
+        "middle-drag release must settle the pan into one history entry"
+    );
+    let panned_view = shell.shell.state.editor.view.clone();
+    assert_ne!(panned_view, zoomed_view);
+
+    shell
+        .shell
+        .state
+        .send_command("view.back", ticad_engine::command::Params::default());
+    assert_eq!(shell.shell.state.editor.view, zoomed_view);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

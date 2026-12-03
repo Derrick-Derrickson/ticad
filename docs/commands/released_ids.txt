@@ -116,10 +116,15 @@ variant.add
 variant.remove
 variant.select
 variant.set
+view.back
 view.config_load
 view.config_save
+view.delete
 view.fill
+view.forward
 view.render
+view.restore
+view.save
 view.show
 view.theme
 view.toggle_units

@@ -387,6 +387,11 @@ fn commands_query_make_no_commit() {
         ("view.zoom_out", Params::new()),
         ("view.zoom_preset_next", Params::new()),
         ("view.zoom_preset_prev", Params::new()),
+        ("view.back", Params::new()),
+        ("view.forward", Params::new()),
+        ("view.save", Params::new().text("name", "query-view")),
+        ("view.restore", Params::new().text("name", "query-view")),
+        ("view.delete", Params::new().text("name", "query-view")),
         ("view.theme", Params::new().text("name", "standard-dark")),
         (
             "view.show",

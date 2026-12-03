@@ -32,6 +32,7 @@ pub mod tools;
 pub mod units;
 pub mod view;
 pub mod view_config;
+pub mod view_history;
 pub mod view_zoom;
 
 pub use language::{parse_language, LanguageHandle, SUPPORTED_LANGUAGES};
@@ -52,4 +53,5 @@ pub use tool::{
 pub use tools::{LeftDragMode, SelectTool};
 pub use units::{DisplayUnits, UnitsHandle};
 pub use view::{ScreenPoint, ViewportSize};
+pub use view_history::{NamedViews, ViewHistory};
 pub use view_zoom::ViewHandle;
