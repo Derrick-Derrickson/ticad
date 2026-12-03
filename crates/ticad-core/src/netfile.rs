@@ -134,9 +134,14 @@ pub fn with_dim_defaults(mut doc: Value, d: &ticad_model::annot::DimStyle) -> Re
             def.remove("dimension_units");
         }
     }
-    if let Some(p) = d.precision {
+    match d.precision {
         // KiCad values 6..=9 are variable-precision modes; plain decimal counts max at 5.
-        def.insert("dimension_precision".into(), json!(p.min(5)));
+        Some(p) if p <= 5 => {
+            def.insert("dimension_precision".into(), json!(p));
+        }
+        None | Some(_) => {
+            def.remove("dimension_precision");
+        }
     }
     let dims = def.entry("dimensions").or_insert_with(|| json!({}));
     let dims = dims.as_object_mut().ok_or("dimensions is not an object")?;

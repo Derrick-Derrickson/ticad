@@ -244,3 +244,41 @@ fn kicad_pro_edits_win_on_reopen_and_um_not_written_as_3() {
     // Fields KiCad lacks are still preserved from ticad:dim_defaults in .kicad_pcb.
     assert_eq!(b.dim_defaults.prefix, "X=");
 }
+
+#[test]
+fn dimension_precision_above_5_and_default_round_trip() {
+    let (_dir, path, mut e) = open_board("dim_prec");
+
+    // Seed .kicad_pro with KiCad's usual precision 4.
+    e.setup_set("dimension.precision", "4").unwrap();
+    e.save(Some(&path)).unwrap();
+    let pro_path = path.with_extension("kicad_pro");
+    let pro: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&pro_path).unwrap()).unwrap();
+    assert_eq!(
+        pro.pointer("/board/design_settings/defaults/dimension_precision").and_then(|v| v.as_i64()),
+        Some(4)
+    );
+
+    // Precision 7 (> 5) removes dimension_precision from .kicad_pro so .kicad_pcb keeps Some(7).
+    e.setup_set("dimension.precision", "7").unwrap();
+    let again = reopen(&mut e, &path);
+    assert_eq!(again.board().unwrap().dim_defaults.precision, Some(7));
+    let pro: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&pro_path).unwrap()).unwrap();
+    assert!(
+        pro.pointer("/board/design_settings/defaults/dimension_precision").is_none(),
+        "precision > 5 must be removed from .kicad_pro"
+    );
+
+    // Seed .kicad_pro with 4 again, then reset to default (-1 -> None).
+    let mut e2 = again;
+    e2.setup_set("dimension.precision", "4").unwrap();
+    e2.save(Some(&path)).unwrap();
+    e2.setup_set("dimension.precision", "-1").unwrap();
+    let again2 = reopen(&mut e2, &path);
+    assert_eq!(again2.board().unwrap().dim_defaults.precision, None);
+    let pro: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&pro_path).unwrap()).unwrap();
+    assert!(
+        pro.pointer("/board/design_settings/defaults/dimension_precision").is_none(),
+        "default precision (-1) must remove stale dimension_precision from .kicad_pro"
+    );
+}
