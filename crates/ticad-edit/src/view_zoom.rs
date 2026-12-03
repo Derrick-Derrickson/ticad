@@ -8,6 +8,7 @@ use crate::params::{ParamSpec, ParamType};
 use crate::prefs::{PrefValue, PrefsHandle, Schema as PrefSchema, SettingDef};
 use crate::registry::{CommandSpec, Registry};
 use crate::view::{MAX_NM_PER_PX, MIN_NM_PER_PX, ScreenPoint, ViewState, ViewportSize};
+use crate::view_history::{NamedViews, ViewHistory};
 use std::sync::{Arc, Mutex};
 use ticad_engine::{Engine, Reply};
 
@@ -84,11 +85,13 @@ impl ZoomSettings {
 }
 
 #[derive(Clone, Debug)]
-struct ViewShared {
-    state: ViewState,
-    viewport: ViewportSize,
-    cursor: Option<ScreenPoint>,
-    rev: u64,
+pub(crate) struct ViewShared {
+    pub(crate) state: ViewState,
+    pub(crate) viewport: ViewportSize,
+    pub(crate) cursor: Option<ScreenPoint>,
+    pub(crate) rev: u64,
+    pub(crate) history: ViewHistory,
+    pub(crate) named_views: NamedViews,
 }
 
 impl Default for ViewShared {
@@ -98,6 +101,8 @@ impl Default for ViewShared {
             viewport: ViewportSize::new(1280.0, 720.0),
             cursor: None,
             rev: 0,
+            history: ViewHistory::default(),
+            named_views: NamedViews::default(),
         }
     }
 }
@@ -107,7 +112,7 @@ impl Default for ViewShared {
 /// View commands (`view.zoom_in`, `view.zoom_out`, `view.zoom`) update this handle without
 /// touching the engine commit thread.
 #[derive(Clone, Debug, Default)]
-pub struct ViewHandle(Arc<Mutex<ViewShared>>);
+pub struct ViewHandle(pub(crate) Arc<Mutex<ViewShared>>);
 
 impl ViewHandle {
     pub fn new() -> Self {
@@ -154,7 +159,7 @@ impl ViewHandle {
     }
 
     /// Apply a pure transform to the stored [`ViewState`] using the current viewport and cursor,
-    /// returning the updated [`ViewState`].
+    /// recording a settled history entry and returning the updated [`ViewState`].
     pub fn update<F>(&self, f: F) -> ViewState
     where
         F: FnOnce(&ViewState, ViewportSize, Option<ScreenPoint>) -> ViewState,
@@ -162,6 +167,9 @@ impl ViewHandle {
         let mut guard = self.0.lock().unwrap();
         let next = f(&guard.state, guard.viewport, guard.cursor);
         if next != guard.state {
+            let prev = guard.state.clone();
+            guard.history.seed(prev);
+            guard.history.push_settled(next.clone());
             guard.state = next.clone();
             guard.rev = guard.rev.saturating_add(1);
         }

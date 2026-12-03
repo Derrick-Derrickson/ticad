@@ -87,6 +87,7 @@ pub(crate) fn build_registry(plugins: &Arc<script::PluginState>, project: Option
     view::register(&mut reg).expect("view command family");
     crate::canvas_theme_edit::register(&mut reg).expect("canvas theme edit command family");
     crate::view_zoom::register(&mut reg).expect("view zoom command family");
+    crate::view_history::register(&mut reg).expect("view history command family");
     crate::appearance_cmds::register(&mut reg).expect("appearance command family");
     ui::register(&mut reg).expect("ui command family");
     stack::register(&mut reg).expect("stack command family");
