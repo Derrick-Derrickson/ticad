@@ -17,6 +17,8 @@ use ticad_model::item::ItemKind;
 use ticad_model::{Board, Nm};
 
 use crate::app::ShellState;
+use crate::icons::{command_initials, IconCache, IconColorRole, IconSize};
+use crate::tokens::Tokens;
 
 /// The nine top-level menus in the UI design guide's exact order (UIG-008).
 pub const GUIDE_MENUS: [&str; 9] = [
@@ -195,6 +197,7 @@ pub struct MenuChrome {
     last_tooltip: Option<Tooltip>,
     last_reg_key: Option<(usize, u64)>,
     last_meta_key: Option<MetaCacheKey>,
+    icons: IconCache,
 }
 
 impl Default for MenuChrome {
@@ -231,6 +234,7 @@ impl MenuChrome {
             last_tooltip: None,
             last_reg_key: None,
             last_meta_key: None,
+            icons: IconCache::new(),
         }
     }
 
@@ -386,6 +390,7 @@ impl MenuChrome {
                         self.draw_menu_nodes(
                             ui,
                             children,
+                            &state.ui_tokens,
                             &mut invoke,
                             if is_settings {
                                 Some(&mut *menubar_visible)
@@ -426,7 +431,7 @@ impl MenuChrome {
                         ui.separator();
                     }
                     Node::Command(id) => {
-                        self.draw_toolbar_button(ui, id, &mut invoke);
+                        self.draw_toolbar_button(ui, id, &state.ui_tokens, &mut invoke);
                     }
                     Node::Menu { .. } => {}
                 }
@@ -446,6 +451,7 @@ impl MenuChrome {
                         self.draw_menu_nodes_with_settings(
                             ui,
                             &full_menu,
+                            &state.ui_tokens,
                             &mut invoke,
                             menubar_visible,
                         );
@@ -487,16 +493,20 @@ impl MenuChrome {
                 let is_active =
                     active_id == entry.id.to_ascii_lowercase() || state.active_tool == entry.title;
                 let glyph_color = if is_active {
-                    state.ui_tokens.accent
+                    IconColorRole::Accent
                 } else {
-                    state.ui_tokens.fg_text
-                };
+                    IconColorRole::Text
+                }
+                .resolve(&state.ui_tokens);
                 let resp = icon_button(
                     ui,
+                    &mut self.icons,
                     true,
                     is_active,
                     glyph_color,
-                    entry.icon.as_deref().unwrap_or(&entry.id),
+                    entry.icon.as_deref(),
+                    &entry.title,
+                    &entry.id,
                 );
                 crate::a11y::label_response(&resp, egui::accesskit::Role::Button, &entry.title);
 
@@ -542,6 +552,7 @@ impl MenuChrome {
         &mut self,
         ui: &mut egui::Ui,
         id: &str,
+        tokens: &Tokens,
         invoke: &mut Option<(String, Params)>,
     ) {
         let Some(meta) = self.cmd_meta.get(id).cloned() else {
@@ -549,16 +560,20 @@ impl MenuChrome {
         };
         let enabled = meta.tooltip.disabled_reason.is_none();
         let color = if enabled {
-            ui.visuals().text_color()
+            IconColorRole::Text
         } else {
-            ui.visuals().weak_text_color()
-        };
+            IconColorRole::Inactive
+        }
+        .resolve(tokens);
         let resp = icon_button(
             ui,
+            &mut self.icons,
             enabled,
             false,
             color,
-            meta.icon.as_deref().unwrap_or(id),
+            meta.icon.as_deref(),
+            &meta.tooltip.title,
+            id,
         );
         crate::a11y::label_response(&resp, egui::accesskit::Role::Button, &meta.tooltip.title);
 
@@ -579,6 +594,7 @@ impl MenuChrome {
         &mut self,
         ui: &mut egui::Ui,
         nodes: &[Node],
+        tokens: &Tokens,
         invoke: &mut Option<(String, Params)>,
         menubar_visible: &mut bool,
     ) {
@@ -590,6 +606,7 @@ impl MenuChrome {
                     self.draw_menu_nodes(
                         ui,
                         children,
+                        tokens,
                         invoke,
                         if is_settings {
                             Some(&mut *menubar_visible)
@@ -606,6 +623,7 @@ impl MenuChrome {
         &mut self,
         ui: &mut egui::Ui,
         nodes: &[Node],
+        tokens: &Tokens,
         invoke: &mut Option<(String, Params)>,
         settings_menubar_visible: Option<&mut bool>,
     ) {
@@ -617,7 +635,7 @@ impl MenuChrome {
                 Node::Menu { name, children } => {
                     let label = localized_menu_name(name);
                     ui.menu_button(label, |ui| {
-                        self.draw_menu_nodes(ui, children, invoke, None);
+                        self.draw_menu_nodes(ui, children, tokens, invoke, None);
                     });
                 }
                 Node::Command(id) => {
@@ -625,7 +643,30 @@ impl MenuChrome {
                         continue;
                     };
                     let enabled = meta.tooltip.disabled_reason.is_none();
-                    let mut btn = egui::Button::new(&meta.tooltip.title);
+                    let scale = ui.ctx().pixels_per_point();
+                    let icon_color = if enabled {
+                        IconColorRole::Text
+                    } else {
+                        IconColorRole::Inactive
+                    }
+                    .resolve(tokens);
+                    let icon_tex = self
+                        .icons
+                        .loader()
+                        .resolve_command_icon(meta.icon.as_deref(), id)
+                        .and_then(|name| {
+                            self.icons
+                                .texture(ui.ctx(), name, IconSize::Menu, scale, icon_color)
+                        });
+                    let mut btn = if let Some(tex) = icon_tex {
+                        let sz = IconSize::Menu.logical_px() as f32;
+                        egui::Button::image_and_text(
+                            egui::Image::new((tex.id(), egui::vec2(sz, sz))),
+                            &meta.tooltip.title,
+                        )
+                    } else {
+                        egui::Button::new(&meta.tooltip.title)
+                    };
                     if let Some(binding) = &meta.tooltip.binding {
                         btn = btn.shortcut_text(binding);
                     }
@@ -917,15 +958,26 @@ fn selection_hash(state: &ShellState) -> u64 {
     hasher.finish()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn icon_button(
     ui: &mut egui::Ui,
+    icons: &mut IconCache,
     enabled: bool,
     selected: bool,
     glyph_color: egui::Color32,
-    icon_key: &str,
+    icon_name: Option<&str>,
+    title: &str,
+    id: &str,
 ) -> egui::Response {
+    let sz = IconSize::Toolbar.logical_px() as f32;
+    let scale = ui.ctx().pixels_per_point();
+    let tex = icons
+        .loader()
+        .resolve_command_icon(icon_name, id)
+        .and_then(|name| icons.texture(ui.ctx(), name, IconSize::Toolbar, scale, glyph_color));
+
     ui.add_enabled_ui(enabled, |ui| {
-        let (rect, resp) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(egui::vec2(sz, sz), egui::Sense::click());
         if ui.is_rect_visible(rect) {
             let visuals = ui.style().interact_selectable(&resp, selected);
             ui.painter().rect(
@@ -935,55 +987,20 @@ fn icon_button(
                 visuals.bg_stroke,
                 egui::StrokeKind::Inside,
             );
-            paint_icon_glyph(ui.painter(), rect, glyph_color, icon_key);
+            if let Some(tex) = tex {
+                egui::Image::new((tex.id(), egui::vec2(sz, sz))).paint_at(ui, rect);
+            } else {
+                let initials = command_initials(title, id);
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    initials,
+                    egui::FontId::proportional(10.0),
+                    glyph_color,
+                );
+            }
         }
         resp
     })
     .inner
-}
-
-fn paint_icon_glyph(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32, key: &str) {
-    let inner = rect.shrink(6.0);
-    if !inner.is_positive() {
-        return;
-    }
-    let stroke = egui::Stroke::new(1.5, color);
-    let kind = key
-        .split(['.', '_', '-', '/'])
-        .rfind(|seg| !seg.is_empty())
-        .unwrap_or(key)
-        .to_ascii_lowercase();
-    match kind.as_str() {
-        "select" => {
-            let pts = vec![
-                inner.left_top(),
-                egui::pos2(inner.left() + 1.0, inner.bottom() - 2.0),
-                egui::pos2(inner.center().x, inner.center().y + 1.0),
-                egui::pos2(inner.right() - 1.0, inner.center().y),
-                inner.left_top(),
-            ];
-            painter.line(pts, stroke);
-        }
-        "route" | "track" => {
-            let pts = vec![
-                egui::pos2(inner.left(), inner.bottom()),
-                egui::pos2(inner.center().x, inner.bottom()),
-                egui::pos2(inner.right(), inner.center().y),
-                egui::pos2(inner.right(), inner.top()),
-            ];
-            painter.line(pts, stroke);
-        }
-        _ => {
-            let c = inner.center();
-            let r = inner.width().min(inner.height()) * 0.4;
-            let pts = vec![
-                egui::pos2(c.x, c.y - r),
-                egui::pos2(c.x + r, c.y),
-                egui::pos2(c.x, c.y + r),
-                egui::pos2(c.x - r, c.y),
-                egui::pos2(c.x, c.y - r),
-            ];
-            painter.line(pts, stroke);
-        }
-    }
 }
