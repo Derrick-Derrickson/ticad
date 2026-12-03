@@ -161,6 +161,10 @@ pub(crate) fn parse_file(src: &str) -> (Vec<Rule>, Layout, Vec<String>) {
                                     choices.push(atom.to_owned());
                                 } else if matches!(kind, RuleKind::ThermalSpokeCount | RuleKind::ThermalSpokeAngle) {
                                     v.opt = parse_val(atom);
+                                } else if kind == RuleKind::NeckWidth {
+                                    v.min = parse_val(atom);
+                                } else if kind == RuleKind::NeckLength {
+                                    v.max = parse_val(atom);
                                 }
                             }
                         }

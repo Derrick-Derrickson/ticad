@@ -631,9 +631,21 @@ fn new_item(kind: ItemKind, uuid: String, dim_defaults: &DimStyle) -> Option<Ite
 fn add(e: &mut Engine, kind: &str, props: &str) -> Result<String, String> {
     let kind = kind_named(kind)?;
     let uuid = new_uuid();
+    let prop_list = pairs(props)?;
     let dim_defaults = board(e)?.dim_defaults.clone();
     let mut item = new_item(kind, uuid.clone(), &dim_defaults).ok_or_else(|| format!("object.add: a {} belongs to a footprint and is not added alone", kind.name()))?;
-    for (name, text) in pairs(props)? {
+    // Apply layer-class defaults for new graphics and text before any explicit property overrides.
+    if matches!(kind, ItemKind::Graphic | ItemKind::Text) {
+        if let Some((_, layer_text)) = prop_list.iter().find(|(k, _)| *k == "Layer") {
+            set_item_prop(e, &mut item, "object.add", "Layer", layer_text)?;
+        }
+        item = match item {
+            Item::Graphic(g) => Item::Graphic(e.new_graphic_with_defaults(&uuid, g.layer).map_err(|x| x.0)?),
+            Item::Text(t) => Item::Text(e.new_text_with_defaults(&uuid, "", Point::ZERO, t.layer).map_err(|x| x.0)?),
+            other => other,
+        };
+    }
+    for (name, text) in prop_list {
         set_item_prop(e, &mut item, "object.add", name, &text)?;
     }
     e.apply(vec![Op::Add(item)]).map_err(|x| x.0)?;
@@ -649,11 +661,17 @@ fn plan_set(e: &Engine, target: &str, list: &[(&str, String)]) -> Result<Vec<Op>
         Target::Layer(name) => {
             // One new stack per command: every property of the layer is one whole-stack edit.
             let mut stack = b.stack.clone();
-            let layer = stack.layer_mut(&name).ok_or_else(|| format!("no stack layer named {name}"))?;
+            let idx = stack
+                .layers
+                .iter()
+                .position(|l| l.name == name)
+                .ok_or_else(|| format!("no stack layer named {name}"))?;
             for (prop, text) in list {
                 let ty = layer_setting_type(prop).ok_or_else(|| unknown_layer_setting(&name, prop))?;
                 let value = parse_value(e, ty, text).map_err(|m| format!("object.set: {prop}: {m}"))?;
-                layer_set(layer, prop, value)?;
+                ticad_engine::setup::symmetry::edit_layer_and_mirror(&mut stack, idx, |l| {
+                    layer_set(l, prop, value.clone())
+                })?;
             }
             Ok(vec![Op::SetBoardPart(BoardPart::Stack(Box::new(stack)))])
         }
@@ -681,7 +699,13 @@ fn set(e: &mut Engine, target: &str, props: &str) -> Result<String, String> {
     let ops = plan_set(e, target, &list)?;
     e.apply(ops).map_err(|x| x.0)?;
     let n = list.len();
-    Ok(format!("set {n} propert{} on {target}", if n == 1 { "y" } else { "ies" }))
+    let msg = format!("set {n} propert{} on {target}", if n == 1 { "y" } else { "ies" });
+    if target == "design" && list.iter().any(|(k, _)| *k == "stack.symmetric")
+        && let Some(note) = ticad_engine::setup::symmetry::symmetry_note(&board(e)?.stack)
+    {
+        return Ok(format!("{msg} ({note})"));
+    }
+    Ok(msg)
 }
 
 fn get(e: &Engine, target: &str, prop: Option<&str>) -> Result<String, String> {

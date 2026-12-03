@@ -3,6 +3,7 @@
 //! are never read or written here.
 
 pub mod history;
+pub mod journal;
 pub mod materials;
 mod pathvars;
 mod project;
@@ -10,7 +11,14 @@ mod settings;
 mod template;
 
 pub use history::{History, HistoryEntry, HistoryError, HistoryKind, HistoryLimits};
+pub use journal::{
+    AutosaveHistoryPolicy, JOURNAL_MAGIC, Journal, JournalError, JournalFile, JournalFs,
+    JournalHeader, RealJournalFs, RecordPayload, board_hash,
+};
 pub use pathvars::{PROJECT_DIR_VAR, PathVarError, PathVars, read_user_vars, vars_from_table};
 pub use project::{Project, ProjectError};
-pub use settings::{ClearancePairSetting, LayerPreset, Minimums, NetClassSetting, Settings, grid_choices, settings_from_json};
+pub use settings::{
+    ClearancePairSetting, LayerPreset, Minimums, NetClassSetting, ProDimDefaults, ProLayerClassDefaults,
+    ProTextGraphicDefaults, Settings, grid_choices, settings_from_json,
+};
 pub use template::{TemplateError, apply_rule_template, fresh_uuids, fresh_uuids_with, new_from_template, new_from_template_with, rules_target, save_template, strip_for_template, uuids_in};

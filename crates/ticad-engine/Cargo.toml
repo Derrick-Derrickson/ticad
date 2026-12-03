@@ -21,7 +21,9 @@ ticad-platform = { path = "../ticad-platform" }
 ticad-project = { path = "../ticad-project" }
 ticad-sexpr = { path = "../ticad-sexpr" }
 rayon = "1"
+serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+toml = "0.8"
 
 [dev-dependencies]
 wgpu = "30"

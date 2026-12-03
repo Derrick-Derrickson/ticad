@@ -1,10 +1,24 @@
 //! Built-in DRC checks registered in [`Registry`](crate::check::Registry).
 
+pub mod clearance;
+pub mod connectivity;
+pub mod drill;
+pub mod edge;
+pub mod holes;
 pub mod legacy;
+pub mod silk;
+pub mod width;
 
 use crate::check::Registry;
 
 /// Registers all built-in DRC checks.
 pub fn register(reg: &mut Registry) {
+    clearance::register(reg);
+    connectivity::register(reg);
+    drill::register(reg);
+    edge::register(reg);
+    holes::register(reg);
     legacy::register(reg);
+    silk::register(reg);
+    width::register(reg);
 }

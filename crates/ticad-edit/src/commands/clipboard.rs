@@ -127,6 +127,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.mcp_name = Some("edit_copy".into());
     s.example = Some("edit.copy U1".into());
     s.context = Some(ctx.clone());
+    s.acts_on_selection = true;
     s.params = vec![copy_items_param];
     r.register(s, Box::new(|e, p| reply(copy_board_text(e, p.str("items").unwrap_or("")))))?;
 
@@ -139,6 +140,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.mcp_name = Some("edit_copy_data".into());
     s.example = Some("edit.copy_data U1".into());
     s.context = Some(ctx);
+    s.acts_on_selection = true;
     s.params = vec![data_items_param];
     r.register(s, Box::new(|e, p| reply(copy_data_text(e, p.str("items").unwrap_or("")))))?;
 

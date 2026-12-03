@@ -3758,7 +3758,9 @@ dependencies = [
  "rayon",
  "serde",
  "serde_json",
+ "ticad-conn",
  "ticad-core",
+ "ticad-drc",
  "ticad-engine",
  "ticad-geom",
  "ticad-mcp",
@@ -3780,6 +3782,7 @@ dependencies = [
  "arc-swap",
  "pollster",
  "rayon",
+ "serde",
  "serde_json",
  "ticad-conn",
  "ticad-core",
@@ -3795,6 +3798,7 @@ dependencies = [
  "ticad-rules",
  "ticad-sexpr",
  "ticad-zone",
+ "toml",
  "wgpu",
 ]
 
@@ -4001,6 +4005,7 @@ dependencies = [
  "ticad-edit",
  "ticad-engine",
  "ticad-model",
+ "ticad-project",
  "ticad-render",
  "ticad-ui",
  "wgpu",

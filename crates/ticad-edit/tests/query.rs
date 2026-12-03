@@ -195,7 +195,7 @@ fn req_ui_151_query_selects_by_type_layer_net_class_property_with_boolean_logic(
         .unwrap()
         .uuid
         .clone();
-    assert_eq!(reg.selection().get().items(), std::slice::from_ref(&u1_uuid));
+    assert_eq!(reg.selection().items(), std::slice::from_ref(&u1_uuid));
 
     // `filter.query` updates the registry query filter handle.
     let reply = reg.invoke(

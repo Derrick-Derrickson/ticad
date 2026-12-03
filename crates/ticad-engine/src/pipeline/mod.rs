@@ -54,6 +54,7 @@ pub(crate) struct Changed {
     vias: HashSet<u32>,
     footprints: HashSet<u32>,
     zones: HashSet<u32>,
+    areas: HashSet<u32>,
     graphics: HashSet<u32>,
     texts: HashSet<u32>,
     barcodes: HashSet<u32>,
@@ -64,13 +65,21 @@ impl Changed {
     /// stages do not map, or is not on the board: the stages then compute in full.
     pub(crate) fn of(b: &Board, dirty: &ChangeSet) -> Option<Changed> {
         let mut c = Changed::default();
+        let mut areas = None;
         for r in dirty.added.iter().chain(&dirty.modified) {
             let u = r.uuid.as_str();
             match r.kind {
                 ItemKind::Track => c.tracks.insert(position(b.tracks.iter().map(|t| t.uuid.as_str()), u)?),
                 ItemKind::Via => c.vias.insert(position(b.vias.iter().map(|v| v.uuid.as_str()), u)?),
                 ItemKind::Footprint => c.footprints.insert(position(b.footprints.iter().map(|f| f.uuid.as_str()), u)?),
-                ItemKind::Zone => c.zones.insert(position(b.zones.iter().map(|z| z.uuid.as_str()), u)?),
+                ItemKind::Zone => {
+                    c.zones.insert(position(b.zones.iter().map(|z| z.uuid.as_str()), u)?);
+                    let area_list = areas.get_or_insert_with(|| b.areas());
+                    if let Some(ai) = position(area_list.iter().map(|a| a.uuid.as_str()), u) {
+                        c.areas.insert(ai);
+                    }
+                    true
+                }
                 ItemKind::Graphic => c.graphics.insert(position(b.graphics.iter().map(|g| g.uuid.as_str()), u)?),
                 ItemKind::Text => c.texts.insert(position(b.texts.iter().map(|t| t.uuid.as_str()), u)?),
                 ItemKind::Barcode => c.barcodes.insert(position(b.barcodes.iter().map(|k| k.uuid.as_str()), u)?),
@@ -100,7 +109,7 @@ impl Changed {
             ExtraKind::BoardGraphic(i) => self.graphics.contains(&i),
             ExtraKind::FpGraphic { fp, .. } => self.footprints.contains(&fp),
             ExtraKind::Text(i) => self.texts.contains(&i),
-            ExtraKind::Area(_) => false,
+            ExtraKind::Area(i) => self.areas.contains(&i),
         }
     }
 }

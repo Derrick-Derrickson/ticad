@@ -43,6 +43,7 @@ const CASES: &[Case] = &[
     Case { id: "board.save_template", pre: &[], line: Some("board.save_template {DIR}/templates/mine") },
     Case { id: "checkpoint.diff", pre: &["checkpoint.save before_swap", "place.move U1 x=12.5 y=30 rotation=90"], line: None },
     Case { id: "checkpoint.restore", pre: &["checkpoint.save before_swap", "place.move U1 x=12.5 y=30 rotation=90"], line: None },
+    Case { id: "component.absorb", pre: &[], line: Some("component.absorb U1 {G0UUID}") },
     Case { id: "diffpair.define", pre: &[], line: Some("diffpair.define USB /DATA-RB7 /CLOCK-RB6") },
     Case { id: "edit.delete_at", pre: &[], line: Some("edit.delete_at 110.49 121.77 layer=F.Cu") },
     Case { id: "edit.redo", pre: &["place.move U1 x=12.5 y=30 rotation=90", "edit.undo"], line: None },
@@ -50,7 +51,12 @@ const CASES: &[Case] = &[
     Case { id: "edit.undo", pre: &["place.move U1 x=12.5 y=30 rotation=90"], line: None },
     Case { id: "fab.export", pre: &[], line: Some("fab.export {DIR}/out") },
     Case { id: "grid.edit", pre: &["grid.add fine 0.1 0.2"], line: None },
+    Case { id: "grid.fast1", pre: &["grid.add fine 0.1 0.2"], line: Some("grid.fast1 fine") },
+    Case { id: "grid.fast2", pre: &["grid.add fine 0.1 0.2"], line: Some("grid.fast2 fine") },
     Case { id: "grid.move", pre: &["grid.add fine 0.1 0.2"], line: None },
+    Case { id: "grid.next", pre: &["grid.add fine 0.1 0.2"], line: Some("grid.next") },
+    Case { id: "grid.override", pre: &["grid.add fine 0.1 0.2"], line: None },
+    Case { id: "grid.prev", pre: &["grid.add fine 0.1 0.2"], line: Some("grid.prev") },
     Case { id: "grid.remove", pre: &["grid.add fine 0.1 0.2"], line: None },
     Case { id: "grid.set", pre: &["grid.add fine 0.1 0.2"], line: None },
     Case { id: "group.add", pre: &["group.create pair {U1UUID} {R3UUID}"], line: Some("group.add pair {C9UUID}") },
@@ -74,6 +80,7 @@ const CASES: &[Case] = &[
     Case { id: "region.bend_line", pre: &["region.add flex_tail flex 10,10,40,30"], line: None },
     Case { id: "route.auto", pre: &["route.begin {P0} layer=F.Cu width=0.25"], line: Some("route.auto {P1}") },
     Case { id: "route.commit", pre: &["route.begin {P0} layer=F.Cu width=0.25", "route.auto {P1}"], line: None },
+    Case { id: "route.drag", pre: &[], line: Some("route.drag {T0} 0.05,0.05 mode=ignore") },
     Case { id: "route.pick", pre: &["route.variants {P0} {P1} count=4"], line: None },
     Case { id: "route.shove", pre: &["route.begin U1.5 layer=F.Cu width=0.25"], line: Some("route.shove x=182.69 y=116.84") },
     Case { id: "route.to", pre: &["route.begin U1.5 layer=F.Cu width=0.25"], line: Some("route.to x=182.69 y=116.84") },
@@ -85,18 +92,45 @@ const CASES: &[Case] = &[
     Case { id: "rules.export", pre: &[], line: Some("rules.export {DIR}/rules.kicad_dru") },
     Case { id: "rules.import", pre: &["rules.export {DIR}/zse.kicad_dru"], line: Some("rules.import {DIR}/zse.kicad_dru replace") },
     Case { id: "ruleset.assign", pre: &["ruleset.define fine \"clearance=0.15 track_width=0.15\"", "netclass.assign * Default"], line: None },
+    Case { id: "shape.intersect", pre: &["outline.cutout rect=120,110,125,115", "select.all_on_layer Edge.Cuts"], line: Some("shape.intersect") },
+    Case { id: "shape.merge", pre: &["outline.cutout rect=120,110,125,115", "select.all_on_layer Edge.Cuts"], line: Some("shape.merge") },
+    Case { id: "shape.subtract", pre: &["outline.cutout rect=120,110,125,115", "select.all_on_layer Edge.Cuts"], line: Some("shape.subtract") },
+    Case { id: "convert.to_graphics", pre: &["select.set {Z0UUID}"], line: Some("convert.to_graphics Dwgs.User") },
+    Case { id: "convert.to_rule_area", pre: &["outline.cutout rect=120,110,125,115", "select.all_on_layer Edge.Cuts"], line: Some("convert.to_rule_area F.Cu tracks=no") },
+    Case { id: "convert.to_zone", pre: &["outline.cutout rect=120,110,125,115", "select.all_on_layer Edge.Cuts"], line: Some("convert.to_zone {NP} F.Cu") },
     Case { id: "stack.add_span", pre: &["stack.insert_layer In1.Cu copper 0.035mm 1"], line: None },
+    Case { id: "stack.load_template", pre: &["stack.save_template {DIR}/stack.toml"], line: Some("stack.load_template {DIR}/stack.toml") },
     Case { id: "stack.move_layer", pre: &["stack.insert_layer In1.Cu copper 0.035mm 1"], line: None },
     Case { id: "stack.remove_layer", pre: &["stack.insert_layer In1.Cu copper 0.035mm 1", "stack.insert_layer In2.Cu copper 0.035mm 2"], line: Some("stack.remove_layer In2.Cu") },
+    Case { id: "stack.save_template", pre: &[], line: Some("stack.save_template {DIR}/stack.toml") },
     Case { id: "variant.remove", pre: &["variant.add Production"], line: None },
     Case { id: "variant.select", pre: &["variant.add Production"], line: None },
     Case { id: "variant.set", pre: &["variant.add Production", "variant.select Production"], line: None },
+    Case { id: "view.back", pre: &["view.zoom_in"], line: None },
+    Case { id: "view.config_save", pre: &[], line: Some("view.config_save {DIR}/view_config.toml") },
+    Case { id: "view.config_load", pre: &["view.config_save {DIR}/view_config.toml"], line: Some("view.config_load {DIR}/view_config.toml") },
+    Case { id: "view.delete", pre: &["view.save parity_view"], line: Some("view.delete parity_view") },
+    Case { id: "view.forward", pre: &["view.zoom_in", "view.back"], line: None },
+    Case { id: "view.restore", pre: &["view.save parity_view"], line: Some("view.restore parity_view") },
+    Case { id: "view.save", pre: &[], line: Some("view.save parity_view") },
     Case { id: "rules.load_profile", pre: &[], line: Some("rules.load_profile {REPO}/examples/profiles/generic-class2.toml") },
     Case { id: "stack.set_material", pre: &[], line: Some("stack.set_material \"dielectric 1\" \"Generic FR-4\" {REPO}/examples/materials/generic.toml") },
     Case { id: "clearance.clear_pair", pre: &["clearance.set_pair via track 0.3mm"], line: None },
     Case { id: "matched.check", pre: &["netgroup.define bus {NP}", "matched.set bus length longest 0.5"], line: Some("matched.check bus 10.0,10.4,9.0") },
     Case { id: "matched.delete", pre: &["netgroup.define bus {NP}", "matched.set bus length longest 0.5"], line: Some("matched.delete bus") },
     Case { id: "matched.set", pre: &["netgroup.define bus {NP}"], line: Some("matched.set bus length longest 0.5") },
+    Case { id: "theme.new", pre: &[], line: Some("theme.new my-dark standard-dark") },
+    Case { id: "theme.set", pre: &["theme.new my-dark standard-dark"], line: Some(r##"theme.set my-dark background "#101820""##) },
+    Case { id: "theme.delete", pre: &["theme.new my-dark standard-dark"], line: Some("theme.delete my-dark") },
+    Case { id: "theme.export", pre: &[], line: Some("theme.export standard-dark {DIR}/theme_export.toml") },
+    Case { id: "theme.import", pre: &["theme.export standard-dark {DIR}/theme_import.toml"], line: Some("theme.import {DIR}/theme_import.toml imported-dark") },
+    Case { id: "macro.stop", pre: &["macro.record"], line: None },
+    Case { id: "macro.save", pre: &["macro.record", "select.all", "macro.stop"], line: Some("macro.save {DIR}/macro.tl") },
+    Case { id: "macro.play", pre: &["macro.record", "place.move U1 x=12.5 y=30", "macro.stop", "macro.save {DIR}/macro_play.tl", "edit.undo"], line: Some("macro.play {DIR}/macro_play.tl") },
+    Case { id: "inspect.distance", pre: &[], line: Some("inspect.distance {U1UUID} {R3UUID}") },
+    Case { id: "inspect.report", pre: &[], line: Some("inspect.report {U1UUID}") },
+    Case { id: "inspect.report_copy", pre: &[], line: Some("inspect.report_copy {U1UUID}") },
+    Case { id: "select.set", pre: &[], line: Some("select.set {U1UUID}") },
 ];
 
 /// Commands the sweep does not run, each with the reason. A command is either swept or listed here.
@@ -187,7 +221,10 @@ fn write_inputs(dir: &Path, board: &Path) -> Vec<(&'static str, String)> {
         }
     }
     let (np, pads) = by_net.into_iter().find(|(_, v)| v.len() >= 2).expect("a net with two pads");
-    vec![("{U1UUID}", uuid("U1")), ("{R3UUID}", uuid("R3")), ("{C9UUID}", uuid("C9")), ("{NP}", np), ("{P0}", pads[0].clone()), ("{P1}", pads[1].clone())]
+    let g0 = b.graphics.iter().next().map(|g| g.uuid.clone()).expect("a graphic on the sweep board");
+    let t0 = b.tracks.iter().find(|t| !t.locked && matches!(t.geom, ticad_model::TrackGeom::Segment { .. })).map(|t| t.uuid.clone()).expect("an unlocked track on the sweep board");
+    let z0 = b.zones.iter().next().map(|z| z.uuid.clone()).expect("a zone on the sweep board");
+    vec![("{U1UUID}", uuid("U1")), ("{R3UUID}", uuid("R3")), ("{C9UUID}", uuid("C9")), ("{G0UUID}", g0), ("{T0}", t0), ("{Z0UUID}", z0), ("{NP}", np), ("{P0}", pads[0].clone()), ("{P1}", pads[1].clone())]
 }
 
 /// The result of the sweep.

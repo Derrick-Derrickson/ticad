@@ -54,6 +54,106 @@ pub fn with_clearance_pairs(mut doc: Value, pairs: &[(String, String, Nm)]) -> R
     Ok(doc)
 }
 
+fn design_settings_mut(doc: &mut Value) -> Result<&mut Map<String, Value>, String> {
+    let root = doc.as_object_mut().ok_or("not a JSON object")?;
+    let board = root.entry("board").or_insert_with(|| json!({}));
+    let board = board.as_object_mut().ok_or("board is not an object")?;
+    let ds = board.entry("design_settings").or_insert_with(|| json!({}));
+    ds.as_object_mut().ok_or_else(|| "design_settings is not an object".to_owned())
+}
+
+/// `doc` with `board.design_settings.{track_widths,via_dimensions,diff_pair_dimensions}` set.
+pub fn with_predefined_sizes(mut doc: Value, sizes: &ticad_model::defaults::PredefinedSizes) -> Result<Value, String> {
+    let ds = design_settings_mut(&mut doc)?;
+    ds.insert("track_widths".into(), Value::Array(sizes.track_widths.iter().map(|w| mm_json(*w)).collect()));
+    ds.insert(
+        "via_dimensions".into(),
+        Value::Array(
+            sizes
+                .via_sizes
+                .iter()
+                .map(|v| json!({ "diameter": mm_json(v.diameter), "drill": mm_json(v.drill) }))
+                .collect(),
+        ),
+    );
+    ds.insert(
+        "diff_pair_dimensions".into(),
+        Value::Array(
+            sizes
+                .diff_pair_dimensions
+                .iter()
+                .map(|d| json!({ "width": mm_json(d.width), "gap": mm_json(d.gap), "via_gap": mm_json(d.via_gap) }))
+                .collect(),
+        ),
+    );
+    Ok(doc)
+}
+
+/// `doc` with `board.design_settings.defaults` per-layer-class fields set.
+pub fn with_text_graphic_defaults(
+    mut doc: Value,
+    d: &ticad_model::defaults::TextGraphicDefaults,
+) -> Result<Value, String> {
+    let ds = design_settings_mut(&mut doc)?;
+    let defaults = ds.entry("defaults").or_insert_with(|| json!({}));
+    let def = defaults.as_object_mut().ok_or("defaults is not an object")?;
+    let write_cls = |def: &mut Map<String, Value>, prefix: &str, c: &ticad_model::defaults::LayerClassDefaults| {
+        def.insert(format!("{prefix}_line_width"), mm_json(c.line_width));
+        def.insert(format!("{prefix}_text_size_h"), mm_json(c.text_size.1));
+        def.insert(format!("{prefix}_text_size_v"), mm_json(c.text_size.0));
+        def.insert(format!("{prefix}_text_thickness"), mm_json(c.text_thickness));
+        def.insert(format!("{prefix}_text_italic"), json!(c.italic));
+        def.insert(format!("{prefix}_text_upright"), json!(c.keep_upright));
+    };
+    write_cls(def, "copper", &d.copper);
+    write_cls(def, "silk", &d.silk);
+    write_cls(def, "fab", &d.fab);
+    write_cls(def, "other", &d.other);
+    def.insert("courtyard_line_width".into(), mm_json(d.courtyard_line_width));
+    def.insert("board_outline_line_width".into(), mm_json(d.board_outline_line_width));
+    Ok(doc)
+}
+
+/// `doc` with `board.design_settings.defaults` dimension fields set.
+pub fn with_dim_defaults(mut doc: Value, d: &ticad_model::annot::DimStyle) -> Result<Value, String> {
+    let ds = design_settings_mut(&mut doc)?;
+    let defaults = ds.entry("defaults").or_insert_with(|| json!({}));
+    let def = defaults.as_object_mut().ok_or("defaults is not an object")?;
+    match d.unit {
+        ticad_model::numeric::LengthUnit::In => {
+            def.insert("dimension_units".into(), json!(0));
+        }
+        ticad_model::numeric::LengthUnit::Mil => {
+            def.insert("dimension_units".into(), json!(1));
+        }
+        ticad_model::numeric::LengthUnit::Mm => {
+            def.insert("dimension_units".into(), json!(2));
+        }
+        // KiCad's dimension_units=3 is AUTOMATIC; micrometres has no KiCad code.
+        ticad_model::numeric::LengthUnit::Um => {
+            def.remove("dimension_units");
+        }
+    }
+    match d.precision {
+        // KiCad values 6..=9 are variable-precision modes; plain decimal counts max at 5.
+        Some(p) if p <= 5 => {
+            def.insert("dimension_precision".into(), json!(p));
+        }
+        None | Some(_) => {
+            def.remove("dimension_precision");
+        }
+    }
+    let dims = def.entry("dimensions").or_insert_with(|| json!({}));
+    let dims = dims.as_object_mut().ok_or("dimensions is not an object")?;
+    dims.insert("arrow_length".into(), json!(d.arrow_size));
+    dims.insert("extension_offset".into(), json!(d.ext_offset));
+    dims.insert(
+        "keep_text_aligned".into(),
+        json!(d.text_orientation == ticad_model::annot::TextOrientation::Aligned),
+    );
+    Ok(doc)
+}
+
 /// `doc` with its netclass content set to `state`. Classes are matched by name; patterns and
 /// assignments that are still in the state keep their entry, and new ones go at the end.
 pub fn with_netclasses(mut doc: Value, classes: &[NetClass], net_to_class: &HashMap<String, Vec<usize>>) -> Result<Value, String> {

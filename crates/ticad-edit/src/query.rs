@@ -7,7 +7,6 @@
 use crate::params::{ParamSpec, ParamType};
 use crate::props;
 use crate::registry::{CommandSpec, Registry};
-use crate::selection::Selection;
 use rayon::prelude::*;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -26,24 +25,6 @@ const CHUNK_SIZE: usize = 512;
 
 /// Parse error with what failed and where (character position) in the query string (UIG-114).
 pub type QueryError = ScopeError;
-
-/// Shared, switchable handle to the editor selection updated by `select.query`.
-#[derive(Clone, Debug, Default)]
-pub struct SelectionHandle(Arc<Mutex<Selection>>);
-
-impl SelectionHandle {
-    pub fn get(&self) -> Selection {
-        self.0.lock().unwrap().clone()
-    }
-
-    pub fn replace(&self, uuids: Vec<String>) -> bool {
-        self.0.lock().unwrap().replace(uuids)
-    }
-
-    pub fn with<R>(&self, f: impl FnOnce(&mut Selection) -> R) -> R {
-        f(&mut self.0.lock().unwrap())
-    }
-}
 
 /// Active query filter state produced by `filter.query`.
 #[derive(Clone, Debug, PartialEq, Eq)]
