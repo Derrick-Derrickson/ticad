@@ -92,6 +92,8 @@ pub(crate) struct ViewShared {
     pub(crate) rev: u64,
     pub(crate) history: ViewHistory,
     pub(crate) named_views: NamedViews,
+    pub(crate) status_message: Option<String>,
+    pub(crate) zoom_rect_active: bool,
 }
 
 impl Default for ViewShared {
@@ -103,6 +105,8 @@ impl Default for ViewShared {
             rev: 0,
             history: ViewHistory::default(),
             named_views: NamedViews::default(),
+            status_message: None,
+            zoom_rect_active: false,
         }
     }
 }
