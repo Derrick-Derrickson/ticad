@@ -163,6 +163,7 @@ prefs.get
 prefs.import
 prefs.reset
 prefs.set
+profile.save
 profile.switch
 edit.copy
 edit.copy_data

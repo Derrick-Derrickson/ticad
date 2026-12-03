@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use ticad_edit::appearance::Color;
 use ticad_edit::canvas_theme::CanvasTheme;
-use ticad_edit::keymap::{Context, KeyEvent, KeySequence, Resolve};
+use ticad_edit::keymap::{Context, Key, KeyEvent, KeySequence, Modifiers, Resolve};
 use ticad_edit::prefs::{PrefType, PrefValue, Schema, SettingDef};
 use ticad_edit::prefs_profiles::{LayoutProfile, Profile};
 use ticad_edit::theme::ThemePreference;
@@ -220,9 +220,13 @@ bind canvas "Z" "nonexistent.future_cmd"
     assert!(!reexport_text.contains("C:\\\\Users\\\\alice"), "source Windows path must not survive");
     assert!(!reexport_text.contains("/opt/alice"), "source Unix path must not survive");
 
-    // Fixture 2: newer schema version (v99) with an incompatible type and a new unknown section.
+    // Fixture 2: newer archive_version (v99) and schema_version (v99) with an incompatible type,
+    // a new unknown [prefs.v99_feature] key, and an unknown top-level [plugins] section.
     let newer_fixture = r#"
-archive_version = 1
+archive_version = 99
+
+[plugins]
+my_plugin = true
 
 [prefs]
 schema_version = 99
@@ -249,6 +253,16 @@ mode = "quantum"
     assert!(
         reply2.text.contains("skipped") || reply2.text.contains("autosave_secs"),
         "expected skipped report for incompatible key, got: {}",
+        reply2.text
+    );
+    assert!(
+        reply2.text.contains("archive_version 99"),
+        "expected newer archive_version to be reported, got: {}",
+        reply2.text
+    );
+    assert!(
+        reply2.text.contains("plugins"),
+        "expected unknown top-level [plugins] section in skipped report, got: {}",
         reply2.text
     );
 
@@ -368,4 +382,107 @@ fn req_ui_219_switch_profile_at_run_time() {
     let history_after = reg.invoke(&mut engine, "history.list", Params::new()).text;
     assert_eq!(history_after, history_before, "switching profile must not push an undo commit");
     let _ = CanvasTheme::standard_light();
+}
+
+#[test]
+fn profile_switch_default_preserves_layer_hotkeys_and_builtin_shortcuts() {
+    let reg = ticad_edit::commands::registry();
+    let mut engine = Engine::new();
+
+    // Verify default layer hotkey resolves before switching.
+    {
+        let km_h = reg.keymap();
+        let mut km = km_h.lock();
+        assert_eq!(
+            km.resolve(KeyEvent::new(Key::PageUp, Modifiers::NONE), Context::Canvas),
+            Resolve::Command("layer.set F.Cu")
+        );
+    }
+
+    // Switch to built-in "default" profile: must keep default layer hotkeys and built-in shortcuts.
+    let r_def = reg.invoke(&mut engine, "profile.switch", Params::new().text("name", "default"));
+    assert!(!r_def.is_error, "profile.switch default failed: {}", r_def.text);
+    {
+        let km_h = reg.keymap();
+        let mut km = km_h.lock();
+        assert_eq!(
+            km.resolve(KeyEvent::new(Key::PageUp, Modifiers::NONE), Context::Canvas),
+            Resolve::Command("layer.set F.Cu")
+        );
+        assert_eq!(
+            km.resolve(KeyEvent::char('u'), Context::Canvas),
+            Resolve::Command("view.toggle_units")
+        );
+    }
+
+    // Switch to built-in "routing" profile: keeps default layer hotkeys and adds routing shortcuts.
+    let r_rt = reg.invoke(&mut engine, "profile.switch", Params::new().text("name", "routing"));
+    assert!(!r_rt.is_error, "profile.switch routing failed: {}", r_rt.text);
+    {
+        let km_h = reg.keymap();
+        let mut km = km_h.lock();
+        assert_eq!(
+            km.resolve(KeyEvent::new(Key::PageUp, Modifiers::NONE), Context::Canvas),
+            Resolve::Command("layer.set F.Cu")
+        );
+        assert_eq!(
+            km.resolve(KeyEvent::char('x'), Context::Canvas),
+            Resolve::Command("route.begin")
+        );
+    }
+
+    // Switch back to "default": routing-only shortcut 'x' is gone, default layer hotkey remains.
+    let r_back = reg.invoke(&mut engine, "profile.switch", Params::new().text("name", "default"));
+    assert!(!r_back.is_error, "profile.switch default failed: {}", r_back.text);
+    {
+        let km_h = reg.keymap();
+        let mut km = km_h.lock();
+        assert_eq!(
+            km.resolve(KeyEvent::new(Key::PageUp, Modifiers::NONE), Context::Canvas),
+            Resolve::Command("layer.set F.Cu")
+        );
+        assert_eq!(km.resolve(KeyEvent::char('x'), Context::Canvas), Resolve::Nothing);
+    }
+}
+
+#[test]
+fn profile_save_captures_and_restores_current_state() {
+    let reg = ticad_edit::commands::registry();
+    let mut engine = Engine::new();
+
+    reg.theme().set(ThemePreference::Dark);
+    reg.appearance().set_theme_name("standard-dark");
+    {
+        let km_h = reg.keymap();
+        let mut km = km_h.lock();
+        km.bind(Context::Canvas, KeySequence::parse("Q").unwrap(), "view.toggle_units")
+            .unwrap();
+    }
+
+    let r_save = reg.invoke(&mut engine, "profile.save", Params::new().text("name", "custom-work"));
+    assert!(!r_save.is_error, "profile.save failed: {}", r_save.text);
+    assert_eq!(reg.profiles().active_name().as_deref(), Some("custom-work"));
+
+    // Switch away to review (light theme, no Q binding).
+    let r_rev = reg.invoke(&mut engine, "profile.switch", Params::new().text("name", "review"));
+    assert!(!r_rev.is_error, "profile.switch review failed: {}", r_rev.text);
+    assert_eq!(reg.theme().get(), ThemePreference::Light);
+
+    // Switch back to custom-work and verify state is restored.
+    let r_rest = reg.invoke(&mut engine, "profile.switch", Params::new().text("name", "custom-work"));
+    assert!(!r_rest.is_error, "profile.switch custom-work failed: {}", r_rest.text);
+    assert_eq!(reg.theme().get(), ThemePreference::Dark);
+    assert_eq!(reg.appearance().theme_name(), "standard-dark");
+    {
+        let km_h = reg.keymap();
+        let mut km = km_h.lock();
+        assert_eq!(
+            km.resolve(KeyEvent::char('q'), Context::Canvas),
+            Resolve::Command("view.toggle_units")
+        );
+        assert_eq!(
+            km.resolve(KeyEvent::new(Key::PageUp, Modifiers::NONE), Context::Canvas),
+            Resolve::Command("layer.set F.Cu")
+        );
+    }
 }

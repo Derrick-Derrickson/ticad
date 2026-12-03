@@ -319,7 +319,7 @@ impl ThemeStore {
         let text = std::fs::read_to_string(path)
             .map_err(|e| format!("read '{}': {e}", path.display()))?;
         self.import_from_str(&text, name_override)
-            .map_err(|e| format!("{} '{}': {e}", path.display(), e))
+            .map_err(|e| format!("import theme '{}': {e}", path.display()))
     }
 }
 

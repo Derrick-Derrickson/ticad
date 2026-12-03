@@ -1,5 +1,5 @@
 //! Preferences export, import (cross-machine / cross-version), and named preference profiles
-//! (`prefs.export`, `prefs.import`, `profile.switch`; ARCH_UI_012, REQ_UI_217, REQ_UI_218, REQ_UI_219).
+//! (`prefs.export`, `prefs.import`, `profile.switch`, `profile.save`; ARCH_UI_012, REQ_UI_217, REQ_UI_218, REQ_UI_219).
 
 use crate::appearance::AppearanceHandle;
 use crate::canvas_theme_edit::ThemeStoreHandle;
@@ -116,6 +116,13 @@ impl Default for ProfileStore {
     }
 }
 
+fn builtin_bindings(pairs: &[(&str, &str)]) -> Vec<(Context, KeySequence, String)> {
+    pairs
+        .iter()
+        .filter_map(|(seq, cmd)| KeySequence::parse(seq).ok().map(|s| (Context::Canvas, s, (*cmd).to_owned())))
+        .collect()
+}
+
 impl ProfileStore {
     pub fn new() -> Self {
         let mut store = Self {
@@ -129,7 +136,11 @@ impl ProfileStore {
                 panels: BTreeMap::new(),
             },
             keymap_preset: "ticad".into(),
-            bindings: Vec::new(),
+            bindings: builtin_bindings(&[
+                ("U", "view.toggle_units"),
+                ("Ctrl+Z", "edit.undo"),
+                ("Ctrl+Y", "edit.redo"),
+            ]),
             ui_theme: ThemePreference::System,
             canvas_theme: "standard-dark".into(),
         });
@@ -140,7 +151,14 @@ impl ProfileStore {
                 panels: BTreeMap::new(),
             },
             keymap_preset: "ticad".into(),
-            bindings: Vec::new(),
+            bindings: builtin_bindings(&[
+                ("X", "route.begin"),
+                ("B", "route.via"),
+                ("S", "route.shove"),
+                ("F", "route.finish"),
+                ("G", "grid.next"),
+                ("A", "snap.angle_cycle"),
+            ]),
             ui_theme: ThemePreference::Dark,
             canvas_theme: "standard-dark".into(),
         });
@@ -151,7 +169,13 @@ impl ProfileStore {
                 panels: BTreeMap::new(),
             },
             keymap_preset: "ticad".into(),
-            bindings: Vec::new(),
+            bindings: builtin_bindings(&[
+                ("I", "board.info"),
+                ("D", "check.drc"),
+                ("M", "inspect.distance"),
+                ("F", "view.fill"),
+                ("U", "view.toggle_units"),
+            ]),
             ui_theme: ThemePreference::Light,
             canvas_theme: "standard-light".into(),
         });
@@ -233,11 +257,58 @@ impl ProfileStoreHandle {
         workspace.apply_layout(&profile.layout.preset, &profile.layout.panels);
         {
             let mut km = keymap.lock();
-            *km = Keymap::with_preset(profile.keymap_preset.clone(), profile.bindings.clone());
+            let base: Vec<(Context, KeySequence, String)> = km
+                .preset_bindings()
+                .map(|(ctx, seq, cmd)| (ctx, seq, cmd.to_owned()))
+                .collect();
+            let mut next = Keymap::with_preset(profile.keymap_preset.clone(), base);
+            for (ctx, seq, cmd) in &profile.bindings {
+                let _ = next.rebind(*ctx, *seq, cmd.clone());
+            }
+            *km = next;
         }
         theme.set(profile.ui_theme);
         appearance.set_theme_name(&profile.canvas_theme);
 
+        Ok(profile)
+    }
+
+    /// Capture the current layout, keymap, and colours into a named profile and make it active.
+    pub fn save_current(
+        &self,
+        name: &str,
+        workspace: &WorkspaceHandle,
+        keymap: &KeymapHandle,
+        theme: &ThemeHandle,
+        appearance: &AppearanceHandle,
+    ) -> Result<Profile, String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("profile.save: profile name must not be empty".into());
+        }
+        let (keymap_preset, bindings) = {
+            let km = keymap.lock();
+            let preset = km.preset_name().to_owned();
+            let bindings = km
+                .override_bindings()
+                .map(|(ctx, seq, cmd)| (ctx, seq, cmd.to_owned()))
+                .collect();
+            (preset, bindings)
+        };
+        let profile = Profile {
+            name: name.to_owned(),
+            layout: LayoutProfile {
+                preset: workspace.active_layout().unwrap_or_else(|| "default".into()),
+                panels: workspace.panel_visibility(),
+            },
+            keymap_preset,
+            bindings,
+            ui_theme: theme.get(),
+            canvas_theme: appearance.theme_name(),
+        };
+        let mut store = self.0.lock().unwrap();
+        store.define(profile.clone())?;
+        store.active = Some(name.to_owned());
         Ok(profile)
     }
 }
@@ -352,6 +423,28 @@ pub fn import_archive(
         toml::from_str(&text).map_err(|e| format!("prefs.import: parse '{}': {e}", path.display()))?;
     let mut report = ArchiveImportReport::default();
 
+    if let Some(ver_val) = root.remove("archive_version") {
+        match ver_val.as_integer() {
+            Some(v) if v > ARCHIVE_VERSION as i64 => {
+                report.skipped.push(format!(
+                    "archive_version {v} is newer than supported v{ARCHIVE_VERSION}; unknown top-level sections will be skipped"
+                ));
+            }
+            Some(v) if v < 0 => {
+                report
+                    .skipped
+                    .push(format!("archive_version {v}: invalid negative version"));
+            }
+            Some(_) => {}
+            None => {
+                report
+                    .skipped
+                    .push("archive_version: expected integer".into());
+            }
+        }
+    }
+    let _ = root.remove("active_profile");
+
     if let Some(toml::Value::String(ui_t)) = root.remove("ui_theme") {
         match ThemePreference::parse(&ui_t) {
             Some(pref) => theme.set(pref),
@@ -432,10 +525,16 @@ pub fn import_archive(
         }
     }
 
+    for key in root.keys() {
+        report
+            .skipped
+            .push(format!("top-level section '{key}': unknown archive section"));
+    }
+
     Ok(report)
 }
 
-/// Register `prefs.export`, `prefs.import`, and `profile.switch` in the command registry.
+/// Register `prefs.export`, `prefs.import`, `profile.switch`, and `profile.save` in the command registry.
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let prefs_exp = r.prefs();
     let km_exp = r.keymap();
@@ -556,6 +655,39 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             let name = p.str("name").unwrap_or_default();
             match prof_sw.switch(name, &ws_sw, &km_sw, &th_sw, &app_sw) {
                 Ok(profile) => Reply::text(format!("switched to profile '{}'", profile.name)),
+                Err(e) => Reply::error(e),
+            }
+        }),
+    )?;
+
+    let prof_sv = r.profiles();
+    let ws_sv = r.workspace();
+    let km_sv = r.keymap();
+    let th_sv = r.theme();
+    let app_sv = r.appearance();
+
+    let mut save_cmd = CommandSpec::new("profile.save", "Save preference profile");
+    save_cmd.description =
+        "Save the current layout, shortcuts and colours as a named preference profile.".into();
+    save_cmd.keywords = vec![
+        "profile".into(),
+        "save".into(),
+        "layout".into(),
+        "keymap".into(),
+        "theme".into(),
+    ];
+    save_cmd.menu = Some("View/Profiles/Save".into());
+    save_cmd.example = Some("profile.save name=my-routing".into());
+    save_cmd.read_only = true;
+    save_cmd.params = vec![
+        ParamSpec::required("name", ParamType::Text).doc("Name of the profile to save."),
+    ];
+    r.register(
+        save_cmd,
+        Box::new(move |_, p| {
+            let name = p.str("name").unwrap_or_default();
+            match prof_sv.save_current(name, &ws_sv, &km_sv, &th_sv, &app_sv) {
+                Ok(profile) => Reply::text(format!("saved profile '{}'", profile.name)),
                 Err(e) => Reply::error(e),
             }
         }),
