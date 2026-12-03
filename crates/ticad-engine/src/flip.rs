@@ -10,9 +10,9 @@ use ticad_model::board::{Board, Graphic, GraphicGeom, PadShape, Shape, TrackGeom
 use ticad_model::item::{Item, ItemKind};
 use ticad_model::layer::{LayerId, LayerSet};
 use ticad_model::layerdefs::LayerPairs;
-use ticad_model::units::Point;
+use ticad_model::units::{Point, Rect};
 
-use crate::transform::{collect_targets, find_target, item_bbox};
+use crate::transform::{collect_targets, find_target};
 use crate::EngineError;
 
 /// Parse a flip axis string (`x` / `top-bottom` / `tb`, or `y` / `left-right` / `lr`).
@@ -94,17 +94,30 @@ fn flip_pad_shape(shape: &mut PadShape, axis: FlipAxis, sum: Point, pairs: &Laye
     }
 }
 
-fn flip_one(b: &Board, kind: ItemKind, uuid: &str, axis: FlipAxis) -> Op {
+fn flip_one(
+    b: &Board,
+    kind: ItemKind,
+    uuid: &str,
+    axis: FlipAxis,
+    sum: Point,
+    ops: &mut Vec<Op>,
+) {
     let pairs = &b.layer_pairs;
-    let bbox = item_bbox(b, kind, uuid);
-    let sum = Point::new(bbox.min.x + bbox.max.x, bbox.min.y + bbox.max.y);
 
     match kind {
         ItemKind::Footprint => {
             let f = &b.footprints[b.footprints.by_uuid(uuid).unwrap()];
-            Op::FlipFootprint {
+            ops.push(Op::FlipFootprint {
                 reference: f.reference.clone(),
                 axis,
+            });
+            let new_pos = mirror_sum(f.pos, axis, sum);
+            if new_pos != f.pos {
+                ops.push(Op::PlaceFootprint {
+                    reference: f.reference.clone(),
+                    pos: new_pos,
+                    angle: axis.angle(f.angle),
+                });
             }
         }
         ItemKind::Track => {
@@ -121,16 +134,17 @@ fn flip_one(b: &Board, kind: ItemKind, uuid: &str, axis: FlipAxis) -> Op {
                     *end = mirror_sum(*end, axis, sum);
                 }
             }
-            Op::Replace(Item::Track(t))
+            ops.push(Op::Replace(Item::Track(t)));
         }
         ItemKind::Via => {
             let mut v = b.vias[b.vias.by_uuid(uuid).unwrap()].clone();
-            let vsum = Point::new(2 * v.pos.x, 2 * v.pos.y);
-            v.layers = (pairs.partner(v.layers.0), pairs.partner(v.layers.1));
+            v.pos = mirror_sum(v.pos, axis, sum);
+            // Via layers are stored in (top, bottom) order; flipping reverses which side is top.
+            v.layers = (pairs.partner(v.layers.1), pairs.partner(v.layers.0));
             v.unused.zone_connections = flip_layer_set(pairs, v.unused.zone_connections);
             for (l, shape) in &mut v.padstack.layers {
                 *l = pairs.partner(*l);
-                flip_pad_shape(&mut shape.shape, axis, vsum, pairs);
+                flip_pad_shape(&mut shape.shape, axis, sum, pairs);
             }
             for (l, extra) in &mut v.padstack.extra {
                 *l = pairs.partner(*l);
@@ -142,10 +156,10 @@ fn flip_one(b: &Board, kind: ItemKind, uuid: &str, axis: FlipAxis) -> Op {
                 .into_iter()
                 .flatten()
                 {
-                    flip_pad_shape(&mut s.shape, axis, vsum, pairs);
+                    flip_pad_shape(&mut s.shape, axis, sum, pairs);
                 }
             }
-            Op::Replace(Item::Via(v))
+            ops.push(Op::Replace(Item::Via(v)));
         }
         ItemKind::Zone => {
             let mut z = b.zones.iter().find(|z| z.uuid == uuid).unwrap().clone();
@@ -164,22 +178,23 @@ fn flip_one(b: &Board, kind: ItemKind, uuid: &str, axis: FlipAxis) -> Op {
                 })
                 .collect();
             z.fills = Arc::new(new_fills);
-            Op::Replace(Item::Zone(z))
+            ops.push(Op::Replace(Item::Zone(z)));
         }
         ItemKind::Graphic => {
             let mut g = b.graphics.iter().find(|g| g.uuid == uuid).unwrap().clone();
             flip_graphic_in_place(&mut g, axis, sum, pairs);
-            Op::Replace(Item::Graphic(g))
+            ops.push(Op::Replace(Item::Graphic(g)));
         }
         ItemKind::Text => {
             let mut t = b.texts.iter().find(|t| t.uuid == uuid).unwrap().clone();
             let paired = pairs.partner(t.layer) != t.layer;
+            t.at = mirror_sum(t.at, axis, sum);
             t.angle = axis.text_angle(t.angle);
             t.layer = pairs.partner(t.layer);
             if paired {
                 t.style.mirrored = !t.style.mirrored;
             }
-            Op::Replace(Item::Text(t))
+            ops.push(Op::Replace(Item::Text(t)));
         }
         ItemKind::Dimension => {
             let mut d = b.dimensions.iter().find(|d| d.uuid == uuid).unwrap().clone();
@@ -187,7 +202,7 @@ fn flip_one(b: &Board, kind: ItemKind, uuid: &str, axis: FlipAxis) -> Op {
             d.last[0] = mirror_sum(d.last[0], axis, sum);
             d.last[1] = mirror_sum(d.last[1], axis, sum);
             d.last_c = mirror_sum(d.last_c, axis, sum);
-            Op::Replace(Item::Dimension(d))
+            ops.push(Op::Replace(Item::Dimension(d)));
         }
         ItemKind::Leader => {
             let mut l = b.leaders.iter().find(|l| l.uuid == uuid).unwrap().clone();
@@ -199,28 +214,134 @@ fn flip_one(b: &Board, kind: ItemKind, uuid: &str, axis: FlipAxis) -> Op {
                 l.callout.style.mirrored = !l.callout.style.mirrored;
             }
             l.last = mirror_sum(l.last, axis, sum);
-            Op::Replace(Item::Leader(l))
+            ops.push(Op::Replace(Item::Leader(l)));
         }
         ItemKind::Table => {
             let mut t = b.tables.iter().find(|t| t.uuid == uuid).unwrap().clone();
+            let w: i64 = t.column_widths.iter().sum();
+            let h: i64 = t.row_heights.iter().sum();
+            let br = mirror_sum(t.at + Point::new(w, h), axis, sum);
+            let tl = mirror_sum(t.at, axis, sum);
+            t.at = Point::new(tl.x.min(br.x), tl.y.min(br.y));
             t.layer = pairs.partner(t.layer);
-            Op::Replace(Item::Table(t))
+            ops.push(Op::Replace(Item::Table(t)));
         }
         ItemKind::Barcode => {
             let mut bc = b.barcodes.iter().find(|bc| bc.uuid == uuid).unwrap().clone();
+            bc.at = mirror_sum(bc.at, axis, sum);
             bc.layer = pairs.partner(bc.layer);
             bc.angle = axis.angle(bc.angle);
-            Op::Replace(Item::Barcode(bc))
+            ops.push(Op::Replace(Item::Barcode(bc)));
         }
         ItemKind::Region => {
             let mut r = b.regions.iter().find(|r| r.uuid == uuid).unwrap().clone();
             for p in &mut r.outline {
                 *p = mirror_sum(*p, axis, sum);
             }
-            Op::Replace(Item::Region(r))
+            ops.push(Op::Replace(Item::Region(r)));
         }
         _ => unreachable!("collect_targets filters non-movable kinds"),
     }
+}
+
+fn add_graphic_points(r: &mut Rect, g: &Graphic) {
+    match &g.geom {
+        GraphicGeom::Simple(Shape::Segment { a, b }) | GraphicGeom::Simple(Shape::Rect { a, b }) => {
+            r.add_point(*a);
+            r.add_point(*b);
+        }
+        GraphicGeom::Simple(Shape::Arc { start, mid, end }) => {
+            r.add_point(*start);
+            r.add_point(*mid);
+            r.add_point(*end);
+        }
+        GraphicGeom::Simple(Shape::Circle { center, .. }) => {
+            r.add_point(*center);
+        }
+        GraphicGeom::Poly(pts) => {
+            for p in pts {
+                r.add_point(*p);
+            }
+        }
+        GraphicGeom::Text { item, .. } => {
+            r.add_point(item.at);
+        }
+    }
+}
+
+/// Bounding box built strictly from exact stored integer points so that mirroring twice
+/// produces the exact same `min + max` sum with zero floating-point drift.
+fn exact_item_bbox(b: &Board, kind: ItemKind, uuid: &str) -> Rect {
+    let mut r = Rect::EMPTY;
+    match kind {
+        ItemKind::Footprint => {
+            let f = &b.footprints[b.footprints.by_uuid(uuid).unwrap()];
+            r.add_point(f.pos);
+            for p in &f.pads {
+                r.add_point(p.pos);
+            }
+            for g in &f.graphics {
+                add_graphic_points(&mut r, g);
+            }
+        }
+        ItemKind::Track => match &b.tracks[b.tracks.by_uuid(uuid).unwrap()].geom {
+            TrackGeom::Segment { a, b } => {
+                r.add_point(*a);
+                r.add_point(*b);
+            }
+            TrackGeom::Arc { start, mid, end } => {
+                r.add_point(*start);
+                r.add_point(*mid);
+                r.add_point(*end);
+            }
+        },
+        ItemKind::Via => {
+            r.add_point(b.vias[b.vias.by_uuid(uuid).unwrap()].pos);
+        }
+        ItemKind::Zone => {
+            let z = b.zones.iter().find(|z| z.uuid == uuid).unwrap();
+            for ring in &z.outline {
+                for &p in ring {
+                    r.add_point(p);
+                }
+            }
+        }
+        ItemKind::Graphic => {
+            add_graphic_points(&mut r, b.graphics.iter().find(|g| g.uuid == uuid).unwrap());
+        }
+        ItemKind::Text => {
+            r.add_point(b.texts.iter().find(|t| t.uuid == uuid).unwrap().at);
+        }
+        ItemKind::Dimension => {
+            let d = b.dimensions.iter().find(|d| d.uuid == uuid).unwrap();
+            r.add_point(d.last[0]);
+            r.add_point(d.last[1]);
+            r.add_point(d.last_c);
+        }
+        ItemKind::Leader => {
+            let l = b.leaders.iter().find(|l| l.uuid == uuid).unwrap();
+            r.add_point(l.callout.at);
+            r.add_point(l.last);
+        }
+        ItemKind::Table => {
+            let t = b.tables.iter().find(|t| t.uuid == uuid).unwrap();
+            let w: i64 = t.column_widths.iter().sum();
+            let h: i64 = t.row_heights.iter().sum();
+            r.add_point(t.at);
+            r.add_point(t.at + Point::new(w, h));
+        }
+        ItemKind::Barcode => {
+            r.add_point(b.barcodes.iter().find(|bc| bc.uuid == uuid).unwrap().at);
+        }
+        ItemKind::Region => {
+            let reg = b.regions.iter().find(|r| r.uuid == uuid).unwrap();
+            for &p in &reg.outline {
+                r.add_point(p);
+            }
+        }
+        _ => {}
+    }
+    r
 }
 
 /// Build operations for one commit to flip `selection` (UUIDs) to the opposite board side,
@@ -232,10 +353,21 @@ pub fn flip_items(
 ) -> Result<Vec<Op>, EngineError> {
     let b = &snapshot.board;
     let targets = collect_targets(b, selection)?;
-    Ok(targets
-        .iter()
-        .map(|(kind, uuid)| flip_one(b, *kind, uuid, axis))
-        .collect())
+    let sum = if targets.len() == 1 && targets[0].0 == ItemKind::Footprint {
+        let f = &b.footprints[b.footprints.by_uuid(&targets[0].1).unwrap()];
+        Point::new(2 * f.pos.x, 2 * f.pos.y)
+    } else {
+        let mut sel_bbox = Rect::EMPTY;
+        for (kind, uuid) in &targets {
+            sel_bbox = sel_bbox.union(&exact_item_bbox(b, *kind, uuid));
+        }
+        Point::new(sel_bbox.min.x + sel_bbox.max.x, sel_bbox.min.y + sel_bbox.max.y)
+    };
+    let mut ops = Vec::with_capacity(targets.len());
+    for (kind, uuid) in &targets {
+        flip_one(b, *kind, uuid, axis, sum, &mut ops);
+    }
+    Ok(ops)
 }
 
 /// Build operations for one commit to swap the positions, orientations, and sides of exactly
