@@ -90,6 +90,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
 
     {
         let fs = find_state.clone();
+        let vw = view.clone();
         let mut s = CommandSpec::new("find.text", "Find text");
         s.description =
             "Find text in footprint references, values, fields, and free text.".into();
@@ -125,6 +126,13 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                         for (i, m) in matches.iter().enumerate() {
                             let _ = writeln!(out, "[{}/{}] {}", i + 1, matches.len(), m.format_line());
                         }
+                    }
+                    if let Some(first) = matches.first() {
+                        vw.update(|v, _, _| {
+                            let mut next = v.clone();
+                            next.center = first.position;
+                            next
+                        });
                     }
                     fs.set_search(pattern.to_owned(), scope, matches);
                     Ok(out.trim_end().to_owned())
@@ -347,6 +355,7 @@ mod tests {
         (dir, e, reg)
     }
 
+    // req: REQ_UI_164
     #[test]
     fn find_next_previous_center_view_without_commit() {
         let (_dir, mut e, reg) = setup("nav");
@@ -360,10 +369,24 @@ mod tests {
         assert!(!r.is_error, "{}", r.text);
         assert!(r.text.contains("10k_TAG"));
         assert!(r.text.contains("22k_TAG"));
+        // Initial search centres on match 1.
+        assert_eq!(reg.view().state().center, Point::mm(10.0, 20.0));
 
         let r_next = reg.invoke(&mut e, "find.next", Params::new());
         assert!(!r_next.is_error, "{}", r_next.text);
         assert!(r_next.text.starts_with("[2/2]"));
+        assert_eq!(reg.view().state().center, Point::mm(40.0, 50.0));
+
+        // Wrap-around forward to [1/2].
+        let r_wrap_next = reg.invoke(&mut e, "find.next", Params::new());
+        assert!(!r_wrap_next.is_error, "{}", r_wrap_next.text);
+        assert!(r_wrap_next.text.starts_with("[1/2]"));
+        assert_eq!(reg.view().state().center, Point::mm(10.0, 20.0));
+
+        // Wrap-around backward to [2/2].
+        let r_wrap_prev = reg.invoke(&mut e, "find.previous", Params::new());
+        assert!(!r_wrap_prev.is_error, "{}", r_wrap_prev.text);
+        assert!(r_wrap_prev.text.starts_with("[2/2]"));
         assert_eq!(reg.view().state().center, Point::mm(40.0, 50.0));
 
         let r_prev = reg.invoke(&mut e, "find.previous", Params::new());

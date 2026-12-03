@@ -255,3 +255,48 @@ fn replace_all_is_one_undo_step() {
     e.redo().unwrap();
     assert_eq!(e.s().unwrap().to_kicad_string(), after);
 }
+
+#[test]
+fn replace_all_allows_unrelated_existing_duplicate_references() {
+    let (_dir, mut e) = new_engine("dup_unrelated");
+    with_uuid_sequence((0x7432_3433_3400_0200, 0), || {
+        let logo1 = make_footprint("REF**", "Logo1", 1.0, 1.0, vec![]);
+        let logo2 = make_footprint("REF**", "Logo2", 2.0, 2.0, vec![]);
+        let mh1 = make_footprint("", "MH", 3.0, 3.0, vec![]);
+        let mh2 = make_footprint("", "MH", 4.0, 4.0, vec![]);
+        let r1 = make_footprint("R1_OLD", "10k", 10.0, 10.0, vec![]);
+        let r2 = make_footprint("R2_OLD", "22k", 20.0, 20.0, vec![]);
+        e.apply(vec![
+            Op::Add(Item::Footprint(logo1)),
+            Op::Add(Item::Footprint(logo2)),
+            Op::Add(Item::Footprint(mh1)),
+            Op::Add(Item::Footprint(mh2)),
+            Op::Add(Item::Footprint(r1)),
+            Op::Add(Item::Footprint(r2)),
+        ])
+        .unwrap();
+    });
+
+    let snap = e.snapshot().unwrap();
+    let outcome = replace_all(&snap, "_OLD", FindScope::Refs, "_NEW").unwrap();
+    assert_eq!(outcome.replaced, 2);
+    assert_eq!(outcome.items_changed, 2);
+    e.apply(outcome.ops).unwrap();
+
+    let b = e.board().unwrap();
+    assert!(b.footprint("R1_NEW").is_some());
+    assert!(b.footprint("R2_NEW").is_some());
+    assert_eq!(
+        b.footprints.iter().filter(|fp| fp.reference == "REF**").count(),
+        2
+    );
+
+    // Changing a reference to collide with an existing REF** is still refused.
+    let snap = e.snapshot().unwrap();
+    let err = replace_all(&snap, "R1_NEW", FindScope::Refs, "REF**").unwrap_err();
+    assert!(
+        err.0.to_lowercase().contains("duplicate"),
+        "unexpected error: {}",
+        err.0
+    );
+}

@@ -433,15 +433,19 @@ pub fn replace_all(
     }
 
     if !updated_refs.is_empty() {
-        let mut seen = HashSet::with_capacity(b.footprints.len());
-        for fp in &b.footprints {
-            let final_ref = updated_refs
-                .get(&fp.uuid)
-                .map(String::as_str)
-                .unwrap_or(fp.reference.as_str());
-            if !seen.insert(final_ref) {
+        let mut seen_updated: HashSet<&str> = HashSet::with_capacity(updated_refs.len());
+        for new_ref in updated_refs.values() {
+            if !seen_updated.insert(new_ref.as_str()) {
                 return Err(EngineError(format!(
-                    "find.replace_all: replacement would duplicate reference designator '{final_ref}'"
+                    "find.replace_all: replacement would duplicate reference designator '{new_ref}'"
+                )));
+            }
+        }
+        for fp in &b.footprints {
+            if !updated_refs.contains_key(&fp.uuid) && seen_updated.contains(fp.reference.as_str()) {
+                return Err(EngineError(format!(
+                    "find.replace_all: replacement would duplicate reference designator '{}'",
+                    fp.reference
                 )));
             }
         }
