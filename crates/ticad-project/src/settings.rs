@@ -14,6 +14,8 @@ pub struct Minimums {
     pub hole_to_hole: Option<f64>,
     pub annular_ring: Option<f64>,
     pub silk_clearance: Option<f64>,
+    pub solder_mask_min_width: Option<f64>,
+    pub solder_mask_to_copper_clearance: Option<f64>,
     pub resolved_spokes: Option<u32>,
 }
 
@@ -165,6 +167,8 @@ pub fn settings_from_json(v: &Value) -> Settings {
             hole_to_hole: g("min_hole_to_hole"),
             annular_ring: g("min_via_annular_width"),
             silk_clearance: g("min_silk_clearance"),
+            solder_mask_min_width: g("solder_mask_min_width"),
+            solder_mask_to_copper_clearance: g("solder_mask_to_copper_clearance"),
             resolved_spokes: r.get("min_resolved_spokes").and_then(Value::as_u64).map(|n| n as u32),
         };
     }
