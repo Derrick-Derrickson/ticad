@@ -289,6 +289,20 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         ),
         Box::new(|e, p| tx(e.set_auto_layers(opt(p, "layers")))),
     )?;
+    reg.register(
+        spec(
+            "route.arc_radius",
+            "Arc corner radius",
+            "Set, step (+ or -), or report the corner arc radius for arc45 and arc90 routing.",
+            "",
+            "route_arc_radius",
+            &[],
+            vec![text("value").doc("Arc radius in mm (e.g. \"1.0\"), \"auto\", \"+\" to increase, \"-\" to decrease, or omit to report.")],
+            "Route/Arc radius",
+            "route.arc_radius 1.0",
+        ),
+        Box::new(arc_radius_cmd),
+    )?;
     Ok(())
 }
 
@@ -333,6 +347,24 @@ fn parse_arc_radius(s: &str) -> Result<Option<Nm>, String> {
         return Err(format!("arc_radius must be positive, got '{s}'"));
     }
     Ok(Some(nm))
+}
+
+fn arc_radius_cmd(e: &mut Engine, p: &Params) -> Reply {
+    if let Some(raw) = opt(p, "value") {
+        let next = match ticad_engine::arc_corner::parse_arc_radius_arg(raw, e.route_settings.arc_radius) {
+            Ok(v) => v,
+            Err(err) => return Reply::error(format!("route.arc_radius: {err}")),
+        };
+        e.route_settings.arc_radius = next;
+        if let Some(r) = e.route.as_mut() {
+            r.set_arc_radius(next);
+        }
+    }
+    let arc_s = match e.route_settings.arc_radius {
+        None => "auto".into(),
+        Some(r) => format!("{}mm", fmt_mm(r)),
+    };
+    Reply::text(format!("arc_radius={arc_s}"))
 }
 
 fn options(e: &mut Engine, p: &Params) -> Reply {

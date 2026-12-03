@@ -5,6 +5,7 @@
 //! clearance and the furthest legal point along the attempted segment, so the caller can
 //! correct in one step.
 
+pub mod arc_corner;
 pub mod auto;
 pub mod drag;
 pub mod finish;

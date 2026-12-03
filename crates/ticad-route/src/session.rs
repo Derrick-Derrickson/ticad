@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use ticad_core::{new_uuid, snapshot::Part, Op, Snapshot};
 use ticad_geom::contour::{pt_in_bodies, Body};
-use ticad_geom::prim::{gap, P};
+use ticad_geom::prim::{gap, ArcC, P};
 use ticad_geom::{CopperIndex, ItemRef, Prim};
 use ticad_model::*;
 
@@ -412,6 +412,75 @@ impl Route {
         plan_waypoints(self.head, to, self.settings.corner_style, self.settings.posture)
     }
 
+    /// Plan track geometries from `self.head` to `to` according to [`RouteSettings::corner_style`],
+    /// [`RouteSettings::posture`], and [`RouteSettings::arc_radius`].
+    fn plan_geoms(&self, to: Point) -> Vec<TrackGeom> {
+        let wps = self.plan_to(to);
+        if wps.is_empty() {
+            return Vec::new();
+        }
+        let mut pts = Vec::with_capacity(wps.len() + 1);
+        pts.push(self.head);
+        for wp in wps {
+            if Some(&wp) != pts.last() {
+                pts.push(wp);
+            }
+        }
+        if pts.len() < 2 {
+            return Vec::new();
+        }
+        if matches!(self.settings.corner_style, CornerStyle::Arc45 | CornerStyle::Arc90) {
+            crate::arc_corner::fillet_polyline(&pts, self.settings.arc_radius)
+        } else {
+            pts.windows(2).map(|w| TrackGeom::Segment { a: w[0], b: w[1] }).collect()
+        }
+    }
+
+    /// Set the corner arc radius (`None` for auto) for following bends.
+    pub fn set_arc_radius(&mut self, radius: Option<Nm>) {
+        self.settings.arc_radius = radius;
+    }
+
+    /// Adjust the corner arc radius by one step up (`increase = true`) or down (`increase = false`).
+    pub fn step_arc_radius(&mut self, increase: bool) -> Nm {
+        let next = crate::arc_corner::step_arc_radius(self.settings.arc_radius, increase);
+        self.settings.arc_radius = Some(next);
+        next
+    }
+
+    fn check_arc(&self, b: &Board, idx: &CopperIndex, start: Point, mid: Point, end: Point) -> Result<(), (Blocker, Point)> {
+        let prim = Prim::arc(start, mid, end, self.width / 2);
+        if let Some(full_blocker) = self.check(b, idx, &prim, &[self.layer]) {
+            if let Some(arc) = ArcC::from_3pts(start.into(), mid.into(), end.into()) {
+                let pt_at = |t: f64| -> Point {
+                    let a = arc.a0 + arc.sweep * t;
+                    Point::new((arc.c.x + arc.r * a.cos()).round() as i64, (arc.c.y + arc.r * a.sin()).round() as i64)
+                };
+                let sub_prim = |t: f64| -> Prim {
+                    if t <= 1e-6 {
+                        Prim::cap(start, start, self.width / 2)
+                    } else {
+                        Prim::arc(start, pt_at(t * 0.5), pt_at(t), self.width / 2)
+                    }
+                };
+                let (mut lo, mut hi) = (0.0, 1.0);
+                for _ in 0..24 {
+                    let mid_t = (lo + hi) * 0.5;
+                    if self.check(b, idx, &sub_prim(mid_t), &[self.layer]).is_none() {
+                        lo = mid_t;
+                    } else {
+                        hi = mid_t;
+                    }
+                }
+                let furthest = if lo <= 1e-6 { start } else { pt_at(lo) };
+                let blocker = self.check(b, idx, &sub_prim(hi), &[self.layer]).unwrap_or(full_blocker);
+                return Err((blocker, furthest));
+            }
+            return Err((full_blocker, start));
+        }
+        Ok(())
+    }
+
     fn check_segment(&self, b: &Board, idx: &CopperIndex, from: Point, to: Point) -> Result<(), (Blocker, Point)> {
         let seg = |t: f64| {
             let p = Point::new(from.x + ((to.x - from.x) as f64 * t) as i64, from.y + ((to.y - from.y) as f64 * t) as i64);
@@ -460,23 +529,21 @@ impl Route {
                 ))
             };
         }
-        let wps = self.plan_to(to);
-        let mut out = Vec::with_capacity(wps.len());
-        let mut cur = self.head;
-        for wp in wps {
-            if wp == cur {
-                continue;
+        let geoms = self.plan_geoms(to);
+        let mut out = Vec::with_capacity(geoms.len());
+        for geom in geoms {
+            match geom {
+                TrackGeom::Segment { a, b: seg_b } => self.check_segment(b, idx, a, seg_b)?,
+                TrackGeom::Arc { start, mid, end } => self.check_arc(b, idx, start, mid, end)?,
             }
-            self.check_segment(b, idx, cur, wp)?;
             out.push(Track {
-                geom: TrackGeom::Segment { a: cur, b: wp },
+                geom,
                 width: self.width,
                 layer: self.layer,
                 net: self.net,
                 locked: false,
                 uuid: String::new(),
             });
-            cur = wp;
         }
         Ok(out)
     }
@@ -527,22 +594,36 @@ impl Route {
                 }
             };
         }
-        let wps = self.plan_to(to);
-        if wps.is_empty() {
+        let geoms = self.plan_geoms(to);
+        if geoms.is_empty() {
             return Outcome::Accepted { head: self.head, reached_pad: self.pad_at(b, to) };
         }
         let mark = self.pending_len();
-        let mut last = Outcome::Accepted { head: self.head, reached_pad: self.pad_at(b, self.head) };
-        for wp in wps {
-            match self.to(b, idx, wp) {
-                ok @ Outcome::Accepted { .. } => last = ok,
-                rej @ Outcome::Rejected { .. } => {
-                    self.undo(self.pending_len() - mark);
-                    return rej;
-                }
+        for geom in geoms {
+            let check = match geom {
+                TrackGeom::Segment { a, b: seg_b } => self.check_segment(b, idx, a, seg_b),
+                TrackGeom::Arc { start, mid, end } => self.check_arc(b, idx, start, mid, end),
+            };
+            if let Err((blocker, furthest)) = check {
+                self.undo(self.pending_len() - mark);
+                return Outcome::Rejected { blocker, furthest };
             }
+            let next_head = match geom {
+                TrackGeom::Segment { b: seg_b, .. } => seg_b,
+                TrackGeom::Arc { end, .. } => end,
+            };
+            self.tracks.push(Track {
+                geom,
+                width: self.width,
+                layer: self.layer,
+                net: self.net,
+                locked: false,
+                uuid: new_uuid(),
+            });
+            self.steps.push((false, self.head, self.layer));
+            self.head = next_head;
         }
-        last
+        Outcome::Accepted { head: self.head, reached_pad: self.pad_at(b, self.head) }
     }
 
     /// [`Route::step_to`] using the attached [`Snapshot`].
