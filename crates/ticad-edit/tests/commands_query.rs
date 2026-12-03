@@ -492,6 +492,7 @@ fn commands_query_make_no_commit() {
         ("keys.import", Params::new().text("file", &keys_export_str)),
         ("keys.list", Params::new().text("file", &keys_list_str)),
         ("netlist.plan", Params::new().text("path", &net_str)),
+        ("netlist.rule_diff", Params::new().text("path", &net_str)),
         (
             "prefs.get",
             Params::new().text("path", "display.anti_alias"),

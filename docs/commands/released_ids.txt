@@ -158,6 +158,7 @@ keys.bind
 keys.unbind
 netlist.apply
 netlist.plan
+netlist.rule_diff
 ui.language
 ui.theme
 prefs.export

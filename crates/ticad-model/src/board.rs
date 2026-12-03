@@ -595,6 +595,8 @@ pub struct Board {
     pub pin_pairs: Vec<crate::pinpair::PinPair>,
     /// Named rule sets and their assignments (REQ_RUL_010) as JSON text; see `rule_sets`.
     pub rule_sets: String,
+    /// Schematic-originated rule names (REQ_RUL_025, REQ_RUL_026) as JSON text; see `rule_origins`.
+    pub schematic_rule_origins: String,
     /// Net groups, matched groups and group rules the user defined (REQ_RUL_038, REQ_RTE_069).
     pub net_groups: crate::netgroup::NetGroups,
     /// Netlist/object locks by item UUID (for item kinds without a dedicated `locked` field,

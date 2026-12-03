@@ -998,6 +998,11 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
             let Value::Str(text) = value else { return Err(bad("expected text")) };
             Value::Str(std::mem::replace(&mut b.rule_sets, text))
         }
+        // Schematic-originated rule names (REQ_RUL_025), as JSON text, replaced as a whole.
+        "rules.schematic_origins" => {
+            let Value::Str(text) = value else { return Err(bad("expected text")) };
+            Value::Str(std::mem::replace(&mut b.schematic_rule_origins, text))
+        }
         // The object-pair clearance table (REQ_RUL_031) as JSON text, `[[a, b, nanometres], ...]`,
         // replaced as a whole.
         "rules.clearance_pairs" => {
