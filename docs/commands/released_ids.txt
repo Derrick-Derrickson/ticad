@@ -189,8 +189,12 @@ workspace.reset
 select.all
 select.all_on_layer
 select.connected
+select.filter
 select.filter_by
+select.filter_reset
+select.filter_type
 select.inside_outline
+select.locked_selectable
 select.recall
 select.recall_add
 select.set

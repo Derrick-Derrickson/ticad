@@ -526,6 +526,10 @@ fn commands_query_make_no_commit() {
         ("layer.next", Params::new()),
         ("layer.prev", Params::new()),
         ("layer.toggle_pair", Params::new()),
+        ("select.filter", Params::new()),
+        ("select.filter_reset", Params::new()),
+        ("select.filter_type", Params::new().text("type", "tracks")),
+        ("select.locked_selectable", Params::new()),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();

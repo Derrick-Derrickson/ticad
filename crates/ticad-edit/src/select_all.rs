@@ -349,6 +349,7 @@ fn select_spec(id: &str, title: &str, description: &str, extra_kw: &[&str]) -> C
 /// Register `select.all`, `select.all_on_layer`, `select.inside_outline`, and `select.unconnected`.
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let selection = r.selection();
+    let select_filter = r.select_filter();
     r.register(
         select_spec(
             "select.all",
@@ -362,11 +363,15 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 Err(err) => return Reply::error(format!("select.all: {}", err.0)),
             };
             let board = Arc::clone(&snap.board);
-            apply_selection(&selection, move || collect_all(&board))
+            let filter = select_filter.get();
+            apply_selection(&selection, move || {
+                crate::select_filter::filter_uuids(&board, &filter, collect_all(&board))
+            })
         }),
     )?;
 
     let selection = r.selection();
+    let select_filter = r.select_filter();
     let appearance = r.appearance();
     let mut layer_spec = select_spec(
         "select.all_on_layer",
@@ -393,11 +398,15 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 Err(err) => return Reply::error(format!("select.all_on_layer: {}", err.0)),
             };
             let board = Arc::clone(&snap.board);
-            apply_selection(&selection, move || collect_on_layer(&board, layer))
+            let filter = select_filter.get();
+            apply_selection(&selection, move || {
+                crate::select_filter::filter_uuids(&board, &filter, collect_on_layer(&board, layer))
+            })
         }),
     )?;
 
     let selection = r.selection();
+    let select_filter = r.select_filter();
     r.register(
         select_spec(
             "select.inside_outline",
@@ -411,11 +420,15 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 Err(err) => return Reply::error(format!("select.inside_outline: {}", err.0)),
             };
             let board = Arc::clone(&snap.board);
-            apply_selection(&selection, move || collect_inside_outline(&board))
+            let filter = select_filter.get();
+            apply_selection(&selection, move || {
+                crate::select_filter::filter_uuids(&board, &filter, collect_inside_outline(&board))
+            })
         }),
     )?;
 
     let selection = r.selection();
+    let select_filter = r.select_filter();
     r.register(
         select_spec(
             "select.unconnected",
@@ -437,13 +450,19 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 Err(err) => return Reply::error(format!("select.unconnected: {}", err.0)),
             };
             let board = Arc::clone(&snap.board);
+            let filter = select_filter.get();
             apply_selection(&selection, move || {
-                collect_unconnected(&board, idx.copper(), &conn)
+                crate::select_filter::filter_uuids(
+                    &board,
+                    &filter,
+                    collect_unconnected(&board, idx.copper(), &conn),
+                )
             })
         }),
     )?;
 
     let selection = r.selection();
+    let select_filter = r.select_filter();
     let mut set_spec = select_spec(
         "select.set",
         "Set selection",
@@ -479,7 +498,12 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                     return Reply::error(format!("select.set: unknown item '{tok}'"));
                 }
             }
-            let resolved = dedup_preserve_order(resolved);
+            let filter = select_filter.get();
+            let resolved = crate::select_filter::filter_uuids(
+                board,
+                &filter,
+                dedup_preserve_order(resolved),
+            );
             let count = resolved.len();
             selection.replace(resolved);
             Reply::text(format!("selected {count} item(s)"))

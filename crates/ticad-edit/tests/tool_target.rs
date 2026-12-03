@@ -296,9 +296,12 @@ fn pick_phase_respects_selection_filter() {
         rule_areas: false,
         text: false,
         graphics: false,
+        dimensions: false,
+        points: false,
+        other: false,
         barcodes: false,
         include_locked: true,
-        layer: None,
+        ..Default::default()
     };
     let no_items = Filter {
         footprints: false,
