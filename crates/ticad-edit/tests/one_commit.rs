@@ -345,6 +345,11 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             let t0 = first_track(e).uuids[0].clone();
             Params::new().text("item", &t0).text("delta", "0.05,0.05").text("mode", "ignore")
         }
+        "macro.play" => {
+            let path = dir.join("one_commit_macro.tl");
+            std::fs::write(&path, "place.move U3 12mm 30mm\n").unwrap();
+            Params::new().text("file", &path.display().to_string())
+        }
         _ => Params::new(),
     }
 }

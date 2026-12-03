@@ -486,6 +486,18 @@ fn commands_query_make_no_commit() {
         ("stack.check_symmetry", Params::new()),
         ("stack.thickness", Params::new()),
         ("drc.online_mode", Params::new().text("mode", "block")),
+        ("macro.record", Params::new()),
+        ("macro.stop", Params::new()),
+        (
+            "macro.save",
+            Params::new().text(
+                "file",
+                &std::env::temp_dir()
+                    .join(format!("ticad_cq_macro_{}.tl", std::process::id()))
+                    .display()
+                    .to_string(),
+            ),
+        ),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();
@@ -515,4 +527,7 @@ fn commands_query_make_no_commit() {
             "{id} added history"
         );
     }
+    let _ = std::fs::remove_file(
+        std::env::temp_dir().join(format!("ticad_cq_macro_{}.tl", std::process::id())),
+    );
 }

@@ -1,10 +1,11 @@
 //! Headless editor state holding view, selection, and the active-tool stack (ARCH_UI_006).
 //! Independent of egui/winit so agents and tests drive it directly.
 
+pub use crate::macro_rec::MacroHandle;
 pub use crate::online_drc::OnlineDrcHandle;
 pub use crate::select_slots::SelectionSlots;
 pub use crate::selection::Selection;
-use crate::tool::{Input, Overlay, Tool, ToolCommand, ToolStack, ToolStep};
+use crate::tool::{Input, MouseButton, Overlay, Tool, ToolCommand, ToolStack, ToolStep};
 pub use crate::view::ViewState;
 use ticad_core::Snapshot;
 
@@ -48,6 +49,7 @@ pub struct EditorState {
     pub select_slots: SelectionSlots,
     pub tools: ToolStack,
     online_drc: OnlineDrcHandle,
+    macro_rec: MacroHandle,
     last_command: Option<ToolCommand>,
 }
 
@@ -85,6 +87,17 @@ impl EditorState {
 
     /// Dispatch an abstract input event to the active tool.
     pub fn on_input(&mut self, input: &Input, snapshot: &Snapshot) -> ToolStep {
+        if self.macro_rec.is_recording() {
+            match input {
+                Input::Point(point) => self.macro_rec.record_point(*point),
+                Input::PointerDown {
+                    point,
+                    button: MouseButton::Left,
+                    ..
+                } => self.macro_rec.record_point(*point),
+                _ => {}
+            }
+        }
         let step = self.tools.on_input(input, snapshot);
         self.record_commands(&step);
         step
@@ -163,6 +176,16 @@ impl EditorState {
     /// Shared handle for the active online DRC mode.
     pub fn online_drc(&self) -> OnlineDrcHandle {
         self.online_drc.clone()
+    }
+
+    /// Attach a shared [`MacroHandle`] so tool point inputs are recorded when `macro.record` is active.
+    pub fn attach_macro(&mut self, handle: MacroHandle) {
+        self.macro_rec = handle;
+    }
+
+    /// Shared handle for the macro recorder.
+    pub fn macro_rec(&self) -> MacroHandle {
+        self.macro_rec.clone()
     }
 
     /// Check an interactive edit step against design rules under the active mode (REQ_RUL_172).

@@ -113,6 +113,7 @@ pub(crate) fn build_registry(plugins: &Arc<script::PluginState>, project: Option
     crate::angle::register(&mut reg).expect("angle command family");
     crate::online_drc::register(&mut reg).expect("online DRC command family");
     crate::tools::steps::register(&mut reg).expect("tool steps command family");
+    crate::macro_rec::register(&mut reg).expect("macro command family");
     script::register(&mut reg, plugins.clone()).expect("script command family");
     script::register_plugins(plugins, &mut reg, project);
     reg

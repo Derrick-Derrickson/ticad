@@ -5,6 +5,7 @@ use crate::appearance::AppearanceHandle;
 use crate::canvas_theme_edit::ThemeStoreHandle;
 use crate::keymap::KeymapHandle;
 use crate::language::LanguageHandle;
+use crate::macro_rec::MacroHandle;
 use crate::online_drc::OnlineDrcHandle;
 use crate::params::{bind, ParamSpec};
 use crate::prefs::PrefsHandle;
@@ -90,6 +91,7 @@ pub struct Registry {
     select_slots: SelectionSlotsHandle,
     online_drc: OnlineDrcHandle,
     tool_back: ToolBackHandle,
+    macro_rec: MacroHandle,
 }
 
 impl Default for Registry {
@@ -112,6 +114,7 @@ impl Default for Registry {
             select_slots: SelectionSlotsHandle::default(),
             online_drc: OnlineDrcHandle::default(),
             tool_back: ToolBackHandle::default(),
+            macro_rec: MacroHandle::default(),
         }
     }
 }
@@ -213,6 +216,11 @@ impl Registry {
     /// The tool step-back handle; clone into `tool.back` or attach an active tool stack.
     pub fn tool_back(&self) -> ToolBackHandle {
         self.tool_back.clone()
+    }
+
+    /// The macro recorder handle; clone into `EditorState::attach_macro` or `macro.*` commands.
+    pub fn macro_rec(&self) -> MacroHandle {
+        self.macro_rec.clone()
     }
 
     /// Register a command. Fails on a malformed ID or when the ID or an alias is already taken.
@@ -331,6 +339,9 @@ impl Registry {
             }
         }
         if !reply.is_error {
+            if !e.spec.id.starts_with("macro.") {
+                self.macro_rec.record_line(&line);
+            }
             if matches!(e.spec.id.as_str(), "board.open" | "board.new") {
                 self.repeat.clear();
                 self.select_slots.clear();
