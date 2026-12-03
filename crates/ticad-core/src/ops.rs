@@ -390,6 +390,9 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
             for g in f.graphics.iter_mut() {
                 transform_graphic(g, &xf, delta);
             }
+            for fl in &mut f.fields {
+                fl.style.angle = norm_angle(fl.style.angle + delta);
+            }
             f.pos = pos;
             f.angle = norm_angle(angle);
             Ok(inv)

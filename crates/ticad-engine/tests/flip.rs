@@ -603,3 +603,36 @@ fn req_brd_094_swap_exchanges_position_orientation_and_side() {
     assert!((u3_1.angle - u1_0.angle).abs() < 1e-9);
     assert_eq!(u3_1.layer, u1_0.layer);
 }
+
+#[test]
+fn move_with_rotation_then_flip_matches_fresh_engine() {
+    let (_dir, mut e, board_path) = open_pic("move_then_flip");
+    let u1_uuid = e.board().unwrap().footprint("U1").unwrap().uuid.clone();
+
+    e.apply(vec![Op::PlaceFootprint {
+        reference: "U1".into(),
+        pos: Point::mm(12.5, 30.0),
+        angle: 90.0,
+    }])
+    .unwrap();
+
+    let ops = flip_items(&e.snapshot().unwrap(), &[u1_uuid], FlipAxis::TopBottom).unwrap();
+    e.apply(ops).unwrap();
+
+    e.save(None).unwrap();
+    let mut fresh = Engine::new();
+    fresh.open(&board_path).unwrap();
+
+    let live_b = e.board().unwrap();
+    let fresh_b = fresh.board().unwrap();
+    let live_u1 = live_b.footprint("U1").unwrap();
+    let fresh_u1 = fresh_b.footprint("U1").unwrap();
+    assert_eq!(live_u1.fields, fresh_u1.fields, "fields differ after save/reload");
+    assert_eq!(live_u1.graphics, fresh_u1.graphics, "graphics differ after save/reload");
+
+    let live_idx = e.item_index().unwrap();
+    let fresh_idx = fresh.item_index().unwrap();
+    let live_extra: Vec<_> = live_idx.extra().iter().map(|i| (i.kind, i.bbox)).collect();
+    let fresh_extra: Vec<_> = fresh_idx.extra().iter().map(|i| (i.kind, i.bbox)).collect();
+    assert_eq!(live_extra, fresh_extra, "extra item bboxes differ after save/reload");
+}
