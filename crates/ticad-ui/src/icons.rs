@@ -66,15 +66,33 @@ impl IconColorRole {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+struct BundledIcon {
+    svg_22: &'static str,
+    svg_16: &'static str,
+}
+
+impl BundledIcon {
+    const fn for_size(self, size: IconSize) -> &'static str {
+        match size {
+            IconSize::Menu | IconSize::ListSubtitle => self.svg_16,
+            IconSize::Toolbar | IconSize::List => self.svg_22,
+        }
+    }
+}
+
 macro_rules! bundled_icons {
     ($($name:literal),* $(,)?) => {
         &[
-            $(($name, include_str!(concat!("../assets/icons/", $name, ".svg"))),)*
+            $(($name, BundledIcon {
+                svg_22: include_str!(concat!("../assets/icons/", $name, ".svg")),
+                svg_16: include_str!(concat!("../assets/icons/16/", $name, ".svg")),
+            }),)*
         ]
     };
 }
 
-const BUNDLED_SVGS: &[(&str, &str)] = bundled_icons![
+const BUNDLED_SVGS: &[(&str, BundledIcon)] = bundled_icons![
     "select",
     "route",
     "differential-pair",
@@ -149,7 +167,7 @@ pub fn command_initials(title: &str, id: &str) -> String {
 /// Monochrome SVG icon loader and rasteriser.
 #[derive(Clone, Debug)]
 pub struct IconLoader {
-    svgs: HashMap<&'static str, &'static str>,
+    svgs: HashMap<&'static str, BundledIcon>,
 }
 
 impl Default for IconLoader {
@@ -175,10 +193,35 @@ impl IconLoader {
 
     /// Resolve a command's optional `icon` metadata or command `id` to a bundled icon name.
     ///
-    /// Commands without an `icon` field return `None` so menus show no icon and toolbars
-    /// fall back to [`command_initials`].
-    pub fn resolve_command_icon(&self, icon: Option<&str>, _id: &str) -> Option<&'static str> {
-        icon.and_then(|key| self.resolve_name(key))
+    /// Commands without an `icon` field or a matching command-id mapping return `None`
+    /// so menus show no icon and toolbars fall back to [`command_initials`].
+    pub fn resolve_command_icon(&self, icon: Option<&str>, id: &str) -> Option<&'static str> {
+        if let Some(canonical) = icon.and_then(|key| self.resolve_name(key)) {
+            return Some(canonical);
+        }
+        if let Some(canonical) = self.resolve_name(id) {
+            return Some(canonical);
+        }
+        let mapped = match id {
+            "zone.add" => "zone",
+            "zone.keepout" | "area.add" => "rule-area",
+            "place.flip" => "flip-board",
+            "place.move" | "place.table" => "place",
+            "route.optimise" | "route.drag" | "route.track" => "route",
+            "route.diff_pair" => "differential-pair",
+            "route.length_tune" => "length-tuning",
+            "route.via" => "via",
+            "route.settings" => "route-settings",
+            "check.drc" | "check.integrity" => "violations",
+            "inspect.distance" => "measure",
+            "inspect.report" | "inspect.report_copy" => "inspect",
+            "view.back" | "view.forward" => "history",
+            "select.all" | "select.filter" => "select-filter",
+            "ui.theme" | "view.theme" | "prefs.get" | "prefs.set" | "prefs.reset" => "settings",
+            "panel.show" => "overview",
+            _ => return None,
+        };
+        self.resolve_name(mapped)
     }
 
     /// Normalise an icon key (for example `"zoom_in"` or `"view.zoom-in"`) to a bundled name.
@@ -208,11 +251,14 @@ impl IconLoader {
         color: egui::Color32,
     ) -> Option<IconBitmap> {
         let canonical = self.resolve_name(name)?;
-        let svg_src = self.svgs.get(canonical)?;
+        let bundle = self.svgs.get(canonical)?;
+        let svg_src = bundle.for_size(size);
         let px = icon_pixel_size(size.logical_px(), display_scale.max(MIN_SCALE_FACTOR));
         rasterize_monochrome_svg(svg_src, px, color)
     }
 }
+
+const MAX_CACHE_ENTRIES: usize = 256;
 
 /// Run-time cache of rasterised icon bitmaps and `egui` textures keyed by scale and colour token.
 #[derive(Default)]
@@ -239,6 +285,11 @@ impl IconCache {
         self.rasterizations
     }
 
+    /// Number of currently cached bitmaps.
+    pub fn cached_bitmap_count(&self) -> usize {
+        self.bitmaps.len()
+    }
+
     /// Return a cached [`IconBitmap`] or rasterise it at `(size, display_scale, color)`.
     pub fn get_or_rasterize(
         &mut self,
@@ -256,6 +307,9 @@ impl IconCache {
             color,
         );
         if !self.bitmaps.contains_key(&key) {
+            if self.bitmaps.len() >= MAX_CACHE_ENTRIES {
+                self.bitmaps.clear();
+            }
             let bmp = self.loader.rasterize(canonical, size, display_scale, color)?;
             self.bitmaps.insert(key.clone(), bmp);
             self.rasterizations += 1;
@@ -297,6 +351,9 @@ impl IconCache {
             color.a()
         );
         let handle = ctx.load_texture(tex_name, image, egui::TextureOptions::LINEAR);
+        if self.textures.len() >= MAX_CACHE_ENTRIES {
+            self.textures.clear();
+        }
         self.textures.insert(key, handle.clone());
         Some(handle)
     }

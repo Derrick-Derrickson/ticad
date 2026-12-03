@@ -17,7 +17,8 @@ use ticad_model::item::ItemKind;
 use ticad_model::{Board, Nm};
 
 use crate::app::ShellState;
-use crate::icons::{command_initials, IconCache, IconSize};
+use crate::icons::{command_initials, IconCache, IconColorRole, IconSize};
+use crate::tokens::Tokens;
 
 /// The nine top-level menus in the UI design guide's exact order (UIG-008).
 pub const GUIDE_MENUS: [&str; 9] = [
@@ -389,6 +390,7 @@ impl MenuChrome {
                         self.draw_menu_nodes(
                             ui,
                             children,
+                            &state.ui_tokens,
                             &mut invoke,
                             if is_settings {
                                 Some(&mut *menubar_visible)
@@ -429,7 +431,7 @@ impl MenuChrome {
                         ui.separator();
                     }
                     Node::Command(id) => {
-                        self.draw_toolbar_button(ui, id, &mut invoke);
+                        self.draw_toolbar_button(ui, id, &state.ui_tokens, &mut invoke);
                     }
                     Node::Menu { .. } => {}
                 }
@@ -449,6 +451,7 @@ impl MenuChrome {
                         self.draw_menu_nodes_with_settings(
                             ui,
                             &full_menu,
+                            &state.ui_tokens,
                             &mut invoke,
                             menubar_visible,
                         );
@@ -490,10 +493,11 @@ impl MenuChrome {
                 let is_active =
                     active_id == entry.id.to_ascii_lowercase() || state.active_tool == entry.title;
                 let glyph_color = if is_active {
-                    state.ui_tokens.accent
+                    IconColorRole::Accent
                 } else {
-                    state.ui_tokens.fg_text
-                };
+                    IconColorRole::Text
+                }
+                .resolve(&state.ui_tokens);
                 let resp = icon_button(
                     ui,
                     &mut self.icons,
@@ -548,6 +552,7 @@ impl MenuChrome {
         &mut self,
         ui: &mut egui::Ui,
         id: &str,
+        tokens: &Tokens,
         invoke: &mut Option<(String, Params)>,
     ) {
         let Some(meta) = self.cmd_meta.get(id).cloned() else {
@@ -555,10 +560,11 @@ impl MenuChrome {
         };
         let enabled = meta.tooltip.disabled_reason.is_none();
         let color = if enabled {
-            ui.visuals().text_color()
+            IconColorRole::Text
         } else {
-            ui.visuals().weak_text_color()
-        };
+            IconColorRole::Inactive
+        }
+        .resolve(tokens);
         let resp = icon_button(
             ui,
             &mut self.icons,
@@ -588,6 +594,7 @@ impl MenuChrome {
         &mut self,
         ui: &mut egui::Ui,
         nodes: &[Node],
+        tokens: &Tokens,
         invoke: &mut Option<(String, Params)>,
         menubar_visible: &mut bool,
     ) {
@@ -599,6 +606,7 @@ impl MenuChrome {
                     self.draw_menu_nodes(
                         ui,
                         children,
+                        tokens,
                         invoke,
                         if is_settings {
                             Some(&mut *menubar_visible)
@@ -615,6 +623,7 @@ impl MenuChrome {
         &mut self,
         ui: &mut egui::Ui,
         nodes: &[Node],
+        tokens: &Tokens,
         invoke: &mut Option<(String, Params)>,
         settings_menubar_visible: Option<&mut bool>,
     ) {
@@ -626,7 +635,7 @@ impl MenuChrome {
                 Node::Menu { name, children } => {
                     let label = localized_menu_name(name);
                     ui.menu_button(label, |ui| {
-                        self.draw_menu_nodes(ui, children, invoke, None);
+                        self.draw_menu_nodes(ui, children, tokens, invoke, None);
                     });
                 }
                 Node::Command(id) => {
@@ -636,10 +645,11 @@ impl MenuChrome {
                     let enabled = meta.tooltip.disabled_reason.is_none();
                     let scale = ui.ctx().pixels_per_point();
                     let icon_color = if enabled {
-                        ui.visuals().text_color()
+                        IconColorRole::Text
                     } else {
-                        ui.visuals().weak_text_color()
-                    };
+                        IconColorRole::Inactive
+                    }
+                    .resolve(tokens);
                     let icon_tex = self
                         .icons
                         .loader()
