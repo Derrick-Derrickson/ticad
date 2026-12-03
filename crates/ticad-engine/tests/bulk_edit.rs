@@ -219,15 +219,47 @@ fn one_undo_step() {
 #[test]
 fn failing_expression_on_one_item_changes_nothing() {
     let (_dir, mut e) = new_engine("atomic_fail");
-    let t1 = make_track(0.0, 0.0, 5.0, 0.0, 0.2);
-    let t2 = make_track(0.0, 2.0, 5.0, 2.0, 0.3);
-    let ids = vec![t1.uuid.clone(), t2.uuid.clone()];
-    e.apply(vec![Op::Add(Item::Track(t1)), Op::Add(Item::Track(t2))]).unwrap();
+    let mut fp1 = make_footprint("U1", "MCU", 0.0, 0.0);
+    fp1.heights.footprint = Some(ticad_model::footprint::Height {
+        min: 0,
+        max: mm_f64(1.0),
+    });
+    let mut fp2 = make_footprint("U2", "MCU", 10.0, 0.0);
+    fp2.heights.footprint = Some(ticad_model::footprint::Height {
+        min: 0,
+        max: mm_f64(0.2),
+    });
+    let ids = vec![fp1.uuid.clone(), fp2.uuid.clone()];
+    e.apply(vec![Op::Add(Item::Footprint(fp1)), Op::Add(Item::Footprint(fp2))])
+        .unwrap();
 
-    let err = apply_bulk(&mut e, &ids, "Width", "value + bad_unit").unwrap_err();
+    // `value - 0.5mm` succeeds on U1 (1.0mm -> 0.5mm) and fails on U2 (0.2mm -> -0.3mm).
+    let err = apply_bulk(&mut e, &ids, "Height_Max", "value - 0.5mm").unwrap_err();
     assert!(!err.is_empty());
 
     let b = e.board().unwrap();
-    assert_eq!(b.tracks.get(b.tracks.by_uuid(&ids[0]).unwrap()).unwrap().width, mm_f64(0.2));
-    assert_eq!(b.tracks.get(b.tracks.by_uuid(&ids[1]).unwrap()).unwrap().width, mm_f64(0.3));
+    let h1 = b.footprints.get(b.footprints.by_uuid(&ids[0]).unwrap()).unwrap().heights.footprint.unwrap();
+    let h2 = b.footprints.get(b.footprints.by_uuid(&ids[1]).unwrap()).unwrap().heights.footprint.unwrap();
+    assert_eq!(h1.max, mm_f64(1.0));
+    assert_eq!(h2.max, mm_f64(0.2));
+}
+
+#[test]
+fn pathological_pattern_is_bounded_and_fast() {
+    let (_dir, mut e) = new_engine("pathological_regex");
+    let long_a = "a".repeat(2000);
+    let fp = make_footprint("U1", &long_a, 0.0, 0.0);
+    let ids = vec![fp.uuid.clone()];
+    e.apply(vec![Op::Add(Item::Footprint(fp))]).unwrap();
+
+    let t0 = std::time::Instant::now();
+    let out = apply_bulk(&mut e, &ids, "Value", "s/(a*)*$/x/").unwrap();
+    assert!(t0.elapsed().as_secs() < 2);
+    assert_eq!(out.updated, 1);
+    let b = e.board().unwrap();
+    assert_eq!(b.footprints.get(b.footprints.by_uuid(&ids[0]).unwrap()).unwrap().value, "x");
+
+    let deep = format!("s/{}a{}/x/", "(".repeat(200), ")".repeat(200));
+    let err = apply_bulk(&mut e, &ids, "Value", &deep).unwrap_err();
+    assert!(!err.is_empty());
 }

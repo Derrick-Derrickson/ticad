@@ -11,11 +11,12 @@ use ticad_model::expr::{eval, eval_angle, eval_ratio};
 use ticad_model::fab::FabNote;
 use ticad_model::group::Group;
 use ticad_model::item::{Item, ItemKind};
-use ticad_model::layer::{LayerId, LayerSet};
-use ticad_model::numeric::{parse_length, LengthUnit, Udeg, UDEG_PER_DEG};
+use ticad_model::layer::LayerSet;
+use ticad_model::netclass::{Captures, Regex};
+use ticad_model::numeric::{parse_angle, parse_length, LengthUnit, Udeg, UDEG_PER_DEG};
 use ticad_model::padshape::PadShapeDef;
 use ticad_model::padstack::Padstack;
-use ticad_model::reflect::{back_drill_resolve, Reflect, Value, ValueError};
+use ticad_model::reflect::{back_drill_resolve, Reflect, Value, ValueError, ValueType};
 use ticad_model::region::BoardRegion;
 use ticad_model::stack::{StackKind, Stackup};
 use ticad_model::units::{fmt_mm, Nm, Point};
@@ -217,28 +218,93 @@ fn eval_float_expr(raw: &str, current: f64) -> Result<f64, String> {
         .ok_or_else(|| format!("expected number, got '{t}'"))
 }
 
-fn resolve_layer(b: &Board, s: &str) -> Result<LayerId, String> {
-    if let Some(n) = s
-        .strip_prefix(['L', 'l'])
-        .and_then(|n| n.parse::<usize>().ok())
-    {
-        let st = b.copper_stack();
-        return st
-            .get(n.wrapping_sub(1))
-            .copied()
-            .ok_or_else(|| format!("board has {} copper layers", st.len()));
-    }
-    crate::parse_layer(s).map_err(|e| e.0)
-}
-
 fn parse_pair(t: &str, default_unit: LengthUnit) -> Result<(Nm, Nm), String> {
     let mut parts = t.split_whitespace();
     let (Some(a), Some(b), None) = (parts.next(), parts.next(), parts.next()) else {
-        return Err(format!("expected two lengths, got '{t}'"));
+        return Err("expected two lengths separated by a space".into());
     };
     let x = parse_length(a, default_unit).map_err(|e| e.to_string())?;
     let y = parse_length(b, default_unit).map_err(|e| e.to_string())?;
     Ok((x, y))
+}
+
+fn value_type_name(ty: ValueType) -> &'static str {
+    match ty {
+        ValueType::Bool => "bool (true or false)",
+        ValueType::Int => "integer",
+        ValueType::Float => "number",
+        ValueType::OptFloat => "number, or - for none",
+        ValueType::Str => "text",
+        ValueType::Length | ValueType::OptLength => {
+            "length (number with optional unit: mm, mil, in, um)"
+        }
+        ValueType::Angle | ValueType::OptAngle => "angle in degrees",
+        ValueType::Point => "point (two lengths separated by a space)",
+        ValueType::Size => "size (two lengths separated by a space)",
+        ValueType::Net => "net name",
+        ValueType::Layer => "layer name",
+        ValueType::Layers => "layer names separated by commas",
+    }
+}
+
+/// Parse one literal property value by its declared [`ValueType`].
+pub fn parse_literal_value(
+    b: &Board,
+    ty: ValueType,
+    text: &str,
+    default_unit: LengthUnit,
+) -> Result<Value, String> {
+    let t = text.trim();
+    let bad = || format!("expected {}, got '{t}'", value_type_name(ty));
+    let absent = t.is_empty() || t == "-";
+    let length = |s: &str| parse_length(s, default_unit).map_err(|e| e.to_string());
+    let angle = |s: &str| {
+        parse_angle(s)
+            .map(|u| u as f64 / UDEG_PER_DEG as f64)
+            .map_err(|e| e.to_string())
+    };
+    let float = |s: &str| {
+        s.parse::<f64>()
+            .ok()
+            .filter(|f| f.is_finite())
+            .ok_or_else(bad)
+    };
+    Ok(match ty {
+        ValueType::Bool => match t {
+            "true" | "yes" | "on" | "1" => Value::Bool(true),
+            "false" | "no" | "off" | "0" => Value::Bool(false),
+            _ => return Err(bad()),
+        },
+        ValueType::Int => Value::Int(t.parse::<i64>().map_err(|_| bad())?),
+        ValueType::Float => Value::Float(float(t)?),
+        ValueType::OptFloat => Value::OptFloat(if absent { None } else { Some(float(t)?) }),
+        ValueType::Str => Value::Str(text.to_owned()),
+        ValueType::Length => Value::Length(length(t)?),
+        ValueType::OptLength => Value::OptLength(if absent { None } else { Some(length(t)?) }),
+        ValueType::Angle => Value::Angle(angle(t)?),
+        ValueType::OptAngle => Value::OptAngle(if absent { None } else { Some(angle(t)?) }),
+        ValueType::Point => {
+            let (x, y) = parse_pair(t, default_unit)?;
+            Value::Point(Point::new(x, y))
+        }
+        ValueType::Size => {
+            let (x, y) = parse_pair(t, default_unit)?;
+            Value::Size(x, y)
+        }
+        ValueType::Net => Value::Net(
+            *b.net_index
+                .get(t)
+                .ok_or_else(|| format!("no net '{t}'"))?,
+        ),
+        ValueType::Layer => Value::Layer(crate::resolve_layer(b, t).map_err(|e| e.0)?),
+        ValueType::Layers => {
+            let mut set = LayerSet(0);
+            for part in t.split(',') {
+                set.insert(crate::resolve_layer(b, part.trim()).map_err(|e| e.0)?);
+            }
+            Value::Layers(set)
+        }
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -312,306 +378,95 @@ fn parse_sub_pattern(raw: &str) -> Result<Option<SubPattern>, String> {
     }))
 }
 
-#[derive(Clone)]
-enum Atom {
-    Any,
-    Char(char),
-    Digit(bool),
-    Word(bool),
-    Space(bool),
-    Class(Vec<(char, char)>, bool),
-    Group(usize, Vec<Vec<ItemNode>>),
-}
-
-#[derive(Clone)]
-enum ItemNode {
-    Start,
-    End,
-    Atom(Atom),
-    Rep(Atom, usize, Option<usize>),
-}
-
-struct PatParser<'a> {
-    s: &'a [char],
-    i: usize,
-    next_group: usize,
-}
-
-impl<'a> PatParser<'a> {
-    fn parse_alt(&mut self) -> Result<Vec<Vec<ItemNode>>, String> {
-        let mut alts = vec![self.parse_seq()?];
-        while self.i < self.s.len() && self.s[self.i] == '|' {
-            self.i += 1;
-            alts.push(self.parse_seq()?);
+/// Desugar bare wildcard `*` (as `.*`) and `?` (as `.`) when they appear in atom position.
+fn desugar_wildcards(pat: &str) -> String {
+    let chars: Vec<char> = pat.chars().collect();
+    let mut out = String::with_capacity(pat.len());
+    let mut i = 0;
+    let mut expect_atom = true;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\\' && i + 1 < chars.len() {
+            out.push(c);
+            out.push(chars[i + 1]);
+            i += 2;
+            expect_atom = false;
+            continue;
         }
-        Ok(alts)
-    }
-
-    fn parse_seq(&mut self) -> Result<Vec<ItemNode>, String> {
-        let mut seq = Vec::new();
-        while self.i < self.s.len() {
-            match self.s[self.i] {
-                '|' | ')' => break,
-                '^' => {
-                    self.i += 1;
-                    seq.push(ItemNode::Start);
-                }
-                '$' => {
-                    self.i += 1;
-                    seq.push(ItemNode::End);
-                }
-                '*' => {
-                    // Bare `*` with no preceding atom acts as wildcard `.*`.
-                    self.i += 1;
-                    seq.push(ItemNode::Rep(Atom::Any, 0, None));
-                }
-                '?' => {
-                    // Bare `?` with no preceding atom acts as single-char wildcard `.`.
-                    self.i += 1;
-                    seq.push(ItemNode::Atom(Atom::Any));
-                }
-                '+' => return Err("nothing to repeat before '+'".into()),
-                _ => {
-                    let atom = self.parse_atom()?;
-                    if self.i < self.s.len() {
-                        match self.s[self.i] {
-                            '*' => {
-                                self.i += 1;
-                                seq.push(ItemNode::Rep(atom, 0, None));
-                                continue;
-                            }
-                            '+' => {
-                                self.i += 1;
-                                seq.push(ItemNode::Rep(atom, 1, None));
-                                continue;
-                            }
-                            '?' => {
-                                self.i += 1;
-                                seq.push(ItemNode::Rep(atom, 0, Some(1)));
-                                continue;
-                            }
-                            _ => {}
-                        }
-                    }
-                    seq.push(ItemNode::Atom(atom));
-                }
+        if c == '[' {
+            out.push('[');
+            i += 1;
+            if i < chars.len() && chars[i] == '^' {
+                out.push('^');
+                i += 1;
             }
+            let mut first = true;
+            while i < chars.len() {
+                let cc = chars[i];
+                out.push(cc);
+                i += 1;
+                if cc == '\\' && i < chars.len() {
+                    out.push(chars[i]);
+                    i += 1;
+                } else if cc == ']' && !first {
+                    break;
+                }
+                first = false;
+            }
+            expect_atom = false;
+            continue;
         }
-        Ok(seq)
-    }
-
-    fn parse_atom(&mut self) -> Result<Atom, String> {
-        let c = self.s[self.i];
-        self.i += 1;
         match c {
-            '.' => Ok(Atom::Any),
             '(' => {
-                self.next_group += 1;
-                let gid = self.next_group;
-                if gid > 9 {
-                    return Err("at most 9 capture groups are supported".into());
+                out.push('(');
+                i += 1;
+                if i + 1 < chars.len() && chars[i] == '?' && chars[i + 1] == ':' {
+                    out.push_str("?:");
+                    i += 2;
                 }
-                let inner = self.parse_alt()?;
-                if self.i >= self.s.len() || self.s[self.i] != ')' {
-                    return Err("unclosed '(' in pattern".into());
-                }
-                self.i += 1;
-                Ok(Atom::Group(gid, inner))
+                expect_atom = true;
             }
-            '[' => self.parse_class(),
-            '\\' => {
-                if self.i >= self.s.len() {
-                    return Err("trailing '\\' in pattern".into());
-                }
-                let e = self.s[self.i];
-                self.i += 1;
-                Ok(match e {
-                    'd' => Atom::Digit(false),
-                    'D' => Atom::Digit(true),
-                    'w' => Atom::Word(false),
-                    'W' => Atom::Word(true),
-                    's' => Atom::Space(false),
-                    'S' => Atom::Space(true),
-                    other => Atom::Char(other),
-                })
+            '|' | '^' => {
+                out.push(c);
+                i += 1;
+                expect_atom = true;
             }
-            other => Ok(Atom::Char(other)),
-        }
-    }
-
-    fn parse_class(&mut self) -> Result<Atom, String> {
-        let neg = if self.i < self.s.len() && self.s[self.i] == '^' {
-            self.i += 1;
-            true
-        } else {
-            false
-        };
-        let mut ranges = Vec::new();
-        let mut first = true;
-        while self.i < self.s.len() {
-            let c = self.s[self.i];
-            if c == ']' && !first {
-                self.i += 1;
-                return Ok(Atom::Class(ranges, neg));
+            '*' if expect_atom => {
+                out.push_str(".*");
+                i += 1;
+                expect_atom = false;
             }
-            first = false;
-            let lo = if c == '\\' && self.i + 1 < self.s.len() {
-                self.i += 2;
-                self.s[self.i - 1]
-            } else {
-                self.i += 1;
-                c
-            };
-            if self.i + 1 < self.s.len() && self.s[self.i] == '-' && self.s[self.i + 1] != ']' {
-                self.i += 1;
-                let hi = if self.s[self.i] == '\\' && self.i + 1 < self.s.len() {
-                    self.i += 2;
-                    self.s[self.i - 1]
-                } else {
-                    self.i += 1;
-                    self.s[self.i - 1]
-                };
-                if lo > hi {
-                    return Err(format!("invalid character range '{lo}-{hi}'"));
+            '?' if expect_atom => {
+                out.push('.');
+                i += 1;
+                expect_atom = false;
+            }
+            ')' | '$' | '+' | '*' | '?' => {
+                out.push(c);
+                i += 1;
+                expect_atom = false;
+            }
+            '{' if !expect_atom => {
+                out.push('{');
+                i += 1;
+                while i < chars.len() {
+                    let cc = chars[i];
+                    out.push(cc);
+                    i += 1;
+                    if cc == '}' {
+                        break;
+                    }
                 }
-                ranges.push((lo, hi));
-            } else {
-                ranges.push((lo, lo));
+                expect_atom = false;
+            }
+            _ => {
+                out.push(c);
+                i += 1;
+                expect_atom = false;
             }
         }
-        Err("unclosed '[' in pattern".into())
     }
-}
-
-fn char_eq(a: char, b: char, ci: bool) -> bool {
-    if ci {
-        a.eq_ignore_ascii_case(&b)
-    } else {
-        a == b
-    }
-}
-
-fn atom_matches_char(atom: &Atom, c: char, ci: bool) -> bool {
-    match atom {
-        Atom::Any => true,
-        Atom::Char(x) => char_eq(*x, c, ci),
-        Atom::Digit(neg) => c.is_ascii_digit() ^ neg,
-        Atom::Word(neg) => (c.is_ascii_alphanumeric() || c == '_') ^ neg,
-        Atom::Space(neg) => c.is_whitespace() ^ neg,
-        Atom::Class(ranges, neg) => {
-            let hit = ranges.iter().any(|&(lo, hi)| {
-                if ci {
-                    let lc = c.to_ascii_lowercase();
-                    lc >= lo.to_ascii_lowercase() && lc <= hi.to_ascii_lowercase()
-                } else {
-                    c >= lo && c <= hi
-                }
-            });
-            hit ^ neg
-        }
-        Atom::Group(_, _) => unreachable!(),
-    }
-}
-
-type Captures = [Option<(usize, usize)>; 10];
-
-fn match_alts(
-    alts: &[Vec<ItemNode>],
-    text: &[char],
-    pos: usize,
-    ci: bool,
-    caps: &Captures,
-    cont: &mut dyn FnMut(usize, Captures) -> Option<(usize, Captures)>,
-) -> Option<(usize, Captures)> {
-    for alt in alts {
-        if let Some(res) = match_seq(alt, 0, text, pos, ci, caps, cont) {
-            return Some(res);
-        }
-    }
-    None
-}
-
-fn match_seq(
-    seq: &[ItemNode],
-    idx: usize,
-    text: &[char],
-    pos: usize,
-    ci: bool,
-    caps: &Captures,
-    cont: &mut dyn FnMut(usize, Captures) -> Option<(usize, Captures)>,
-) -> Option<(usize, Captures)> {
-    if idx == seq.len() {
-        return cont(pos, *caps);
-    }
-    match &seq[idx] {
-        ItemNode::Start => (pos == 0)
-            .then(|| match_seq(seq, idx + 1, text, pos, ci, caps, cont))
-            .flatten(),
-        ItemNode::End => (pos == text.len())
-            .then(|| match_seq(seq, idx + 1, text, pos, ci, caps, cont))
-            .flatten(),
-        ItemNode::Atom(atom) => match_atom(atom, text, pos, ci, caps, &mut |p2, c2| {
-            match_seq(seq, idx + 1, text, p2, ci, &c2, cont)
-        }),
-        ItemNode::Rep(atom, min, max) => {
-            match_rep(atom, *min, *max, 0, text, pos, ci, caps, &mut |p2, c2| {
-                match_seq(seq, idx + 1, text, p2, ci, &c2, cont)
-            })
-        }
-    }
-}
-
-fn match_atom(
-    atom: &Atom,
-    text: &[char],
-    pos: usize,
-    ci: bool,
-    caps: &Captures,
-    cont: &mut dyn FnMut(usize, Captures) -> Option<(usize, Captures)>,
-) -> Option<(usize, Captures)> {
-    if let Atom::Group(gid, alts) = atom {
-        let gid = *gid;
-        return match_alts(alts, text, pos, ci, caps, &mut |p2, mut c2| {
-            c2[gid] = Some((pos, p2));
-            cont(p2, c2)
-        });
-    }
-    if pos < text.len() && atom_matches_char(atom, text[pos], ci) {
-        cont(pos + 1, *caps)
-    } else {
-        None
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn match_rep(
-    atom: &Atom,
-    min: usize,
-    max: Option<usize>,
-    count: usize,
-    text: &[char],
-    pos: usize,
-    ci: bool,
-    caps: &Captures,
-    cont: &mut dyn FnMut(usize, Captures) -> Option<(usize, Captures)>,
-) -> Option<(usize, Captures)> {
-    // Greedy: try matching one more repetition first if allowed.
-    if max.is_none_or(|m| count < m) {
-        let res = match_atom(atom, text, pos, ci, caps, &mut |p2, c2| {
-            if p2 == pos && count >= min {
-                return None;
-            }
-            match_rep(atom, min, max, count + 1, text, p2, ci, &c2, cont)
-        });
-        if res.is_some() {
-            return res;
-        }
-    }
-    if count >= min {
-        cont(pos, *caps)
-    } else {
-        None
-    }
+    out
 }
 
 fn expand_replacement(rep: &str, text: &[char], caps: &Captures) -> String {
@@ -649,48 +504,32 @@ fn expand_replacement(rep: &str, text: &[char], caps: &Captures) -> String {
 }
 
 fn apply_sub_pattern(sub: &SubPattern, input: &str) -> Result<String, String> {
-    let pat_chars: Vec<char> = sub.pattern.chars().collect();
-    let mut parser = PatParser {
-        s: &pat_chars,
-        i: 0,
-        next_group: 0,
-    };
-    let alts = parser.parse_alt()?;
-    if parser.i < pat_chars.len() {
-        return Err("unbalanced ')' in pattern".into());
-    }
+    let re = Regex::new_ci(&desugar_wildcards(&sub.pattern), sub.case_insensitive)?;
     let text: Vec<char> = input.chars().collect();
     let mut out = String::new();
     let mut pos = 0;
     let mut replaced = false;
     while pos <= text.len() {
-        let mut caps: Captures = [None; 10];
-        if let Some((end, mut c2)) =
-            match_alts(&alts, &text, pos, sub.case_insensitive, &caps, &mut |p, c| {
-                Some((p, c))
-            })
-        {
-            c2[0] = Some((pos, end));
-            caps = c2;
+        if let Some(caps) = re.find_at(&text, pos) {
+            let (start, end) = caps[0].expect("group 0 always set on match");
+            out.extend(&text[pos..start]);
             out.push_str(&expand_replacement(&sub.replacement, &text, &caps));
             replaced = true;
             if !sub.global {
                 out.extend(&text[end..]);
                 return Ok(out);
             }
-            if end == pos {
-                if pos < text.len() {
-                    out.push(text[pos]);
+            if end == start {
+                if start < text.len() {
+                    out.push(text[start]);
                 }
-                pos += 1;
+                pos = start + 1;
             } else {
                 pos = end;
             }
         } else {
-            if pos < text.len() {
-                out.push(text[pos]);
-            }
-            pos += 1;
+            out.extend(&text[pos..]);
+            break;
         }
     }
     if !replaced {
@@ -712,7 +551,6 @@ fn eval_item_value(
 ) -> Result<Value, String> {
     let t = raw_value.trim();
     let absent = t.is_empty() || t == "-";
-    let bad = |expected: &str| format!("expected {expected}, got '{t}'");
 
     // Back-drill layer name resolution (REQ_LIB_013).
     if let Some(bd_name) = match name {
@@ -733,11 +571,7 @@ fn eval_item_value(
     }
 
     Ok(match cur {
-        Value::Bool(_) => match t {
-            "true" | "yes" | "on" | "1" => Value::Bool(true),
-            "false" | "no" | "off" | "0" => Value::Bool(false),
-            _ => return Err(bad("bool")),
-        },
+        Value::Bool(_) => parse_literal_value(b, ValueType::Bool, raw_value, default_unit)?,
         Value::Int(n) => Value::Int(eval_int_expr(raw_value, *n)?),
         Value::Float(f) => Value::Float(eval_float_expr(raw_value, *f)?),
         Value::OptFloat(opt) => {
@@ -751,12 +585,7 @@ fn eval_item_value(
                             "cannot apply relative expression '{t}' when {name} is unset"
                         ));
                     }
-                    return Ok(Value::OptFloat(Some(
-                        t.parse::<f64>()
-                            .ok()
-                            .filter(|f| f.is_finite())
-                            .ok_or_else(|| bad("number"))?,
-                    )));
+                    return parse_literal_value(b, ValueType::OptFloat, raw_value, default_unit);
                 };
                 Value::OptFloat(Some(eval_float_expr(raw_value, *cur_f)?))
             }
@@ -805,27 +634,11 @@ fn eval_item_value(
                 Value::OptAngle(Some(eval_angle_expr(raw_value, *cur_deg)?))
             }
         }
-        Value::Point(_) => {
-            let (x, y) = parse_pair(t, default_unit)?;
-            Value::Point(Point::new(x, y))
-        }
-        Value::Size(_, _) => {
-            let (x, y) = parse_pair(t, default_unit)?;
-            Value::Size(x, y)
-        }
-        Value::Net(_) => Value::Net(
-            *b.net_index
-                .get(t)
-                .ok_or_else(|| format!("no net '{t}'"))?,
-        ),
-        Value::Layer(_) => Value::Layer(resolve_layer(b, t)?),
-        Value::Layers(_) => {
-            let mut set = LayerSet(0);
-            for part in t.split(',') {
-                set.insert(resolve_layer(b, part.trim())?);
-            }
-            Value::Layers(set)
-        }
+        Value::Point(_) => parse_literal_value(b, ValueType::Point, raw_value, default_unit)?,
+        Value::Size(_, _) => parse_literal_value(b, ValueType::Size, raw_value, default_unit)?,
+        Value::Net(_) => parse_literal_value(b, ValueType::Net, raw_value, default_unit)?,
+        Value::Layer(_) => parse_literal_value(b, ValueType::Layer, raw_value, default_unit)?,
+        Value::Layers(_) => parse_literal_value(b, ValueType::Layers, raw_value, default_unit)?,
     })
 }
 

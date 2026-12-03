@@ -287,13 +287,25 @@ pub(crate) fn opt_mm(nm: Option<Nm>) -> String {
     nm.map_or("-".to_owned(), fmt_mm)
 }
 
-pub(crate) fn parse_layer(s: &str) -> R<LayerId> {
+fn parse_layer(s: &str) -> R<LayerId> {
     let s2 = match s.to_ascii_lowercase().as_str() {
         "f" | "top" | "f.cu" | "l1" => "F.Cu".to_string(),
         "b" | "bot" | "bottom" | "b.cu" => "B.Cu".to_string(),
         _ => s.to_string(),
     };
     LayerId::from_name(&s2).ok_or_else(|| EngineError(format!("unknown layer '{s}'")))
+}
+
+/// Resolve a layer name, mapping `"L1".."Ln"` to `b`'s copper stack.
+pub fn resolve_layer(b: &Board, s: &str) -> R<LayerId> {
+    if let Some(n) = s.strip_prefix(['L', 'l']).and_then(|n| n.parse::<usize>().ok()) {
+        let st = b.copper_stack();
+        return st
+            .get(n.wrapping_sub(1))
+            .copied()
+            .ok_or_else(|| EngineError(format!("board has {} copper layers", st.len())));
+    }
+    parse_layer(s)
 }
 
 impl Engine {
@@ -333,11 +345,7 @@ impl Engine {
 
     /// Resolve a layer name, mapping "L1".."Ln" to the copper stack.
     pub fn layer(&self, s: &str) -> R<LayerId> {
-        if let Some(n) = s.strip_prefix(['L', 'l']).and_then(|n| n.parse::<usize>().ok()) {
-            let st = self.board()?.copper_stack();
-            return st.get(n.wrapping_sub(1)).copied().ok_or_else(|| EngineError(format!("board has {} copper layers", st.len())));
-        }
-        parse_layer(s)
+        resolve_layer(self.board()?, s)
     }
 
     // ------------------------------------------------------------------ board
