@@ -67,14 +67,16 @@ fn req_lib_049_text_style_options() {
     assert!(!base.knockout);
     let base_ext = extent(&all_points(&base.strokes));
 
-    // Bold: the pen gets wider (size / 5 when that exceeds the stored thickness), the layout's
-    // pen reports it, and the bounding box grows by the extra half pen on each side.
-    let bold = TextItem { style: TextStyle { bold: true, ..plain.style }, ..plain.clone() }.layout(Point::ZERO, 0.0);
+    // Bold with no explicit thickness uses width / 5, while an explicit thickness is honoured
+    // (subject to the min(h, w) / 4 cap); the bounding box grows by the extra half pen on each side.
+    let bold = TextItem { thickness: 0, style: TextStyle { bold: true, ..plain.style }, ..plain.clone() }.layout(Point::ZERO, 0.0);
     assert_eq!(bold.pen, 200_000);
     assert!(bold.pen > base.pen);
     assert_eq!(bold.strokes.len(), base.strokes.len());
     let base_w = base.bbox[1].x - base.bbox[0].x;
     assert!(bold.bbox[1].x - bold.bbox[0].x > base_w);
+    let bold_explicit = TextItem { style: TextStyle { bold: true, ..plain.style }, ..plain.clone() }.layout(Point::ZERO, 0.0);
+    assert_eq!(bold_explicit.pen, 150_000);
 
     // Italic: points shear to the right with height, so the extent widens.
     let italic = TextItem { style: TextStyle { italic: true, ..plain.style }, ..plain.clone() }.layout(Point::ZERO, 0.0);

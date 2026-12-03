@@ -853,8 +853,7 @@ pub fn plan_update(snapshot: &Snapshot, nl: &Netlist, options: &PlanOptions) -> 
                 && let Ok(m) = load_lib(&c.footprint)
                 && let Ok(mut new_fp) = parse_lib_footprint(b, &m, c, &options.fields)
             {
-                new_fp.pos = f.pos;
-                new_fp.angle = f.angle;
+                ticad_core::ops::place_footprint_in_place(&mut new_fp, f.pos, f.angle);
                 new_fp.layer = f.layer;
                 new_fp.locked = f.locked;
                 changes.push(Change {

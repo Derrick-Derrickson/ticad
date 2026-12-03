@@ -717,6 +717,11 @@ fn flags(d: &Dimension) -> String {
 /// as `dimstyle.default`. Entries of dimensions that are gone are removed. A dimension with no
 /// anchor gets no anchor property.
 pub fn write(b: &Board, root: &mut Sexpr) -> Result<(), ExtError> {
+    write_with_defaults(b, root, true)
+}
+
+/// Like [`write`], but only writes `dimstyle.default` when `write_defaults` is true.
+pub fn write_with_defaults(b: &Board, root: &mut Sexpr, write_defaults: bool) -> Result<(), ExtError> {
     let mut wanted = Vec::new();
     for d in b.dimensions.iter() {
         if let Some(axis) = ordinate_axis(d.kind) {
@@ -744,8 +749,12 @@ pub fn write(b: &Board, root: &mut Sexpr) -> Result<(), ExtError> {
             wanted.push(k);
         }
     }
-    if b.dim_defaults != DimStyle::default() {
-        ext::set_value(root, DEFAULTS_KEY, &b.dim_defaults.to_value())?;
+    if write_defaults {
+        if b.dim_defaults != DimStyle::default() {
+            ext::set_value(root, DEFAULTS_KEY, &b.dim_defaults.to_value())?;
+            wanted.push(DEFAULTS_KEY.to_owned());
+        }
+    } else if ext::get_value(root, DEFAULTS_KEY).is_some() {
         wanted.push(DEFAULTS_KEY.to_owned());
     }
     for k in ext::keys(root) {

@@ -121,17 +121,17 @@ fn board_inset_region(b: &Board, edge_clear: f64) -> Option<Polys> {
     if outline.bodies.is_empty() {
         return None;
     }
-    let clear = if edge_clear > 0.0 { edge_clear + knock_margin() } else { 0.0 };
+    let hole_clear = if edge_clear > 0.0 { edge_clear + knock_margin() } else { 0.0 };
     let mut all = Polys::new();
     for body in outline.bodies {
-        let mut region = if clear > 0.0 {
-            poly::offset_ring(&body.outer, -clear)
+        let mut region = if edge_clear > 0.0 {
+            poly::offset_ring(&body.outer, -edge_clear)
         } else {
             Polys::ring(&body.outer)
         };
         for hole in &body.holes {
-            let hole_grown = if clear > 0.0 {
-                poly::offset_ring(hole, clear)
+            let hole_grown = if hole_clear > 0.0 {
+                poly::offset_ring(hole, hole_clear)
             } else {
                 Polys::ring(hole)
             };
@@ -663,7 +663,7 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: Laye
                 let me = Subject { item: ItemRef::Pad { fp: fi as u32, pad: pi as u32 }, net: p.net, prims: &[] };
                 let clear = p.effective(f).clearance.unwrap_or_else(|| res.hole_clearance(b, zs, false, me, true, Some(l))) as f64;
                 let half = Point::new((w - w.min(h)) / 2, (h - h.min(w)) / 2).rotated(p.angle);
-                knock.add_prim(&Prim::Cap { a: P::from(c - half), b: P::from(c + half), r: w.min(h) as f64 / 2.0 }, clear);
+                knock.add_prim(&Prim::Cap { a: P::from(c - half), b: P::from(c + half), r: 0.0 }, w.min(h) as f64 / 2.0 + clear);
             }
         }
     }

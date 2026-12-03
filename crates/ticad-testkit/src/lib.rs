@@ -225,8 +225,8 @@ fn reply_agrees(leg: &Leg, registry: &Leg, tl_front_end: bool) -> bool {
     comparable_tl_reply(&leg.text, pictures_differ) == comparable_tl_reply(&registry.text, pictures_differ)
 }
 
-/// The reply text as the front-ends are compared. Durations (a number followed by `ms`, `us` or
-/// `µs`) are replaced by `Nms`, since they differ from run to run.
+/// The reply text as the front-ends are compared. Durations (a number followed by `s`, `ms`, `us`,
+/// `µs` or `ns`) are replaced by `Nms`, since they differ from run to run.
 pub fn comparable_reply(text: &str) -> String {
     without_timings(text)
 }
@@ -250,15 +250,21 @@ fn without_timings(text: &str) -> String {
     let mut out = String::new();
     let mut i = 0;
     while i < c.len() {
-        if c[i].is_ascii_digit() {
+        if c[i].is_ascii_digit() && (i == 0 || !c[i - 1].is_ascii_alphanumeric()) {
             let mut j = i;
             while j < c.len() && (c[j].is_ascii_digit() || c[j] == '.') {
                 j += 1;
             }
             let unit: String = c.get(j..j + 2).unwrap_or(&[]).iter().collect();
-            if matches!(unit.as_str(), "ms" | "us" | "µs" | "ns") {
+            if c[j - 1].is_ascii_digit() && matches!(unit.as_str(), "ms" | "us" | "µs" | "ns") {
                 out.push_str("Nms");
                 i = j + 2;
+            } else if c[j - 1].is_ascii_digit()
+                && c.get(j) == Some(&'s')
+                && !c.get(j + 1).is_some_and(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
+            {
+                out.push_str("Nms");
+                i = j + 1;
             } else {
                 out.extend(&c[i..j]);
                 i = j;
@@ -407,4 +413,17 @@ fn json_args(params: &Params) -> Option<serde_json::Map<String, serde_json::Valu
         m.insert(k.clone(), j);
     }
     Some(m)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::without_timings;
+
+    #[test]
+    fn without_timings_normalizes_seconds_and_subseconds() {
+        assert_eq!(without_timings("FINISH in 1.1s: unrouted 2 -> 0"), "FINISH in Nms: unrouted 2 -> 0");
+        assert_eq!(without_timings("FINISH in 764.9ms: unrouted 2 -> 0"), "FINISH in Nms: unrouted 2 -> 0");
+        assert_eq!(without_timings("done in 5µs, 10us, 999ns"), "done in Nms, Nms, Nms");
+        assert_eq!(without_timings("10sheets U1s 0.5mm"), "10sheets U1s 0.5mm");
+    }
 }

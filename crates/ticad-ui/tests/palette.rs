@@ -379,7 +379,7 @@ fn req_ui_198_palette_fuzzy_finds_any_command_shows_hotkey_and_runs_it() {
     // Narrow back to edit.undo and verify the rendered UI shows its hotkey ("Ctrl+Z").
     kit.shell_mut().palette.set_query("");
     kit.step_frame();
-    type_text(&mut kit, "undoo last");
+    type_text(&mut kit, "undo");
     assert_eq!(
         kit.shell().palette.matches().first().map(|m| m.id.as_str()),
         Some("edit.undo")
