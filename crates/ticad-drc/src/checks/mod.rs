@@ -7,6 +7,7 @@ pub mod edge;
 pub mod holes;
 pub mod legacy;
 pub mod silk;
+pub mod via;
 pub mod width;
 
 use crate::check::Registry;
@@ -20,5 +21,6 @@ pub fn register(reg: &mut Registry) {
     holes::register(reg);
     legacy::register(reg);
     silk::register(reg);
+    via::register(reg);
     width::register(reg);
 }
