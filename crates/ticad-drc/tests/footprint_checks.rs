@@ -249,6 +249,34 @@ fn req_rul_116_footprint_attribute_not_matching_its_pads_flagged() {
     (attr through_hole)
     (pad "1" connect rect (at 0 0) (size 1.5 1.5) (layers "F.Cu" "F.Mask") (net 1 "A") (uuid "00000000-0000-0000-0000-000000000801"))
   )
+
+  (footprint "FP_SMD_CASTELLATED_TH" (layer "F.Cu") (at -20 20) (uuid "00000000-0000-0000-0000-000000000900")
+    (attr smd)
+    (pad "1" smd rect (at -2 0) (size 1.5 1.5) (layers "F.Cu" "F.Mask") (net 1 "A") (uuid "00000000-0000-0000-0000-000000000901"))
+    (pad "2" thru_hole circle (at 2 0) (size 1.5 1.5) (drill 0.8) (layers "*.Cu" "*.Mask") (net 2 "B") (property pad_prop_castellated) (uuid "00000000-0000-0000-0000-000000000902"))
+  )
+
+  (footprint "FP_TH_LOCAL_FIDUCIAL" (layer "F.Cu") (at -10 20) (uuid "00000000-0000-0000-0000-000000000a00")
+    (attr through_hole)
+    (pad "1" smd circle (at 0 0) (size 1.0 1.0) (layers "F.Cu" "F.Mask") (property pad_prop_fiducial_loc) (uuid "00000000-0000-0000-0000-000000000a01"))
+  )
+
+  (footprint "FP_TH_GLOBAL_FIDUCIAL" (layer "F.Cu") (at 0 20) (uuid "00000000-0000-0000-0000-000000000b00")
+    (attr through_hole)
+    (pad "1" smd circle (at 0 0) (size 1.0 1.0) (layers "F.Cu" "F.Mask") (property pad_prop_fiducial_glob) (uuid "00000000-0000-0000-0000-000000000b01"))
+  )
+
+  (footprint "FP_SMD_HEATSINK_TH" (layer "F.Cu") (at 10 20) (uuid "00000000-0000-0000-0000-000000000c00")
+    (attr smd)
+    (pad "1" smd rect (at -2 0) (size 1.5 1.5) (layers "F.Cu" "F.Mask") (net 1 "A") (uuid "00000000-0000-0000-0000-000000000c01"))
+    (pad "2" thru_hole circle (at 2 0) (size 1.5 1.5) (drill 0.8) (layers "*.Cu" "*.Mask") (net 2 "B") (property pad_prop_heatsink) (uuid "00000000-0000-0000-0000-000000000c02"))
+  )
+
+  (footprint "FP_SMD_MECHANICAL_TH" (layer "F.Cu") (at 20 20) (uuid "00000000-0000-0000-0000-000000000d00")
+    (attr smd)
+    (pad "1" smd rect (at -2 0) (size 1.5 1.5) (layers "F.Cu" "F.Mask") (net 1 "A") (uuid "00000000-0000-0000-0000-000000000d01"))
+    (pad "2" thru_hole circle (at 2 0) (size 1.5 1.5) (drill 0.8) (layers "*.Cu" "*.Mask") (net 2 "B") (property pad_prop_mechanical) (uuid "00000000-0000-0000-0000-000000000d02"))
+  )
 )
 "#;
 
@@ -335,6 +363,34 @@ fn kicad_agrees_on_the_fixtures() {
     (attr through_hole)
     (pad "1" smd rect (at -2 0) (size 1.5 1.5) (layers "F.Cu" "F.Mask") (net 1 "A") (uuid "00000000-0000-0000-0000-000000000801"))
     (pad "2" thru_hole circle (at 2 0) (size 1.5 1.5) (drill 0.8) (layers "*.Cu" "*.Mask") (net 2 "B") (uuid "00000000-0000-0000-0000-000000000802"))
+  )
+
+  (footprint "FP_SMD_CASTELLATED_TH" (layer "F.Cu") (at -20 20) (uuid "00000000-0000-0000-0000-000000000900")
+    (attr smd)
+    (pad "1" smd rect (at -2 0) (size 1.5 1.5) (layers "F.Cu" "F.Mask") (net 1 "A") (uuid "00000000-0000-0000-0000-000000000901"))
+    (pad "2" thru_hole circle (at 2 0) (size 1.5 1.5) (drill 0.8) (layers "*.Cu" "*.Mask") (net 2 "B") (property pad_prop_castellated) (uuid "00000000-0000-0000-0000-000000000902"))
+  )
+
+  (footprint "FP_TH_LOCAL_FIDUCIAL" (layer "F.Cu") (at -10 20) (uuid "00000000-0000-0000-0000-000000000a00")
+    (attr through_hole)
+    (pad "1" smd circle (at 0 0) (size 1.0 1.0) (layers "F.Cu" "F.Mask") (property pad_prop_fiducial_loc) (uuid "00000000-0000-0000-0000-000000000a01"))
+  )
+
+  (footprint "FP_TH_GLOBAL_FIDUCIAL" (layer "F.Cu") (at 0 20) (uuid "00000000-0000-0000-0000-000000000b00")
+    (attr through_hole)
+    (pad "1" smd circle (at 0 0) (size 1.0 1.0) (layers "F.Cu" "F.Mask") (property pad_prop_fiducial_glob) (uuid "00000000-0000-0000-0000-000000000b01"))
+  )
+
+  (footprint "FP_SMD_HEATSINK_TH" (layer "F.Cu") (at 10 20) (uuid "00000000-0000-0000-0000-000000000c00")
+    (attr smd)
+    (pad "1" smd rect (at -2 0) (size 1.5 1.5) (layers "F.Cu" "F.Mask") (net 1 "A") (uuid "00000000-0000-0000-0000-000000000c01"))
+    (pad "2" thru_hole circle (at 2 0) (size 1.5 1.5) (drill 0.8) (layers "*.Cu" "*.Mask") (net 2 "B") (property pad_prop_heatsink) (uuid "00000000-0000-0000-0000-000000000c02"))
+  )
+
+  (footprint "FP_SMD_MECHANICAL_TH" (layer "F.Cu") (at 20 20) (uuid "00000000-0000-0000-0000-000000000d00")
+    (attr smd)
+    (pad "1" smd rect (at -2 0) (size 1.5 1.5) (layers "F.Cu" "F.Mask") (net 1 "A") (uuid "00000000-0000-0000-0000-000000000d01"))
+    (pad "2" thru_hole circle (at 2 0) (size 1.5 1.5) (drill 0.8) (layers "*.Cu" "*.Mask") (net 2 "B") (property pad_prop_mechanical) (uuid "00000000-0000-0000-0000-000000000d02"))
   )
 )
 "#;

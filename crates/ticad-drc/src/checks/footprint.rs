@@ -6,6 +6,7 @@ use ticad_geom::par::{Cancelled, TaskCtx};
 use ticad_geom::prim::gap;
 use ticad_geom::ItemRef;
 use ticad_model::footprint::MountType;
+use ticad_model::pad::FabProperty;
 use ticad_model::{Board, Footprint, LayerId, Pad, PadKind, Point};
 
 use crate::check::{Check, Ctx, Region, Registry, Unit};
@@ -151,19 +152,37 @@ pub(crate) fn overlapping_pads_in(
     })
 }
 
+fn skips_mount_type(p: &Pad) -> bool {
+    matches!(
+        p.fab_property,
+        FabProperty::GlobalFiducial
+            | FabProperty::LocalFiducial
+            | FabProperty::Heatsink
+            | FabProperty::Castellated
+            | FabProperty::Mechanical
+    )
+}
+
 /// Expected mount type from a footprint's pads, matching KiCad's `DRCE_FOOTPRINT_TYPE_MISMATCH` rule:
-/// - Non-electrical / mechanical / edge-connector / aperture pads (`NpThruHole`, `Connect`,
-///   `Aperture`, or `Smd` pads with no copper layers) do not impose a mount type.
-/// - Any `ThruHole` pad expects `MountType::ThroughHole` (including mixed SMD + through-hole).
-/// - Otherwise, at least one copper `Smd` pad expects `MountType::Smd`.
+/// - Pads with `fab_property` in `GlobalFiducial`, `LocalFiducial`, `Heatsink`, `Castellated`, or
+///   `Mechanical` are skipped and do not impose a mount type.
+/// - Non-electrical / edge-connector / aperture pads (`NpThruHole`, `Connect`, `Aperture`, or `Smd`
+///   pads with no copper layers) do not impose a mount type.
+/// - Any remaining `ThruHole` pad expects `MountType::ThroughHole` (including mixed SMD + through-hole).
+/// - Otherwise, at least one remaining copper `Smd` pad expects `MountType::Smd`.
 /// - Footprints with `MountType::Other` (unspecified) are not flagged.
 fn expected_mount_type(b: &Board, fp: &Footprint) -> Option<MountType> {
-    let has_pth = fp.pads.iter().any(|p| p.kind == PadKind::ThruHole);
+    let has_pth = fp
+        .pads
+        .iter()
+        .any(|p| !skips_mount_type(p) && p.kind == PadKind::ThruHole);
     if has_pth {
         return Some(MountType::ThroughHole);
     }
     let has_copper_smd = fp.pads.iter().any(|p| {
-        p.kind == PadKind::Smd && b.copper_layers().iter().any(|l| p.layers.contains(l))
+        !skips_mount_type(p)
+            && p.kind == PadKind::Smd
+            && b.copper_layers().iter().any(|l| p.layers.contains(l))
     });
     if has_copper_smd {
         Some(MountType::Smd)
