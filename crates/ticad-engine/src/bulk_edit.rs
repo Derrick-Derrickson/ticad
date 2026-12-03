@@ -9,7 +9,7 @@ use ticad_model::area::Area;
 use ticad_model::board::{Board, Footprint, Graphic, Pad, Track, Via, Zone};
 use ticad_model::expr::{eval, eval_angle, eval_ratio};
 use ticad_model::fab::FabNote;
-use ticad_model::group::Group;
+use ticad_model::group::{Generated, Group};
 use ticad_model::item::{Item, ItemKind};
 use ticad_model::layer::LayerSet;
 use ticad_model::netclass::{Captures, Regex};
@@ -101,6 +101,7 @@ reflected! {
     Area => Area,
     Variant => Variant,
     Group => Group,
+    Generated => Generated,
     FabNote => FabNote,
     Region => BoardRegion,
     Barcode => Barcode,

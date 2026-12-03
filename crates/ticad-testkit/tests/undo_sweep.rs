@@ -205,6 +205,7 @@ const CASES: &[Case] = &[
     Case { id: "variant.select", setup: &[VARIANT], line: "variant.select Production", setup_may_refuse: false },
     Case { id: "variant.set", setup: &[VARIANT, "variant.select Production"], line: "variant.set {R0} fitted=no", setup_may_refuse: false },
     Case { id: "via.fence", setup: &[], line: "via.fence {T0} {N1} offset=1.5 pitch=2.5", setup_may_refuse: false },
+    Case { id: "plane.split", setup: &[], line: "plane.split B.Cu 0.5mm {G0} {N0}", setup_may_refuse: false },
     Case { id: "setup.import", setup: &["board.save {DIR}/import_src.kicad_pcb", "setup.sizes add track 0.77mm"], line: "setup.import {DIR}/import_src.kicad_pcb defaults", setup_may_refuse: false },
     Case { id: "macro.play", setup: &[], line: "macro.play {MACRO}", setup_may_refuse: false },
 ];
