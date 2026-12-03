@@ -105,6 +105,8 @@ stack.load_template
 stack.move_layer
 stack.remove_layer
 stack.save_template
+stack.set_copper_count
+stack.set_layer_type
 stack.set_material
 stack.thickness
 table.add

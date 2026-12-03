@@ -267,6 +267,8 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             }
         }
         "stack.add_span" => Params::new().text("name", "thru").text("kind", "through").text("from", "F.Cu").text("to", "B.Cu"),
+        "stack.set_copper_count" => Params::new().with("count", EValue::Int(4)),
+        "stack.set_layer_type" => Params::new().text("layer", "F.Cu").text("kind", "plane"),
         "stack.fit_thickness" => Params::new().with("target", EValue::Length(2_000_000)),
         "stack.load_template" => {
             let tpl = dir.join("stack_template.toml");

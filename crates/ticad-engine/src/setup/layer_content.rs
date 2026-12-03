@@ -14,10 +14,10 @@ fn resolve_layer(b: &Board, name: &str) -> R<LayerId> {
 }
 
 #[derive(Default)]
-struct RemapResult {
-    ops: Vec<Op>,
-    locked: Vec<String>,
-    disallowed: Vec<String>,
+pub(super) struct RemapResult {
+    pub(super) ops: Vec<Op>,
+    pub(super) locked: Vec<String>,
+    pub(super) disallowed: Vec<String>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -44,7 +44,7 @@ fn try_remap_single<T: Clone>(
     }
 }
 
-fn collect_remap(
+pub(super) fn collect_remap(
     b: &Board,
     map_layer: impl Fn(LayerId) -> Option<LayerId>,
     map_zones: impl Fn(&mut LayerSet) -> bool,

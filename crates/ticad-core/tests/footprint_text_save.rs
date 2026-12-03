@@ -153,3 +153,33 @@ fn rotated_footprint_with_a_text_without_uuid_saves() {
     place_and_save_rotated(45.0);
     place_and_save_rotated(135.0);
 }
+
+#[test]
+fn rotated_footprint_with_changed_field_preserves_field_angles() {
+    let dir = Scratch::new("rotated-field-angle");
+    let src = dir.0.join("in.kicad_pcb");
+    std::fs::write(&src, BOARD).unwrap();
+    let mut s = Session::open(&src).unwrap();
+
+    let fp = s.board.footprints.iter_mut().next().unwrap();
+    fp.angle = 90.0;
+    fp.value = "22k".into();
+    // Reference rotates with the footprint (0 -> 90).
+    let ref_field = fp.fields.iter_mut().find(|f| f.name == "Reference").unwrap();
+    ref_field.style.angle = 90.0;
+    // Value changes text and explicitly keeps its angle at 0 (not 90).
+    let val_field = fp.fields.iter_mut().find(|f| f.name == "Value").unwrap();
+    val_field.style.angle = 0.0;
+
+    let out = dir.0.join("out.kicad_pcb");
+    s.save(Some(&out)).unwrap();
+
+    let back = Session::open(&out).unwrap();
+    let fp = &back.board.footprints[0];
+    assert_eq!(fp.angle, 90.0);
+    let ref_back = fp.fields.iter().find(|f| f.name == "Reference").unwrap();
+    let val_back = fp.fields.iter().find(|f| f.name == "Value").unwrap();
+    assert_eq!(ref_back.style.angle, 90.0, "Reference angle should be 90");
+    assert_eq!(val_back.text, "22k");
+    assert_eq!(val_back.style.angle, 0.0, "Value angle should be preserved at 0");
+}
