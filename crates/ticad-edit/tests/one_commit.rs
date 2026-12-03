@@ -503,6 +503,22 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             let t0 = first_track(e).uuids[0].clone();
             Params::new().text("item", &t0).text("delta", "0.05,0.05").text("mode", "ignore")
         }
+        "via.fence" => {
+            let ft = first_track(e);
+            let t0 = ft.uuids[0].clone();
+            let b = e.board().unwrap();
+            let ground = b
+                .nets
+                .iter()
+                .find(|n| !n.is_empty() && *n != &ft.net)
+                .cloned()
+                .unwrap_or(ft.net);
+            Params::new()
+                .text("target", &t0)
+                .text("net", &ground)
+                .with("offset", EValue::Length(1_500_000))
+                .with("pitch", EValue::Length(2_500_000))
+        }
         "macro.play" => {
             let path = dir.join("one_commit_macro.tl");
             std::fs::write(&path, "place.move U3 12mm 30mm\n").unwrap();

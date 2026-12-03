@@ -206,6 +206,7 @@ fn req_brd_007_plated_and_unplated_slot_created_and_reloaded() {
         quote: Quote::Needed,
         refs_separator: ",".into(),
         name: None,
+        origin: None,
     };
     let (_, bom_csv) = render_output(b, "board", &bom_spec).unwrap();
     assert!(!bom_csv.contains("SLOT1") && !bom_csv.contains("SLOT2"), "BOM must omit slots:\n{bom_csv}");

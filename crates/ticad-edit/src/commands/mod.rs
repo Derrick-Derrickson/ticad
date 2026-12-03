@@ -24,6 +24,7 @@ pub mod defaults;
 pub mod draw;
 pub mod duplicate;
 pub mod edit;
+pub mod fence;
 pub mod find_text;
 pub mod flip;
 mod global_edit;
@@ -140,6 +141,7 @@ pub(crate) fn build_registry_with_macro(
     route_drag::register(&mut reg).expect("route drag command");
     route_optimise::register(&mut reg).expect("route optimise command");
     route_sizes::register(&mut reg).expect("route sizes commands");
+    fence::register(&mut reg).expect("via fence command");
     query::register(&mut reg).expect("query family registers");
     group::register(&mut reg).expect("group command family");
     silk::register(&mut reg).expect("silk command family");

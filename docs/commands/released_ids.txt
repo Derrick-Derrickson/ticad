@@ -308,3 +308,4 @@ align.to_grid
 array.rect
 array.polar
 via.array
+via.fence
