@@ -124,15 +124,13 @@ pub fn check_step(mode: RuleMode, step: &EditStep, snapshot: &Snapshot) -> StepO
         return StepOutcome::Allow;
     }
 
-    let board = &snapshot.board;
-    let owned_idx;
-    let idx: &CopperIndex = match snapshot.index() {
-        Some(i) => i.as_ref(),
-        None => {
-            owned_idx = CopperIndex::build(board);
-            &owned_idx
-        }
+    let Some(idx_arc) = snapshot.index() else {
+        return StepOutcome::Allow;
     };
+    let board = &snapshot.board;
+    let idx: &CopperIndex = idx_arc.as_ref();
+    let mut res = Resolver::new(board);
+    let max_clear = res.max_clearance(board) + 1_000_000;
     let edges = edge_prims(board);
     let mut violations = Vec::new();
 
@@ -148,6 +146,8 @@ pub fn check_step(mode: RuleMode, step: &EditStep, snapshot: &Snapshot) -> StepO
             check_prim(
                 board,
                 idx,
+                &mut res,
+                max_clear,
                 &edges,
                 *net,
                 &prim,
@@ -169,6 +169,8 @@ pub fn check_step(mode: RuleMode, step: &EditStep, snapshot: &Snapshot) -> StepO
             check_prim(
                 board,
                 idx,
+                &mut res,
+                max_clear,
                 &edges,
                 *net,
                 &prim,
@@ -179,7 +181,16 @@ pub fn check_step(mode: RuleMode, step: &EditStep, snapshot: &Snapshot) -> StepO
             );
         }
         EditStep::Move { items, delta } => {
-            check_move(board, idx, &edges, items, *delta, &mut violations);
+            check_move(
+                board,
+                idx,
+                &mut res,
+                max_clear,
+                &edges,
+                items,
+                *delta,
+                &mut violations,
+            );
         }
         EditStep::PlaceFootprint { footprint } => {
             for pad in &footprint.pads {
@@ -188,6 +199,8 @@ pub fn check_step(mode: RuleMode, step: &EditStep, snapshot: &Snapshot) -> StepO
                     check_prim(
                         board,
                         idx,
+                        &mut res,
+                        max_clear,
                         &edges,
                         pad.net,
                         &prim,
@@ -209,6 +222,8 @@ pub fn check_step(mode: RuleMode, step: &EditStep, snapshot: &Snapshot) -> StepO
             check_prim(
                 board,
                 idx,
+                &mut res,
+                max_clear,
                 &edges,
                 *net,
                 prim,
@@ -242,6 +257,8 @@ pub fn check_step(mode: RuleMode, step: &EditStep, snapshot: &Snapshot) -> StepO
                 } => Some(furthest_legal_point(
                     board,
                     idx,
+                    &mut res,
+                    max_clear,
                     &edges,
                     *net,
                     *layer,
@@ -260,6 +277,8 @@ pub fn check_step(mode: RuleMode, step: &EditStep, snapshot: &Snapshot) -> StepO
 fn check_prim(
     b: &Board,
     idx: &CopperIndex,
+    res: &mut Resolver,
+    max_clear: Nm,
     edges: &[Prim],
     net: NetId,
     prim: &Prim,
@@ -271,8 +290,6 @@ fn check_prim(
     if layers.is_empty() {
         return;
     }
-    let mut res = Resolver::new(b);
-    let max_clear = res.max_clearance(b) + 1_000_000;
     let bb = prim.bbox();
     let search_bb = bb.inflate(max_clear);
     let cands: Vec<u32> = layers
@@ -373,9 +390,12 @@ fn check_prim(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn check_move(
     b: &Board,
     idx: &CopperIndex,
+    res: &mut Resolver,
+    max_clear: Nm,
     edges: &[Prim],
     items: &[ItemRef],
     delta: Point,
@@ -397,6 +417,8 @@ fn check_move(
                     check_prim(
                         b,
                         idx,
+                        res,
+                        max_clear,
                         edges,
                         t.net,
                         &prim,
@@ -416,7 +438,9 @@ fn check_move(
                     } else {
                         vec![v.layers.0, v.layers.1]
                     };
-                    check_prim(b, idx, edges, v.net, &prim, &layers, true, items, out);
+                    check_prim(
+                        b, idx, res, max_clear, edges, v.net, &prim, &layers, true, items, out,
+                    );
                 }
             }
             ItemRef::Pad { fp, pad } => {
@@ -430,6 +454,8 @@ fn check_move(
                         check_prim(
                             b,
                             idx,
+                            res,
+                            max_clear,
                             edges,
                             moved.net,
                             &prim,
@@ -450,6 +476,8 @@ fn check_move(
 fn furthest_legal_point(
     b: &Board,
     idx: &CopperIndex,
+    res: &mut Resolver,
+    max_clear: Nm,
     edges: &[Prim],
     net: NetId,
     layer: LayerId,
@@ -471,7 +499,9 @@ fn furthest_legal_point(
         );
         let prim = Prim::cap(start, pt, width / 2);
         buf.clear();
-        check_prim(b, idx, edges, net, &prim, &[layer], false, &[], &mut buf);
+        check_prim(
+            b, idx, res, max_clear, edges, net, &prim, &[layer], false, &[], &mut buf,
+        );
         if buf.is_empty() {
             lo = mid;
         } else {

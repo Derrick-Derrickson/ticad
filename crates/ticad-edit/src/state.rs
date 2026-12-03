@@ -1,6 +1,7 @@
 //! Headless editor state holding view, selection, and the active-tool stack (ARCH_UI_006).
 //! Independent of egui/winit so agents and tests drive it directly.
 
+pub use crate::online_drc::OnlineDrcHandle;
 pub use crate::select_slots::SelectionSlots;
 pub use crate::selection::Selection;
 use crate::tool::{Input, Overlay, Tool, ToolCommand, ToolStack, ToolStep};
@@ -46,7 +47,7 @@ pub struct EditorState {
     pub selection: Selection,
     pub select_slots: SelectionSlots,
     pub tools: ToolStack,
-    pub rule_mode: RuleMode,
+    online_drc: OnlineDrcHandle,
     last_command: Option<ToolCommand>,
 }
 
@@ -143,13 +144,34 @@ impl EditorState {
         self.last_command.as_ref()
     }
 
-    /// Check an interactive edit step against design rules under `self.rule_mode` (REQ_RUL_172).
+    /// Active online DRC enforcement mode (REQ_RUL_172).
+    pub fn rule_mode(&self) -> RuleMode {
+        self.online_drc.get()
+    }
+
+    /// Set the active online DRC enforcement mode (REQ_RUL_172).
+    pub fn set_rule_mode(&self, mode: RuleMode) {
+        self.online_drc.set(mode);
+    }
+
+    /// Attach a shared [`OnlineDrcHandle`] (e.g. from [`crate::Registry::online_drc`]) so
+    /// `drc.online_mode` commands and `EditorState::check_step` share one source of truth.
+    pub fn attach_online_drc(&mut self, handle: OnlineDrcHandle) {
+        self.online_drc = handle;
+    }
+
+    /// Shared handle for the active online DRC mode.
+    pub fn online_drc(&self) -> OnlineDrcHandle {
+        self.online_drc.clone()
+    }
+
+    /// Check an interactive edit step against design rules under the active mode (REQ_RUL_172).
     pub fn check_step(
         &self,
         step: &crate::online_drc::EditStep,
         snapshot: &Snapshot,
     ) -> crate::online_drc::StepOutcome {
-        crate::online_drc::check_step(self.rule_mode, step, snapshot)
+        crate::online_drc::check_step(self.online_drc.get(), step, snapshot)
     }
 
     fn record_commands(&mut self, step: &ToolStep) {

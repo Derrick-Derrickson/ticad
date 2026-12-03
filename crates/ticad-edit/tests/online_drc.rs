@@ -46,6 +46,7 @@ fn open_corpus_copy(name: &str) -> (TempDir, Engine) {
     fs::copy(corpus_board_src(), &dst).unwrap();
     let mut e = Engine::new();
     e.open(&dst).unwrap();
+    let _ = e.item_index();
     (dir, e)
 }
 
@@ -138,21 +139,49 @@ fn req_rul_172_block_highlight_or_ignore_violating_edits() {
 fn drc_online_mode_command_switches_session_mode() {
     let reg = registry();
     let mut eng = Engine::new();
+    let mut ed = EditorState::new();
+    ed.attach_online_drc(reg.online_drc());
+
+    let snap = board_with_foreign_track();
+    let violating_route = EditStep::RouteTrack {
+        net: NetId(2),
+        layer: LayerId::F_CU,
+        start: Point::mm(15.0, 5.0),
+        end: Point::mm(15.0, 15.0),
+        width: 250_000,
+    };
 
     // Default is Highlight.
     assert_eq!(reg.online_drc().get(), RuleMode::Highlight);
+    assert_eq!(ed.rule_mode(), RuleMode::Highlight);
+    assert!(matches!(
+        ed.check_step(&violating_route, &snap),
+        StepOutcome::AllowWithViolations { .. }
+    ));
 
     let r = reg.invoke(&mut eng, "drc.online_mode", params_mode("block"));
     assert!(!r.is_error, "{}", r.text);
     assert_eq!(reg.online_drc().get(), RuleMode::Block);
+    assert_eq!(ed.rule_mode(), RuleMode::Block);
+    assert!(matches!(
+        ed.check_step(&violating_route, &snap),
+        StepOutcome::Reject { .. }
+    ));
 
     let r = reg.invoke(&mut eng, "drc.online_mode", params_mode("ignore"));
     assert!(!r.is_error, "{}", r.text);
     assert_eq!(reg.online_drc().get(), RuleMode::Ignore);
+    assert_eq!(ed.rule_mode(), RuleMode::Ignore);
+    assert_eq!(ed.check_step(&violating_route, &snap), StepOutcome::Allow);
 
     let r = reg.invoke(&mut eng, "drc.online_mode", params_mode("highlight"));
     assert!(!r.is_error, "{}", r.text);
     assert_eq!(reg.online_drc().get(), RuleMode::Highlight);
+    assert_eq!(ed.rule_mode(), RuleMode::Highlight);
+    assert!(matches!(
+        ed.check_step(&violating_route, &snap),
+        StepOutcome::AllowWithViolations { .. }
+    ));
 
     let bad = reg.invoke(&mut eng, "drc.online_mode", params_mode("bogus"));
     assert!(bad.is_error);
@@ -161,7 +190,12 @@ fn drc_online_mode_command_switches_session_mode() {
 #[test]
 fn move_and_placement_steps_checked_against_snapshot() {
     let (_dir, e) = open_corpus_copy("move_place");
-    let snap = e.snapshot().unwrap();
+    let ix = e.item_index().unwrap();
+    let raw_snap = e.snapshot().unwrap();
+    let snap = raw_snap.with_part(
+        raw_snap.rev,
+        ticad_core::snapshot::Part::Index(ix.copper_arc()),
+    );
 
     // Pick an existing footprint with a pad on a non-zero net, and clone it at the same spot
     // with a different net so placing it collides with the existing pad.
@@ -184,17 +218,17 @@ fn move_and_placement_steps_checked_against_snapshot() {
     let place = EditStep::PlaceFootprint {
         footprint: Box::new(fp),
     };
-    let mut ed = EditorState::new();
-    ed.rule_mode = RuleMode::Block;
+    let ed = EditorState::new();
+    ed.set_rule_mode(RuleMode::Block);
     assert!(matches!(ed.check_step(&place, &snap), StepOutcome::Reject { .. }));
 
-    ed.rule_mode = RuleMode::Highlight;
+    ed.set_rule_mode(RuleMode::Highlight);
     assert!(matches!(
         ed.check_step(&place, &snap),
         StepOutcome::AllowWithViolations { .. }
     ));
 
-    ed.rule_mode = RuleMode::Ignore;
+    ed.set_rule_mode(RuleMode::Ignore);
     assert_eq!(ed.check_step(&place, &snap), StepOutcome::Allow);
 
     // Move step: moving an item by zero delta ignores its own pre-move geometry.

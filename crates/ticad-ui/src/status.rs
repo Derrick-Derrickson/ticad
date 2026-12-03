@@ -22,6 +22,7 @@ const W_ZOOM: f32 = 56.0;
 const W_LAYER: f32 = 76.0;
 const W_UNITS: f32 = 40.0;
 const W_MODE: f32 = 90.0;
+const W_DRC_MODE: f32 = 120.0;
 
 /// Background job progress shown in the status bar (UIG-110).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -121,7 +122,7 @@ impl StatusBarState {
         self.layer = layer.map(str::to_owned);
         self.units = units;
         self.mode = editor.active_tool().map(|t| t.title().to_owned());
-        self.rule_mode = editor.rule_mode;
+        self.rule_mode = editor.rule_mode();
     }
 
     /// Replace the displayed background jobs from `ticad_core::jobs::Jobs::list`.
@@ -252,11 +253,7 @@ impl StatusBarState {
                     context: "Online DRC mode indicator in the status bar when violations are ignored"
                 ),
             };
-            ui.label(
-                RichText::new(drc_text)
-                    .font(tokens.text_small.clone())
-                    .color(tokens.fg_neutral),
-            );
+            fixed_cell(ui, W_DRC_MODE, &drc_text, tokens, false);
 
             // 8. Pending key sequence (UIG-015)
             if let Some(keys) = &self.pending_keys {
