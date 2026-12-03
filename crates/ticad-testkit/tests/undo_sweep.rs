@@ -110,9 +110,11 @@ struct Case {
 const CASES: &[Case] = &[
     Case { id: "component.absorb", setup: &[], line: "component.absorb {R0} {G0}", setup_may_refuse: false },
     Case { id: "component.explode", setup: &["object.add footprint Reference=EXP1", "component.absorb EXP1 {G0}"], line: "component.explode EXP1", setup_may_refuse: false },
+    Case { id: "component.swap", setup: &["object.add footprint Reference=SWAP_B"], line: "component.swap {R0} SWAP_B", setup_may_refuse: false },
     Case { id: "dimension.centre_mark", setup: &[], line: "dimension.centre_mark {R0}.1", setup_may_refuse: false },
     Case { id: "diffpair.define", setup: &[], line: "diffpair.define USB {N0} {N1}", setup_may_refuse: false },
     Case { id: "edit.duplicate", setup: &["object.add footprint Reference=DUP_TEST1"], line: "edit.duplicate DUP_TEST1 dx=5 dy=5", setup_may_refuse: false },
+    Case { id: "edit.flip", setup: &[], line: "edit.flip axis=x items={R0}", setup_may_refuse: false },
     Case { id: "edit.lock", setup: &[], line: "edit.lock {R0}", setup_may_refuse: false },
     Case { id: "edit.move", setup: &[], line: "edit.move +5,+0 items={R0}", setup_may_refuse: false },
     Case { id: "edit.rotate", setup: &[], line: "edit.rotate cw items={R0}", setup_may_refuse: false },
