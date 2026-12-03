@@ -202,11 +202,15 @@ panel.show
 workspace.reset
 select.all
 select.all_on_layer
+select.block
+select.component_class
 select.connected
 select.filter
 select.filter_by
 select.filter_reset
 select.filter_type
+select.footprint_items
+select.group
 select.inside_outline
 select.locked_selectable
 select.net
@@ -215,6 +219,7 @@ select.net_remove
 select.recall
 select.recall_add
 select.set
+select.sheet
 select.store
 select.unconnected
 snap.angle

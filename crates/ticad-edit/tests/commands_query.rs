@@ -407,6 +407,14 @@ fn commands_query_make_no_commit() {
             canvas_theme: "standard-dark".into(),
         })
         .expect("define query-profile");
+    let grp_reply = r.invoke(
+        &mut e,
+        "group.create",
+        Params::new()
+            .text("name", "query_group")
+            .text("items", &format!("{obj_a} {obj_b}")),
+    );
+    assert!(!grp_reply.is_error, "group.create: {}", grp_reply.text);
     let calls: Vec<(&str, Params)> = vec![
         ("query.footprints", Params::new()),
         ("query.footprint", Params::new().text("reference", "U3")),
@@ -536,6 +544,11 @@ fn commands_query_make_no_commit() {
         ("select.net", Params::new().text("net", &net)),
         ("select.net_copper", Params::new().text("net", &net)),
         ("select.net_remove", Params::new().text("net", &net)),
+        ("select.footprint_items", Params::new().text("footprint", "U1")),
+        ("select.group", Params::new().text("group", "query_group")),
+        ("select.block", Params::new().text("name", "/")),
+        ("select.sheet", Params::new().text("name", "/")),
+        ("select.component_class", Params::new().text("name", "Power")),
         ("select.set", Params::new()),
         ("select.all_on_layer", Params::new()),
         ("select.inside_outline", Params::new()),
