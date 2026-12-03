@@ -14,6 +14,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use ticad_core::{ChangeSet, Snapshot};
 use ticad_edit::commands::board::{PREF_AUTOSAVE_HISTORY, PREF_AUTOSAVE_SECS};
 use ticad_edit::prefs::PrefsHandle;
+use ticad_edit::view_pan::MousePanMap;
 use ticad_edit::view_zoom::{ZoomSettings, zoom_percent};
 use ticad_edit::{EditorState, LanguageHandle, Registry, ThemeHandle, ThemePreference, ViewHandle};
 use ticad_engine::Reply;
@@ -396,6 +397,14 @@ impl ShellState {
         self.prefs_handle
             .as_ref()
             .map(ZoomSettings::from_prefs)
+            .unwrap_or_default()
+    }
+
+    /// Read the active mouse/wheel pan settings from preferences.
+    pub(crate) fn mouse_pan_map(&self) -> MousePanMap {
+        self.prefs_handle
+            .as_ref()
+            .map(MousePanMap::from_prefs)
             .unwrap_or_default()
     }
 

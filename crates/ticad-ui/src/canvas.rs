@@ -207,9 +207,12 @@ pub(crate) fn canvas_ui(
 
     let pointer_on_canvas = ui.rect_contains_pointer(rect);
 
-    // Mouse wheel zoom about the cursor (acts on View only; Shift/Ctrl+wheel reserved for pan per UIG-085).
-    let (scroll_y, hover_pos, events) = ui.input(|i| {
+    let pan_map = state.mouse_pan_map();
+
+    // Mouse wheel zoom about the cursor or modified-wheel pan (UIG-085, REQ_UI_029).
+    let (zoom_scroll_y, pan_wheel_events, hover_pos, events) = ui.input(|i| {
         let mut sy = 0.0f32;
+        let mut pan_events: Vec<(f64, Modifiers)> = Vec::new();
         for ev in &i.events {
             if let egui::Event::MouseWheel {
                 unit,
@@ -217,20 +220,28 @@ pub(crate) fn canvas_ui(
                 modifiers,
                 ..
             } = ev
-                && !modifiers.shift
-                && !modifiers.ctrl
-                && !modifiers.alt
-                && !modifiers.command
             {
                 let scale = match unit {
                     egui::MouseWheelUnit::Point => 1.0,
                     egui::MouseWheelUnit::Line => 24.0,
                     egui::MouseWheelUnit::Page => rect.height(),
                 };
-                sy += delta.y * scale;
+                let mods = map_modifiers(*modifiers);
+                match pan_map.resolve_wheel_action(mods) {
+                    Some(ticad_edit::view_pan::WheelAction::Zoom) => {
+                        sy += delta.y * scale;
+                    }
+                    Some(ticad_edit::view_pan::WheelAction::Pan(_)) => {
+                        let d = if delta.y != 0.0 { delta.y } else { delta.x };
+                        if d != 0.0 {
+                            pan_events.push(((d * scale) as f64, mods));
+                        }
+                    }
+                    None => {}
+                }
             }
         }
-        (sy, i.pointer.hover_pos(), i.events.clone())
+        (sy, pan_events, i.pointer.hover_pos(), i.events.clone())
     });
 
     if let Some(vh) = &state.view_handle {
@@ -243,40 +254,65 @@ pub(crate) fn canvas_ui(
     }
 
     let mut gesture_changed = false;
-    if scroll_y != 0.0 && pointer_on_canvas {
+    if zoom_scroll_y != 0.0 && pointer_on_canvas {
         let anchor_pos = hover_pos.unwrap_or_else(|| rect.center());
         let anchor = to_screen_point(anchor_pos, rect);
         let zoom_settings = state.zoom_settings();
         state.editor.view = ticad_edit::view_zoom::wheel_zoom(
             &state.editor.view,
-            scroll_y as f64,
+            zoom_scroll_y as f64,
             anchor,
             viewport,
             zoom_settings,
         );
         gesture_changed = true;
     }
-
-    // Middle-mouse drag pan (acts on View only).
-    if response.dragged_by(egui::PointerButton::Middle) {
-        let delta = response.drag_delta();
-        if delta != egui::Vec2::ZERO {
-            state.editor.view = state
-                .editor
-                .view
-                .pan_screen(ScreenPoint::new(delta.x as f64, delta.y as f64));
-            gesture_changed = true;
+    if pointer_on_canvas {
+        for (delta_px, mods) in pan_wheel_events {
+            if let Some(next) = pan_map.wheel_pan(&state.editor.view, delta_px, mods) {
+                state.editor.view = next;
+                gesture_changed = true;
+            }
         }
     }
 
-    if gesture_changed {
+    // Mouse-drag pan using the configured pan button (UIG-084, REQ_UI_027).
+    let pan_button = match pan_map.drag_button {
+        ticad_edit::view_pan::PanDragButton::Middle => {
+            Some((egui::PointerButton::Middle, MouseButton::Middle))
+        }
+        ticad_edit::view_pan::PanDragButton::Right => {
+            Some((egui::PointerButton::Secondary, MouseButton::Right))
+        }
+        ticad_edit::view_pan::PanDragButton::Left => {
+            Some((egui::PointerButton::Primary, MouseButton::Left))
+        }
+        ticad_edit::view_pan::PanDragButton::None => None,
+    };
+    if let Some((egui_btn, tool_btn)) = pan_button {
+        if response.dragged_by(egui_btn) {
+            let delta = response.drag_delta();
+            if let Some(next) = pan_map.drag_pan(
+                &state.editor.view,
+                tool_btn,
+                ScreenPoint::new(delta.x as f64, delta.y as f64),
+            ) {
+                state.editor.view = next;
+                gesture_changed = true;
+            }
+        }
+        if gesture_changed {
+            state.record_view_gesture();
+            view_changed = true;
+        }
+        if response.drag_stopped_by(egui_btn)
+            && let Some(vh) = &state.view_handle
+        {
+            vh.settle_history();
+        }
+    } else if gesture_changed {
         state.record_view_gesture();
         view_changed = true;
-    }
-    if response.drag_stopped_by(egui::PointerButton::Middle)
-        && let Some(vh) = &state.view_handle
-    {
-        vh.settle_history();
     }
 
     // Dispatch pointer and keyboard events through the view transform to the active tool.
