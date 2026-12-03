@@ -8,16 +8,19 @@ use crate::language::LanguageHandle;
 use crate::layer_cmds::LayerChangeHandle;
 use crate::macro_rec::MacroHandle;
 use crate::online_drc::OnlineDrcHandle;
+use crate::origin::RelativeOriginHandle;
 use crate::params::{bind, ParamSpec};
 use crate::prefs::PrefsHandle;
 use crate::select_connected::SelectConnectedHandle;
+use crate::select_filter::SelectFilterHandle;
 use crate::select_slots::SelectionSlotsHandle;
 use crate::selection::SelectionHandle;
 use crate::theme::ThemeHandle;
 use crate::tools::steps::ToolBackHandle;
 use crate::units::UnitsHandle;
-use crate::workspace::WorkspaceHandle;
 use crate::view_zoom::ViewHandle;
+use crate::vis_presets::VisPresetsHandle;
+use crate::workspace::WorkspaceHandle;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -124,20 +127,25 @@ pub struct Registry {
     prefs: PrefsHandle,
     theme: ThemeHandle,
     language: LanguageHandle,
+    vis_presets: VisPresetsHandle,
     workspace: WorkspaceHandle,
     generation: u64,
     view: ViewHandle,
     selection: SelectionHandle,
     select_connected: SelectConnectedHandle,
+    select_filter: SelectFilterHandle,
     select_slots: SelectionSlotsHandle,
     online_drc: OnlineDrcHandle,
     tool_back: ToolBackHandle,
     layer_change: LayerChangeHandle,
     macro_rec: MacroHandle,
+    relative_origin: RelativeOriginHandle,
 }
 
 impl Default for Registry {
     fn default() -> Self {
+        let prefs = PrefsHandle::default();
+        let select_filter = SelectFilterHandle::with_prefs(prefs.clone());
         Self {
             entries: BTreeMap::new(),
             aliases: BTreeMap::new(),
@@ -147,19 +155,22 @@ impl Default for Registry {
             appearance: AppearanceHandle::default(),
             theme_store: ThemeStoreHandle::default(),
             keymap: KeymapHandle::default(),
-            prefs: PrefsHandle::default(),
+            prefs,
             theme: ThemeHandle::default(),
             language: LanguageHandle::default(),
+            vis_presets: VisPresetsHandle::default(),
             workspace: WorkspaceHandle::default(),
             generation: next_registry_gen(),
             view: ViewHandle::default(),
             selection: SelectionHandle::default(),
             select_connected: SelectConnectedHandle::default(),
+            select_filter,
             select_slots: SelectionSlotsHandle::default(),
             online_drc: OnlineDrcHandle::default(),
             tool_back: ToolBackHandle::default(),
             layer_change: LayerChangeHandle::default(),
             macro_rec: MacroHandle::default(),
+            relative_origin: RelativeOriginHandle::default(),
         }
     }
 }
@@ -220,6 +231,7 @@ impl Registry {
     /// Replace the preferences handle (call before registering `prefs.*` commands, or use
     /// `self.prefs().attach(path)` to bind an existing handle to a file).
     pub fn set_prefs(&mut self, prefs: PrefsHandle) {
+        self.select_filter.attach_prefs(prefs.clone());
         self.prefs = prefs;
     }
 
@@ -231,6 +243,11 @@ impl Registry {
     /// The application UI language preference; clone the handle into handlers that switch language.
     pub fn language(&self) -> LanguageHandle {
         self.language.clone()
+    }
+
+    /// The layer visibility presets store; clone the handle into handlers that apply or save presets.
+    pub fn vis_presets(&self) -> VisPresetsHandle {
+        self.vis_presets.clone()
     }
 
     /// The workspace handle; clone into handlers that show panels or reset the layout.
@@ -263,6 +280,11 @@ impl Registry {
         self.select_connected.clone()
     }
 
+    /// The persistent selection filter handle; clone into pickers, tools, and select commands.
+    pub fn select_filter(&self) -> SelectFilterHandle {
+        self.select_filter.clone()
+    }
+
     /// The per-session online DRC mode handle; clone into handlers or UI status readers.
     pub fn online_drc(&self) -> OnlineDrcHandle {
         self.online_drc.clone()
@@ -281,6 +303,11 @@ impl Registry {
     /// The macro recorder handle; clone into `EditorState::attach_macro` or `macro.*` commands.
     pub fn macro_rec(&self) -> MacroHandle {
         self.macro_rec.clone()
+    }
+
+    /// The relative (local) coordinate origin handle; clone into `origin.relative_set` or UI readouts.
+    pub fn relative_origin(&self) -> RelativeOriginHandle {
+        self.relative_origin.clone()
     }
 
     pub(crate) fn set_macro_rec(&mut self, handle: MacroHandle) {

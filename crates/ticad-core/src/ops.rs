@@ -937,6 +937,36 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
         "rules.min_hole_to_hole" => length!(std::sync::Arc::make_mut(&mut b.rules).min_hole_to_hole),
         "rules.min_annular_ring" => length!(std::sync::Arc::make_mut(&mut b.rules).min_annular_ring),
         "rules.pad_to_mask" => length!(std::sync::Arc::make_mut(&mut b.rules).pad_to_mask),
+        "rules.min_mask_web" => {
+            let Value::Length(n) = value else { return Err(bad("expected a length")) };
+            if n < 0 {
+                return Err(bad("minimum mask web must be non-negative"));
+            }
+            Value::Length(std::mem::replace(&mut std::sync::Arc::make_mut(&mut b.rules).min_mask_web, n))
+        }
+        "rules.mask_to_copper_clearance" => {
+            let Value::Length(n) = value else { return Err(bad("expected a length")) };
+            if n < 0 {
+                return Err(bad("mask-to-copper clearance must be non-negative"));
+            }
+            Value::Length(std::mem::replace(&mut std::sync::Arc::make_mut(&mut b.rules).mask_to_copper_clearance, n))
+        }
+        "rules.pad_to_paste" => length!(std::sync::Arc::make_mut(&mut b.rules).pad_to_paste),
+        "rules.pad_to_paste_ratio" => {
+            let Value::Float(r) = value else { return Err(bad("expected a number")) };
+            if !r.is_finite() || !(-1.0..=1.0).contains(&r) {
+                return Err(bad("paste clearance ratio must be between -1.0 and 1.0"));
+            }
+            Value::Float(std::mem::replace(&mut std::sync::Arc::make_mut(&mut b.rules).pad_to_paste_ratio, r))
+        }
+        "rules.tent_vias_front" => {
+            let Value::Bool(v) = value else { return Err(bad("expected a boolean")) };
+            Value::Bool(std::mem::replace(&mut std::sync::Arc::make_mut(&mut b.rules).tent_vias_front, v))
+        }
+        "rules.tent_vias_back" => {
+            let Value::Bool(v) = value else { return Err(bad("expected a boolean")) };
+            Value::Bool(std::mem::replace(&mut std::sync::Arc::make_mut(&mut b.rules).tent_vias_back, v))
+        }
         "rules.min_silk_clearance" => length!(std::sync::Arc::make_mut(&mut b.rules).min_silk_clearance),
         "board.thickness" => {
             let Value::Length(n) = value else { return Err(bad("expected a length")) };
@@ -1039,6 +1069,22 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
         _ => return Err(bad("unknown setting")),
     };
     Ok(Op::SetSetting { path: path.to_owned(), value: old })
+}
+
+/// Settings that touch no copper layers or copper-derived data (sheet, extents, mask/paste/tenting).
+pub(crate) fn is_non_copper_setting(path: &str) -> bool {
+    matches!(
+        path,
+        "sheet.size"
+            | "board.extents"
+            | "rules.pad_to_mask"
+            | "rules.min_mask_web"
+            | "rules.mask_to_copper_clearance"
+            | "rules.pad_to_paste"
+            | "rules.pad_to_paste_ratio"
+            | "rules.tent_vias_front"
+            | "rules.tent_vias_back"
+    )
 }
 
 /// The stack layer named by a `stack.<name>.thickness` setting path (the main slab's thickness).

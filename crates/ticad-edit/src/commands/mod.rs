@@ -122,6 +122,7 @@ pub(crate) fn build_registry_with_macro(
     crate::view_pan::register(&mut reg).expect("view pan command family");
     crate::view_history::register(&mut reg).expect("view history command family");
     crate::appearance_cmds::register(&mut reg).expect("appearance command family");
+    crate::vis_presets::register(&mut reg).expect("visibility presets command family");
     ui::register(&mut reg).expect("ui command family");
     stack::register(&mut reg).expect("stack command family");
     stack_symmetry::register(&mut reg).expect("stack symmetry command family");
@@ -139,11 +140,13 @@ pub(crate) fn build_registry_with_macro(
     crate::keymap::register(&mut reg).expect("keymap command family");
     crate::keymap_io::register(&mut reg).expect("keymap io command family");
     crate::grid::register(&mut reg).expect("grid command family");
+    crate::origin::register(&mut reg).expect("origin command family");
     crate::grid_switch::register(&mut reg).expect("grid switch command family");
     crate::grid_types::register(&mut reg).expect("grid types command family");
     crate::prefs::register(&mut reg).expect("prefs command family");
     crate::rotation::register(&mut reg).expect("rotation command family");
     crate::select_slots::register(&mut reg).expect("selection slots command family");
+    crate::select_filter::register(&mut reg).expect("select filter command family");
     crate::select_all::register(&mut reg).expect("bulk selection command family");
     crate::select_connected::register(&mut reg).expect("select connected command");
     crate::angle::register(&mut reg).expect("angle command family");

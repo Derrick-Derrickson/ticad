@@ -1,0 +1,53 @@
+# ticad default keymap preset (UI Design Guide default shortcut scheme)
+# Part B adds its lines as those commands land.
+preset ticad
+
+# KDE standard shortcuts
+bind canvas "Ctrl+N" board.new
+bind canvas "Ctrl+O" board.open
+bind canvas "Ctrl+S" board.save
+bind canvas "Ctrl+Z" edit.undo
+bind canvas "Ctrl+Shift+Z" edit.redo
+bind canvas "Ctrl+C" edit.copy
+bind canvas "Ctrl+A" select.all
+bind canvas "Ctrl++" view.zoom_in
+bind canvas "Ctrl+=" view.zoom_in
+bind canvas "Ctrl+-" view.zoom_out
+bind canvas "Ctrl+0" "view.zoom 1:1"
+bind canvas "Alt+Left" view.back
+bind canvas "Alt+Right" view.forward
+
+# ECAD shortcuts (canvas focus)
+bind canvas "X" route.begin
+bind canvas "V" route.via
+bind canvas "Backspace" tool.back
+bind canvas "End" route.finish
+bind canvas "PageUp" "layer.set F.Cu"
+bind canvas "PageDown" "layer.set B.Cu"
+bind canvas "+" layer.next
+bind canvas "-" layer.prev
+bind canvas "Alt+L, F" "layer.set F.Cu"
+bind canvas "Alt+L, B" "layer.set B.Cu"
+bind canvas "Alt+L, 1" "layer.set F.Cu"
+bind canvas "Alt+L, 2" "layer.set In1.Cu"
+bind canvas "Alt+L, 3" "layer.set In2.Cu"
+bind canvas "Alt+L, 4" "layer.set In3.Cu"
+bind canvas "Alt+L, 5" "layer.set In4.Cu"
+bind canvas "Alt+L, 6" "layer.set In5.Cu"
+bind canvas "Alt+L, 7" "layer.set In6.Cu"
+bind canvas "Alt+L, 8" "layer.set In7.Cu"
+bind canvas "Alt+L, 9" "layer.set In8.Cu"
+bind canvas "M" edit.move
+bind canvas "G" route.drag
+bind canvas "R" edit.rotate
+bind canvas "Shift+R" "edit.rotate cw"
+bind canvas "F" edit.flip
+bind canvas "Ctrl+D" edit.duplicate
+bind canvas "U" select.connected
+bind canvas "B" zone.fill_all
+bind canvas "N" grid.next
+bind canvas "Shift+N" grid.prev
+bind canvas "Alt+1" grid.fast1
+bind canvas "Alt+2" grid.fast2
+bind canvas "Ctrl+U" view.toggle_units
+bind canvas "." edit.repeat

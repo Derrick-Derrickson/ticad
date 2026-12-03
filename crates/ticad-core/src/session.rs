@@ -52,6 +52,7 @@ pub struct Session {
     saved_sizes: ticad_model::defaults::PredefinedSizes,
     saved_tg_defaults: ticad_model::defaults::TextGraphicDefaults,
     saved_dim_defaults: ticad_model::annot::DimStyle,
+    saved_mask_rules: (ticad_model::Nm, ticad_model::Nm),
     /// The rule file text (`custom_rules`) the `.kicad_dru` file was last written with (or read
     /// from): a save writes the rule file when the board's rule text differs from it, so a rule
     /// edit reaches the file the user edits.
@@ -122,7 +123,7 @@ fn op_bounds(b: &Board, op: &Op) -> Option<ticad_model::Rect> {
             (Some(a), Some(b)) => a.union(&b),
             _ => return None,
         },
-        Op::SetSetting { path, .. } if path == "sheet.size" || path == "board.extents" => Rect::EMPTY,
+        Op::SetSetting { path, .. } if crate::ops::is_non_copper_setting(path) => Rect::EMPTY,
         Op::SetBoardPart(BoardPart::Origins(_)) => Rect::EMPTY,
         Op::SetSetting { .. } | Op::SetNetGroups(_) | Op::SetPairs { .. } | Op::SetNetclasses { .. } | Op::SetBoardPart(_) | Op::SetRooms(_) => return None,
         Op::SetLocked { items, .. } => {
@@ -153,7 +154,7 @@ fn feeds_tables(op: &Op) -> bool {
     match op {
         Op::Group(ops) => ops.iter().any(feeds_tables),
         Op::SetZoneFills { .. } | Op::SetNet { .. } | Op::SetNetGroups(_) | Op::SetRooms(_) | Op::SetLocked { .. } => false,
-        Op::SetSetting { path, .. } if path == "sheet.size" || path == "board.extents" => false,
+        Op::SetSetting { path, .. } if crate::ops::is_non_copper_setting(path) => false,
         Op::SetBoardPart(BoardPart::Origins(_)) => false,
         Op::AddTrack(_)
         | Op::RemoveTrack { .. }
@@ -248,6 +249,7 @@ impl Session {
         let saved_sizes = board.sizes.clone();
         let saved_tg_defaults = board.text_graphic_defaults.clone();
         let saved_dim_defaults = board.dim_defaults.clone();
+        let saved_mask_rules = (board.rules.min_mask_web, board.rules.mask_to_copper_clearance);
         let saved_rules = board.custom_rules.clone();
         Ok(Session {
             orig_board,
@@ -256,6 +258,7 @@ impl Session {
             saved_sizes,
             saved_tg_defaults,
             saved_dim_defaults,
+            saved_mask_rules,
             saved_rules,
             board,
             tree,
@@ -313,6 +316,7 @@ impl Session {
             saved_sizes: self.saved_sizes.clone(),
             saved_tg_defaults: self.saved_tg_defaults.clone(),
             saved_dim_defaults: self.saved_dim_defaults.clone(),
+            saved_mask_rules: self.saved_mask_rules,
             saved_rules: self.saved_rules.clone(),
             scope_depth: 0,
             scope: Vec::new(),
@@ -349,6 +353,7 @@ impl Session {
             saved_sizes: board.sizes.clone(),
             saved_tg_defaults: board.text_graphic_defaults.clone(),
             saved_dim_defaults: board.dim_defaults.clone(),
+            saved_mask_rules: (board.rules.min_mask_web, board.rules.mask_to_copper_clearance),
             saved_rules: board.custom_rules.clone(),
             net_mark: board.nets.len(),
             board,
@@ -1006,15 +1011,17 @@ impl Session {
         let sizes_now = self.board.sizes.clone();
         let tg_now = self.board.text_graphic_defaults.clone();
         let dim_now = self.board.dim_defaults.clone();
-        let (classes_changed, pairs_changed, sizes_changed, tg_changed, dim_changed) = (
+        let mask_now = (self.board.rules.min_mask_web, self.board.rules.mask_to_copper_clearance);
+        let (classes_changed, pairs_changed, sizes_changed, tg_changed, dim_changed, mask_changed) = (
             now != self.saved_netclasses,
             pairs_now != self.saved_pairs,
             sizes_now != self.saved_sizes,
             tg_now != self.saved_tg_defaults,
             dim_now != self.saved_dim_defaults,
+            mask_now != self.saved_mask_rules,
         );
         let (sp, dp) = (self.path.as_ref().map(|s| s.with_extension("kicad_pro")), p.with_extension("kicad_pro"));
-        if classes_changed || pairs_changed || sizes_changed || tg_changed || dim_changed {
+        if classes_changed || pairs_changed || sizes_changed || tg_changed || dim_changed || mask_changed {
             let base = match sp.as_ref().filter(|s| s.exists()).or(Some(&dp).filter(|d| d.exists())) {
                 Some(src) => {
                     let text = std::fs::read_to_string(src).map_err(|e| SessionError(format!("read {}: {e}", src.display())))?;
@@ -1038,6 +1045,9 @@ impl Session {
             if dim_changed {
                 doc = netfile::with_dim_defaults(doc, &dim_now).map_err(|e| SessionError(format!("{}: {e}", dp.display())))?;
             }
+            if mask_changed {
+                doc = netfile::with_mask_settings(doc, mask_now.0, mask_now.1).map_err(|e| SessionError(format!("{}: {e}", dp.display())))?;
+            }
             let mut text = serde_json::to_string_pretty(&doc).map_err(|e| SessionError(e.to_string()))?;
             text.push('\n');
             std::fs::write(&dp, text).map_err(|e| SessionError(format!("write {}: {e}", dp.display())))?;
@@ -1056,6 +1066,9 @@ impl Session {
                 }
                 if dim_changed {
                     self.saved_dim_defaults = dim_now;
+                }
+                if mask_changed {
+                    self.saved_mask_rules = mask_now;
                 }
             }
         } else if let Some(sp) = sp.filter(|sp| *sp != dp && sp.exists() && !dp.exists()) {

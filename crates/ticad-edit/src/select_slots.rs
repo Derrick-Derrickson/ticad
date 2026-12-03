@@ -258,7 +258,13 @@ fn register_slot_cmd<F>(
     op: F,
 ) -> Result<(), String>
 where
-    F: Fn(&SelectionSlotsHandle, usize, &SelectionHandle, Option<&Board>) -> Result<String, String>
+    F: Fn(
+            &SelectionSlotsHandle,
+            usize,
+            &SelectionHandle,
+            Option<&Board>,
+            &crate::pick::Filter,
+        ) -> Result<String, String>
         + Send
         + Sync
         + 'static,
@@ -266,6 +272,7 @@ where
     let id = spec.id.clone();
     let slots = r.select_slots();
     let selection = r.selection();
+    let select_filter = r.select_filter();
     r.register(
         spec,
         Box::new(move |e: &mut Engine, p| {
@@ -275,7 +282,8 @@ where
                 Err(err) => return Reply::error(format!("{id}: {err}")),
             };
             let board = e.board().ok();
-            match op(&slots, slot, &selection, board) {
+            let filter = select_filter.get();
+            match op(&slots, slot, &selection, board, &filter) {
                 Ok(msg) => Reply::text(msg),
                 Err(err) => Reply::error(format!("{id}: {err}")),
             }
@@ -293,7 +301,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             "Store the current selection in a numbered selection memory slot.",
             &["store", "save"],
         ),
-        |slots, slot, sel, board| {
+        |slots, slot, sel, board, _| {
             let n = slots.store_selection(slot, sel, board)?;
             Ok(format!("stored {n} item(s) in selection slot {slot}"))
         },
@@ -307,8 +315,19 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             "Replace the current selection with the items stored in a numbered memory slot.",
             &["recall", "load"],
         ),
-        |slots, slot, sel, board| {
+        |slots, slot, sel, board, filter| {
             let n = slots.recall(slot, sel, board)?;
+            if let Some(b) = board {
+                sel.with(|s| {
+                    let filtered = crate::select_filter::filter_uuids(
+                        b,
+                        filter,
+                        s.items().to_vec(),
+                    );
+                    s.replace(filtered);
+                });
+                return Ok(format!("recalled {} item(s) from selection slot {slot}", sel.len()));
+            }
             Ok(format!("recalled {n} item(s) from selection slot {slot}"))
         },
     )?;
@@ -321,8 +340,22 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             "Add the items stored in a numbered memory slot to the current selection.",
             &["recall", "add", "union"],
         ),
-        |slots, slot, sel, board| {
+        |slots, slot, sel, board, filter| {
             let n = slots.recall_add(slot, sel, board)?;
+            if let Some(b) = board {
+                sel.with(|s| {
+                    let filtered = crate::select_filter::filter_uuids(
+                        b,
+                        filter,
+                        s.items().to_vec(),
+                    );
+                    s.replace(filtered);
+                });
+                return Ok(format!(
+                    "selection now has {} item(s) after adding slot {slot}",
+                    sel.len()
+                ));
+            }
             Ok(format!("selection now has {n} item(s) after adding slot {slot}"))
         },
     )?;
@@ -335,7 +368,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             "Keep only currently selected items that are also stored in a numbered memory slot.",
             &["filter", "intersect"],
         ),
-        |slots, slot, sel, board| {
+        |slots, slot, sel, board, _| {
             let n = slots.filter_by(slot, sel, board)?;
             Ok(format!("selection filtered to {n} item(s) by slot {slot}"))
         },
