@@ -49,6 +49,7 @@ object.kinds
 object.props
 object.remove
 object.set
+origin.relative_set
 origin.set
 outline.cutout
 outline.slot
@@ -179,6 +180,8 @@ grid.fast1
 grid.fast2
 grid.move
 grid.next
+grid.origin_reset
+grid.origin_set
 grid.override
 grid.overrides
 grid.prev

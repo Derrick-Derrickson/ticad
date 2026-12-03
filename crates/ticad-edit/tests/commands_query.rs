@@ -526,6 +526,12 @@ fn commands_query_make_no_commit() {
         ("layer.next", Params::new()),
         ("layer.prev", Params::new()),
         ("layer.toggle_pair", Params::new()),
+        (
+            "origin.relative_set",
+            Params::new()
+                .with("x", ticad_engine::command::Value::Length(10_000_000))
+                .with("y", ticad_engine::command::Value::Length(20_000_000)),
+        ),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();

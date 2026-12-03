@@ -8,6 +8,7 @@ use crate::language::LanguageHandle;
 use crate::layer_cmds::LayerChangeHandle;
 use crate::macro_rec::MacroHandle;
 use crate::online_drc::OnlineDrcHandle;
+use crate::origin::RelativeOriginHandle;
 use crate::params::{bind, ParamSpec};
 use crate::prefs::PrefsHandle;
 use crate::select_connected::SelectConnectedHandle;
@@ -98,6 +99,7 @@ pub struct Registry {
     tool_back: ToolBackHandle,
     layer_change: LayerChangeHandle,
     macro_rec: MacroHandle,
+    relative_origin: RelativeOriginHandle,
 }
 
 impl Default for Registry {
@@ -123,6 +125,7 @@ impl Default for Registry {
             tool_back: ToolBackHandle::default(),
             layer_change: LayerChangeHandle::default(),
             macro_rec: MacroHandle::default(),
+            relative_origin: RelativeOriginHandle::default(),
         }
     }
 }
@@ -239,6 +242,11 @@ impl Registry {
     /// The macro recorder handle; clone into `EditorState::attach_macro` or `macro.*` commands.
     pub fn macro_rec(&self) -> MacroHandle {
         self.macro_rec.clone()
+    }
+
+    /// The relative (local) coordinate origin handle; clone into `origin.relative_set` or UI readouts.
+    pub fn relative_origin(&self) -> RelativeOriginHandle {
+        self.relative_origin.clone()
     }
 
     pub(crate) fn set_macro_rec(&mut self, handle: MacroHandle) {

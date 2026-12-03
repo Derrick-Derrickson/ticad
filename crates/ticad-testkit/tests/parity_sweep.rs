@@ -55,6 +55,7 @@ const CASES: &[Case] = &[
     Case { id: "grid.fast2", pre: &["grid.add fine 0.1 0.2"], line: Some("grid.fast2 fine") },
     Case { id: "grid.move", pre: &["grid.add fine 0.1 0.2"], line: None },
     Case { id: "grid.next", pre: &["grid.add fine 0.1 0.2"], line: Some("grid.next") },
+    Case { id: "grid.origin_reset", pre: &["grid.origin_set 10 20"], line: None },
     Case { id: "grid.override", pre: &["grid.add fine 0.1 0.2"], line: None },
     Case { id: "grid.prev", pre: &["grid.add fine 0.1 0.2"], line: Some("grid.prev") },
     Case { id: "grid.remove", pre: &["grid.add fine 0.1 0.2"], line: None },
