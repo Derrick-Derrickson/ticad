@@ -481,7 +481,8 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     place_new(&mut out, new);
     let mut root = Sexpr::List(out);
     // Anchors live in the board's extension properties (see annot::dimension).
-    let _ = annot::dimension::write(b, &mut root);
+    let write_dim_defaults = b.dim_defaults != orig_board.dim_defaults || ticad_model::ext::get_value(&root, "dimstyle.default").is_some();
+    let _ = annot::dimension::write_with_defaults(b, &mut root, write_dim_defaults);
     let _ = annot::leader::write(b, &mut root);
     if ticad_model::layerdefs::changed(orig_board, b) {
         // Only fails on a non-list root, which `orig` never is.
