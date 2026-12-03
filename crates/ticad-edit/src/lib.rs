@@ -35,6 +35,7 @@ pub mod rotation;
 pub mod select_all;
 pub mod select_connected;
 pub mod select_filter;
+pub mod select_net;
 pub mod select_slots;
 pub mod selection;
 pub mod state;

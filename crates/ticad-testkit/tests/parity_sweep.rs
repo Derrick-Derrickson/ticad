@@ -143,6 +143,9 @@ const CASES: &[Case] = &[
     Case { id: "inspect.report", pre: &[], line: Some("inspect.report {U1UUID}") },
     Case { id: "inspect.report_copy", pre: &[], line: Some("inspect.report_copy {U1UUID}") },
     Case { id: "select.connected", pre: &["select.set {T0}"], line: None },
+    Case { id: "select.net", pre: &[], line: Some("select.net {NP}") },
+    Case { id: "select.net_copper", pre: &[], line: Some("select.net_copper {NP}") },
+    Case { id: "select.net_remove", pre: &["select.net {NP}"], line: Some("select.net_remove {NP}") },
     Case { id: "select.set", pre: &[], line: Some("select.set {U1UUID}") },
 ];
 
