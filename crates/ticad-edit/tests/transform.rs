@@ -1,0 +1,100 @@
+//! Integration tests for `edit.move`, `edit.rotate`, and `edit.rotate_by` commands (T2.438).
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use ticad_edit::commands::registry;
+use ticad_engine::command::{Params, Value};
+use ticad_engine::Engine;
+use ticad_model::units::Point;
+
+struct TmpDir(PathBuf);
+
+impl TmpDir {
+    fn new(tag: &str) -> Self {
+        let dir =
+            std::env::temp_dir().join(format!("ticad_edit_transform_{}_{tag}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+}
+
+impl Drop for TmpDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn open_pic(tag: &str) -> (TmpDir, Engine) {
+    let dir = TmpDir::new(tag);
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .map(|a| a.join("corpus/boards/pic_programmer/pic_programmer.kicad_pcb"))
+        .find(|p| p.is_file())
+        .expect("pic_programmer corpus board not found");
+    let dst = dir.0.join("pic_programmer.kicad_pcb");
+    std::fs::copy(&src, &dst).unwrap();
+    let mut e = Engine::new();
+    e.open(&dst).unwrap();
+    (dir, e)
+}
+
+fn params_text(pairs: &[(&str, &str)]) -> Params {
+    let mut p = Params::new();
+    for &(k, v) in pairs {
+        p.0.insert(k.to_string(), Value::Text(v.to_string()));
+    }
+    p
+}
+
+#[test]
+fn edit_move_and_rotate_commands_use_selection_and_prefs() {
+    let (_dir, mut e) = open_pic("cmds");
+    let reg = registry();
+    e.set_dispatch(Arc::new(registry()));
+
+    let u1_uuid = e.board().unwrap().footprint("U1").unwrap().uuid.clone();
+    let u1_pos0 = e.board().unwrap().footprint("U1").unwrap().pos;
+    let u1_ang0 = e.board().unwrap().footprint("U1").unwrap().angle;
+
+    // Select U1 via SelectionHandle and move by +5,+10.
+    reg.selection().replace(vec![u1_uuid.clone()]);
+    let r = reg.invoke(&mut e, "edit.move", params_text(&[("target", "+5,+10")]));
+    assert!(!r.is_error, "{}", r.text);
+    assert_eq!(
+        e.board().unwrap().footprint("U1").unwrap().pos,
+        u1_pos0 + Point::mm(5.0, 10.0)
+    );
+
+    // Configure rotation step to 15 deg and rotate cw via edit.rotate.
+    let r = reg.invoke(&mut e, "edit.rotation_step", params_text(&[("angle", "15")]));
+    assert!(!r.is_error, "{}", r.text);
+    let r = reg.invoke(&mut e, "edit.rotate", params_text(&[("direction", "cw")]));
+    assert!(!r.is_error, "{}", r.text);
+    assert_eq!(
+        e.board().unwrap().footprint("U1").unwrap().angle,
+        ticad_core::ops::norm_angle(u1_ang0 - 15.0)
+    );
+
+    // Rotate back by +15 deg via edit.rotate_by.
+    let r = reg.invoke(
+        &mut e,
+        "edit.rotate_by",
+        params_text(&[("angle", "15"), ("about", "origin")]),
+    );
+    assert!(!r.is_error, "{}", r.text);
+    assert_eq!(
+        e.board().unwrap().footprint("U1").unwrap().angle,
+        ticad_core::ops::norm_angle(u1_ang0)
+    );
+
+    // place.move still works unchanged.
+    let r = reg.invoke(
+        &mut e,
+        "place.move",
+        params_text(&[("reference", "U1"), ("x", "12.5"), ("y", "30"), ("rotation", "90")]),
+    );
+    assert!(!r.is_error, "{}", r.text);
+    let u1 = e.board().unwrap().footprint("U1").unwrap();
+    assert_eq!(u1.pos, Point::mm(12.5, 30.0));
+    assert_eq!(u1.angle, 90.0);
+}
