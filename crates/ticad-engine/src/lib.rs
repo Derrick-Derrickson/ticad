@@ -74,6 +74,7 @@ pub mod flip;
 pub mod graphics;
 pub mod handle;
 pub mod journal_writer;
+pub mod outline;
 pub mod pipeline;
 pub mod setup;
 pub mod shape_boolean;

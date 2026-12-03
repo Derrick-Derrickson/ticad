@@ -2,7 +2,8 @@
 
 use std::sync::Arc;
 use ticad_core::{new_uuid, snapshot::Part, Op, Snapshot};
-use ticad_geom::prim::{gap, pt_in_poly, P};
+use ticad_geom::contour::{pt_in_bodies, Body};
+use ticad_geom::prim::{gap, P};
 use ticad_geom::{CopperIndex, ItemRef, Prim};
 use ticad_model::*;
 
@@ -50,7 +51,7 @@ pub struct Route {
     pub settings: RouteSettings,
     snapshot: Option<Arc<Snapshot>>,
     edges: Vec<Prim>,
-    outline: Option<Vec<P>>,
+    bodies: Vec<Body>,
 }
 
 impl std::fmt::Debug for Route {
@@ -272,7 +273,7 @@ impl Route {
             settings: settings.clone(),
             snapshot: None,
             edges: ticad_drc::edge_prims(b),
-            outline: board_outline(b),
+            bodies: board_bodies(b),
         })
     }
 
@@ -366,10 +367,10 @@ impl Route {
                     }
                 }
             }
-            // Must stay inside the outline.
-            if let Some(outline) = &self.outline {
+            // Must stay inside one of the board bodies.
+            if !self.bodies.is_empty() {
                 let (a, bpt) = prim.ends();
-                if !pt_in_poly(a, outline) || !pt_in_poly(bpt, outline) {
+                if !pt_in_bodies(a, &self.bodies) || !pt_in_bodies(bpt, &self.bodies) {
                     return Some(Blocker { item: None, what: "outside the board outline".into(), required: 0, actual: 0, at: Point::new(bpt.x as i64, bpt.y as i64) });
                 }
             }
@@ -669,6 +670,11 @@ impl Route {
     pub fn pending_len(&self) -> usize {
         self.steps.len()
     }
+}
+
+/// All closed board bodies on `Edge.Cuts` (outer contour with holes).
+pub fn board_bodies(b: &Board) -> Vec<Body> {
+    ticad_drc::board_bodies(b)
 }
 
 /// Closed board outline polygon, if the Edge.Cuts form a single loop we can chain.

@@ -620,9 +620,15 @@ impl Engine {
         self.route = None;
         self.invalidate_drc();
         let b = self.board()?;
-        let outside: Vec<&str> = match ticad_route::board_outline(b) {
-            Some(o) => b.footprints.iter().filter(|f| !ticad_geom::prim::pt_in_poly(ticad_geom::P::from(f.pos), &o)).map(|f| f.reference.as_str()).collect(),
-            None => Vec::new(),
+        let bodies = ticad_route::board_bodies(b);
+        let outside: Vec<&str> = if bodies.is_empty() {
+            Vec::new()
+        } else {
+            b.footprints
+                .iter()
+                .filter(|f| !ticad_geom::contour::pt_in_bodies(ticad_geom::P::from(f.pos), &bodies))
+                .map(|f| f.reference.as_str())
+                .collect()
         };
         let mut o = format!("outline set: {desc} ({removed} old Edge.Cuts item(s) removed; this cannot be undone: undo history and checkpoints are cleared, so save a copy first if you may want the old outline). Refill zones (fill) if any follow the outline.");
         if !outside.is_empty() {
