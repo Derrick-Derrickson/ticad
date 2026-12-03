@@ -1339,6 +1339,8 @@ MCP) gives three identical boards with 0 DRC errors.
 - Tests: req_rte_029_centre_line_corner_and_side_entry_rules_followed_and_no_acute_entry_angle.
 - Review focus: never creates a violation (`line::verify`); where no legal reshaping exists the
   entry is left and the reply says so.
+- Notes: `fix_route` is implemented and DRC-safe; wiring it into route session commit (`ticad-engine`
+  / `RouteSettings`) is deferred to a follow-up wiring task.
 
 #### T2.483 Route optimiser kernel and batch optimisation [M]
 - Requirements: REQ_RTE_085
