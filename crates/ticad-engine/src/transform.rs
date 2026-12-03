@@ -323,7 +323,7 @@ pub(crate) fn item_bbox(b: &Board, kind: ItemKind, uuid: &str) -> Rect {
     }
 }
 
-fn item_anchor(b: &Board, kind: ItemKind, uuid: &str) -> Point {
+pub(crate) fn item_anchor(b: &Board, kind: ItemKind, uuid: &str) -> Point {
     match kind {
         ItemKind::Footprint => b.footprints[b.footprints.by_uuid(uuid).unwrap()].pos,
         ItemKind::Via => b.vias[b.vias.by_uuid(uuid).unwrap()].pos,
@@ -412,7 +412,7 @@ fn rotate_zone_about(z: &mut Zone, pivot: Point, deg: f64) {
     }
 }
 
-fn move_one(b: &Board, kind: ItemKind, uuid: &str, delta: Point) -> Op {
+pub(crate) fn move_one(b: &Board, kind: ItemKind, uuid: &str, delta: Point) -> Op {
     match kind {
         ItemKind::Footprint => {
             // Moved by UUID with a whole-footprint replace, not Op::PlaceFootprint (which looks
