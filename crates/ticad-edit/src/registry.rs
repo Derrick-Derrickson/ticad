@@ -5,6 +5,7 @@ use crate::appearance::AppearanceHandle;
 use crate::canvas_theme_edit::ThemeStoreHandle;
 use crate::keymap::KeymapHandle;
 use crate::language::LanguageHandle;
+use crate::layer_cmds::LayerChangeHandle;
 use crate::macro_rec::MacroHandle;
 use crate::online_drc::OnlineDrcHandle;
 use crate::params::{bind, ParamSpec};
@@ -93,6 +94,7 @@ pub struct Registry {
     select_slots: SelectionSlotsHandle,
     online_drc: OnlineDrcHandle,
     tool_back: ToolBackHandle,
+    layer_change: LayerChangeHandle,
     macro_rec: MacroHandle,
 }
 
@@ -116,6 +118,7 @@ impl Default for Registry {
             select_slots: SelectionSlotsHandle::default(),
             online_drc: OnlineDrcHandle::default(),
             tool_back: ToolBackHandle::default(),
+            layer_change: LayerChangeHandle::default(),
             macro_rec: MacroHandle::default(),
         }
     }
@@ -218,6 +221,11 @@ impl Registry {
     /// The tool step-back handle; clone into `tool.back` or attach an active tool stack.
     pub fn tool_back(&self) -> ToolBackHandle {
         self.tool_back.clone()
+    }
+
+    /// The active-layer change callback handle; notified when `layer.*` commands change the layer.
+    pub fn layer_change(&self) -> LayerChangeHandle {
+        self.layer_change.clone()
     }
 
     /// The macro recorder handle; clone into `EditorState::attach_macro` or `macro.*` commands.

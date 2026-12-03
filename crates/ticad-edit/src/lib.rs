@@ -14,6 +14,7 @@ pub mod group_scope;
 pub mod inspect_report;
 pub mod keymap;
 pub mod language;
+pub mod layer_cmds;
 pub mod lint;
 pub mod macro_rec;
 pub mod measure_objects;
