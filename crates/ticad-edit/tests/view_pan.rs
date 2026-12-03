@@ -1,7 +1,9 @@
 //! Acceptance tests for drag panning, hotkey panning, and modified-wheel panning
 //! (REQ_UI_027, REQ_UI_028, REQ_UI_029).
 
-use ticad_edit::keymap::{Context, Key, KeyEvent, KeySequence, Keymap, Modifiers as KeyModifiers, Resolve};
+use ticad_edit::keymap::{
+    Context, Key, KeyEvent, KeySequence, Keymap, Modifiers as KeyModifiers, Resolve,
+};
 use ticad_edit::prefs::{PrefValue, Prefs, PrefsHandle, Schema};
 use ticad_edit::tool::{Modifiers, MouseButton};
 use ticad_edit::view_pan::{
@@ -128,9 +130,14 @@ fn req_ui_028_pan_by_hotkey() {
         ("view.pan_up", Key::Up),
         ("view.pan_down", Key::Down),
     ] {
-        let spec = reg.get(id).unwrap_or_else(|| panic!("missing command {id}"));
+        let spec = reg
+            .get(id)
+            .unwrap_or_else(|| panic!("missing command {id}"));
         assert!(spec.read_only, "{id} must be read_only");
-        assert!(!spec.bindings.is_empty(), "{id} should have a default hotkey");
+        assert!(
+            !spec.bindings.is_empty(),
+            "{id} should have a default hotkey"
+        );
         let seq = KeySequence::parse(&spec.bindings[0]).expect("valid pan hotkey");
         km.bind(Context::Canvas, seq, id).expect("bind pan hotkey");
 

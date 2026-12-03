@@ -435,11 +435,21 @@ mod tests {
     fn pan_step_ignores_invalid_inputs() {
         let view = ViewState::default();
         assert_eq!(
-            pan_step(&view, ViewportSize::new(0.0, 600.0), PanDirection::Left, 0.25),
+            pan_step(
+                &view,
+                ViewportSize::new(0.0, 600.0),
+                PanDirection::Left,
+                0.25
+            ),
             view
         );
         assert_eq!(
-            pan_step(&view, ViewportSize::new(800.0, 600.0), PanDirection::Up, f64::NAN),
+            pan_step(
+                &view,
+                ViewportSize::new(800.0, 600.0),
+                PanDirection::Up,
+                f64::NAN
+            ),
             view
         );
     }
@@ -466,10 +476,16 @@ mod tests {
         prefs
             .set(PREF_PAN_STEP_FRACTION, PrefValue::Float(5.0))
             .unwrap();
-        assert_eq!(MousePanMap::from_prefs(&prefs).step_fraction, MAX_PAN_STEP_FRACTION);
+        assert_eq!(
+            MousePanMap::from_prefs(&prefs).step_fraction,
+            MAX_PAN_STEP_FRACTION
+        );
         prefs
             .set(PREF_PAN_STEP_FRACTION, PrefValue::Float(0.0))
             .unwrap();
-        assert_eq!(MousePanMap::from_prefs(&prefs).step_fraction, MIN_PAN_STEP_FRACTION);
+        assert_eq!(
+            MousePanMap::from_prefs(&prefs).step_fraction,
+            MIN_PAN_STEP_FRACTION
+        );
     }
 }

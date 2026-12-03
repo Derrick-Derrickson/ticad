@@ -315,6 +315,10 @@ pub(crate) fn canvas_ui(
         view_changed = true;
     }
 
+    let pan_drag_active = pan_button.is_some_and(|(egui_btn, _)| {
+        response.dragged_by(egui_btn) || response.drag_stopped_by(egui_btn)
+    });
+
     // Dispatch pointer and keyboard events through the view transform to the active tool.
     dispatch_tool_events(
         ui,
@@ -324,6 +328,8 @@ pub(crate) fn canvas_ui(
         &events,
         state,
         suppress_tool_keys,
+        &pan_map,
+        pan_drag_active,
     );
 
     let view = state.snapshot.as_ref().map(|snap| {
@@ -459,6 +465,7 @@ fn map_key(k: egui::Key) -> Option<Key> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn dispatch_tool_events(
     ui: &egui::Ui,
     response: &egui::Response,
@@ -467,6 +474,8 @@ fn dispatch_tool_events(
     events: &[egui::Event],
     state: &mut ShellState,
     suppress_tool_keys: bool,
+    pan_map: &ticad_edit::view_pan::MousePanMap,
+    pan_drag_active: bool,
 ) {
     let modifiers = map_modifiers(ui.input(|i| i.modifiers));
     let pointer_on_canvas = ui.rect_contains_pointer(rect);
@@ -475,7 +484,9 @@ fn dispatch_tool_events(
     for ev in events {
         match ev {
             egui::Event::PointerMoved(pos) => {
-                if (rect.contains(*pos) && pointer_on_canvas) || response.dragged() {
+                if !pan_drag_active
+                    && ((rect.contains(*pos) && pointer_on_canvas) || response.dragged())
+                {
                     let point = state
                         .editor
                         .view
@@ -498,7 +509,9 @@ fn dispatch_tool_events(
                     if *pressed {
                         response.request_focus();
                     }
-                    if let Some(mb) = map_button(*button) {
+                    if let Some(mb) = map_button(*button)
+                        && !pan_map.is_pan_drag_button(mb)
+                    {
                         let point = state
                             .editor
                             .view
