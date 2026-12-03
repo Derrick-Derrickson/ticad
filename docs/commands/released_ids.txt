@@ -178,6 +178,7 @@ keys.bind
 keys.unbind
 netlist.apply
 netlist.back_annotate
+netlist.export
 netlist.log
 netlist.plan
 netlist.rule_diff

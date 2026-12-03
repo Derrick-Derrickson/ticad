@@ -565,6 +565,15 @@ impl Engine {
         Ok(cl.format_review())
     }
 
+    /// Export the board's current connectivity to `path` in the native `.net` format.
+    pub fn export_netlist(&self, path: &Path) -> R<String> {
+        let snap = self.snapshot()?;
+        let text = crate::eco::export_netlist(&snap);
+        std::fs::write(path, &text)
+            .map_err(|e| EngineError(format!("{}: {e}", path.display())))?;
+        Ok(format!("exported netlist to {}", path.display()))
+    }
+
     /// Place footprints from a table: CSV/TSV with a header naming ref, x, y and optionally
     /// rotation and side (KiCad `.pos` CSV works too), or headerless `ref,x,y[,rot]`.
     pub fn place_table(&mut self, path: &Path) -> R<String> {
