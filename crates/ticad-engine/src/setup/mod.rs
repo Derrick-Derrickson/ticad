@@ -2,6 +2,8 @@
 //! `setup.get`), drawing sheet size, board extents, and drill/placement origins (`setup.origin`).
 //! Later set-up tasks add operations in their own files of this module.
 
+pub mod thickness;
+
 use crate::{mm, Engine, EngineError, R};
 use ticad_core::ops::BoardPart;
 use ticad_core::Op;
