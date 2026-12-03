@@ -290,7 +290,7 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             assert!(!r.is_error, "setup edit.lock: {}", r.text);
             Params::new().text("items", "U3")
         }
-        "edit.copy" | "edit.copy_data" => Params::new().text("items", "U3"),
+        "edit.copy" | "edit.copy_data" | "edit.duplicate" => Params::new().text("items", "U3"),
         "grid.add" => grid_add_params("fine", 100_000, 200_000),
         "grid.edit" => {
             let r = e.invoke("grid.add", grid_add_params("fine", 100_000, 200_000));

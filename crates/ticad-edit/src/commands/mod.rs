@@ -15,6 +15,7 @@ pub mod clipboard;
 pub mod component;
 pub mod corner;
 pub mod cutout;
+pub mod duplicate;
 pub mod edit;
 pub mod group;
 pub mod layers;
@@ -72,6 +73,7 @@ pub(crate) fn build_registry(plugins: &Arc<script::PluginState>, project: Option
     netlist::register(&mut reg).expect("netlist ECO command family");
     annot::register(&mut reg).expect("annotation command family");
     edit::register(&mut reg).expect("edit command family");
+    duplicate::register(&mut reg).expect("duplicate command family");
     clipboard::register(&mut reg).expect("clipboard command family");
     component::register(&mut reg).expect("component command family");
     history::register(&mut reg).expect("history command family");
