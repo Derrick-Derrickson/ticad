@@ -362,6 +362,11 @@ impl MenuChrome {
         }
     }
 
+    /// Whether a non-empty registry menu tree has been built.
+    pub fn has_menus(&self) -> bool {
+        !self.menu_tree.is_empty()
+    }
+
     /// Draw the top-level menubar with the nine guide menus in order (UIG-008).
     pub fn draw_menubar(
         &mut self,

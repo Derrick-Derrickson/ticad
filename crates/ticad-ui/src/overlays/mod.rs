@@ -1,0 +1,245 @@
+//! Per-frame overlay assembly, provider registration, primitive budgets, and label/glyph
+//! helpers (ARCH_REND_004, UIG-045, UIG-046).
+//!
+//! Each overlay is a pure function of `(Snapshot, EditorState, View)` implemented as an
+//! [`OverlayProvider`] in its own submodule. Both the interactive canvas and offscreen views call
+//! [`OverlayRegistry::assemble`] so people and agents see the same overlays.
+
+pub mod tool_preview;
+
+pub use tool_preview::ToolPreviewProvider;
+
+use ticad_core::Snapshot;
+use ticad_edit::state::EditorState;
+use ticad_render::overlay::{GlyphKind, OverlayColor, OverlayList, OverlayPalette, draw_overlays};
+use ticad_render::{Gpu, GpuScene, Image, View};
+
+/// Default per-provider primitive cap so no single overlay can blow the frame budget.
+pub const DEFAULT_PROVIDER_BUDGET: usize = 4096;
+
+/// Default total primitive cap across all registered overlay providers.
+pub const DEFAULT_TOTAL_BUDGET: usize = 16384;
+
+/// Minimum on-screen label height in pixels; labels smaller than this are suppressed.
+pub const MIN_LABEL_HEIGHT_PX: f64 = 8.0;
+
+/// Minimum constant on-screen glyph size in logical pixels (UIG-046).
+pub const MIN_GLYPH_SIZE_PX: f32 = 12.0;
+
+/// Maximum constant on-screen glyph size in logical pixels (UIG-046).
+pub const MAX_GLYPH_SIZE_PX: f32 = 16.0;
+
+/// Default constant on-screen glyph size in logical pixels (UIG-046).
+pub const DEFAULT_GLYPH_SIZE_PX: f32 = 14.0;
+
+/// A pure per-frame overlay builder.
+pub trait OverlayProvider: Send + Sync {
+    /// Append overlay primitives for the current frame into `out`.
+    fn build(&self, snapshot: &Snapshot, editor: &EditorState, view: &View, out: &mut OverlayList);
+}
+
+struct ProviderEntry {
+    name: &'static str,
+    budget: usize,
+    provider: Box<dyn OverlayProvider>,
+}
+
+/// Ordered registration list of [`OverlayProvider`]s with per-provider and total budgets.
+pub struct OverlayRegistry {
+    providers: Vec<ProviderEntry>,
+    max_total: usize,
+}
+
+impl Default for OverlayRegistry {
+    fn default() -> Self {
+        Self::with_defaults()
+    }
+}
+
+impl OverlayRegistry {
+    /// Create an empty registry with [`DEFAULT_TOTAL_BUDGET`].
+    pub fn new() -> Self {
+        Self {
+            providers: Vec::new(),
+            max_total: DEFAULT_TOTAL_BUDGET,
+        }
+    }
+
+    /// Create a registry populated with the built-in overlay providers (including tool previews).
+    pub fn with_defaults() -> Self {
+        let mut reg = Self::new();
+        reg.register("tool_preview", Box::new(ToolPreviewProvider));
+        reg
+    }
+
+    /// Override the total primitive cap across all providers.
+    pub fn with_max_total(mut self, max_total: usize) -> Self {
+        self.max_total = max_total;
+        self
+    }
+
+    /// Register a provider with [`DEFAULT_PROVIDER_BUDGET`].
+    pub fn register(&mut self, name: &'static str, provider: Box<dyn OverlayProvider>) {
+        self.register_with_budget(name, DEFAULT_PROVIDER_BUDGET, provider);
+    }
+
+    /// Register a provider with an explicit per-provider primitive budget.
+    pub fn register_with_budget(
+        &mut self,
+        name: &'static str,
+        budget: usize,
+        provider: Box<dyn OverlayProvider>,
+    ) {
+        self.providers.push(ProviderEntry {
+            name,
+            budget,
+            provider,
+        });
+    }
+
+    /// Number of registered providers.
+    pub fn len(&self) -> usize {
+        self.providers.len()
+    }
+
+    /// Returns `true` when no providers are registered.
+    pub fn is_empty(&self) -> bool {
+        self.providers.is_empty()
+    }
+
+    /// Names of registered providers in assembly order.
+    pub fn provider_names(&self) -> Vec<&'static str> {
+        self.providers.iter().map(|p| p.name).collect()
+    }
+
+    /// Assemble the per-frame [`OverlayList`], enforcing per-provider and total budgets.
+    pub fn assemble(&self, snapshot: &Snapshot, editor: &EditorState, view: &View) -> OverlayList {
+        let mut out = OverlayList::new();
+        self.assemble_into(snapshot, editor, view, &mut out);
+        out
+    }
+
+    /// Clear `out` and assemble all registered providers into it.
+    pub fn assemble_into(
+        &self,
+        snapshot: &Snapshot,
+        editor: &EditorState,
+        view: &View,
+        out: &mut OverlayList,
+    ) {
+        out.clear();
+        for entry in &self.providers {
+            if out.len() >= self.max_total {
+                break;
+            }
+            let start = out.len();
+            entry.provider.build(snapshot, editor, view, out);
+            let cap = start.saturating_add(entry.budget).min(self.max_total);
+            if out.len() > cap {
+                out.truncate(cap);
+            }
+        }
+    }
+}
+
+/// On-screen pixel height for a board-space text height `height_mm` at `view`'s zoom.
+pub fn label_height_px(height_mm: f64, view: &View) -> f64 {
+    let mm_per_px = view.mm_per_px().abs();
+    if !height_mm.is_finite() || height_mm <= 0.0 || !mm_per_px.is_finite() || mm_per_px <= 0.0 {
+        return 0.0;
+    }
+    height_mm / mm_per_px
+}
+
+/// Returns `true` when a board-space label of `height_mm` is at least [`MIN_LABEL_HEIGHT_PX`] (8 px) tall.
+pub fn should_draw_label(height_mm: f64, view: &View) -> bool {
+    label_height_px(height_mm, view) >= MIN_LABEL_HEIGHT_PX
+}
+
+/// Push a board-scaled text label if its on-screen height is at least [`MIN_LABEL_HEIGHT_PX`] (8 px).
+/// Returns `true` if the label was added.
+pub fn push_scaled_label(
+    out: &mut OverlayList,
+    view: &View,
+    at_mm: (f64, f64),
+    height_mm: f64,
+    text: impl Into<String>,
+    color: OverlayColor,
+    bg_color: Option<OverlayColor>,
+) -> bool {
+    let px_h = label_height_px(height_mm, view);
+    if px_h < MIN_LABEL_HEIGHT_PX {
+        return false;
+    }
+    let scale = (px_h / 8.0).floor().max(1.0) as i64;
+    out.text_label(at_mm, (0, 0), text.into(), color, bg_color, scale);
+    true
+}
+
+/// Push a screen-sized text label if `font_px` is at least [`MIN_LABEL_HEIGHT_PX`] (8 px).
+/// Returns `true` if the label was added.
+pub fn push_label_px(
+    out: &mut OverlayList,
+    at_mm: (f64, f64),
+    offset_px: (i64, i64),
+    font_px: f64,
+    text: impl Into<String>,
+    color: OverlayColor,
+    bg_color: Option<OverlayColor>,
+) -> bool {
+    if !font_px.is_finite() || font_px < MIN_LABEL_HEIGHT_PX {
+        return false;
+    }
+    let scale = (font_px / 8.0).floor().max(1.0) as i64;
+    out.text_label(at_mm, offset_px, text.into(), color, bg_color, scale);
+    true
+}
+
+/// Clamp a glyph size to the UI guide's constant 12–16 logical px range (UIG-046).
+pub fn clamp_glyph_size_px(size_px: f32) -> f32 {
+    if !size_px.is_finite() {
+        return DEFAULT_GLYPH_SIZE_PX;
+    }
+    size_px.clamp(MIN_GLYPH_SIZE_PX, MAX_GLYPH_SIZE_PX)
+}
+
+/// Push a constant-size glyph marker clamped to 12–16 logical px (UIG-045, UIG-046).
+pub fn push_constant_glyph(
+    out: &mut OverlayList,
+    at_mm: (f64, f64),
+    kind: GlyphKind,
+    color: OverlayColor,
+    size_px: f32,
+    label: Option<String>,
+) {
+    out.glyph_marker(at_mm, kind, color, clamp_glyph_size_px(size_px), label);
+}
+
+/// Assemble overlays using `registry` and draw them onto an offscreen [`Image`].
+pub fn draw_offscreen_overlays(
+    img: &mut Image,
+    snapshot: &Snapshot,
+    editor: &EditorState,
+    view: &View,
+    registry: &OverlayRegistry,
+    palette: &OverlayPalette,
+) -> OverlayList {
+    let list = registry.assemble(snapshot, editor, view);
+    draw_overlays(img, view, &list, palette);
+    list
+}
+
+/// Render an offscreen board view with the exact same overlay assembly used on the canvas.
+pub fn render_offscreen_with_overlays(
+    gpu: &Gpu,
+    scene: &GpuScene,
+    snapshot: &Snapshot,
+    editor: &EditorState,
+    view: &View,
+    registry: &OverlayRegistry,
+    palette: &OverlayPalette,
+) -> Image {
+    let mut img = gpu.render(scene, view);
+    draw_offscreen_overlays(&mut img, snapshot, editor, view, registry, palette);
+    img
+}
