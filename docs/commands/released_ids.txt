@@ -156,9 +156,13 @@ grid.edit
 grid.move
 grid.remove
 grid.set
+select.all
+select.all_on_layer
 select.filter_by
+select.inside_outline
 select.recall
 select.recall_add
 select.store
+select.unconnected
 snap.angle
 snap.angle_cycle
