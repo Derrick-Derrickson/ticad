@@ -13,6 +13,7 @@ pub mod board;
 pub mod check;
 pub mod clipboard;
 pub mod component;
+pub mod convert;
 pub mod corner;
 pub mod cutout;
 pub mod defaults;
@@ -97,6 +98,7 @@ pub(crate) fn build_registry_with_macro(
     object::register(&mut reg).expect("object command family");
     zone::register(&mut reg).expect("zone command family");
     area::register(&mut reg).expect("area command family");
+    convert::register(&mut reg).expect("convert command family");
     variant::register(&mut reg).expect("variant command family");
     check::register(&mut reg).expect("check command family");
     route::register(&mut reg).expect("route command family");

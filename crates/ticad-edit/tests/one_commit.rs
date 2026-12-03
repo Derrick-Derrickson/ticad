@@ -362,6 +362,25 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             assert!(!r.is_error, "setup select.all_on_layer: {}", r.text);
             Params::new()
         }
+        "convert.to_zone" => {
+            let r = e.invoke("outline.cutout", Params::new().text("rect", "120,110,125,115"));
+            assert!(!r.is_error, "setup outline.cutout: {}", r.text);
+            let r = e.invoke("select.all_on_layer", Params::new().text("layer", "Edge.Cuts"));
+            assert!(!r.is_error, "setup select.all_on_layer: {}", r.text);
+            let net = e.board().unwrap().nets.iter().find(|n| !n.is_empty()).expect("named net").clone();
+            Params::new().text("net", &net).text("layers", "F.Cu")
+        }
+        "convert.to_rule_area" => {
+            let r = e.invoke("outline.cutout", Params::new().text("rect", "120,110,125,115"));
+            assert!(!r.is_error, "setup outline.cutout: {}", r.text);
+            let r = e.invoke("select.all_on_layer", Params::new().text("layer", "Edge.Cuts"));
+            assert!(!r.is_error, "setup select.all_on_layer: {}", r.text);
+            Params::new().text("layers", "F.Cu").text("flags", "tracks=no")
+        }
+        "convert.to_graphics" => {
+            let z_uuid = e.board().unwrap().zones.iter().next().expect("zone").uuid.clone();
+            Params::new().text("layer", "Dwgs.User").text("items", &z_uuid)
+        }
         "component.explode" => Params::new().text("reference", "U1"),
         "component.absorb" => {
             let g_uuid = e.board().unwrap().graphics.iter().next().expect("board graphic").uuid.clone();
