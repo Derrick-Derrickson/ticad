@@ -176,6 +176,12 @@ impl ShellState {
         let online_drc_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.online_drc()));
+        let macro_handle = handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.macro_rec()));
+        let selection_handle = handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.selection()));
         let antialiasing = Self::read_antialiasing(prefs_handle.as_ref());
         if let Some(th) = &theme_handle {
             theme_resolver.set_preference(th.get());
@@ -194,6 +200,12 @@ impl ShellState {
         let mut editor = EditorState::new();
         if let Some(drc) = online_drc_handle {
             editor.attach_online_drc(drc);
+        }
+        if let Some(macro_rec) = macro_handle {
+            editor.attach_macro(macro_rec);
+        }
+        if let Some(sel) = selection_handle {
+            editor.attach_selection(sel);
         }
         let mut status = crate::status::StatusBarState::new();
         status.journal_bytes = journal_size;
