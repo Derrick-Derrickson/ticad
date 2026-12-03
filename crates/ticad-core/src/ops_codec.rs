@@ -2980,6 +2980,8 @@ impl Codec for GridList {
             v.encode(enc);
         }
         self.overrides_enabled.encode(enc);
+        self.fast1.encode(enc);
+        self.fast2.encode(enc);
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
         let grids = Vec::decode(dec)?;
@@ -2992,11 +2994,15 @@ impl Codec for GridList {
             overrides.insert(k, v);
         }
         let overrides_enabled = bool::decode(dec)?;
+        let fast1 = Option::<String>::decode(dec)?;
+        let fast2 = Option::<String>::decode(dec)?;
         Ok(GridList {
             grids,
             active,
             overrides,
             overrides_enabled,
+            fast1,
+            fast2,
         })
     }
 }
@@ -3081,6 +3087,8 @@ mod tests {
             active: 1,
             overrides,
             overrides_enabled: false,
+            fast1: Some("fine".to_string()),
+            fast2: Some("coarse".to_string()),
         };
         let ops = vec![Op::SetBoardPart(BoardPart::Grids(grid_list))];
         let encoded = encode_ops(&ops).unwrap();

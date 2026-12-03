@@ -171,9 +171,13 @@ setup.origin
 setup.set
 grid.add
 grid.edit
+grid.fast1
+grid.fast2
 grid.move
+grid.next
 grid.override
 grid.overrides
+grid.prev
 grid.remove
 grid.set
 panel.show

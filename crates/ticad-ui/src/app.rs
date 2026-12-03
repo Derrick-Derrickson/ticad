@@ -198,6 +198,7 @@ impl ShellState {
         let mut status = crate::status::StatusBarState::new();
         status.journal_bytes = journal_size;
         status.rule_mode = editor.rule_mode();
+        status.grid = snapshot.as_ref().and_then(|s| s.board.grids.active_grid()).map(|g| g.spacing_x);
         Self {
             handle,
             snapshot,
@@ -524,6 +525,9 @@ impl ShellState {
             self.board_path = self.handle.path();
             if let Some(snap) = &self.snapshot {
                 self.editor.sync_snapshot(snap);
+                self.status.grid = snap.board.grids.active_grid().map(|g| g.spacing_x);
+            } else {
+                self.status.grid = None;
             }
             changed = true;
         }
