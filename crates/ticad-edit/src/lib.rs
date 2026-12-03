@@ -1,8 +1,10 @@
 //! Editing commands: the command registry (stable IDs, specs as plain data, typed parameters).
 
+pub mod angle;
 pub mod appearance;
 pub mod appearance_cmds;
 pub mod canvas_theme;
+pub mod canvas_theme_edit;
 pub mod commands;
 pub mod context;
 pub mod grid;
@@ -18,6 +20,9 @@ pub mod pick;
 pub mod props;
 pub mod registry;
 pub mod repeat;
+pub mod rotation;
+pub mod select_all;
+pub mod select_slots;
 pub mod selection;
 pub mod state;
 pub mod theme;
@@ -27,6 +32,9 @@ pub mod tools;
 pub mod units;
 pub mod view;
 pub mod workspace;
+pub mod view_config;
+pub mod view_history;
+pub mod view_zoom;
 
 pub use language::{parse_language, LanguageHandle, SUPPORTED_LANGUAGES};
 pub use menu::{MenuModel, Node, ToolbarModel};
@@ -35,7 +43,8 @@ pub use params::{ParamSpec, ParamType};
 pub use pick::{pick, Candidate, Filter};
 pub use registry::{CommandSpec, Handler, Registry};
 pub use repeat::{RecordedCommand, RepeatState};
-pub use selection::{Selection, SelectionChanged, SelectionFilter, SelectionListener};
+pub use select_slots::{SelectionSlots, SelectionSlotsHandle};
+pub use selection::{Selection, SelectionChanged, SelectionFilter, SelectionHandle, SelectionListener};
 pub use state::{EditorState, RuleMode, ViewState};
 pub use theme::{ThemeHandle, ThemePreference};
 pub use tool::{
@@ -46,3 +55,5 @@ pub use tools::{LeftDragMode, SelectTool};
 pub use units::{DisplayUnits, UnitsHandle};
 pub use view::{ScreenPoint, ViewportSize};
 pub use workspace::{PanelToggleEntry, WorkspaceHandle};
+pub use view_history::{NamedViews, ViewHistory};
+pub use view_zoom::ViewHandle;

@@ -299,6 +299,9 @@ fn stack_value(st: &LayerStack) -> Value {
     put(&mut m, "via_plating", Value::Length(st.via_plating));
     put(&mut m, "copper_finish", Value::Str(st.copper_finish.clone()));
     put(&mut m, "dielectric_constraints", Value::Bool(st.dielectric_constraints));
+    if st.symmetric {
+        put(&mut m, "symmetric", Value::Bool(true));
+    }
     put(&mut m, "layers", Value::List(st.layers.iter().map(layer_value).collect()));
     Value::Map(m)
 }
@@ -309,6 +312,7 @@ fn stack_of(m: &BTreeMap<String, Value>) -> Option<LayerStack> {
     st.via_plating = len_of(m, "via_plating")?;
     st.copper_finish = s_of(m, "copper_finish")?.to_owned();
     st.dielectric_constraints = bool_of(m, "dielectric_constraints")?;
+    st.symmetric = bool_of(m, "symmetric").unwrap_or(false);
     st.assign_uids();
     Some(st)
 }

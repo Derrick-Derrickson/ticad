@@ -17,15 +17,21 @@ fn board() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/exittest-route/ecc83-pp.kicad_pcb")
 }
 
-fn setup() -> (Engine, Registry) {
+fn setup() -> (TempDir, Engine, Registry) {
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = TempDir(std::env::temp_dir().join(format!("ticad_cmd_units_{}_{n}", std::process::id())));
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let dst = dir.0.join("ecc83-pp.kicad_pcb");
+    std::fs::copy(board(), &dst).unwrap();
     let mut e = Engine::new();
-    e.open(&board()).unwrap();
-    (e, ticad_edit::commands::registry())
+    e.open(&dst).unwrap();
+    (dir, e, ticad_edit::commands::registry())
 }
 
 #[test]
 fn one_key_cycles_unit_systems() {
-    let (mut e, r) = setup();
+    let (_guard, mut e, r) = setup();
     let dir = TempDir(std::env::temp_dir().join(format!("ticad_toggle_units_{}", std::process::id())));
     std::fs::create_dir_all(&dir.0).unwrap();
     let (before, after) = (dir.0.join("before.kicad_pcb"), dir.0.join("after.kicad_pcb"));
@@ -57,7 +63,7 @@ fn one_key_cycles_unit_systems() {
 
 #[test]
 fn view_units_sets_named_unit_and_rejects_others() {
-    let (mut e, r) = setup();
+    let (_guard, mut e, r) = setup();
     let reply = r.invoke(&mut e, "view.units", Params::new().text("unit", "mil"));
     assert!(!reply.is_error, "{}", reply.text);
     assert_eq!(r.units().get().unit, LengthUnit::Mil);

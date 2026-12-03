@@ -7,12 +7,14 @@ default_layer = "#A1A9B1"
 [system]
 plated_holes = "#C2C200"
 non_plated_holes = "#1AC4D2"
+origin = "#FCFCFC"
 
 [overlay]
 grid = "#4A5055"
 cursor = "#FCFCFC"
 selection = "#FCFCFC"
 hover = "#3DAEE9"
+highlight = "#3DAEE9"
 ratsnest = "#A1A9B1"
 error = "#F06674"
 warning = "#F67400"

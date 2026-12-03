@@ -2,14 +2,19 @@
 //! plugins read; the handler is separate and gets the engine and typed parameters.
 
 use crate::appearance::AppearanceHandle;
+use crate::canvas_theme_edit::ThemeStoreHandle;
 use crate::keymap::KeymapHandle;
 use crate::language::LanguageHandle;
 use crate::params::{bind, ParamSpec};
 use crate::prefs::PrefsHandle;
+use crate::select_slots::SelectionSlotsHandle;
+use crate::selection::SelectionHandle;
 use crate::theme::ThemeHandle;
 use crate::units::UnitsHandle;
 use crate::workspace::WorkspaceHandle;
+use crate::view_zoom::ViewHandle;
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use ticad_engine::command::{Dispatch, Params};
 use ticad_engine::{Engine, Reply};
 
@@ -59,18 +64,50 @@ struct Entry {
     enabled: Option<Enabled>,
 }
 
-#[derive(Default)]
+static NEXT_REGISTRY_GEN: AtomicU64 = AtomicU64::new(1);
+
+fn next_registry_gen() -> u64 {
+    NEXT_REGISTRY_GEN.fetch_add(1, Ordering::Relaxed)
+}
+
 pub struct Registry {
     entries: BTreeMap<String, Entry>,
     aliases: BTreeMap<String, String>,
     units: UnitsHandle,
     repeat: crate::repeat::RepeatState,
     appearance: AppearanceHandle,
+    theme_store: ThemeStoreHandle,
     keymap: KeymapHandle,
     prefs: PrefsHandle,
     theme: ThemeHandle,
     language: LanguageHandle,
     workspace: WorkspaceHandle,
+    generation: u64,
+    view: ViewHandle,
+    selection: SelectionHandle,
+    select_slots: SelectionSlotsHandle,
+}
+
+impl Default for Registry {
+    fn default() -> Self {
+        Self {
+            entries: BTreeMap::new(),
+            aliases: BTreeMap::new(),
+            units: UnitsHandle::default(),
+            repeat: crate::repeat::RepeatState::default(),
+            appearance: AppearanceHandle::default(),
+            theme_store: ThemeStoreHandle::default(),
+            keymap: KeymapHandle::default(),
+            prefs: PrefsHandle::default(),
+            theme: ThemeHandle::default(),
+            language: LanguageHandle::default(),
+            workspace: WorkspaceHandle::default(),
+            generation: next_registry_gen(),
+            view: ViewHandle::default(),
+            selection: SelectionHandle::default(),
+            select_slots: SelectionSlotsHandle::default(),
+        }
+    }
 }
 
 fn valid_id(id: &str) -> bool {
@@ -106,6 +143,11 @@ impl Registry {
         self.appearance.clone()
     }
 
+    /// The user colour theme store; clone the handle into handlers that manage or resolve themes.
+    pub fn theme_store(&self) -> ThemeStoreHandle {
+        self.theme_store.clone()
+    }
+
     /// The keymap state; clone the handle into handlers that bind or unbind keys.
     pub fn keymap(&self) -> KeymapHandle {
         self.keymap.clone()
@@ -137,6 +179,26 @@ impl Registry {
         self.workspace.clone()
     }
 
+    /// Monotonic counter incremented whenever a command is registered.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// The active canvas view handle; clone the handle into handlers that pan or zoom the view.
+    pub fn view(&self) -> ViewHandle {
+        self.view.clone()
+    }
+
+    /// The active selection handle; clone the handle into handlers that read or update selection.
+    pub fn selection(&self) -> SelectionHandle {
+        self.selection.clone()
+    }
+
+    /// The selection memory slots handle; clone the handle into handlers that store or recall slots.
+    pub fn select_slots(&self) -> SelectionSlotsHandle {
+        self.select_slots.clone()
+    }
+
     /// Register a command. Fails on a malformed ID or when the ID or an alias is already taken.
     pub fn register(&mut self, spec: CommandSpec, handler: Handler) -> Result<(), String> {
         self.register_with(spec, handler, None)
@@ -156,6 +218,7 @@ impl Registry {
         }
         let palette = crate::palette::PaletteEntry::new(&spec);
         self.entries.insert(spec.id.clone(), Entry { spec, palette, handler, enabled });
+        self.generation = next_registry_gen();
         Ok(())
     }
 
@@ -254,6 +317,8 @@ impl Registry {
         if !reply.is_error {
             if matches!(e.spec.id.as_str(), "board.open" | "board.new") {
                 self.repeat.clear();
+                self.select_slots.clear();
+                self.selection.clear();
             } else if !e.spec.read_only && crate::repeat::is_repeatable(&e.spec.id) {
                 self.repeat.record(&e.spec.id, &bound);
             }

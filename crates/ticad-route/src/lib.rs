@@ -8,6 +8,7 @@
 pub mod auto;
 pub mod finish;
 pub mod line;
+pub mod optimise;
 pub mod session;
 pub mod settings;
 pub mod shove;

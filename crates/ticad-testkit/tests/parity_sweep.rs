@@ -43,6 +43,7 @@ const CASES: &[Case] = &[
     Case { id: "board.save_template", pre: &[], line: Some("board.save_template {DIR}/templates/mine") },
     Case { id: "checkpoint.diff", pre: &["checkpoint.save before_swap", "place.move U1 x=12.5 y=30 rotation=90"], line: None },
     Case { id: "checkpoint.restore", pre: &["checkpoint.save before_swap", "place.move U1 x=12.5 y=30 rotation=90"], line: None },
+    Case { id: "component.absorb", pre: &[], line: Some("component.absorb U1 {G0UUID}") },
     Case { id: "diffpair.define", pre: &[], line: Some("diffpair.define USB /DATA-RB7 /CLOCK-RB6") },
     Case { id: "edit.delete_at", pre: &[], line: Some("edit.delete_at 110.49 121.77 layer=F.Cu") },
     Case { id: "edit.redo", pre: &["place.move U1 x=12.5 y=30 rotation=90", "edit.undo"], line: None },
@@ -91,12 +92,24 @@ const CASES: &[Case] = &[
     Case { id: "variant.remove", pre: &["variant.add Production"], line: None },
     Case { id: "variant.select", pre: &["variant.add Production"], line: None },
     Case { id: "variant.set", pre: &["variant.add Production", "variant.select Production"], line: None },
+    Case { id: "view.back", pre: &["view.zoom_in"], line: None },
+    Case { id: "view.config_save", pre: &[], line: Some("view.config_save {DIR}/view_config.toml") },
+    Case { id: "view.config_load", pre: &["view.config_save {DIR}/view_config.toml"], line: Some("view.config_load {DIR}/view_config.toml") },
+    Case { id: "view.delete", pre: &["view.save parity_view"], line: Some("view.delete parity_view") },
+    Case { id: "view.forward", pre: &["view.zoom_in", "view.back"], line: None },
+    Case { id: "view.restore", pre: &["view.save parity_view"], line: Some("view.restore parity_view") },
+    Case { id: "view.save", pre: &[], line: Some("view.save parity_view") },
     Case { id: "rules.load_profile", pre: &[], line: Some("rules.load_profile {REPO}/examples/profiles/generic-class2.toml") },
     Case { id: "stack.set_material", pre: &[], line: Some("stack.set_material \"dielectric 1\" \"Generic FR-4\" {REPO}/examples/materials/generic.toml") },
     Case { id: "clearance.clear_pair", pre: &["clearance.set_pair via track 0.3mm"], line: None },
     Case { id: "matched.check", pre: &["netgroup.define bus {NP}", "matched.set bus length longest 0.5"], line: Some("matched.check bus 10.0,10.4,9.0") },
     Case { id: "matched.delete", pre: &["netgroup.define bus {NP}", "matched.set bus length longest 0.5"], line: Some("matched.delete bus") },
     Case { id: "matched.set", pre: &["netgroup.define bus {NP}"], line: Some("matched.set bus length longest 0.5") },
+    Case { id: "theme.new", pre: &[], line: Some("theme.new my-dark standard-dark") },
+    Case { id: "theme.set", pre: &["theme.new my-dark standard-dark"], line: Some(r##"theme.set my-dark background "#101820""##) },
+    Case { id: "theme.delete", pre: &["theme.new my-dark standard-dark"], line: Some("theme.delete my-dark") },
+    Case { id: "theme.export", pre: &[], line: Some("theme.export standard-dark {DIR}/theme_export.toml") },
+    Case { id: "theme.import", pre: &["theme.export standard-dark {DIR}/theme_import.toml"], line: Some("theme.import {DIR}/theme_import.toml imported-dark") },
 ];
 
 /// Commands the sweep does not run, each with the reason. A command is either swept or listed here.
@@ -187,7 +200,8 @@ fn write_inputs(dir: &Path, board: &Path) -> Vec<(&'static str, String)> {
         }
     }
     let (np, pads) = by_net.into_iter().find(|(_, v)| v.len() >= 2).expect("a net with two pads");
-    vec![("{U1UUID}", uuid("U1")), ("{R3UUID}", uuid("R3")), ("{C9UUID}", uuid("C9")), ("{NP}", np), ("{P0}", pads[0].clone()), ("{P1}", pads[1].clone())]
+    let g0 = b.graphics.iter().next().map(|g| g.uuid.clone()).expect("a graphic on the sweep board");
+    vec![("{U1UUID}", uuid("U1")), ("{R3UUID}", uuid("R3")), ("{C9UUID}", uuid("C9")), ("{G0UUID}", g0), ("{NP}", np), ("{P0}", pads[0].clone()), ("{P1}", pads[1].clone())]
 }
 
 /// The result of the sweep.
