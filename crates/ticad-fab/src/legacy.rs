@@ -3,13 +3,13 @@
 //! Each generator delegates directly to the stage 1 writers so output bytes and file ordering
 //! remain byte-for-byte identical.
 
+use crate::compose::LayerComposition;
 use crate::framework::{Generator, OutputSink, Registry, Schema, SettingKind, Settings, Snapshot};
 use crate::origin::{resolve_drill_origin, resolve_placement_origin, OutputOrigin};
 use crate::outputs::{render_output, OutputSpec};
-use crate::{excellon_with_origin, layer_gerber, position_csv_with_origin, work_items};
+use crate::{excellon_with_origin, layers_gerber, position_csv_with_origin, work_items};
 use serde::Deserialize;
 use ticad_geom::par::{par_items, NoCtx};
-use ticad_model::LayerId;
 
 /// Register all built-in legacy generators on `registry`.
 pub fn register_defaults(registry: &mut Registry) {
@@ -31,6 +31,16 @@ impl Generator for GerberGenerator {
     fn settings(&self) -> Schema {
         Schema::new()
             .field("layers", SettingKind::TextList, "Optional list of layer file stems to emit")
+            .field(
+                "files",
+                SettingKind::Any,
+                "Optional per-file layer composition (list of {name, layers} or map of stem -> layers)",
+            )
+            .field(
+                "add_to_all",
+                SettingKind::TextList,
+                "Optional list of layers added to every output file",
+            )
             .field("name", SettingKind::Text, "Optional output label")
     }
 
@@ -42,32 +52,12 @@ impl Generator for GerberGenerator {
     ) -> Result<(), String> {
         let b = &snapshot.board;
         let name = &snapshot.name;
-        let filter: Option<Vec<&str>> = settings.get_str_list("layers");
-
-        let mut layers: Vec<(LayerId, String)> = b
-            .copper_stack()
-            .into_iter()
-            .map(|l| (l, l.name().replace('.', "_")))
-            .collect();
-        for (l, n) in [
-            (LayerId::F_MASK, "F_Mask"),
-            (LayerId::B_MASK, "B_Mask"),
-            (LayerId::F_SILKS, "F_Silkscreen"),
-            (LayerId::B_SILKS, "B_Silkscreen"),
-            (LayerId::F_PASTE, "F_Paste"),
-            (LayerId::B_PASTE, "B_Paste"),
-            (LayerId::EDGE_CUTS, "Edge_Cuts"),
-        ] {
-            layers.push((l, n.to_string()));
-        }
-        if let Some(ref allowed) = filter {
-            layers.retain(|(_, n)| allowed.contains(&n.as_str()));
-        }
+        let comp = LayerComposition::from_settings(b, settings)?.compose();
 
         let work = work_items(b);
-        let rendered: Vec<(String, String)> = par_items(&layers, &NoCtx, |_, (l, n), _| {
-            let file = format!("{name}-{n}.gbr");
-            let text = layer_gerber(b, &work, *l, name);
+        let rendered: Vec<(String, String)> = par_items(&comp, &NoCtx, |_, f, _| {
+            let file = format!("{name}-{}.gbr", f.stem);
+            let text = layers_gerber(b, &work, &f.layers, name);
             (file, text)
         })
         .expect("no cancellation");
