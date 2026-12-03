@@ -283,3 +283,12 @@ find.replace
 find.replace_all
 outline.from_selection
 outline.validate
+align.left
+align.right
+align.top
+align.bottom
+align.centre_x
+align.centre_y
+distribute.horizontal
+distribute.vertical
+align.to_grid

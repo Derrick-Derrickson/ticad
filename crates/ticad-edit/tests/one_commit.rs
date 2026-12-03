@@ -313,6 +313,16 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         "edit.flip" => Params::new().text("axis", "x").text("items", "U3"),
         "edit.set" => Params::new().text("name", "Value").text("value", "NEW_VAL").text("items", "U3"),
         "edit.global" => Params::new().text("kind", "tracks").text("scope", "layer=F.Cu").text("name", "Width").text("value", "0.3mm"),
+        "align.left" | "align.right" | "align.top" | "align.bottom" | "align.centre_x"
+        | "align.centre_y" => Params::new().text("items", "U1 U3"),
+        "align.to_grid" => {
+            let r = e.invoke("edit.move", Params::new().text("target", "+0.3,+0.3").text("items", "U3"));
+            assert!(!r.is_error, "setup edit.move: {}", r.text);
+            Params::new().text("items", "U3")
+        }
+        "distribute.horizontal" | "distribute.vertical" => {
+            Params::new().text("mode", "centres").text("items", "U1 R3 C9")
+        }
         "component.swap" => Params::new().text("items", "U1 U3"),
         "grid.add" => grid_add_params("fine", 100_000, 200_000),
         "grid.edit" => {
