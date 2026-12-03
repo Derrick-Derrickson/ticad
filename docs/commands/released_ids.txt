@@ -164,6 +164,9 @@ edit.copy
 edit.copy_data
 edit.duplicate
 edit.lock
+edit.move
+edit.rotate
+edit.rotate_by
 edit.rotation_step
 edit.unlock
 setup.get
