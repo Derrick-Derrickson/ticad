@@ -170,13 +170,15 @@ impl TextItem {
         let mirror = self.style.mirrored;
         let origin = self.at.rotated(parent_angle) + parent_pos;
         let m = self.size.0.min(self.size.1).max(0);
-        let pen = if self.style.bold {
-            m / 5
-        } else if self.thickness <= 0 {
-            m / 8
+        let w = self.size.1.max(0);
+        let raw_pen = if self.thickness > 0 {
+            self.thickness
+        } else if self.style.bold {
+            w / 5
         } else {
-            self.thickness.min(m / 4)
+            w / 8
         };
+        let pen = raw_pen.min(m / 4);
         let just = format!("{} {}", self.h.name(), self.v.name());
 
         // Anchor in the frame's unrotated coordinates (box: x in [x0, x1], y in [0, h]).
