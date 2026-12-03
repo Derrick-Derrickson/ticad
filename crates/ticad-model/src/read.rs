@@ -398,8 +398,14 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
         }
         if let Some(t) = setup.child("tenting") {
             let r = std::sync::Arc::make_mut(&mut b.rules);
-            r.tent_vias_front = t.args().iter().any(|a| a.as_str() == Some("front"));
-            r.tent_vias_back = t.args().iter().any(|a| a.as_str() == Some("back"));
+            let side = |name: &str| -> bool {
+                match t.child_str(name) {
+                    Some(v) => v == "yes",
+                    None => t.args().iter().any(|a| a.as_str() == Some(name)),
+                }
+            };
+            r.tent_vias_front = side("front");
+            r.tent_vias_back = side("back");
         }
     }
 

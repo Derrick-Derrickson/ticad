@@ -268,3 +268,30 @@ fn req_lib_017_window_pane_paste_apertures_without_connectivity() {
     let v = ticad_drc::run(&b, &idx, &ticad_drc::DrcOptions::default());
     assert!(v.is_empty(), "{:?}", v.iter().map(|x| format!("{x:?}")).collect::<Vec<_>>());
 }
+
+#[test]
+fn kicad10_nested_setup_tenting_controls_via_mask_openings() {
+    let via = r#"(via (at 5 5) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net 1) (uuid "v1"))"#;
+    let flashes = |gerber: &str| gerber.lines().filter(|l| l.ends_with("D03*")).count();
+
+    // Tented on both sides in KiCad 10 nested form -> no mask openings on either side.
+    let tented_both = board_src("(setup (tenting (front yes) (back yes)))", via);
+    assert!(tented_both.rules.tent_vias_front);
+    assert!(tented_both.rules.tent_vias_back);
+    assert_eq!(flashes(&ticad_fab::gerber_layer(&tented_both, LayerId::F_MASK, "f")), 0);
+    assert_eq!(flashes(&ticad_fab::gerber_layer(&tented_both, LayerId::B_MASK, "b")), 0);
+
+    // Front tented, back untented -> back mask opening only.
+    let front_only = board_src("(setup (tenting (front yes) (back no)))", via);
+    assert!(front_only.rules.tent_vias_front);
+    assert!(!front_only.rules.tent_vias_back);
+    assert_eq!(flashes(&ticad_fab::gerber_layer(&front_only, LayerId::F_MASK, "f")), 0);
+    assert_eq!(flashes(&ticad_fab::gerber_layer(&front_only, LayerId::B_MASK, "b")), 1);
+
+    // Untented on both sides -> mask openings on both sides.
+    let untented_both = board_src("(setup (tenting (front no) (back no)))", via);
+    assert!(!untented_both.rules.tent_vias_front);
+    assert!(!untented_both.rules.tent_vias_back);
+    assert_eq!(flashes(&ticad_fab::gerber_layer(&untented_both, LayerId::F_MASK, "f")), 1);
+    assert_eq!(flashes(&ticad_fab::gerber_layer(&untented_both, LayerId::B_MASK, "b")), 1);
+}

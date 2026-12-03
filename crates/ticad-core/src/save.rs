@@ -579,14 +579,28 @@ fn patch_setup_mask_paste(orig: &Board, b: &Board, root: &mut Sexpr) {
         upsert(items, "pad_to_paste_clearance_ratio", l(vec![a("pad_to_paste_clearance_ratio"), a(fmt_ratio(rb.pad_to_paste_ratio))]));
     }
     if tent_changed {
-        let mut t = vec![a("tenting")];
-        if rb.tent_vias_front {
-            t.push(a("front"));
-        }
-        if rb.tent_vias_back {
-            t.push(a("back"));
-        }
-        upsert(items, "tenting", l(t));
+        let nested = items
+            .iter()
+            .find(|c| c.is("tenting"))
+            .is_some_and(|t| t.child("front").is_some() || t.child("back").is_some());
+        let node = if nested {
+            let yn = |v| if v { "yes" } else { "no" };
+            l(vec![
+                a("tenting"),
+                l(vec![a("front"), a(yn(rb.tent_vias_front))]),
+                l(vec![a("back"), a(yn(rb.tent_vias_back))]),
+            ])
+        } else {
+            let mut t = vec![a("tenting")];
+            if rb.tent_vias_front {
+                t.push(a("front"));
+            }
+            if rb.tent_vias_back {
+                t.push(a("back"));
+            }
+            l(t)
+        };
+        upsert(items, "tenting", node);
     }
 }
 
