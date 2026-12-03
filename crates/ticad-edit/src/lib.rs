@@ -27,6 +27,7 @@ pub mod origin;
 pub mod palette;
 pub mod params;
 pub mod prefs;
+pub mod prefs_profiles;
 pub mod pick;
 pub mod props;
 pub mod registry;

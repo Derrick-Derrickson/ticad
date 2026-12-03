@@ -389,6 +389,24 @@ fn commands_query_make_no_commit() {
     let _keys_list_html_guard = TempFile(keys_list_html_path.clone());
     let _keys_list_txt_guard = TempFile(keys_list_txt_path);
     let keys_list_str = keys_list_html_path.display().to_string();
+    let prefs_export_path = std::env::temp_dir()
+        .join(format!("ticad_commands_query_prefs_{}.toml", std::process::id()));
+    let _prefs_export_guard = TempFile(prefs_export_path.clone());
+    let prefs_export_str = prefs_export_path.display().to_string();
+    r.profiles()
+        .define(ticad_edit::prefs_profiles::Profile {
+            name: "query-profile".into(),
+            layout: ticad_edit::prefs_profiles::LayoutProfile {
+                preset: "default".into(),
+                panels: Default::default(),
+            },
+            keymap_preset: "ticad".into(),
+            bindings: Vec::new(),
+            unbinds: Vec::new(),
+            ui_theme: ticad_edit::theme::ThemePreference::Dark,
+            canvas_theme: "standard-dark".into(),
+        })
+        .expect("define query-profile");
     let calls: Vec<(&str, Params)> = vec![
         ("query.footprints", Params::new()),
         ("query.footprint", Params::new().text("reference", "U3")),
@@ -480,6 +498,10 @@ fn commands_query_make_no_commit() {
             "prefs.reset",
             Params::new().text("path", "display.anti_alias"),
         ),
+        ("prefs.export", Params::new().text("file", &prefs_export_str)),
+        ("prefs.import", Params::new().text("file", &prefs_export_str)),
+        ("profile.save", Params::new().text("name", "query-saved-profile")),
+        ("profile.switch", Params::new().text("name", "query-profile")),
         ("setup.get", Params::new().text("name", "sheet.size")),
         ("ui.theme", Params::new().text("theme", "dark")),
         ("ui.language", Params::new().text("language", "en")),

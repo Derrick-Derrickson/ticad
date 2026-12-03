@@ -158,9 +158,13 @@ netlist.apply
 netlist.plan
 ui.language
 ui.theme
+prefs.export
 prefs.get
+prefs.import
 prefs.reset
 prefs.set
+profile.save
+profile.switch
 edit.copy
 edit.copy_data
 edit.duplicate

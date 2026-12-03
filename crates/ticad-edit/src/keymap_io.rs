@@ -77,8 +77,8 @@ pub struct ShortcutRow {
     pub context: String,
 }
 
-/// Export all effective bindings in `km` to `path` in the text keymap format.
-pub fn export_keymap(km: &Keymap, path: &Path) -> Result<usize, String> {
+/// Format all effective bindings in `km` in the text keymap format.
+pub fn format_keymap_text(km: &Keymap) -> (String, usize) {
     let mut out = String::new();
     out.push_str("# ticad keymap\n");
     let _ = writeln!(out, "preset {}", km.preset_name());
@@ -87,22 +87,23 @@ pub fn export_keymap(km: &Keymap, path: &Path) -> Result<usize, String> {
         let _ = writeln!(out, "bind {} \"{}\" \"{}\"", ctx, escape_quoted(&seq.to_string()), escape_quoted(cmd));
         count += 1;
     }
+    (out, count)
+}
+
+/// Export all effective bindings in `km` to `path` in the text keymap format.
+pub fn export_keymap(km: &Keymap, path: &Path) -> Result<usize, String> {
+    let (out, count) = format_keymap_text(km);
     std::fs::write(path, out).map_err(|e| format!("failed to export keymap '{}': {e}", path.display()))?;
     Ok(count)
 }
 
-/// Import bindings from `path` into `km` without ever silently overwriting existing bindings.
-///
-/// When `catalog` is provided, bindings whose command ID is not registered in the catalog are
-/// recorded in [`ImportReport::unknown_commands`] and skipped.
-pub fn import_keymap(
+/// Import bindings from a text keymap string into `km` without ever silently overwriting existing bindings.
+pub fn import_keymap_from_str(
     km: &mut Keymap,
-    path: &Path,
+    text: &str,
     catalog: Option<&CommandCatalogHandle>,
 ) -> Result<ImportReport, String> {
-    let text =
-        std::fs::read_to_string(path).map_err(|e| format!("failed to read keymap '{}': {e}", path.display()))?;
-    let entries = parse_text_entries(&text)?;
+    let entries = parse_text_entries(text)?;
     let mut report = ImportReport::default();
 
     for entry in entries {
@@ -167,6 +168,20 @@ pub fn import_keymap(
     }
 
     Ok(report)
+}
+
+/// Import bindings from `path` into `km` without ever silently overwriting existing bindings.
+///
+/// When `catalog` is provided, bindings whose command ID is not registered in the catalog are
+/// recorded in [`ImportReport::unknown_commands`] and skipped.
+pub fn import_keymap(
+    km: &mut Keymap,
+    path: &Path,
+    catalog: Option<&CommandCatalogHandle>,
+) -> Result<ImportReport, String> {
+    let text =
+        std::fs::read_to_string(path).map_err(|e| format!("failed to read keymap '{}': {e}", path.display()))?;
+    import_keymap_from_str(km, &text, catalog)
 }
 
 /// Collect all effective bindings as rows sorted by menu, then title, command, context, and shortcut.

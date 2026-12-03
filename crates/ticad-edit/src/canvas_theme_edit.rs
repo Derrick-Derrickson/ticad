@@ -280,16 +280,19 @@ impl ThemeStore {
         std::fs::write(path, text).map_err(|e| format!("write '{}': {e}", path.display()))
     }
 
-    /// Import a theme from `path` into the user theme store.
-    pub fn import_from_file(
+    /// All user-defined themes in deterministic name order.
+    pub fn user_themes(&self) -> Vec<CanvasTheme> {
+        self.themes.values().cloned().collect()
+    }
+
+    /// Import a theme from a TOML string into the user theme store.
+    pub fn import_from_str(
         &mut self,
-        path: &Path,
+        text: &str,
         name_override: Option<&str>,
     ) -> Result<CanvasTheme, String> {
-        let text = std::fs::read_to_string(path)
-            .map_err(|e| format!("read '{}': {e}", path.display()))?;
-        let mut theme = CanvasTheme::from_toml_str(&text)
-            .map_err(|e| format!("parse theme '{}': {e}", path.display()))?;
+        let mut theme = CanvasTheme::from_toml_str(text)
+            .map_err(|e| format!("parse theme: {e}"))?;
         let target_name = match name_override.map(str::trim).filter(|s| !s.is_empty()) {
             Some(n) => n.to_owned(),
             None => theme.name.clone(),
@@ -305,6 +308,18 @@ impl ThemeStore {
         self.persist_theme(&theme)?;
         self.themes.insert(target_name, theme.clone());
         Ok(theme)
+    }
+
+    /// Import a theme from `path` into the user theme store.
+    pub fn import_from_file(
+        &mut self,
+        path: &Path,
+        name_override: Option<&str>,
+    ) -> Result<CanvasTheme, String> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| format!("read '{}': {e}", path.display()))?;
+        self.import_from_str(&text, name_override)
+            .map_err(|e| format!("import theme '{}': {e}", path.display()))
     }
 }
 
@@ -368,6 +383,23 @@ impl ThemeStoreHandle {
             .lock()
             .unwrap()
             .import_from_file(path, name_override)
+    }
+
+    /// All user-defined themes in deterministic name order.
+    pub fn user_themes(&self) -> Vec<CanvasTheme> {
+        self.0.lock().unwrap().user_themes()
+    }
+
+    /// Import a theme from a TOML string into the user theme store.
+    pub fn import_from_str(
+        &self,
+        text: &str,
+        name_override: Option<&str>,
+    ) -> Result<CanvasTheme, String> {
+        self.0
+            .lock()
+            .unwrap()
+            .import_from_str(text, name_override)
     }
 }
 
