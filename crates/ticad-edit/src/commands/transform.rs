@@ -10,8 +10,8 @@ use crate::{CommandSpec, ParamSpec, ParamType, Registry};
 use std::collections::HashSet;
 use ticad_engine::command::Value;
 use ticad_engine::transform::{
-    move_items, parse_move_target_with_unit, rotate_by_increment, rotate_items, RotateDirection,
-    RotatePivot,
+    move_items_with_report, parse_move_target_with_unit, rotate_by_increment, rotate_items,
+    RotateDirection, RotatePivot,
 };
 use ticad_engine::{Engine, EngineError};
 
@@ -111,10 +111,18 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                     units_move.get().unit,
                 )?;
                 let snap = e.snapshot()?;
-                let ops = move_items(&snap, &uuids, target)?;
+                let (ops, partly_outside) = move_items_with_report(&snap, &uuids, target)?;
                 let n = ops.len();
                 e.apply(ops)?;
-                Ok(format!("moved {n} object(s)"))
+                let mut msg = format!("moved {n} object(s)");
+                if !partly_outside.is_empty() {
+                    msg.push_str(&format!(
+                        "; {} item(s) partly outside stayed: {}",
+                        partly_outside.len(),
+                        partly_outside.join(", ")
+                    ));
+                }
+                Ok(msg)
             })();
             reply(res)
         }),
