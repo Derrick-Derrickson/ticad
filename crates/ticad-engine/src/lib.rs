@@ -576,6 +576,9 @@ impl Engine {
         }
         self.session = None;
         self.pipeline = None;
+        self.group_scope.clear();
+        self.pending_eco = None;
+        self.eco_undo_meta.clear();
         Ok(())
     }
 
@@ -596,6 +599,7 @@ impl Engine {
         // The group stack holds UUIDs of the board that was open; they mean nothing here.
         self.group_scope.clear();
         self.pending_eco = None;
+        self.eco_undo_meta.clear();
         Ok(())
     }
 
@@ -1604,6 +1608,27 @@ impl Engine {
         Ok((all, msg))
     }
 
+    fn record_eco_history_step(&self, id: u64, undo: bool) {
+        let Some(meta) = self.eco_undo_meta.get(&id).cloned() else {
+            return;
+        };
+        let Ok(s) = self.s() else {
+            return;
+        };
+        let Some(bp) = s.path.as_deref() else {
+            return;
+        };
+        let Ok(proj) = ticad_project::Project::open_lenient(bp) else {
+            return;
+        };
+        let ts = self.eco_now_ms();
+        if undo {
+            let _ = eco::record::append_undo_record(&meta, &proj, ts);
+        } else {
+            let _ = eco::record::append_reapply_record(&meta, &proj, ts);
+        }
+    }
+
     pub fn undo(&mut self) -> R<String> {
         let top_id = self
             .s()
@@ -1611,22 +1636,51 @@ impl Engine {
             .and_then(|s| s.entries().into_iter().rfind(|e| e.applied).map(|e| e.id));
         let ok = self.s_mut()?.undo();
         self.sync_route_sizes();
-        if ok
-            && let Some(id) = top_id
-            && let Some(meta) = self.eco_undo_meta.get(&id).cloned()
-            && let Ok(s) = self.s()
-            && let Some(bp) = s.path.as_deref()
-            && let Ok(proj) = ticad_project::Project::open_lenient(bp)
-        {
-            let ts = self.eco_now_ms();
-            let _ = eco::record::append_undo_record(&meta, &proj, ts);
+        if ok && let Some(id) = top_id {
+            self.record_eco_history_step(id, true);
         }
         Ok(if ok { "undone".into() } else { "nothing to undo".into() })
     }
     pub fn redo(&mut self) -> R<String> {
+        let next_id = self
+            .s()
+            .ok()
+            .and_then(|s| s.entries().into_iter().find(|e| !e.applied).map(|e| e.id));
         let ok = self.s_mut()?.redo();
         self.sync_route_sizes();
+        if ok && let Some(id) = next_id {
+            self.record_eco_history_step(id, false);
+        }
         Ok(if ok { "redone".into() } else { "nothing to redo".into() })
+    }
+    pub fn jump_to(&mut self, id: u64) -> R<bool> {
+        let before: Vec<(u64, bool)> = self
+            .s()?
+            .entries()
+            .into_iter()
+            .map(|e| (e.id, e.applied))
+            .collect();
+        let ok = self.s_mut()?.jump_to(id);
+        self.sync_route_sizes();
+        if ok {
+            let after: Vec<(u64, bool)> = self
+                .s()?
+                .entries()
+                .into_iter()
+                .map(|e| (e.id, e.applied))
+                .collect();
+            for ((eid, was), (_, now)) in before.iter().zip(after.iter()).rev() {
+                if *was && !*now {
+                    self.record_eco_history_step(*eid, true);
+                }
+            }
+            for ((eid, was), (_, now)) in before.iter().zip(after.iter()) {
+                if !*was && *now {
+                    self.record_eco_history_step(*eid, false);
+                }
+            }
+        }
+        Ok(ok)
     }
     pub fn checkpoint(&mut self, name: &str) -> R<String> {
         self.s_mut()?.checkpoint(name);

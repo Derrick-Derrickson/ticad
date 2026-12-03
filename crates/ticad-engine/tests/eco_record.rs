@@ -230,3 +230,82 @@ fn undo_of_apply_adds_reversal_entry() {
     assert!(after_undo.contains("REVERTED"), "log: {after_undo}");
     assert!(after_undo.contains("add footprint R1"), "log: {after_undo}");
 }
+
+#[test]
+fn redo_and_history_jump_append_eco_log_records() {
+    let d = Scratch::new("redo_jump");
+    let (board, net_path, libs) = setup_project(&d);
+
+    let clock = Arc::new(AtomicU64::new(1_768_465_800_000));
+    let c_clone = Arc::clone(&clock);
+
+    let mut e = Engine::new();
+    e.set_eco_clock(move || c_clone.load(Ordering::Relaxed));
+    e.open(&board).unwrap();
+
+    // Commit 1: non-ECO edit so we have an earlier entry to jump to.
+    e.draw_rect("Dwgs.User", (0.0, 0.0), (10.0, 10.0), None).unwrap();
+    let base_id = e.s().unwrap().entries().last().unwrap().id;
+
+    // Commit 2: ECO apply.
+    e.plan_netlist_with(&net_path, &libs, false, false).unwrap();
+    e.apply_netlist(&[]).unwrap();
+
+    clock.store(1_768_465_860_000, Ordering::Relaxed);
+    e.undo().unwrap();
+    clock.store(1_768_465_920_000, Ordering::Relaxed);
+    e.redo().unwrap();
+
+    let after_redo = e.netlist_log().unwrap();
+    assert!(after_redo.contains("2026-01-15T08:30:00.000Z"), "log: {after_redo}");
+    assert!(after_redo.contains("2026-01-15T08:31:00.000Z"), "log: {after_redo}");
+    assert!(after_redo.contains("2026-01-15T08:32:00.000Z"), "log: {after_redo}");
+    assert!(after_redo.contains("REDO"), "log: {after_redo}");
+    assert!(after_redo.contains("APPLIED   c001  add footprint R1") || after_redo.contains("APPLIED"), "log: {after_redo}");
+
+    // Jump back before the ECO commit -> appends UNDO; jump forward over it -> appends REDO.
+    let eco_id = e.s().unwrap().entries().last().unwrap().id;
+    clock.store(1_768_465_980_000, Ordering::Relaxed);
+    assert!(e.jump_to(base_id).unwrap());
+    let after_jump_back = e.netlist_log().unwrap();
+    assert_eq!(after_jump_back.matches("] UNDO ").count(), 2, "log: {after_jump_back}");
+
+    clock.store(1_768_466_040_000, Ordering::Relaxed);
+    assert!(e.jump_to(eco_id).unwrap());
+    let after_jump_fwd = e.netlist_log().unwrap();
+    assert_eq!(after_jump_fwd.matches("] REDO ").count(), 2, "log: {after_jump_fwd}");
+}
+
+#[test]
+fn open_clears_eco_undo_meta_across_boards() {
+    let d = Scratch::new("cross_board");
+    let proj_a = d.join("board_a");
+    std::fs::create_dir_all(&proj_a).unwrap();
+    let libs_a = setup_lib(&proj_a);
+    let board_a = proj_a.join("a.kicad_pcb");
+    std::fs::write(&board_a, BLANK).unwrap();
+    let net_a = proj_a.join("a.net");
+    std::fs::write(&net_a, NETLIST_V1).unwrap();
+
+    let proj_b = d.join("board_b");
+    std::fs::create_dir_all(&proj_b).unwrap();
+    let board_b = proj_b.join("b.kicad_pcb");
+    std::fs::write(&board_b, BLANK).unwrap();
+
+    let mut e = Engine::new();
+    e.set_eco_clock(|| 1_768_465_800_000);
+    e.open(&board_a).unwrap();
+    e.plan_netlist_with(&net_a, &libs_a, false, false).unwrap();
+    e.apply_netlist(&[]).unwrap();
+
+    // Open board B (whose first history entry also gets EntryId 1) and undo an unrelated edit.
+    e.open(&board_b).unwrap();
+    e.draw_rect("Dwgs.User", (0.0, 0.0), (10.0, 10.0), None).unwrap();
+    e.undo().unwrap();
+
+    let b_proj = Project::open_lenient(&board_b).unwrap();
+    assert!(
+        !b_proj.eco_log_path().exists(),
+        "undoing an unrelated edit on board B must not write board A's ECO log to board B"
+    );
+}

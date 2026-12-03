@@ -145,6 +145,25 @@ pub fn format_undo_entry(meta: &EcoLogMeta, project_dir: &Path, timestamp_ms: u6
     out
 }
 
+/// Format a deterministic `REDO` re-apply log entry for a previously applied ECO.
+pub fn format_reapply_entry(meta: &EcoLogMeta, project_dir: &Path, timestamp_ms: u64) -> String {
+    let ts = format_timestamp_utc(timestamp_ms);
+    let source = sanitize_netlist_path(meta.source_path.as_deref(), project_dir);
+    let applied = meta.applied_changes.len();
+
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "[{ts}] REDO   source={source}  hash={}  applied={applied}",
+        meta.source_hash
+    );
+    for (id, desc) in &meta.applied_changes {
+        let _ = writeln!(out, "  APPLIED   {id}  {desc}");
+    }
+    out.push('\n');
+    out
+}
+
 fn append_to_log(project: &Project, entry: &str) -> Result<(), String> {
     let path = project.eco_log_path();
     let mut file = OpenOptions::new()
@@ -172,6 +191,16 @@ pub fn append_undo_record(
     timestamp_ms: u64,
 ) -> Result<(), String> {
     let entry = format_undo_entry(meta, project.dir(), timestamp_ms);
+    append_to_log(project, &entry)
+}
+
+/// Append a `REDO` re-apply record to `project`'s ECO log file.
+pub fn append_reapply_record(
+    meta: &EcoLogMeta,
+    project: &Project,
+    timestamp_ms: u64,
+) -> Result<(), String> {
+    let entry = format_reapply_entry(meta, project.dir(), timestamp_ms);
     append_to_log(project, &entry)
 }
 

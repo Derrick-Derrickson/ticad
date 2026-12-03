@@ -67,7 +67,7 @@ fn jump(e: &mut Engine, p: &Params) -> R<String> {
         Some(n) if n >= 0 => n as u64,
         _ => return Err(EngineError("history.jump needs an entry ID from history.list".into())),
     };
-    if e.s_mut()?.jump_to(id) {
+    if e.jump_to(id)? {
         Ok(format!("jumped to entry {id}"))
     } else {
         Err(EngineError(format!("no history entry {id}")))
