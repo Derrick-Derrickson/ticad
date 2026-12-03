@@ -17,6 +17,7 @@ mod bulk_edit;
 pub mod check;
 pub mod clipboard;
 pub mod component;
+pub mod component_text;
 pub mod convert;
 pub mod corner;
 pub mod cutout;
@@ -126,6 +127,7 @@ pub(crate) fn build_registry_with_macro(
     clipboard::register(&mut reg).expect("clipboard command family");
     paste::register(&mut reg).expect("paste command family");
     component::register(&mut reg).expect("component command family");
+    component_text::register(&mut reg).expect("component text command family");
     history::register(&mut reg).expect("history command family");
     object::register(&mut reg).expect("object command family");
     zone::register(&mut reg).expect("zone command family");

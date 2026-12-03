@@ -81,10 +81,12 @@ fn edit_ref_node(node: &mut Sexpr, f: &Footprint, e: &RefEdit) {
     }
 }
 
-/// True if `g` is the footprint's reference text: a text whose resolved string is the
-/// reference, so `${REFERENCE}` counts as well as the literal designator.
+/// True if `g` is the footprint's silkscreen reference text: a text on `F.SilkS`/`B.SilkS`
+/// (or non-fabrication layer) whose resolved string is the reference, so `${REFERENCE}` counts
+/// as well as the literal designator, while assembly designators on `F.Fab`/`B.Fab` do not.
 fn is_ref_text(b: &Board, f: &Footprint, g: &Graphic) -> bool {
-    matches!(&resolved_graphic(b, Some(f), g).geom, GraphicGeom::Text { item, .. } if item.text == f.reference)
+    !matches!(g.layer, LayerId::F_FAB | LayerId::B_FAB)
+        && matches!(&resolved_graphic(b, Some(f), g).geom, GraphicGeom::Text { item, .. } if item.text == f.reference)
 }
 
 /// Size (w, h in nm) and font of a footprint's reference text.
@@ -126,7 +128,16 @@ impl Engine {
                 let Some(f) = b.footprints.iter().find(|f| f.uuid == u) else { continue };
                 if let Some((_, e)) = edits.iter().find(|(r, _)| *r == f.reference) {
                     edit_ref_node(n, f, e);
-                    let item = s.item_from_node(n, &numbers).ok_or_else(|| EngineError(format!("{}: cannot read the footprint back", f.reference)))?;
+                    let mut item = s.item_from_node(n, &numbers).ok_or_else(|| EngineError(format!("{}: cannot read the footprint back", f.reference)))?;
+                    if let Item::Footprint(ref mut fp) = item {
+                        let mut orig = f.clone();
+                        crate::component_text::record_lib_defaults(&mut orig);
+                        for rec in orig.fields.into_iter().filter(|fl| fl.name.starts_with("ticad_lib:")) {
+                            if !fp.fields.iter().any(|fl| fl.name == rec.name) {
+                                fp.fields.push(rec);
+                            }
+                        }
+                    }
                     ops.push(Op::Replace(item));
                 }
             }

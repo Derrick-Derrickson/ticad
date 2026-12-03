@@ -117,6 +117,12 @@ stack.thickness
 table.add
 table.add_generated
 text.add
+text.hide
+text.move
+text.reset
+text.resize
+text.rotate
+text.show
 theme.delete
 theme.export
 theme.import
