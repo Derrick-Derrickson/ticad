@@ -336,7 +336,88 @@ fn self_collision_within_dense_array_is_rejected() {
         },
     )
     .unwrap();
-    // Zero DRC errors!
+    assert_eq!(res.placed, 0);
+    assert_eq!(res.skipped, 3);
+    assert_eq!(res.rejected.len(), 3);
     e.apply(res.ops).unwrap();
     assert_drc_no_errors(&e);
+
+    // Dense 1x3 array in open space: first via is placed, next two are rejected for
+    // hole-to-hole clearance against the first via in the same array.
+    let snap2 = e.snapshot().unwrap();
+    let res2 = place_via_array(
+        &snap2,
+        &ViaArrayOptions {
+            shape: ViaArrayShape::Rect {
+                rows: 1,
+                cols: 3,
+                dx: mm_f64(0.1),
+                dy: mm_f64(0.0),
+            },
+            origin: Point::new(mm_f64(70.0), mm_f64(70.0)),
+            net: gnd,
+            layers: None,
+            style: Some((mm_f64(0.8), mm_f64(0.4))),
+            strict: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(res2.placed, 1);
+    assert_eq!(res2.skipped, 2);
+    assert_eq!(res2.rejected.len(), 2);
+    e.apply(res2.ops).unwrap();
+    assert_drc_no_errors(&e);
+}
+
+#[test]
+fn no_net_via_array_checks_copper_clearance_between_accepted_vias() {
+    let (_dir, mut e) = new_board("no_net_clearance");
+    let snap = e.snapshot().unwrap();
+    let opts = ViaArrayOptions {
+        shape: ViaArrayShape::Rect {
+            rows: 2,
+            cols: 2,
+            dx: mm_f64(0.7),
+            dy: mm_f64(0.7),
+        },
+        origin: Point::new(mm_f64(50.0), mm_f64(50.0)),
+        net: NetId::NONE,
+        layers: None,
+        style: Some((mm_f64(0.6), mm_f64(0.3))),
+        strict: false,
+    };
+
+    // 0.7 mm pitch with 0.6 mm pad gives 0.4 mm hole-to-hole gap (passes hole check)
+    // but only 0.1 mm copper gap (< 0.2 mm default min_clearance).
+    // (50.0, 50.0) accepted; (50.7, 50.0) & (50.0, 50.7) rejected; (50.7, 50.7) accepted (~0.39 mm gap).
+    let res = place_via_array(&snap, &opts).unwrap();
+    assert_eq!(res.placed, 2);
+    assert_eq!(res.skipped, 2);
+    assert_eq!(res.rejected.len(), 2);
+    for rej in &res.rejected {
+        assert!(
+            rej.reason.contains("clearance"),
+            "expected clearance reason, got: {}",
+            rej.reason
+        );
+    }
+
+    e.apply(res.ops).unwrap();
+    assert_eq!(e.board().unwrap().vias.len(), 2);
+    assert_drc_no_errors(&e);
+
+    // Strict mode refuses the no-net array when any position violates copper clearance.
+    let err = place_via_array(
+        &snap,
+        &ViaArrayOptions {
+            strict: true,
+            ..opts
+        },
+    )
+    .unwrap_err();
+    assert!(
+        err.0.contains("clearance"),
+        "unexpected strict error: {}",
+        err.0
+    );
 }

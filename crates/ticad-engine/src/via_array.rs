@@ -5,12 +5,13 @@ use std::sync::Arc;
 
 use ticad_core::{new_uuid, Op, Snapshot};
 use ticad_drc::{describe, holes, DRC_EPSILON};
-use ticad_geom::prim::P;
-use ticad_geom::{CopperIndex, Prim};
+use ticad_geom::prim::{gap, P};
+use ticad_geom::{CopperIndex, ItemRef, Prim};
 use ticad_model::units::{fmt_mm, Nm, Point};
 use ticad_model::{LayerId, NetId};
 use ticad_route::via::via_for;
 use ticad_route::{Route, RouteSettings, Start};
+use ticad_rules::{Resolver, Subject};
 
 use crate::array::MAX_ARRAY_CELLS;
 use crate::EngineError;
@@ -171,13 +172,23 @@ struct CheckCtx<'a> {
     snapshot: &'a Snapshot,
     route: &'a Route,
     idx: &'a CopperIndex,
+    res: &'a Resolver,
+    net: NetId,
     stack: &'a [LayerId],
-    existing_holes: &'a [(ticad_geom::ItemRef, P, P, f64)],
+    existing_holes: &'a [(ItemRef, P, P, f64)],
+}
+
+struct AcceptedVia {
+    pos: P,
+    half_drill: f64,
+    prim: Prim,
+    hole_prim: Prim,
+    layers: Vec<LayerId>,
 }
 
 fn check_position(
     ctx: &CheckCtx<'_>,
-    accepted_holes: &[(P, f64)],
+    accepted: &[AcceptedVia],
     pos: Point,
     pad: &ticad_route::via::Padstack,
 ) -> Option<String> {
@@ -216,18 +227,78 @@ fn check_position(
         }
     }
 
-    for &(vp, vr) in accepted_holes {
-        let dist = hp.sub(vp).len();
+    for prev in accepted {
+        let dist = hp.sub(prev.pos).len();
         if dist <= 1.0 {
             return Some("co-located with another via in array".into());
         }
-        let d = dist - vr - half_drill;
+        let d = dist - prev.half_drill - half_drill;
         if (min_h2h > 0.0 && d < min_h2h - DRC_EPSILON) || d < 0.0 {
             return Some(format!(
                 "hole-to-hole clearance to another via in array (required {}, actual {})",
                 fmt_mm(min_h2h as Nm),
                 fmt_mm(d.max(0.0) as Nm)
             ));
+        }
+    }
+
+    // Two no-net vias are not exempt in DRC, so check copper-to-copper and hole-to-copper
+    // clearances against vias already accepted in this array.
+    if ctx.net.is_none() {
+        let hole_prim = Prim::cap(pos, pos, pad.drill / 2);
+        let me = Subject {
+            item: ItemRef::Via(u32::MAX),
+            net: ctx.net,
+            prims: std::slice::from_ref(&prim),
+        };
+        let h_me = Subject {
+            item: ItemRef::Via(u32::MAX),
+            net: ctx.net,
+            prims: std::slice::from_ref(&hole_prim),
+        };
+        for prev in accepted {
+            let them = Subject {
+                item: ItemRef::Via(u32::MAX),
+                net: ctx.net,
+                prims: std::slice::from_ref(&prev.prim),
+            };
+            let h_them = Subject {
+                item: ItemRef::Via(u32::MAX),
+                net: ctx.net,
+                prims: std::slice::from_ref(&prev.hole_prim),
+            };
+            for &l in &via_layers {
+                if !prev.layers.contains(&l) {
+                    continue;
+                }
+                let req = ctx.res.clearance(b, me, them, Some(l));
+                let g = gap(&prim, &prev.prim);
+                if g < req as f64 - DRC_EPSILON {
+                    return Some(format!(
+                        "clearance to another via in array on {l} (required {}, actual {})",
+                        fmt_mm(req),
+                        fmt_mm(g.max(0.0) as Nm)
+                    ));
+                }
+                let h_req = ctx.res.hole_clearance(b, h_me, true, them, false, Some(l));
+                let h_g = gap(&hole_prim, &prev.prim);
+                if h_g < h_req as f64 - DRC_EPSILON {
+                    return Some(format!(
+                        "hole clearance to another via in array on {l} (required {}, actual {})",
+                        fmt_mm(h_req),
+                        fmt_mm(h_g.max(0.0) as Nm)
+                    ));
+                }
+                let h_req_rev = ctx.res.hole_clearance(b, h_them, true, me, false, Some(l));
+                let h_g_rev = gap(&prev.hole_prim, &prim);
+                if h_g_rev < h_req_rev as f64 - DRC_EPSILON {
+                    return Some(format!(
+                        "hole clearance to another via in array on {l} (required {}, actual {})",
+                        fmt_mm(h_req_rev),
+                        fmt_mm(h_g_rev.max(0.0) as Nm)
+                    ));
+                }
+            }
         }
     }
 
@@ -271,14 +342,17 @@ pub fn place_via_array(
 
     let stack = b.copper_stack();
     let existing_holes = holes(b);
+    let res = Resolver::new(b);
     let ctx = CheckCtx {
         snapshot,
         route: &route,
         idx,
+        res: &res,
+        net: opts.net,
         stack: &stack,
         existing_holes: &existing_holes,
     };
-    let mut accepted_holes: Vec<(P, f64)> = Vec::with_capacity(positions.len());
+    let mut accepted: Vec<AcceptedVia> = Vec::with_capacity(positions.len());
     let mut ops = Vec::with_capacity(positions.len());
     let mut rejected = Vec::new();
 
@@ -289,7 +363,7 @@ pub fn place_via_array(
             pad.size = size;
             pad.drill = drill;
         }
-        if let Some(reason) = check_position(&ctx, &accepted_holes, pos, &pad) {
+        if let Some(reason) = check_position(&ctx, &accepted, pos, &pad) {
             if opts.strict {
                 return Err(EngineError(format!(
                     "strict mode: position #{} at ({}, {}) rejected: {reason}",
@@ -300,7 +374,13 @@ pub fn place_via_array(
             }
             rejected.push(RejectedPosition { index, pos, reason });
         } else {
-            accepted_holes.push((P::from(pos), pad.drill as f64 / 2.0));
+            accepted.push(AcceptedVia {
+                pos: P::from(pos),
+                half_drill: pad.drill as f64 / 2.0,
+                prim: Prim::cap(pos, pos, pad.size / 2),
+                hole_prim: Prim::cap(pos, pos, pad.drill / 2),
+                layers: pad.span_layers(&stack),
+            });
             ops.push(Op::AddVia(pad.to_via(pos, opts.net, new_uuid())));
         }
     }
