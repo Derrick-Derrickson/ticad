@@ -166,6 +166,7 @@ matched.set
 keys.bind
 keys.unbind
 netlist.apply
+netlist.back_annotate
 netlist.log
 netlist.plan
 netlist.rule_diff
@@ -303,4 +304,5 @@ distribute.vertical
 align.to_grid
 array.rect
 array.polar
+via.array
 via.fence

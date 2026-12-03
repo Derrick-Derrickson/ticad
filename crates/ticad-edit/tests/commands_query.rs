@@ -609,6 +609,7 @@ fn commands_query_make_no_commit() {
         ("find.previous", Params::new()),
         ("outline.validate", Params::new()),
         ("netlist.log", Params::new()),
+        ("netlist.back_annotate", Params::new()),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();

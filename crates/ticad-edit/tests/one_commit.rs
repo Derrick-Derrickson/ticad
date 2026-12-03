@@ -331,6 +331,14 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             .with("dx", EValue::Length(5_000_000))
             .with("dy", EValue::Length(5_000_000))
             .text("items", "U3"),
+        "via.array" => Params::new()
+            .text("kind", "rect")
+            .with("rows", EValue::Int(2))
+            .with("cols", EValue::Int(2))
+            .with("dx", EValue::Length(2_000_000))
+            .with("dy", EValue::Length(2_000_000))
+            .text("at", "120,100")
+            .text("net", &t.net),
         "edit.paste" => Params::new().text(
             "text",
             "(kicad_pcb (version 20260206) (layers (0 \"F.Cu\" signal)) (segment (start 0 0) (end 10 0) (width 0.25) (layer \"F.Cu\") (net 0) (uuid \"00000000-0000-4000-8000-000000000001\")))",

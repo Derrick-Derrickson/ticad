@@ -55,6 +55,7 @@ pub mod ui;
 pub mod units;
 pub mod variant;
 pub mod vertex;
+pub mod via_array;
 pub mod view;
 pub mod zone;
 pub mod zone_cutout;
@@ -113,6 +114,7 @@ pub(crate) fn build_registry_with_macro(
     duplicate::register(&mut reg).expect("duplicate command family");
     array::register(&mut reg).expect("array command family");
     array_polar::register(&mut reg).expect("polar array command family");
+    via_array::register(&mut reg).expect("via array command family");
     transform::register(&mut reg).expect("transform command family");
     bulk_edit::register(&mut reg).expect("bulk edit command family");
     find_text::register(&mut reg).expect("find text command family");
