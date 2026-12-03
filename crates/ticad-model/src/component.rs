@@ -113,9 +113,7 @@ fn ends_with_ci(name: &str, suffix: &str) -> bool {
 /// parts (`Alternate Part ...`), matched case-insensitively. They are not parameters or user
 /// fields, and a user parameter cannot take one of these names.
 pub fn is_record_name(name: &str) -> bool {
-    starts_with_ci(name, ALT_PREFIX)
-        || ends_with_ci(name, TYPE_SUFFIX)
-        || starts_with_ci(name, "ticad_lib:")
+    starts_with_ci(name, ALT_PREFIX) || ends_with_ci(name, TYPE_SUFFIX)
 }
 
 fn field_index(fp: &Footprint, name: &str) -> Option<usize> {

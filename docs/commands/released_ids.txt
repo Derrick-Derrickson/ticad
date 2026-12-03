@@ -117,6 +117,7 @@ stack.thickness
 table.add
 table.add_generated
 text.add
+text.assembly
 text.hide
 text.move
 text.reset

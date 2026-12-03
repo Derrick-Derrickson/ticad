@@ -4,13 +4,14 @@
 use std::path::PathBuf;
 use ticad_core::{with_uuid_sequence, Op};
 use ticad_engine::component_text::{
-    ensure_assembly_designator, find_assembly_designator, move_component_text,
-    reset_component_text, resize_component_text, rotate_component_text,
+    ensure_assembly_designator, ensure_assembly_designators, find_assembly_designator,
+    move_component_text, reset_component_text, resize_component_text, rotate_component_text,
     set_component_text_visibility, TextFieldKind, TextFieldTarget, TextResize,
 };
 use ticad_engine::silk::RefEdit;
 use ticad_engine::transform::{move_items, rotate_items, MoveTarget, RotatePivot};
 use ticad_engine::{Engine, Outline};
+use ticad_model::annot::{HAlign, VAlign};
 use ticad_model::board::{
     Graphic, GraphicGeom, NetId, Pad, PadKind, PadShape, Shape, UnusedLayers,
 };
@@ -42,7 +43,13 @@ impl Drop for TmpDir {
     }
 }
 
-fn new_engine(tag: &str) -> (TmpDir, Engine) {
+fn open_engine(path: &std::path::Path) -> Engine {
+    let mut e = Engine::new();
+    e.open(path).unwrap();
+    e
+}
+
+fn new_engine(tag: &str) -> (TmpDir, PathBuf, Engine) {
     let dir = TmpDir::new(tag);
     let path = dir.0.join("board.kicad_pcb");
     let e = with_uuid_sequence((0x7432_3434_3300_0001, 0), || {
@@ -51,7 +58,7 @@ fn new_engine(tag: &str) -> (TmpDir, Engine) {
             .unwrap();
         e
     });
-    (dir, e)
+    (dir, path, e)
 }
 
 fn smd_pad(number: &str, pos: Point) -> Pad {
@@ -170,7 +177,7 @@ fn fp<'a>(e: &'a Engine, reference: &str) -> &'a Footprint {
 // req: REQ_BRD_114
 #[test]
 fn req_brd_114_reference_and_value_moved_rotated_and_resized_independently() {
-    let (_dir, mut e) = new_engine("req_brd_114");
+    let (_dir, path, mut e) = new_engine("req_brd_114");
     let comp_pos = Point::mm(25.0, 30.0);
     add_footprint(&mut e, "R1", "10k", comp_pos);
 
@@ -247,12 +254,27 @@ fn req_brd_114_reference_and_value_moved_rotated_and_resized_independently() {
     assert!((vf.style.angle - 45.0).abs() < 1e-6);
     assert_eq!(vf.size, (mm_f64(0.8), mm_f64(0.6)));
     assert_eq!(vf.style.thickness, mm_f64(0.15));
+
+    // Edits survive save and reload.
+    e.save(None).unwrap();
+    let e = open_engine(&path);
+    let r1 = fp(&e, "R1");
+    assert_eq!(r1.pos, comp_pos);
+    let rf = r1.field("Reference").unwrap();
+    assert_eq!(rf.position, Point::mm(5.0, -6.0));
+    assert!((rf.style.angle - 90.0).abs() < 1e-6);
+    assert_eq!(rf.size, (mm_f64(1.5), mm_f64(1.5)));
+    assert_eq!(rf.style.thickness, mm_f64(0.25));
+    let vf = r1.field("Value").unwrap();
+    assert_eq!(vf.position, Point::mm(2.0, 5.0));
+    assert!((vf.style.angle - 45.0).abs() < 1e-6);
+    assert_eq!(vf.size, (mm_f64(0.8), mm_f64(0.6)));
 }
 
 // req: REQ_BRD_115
 #[test]
 fn req_brd_115_reference_and_value_hidden_and_shown() {
-    let (_dir, mut e) = new_engine("req_brd_115");
+    let (_dir, path, mut e) = new_engine("req_brd_115");
     add_footprint(&mut e, "U1", "ATmega328", Point::mm(40.0, 40.0));
 
     // Hide Reference only; Value stays visible.
@@ -265,6 +287,14 @@ fn req_brd_115_reference_and_value_hidden_and_shown() {
     let u1 = fp(&e, "U1");
     assert!(!u1.field("Reference").unwrap().visible);
     assert!(u1.field("Value").unwrap().visible);
+
+    // Hidden state survives save and reload, and no ticad_lib:* user fields leak into KiCad fields.
+    e.save(None).unwrap();
+    let mut e = open_engine(&path);
+    let u1 = fp(&e, "U1");
+    assert!(!u1.field("Reference").unwrap().visible);
+    assert!(u1.field("Value").unwrap().visible);
+    assert!(!u1.fields.iter().any(|f| f.name.starts_with("ticad_lib:")));
 
     // Hide Value too.
     let snap = e.snapshot().unwrap();
@@ -288,7 +318,7 @@ fn req_brd_115_reference_and_value_hidden_and_shown() {
 // req: REQ_BRD_116
 #[test]
 fn req_brd_116_texts_reset_to_library_positions() {
-    let (_dir, mut e) = new_engine("req_brd_116");
+    let (_dir, path, mut e) = new_engine("req_brd_116");
     add_footprint(&mut e, "C1", "100nF", Point::mm(15.0, 20.0));
 
     // Move, rotate, resize, and hide both via text.* and silk.ref.
@@ -325,10 +355,17 @@ fn req_brd_116_texts_reset_to_library_positions() {
     .unwrap();
     e.apply(ops).unwrap();
 
+    // Save and reload before resetting: ticad:lib_texts must survive round-trip.
+    e.save(None).unwrap();
+    let mut e = open_engine(&path);
+
     // Reset both to library positions without needing any library file.
     let snap = e.snapshot().unwrap();
     let (ops, _) = reset_component_text(&snap, "C1", TextFieldTarget::Both).unwrap();
     e.apply(ops).unwrap();
+
+    e.save(None).unwrap();
+    let e = open_engine(&path);
 
     let c1 = fp(&e, "C1");
     let rf = c1.field("Reference").unwrap();
@@ -348,14 +385,19 @@ fn req_brd_116_texts_reset_to_library_positions() {
 // req: REQ_BRD_117
 #[test]
 fn req_brd_117_assembly_designator_stays_at_centre_when_silk_text_moves() {
-    let (_dir, mut e) = new_engine("req_brd_117");
+    let (_dir, path, mut e) = new_engine("req_brd_117");
     let comp_pos = Point::mm(30.0, 25.0);
     let fp_uuid = add_footprint(&mut e, "R2", "4k7", comp_pos);
 
+    // Save and reload first so we exercise the patched-footprint save path too.
+    e.save(None).unwrap();
+    let mut e = open_engine(&path);
+
     // Ensure assembly designator on F.Fab at component centre, sized to fit.
-    let mut r2 = fp(&e, "R2").clone();
-    assert!(ensure_assembly_designator(&mut r2));
-    e.apply(vec![Op::Replace(Item::Footprint(r2))]).unwrap();
+    let snap = e.snapshot().unwrap();
+    let (ops, _) = ensure_assembly_designators(&snap, Some("R2")).unwrap();
+    assert_eq!(ops.len(), 1);
+    e.apply(ops).unwrap();
 
     let r2 = fp(&e, "R2");
     let (_, fab_g) = find_assembly_designator(r2).expect("assembly designator exists");
@@ -399,7 +441,7 @@ fn req_brd_117_assembly_designator_stays_at_centre_when_silk_text_moves() {
     let snap = e.snapshot().unwrap();
     let ops = move_items(
         &snap,
-        &[fp_uuid.clone()],
+        std::slice::from_ref(&fp_uuid),
         MoveTarget::Relative(Point::mm(10.0, -5.0)),
     )
     .unwrap();
@@ -417,4 +459,60 @@ fn req_brd_117_assembly_designator_stays_at_centre_when_silk_text_moves() {
         panic!("expected text");
     };
     assert_eq!(item.at, expected_pos);
+
+    // Save and reload: the newly added assembly designator must be written and reloaded.
+    e.save(None).unwrap();
+    let e = open_engine(&path);
+    let r2 = fp(&e, "R2");
+    let (_, fab_g) = find_assembly_designator(r2).expect("assembly designator survived save/reload");
+    let GraphicGeom::Text { item, .. } = &fab_g.geom else {
+        panic!("expected text");
+    };
+    assert_eq!(item.at, expected_pos);
+}
+
+#[test]
+fn legacy_fp_text_without_property_is_refused() {
+    let dir = TmpDir::new("legacy_fp_text");
+    let path = dir.0.join("legacy.kicad_pcb");
+    let pcb = r#"(kicad_pcb (version 20221018) (generator "pcbnew")
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (37 "F.SilkS" user) (49 "F.Fab" user))
+  (net 0 "")
+  (footprint "Resistor_SMD:R_0805" (layer "F.Cu") (at 20 20) (uuid "fp-legacy-1")
+    (fp_text reference "R1" (at 0 -1.5) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))) (uuid "txt-ref-1"))
+    (fp_text value "10k" (at 0 1.5) (layer "F.Fab") (effects (font (size 1 1) (thickness 0.15))) (uuid "txt-val-1"))
+  )
+)"#;
+    std::fs::write(&path, pcb).unwrap();
+    let e = open_engine(&path);
+    let snap = e.snapshot().unwrap();
+    let err = move_component_text(&snap, "R1", TextFieldKind::Reference, MoveTarget::Relative(Point::mm(1.0, 0.0)))
+        .unwrap_err();
+    assert!(err.0.contains("legacy fp_text"), "unexpected error: {}", err.0);
+    let err = reset_component_text(&snap, "R1", TextFieldTarget::Both).unwrap_err();
+    assert!(err.0.contains("legacy fp_text"), "unexpected error: {}", err.0);
+}
+
+#[test]
+fn hide_and_show_preserves_field_justification() {
+    let (_dir, _path, mut e) = new_engine("justify_preserve");
+    add_footprint(&mut e, "R3", "1k", Point::mm(10.0, 10.0));
+    let mut r3 = fp(&e, "R3").clone();
+    r3.field_mut("Reference").unwrap().style.justify = "left bottom".into();
+    assert!(ensure_assembly_designator(&mut r3));
+    e.apply(vec![Op::Replace(Item::Footprint(r3))]).unwrap();
+
+    let snap = e.snapshot().unwrap();
+    let (ops, _) = set_component_text_visibility(&snap, "R3", TextFieldTarget::One(TextFieldKind::Reference), false).unwrap();
+    e.apply(ops).unwrap();
+
+    let snap = e.snapshot().unwrap();
+    let (ops, _) = set_component_text_visibility(&snap, "R3", TextFieldTarget::One(TextFieldKind::Reference), true).unwrap();
+    e.apply(ops).unwrap();
+
+    let r3 = fp(&e, "R3");
+    let g = r3.graphics.iter().find(|g| matches!(&g.geom, GraphicGeom::Text { item, .. } if item.text == "R3")).unwrap();
+    let GraphicGeom::Text { item, .. } = &g.geom else { panic!("expected text") };
+    assert_eq!(item.h, HAlign::Left);
+    assert_eq!(item.v, VAlign::Bottom);
 }

@@ -20,7 +20,8 @@ use ticad_model::board::{
 };
 use ticad_model::fab::{EdgeConnector, FabNote, FabParams};
 use ticad_model::footprint::{
-    Attrs, Field, FieldStyle, Footprint, FootprintOverrides, Height, Heights, MountType,
+    Attrs, Field, FieldStyle, Footprint, FootprintOverrides, Height, Heights, LibTextDefaults,
+    LibTextPose, MountType,
 };
 use ticad_model::grid::{Grid, GridKind, GridList, GridObjectType};
 use ticad_model::group::Group;
@@ -850,6 +851,7 @@ impl Codec for BoardPart {
             BoardPart::SwapLog(l) => { enc.u8(10); l.encode(enc); }
             BoardPart::ZoneDefaults(d) => { enc.u8(11); d.encode(enc); }
             BoardPart::ZoneFillStyles(s) => { enc.u8(12); s.encode(enc); }
+            BoardPart::LibTexts(t) => { enc.u8(13); t.encode(enc); }
         }
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
@@ -867,8 +869,41 @@ impl Codec for BoardPart {
             10 => Ok(BoardPart::SwapLog(Vec::<ticad_model::swap_log::SwapLogEntry>::decode(dec)?)),
             11 => Ok(BoardPart::ZoneDefaults(ZoneDefaults::decode(dec)?)),
             12 => Ok(BoardPart::ZoneFillStyles(BTreeMap::<String, ZoneFillStyle>::decode(dec)?)),
+            13 => Ok(BoardPart::LibTexts(BTreeMap::<String, LibTextDefaults>::decode(dec)?)),
             v => Err(err(format!("invalid BoardPart tag {v}"))),
         }
+    }
+}
+
+impl Codec for LibTextPose {
+    fn encode(&self, enc: &mut Encoder) {
+        self.layer.encode(enc);
+        self.position.encode(enc);
+        self.size.encode(enc);
+        self.style.encode(enc);
+        self.visible.encode(enc);
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        Ok(Self {
+            layer: LayerId::decode(dec)?,
+            position: Point::decode(dec)?,
+            size: <(Nm, Nm)>::decode(dec)?,
+            style: FieldStyle::decode(dec)?,
+            visible: bool::decode(dec)?,
+        })
+    }
+}
+
+impl Codec for LibTextDefaults {
+    fn encode(&self, enc: &mut Encoder) {
+        self.reference.encode(enc);
+        self.value.encode(enc);
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        Ok(Self {
+            reference: Option::<LibTextPose>::decode(dec)?,
+            value: Option::<LibTextPose>::decode(dec)?,
+        })
     }
 }
 

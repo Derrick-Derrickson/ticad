@@ -503,6 +503,9 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     if ticad_model::area::changed(orig_board, b) {
         let _ = ticad_model::area::write(b, &mut root);
     }
+    if ticad_model::footprint::lib_texts_changed(orig_board, b) {
+        let _ = ticad_model::footprint::write_lib_texts(b, &mut root);
+    }
     if ticad_model::defaults::zone_defaults_changed(orig_board, b) {
         let _ = ticad_model::defaults::write_zone_defaults(b, &mut root);
     }
@@ -700,22 +703,40 @@ fn footprint_writable(o: Option<&Footprint>, f: &Footprint) -> Result<(), String
             let (ot, ft) = (texts(o), texts(f));
             // A visible field's text is written at its field position, so it may move on its own.
             let fields = f.fields_for_save();
-            let is_field = |g: &Graphic| fields.iter().any(|x| x.text == text_of(g));
-            // The texts to check one by one: all of them, or, when the count changed, the user texts.
-            // A field's text comes and goes with its visibility, which the field carries: the shown
-            // field texts are exactly the visible fields, and they are written from the fields.
-            let pairs: Vec<(&Graphic, &Graphic)> = if ot.len() == ft.len() {
+            // The texts to check one by one: when unchanged in count/text/uuid, pair directly;
+            // otherwise pair user texts by uuid (allowing newly added user texts with a uuid)
+            // and require field text changes to come from field visibility edits.
+            let is_field = |g: &Graphic| fields.iter().any(|x| x.text == text_of(g) && x.layer == g.layer);
+            let pairs: Vec<(&Graphic, &Graphic)> = if ot.len() == ft.len()
+                && ot.iter().zip(&ft).all(|(a, b)| text_of(a) == text_of(b) && a.uuid == b.uuid)
+            {
                 ot.iter().copied().zip(ft.iter().copied()).collect()
             } else {
                 let user_o: Vec<&Graphic> = ot.iter().copied().filter(|g| !is_field(g)).collect();
                 let user_f: Vec<&Graphic> = ft.iter().copied().filter(|g| !is_field(g)).collect();
-                let shown = ft.iter().filter(|g| is_field(g)).count();
-                if user_o.len() != user_f.len() || shown != fields.iter().filter(|x| x.visible).count() {
+                let field_o_cnt = ot.iter().filter(|g| is_field(g)).count();
+                let field_f_cnt = ft.iter().filter(|g| is_field(g)).count();
+                if field_o_cnt != field_f_cnt && fields == o.fields_for_save() {
                     return Err("a footprint text was added or removed; texts are written as fields".into());
                 }
-                // The user texts are paired in order and checked as below (a move with the
-                // footprint and a rotation are fine), so an edit that also hides a field is allowed.
-                user_o.into_iter().zip(user_f).collect()
+                if user_o.len() == user_f.len()
+                    && user_o.iter().zip(&user_f).all(|(a, b)| a.uuid == b.uuid)
+                {
+                    user_o.into_iter().zip(user_f).collect()
+                } else {
+                    let mut pairs = Vec::new();
+                    for fg in &user_f {
+                        if let Some(eg) = user_o.iter().find(|eg| !eg.uuid.is_empty() && eg.uuid == fg.uuid) {
+                            pairs.push((*eg, *fg));
+                        } else if fg.uuid.is_empty() {
+                            return Err("a footprint text was added without a uuid; texts are written as fields".into());
+                        }
+                    }
+                    if pairs.len() != user_o.len() {
+                        return Err("a footprint text was removed; texts are written as fields".into());
+                    }
+                    pairs
+                }
             };
             for (eg, fg) in pairs {
                 // The string is what must stay the same. The layer, mirror, justification, position
@@ -1767,30 +1788,46 @@ const FP_TEXT_GENERATED: [&str; 10] = ["at", "start", "end", "angle", "layer", "
 /// takes them). Texts that did not change keep their loaded node. Field texts (`property` nodes) are
 /// written by the field patch, not here.
 fn patch_footprint_texts(n: &mut Sexpr, f: &Footprint, o: &Footprint) {
+    let fields = f.fields_for_save();
+    let mut added = Vec::new();
     let v = n.as_list_mut().unwrap();
     for g in f.graphics.iter().filter(|g| is_text(g)) {
         if g.uuid.is_empty() {
             continue;
         }
-        let Some(og) = o.graphics.iter().find(|x| is_text(x) && x.uuid == g.uuid) else { continue };
-        let (now, was) = (localize(g, f.pos, f.angle), localize(og, o.pos, o.angle));
-        if now == was {
-            continue;
-        }
-        let GraphicGeom::Text { item, .. } = &now.geom else { continue };
-        let Some(i) = (1..v.len()).find(|&i| v[i].head().is_some_and(|h| h == "fp_text" || h == "fp_text_box") && v[i].child_str("uuid") == Some(g.uuid.as_str())) else {
-            continue;
-        };
-        let mut fresh = item.to_fp_node();
-        if let Some(items) = fresh.as_list_mut() {
-            // Only the named children: the head and the text are atoms the writer already gives.
-            for c in v[i].as_list().unwrap_or(&[]).iter() {
-                if c.head().is_some_and(|h| !FP_TEXT_GENERATED.contains(&h)) {
-                    items.push(c.clone());
+        if let Some(og) = o.graphics.iter().find(|x| is_text(x) && x.uuid == g.uuid) {
+            let (now, was) = (localize(g, f.pos, f.angle), localize(og, o.pos, o.angle));
+            if now == was {
+                continue;
+            }
+            let GraphicGeom::Text { item, .. } = &now.geom else { continue };
+            let Some(i) = (1..v.len()).find(|&i| v[i].head().is_some_and(|h| h == "fp_text" || h == "fp_text_box") && v[i].child_str("uuid") == Some(g.uuid.as_str())) else {
+                continue;
+            };
+            let mut fresh = item.to_fp_node();
+            if let Some(items) = fresh.as_list_mut() {
+                // Only the named children: the head and the text are atoms the writer already gives.
+                for c in v[i].as_list().unwrap_or(&[]).iter() {
+                    if c.head().is_some_and(|h| !FP_TEXT_GENERATED.contains(&h)) {
+                        items.push(c.clone());
+                    }
                 }
             }
+            v[i] = fresh;
+        } else {
+            let local = localize(g, f.pos, f.angle);
+            let GraphicGeom::Text { item, .. } = &local.geom else { continue };
+            if fields.iter().any(|x| x.visible && x.text == item.text && x.layer == g.layer) {
+                continue;
+            }
+            added.push(item.to_fp_node());
         }
-        v[i] = fresh;
+    }
+    if !added.is_empty() {
+        let at = (1..v.len())
+            .find(|&i| v[i].is("pad") || v[i].head().is_some_and(|h| head_in(h, &["model", "zone", "group"])))
+            .unwrap_or(v.len());
+        v.splice(at..at, added);
     }
 }
 

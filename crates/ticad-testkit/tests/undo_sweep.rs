@@ -155,6 +155,7 @@ const CASES: &[Case] = &[
     Case { id: "text.show", setup: &["text.hide {R0} reference"], line: "text.show {R0} reference", setup_may_refuse: false },
     Case { id: "text.hide", setup: &[], line: "text.hide {R0} value", setup_may_refuse: false },
     Case { id: "text.reset", setup: &["text.move {R0} reference +2,-3"], line: "text.reset {R0} reference", setup_may_refuse: false },
+    Case { id: "text.assembly", setup: &[], line: "text.assembly {R0}", setup_may_refuse: false },
     Case { id: "dimension.add", setup: &[], line: "dimension.add kind=aligned from={R0}.1 to={R0}.2", setup_may_refuse: false },
     Case { id: "leader.add", setup: &[], line: "leader.add target={R0}.1 text=\"Pin 1\" x=10mm y=5mm", setup_may_refuse: false },
     Case { id: "place.flip", setup: &[], line: "place.flip {R0} axis=left-right", setup_may_refuse: false },

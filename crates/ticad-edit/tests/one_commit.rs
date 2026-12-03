@@ -438,6 +438,7 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             assert!(!r.is_error, "setup text.move: {}", r.text);
             Params::new().text("ref", "U3").text("field", "reference")
         }
+        "text.assembly" => Params::new().text("ref", "U3"),
         "table.add" => Params::new().text("rows", "2").text("cols", "2"),
         "table.add_generated" => Params::new().text("source", "stack"),
         "barcode.add" => Params::new().text("kind", "qrcode").text("content", "REV-1"),

@@ -487,6 +487,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
     // After the table nodes are in: the items property restores each table's source.
     crate::items::read(&mut b, root);
     crate::area::read(&mut b, root);
+    crate::footprint::read_lib_texts(&mut b, root);
     crate::defaults::read_zone_defaults(&mut b, root);
     crate::padstack::read_board(&mut b, root);
     crate::padstack::read_drills(&mut b, root);

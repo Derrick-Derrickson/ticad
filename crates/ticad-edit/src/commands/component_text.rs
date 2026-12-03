@@ -5,8 +5,9 @@ use super::reply;
 use crate::{CommandSpec, ParamSpec, ParamType, Registry};
 use ticad_engine::command::Value;
 use ticad_engine::component_text::{
-    move_component_text, reset_component_text, resize_component_text, rotate_component_text,
-    set_component_text_visibility, TextFieldKind, TextFieldTarget, TextResize,
+    ensure_assembly_designators, move_component_text, reset_component_text,
+    resize_component_text, rotate_component_text, set_component_text_visibility, TextFieldKind,
+    TextFieldTarget, TextResize,
 };
 use ticad_engine::transform::parse_move_target_with_unit;
 
@@ -216,6 +217,40 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 let target = TextFieldTarget::parse(p.str("field").unwrap_or("both"))?;
                 let snap = e.snapshot()?;
                 let (ops, msg) = reset_component_text(&snap, comp, target)?;
+                if !ops.is_empty() {
+                    e.apply(ops)?;
+                }
+                Ok(msg)
+            })();
+            reply(res)
+        }),
+    )?;
+
+    let mut s = CommandSpec::new("text.assembly", "Ensure assembly designator");
+    s.description = "Create or update the fabrication-layer assembly designator at the component centre, sized to fit, for one component or all components.".into();
+    s.keywords = vec![
+        "text".into(),
+        "assembly".into(),
+        "designator".into(),
+        "fab".into(),
+        "reference".into(),
+    ];
+    s.menu = Some("Edit/Text/Assembly Designator".into());
+    s.example = Some("text.assembly R1".into());
+    s.params = vec![ParamSpec::optional("ref", ParamType::Text, Value::Text("all".into()))
+        .doc("Component reference designator, UUID, or 'all'.")];
+    r.register(
+        s,
+        Box::new(|e, p| {
+            let res = (|| {
+                let raw = p.str("ref").unwrap_or("all").trim();
+                let target = if raw.is_empty() || raw.eq_ignore_ascii_case("all") {
+                    None
+                } else {
+                    Some(raw)
+                };
+                let snap = e.snapshot()?;
+                let (ops, msg) = ensure_assembly_designators(&snap, target)?;
                 if !ops.is_empty() {
                     e.apply(ops)?;
                 }

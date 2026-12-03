@@ -3,17 +3,15 @@
 
 use crate::transform::MoveTarget;
 use crate::EngineError;
-use ticad_core::ops::norm_angle;
+use std::collections::BTreeMap;
+use ticad_core::ops::{norm_angle, BoardPart};
 use ticad_core::{new_uuid, Op, Snapshot};
 use ticad_model::annot::{HAlign, TextItem, TextStyle, VAlign};
 use ticad_model::board::{Graphic, GraphicGeom, NetId};
-use ticad_model::footprint::{Field, FieldStyle, Footprint};
+use ticad_model::footprint::{Field, Footprint, LibTextDefaults, LibTextPose};
 use ticad_model::item::Item;
 use ticad_model::layer::LayerId;
 use ticad_model::units::{Nm, Point, Rect};
-
-const LIB_REF_RECORD: &str = "ticad_lib:Reference";
-const LIB_VAL_RECORD: &str = "ticad_lib:Value";
 
 /// Which fixed text field of a component to edit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,13 +45,6 @@ impl TextFieldKind {
         match self {
             Self::Reference => "reference",
             Self::Value => "value",
-        }
-    }
-
-    fn lib_record_name(self) -> &'static str {
-        match self {
-            Self::Reference => LIB_REF_RECORD,
-            Self::Value => LIB_VAL_RECORD,
         }
     }
 
@@ -120,65 +111,63 @@ fn field_board_pos(fp: &Footprint, field: &Field) -> Point {
     fp.pos + field.position.rotated(fp.angle)
 }
 
-fn ensure_fixed_field(fp: &mut Footprint, kind: TextFieldKind) -> usize {
-    if let Some(i) = fp.fields.iter().position(|f| f.name == kind.field_name()) {
-        return i;
-    }
-    let (text, layer, dy) = match kind {
-        TextFieldKind::Reference => (
-            fp.reference.clone(),
-            if fp.layer == LayerId::B_CU {
-                LayerId::B_SILKS
-            } else {
-                LayerId::F_SILKS
-            },
-            -1_500_000,
-        ),
-        TextFieldKind::Value => (
-            fp.value.clone(),
-            if fp.layer == LayerId::B_CU {
-                LayerId::B_FAB
-            } else {
-                LayerId::F_FAB
-            },
-            1_500_000,
-        ),
-    };
-    fp.fields.push(Field {
-        name: kind.field_name().into(),
-        text,
-        layer,
-        position: Point::new(0, dy),
-        size: (1_000_000, 1_000_000),
-        style: FieldStyle {
-            angle: fp.angle,
-            ..FieldStyle::default()
-        },
-        visible: true,
-    });
-    fp.fields.len() - 1
+fn require_fixed_field(fp: &Footprint, kind: TextFieldKind) -> Result<usize, EngineError> {
+    fp.fields
+        .iter()
+        .position(|f| f.name == kind.field_name())
+        .ok_or_else(|| {
+            EngineError(format!(
+                "{}: {} is a legacy fp_text without a property node; cannot edit",
+                fp.reference,
+                kind.label()
+            ))
+        })
 }
 
 /// Snapshot the original library positions/sizes/visibility of `Reference` and `Value` into
-/// hidden `ticad_lib:*` record fields if not already recorded.
-pub fn record_lib_defaults(fp: &mut Footprint) {
-    for kind in [TextFieldKind::Reference, TextFieldKind::Value] {
-        let rec_name = kind.lib_record_name();
-        if fp.fields.iter().any(|f| f.name == rec_name) {
-            continue;
-        }
-        let idx = ensure_fixed_field(fp, kind);
-        let orig = fp.fields[idx].clone();
-        fp.fields.push(Field {
-            name: rec_name.into(),
-            text: if orig.visible { "show" } else { "hide" }.into(),
-            layer: orig.layer,
-            position: orig.position,
-            size: orig.size,
-            style: orig.style,
-            visible: false,
-        });
+/// `lib_texts` (persisted as `ticad:lib_texts`) if not already recorded. Returns `true` if modified.
+pub fn record_lib_defaults_in_map(
+    lib_texts: &mut BTreeMap<String, LibTextDefaults>,
+    fp: &Footprint,
+) -> bool {
+    if fp.uuid.is_empty() {
+        return false;
     }
+    let ref_field = fp.field("Reference");
+    let val_field = fp.field("Value");
+    if ref_field.is_none() && val_field.is_none() {
+        return false;
+    }
+    let entry = lib_texts.entry(fp.uuid.clone()).or_default();
+    let mut changed = false;
+    if entry.reference.is_none()
+        && let Some(f) = ref_field
+    {
+        entry.reference = Some(LibTextPose::from_field(f));
+        changed = true;
+    }
+    if entry.value.is_none()
+        && let Some(f) = val_field
+    {
+        entry.value = Some(LibTextPose::from_field(f));
+        changed = true;
+    }
+    changed
+}
+
+fn justify_aligns(justify: &str) -> (HAlign, VAlign) {
+    let mut h = HAlign::Center;
+    let mut v = VAlign::Center;
+    for word in justify.split_whitespace() {
+        match word {
+            "left" => h = HAlign::Left,
+            "right" => h = HAlign::Right,
+            "top" => v = VAlign::Top,
+            "bottom" => v = VAlign::Bottom,
+            _ => {}
+        }
+    }
+    (h, v)
 }
 
 fn matches_field_graphic(fp_text: &str, field: &Field, kind: TextFieldKind, g: &Graphic) -> bool {
@@ -196,6 +185,7 @@ fn graphic_from_field(fp: &Footprint, field: &Field, kind: TextFieldKind) -> Gra
         TextFieldKind::Reference => fp.reference.clone(),
         TextFieldKind::Value => fp.value.clone(),
     };
+    let (h, v) = justify_aligns(&field.style.justify);
     let item = TextItem {
         uuid: new_uuid(),
         text,
@@ -204,8 +194,8 @@ fn graphic_from_field(fp: &Footprint, field: &Field, kind: TextFieldKind) -> Gra
         layer: field.layer,
         size: field.size,
         thickness: field.style.thickness,
-        h: HAlign::Center,
-        v: VAlign::Center,
+        h,
+        v,
         style: TextStyle {
             bold: field.style.bold,
             italic: field.style.italic,
@@ -243,12 +233,15 @@ fn sync_field_graphic(fp: &mut Footprint, kind: TextFieldKind) {
         .iter_mut()
         .find(|g| matches_field_graphic(&fp_text, &field, kind, g))
     {
+        let (h, v) = justify_aligns(&field.style.justify);
         if let GraphicGeom::Text { item, .. } = &mut g.geom {
             item.at = pos;
             item.angle = field.style.angle;
             item.size = field.size;
             item.thickness = field.style.thickness;
             item.layer = field.layer;
+            item.h = h;
+            item.v = v;
         }
         g.layer = field.layer;
     } else if !field.text.is_empty() {
@@ -274,8 +267,9 @@ pub fn move_component_text(
     target: MoveTarget,
 ) -> Result<(Vec<Op>, String), EngineError> {
     let mut fp = find_footprint(snap, component)?.clone();
-    record_lib_defaults(&mut fp);
-    let idx = ensure_fixed_field(&mut fp, kind);
+    let idx = require_fixed_field(&fp, kind)?;
+    let mut lib_texts = snap.board.lib_texts.clone();
+    let lib_changed = record_lib_defaults_in_map(&mut lib_texts, &fp);
     let cur_board = field_board_pos(&fp, &fp.fields[idx]);
     let new_board = match target {
         MoveTarget::Absolute(p) => p,
@@ -290,7 +284,11 @@ pub fn move_component_text(
         new_board.x as f64 / 1e6,
         new_board.y as f64 / 1e6
     );
-    Ok((vec![Op::Replace(Item::Footprint(fp))], msg))
+    let mut ops = vec![Op::Replace(Item::Footprint(fp))];
+    if lib_changed {
+        ops.push(Op::SetBoardPart(BoardPart::LibTexts(lib_texts)));
+    }
+    Ok((ops, msg))
 }
 
 /// Rotate a component's reference or value text independently of the component.
@@ -301,13 +299,18 @@ pub fn rotate_component_text(
     angle_deg: f64,
 ) -> Result<(Vec<Op>, String), EngineError> {
     let mut fp = find_footprint(snap, component)?.clone();
-    record_lib_defaults(&mut fp);
-    let idx = ensure_fixed_field(&mut fp, kind);
+    let idx = require_fixed_field(&fp, kind)?;
+    let mut lib_texts = snap.board.lib_texts.clone();
+    let lib_changed = record_lib_defaults_in_map(&mut lib_texts, &fp);
     let angle = norm_angle(angle_deg);
     fp.fields[idx].style.angle = angle;
     sync_field_graphic(&mut fp, kind);
     let msg = format!("{}: {} text rotated to {angle}°", fp.reference, kind.label());
-    Ok((vec![Op::Replace(Item::Footprint(fp))], msg))
+    let mut ops = vec![Op::Replace(Item::Footprint(fp))];
+    if lib_changed {
+        ops.push(Op::SetBoardPart(BoardPart::LibTexts(lib_texts)));
+    }
+    Ok((ops, msg))
 }
 
 /// Resize a component's reference or value text independently of the component.
@@ -326,8 +329,9 @@ pub fn resize_component_text(
         return Err(EngineError("text thickness must be positive".into()));
     }
     let mut fp = find_footprint(snap, component)?.clone();
-    record_lib_defaults(&mut fp);
-    let idx = ensure_fixed_field(&mut fp, kind);
+    let idx = require_fixed_field(&fp, kind)?;
+    let mut lib_texts = snap.board.lib_texts.clone();
+    let lib_changed = record_lib_defaults_in_map(&mut lib_texts, &fp);
     fp.fields[idx].size = resize.size;
     if let Some(t) = resize.thickness {
         fp.fields[idx].style.thickness = t;
@@ -340,7 +344,11 @@ pub fn resize_component_text(
         resize.size.0 as f64 / 1e6,
         resize.size.1 as f64 / 1e6
     );
-    Ok((vec![Op::Replace(Item::Footprint(fp))], msg))
+    let mut ops = vec![Op::Replace(Item::Footprint(fp))];
+    if lib_changed {
+        ops.push(Op::SetBoardPart(BoardPart::LibTexts(lib_texts)));
+    }
+    Ok((ops, msg))
 }
 
 /// Show or hide a component's reference and/or value text independently of the component.
@@ -351,15 +359,24 @@ pub fn set_component_text_visibility(
     visible: bool,
 ) -> Result<(Vec<Op>, String), EngineError> {
     let mut fp = find_footprint(snap, component)?.clone();
-    record_lib_defaults(&mut fp);
-    for &kind in target.kinds() {
-        let idx = ensure_fixed_field(&mut fp, kind);
+    let indices: Vec<usize> = target
+        .kinds()
+        .iter()
+        .map(|&kind| require_fixed_field(&fp, kind))
+        .collect::<Result<_, _>>()?;
+    let mut lib_texts = snap.board.lib_texts.clone();
+    let lib_changed = record_lib_defaults_in_map(&mut lib_texts, &fp);
+    for (&kind, idx) in target.kinds().iter().zip(indices) {
         fp.fields[idx].visible = visible;
         sync_field_graphic(&mut fp, kind);
     }
     let verb = if visible { "shown" } else { "hidden" };
     let msg = format!("{}: {} {verb}", fp.reference, target.label());
-    Ok((vec![Op::Replace(Item::Footprint(fp))], msg))
+    let mut ops = vec![Op::Replace(Item::Footprint(fp))];
+    if lib_changed {
+        ops.push(Op::SetBoardPart(BoardPart::LibTexts(lib_texts)));
+    }
+    Ok((ops, msg))
 }
 
 /// Reset a component's reference and/or value text to its stored library position, rotation,
@@ -370,19 +387,36 @@ pub fn reset_component_text(
     target: TextFieldTarget,
 ) -> Result<(Vec<Op>, String), EngineError> {
     let mut fp = find_footprint(snap, component)?.clone();
+    let indices: Vec<usize> = target
+        .kinds()
+        .iter()
+        .map(|&kind| require_fixed_field(&fp, kind))
+        .collect::<Result<_, _>>()?;
+    let defaults = snap.board.lib_texts.get(&fp.uuid);
     let mut changed = false;
-    for &kind in target.kinds() {
-        let Some(rec) = fp.fields.iter().find(|f| f.name == kind.lib_record_name()).cloned() else {
+    for (&kind, idx) in target.kinds().iter().zip(indices) {
+        let rec = defaults.and_then(|d| match kind {
+            TextFieldKind::Reference => d.reference.as_ref(),
+            TextFieldKind::Value => d.value.as_ref(),
+        });
+        let Some(rec) = rec else {
             continue;
         };
-        let idx = ensure_fixed_field(&mut fp, kind);
-        fp.fields[idx].layer = rec.layer;
-        fp.fields[idx].position = rec.position;
-        fp.fields[idx].size = rec.size;
-        fp.fields[idx].style = rec.style;
-        fp.fields[idx].visible = rec.text != "hide";
-        sync_field_graphic(&mut fp, kind);
-        changed = true;
+        let f = &mut fp.fields[idx];
+        if f.layer != rec.layer
+            || f.position != rec.position
+            || f.size != rec.size
+            || f.style != rec.style
+            || f.visible != rec.visible
+        {
+            f.layer = rec.layer;
+            f.position = rec.position;
+            f.size = rec.size;
+            f.style = rec.style.clone();
+            f.visible = rec.visible;
+            sync_field_graphic(&mut fp, kind);
+            changed = true;
+        }
     }
     let msg = if changed {
         format!("{}: {} reset to library position", fp.reference, target.label())

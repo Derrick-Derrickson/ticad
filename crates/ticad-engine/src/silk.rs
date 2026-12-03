@@ -122,25 +122,22 @@ impl Engine {
         let numbers = s.legacy_nets();
         let mut tree = s.current_tree();
         let mut ops = Vec::new();
+        let mut lib_texts = b.lib_texts.clone();
+        let mut lib_changed = false;
         if let Some(list) = tree.as_list_mut() {
             for n in list.iter_mut().filter(|x| x.is("footprint")) {
                 let Some(u) = n.child_str("uuid").map(str::to_owned) else { continue };
                 let Some(f) = b.footprints.iter().find(|f| f.uuid == u) else { continue };
                 if let Some((_, e)) = edits.iter().find(|(r, _)| *r == f.reference) {
                     edit_ref_node(n, f, e);
-                    let mut item = s.item_from_node(n, &numbers).ok_or_else(|| EngineError(format!("{}: cannot read the footprint back", f.reference)))?;
-                    if let Item::Footprint(ref mut fp) = item {
-                        let mut orig = f.clone();
-                        crate::component_text::record_lib_defaults(&mut orig);
-                        for rec in orig.fields.into_iter().filter(|fl| fl.name.starts_with("ticad_lib:")) {
-                            if !fp.fields.iter().any(|fl| fl.name == rec.name) {
-                                fp.fields.push(rec);
-                            }
-                        }
-                    }
+                    lib_changed |= crate::component_text::record_lib_defaults_in_map(&mut lib_texts, f);
+                    let item = s.item_from_node(n, &numbers).ok_or_else(|| EngineError(format!("{}: cannot read the footprint back", f.reference)))?;
                     ops.push(Op::Replace(item));
                 }
             }
+        }
+        if lib_changed {
+            ops.push(Op::SetBoardPart(ticad_core::ops::BoardPart::LibTexts(lib_texts)));
         }
         s.apply(ops).map_err(|e| EngineError(e.0))?;
         self.scene = None;

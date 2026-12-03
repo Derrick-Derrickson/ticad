@@ -11,6 +11,8 @@ use ticad_sexpr::Sexpr;
 
 /// Extension property (footprint node) holding the component heights.
 pub const HEIGHTS_KEY: &str = "heights";
+/// Extension property (board node) holding recorded library text poses per footprint UUID.
+pub const LIB_TEXTS_KEY: &str = "lib_texts";
 /// Sampling error for arcs in an outline, in nm (1 um).
 const OUTLINE_ERR: f64 = 1_000.0;
 
@@ -488,4 +490,167 @@ fn height_from(v: &Value) -> Option<Height> {
         },
         _ => None,
     }
+}
+
+/// Recorded library pose of a footprint's `Reference` or `Value` field (`ticad:lib_texts`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct LibTextPose {
+    pub layer: LayerId,
+    pub position: Point,
+    pub size: (Nm, Nm),
+    pub style: FieldStyle,
+    pub visible: bool,
+}
+
+impl LibTextPose {
+    /// Snapshot a fixed [`Field`] into a [`LibTextPose`].
+    pub fn from_field(f: &Field) -> Self {
+        Self {
+            layer: f.layer,
+            position: f.position,
+            size: f.size,
+            style: f.style.clone(),
+            visible: f.visible,
+        }
+    }
+
+    fn to_value(&self) -> Value {
+        let mut m = BTreeMap::new();
+        m.insert("layer".to_owned(), Value::Str(self.layer.name().to_owned()));
+        m.insert(
+            "pos".to_owned(),
+            Value::List(vec![Value::Length(self.position.x), Value::Length(self.position.y)]),
+        );
+        m.insert(
+            "size".to_owned(),
+            Value::List(vec![Value::Length(self.size.0), Value::Length(self.size.1)]),
+        );
+        m.insert("thickness".to_owned(), Value::Length(self.style.thickness));
+        m.insert("bold".to_owned(), Value::Bool(self.style.bold));
+        m.insert("italic".to_owned(), Value::Bool(self.style.italic));
+        m.insert("mirror".to_owned(), Value::Bool(self.style.mirror));
+        m.insert("justify".to_owned(), Value::Str(self.style.justify.clone()));
+        m.insert("angle".to_owned(), Value::Str(format!("{}", self.style.angle)));
+        m.insert("visible".to_owned(), Value::Bool(self.visible));
+        Value::Map(m)
+    }
+
+    fn from_value(v: &Value) -> Option<Self> {
+        let Value::Map(m) = v else { return None };
+        let layer = match m.get("layer") {
+            Some(Value::Str(s)) => LayerId::from_name(s)?,
+            _ => return None,
+        };
+        let position = match m.get("pos") {
+            Some(Value::List(p)) => match p.as_slice() {
+                [Value::Length(x), Value::Length(y)] => Point::new(*x, *y),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let size = match m.get("size") {
+            Some(Value::List(s)) => match s.as_slice() {
+                [Value::Length(h), Value::Length(w)] => (*h, *w),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let thickness = match m.get("thickness") {
+            Some(Value::Length(t)) => *t,
+            _ => return None,
+        };
+        let bool_at = |k: &str| matches!(m.get(k), Some(Value::Bool(true)));
+        let justify = match m.get("justify") {
+            Some(Value::Str(s)) => s.clone(),
+            _ => String::new(),
+        };
+        let angle = match m.get("angle") {
+            Some(Value::Str(s)) => s.parse::<f64>().ok()?,
+            _ => 0.0,
+        };
+        let visible = match m.get("visible") {
+            Some(Value::Bool(b)) => *b,
+            _ => true,
+        };
+        Some(Self {
+            layer,
+            position,
+            size,
+            style: FieldStyle {
+                thickness,
+                bold: bool_at("bold"),
+                italic: bool_at("italic"),
+                mirror: bool_at("mirror"),
+                justify,
+                angle,
+            },
+            visible,
+        })
+    }
+}
+
+/// Recorded library poses for a footprint's fixed fields (`Reference` and `Value`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LibTextDefaults {
+    pub reference: Option<LibTextPose>,
+    pub value: Option<LibTextPose>,
+}
+
+impl LibTextDefaults {
+    pub fn is_empty(&self) -> bool {
+        self.reference.is_none() && self.value.is_none()
+    }
+
+    fn to_value(&self) -> Value {
+        let mut m = BTreeMap::new();
+        if let Some(r) = &self.reference {
+            m.insert("reference".to_owned(), r.to_value());
+        }
+        if let Some(v) = &self.value {
+            m.insert("value".to_owned(), v.to_value());
+        }
+        Value::Map(m)
+    }
+
+    fn from_value(v: &Value) -> Option<Self> {
+        let Value::Map(m) = v else { return None };
+        let out = Self {
+            reference: m.get("reference").and_then(LibTextPose::from_value),
+            value: m.get("value").and_then(LibTextPose::from_value),
+        };
+        (!out.is_empty()).then_some(out)
+    }
+}
+
+/// Read `ticad:lib_texts` from `root` into `b.lib_texts`.
+pub fn read_lib_texts(b: &mut crate::board::Board, root: &Sexpr) {
+    b.lib_texts.clear();
+    let Some(Value::Map(m)) = ext::get_value(root, LIB_TEXTS_KEY) else {
+        return;
+    };
+    for (uuid, val) in m {
+        if let Some(d) = LibTextDefaults::from_value(&val) {
+            b.lib_texts.insert(uuid, d);
+        }
+    }
+}
+
+/// Write `b.lib_texts` to `root` as `ticad:lib_texts` (or remove it when empty).
+pub fn write_lib_texts(b: &crate::board::Board, root: &mut Sexpr) -> Result<(), ExtError> {
+    let mut m = BTreeMap::new();
+    for (uuid, d) in &b.lib_texts {
+        if !d.is_empty() && b.footprints.iter().any(|f| f.uuid == *uuid) {
+            m.insert(uuid.clone(), d.to_value());
+        }
+    }
+    if m.is_empty() {
+        ext::remove(root, LIB_TEXTS_KEY);
+        return Ok(());
+    }
+    ext::set_value(root, LIB_TEXTS_KEY, &Value::Map(m))
+}
+
+/// True if `b.lib_texts` differs from `a.lib_texts`.
+pub fn lib_texts_changed(a: &crate::board::Board, b: &crate::board::Board) -> bool {
+    a.lib_texts != b.lib_texts
 }
