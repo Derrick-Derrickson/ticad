@@ -3,15 +3,18 @@
 
 use std::collections::{HashMap, HashSet};
 use ticad_core::{Op, Snapshot};
-use ticad_model::board::{Footprint, GraphicGeom};
+use ticad_model::board::{Board, Footprint, GraphicGeom};
 use ticad_model::item::{Item, ItemKind};
-use ticad_model::units::Point;
+use ticad_model::units::{Point, Rect};
 
 use crate::duplicate::{
     board_has_uuid, duplicate_footprint, duplicate_non_footprints, split_reference,
 };
-use crate::transform::{collect_targets, item_anchor, move_one};
+use crate::transform::{collect_targets, find_target, item_anchor, item_bbox, move_one};
 use crate::EngineError;
+
+/// Maximum number of grid cells allowed in a single rectangular array.
+pub const MAX_ARRAY_CELLS: usize = 10_000;
 
 /// Whether `array.rect` duplicates the selection into a grid or arranges existing items into it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -161,11 +164,14 @@ impl Numberer {
         orig_ref: &str,
         row: usize,
         col: usize,
+        slot: usize,
+        prefix_count: usize,
     ) -> String {
         if self.scheme == NumberingScheme::None {
             return orig_ref.to_string();
         }
         let (prefix, orig_num) = split_reference(orig_ref);
+        let count = prefix_count.max(1);
         match self.scheme {
             NumberingScheme::Continue => {
                 let n = self
@@ -182,7 +188,7 @@ impl Numberer {
             }
             NumberingScheme::ByRow | NumberingScheme::ByColumn => {
                 let start = self.start.unwrap_or(1);
-                let mut n = start + self.cell_index(row, col) * self.step;
+                let mut n = start + (self.cell_index(row, col) * count + slot) * self.step;
                 loop {
                     let candidate = format!("{prefix}{n}");
                     if taken.insert(candidate.clone()) {
@@ -194,7 +200,7 @@ impl Numberer {
             NumberingScheme::Alphanumeric => {
                 let row_lbl = alpha_row_label(row, &self.alphabet);
                 let start = self.start.unwrap_or(1);
-                let mut col_num = start + col * self.step;
+                let mut col_num = start + (col * count + slot) * self.step;
                 loop {
                     let candidate = format!("{prefix}{row_lbl}{col_num}");
                     if taken.insert(candidate.clone()) {
@@ -272,6 +278,12 @@ pub fn rectangular_array(
             "rows and cols must both be at least 1".into(),
         ));
     }
+    if opts.rows.checked_mul(opts.cols).is_none_or(|c| c > MAX_ARRAY_CELLS) {
+        return Err(EngineError(format!(
+            "array size {}x{} exceeds maximum of {MAX_ARRAY_CELLS} cells",
+            opts.rows, opts.cols
+        )));
+    }
     if selection.is_empty() {
         return Err(EngineError(
             "nothing selected; select objects or pass their UUIDs or references".into(),
@@ -312,6 +324,12 @@ fn rectangular_duplicate(
             .cmp(&(pc, nc, c.reference.as_str(), c.uuid.as_str()))
     });
 
+    let mut prefix_counts: HashMap<&str, usize> = HashMap::new();
+    for f in &fps {
+        let (prefix, _) = split_reference(&f.reference);
+        *prefix_counts.entry(prefix).or_insert(0) += 1;
+    }
+
     let mut taken: HashSet<String> = b.footprints.iter().map(|f| f.reference.clone()).collect();
     let mut ops = Vec::new();
     let mut copy_seq = 0usize;
@@ -323,8 +341,14 @@ fn rectangular_duplicate(
                 continue;
             }
             let mut uuid_map = HashMap::new();
+            let mut prefix_slots: HashMap<&str, usize> = HashMap::new();
             for f in &fps {
-                let new_ref = numberer.next_reference(&mut taken, &f.reference, row, col);
+                let (prefix, _) = split_reference(&f.reference);
+                let count = prefix_counts.get(prefix).copied().unwrap_or(1);
+                let slot = prefix_slots.entry(prefix).or_insert(0);
+                let new_ref =
+                    numberer.next_reference(&mut taken, &f.reference, row, col, *slot, count);
+                *slot += 1;
                 let mut fc = duplicate_footprint(f, new_ref, delta);
                 numberer.apply_pad_numbering(&mut fc, row, col, copy_seq);
                 uuid_map.insert(f.uuid.clone(), fc.uuid.clone());
@@ -338,6 +362,55 @@ fn rectangular_duplicate(
     Ok(ops)
 }
 
+struct ArrangeItem {
+    anchor: Point,
+    members: Vec<(ItemKind, String)>,
+}
+
+/// Collect top-level items to arrange: a selected group stays a single item anchored at its
+/// bounding-box centre so all of its members move together by one delta.
+fn collect_arrange_items(b: &Board, selection: &[String]) -> Result<Vec<ArrangeItem>, EngineError> {
+    let mut seen_top = HashSet::new();
+    let mut seen_members = HashSet::new();
+    let mut items = Vec::new();
+
+    for uuid in selection {
+        if !seen_top.insert(uuid.clone()) {
+            continue;
+        }
+        let Some(kind) = find_target(b, uuid)? else {
+            return Err(EngineError(format!("no board object {uuid}")));
+        };
+        let raw_members = collect_targets(b, std::slice::from_ref(uuid))?;
+        let members: Vec<(ItemKind, String)> = raw_members
+            .into_iter()
+            .filter(|(_, u)| seen_members.insert(u.clone()))
+            .collect();
+        if members.is_empty() {
+            continue;
+        }
+        let anchor = if kind == ItemKind::Group {
+            let mut bbox = Rect::EMPTY;
+            for (k, u) in &members {
+                bbox = bbox.union(&item_bbox(b, *k, u));
+            }
+            if bbox.is_empty() {
+                item_anchor(b, members[0].0, &members[0].1)
+            } else {
+                bbox.center()
+            }
+        } else {
+            item_anchor(b, members[0].0, &members[0].1)
+        };
+        items.push(ArrangeItem { anchor, members });
+    }
+
+    if items.is_empty() {
+        return Err(EngineError("selection contains no movable objects".into()));
+    }
+    Ok(items)
+}
+
 fn rectangular_arrange(
     snapshot: &Snapshot,
     selection: &[String],
@@ -345,20 +418,21 @@ fn rectangular_arrange(
     numberer: &mut Numberer,
 ) -> Result<Vec<Op>, EngineError> {
     let b = &snapshot.board;
-    let targets = collect_targets(b, selection)?;
+    let items = collect_arrange_items(b, selection)?;
     let capacity = opts.rows.saturating_mul(opts.cols);
-    if targets.len() > capacity {
+    if items.len() > capacity {
         return Err(EngineError(format!(
             "selection has {} items, which exceeds the {}x{} ({capacity}) array capacity",
-            targets.len(),
+            items.len(),
             opts.rows,
             opts.cols
         )));
     }
 
-    let origin = item_anchor(b, targets[0].0, &targets[0].1);
-    let arranged_fp_uuids: HashSet<&str> = targets
+    let origin = items[0].anchor;
+    let arranged_fp_uuids: HashSet<&str> = items
         .iter()
+        .flat_map(|it| it.members.iter())
         .filter(|(k, _)| *k == ItemKind::Footprint)
         .map(|(_, u)| u.as_str())
         .collect();
@@ -369,26 +443,45 @@ fn rectangular_arrange(
         .map(|f| f.reference.clone())
         .collect();
 
-    let mut ops = Vec::with_capacity(targets.len());
-    for (idx, (kind, uuid)) in targets.iter().enumerate() {
+    let mut ops = Vec::new();
+    for (idx, item) in items.iter().enumerate() {
         let row = idx / opts.cols;
         let col = idx % opts.cols;
         let target_pos = origin + cell_delta(row, col, opts);
-        let cur_anchor = item_anchor(b, *kind, uuid);
-        let delta = target_pos - cur_anchor;
-        let op = move_one(b, *kind, uuid, delta);
+        let delta = target_pos - item.anchor;
 
-        let op = if let Op::Replace(Item::Footprint(mut fp)) = op {
-            if numberer.scheme != NumberingScheme::None {
-                let new_ref = numberer.next_reference(&mut taken, &fp.reference, row, col);
-                update_footprint_reference(&mut fp, new_ref);
-                numberer.apply_pad_numbering(&mut fp, row, col, idx);
+        let mut prefix_counts: HashMap<String, usize> = HashMap::new();
+        if numberer.scheme != NumberingScheme::None {
+            for (kind, uuid) in &item.members {
+                if *kind == ItemKind::Footprint
+                    && let Some(i) = b.footprints.by_uuid(uuid)
+                {
+                    let (prefix, _) = split_reference(&b.footprints[i].reference);
+                    *prefix_counts.entry(prefix.to_string()).or_insert(0) += 1;
+                }
             }
-            Op::Replace(Item::Footprint(fp))
-        } else {
-            op
-        };
-        ops.push(op);
+        }
+        let mut prefix_slots: HashMap<String, usize> = HashMap::new();
+
+        for (kind, uuid) in &item.members {
+            let op = move_one(b, *kind, uuid, delta);
+            let op = if let Op::Replace(Item::Footprint(mut fp)) = op {
+                if numberer.scheme != NumberingScheme::None {
+                    let (prefix, _) = split_reference(&fp.reference);
+                    let count = prefix_counts.get(prefix).copied().unwrap_or(1);
+                    let slot = prefix_slots.entry(prefix.to_string()).or_insert(0);
+                    let new_ref =
+                        numberer.next_reference(&mut taken, &fp.reference, row, col, *slot, count);
+                    *slot += 1;
+                    update_footprint_reference(&mut fp, new_ref);
+                    numberer.apply_pad_numbering(&mut fp, row, col, idx);
+                }
+                Op::Replace(Item::Footprint(fp))
+            } else {
+                op
+            };
+            ops.push(op);
+        }
     }
 
     Ok(ops)

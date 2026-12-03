@@ -6,6 +6,7 @@ use crate::context::{ContextSpec, SelectionState};
 use crate::{CommandSpec, ParamSpec, ParamType, Registry};
 use ticad_engine::array::{
     rectangular_array, ArrayMode, NumberingOptions, NumberingScheme, RectArrayOptions,
+    MAX_ARRAY_CELLS,
 };
 use ticad_engine::command::Value;
 use ticad_engine::EngineError;
@@ -122,6 +123,14 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             let res = (|| {
                 let rows = non_neg_usize(p.int("rows").unwrap_or(0), "rows")?;
                 let cols = non_neg_usize(p.int("cols").unwrap_or(0), "cols")?;
+                if rows > 0
+                    && cols > 0
+                    && rows.checked_mul(cols).is_none_or(|c| c > MAX_ARRAY_CELLS)
+                {
+                    return Err(EngineError(format!(
+                        "array size {rows}x{cols} exceeds maximum of {MAX_ARRAY_CELLS} cells"
+                    )));
+                }
                 let dx = p.length("dx").unwrap_or(0);
                 let dy = p.length("dy").unwrap_or(0);
                 let stagger = non_neg_usize(p.int("stagger").unwrap_or(0), "stagger")?;

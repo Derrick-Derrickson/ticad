@@ -12,6 +12,7 @@ use ticad_engine::{Engine, Outline};
 use ticad_model::board::{
     DrillInfo, NetId, Pad, PadKind, PadShape, Track, TrackGeom, UnusedLayers, Via,
 };
+use ticad_model::group::Group;
 use ticad_model::footprint::{Attrs, Footprint, FootprintOverrides, Heights, MountType};
 use ticad_model::integrity::check_integrity;
 use ticad_model::layer::{LayerId, LayerSet};
@@ -288,6 +289,77 @@ fn req_brd_163_selection_arranged_into_rectangular_array() {
     let pos_of = |r: &str| b.footprints.iter().find(|f| f.reference == r).unwrap().pos;
     assert_eq!(pos_of("R2"), Point::new(mm_f64(42.0), mm_f64(7.0)));
     assert_eq!(pos_of("R4"), Point::new(mm_f64(81.0), mm_f64(33.0)));
+
+    // Selected groups are arranged as single items, keeping each group's internal layout.
+    let (_dir_g, mut eg) = new_board("arrange_groups");
+    let g1_fp = make_resistor("R10", 10.0, 10.0);
+    let g1_tr = make_track(9.0, 10.0, 11.0, 10.0);
+    let g1 = Group {
+        name: "ch1".into(),
+        uuid: new_uuid(),
+        members: vec![g1_fp.uuid.clone(), g1_tr.uuid.clone()],
+    };
+    let g1_uuid = g1.uuid.clone();
+
+    let g2_fp = make_resistor("R20", 40.0, 25.0);
+    let g2_tr = make_track(39.0, 25.0, 41.0, 25.0);
+    let g2 = Group {
+        name: "ch2".into(),
+        uuid: new_uuid(),
+        members: vec![g2_fp.uuid.clone(), g2_tr.uuid.clone()],
+    };
+    let g2_uuid = g2.uuid.clone();
+    let g2_tr_uuid = g2_tr.uuid.clone();
+
+    eg.apply(vec![
+        Op::Add(Item::Footprint(g1_fp)),
+        Op::Add(Item::Track(g1_tr)),
+        Op::Add(Item::Group(g1)),
+        Op::Add(Item::Footprint(g2_fp)),
+        Op::Add(Item::Track(g2_tr)),
+        Op::Add(Item::Group(g2)),
+    ])
+    .unwrap();
+
+    let g_opts = RectArrayOptions {
+        rows: 1,
+        cols: 2,
+        dx: mm_f64(10.0),
+        dy: 0,
+        stagger: 0,
+        offset: Point::ZERO,
+        mode: ArrayMode::Arrange,
+        numbering: NumberingOptions {
+            scheme: NumberingScheme::None,
+            start: None,
+            step: 1,
+            skip_letters: String::new(),
+            renumber_pads: false,
+        },
+    };
+    let snap = eg.snapshot().unwrap();
+    let ops = rectangular_array(&snap, &[g1_uuid, g2_uuid], &g_opts).unwrap();
+    eg.apply(ops).unwrap();
+
+    let b = eg.board().unwrap();
+    let r10 = b.footprints.iter().find(|f| f.reference == "R10").unwrap();
+    let r20 = b.footprints.iter().find(|f| f.reference == "R20").unwrap();
+    assert_eq!(r10.pos, Point::new(mm_f64(10.0), mm_f64(10.0)));
+    assert_eq!(r20.pos, Point::new(mm_f64(20.0), mm_f64(10.0)));
+    let tr2 = b.tracks.iter().find(|t| t.uuid == g2_tr_uuid).unwrap();
+    assert_eq!(
+        tr2.geom,
+        TrackGeom::Segment {
+            a: Point::new(mm_f64(19.0), mm_f64(10.0)),
+            b: Point::new(mm_f64(21.0), mm_f64(10.0)),
+        }
+    );
+    assert!(check_integrity(b).is_empty());
+
+    eg.undo().unwrap();
+    let b = eg.board().unwrap();
+    let r20 = b.footprints.iter().find(|f| f.reference == "R20").unwrap();
+    assert_eq!(r20.pos, Point::new(mm_f64(40.0), mm_f64(25.0)));
 }
 
 // req: REQ_BRD_164
@@ -407,4 +479,74 @@ fn req_brd_164_copies_renumbered_by_each_scheme() {
         assert_eq!(at(15.0, 15.0).reference, "UC2");
         assert_eq!(at(10.0, 15.0).pads[0].number, "C1");
     }
+
+    // 4. Multiple footprints sharing a prefix (R1, R2) get distinct slots per cell in ByRow.
+    {
+        let (_dir, mut e) = new_board("scheme_multi_prefix");
+        let r1 = make_resistor("R1", 10.0, 10.0);
+        let r2 = make_resistor("R2", 10.0, 12.0);
+        let uuids = vec![r1.uuid.clone(), r2.uuid.clone()];
+        e.apply(vec![
+            Op::Add(Item::Footprint(r1)),
+            Op::Add(Item::Footprint(r2)),
+        ])
+        .unwrap();
+        let opts = RectArrayOptions {
+            rows: 2,
+            cols: 2,
+            dx: mm_f64(10.0),
+            dy: mm_f64(10.0),
+            stagger: 0,
+            offset: Point::ZERO,
+            mode: ArrayMode::Duplicate,
+            numbering: NumberingOptions {
+                scheme: NumberingScheme::ByRow,
+                start: Some(1),
+                step: 1,
+                skip_letters: String::new(),
+                renumber_pads: false,
+            },
+        };
+        let snap = e.snapshot().unwrap();
+        let ops = rectangular_array(&snap, &uuids, &opts).unwrap();
+        e.apply(ops).unwrap();
+        let b = e.board().unwrap();
+        let at = |x: f64, y: f64| -> &str {
+            b.footprints
+                .iter()
+                .find(|f| f.pos == Point::new(mm_f64(x), mm_f64(y)))
+                .unwrap()
+                .reference
+                .as_str()
+        };
+        assert_eq!(at(10.0, 10.0), "R1");
+        assert_eq!(at(10.0, 12.0), "R2");
+        assert_eq!(at(20.0, 10.0), "R3");
+        assert_eq!(at(20.0, 12.0), "R4");
+        assert_eq!(at(10.0, 20.0), "R5");
+        assert_eq!(at(10.0, 22.0), "R6");
+        assert_eq!(at(20.0, 20.0), "R7");
+        assert_eq!(at(20.0, 22.0), "R8");
+    }
+}
+
+#[test]
+fn array_rejects_excessive_grid_size() {
+    let (_dir, mut e) = new_board("cap");
+    let r1 = make_resistor("R1", 10.0, 10.0);
+    let uuid = r1.uuid.clone();
+    e.apply(vec![Op::Add(Item::Footprint(r1))]).unwrap();
+    let opts = RectArrayOptions {
+        rows: 100_000,
+        cols: 100_000,
+        dx: mm_f64(1.0),
+        dy: mm_f64(1.0),
+        stagger: 0,
+        offset: Point::ZERO,
+        mode: ArrayMode::Duplicate,
+        numbering: NumberingOptions::default(),
+    };
+    let snap = e.snapshot().unwrap();
+    let err = rectangular_array(&snap, &[uuid], &opts).unwrap_err();
+    assert!(err.0.contains("exceeds maximum"));
 }
