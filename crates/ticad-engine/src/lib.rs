@@ -56,7 +56,7 @@ use ticad_geom::{ItemRef, Prim};
 use ticad_model::*;
 use ticad_render::{overlay, Gpu, GpuScene, LayerFilter, Scene, TokenModel, View, ViewRequest};
 use ticad_route::{Outcome, Route, Start};
-pub use ticad_route::{arc_corner, sizes, ConflictMode, CornerStyle, OptimiserEffort, Posture, RouteSettings, ViaChoice, WidthChoice};
+pub use ticad_route::{arc_corner, layer_change, sizes, ConflictMode, CornerStyle, OptimiserEffort, Posture, RouteSettings, ViaChoice, WidthChoice};
 
 /// How long a query waits for a pipeline stage before it reports a stall.
 const STAGE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -2822,6 +2822,28 @@ impl Engine {
         let s = self.session.as_ref().unwrap();
         let r = self.route.as_mut().ok_or_else(|| EngineError("no active route".into()))?;
         let out = r.via(&s.board, idx, l);
+        self.outcome_reply(out)
+    }
+
+    pub fn route_layer_change(&mut self, layer: Option<&str>) -> R<Reply> {
+        let explicit = layer.map(str::trim).filter(|s| !s.is_empty());
+        let l = match explicit {
+            Some(name) => Some(self.layer(name)?),
+            None => None,
+        };
+        let ix = self.item_index()?;
+        let idx = ix.copper();
+        let s = self.session.as_ref().unwrap();
+        let r = self.route.as_mut().ok_or_else(|| EngineError("no active route".into()))?;
+        let target = match l {
+            Some(id) => id,
+            None => s
+                .board
+                .route_layer_pairs
+                .toggle_target(r.layer)
+                .ok_or_else(|| EngineError("no target layer given and no layer pair is active".into()))?,
+        };
+        let out = r.via(&s.board, idx, target);
         self.outcome_reply(out)
     }
 

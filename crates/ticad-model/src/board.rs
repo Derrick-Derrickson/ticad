@@ -541,6 +541,8 @@ pub struct Board {
     pub layers: Vec<LayerDef>,
     /// Front/back layer pairs (a layer swaps with its partner when a footprint flips).
     pub layer_pairs: crate::layerdefs::LayerPairs,
+    /// Named routing layer pairs and the active pair for via toggling (REQ_RTE_021).
+    pub route_layer_pairs: crate::layerdefs::RouteLayerPairs,
     pub origins: crate::layerdefs::Origins,
     /// Ordered board grids and active grid index (REQ_UI_043, REQ_BRD_068).
     pub grids: crate::grid::GridList,

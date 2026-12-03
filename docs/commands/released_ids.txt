@@ -88,7 +88,11 @@ route.undo
 route.variants
 route.via
 route.via_size
+route.via_type
 route.width
+route.layer_change
+route.layer_pair
+route.use_pair
 rule.add
 rule.enable
 rule.remove

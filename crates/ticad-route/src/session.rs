@@ -798,7 +798,14 @@ impl Route {
 
     /// Place a via at the head and switch to `layer`.
     pub fn via(&mut self, b: &Board, idx: &CopperIndex, layer: LayerId) -> Outcome {
-        let mut pad = match crate::via::via_for_board(b, self.net, self.layer, layer, self.head) {
+        let mut pad = match crate::via::via_for_board_with_kind(
+            b,
+            self.net,
+            self.layer,
+            layer,
+            self.head,
+            self.settings.via_kind,
+        ) {
             Ok(p) => p,
             Err(e) => {
                 return Outcome::Rejected {
@@ -819,7 +826,8 @@ impl Route {
             return Outcome::Rejected { blocker, furthest: self.head };
         }
         if let Some(blocker) = self.check_item(b, idx, &prim, &via_layers, true) {
-            return Outcome::Rejected { blocker, furthest: self.head };
+            let furthest = crate::layer_change::nearest_legal_via_point(self, b, idx, &pad, &via_layers);
+            return Outcome::Rejected { blocker, furthest };
         }
         // Hole-to-hole against board holes and pending vias.
         let min_h2h = b.rules.min_hole_to_hole as f64;
@@ -832,9 +840,10 @@ impl Route {
                     _ => false,
                 };
                 if !same || d < 0.0 {
+                    let furthest = crate::layer_change::nearest_legal_via_point(self, b, idx, &pad, &via_layers);
                     return Outcome::Rejected {
                         blocker: Blocker { item: Some(it), what: format!("hole of {}", ticad_drc::describe(b, it)), required: min_h2h as Nm, actual: d.max(0.0) as Nm, at: self.head },
-                        furthest: self.head,
+                        furthest,
                     };
                 }
             }
@@ -844,9 +853,10 @@ impl Route {
             let r = pv.drill as f64 / 2.0;
             let d = ticad_geom::prim::pt_seg(hp, vp, vp) - r - pad.drill as f64 / 2.0;
             if d < 0.0 {
+                let furthest = crate::layer_change::nearest_legal_via_point(self, b, idx, &pad, &via_layers);
                 return Outcome::Rejected {
                     blocker: Blocker { item: None, what: "pending via hole".into(), required: 0, actual: 0, at: self.head },
-                    furthest: self.head,
+                    furthest,
                 };
             }
         }

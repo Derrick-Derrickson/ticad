@@ -104,6 +104,8 @@ pub enum BoardPart {
     SwapLog(Vec<ticad_model::swap_log::SwapLogEntry>),
     /// Recorded library text poses (`ticad:lib_texts`), keyed by footprint uuid.
     LibTexts(std::collections::BTreeMap<String, ticad_model::footprint::LibTextDefaults>),
+    /// Named routing layer pairs and active pair (REQ_RTE_021).
+    RouteLayerPairs(ticad_model::layerdefs::RouteLayerPairs),
 }
 
 impl BoardPart {
@@ -124,6 +126,7 @@ impl BoardPart {
             BoardPart::ZoneFillStyles(_) => "zone_fill_styles",
             BoardPart::SwapLog(_) => "swap_log",
             BoardPart::LibTexts(_) => "lib_texts",
+            BoardPart::RouteLayerPairs(_) => "route_layer_pairs",
         }
     }
 }
@@ -144,6 +147,7 @@ fn swap_board_part(b: &mut Board, part: BoardPart) -> BoardPart {
         BoardPart::ZoneFillStyles(s) => BoardPart::ZoneFillStyles(std::mem::replace(&mut b.zone_fill_styles, s)),
         BoardPart::SwapLog(l) => BoardPart::SwapLog(std::mem::replace(&mut b.swap_log, l)),
         BoardPart::LibTexts(t) => BoardPart::LibTexts(std::mem::replace(&mut b.lib_texts, t)),
+        BoardPart::RouteLayerPairs(p) => BoardPart::RouteLayerPairs(std::mem::replace(&mut b.route_layer_pairs, p)),
     }
 }
 

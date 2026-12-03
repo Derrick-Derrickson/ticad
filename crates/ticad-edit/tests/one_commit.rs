@@ -309,6 +309,12 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             }
             Params::new().text("a", "PairTop").text("b", "PairBottom")
         }
+        "route.layer_pair" => Params::new().text("name", "sig").text("a", "F.Cu").text("b", "B.Cu"),
+        "route.use_pair" => {
+            let r = e.invoke("route.layer_pair", Params::new().text("name", "sig").text("a", "F.Cu").text("b", "B.Cu"));
+            assert!(!r.is_error, "setup route.layer_pair: {}", r.text);
+            Params::new().text("name", "sig")
+        }
         "origin.set" => Params::new().text("origin", "grid").with("x", EValue::Length(1_000_000)).with("y", EValue::Length(2_000_000)),
         "layer.rename" => Params::new().text("layer", "F.Cu").text("name", "Top"),
         "layer.move_content" => Params::new().text("from", "F.Cu").text("to", "B.Cu"),
@@ -607,7 +613,7 @@ fn generic_library() -> String {
 /// needs the pads of an unrouted connection. The interactive route test runs the open-route
 /// commands in sequence, and `commands_route.rs` runs them and `route.variants` against the
 /// engine's own methods.
-const NEEDS_ROUTE: &[&str] = &["route.abort", "route.auto", "route.commit", "route.follow", "route.pick", "route.shove", "route.to", "route.undo", "route.variants", "route.via", "tool.back"];
+const NEEDS_ROUTE: &[&str] = &["route.abort", "route.auto", "route.commit", "route.follow", "route.layer_change", "route.pick", "route.shove", "route.to", "route.undo", "route.variants", "route.via", "tool.back"];
 
 // req: REQ_UI_176
 #[test]
