@@ -16,7 +16,7 @@ use ticad_model::area::Area;
 use ticad_model::board::{Board, Footprint, Graphic, GraphicGeom, NetId, Pad, Shape, Track, TrackGeom, UnusedLayers, Via, Zone, ZoneConnection};
 use ticad_model::fab::FabNote;
 use ticad_model::footprint::Attrs;
-use ticad_model::group::Group;
+use ticad_model::group::{Generated, Group};
 use ticad_model::item::{Item, ItemKind};
 use ticad_model::layer::{LayerId, LayerSet};
 use ticad_model::numeric::LengthUnit;
@@ -98,6 +98,7 @@ reflected! {
     Area => Area,
     Variant => Variant,
     Group => Group,
+    Generated => Generated,
     FabNote => FabNote,
     Region => BoardRegion,
     Barcode => Barcode,
@@ -567,6 +568,7 @@ fn new_item(kind: ItemKind, uuid: String, dim_defaults: &DimStyle) -> Option<Ite
         ItemKind::Area => Item::Area(Area { uuid }),
         ItemKind::Variant => Item::Variant(Variant { uuid, ..Default::default() }),
         ItemKind::Group => Item::Group(Group { uuid, ..Default::default() }),
+        ItemKind::Generated => Item::Generated(Generated { uuid, ..Default::default() }),
         ItemKind::FabNote => Item::FabNote(FabNote { uuid }),
         ItemKind::Region => Item::Region(BoardRegion { uuid, ..Default::default() }),
         ItemKind::Text => Item::Text(TextItem { uuid, ..Default::default() }),

@@ -8,6 +8,7 @@
 pub mod cleanup;
 pub mod exclude;
 pub mod job;
+pub mod split;
 pub mod thermal;
 
 pub use cleanup::is_island;

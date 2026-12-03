@@ -175,6 +175,10 @@ fn edit(kind: ItemKind, s: &mut Session, remove: bool) -> Edit {
             b.add_group(Group { name: "new".into(), uuid: "g-new".into(), members: vec!["y1".into()] }).unwrap();
             Edit::Node { uuid: "g-new", expect: "g-new" }
         }
+        (ItemKind::Generated, false) => {
+            b.generated.push(ticad_model::group::Generated { uuid: "gen-new".into(), kind: "split_plane".into(), ..Default::default() });
+            Edit::Settings { expect: "gen-new", max: 6 }
+        }
         (ItemKind::Group, true) => {
             b.groups.clear();
             Edit::Node { uuid: "g-old", expect: "" }

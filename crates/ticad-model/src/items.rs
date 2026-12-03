@@ -105,6 +105,15 @@ fn table(b: &Board) -> BTreeMap<String, Value> {
     put("pad_shapes", uuids(b.pad_shapes.iter(), |x| &x.uuid), b.pad_shapes.is_empty());
     put("areas", uuids(b.areas.iter(), |x| &x.uuid), b.areas.is_empty());
     put("fab_notes", uuids(b.fab_notes.iter(), |x| &x.uuid), b.fab_notes.is_empty());
+    // KiCad-native generated objects (tuning_pattern) live in top-level `(generated ...)`;
+    // ticad-only generated kinds (such as split_plane) are stored here so kicad-cli accepts the board.
+    let gen_list: Vec<Value> = b
+        .generated
+        .iter()
+        .filter(|g| g.kind != "tuning_pattern")
+        .map(|g| Value::Str(ticad_sexpr::to_compact(&g.to_node())))
+        .collect();
+    put("generated", Value::List(gen_list.clone()), gen_list.is_empty());
     // A table's node is KiCad's `table` (read and written with the other board nodes); only its
     // generated-table source, which KiCad has no node for, is kept here, by table uuid.
     let sourced: Vec<Value> = b
@@ -145,6 +154,17 @@ pub fn read(b: &mut Board, root: &Sexpr) {
     b.pad_shapes = ids("pad_shapes").into_iter().map(|uuid| crate::padshape::PadShapeDef { uuid }).collect();
     b.areas = ids("areas").into_iter().map(|uuid| crate::area::Area { uuid }).collect();
     b.fab_notes = ids("fab_notes").into_iter().map(|uuid| crate::fab::FabNote { uuid }).collect();
+    if let Some(Value::List(v)) = m.get("generated") {
+        for entry in v {
+            if let Value::Str(t) = entry
+                && let Ok(node) = ticad_sexpr::parse(t)
+                && let Some(g) = crate::group::Generated::from_node(&node)
+                && b.generated.by_uuid(&g.uuid).is_none()
+            {
+                b.generated.push(g);
+            }
+        }
+    }
     // The table nodes are read with the board; this only restores each table's source.
     if let Some(Value::List(v)) = m.get("tables") {
         for entry in v {

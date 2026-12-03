@@ -534,6 +534,44 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
                 .with("offset", EValue::Length(1_500_000))
                 .with("pitch", EValue::Length(2_500_000))
         }
+        "plane.split" => {
+            let (mid_x, min_y, max_y) = {
+                let b = e.board().unwrap();
+                let mut x0 = i64::MAX;
+                let mut x1 = i64::MIN;
+                let mut y0 = i64::MAX;
+                let mut y1 = i64::MIN;
+                for g in b.graphics.iter().filter(|g| g.layer == ticad_model::LayerId::EDGE_CUTS) {
+                    if let ticad_model::board::GraphicGeom::Simple(ticad_model::board::Shape::Segment { a, b }) = &g.geom {
+                        x0 = x0.min(a.x).min(b.x);
+                        x1 = x1.max(a.x).max(b.x);
+                        y0 = y0.min(a.y).min(b.y);
+                        y1 = y1.max(a.y).max(b.y);
+                    }
+                }
+                (
+                    ((x0 + x1) as f64 / 2.0) / 1e6,
+                    (y0 as f64 / 1e6) - 5.0,
+                    (y1 as f64 / 1e6) + 5.0,
+                )
+            };
+            let r = e.invoke(
+                "draw.line",
+                Params::new()
+                    .text("layer", "Dwgs.User")
+                    .text("start", &format!("{mid_x},{min_y}"))
+                    .text("end", &format!("{mid_x},{max_y}")),
+            );
+            assert!(!r.is_error, "setup draw.line: {}", r.text);
+            let b = e.board().unwrap();
+            let line_uuid = b.graphics.iter().last().expect("split line").uuid.clone();
+            let nets: Vec<String> = b.nets.iter().filter(|n| !n.is_empty()).take(2).cloned().collect();
+            Params::new()
+                .text("layer", "B.Cu")
+                .with("gap", EValue::Length(500_000))
+                .text("lines", &line_uuid)
+                .text("nets", &nets.join(","))
+        }
         "macro.play" => {
             let path = dir.join("one_commit_macro.tl");
             std::fs::write(&path, "place.move U3 12mm 30mm\n").unwrap();

@@ -16,7 +16,7 @@ use ticad_model::annot::{Barcode, Dimension, Leader, Table, TextItem};
 use ticad_model::area::Area;
 use ticad_model::board::{Footprint, Graphic, Pad, Track, Via, Zone};
 use ticad_model::fab::FabNote;
-use ticad_model::group::Group;
+use ticad_model::group::{Generated, Group};
 use ticad_model::item::{ItemId, ItemKind};
 use ticad_model::padshape::PadShapeDef;
 use ticad_model::padstack::Padstack;
@@ -44,6 +44,7 @@ fn reflect_names(kind: ItemKind) -> Vec<&'static str> {
         ItemKind::Area => names::<Area>(),
         ItemKind::Variant => names::<Variant>(),
         ItemKind::Group => names::<Group>(),
+        ItemKind::Generated => names::<Generated>(),
         ItemKind::FabNote => names::<FabNote>(),
         ItemKind::Region => names::<BoardRegion>(),
         ItemKind::Text => names::<TextItem>(),

@@ -24,7 +24,7 @@ use ticad_model::footprint::{
     LibTextPose, MountType,
 };
 use ticad_model::grid::{Grid, GridKind, GridList, GridObjectType};
-use ticad_model::group::Group;
+use ticad_model::group::{Generated, Group};
 use ticad_model::layerdefs::{LayerPairs, Origins};
 use ticad_model::netgroup::{MatchedGroup, Measure, Member, NetGroup, NetGroups, Reference};
 use ticad_model::numeric::LengthUnit;
@@ -545,6 +545,7 @@ impl Codec for ItemKind {
             ItemKind::Table => 16,
             ItemKind::Barcode => 17,
             ItemKind::Leader => 18,
+            ItemKind::Generated => 19,
         });
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
@@ -568,6 +569,7 @@ impl Codec for ItemKind {
             16 => Ok(ItemKind::Table),
             17 => Ok(ItemKind::Barcode),
             18 => Ok(ItemKind::Leader),
+            19 => Ok(ItemKind::Generated),
             v => Err(err(format!("invalid ItemKind {v}"))),
         }
     }
@@ -929,6 +931,7 @@ impl Codec for Item {
             Item::Table(v) => { enc.u8(16); v.encode(enc); }
             Item::Barcode(v) => { enc.u8(17); v.encode(enc); }
             Item::Leader(v) => { enc.u8(18); v.encode(enc); }
+            Item::Generated(v) => { enc.u8(19); v.encode(enc); }
         }
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
@@ -952,6 +955,7 @@ impl Codec for Item {
             16 => Ok(Item::Table(Table::decode(dec)?)),
             17 => Ok(Item::Barcode(Barcode::decode(dec)?)),
             18 => Ok(Item::Leader(Leader::decode(dec)?)),
+            19 => Ok(Item::Generated(Generated::decode(dec)?)),
             v => Err(err(format!("invalid Item tag {v}"))),
         }
     }
@@ -2028,6 +2032,52 @@ impl Codec for Group {
         Ok(Group {
             name: String::decode(dec)?,
             uuid: String::decode(dec)?,
+            members: Vec::decode(dec)?,
+        })
+    }
+}
+
+impl Codec for ticad_sexpr::Sexpr {
+    fn encode(&self, enc: &mut Encoder) {
+        match self {
+            ticad_sexpr::Sexpr::Atom(s) => {
+                enc.u8(0);
+                s.encode(enc);
+            }
+            ticad_sexpr::Sexpr::Str(s) => {
+                enc.u8(1);
+                s.encode(enc);
+            }
+            ticad_sexpr::Sexpr::List(v) => {
+                enc.u8(2);
+                v.encode(enc);
+            }
+        }
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        match dec.u8()? {
+            0 => Ok(ticad_sexpr::Sexpr::Atom(String::decode(dec)?)),
+            1 => Ok(ticad_sexpr::Sexpr::Str(String::decode(dec)?)),
+            2 => Ok(ticad_sexpr::Sexpr::List(Vec::decode(dec)?)),
+            v => Err(err(format!("invalid Sexpr tag {v}"))),
+        }
+    }
+}
+
+impl Codec for Generated {
+    fn encode(&self, enc: &mut Encoder) {
+        self.uuid.encode(enc);
+        self.kind.encode(enc);
+        self.name.encode(enc);
+        self.params.encode(enc);
+        self.members.encode(enc);
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        Ok(Generated {
+            uuid: String::decode(dec)?,
+            kind: String::decode(dec)?,
+            name: String::decode(dec)?,
+            params: Vec::decode(dec)?,
             members: Vec::decode(dec)?,
         })
     }

@@ -11,7 +11,7 @@ use crate::component;
 use crate::board::{Drill, DrillInfo, FabProperty, Footprint, Graphic, NetId, Pad, PadKind, PadShape, Track, TrackGeom, Via, Zone, ZoneConnection};
 use crate::fab::FabNote;
 use crate::footprint::{Height, Heights};
-use crate::group::Group;
+use crate::group::{Generated, Group};
 use crate::item::ItemKind;
 use crate::layer::{LayerId, LayerSet};
 use crate::numeric::{parse_length, LengthUnit};
@@ -1330,6 +1330,14 @@ impl Reflect for Group {
     const KIND: ItemKind = ItemKind::Group;
     fn properties() -> &'static [Property<Group>] {
         static P: [Property<Group>; 2] = [rw!("Name", Str, None, name), ro_uuid!()];
+        &P
+    }
+}
+
+impl Reflect for Generated {
+    const KIND: ItemKind = ItemKind::Generated;
+    fn properties() -> &'static [Property<Generated>] {
+        static P: [Property<Generated>; 2] = [rw!("Name", Str, None, name), ro_uuid!()];
         &P
     }
 }
