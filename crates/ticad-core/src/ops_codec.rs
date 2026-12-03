@@ -22,7 +22,7 @@ use ticad_model::fab::{EdgeConnector, FabNote, FabParams};
 use ticad_model::footprint::{
     Attrs, Field, FieldStyle, Footprint, FootprintOverrides, Height, Heights, MountType,
 };
-use ticad_model::grid::{Grid, GridKind, GridList};
+use ticad_model::grid::{Grid, GridKind, GridList, GridObjectType};
 use ticad_model::group::Group;
 use ticad_model::layerdefs::{LayerPairs, Origins};
 use ticad_model::netgroup::{MatchedGroup, Measure, Member, NetGroup, NetGroups, Reference};
@@ -50,7 +50,7 @@ pub const CODEC_MAGIC: &[u8; 4] = b"TCOP";
 /// Magic header for encoded commit payloads (ops + net table delta).
 pub const COMMIT_CODEC_MAGIC: &[u8; 4] = b"TCOC";
 /// Current canonical codec format version.
-pub const CODEC_VERSION: u16 = 2;
+pub const CODEC_VERSION: u16 = 3;
 
 /// Decoded commit payload carrying operations and the commit's net-table delta.
 #[derive(Clone, Debug, PartialEq)]
@@ -2947,15 +2947,56 @@ impl Codec for Grid {
     }
 }
 
+impl Codec for GridObjectType {
+    fn encode(&self, enc: &mut Encoder) {
+        let tag = match self {
+            GridObjectType::Components => 0u8,
+            GridObjectType::Routing => 1,
+            GridObjectType::Vias => 2,
+            GridObjectType::Text => 3,
+            GridObjectType::Graphics => 4,
+        };
+        enc.u8(tag);
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        match dec.u8()? {
+            0 => Ok(GridObjectType::Components),
+            1 => Ok(GridObjectType::Routing),
+            2 => Ok(GridObjectType::Vias),
+            3 => Ok(GridObjectType::Text),
+            4 => Ok(GridObjectType::Graphics),
+            v => Err(err(format!("invalid GridObjectType {v}"))),
+        }
+    }
+}
+
 impl Codec for GridList {
     fn encode(&self, enc: &mut Encoder) {
         self.grids.encode(enc);
         self.active.encode(enc);
+        (self.overrides.len() as u64).encode(enc);
+        for (k, v) in &self.overrides {
+            k.encode(enc);
+            v.encode(enc);
+        }
+        self.overrides_enabled.encode(enc);
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        let grids = Vec::decode(dec)?;
+        let active = usize::decode(dec)?;
+        let len = u64::decode(dec)? as usize;
+        let mut overrides = std::collections::BTreeMap::new();
+        for _ in 0..len {
+            let k = GridObjectType::decode(dec)?;
+            let v = String::decode(dec)?;
+            overrides.insert(k, v);
+        }
+        let overrides_enabled = bool::decode(dec)?;
         Ok(GridList {
-            grids: Vec::decode(dec)?,
-            active: usize::decode(dec)?,
+            grids,
+            active,
+            overrides,
+            overrides_enabled,
         })
     }
 }
@@ -3013,5 +3054,37 @@ mod tests {
 
         bytes[0] = b'X';
         assert!(decode_ops(&bytes).is_err());
+    }
+
+    #[test]
+    fn ops_codec_grid_list_with_overrides_round_trip() {
+        let mut overrides = std::collections::BTreeMap::new();
+        overrides.insert(GridObjectType::Components, "coarse".to_string());
+        overrides.insert(GridObjectType::Routing, "fine".to_string());
+        let grid_list = GridList {
+            grids: vec![
+                Grid {
+                    name: "coarse".to_string(),
+                    spacing_x: 1_000_000,
+                    spacing_y: 1_000_000,
+                    origin: Point::new(0, 0),
+                    kind: GridKind::Cartesian,
+                },
+                Grid {
+                    name: "fine".to_string(),
+                    spacing_x: 100_000,
+                    spacing_y: 200_000,
+                    origin: Point::new(50_000, -50_000),
+                    kind: GridKind::Polar,
+                },
+            ],
+            active: 1,
+            overrides,
+            overrides_enabled: false,
+        };
+        let ops = vec![Op::SetBoardPart(BoardPart::Grids(grid_list))];
+        let encoded = encode_ops(&ops).unwrap();
+        let decoded = decode_ops(&encoded).unwrap();
+        assert_eq!(decoded, ops);
     }
 }

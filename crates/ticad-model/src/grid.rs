@@ -19,6 +19,52 @@ pub enum GridKind {
     Polar,
 }
 
+/// Object category for per-object-type grid overrides (REQ_BRD_069, REQ_UI_046).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum GridObjectType {
+    Components,
+    Routing,
+    Vias,
+    Text,
+    Graphics,
+}
+
+impl GridObjectType {
+    /// All five object categories in canonical order.
+    pub const ALL: [GridObjectType; 5] = [
+        GridObjectType::Components,
+        GridObjectType::Routing,
+        GridObjectType::Vias,
+        GridObjectType::Text,
+        GridObjectType::Graphics,
+    ];
+
+    /// Parse an object type name (`components`, `routing`/`connected_copper`, `vias`, `text`, `graphics`).
+    pub fn parse(s: &str) -> Result<Self, String> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "components" | "component" | "comp" => Ok(GridObjectType::Components),
+            "routing" | "connected_copper" | "connected-copper" | "copper" => Ok(GridObjectType::Routing),
+            "vias" | "via" => Ok(GridObjectType::Vias),
+            "text" => Ok(GridObjectType::Text),
+            "graphics" | "graphic" => Ok(GridObjectType::Graphics),
+            _ => Err(format!(
+                "unknown grid object type '{s}' (expected components, routing, vias, text, or graphics)"
+            )),
+        }
+    }
+
+    /// Canonical string identifier for serialization and display.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            GridObjectType::Components => "components",
+            GridObjectType::Routing => "routing",
+            GridObjectType::Vias => "vias",
+            GridObjectType::Text => "text",
+            GridObjectType::Graphics => "graphics",
+        }
+    }
+}
+
 impl GridKind {
     pub fn parse(s: &str) -> Result<Self, String> {
         match s.trim().to_ascii_lowercase().as_str() {
@@ -109,11 +155,13 @@ fn nearest_axis(v: Nm, origin: Nm, spacing: Nm) -> Nm {
     (origin as i128 + k * s) as Nm
 }
 
-/// Ordered list of board grids with one active grid.
+/// Ordered list of board grids with one active grid and per-object-type overrides.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GridList {
     pub grids: Vec<Grid>,
     pub active: usize,
+    pub overrides: BTreeMap<GridObjectType, String>,
+    pub overrides_enabled: bool,
 }
 
 impl Default for GridList {
@@ -127,6 +175,8 @@ impl Default for GridList {
                 kind: GridKind::Cartesian,
             }],
             active: 0,
+            overrides: BTreeMap::new(),
+            overrides_enabled: true,
         }
     }
 }
@@ -188,9 +238,10 @@ impl GridList {
         {
             return Err("grid Y spacing must be positive".into());
         }
+        let old_name = self.grids[idx].name.clone();
         let g = &mut self.grids[idx];
-        if let Some(nn) = new_name {
-            g.name = nn;
+        if let Some(ref nn) = new_name {
+            g.name = nn.clone();
         }
         if let Some(sx) = spacing_x {
             g.spacing_x = sx;
@@ -207,6 +258,13 @@ impl GridList {
         if let Some(k) = kind {
             g.kind = k;
         }
+        if let Some(nn) = new_name {
+            for target in self.overrides.values_mut() {
+                if *target == old_name {
+                    *target = nn.clone();
+                }
+            }
+        }
         Ok(())
     }
 
@@ -217,6 +275,7 @@ impl GridList {
         }
         let idx = self.index_of(name).ok_or_else(|| format!("unknown grid '{name}'"))?;
         self.grids.remove(idx);
+        self.overrides.retain(|_, v| v != name);
         if self.active >= self.grids.len() {
             self.active = self.grids.len() - 1;
         } else if self.active > idx {
@@ -253,10 +312,51 @@ impl GridList {
         Ok(())
     }
 
+    /// Set or clear a per-object-type grid override.
+    pub fn set_override(&mut self, object_type: GridObjectType, grid_name: Option<&str>) -> Result<(), String> {
+        match grid_name {
+            Some(name) => {
+                if self.index_of(name).is_none() {
+                    return Err(format!("unknown grid '{name}'"));
+                }
+                self.overrides.insert(object_type, name.to_string());
+            }
+            None => {
+                self.overrides.remove(&object_type);
+            }
+        }
+        Ok(())
+    }
+
+    /// Enable or disable all per-object-type grid overrides at once without erasing them.
+    pub fn set_overrides_enabled(&mut self, enabled: bool) {
+        self.overrides_enabled = enabled;
+    }
+
+    /// The active override grid for `object_type`, or `None` if overrides are disabled or unset.
+    pub fn override_grid(&self, object_type: GridObjectType) -> Option<&Grid> {
+        if !self.overrides_enabled {
+            return None;
+        }
+        let name = self.overrides.get(&object_type)?;
+        self.grids.iter().find(|g| &g.name == name)
+    }
+
     fn to_value(&self) -> Value {
         let mut m = BTreeMap::new();
         m.insert("active".into(), Value::Int(self.active as i64));
         m.insert("grids".into(), Value::List(self.grids.iter().map(Grid::to_value).collect()));
+        if !self.overrides.is_empty() {
+            let ov = self
+                .overrides
+                .iter()
+                .map(|(k, v)| (k.as_str().to_string(), Value::Str(v.clone())))
+                .collect();
+            m.insert("overrides".into(), Value::Map(ov));
+        }
+        if !self.overrides_enabled {
+            m.insert("overrides_enabled".into(), Value::Bool(false));
+        }
         Value::Map(m)
     }
 
@@ -268,7 +368,26 @@ impl GridList {
         if grids.is_empty() || *active < 0 || (*active as usize) >= grids.len() {
             return None;
         }
-        Some(GridList { grids, active: *active as usize })
+        let mut overrides = BTreeMap::new();
+        if let Some(Value::Map(ov)) = m.get("overrides") {
+            for (k, val) in ov {
+                let Ok(ty) = GridObjectType::parse(k) else { continue };
+                let Value::Str(name) = val else { continue };
+                if grids.iter().any(|g| &g.name == name) {
+                    overrides.insert(ty, name.clone());
+                }
+            }
+        }
+        let overrides_enabled = match m.get("overrides_enabled") {
+            Some(Value::Bool(b)) => *b,
+            _ => true,
+        };
+        Some(GridList {
+            grids,
+            active: *active as usize,
+            overrides,
+            overrides_enabled,
+        })
     }
 }
 

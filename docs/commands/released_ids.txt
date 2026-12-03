@@ -166,6 +166,8 @@ setup.set
 grid.add
 grid.edit
 grid.move
+grid.override
+grid.overrides
 grid.remove
 grid.set
 panel.show

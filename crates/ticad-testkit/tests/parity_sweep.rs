@@ -52,6 +52,7 @@ const CASES: &[Case] = &[
     Case { id: "fab.export", pre: &[], line: Some("fab.export {DIR}/out") },
     Case { id: "grid.edit", pre: &["grid.add fine 0.1 0.2"], line: None },
     Case { id: "grid.move", pre: &["grid.add fine 0.1 0.2"], line: None },
+    Case { id: "grid.override", pre: &["grid.add fine 0.1 0.2"], line: None },
     Case { id: "grid.remove", pre: &["grid.add fine 0.1 0.2"], line: None },
     Case { id: "grid.set", pre: &["grid.add fine 0.1 0.2"], line: None },
     Case { id: "group.add", pre: &["group.create pair {U1UUID} {R3UUID}"], line: Some("group.add pair {C9UUID}") },
