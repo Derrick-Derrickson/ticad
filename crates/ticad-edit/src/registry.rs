@@ -3,6 +3,7 @@
 
 use crate::appearance::AppearanceHandle;
 use crate::canvas_theme_edit::ThemeStoreHandle;
+use crate::commands::find_text::FindStateHandle;
 use crate::keymap::KeymapHandle;
 use crate::language::LanguageHandle;
 use crate::layer_cmds::LayerChangeHandle;
@@ -142,6 +143,7 @@ pub struct Registry {
     layer_change: LayerChangeHandle,
     macro_rec: MacroHandle,
     relative_origin: RelativeOriginHandle,
+    find_state: FindStateHandle,
 }
 
 impl Default for Registry {
@@ -174,6 +176,7 @@ impl Default for Registry {
             layer_change: LayerChangeHandle::default(),
             macro_rec: MacroHandle::default(),
             relative_origin: RelativeOriginHandle::default(),
+            find_state: FindStateHandle::default(),
         }
     }
 }
@@ -271,6 +274,11 @@ impl Registry {
     /// The active canvas view handle; clone the handle into handlers that pan or zoom the view.
     pub fn view(&self) -> ViewHandle {
         self.view.clone()
+    }
+
+    /// The active text-find session handle; clone the handle into `find.*` command handlers.
+    pub fn find_state(&self) -> FindStateHandle {
+        self.find_state.clone()
     }
 
     /// The active selection handle; clone the handle into handlers that read or update selection.

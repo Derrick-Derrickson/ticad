@@ -438,6 +438,12 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             std::fs::write(&path, "place.move U3 12mm 30mm\n").unwrap();
             Params::new().text("file", &path.display().to_string())
         }
+        "find.replace" | "find.replace_all" => {
+            let val = e.board().unwrap().footprints.iter().next().expect("footprint").value.clone();
+            let r = e.invoke("find.text", Params::new().text("pattern", &val).text("in", "values"));
+            assert!(!r.is_error, "setup find.text: {}", r.text);
+            Params::new().text("text", "ONE_COMMIT_REPLACED")
+        }
         _ => Params::new(),
     }
 }
