@@ -40,56 +40,87 @@ fn render_and_compare_golden(gpu: &Gpu) {
     assert!((bad as f64) < 0.01 * (w * h) as f64, "{bad} pixels differ strongly");
 }
 
+fn target_adapters() -> Vec<wgpu::Adapter> {
+    if let Some(prefer) = std::env::var("TICAD_GPU").ok().filter(|s| !s.trim().is_empty()) {
+        return match ticad_gpu::device::select(Some(&prefer)) {
+            Ok(sel) => vec![sel.adapter],
+            Err(e) => {
+                assert!(
+                    std::env::var("TICAD_ALLOW_NO_ADAPTER").is_ok(),
+                    "no graphics adapter ({e}); set TICAD_ALLOW_NO_ADAPTER=1 to skip"
+                );
+                Vec::new()
+            }
+        };
+    }
+    let adapters = ticad_gpu::device::enumerate_unique();
+    if adapters.is_empty() {
+        assert!(
+            std::env::var("TICAD_ALLOW_NO_ADAPTER").is_ok(),
+            "no graphics adapter with Vulkan 1.2 support available; set TICAD_ALLOW_NO_ADAPTER=1 to skip"
+        );
+    }
+    adapters
+}
+
 // req: REQ_UI_282
 #[test]
 fn req_ui_282_runs_on_vulkan_1_2_baseline() {
-    let sel = match ticad_gpu::device::select(None) {
-        Ok(s) => s,
-        Err(e) => {
-            assert!(
-                std::env::var("TICAD_ALLOW_NO_ADAPTER").is_ok(),
-                "no graphics adapter ({e}); set TICAD_ALLOW_NO_ADAPTER=1 to skip"
-            );
-            return;
-        }
-    };
-    let info = sel.adapter.get_info();
-    let (device, queue) = pollster::block_on(sel.adapter.request_device(&wgpu::DeviceDescriptor {
-        label: Some("vk12-baseline-test"),
-        required_features: ticad_render::gpu::BASELINE_FEATURES,
-        required_limits: ticad_render::gpu::baseline_limits(),
-        ..Default::default()
-    }))
-    .expect("Vulkan 1.2 baseline device creation must succeed");
-
-    assert_eq!(device.features(), wgpu::Features::empty(), "baseline device must not require optional features");
-
-    let gpu = Gpu::from_adapter(device, queue, &sel.adapter);
-    let summary = gpu.startup_summary();
-    assert!(summary.contains(&info.name), "summary missing adapter name: {summary}");
-    assert!(summary.contains("driver:"), "summary missing driver: {summary}");
-    assert!(summary.contains("api:"), "summary missing api: {summary}");
-    if info.backend == wgpu::Backend::Vulkan {
-        let after = summary.split("api: Vulkan ").nth(1).expect("Vulkan summary must include version");
-        assert_eq!(after.split('.').count(), 3, "expected major.minor.patch in {summary}");
+    let adapters = target_adapters();
+    if adapters.is_empty() {
+        return;
     }
+    for adapter in adapters {
+        let info = adapter.get_info();
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("vk12-baseline-test"),
+            required_features: ticad_render::gpu::BASELINE_FEATURES,
+            required_limits: ticad_render::gpu::baseline_limits(),
+            ..Default::default()
+        }))
+        .unwrap_or_else(|e| panic!("Vulkan 1.2 baseline device creation must succeed on {}: {e}", info.name));
 
-    render_and_compare_golden(&gpu);
+        assert_eq!(
+            device.features(),
+            wgpu::Features::empty(),
+            "baseline device on {} must not require optional features",
+            info.name
+        );
+
+        let gpu = Gpu::from_adapter(device, queue, &adapter);
+        let summary = gpu.startup_summary();
+        assert!(summary.contains(&info.name), "summary missing adapter name: {summary}");
+        assert!(summary.contains("driver:"), "summary missing driver: {summary}");
+        assert!(summary.contains("api:"), "summary missing api: {summary}");
+        if info.backend == wgpu::Backend::Vulkan {
+            let after = summary.split("api: Vulkan ").nth(1).expect("Vulkan summary must include version");
+            let parts: Vec<&str> = after.split('.').collect();
+            assert_eq!(parts.len(), 3, "expected major.minor.patch in {summary}");
+            let maj: u32 = parts[0].parse().expect("major version");
+            let min: u32 = parts[1].parse().expect("minor version");
+            assert!((maj, min) >= (1, 2), "expected Vulkan 1.2+, got {summary}");
+        }
+
+        render_and_compare_golden(&gpu);
+    }
 }
 
 #[test]
 fn checked_features_never_requests_unsupported() {
-    let Ok(sel) = ticad_gpu::device::select(None) else {
-        assert!(std::env::var("TICAD_ALLOW_NO_ADAPTER").is_ok(), "no graphics adapter");
+    let adapters = target_adapters();
+    if adapters.is_empty() {
         return;
-    };
-    let desc = ticad_render::gpu::baseline_device_descriptor(
-        Some("checked"),
-        &sel.adapter,
-        wgpu::Features::all(),
-    );
-    assert!(
-        sel.adapter.features().contains(desc.required_features),
-        "checked descriptor requested unsupported features"
-    );
+    }
+    for adapter in adapters {
+        let desc = ticad_render::gpu::baseline_device_descriptor(
+            Some("checked"),
+            &adapter,
+            wgpu::Features::all(),
+        );
+        assert!(
+            adapter.features().contains(desc.required_features),
+            "checked descriptor requested unsupported features on {}",
+            adapter.get_info().name
+        );
+    }
 }

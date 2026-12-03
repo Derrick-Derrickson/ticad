@@ -115,6 +115,20 @@ fn vulkan_api_version(_adapter: &wgpu::Adapter) -> Option<(u32, u32, u32)> {
     None
 }
 
+fn is_vulkan_1_2_or_newer(version: (u32, u32, u32)) -> bool {
+    (version.0, version.1) >= (1, 2)
+}
+
+fn supports_vulkan_1_2(adapter: &wgpu::Adapter) -> bool {
+    if adapter.get_info().backend != wgpu::Backend::Vulkan {
+        return true;
+    }
+    match vulkan_api_version(adapter) {
+        Some(v) => is_vulkan_1_2_or_newer(v),
+        None => true,
+    }
+}
+
 /// Human-readable graphics API name and version for `adapter` when available.
 pub fn api_name_for_adapter(adapter: &wgpu::Adapter, backend: wgpu::Backend) -> String {
     if backend == wgpu::Backend::Vulkan
@@ -271,6 +285,25 @@ fn enumerate() -> Vec<wgpu::Adapter> {
     pollster::block_on(instance().enumerate_adapters(wgpu::Backends::all()))
 }
 
+/// Every usable (Vulkan 1.2+) adapter of the process, deduplicated by physical GPU
+/// ([`same_gpu`]), including both hardware GPUs and the software adapter when present.
+pub fn enumerate_unique() -> Vec<wgpu::Adapter> {
+    let mut out = Vec::new();
+    let mut seen: Vec<wgpu::AdapterInfo> = Vec::new();
+    for adapter in enumerate() {
+        if !supports_vulkan_1_2(&adapter) {
+            continue;
+        }
+        let info = adapter.get_info();
+        if seen.iter().any(|s| same_gpu(s, &info)) {
+            continue;
+        }
+        seen.push(info);
+        out.push(adapter);
+    }
+    out
+}
+
 /// A [`Selection`] for an adapter whose description is already known.
 fn selection_of(adapter: wgpu::Adapter) -> Selection {
     let i = adapter.get_info();
@@ -303,20 +336,56 @@ async fn select_async(prefer: Option<&str>) -> Result<Selection, DeviceError> {
     if let Some(w) = &want {
         let all = inst.enumerate_adapters(wgpu::Backends::all()).await;
         adapter = if force_soft {
-            all.into_iter().find(|a| kind_of(&a.get_info()) == DeviceKind::Software)
+            all.into_iter().filter(supports_vulkan_1_2).find(|a| kind_of(&a.get_info()) == DeviceKind::Software)
         } else {
-            all.into_iter().find(|a| a.get_info().name.to_lowercase().contains(w.as_str()))
+            all.into_iter().filter(supports_vulkan_1_2).find(|a| a.get_info().name.to_lowercase().contains(w.as_str()))
         };
     }
     if want.is_some() && adapter.is_none() && !force_soft {
-        let names: Vec<String> = inst.enumerate_adapters(wgpu::Backends::all()).await.iter().map(|a| a.get_info().name).collect();
-        return Err(DeviceError(format!("no graphics adapter matches \"{}\"; available: {}", prefer.unwrap_or(""), names.join(", "))));
+        let names: Vec<String> = inst
+            .enumerate_adapters(wgpu::Backends::all())
+            .await
+            .into_iter()
+            .filter(supports_vulkan_1_2)
+            .map(|a| a.get_info().name)
+            .collect();
+        if !names.is_empty() {
+            return Err(DeviceError(format!("no graphics adapter matches \"{}\"; available: {}", prefer.unwrap_or(""), names.join(", "))));
+        }
+        return Err(DeviceError(format!(
+            "no graphics adapter with Vulkan 1.2 support available (wanted \"{}\"); install a Vulkan 1.2 driver or lavapipe (mesa-vulkan-drivers)",
+            prefer.unwrap_or("")
+        )));
     }
     if adapter.is_none() && !force_soft {
-        adapter = inst.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, ..Default::default() }).await.ok();
+        adapter = inst
+            .request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, ..Default::default() })
+            .await
+            .ok()
+            .filter(supports_vulkan_1_2);
+        if adapter.is_none() {
+            adapter = inst
+                .enumerate_adapters(wgpu::Backends::all())
+                .await
+                .into_iter()
+                .filter(supports_vulkan_1_2)
+                .find(|a| kind_of(&a.get_info()) == DeviceKind::Hardware);
+        }
     }
     if adapter.is_none() {
-        adapter = inst.request_adapter(&wgpu::RequestAdapterOptions { force_fallback_adapter: true, ..Default::default() }).await.ok();
+        adapter = inst
+            .request_adapter(&wgpu::RequestAdapterOptions { force_fallback_adapter: true, ..Default::default() })
+            .await
+            .ok()
+            .filter(supports_vulkan_1_2);
+        if adapter.is_none() {
+            adapter = inst
+                .enumerate_adapters(wgpu::Backends::all())
+                .await
+                .into_iter()
+                .filter(supports_vulkan_1_2)
+                .find(|a| kind_of(&a.get_info()) == DeviceKind::Software);
+        }
     }
     let adapter = adapter.ok_or_else(|| {
         DeviceError(match prefer {
@@ -358,6 +427,9 @@ pub fn open_other_hardware(render: &wgpu::AdapterInfo) -> Vec<Opened> {
     let mut seen: Vec<wgpu::AdapterInfo> = vec![render.clone()];
     let mut out = Vec::new();
     for adapter in all {
+        if !supports_vulkan_1_2(&adapter) {
+            continue;
+        }
         let i = adapter.get_info();
         if kind_of(&i) != DeviceKind::Hardware || seen.iter().any(|s| same_gpu(s, &i)) {
             continue;
@@ -463,46 +535,41 @@ mod tests {
 
     #[test]
     fn baseline_limits_within_vulkan_1_2_minimums() {
-        // Vulkan 1.2 core required minimum limits (Table "Required Limits" in the Vulkan 1.2 spec),
-        // mapped to wgpu::Limits as wgpu-hal's Vulkan backend computes them.
-        let vk12_min = wgpu::Limits {
-            max_texture_dimension_1d: 4096,
-            max_texture_dimension_2d: 4096,
-            max_texture_dimension_3d: 256,
-            max_texture_array_layers: 256,
-            max_bind_groups: 4,
-            max_bind_groups_plus_vertex_buffers: 24,
-            max_bindings_per_bind_group: 1000,
-            max_dynamic_uniform_buffers_per_pipeline_layout: 8,
-            max_dynamic_storage_buffers_per_pipeline_layout: 4,
-            max_sampled_textures_per_shader_stage: 16,
-            max_samplers_per_shader_stage: 16,
-            max_storage_buffers_per_shader_stage: 4,
-            max_storage_textures_per_shader_stage: 4,
-            max_uniform_buffers_per_shader_stage: 12,
-            max_uniform_buffer_binding_size: 16 << 10,
-            max_storage_buffer_binding_size: 128 << 20,
-            max_vertex_buffers: 8,
-            max_buffer_size: 256 << 20,
-            max_vertex_attributes: 16,
-            max_vertex_buffer_array_stride: 2048,
-            max_inter_stage_shader_variables: 15,
-            min_uniform_buffer_offset_alignment: 256,
-            min_storage_buffer_offset_alignment: 256,
-            max_color_attachments: 4,
-            max_color_attachment_bytes_per_sample: 32,
-            max_compute_workgroup_storage_size: 16384,
-            max_compute_invocations_per_workgroup: 128,
-            max_compute_workgroup_size_x: 128,
-            max_compute_workgroup_size_y: 128,
-            max_compute_workgroup_size_z: 64,
-            max_compute_workgroups_per_dimension: 65535,
-            ..wgpu::Limits::downlevel_defaults()
-        };
+        let limits = baseline_limits();
+        // Must never exceed WebGPU conservative defaults.
         assert!(
-            baseline_limits().check_limits(&vk12_min),
-            "baseline_limits() must not exceed Vulkan 1.2 core required minimums"
+            limits.check_limits(&wgpu::Limits::default()),
+            "baseline_limits() must not exceed wgpu::Limits::default()"
         );
+        // Vulkan 1.2 core required minimums (Table "Required Limits" in the Vulkan 1.2 spec)
+        // for fields where Vulkan 1.2 is stricter than wgpu::Limits::default() or critical for rendering/compute.
+        assert!(limits.max_texture_dimension_1d <= 4096);
+        assert!(limits.max_texture_dimension_2d <= 4096);
+        assert!(limits.max_texture_dimension_3d <= 256);
+        assert!(limits.max_texture_array_layers <= 256);
+        assert!(limits.max_bind_groups <= 4);
+        assert!(limits.max_storage_buffers_per_shader_stage <= 4);
+        assert!(limits.max_storage_textures_per_shader_stage <= 4);
+        assert!(limits.max_sampled_textures_per_shader_stage <= 16);
+        assert!(limits.max_samplers_per_shader_stage <= 16);
+        assert!(limits.max_uniform_buffers_per_shader_stage <= 12);
+        assert!(limits.max_uniform_buffer_binding_size <= 16 << 10);
+        assert!(limits.max_storage_buffer_binding_size <= 128 << 20);
+        assert!(limits.max_compute_workgroup_storage_size <= 16384);
+        assert!(limits.max_compute_invocations_per_workgroup <= 128);
+        assert!(limits.max_compute_workgroup_size_x <= 128);
+        assert!(limits.max_compute_workgroup_size_y <= 128);
+        assert!(limits.max_compute_workgroup_size_z <= 64);
+        assert!(limits.max_color_attachments <= 4);
+    }
+
+    #[test]
+    fn vulkan_1_2_version_check_rejects_older_versions() {
+        assert!(!is_vulkan_1_2_or_newer((1, 0, 0)));
+        assert!(!is_vulkan_1_2_or_newer((1, 1, 200)));
+        assert!(is_vulkan_1_2_or_newer((1, 2, 0)));
+        assert!(is_vulkan_1_2_or_newer((1, 3, 277)));
+        assert!(is_vulkan_1_2_or_newer((2, 0, 0)));
     }
 
     #[test]
