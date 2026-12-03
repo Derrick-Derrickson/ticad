@@ -329,7 +329,6 @@ impl Registry {
     pub(crate) fn set_macro_rec(&mut self, handle: MacroHandle) {
         self.macro_rec = handle;
     }
-
     /// Register a command. Fails on a malformed ID or when the ID or an alias is already taken.
     pub fn register(&mut self, spec: CommandSpec, handler: Handler) -> Result<(), String> {
         self.register_with(spec, handler, None)
