@@ -106,6 +106,7 @@ struct Case {
 const CASES: &[Case] = &[
     Case { id: "dimension.centre_mark", setup: &[], line: "dimension.centre_mark {R0}.1" },
     Case { id: "diffpair.define", setup: &[], line: "diffpair.define USB {N0} {N1}" },
+    Case { id: "edit.duplicate", setup: &["object.add footprint Reference=DUP_TEST1"], line: "edit.duplicate DUP_TEST1 dx=5 dy=5" },
     Case { id: "edit.lock", setup: &[], line: "edit.lock {R0}" },
     Case { id: "edit.unlock", setup: &["edit.lock {R0}"], line: "edit.unlock {R0}" },
     Case { id: "grid.edit", setup: &["grid.add fine 0.1 0.2"], line: "grid.edit fine x=0.25" },
