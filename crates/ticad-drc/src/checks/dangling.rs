@@ -376,19 +376,22 @@ pub(crate) fn unconnected_pin_in(
                 } else {
                     None
                 };
-                out.push(Violation::new(
-                    b,
-                    "unconnected_pin",
-                    "unconnected pin",
-                    vec![ItemRef::Pad {
-                        fp: fi as u32,
-                        pad: pi as u32,
-                    }],
-                    pad.pos,
-                    layer,
-                    None,
-                    None,
-                ));
+                out.push(
+                    Violation::new(
+                        b,
+                        "unconnected_pin",
+                        "unconnected pin",
+                        vec![ItemRef::Pad {
+                            fp: fi as u32,
+                            pad: pi as u32,
+                        }],
+                        pad.pos,
+                        layer,
+                        None,
+                        None,
+                    )
+                    .with_severity(Severity::Warning),
+                );
             }
         }
         out
