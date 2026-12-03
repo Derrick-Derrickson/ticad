@@ -305,7 +305,16 @@ fn item_active_on(
     l: LayerId,
     conn: Option<&ticad_conn::Connectivity>,
 ) -> bool {
-    if matches!(it.item, ItemRef::Via(_) | ItemRef::Pad { .. }) {
+    let has_remove = match it.item {
+        ItemRef::Via(vi) => b.vias.nth(vi as usize).is_some_and(|v| v.unused.remove),
+        ItemRef::Pad { fp, pad } => b
+            .footprints
+            .nth(fp as usize)
+            .and_then(|f| f.pads.get(pad as usize))
+            .is_some_and(|p| p.kind == PadKind::ThruHole && p.unused.remove),
+        _ => false,
+    };
+    if has_remove {
         let has_copper = ticad_conn::copper_on(b, it.item, l, conn);
         return if it.hole_only { !has_copper } else { has_copper };
     }

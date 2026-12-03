@@ -617,7 +617,15 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, conn: Option<&tica
         let same = !z.net.is_none() && (it.net == z.net || it.has_net(z.net));
         let them = Subject { item: it.item, net: it.net, prims: &it.prims };
         let has_copper = match it.item {
-            ItemRef::Via(_) | ItemRef::Pad { .. } => ticad_conn::copper_on(b, it.item, l, conn),
+            ItemRef::Via(vi) if b.vias[vi as usize].unused.remove => ticad_conn::copper_on(b, it.item, l, conn),
+            ItemRef::Pad { fp, pad } => {
+                let p = &b.footprints[fp as usize].pads[pad as usize];
+                if p.kind == PadKind::ThruHole && p.unused.remove {
+                    ticad_conn::copper_on(b, it.item, l, conn)
+                } else {
+                    true
+                }
+            }
             _ => true,
         };
         if it.hole_only {
