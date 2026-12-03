@@ -52,6 +52,7 @@ const NOT_SWEPT: &[(&str, &str)] = &[
     ("checkpoint.", "history command: it names a point in the history"),
     ("history.", "history command: it lists or jumps through the history"),
     ("route.begin", "starts an interactive route, which the history does not hold: the sweep does not leave a route open"),
+    ("tool.back", "steps back an active interactive tool or route, which the sweep does not start"),
 ];
 
 /// Commands the sweep cannot run: their line is refused on both boards, because it names an object,

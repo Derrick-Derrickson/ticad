@@ -198,7 +198,7 @@ fn step_list_segments_and_hints_follow_uig_058() {
 fn tool_back_command_steps_back_active_tool_and_route() {
     let reg = registry();
     let spec = reg.get("tool.back").expect("tool.back registered");
-    assert!(spec.read_only);
+    assert!(!spec.read_only);
     assert_eq!(spec.bindings, vec!["Backspace".to_string()]);
 
     let snap = empty_snapshot();
@@ -247,4 +247,34 @@ fn tool_back_command_steps_back_active_tool_and_route() {
     let back = reg.invoke(&mut e, "tool.back", Params::new());
     assert!(!back.is_error, "{}", back.text);
     assert!(back.text.contains("undid 1 step"), "got: {}", back.text);
+}
+
+#[test]
+fn tool_back_runs_through_handle_with_active_route() {
+    let reg = Arc::new(registry());
+    let mut e = Engine::new();
+    e.set_dispatch(reg.clone());
+    let src = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/boards/pic_programmer/pic_programmer.kicad_pcb");
+    e.open(&src).unwrap();
+
+    let handle = ticad_engine::handle::EngineHandle::spawn(e);
+    let begin = handle.invoke_wait(
+        "route.begin",
+        Params::new().text("from", "U1.5").text("layer", "F.Cu"),
+    );
+    assert!(!begin.is_error, "{}", begin.text);
+    let step = handle.invoke_wait(
+        "route.to",
+        Params::new().text("x", "188.73").text("y", "118"),
+    );
+    assert!(!step.is_error, "{}", step.text);
+
+    // Must route through the commit thread (invoke_wait), not the snapshot reader (invoke_read),
+    // so the live engine's active route is stepped back.
+    let res = ticad_mcp::generated::call(&reg, &handle, "tool_back", None)
+        .expect("tool_back registered in MCP");
+    assert_ne!(res.is_error, Some(true), "{res:?}");
+    let json = serde_json::to_string(&res).unwrap();
+    assert!(json.contains("undid 1 step"), "got: {json}");
 }

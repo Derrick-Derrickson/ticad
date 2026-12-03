@@ -248,7 +248,8 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     spec.menu = Some("Edit/Remove Last Point".into());
     spec.bindings = vec!["Backspace".into()];
     spec.example = Some("tool.back".into());
-    spec.read_only = true;
+    // Not read-only: fallback calls engine.route_undo(1) on the live engine's active route.
+    spec.read_only = false;
 
     r.register(
         spec,
