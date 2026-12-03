@@ -68,6 +68,7 @@ pub mod cutout;
 pub mod duplicate;
 pub mod eco;
 pub mod explode;
+pub mod flip;
 pub mod handle;
 pub mod journal_writer;
 pub mod pipeline;
