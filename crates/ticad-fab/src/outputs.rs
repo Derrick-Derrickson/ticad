@@ -40,6 +40,7 @@
 
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
+use ticad_model::units::Point;
 use ticad_model::{Board, Footprint, LayerId};
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -130,6 +131,9 @@ pub struct OutputSpec {
     /// A label for the output (not used in the file).
     #[serde(default)]
     pub name: Option<String>,
+    /// Coordinate origin for placement outputs (`absolute` default, `user`, `aux`, `placement`, or `drill`).
+    #[serde(default)]
+    pub origin: Option<String>,
 }
 
 fn comma() -> String {
@@ -215,6 +219,7 @@ struct Ctx<'a> {
     board: &'a str,
     parts: &'a [&'a Footprint],
     refs_sep: &'a str,
+    origin: Point,
 }
 
 fn num(v: f64, arg: Option<&str>) -> String {
@@ -251,9 +256,18 @@ fn render(segs: &[Seg], c: &Ctx) -> String {
                         let (name, dflt) = a.unwrap_or("").split_once('|').map_or((a.unwrap_or(""), ""), |(n, d)| (n, d));
                         f.prop(name).filter(|v| !v.is_empty()).unwrap_or(dflt).to_owned()
                     }
-                    "x" => num(mm(f.pos.x), a),
-                    "y" => num(mm(f.pos.y), a),
-                    "y_up" => num(-mm(f.pos.y), a),
+                    "x" => {
+                        let rel = crate::origin::relative_point(f.pos, c.origin);
+                        num(mm(rel.x), a)
+                    }
+                    "y" => {
+                        let rel = crate::origin::relative_point(f.pos, c.origin);
+                        num(mm(rel.y), a)
+                    }
+                    "y_up" => {
+                        let rel = crate::origin::relative_point(f.pos, c.origin);
+                        num(-mm(rel.y), a)
+                    }
                     "rot" => num(rot, a),
                     "rot180" => num(if rot > 180.0 { rot - 360.0 } else { rot }, a),
                     "side" | "layer" => {
@@ -297,7 +311,12 @@ pub fn render_output(b: &Board, board_name: &str, spec: &OutputSpec) -> Result<(
         }
     }
     let sort = parse(spec.sort.as_deref().unwrap_or("{ref}"))?;
-    let file = render(&parse(&spec.file)?, &Ctx { board: board_name, parts: &[&dummy()], refs_sep: "," });
+    let origin_mode = match spec.origin.as_deref() {
+        Some(s) => crate::origin::OutputOrigin::parse(s)?,
+        None => crate::origin::OutputOrigin::Absolute,
+    };
+    let origin = crate::origin::resolve_placement_origin(b, origin_mode);
+    let file = render(&parse(&spec.file)?, &Ctx { board: board_name, parts: &[&dummy()], refs_sep: ",", origin: Point::ZERO });
     let view = active_view(b);
     let parts: Vec<&Footprint> = view
         .iter()
@@ -314,7 +333,7 @@ pub fn render_output(b: &Board, board_name: &str, spec: &OutputSpec) -> Result<(
     let mut rows: Vec<(Vec<(String, u64)>, String)> = Vec::new();
     let mut bad_cell: Option<String> = None;
     let mut push = |ps: &[&Footprint]| {
-        let c = Ctx { board: board_name, parts: ps, refs_sep: &spec.refs_separator };
+        let c = Ctx { board: board_name, parts: ps, refs_sep: &spec.refs_separator, origin };
         let mut cells = Vec::new();
         for (_, t) in &cols {
             match cell(&render(t, &c), sep, spec.quote) {
@@ -337,7 +356,7 @@ pub fn render_output(b: &Board, board_name: &str, spec: &OutputSpec) -> Result<(
             let mut groups: Vec<(Vec<String>, Vec<&Footprint>)> = Vec::new();
             for f in &parts {
                 let one = [*f];
-                let c = Ctx { board: board_name, parts: &one, refs_sep: "," };
+                let c = Ctx { board: board_name, parts: &one, refs_sep: ",", origin: Point::ZERO };
                 let k: Vec<String> = group.iter().map(|g| render(g, &c)).collect();
                 match groups.iter_mut().find(|(gk, _)| *gk == k) {
                     Some((_, v)) => v.push(f),
@@ -355,7 +374,7 @@ pub fn render_output(b: &Board, board_name: &str, spec: &OutputSpec) -> Result<(
                             .iter()
                             .map(|f| {
                                 let one = [*f];
-                                (f.reference.clone(), render(t, &Ctx { board: board_name, parts: &one, refs_sep: "," }))
+                                (f.reference.clone(), render(t, &Ctx { board: board_name, parts: &one, refs_sep: ",", origin: Point::ZERO }))
                             })
                             .collect();
                         if vals.iter().any(|(_, x)| *x != vals[0].1) {

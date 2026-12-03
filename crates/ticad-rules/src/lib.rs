@@ -41,5 +41,5 @@ pub use areas::{courtyard_prims, membership, membership_in, shapes_named, AreaIn
 pub use compclass::{Limit, PlacementLimits, Side};
 pub use file::{parse_rules, write_rules};
 pub use model::{LayerSel, LayerValues, Layout, MinOptMax, Rule, RuleKind, RuleSet, Severity};
-pub use resolver::Resolver;
+pub use resolver::{Resolver, ViaStyle};
 pub use scope::{area_names, net_group_names, targets_net_group, AreaCache, Ctx, Expr, Subject};

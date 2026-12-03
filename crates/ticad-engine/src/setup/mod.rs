@@ -10,6 +10,7 @@ pub mod stack;
 pub mod symmetry;
 pub mod template;
 pub mod thickness;
+pub mod zone_defaults;
 
 use crate::{mm, Engine, EngineError, R};
 use ticad_core::ops::BoardPart;
@@ -22,7 +23,7 @@ use ticad_model::{Board, Value, ValueType};
 
 /// Reflected design settings reachable via `setup.set` / `setup.get` and `object.set design` /
 /// `object.get design`, with their types.
-pub const SETTINGS: [(&str, ValueType); 64] = [
+pub const SETTINGS: [(&str, ValueType); 74] = [
     ("rules.clearance", ValueType::Length),
     ("rules.track_width", ValueType::Length),
     ("rules.via_size", ValueType::Length),
@@ -87,6 +88,16 @@ pub const SETTINGS: [(&str, ValueType); 64] = [
     ("defaults.other.keep_upright", ValueType::Bool),
     ("defaults.courtyard.line_width", ValueType::Length),
     ("defaults.board_outline.line_width", ValueType::Length),
+    ("defaults.zone.clearance", ValueType::Length),
+    ("defaults.zone.min_width", ValueType::Length),
+    ("defaults.zone.pad_connection", ValueType::Str),
+    ("defaults.zone.thermal_gap", ValueType::Length),
+    ("defaults.zone.thermal_bridge_width", ValueType::Length),
+    ("defaults.zone.fill_mode", ValueType::Str),
+    ("defaults.zone.hatch_width", ValueType::Length),
+    ("defaults.zone.hatch_gap", ValueType::Length),
+    ("defaults.zone.hatch_orientation", ValueType::Angle),
+    ("defaults.zone.hatch_offset", ValueType::Point),
 ];
 
 /// Declared type of a reflected design setting.
@@ -195,6 +206,7 @@ pub fn setting_get(b: &Board, path: &str) -> Option<Value> {
         "dimension.ext_offset" => Value::Length(b.dim_defaults.ext_offset),
         "defaults.courtyard.line_width" => Value::Length(b.text_graphic_defaults.courtyard_line_width),
         "defaults.board_outline.line_width" => Value::Length(b.text_graphic_defaults.board_outline_line_width),
+        p if p.starts_with("defaults.zone.") => return zone_defaults::zone_default_get(b, p),
         p if p.starts_with("defaults.") => return tg_default_get(b, p),
         _ => return None,
     })
@@ -243,6 +255,11 @@ pub fn parse_design_value(ty: ValueType, text: &str) -> Result<Value, String> {
         ValueType::OptLength => Value::OptLength(if absent { None } else { Some(length(t)?) }),
         ValueType::Angle => Value::Angle(angle(t)?),
         ValueType::OptAngle => Value::OptAngle(if absent { None } else { Some(angle(t)?) }),
+        ValueType::Point => {
+            let parts: Vec<&str> = t.split(|c: char| c.is_whitespace() || c == ',').filter(|s| !s.is_empty()).collect();
+            let [x, y] = parts.as_slice() else { return Err(bad()) };
+            Value::Point(Point::new(length(x)?, length(y)?))
+        }
         ValueType::Size => {
             let parts: Vec<&str> = t.split_whitespace().collect();
             match parts.as_slice() {

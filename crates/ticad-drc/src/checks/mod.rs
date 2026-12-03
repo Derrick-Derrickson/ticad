@@ -4,9 +4,11 @@ pub mod clearance;
 pub mod connectivity;
 pub mod drill;
 pub mod edge;
+pub mod footprint;
 pub mod holes;
 pub mod legacy;
 pub mod silk;
+pub mod via;
 pub mod width;
 
 use crate::check::Registry;
@@ -17,8 +19,10 @@ pub fn register(reg: &mut Registry) {
     connectivity::register(reg);
     drill::register(reg);
     edge::register(reg);
+    footprint::register(reg);
     holes::register(reg);
     legacy::register(reg);
     silk::register(reg);
+    via::register(reg);
     width::register(reg);
 }
