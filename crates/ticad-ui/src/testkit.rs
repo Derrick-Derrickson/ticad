@@ -228,6 +228,7 @@ pub struct AccessibleNode {
 #[derive(Default)]
 struct AccessKitTree {
     root: Option<NodeId>,
+    focus: Option<NodeId>,
     nodes: HashMap<NodeId, Node>,
 }
 
@@ -236,6 +237,7 @@ impl AccessKitTree {
         if let Some(tree) = update.tree {
             self.root = Some(tree.root);
         }
+        self.focus = Some(update.focus);
         for (id, node) in update.nodes {
             self.nodes.insert(id, node);
         }
@@ -470,6 +472,12 @@ impl UiTestKit {
             .ok_or_else(|| format!("accessible widget {name:?} has no bounding rect"))?;
         self.click_pos(bounds.center());
         Ok(node)
+    }
+
+    /// Return the currently focused live node in the current AccessKit widget tree, if any.
+    pub fn focused_node(&self) -> Option<AccessibleNode> {
+        let focus = self.tree.focus?;
+        self.widget_tree().into_iter().find(|n| n.id == focus)
     }
 
     /// Return all live nodes in the current AccessKit widget tree.

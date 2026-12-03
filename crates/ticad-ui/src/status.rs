@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use egui::{Align, CornerRadius, Frame, Layout, Margin, ProgressBar, RichText, Stroke, Ui, Vec2};
 use ticad_core::jobs::JobInfo;
 use ticad_edit::state::EditorState;
-use ticad_model::numeric::{LengthUnit, format_length};
+use ticad_model::numeric::{format_length, LengthUnit};
 use ticad_model::units::{Nm, Point};
 
 use crate::tokens::Tokens;

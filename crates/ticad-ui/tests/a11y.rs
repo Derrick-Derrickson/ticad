@@ -116,11 +116,7 @@ fn tab_order_reaches_every_shell_control() {
         let node = shell
             .focused_accesskit_node()
             .expect("focused node must exist in AccessKit tree");
-        visited.push(
-            node.label()
-                .expect("focused node must have label")
-                .to_owned(),
-        );
+        visited.push(node.label().expect("focused node must have label").to_owned());
     }
     assert_eq!(
         visited.iter().map(String::as_str).collect::<Vec<_>>(),
@@ -224,14 +220,8 @@ fn accesskit_tree_has_named_canvas() {
 
         let (_, canvas) = find_node_by_name(update, "Board canvas").unwrap();
         let val = canvas.value().expect("canvas must expose state summary");
-        assert!(
-            val.contains("Select"),
-            "expected default tool in canvas state: {val}"
-        );
-        assert!(
-            val.contains('0'),
-            "expected selection count 0 in canvas state: {val}"
-        );
+        assert!(val.contains("Select"), "expected default tool in canvas state: {val}");
+        assert!(val.contains('0'), "expected selection count 0 in canvas state: {val}");
     }
 
     // Update active tool and selection count and verify AccessKit node reflects the change.
@@ -241,17 +231,9 @@ fn accesskit_tree_has_named_canvas() {
 
     let update = shell.accesskit_update().unwrap();
     let (_, canvas) = find_node_by_name(update, "Board canvas").unwrap();
-    let val = canvas
-        .value()
-        .expect("canvas must expose updated state summary");
-    assert!(
-        val.contains("Route"),
-        "expected updated tool in canvas state: {val}"
-    );
-    assert!(
-        val.contains('3'),
-        "expected updated selection count in canvas state: {val}"
-    );
+    let val = canvas.value().expect("canvas must expose updated state summary");
+    assert!(val.contains("Route"), "expected updated tool in canvas state: {val}");
+    assert!(val.contains('3'), "expected updated selection count in canvas state: {val}");
 }
 
 fn sample_rgba(rgba: &[u8], width: u32, height: u32, pos: egui::Pos2) -> [u8; 4] {

@@ -13,6 +13,7 @@ use crate::theme::ThemeHandle;
 use crate::units::UnitsHandle;
 use crate::view_zoom::ViewHandle;
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use ticad_engine::command::{Dispatch, Params};
 use ticad_engine::{Engine, Reply};
 
@@ -62,7 +63,12 @@ struct Entry {
     enabled: Option<Enabled>,
 }
 
-#[derive(Default)]
+static NEXT_REGISTRY_GEN: AtomicU64 = AtomicU64::new(1);
+
+fn next_registry_gen() -> u64 {
+    NEXT_REGISTRY_GEN.fetch_add(1, Ordering::Relaxed)
+}
+
 pub struct Registry {
     entries: BTreeMap<String, Entry>,
     aliases: BTreeMap<String, String>,
@@ -78,6 +84,27 @@ pub struct Registry {
     view: ViewHandle,
     selection: SelectionHandle,
     select_slots: SelectionSlotsHandle,
+}
+
+impl Default for Registry {
+    fn default() -> Self {
+        Self {
+            entries: BTreeMap::new(),
+            aliases: BTreeMap::new(),
+            units: UnitsHandle::default(),
+            repeat: crate::repeat::RepeatState::default(),
+            appearance: AppearanceHandle::default(),
+            theme_store: ThemeStoreHandle::default(),
+            keymap: KeymapHandle::default(),
+            prefs: PrefsHandle::default(),
+            theme: ThemeHandle::default(),
+            language: LanguageHandle::default(),
+            generation: next_registry_gen(),
+            view: ViewHandle::default(),
+            selection: SelectionHandle::default(),
+            select_slots: SelectionSlotsHandle::default(),
+        }
+    }
 }
 
 fn valid_id(id: &str) -> bool {
@@ -183,7 +210,7 @@ impl Registry {
         }
         let palette = crate::palette::PaletteEntry::new(&spec);
         self.entries.insert(spec.id.clone(), Entry { spec, palette, handler, enabled });
-        self.generation = self.generation.wrapping_add(1);
+        self.generation = next_registry_gen();
         Ok(())
     }
 

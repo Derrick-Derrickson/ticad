@@ -29,7 +29,7 @@ use winit::window::{Window, WindowId};
 use crate::a11y::{FocusManager, FrameRegions};
 use crate::latency::{DEFAULT_PROBE_CAPACITY, ShellLatency};
 use crate::live::{Live, Remote};
-use crate::scale::{DisplayScale, register_scale_prefs};
+use crate::scale::{register_scale_prefs, DisplayScale};
 use crate::tokens::{PortalColorScheme, ThemeMode, ThemeResolver, Tokens};
 
 /// A dockable panel that later tasks register without editing `app.rs` (ARCH_UI_002).
@@ -1049,8 +1049,13 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
     ) -> egui_tiles::UiResponse {
         match pane {
             Pane::Canvas => {
-                let out =
-                    crate::canvas::canvas_ui(ui, self.state, self.canvas_tex, self.overlay_slot);
+                let out = crate::canvas::canvas_ui(
+                    ui,
+                    self.state,
+                    self.canvas_tex,
+                    self.overlay_slot,
+                    self.menus.is_context_menu_open(),
+                );
                 if out.response.clicked() {
                     out.response.request_focus();
                 }
@@ -1500,12 +1505,9 @@ impl App {
         };
         let view = frame.texture.create_view(&Default::default());
         let state_changed = self.shell.state.poll_changes();
-        let (out, egui_next_repaint) = g.core.run(
-            &mut self.shell,
-            raw,
-            &view,
-            [g.config.width, g.config.height],
-        );
+        let (out, egui_next_repaint) =
+            g.core
+                .run(&mut self.shell, raw, &view, [g.config.width, g.config.height]);
         g.egui_state.handle_platform_output(&g.window, out);
         g.core.gpu.queue.present(frame);
         self.shell.latency.on_presented();
@@ -1667,10 +1669,7 @@ impl ApplicationHandler for App {
         {
             g.window.request_redraw();
         }
-        let deadline = match (
-            self.shell.state.next_watch_poll(),
-            self.redraw.next_repaint(),
-        ) {
+        let deadline = match (self.shell.state.next_watch_poll(), self.redraw.next_repaint()) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
@@ -1835,10 +1834,7 @@ impl HeadlessShell {
 
     /// Set the simulated display scale factor (`pixels_per_point`) for headless high-DPI testing.
     pub fn set_scale_factor(&mut self, scale: f32) {
-        let s = scale.clamp(
-            crate::scale::MIN_SCALE_FACTOR,
-            crate::scale::MAX_SCALE_FACTOR,
-        );
+        let s = scale.clamp(crate::scale::MIN_SCALE_FACTOR, crate::scale::MAX_SCALE_FACTOR);
         self.scale_factor = s;
         self.shell.state.sync_scale(s);
         self.redraw.mark_change();
@@ -2000,7 +1996,9 @@ impl HeadlessShell {
             .or_default()
             .native_pixels_per_point = Some(ppp);
         let state_changed = self.shell.state.poll_changes();
-        let (_out, egui_next_repaint) = self.core.run(&mut self.shell, raw, &self.view, self.size);
+        let (_out, egui_next_repaint) =
+            self.core
+                .run(&mut self.shell, raw, &self.view, self.size);
         self.shell.latency.on_presented();
         self.redraw
             .record_presented(self.core.canvas_dirty, egui_next_repaint, state_changed);

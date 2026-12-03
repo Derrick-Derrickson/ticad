@@ -173,6 +173,7 @@ pub fn format_tooltip_text(tip: &Tooltip) -> String {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct MetaCacheKey {
+    dispatcher_ptr: usize,
     reg_gen: u64,
     keymap_gen: u64,
     snap_ptr: usize,
@@ -192,7 +193,7 @@ pub struct MenuChrome {
     tools: Vec<ToolEntry>,
     context: ContextMenuState,
     last_tooltip: Option<Tooltip>,
-    last_reg_gen: Option<u64>,
+    last_reg_key: Option<(usize, u64)>,
     last_meta_key: Option<MetaCacheKey>,
 }
 
@@ -228,7 +229,7 @@ impl MenuChrome {
             tools,
             context: ContextMenuState::default(),
             last_tooltip: None,
-            last_reg_gen: None,
+            last_reg_key: None,
             last_meta_key: None,
         }
     }
@@ -298,9 +299,12 @@ impl MenuChrome {
         let Some(reg) = dispatcher.as_any().downcast_ref::<Registry>() else {
             return;
         };
+        let dispatcher_ptr = reg as *const Registry as usize;
         let reg_gen = reg.generation();
+        let reg_key = (dispatcher_ptr, reg_gen);
         let keymap_gen = reg.keymap().lock().generation();
         let key = MetaCacheKey {
+            dispatcher_ptr,
             reg_gen,
             keymap_gen,
             snap_ptr: state
@@ -313,11 +317,11 @@ impl MenuChrome {
             locale: crate::i18n::locale(),
         };
 
-        if self.last_reg_gen == Some(reg_gen) && self.last_meta_key.as_ref() == Some(&key) {
+        if self.last_reg_key == Some(reg_key) && self.last_meta_key.as_ref() == Some(&key) {
             return;
         }
 
-        if self.last_reg_gen != Some(reg_gen) {
+        if self.last_reg_key != Some(reg_key) {
             let menu_model = self.menu_model.get_or_insert_with(|| MenuModel::new(reg));
             menu_model.refresh(reg);
             self.menu_tree = normalize_guide_menus(menu_model.tree());
@@ -328,7 +332,7 @@ impl MenuChrome {
             toolbar_model.refresh(reg);
             self.toolbar_tree = toolbar_model.tree().to_vec();
 
-            self.last_reg_gen = Some(reg_gen);
+            self.last_reg_key = Some(reg_key);
         }
 
         if self.last_meta_key.as_ref() != Some(&key) {
@@ -717,6 +721,7 @@ impl MenuChrome {
                         );
                         ui.add_enabled(false, egui::Label::new(empty_label));
                     } else {
+                        let mut focused_first = false;
                         for item in &items {
                             let meta = self.cmd_meta.get(&item.id).cloned();
                             let enabled = meta
@@ -727,6 +732,10 @@ impl MenuChrome {
                                 btn = btn.shortcut_text(binding);
                             }
                             let resp = ui.add_enabled(enabled, btn);
+                            if self.context.just_opened && enabled && !focused_first {
+                                resp.request_focus();
+                                focused_first = true;
+                            }
                             if let Some(meta) = meta {
                                 if resp.hovered() || ui.rect_contains_pointer(resp.rect) {
                                     self.last_tooltip = Some(meta.tooltip.clone());

@@ -451,11 +451,37 @@ fn req_ui_195_right_click_and_hotkey_open_context_menu_for_object_selection_and_
         "route context menu must not contain footprint action: {items_route:?}"
     );
 
-    // Also verify the context menu items appear as live accessible widgets.
+    // Also verify the context menu items appear as live accessible widgets, and keyboard open
+    // moves focus to the first enabled item.
     let tree_names = collect_menu_texts(&kit);
     assert!(
         tree_names.iter().any(|n| n == "Switch Route Posture"),
         "context menu item not found in widget tree"
+    );
+    let focused_label = kit.focused_node().and_then(|n| n.name);
+    assert_ne!(
+        focused_label.as_deref(),
+        Some("Board canvas"),
+        "opening context menu from keyboard must move focus off the canvas"
+    );
+    assert!(
+        focused_label
+            .as_deref()
+            .is_some_and(|l| tree_names.iter().any(|n| n == l)),
+        "focus must land on a context menu item, got {focused_label:?}"
+    );
+
+    // Pressing Escape dismisses the context menu without cancelling the active route tool.
+    kit.feed_event(key_event(egui::Key::Escape, egui::Modifiers::NONE));
+    kit.settle();
+    assert!(
+        !kit.shell().menus.is_context_menu_open(),
+        "Escape must close the context menu"
+    );
+    assert_eq!(
+        kit.shell().state.editor.active_tool_id(),
+        Some("route"),
+        "closing context menu with Escape must not cancel the active route tool"
     );
 
     drop(kit);
@@ -649,6 +675,59 @@ fn late_registered_command_appears_in_menus() {
         counts.get("test.late_plugin_cmd").copied().unwrap_or(0),
         1,
         "command registered after first frame must appear in menu tree"
+    );
+}
+
+#[test]
+fn reloaded_registry_with_same_command_count_updates_menus() {
+    let mut engine1 = ticad_dsl::front_end_engine();
+    let mut reg1 = ticad_edit::commands::registry();
+    let mut v1 = CommandSpec::new("test.plugin_v1", "Plugin Action V1");
+    v1.description = "Initial plugin command.".into();
+    v1.keywords = vec!["plugin".into()];
+    v1.menu = Some("Tools/Plugin Action V1".into());
+    v1.example = Some("test.plugin_v1".into());
+    v1.read_only = true;
+    reg1.register(v1, Box::new(|_, _| Reply::text("ok")))
+        .expect("register v1");
+    engine1.set_dispatch(std::sync::Arc::new(reg1));
+
+    let mut kit = UiTestKit::with_engine(engine1, UiTestKit::DEFAULT_SIZE)
+        .expect("start shell with custom engine");
+    kit.render_initial();
+
+    let mut counts1 = HashMap::new();
+    count_commands_in_tree(kit.shell().menus.menu_tree(), &mut counts1);
+    assert_eq!(counts1.get("test.plugin_v1").copied().unwrap_or(0), 1);
+
+    // Swap in a fresh registry with the exact same command count, but v1 replaced by v2.
+    let mut engine2 = ticad_dsl::front_end_engine();
+    let mut reg2 = ticad_edit::commands::registry();
+    let mut v2 = CommandSpec::new("test.plugin_v2", "Plugin Action V2");
+    v2.description = "Reloaded plugin command.".into();
+    v2.keywords = vec!["plugin".into()];
+    v2.menu = Some("Tools/Plugin Action V2".into());
+    v2.example = Some("test.plugin_v2".into());
+    v2.read_only = true;
+    reg2.register(v2, Box::new(|_, _| Reply::text("ok")))
+        .expect("register v2");
+    engine2.set_dispatch(std::sync::Arc::new(reg2));
+
+    kit.shell_mut().state.handle = ticad_engine::handle::EngineHandle::spawn(engine2);
+    kit.feed_event(egui::Event::PointerMoved(egui::pos2(10.0, 10.0)));
+    kit.settle();
+
+    let mut counts2 = HashMap::new();
+    count_commands_in_tree(kit.shell().menus.menu_tree(), &mut counts2);
+    assert_eq!(
+        counts2.get("test.plugin_v1").copied().unwrap_or(0),
+        0,
+        "old plugin command must be removed after reload"
+    );
+    assert_eq!(
+        counts2.get("test.plugin_v2").copied().unwrap_or(0),
+        1,
+        "reloaded plugin command with same count must appear in menu tree"
     );
 }
 
