@@ -65,6 +65,7 @@ impl Changed {
     /// stages do not map, or is not on the board: the stages then compute in full.
     pub(crate) fn of(b: &Board, dirty: &ChangeSet) -> Option<Changed> {
         let mut c = Changed::default();
+        let mut areas = None;
         for r in dirty.added.iter().chain(&dirty.modified) {
             let u = r.uuid.as_str();
             match r.kind {
@@ -73,7 +74,8 @@ impl Changed {
                 ItemKind::Footprint => c.footprints.insert(position(b.footprints.iter().map(|f| f.uuid.as_str()), u)?),
                 ItemKind::Zone => {
                     c.zones.insert(position(b.zones.iter().map(|z| z.uuid.as_str()), u)?);
-                    if let Some(ai) = position(b.areas().iter().map(|a| a.uuid.as_str()), u) {
+                    let area_list = areas.get_or_insert_with(|| b.areas());
+                    if let Some(ai) = position(area_list.iter().map(|a| a.uuid.as_str()), u) {
                         c.areas.insert(ai);
                     }
                     true

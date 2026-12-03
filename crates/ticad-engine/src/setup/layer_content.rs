@@ -3,6 +3,8 @@
 use crate::{Engine, EngineError, R};
 use ticad_core::lock::{describe_item, is_locked};
 use ticad_core::Op;
+use ticad_model::annot::barcode::allowed_layer as is_barcode_layer;
+use ticad_model::annot::table::is_table_layer;
 use ticad_model::layer::{LayerId, LayerSet};
 use ticad_model::{Board, Item, ItemKind};
 
@@ -11,76 +13,108 @@ fn resolve_layer(b: &Board, name: &str) -> R<LayerId> {
         .ok_or_else(|| EngineError(format!("unknown layer '{name}'")))
 }
 
+#[derive(Default)]
+struct RemapResult {
+    ops: Vec<Op>,
+    locked: Vec<String>,
+    disallowed: Vec<String>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn try_remap_single<T: Clone>(
+    b: &Board,
+    item: &T,
+    uuid: &str,
+    kind: ItemKind,
+    layer: LayerId,
+    map_layer: &impl Fn(LayerId) -> Option<LayerId>,
+    is_allowed: impl FnOnce(LayerId) -> bool,
+    wrap: impl FnOnce(T, LayerId) -> Item,
+    out: &mut RemapResult,
+) {
+    let Some(next) = map_layer(layer) else {
+        return;
+    };
+    if is_locked(b, uuid) {
+        out.locked.push(describe_item(b, Some(kind), uuid));
+    } else if !is_allowed(next) {
+        out.disallowed.push(describe_item(b, Some(kind), uuid));
+    } else {
+        out.ops.push(Op::Replace(wrap(item.clone(), next)));
+    }
+}
+
 fn collect_remap(
     b: &Board,
     map_layer: impl Fn(LayerId) -> Option<LayerId>,
     map_zones: impl Fn(&mut LayerSet) -> bool,
-) -> (Vec<Op>, Vec<String>) {
-    let mut ops = Vec::new();
-    let mut skipped = Vec::new();
+) -> RemapResult {
+    let mut out = RemapResult::default();
 
     for t in b.tracks.iter() {
-        if let Some(next) = map_layer(t.layer) {
-            if is_locked(b, &t.uuid) {
-                skipped.push(describe_item(b, Some(ItemKind::Track), &t.uuid));
-            } else {
-                let mut updated = t.clone();
-                updated.layer = next;
-                ops.push(Op::Replace(Item::Track(updated)));
-            }
-        }
+        try_remap_single(b, t, &t.uuid, ItemKind::Track, t.layer, &map_layer, |_| true, |mut v, l| { v.layer = l; Item::Track(v) }, &mut out);
     }
 
     for z in b.zones.iter() {
         let mut layers = z.layers;
         if map_zones(&mut layers) {
             if is_locked(b, &z.uuid) {
-                skipped.push(describe_item(b, Some(ItemKind::Zone), &z.uuid));
+                out.locked.push(describe_item(b, Some(ItemKind::Zone), &z.uuid));
             } else {
                 let mut updated = z.clone();
                 updated.layers = layers;
-                ops.push(Op::Replace(Item::Zone(updated)));
+                out.ops.push(Op::Replace(Item::Zone(updated)));
             }
         }
     }
 
     for g in b.graphics.iter() {
-        if let Some(next) = map_layer(g.layer) {
-            if is_locked(b, &g.uuid) {
-                skipped.push(describe_item(b, Some(ItemKind::Graphic), &g.uuid));
-            } else {
-                let mut updated = g.clone();
-                updated.layer = next;
-                ops.push(Op::Replace(Item::Graphic(updated)));
-            }
-        }
+        try_remap_single(b, g, &g.uuid, ItemKind::Graphic, g.layer, &map_layer, |_| true, |mut v, l| { v.layer = l; Item::Graphic(v) }, &mut out);
     }
 
     for txt in b.texts.iter() {
-        if let Some(next) = map_layer(txt.layer) {
-            if is_locked(b, &txt.uuid) {
-                skipped.push(describe_item(b, Some(ItemKind::Text), &txt.uuid));
-            } else {
-                let mut updated = txt.clone();
-                updated.layer = next;
-                ops.push(Op::Replace(Item::Text(updated)));
-            }
-        }
+        try_remap_single(b, txt, &txt.uuid, ItemKind::Text, txt.layer, &map_layer, |_| true, |mut v, l| { v.layer = l; Item::Text(v) }, &mut out);
     }
 
-    (ops, skipped)
+    for d in b.dimensions.iter() {
+        try_remap_single(b, d, &d.uuid, ItemKind::Dimension, d.layer, &map_layer, |_| true, |mut v, l| { v.layer = l; Item::Dimension(v) }, &mut out);
+    }
+
+    for bc in b.barcodes.iter() {
+        try_remap_single(b, bc, &bc.uuid, ItemKind::Barcode, bc.layer, &map_layer, is_barcode_layer, |mut v, l| { v.layer = l; Item::Barcode(v) }, &mut out);
+    }
+
+    for tbl in b.tables.iter() {
+        try_remap_single(b, tbl, &tbl.uuid, ItemKind::Table, tbl.layer, &map_layer, is_table_layer, |mut v, l| { v.layer = l; Item::Table(v) }, &mut out);
+    }
+
+    for ldr in b.leaders.iter() {
+        try_remap_single(b, ldr, &ldr.uuid, ItemKind::Leader, ldr.callout.layer, &map_layer, |_| true, |mut v, l| { v.callout.layer = l; Item::Leader(v) }, &mut out);
+    }
+
+    out
 }
 
-fn format_summary(base: String, skipped: &[String]) -> String {
-    if skipped.is_empty() {
-        base
-    } else {
-        format!("{base}; skipped {} locked item(s): {}", skipped.len(), skipped.join(", "))
+fn format_summary(mut base: String, res: &RemapResult) -> String {
+    if !res.locked.is_empty() {
+        base.push_str(&format!(
+            "; skipped {} locked item(s): {}",
+            res.locked.len(),
+            res.locked.join(", ")
+        ));
     }
+    if !res.disallowed.is_empty() {
+        base.push_str(&format!(
+            "; skipped {} item(s) not allowed on target layer: {}",
+            res.disallowed.len(),
+            res.disallowed.join(", ")
+        ));
+    }
+    base
 }
 
 impl Engine {
-    /// Move every unlocked track, zone, graphic and text from `from` to `to` in one commit.
+    /// Move every unlocked item on `from` to `to` in one commit.
     pub fn layer_move_content(&mut self, from: &str, to: &str) -> R<String> {
         let b = self.board()?;
         let from_id = resolve_layer(b, from)?;
@@ -88,7 +122,7 @@ impl Engine {
         if from_id == to_id {
             return Ok(format!("moved 0 item(s) ({from} and {to} are the same layer)"));
         }
-        let (ops, skipped) = collect_remap(
+        let res = collect_remap(
             b,
             |l| (l == from_id).then_some(to_id),
             |ls| {
@@ -101,14 +135,14 @@ impl Engine {
                 }
             },
         );
-        let count = ops.len();
-        if !ops.is_empty() {
-            self.apply(ops)?;
+        let count = res.ops.len();
+        if !res.ops.is_empty() {
+            self.apply(res.ops.clone())?;
         }
-        Ok(format_summary(format!("moved {count} item(s) from {from} to {to}"), &skipped))
+        Ok(format_summary(format!("moved {count} item(s) from {from} to {to}"), &res))
     }
 
-    /// Swap every unlocked track, zone, graphic and text between `a` and `b` in one commit.
+    /// Swap every unlocked item between `a` and `b_name` in one commit.
     pub fn layer_swap_content(&mut self, a: &str, b_name: &str) -> R<String> {
         let b = self.board()?;
         let a_id = resolve_layer(b, a)?;
@@ -116,7 +150,7 @@ impl Engine {
         if a_id == b_id {
             return Ok(format!("swapped 0 item(s) ({a} and {b_name} are the same layer)"));
         }
-        let (ops, skipped) = collect_remap(
+        let res = collect_remap(
             b,
             |l| {
                 if l == a_id {
@@ -144,10 +178,10 @@ impl Engine {
                 }
             },
         );
-        let count = ops.len();
-        if !ops.is_empty() {
-            self.apply(ops)?;
+        let count = res.ops.len();
+        if !res.ops.is_empty() {
+            self.apply(res.ops.clone())?;
         }
-        Ok(format_summary(format!("swapped {count} item(s) between {a} and {b_name}"), &skipped))
+        Ok(format_summary(format!("swapped {count} item(s) between {a} and {b_name}"), &res))
     }
 }

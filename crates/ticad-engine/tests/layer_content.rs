@@ -5,8 +5,9 @@ use std::path::PathBuf;
 use ticad_core::ops::ItemRef;
 use ticad_core::Op;
 use ticad_engine::Engine;
+use ticad_model::annot::{Barcode, BarcodeKind, Leader, Table, TextItem};
 use ticad_model::layer::LayerId;
-use ticad_model::ItemKind;
+use ticad_model::{Item, ItemKind};
 
 const BOARD: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
   (general (thickness 1.6))
@@ -46,6 +47,7 @@ const BOARD: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
     (min_thickness 0.2)
     (fill yes (thermal_gap 0.3) (thermal_bridge_width 0.3))
     (polygon (pts (xy 5 35) (xy 45 35) (xy 45 55) (xy 5 55))))
+  (dimension (type aligned) (layer "F.Cu") (uuid "70000000-0000-0000-0000-000000000001") (pts (xy 10 10) (xy 30 10)) (height 2))
 )
 "#;
 
@@ -72,6 +74,14 @@ fn open_board(tag: &str) -> (TempDir, PathBuf, Engine) {
     std::fs::write(&path, BOARD).unwrap();
     let mut e = Engine::new();
     e.open(&path).unwrap();
+    e.apply(vec![Op::Add(Item::Barcode(Barcode {
+        uuid: "80000000-0000-0000-0000-000000000001".into(),
+        kind: BarcodeKind::QrCode,
+        content: "SN-1".into(),
+        layer: LayerId::F_CU,
+        ..Default::default()
+    }))])
+    .unwrap();
     (dir, path, e)
 }
 
@@ -85,14 +95,16 @@ fn req_brd_057_all_content_moved_in_one_undo_step() {
     let before = std::fs::read(&path).unwrap();
 
     let msg = e.layer_move_content("F.Cu", "B.Cu").unwrap();
-    assert!(msg.contains("4"), "expected 4 items moved, got: {msg}");
+    assert!(msg.contains("6"), "expected 6 items moved, got: {msg}");
 
     let b = e.board().unwrap();
-    // Tracks, zones, graphics, texts on F.Cu moved to B.Cu.
+    // Tracks, zones, graphics, texts, dimensions, barcodes on F.Cu moved to B.Cu.
     assert!(b.tracks.iter().all(|t| t.layer == LayerId::B_CU));
     assert!(b.graphics.iter().filter(|g| g.layer != LayerId::EDGE_CUTS).all(|g| g.layer == LayerId::B_CU));
     assert!(b.texts.iter().all(|t| t.layer == LayerId::B_CU));
     assert!(b.zones.iter().all(|z| !z.layers.contains(LayerId::F_CU) && z.layers.contains(LayerId::B_CU)));
+    assert!(b.dimensions.iter().all(|d| d.layer == LayerId::B_CU));
+    assert!(b.barcodes.iter().all(|bc| bc.layer == LayerId::B_CU));
 
     // Vias and pads keep their spans.
     let via = b.vias.iter().next().unwrap();
@@ -122,7 +134,7 @@ fn req_brd_058_content_swapped_between_two_layers() {
     assert!(e.stale_zones().unwrap().is_empty());
 
     let msg = e.layer_swap_content("F.Cu", "B.Cu").unwrap();
-    assert!(msg.contains("8"), "expected 8 items swapped, got: {msg}");
+    assert!(msg.contains("10"), "expected 10 items swapped, got: {msg}");
 
     let b = e.board().unwrap();
     let t1 = b.tracks.iter().find(|t| t.uuid == "40000000-0000-0000-0000-000000000001").unwrap();
@@ -144,6 +156,11 @@ fn req_brd_058_content_swapped_between_two_layers() {
     let z2 = b.zones.iter().find(|z| z.uuid == "60000000-0000-0000-0000-000000000002").unwrap();
     assert!(z1.layers.contains(LayerId::B_CU) && !z1.layers.contains(LayerId::F_CU));
     assert!(z2.layers.contains(LayerId::F_CU) && !z2.layers.contains(LayerId::B_CU));
+
+    let d1 = b.dimensions.iter().find(|d| d.uuid == "70000000-0000-0000-0000-000000000001").unwrap();
+    assert_eq!(d1.layer, LayerId::B_CU);
+    let bc1 = b.barcodes.iter().find(|bc| bc.uuid == "80000000-0000-0000-0000-000000000001").unwrap();
+    assert_eq!(bc1.layer, LayerId::B_CU);
 
     // Vias and pads keep their spans.
     let via = b.vias.iter().next().unwrap();
@@ -219,4 +236,43 @@ fn different_layer_types_lose_nothing() {
     e.save(Some(&path)).unwrap();
     let after = std::fs::read(&path).unwrap();
     assert_eq!(before, after);
+}
+
+#[test]
+fn disallowed_target_layer_items_are_left_and_reported() {
+    let (_dir, _path, mut e) = open_board("disallowed");
+    let user1 = e.board().unwrap().layer_by_name("User.1").unwrap();
+    e.apply(vec![
+        Op::Add(Item::Table(Table {
+            uuid: "90000000-0000-0000-0000-000000000001".into(),
+            layer: user1,
+            ..Default::default()
+        })),
+        Op::Add(Item::Leader(Leader {
+            uuid: "a0000000-0000-0000-0000-000000000001".into(),
+            target: None,
+            callout: TextItem {
+                layer: LayerId::F_CU,
+                ..Default::default()
+            },
+            last: ticad_model::units::Point::ZERO,
+        })),
+    ])
+    .unwrap();
+
+    // Table on User.1 cannot move to copper F.Cu; left on User.1 and reported.
+    let msg = e.layer_move_content("User.1", "F.Cu").unwrap();
+    assert!(msg.contains("not allowed on target layer"), "expected disallowed report, got: {msg}");
+    let b = e.board().unwrap();
+    let tbl = b.tables.iter().find(|t| t.uuid == "90000000-0000-0000-0000-000000000001").unwrap();
+    assert_eq!(tbl.layer, user1);
+
+    // Barcode on F.Cu cannot move to User.1; Leader on F.Cu moves to User.1.
+    let msg2 = e.layer_move_content("F.Cu", "User.1").unwrap();
+    assert!(msg2.contains("not allowed on target layer"), "expected disallowed report, got: {msg2}");
+    let b = e.board().unwrap();
+    let bc = b.barcodes.iter().find(|bc| bc.uuid == "80000000-0000-0000-0000-000000000001").unwrap();
+    assert_eq!(bc.layer, LayerId::F_CU);
+    let ldr = b.leaders.iter().find(|l| l.uuid == "a0000000-0000-0000-0000-000000000001").unwrap();
+    assert_eq!(ldr.callout.layer, user1);
 }
