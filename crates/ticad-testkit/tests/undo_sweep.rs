@@ -198,6 +198,7 @@ const CASES: &[Case] = &[
     Case { id: "variant.select", setup: &[VARIANT], line: "variant.select Production", setup_may_refuse: false },
     Case { id: "variant.set", setup: &[VARIANT, "variant.select Production"], line: "variant.set {R0} fitted=no", setup_may_refuse: false },
     Case { id: "via.fence", setup: &[], line: "via.fence {T0} {N1} offset=1.5 pitch=2.5", setup_may_refuse: false },
+    Case { id: "plane.split", setup: &[], line: "plane.split B.Cu 0.5mm {G0} {N0}", setup_may_refuse: false },
     Case { id: "setup.import", setup: &["board.save {DIR}/import_src.kicad_pcb", "setup.sizes add track 0.77mm"], line: "setup.import {DIR}/import_src.kicad_pcb defaults", setup_may_refuse: false },
     Case { id: "macro.play", setup: &[], line: "macro.play {MACRO}", setup_may_refuse: false },
 ];
@@ -468,7 +469,17 @@ fn run_step(e: &mut Engine, dir: &Scratch, label: &str, step: &Step) -> Outcome 
     let before = saved_board(e);
     let before_rules = rules_state(e);
     let steps = history_len(e);
-    let (is_error, _) = exec(e, id, &step.line);
+    let line = if step.line.contains("{GLAST}") {
+        let glast = e
+            .board()
+            .ok()
+            .and_then(|b| b.graphics.iter().last().map(|g| g.uuid.clone()))
+            .unwrap_or_default();
+        step.line.replace("{GLAST}", &glast)
+    } else {
+        step.line.clone()
+    };
+    let (is_error, _) = exec(e, id, &line);
     let grew = history_len(e) - steps;
     if is_error {
         assert_eq!(history_len(e), steps, "{id} on {label}: refused but the history changed");
