@@ -267,6 +267,7 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             }
         }
         "stack.add_span" => Params::new().text("name", "thru").text("kind", "through").text("from", "F.Cu").text("to", "B.Cu"),
+        "stack.fit_thickness" => Params::new().with("target", EValue::Length(2_000_000)),
         "layer.pair" => {
             for (name, function) in [("PairTop", "front note"), ("PairBottom", "back note")] {
                 let r = e.invoke("layer.add_user", Params::new().text("name", name).text("function", function));

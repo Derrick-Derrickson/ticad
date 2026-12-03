@@ -26,6 +26,7 @@ pub mod setup;
 pub mod silk;
 pub mod stack;
 pub mod stack_symmetry;
+pub mod stack_thickness;
 pub mod ui;
 pub mod units;
 pub mod variant;
@@ -84,6 +85,7 @@ pub(crate) fn build_registry(plugins: &Arc<script::PluginState>, project: Option
     ui::register(&mut reg).expect("ui command family");
     stack::register(&mut reg).expect("stack command family");
     stack_symmetry::register(&mut reg).expect("stack symmetry command family");
+    stack_thickness::register(&mut reg).expect("stack thickness command family");
     layers::register(&mut reg).expect("layer and origin command family");
     setup::register(&mut reg).expect("setup command family");
     lock::register(&mut reg).expect("lock command family");

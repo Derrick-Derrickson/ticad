@@ -95,10 +95,12 @@ silk.ref
 silk.refs_auto
 stack.add_span
 stack.check_symmetry
+stack.fit_thickness
 stack.insert_layer
 stack.move_layer
 stack.remove_layer
 stack.set_material
+stack.thickness
 table.add
 table.add_generated
 text.add
