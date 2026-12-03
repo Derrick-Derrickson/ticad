@@ -5,12 +5,12 @@
 //! writer.
 
 use std::collections::HashMap;
-use ticad_geom::index::{pad_prims, via_layers};
-use ticad_geom::{CopperIndex, ItemRef, Prim};
-use ticad_model::board::{NetId, PadKind, UnusedLayers, Via};
-use ticad_model::{Board, LayerId, LayerSet, Point, Rect};
+use ticad_geom::index::via_layers;
+use ticad_geom::{CopperIndex, ItemRef};
+use ticad_model::board::{PadKind, UnusedLayers, Via};
+use ticad_model::{Board, LayerId, LayerSet};
 
-use crate::{Connectivity, CONNECTIVITY_EPS_NM};
+use crate::Connectivity;
 
 /// Unused-layer pad removal mode for a via or through-hole pad.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,101 +141,33 @@ pub fn copper_on(b: &Board, item: ItemRef, layer: LayerId, connectivity: Option<
     }
 }
 
-fn prims_bbox(prims: &[Prim]) -> Rect {
-    let mut r = Rect::EMPTY;
-    for p in prims {
-        r = r.union(&p.bbox());
-    }
-    r
-}
-
-fn is_layer_connected(
-    idx: &CopperIndex,
-    item: ItemRef,
-    net: NetId,
-    anchor: Point,
-    layer: LayerId,
-    prims: &[Prim],
-    cand: &mut Vec<(u32, u32)>,
-) -> bool {
-    let r = prims_bbox(prims).inflate(1);
-    cand.clear();
-    idx.query_nonfill(layer, &r, cand);
-    for &(j, _) in cand.iter() {
-        let jt = &idx.items[j as usize];
-        if jt.hole_only || jt.item == item || !(jt.net == net || jt.has_net(net)) || !jt.bbox.intersects(&r) {
-            continue;
-        }
-        if idx.gap_prims_item(prims, layer, j, 1.0) <= CONNECTIVITY_EPS_NM {
-            return true;
-        }
-    }
-    idx.net_fills_containing(layer, net, anchor.into()).next().is_some()
-}
-
-/// Compute the set of copper layers on which each via or through-hole pad (with unused-layer
-/// removal enabled) has a copper connection in `idx`.
+/// Record the copper layers on which each via or through-hole pad (with unused-layer removal
+/// enabled) has a flashed copper item in `idx`.
+///
+/// `CopperIndex::build` runs `split_flash` with the full copper-connectivity predicate, so reading
+/// `!it.hole_only` from `idx` guarantees `copper_on` and `CopperIndex` never disagree.
 pub(crate) fn compute_item_layers(b: &Board, idx: &CopperIndex) -> HashMap<ItemRef, LayerSet> {
     let mut out = HashMap::new();
     if !any_unused_pad_removal(b) {
         return out;
     }
-    let stack = b.copper_stack();
-    let mut copper_mask = LayerSet::EMPTY;
-    for &l in &stack {
-        copper_mask.insert(l);
-    }
-    let mut cand = Vec::new();
-
-    for (vi, v) in b.vias.iter().enumerate() {
-        if !v.unused.remove || v.net.is_none() {
+    for it in &idx.items {
+        if it.hole_only || it.layers.is_empty() {
             continue;
         }
-        let item = ItemRef::Via(vi as u32);
-        let span = via_layers(&stack, v);
-        let mut connected = LayerSet::EMPTY;
-        for l in span.iter() {
-            if v.unused.zone_connections.contains(l) {
-                connected.insert(l);
-                continue;
-            }
-            let prims = [Prim::cap(v.pos, v.pos, v.size_on(l) / 2)];
-            if is_layer_connected(idx, item, v.net, v.pos, l, &prims, &mut cand) {
-                connected.insert(l);
-            }
-        }
-        if !connected.is_empty() {
-            out.insert(item, connected);
+        let has_remove = match it.item {
+            ItemRef::Via(vi) => b.vias.nth(vi as usize).is_some_and(|v| v.unused.remove),
+            ItemRef::Pad { fp, pad } => b
+                .footprints
+                .nth(fp as usize)
+                .and_then(|f| f.pads.get(pad as usize))
+                .is_some_and(|p| p.kind == PadKind::ThruHole && p.unused.remove),
+            _ => false,
+        };
+        if has_remove {
+            let entry = out.entry(it.item).or_insert(LayerSet::EMPTY);
+            *entry = entry.union(it.layers);
         }
     }
-
-    for (fi, f) in b.footprints.iter().enumerate() {
-        for (pi, p) in f.pads.iter().enumerate() {
-            if p.kind != PadKind::ThruHole || !p.unused.remove || p.net.is_none() {
-                continue;
-            }
-            let item = ItemRef::Pad { fp: fi as u32, pad: pi as u32 };
-            let span = p.layers.intersect(copper_mask);
-            let mut connected = LayerSet::EMPTY;
-            for l in span.iter() {
-                if p.unused.zone_connections.contains(l) {
-                    connected.insert(l);
-                    continue;
-                }
-                let prims = if p.padstack.is_per_layer() {
-                    pad_prims(&p.on_layer(l))
-                } else {
-                    pad_prims(p)
-                };
-                if is_layer_connected(idx, item, p.net, p.pos, l, &prims, &mut cand) {
-                    connected.insert(l);
-                }
-            }
-            if !connected.is_empty() {
-                out.insert(item, connected);
-            }
-        }
-    }
-
     out
 }

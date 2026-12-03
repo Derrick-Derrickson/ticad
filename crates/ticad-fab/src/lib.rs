@@ -446,12 +446,31 @@ pub(crate) fn layer_gerber(b: &Board, work: &[Work], l: LayerId, name: &str) -> 
     layers_gerber(b, work, &[l], name)
 }
 
+pub(crate) fn fab_conn(b: &Board) -> Option<ticad_conn::Connectivity> {
+    ticad_conn::any_unused_pad_removal(b).then(|| {
+        let idx = ticad_geom::CopperIndex::build(b);
+        ticad_conn::compute(b, &idx)
+    })
+}
+
 /// Gerber combining an ordered list of board layers into one file.
 ///
 /// Layers are drawn in slice order; within each layer, items are drawn in `work` order.
 /// When `layers` has one element, header attributes and output bytes match [`layer_gerber`]
 /// identically.
 pub(crate) fn layers_gerber(b: &Board, work: &[Work], layers: &[LayerId], name: &str) -> String {
+    let conn = layers.iter().any(|l| l.is_copper()).then(|| fab_conn(b)).flatten();
+    layers_gerber_with_conn(b, work, layers, name, conn.as_ref())
+}
+
+/// [`layers_gerber`] using a precomputed [`ticad_conn::Connectivity`].
+pub(crate) fn layers_gerber_with_conn(
+    b: &Board,
+    work: &[Work],
+    layers: &[LayerId],
+    name: &str,
+    conn: Option<&ticad_conn::Connectivity>,
+) -> String {
     let stack = b.copper_stack();
     let layer_fn = |l: LayerId| -> String {
         if l.is_copper() {
@@ -491,10 +510,6 @@ pub(crate) fn layers_gerber(b: &Board, work: &[Work], layers: &[LayerId], name: 
         None => ("Other,User".to_string(), "Positive"),
     };
 
-    let conn = ticad_conn::any_unused_pad_removal(b).then(|| {
-        let idx = ticad_geom::CopperIndex::build(b);
-        ticad_conn::compute(b, &idx)
-    });
     // 1. Each layer's chunks become drawing operations in parallel, preserving layer then chunk order.
     let chunks: Vec<&[Work]> = work.chunks(CHUNK).collect();
     let mut ops: Vec<Vec<Op>> = Vec::new();
@@ -507,7 +522,7 @@ pub(crate) fn layers_gerber(b: &Board, work: &[Work], layers: &[LayerId], name: 
         let layer_ops: Vec<Vec<Op>> = par_items(&chunks, &NoCtx, |_, c, _| {
             let mut out = Vec::new();
             for w in c.iter() {
-                work_ops(w, b, conn.as_ref(), l, &openings, &mut out);
+                work_ops(w, b, conn, l, &openings, &mut out);
             }
             out
         })

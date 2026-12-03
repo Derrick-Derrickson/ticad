@@ -159,7 +159,9 @@ pub fn build_layers(
         }
     }
 
-    let conn = ticad_conn::any_unused_pad_removal(b).then(|| {
+    let need_conn = only.is_none_or(|s| s.iter().any(|sl| matches!(sl, SceneLayer::Board(l) if l.is_copper())))
+        && ticad_conn::any_unused_pad_removal(b);
+    let conn = need_conn.then(|| {
         let idx = CopperIndex::build(b);
         ticad_conn::compute(b, &idx)
     });

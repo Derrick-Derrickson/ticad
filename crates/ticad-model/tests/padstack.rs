@@ -157,12 +157,12 @@ fn annular_ring_uses_smallest_layer() {
 // req: REQ_RTE_104
 #[test]
 fn unused_layer_uses_layer_size() {
-    // A track ending 0.3 from the via centre on In1.Cu: inside the 0.4 outer radius, outside
-    // the 0.2 inner radius, so it does not connect the inner pad.
+    // A track ending 0.35 from the via centre on In1.Cu (width 0.2 -> reaches 0.25): inside the
+    // 0.4 outer radius, outside the 0.2 inner radius, so it does not connect the inner pad.
     let text = |stack: &str| {
         format!(
             r#"(via (at 0 0) (size 0.8) (drill 0.3) (layers "F.Cu" "B.Cu") (remove_unused_layers yes) {stack} (net 1) (uuid "v1"))
-  (segment (start 0.3 0) (end 3 0) (width 0.2) (layer "In1.Cu") (net 1) (uuid "t1"))"#
+  (segment (start 0.35 0) (end 3 0) (width 0.2) (layer "In1.Cu") (net 1) (uuid "t1"))"#
         )
     };
     let n = |stack: &str| {

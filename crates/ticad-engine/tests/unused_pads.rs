@@ -424,3 +424,133 @@ fn clearance_measured_to_hole_where_annulus_removed() {
     });
     assert!(in_fill, "zone fill should extend to hole clearance when inner annulus is removed");
 }
+
+#[test]
+fn split_flash_and_copper_on_agree_when_track_overlaps_annulus() {
+    let (_dir, mut e) = new_4layer_board("split_flash_agree");
+    // Via at (10, 10): 0.6mm pad (r=0.30mm), 0.3mm drill (r=0.15mm), remove_all.
+    let via_pos = Point::new(mm_f64(10.0), mm_f64(10.0));
+    let mut via = make_via(via_pos, UnusedLayers { remove: true, keep_end_layers: false, zone_connections: LayerSet::EMPTY }, "via-1");
+    via.size = mm_f64(0.6);
+    via.drill = mm_f64(0.3);
+
+    // Same-net track on In1.Cu ending 0.35mm from centre with width 0.25mm:
+    // endpoint is outside r=0.30mm, but copper reaches 0.35 - 0.125 = 0.225mm (overlaps annulus).
+    let mut sig_track = make_track(
+        Point::new(mm_f64(10.35), mm_f64(10.0)),
+        Point::new(mm_f64(15.0), mm_f64(10.0)),
+        LayerId::inner(1),
+        "t-sig",
+    );
+    sig_track.width = mm_f64(0.25);
+
+    // Other-net track on In1.Cu passing at y = 10.45mm with width 0.20mm (edge at 10.35mm):
+    // gap to 0.30mm annulus is 0.05mm < 0.20mm clearance -> must trigger DRC violation.
+    let mut other_track = make_track(
+        Point::new(mm_f64(5.0), mm_f64(10.45)),
+        Point::new(mm_f64(15.0), mm_f64(10.45)),
+        LayerId::inner(1),
+        "t-other",
+    );
+    other_track.width = mm_f64(0.20);
+
+    e.apply(vec![
+        Op::Add(Item::Via(via)),
+        Op::SetNet { uuid: "via-1".into(), net: "SIG".into() },
+        Op::Add(Item::Track(sig_track)),
+        Op::SetNet { uuid: "t-sig".into(), net: "SIG".into() },
+        Op::Add(Item::Track(other_track)),
+        Op::SetNet { uuid: "t-other".into(), net: "OTHER".into() },
+    ])
+    .unwrap();
+
+    let b = e.board().unwrap();
+    let idx = ticad_geom::CopperIndex::build(b);
+    let conn = ticad_conn::compute(b, &idx);
+
+    assert!(
+        ticad_conn::copper_on(b, ticad_geom::ItemRef::Via(0), LayerId::inner(1), Some(&conn)),
+        "copper_on must be true when same-net track overlaps via annulus"
+    );
+    let via_in1_flash = idx
+        .items
+        .iter()
+        .any(|it| it.item == ticad_geom::ItemRef::Via(0) && !it.hole_only && it.layers.contains(LayerId::inner(1)));
+    let via_in1_hole = idx
+        .items
+        .iter()
+        .any(|it| it.item == ticad_geom::ItemRef::Via(0) && it.hole_only && it.layers.contains(LayerId::inner(1)));
+    assert!(via_in1_flash, "CopperIndex must emit a flash item for Via(0) on In1.Cu");
+    assert!(!via_in1_hole, "CopperIndex must not emit a hole_only item for Via(0) on In1.Cu");
+
+    let vs: Vec<_> = ticad_drc::copper_clearance(b, &idx, &Default::default())
+        .into_iter()
+        .filter(|v| v.layer == Some(LayerId::inner(1)))
+        .collect();
+    assert!(!vs.is_empty(), "DRC must report clearance violation against the flashed annulus on In1.Cu");
+
+    let gbr = ticad_fab::gerber_layer(b, LayerId::inner(1), "in1");
+    assert!(gbr.contains("X10000000Y-10000000D03*"), "Gerber must flash the via annulus on In1.Cu");
+}
+
+#[test]
+fn same_net_zone_on_inner_layer_connects_remove_all_via() {
+    let (_dir, mut e) = new_4layer_board("same_net_zone_via");
+    let via_pos = Point::new(mm_f64(10.0), mm_f64(10.0));
+    let via = make_via(via_pos, UnusedLayers { remove: true, keep_end_layers: false, zone_connections: LayerSet::EMPTY }, "via-gnd");
+    e.apply(vec![
+        Op::Add(Item::Via(via)),
+        Op::SetNet { uuid: "via-gnd".into(), net: "GND".into() },
+    ])
+    .unwrap();
+
+    let gnd_net = e.board().unwrap().net("GND").unwrap();
+    let z = Zone {
+        net: gnd_net,
+        layers: LayerSet::single(LayerId::inner(1)),
+        name: "GND_IN1".into(),
+        priority: 0,
+        outline: vec![vec![
+            Point::new(mm_f64(5.0), mm_f64(5.0)),
+            Point::new(mm_f64(15.0), mm_f64(5.0)),
+            Point::new(mm_f64(15.0), mm_f64(15.0)),
+            Point::new(mm_f64(5.0), mm_f64(15.0)),
+        ]],
+        fills: Default::default(),
+        clearance: mm_f64(0.2),
+        min_thickness: mm_f64(0.1),
+        thermal_gap: mm_f64(0.2),
+        thermal_bridge_width: mm_f64(0.2),
+        keepout: None,
+        pad_connection: ZoneConnection::Full,
+        island_removal: 0,
+        min_island_area: 0.0,
+        filled: false,
+        teardrop: false,
+        smoothing: None,
+        uuid: "zone-gnd".into(),
+    };
+    e.apply(vec![Op::Add(Item::Zone(z))]).unwrap();
+
+    let (fills, _) = ticad_zone::fill_all(e.board().unwrap());
+    e.apply(vec![Op::SetZoneFills { uuid: "zone-gnd".into(), fills: std::sync::Arc::new(fills.into_iter().next().unwrap()) }])
+        .unwrap();
+
+    let b = e.board().unwrap();
+    let probe = P::from(via_pos);
+    let in_fill = b.zones[0].fills.iter().any(|(l, pts)| {
+        let p_pts: Vec<P> = pts.iter().map(|pt| P::from(*pt)).collect();
+        *l == LayerId::inner(1) && pt_in_poly(probe, &p_pts)
+    });
+    assert!(in_fill, "same-net zone fill on In1.Cu must cover the remove_all via (no hole knockout)");
+
+    let idx = ticad_geom::CopperIndex::build(b);
+    let conn = ticad_conn::compute(b, &idx);
+    assert!(
+        ticad_conn::copper_on(b, ticad_geom::ItemRef::Via(0), LayerId::inner(1), Some(&conn)),
+        "copper_on must be true when via sits inside a same-net zone fill"
+    );
+
+    let gbr = ticad_fab::gerber_layer(b, LayerId::inner(1), "in1");
+    assert!(gbr.contains("X10000000Y-10000000D03*"), "Gerber must flash the via annulus when connected to same-net zone");
+}

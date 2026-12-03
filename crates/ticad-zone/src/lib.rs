@@ -624,6 +624,55 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, conn: Option<&tica
             if has_copper {
                 continue;
             }
+            // A same-net via or through-hole pad sitting inside this zone's outline connects to
+            // the zone on layer `l` (fills were stripped before `idx` was built, so `idx` marked
+            // it `hole_only`); do not knock out a hole-clearance ring around it.
+            if same {
+                match it.item {
+                    ItemRef::Via(vi) if poly::contains(&region, P::from(b.vias[vi as usize].pos)) => {
+                        continue;
+                    }
+                    ItemRef::Pad { fp, pad } => {
+                        let p = &b.footprints[fp as usize].pads[pad as usize];
+                        if poly::contains(&region, P::from(p.pos)) {
+                            let prims = if p.padstack.is_per_layer() {
+                                ticad_geom::index::pad_prims(&p.on_layer(l))
+                            } else {
+                                ticad_geom::index::pad_prims(p)
+                            };
+                            let pad_item = ticad_geom::CopperItem {
+                                item: it.item,
+                                net: it.net,
+                                layers: LayerSet::single(l),
+                                prims,
+                                fill: None,
+                                bbox: it.bbox,
+                                hole_only: false,
+                                alt_nets: it.alt_nets.clone(),
+                            };
+                            let pad_them = Subject { item: it.item, net: it.net, prims: &pad_item.prims };
+                            if res.resolve_thermal_subject(b, pad_them, zi, l).connection != ZoneConnection::None {
+                                thermal::add_pad_connection(
+                                    b,
+                                    res,
+                                    zi,
+                                    z,
+                                    l,
+                                    fp,
+                                    pad,
+                                    &pad_item,
+                                    pad_them,
+                                    &mut knock,
+                                    &mut gaps,
+                                    &mut pad_spokes,
+                                );
+                                continue;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
             let hc = res.hole_clearance(b, zs, false, them, true, Some(l)).max(z.clearance) as f64;
             for p in &it.prims {
                 knock.add_prim(p, hc);

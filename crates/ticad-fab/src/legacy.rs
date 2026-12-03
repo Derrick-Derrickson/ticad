@@ -7,7 +7,7 @@ use crate::compose::LayerComposition;
 use crate::framework::{Generator, OutputSink, Registry, Schema, SettingKind, Settings, Snapshot};
 use crate::origin::{resolve_drill_origin, resolve_placement_origin, OutputOrigin};
 use crate::outputs::{render_output, OutputSpec};
-use crate::{excellon_with_origin, layers_gerber, position_csv_with_origin, work_items};
+use crate::{excellon_with_origin, fab_conn, layers_gerber_with_conn, position_csv_with_origin, work_items};
 use serde::Deserialize;
 use ticad_geom::par::{par_items, NoCtx};
 
@@ -55,9 +55,11 @@ impl Generator for GerberGenerator {
         let comp = LayerComposition::from_settings(b, settings)?.compose();
 
         let work = work_items(b);
+        let need_conn = comp.iter().any(|f| f.layers.iter().any(|l| l.is_copper()));
+        let conn = need_conn.then(|| fab_conn(b)).flatten();
         let rendered: Vec<(String, String)> = par_items(&comp, &NoCtx, |_, f, _| {
             let file = format!("{name}-{}.gbr", f.stem);
-            let text = layers_gerber(b, &work, &f.layers, name);
+            let text = layers_gerber_with_conn(b, &work, &f.layers, name, conn.as_ref());
             (file, text)
         })
         .expect("no cancellation");
