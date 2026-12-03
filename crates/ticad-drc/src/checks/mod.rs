@@ -10,6 +10,7 @@ pub mod holes;
 pub mod legacy;
 pub mod silk;
 pub mod track_geometry;
+pub mod validity;
 pub mod via;
 pub mod width;
 
@@ -27,6 +28,7 @@ pub fn register(reg: &mut Registry) {
     legacy::register(reg);
     silk::register(reg);
     track_geometry::register(reg);
+    validity::register(reg);
     via::register(reg);
     width::register(reg);
 }
