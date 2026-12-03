@@ -261,3 +261,9 @@ layer.toggle_pair
 keys.export
 keys.import
 keys.list
+draw.line
+draw.arc
+draw.circle
+draw.rect
+draw.polygon
+draw.bezier

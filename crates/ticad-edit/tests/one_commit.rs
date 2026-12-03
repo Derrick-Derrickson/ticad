@@ -372,6 +372,12 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         "outline.fillet" => Params::new().with("radius", EValue::Length(1_000_000)),
         "outline.chamfer" => Params::new().with("distance", EValue::Length(1_000_000)),
         "outline.dogbone" => Params::new().with("tool_diameter", EValue::Length(1_000_000)),
+        "draw.line" => Params::new().text("layer", "Dwgs.User").text("start", "0,0").text("end", "10,0"),
+        "draw.arc" => Params::new().text("layer", "Dwgs.User").text("start", "0,0").text("mid", "5,5").text("end", "10,0"),
+        "draw.circle" => Params::new().text("layer", "Dwgs.User").text("center", "10,10").with("radius", EValue::Length(5_000_000)),
+        "draw.rect" => Params::new().text("layer", "Dwgs.User").text("start", "0,0").text("end", "20,10"),
+        "draw.polygon" => Params::new().text("layer", "Dwgs.User").text("points", "0,0 10,0 10,10"),
+        "draw.bezier" => Params::new().text("layer", "Dwgs.User").text("start", "0,0").text("ctrl1", "0,10").text("ctrl2", "10,10").text("end", "10,0"),
         "shape.merge" | "shape.subtract" | "shape.intersect" => {
             let r = e.invoke("outline.cutout", Params::new().text("rect", "120,110,125,115"));
             assert!(!r.is_error, "setup outline.cutout: {}", r.text);

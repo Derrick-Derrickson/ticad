@@ -18,6 +18,7 @@ pub mod convert;
 pub mod corner;
 pub mod cutout;
 pub mod defaults;
+pub mod draw;
 pub mod duplicate;
 pub mod edit;
 pub mod flip;
@@ -93,6 +94,7 @@ pub(crate) fn build_registry_with_macro(
     board::register(&mut reg).expect("board command family");
     corner::register(&mut reg).expect("outline corner command family");
     cutout::register(&mut reg).expect("cutout command family");
+    draw::register(&mut reg).expect("draw command family");
     netlist::register(&mut reg).expect("netlist ECO command family");
     annot::register(&mut reg).expect("annotation command family");
     edit::register(&mut reg).expect("edit command family");
