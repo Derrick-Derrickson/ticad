@@ -76,6 +76,7 @@ pub mod shape_boolean;
 pub mod silk;
 pub mod structure;
 pub mod variants;
+pub mod vertex;
 pub use structure::Outline;
 
 

@@ -41,6 +41,7 @@ pub mod stack_thickness;
 pub mod ui;
 pub mod units;
 pub mod variant;
+pub mod vertex;
 pub mod view;
 pub mod zone;
 
@@ -101,6 +102,7 @@ pub(crate) fn build_registry_with_macro(
     area::register(&mut reg).expect("area command family");
     convert::register(&mut reg).expect("convert command family");
     variant::register(&mut reg).expect("variant command family");
+    vertex::register(&mut reg).expect("vertex command family");
     check::register(&mut reg).expect("check command family");
     route::register(&mut reg).expect("route command family");
     route_drag::register(&mut reg).expect("route drag command");

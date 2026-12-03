@@ -383,6 +383,26 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             let z_uuid = e.board().unwrap().zones.iter().next().expect("zone").uuid.clone();
             Params::new().text("layer", "Dwgs.User").text("items", &z_uuid)
         }
+        "vertex.move" => {
+            let z_uuid = e.board().unwrap().zones.iter().next().expect("zone").uuid.clone();
+            Params::new().text("item", &z_uuid).with("index", EValue::Int(0)).text("at", "1,1")
+        }
+        "vertex.add" => {
+            let z_uuid = e.board().unwrap().zones.iter().next().expect("zone").uuid.clone();
+            Params::new().text("item", &z_uuid).with("edge", EValue::Int(0)).text("at", "2,2")
+        }
+        "vertex.delete" => {
+            let z_uuid = e.board().unwrap().zones.iter().next().expect("zone").uuid.clone();
+            Params::new().text("item", &z_uuid).with("index", EValue::Int(0))
+        }
+        "edge.move" => {
+            let z_uuid = e.board().unwrap().zones.iter().next().expect("zone").uuid.clone();
+            Params::new().text("item", &z_uuid).with("edge", EValue::Int(0)).text("delta", "1,0")
+        }
+        "edge.to_arc" => {
+            let z_uuid = e.board().unwrap().zones.iter().next().expect("zone").uuid.clone();
+            Params::new().text("item", &z_uuid).with("edge", EValue::Int(0)).with("height", EValue::Length(1_000_000))
+        }
         "component.explode" => Params::new().text("reference", "U1"),
         "component.absorb" => {
             let g_uuid = e.board().unwrap().graphics.iter().next().expect("board graphic").uuid.clone();
