@@ -50,16 +50,32 @@ fn pad_layers_match(placed: LayerSet, lib: LayerSet) -> bool {
     true
 }
 
+fn canonical_rect(a: Point, b: Point) -> (Point, Point) {
+    (
+        Point { x: a.x.min(b.x), y: a.y.min(b.y) },
+        Point { x: a.x.max(b.x), y: a.y.max(b.y) },
+    )
+}
+
 fn shape_close(a: &Shape, b: &Shape) -> bool {
     match (a, b) {
-        (Shape::Segment { a: a1, b: b1 }, Shape::Segment { a: a2, b: b2 })
-        | (Shape::Rect { a: a1, b: b1 }, Shape::Rect { a: a2, b: b2 }) => {
-            points_close(*a1, *a2) && points_close(*b1, *b2)
+        (Shape::Segment { a: a1, b: b1 }, Shape::Segment { a: a2, b: b2 }) => {
+            (points_close(*a1, *a2) && points_close(*b1, *b2))
+                || (points_close(*a1, *b2) && points_close(*b1, *a2))
+        }
+        (Shape::Rect { a: a1, b: b1 }, Shape::Rect { a: a2, b: b2 }) => {
+            let (min1, max1) = canonical_rect(*a1, *b1);
+            let (min2, max2) = canonical_rect(*a2, *b2);
+            points_close(min1, min2) && points_close(max1, max2)
         }
         (
             Shape::Arc { start: s1, mid: m1, end: e1 },
             Shape::Arc { start: s2, mid: m2, end: e2 },
-        ) => points_close(*s1, *s2) && points_close(*m1, *m2) && points_close(*e1, *e2),
+        ) => {
+            points_close(*m1, *m2)
+                && ((points_close(*s1, *s2) && points_close(*e1, *e2))
+                    || (points_close(*s1, *e2) && points_close(*e1, *s2)))
+        }
         (
             Shape::Circle { center: c1, radius: r1 },
             Shape::Circle { center: c2, radius: r2 },
@@ -68,12 +84,29 @@ fn shape_close(a: &Shape, b: &Shape) -> bool {
     }
 }
 
+fn poly_close(p1: &[Point], p2: &[Point]) -> bool {
+    if p1.len() != p2.len() {
+        return false;
+    }
+    if p1.is_empty() {
+        return true;
+    }
+    let n = p1.len();
+    for start in 0..n {
+        if (0..n).all(|i| points_close(p1[i], p2[(start + i) % n])) {
+            return true;
+        }
+        if (0..n).all(|i| points_close(p1[i], p2[(start + n - i) % n])) {
+            return true;
+        }
+    }
+    false
+}
+
 fn graphic_geom_close(a: &GraphicGeom, b: &GraphicGeom) -> bool {
     match (a, b) {
         (GraphicGeom::Simple(s1), GraphicGeom::Simple(s2)) => shape_close(s1, s2),
-        (GraphicGeom::Poly(p1), GraphicGeom::Poly(p2)) => {
-            p1.len() == p2.len() && p1.iter().zip(p2).all(|(x, y)| points_close(*x, *y))
-        }
+        (GraphicGeom::Poly(p1), GraphicGeom::Poly(p2)) => poly_close(p1, p2),
         (GraphicGeom::Text { .. }, GraphicGeom::Text { .. }) => true,
         _ => false,
     }
@@ -92,9 +125,18 @@ fn pad_shape_matches(a: &PadShape, b: &PadShape) -> bool {
             PadShape::Custom { prims: p1, anchor_circle: a1 },
             PadShape::Custom { prims: p2, anchor_circle: a2 },
         ) => {
-            a1 == a2
-                && p1.len() == p2.len()
-                && p1.iter().zip(p2).all(|(g1, g2)| graphic_matches(g1, g2))
+            if a1 != a2 || p1.len() != p2.len() {
+                return false;
+            }
+            let mut used = vec![false; p2.len()];
+            p1.iter().all(|g1| {
+                if let Some(j) = p2.iter().enumerate().position(|(j, g2)| !used[j] && graphic_matches(g1, g2)) {
+                    used[j] = true;
+                    true
+                } else {
+                    false
+                }
+            })
         }
         _ => a == b,
     }
@@ -104,29 +146,11 @@ fn compare_attrs(placed: &Footprint, lib: &Footprint) -> Option<String> {
     if placed.attrs.mount != lib.attrs.mount {
         return Some("attributes differ (mount type)".into());
     }
-    if placed.attrs.exclude_from_pos_files != lib.attrs.exclude_from_pos_files {
-        return Some("attributes differ (exclude_from_pos_files)".into());
-    }
-    if placed.attrs.exclude_from_bom != lib.attrs.exclude_from_bom {
-        return Some("attributes differ (exclude_from_bom)".into());
-    }
-    if placed.attrs.board_only != lib.attrs.board_only {
-        return Some("attributes differ (board_only)".into());
-    }
-    if placed.attrs.dnp != lib.attrs.dnp {
-        return Some("attributes differ (dnp)".into());
-    }
-    if placed.attrs.allow_missing_courtyard != lib.attrs.allow_missing_courtyard {
-        return Some("attributes differ (allow_missing_courtyard)".into());
-    }
     if placed.attrs.allow_soldermask_bridges != lib.attrs.allow_soldermask_bridges {
         return Some("attributes differ (allow_soldermask_bridges)".into());
     }
     if placed.attrs.unknown != lib.attrs.unknown {
         return Some("attributes differ".into());
-    }
-    if placed.overrides != lib.overrides {
-        return Some("footprint overrides differ".into());
     }
     if placed.mask_paste != lib.mask_paste {
         return Some("footprint mask/paste settings differ".into());
@@ -237,7 +261,17 @@ pub fn compare_footprint(
             lib_gfx.len()
         ));
     }
-    for (idx, (g, lg)) in placed_gfx.iter().zip(&lib_gfx).enumerate() {
+    let mut used = vec![false; lib_gfx.len()];
+    for (idx, g) in placed_gfx.iter().enumerate() {
+        if let Some(j) = lib_gfx
+            .iter()
+            .enumerate()
+            .position(|(j, lg)| !used[j] && graphic_matches(g, lg))
+        {
+            used[j] = true;
+            continue;
+        }
+        let lg = lib_gfx[idx];
         if g.layer != lg.layer {
             return Some(format!("graphic {idx} layer differs"));
         }
@@ -247,9 +281,7 @@ pub fn compare_footprint(
         if g.filled != lg.filled {
             return Some(format!("graphic {idx} fill differs"));
         }
-        if !graphic_geom_close(&g.geom, &lg.geom) {
-            return Some(format!("graphic {idx} geometry differs"));
-        }
+        return Some(format!("graphic {idx} geometry differs"));
     }
 
     if placed.zones.len() != lib.zones.len() {
@@ -433,9 +465,9 @@ mod tests {
     #[test]
     fn bottom_side_rotated_and_net_assigned_footprint_matches_library() {
         let (lib_fp, _) = ticad_model::read::read_footprint_file(LIB_FP).unwrap();
-        // Build a bottom-side footprint by flipping and placing the library source, then assigning nets
-        // and changing text positions/values (the exact KiCad B.Cu convention).
-        let mut board = ticad_model::read::from_sexpr(
+        // Hand-written B.Cu footprint s-expression as KiCad saves it (mirrored in Y, B.* layers,
+        // rotated 135 deg, with nets and modified text positions/values).
+        let board = ticad_model::read::from_sexpr(
             &ticad_sexpr::parse(
                 r#"(kicad_pcb (version 20240108) (generator "pcbnew")
   (layers
@@ -446,26 +478,84 @@ mod tests {
   (net 0 "")
   (net 1 "VCC")
   (net 2 "GND")
+  (footprint "TestLib:R_0603"
+    (layer "B.Cu")
+    (uuid "00000000-0000-0000-0000-000000000501")
+    (at 42 -17.5 135)
+    (attr smd)
+    (property "Reference" "R99" (at 1.5 2.5 135) (layer "B.SilkS") (uuid "00000000-0000-0000-0000-000000000502") (effects (justify mirror)))
+    (property "Value" "10k" (at 0 -2 135) (layer "B.Fab") (uuid "00000000-0000-0000-0000-000000000503") (effects (justify mirror)))
+    (fp_line (start -1.5 0.7) (end 1.5 0.7) (stroke (width 0.12) (type solid)) (layer "B.SilkS") (uuid "00000000-0000-0000-0000-000000000504"))
+    (pad "1" smd rect (at -0.8 0 135) (size 0.9 0.95) (layers "B.Cu" "B.Paste" "B.Mask") (net 1 "VCC") (uuid "00000000-0000-0000-0000-000000000505"))
+    (pad "2" smd rect (at 0.8 0 135) (size 0.9 0.95) (layers "B.Cu" "B.Paste" "B.Mask") (net 2 "GND") (uuid "00000000-0000-0000-0000-000000000506"))
+  )
 )"#,
             )
             .unwrap(),
         )
         .unwrap();
-        let mut placed = lib_fp.clone();
-        flip_footprint_in_place(&mut placed, FlipAxis::TopBottom, &board.layer_pairs);
-        place_footprint_in_place(&mut placed, Point::mm(42.0, -17.5), 135.0);
+        let mut placed = board.footprints[0].clone();
         assert_eq!(placed.layer, LayerId::B_CU);
-        placed.pads[0].net = ticad_model::NetId(1);
-        placed.pads[1].net = ticad_model::NetId(2);
-        placed.reference = "R99".into();
-
         assert_eq!(compare_footprint(&placed, &lib_fp, &board.layer_pairs), None);
 
-        // Mutating a B.Cu pad layer or position is still caught.
+        // Mutating a B.Cu pad position is still caught.
         placed.pads[0].pos.x += 50_000;
         let diff = compare_footprint(&placed, &lib_fp, &board.layer_pairs).unwrap();
         assert!(diff.contains("pad 1 position differs"), "got: {diff}");
-        let _ = &mut board;
+    }
+
+    #[test]
+    fn corpus_footprints_match_real_kicad_library_mod_files() {
+        let pcb = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/boards/pic_programmer/pic_programmer.kicad_pcb");
+        let (board, _) = ticad_model::load(&pcb).unwrap();
+
+        // Real KiCad library .kicad_mod for Jumper:SolderJumper-2_P1.3mm_Open_TrianglePad1.0x1.5mm:
+        // tests B.Cu custom-polygon pads, fp_rect corner order, reordered fp_lines,
+        // board-side clearance override, and exclude_from_pos_files attribute difference.
+        let jumper_mod = r#"(footprint "SolderJumper-2_P1.3mm_Open_TrianglePad1.0x1.5mm"
+	(version 20260206)
+	(generator "pcbnew")
+	(layer "F.Cu")
+	(zone_connect 1)
+	(attr exclude_from_pos_files exclude_from_bom allow_soldermask_bridges)
+	(fp_rect (start -1.225 -0.75) (end 1.225 0.75) (stroke (width 0) (type default)) (fill yes) (layer "F.Mask"))
+	(fp_line (start -1.4 -1) (end 1.4 -1) (stroke (width 0.12) (type solid)) (layer "F.SilkS"))
+	(fp_line (start -1.4 1) (end -1.4 -1) (stroke (width 0.12) (type solid)) (layer "F.SilkS"))
+	(fp_line (start 1.4 -1) (end 1.4 1) (stroke (width 0.12) (type solid)) (layer "F.SilkS"))
+	(fp_line (start 1.4 1) (end -1.4 1) (stroke (width 0.12) (type solid)) (layer "F.SilkS"))
+	(fp_line (start -1.65 -1.25) (end -1.65 1.25) (stroke (width 0.05) (type solid)) (layer "F.CrtYd"))
+	(fp_line (start -1.65 -1.25) (end 1.65 -1.25) (stroke (width 0.05) (type solid)) (layer "F.CrtYd"))
+	(fp_line (start 1.65 1.25) (end -1.65 1.25) (stroke (width 0.05) (type solid)) (layer "F.CrtYd"))
+	(fp_line (start 1.65 1.25) (end 1.65 -1.25) (stroke (width 0.05) (type solid)) (layer "F.CrtYd"))
+	(pad "1" smd custom (at -0.725 0) (size 0.3 0.3) (layers "F.Cu" "F.Mask") (zone_connect 2) (thermal_bridge_angle 45) (options (clearance outline) (anchor rect)) (primitives (gr_poly (pts (xy 1 0) (xy 0.5 0.75) (xy -0.5 0.75) (xy -0.5 -0.75) (xy 0.5 -0.75)) (width 0) (fill yes))))
+	(pad "2" smd custom (at 0.725 0) (size 0.3 0.3) (layers "F.Cu" "F.Mask") (zone_connect 2) (thermal_bridge_angle 45) (options (clearance outline) (anchor rect)) (primitives (gr_poly (pts (xy 0.5 0.75) (xy -0.65 0.75) (xy -0.15 0) (xy -0.65 -0.75) (xy 0.5 -0.75)) (width 0) (fill yes))))
+)"#;
+        let (lib_jp1, _) = ticad_model::read::read_footprint_file(jumper_mod).unwrap();
+        let jp1 = board.footprints.iter().find(|f| f.reference == "JP1").expect("JP1");
+        assert_eq!(compare_footprint(jp1, &lib_jp1, &board.layer_pairs), None);
+
+        // Real KiCad library .kicad_mod for LED_THT:LED_D5.0mm:
+        // tests reordered fp_arc / fp_line / fp_circle graphics on a 180-deg rotated F.Cu footprint.
+        let led_mod = r#"(footprint "LED_D5.0mm"
+	(version 20260206)
+	(generator "kicad-footprint-generator")
+	(layer "F.Cu")
+	(attr through_hole)
+	(fp_line (start -1.29 -1.545) (end -1.29 1.545) (stroke (width 0.12) (type solid)) (layer "F.SilkS"))
+	(fp_arc (start -1.29 -1.54483) (mid 2.071779 -2.880495) (end 4.26 0) (stroke (width 0.12) (type solid)) (layer "F.SilkS"))
+	(fp_arc (start 4.26 0) (mid 2.071779 2.880495) (end -1.29 1.54483) (stroke (width 0.12) (type solid)) (layer "F.SilkS"))
+	(fp_circle (center 1.27 0) (end 3.77 0) (stroke (width 0.12) (type solid)) (fill no) (layer "F.SilkS"))
+	(fp_rect (start -1.94 -3.21) (end 4.49 3.21) (stroke (width 0.05) (type solid)) (fill no) (layer "F.CrtYd"))
+	(fp_line (start -1.23 -1.469694) (end -1.23 1.469694) (stroke (width 0.1) (type solid)) (layer "F.Fab"))
+	(fp_arc (start -1.23 -1.469694) (mid 4.17 0) (end -1.23 1.469694) (stroke (width 0.1) (type solid)) (layer "F.Fab"))
+	(fp_circle (center 1.27 0) (end 3.77 0) (stroke (width 0.1) (type solid)) (fill no) (layer "F.Fab"))
+	(pad "1" thru_hole rect (at 0 0) (size 1.8 1.8) (drill 0.9) (layers "*.Cu" "*.Mask"))
+	(pad "2" thru_hole circle (at 2.54 0) (size 1.8 1.8) (drill 0.9) (layers "*.Cu" "*.Mask"))
+)"#;
+        let (lib_led, _) = ticad_model::read::read_footprint_file(led_mod).unwrap();
+        let d8 = board.footprints.iter().find(|f| f.reference == "D8").expect("D8");
+        assert_eq!(compare_footprint(d8, &lib_led, &board.layer_pairs), None);
     }
 
     #[test]

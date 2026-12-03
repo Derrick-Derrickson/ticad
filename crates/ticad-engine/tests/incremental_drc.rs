@@ -134,6 +134,14 @@ fn wait_online(e: &Engine) -> std::collections::BTreeSet<String> {
     }
 }
 
+/// Excludes batch-only-by-default library checks so online DRC can be compared against batch DRC
+/// regardless of which footprint libraries are installed on the machine.
+fn without_batch_only(keys: std::collections::BTreeSet<String>) -> std::collections::BTreeSet<String> {
+    keys.into_iter()
+        .filter(|k| !k.starts_with("lib_footprint_mismatch|") && !k.starts_with("lib_footprint_issues|"))
+        .collect()
+}
+
 #[test]
 fn online_drc_equals_full_drc_after_random_edits() {
     let (mut e, _dir) = open_copy("pic_programmer");
@@ -145,7 +153,7 @@ fn online_drc_equals_full_drc_after_random_edits() {
         for _ in 0..1 + rng.pick(4) {
             what.push(random_edit(&mut e, &mut rng));
         }
-        let full = e.drc_keys(false).unwrap();
+        let full = without_batch_only(e.drc_keys(false).unwrap());
         let online = wait_online(&e);
         let only_online: Vec<_> = online.difference(&full).take(3).collect();
         let only_full: Vec<_> = full.difference(&online).take(3).collect();
@@ -161,7 +169,7 @@ fn online_drc_is_republished_after_rules_reload_without_a_commit() {
     let _ = random_edit(&mut e, &mut Lcg(11));
     let _ = wait_online(&e);
     let _ = e.reload_rules().unwrap();
-    let full = e.drc_keys(false).unwrap();
+    let full = without_batch_only(e.drc_keys(false).unwrap());
     assert_eq!(wait_online(&e), full);
 }
 

@@ -396,6 +396,15 @@ fn stage1_scenario_three_front_ends_give_identical_board_and_outputs() {
         for leg in LEGS {
             let dir = root.0.join(format!("t{threads}-{leg}"));
             std::fs::create_dir_all(&dir).expect("leg directory");
+            let stage1_pretty = fixture("stage1/lib/Stage1.pretty");
+            std::fs::write(
+                dir.join("fp-lib-table"),
+                format!(
+                    "(fp_lib_table\n  (version 7)\n  (lib (name \"Stage1\")(type \"KiCad\")(uri \"{}\")(options \"\")(descr \"\"))\n)\n",
+                    stage1_pretty.display()
+                ),
+            )
+            .expect("write fp-lib-table");
             let out = Command::new(&exe)
                 .args(["--exact", "stage1_scenario_child", "--nocapture", "--test-threads=1"])
                 .env(LEG_ENV, leg)
