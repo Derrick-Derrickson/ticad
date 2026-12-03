@@ -868,7 +868,10 @@ impl Engine {
         let rn = &conn.ratsnest;
         let mut o = format!("{} unrouted connections\n", rn.len());
         for e in rn.iter().take(limit) {
-            let _ = writeln!(o, "[{}] {} -> {} ({:.2} mm)", b.net_name(e.net), self.anchor_name(b, e.a_item, e.a), self.anchor_name(b, e.b_item, e.b), e.length / 1e6);
+            let a = self.anchor_name(b, e.a_item, e.a);
+            let b_name = self.anchor_name(b, e.b_item, e.b);
+            let (first, second) = if a <= b_name { (a, b_name) } else { (b_name, a) };
+            let _ = writeln!(o, "[{}] {} -> {} ({:.2} mm)", b.net_name(e.net), first, second, e.length / 1e6);
         }
         if rn.len() > limit {
             let _ = writeln!(o, "... {} more", rn.len() - limit);
