@@ -194,6 +194,31 @@ fn step_list_segments_and_hints_follow_uig_058() {
     assert!(!steps.back());
 }
 
+struct TempBoardDir(std::path::PathBuf);
+
+impl TempBoardDir {
+    fn copy_corpus_board(name: &str) -> (Self, std::path::PathBuf) {
+        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "ticad-tool-steps-{name}-{}-{id}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/boards/pic_programmer/pic_programmer.kicad_pcb");
+        let dst = dir.join("pic_programmer.kicad_pcb");
+        std::fs::copy(&src, &dst).unwrap();
+        (Self(dir), dst)
+    }
+}
+
+impl Drop for TempBoardDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 #[test]
 fn tool_back_command_steps_back_active_tool_and_route() {
     let reg = registry();
@@ -228,10 +253,10 @@ fn tool_back_command_steps_back_active_tool_and_route() {
 
     // Without a custom tool handler, tool.back maps onto the active route's undo-step.
     reg.tool_back().clear_handler();
+    let (_tmp, dst) = TempBoardDir::copy_corpus_board("cmd");
     let mut e = Engine::new();
-    let src = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/boards/pic_programmer/pic_programmer.kicad_pcb");
-    e.open(&src).unwrap();
+    e.route_image.enabled = false;
+    e.open(&dst).unwrap();
     let begin = reg.invoke(
         &mut e,
         "route.begin",
@@ -252,11 +277,11 @@ fn tool_back_command_steps_back_active_tool_and_route() {
 #[test]
 fn tool_back_runs_through_handle_with_active_route() {
     let reg = Arc::new(registry());
+    let (_tmp, dst) = TempBoardDir::copy_corpus_board("handle");
     let mut e = Engine::new();
+    e.route_image.enabled = false;
     e.set_dispatch(reg.clone());
-    let src = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/boards/pic_programmer/pic_programmer.kicad_pcb");
-    e.open(&src).unwrap();
+    e.open(&dst).unwrap();
 
     let handle = ticad_engine::handle::EngineHandle::spawn(e);
     let begin = handle.invoke_wait(
@@ -277,4 +302,5 @@ fn tool_back_runs_through_handle_with_active_route() {
     assert_ne!(res.is_error, Some(true), "{res:?}");
     let json = serde_json::to_string(&res).unwrap();
     assert!(json.contains("undid 1 step"), "got: {json}");
+    let _ = handle.close_clean();
 }
