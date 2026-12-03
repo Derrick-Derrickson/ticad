@@ -130,6 +130,8 @@ fn req_ui_220_project_settings_travel_with_design() {
     // Non-trivial content, so equality below is not empty-vs-empty.
     assert_eq!(s.minimums.clearance, Some(0.15));
     assert_eq!(s.ignored_checks, vec!["silk_overlap".to_owned()]);
+    assert_eq!(s.rule_severities.get("clearance").map(String::as_str), Some("error"));
+    assert_eq!(s.rule_severities.get("silk_overlap").map(String::as_str), Some("ignore"));
     assert_eq!(s.net_classes[0].patterns, vec!["GND*".to_owned()]);
     assert_eq!(s.layer_presets.len(), 1);
     assert_eq!(p1.grids(), vec![0.5, 0.25, 0.1]);

@@ -110,6 +110,9 @@ pub(crate) fn anchors(b: &Board, it: ItemRef) -> Vec<Point> {
     }
 }
 
+/// Maximum gap (nm) between two primitives considered connected at a point.
+pub const CONNECTIVITY_EPS_NM: f64 = 0.5;
+
 /// Which contacts of an item a search reports (ARCH_CONN_001).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Dir {
@@ -169,7 +172,7 @@ fn contacts_of(idx: &CopperIndex, i: usize, filter: LayerSet, dir: Dir) -> Vec<(
             }
             // The gap is measured from the lower item, as the forward search does.
             let gap = if forward { idx.gap_items(i as u32, j, l, 1.0) } else { idx.gap_items(j, i as u32, l, 1.0) };
-            if gap <= 0.5 {
+            if gap <= CONNECTIVITY_EPS_NM {
                 out.push((i as u32, j));
             }
         }

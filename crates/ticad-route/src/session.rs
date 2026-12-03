@@ -723,6 +723,40 @@ impl Route {
         self.step_to(&snap.board, idx, to)
     }
 
+    /// Follow `item` (board edge, flex outline, or existing route) at `offset` from `self.head`
+    /// to the projection of `cursor` onto the offset curve, checking every generated segment and
+    /// arc against the design rules.
+    pub fn follow(&mut self, b: &Board, idx: &CopperIndex, item: &str, offset: Nm, cursor: Point) -> Result<Outcome, RouteError> {
+        let pending = crate::walk::Pending::from_route(self);
+        let followed = crate::contour::follow_board(b, &pending, self.head, cursor, item, offset, &self.settings)?;
+        if followed.tracks.is_empty() {
+            return Ok(Outcome::Accepted {
+                head: self.head,
+                reached_pad: self.pad_at(b, self.head),
+            });
+        }
+        let mark = self.pending_len();
+        for tr in followed.tracks {
+            let check = match tr.geom {
+                TrackGeom::Segment { a, b: seg_b } => self.check_segment(b, idx, a, seg_b),
+                TrackGeom::Arc { start, mid, end } => self.check_arc(b, idx, start, mid, end),
+            };
+            if let Err((blocker, furthest)) = check {
+                self.undo(self.pending_len() - mark);
+                return Ok(Outcome::Rejected { blocker, furthest });
+            }
+            let next_head = tr.endpoints().1;
+            self.tracks.push(tr);
+            self.steps.push((false, self.head, self.layer));
+            self.head = next_head;
+        }
+        self.refresh_sizes(b);
+        Ok(Outcome::Accepted {
+            head: self.head,
+            reached_pad: self.pad_at(b, self.head),
+        })
+    }
+
     /// Try to extend the route with a straight segment to `to`.
     pub fn to(&mut self, b: &Board, idx: &CopperIndex, to: Point) -> Outcome {
         if to == self.head {
