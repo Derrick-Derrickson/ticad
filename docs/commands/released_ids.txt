@@ -122,6 +122,10 @@ view.config_save
 view.delete
 view.fill
 view.forward
+view.pan_down
+view.pan_left
+view.pan_right
+view.pan_up
 view.render
 view.restore
 view.save

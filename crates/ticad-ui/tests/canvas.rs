@@ -773,3 +773,177 @@ fn canvas_wheel_zoom_and_middle_pan_record_single_history_entry_each() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// Infrastructure test, no requirement (T2.041: left-drag pan excludes pan button from tool dispatch).
+#[test]
+fn canvas_left_drag_pan_does_not_dispatch_to_tool() {
+    let size = [800u32, 600u32];
+    let mut shell = HeadlessShell::new(None, size).expect("headless shell starts");
+    let (dir, pcb) = make_temp_board("left-drag-pan");
+    setup_board_via_tl(&mut shell, &pcb);
+
+    let reply = shell
+        .shell
+        .state
+        .handle
+        .invoke(
+            "prefs.set",
+            ticad_engine::command::Params::new()
+                .text("path", ticad_edit::view_pan::PREF_PAN_DRAG_BUTTON)
+                .text("value", "left"),
+        )
+        .recv()
+        .expect("prefs.set reply");
+    assert!(!reply.is_error, "prefs.set failed: {}", reply.text);
+
+    let inputs = Arc::new(Mutex::new(Vec::new()));
+    let snap = shell.shell.state.snapshot.clone().expect("snapshot");
+    shell.shell.state.editor.activate_tool(
+        Box::new(OverlayPreviewTool {
+            overlay: Overlay::new(),
+            inputs: inputs.clone(),
+        }),
+        &snap,
+    );
+    shell.render_initial();
+
+    let canvas_rect = shell.regions().canvas.expect("canvas region");
+    let start = canvas_rect.center();
+    let end = start + egui::vec2(50.0, 30.0);
+    let initial_view = shell.shell.state.editor.view.clone();
+    let initial_board = shell
+        .shell
+        .state
+        .snapshot
+        .as_ref()
+        .expect("snapshot")
+        .board
+        .clone();
+    let initial_selection = shell.shell.state.editor.selection.clone();
+
+    shell.step_input(egui::Event::PointerMoved(start), Duration::from_millis(100));
+    inputs.lock().unwrap().clear();
+
+    shell.step_input(
+        egui::Event::PointerButton {
+            pos: start,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(116),
+    );
+    shell.step_input(egui::Event::PointerMoved(end), Duration::from_millis(132));
+    shell.step_input(
+        egui::Event::PointerButton {
+            pos: end,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(148),
+    );
+
+    let panned_view = &shell.shell.state.editor.view;
+    assert_ne!(
+        panned_view.center, initial_view.center,
+        "left drag should pan the view when view.pan_drag_button = left"
+    );
+
+    let recorded = inputs.lock().unwrap();
+    assert!(
+        recorded.is_empty(),
+        "tool must receive no PointerDown/PointerMove/PointerUp during left-drag pan, got: {recorded:?}"
+    );
+    assert_eq!(
+        shell.shell.state.editor.selection, initial_selection,
+        "selection must remain unchanged"
+    );
+    assert_eq!(
+        shell
+            .shell
+            .state
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .board
+            .tracks
+            .len(),
+        initial_board.tracks.len(),
+        "board must remain unchanged"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Infrastructure test, no requirement (T2.041: Shift+wheel pans vertically and records one history entry).
+#[test]
+fn canvas_shift_wheel_pan_records_single_history_entry() {
+    let size = [800u32, 600u32];
+    let mut shell = HeadlessShell::new(None, size).expect("headless shell starts");
+    let (dir, pcb) = make_temp_board("shift-wheel-pan");
+    setup_board_via_tl(&mut shell, &pcb);
+    shell.render_initial();
+
+    let canvas_rect = shell.regions().canvas.expect("canvas region");
+    let anchor_pos = canvas_rect.center();
+    let vh = shell
+        .shell
+        .state
+        .view_handle()
+        .cloned()
+        .expect("view handle wired");
+    let initial_view = shell.shell.state.editor.view.clone();
+
+    shell.step_input(
+        egui::Event::PointerMoved(anchor_pos),
+        Duration::from_millis(100),
+    );
+    for i in 1..=3 {
+        shell.step_input(
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, 24.0),
+                modifiers: egui::Modifiers::SHIFT,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+            },
+            Duration::from_millis(100 + i * 16),
+        );
+    }
+
+    let panned_view = shell.shell.state.editor.view.clone();
+    assert_ne!(
+        panned_view.center, initial_view.center,
+        "Shift+wheel must pan the view"
+    );
+    assert_eq!(
+        panned_view.nm_per_px, initial_view.nm_per_px,
+        "Shift+wheel pan must not change zoom"
+    );
+    assert_eq!(
+        vh.history_len(),
+        1,
+        "Shift+wheel pan burst must remain pending until settled"
+    );
+    assert!(vh.can_back());
+
+    shell
+        .shell
+        .state
+        .send_command("view.back", ticad_engine::command::Params::default());
+    assert_eq!(
+        vh.history_len(),
+        2,
+        "view.back must settle the Shift+wheel burst into one history entry"
+    );
+    assert_eq!(shell.shell.state.editor.view, initial_view);
+
+    shell
+        .shell
+        .state
+        .send_command("view.forward", ticad_engine::command::Params::default());
+    assert_eq!(shell.shell.state.editor.view, panned_view);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
