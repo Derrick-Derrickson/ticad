@@ -582,31 +582,26 @@ impl Engine {
 
     /// Replace the board outline (Edge.Cuts) with a polygon, or a rectangle with corner radius.
     pub fn set_outline(&mut self, shape: Outline) -> R<String> {
-        let numbers = self.s_mut()?.legacy_nets();
+        const OUTLINE_WIDTH_NM: Nm = 50_000;
         let mut ops: Vec<Op> = self.board()?.graphics.iter().filter(|g| g.layer == LayerId::EDGE_CUTS).map(|g| Op::Remove(ItemRef::new(ItemKind::Graphic, g.uuid.clone()))).collect();
         let removed = ops.len();
-        let stroke = || l(vec![at("stroke"), l(vec![at("width"), at("0.05")]), l(vec![at("type"), at("default")])]);
-        let edge = || l(vec![at("layer"), st("Edge.Cuts")]);
-        let line = |a: (f64, f64), b: (f64, f64)| l(vec![at("gr_line"), xy("start", a.0, a.1), xy("end", b.0, b.1), stroke(), edge(), uuid_node()]);
-        let mut new = Vec::new();
-        
+
         let desc = match &shape {
             Outline::Rect { x0, y0, x1, y1, r } => {
                 let (x0, x1, y0, y1) = (x0.min(*x1), x0.max(*x1), y0.min(*y1), y0.max(*y1));
                 let r = r.min((x1 - x0) / 2.0).min((y1 - y0) / 2.0).max(0.0);
                 if r <= 0.0 {
-                    new.push(l(vec![at("gr_rect"), xy("start", x0, y0), xy("end", x1, y1), stroke(), l(vec![at("fill"), at("no")]), edge(), uuid_node()]));
+                    ops.push(crate::graphics::rect_op(LayerId::EDGE_CUTS, (x0, y0), (x1, y1), OUTLINE_WIDTH_NM)?);
                 } else {
                     let k = r * (1.0 - std::f64::consts::FRAC_1_SQRT_2);
-                    new.push(line((x0 + r, y0), (x1 - r, y0)));
-                    new.push(line((x1, y0 + r), (x1, y1 - r)));
-                    new.push(line((x1 - r, y1), (x0 + r, y1)));
-                    new.push(line((x0, y1 - r), (x0, y0 + r)));
-                    let arc = |s: (f64, f64), m: (f64, f64), e: (f64, f64)| l(vec![at("gr_arc"), xy("start", s.0, s.1), xy("mid", m.0, m.1), xy("end", e.0, e.1), stroke(), edge(), uuid_node()]);
-                    new.push(arc((x1 - r, y0), (x1 - k, y0 + k), (x1, y0 + r)));
-                    new.push(arc((x1, y1 - r), (x1 - k, y1 - k), (x1 - r, y1)));
-                    new.push(arc((x0 + r, y1), (x0 + k, y1 - k), (x0, y1 - r)));
-                    new.push(arc((x0, y0 + r), (x0 + k, y0 + k), (x0 + r, y0)));
+                    ops.push(crate::graphics::line_op(LayerId::EDGE_CUTS, (x0 + r, y0), (x1 - r, y0), OUTLINE_WIDTH_NM)?);
+                    ops.push(crate::graphics::line_op(LayerId::EDGE_CUTS, (x1, y0 + r), (x1, y1 - r), OUTLINE_WIDTH_NM)?);
+                    ops.push(crate::graphics::line_op(LayerId::EDGE_CUTS, (x1 - r, y1), (x0 + r, y1), OUTLINE_WIDTH_NM)?);
+                    ops.push(crate::graphics::line_op(LayerId::EDGE_CUTS, (x0, y1 - r), (x0, y0 + r), OUTLINE_WIDTH_NM)?);
+                    ops.push(crate::graphics::arc_op(LayerId::EDGE_CUTS, (x1 - r, y0), (x1 - k, y0 + k), (x1, y0 + r), OUTLINE_WIDTH_NM)?);
+                    ops.push(crate::graphics::arc_op(LayerId::EDGE_CUTS, (x1, y1 - r), (x1 - k, y1 - k), (x1 - r, y1), OUTLINE_WIDTH_NM)?);
+                    ops.push(crate::graphics::arc_op(LayerId::EDGE_CUTS, (x0 + r, y1), (x0 + k, y1 - k), (x0, y1 - r), OUTLINE_WIDTH_NM)?);
+                    ops.push(crate::graphics::arc_op(LayerId::EDGE_CUTS, (x0, y0 + r), (x0 + k, y0 + k), (x0 + r, y0), OUTLINE_WIDTH_NM)?);
                 }
                 format!("{}x{} mm rectangle at {},{}{}", fmt_num(x1 - x0), fmt_num(y1 - y0), fmt_num(x0), fmt_num(y0), if r > 0.0 { format!(", corner radius {}", fmt_num(r)) } else { String::new() })
             }
@@ -615,15 +610,11 @@ impl Engine {
                     return Err(EngineError("an outline polygon needs at least 3 points".into()));
                 }
                 for i in 0..pts.len() {
-                    new.push(line(pts[i], pts[(i + 1) % pts.len()]));
+                    ops.push(crate::graphics::line_op(LayerId::EDGE_CUTS, pts[i], pts[(i + 1) % pts.len()], OUTLINE_WIDTH_NM)?);
                 }
                 format!("{}-sided polygon", pts.len())
             }
         };
-        for n in &new {
-            let item = self.s_mut()?.item_from_node(n, &numbers).ok_or_else(|| EngineError("an outline item did not read back".into()))?;
-            ops.push(Op::Add(item));
-        }
         self.apply(ops)?;
         self.scene = None;
         self.route = None;
