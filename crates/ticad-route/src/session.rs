@@ -7,7 +7,7 @@ use ticad_geom::prim::{gap, ArcC, P};
 use ticad_geom::{CopperIndex, ItemRef, Prim};
 use ticad_model::*;
 
-use crate::settings::{ConflictMode, CornerStyle, Posture, RouteOptions, RouteSettings, ViaChoice, WidthChoice};
+use crate::settings::{ConflictMode, CornerStyle, RouteOptions, RouteSettings, ViaChoice, WidthChoice};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Blocker {
@@ -789,48 +789,4 @@ pub fn board_outline(b: &Board) -> Option<Vec<P>> {
     ticad_drc::board_outline_poly(b)
 }
 
-/// Plan corner waypoints from `head` to `to` according to `corner_style` and `posture`.
-pub(crate) fn plan_waypoints(head: Point, to: Point, corner_style: CornerStyle, posture: Posture) -> Vec<Point> {
-    let dx = to.x - head.x;
-    let dy = to.y - head.y;
-    if dx == 0 && dy == 0 {
-        return Vec::new();
-    }
-    match corner_style {
-        CornerStyle::AnyAngle => vec![to],
-        CornerStyle::Ortho90 | CornerStyle::Arc90 => {
-            if dx == 0 || dy == 0 {
-                vec![to]
-            } else {
-                let corner = match posture {
-                    Posture::StraightFirst => Point::new(head.x, to.y),
-                    Posture::Auto | Posture::DiagonalFirst => Point::new(to.x, head.y),
-                };
-                vec![corner, to]
-            }
-        }
-        CornerStyle::Deg45 | CornerStyle::Arc45 => {
-            let ax = dx.abs();
-            let ay = dy.abs();
-            if ax == 0 || ay == 0 || ax == ay {
-                vec![to]
-            } else {
-                let diag = ax.min(ay);
-                let sx = dx.signum();
-                let sy = dy.signum();
-                let corner = match posture {
-                    Posture::Auto | Posture::DiagonalFirst => Point::new(head.x + sx * diag, head.y + sy * diag),
-                    Posture::StraightFirst => {
-                        let straight = ax.max(ay) - diag;
-                        if ax > ay {
-                            Point::new(head.x + sx * straight, head.y)
-                        } else {
-                            Point::new(head.x, head.y + sy * straight)
-                        }
-                    }
-                };
-                vec![corner, to]
-            }
-        }
-    }
-}
+pub(crate) use crate::corner::plan_waypoints;

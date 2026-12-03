@@ -7,6 +7,7 @@
 
 pub mod arc_corner;
 pub mod auto;
+pub mod corner;
 pub mod drag;
 pub mod finish;
 pub mod line;
