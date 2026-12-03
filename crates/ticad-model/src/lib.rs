@@ -10,6 +10,7 @@ pub mod expr;
 pub mod font;
 pub mod diffpair;
 pub mod drill_info;
+pub mod drc_config;
 pub mod netgroup;
 pub mod ext;
 pub mod fab;

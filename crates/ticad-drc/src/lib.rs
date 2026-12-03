@@ -9,6 +9,7 @@
 
 pub mod check;
 pub mod checks;
+pub mod config;
 pub mod rules;
 pub use ticad_rules::Resolver;
 pub use checks::silk;
@@ -19,6 +20,7 @@ pub use checks::clearance::{
     copper_clearance_with_tile,
 };
 pub use checks::holes::{hole_to_hole, holes};
+pub use config::{DrcConfig, DrcMode, EnableState};
 pub use violation::{describe, fmt_mm_readout, item_uuid, Severity, Violation, ViolationKey, ViolationState};
 pub(crate) use violation::sort_violations_in;
 
@@ -38,6 +40,8 @@ pub struct DrcOptions {
     pub skip_unconnected: bool,
     /// Restrict copper checks to items intersecting this region.
     pub region: Option<Rect>,
+    /// Whether this run is an online (interactive) or batch check.
+    pub mode: DrcMode,
 }
 
 /// Maps `f` over `items` as one task per item through `par_items` (results in item order). The
@@ -130,11 +134,28 @@ pub fn sizes(b: &Board) -> Vec<Violation> {
 /// Runs per-item size, annular ring, drill size, and aspect ratio checks using a prebuilt
 /// [`CopperIndex`].
 pub fn sizes_with_index(b: &Board, idx: &CopperIndex) -> Vec<Violation> {
-    let mut v = checks::width::track_width_in(b, &NoCtx).expect("no cancellation");
-    v.extend(sizes_in(b, &NoCtx).expect("no cancellation"));
-    v.extend(checks::drill::annular_ring_in(b, idx, &NoCtx).expect("no cancellation"));
-    v.extend(checks::drill::drill_size_in(b, &NoCtx).expect("no cancellation"));
-    v.extend(checks::drill::aspect_ratio_in(b, &NoCtx).expect("no cancellation"));
+    sizes_with_index_for_mode(b, idx, DrcMode::Batch)
+}
+
+/// Runs enabled per-item size, annular ring, drill size, and aspect ratio checks for `mode`.
+pub fn sizes_with_index_for_mode(b: &Board, idx: &CopperIndex, mode: DrcMode) -> Vec<Violation> {
+    let cfg = DrcConfig::from_board(b);
+    let mut v = Vec::new();
+    if cfg.is_enabled("track_width", mode) {
+        v.extend(checks::width::track_width_in(b, &NoCtx).expect("no cancellation"));
+    }
+    if cfg.is_enabled("sizes", mode) {
+        v.extend(sizes_in(b, &NoCtx).expect("no cancellation"));
+    }
+    if cfg.is_enabled("annular_width", mode) {
+        v.extend(checks::drill::annular_ring_in(b, idx, &NoCtx).expect("no cancellation"));
+    }
+    if cfg.is_enabled("drill_out_of_range", mode) {
+        v.extend(checks::drill::drill_size_in(b, &NoCtx).expect("no cancellation"));
+    }
+    if cfg.is_enabled("aspect_ratio", mode) {
+        v.extend(checks::drill::aspect_ratio_in(b, &NoCtx).expect("no cancellation"));
+    }
     v
 }
 

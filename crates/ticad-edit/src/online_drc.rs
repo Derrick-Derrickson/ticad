@@ -129,11 +129,16 @@ pub fn check_step(mode: RuleMode, step: &EditStep, snapshot: &Snapshot) -> StepO
     }
 
     let board = &snapshot.board;
+    let cfg = ticad_drc::DrcConfig::from_board(board);
     let idx_arc = snapshot.index();
     let idx: Option<&CopperIndex> = idx_arc.map(|v| &**v);
-    let mut res = Resolver::new(board);
+    let mut res = Resolver::new_for_mode(board, true);
     let max_clear = res.max_clearance(board) + 1_000_000;
-    let edges = edge_prims(board);
+    let edges = if cfg.is_enabled("copper_edge_clearance", ticad_drc::DrcMode::Online) {
+        edge_prims(board)
+    } else {
+        Vec::new()
+    };
     let mut violations = Vec::new();
 
     match step {
@@ -236,6 +241,19 @@ pub fn check_step(mode: RuleMode, step: &EditStep, snapshot: &Snapshot) -> StepO
             );
         }
     }
+
+    let copper_on = cfg.is_enabled("copper_clearance", ticad_drc::DrcMode::Online);
+    violations.retain(|v| {
+        (copper_on || !matches!(v.rule.as_str(), "clearance" | "shorting_items"))
+            && cfg.is_enabled(&v.rule, ticad_drc::DrcMode::Online)
+            && !board.rules.ignored.iter().any(|k| k == &v.rule)
+            && board
+                .rules
+                .rule_severities
+                .get(&v.rule)
+                .and_then(|s| ticad_drc::config::parse_severity(s))
+                != Some(ticad_drc::Severity::Ignore)
+    });
 
     if violations.is_empty() {
         return StepOutcome::Allow;

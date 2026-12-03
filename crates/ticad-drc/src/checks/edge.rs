@@ -119,7 +119,7 @@ pub(crate) fn edge_clearance_in(b: &Board, idx: &CopperIndex, opt: &DrcOptions, 
     }
     // The required clearance is per item (the board-outline cell of its type, else the board
     // minimum); the bounding-box prefilter uses the largest of them.
-    let res = Resolver::new(b);
+    let res = Resolver::new_for_mode(b, opt.mode == crate::DrcMode::Online);
     let reach = res.max_edge_clearance(b);
     // With a zero edge clearance KiCad still flags copper/holes touching or crossing the edge.
     let violates = |g: f64, req: Nm| if req > 0 { g < req as f64 - DRC_EPSILON } else { g <= 0.0 };

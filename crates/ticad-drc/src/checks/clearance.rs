@@ -351,7 +351,7 @@ pub fn copper_clearance_gpu(
     opt: &DrcOptions,
 ) -> Vec<Violation> {
     let tstart = std::time::Instant::now();
-    let mut res = Resolver::new(b);
+    let mut res = Resolver::new_for_mode(b, opt.mode == crate::DrcMode::Online);
     let max_clear = res.max_clearance(b);
     prime(&mut res, b, idx, opt, max_clear);
     let bb = b
@@ -531,7 +531,7 @@ pub fn copper_clearance_gpu_caps(
     bp: &ticad_gpu::CapsuleBroadphase,
     opt: &DrcOptions,
 ) -> Vec<Violation> {
-    let mut res = Resolver::new(b);
+    let mut res = Resolver::new_for_mode(b, opt.mode == crate::DrcMode::Online);
     let max_clear = res.max_clearance(b);
     prime(&mut res, b, idx, opt, max_clear);
     let bb = b
@@ -716,7 +716,7 @@ pub fn copper_clearance_in(
     assert!(tile > 0, "tile size must be positive");
     // The resolver and its priming are one serial stretch (priming uses the pool inside it).
     let (res, max_clear) = one_task(ctx, || {
-        let mut res = Resolver::new(b);
+        let mut res = Resolver::new_for_mode(b, opt.mode == crate::DrcMode::Online);
         let max_clear = res.max_clearance(b);
         prime(&mut res, b, idx, opt, max_clear);
         (res, max_clear)

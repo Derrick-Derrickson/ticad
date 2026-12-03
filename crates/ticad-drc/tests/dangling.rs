@@ -531,6 +531,7 @@ fn skip_unconnected_disables_dangling_checks() {
     let opts = DrcOptions {
         region: None,
         skip_unconnected: true,
+        ..Default::default()
     };
     let v = Registry::default_checks().run(&Ctx::new(&b, &idx, &opts), None);
     assert!(

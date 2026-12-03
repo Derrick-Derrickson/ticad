@@ -566,6 +566,106 @@ fn target_text(t: char) -> &'static str {
     }
 }
 
+/// Updates the `(severity ...)` clause of custom rule `name` in place, preserving comments,
+/// formatting, and other rules. Returns `None` if no rule named `name` is found.
+pub fn set_rule_severity_in_place(src: &str, name: &str, severity: Severity) -> Option<String> {
+    let sev_str = match severity {
+        Severity::Ignore => "ignore",
+        Severity::Warning => "warning",
+        Severity::Error => "error",
+    };
+    let spans = rule_spans(src);
+    let mut matches = Vec::new();
+    for (start, end) in spans {
+        let Ok(expr) = ticad_sexpr::parse(&blank_comments(&src[start..end])) else {
+            continue;
+        };
+        if expr.arg(0).and_then(|a| a.as_str()) == Some(name) {
+            matches.push((start, end));
+        }
+    }
+    if matches.is_empty() {
+        return None;
+    }
+
+    let mut out = String::with_capacity(src.len() + 32);
+    let mut cursor = 0;
+    for (start, end) in matches {
+        out.push_str(&src[cursor..start]);
+        let block = &src[start..end];
+        if let Some((s0, s1)) = find_severity_clause(block) {
+            out.push_str(&block[..s0]);
+            out.push_str(&format!("(severity {sev_str})"));
+            out.push_str(&block[s1..]);
+        } else {
+            let close = block.rfind(')').unwrap_or(block.len());
+            if block[..close].contains('\n') {
+                let line_start = block[..close].rfind('\n').map_or(0, |p| p + 1);
+                if block[line_start..close].trim().is_empty() {
+                    out.push_str(&block[..line_start]);
+                    out.push_str(&format!("\t(severity {sev_str})\n"));
+                    out.push_str(&block[line_start..]);
+                } else {
+                    out.push_str(&block[..close]);
+                    out.push_str(&format!("\n\t(severity {sev_str})\n"));
+                    out.push_str(&block[close..]);
+                }
+            } else {
+                out.push_str(&block[..close]);
+                out.push_str(&format!(" (severity {sev_str})"));
+                out.push_str(&block[close..]);
+            }
+        }
+        cursor = end;
+    }
+    out.push_str(&src[cursor..]);
+    Some(out)
+}
+
+/// Finds the byte range `(start, end)` of the first `(severity ...)` child form inside a `(rule ...)` block.
+fn find_severity_clause(block: &str) -> Option<(usize, usize)> {
+    let b = block.as_bytes();
+    let (mut depth, mut start, mut is_sev, mut i) = (0usize, 0usize, false, 0usize);
+    while i < b.len() {
+        match b[i] {
+            b'"' => {
+                i += 1;
+                while i < b.len() && b[i] != b'"' {
+                    if b[i] == b'\\' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+            }
+            b'#' => {
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            b'(' => {
+                if depth == 1 {
+                    start = i;
+                    let t = block[i + 1..].trim_start();
+                    is_sev = t
+                        .strip_prefix("severity")
+                        .is_some_and(|r| r.is_empty() || r.starts_with(char::is_whitespace) || r.starts_with(')'));
+                }
+                depth += 1;
+            }
+            b')' => {
+                if depth == 2 && is_sev {
+                    return Some((start, i + 1));
+                }
+                depth = depth.saturating_sub(1);
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::{parse_rules, write_rules};

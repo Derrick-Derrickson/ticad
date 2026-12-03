@@ -130,6 +130,7 @@ fn bom(b: &Board, skip: &[&str]) -> String {
         quote: Quote::Needed,
         refs_separator: " ".into(),
         name: None,
+        origin: None,
     };
     render_output(b, "board", &spec).unwrap().1
 }

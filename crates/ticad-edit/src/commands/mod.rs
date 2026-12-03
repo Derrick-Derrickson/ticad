@@ -15,6 +15,7 @@ pub mod annot;
 pub mod board;
 mod bulk_edit;
 pub mod check;
+pub mod check_config;
 pub mod clipboard;
 pub mod component;
 pub mod component_text;
@@ -141,6 +142,7 @@ pub(crate) fn build_registry_with_macro(
     variant::register(&mut reg).expect("variant command family");
     vertex::register(&mut reg).expect("vertex command family");
     check::register(&mut reg).expect("check command family");
+    check_config::register(&mut reg).expect("check config command family");
     route::register(&mut reg).expect("route command family");
     route_drag::register(&mut reg).expect("route drag command");
     route_optimise::register(&mut reg).expect("route optimise command");

@@ -25,6 +25,7 @@ fn spec(kind: Kind, columns: &[(&str, &str)], skip: &[&str]) -> OutputSpec {
         quote: if kind == Kind::Placement { Quote::Never } else { Quote::Needed },
         refs_separator: ",".into(),
         name: None,
+        origin: None,
     }
 }
 

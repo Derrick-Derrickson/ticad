@@ -111,7 +111,13 @@ impl Registry {
 
     /// Runs all enabled checks through `ctx.task`, returning `Err(Cancelled)` if cancelled.
     pub fn run_in(&self, ctx: &Ctx<'_>, scope: Region) -> Result<Vec<Violation>, Cancelled> {
-        let enabled: Vec<&dyn Check> = self.checks.iter().map(|c| c.as_ref()).filter(|c| c.enabled(ctx)).collect();
+        let cfg = crate::config::DrcConfig::from_board(ctx.board);
+        let enabled: Vec<&dyn Check> = self
+            .checks
+            .iter()
+            .map(|c| c.as_ref())
+            .filter(|c| c.enabled(ctx) && cfg.is_enabled(c.id(), ctx.options.mode))
+            .collect();
         let parts: Vec<Vec<Violation>> = if ctx.task.scheduled() {
             let mut out = Vec::with_capacity(enabled.len());
             for check in enabled {
@@ -125,8 +131,7 @@ impl Registry {
 
         let mut out = one_task(ctx.task, move || {
             let mut out: Vec<Violation> = parts.into_iter().flatten().collect();
-            // Kinds the project sets to "ignore" are never reported (KiCad rule_severities).
-            out.retain(|v| !ctx.board.rules.ignored.iter().any(|k| k == v.kind));
+            crate::config::filter_and_stamp(ctx.board, ctx.options.mode, &mut out);
             if let Some(region) = scope {
                 out.retain(|v| region.contains(v.pos));
             }

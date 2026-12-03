@@ -11,7 +11,9 @@ board.outline
 board.save
 board.save_template
 check.drc
+check.enable
 check.integrity
+check.severity
 checkpoint.diff
 checkpoint.restore
 checkpoint.save

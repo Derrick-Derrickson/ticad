@@ -261,6 +261,7 @@ fn run_clearance_check(b: &Board) -> Vec<Violation> {
     let opts = DrcOptions {
         skip_unconnected: true,
         region: None,
+        ..Default::default()
     };
     let reg = Registry::default_checks();
     let cpu = reg.run(&Ctx::new(b, &idx, &opts), None);

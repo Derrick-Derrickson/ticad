@@ -72,10 +72,20 @@ pub fn push(b: &Board, pending: &[Track], pending_vias: &[Via], seg: &Track, max
     let mut nets: Vec<NetId> = Vec::new();
     let (mut lines, mut vias_moved) = (0, 0);
     let mut area = ticad_model::geom::track_bbox(seg);
+    let copper_on = ticad_drc::DrcConfig::from_board(&work)
+        .is_enabled("copper_clearance", ticad_drc::DrcMode::Online);
     for _ in 0..max_lines * 3 + 3 {
-        let idx = CopperIndex::build(&work);
-        let opt = ticad_drc::DrcOptions { region: Some(area.inflate(1_000_000)), skip_unconnected: true };
-        let viol = ticad_drc::copper_clearance(&work, &idx, &opt);
+        let viol = if copper_on {
+            let idx = CopperIndex::build(&work);
+            let opt = ticad_drc::DrcOptions {
+                region: Some(area.inflate(1_000_000)),
+                skip_unconnected: true,
+                mode: ticad_drc::DrcMode::Online,
+            };
+            ticad_drc::copper_clearance(&work, &idx, &opt)
+        } else {
+            Vec::new()
+        };
         let uuid_of = |it: ItemRef| match it {
             ItemRef::Track(i) => Some(work.tracks[i as usize].uuid.as_str()),
             ItemRef::Via(i) => Some(work.vias[i as usize].uuid.as_str()),

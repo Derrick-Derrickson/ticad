@@ -3731,6 +3731,8 @@ name = "ticad-drc"
 version = "0.2.0"
 dependencies = [
  "rayon",
+ "serde",
+ "serde_json",
  "ticad-conn",
  "ticad-geom",
  "ticad-gpu",
