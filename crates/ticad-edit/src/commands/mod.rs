@@ -12,6 +12,7 @@ pub mod annot;
 pub mod board;
 pub mod check;
 pub mod clipboard;
+pub mod corner;
 pub mod cutout;
 pub mod edit;
 pub mod group;
@@ -64,6 +65,7 @@ pub fn registry_from_environment() -> Registry {
 pub(crate) fn build_registry(plugins: &Arc<script::PluginState>, project: Option<&Path>) -> Registry {
     let mut reg = Registry::new();
     board::register(&mut reg).expect("board command family");
+    corner::register(&mut reg).expect("outline corner command family");
     cutout::register(&mut reg).expect("cutout command family");
     netlist::register(&mut reg).expect("netlist ECO command family");
     annot::register(&mut reg).expect("annotation command family");

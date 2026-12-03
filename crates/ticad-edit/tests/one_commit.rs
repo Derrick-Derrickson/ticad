@@ -327,6 +327,9 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         "dimension.centre_mark" => Params::new().text("centre", "U3.1"),
         "outline.cutout" => Params::new().text("rect", "120,110,125,115"),
         "outline.slot" => Params::new().text("start", "120,118").text("end", "126,118").with("width", EValue::Length(1_500_000)).text("plating", "unplated"),
+        "outline.fillet" => Params::new().with("radius", EValue::Length(1_000_000)),
+        "outline.chamfer" => Params::new().with("distance", EValue::Length(1_000_000)),
+        "outline.dogbone" => Params::new().with("tool_diameter", EValue::Length(1_000_000)),
         _ => Params::new(),
     }
 }
