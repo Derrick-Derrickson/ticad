@@ -104,11 +104,6 @@ fn use_pair_cmd(e: &mut Engine, p: &Params) -> Reply {
     Reply::text(format!("active layer_pair={name} ({la_name} <-> {lb_name})"))
 }
 
-fn layer_change_cmd(e: &mut Engine, p: &Params) -> Reply {
-    e.route_layer_change(opt(p, "layer"))
-        .unwrap_or_else(|err| Reply::error(err.0))
-}
-
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let mut via_type = CommandSpec::new("route.via_type", "Route via type");
     via_type.description = "Choose, step through (next or previous), revert to auto, or report the active via type from the rule-permitted types.".into();
@@ -146,17 +141,6 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     use_pair.params = vec![ParamSpec::required("name", ParamType::Text)
         .doc("Name of the layer pair to activate, or \"none\" to clear.")];
     r.register(use_pair, Box::new(use_pair_cmd))?;
-
-    let mut layer_change = CommandSpec::new("route.layer_change", "Change route layer");
-    layer_change.description = "Insert a rule-compliant via of a permitted type at the route head and continue on the target layer, or toggle the active layer pair when layer is omitted.".into();
-    layer_change.keywords = vec!["route".into(), "layer".into(), "change".into(), "via".into(), "toggle".into()];
-    layer_change.menu = Some("Route/Change layer".into());
-    layer_change.mcp_name = Some("route_layer_change".into());
-    layer_change.aliases = vec!["route_layer_change".into()];
-    layer_change.example = Some("route.layer_change B.Cu".into());
-    layer_change.params = vec![ParamSpec::optional_keep("layer", ParamType::Text)
-        .doc("Target copper layer name, or omit to toggle between the active layer pair.")];
-    r.register(layer_change, Box::new(layer_change_cmd))?;
 
     Ok(())
 }

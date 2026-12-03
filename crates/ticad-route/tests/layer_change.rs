@@ -91,12 +91,26 @@ fn req_rte_020_layer_change_inserts_compliant_via_and_route_continues_on_target_
     )
     .unwrap();
     let rej = change_layer(&mut r2, &snap.board, snap.index().unwrap(), LayerId::B_CU);
-    match rej {
+    let furthest = match rej {
         Outcome::Rejected { furthest, .. } => {
             assert_ne!(furthest, r2.head, "expected nearest legal point distinct from colliding head");
+            furthest
         }
         Outcome::Accepted { .. } => panic!("expected clearance rejection for via too close to OTHER track"),
-    }
+    };
+    let mut r3 = Route::begin_on(
+        snap.clone(),
+        Start::Point { at: furthest, layer: LayerId::F_CU, net: Some("SIG") },
+        None,
+        None,
+        RouteSettings::default(),
+    )
+    .unwrap();
+    assert!(
+        matches!(change_layer(&mut r3, &snap.board, snap.index().unwrap(), LayerId::B_CU), Outcome::Accepted { .. }),
+        "expected layer change at reported nearest legal point {furthest:?} to be accepted"
+    );
+    assert_eq!(r3.layer, LayerId::B_CU);
 }
 
 // req: REQ_RTE_019

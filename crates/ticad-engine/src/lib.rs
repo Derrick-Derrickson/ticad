@@ -2815,17 +2815,7 @@ impl Engine {
         self.route_reply(format!("SHOVED ({push_note}ripped and re-routed instead): ripped {} track(s) of [{}], re-routed with {} item(s); head {} on {}", removed.len(), names.join(", "), n_rep, head, lyr), false)
     }
 
-    pub fn route_via(&mut self, layer: &str) -> R<Reply> {
-        let l = self.layer(layer)?;
-        let ix = self.item_index()?;
-        let idx = ix.copper();
-        let s = self.session.as_ref().unwrap();
-        let r = self.route.as_mut().ok_or_else(|| EngineError("no active route".into()))?;
-        let out = r.via(&s.board, idx, l);
-        self.outcome_reply(out)
-    }
-
-    pub fn route_layer_change(&mut self, layer: Option<&str>) -> R<Reply> {
+    pub fn route_via(&mut self, layer: Option<&str>) -> R<Reply> {
         let explicit = layer.map(str::trim).filter(|s| !s.is_empty());
         let l = match explicit {
             Some(name) => Some(self.layer(name)?),

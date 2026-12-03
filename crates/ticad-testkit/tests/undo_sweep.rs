@@ -71,7 +71,6 @@ const NOT_EXERCISED: &[(&str, &str)] = &[
     ("route.auto", "needs an active route, or the pad R12.1 which neither board has"),
     ("route.commit", "needs a route with segments, or an active route"),
     ("route.follow", "needs an active route, which the sweep does not start (route.begin is not swept)"),
-    ("route.layer_change", "needs an active route, which the sweep does not start (route.begin is not swept)"),
     ("route.pick", "needs a route with variants"),
     ("route.undo", "needs an active route, which the sweep does not start (route.begin is not swept)"),
     ("route.shove", "needs an active route, which the sweep does not start (route.begin is not swept)"),

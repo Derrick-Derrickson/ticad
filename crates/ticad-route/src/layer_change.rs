@@ -109,6 +109,7 @@ pub(crate) fn via_legal_at(
     route: &Route,
     b: &Board,
     idx: &CopperIndex,
+    holes: &[(ItemRef, P, P, f64)],
     pos: Point,
     pad: &Padstack,
     via_layers: &[LayerId],
@@ -119,7 +120,7 @@ pub(crate) fn via_legal_at(
     }
     let min_h2h = b.rules.min_hole_to_hole as f64;
     let hp = P::from(pos);
-    for (it, a, c, r) in ticad_drc::holes(b) {
+    for &(it, a, c, r) in holes {
         let d = ticad_geom::prim::pt_seg(hp, a, c) - r - pad.drill as f64 / 2.0;
         if d < min_h2h - ticad_drc::DRC_EPSILON && d > -(r + pad.drill as f64) {
             let same = match it {
@@ -151,9 +152,10 @@ pub(crate) fn nearest_legal_via_point(
     via_layers: &[LayerId],
 ) -> Point {
     let head = route.head;
+    let holes = ticad_drc::holes(b);
     let mut best: Option<(i128, Point)> = None;
     let consider = |best: &mut Option<(i128, Point)>, p: Point| {
-        if via_legal_at(route, b, idx, p, pad, via_layers) {
+        if via_legal_at(route, b, idx, &holes, p, pad, via_layers) {
             let dx = (p.x - head.x) as i128;
             let dy = (p.y - head.y) as i128;
             let d2 = dx * dx + dy * dy;
