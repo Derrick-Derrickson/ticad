@@ -34,6 +34,7 @@ pub struct Profile {
     pub layout: LayoutProfile,
     pub keymap_preset: String,
     pub bindings: Vec<(Context, KeySequence, String)>,
+    pub unbinds: Vec<(Context, KeySequence)>,
     pub ui_theme: ThemePreference,
     pub canvas_theme: String,
 }
@@ -46,12 +47,20 @@ struct BindingToml {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+struct UnbindToml {
+    context: String,
+    sequence: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct ProfileToml {
     name: String,
     layout: LayoutProfile,
     keymap_preset: String,
     #[serde(default)]
     bindings: Vec<BindingToml>,
+    #[serde(default)]
+    unbinds: Vec<UnbindToml>,
     ui_theme: String,
     canvas_theme: String,
 }
@@ -67,11 +76,20 @@ impl Profile {
                 command: cmd.clone(),
             })
             .collect();
+        let unbinds = self
+            .unbinds
+            .iter()
+            .map(|(ctx, seq)| UnbindToml {
+                context: ctx.to_string(),
+                sequence: seq.to_string(),
+            })
+            .collect();
         ProfileToml {
             name: self.name.clone(),
             layout: self.layout.clone(),
             keymap_preset: self.keymap_preset.clone(),
             bindings,
+            unbinds,
             ui_theme: self.ui_theme.as_str().to_owned(),
             canvas_theme: self.canvas_theme.clone(),
         }
@@ -92,11 +110,20 @@ impl Profile {
                 .map_err(|e| format!("invalid key sequence '{}' in profile '{name}': {e}", b.sequence))?;
             bindings.push((ctx, seq, b.command));
         }
+        let mut unbinds = Vec::with_capacity(t.unbinds.len());
+        for u in t.unbinds {
+            let ctx = Context::parse(&u.context)
+                .map_err(|e| format!("unknown keymap context '{}' in profile '{name}': {e}", u.context))?;
+            let seq = KeySequence::parse(&u.sequence)
+                .map_err(|e| format!("invalid key sequence '{}' in profile '{name}': {e}", u.sequence))?;
+            unbinds.push((ctx, seq));
+        }
         Ok(Self {
             name,
             layout: t.layout,
             keymap_preset: t.keymap_preset,
             bindings,
+            unbinds,
             ui_theme,
             canvas_theme: t.canvas_theme,
         })
@@ -104,10 +131,14 @@ impl Profile {
 }
 
 /// In-memory store of named preference profiles.
+///
+/// Follow-up: saved profiles currently live in memory and persist across runs only via
+/// `prefs.export` / `prefs.import` rather than automatic disk storage.
 #[derive(Clone, Debug)]
 pub struct ProfileStore {
     profiles: BTreeMap<String, Profile>,
     active: Option<String>,
+    preset_bases: BTreeMap<String, Vec<(Context, KeySequence, String)>>,
 }
 
 impl Default for ProfileStore {
@@ -128,6 +159,7 @@ impl ProfileStore {
         let mut store = Self {
             profiles: BTreeMap::new(),
             active: Some("default".into()),
+            preset_bases: BTreeMap::new(),
         };
         let _ = store.define(Profile {
             name: "default".into(),
@@ -141,6 +173,7 @@ impl ProfileStore {
                 ("Ctrl+Z", "edit.undo"),
                 ("Ctrl+Y", "edit.redo"),
             ]),
+            unbinds: Vec::new(),
             ui_theme: ThemePreference::System,
             canvas_theme: "standard-dark".into(),
         });
@@ -152,13 +185,15 @@ impl ProfileStore {
             },
             keymap_preset: "ticad".into(),
             bindings: builtin_bindings(&[
-                ("X", "route.begin"),
-                ("B", "route.via"),
-                ("S", "route.shove"),
-                ("F", "route.finish"),
+                ("X", "route.abort"),
+                ("C", "route.commit"),
+                ("B", "route.via B.Cu"),
+                ("S", "route.optimise"),
+                ("Ctrl+Shift+F", "route.finish"),
                 ("G", "grid.next"),
                 ("A", "snap.angle_cycle"),
             ]),
+            unbinds: Vec::new(),
             ui_theme: ThemePreference::Dark,
             canvas_theme: "standard-dark".into(),
         });
@@ -173,9 +208,10 @@ impl ProfileStore {
                 ("I", "board.info"),
                 ("D", "check.drc"),
                 ("M", "inspect.distance"),
-                ("F", "view.fill"),
+                ("F", "view.fill track outline"),
                 ("U", "view.toggle_units"),
             ]),
+            unbinds: Vec::new(),
             ui_theme: ThemePreference::Light,
             canvas_theme: "standard-light".into(),
         });
@@ -257,11 +293,33 @@ impl ProfileStoreHandle {
         workspace.apply_layout(&profile.layout.preset, &profile.layout.panels);
         {
             let mut km = keymap.lock();
-            let base: Vec<(Context, KeySequence, String)> = km
+            let cur_preset = km.preset_name().to_owned();
+            let cur_base: Vec<(Context, KeySequence, String)> = km
                 .preset_bindings()
                 .map(|(ctx, seq, cmd)| (ctx, seq, cmd.to_owned()))
                 .collect();
+            let base = {
+                let mut store = self.0.lock().unwrap();
+                if !cur_base.is_empty() {
+                    store.preset_bases.entry(cur_preset.clone()).or_insert_with(|| cur_base.clone());
+                    if cur_preset == "custom" && profile.keymap_preset == "ticad" {
+                        store.preset_bases.entry("ticad".into()).or_insert_with(|| cur_base.clone());
+                    }
+                }
+                if profile.keymap_preset == cur_preset {
+                    cur_base
+                } else if let Some(cached) = store.preset_bases.get(&profile.keymap_preset) {
+                    cached.clone()
+                } else if cur_preset == "custom" && profile.keymap_preset == "ticad" {
+                    cur_base
+                } else {
+                    Vec::new()
+                }
+            };
             let mut next = Keymap::with_preset(profile.keymap_preset.clone(), base);
+            for (ctx, seq) in &profile.unbinds {
+                next.unbind(*ctx, *seq);
+            }
             for (ctx, seq, cmd) in &profile.bindings {
                 let _ = next.rebind(*ctx, *seq, cmd.clone());
             }
@@ -286,14 +344,15 @@ impl ProfileStoreHandle {
         if name.is_empty() {
             return Err("profile.save: profile name must not be empty".into());
         }
-        let (keymap_preset, bindings) = {
+        let (keymap_preset, bindings, unbinds) = {
             let km = keymap.lock();
             let preset = km.preset_name().to_owned();
             let bindings = km
                 .override_bindings()
                 .map(|(ctx, seq, cmd)| (ctx, seq, cmd.to_owned()))
                 .collect();
-            (preset, bindings)
+            let unbinds = km.override_unbinds().collect();
+            (preset, bindings, unbinds)
         };
         let profile = Profile {
             name: name.to_owned(),
@@ -303,6 +362,7 @@ impl ProfileStoreHandle {
             },
             keymap_preset,
             bindings,
+            unbinds,
             ui_theme: theme.get(),
             canvas_theme: appearance.theme_name(),
         };

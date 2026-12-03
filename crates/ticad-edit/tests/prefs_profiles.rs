@@ -308,6 +308,7 @@ fn req_ui_219_switch_profile_at_run_time() {
             KeySequence::parse("W").unwrap(),
             "route.auto".into(),
         )],
+        unbinds: Vec::new(),
         ui_theme: ThemePreference::Dark,
         canvas_theme: "standard-dark".into(),
     };
@@ -327,6 +328,7 @@ fn req_ui_219_switch_profile_at_run_time() {
             KeySequence::parse("I").unwrap(),
             "board.info".into(),
         )],
+        unbinds: Vec::new(),
         ui_theme: ThemePreference::Light,
         canvas_theme: "standard-light".into(),
     };
@@ -427,7 +429,7 @@ fn profile_switch_default_preserves_layer_hotkeys_and_builtin_shortcuts() {
         );
         assert_eq!(
             km.resolve(KeyEvent::char('x'), Context::Canvas),
-            Resolve::Command("route.begin")
+            Resolve::Command("route.abort")
         );
     }
 
@@ -485,4 +487,127 @@ fn profile_save_captures_and_restores_current_state() {
             Resolve::Command("layer.set F.Cu")
         );
     }
+}
+
+#[test]
+fn builtin_profile_bindings_are_valid_and_safe() {
+    let reg = ticad_edit::commands::registry();
+    let units = reg.units().get();
+    for name in ["default", "routing", "review"] {
+        let profile = reg
+            .profiles()
+            .get(name)
+            .unwrap_or_else(|| panic!("missing built-in profile '{name}'"));
+        assert!(!profile.bindings.is_empty(), "profile '{name}' should define bindings");
+        for (_ctx, seq, cmd_line) in &profile.bindings {
+            let parsed = ticad_edit::tl::parse_line(&reg, cmd_line)
+                .unwrap_or_else(|e| panic!("profile '{name}' binding '{cmd_line}' failed to parse: {e}"))
+                .unwrap_or_else(|| panic!("profile '{name}' binding '{cmd_line}' is not a known command"));
+            let spec = reg
+                .get(&parsed.0)
+                .unwrap_or_else(|| panic!("profile '{name}' command '{}' missing from registry", parsed.0));
+            ticad_edit::params::bind(&spec.id, &spec.params, &parsed.1, &units).unwrap_or_else(|e| {
+                panic!("profile '{name}' binding '{cmd_line}' failed parameter binding: {e}")
+            });
+            if spec.id == "route.finish" {
+                let has_modifier = seq.strokes().iter().any(|p| {
+                    p.modifiers.ctrl || p.modifiers.alt || p.modifiers.meta
+                });
+                assert!(
+                    has_modifier,
+                    "profile '{name}' must not bind bare unmodified key '{seq}' to route.finish"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn profile_save_preserves_preset_unbinds() {
+    let reg = ticad_edit::commands::registry();
+    let mut engine = Engine::new();
+
+    {
+        let km_h = reg.keymap();
+        let mut km = km_h.lock();
+        assert!(km.unbind(Context::Canvas, KeySequence::parse("PageUp").unwrap()));
+    }
+
+    let r_save = reg.invoke(&mut engine, "profile.save", Params::new().text("name", "no-pageup"));
+    assert!(!r_save.is_error, "profile.save failed: {}", r_save.text);
+
+    // Switch to default (which keeps PageUp bound), then back to no-pageup.
+    let r_def = reg.invoke(&mut engine, "profile.switch", Params::new().text("name", "default"));
+    assert!(!r_def.is_error);
+    assert_eq!(
+        reg.keymap().lock().resolve(KeyEvent::new(Key::PageUp, Modifiers::NONE), Context::Canvas),
+        Resolve::Command("layer.set F.Cu")
+    );
+
+    let r_back = reg.invoke(&mut engine, "profile.switch", Params::new().text("name", "no-pageup"));
+    assert!(!r_back.is_error);
+    assert_eq!(
+        reg.keymap().lock().resolve(KeyEvent::new(Key::PageUp, Modifiers::NONE), Context::Canvas),
+        Resolve::Nothing,
+        "unbound preset key must stay unbound after restoring saved profile"
+    );
+}
+
+#[test]
+fn profile_switch_different_preset_does_not_relabel_old_preset_bindings() {
+    let reg = ticad_edit::commands::registry();
+    let mut engine = Engine::new();
+
+    // First activate default ("ticad" preset, which has PageUp -> layer.set F.Cu).
+    let r_def = reg.invoke(&mut engine, "profile.switch", Params::new().text("name", "default"));
+    assert!(!r_def.is_error);
+
+    // Define and switch to a profile with a different keymap_preset.
+    reg.profiles()
+        .define(Profile {
+            name: "other-preset-profile".into(),
+            layout: LayoutProfile {
+                preset: "default".into(),
+                panels: BTreeMap::new(),
+            },
+            keymap_preset: "custom-other".into(),
+            bindings: vec![(
+                Context::Canvas,
+                KeySequence::parse("W").unwrap(),
+                "board.info".into(),
+            )],
+            unbinds: Vec::new(),
+            ui_theme: ThemePreference::Dark,
+            canvas_theme: "standard-dark".into(),
+        })
+        .unwrap();
+
+    let r_other = reg.invoke(
+        &mut engine,
+        "profile.switch",
+        Params::new().text("name", "other-preset-profile"),
+    );
+    assert!(!r_other.is_error);
+    {
+        let km_h = reg.keymap();
+        let mut km = km_h.lock();
+        assert_eq!(km.preset_name(), "custom-other");
+        assert_eq!(
+            km.resolve(KeyEvent::new(Key::PageUp, Modifiers::NONE), Context::Canvas),
+            Resolve::Nothing,
+            "switching to a different keymap_preset must not inherit the previous preset's bindings"
+        );
+        assert_eq!(
+            km.resolve(KeyEvent::char('w'), Context::Canvas),
+            Resolve::Command("board.info")
+        );
+    }
+
+    // Switching back to "default" restores "ticad" preset bindings.
+    let r_back = reg.invoke(&mut engine, "profile.switch", Params::new().text("name", "default"));
+    assert!(!r_back.is_error);
+    assert_eq!(
+        reg.keymap().lock().resolve(KeyEvent::new(Key::PageUp, Modifiers::NONE), Context::Canvas),
+        Resolve::Command("layer.set F.Cu")
+    );
 }

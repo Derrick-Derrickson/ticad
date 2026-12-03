@@ -402,6 +402,7 @@ fn commands_query_make_no_commit() {
             },
             keymap_preset: "ticad".into(),
             bindings: Vec::new(),
+            unbinds: Vec::new(),
             ui_theme: ticad_edit::theme::ThemePreference::Dark,
             canvas_theme: "standard-dark".into(),
         })

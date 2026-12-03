@@ -725,6 +725,11 @@ impl Keymap {
         self.overrides_bind.iter().map(|((ctx, seq), cmd)| (*ctx, *seq, cmd.as_str()))
     }
 
+    /// Iterate over all user unbind overrides `(context, sequence)` in deterministic order.
+    pub fn override_unbinds(&self) -> impl Iterator<Item = (Context, KeySequence)> + '_ {
+        self.overrides_unbind.iter().copied()
+    }
+
     /// Look up the command bound to `(ctx, seq)` in the effective map.
     pub fn get_effective(&self, ctx: Context, seq: KeySequence) -> Option<&str> {
         self.effective.get(&(ctx, seq)).map(String::as_str)
