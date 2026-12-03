@@ -169,6 +169,7 @@ edit.unlock
 setup.get
 setup.origin
 setup.set
+setup.sizes
 grid.add
 grid.edit
 grid.fast1
@@ -210,3 +211,6 @@ inspect.report
 inspect.report_copy
 layer.move_content
 layer.swap_content
+shape.merge
+shape.subtract
+shape.intersect

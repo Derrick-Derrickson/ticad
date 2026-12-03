@@ -562,6 +562,10 @@ pub struct Board {
     pub dimensions: Store<crate::annot::Dimension>,
     /// Default text and arrow styles for new dimensions (T1.118); a design setting.
     pub dim_defaults: crate::annot::DimStyle,
+    /// Predefined track widths, via sizes and differential-pair dimensions (REQ_BRD_072).
+    pub sizes: crate::defaults::PredefinedSizes,
+    /// Per-layer-class defaults for new text and graphics (REQ_BRD_073).
+    pub text_graphic_defaults: crate::defaults::TextGraphicDefaults,
     /// Leaders: an arrow to a board object with callout text (REQ_BRD_226, REQ_OUT_111).
     pub leaders: Store<crate::annot::Leader>,
     pub tables: Store<crate::annot::Table>,

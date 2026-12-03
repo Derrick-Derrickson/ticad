@@ -35,6 +35,7 @@ use ticad_model::padstack::{
     TestPointKind,
 };
 use ticad_model::pinpair::{PadKey, PinPair};
+use ticad_model::defaults::{DiffPairSize, LayerClassDefaults, PredefinedSizes, TextGraphicDefaults, ViaSize};
 use ticad_model::diffpair::{DiffPair, PairSource};
 use ticad_model::reflect::Value;
 use ticad_model::region::{BendLine, BoardRegion, RegionKind};
@@ -789,6 +790,8 @@ impl Codec for BoardPart {
             BoardPart::LayerPairs(p) => { enc.u8(4); p.encode(enc); }
             BoardPart::Origins(o) => { enc.u8(5); o.encode(enc); }
             BoardPart::Grids(g) => { enc.u8(6); g.encode(enc); }
+            BoardPart::Sizes(s) => { enc.u8(7); s.encode(enc); }
+            BoardPart::TextGraphicDefaults(d) => { enc.u8(8); d.encode(enc); }
         }
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
@@ -800,6 +803,8 @@ impl Codec for BoardPart {
             4 => Ok(BoardPart::LayerPairs(LayerPairs::decode(dec)?)),
             5 => Ok(BoardPart::Origins(Origins::decode(dec)?)),
             6 => Ok(BoardPart::Grids(GridList::decode(dec)?)),
+            7 => Ok(BoardPart::Sizes(PredefinedSizes::decode(dec)?)),
+            8 => Ok(BoardPart::TextGraphicDefaults(TextGraphicDefaults::decode(dec)?)),
             v => Err(err(format!("invalid BoardPart tag {v}"))),
         }
     }
@@ -3003,6 +3008,83 @@ impl Codec for GridList {
             overrides_enabled,
             fast1,
             fast2,
+        })
+    }
+}
+
+impl Codec for ViaSize {
+    fn encode(&self, enc: &mut Encoder) {
+        self.diameter.encode(enc);
+        self.drill.encode(enc);
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        Ok(ViaSize { diameter: Nm::decode(dec)?, drill: Nm::decode(dec)? })
+    }
+}
+
+impl Codec for DiffPairSize {
+    fn encode(&self, enc: &mut Encoder) {
+        self.width.encode(enc);
+        self.gap.encode(enc);
+        self.via_gap.encode(enc);
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        Ok(DiffPairSize { width: Nm::decode(dec)?, gap: Nm::decode(dec)?, via_gap: Nm::decode(dec)? })
+    }
+}
+
+impl Codec for PredefinedSizes {
+    fn encode(&self, enc: &mut Encoder) {
+        self.track_widths.encode(enc);
+        self.via_sizes.encode(enc);
+        self.diff_pair_dimensions.encode(enc);
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        Ok(PredefinedSizes {
+            track_widths: Vec::<Nm>::decode(dec)?,
+            via_sizes: Vec::<ViaSize>::decode(dec)?,
+            diff_pair_dimensions: Vec::<DiffPairSize>::decode(dec)?,
+        })
+    }
+}
+
+impl Codec for LayerClassDefaults {
+    fn encode(&self, enc: &mut Encoder) {
+        self.line_width.encode(enc);
+        self.text_size.0.encode(enc);
+        self.text_size.1.encode(enc);
+        self.text_thickness.encode(enc);
+        self.italic.encode(enc);
+        self.keep_upright.encode(enc);
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        Ok(LayerClassDefaults {
+            line_width: Nm::decode(dec)?,
+            text_size: (Nm::decode(dec)?, Nm::decode(dec)?),
+            text_thickness: Nm::decode(dec)?,
+            italic: bool::decode(dec)?,
+            keep_upright: bool::decode(dec)?,
+        })
+    }
+}
+
+impl Codec for TextGraphicDefaults {
+    fn encode(&self, enc: &mut Encoder) {
+        self.copper.encode(enc);
+        self.silk.encode(enc);
+        self.fab.encode(enc);
+        self.other.encode(enc);
+        self.courtyard_line_width.encode(enc);
+        self.board_outline_line_width.encode(enc);
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        Ok(TextGraphicDefaults {
+            copper: LayerClassDefaults::decode(dec)?,
+            silk: LayerClassDefaults::decode(dec)?,
+            fab: LayerClassDefaults::decode(dec)?,
+            other: LayerClassDefaults::decode(dec)?,
+            courtyard_line_width: Nm::decode(dec)?,
+            board_outline_line_width: Nm::decode(dec)?,
         })
     }
 }

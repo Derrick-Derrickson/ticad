@@ -90,6 +90,10 @@ pub enum BoardPart {
     Origins(ticad_model::layerdefs::Origins),
     /// The ordered board grid list and active grid (REQ_UI_043, REQ_BRD_068).
     Grids(ticad_model::grid::GridList),
+    /// Predefined track widths, via sizes and differential-pair dimensions (REQ_BRD_072).
+    Sizes(ticad_model::defaults::PredefinedSizes),
+    /// Per-layer-class text and graphics defaults (REQ_BRD_073).
+    TextGraphicDefaults(ticad_model::defaults::TextGraphicDefaults),
 }
 
 impl BoardPart {
@@ -103,6 +107,8 @@ impl BoardPart {
             BoardPart::LayerPairs(_) => "layer_pairs",
             BoardPart::Origins(_) => "origins",
             BoardPart::Grids(_) => "grids",
+            BoardPart::Sizes(_) => "sizes",
+            BoardPart::TextGraphicDefaults(_) => "text_graphic_defaults",
         }
     }
 }
@@ -116,6 +122,8 @@ fn swap_board_part(b: &mut Board, part: BoardPart) -> BoardPart {
         BoardPart::LayerPairs(p) => BoardPart::LayerPairs(std::mem::replace(&mut b.layer_pairs, p)),
         BoardPart::Origins(o) => BoardPart::Origins(std::mem::replace(&mut b.origins, o)),
         BoardPart::Grids(g) => BoardPart::Grids(std::mem::replace(&mut b.grids, g)),
+        BoardPart::Sizes(s) => BoardPart::Sizes(std::mem::replace(&mut b.sizes, s)),
+        BoardPart::TextGraphicDefaults(d) => BoardPart::TextGraphicDefaults(std::mem::replace(&mut b.text_graphic_defaults, d)),
     }
 }
 
@@ -1005,6 +1013,8 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
         "dimension.arrow_size" => length!(b.dim_defaults.arrow_size),
         "dimension.text_size" => length!(b.dim_defaults.text_size),
         "dimension.text_offset" => length!(b.dim_defaults.text_offset),
+        "dimension.ext_offset" => length!(b.dim_defaults.ext_offset),
+        p if p.starts_with("defaults.") => apply_tg_default(b, p, value)?,
         "sheet.size" => {
             let Value::Str(s) = value else { return Err(bad("expected text")) };
             let next = ticad_model::sheet::Sheet::parse(&s).map_err(|e| bad(&e))?;
@@ -1034,6 +1044,52 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
 /// The stack layer named by a `stack.<name>.thickness` setting path (the main slab's thickness).
 fn stack_layer_setting(path: &str) -> Option<&str> {
     path.strip_prefix("stack.")?.strip_suffix(".thickness").filter(|n| !n.is_empty())
+}
+
+fn apply_tg_default(b: &mut Board, path: &str, value: Value) -> Result<Value, OpError> {
+    let bad = |msg: &str| OpError(format!("set {path}: {msg}"));
+    let d = &mut b.text_graphic_defaults;
+    if path == "defaults.courtyard.line_width" {
+        let Value::Length(n) = value else { return Err(bad("expected a length")) };
+        return Ok(Value::Length(std::mem::replace(&mut d.courtyard_line_width, n)));
+    }
+    if path == "defaults.board_outline.line_width" {
+        let Value::Length(n) = value else { return Err(bad("expected a length")) };
+        return Ok(Value::Length(std::mem::replace(&mut d.board_outline_line_width, n)));
+    }
+    let rest = path.strip_prefix("defaults.").ok_or_else(|| bad("unknown setting"))?;
+    let (cls_name, field) = rest.split_once('.').ok_or_else(|| bad("unknown setting"))?;
+    let cls = match cls_name {
+        "copper" => &mut d.copper,
+        "silk" => &mut d.silk,
+        "fab" => &mut d.fab,
+        "other" => &mut d.other,
+        _ => return Err(bad("unknown layer class")),
+    };
+    Ok(match field {
+        "line_width" => {
+            let Value::Length(n) = value else { return Err(bad("expected a length")) };
+            Value::Length(std::mem::replace(&mut cls.line_width, n))
+        }
+        "text_size" => {
+            let Value::Size(h, w) = value else { return Err(bad("expected a size")) };
+            let old = std::mem::replace(&mut cls.text_size, (h, w));
+            Value::Size(old.0, old.1)
+        }
+        "text_thickness" => {
+            let Value::Length(n) = value else { return Err(bad("expected a length")) };
+            Value::Length(std::mem::replace(&mut cls.text_thickness, n))
+        }
+        "italic" => {
+            let Value::Bool(v) = value else { return Err(bad("expected a bool")) };
+            Value::Bool(std::mem::replace(&mut cls.italic, v))
+        }
+        "keep_upright" => {
+            let Value::Bool(v) = value else { return Err(bad("expected a bool")) };
+            Value::Bool(std::mem::replace(&mut cls.keep_upright, v))
+        }
+        _ => return Err(bad("unknown setting")),
+    })
 }
 
 pub fn norm_angle(a: f64) -> f64 {

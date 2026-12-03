@@ -49,6 +49,9 @@ pub struct Session {
     /// The object-pair clearance table the project file was last written with (or read from): a
     /// save writes the table to the project file when the board's table differs from it (REQ_RUL_031).
     saved_pairs: Vec<(String, String, ticad_model::Nm)>,
+    saved_sizes: ticad_model::defaults::PredefinedSizes,
+    saved_tg_defaults: ticad_model::defaults::TextGraphicDefaults,
+    saved_dim_defaults: ticad_model::annot::DimStyle,
     /// The rule file text (`custom_rules`) the `.kicad_dru` file was last written with (or read
     /// from): a save writes the rule file when the board's rule text differs from it, so a rule
     /// edit reaches the file the user edits.
@@ -242,11 +245,17 @@ impl Session {
         let net_mark = board.nets.len();
         let saved_netclasses = netclass_state(&board);
         let saved_pairs = board.rules.clearance_pairs.clone();
+        let saved_sizes = board.sizes.clone();
+        let saved_tg_defaults = board.text_graphic_defaults.clone();
+        let saved_dim_defaults = board.dim_defaults.clone();
         let saved_rules = board.custom_rules.clone();
         Ok(Session {
             orig_board,
             saved_netclasses,
             saved_pairs,
+            saved_sizes,
+            saved_tg_defaults,
+            saved_dim_defaults,
             saved_rules,
             board,
             tree,
@@ -301,6 +310,9 @@ impl Session {
             pipeline: None,
             saved_netclasses: self.saved_netclasses.clone(),
             saved_pairs: self.saved_pairs.clone(),
+            saved_sizes: self.saved_sizes.clone(),
+            saved_tg_defaults: self.saved_tg_defaults.clone(),
+            saved_dim_defaults: self.saved_dim_defaults.clone(),
             saved_rules: self.saved_rules.clone(),
             scope_depth: 0,
             scope: Vec::new(),
@@ -334,6 +346,9 @@ impl Session {
             orig_board: board.clone(),
             saved_netclasses: netclass_state(&board),
             saved_pairs: board.rules.clearance_pairs.clone(),
+            saved_sizes: board.sizes.clone(),
+            saved_tg_defaults: board.text_graphic_defaults.clone(),
+            saved_dim_defaults: board.dim_defaults.clone(),
             saved_rules: board.custom_rules.clone(),
             net_mark: board.nets.len(),
             board,
@@ -988,9 +1003,18 @@ impl Session {
         // The object-pair table (REQ_RUL_031) is written to the project file with the netclasses.
         let now = netclass_state(&self.board);
         let pairs_now = self.board.rules.clearance_pairs.clone();
-        let (classes_changed, pairs_changed) = (now != self.saved_netclasses, pairs_now != self.saved_pairs);
+        let sizes_now = self.board.sizes.clone();
+        let tg_now = self.board.text_graphic_defaults.clone();
+        let dim_now = self.board.dim_defaults.clone();
+        let (classes_changed, pairs_changed, sizes_changed, tg_changed, dim_changed) = (
+            now != self.saved_netclasses,
+            pairs_now != self.saved_pairs,
+            sizes_now != self.saved_sizes,
+            tg_now != self.saved_tg_defaults,
+            dim_now != self.saved_dim_defaults,
+        );
         let (sp, dp) = (self.path.as_ref().map(|s| s.with_extension("kicad_pro")), p.with_extension("kicad_pro"));
-        if classes_changed || pairs_changed {
+        if classes_changed || pairs_changed || sizes_changed || tg_changed || dim_changed {
             let base = match sp.as_ref().filter(|s| s.exists()).or(Some(&dp).filter(|d| d.exists())) {
                 Some(src) => {
                     let text = std::fs::read_to_string(src).map_err(|e| SessionError(format!("read {}: {e}", src.display())))?;
@@ -1005,6 +1029,15 @@ impl Session {
             if pairs_changed {
                 doc = netfile::with_clearance_pairs(doc, &pairs_now).map_err(|e| SessionError(format!("{}: {e}", dp.display())))?;
             }
+            if sizes_changed {
+                doc = netfile::with_predefined_sizes(doc, &sizes_now).map_err(|e| SessionError(format!("{}: {e}", dp.display())))?;
+            }
+            if tg_changed {
+                doc = netfile::with_text_graphic_defaults(doc, &tg_now).map_err(|e| SessionError(format!("{}: {e}", dp.display())))?;
+            }
+            if dim_changed {
+                doc = netfile::with_dim_defaults(doc, &dim_now).map_err(|e| SessionError(format!("{}: {e}", dp.display())))?;
+            }
             let mut text = serde_json::to_string_pretty(&doc).map_err(|e| SessionError(e.to_string()))?;
             text.push('\n');
             std::fs::write(&dp, text).map_err(|e| SessionError(format!("write {}: {e}", dp.display())))?;
@@ -1014,6 +1047,15 @@ impl Session {
                 }
                 if pairs_changed {
                     self.saved_pairs = pairs_now;
+                }
+                if sizes_changed {
+                    self.saved_sizes = sizes_now;
+                }
+                if tg_changed {
+                    self.saved_tg_defaults = tg_now;
+                }
+                if dim_changed {
+                    self.saved_dim_defaults = dim_now;
                 }
             }
         } else if let Some(sp) = sp.filter(|sp| *sp != dp && sp.exists() && !dp.exists()) {

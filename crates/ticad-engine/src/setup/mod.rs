@@ -2,6 +2,7 @@
 //! `setup.get`), drawing sheet size, board extents, and drill/placement origins (`setup.origin`).
 //! Later set-up tasks add operations in their own files of this module.
 
+pub mod defaults;
 pub mod layer_content;
 pub mod symmetry;
 pub mod template;
@@ -18,7 +19,7 @@ use ticad_model::{Board, Value, ValueType};
 
 /// Reflected design settings reachable via `setup.set` / `setup.get` and `object.set design` /
 /// `object.get design`, with their types.
-pub const SETTINGS: [(&str, ValueType); 35] = [
+pub const SETTINGS: [(&str, ValueType); 58] = [
     ("rules.clearance", ValueType::Length),
     ("rules.track_width", ValueType::Length),
     ("rules.via_size", ValueType::Length),
@@ -54,6 +55,29 @@ pub const SETTINGS: [(&str, ValueType); 35] = [
     ("dimension.text_size", ValueType::Length),
     ("dimension.text_offset", ValueType::Length),
     ("dimension.text_orientation", ValueType::Str),
+    ("dimension.ext_offset", ValueType::Length),
+    ("defaults.copper.line_width", ValueType::Length),
+    ("defaults.copper.text_size", ValueType::Size),
+    ("defaults.copper.text_thickness", ValueType::Length),
+    ("defaults.copper.italic", ValueType::Bool),
+    ("defaults.copper.keep_upright", ValueType::Bool),
+    ("defaults.silk.line_width", ValueType::Length),
+    ("defaults.silk.text_size", ValueType::Size),
+    ("defaults.silk.text_thickness", ValueType::Length),
+    ("defaults.silk.italic", ValueType::Bool),
+    ("defaults.silk.keep_upright", ValueType::Bool),
+    ("defaults.fab.line_width", ValueType::Length),
+    ("defaults.fab.text_size", ValueType::Size),
+    ("defaults.fab.text_thickness", ValueType::Length),
+    ("defaults.fab.italic", ValueType::Bool),
+    ("defaults.fab.keep_upright", ValueType::Bool),
+    ("defaults.other.line_width", ValueType::Length),
+    ("defaults.other.text_size", ValueType::Size),
+    ("defaults.other.text_thickness", ValueType::Length),
+    ("defaults.other.italic", ValueType::Bool),
+    ("defaults.other.keep_upright", ValueType::Bool),
+    ("defaults.courtyard.line_width", ValueType::Length),
+    ("defaults.board_outline.line_width", ValueType::Length),
 ];
 
 /// Declared type of a reflected design setting.
@@ -153,6 +177,30 @@ pub fn setting_get(b: &Board, path: &str) -> Option<Value> {
         "dimension.text_size" => Value::Length(b.dim_defaults.text_size),
         "dimension.text_offset" => Value::Length(b.dim_defaults.text_offset),
         "dimension.text_orientation" => Value::Str(ticad_model::annot::dimstyle::orientation_name(b.dim_defaults.text_orientation).to_owned()),
+        "dimension.ext_offset" => Value::Length(b.dim_defaults.ext_offset),
+        "defaults.courtyard.line_width" => Value::Length(b.text_graphic_defaults.courtyard_line_width),
+        "defaults.board_outline.line_width" => Value::Length(b.text_graphic_defaults.board_outline_line_width),
+        p if p.starts_with("defaults.") => return tg_default_get(b, p),
+        _ => return None,
+    })
+}
+
+fn tg_default_get(b: &Board, path: &str) -> Option<Value> {
+    let rest = path.strip_prefix("defaults.")?;
+    let (cls_name, field) = rest.split_once('.')?;
+    let cls = match cls_name {
+        "copper" => &b.text_graphic_defaults.copper,
+        "silk" => &b.text_graphic_defaults.silk,
+        "fab" => &b.text_graphic_defaults.fab,
+        "other" => &b.text_graphic_defaults.other,
+        _ => return None,
+    };
+    Some(match field {
+        "line_width" => Value::Length(cls.line_width),
+        "text_size" => Value::Size(cls.text_size.0, cls.text_size.1),
+        "text_thickness" => Value::Length(cls.text_thickness),
+        "italic" => Value::Bool(cls.italic),
+        "keep_upright" => Value::Bool(cls.keep_upright),
         _ => return None,
     })
 }
@@ -180,6 +228,17 @@ pub fn parse_design_value(ty: ValueType, text: &str) -> Result<Value, String> {
         ValueType::OptLength => Value::OptLength(if absent { None } else { Some(length(t)?) }),
         ValueType::Angle => Value::Angle(angle(t)?),
         ValueType::OptAngle => Value::OptAngle(if absent { None } else { Some(angle(t)?) }),
+        ValueType::Size => {
+            let parts: Vec<&str> = t.split_whitespace().collect();
+            match parts.as_slice() {
+                [one] => {
+                    let n = length(one)?;
+                    Value::Size(n, n)
+                }
+                [h, w] => Value::Size(length(h)?, length(w)?),
+                _ => return Err(bad()),
+            }
+        }
         _ => return Err(format!("unsupported design setting type {:?}", ty)),
     })
 }
