@@ -10,6 +10,7 @@ pub mod auto;
 pub mod contour;
 pub mod corner;
 pub mod drag;
+pub mod endpoints;
 pub mod fence;
 pub mod finish;
 pub mod limits_net;
@@ -23,6 +24,7 @@ pub mod sizes;
 pub mod via;
 pub mod walk;
 
+pub use endpoints::{head_ratsnest, snap_end, HeadRatsnest, SnapTarget, TrackSplit};
 pub use session::*;
 pub use settings::*;
 pub use via::{via_for, Padstack};
