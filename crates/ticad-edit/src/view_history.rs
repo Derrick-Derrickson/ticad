@@ -68,6 +68,19 @@ impl ViewHistory {
         }
     }
 
+    /// Ensure `state` is recorded at the current cursor when no continuous gesture is pending.
+    ///
+    /// Seeds an empty history, or pushes `state` when `set_state` moved the view away from the
+    /// last committed entry so `back()` can return to it.
+    pub fn ensure_current(&mut self, state: ViewState) {
+        if self.pending.is_some() {
+            return;
+        }
+        if self.entries.get(self.cursor) != Some(&state) {
+            self.push_entry(state);
+        }
+    }
+
     /// Commit a settled view state, truncating any forward history after the current cursor
     /// and evicting the oldest entry if the capacity bound is exceeded.
     pub fn push_settled(&mut self, state: ViewState) {
@@ -255,7 +268,7 @@ impl ViewHandle {
         let mut guard = self.0.lock().unwrap();
         if state != guard.state {
             let prev = guard.state.clone();
-            guard.history.seed(prev);
+            guard.history.ensure_current(prev);
             guard.history.push_settled(state.clone());
             guard.state = state;
             guard.rev = guard.rev.saturating_add(1);
@@ -268,10 +281,8 @@ impl ViewHandle {
     /// is called.
     pub fn record_continuous(&self, state: ViewState, now: Instant) -> u64 {
         let mut guard = self.0.lock().unwrap();
-        if guard.history.is_empty() {
-            let prev = guard.state.clone();
-            guard.history.seed(prev);
-        }
+        let prev = guard.state.clone();
+        guard.history.ensure_current(prev);
         guard.history.record_continuous(state.clone(), now);
         if guard.state != state {
             guard.state = state;
@@ -340,7 +351,7 @@ impl ViewHandle {
         let target = guard.named_views.restore(name)?;
         if guard.state != target {
             let prev = guard.state.clone();
-            guard.history.seed(prev);
+            guard.history.ensure_current(prev);
             guard.history.push_settled(target.clone());
             guard.state = target.clone();
             guard.rev = guard.rev.saturating_add(1);

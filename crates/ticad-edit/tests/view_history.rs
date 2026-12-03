@@ -269,3 +269,68 @@ fn named_views_overwrite_and_list_deterministically() {
     assert_eq!(nv.restore("alpha").unwrap(), v1);
     assert_eq!(nv.len(), 2);
 }
+
+#[test]
+fn continuous_gesture_after_set_state_preserves_pre_gesture_view_and_set_state_settles_pending() {
+    let reg = test_registry();
+    let mut engine = Engine::new();
+    let vh = reg.view();
+
+    let v0 = ViewState {
+        center: Point::mm(10.0, 10.0),
+        nm_per_px: 100_000.0,
+        rotation_deg: 0.0,
+        mirrored: false,
+    };
+    let v1 = ViewState {
+        center: Point::mm(20.0, 20.0),
+        ..v0.clone()
+    };
+    let v2 = ViewState {
+        center: Point::mm(30.0, 30.0),
+        ..v0.clone()
+    };
+    let v3 = ViewState {
+        center: Point::mm(40.0, 40.0),
+        ..v0.clone()
+    };
+
+    // Seed non-empty history: [v0, v1].
+    vh.set_state(v0.clone());
+    vh.record_settled(v1.clone());
+    assert_eq!(vh.history_len(), 2);
+
+    // Move view via set_state (as the UI does for non-history updates) to v2.
+    vh.set_state(v2.clone());
+
+    // Start a continuous gesture -> v2 must be preserved before v3.
+    let t0 = Instant::now();
+    vh.record_continuous(v3.clone(), t0);
+    assert!(vh.settle_history());
+    assert_eq!(vh.history_len(), 4);
+
+    // view.back must return v2 (not skip it to v1), then v1, then v0.
+    assert!(!reg.invoke(&mut engine, "view.back", Params::default()).is_error);
+    assert_eq!(vh.state(), v2);
+    assert!(!reg.invoke(&mut engine, "view.back", Params::default()).is_error);
+    assert_eq!(vh.state(), v1);
+    assert!(!reg.invoke(&mut engine, "view.back", Params::default()).is_error);
+    assert_eq!(vh.state(), v0);
+
+    // Start a continuous gesture and call set_state before settling: set_state must settle it.
+    let v4 = ViewState {
+        center: Point::mm(50.0, 50.0),
+        ..v0.clone()
+    };
+    let v5 = ViewState {
+        center: Point::mm(60.0, 60.0),
+        ..v0.clone()
+    };
+    vh.record_continuous(v4.clone(), t0 + Duration::from_millis(10));
+    vh.set_state(v5.clone());
+    assert_eq!(vh.history_len(), 2);
+    assert!(!reg.invoke(&mut engine, "view.back", Params::default()).is_error);
+    assert_eq!(vh.state(), v0);
+    assert!(!reg.invoke(&mut engine, "view.forward", Params::default()).is_error);
+    assert_eq!(vh.state(), v4);
+}

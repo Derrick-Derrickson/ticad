@@ -129,9 +129,12 @@ impl ViewHandle {
         self.0.lock().unwrap().rev
     }
 
-    /// Replace the [`ViewState`] and return the new revision number.
+    /// Replace the active [`ViewState`] and return the new revision number.
+    ///
+    /// Settles any pending continuous pan/zoom gesture before updating the state.
     pub fn set_state(&self, state: ViewState) -> u64 {
         let mut guard = self.0.lock().unwrap();
+        guard.history.settle();
         if guard.state != state {
             guard.state = state;
             guard.rev = guard.rev.saturating_add(1);
@@ -168,7 +171,7 @@ impl ViewHandle {
         let next = f(&guard.state, guard.viewport, guard.cursor);
         if next != guard.state {
             let prev = guard.state.clone();
-            guard.history.seed(prev);
+            guard.history.ensure_current(prev);
             guard.history.push_settled(next.clone());
             guard.state = next.clone();
             guard.rev = guard.rev.saturating_add(1);
