@@ -121,6 +121,7 @@ const CASES: &[Case] = &[
     Case { id: "stack.move_layer", pre: &["stack.insert_layer In1.Cu copper 0.035mm 1"], line: None },
     Case { id: "stack.remove_layer", pre: &["stack.insert_layer In1.Cu copper 0.035mm 1", "stack.insert_layer In2.Cu copper 0.035mm 2"], line: Some("stack.remove_layer In2.Cu") },
     Case { id: "stack.save_template", pre: &[], line: Some("stack.save_template {DIR}/stack.toml") },
+    Case { id: "tool.back", pre: &["route.begin {P0} layer=F.Cu width=0.25", "route.auto {P1}"], line: None },
     Case { id: "variant.remove", pre: &["variant.add Production"], line: None },
     Case { id: "variant.select", pre: &["variant.add Production"], line: None },
     Case { id: "variant.set", pre: &["variant.add Production", "variant.select Production"], line: None },

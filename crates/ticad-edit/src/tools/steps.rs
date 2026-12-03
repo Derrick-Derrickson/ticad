@@ -218,6 +218,11 @@ impl ToolBackHandle {
         *self.0.lock().unwrap() = None;
     }
 
+    /// Whether an interactive tool step-back callback is currently installed.
+    pub fn has_handler(&self) -> bool {
+        self.0.lock().unwrap().is_some()
+    }
+
     /// Invoke the installed callback, returning `true` if it handled the step-back.
     pub fn trigger(&self) -> bool {
         let mut guard = self.0.lock().unwrap();
@@ -233,6 +238,7 @@ pub(crate) fn step_back_route(engine: &mut Engine, steps: usize) -> Result<Reply
 /// Register the `tool.back` command in `r`.
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let handle = r.tool_back();
+    let enabled_handle = r.tool_back();
     let mut spec = CommandSpec::new("tool.back", "Remove last point");
     spec.description =
         "Remove the last point or segment of the active multi-step operation without cancelling it."
@@ -251,7 +257,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     // Not read-only: fallback calls engine.route_undo(1) on the live engine's active route.
     spec.read_only = false;
 
-    r.register(
+    r.register_with(
         spec,
         Box::new(move |e, _| {
             if handle.trigger() {
@@ -262,6 +268,13 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             }
             Reply::text("no active step to remove")
         }),
+        Some(Box::new(move |e| {
+            if enabled_handle.has_handler() || e.route.is_some() {
+                Ok(())
+            } else {
+                Err("no active route or tool step".into())
+            }
+        })),
     )?;
     Ok(())
 }

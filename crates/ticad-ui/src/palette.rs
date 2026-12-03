@@ -77,6 +77,21 @@ fn default_value_text(p: &ParamSpec) -> String {
     }
 }
 
+fn palette_can_step_back(state: &ShellState) -> bool {
+    if state.editor.can_step_back() {
+        return true;
+    }
+    state
+        .handle
+        .dispatcher()
+        .and_then(|d| {
+            d.as_any()
+                .downcast_ref::<Registry>()
+                .map(|r| r.tool_back().has_handler())
+        })
+        .unwrap_or(false)
+}
+
 /// Command palette overlay state (ARCH_UI_003, UIG-076..079).
 pub struct CommandPalette {
     open: bool,
@@ -85,6 +100,7 @@ pub struct CommandPalette {
     matches: Vec<PaletteRow>,
     last_query: Option<String>,
     last_snap_rev: Option<u64>,
+    last_can_step_back: Option<bool>,
     just_opened: bool,
     stepping: Option<ParamStepping>,
     recent: Vec<String>,
@@ -106,6 +122,7 @@ impl CommandPalette {
             matches: Vec::new(),
             last_query: None,
             last_snap_rev: None,
+            last_can_step_back: None,
             just_opened: false,
             stepping: None,
             recent: Vec::new(),
@@ -231,6 +248,7 @@ impl CommandPalette {
         self.matches = rows;
         self.last_query = Some(self.query.clone());
         self.last_snap_rev = state.snapshot.as_ref().map(|s| s.rev);
+        self.last_can_step_back = Some(palette_can_step_back(state));
         if self.matches.is_empty() {
             self.selected = 0;
         } else if self.selected >= self.matches.len() {
@@ -251,10 +269,13 @@ impl CommandPalette {
             return;
         }
 
+        state.sync_tool_back_handler();
         let snap_rev = state.snapshot.as_ref().map(|s| s.rev);
+        let can_step_back = palette_can_step_back(state);
         if self.stepping.is_none()
             && (self.last_query.as_deref() != Some(self.query.as_str())
-                || self.last_snap_rev != snap_rev)
+                || self.last_snap_rev != snap_rev
+                || self.last_can_step_back != Some(can_step_back))
         {
             self.refresh_matches(state);
         }

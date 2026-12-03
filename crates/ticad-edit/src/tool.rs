@@ -232,6 +232,11 @@ pub trait Tool: Send + Sync {
         false
     }
 
+    /// Whether the tool currently has a confirmed point or segment that [`Tool::step_back`] can remove.
+    fn can_step_back(&self) -> bool {
+        false
+    }
+
     /// Current status bar hint line for the active tool (UIG-058).
     fn status_hint(&self) -> Option<String> {
         None
@@ -361,6 +366,11 @@ impl ToolStack {
         } else {
             ToolStep::cont()
         }
+    }
+
+    /// Whether the currently active tool has a confirmed point or segment that [`ToolStack::step_back`] can remove.
+    pub fn can_step_back(&self) -> bool {
+        self.active().is_some_and(Tool::can_step_back)
     }
 
     /// Current status bar hint line from the active tool (UIG-058).

@@ -513,7 +513,7 @@ fn generic_library() -> String {
 /// needs the pads of an unrouted connection. The interactive route test runs the open-route
 /// commands in sequence, and `commands_route.rs` runs them and `route.variants` against the
 /// engine's own methods.
-const NEEDS_ROUTE: &[&str] = &["route.abort", "route.auto", "route.commit", "route.pick", "route.shove", "route.to", "route.undo", "route.variants", "route.via"];
+const NEEDS_ROUTE: &[&str] = &["route.abort", "route.auto", "route.commit", "route.pick", "route.shove", "route.to", "route.undo", "route.variants", "route.via", "tool.back"];
 
 // req: REQ_UI_176
 #[test]

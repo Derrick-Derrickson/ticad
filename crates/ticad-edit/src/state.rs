@@ -149,6 +149,11 @@ impl EditorState {
         self.tools.step_back()
     }
 
+    /// Whether the currently active tool has a confirmed point or segment that [`EditorState::step_back`] can remove.
+    pub fn can_step_back(&self) -> bool {
+        self.tools.can_step_back()
+    }
+
     /// Current status bar hint line from the active tool (UIG-058).
     pub fn status_hint(&self) -> Option<String> {
         self.tools.status_hint()
