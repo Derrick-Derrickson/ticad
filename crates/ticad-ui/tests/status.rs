@@ -430,3 +430,21 @@ fn status_bar_auto_syncs_background_jobs() {
         "no further job-poll repaint should be scheduled after all jobs finish"
     );
 }
+
+// Infrastructure test, no requirement (T2.454: status bar displays formatted recovery journal size).
+#[test]
+fn status_bar_shows_journal_size_when_set() {
+    let mut shell = HeadlessShell::new(None, [1024, 640]).expect("headless shell starts");
+    shell.render_initial();
+
+    shell.shell.state.status.journal_bytes = Some(1536);
+    shell.step_input(
+        egui::Event::PointerMoved(egui::pos2(20.0, 20.0)),
+        Duration::from_millis(50),
+    );
+    let texts = shell.visible_strings().join("\n");
+    assert!(
+        texts.contains("Journal: 1.5 KB"),
+        "expected formatted journal size in status bar: {texts}"
+    );
+}

@@ -8,11 +8,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ticad_core::{ChangeSet, Snapshot};
+use ticad_edit::commands::board::{PREF_AUTOSAVE_HISTORY, PREF_AUTOSAVE_SECS};
 use ticad_edit::prefs::PrefsHandle;
-use ticad_edit::{EditorState, LanguageHandle, Registry, ThemeHandle, ThemePreference};
+use ticad_edit::view_zoom::{ZoomSettings, zoom_percent};
+use ticad_edit::{EditorState, LanguageHandle, Registry, ThemeHandle, ThemePreference, ViewHandle};
 use ticad_engine::Reply;
 use ticad_engine::command::Params;
 use ticad_engine::handle::EngineHandle;
@@ -93,8 +95,13 @@ pub struct ShellState {
     theme_dirty: bool,
     language_handle: Option<LanguageHandle>,
     prefs_handle: Option<PrefsHandle>,
+    pub(crate) view_handle: Option<ViewHandle>,
+    pub(crate) last_view_rev: u64,
     pub scale: DisplayScale,
     pub antialiasing: Antialiasing,
+    pub journal_size: Option<u64>,
+    last_autosave_check_ms: Option<u64>,
+    pending_autosave: Option<Receiver<Result<bool, String>>>,
     pub frame_ms: f32,
     pub status: crate::status::StatusBarState,
     pub messages: crate::status::MessageBar,
@@ -162,6 +169,9 @@ impl ShellState {
         let prefs_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.prefs()));
+        let view_handle = handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.view()));
         let antialiasing = Self::read_antialiasing(prefs_handle.as_ref());
         if let Some(th) = &theme_handle {
             theme_resolver.set_preference(th.get());
@@ -169,13 +179,16 @@ impl ShellState {
         if let Some(lh) = &language_handle {
             crate::i18n::set_locale(&lh.get());
         }
+        let journal_size = handle.journal_size();
         let mut scale = DisplayScale::default();
         if let Some(ph) = &prefs_handle {
             let _ = ph.register_schema(register_scale_prefs);
             scale.sync_from_prefs(ph);
         }
-        let ui_tokens = Tokens::for_theme(theme_resolver.resolve())
-            .with_font_scale(scale.effective_font_scale());
+        let ui_tokens =
+            Tokens::for_theme(theme_resolver.resolve()).with_font_scale(scale.effective_font_scale());
+        let mut status = crate::status::StatusBarState::new();
+        status.journal_bytes = journal_size;
         Self {
             handle,
             snapshot,
@@ -195,10 +208,15 @@ impl ShellState {
             theme_dirty: true,
             language_handle,
             prefs_handle,
+            view_handle,
+            last_view_rev: 0,
             scale,
             antialiasing,
+            journal_size,
+            last_autosave_check_ms: None,
+            pending_autosave: None,
             frame_ms: 0.0,
-            status: crate::status::StatusBarState::new(),
+            status,
             messages: crate::status::MessageBar::new(),
             synced_jobs: false,
             status_events: Vec::new(),
@@ -308,12 +326,141 @@ impl ShellState {
         false
     }
 
+    pub(crate) fn read_autosave_prefs(prefs: Option<&PrefsHandle>) -> (bool, u64) {
+        let enabled = prefs
+            .and_then(|p| p.get(PREF_AUTOSAVE_HISTORY))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        let secs = prefs
+            .and_then(|p| p.get(PREF_AUTOSAVE_SECS))
+            .and_then(|v| v.as_int())
+            .unwrap_or(300)
+            .max(1) as u64;
+        (enabled, secs.saturating_mul(1_000))
+    }
+
+    /// Drive periodic autosave history recording from user preferences without blocking the UI
+    /// thread (REQ_UI_183).
+    ///
+    /// Returns `true` when a previously queued autosave check completed and recorded a version.
+    pub fn sync_autosave_history_at(&mut self, now_ms: u64) -> bool {
+        let mut recorded = false;
+        if let Some(rx) = &self.pending_autosave {
+            match rx.try_recv() {
+                Ok(res) => {
+                    self.pending_autosave = None;
+                    recorded = matches!(res, Ok(true));
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.pending_autosave = None;
+                }
+            }
+        }
+        if self.board_path.is_none() {
+            return recorded;
+        }
+        if let Some(prev) = self.last_autosave_check_ms
+            && now_ms.saturating_sub(prev) < 1_000
+        {
+            return recorded;
+        }
+        self.last_autosave_check_ms = Some(now_ms);
+        let (enabled, interval_ms) = Self::read_autosave_prefs(self.prefs_handle.as_ref());
+        self.pending_autosave = Some(
+            self.handle
+                .trigger_autosave_history(now_ms, enabled, interval_ms),
+        );
+        recorded
+    }
+
     pub(crate) fn next_watch_poll(&self) -> Option<Instant> {
-        self.remote.iter().filter_map(Remote::next_poll).min()
+        let remote_next = self.remote.iter().filter_map(Remote::next_poll).min();
+        let (enabled, interval_ms) = Self::read_autosave_prefs(self.prefs_handle.as_ref());
+        let autosave_next = if enabled && self.board_path.is_some() {
+            Some(Instant::now() + Duration::from_millis(interval_ms.clamp(1_000, 60_000)))
+        } else {
+            None
+        };
+        match (remote_next, autosave_next) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        }
+    }
+
+    /// Read the active wheel-zoom settings from preferences.
+    pub(crate) fn zoom_settings(&self) -> ZoomSettings {
+        self.prefs_handle
+            .as_ref()
+            .map(ZoomSettings::from_prefs)
+            .unwrap_or_default()
+    }
+
+    /// Shared view handle for synchronous view commands and history.
+    pub fn view_handle(&self) -> Option<&ViewHandle> {
+        self.view_handle.as_ref()
+    }
+
+    /// Push local `editor.view` changes to the shared [`ViewHandle`] and update status zoom.
+    pub(crate) fn push_view_to_handle(&mut self) {
+        if let Some(vh) = &self.view_handle {
+            self.last_view_rev = vh.set_state(self.editor.view.clone());
+        }
+        self.status.zoom_pct = Some(zoom_percent(&self.editor.view));
+    }
+
+    /// Push local `editor.view` changes from a continuous pan or zoom gesture to [`ViewHandle`].
+    pub(crate) fn record_view_gesture(&mut self) {
+        if let Some(vh) = &self.view_handle {
+            self.last_view_rev = vh.record_continuous(self.editor.view.clone(), Instant::now());
+        }
+        self.status.zoom_pct = Some(zoom_percent(&self.editor.view));
+    }
+
+    fn sync_view_from_handle(&mut self) -> bool {
+        let Some(vh) = &self.view_handle else {
+            return false;
+        };
+        let rev = vh.rev();
+        if rev != self.last_view_rev {
+            self.editor.view = vh.state();
+            self.last_view_rev = rev;
+            self.status.zoom_pct = Some(zoom_percent(&self.editor.view));
+            true
+        } else {
+            false
+        }
+    }
+
+    fn is_ui_thread_view_command(&self, id: &str) -> bool {
+        if !id.starts_with("view.") || id == "view.render" {
+            return false;
+        }
+        self.handle
+            .dispatcher()
+            .and_then(|d| {
+                d.as_any()
+                    .downcast_ref::<Registry>()
+                    .and_then(|r| r.get(id))
+                    .map(|spec| spec.read_only)
+            })
+            .unwrap_or(false)
     }
 
     /// Send a registry command to the commit thread without blocking the UI thread.
+    /// Read-only view commands are answered synchronously on the UI thread so they never
+    /// enter the commit queue and take effect in the same frame (ARCH_UI_005).
     pub fn send_command(&mut self, id: &str, params: Params) {
+        if self.is_ui_thread_view_command(id) {
+            let reply = self.handle.invoke_read(id, params);
+            if !reply.text.is_empty() {
+                self.log.push(reply.text);
+            }
+            self.sync_view_from_handle();
+            return;
+        }
         let rx = self.handle.invoke(id, params);
         self.pending_replies.push(rx);
     }
@@ -372,6 +519,20 @@ impl ShellState {
         if self.sync_antialiasing() {
             changed = true;
         }
+        if let Some(vh) = &self.view_handle {
+            vh.settle_history_if_idle(Instant::now());
+        }
+        if self.sync_view_from_handle() {
+            changed = true;
+        }
+        if changed {
+            self.journal_size = self.handle.journal_size();
+            self.status.journal_bytes = self.journal_size;
+        }
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        let _ = self.sync_autosave_history_at(now_ms);
 
         changed
     }
@@ -1358,6 +1519,7 @@ impl App {
 
 impl ApplicationHandler for App {
     fn exiting(&mut self, _el: &ActiveEventLoop) {
+        let _ = self.shell.state.handle.close_clean();
         if let Err(e) = self.shell.latency.flush_report() {
             eprintln!("ticad gui: latency report: {e}");
         }

@@ -96,6 +96,9 @@ impl CanvasRenderer {
         let mut dirty = false;
         let realloc = self.target.as_ref().is_none_or(|(t, _)| t.size != px);
         if realloc {
+            // Re-render cached layers at the new target pixel grid (e.g. after initial layout
+            // settle or pane/window resize) rather than resampling an old-size cache entry.
+            self.layer_cache.invalidate();
             let t = gpu.target(px.0, px.1);
             let id = match self.target.take() {
                 Some((_, id)) => {
@@ -182,6 +185,7 @@ pub(crate) fn canvas_ui(
     }
     ui.painter().rect_filled(rect, 0.0, state.ui_tokens.bg_view);
 
+    let mut view_changed = false;
     if !state.fitted
         && rect.width() > 0.0
         && rect.height() > 0.0
@@ -192,17 +196,27 @@ pub(crate) fn canvas_ui(
             .view
             .fit_rect(snap.board.bbox(), viewport, 0.04);
         state.fitted = true;
+        state.push_view_to_handle();
+        view_changed = true;
     }
-
-    let mut view_changed = false;
 
     let pointer_on_canvas = ui.rect_contains_pointer(rect);
 
-    // Mouse wheel zoom about the cursor (acts on View only).
+    // Mouse wheel zoom about the cursor (acts on View only; Shift/Ctrl+wheel reserved for pan per UIG-085).
     let (scroll_y, hover_pos, events) = ui.input(|i| {
         let mut sy = 0.0f32;
         for ev in &i.events {
-            if let egui::Event::MouseWheel { unit, delta, .. } = ev {
+            if let egui::Event::MouseWheel {
+                unit,
+                delta,
+                modifiers,
+                ..
+            } = ev
+                && !modifiers.shift
+                && !modifiers.ctrl
+                && !modifiers.alt
+                && !modifiers.command
+            {
                 let scale = match unit {
                     egui::MouseWheelUnit::Point => 1.0,
                     egui::MouseWheelUnit::Line => 24.0,
@@ -214,12 +228,28 @@ pub(crate) fn canvas_ui(
         (sy, i.pointer.hover_pos(), i.events.clone())
     });
 
+    if let Some(vh) = &state.view_handle {
+        let cursor = if pointer_on_canvas {
+            hover_pos.map(|p| to_screen_point(p, rect))
+        } else {
+            None
+        };
+        vh.set_context(viewport, cursor);
+    }
+
+    let mut gesture_changed = false;
     if scroll_y != 0.0 && pointer_on_canvas {
         let anchor_pos = hover_pos.unwrap_or_else(|| rect.center());
         let anchor = to_screen_point(anchor_pos, rect);
-        let factor = (scroll_y as f64 * 0.002).exp();
-        state.editor.view = state.editor.view.zoom_by(factor, anchor, viewport);
-        view_changed = true;
+        let zoom_settings = state.zoom_settings();
+        state.editor.view = ticad_edit::view_zoom::wheel_zoom(
+            &state.editor.view,
+            scroll_y as f64,
+            anchor,
+            viewport,
+            zoom_settings,
+        );
+        gesture_changed = true;
     }
 
     // Middle-mouse drag pan (acts on View only).
@@ -230,8 +260,18 @@ pub(crate) fn canvas_ui(
                 .editor
                 .view
                 .pan_screen(ScreenPoint::new(delta.x as f64, delta.y as f64));
-            view_changed = true;
+            gesture_changed = true;
         }
+    }
+
+    if gesture_changed {
+        state.record_view_gesture();
+        view_changed = true;
+    }
+    if response.drag_stopped_by(egui::PointerButton::Middle)
+        && let Some(vh) = &state.view_handle
+    {
+        vh.settle_history();
     }
 
     // Dispatch pointer and keyboard events through the view transform to the active tool.
@@ -441,7 +481,7 @@ fn dispatch_tool_events(
 }
 
 fn overlay_color(c: OverlayColor) -> egui::Color32 {
-    egui::Color32::from_rgba_unmultiplied(c.r, c.g, c.b, c.a)
+    crate::tokens::overlay_colour([c.r, c.g, c.b, c.a])
 }
 
 fn stroke_px(width_nm: i64, view: &ViewState, ppp: f32) -> f32 {

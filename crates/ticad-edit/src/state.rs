@@ -1,6 +1,7 @@
 //! Headless editor state holding view, selection, and the active-tool stack (ARCH_UI_006).
 //! Independent of egui/winit so agents and tests drive it directly.
 
+pub use crate::select_slots::SelectionSlots;
 pub use crate::selection::Selection;
 use crate::tool::{Input, Overlay, Tool, ToolCommand, ToolStack, ToolStep};
 pub use crate::view::ViewState;
@@ -20,6 +21,7 @@ pub enum RuleMode {
 pub struct EditorState {
     pub view: ViewState,
     pub selection: Selection,
+    pub select_slots: SelectionSlots,
     pub tools: ToolStack,
     pub rule_mode: RuleMode,
     last_command: Option<ToolCommand>,
@@ -91,9 +93,10 @@ impl EditorState {
         self.tools.active_id()
     }
 
-    /// Reconcile editor state (including selection) against a newly committed snapshot.
-    /// Returns `true` if the selection changed.
+    /// Reconcile editor state (including selection and memory slots) against a newly committed
+    /// snapshot. Returns `true` if the selection changed.
     pub fn sync_snapshot(&mut self, snapshot: &Snapshot) -> bool {
+        self.select_slots.reconcile_snapshot(snapshot);
         self.selection.reconcile(snapshot)
     }
 

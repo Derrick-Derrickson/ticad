@@ -65,3 +65,19 @@ fn assert_drc_clean_fails_on_a_known_violation() {
         .build();
     assert_drc_clean(&mut engine);
 }
+
+#[test]
+fn concurrent_board_builds_keep_distinct_uuids() {
+    let handles: Vec<_> = (0..12)
+        .map(|_| {
+            std::thread::spawn(|| {
+                let engine = sample_board().build();
+                let findings = check_integrity(engine.board().expect("open board"));
+                assert!(findings.is_empty(), "expected no integrity findings, got: {findings:?}");
+            })
+        })
+        .collect();
+    for h in handles {
+        h.join().expect("board builder thread panicked");
+    }
+}

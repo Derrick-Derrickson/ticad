@@ -68,8 +68,8 @@ const CORPUS: &[&str] = &[
 // the same as corpus_fill.rs.
 const GOLDEN: &[(&str, u64, usize)] = &[
     ("ecc83/ecc83-pp.kicad_pcb", 0x504059470f438959, 3390),
-    ("interf_u/interf_u.kicad_pcb", 0x91983cc8ed00b0ee, 19916),
-    ("pic_programmer/pic_programmer.kicad_pcb", 0xaf5f5d18c1d62331, 26088),
+    ("interf_u/interf_u.kicad_pcb", 0xbe70e449068a1121, 19955),
+    ("pic_programmer/pic_programmer.kicad_pcb", 0x85f925bfce1daf91, 26108),
     ("stickhub/StickHub.kicad_pcb", 0x2514bb7c3df931f7, 17676),
     ("multichannel/multichannel_mixer-unrouted.kicad_pcb", 0x4685831979b6ee5c, 52017),
 ];

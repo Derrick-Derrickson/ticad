@@ -85,6 +85,15 @@ status-software-renderer = [Şǿƒŧẇȧřḗ řḗƞƌḗřḗř ······�
 # Button in the status bar to cancel a running background job
 status-job-cancel = [Ƈȧƞċḗŀ ····]
 
+# Active recovery journal size in bytes in the status bar
+status-journal-b = [Ĵǿŭřƞȧŀ: { $size } Ɓ ·····]
+
+# Active recovery journal size in kilobytes in the status bar
+status-journal-kb = [Ĵǿŭřƞȧŀ: { $size } ƘƁ ·····]
+
+# Active recovery journal size in megabytes in the status bar
+status-journal-mb = [Ĵǿŭřƞȧŀ: { $size } ḾƁ ·····]
+
 # Severity badge for an informational message bar
 msg-badge-info = [Īƞƒǿ ···]
 
@@ -121,6 +130,8 @@ palette-no-matches = [Ńǿ ḿȧŧċħīƞɠ ċǿḿḿȧƞƌş ········
 palette-step-progress = [Şŧḗƥ { $current } / { $total } ······]
 palette-param-required = [řḗɋŭīřḗƌ ····]
 palette-param-optional = [ǿƥŧīǿƞȧŀ ····]
+palette-param-header = [{ $name } ({ $ty }, { $req }) ·······]
+palette-param-header-unit = [{ $name } ({ $ty }, { $unit }, { $req }) ·········]
 palette-step-help = [Ŧȧƀ / Şħīƒŧ+Ŧȧƀ: şŧḗƥ ƥȧřȧḿḗŧḗřş · Ḗƞŧḗř: řŭƞ · Ḗşċ: ċȧƞċḗŀ ······························]
 palette-disabled-reason = [Ḓīşȧƀŀḗƌ: { $reason } ·········]
 
@@ -141,3 +152,11 @@ menu-show-menubar = [Şħǿẇ Mḗƞŭƀȧř ······]
 context-menu-empty = [Ńǿ ȧċŧīǿƞş ȧṽȧīŀȧƀŀḗ ··········]
 tooltip-disabled-reason = [Ḓīşȧƀŀḗƌ: { $reason } ·········]
 status-show-menubar-hint = [Mḗƞŭƀȧř ħīƌƌḗƞ (Ƈŧřŀ+M ǿř Mḗƞŭ ▾ → Şḗŧŧīƞɠş → Şħǿẇ Mḗƞŭƀȧř ŧǿ řḗşŧǿřḗ) ·······························]
+
+## Latency debug overlay
+
+latency-headline = { $count ->
+    [one] [Ŀȧŧḗƞċẏ: ḿȧẋ { $max_ms } ḿş (1 ḗṽḗƞŧ) ················]
+   *[other] [Ŀȧŧḗƞċẏ: ḿȧẋ { $max_ms } ḿş ({ $count } ḗṽḗƞŧş) ·················]
+}
+latency-histogram-axis = [1ŭş .. 5ḿş .. 33ḿş (ŀǿɠ2) ············]

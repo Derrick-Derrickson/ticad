@@ -267,6 +267,7 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             }
         }
         "stack.add_span" => Params::new().text("name", "thru").text("kind", "through").text("from", "F.Cu").text("to", "B.Cu"),
+        "stack.fit_thickness" => Params::new().with("target", EValue::Length(2_000_000)),
         "layer.pair" => {
             for (name, function) in [("PairTop", "front note"), ("PairBottom", "back note")] {
                 let r = e.invoke("layer.add_user", Params::new().text("name", name).text("function", function));
@@ -289,7 +290,7 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             assert!(!r.is_error, "setup edit.lock: {}", r.text);
             Params::new().text("items", "U3")
         }
-        "edit.copy" | "edit.copy_data" => Params::new().text("items", "U3"),
+        "edit.copy" | "edit.copy_data" | "edit.duplicate" => Params::new().text("items", "U3"),
         "grid.add" => grid_add_params("fine", 100_000, 200_000),
         "grid.edit" => {
             let r = e.invoke("grid.add", grid_add_params("fine", 100_000, 200_000));
@@ -324,6 +325,16 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         "dimension.add" => Params::new().text("kind", "aligned").text("from", &format!("{}.start", t.uuids[0])).text("to", &format!("{}.end", t.uuids[0])),
         "leader.add" => Params::new().text("target", &format!("{}.start", t.uuids[0])).text("text", "NOTE").text("x", "5").text("y", "5"),
         "dimension.centre_mark" => Params::new().text("centre", "U3.1"),
+        "outline.cutout" => Params::new().text("rect", "120,110,125,115"),
+        "outline.slot" => Params::new().text("start", "120,118").text("end", "126,118").with("width", EValue::Length(1_500_000)).text("plating", "unplated"),
+        "outline.fillet" => Params::new().with("radius", EValue::Length(1_000_000)),
+        "outline.chamfer" => Params::new().with("distance", EValue::Length(1_000_000)),
+        "outline.dogbone" => Params::new().with("tool_diameter", EValue::Length(1_000_000)),
+        "component.explode" => Params::new().text("reference", "U1"),
+        "component.absorb" => {
+            let g_uuid = e.board().unwrap().graphics.iter().next().expect("board graphic").uuid.clone();
+            Params::new().text("reference", "U1").text("items", &g_uuid)
+        }
         _ => Params::new(),
     }
 }

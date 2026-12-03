@@ -114,72 +114,36 @@ fn circle_segments(r: f64) -> usize {
     ((std::f64::consts::TAU / (2.0 * (1.0 - MAX_ERR / r).acos())).ceil() as usize).clamp(8, 360)
 }
 
-/// Board outline polygon(s) from Edge.Cuts.
-fn board_region(b: &Board) -> Option<Polys> {
-    let outline = ticad_route_outline(b)?;
-    Some(Polys::ring(&outline))
-}
-
-// The outline chainer lives in ticad-route; duplicate its small logic here to avoid a dependency
-// cycle (route depends on core, not on zone).
-fn ticad_route_outline(b: &Board) -> Option<Vec<P>> {
-    let edges = ticad_drc::edge_prims(b);
-    let mut segs: Vec<(P, P)> = Vec::new();
-    for e in &edges {
-        match e {
-            Prim::Cap { a, b, .. } => segs.push((*a, *b)),
-            Prim::Arc { .. } => {
-                let c = e.arc_c().unwrap();
-                let n = ((c.sweep.abs() * c.r / 100_000.0).ceil() as usize).clamp(2, 256);
-                for i in 0..n {
-                    segs.push((c.point(i as f64 / n as f64), c.point((i + 1) as f64 / n as f64)));
-                }
-            }
-            _ => {}
-        }
-    }
-    if segs.len() < 3 {
+/// Board outline polygon(s) from Edge.Cuts, inset by `edge_clear` from outer edges and
+/// expanded by `edge_clear` around internal cut-out holes.
+fn board_inset_region(b: &Board, edge_clear: f64) -> Option<Polys> {
+    let outline = ticad_geom::contour::chain(b);
+    if outline.bodies.is_empty() {
         return None;
     }
-    let close = |p: P, q: P| (p.x - q.x).abs() < 10_000.0 && (p.y - q.y).abs() < 10_000.0;
-    let mut best: Option<Vec<P>> = None;
-    for start in 0..segs.len().min(64) {
-        let mut used = vec![false; segs.len()];
-        let mut pts = vec![segs[start].0, segs[start].1];
-        used[start] = true;
-        let ok = loop {
-            let last = *pts.last().unwrap();
-            if close(last, pts[0]) && pts.len() > 3 {
-                pts.pop();
-                break true;
-            }
-            let Some((i, rev)) = segs.iter().enumerate().find_map(|(i, s)| {
-                if used[i] {
-                    None
-                } else if close(s.0, last) {
-                    Some((i, false))
-                } else if close(s.1, last) {
-                    Some((i, true))
-                } else {
-                    None
-                }
-            }) else {
-                break false;
-            };
-            used[i] = true;
-            pts.push(if rev { segs[i].0 } else { segs[i].1 });
+    let clear = if edge_clear > 0.0 { edge_clear + knock_margin() } else { 0.0 };
+    let mut all = Polys::new();
+    for body in outline.bodies {
+        let mut region = if clear > 0.0 {
+            poly::offset_ring(&body.outer, -clear)
+        } else {
+            Polys::ring(&body.outer)
         };
-        if ok {
-            let a = |v: &Vec<P>| {
-                let n = v.len();
-                (0..n).map(|i| v[i].cross(v[(i + 1) % n])).sum::<f64>().abs()
+        for hole in &body.holes {
+            let hole_grown = if clear > 0.0 {
+                poly::offset_ring(hole, clear)
+            } else {
+                Polys::ring(hole)
             };
-            if best.as_ref().is_none_or(|bp| a(bp) < a(&pts)) {
-                best = Some(pts);
-            }
+            region = poly::difference(region, hole_grown, Rule::NonZero);
         }
+        all = if all.is_empty() {
+            region
+        } else {
+            poly::union(all, region, Rule::NonZero)
+        };
     }
-    best
+    Some(all)
 }
 
 #[derive(Debug, Clone, Default)]
@@ -245,9 +209,8 @@ pub(crate) fn fill_selected_core(orig: &Board, selected: Option<&std::collection
         res
     })?;
     let (board_inset, order) = one_task(ctx, || {
-        let board = board_region(b);
         let edge_clear = b.rules.min_copper_edge_clearance as f64;
-        let board_inset = board.as_ref().map(|r| poly::offset(r.clone(), -edge_clear, Join::Round));
+        let board_inset = board_inset_region(b, edge_clear);
         // Higher priority first; other-net zones of higher priority are knocked out.
         let mut order: Vec<usize> = (0..b.zones.len())
             .filter(|&i| b.zones[i].keepout.is_none() && selected.is_none_or(|s| s.contains(b.zones[i].uuid.as_str())))
@@ -692,13 +655,15 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: Laye
             }
             if let Some(d) = &p.drill {
                 let c = p.pos + d.offset.rotated(p.angle);
-                if !zb.inflate(max_clear).contains(c) {
+                let (w, h) = d.size;
+                if !zb.inflate(max_clear + w.max(h) / 2).contains(c) {
                     continue;
                 }
                 // Pad (or footprint) local clearance wins; otherwise the hole clearance.
                 let me = Subject { item: ItemRef::Pad { fp: fi as u32, pad: pi as u32 }, net: p.net, prims: &[] };
-                let r = d.size.0.min(d.size.1) as f64 / 2.0 + p.effective(f).clearance.unwrap_or_else(|| res.hole_clearance(b, zs, false, me, true, Some(l))) as f64;
-                knock.add_prim(&Prim::Cap { a: P::from(c), b: P::from(c), r: 0.0 }, r);
+                let clear = p.effective(f).clearance.unwrap_or_else(|| res.hole_clearance(b, zs, false, me, true, Some(l))) as f64;
+                let half = Point::new((w - w.min(h)) / 2, (h - h.min(w)) / 2).rotated(p.angle);
+                knock.add_prim(&Prim::Cap { a: P::from(c - half), b: P::from(c + half), r: w.min(h) as f64 / 2.0 }, clear);
             }
         }
     }

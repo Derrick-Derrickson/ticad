@@ -7,7 +7,7 @@
 
 use std::collections::HashSet;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use ticad_core::Snapshot;
 use ticad_model::Board;
 
@@ -227,11 +227,78 @@ impl Selection {
     /// Keep only UUIDs that still exist in `snapshot.board`, preserving deterministic order.
     /// Returns `true` if any deleted objects were removed from the selection.
     pub fn reconcile(&mut self, snapshot: &Snapshot) -> bool {
+        self.retain_board(&snapshot.board)
+    }
+
+    /// Keep only UUIDs that still exist on `board`, preserving deterministic order.
+    /// Returns `true` if any deleted objects were removed from the selection.
+    pub fn retain_board(&mut self, board: &Board) -> bool {
         if self.items.is_empty() {
             return false;
         }
-        let board = &snapshot.board;
         self.retain_with(|id| board_contains_uuid(board, id))
+    }
+}
+
+/// Shared, thread-safe handle to the active editor [`Selection`].
+#[derive(Clone, Debug, Default)]
+pub struct SelectionHandle(Arc<Mutex<Selection>>);
+
+impl SelectionHandle {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn from_arc(selection: Arc<Mutex<Selection>>) -> Self {
+        Self(selection)
+    }
+
+    pub fn inner(&self) -> &Arc<Mutex<Selection>> {
+        &self.0
+    }
+
+    pub fn items(&self) -> Vec<String> {
+        self.0.lock().unwrap().items().to_vec()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.lock().unwrap().is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.lock().unwrap().len()
+    }
+
+    pub fn add(&self, id: String) -> bool {
+        self.0.lock().unwrap().add(id)
+    }
+
+    pub fn remove(&self, id: &str) -> bool {
+        self.0.lock().unwrap().remove(id)
+    }
+
+    pub fn toggle(&self, id: String) -> bool {
+        self.0.lock().unwrap().toggle(id)
+    }
+
+    pub fn clear(&self) -> bool {
+        self.0.lock().unwrap().clear()
+    }
+
+    pub fn replace(&self, items: impl IntoIterator<Item = String>) -> bool {
+        self.0.lock().unwrap().replace(items)
+    }
+
+    pub fn reconcile(&self, snapshot: &Snapshot) -> bool {
+        self.0.lock().unwrap().reconcile(snapshot)
+    }
+
+    pub fn retain_board(&self, board: &Board) -> bool {
+        self.0.lock().unwrap().retain_board(board)
+    }
+
+    pub fn with<R>(&self, f: impl FnOnce(&mut Selection) -> R) -> R {
+        f(&mut self.0.lock().unwrap())
     }
 }
 
@@ -244,7 +311,7 @@ impl<'a> IntoIterator for &'a Selection {
     }
 }
 
-fn board_contains_uuid(b: &Board, uuid: &str) -> bool {
+pub(crate) fn board_contains_uuid(b: &Board, uuid: &str) -> bool {
     b.tracks.by_uuid(uuid).is_some()
         || b.vias.by_uuid(uuid).is_some()
         || b.footprints.by_uuid(uuid).is_some()
