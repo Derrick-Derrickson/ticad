@@ -74,7 +74,7 @@ pub fn push(b: &Board, pending: &[Track], pending_vias: &[Via], seg: &Track, max
     let mut area = ticad_model::geom::track_bbox(seg);
     for _ in 0..max_lines * 3 + 3 {
         let idx = CopperIndex::build(&work);
-        let opt = ticad_drc::DrcOptions { region: Some(area.inflate(1_000_000)), skip_unconnected: true };
+        let opt = ticad_drc::DrcOptions { region: Some(area.inflate(1_000_000)), skip_unconnected: true, ..Default::default() };
         let viol = ticad_drc::copper_clearance(&work, &idx, &opt);
         let uuid_of = |it: ItemRef| match it {
             ItemRef::Track(i) => Some(work.tracks[i as usize].uuid.as_str()),

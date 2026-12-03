@@ -9,6 +9,7 @@
 
 pub mod check;
 pub mod checks;
+pub mod config;
 pub mod rules;
 pub use ticad_rules::Resolver;
 pub use checks::silk;
@@ -19,6 +20,7 @@ pub use checks::clearance::{
     copper_clearance_with_tile,
 };
 pub use checks::holes::{hole_to_hole, holes};
+pub use config::{DrcConfig, DrcMode, EnableState};
 pub use violation::{describe, fmt_mm_readout, item_uuid, Severity, Violation, ViolationKey, ViolationState};
 pub(crate) use violation::sort_violations_in;
 
@@ -38,6 +40,8 @@ pub struct DrcOptions {
     pub skip_unconnected: bool,
     /// Restrict copper checks to items intersecting this region.
     pub region: Option<Rect>,
+    /// Whether this run is an online (interactive) or batch check.
+    pub mode: DrcMode,
 }
 
 /// Maps `f` over `items` as one task per item through `par_items` (results in item order). The

@@ -131,7 +131,7 @@ pub fn check_step(mode: RuleMode, step: &EditStep, snapshot: &Snapshot) -> StepO
     let board = &snapshot.board;
     let idx_arc = snapshot.index();
     let idx: Option<&CopperIndex> = idx_arc.map(|v| &**v);
-    let mut res = Resolver::new(board);
+    let mut res = Resolver::new_for_mode(board, true);
     let max_clear = res.max_clearance(board) + 1_000_000;
     let edges = edge_prims(board);
     let mut violations = Vec::new();

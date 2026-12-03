@@ -75,6 +75,7 @@ fn assert_drc_clean(board: &Board) {
     let opt = DrcOptions {
         region: None,
         skip_unconnected: true,
+        ..Default::default()
     };
     let viols = ticad_drc::run(board, &idx, &opt);
     assert!(

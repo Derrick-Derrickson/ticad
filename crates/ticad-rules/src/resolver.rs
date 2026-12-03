@@ -52,6 +52,38 @@ impl Resolver {
         Resolver { custom, has_custom_clearance, has_parallel, areas: Default::default(), pairs: PairTable::from_board(b), xnets: XNets::default() }
     }
 
+    /// A resolver for `b` respecting per-rule `online` / `batch` enables in `b.drc_config` (REQ_RUL_013).
+    pub fn new_for_mode(b: &Board, online: bool) -> Resolver {
+        let mut res = Self::new(b);
+        if b.drc_config.is_empty() {
+            return res;
+        }
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&b.drc_config) else {
+            return res;
+        };
+        let Some(enables) = v.get("enables").and_then(serde_json::Value::as_object) else {
+            return res;
+        };
+        let key = if online { "online" } else { "batch" };
+        let disabled: std::collections::HashSet<&str> = enables
+            .iter()
+            .filter(|(_, state)| state.get(key).and_then(serde_json::Value::as_bool) == Some(false))
+            .map(|(name, _)| name.as_str())
+            .collect();
+        if !disabled.is_empty() && res.custom.iter().any(|r| disabled.contains(r.name.as_str())) {
+            let mut filtered = (*res.custom).clone();
+            for r in &mut filtered.0 {
+                if disabled.contains(r.name.as_str()) {
+                    r.enabled = false;
+                }
+            }
+            res.has_custom_clearance = filtered.iter().any(|r| r.enabled && r.kind == RuleKind::Clearance);
+            res.has_parallel = filtered.iter().any(|r| r.enabled && r.kind == RuleKind::ParallelLength);
+            res.custom = std::sync::Arc::new(filtered);
+        }
+        res
+    }
+
     /// Whether the board has any `parallel_length` custom rules.
     pub fn has_parallel_rules(&self) -> bool {
         self.has_parallel

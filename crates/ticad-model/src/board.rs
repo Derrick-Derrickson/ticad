@@ -605,6 +605,8 @@ pub struct Board {
     pub pin_pairs: Vec<crate::pinpair::PinPair>,
     /// Named rule sets and their assignments (REQ_RUL_010) as JSON text; see `rule_sets`.
     pub rule_sets: String,
+    /// Per-check and per-rule online/batch DRC enables (REQ_RUL_013) as JSON text; see `drc_config`.
+    pub drc_config: String,
     /// Schematic-originated rule names (REQ_RUL_025, REQ_RUL_026) as JSON text; see `rule_origins`.
     pub schematic_rule_origins: String,
     /// Net groups, matched groups and group rules the user defined (REQ_RUL_038, REQ_RTE_069).

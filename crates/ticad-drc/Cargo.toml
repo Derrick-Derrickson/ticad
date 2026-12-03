@@ -12,6 +12,8 @@ rayon = "1"
 ticad-sexpr = { path = "../ticad-sexpr" }
 ticad-rules = { path = "../ticad-rules" }
 ticad-gpu = { path = "../ticad-gpu" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [dev-dependencies]
 ticad-conn = { path = "../ticad-conn" }

@@ -53,6 +53,7 @@ pub struct Session {
     saved_tg_defaults: ticad_model::defaults::TextGraphicDefaults,
     saved_dim_defaults: ticad_model::annot::DimStyle,
     saved_mask_rules: (ticad_model::Nm, ticad_model::Nm),
+    saved_rule_severities: std::collections::HashMap<String, String>,
     /// The rule file text (`custom_rules`) the `.kicad_dru` file was last written with (or read
     /// from): a save writes the rule file when the board's rule text differs from it, so a rule
     /// edit reaches the file the user edits.
@@ -250,6 +251,7 @@ impl Session {
         let saved_tg_defaults = board.text_graphic_defaults.clone();
         let saved_dim_defaults = board.dim_defaults.clone();
         let saved_mask_rules = (board.rules.min_mask_web, board.rules.mask_to_copper_clearance);
+        let saved_rule_severities = board.rules.rule_severities.clone();
         let saved_rules = board.custom_rules.clone();
         Ok(Session {
             orig_board,
@@ -259,6 +261,7 @@ impl Session {
             saved_tg_defaults,
             saved_dim_defaults,
             saved_mask_rules,
+            saved_rule_severities,
             saved_rules,
             board,
             tree,
@@ -317,6 +320,7 @@ impl Session {
             saved_tg_defaults: self.saved_tg_defaults.clone(),
             saved_dim_defaults: self.saved_dim_defaults.clone(),
             saved_mask_rules: self.saved_mask_rules,
+            saved_rule_severities: self.saved_rule_severities.clone(),
             saved_rules: self.saved_rules.clone(),
             scope_depth: 0,
             scope: Vec::new(),
@@ -354,6 +358,7 @@ impl Session {
             saved_tg_defaults: board.text_graphic_defaults.clone(),
             saved_dim_defaults: board.dim_defaults.clone(),
             saved_mask_rules: (board.rules.min_mask_web, board.rules.mask_to_copper_clearance),
+            saved_rule_severities: board.rules.rule_severities.clone(),
             saved_rules: board.custom_rules.clone(),
             net_mark: board.nets.len(),
             board,
@@ -504,6 +509,7 @@ impl Session {
         self.index = None;
         self.saved_netclasses = netclass_state(&self.board);
         self.saved_pairs = self.board.rules.clearance_pairs.clone();
+        self.saved_rule_severities = self.board.rules.rule_severities.clone();
         self.saved_rules = self.board.custom_rules.clone();
         self.touch_whole_board();
         Ok(())
@@ -1012,16 +1018,18 @@ impl Session {
         let tg_now = self.board.text_graphic_defaults.clone();
         let dim_now = self.board.dim_defaults.clone();
         let mask_now = (self.board.rules.min_mask_web, self.board.rules.mask_to_copper_clearance);
-        let (classes_changed, pairs_changed, sizes_changed, tg_changed, dim_changed, mask_changed) = (
+        let sev_now = self.board.rules.rule_severities.clone();
+        let (classes_changed, pairs_changed, sizes_changed, tg_changed, dim_changed, mask_changed, sev_changed) = (
             now != self.saved_netclasses,
             pairs_now != self.saved_pairs,
             sizes_now != self.saved_sizes,
             tg_now != self.saved_tg_defaults,
             dim_now != self.saved_dim_defaults,
             mask_now != self.saved_mask_rules,
+            sev_now != self.saved_rule_severities,
         );
         let (sp, dp) = (self.path.as_ref().map(|s| s.with_extension("kicad_pro")), p.with_extension("kicad_pro"));
-        if classes_changed || pairs_changed || sizes_changed || tg_changed || dim_changed || mask_changed {
+        if classes_changed || pairs_changed || sizes_changed || tg_changed || dim_changed || mask_changed || sev_changed {
             let base = match sp.as_ref().filter(|s| s.exists()).or(Some(&dp).filter(|d| d.exists())) {
                 Some(src) => {
                     let text = std::fs::read_to_string(src).map_err(|e| SessionError(format!("read {}: {e}", src.display())))?;
@@ -1048,6 +1056,9 @@ impl Session {
             if mask_changed {
                 doc = netfile::with_mask_settings(doc, mask_now.0, mask_now.1).map_err(|e| SessionError(format!("{}: {e}", dp.display())))?;
             }
+            if sev_changed {
+                doc = netfile::with_rule_severities(doc, &sev_now).map_err(|e| SessionError(format!("{}: {e}", dp.display())))?;
+            }
             let mut text = serde_json::to_string_pretty(&doc).map_err(|e| SessionError(e.to_string()))?;
             text.push('\n');
             std::fs::write(&dp, text).map_err(|e| SessionError(format!("write {}: {e}", dp.display())))?;
@@ -1069,6 +1080,9 @@ impl Session {
                 }
                 if mask_changed {
                     self.saved_mask_rules = mask_now;
+                }
+                if sev_changed {
+                    self.saved_rule_severities = sev_now;
                 }
             }
         } else if let Some(sp) = sp.filter(|sp| *sp != dp && sp.exists() && !dp.exists()) {

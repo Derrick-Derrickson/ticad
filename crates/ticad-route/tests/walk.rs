@@ -189,7 +189,7 @@ fn req_rte_003_route_goes_round_obstacles_without_moving_them() {
         assert!(after.tracks.iter().any(|t| t == orig_t), "original track {orig_t:?} was altered or removed");
     }
     let idx = CopperIndex::build(&after);
-    let full_viols = ticad_drc::run(&after, &idx, &DrcOptions { region: None, skip_unconnected: true });
+    let full_viols = ticad_drc::run(&after, &idx, &DrcOptions { region: None, skip_unconnected: true, ..Default::default() });
     assert!(full_viols.is_empty(), "full DRC after walkaround commit: {full_viols:?}");
 }
 
@@ -326,7 +326,7 @@ fn walk_step_bounded_on_reference_scale_board() {
         let idx = snap.index().unwrap();
         let ops: Vec<Op> = walked.tracks.iter().cloned().map(Op::AddTrack).collect();
         let region = Rect::from_points(a, target).inflate(10 * MM);
-        let base_viols = ticad_drc::run(board, idx, &DrcOptions { region: Some(region), skip_unconnected: true }).len();
+        let base_viols = ticad_drc::run(board, idx, &DrcOptions { region: Some(region), skip_unconnected: true, ..Default::default() }).len();
         let after_viols = line::verify(&snap, &ops, region).expect("line::verify").len();
         assert!(
             after_viols <= base_viols,

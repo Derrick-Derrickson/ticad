@@ -19,7 +19,7 @@ fn main() {
     time("connectivity", &|| ticad_conn::compute(&b, &idx).ratsnest.len());
     let c = b.footprints[0].pos;
     let r = ticad_model::Rect::from_points(c, c).inflate(1_000_000);
-    let ro = ticad_drc::DrcOptions { region: Some(r), skip_unconnected: true };
+    let ro = ticad_drc::DrcOptions { region: Some(r), skip_unconnected: true, ..Default::default() };
     time("copper 2mm", &|| ticad_drc::copper_clearance(&b, &idx, &ro).len());
     time("edge 2mm", &|| ticad_drc::edge_clearance(&b, &idx, &ro).len());
     time("resolver", &|| { let _ = ticad_drc::Resolver::new(&b); 0 });
