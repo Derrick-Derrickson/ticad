@@ -73,7 +73,9 @@ pub struct Workspace {
     floating: BTreeMap<String, FloatingPanel>,
     hidden: BTreeSet<String>,
     last_location: HashMap<String, PanelLocation>,
+    last_floating_pos: HashMap<String, egui::Pos2>,
     focus_panel: Option<String>,
+    pending_focus: Option<String>,
     handle: Option<WorkspaceHandle>,
 }
 
@@ -98,7 +100,9 @@ impl Workspace {
             floating: BTreeMap::new(),
             hidden: BTreeSet::new(),
             last_location: HashMap::new(),
+            last_floating_pos: HashMap::new(),
             focus_panel: None,
+            pending_focus: None,
             handle: None,
         }
     }
@@ -272,6 +276,7 @@ impl Workspace {
     pub fn set_floating_position(&mut self, id: &str, pos: egui::Pos2) -> bool {
         if let Some(fp) = self.floating.get_mut(id) {
             fp.position = Some(pos);
+            self.last_floating_pos.insert(id.to_owned(), pos);
             true
         } else {
             false
@@ -505,7 +510,11 @@ impl Workspace {
             return false;
         };
         let title = panel.title().to_owned();
-        let prev_pos = self.floating.get(id).and_then(|f| f.position);
+        let prev_pos = self
+            .floating
+            .get(id)
+            .and_then(|f| f.position)
+            .or_else(|| self.last_floating_pos.get(id).copied());
         self.remove_panel_everywhere(id);
         self.hidden.remove(id);
         self.last_location
@@ -541,6 +550,9 @@ impl Workspace {
         if self.focus_panel.as_deref() == Some(id) {
             self.focus_panel = None;
         }
+        if self.pending_focus.as_deref() == Some(id) {
+            self.pending_focus = None;
+        }
         self.sync_handle_panels();
         true
     }
@@ -570,6 +582,7 @@ impl Workspace {
         }
         self.activate_panel_tab(id);
         self.focus_panel = Some(id.to_owned());
+        self.pending_focus = Some(id.to_owned());
         self.sync_handle_panels();
         true
     }
@@ -592,7 +605,9 @@ impl Workspace {
         self.floating.clear();
         self.hidden.clear();
         self.last_location.clear();
+        self.last_floating_pos.clear();
         self.focus_panel = None;
+        self.pending_focus = None;
 
         let order = self.panel_order.clone();
         for id in order {
@@ -628,8 +643,14 @@ impl Workspace {
             let Some(fp) = self.floating.get(&id).cloned() else {
                 continue;
             };
+            let focus = if self.pending_focus.as_deref() == Some(id.as_str()) {
+                self.pending_focus = None;
+                true
+            } else {
+                false
+            };
             let panels = &mut self.panels;
-            let focus = self.focus_panel.as_deref() == Some(id.as_str());
+            let mut observed_pos: Option<egui::Pos2> = None;
             if ctx.embed_viewports() {
                 let mut open = true;
                 let mut win = egui::Window::new(&fp.title)
@@ -642,13 +663,16 @@ impl Workspace {
                 {
                     win = win.default_pos(pos);
                 }
-                win.show(ctx, |ui| {
+                let resp = win.show(ctx, |ui| {
                     if let Some(panel) = panels.get_mut(&id) {
                         panel.ui(ui, state);
                     }
                 });
+                if let Some(inner) = resp {
+                    observed_pos = Some(inner.response.rect.min);
+                }
                 if !open {
-                    to_hide.push(id);
+                    to_hide.push(id.clone());
                 }
             } else {
                 let mut builder = egui::ViewportBuilder::default()
@@ -661,6 +685,9 @@ impl Workspace {
                     if focus {
                         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
                     }
+                    if let Some(rect) = ui.ctx().input(|i| i.viewport().outer_rect) {
+                        observed_pos = Some(rect.min);
+                    }
                     if ui.ctx().input(|i| i.viewport().close_requested()) {
                         to_hide.push(id.clone());
                         return;
@@ -669,6 +696,12 @@ impl Workspace {
                         panel.ui(ui, state);
                     }
                 });
+            }
+            if let Some(pos) = observed_pos {
+                if let Some(entry) = self.floating.get_mut(&id) {
+                    entry.position = Some(pos);
+                }
+                self.last_floating_pos.insert(id, pos);
             }
         }
 

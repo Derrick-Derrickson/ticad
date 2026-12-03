@@ -717,11 +717,17 @@ impl Shell {
                             if !self.menus.has_menus()
                                 && !self.workspace.registered_panel_ids().is_empty()
                             {
-                                ui.menu_button("View", |ui| {
-                                    ui.menu_button("Panels", |ui| {
-                                        self.workspace.view_panels_menu_ui(ui);
-                                    });
-                                });
+                                ui.menu_button(
+                                    crate::tr!("menu-view", context: "View top-level menu"),
+                                    |ui| {
+                                        ui.menu_button(
+                                            crate::tr!("menu-panels", context: "View > Panels submenu"),
+                                            |ui| {
+                                                self.workspace.view_panels_menu_ui(ui);
+                                            },
+                                        );
+                                    },
+                                );
                             }
                         }
                     });
@@ -843,6 +849,8 @@ impl Shell {
             let mut bottom_canvas_rect = None;
             let mut bottom_view_changed = false;
             let mut pending_action = None;
+            let tabbed_panes = tabbed_panes_in(&bottom_tree);
+            let dock_targets = visible_dock_targets(&self.workspace);
             let mut behavior = DockBehavior {
                 state: &mut self.state,
                 panels: self.workspace.panels_mut(),
@@ -855,6 +863,8 @@ impl Shell {
                 overlay_slot: &mut self.canvas_overlay_slot,
                 frame_regions: &mut self.frame_regions,
                 is_bottom: true,
+                tabbed_panes: &tabbed_panes,
+                dock_targets: &dock_targets,
                 pending_action: &mut pending_action,
             };
             let r = egui::Panel::bottom("bottom_dock")
@@ -914,6 +924,8 @@ impl Shell {
             egui_tiles::Tree::empty(egui::Id::unique("ticad_dock_tmp")),
         );
         let mut pending_action = None;
+        let tabbed_panes = tabbed_panes_in(&tree);
+        let dock_targets = visible_dock_targets(&self.workspace);
         let dock_resp = egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(root, |ui| {
@@ -934,6 +946,8 @@ impl Shell {
                     overlay_slot: &mut self.canvas_overlay_slot,
                     frame_regions: &mut self.frame_regions,
                     is_bottom: false,
+                    tabbed_panes: &tabbed_panes,
+                    dock_targets: &dock_targets,
                     pending_action: &mut pending_action,
                 };
                 tree.ui(&mut behavior, ui);
@@ -960,11 +974,12 @@ impl Shell {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum PanelTabAction {
     Float,
     Hide,
     Dock(DockEdge),
+    TabWith(String),
 }
 
 impl Shell {
@@ -979,7 +994,104 @@ impl Shell {
             PanelTabAction::Dock(edge) => {
                 self.workspace.dock_panel(panel_id, edge);
             }
+            PanelTabAction::TabWith(target_id) => {
+                self.workspace.tab_panel(panel_id, &target_id);
+            }
         }
+    }
+}
+
+fn tabbed_panes_in(tree: &egui_tiles::Tree<Pane>) -> std::collections::HashSet<egui_tiles::TileId> {
+    let mut set = std::collections::HashSet::new();
+    for (_, tile) in tree.tiles.iter() {
+        if let egui_tiles::Tile::Container(egui_tiles::Container::Tabs(tabs)) = tile
+            && tabs.children.len() > 1
+        {
+            for &child in &tabs.children {
+                set.insert(child);
+            }
+        }
+    }
+    set
+}
+
+fn visible_dock_targets(workspace: &crate::workspace::Workspace) -> Vec<(String, String)> {
+    workspace
+        .panel_toggles()
+        .into_iter()
+        .filter(|t| t.visible && !workspace.is_panel_floating(&t.id))
+        .map(|t| (t.id, t.title))
+        .collect()
+}
+
+fn draw_panel_actions_menu(
+    ui: &mut egui::Ui,
+    panel_id: &str,
+    dock_targets: &[(String, String)],
+    pending_action: &mut Option<(String, PanelTabAction)>,
+) {
+    if ui
+        .button(crate::tr!("panel-action-float", context: "Panel menu: float window"))
+        .clicked()
+    {
+        *pending_action = Some((panel_id.to_owned(), PanelTabAction::Float));
+        ui.close();
+    }
+    if ui
+        .button(crate::tr!("panel-action-hide", context: "Panel menu: hide panel"))
+        .clicked()
+    {
+        *pending_action = Some((panel_id.to_owned(), PanelTabAction::Hide));
+        ui.close();
+    }
+    ui.separator();
+    for (label, edge) in [
+        (
+            crate::tr!("panel-action-dock-leading", context: "Panel menu: dock leading"),
+            DockEdge::Leading,
+        ),
+        (
+            crate::tr!("panel-action-dock-trailing", context: "Panel menu: dock trailing"),
+            DockEdge::Trailing,
+        ),
+        (
+            crate::tr!("panel-action-dock-top", context: "Panel menu: dock top"),
+            DockEdge::Top,
+        ),
+        (
+            crate::tr!("panel-action-dock-bottom", context: "Panel menu: dock bottom"),
+            DockEdge::Bottom,
+        ),
+        (
+            crate::tr!("panel-action-dock-center", context: "Panel menu: dock center"),
+            DockEdge::Center,
+        ),
+    ] {
+        if ui.button(label).clicked() {
+            *pending_action = Some((panel_id.to_owned(), PanelTabAction::Dock(edge)));
+            ui.close();
+        }
+    }
+    let others: Vec<&(String, String)> = dock_targets
+        .iter()
+        .filter(|(other_id, _)| other_id != panel_id)
+        .collect();
+    if !others.is_empty() {
+        ui.separator();
+        ui.menu_button(
+            crate::tr!("panel-action-tab-with", context: "Panel menu: tab with another panel"),
+            |ui| {
+                for (other_id, other_title) in others {
+                    if ui.button(other_title).clicked() {
+                        *pending_action = Some((
+                            panel_id.to_owned(),
+                            PanelTabAction::TabWith(other_id.clone()),
+                        ));
+                        ui.close();
+                    }
+                }
+            },
+        );
     }
 }
 
@@ -995,6 +1107,8 @@ struct DockBehavior<'a> {
     overlay_slot: &'a mut Option<CanvasOverlaySlot>,
     frame_regions: &'a mut FrameRegions,
     is_bottom: bool,
+    tabbed_panes: &'a std::collections::HashSet<egui_tiles::TileId>,
+    dock_targets: &'a [(String, String)],
     pending_action: &'a mut Option<(String, PanelTabAction)>,
 }
 
@@ -1028,28 +1142,7 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
         if let Some(egui_tiles::Tile::Pane(Pane::Panel(id))) = tiles.get(tile_id) {
             let panel_id = id.clone();
             button_response.context_menu(|ui| {
-                if ui.button("Float").clicked() {
-                    *self.pending_action = Some((panel_id.clone(), PanelTabAction::Float));
-                    ui.close();
-                }
-                if ui.button("Hide").clicked() {
-                    *self.pending_action = Some((panel_id.clone(), PanelTabAction::Hide));
-                    ui.close();
-                }
-                ui.separator();
-                for (label, edge) in [
-                    ("Dock Leading", DockEdge::Leading),
-                    ("Dock Trailing", DockEdge::Trailing),
-                    ("Dock Top", DockEdge::Top),
-                    ("Dock Bottom", DockEdge::Bottom),
-                    ("Dock Center", DockEdge::Center),
-                ] {
-                    if ui.button(label).clicked() {
-                        *self.pending_action =
-                            Some((panel_id.clone(), PanelTabAction::Dock(edge)));
-                        ui.close();
-                    }
-                }
+                draw_panel_actions_menu(ui, &panel_id, self.dock_targets, self.pending_action);
             });
         }
         button_response
@@ -1058,7 +1151,7 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
     fn pane_ui(
         &mut self,
         ui: &mut egui::Ui,
-        _tile_id: egui_tiles::TileId,
+        tile_id: egui_tiles::TileId,
         pane: &mut Pane,
     ) -> egui_tiles::UiResponse {
         match pane {
@@ -1109,7 +1202,41 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
             Pane::Panel(id) => {
                 if let Some(panel) = self.panels.get_mut(id) {
                     let title = panel.title().to_owned();
+                    let is_solo = !self.tabbed_panes.contains(&tile_id);
                     let resp = ui.scope(|ui| {
+                        if is_solo {
+                            let header = ui.horizontal(|ui| {
+                                ui.strong(&title);
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.menu_button(
+                                            crate::tr!(
+                                                "panel-actions-button",
+                                                context: "Button opening panel float/dock/hide menu"
+                                            ),
+                                            |ui| {
+                                                draw_panel_actions_menu(
+                                                    ui,
+                                                    id,
+                                                    self.dock_targets,
+                                                    self.pending_action,
+                                                );
+                                            },
+                                        );
+                                    },
+                                );
+                            });
+                            header.response.context_menu(|ui| {
+                                draw_panel_actions_menu(
+                                    ui,
+                                    id,
+                                    self.dock_targets,
+                                    self.pending_action,
+                                );
+                            });
+                            ui.separator();
+                        }
                         panel.ui(ui, self.state);
                     });
                     crate::a11y::label_response(
@@ -1374,6 +1501,7 @@ impl Core {
             ViewportHostGuard
         });
 
+        HEADLESS_VIEWPORT_OUTPUTS.with(|cell| cell.borrow_mut().clear());
         let mut out = self.egui_ctx.clone().run_ui(raw, |root| {
             let open_palette = root.ctx().input_mut(|i| {
                 i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::P)
@@ -1431,6 +1559,15 @@ impl Core {
             );
         }
         self.last_viewport_outputs = out.viewport_output.clone();
+        HEADLESS_VIEWPORT_OUTPUTS.with(|cell| {
+            let drained = std::mem::take(&mut *cell.borrow_mut());
+            for (vp_id, mut vo) in drained {
+                self.last_viewport_outputs
+                    .entry(vp_id)
+                    .and_modify(|existing| existing.commands.append(&mut vo.commands))
+                    .or_insert(vo);
+            }
+        });
 
         render_egui_to_view(
             &self.gpu,
@@ -1616,6 +1753,9 @@ impl<'a> WinitViewportHost<'a> {
 thread_local! {
     static ACTIVE_VIEWPORT_HOST: RefCell<Option<*mut WinitViewportHost<'static>>> =
         const { RefCell::new(None) };
+    static IN_RENDER_CHILD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static HEADLESS_VIEWPORT_OUTPUTS: RefCell<BTreeMap<egui::ViewportId, egui::ViewportOutput>> =
+        const { RefCell::new(BTreeMap::new()) };
 }
 
 struct ViewportHostGuard;
@@ -1628,11 +1768,32 @@ impl Drop for ViewportHostGuard {
     }
 }
 
+struct RenderChildGuard(*mut WinitViewportHost<'static>);
+
+impl Drop for RenderChildGuard {
+    fn drop(&mut self) {
+        IN_RENDER_CHILD.with(|in_child| in_child.set(false));
+        ACTIVE_VIEWPORT_HOST.with(|cell| {
+            *cell.borrow_mut() = Some(self.0);
+        });
+    }
+}
+
 fn render_immediate_viewport(ctx: &egui::Context, mut viewport: egui::ImmediateViewport<'_>) {
-    let ptr = ACTIVE_VIEWPORT_HOST.with(|cell| *cell.borrow());
+    let reentered = IN_RENDER_CHILD.with(|in_child| in_child.get());
+    assert!(
+        !reentered,
+        "nested show_viewport_immediate inside a floating panel is unsupported"
+    );
+    // Take the pointer out of ACTIVE_VIEWPORT_HOST for the duration of `render_child` so no
+    // nested call can ever alias `&mut WinitViewportHost`.
+    let ptr = ACTIVE_VIEWPORT_HOST.with(|cell| cell.borrow_mut().take());
     if let Some(ptr) = ptr {
+        IN_RENDER_CHILD.with(|in_child| in_child.set(true));
+        let _restore = RenderChildGuard(ptr);
         // SAFETY: The pointer is installed only for the synchronous duration of `App::frame`
-        // on the main thread and cleared on drop by `ViewportHostGuard`.
+        // on the main thread, cleared on drop by `ViewportHostGuard`, and taken out of
+        // `ACTIVE_VIEWPORT_HOST` while `render_child` executes so no two `&mut` can exist.
         unsafe { (*ptr).render_child(ctx, viewport) };
     } else {
         let size = viewport.builder.inner_size.unwrap_or(egui::vec2(320.0, 420.0));
@@ -1644,6 +1805,14 @@ fn render_immediate_viewport(ctx: &egui::Context, mut viewport: egui::ImmediateV
             ..Default::default()
         };
         let mut out = ctx.run_ui(raw, |ui| (viewport.viewport_ui_cb)(ui));
+        HEADLESS_VIEWPORT_OUTPUTS.with(|cell| {
+            let mut map = cell.borrow_mut();
+            for (vp_id, mut vo) in std::mem::take(&mut out.viewport_output) {
+                map.entry(vp_id)
+                    .and_modify(|existing| existing.commands.append(&mut vo.commands))
+                    .or_insert(vo);
+            }
+        });
         out.textures_delta.clear();
     }
 }
@@ -2246,6 +2415,12 @@ impl HeadlessShell {
     #[cfg(feature = "testkit")]
     pub(crate) fn take_accesskit_update(&mut self) -> Option<egui::accesskit::TreeUpdate> {
         self.core.last_accesskit_update.take()
+    }
+
+    /// Render a single frame (useful for frame-by-frame viewport command assertions in tests).
+    pub fn render_frame(&mut self, time: std::time::Duration) {
+        self.redraw.mark_change();
+        self.draw_frame(Vec::new(), time);
     }
 
     fn draw_frame(&mut self, events: Vec<egui::Event>, time: Duration) {

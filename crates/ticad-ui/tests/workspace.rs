@@ -474,3 +474,82 @@ fn user_shaped_tree_siblings_survive_dock_and_hide() {
     headless.render_initial();
     assert_all_docked_panels_reachable(&headless.shell);
 }
+
+#[test]
+fn floating_panel_focus_command_is_one_shot() {
+    let mut headless = HeadlessShell::new(None, [1500, 950]).expect("headless shell starts");
+    register_sample_panels(&mut headless.shell);
+    assert!(headless.shell.float_panel("properties"));
+    assert!(headless.shell.show_panel("properties"));
+
+    let vp_id = headless
+        .shell
+        .floating_panels()
+        .into_iter()
+        .find(|fp| fp.id == "properties")
+        .expect("properties is floating")
+        .viewport_id;
+
+    // Frame 1: Focus is requested once when show_panel activates the floating panel.
+    headless.render_frame(std::time::Duration::from_millis(0));
+    let frame1_has_focus = headless
+        .viewport_output(vp_id)
+        .is_some_and(|vo| vo.commands.contains(&egui::ViewportCommand::Focus));
+    assert!(
+        frame1_has_focus,
+        "first frame after show_panel should send ViewportCommand::Focus"
+    );
+
+    // Frame 2: Focus must NOT be re-sent on subsequent repaints.
+    headless.render_frame(std::time::Duration::from_millis(16));
+    let frame2_has_focus = headless
+        .viewport_output(vp_id)
+        .is_some_and(|vo| vo.commands.contains(&egui::ViewportCommand::Focus));
+    assert!(
+        !frame2_has_focus,
+        "second frame must not send ViewportCommand::Focus"
+    );
+}
+
+#[test]
+fn floating_panel_position_is_preserved_across_hide_and_show() {
+    let mut headless = HeadlessShell::new(None, [1500, 950]).expect("headless shell starts");
+    register_sample_panels(&mut headless.shell);
+    assert!(headless.shell.float_panel("properties"));
+
+    let second_monitor_pos = egui::pos2(1920.0, 140.0);
+    assert!(
+        headless
+            .shell
+            .set_floating_position("properties", second_monitor_pos)
+    );
+    headless.render_initial();
+
+    // Hide and re-show: the floating panel must reopen at the saved second-monitor position.
+    assert!(headless.shell.hide_panel("properties"));
+    assert!(!headless.shell.is_panel_visible("properties"));
+    assert!(headless.shell.show_panel("properties"));
+    assert!(headless.shell.is_panel_floating("properties"));
+
+    let fp = headless
+        .shell
+        .floating_panels()
+        .into_iter()
+        .find(|fp| fp.id == "properties")
+        .expect("properties is floating again");
+    assert_eq!(fp.position, Some(second_monitor_pos));
+}
+
+#[test]
+fn solo_docked_panel_exposes_actions_menu_button() {
+    let mut headless = HeadlessShell::new(None, [1500, 950]).expect("headless shell starts");
+    register_sample_panels(&mut headless.shell);
+    headless.render_initial();
+
+    // `properties` is solo at Trailing top in the default layout and must show its actions button.
+    assert!(
+        headless.visible_strings().iter().any(|s| s == "⋯"),
+        "solo docked panel should render its actions menu button '⋯', got: {:?}",
+        headless.visible_strings()
+    );
+}
