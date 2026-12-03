@@ -285,6 +285,8 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         }
         "origin.set" => Params::new().text("origin", "grid").with("x", EValue::Length(1_000_000)).with("y", EValue::Length(2_000_000)),
         "layer.rename" => Params::new().text("layer", "F.Cu").text("name", "Top"),
+        "layer.move_content" => Params::new().text("from", "F.Cu").text("to", "B.Cu"),
+        "layer.swap_content" => Params::new().text("a", "F.Cu").text("b", "B.Cu"),
         "layer.add_user" => Params::new().text("name", "Courtyard").text("function", "courtyard"),
         "region.add" => Params::new().text("name", "tail").text("kind", "flex").text("rect", "10,10,40,30"),
         "region.bend_line" => {
