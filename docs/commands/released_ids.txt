@@ -300,3 +300,4 @@ distribute.horizontal
 distribute.vertical
 align.to_grid
 array.rect
+array.polar

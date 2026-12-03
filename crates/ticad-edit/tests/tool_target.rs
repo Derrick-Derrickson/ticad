@@ -428,6 +428,11 @@ fn all_acts_on_selection_commands_run_via_target_pick_tool() {
                 params.0.insert("name".into(), Value::Text("Value".into()));
                 params.0.insert("value".into(), Value::Text("NEW_VAL".into()));
             }
+            "array.polar" => {
+                params.0.insert("centre".into(), Value::Text("0,0".into()));
+                params.0.insert("step".into(), Value::Text("90".into()));
+                params.0.insert("count".into(), Value::Int(2));
+            }
             "array.rect" => {
                 for (k, v) in [("rows", 1), ("cols", 2)] {
                     params.0.insert(k.into(), Value::Int(v));

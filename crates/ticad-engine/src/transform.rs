@@ -334,7 +334,7 @@ pub(crate) fn item_anchor(b: &Board, kind: ItemKind, uuid: &str) -> Point {
     }
 }
 
-fn selection_centre(b: &Board, targets: &[(ItemKind, String)]) -> Point {
+pub(crate) fn selection_centre(b: &Board, targets: &[(ItemKind, String)]) -> Point {
     let mut r = Rect::EMPTY;
     for (kind, uuid) in targets {
         r = r.union(&item_bbox(b, *kind, uuid));
@@ -342,7 +342,7 @@ fn selection_centre(b: &Board, targets: &[(ItemKind, String)]) -> Point {
     r.center()
 }
 
-fn rotate_about(p: Point, pivot: Point, deg: f64) -> Point {
+pub(crate) fn rotate_about(p: Point, pivot: Point, deg: f64) -> Point {
     (p - pivot).rotated(deg) + pivot
 }
 
@@ -502,10 +502,10 @@ pub(crate) fn move_one(b: &Board, kind: ItemKind, uuid: &str, delta: Point) -> O
     }
 }
 
-fn rotate_one(b: &Board, kind: ItemKind, uuid: &str, deg: f64, pivot: Point) -> Op {
-    match kind {
-        ItemKind::Footprint => {
-            let mut f = b.footprints[b.footprints.by_uuid(uuid).unwrap()].clone();
+/// Rotate an [`Item`] in-place about `pivot` by `deg` degrees.
+pub(crate) fn rotate_item_about(item: &mut Item, pivot: Point, deg: f64) {
+    match item {
+        Item::Footprint(f) => {
             for p in &mut f.pads {
                 p.pos = rotate_about(p.pos, pivot, deg);
                 p.angle = norm_angle(p.angle + deg);
@@ -521,80 +521,75 @@ fn rotate_one(b: &Board, kind: ItemKind, uuid: &str, deg: f64, pivot: Point) -> 
             for fl in &mut f.fields {
                 fl.style.angle = norm_angle(fl.style.angle + deg);
             }
+            for z in &mut f.zones {
+                rotate_zone_about(z, pivot, deg);
+            }
+            for bc in &mut f.barcodes {
+                bc.at = rotate_about(bc.at, pivot, deg);
+                bc.angle = norm_angle(bc.angle + deg);
+            }
             f.pos = rotate_about(f.pos, pivot, deg);
             f.angle = norm_angle(f.angle + deg);
-            Op::Replace(Item::Footprint(f))
         }
-        ItemKind::Track => {
-            let mut t = b.tracks[b.tracks.by_uuid(uuid).unwrap()].clone();
-            match &mut t.geom {
-                TrackGeom::Segment { a, b } => {
-                    *a = rotate_about(*a, pivot, deg);
-                    *b = rotate_about(*b, pivot, deg);
-                }
-                TrackGeom::Arc { start, mid, end } => {
-                    *start = rotate_about(*start, pivot, deg);
-                    *mid = rotate_about(*mid, pivot, deg);
-                    *end = rotate_about(*end, pivot, deg);
-                }
+        Item::Track(t) => match &mut t.geom {
+            TrackGeom::Segment { a, b } => {
+                *a = rotate_about(*a, pivot, deg);
+                *b = rotate_about(*b, pivot, deg);
             }
-            Op::Replace(Item::Track(t))
-        }
-        ItemKind::Via => {
-            let mut v = b.vias[b.vias.by_uuid(uuid).unwrap()].clone();
-            v.pos = rotate_about(v.pos, pivot, deg);
-            Op::Replace(Item::Via(v))
-        }
-        ItemKind::Zone => {
-            let mut z = b.zones.iter().find(|z| z.uuid == uuid).unwrap().clone();
-            rotate_zone_about(&mut z, pivot, deg);
-            Op::Replace(Item::Zone(z))
-        }
-        ItemKind::Graphic => {
-            let mut g = b.graphics.iter().find(|g| g.uuid == uuid).unwrap().clone();
-            rotate_graphic_about(&mut g, pivot, deg);
-            Op::Replace(Item::Graphic(g))
-        }
-        ItemKind::Text => {
-            let mut t = b.texts.iter().find(|t| t.uuid == uuid).unwrap().clone();
+            TrackGeom::Arc { start, mid, end } => {
+                *start = rotate_about(*start, pivot, deg);
+                *mid = rotate_about(*mid, pivot, deg);
+                *end = rotate_about(*end, pivot, deg);
+            }
+        },
+        Item::Via(v) => v.pos = rotate_about(v.pos, pivot, deg),
+        Item::Zone(z) => rotate_zone_about(z, pivot, deg),
+        Item::Graphic(g) => rotate_graphic_about(g, pivot, deg),
+        Item::Text(t) => {
             t.at = rotate_about(t.at, pivot, deg);
             t.angle = norm_angle(t.angle + deg);
-            Op::Replace(Item::Text(t))
         }
-        ItemKind::Dimension => {
-            let mut d = b.dimensions.iter().find(|d| d.uuid == uuid).unwrap().clone();
+        Item::Dimension(d) => {
             d.last[0] = rotate_about(d.last[0], pivot, deg);
             d.last[1] = rotate_about(d.last[1], pivot, deg);
             d.last_c = rotate_about(d.last_c, pivot, deg);
-            Op::Replace(Item::Dimension(d))
         }
-        ItemKind::Leader => {
-            let mut l = b.leaders.iter().find(|l| l.uuid == uuid).unwrap().clone();
+        Item::Leader(l) => {
             l.callout.at = rotate_about(l.callout.at, pivot, deg);
             l.callout.angle = norm_angle(l.callout.angle + deg);
             l.last = rotate_about(l.last, pivot, deg);
-            Op::Replace(Item::Leader(l))
         }
-        ItemKind::Table => {
-            let mut t = b.tables.iter().find(|t| t.uuid == uuid).unwrap().clone();
-            t.at = rotate_about(t.at, pivot, deg);
-            Op::Replace(Item::Table(t))
-        }
-        ItemKind::Barcode => {
-            let mut bc = b.barcodes.iter().find(|bc| bc.uuid == uuid).unwrap().clone();
+        Item::Table(t) => t.at = rotate_about(t.at, pivot, deg),
+        Item::Barcode(bc) => {
             bc.at = rotate_about(bc.at, pivot, deg);
             bc.angle = norm_angle(bc.angle + deg);
-            Op::Replace(Item::Barcode(bc))
         }
-        ItemKind::Region => {
-            let mut r = b.regions.iter().find(|r| r.uuid == uuid).unwrap().clone();
+        Item::Region(r) => {
             for p in &mut r.outline {
                 *p = rotate_about(*p, pivot, deg);
             }
-            Op::Replace(Item::Region(r))
         }
-        _ => unreachable!("collect_targets filters non-movable kinds"),
+        _ => {}
     }
+}
+
+fn rotate_one(b: &Board, kind: ItemKind, uuid: &str, deg: f64, pivot: Point) -> Op {
+    let mut item = match kind {
+        ItemKind::Footprint => Item::Footprint(b.footprints[b.footprints.by_uuid(uuid).unwrap()].clone()),
+        ItemKind::Track => Item::Track(b.tracks[b.tracks.by_uuid(uuid).unwrap()].clone()),
+        ItemKind::Via => Item::Via(b.vias[b.vias.by_uuid(uuid).unwrap()].clone()),
+        ItemKind::Zone => Item::Zone(b.zones.iter().find(|z| z.uuid == uuid).unwrap().clone()),
+        ItemKind::Graphic => Item::Graphic(b.graphics.iter().find(|g| g.uuid == uuid).unwrap().clone()),
+        ItemKind::Text => Item::Text(b.texts.iter().find(|t| t.uuid == uuid).unwrap().clone()),
+        ItemKind::Dimension => Item::Dimension(b.dimensions.iter().find(|d| d.uuid == uuid).unwrap().clone()),
+        ItemKind::Leader => Item::Leader(b.leaders.iter().find(|l| l.uuid == uuid).unwrap().clone()),
+        ItemKind::Table => Item::Table(b.tables.iter().find(|t| t.uuid == uuid).unwrap().clone()),
+        ItemKind::Barcode => Item::Barcode(b.barcodes.iter().find(|bc| bc.uuid == uuid).unwrap().clone()),
+        ItemKind::Region => Item::Region(b.regions.iter().find(|r| r.uuid == uuid).unwrap().clone()),
+        _ => unreachable!("collect_targets filters non-movable kinds"),
+    };
+    rotate_item_about(&mut item, pivot, deg);
+    Op::Replace(item)
 }
 
 /// Build operations for one commit to move `selection` (UUIDs) according to `target`.

@@ -13,7 +13,7 @@ use ticad_engine::EngineError;
 use ticad_model::numeric::{parse_length, LengthUnit};
 use ticad_model::units::Point;
 
-fn parse_mode(raw: &str) -> Result<ArrayMode, EngineError> {
+pub(super) fn parse_mode(raw: &str) -> Result<ArrayMode, EngineError> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "" | "duplicate" => Ok(ArrayMode::Duplicate),
         "arrange" => Ok(ArrayMode::Arrange),
@@ -40,29 +40,33 @@ fn parse_scheme(raw: &str, mode: ArrayMode) -> Result<NumberingScheme, EngineErr
     }
 }
 
-fn parse_offset(raw: &str, default_unit: LengthUnit) -> Result<Point, EngineError> {
+pub(super) fn parse_point(raw: &str, default_unit: LengthUnit, label: &str) -> Result<Point, EngineError> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Ok(Point::ZERO);
-    }
     let Some((x_str, y_str)) = trimmed.split_once(',') else {
         return Err(EngineError(format!(
-            "invalid offset '{trimmed}': expected X,Y in mm"
+            "invalid {label} '{trimmed}': expected X,Y in mm"
         )));
     };
     if y_str.contains(',') {
         return Err(EngineError(format!(
-            "invalid offset '{trimmed}': expected two values X,Y"
+            "invalid {label} '{trimmed}': expected two values X,Y"
         )));
     }
     let x = parse_length(x_str.trim(), default_unit)
-        .map_err(|e| EngineError(format!("invalid offset X '{}': {e}", x_str.trim())))?;
+        .map_err(|e| EngineError(format!("invalid {label} X '{}': {e}", x_str.trim())))?;
     let y = parse_length(y_str.trim(), default_unit)
-        .map_err(|e| EngineError(format!("invalid offset Y '{}': {e}", y_str.trim())))?;
+        .map_err(|e| EngineError(format!("invalid {label} Y '{}': {e}", y_str.trim())))?;
     Ok(Point::new(x, y))
 }
 
-fn non_neg_usize(v: i64, name: &str) -> Result<usize, EngineError> {
+fn parse_offset(raw: &str, default_unit: LengthUnit) -> Result<Point, EngineError> {
+    if raw.trim().is_empty() {
+        return Ok(Point::ZERO);
+    }
+    parse_point(raw, default_unit, "offset")
+}
+
+pub(super) fn non_neg_usize(v: i64, name: &str) -> Result<usize, EngineError> {
     usize::try_from(v).map_err(|_| EngineError(format!("{name} must be >= 0, got {v}")))
 }
 
