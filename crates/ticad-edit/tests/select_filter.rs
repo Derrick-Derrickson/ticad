@@ -8,8 +8,10 @@ use ticad_edit::appearance::{Appearance, AppearanceHandle};
 use ticad_edit::commands::registry;
 use ticad_edit::pick::{pick, Filter, LockedFilter, SideFilter};
 use ticad_edit::prefs::{PrefValue, PrefsHandle};
-use ticad_edit::select_filter::{SelectFilterHandle, PREF_LOCKED_SELECTABLE};
-use ticad_edit::tools::select::SelectTool;
+use ticad_edit::select_filter::{filter_allows_uuid, SelectFilterHandle, PREF_LOCKED_SELECTABLE};
+use ticad_edit::tools::select::{
+    register_select_prefs, SelectTool, PREF_DRAG_UNSELECTED, PREF_LEFT_DRAG_MODE,
+};
 use ticad_edit::{EditorState, Input, Modifiers, MouseButton, Selection};
 use ticad_engine::command::{Dispatch, Params, Value};
 use ticad_engine::Engine;
@@ -347,6 +349,8 @@ fn req_ui_114_filter_restricts_picking_by_type() {
     let f_no_dim = Filter { dimensions: false, ..Filter::all() };
     assert!(!pick(dim_pt, r, &f_no_dim, &app, &snap).iter().any(|c| c.uuid == u.dimension));
 
+    // Note: ItemKind has no Point variant and the board model has no standalone point object,
+    // so Filter::points has no pickable target yet; only flag state and persistence are checked.
     let f_no_points = Filter { points: false, ..Filter::all() };
     assert!(!f_no_points.points);
 
@@ -649,4 +653,198 @@ fn req_ui_170_locked_objects_selectable_setting() {
     let rep = reg.dispatch(&mut e, "select.all", Params::new());
     assert!(!rep.is_error, "{}", rep.text);
     assert!(reg.selection().items().contains(&"trk-l".to_string()));
+}
+
+#[test]
+fn select_filter_error_does_not_persist_partial_changes() {
+    let (dir, mut e) = open_corpus_copy("filter_atomic_err");
+    let prefs_path = dir.path.join("prefs.toml");
+    let reg = registry();
+    reg.prefs().attach(prefs_path.clone()).unwrap();
+
+    // Baseline: default Filter::all().
+    let before = reg.select_filter().get();
+    assert_eq!(before, Filter::all());
+
+    // 1. Failing inside types list (`tracks,bogus`) must not leave `tracks`-only filter applied.
+    let rep = reg.dispatch(&mut e, "select.filter", Params::new().text("types", "tracks,bogus"));
+    assert!(rep.is_error);
+    assert_eq!(reg.select_filter().get(), before);
+
+    // 2. Failing on a later parameter (`types=tracks side=sideways`) must not commit `types=tracks`.
+    let rep = reg.dispatch(
+        &mut e,
+        "select.filter",
+        Params::new().text("types", "tracks").text("side", "sideways"),
+    );
+    assert!(rep.is_error);
+    assert_eq!(reg.select_filter().get(), before);
+
+    // Reloading from prefs must also still see the untouched baseline filter.
+    let prefs2 = PrefsHandle::default();
+    prefs2.attach(prefs_path).unwrap();
+    let restored = SelectFilterHandle::with_prefs(prefs2).get();
+    assert_eq!(restored, before);
+}
+
+#[test]
+fn select_filter_locked_unlocked_then_all_preserves_locked_selectable() {
+    let (dir, mut e) = open_corpus_copy("locked_unlocked_then_all");
+    add_track_and_lock(
+        &mut e,
+        Track {
+            uuid: "trk-locked".into(),
+            net: NetId::NONE,
+            layer: LayerId::F_CU,
+            width: 250_000,
+            geom: TrackGeom::Segment {
+                a: Point::mm(25.0, 27.0),
+                b: Point::mm(30.0, 27.0),
+            },
+            locked: false,
+        },
+        true,
+    );
+    let prefs_path = dir.path.join("prefs.toml");
+    let reg = registry();
+    reg.prefs().attach(prefs_path).unwrap();
+    assert!(reg.select_filter().get().include_locked);
+
+    // Restrict filter to unlocked only; REQ_UI_170 `include_locked` must remain true.
+    let rep = reg.dispatch(&mut e, "select.filter", Params::new().text("locked", "unlocked"));
+    assert!(!rep.is_error, "{}", rep.text);
+    assert_eq!(reg.select_filter().get().locked, LockedFilter::Unlocked);
+    assert!(reg.select_filter().get().include_locked);
+    assert_eq!(
+        reg.prefs().get(PREF_LOCKED_SELECTABLE),
+        Some(PrefValue::Bool(true))
+    );
+
+    let rep = reg.dispatch(&mut e, "select.all", Params::new());
+    assert!(!rep.is_error, "{}", rep.text);
+    assert!(!reg.selection().items().contains(&"trk-locked".to_string()));
+
+    // Restore filter to `locked=all`; locked track must be selectable again.
+    let rep = reg.dispatch(&mut e, "select.filter", Params::new().text("locked", "all"));
+    assert!(!rep.is_error, "{}", rep.text);
+    assert_eq!(reg.select_filter().get().locked, LockedFilter::All);
+    assert!(reg.select_filter().get().include_locked);
+
+    let rep = reg.dispatch(&mut e, "select.all", Params::new());
+    assert!(!rep.is_error, "{}", rep.text);
+    assert!(reg.selection().items().contains(&"trk-locked".to_string()));
+}
+
+#[test]
+fn drag_move_on_unselected_pad_respects_disabled_footprints_filter() {
+    let (dir, mut e) = open_corpus_copy("drag_move_fp_filter");
+    let snap0 = e.snapshot().unwrap();
+    let (board, u) = build_all_types_board(&snap0.board);
+    let snap = Arc::new(Snapshot::new(1, Arc::new(board)));
+
+    let prefs_path = dir.path.join("prefs.toml");
+    let reg = registry();
+    reg.prefs().attach(prefs_path).unwrap();
+    let _ = reg.prefs().register_schema(register_select_prefs);
+    reg.prefs()
+        .set(PREF_LEFT_DRAG_MODE, PrefValue::String("move".into()))
+        .unwrap();
+    reg.prefs()
+        .set(PREF_DRAG_UNSELECTED, PrefValue::Bool(true))
+        .unwrap();
+
+    // Allow pads, disable footprints.
+    let rep = reg.dispatch(&mut e, "select.filter", Params::new().text("types", "pads"));
+    assert!(!rep.is_error, "{}", rep.text);
+
+    let sel = Arc::new(Mutex::new(Selection::new()));
+    let app_handle = AppearanceHandle::default();
+    app_handle.set(all_visible_appearance(&snap.board));
+    let tool = SelectTool::new_with_filter(
+        sel.clone(),
+        app_handle,
+        reg.prefs(),
+        reg.select_filter(),
+    );
+    let mut state = EditorState::with_default_tool(Box::new(tool));
+
+    // Drag starting on the pad (u.fp_pt) far enough to exceed drag threshold.
+    state.on_input(
+        &Input::PointerDown {
+            point: u.fp_pt,
+            button: MouseButton::Left,
+            modifiers: Modifiers::NONE,
+        },
+        &snap,
+    );
+    state.on_input(
+        &Input::PointerMove {
+            point: Point::mm(25.0, 25.0),
+            modifiers: Modifiers::NONE,
+        },
+        &snap,
+    );
+
+    // Must not have selected the parent footprint when footprints are filtered out.
+    assert!(!sel.lock().unwrap().contains(&u.footprint));
+}
+
+#[test]
+fn filter_allows_uuid_checks_side_and_layer_for_rule_areas() {
+    let (_dir, e) = open_corpus_copy("area_side_layer");
+    let snap0 = e.snapshot().unwrap();
+    let mut b = (*snap0.board).clone();
+
+    b.zones.push(Zone {
+        net: NetId::NONE,
+        layers: LayerSet::single(LayerId::F_CU),
+        name: "KA_FRONT".into(),
+        priority: 0,
+        outline: vec![vec![
+            Point::mm(60.0, 20.0),
+            Point::mm(65.0, 20.0),
+            Point::mm(65.0, 25.0),
+            Point::mm(60.0, 25.0),
+        ]],
+        fills: Arc::new(Vec::new()),
+        clearance: 0,
+        min_thickness: 0,
+        thermal_gap: 0,
+        thermal_bridge_width: 0,
+        keepout: Some(Keepout::default()),
+        pad_connection: ZoneConnection::Full,
+        island_removal: 0,
+        min_island_area: 0.0,
+        filled: false,
+        teardrop: false,
+        smoothing: None,
+        uuid: "area-front".into(),
+    });
+    b.areas.push(ticad_model::area::Area {
+        uuid: "area-front".into(),
+    });
+    b.areas.push(ticad_model::area::Area {
+        uuid: "area-unlayered".into(),
+    });
+
+    let back_filter = Filter {
+        side: SideFilter::Back,
+        ..Filter::all()
+    };
+    assert!(!filter_allows_uuid(&b, &back_filter, "area-front"));
+    assert!(!filter_allows_uuid(&b, &back_filter, "area-unlayered"));
+
+    let front_filter = Filter {
+        side: SideFilter::Front,
+        ..Filter::all()
+    };
+    assert!(filter_allows_uuid(&b, &front_filter, "area-front"));
+    assert!(!filter_allows_uuid(&b, &front_filter, "area-unlayered"));
+
+    let bcu_filter = Filter {
+        layer: Some(LayerId::B_CU),
+        ..Filter::all()
+    };
+    assert!(!filter_allows_uuid(&b, &bcu_filter, "area-front"));
+    assert!(!filter_allows_uuid(&b, &bcu_filter, "area-unlayered"));
 }

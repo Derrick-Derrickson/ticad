@@ -182,18 +182,28 @@ impl SelectFilterHandle {
         }
     }
 
-    /// Mutate the active [`Filter`] and persist the result to [`PrefsHandle`] if attached.
-    pub fn update<R>(&self, f: impl FnOnce(&mut Filter) -> R) -> R {
+    /// Mutate a clone of the active [`Filter`] and commit/persist it only if `f` returns `Ok`.
+    pub fn try_update<R, E>(
+        &self,
+        f: impl FnOnce(&mut Filter) -> Result<R, E>,
+    ) -> Result<R, E> {
         let mut guard = self.0.lock().unwrap();
         if let Some(prefs) = guard.prefs.clone() {
             guard.filter = read_filter_from_prefs(&prefs);
         }
-        let res = f(&mut guard.filter);
-        let updated = guard.filter.clone();
+        let mut next = guard.filter.clone();
+        let res = f(&mut next)?;
+        guard.filter = next.clone();
         if let Some(prefs) = &guard.prefs {
-            write_filter_to_prefs(prefs, &updated);
+            write_filter_to_prefs(prefs, &next);
         }
-        res
+        Ok(res)
+    }
+
+    /// Mutate the active [`Filter`] and persist the result to [`PrefsHandle`] if attached.
+    pub fn update<R>(&self, f: impl FnOnce(&mut Filter) -> R) -> R {
+        self.try_update(|filter| Ok::<_, std::convert::Infallible>(f(filter)))
+            .unwrap()
     }
 
     /// Reset the filter to allow all object types, sides, layers, and locked items.
@@ -477,7 +487,10 @@ pub fn filter_allows_uuid(board: &Board, filter: &Filter, uuid: &str) -> bool {
         return allowed && layer_set_matches_filter(z.layers, filter);
     }
     if board.areas.by_uuid(uuid).is_some() {
-        return filter.rule_areas;
+        if let Some(area) = board.areas().into_iter().find(|a| a.uuid == uuid) {
+            return filter.rule_areas && layer_set_matches_filter(area.layers, filter);
+        }
+        return filter.rule_areas && filter.side == SideFilter::All && filter.layer.is_none();
     }
     if let Some(i) = board.texts.by_uuid(uuid)
         && let Some(t) = board.texts.get(i)
@@ -589,7 +602,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             let layer_arg = p.str("layer").unwrap_or_default().trim().to_string();
             let locked_arg = p.str("locked").unwrap_or_default().trim().to_string();
 
-            let res: Result<Filter, String> = handle.update(|f| {
+            let res: Result<Filter, String> = handle.try_update(|f| {
                 if !types_arg.is_empty() {
                     apply_types_spec(f, &types_arg)?;
                 }
@@ -607,13 +620,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                     }
                 }
                 if !locked_arg.is_empty() {
-                    let parsed = LockedFilter::parse(&locked_arg)?;
-                    f.locked = parsed;
-                    match parsed {
-                        LockedFilter::Locked => f.include_locked = true,
-                        LockedFilter::Unlocked => f.include_locked = false,
-                        LockedFilter::All => {}
-                    }
+                    f.locked = LockedFilter::parse(&locked_arg)?;
                 }
                 Ok(f.clone())
             });
@@ -660,7 +667,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 Value::Bool(b) => Some(*b),
                 _ => None,
             });
-            let res = handle.update(|f| set_type_flag(f, kind, enabled));
+            let res = handle.try_update(|f| set_type_flag(f, kind, enabled));
             match res {
                 Ok(state) => Reply::text(format!(
                     "filter type '{kind}' is now {}",

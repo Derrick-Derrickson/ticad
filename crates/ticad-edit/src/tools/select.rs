@@ -7,7 +7,7 @@
 use crate::appearance::{Appearance, AppearanceHandle, ObjectClass, ZoneDisplayMode};
 use crate::pick::{pick, Candidate, Filter};
 use crate::prefs::{PrefType, PrefValue, PrefsHandle, Schema as PrefSchema, SettingDef};
-use crate::select_filter::SelectFilterHandle;
+use crate::select_filter::{filter_allows_uuid, SelectFilterHandle};
 use crate::selection::Selection;
 use crate::tool::{
     Input, Modifiers, MouseButton, Overlay, OverlayColor, OverlayPrimitive, Tool, ToolCommand,
@@ -290,6 +290,10 @@ impl SelectTool {
         let is_selected = sel.contains(&cand.uuid) || sel.contains(&hit_fp.uuid);
         if !is_selected {
             if !self.drag_unselected() {
+                return None;
+            }
+            let filter = self.select_filter.get();
+            if !filter_allows_uuid(board, &filter, &hit_fp.uuid) {
                 return None;
             }
             if modifiers.shift {
