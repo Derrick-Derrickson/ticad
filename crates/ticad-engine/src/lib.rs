@@ -2258,6 +2258,32 @@ impl Engine {
         self.outcome_reply(out)
     }
 
+    /// Follow a board edge, flex outline, or existing route at `offset_nm` from the active
+    /// route's head to the projection of the cursor (`x`/`y` or `to`) onto the offset curve.
+    pub fn route_follow(&mut self, item: &str, offset_nm: Nm, x: Option<Nm>, y: Option<Nm>, to: Option<&str>) -> R<Reply> {
+        let cursor = match (x, y, to) {
+            (Some(cx), Some(cy), None) => Point::new(cx, cy),
+            (None, None, Some(spec)) => {
+                if let Some((cx, cy)) = parse_xy_mm(spec) {
+                    Point::mm(cx, cy)
+                } else {
+                    let b = self.board()?;
+                    let (fi, pi) = b
+                        .find_pad(spec)
+                        .ok_or_else(|| EngineError(format!("route.follow: invalid cursor target '{spec}'")))?;
+                    b.footprints[fi].pads[pi].pos
+                }
+            }
+            _ => return Ok(Reply::error("route.follow needs x and y, or to")),
+        };
+        let ix = self.item_index()?;
+        let idx = ix.copper();
+        let s = self.session.as_ref().unwrap();
+        let r = self.route.as_mut().ok_or_else(|| EngineError("no active route (route_begin first)".into()))?;
+        let out = r.follow(&s.board, idx, item, offset_nm, cursor).map_err(|e| EngineError(e.0))?;
+        self.outcome_reply(out)
+    }
+
     /// Like `route_to`, but if only other nets' unlocked tracks block the segment, shove them:
     /// rip them up, place the segment, re-route the broken connections around it, and apply
     /// everything as one undo step (or reject if any repair fails).

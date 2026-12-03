@@ -357,6 +357,7 @@ fn commands_route_specs_complete() {
         ("route.begin", "@", "route_begin"),
         ("route.to", ">", "route_to"),
         ("route.shove", ">!", "route_shove"),
+        ("route.follow", "follow", "route_follow"),
         ("route.via", "v", "route_via"),
         ("route.auto", ">>", "route_auto"),
         ("route.variants", "?alt", "route_variants"),

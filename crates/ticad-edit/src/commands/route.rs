@@ -126,6 +126,34 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     )?;
     reg.register(
         spec(
+            "route.follow",
+            "Follow contour",
+            "Follow a board edge, flex outline or existing route at the given offset (never less than the resolved clearance) from the head to the cursor's projection onto it, with arcs where the guide has arcs.",
+            "follow",
+            "route_follow",
+            &["follow"],
+            vec![
+                ParamSpec::required("item", ParamType::Text).doc("Guide item: \"edge\", a flex region name/UUID, a track UUID, or a routed net name."),
+                ParamSpec::required("offset", ParamType::Length).unit("mm").doc("Offset distance in mm (clamped to at least the resolved clearance)."),
+                len("x").doc("Cursor X in mm."),
+                len("y").doc("Cursor Y in mm."),
+                text("to").doc("Or a cursor target \"x,y\" in mm or pad \"R12.1\"."),
+            ],
+            "Route/Follow contour",
+            "route.follow edge 0.5 x=182.69 y=116.84",
+        ),
+        Box::new(|e, p| {
+            rp(e.route_follow(
+                p.str("item").unwrap(),
+                p.length("offset").unwrap(),
+                p.length("x"),
+                p.length("y"),
+                opt(p, "to"),
+            ))
+        }),
+    )?;
+    reg.register(
+        spec(
             "route.via",
             "Route via",
             "Drop a via at the route head and continue on another copper layer; the reply is an image of the head.",
