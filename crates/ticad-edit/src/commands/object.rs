@@ -583,6 +583,16 @@ fn add(e: &mut Engine, kind: &str, props: &str) -> Result<String, String> {
     let prop_list = pairs(props)?;
     let dim_defaults = board(e)?.dim_defaults.clone();
     let mut item = new_item(kind, uuid.clone(), &dim_defaults).ok_or_else(|| format!("object.add: a {} belongs to a footprint and is not added alone", kind.name()))?;
+    // Apply board zone defaults for new zones before any explicit property overrides.
+    let mut extra_ops = Vec::new();
+    if let Item::Zone(z) = &mut item {
+        let b = board(e)?;
+        ticad_engine::setup::zone_defaults::apply_defaults_to_new_zone(&b.zone_defaults, z);
+        let style = ticad_model::defaults::ZoneFillStyle::from_defaults(&b.zone_defaults);
+        if let Some(op) = ticad_engine::setup::zone_defaults::fill_style_op_for_new_zone(b, &uuid, style) {
+            extra_ops.push(op);
+        }
+    }
     // Apply layer-class defaults for new graphics and text before any explicit property overrides.
     if matches!(kind, ItemKind::Graphic | ItemKind::Text) {
         if let Some((_, layer_text)) = prop_list.iter().find(|(k, _)| *k == "Layer") {
@@ -597,7 +607,9 @@ fn add(e: &mut Engine, kind: &str, props: &str) -> Result<String, String> {
     for (name, text) in prop_list {
         set_item_prop(e, &mut item, "object.add", name, &text)?;
     }
-    e.apply(vec![Op::Add(item)]).map_err(|x| x.0)?;
+    let mut ops = vec![Op::Add(item)];
+    ops.extend(extra_ops);
+    e.apply(ops).map_err(|x| x.0)?;
     Ok(format!("added {} {uuid}", kind.name()))
 }
 

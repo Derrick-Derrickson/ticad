@@ -357,30 +357,45 @@ impl Engine {
         let layer_set = resolve_layers(self, layers, true)?;
         let extracted = extract_outlines(b, uuids)?;
         let count = extracted.outlines.len();
+        let zone_defaults = b.zone_defaults;
+        let fill_style = ticad_model::defaults::ZoneFillStyle::from_defaults(&zone_defaults);
+        let mut fill_styles = b.zone_fill_styles.clone();
+        let mut styles_changed = false;
 
-        let mut ops = Vec::with_capacity(count + extracted.sources.len());
+        let mut ops = Vec::with_capacity(count + extracted.sources.len() + 1);
         for outline in extracted.outlines {
-            let zone = Zone {
+            let uuid = new_uuid();
+            let mut zone = Zone {
                 net: net_id,
                 layers: layer_set,
                 name: String::new(),
                 priority: 0,
                 outline,
                 fills: Arc::new(Vec::new()),
-                clearance: 200_000,
-                min_thickness: 250_000,
-                thermal_gap: 500_000,
-                thermal_bridge_width: 500_000,
+                clearance: zone_defaults.clearance,
+                min_thickness: zone_defaults.min_width,
+                thermal_gap: zone_defaults.thermal_gap,
+                thermal_bridge_width: zone_defaults.thermal_bridge_width,
                 keepout: None,
-                pad_connection: ZoneConnection::Thermal,
+                pad_connection: zone_defaults.pad_connection,
                 island_removal: 0,
                 min_island_area: 0.0,
                 filled: true,
                 teardrop: false,
                 smoothing: None,
-                uuid: new_uuid(),
+                uuid: uuid.clone(),
             };
+            crate::setup::zone_defaults::apply_defaults_to_new_zone(&zone_defaults, &mut zone);
+            if fill_style.fill_mode == ticad_model::defaults::ZoneFillMode::Hatch
+                || fill_style != ticad_model::defaults::ZoneFillStyle::default()
+            {
+                fill_styles.insert(uuid, fill_style);
+                styles_changed = true;
+            }
             ops.push(Op::Add(Item::Zone(zone)));
+        }
+        if styles_changed {
+            ops.push(Op::SetBoardPart(ticad_core::ops::BoardPart::ZoneFillStyles(fill_styles)));
         }
         if !keep_source {
             for src in extracted.sources {

@@ -35,7 +35,10 @@ use ticad_model::padstack::{
     TestPointKind,
 };
 use ticad_model::pinpair::{PadKey, PinPair};
-use ticad_model::defaults::{DiffPairSize, LayerClassDefaults, PredefinedSizes, TextGraphicDefaults, ViaSize};
+use ticad_model::defaults::{
+    DiffPairSize, LayerClassDefaults, PredefinedSizes, TextGraphicDefaults, ViaSize, ZoneDefaults,
+    ZoneFillMode, ZoneFillStyle,
+};
 use ticad_model::diffpair::{DiffPair, PairSource};
 use ticad_model::reflect::Value;
 use ticad_model::region::{BendLine, BoardRegion, RegionKind};
@@ -845,6 +848,8 @@ impl Codec for BoardPart {
             BoardPart::TextGraphicDefaults(d) => { enc.u8(8); d.encode(enc); }
             BoardPart::ZoneCutouts(c) => { enc.u8(9); c.encode(enc); }
             BoardPart::SwapLog(l) => { enc.u8(10); l.encode(enc); }
+            BoardPart::ZoneDefaults(d) => { enc.u8(11); d.encode(enc); }
+            BoardPart::ZoneFillStyles(s) => { enc.u8(12); s.encode(enc); }
         }
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
@@ -860,6 +865,8 @@ impl Codec for BoardPart {
             8 => Ok(BoardPart::TextGraphicDefaults(TextGraphicDefaults::decode(dec)?)),
             9 => Ok(BoardPart::ZoneCutouts(BTreeMap::<String, Vec<(LayerId, Vec<Point>)>>::decode(dec)?)),
             10 => Ok(BoardPart::SwapLog(Vec::<ticad_model::swap_log::SwapLogEntry>::decode(dec)?)),
+            11 => Ok(BoardPart::ZoneDefaults(ZoneDefaults::decode(dec)?)),
+            12 => Ok(BoardPart::ZoneFillStyles(BTreeMap::<String, ZoneFillStyle>::decode(dec)?)),
             v => Err(err(format!("invalid BoardPart tag {v}"))),
         }
     }
@@ -3140,6 +3147,72 @@ impl Codec for TextGraphicDefaults {
             other: LayerClassDefaults::decode(dec)?,
             courtyard_line_width: Nm::decode(dec)?,
             board_outline_line_width: Nm::decode(dec)?,
+        })
+    }
+}
+
+impl Codec for ZoneFillMode {
+    fn encode(&self, enc: &mut Encoder) {
+        enc.u8(match self {
+            ZoneFillMode::Solid => 0,
+            ZoneFillMode::Hatch => 1,
+        });
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        match dec.u8()? {
+            0 => Ok(ZoneFillMode::Solid),
+            1 => Ok(ZoneFillMode::Hatch),
+            v => Err(err(format!("invalid ZoneFillMode tag {v}"))),
+        }
+    }
+}
+
+impl Codec for ZoneDefaults {
+    fn encode(&self, enc: &mut Encoder) {
+        self.clearance.encode(enc);
+        self.min_width.encode(enc);
+        self.pad_connection.encode(enc);
+        self.thermal_gap.encode(enc);
+        self.thermal_bridge_width.encode(enc);
+        self.fill_mode.encode(enc);
+        self.hatch_width.encode(enc);
+        self.hatch_gap.encode(enc);
+        self.hatch_orientation.encode(enc);
+        self.hatch_offset.0.encode(enc);
+        self.hatch_offset.1.encode(enc);
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        Ok(ZoneDefaults {
+            clearance: Nm::decode(dec)?,
+            min_width: Nm::decode(dec)?,
+            pad_connection: ZoneConnection::decode(dec)?,
+            thermal_gap: Nm::decode(dec)?,
+            thermal_bridge_width: Nm::decode(dec)?,
+            fill_mode: ZoneFillMode::decode(dec)?,
+            hatch_width: Nm::decode(dec)?,
+            hatch_gap: Nm::decode(dec)?,
+            hatch_orientation: i64::decode(dec)?,
+            hatch_offset: (Nm::decode(dec)?, Nm::decode(dec)?),
+        })
+    }
+}
+
+impl Codec for ZoneFillStyle {
+    fn encode(&self, enc: &mut Encoder) {
+        self.fill_mode.encode(enc);
+        self.hatch_width.encode(enc);
+        self.hatch_gap.encode(enc);
+        self.hatch_orientation.encode(enc);
+        self.hatch_offset.0.encode(enc);
+        self.hatch_offset.1.encode(enc);
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        Ok(ZoneFillStyle {
+            fill_mode: ZoneFillMode::decode(dec)?,
+            hatch_width: Nm::decode(dec)?,
+            hatch_gap: Nm::decode(dec)?,
+            hatch_orientation: i64::decode(dec)?,
+            hatch_offset: (Nm::decode(dec)?, Nm::decode(dec)?),
         })
     }
 }

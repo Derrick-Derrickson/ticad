@@ -503,6 +503,9 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     if ticad_model::area::changed(orig_board, b) {
         let _ = ticad_model::area::write(b, &mut root);
     }
+    if ticad_model::defaults::zone_defaults_changed(orig_board, b) {
+        let _ = ticad_model::defaults::write_zone_defaults(b, &mut root);
+    }
     if ticad_model::fab::changed(orig_board, b) {
         let _ = ticad_model::fab::write(b, &mut root);
     }
