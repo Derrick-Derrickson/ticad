@@ -610,6 +610,8 @@ fn commands_query_make_no_commit() {
         ("outline.validate", Params::new()),
         ("netlist.log", Params::new()),
         ("netlist.back_annotate", Params::new()),
+        ("route.width", Params::new().text("value", "rule")),
+        ("route.via_size", Params::new().text("value", "rule")),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();

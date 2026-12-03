@@ -83,6 +83,8 @@ route.to
 route.undo
 route.variants
 route.via
+route.via_size
+route.width
 rule.add
 rule.enable
 rule.remove

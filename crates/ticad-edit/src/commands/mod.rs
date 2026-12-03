@@ -40,6 +40,7 @@ pub mod rules;
 pub mod route;
 pub mod route_drag;
 pub mod route_optimise;
+pub mod route_sizes;
 pub mod script;
 pub mod setup;
 pub mod setup_import;
@@ -136,6 +137,7 @@ pub(crate) fn build_registry_with_macro(
     route::register(&mut reg).expect("route command family");
     route_drag::register(&mut reg).expect("route drag command");
     route_optimise::register(&mut reg).expect("route optimise command");
+    route_sizes::register(&mut reg).expect("route sizes commands");
     query::register(&mut reg).expect("query family registers");
     group::register(&mut reg).expect("group command family");
     silk::register(&mut reg).expect("silk command family");

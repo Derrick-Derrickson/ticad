@@ -56,7 +56,7 @@ use ticad_geom::{ItemRef, Prim};
 use ticad_model::*;
 use ticad_render::{overlay, Gpu, GpuScene, LayerFilter, Scene, TokenModel, View, ViewRequest};
 use ticad_route::{Outcome, Route, Start};
-pub use ticad_route::{arc_corner, ConflictMode, CornerStyle, OptimiserEffort, Posture, RouteSettings, ViaChoice, WidthChoice};
+pub use ticad_route::{arc_corner, sizes, ConflictMode, CornerStyle, OptimiserEffort, Posture, RouteSettings, ViaChoice, WidthChoice};
 
 /// How long a query waits for a pipeline stage before it reports a stall.
 const STAGE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
