@@ -30,14 +30,15 @@ impl Default for EnableState {
     }
 }
 
+const NON_UNIFORM_DEFAULTS: &[&str] = &["lib_footprint_mismatch", "lib_footprint_issues"];
+
 impl EnableState {
     /// Default enable state for `name` (library checks are batch-only by default).
     pub fn default_for(name: &str) -> Self {
-        match name {
-            "lib_footprint_mismatch" | "lib_footprint_issues" => {
-                Self { online: false, batch: true }
-            }
-            _ => Self::default(),
+        if NON_UNIFORM_DEFAULTS.contains(&name) {
+            Self { online: false, batch: true }
+        } else {
+            Self::default()
         }
     }
 }
@@ -66,9 +67,13 @@ impl DrcConfig {
         serde_json::to_string(self).unwrap_or_default()
     }
 
-    /// Returns whether every configured check/rule has the same enable state in online and batch modes.
+    /// Returns whether every check/rule has the same enable state in online and batch modes,
+    /// accounting for checks whose default state differs between online and batch.
     pub fn online_equals_batch(&self) -> bool {
         !self.enables.values().any(|s| s.online != s.batch)
+            && NON_UNIFORM_DEFAULTS
+                .iter()
+                .all(|name| self.enables.get(*name).is_some_and(|s| s.online == s.batch))
     }
 
     /// Returns whether check or rule `name` is enabled for `mode`.
@@ -151,4 +156,27 @@ pub fn filter_and_stamp(b: &Board, mode: DrcMode, out: &mut Vec<Violation>) {
         cfg.is_enabled(v.kind, mode) && (v.rule.is_empty() || cfg.is_enabled(&v.rule, mode))
     });
     out.retain_mut(|v| apply_severity(b, v));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn online_equals_batch_accounts_for_non_uniform_defaults() {
+        let mut cfg = DrcConfig::default();
+        assert!(
+            !cfg.online_equals_batch(),
+            "default config has batch-only library checks so online != batch"
+        );
+
+        cfg.set_enabled("lib_footprint_mismatch", DrcMode::Online, true);
+        assert!(!cfg.online_equals_batch());
+
+        cfg.set_enabled("lib_footprint_issues", DrcMode::Online, true);
+        assert!(cfg.online_equals_batch());
+
+        cfg.set_enabled("clearance", DrcMode::Online, false);
+        assert!(!cfg.online_equals_batch());
+    }
 }

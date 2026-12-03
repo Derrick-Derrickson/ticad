@@ -6,7 +6,7 @@
 //! [`LibraryComparison`] data to `ticad-drc` so `ticad-drc` performs no file I/O.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ticad_core::jobs::JobClass;
 use ticad_core::ops::{flip_footprint_in_place, place_footprint_in_place, FlipAxis};
@@ -263,9 +263,26 @@ pub fn compare_footprint(
     None
 }
 
+enum CachedLib {
+    Loaded(Box<Footprint>),
+    Missing,
+    Unreadable(String),
+}
+
 /// Compares all footprints on `board` against `libs`, reading each unique library file at most once.
 pub fn compare_board(board: &Board, libs: &FootprintLibs) -> LibraryComparison {
-    let mut cache: HashMap<String, Option<Footprint>> = HashMap::new();
+    compare_board_with(board, libs, &mut |path| std::fs::read_to_string(path))
+}
+
+pub(crate) fn compare_board_with<F>(
+    board: &Board,
+    libs: &FootprintLibs,
+    read_file: &mut F,
+) -> LibraryComparison
+where
+    F: FnMut(&Path) -> Result<String, std::io::Error>,
+{
+    let mut cache: HashMap<String, CachedLib> = HashMap::new();
     let mut statuses = Vec::with_capacity(board.footprints.len());
 
     for fp in &board.footprints {
@@ -273,14 +290,23 @@ pub fn compare_board(board: &Board, libs: &FootprintLibs) -> LibraryComparison {
             statuses.push(LibraryFootprintStatus::Match);
             continue;
         }
-        let lib_fp = cache.entry(fp.lib_id.clone()).or_insert_with(|| {
-            let path = libs.find(&fp.lib_id).ok()?;
-            let src = std::fs::read_to_string(&path).ok()?;
-            ticad_model::read::read_footprint_file(&src).ok().map(|(f, _)| f)
+        let cached = cache.entry(fp.lib_id.clone()).or_insert_with(|| {
+            let Ok(path) = libs.find(&fp.lib_id) else {
+                return CachedLib::Missing;
+            };
+            let src = match read_file(&path) {
+                Ok(s) => s,
+                Err(e) => return CachedLib::Unreadable(e.to_string()),
+            };
+            match ticad_model::read::read_footprint_file(&src) {
+                Ok((f, _)) => CachedLib::Loaded(Box::new(f)),
+                Err(e) => CachedLib::Unreadable(e.to_string()),
+            }
         });
-        let status = match lib_fp {
-            None => LibraryFootprintStatus::Missing,
-            Some(lib) => match compare_footprint(fp, lib, &board.layer_pairs) {
+        let status = match cached {
+            CachedLib::Missing => LibraryFootprintStatus::Missing,
+            CachedLib::Unreadable(err) => LibraryFootprintStatus::Unreadable(err.clone()),
+            CachedLib::Loaded(lib) => match compare_footprint(fp, lib, &board.layer_pairs) {
                 Some(diff) => LibraryFootprintStatus::Mismatch(diff),
                 None => LibraryFootprintStatus::Match,
             },
@@ -292,13 +318,13 @@ pub fn compare_board(board: &Board, libs: &FootprintLibs) -> LibraryComparison {
 }
 
 impl Engine {
-    /// Runs the library footprint comparison and DRC checks on a background job so library files
-    /// are read once per run and never on the UI thread.
-    pub fn check_library_footprints(
+    /// Starts the library footprint comparison and DRC checks on a background/foreground job
+    /// without blocking the caller's thread, reading each library file at most once.
+    pub fn check_library_footprints_job(
         &self,
         extra_libs: &[PathBuf],
         mode: DrcMode,
-    ) -> Result<Vec<Violation>, EngineError> {
+    ) -> Result<ticad_core::jobs::JobHandle<Vec<Violation>>, EngineError> {
         let s = self.s()?;
         let snap = s.snapshot();
         let board_path = s.path.clone();
@@ -307,7 +333,7 @@ impl Engine {
             .jobs
             .clone()
             .ok_or_else(|| EngineError("no job scheduler for the open board".into()))?;
-        let handle = jobs.spawn(JobClass::Foreground, "check.library", move |ctx| {
+        Ok(jobs.spawn(JobClass::Foreground, "check.library", move |ctx| {
             let libs = FootprintLibs::new(&extra, board_path.as_deref());
             let cmp = compare_board(&snap.board, &libs);
             let ix = pipeline::drc::index_of(&snap);
@@ -316,12 +342,13 @@ impl Engine {
             let drc_ctx = Ctx::new(&snap.board, ix.copper(), &opts)
                 .with_task(&tasks)
                 .with_library(Some(&cmp));
+            let cfg = ticad_drc::DrcConfig::from_board(&snap.board);
             let reg = Registry::default_checks();
             let mut out = Vec::new();
             for check in reg.checks() {
                 if matches!(check.id(), "lib_footprint_mismatch" | "lib_footprint_issues")
                     && check.enabled(&drc_ctx)
-                    && ticad_drc::DrcConfig::from_board(&snap.board).is_enabled(check.id(), mode)
+                    && cfg.is_enabled(check.id(), mode)
                     && let Ok(mut v) = check.run_in(&drc_ctx, None)
                 {
                     ticad_drc::config::filter_and_stamp(&snap.board, mode, &mut v);
@@ -329,7 +356,17 @@ impl Engine {
                 }
             }
             out
-        });
+        }))
+    }
+
+    /// Runs the library footprint comparison and DRC checks on a worker job and waits for the
+    /// result (use [`Engine::check_library_footprints_job`] from UI threads to avoid blocking).
+    pub fn check_library_footprints(
+        &self,
+        extra_libs: &[PathBuf],
+        mode: DrcMode,
+    ) -> Result<Vec<Violation>, EngineError> {
+        let handle = self.check_library_footprints_job(extra_libs, mode)?;
         match handle.recv() {
             Some(Ok(v)) => Ok(v),
             Some(Err(_)) | None => Err(EngineError("library footprint check failed".into())),
@@ -394,11 +431,50 @@ mod tests {
     }
 
     #[test]
+    fn bottom_side_rotated_and_net_assigned_footprint_matches_library() {
+        let (lib_fp, _) = ticad_model::read::read_footprint_file(LIB_FP).unwrap();
+        // Build a bottom-side footprint by flipping and placing the library source, then assigning nets
+        // and changing text positions/values (the exact KiCad B.Cu convention).
+        let mut board = ticad_model::read::from_sexpr(
+            &ticad_sexpr::parse(
+                r#"(kicad_pcb (version 20240108) (generator "pcbnew")
+  (layers
+    (0 "F.Cu" signal)
+    (31 "B.Cu" signal)
+    (44 "Edge.Cuts" user)
+  )
+  (net 0 "")
+  (net 1 "VCC")
+  (net 2 "GND")
+)"#,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let mut placed = lib_fp.clone();
+        flip_footprint_in_place(&mut placed, FlipAxis::TopBottom, &board.layer_pairs);
+        place_footprint_in_place(&mut placed, Point::mm(42.0, -17.5), 135.0);
+        assert_eq!(placed.layer, LayerId::B_CU);
+        placed.pads[0].net = ticad_model::NetId(1);
+        placed.pads[1].net = ticad_model::NetId(2);
+        placed.reference = "R99".into();
+
+        assert_eq!(compare_footprint(&placed, &lib_fp, &board.layer_pairs), None);
+
+        // Mutating a B.Cu pad layer or position is still caught.
+        placed.pads[0].pos.x += 50_000;
+        let diff = compare_footprint(&placed, &lib_fp, &board.layer_pairs).unwrap();
+        assert!(diff.contains("pad 1 position differs"), "got: {diff}");
+        let _ = &mut board;
+    }
+
+    #[test]
     fn engine_check_library_footprints_runs_on_job_and_reads_once_per_lib_id() {
         let dir = std::env::temp_dir().join(format!("ticad-lib-cmp-{}", std::process::id()));
         let pretty = dir.join("TestLib.pretty");
         std::fs::create_dir_all(&pretty).unwrap();
         std::fs::write(pretty.join("R_0603.kicad_mod"), LIB_FP).unwrap();
+        std::fs::write(pretty.join("Broken.kicad_mod"), "(not a valid footprint").unwrap();
 
         let pcb = dir.join("board.kicad_pcb");
         std::fs::write(
@@ -429,9 +505,27 @@ mod tests {
     (uuid "00000000-0000-0000-0000-000000000301")
     (at 30 10)
   )
+  (footprint "TestLib:Broken"
+    (layer "F.Cu")
+    (uuid "00000000-0000-0000-0000-000000000401")
+    (at 40 10)
+  )
 )"#,
         )
         .unwrap();
+
+        let (board, _) = ticad_model::load(&pcb).unwrap();
+        let libs = FootprintLibs::new(std::slice::from_ref(&dir), Some(&pcb));
+        let mut read_counts: HashMap<PathBuf, usize> = HashMap::new();
+        let cmp = compare_board_with(&board, &libs, &mut |path| {
+            *read_counts.entry(path.to_path_buf()).or_default() += 1;
+            std::fs::read_to_string(path)
+        });
+        assert_eq!(read_counts.get(&pretty.join("R_0603.kicad_mod")).copied(), Some(1));
+        assert_eq!(cmp.statuses[0], LibraryFootprintStatus::Match);
+        assert!(matches!(cmp.statuses[1], LibraryFootprintStatus::Mismatch(_)));
+        assert_eq!(cmp.statuses[2], LibraryFootprintStatus::Missing);
+        assert!(matches!(cmp.statuses[3], LibraryFootprintStatus::Unreadable(_)));
 
         let mut eng = Engine::new();
         eng.open(&pcb).unwrap();
@@ -444,7 +538,7 @@ mod tests {
         );
         assert_eq!(
             v_batch.iter().filter(|v| v.kind == "lib_footprint_issues").count(),
-            1
+            2
         );
         // Online mode skips batch-only-by-default library checks.
         let v_online = eng

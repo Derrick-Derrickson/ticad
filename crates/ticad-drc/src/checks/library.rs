@@ -21,6 +21,8 @@ pub enum LibraryFootprintStatus {
     Mismatch(String),
     /// Library source could not be found.
     Missing,
+    /// Library source file exists but failed to read or parse.
+    Unreadable(String),
 }
 
 /// Precomputed library comparison results for a board's footprints, indexed by `Board::footprints`.
@@ -145,17 +147,22 @@ pub(crate) fn missing_in(
     par_chunks(b.footprints.len(), FOOTPRINT_CHUNK, ctx, |range| {
         let mut out = Vec::new();
         for fp_idx in range {
-            let Some(LibraryFootprintStatus::Missing) = lib.statuses.get(fp_idx) else {
-                continue;
-            };
+            let status = lib.statuses.get(fp_idx);
             let fp = &b.footprints[fp_idx];
             if scope.is_some_and(|r| !r.contains(fp.pos)) {
                 continue;
             }
-            let rule = format!(
-                "footprint {} library source '{}' not found",
-                fp.reference, fp.lib_id
-            );
+            let rule = match status {
+                Some(LibraryFootprintStatus::Missing) => format!(
+                    "footprint {} library source '{}' not found",
+                    fp.reference, fp.lib_id
+                ),
+                Some(LibraryFootprintStatus::Unreadable(err)) => format!(
+                    "footprint {} library source '{}' could not be parsed: {}",
+                    fp.reference, fp.lib_id, err
+                ),
+                _ => continue,
+            };
             out.push(footprint_violation(b, fp_idx, "lib_footprint_issues", rule));
         }
         out

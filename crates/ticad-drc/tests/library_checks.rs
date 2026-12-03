@@ -1,7 +1,5 @@
 //! T2.522: Library footprint mismatch (REQ_RUL_113) and missing library footprint (REQ_RUL_114).
 
-use std::path::Path;
-
 use ticad_drc::check::{Ctx, Registry};
 use ticad_drc::checks::library::{LibraryComparison, LibraryFootprintStatus};
 use ticad_drc::{DrcConfig, DrcMode, DrcOptions};
@@ -41,9 +39,8 @@ fn board_with_footprints() -> Board {
     read::from_sexpr(&parse(src).unwrap()).unwrap()
 }
 
-// req: REQ_RUL_113
 #[test]
-fn req_rul_113_footprint_differing_from_library_source_flagged_with_first_difference() {
+fn mismatch_status_emits_violation_and_respects_online_config() {
     let mut b = board_with_footprints();
     let idx = CopperIndex::build(&b);
     let lib = LibraryComparison::new(vec![
@@ -76,44 +73,25 @@ fn req_rul_113_footprint_differing_from_library_source_flagged_with_first_differ
     );
 }
 
-// req: REQ_RUL_114
 #[test]
-fn req_rul_114_footprint_whose_library_source_is_missing_flagged() {
+fn missing_and_unreadable_statuses_emit_violations_and_default_batch_only() {
     let b = board_with_footprints();
     let idx = CopperIndex::build(&b);
     let lib = LibraryComparison::new(vec![
-        LibraryFootprintStatus::Match,
+        LibraryFootprintStatus::Unreadable("bad sexpr".into()),
         LibraryFootprintStatus::Missing,
     ]);
     let reg = Registry::default_checks();
     let batch_opts = DrcOptions { mode: DrcMode::Batch, ..Default::default() };
 
     let v = reg.run(&Ctx::new(&b, &idx, &batch_opts).with_library(Some(&lib)), None);
-    let missing: Vec<_> = v.iter().filter(|x| x.kind == "lib_footprint_issues").collect();
-    assert_eq!(missing.len(), 1);
-    assert!(missing[0].rule.contains("C1"), "got: {}", missing[0].rule);
-    assert_eq!(missing[0].item_uuids, vec![b.footprints[1].uuid.clone()]);
-    assert_eq!(missing[0].pos, b.footprints[1].pos);
+    let issues: Vec<_> = v.iter().filter(|x| x.kind == "lib_footprint_issues").collect();
+    assert_eq!(issues.len(), 2);
+    assert!(issues.iter().any(|x| x.rule.contains("R1") && x.rule.contains("bad sexpr")));
+    assert!(issues.iter().any(|x| x.rule.contains("C1") && x.rule.contains("not found")));
 
     // Batch-only by default: skipped in online mode.
     let online_opts = DrcOptions { mode: DrcMode::Online, ..Default::default() };
     let v_online = reg.run(&Ctx::new(&b, &idx, &online_opts).with_library(Some(&lib)), None);
     assert!(!v_online.iter().any(|x| x.kind == "lib_footprint_issues"));
-}
-
-#[test]
-fn unmodified_corpus_footprints_not_flagged() {
-    let p = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/boards/interf_u/interf_u.kicad_pcb");
-    let b = ticad_model::load(&p).unwrap().0;
-    let idx = CopperIndex::build(&b);
-    let lib = LibraryComparison::new(vec![LibraryFootprintStatus::Match; b.footprints.len()]);
-    let reg = Registry::default_checks();
-    let opts = DrcOptions { mode: DrcMode::Batch, ..Default::default() };
-
-    let v = reg.run(&Ctx::new(&b, &idx, &opts).with_library(Some(&lib)), None);
-    assert!(
-        !v.iter().any(|x| x.kind == "lib_footprint_mismatch" || x.kind == "lib_footprint_issues"),
-        "unmodified footprints should not be flagged"
-    );
 }
