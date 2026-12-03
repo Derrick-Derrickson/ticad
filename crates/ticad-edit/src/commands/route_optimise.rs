@@ -27,9 +27,10 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             .doc("Optional space- or comma-separated track UUIDs or net names (default: all unlocked routes)."),
     ];
 
+    let sel = r.selection();
     r.register(
         s,
-        Box::new(|e, p| {
+        Box::new(move |e, p| {
             let raw_effort = p.str("effort").unwrap_or("medium").trim();
             let effort = match OptimiserEffort::parse(raw_effort) {
                 Ok(OptimiserEffort::Off) => {
@@ -39,7 +40,8 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 Err(msg) => return Reply::error(msg),
             };
             let items = p.str("items").map(str::trim).filter(|s| !s.is_empty());
-            e.route_optimise_reply(items, effort)
+            let sel_items = if items.is_none() { sel.items() } else { Vec::new() };
+            e.route_optimise_reply(items, &sel_items, effort)
         }),
     )?;
 

@@ -474,10 +474,21 @@ fn route_optimise_runs_as_one_commit_and_matches_fresh_ratsnest() {
     e.set_dispatch(Arc::new(commands::registry()));
     e.open(&copy).unwrap();
 
+    let history_before = e.s().unwrap().history().len();
+    let unrouted_before = e.unrouted(usize::MAX).unwrap();
+
     let r = e.invoke("route.optimise", Params::new().text("effort", "medium"));
     assert!(!r.is_error, "{}", r.text);
 
+    assert_eq!(
+        e.s().unwrap().history().len(),
+        history_before + 1,
+        "route.optimise must record exactly one undoable commit"
+    );
+
     let live_unrouted = e.unrouted(usize::MAX).unwrap();
+    assert_eq!(live_unrouted, unrouted_before, "connectivity must not change");
+
     std::fs::write(&copy, e.s().unwrap().to_kicad_string()).unwrap();
     let mut f = Engine::new();
     f.open(&copy).unwrap();
@@ -485,4 +496,56 @@ fn route_optimise_runs_as_one_commit_and_matches_fresh_ratsnest() {
     let _ = std::fs::remove_dir_all(&dir);
 
     assert_eq!(live_unrouted, fresh_unrouted);
+}
+
+#[test]
+fn route_optimise_preserves_generated_tuning_patterns_on_openair_max() {
+    let rel = "corpus/boards/openair-max/One-Air-Max.kicad_pcb";
+    let here = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let src = [here.join("../..").join(rel), here.join("../../../../..").join(rel)]
+        .into_iter()
+        .find(|p| p.exists())
+        .expect("openair-max corpus board not found");
+    let dir = std::env::temp_dir().join(format!("ticad_opt_openair_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for entry in std::fs::read_dir(src.parent().unwrap()).unwrap() {
+        let p = entry.unwrap().path();
+        if p.is_file() {
+            std::fs::copy(&p, dir.join(p.file_name().unwrap())).unwrap();
+        }
+    }
+    let copy = dir.join(src.file_name().unwrap());
+    let mut e = Engine::new();
+    e.set_dispatch(Arc::new(commands::registry()));
+    e.open(&copy).unwrap();
+
+    let gen_members = e.s().unwrap().generated_member_uuids();
+    assert!(!gen_members.is_empty(), "openair-max must contain (generated ...) members");
+
+    let tracks_before: Vec<_> = e
+        .s()
+        .unwrap()
+        .board
+        .tracks
+        .iter()
+        .filter(|t| gen_members.contains(&t.uuid))
+        .cloned()
+        .collect();
+    assert!(!tracks_before.is_empty(), "openair-max must have generated member tracks");
+
+    let r = e.invoke("route.optimise", Params::new().text("effort", "medium"));
+    assert!(!r.is_error, "{}", r.text);
+
+    let tracks_after: Vec<_> = e
+        .s()
+        .unwrap()
+        .board
+        .tracks
+        .iter()
+        .filter(|t| gen_members.contains(&t.uuid))
+        .cloned()
+        .collect();
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert_eq!(tracks_after, tracks_before, "every Generated member track must remain unchanged");
 }

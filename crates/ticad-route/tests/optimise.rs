@@ -1,5 +1,6 @@
 //! Acceptance and unit tests for the route optimiser kernel (T2.483, REQ_RTE_085).
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use ticad_core::{ops, with_uuid_sequence, Op, Snapshot};
 use ticad_geom::CopperIndex;
@@ -9,7 +10,7 @@ use ticad_model::{
     TrackGeom, Via,
 };
 use ticad_route::line::Line;
-use ticad_route::optimise::optimise;
+use ticad_route::optimise::{optimise, optimise_excluding};
 use ticad_route::OptimiserEffort;
 
 fn pt(x_mm: f64, y_mm: f64) -> Point {
@@ -257,15 +258,27 @@ fn req_rte_085_selected_routes_shortened_with_corners_joints_and_vias_removed_an
 
     let snap = Snapshot::new(0, Arc::new(b.clone()));
     let lines = assemble_all_lines(&b);
-    let ops_list = optimise(&snap, &lines, OptimiserEffort::High);
+    let excluded: HashSet<String> = ["t-1", "t-2", "t-3", "t-4", "t-5"].into_iter().map(str::to_string).collect();
+    let ops_list = optimise_excluding(&snap, &lines, OptimiserEffort::High, &excluded);
     assert!(!ops_list.is_empty(), "optimise should produce operations");
 
     let mut after = b.clone();
     apply_ops(&mut after, &ops_list);
 
-    // 1. Connectivity unchanged
+    // 1. Connectivity unchanged (compare actual ratsnest contents, not just length)
     let rats_after = ticad_conn::ratsnest(&after);
-    assert_eq!(rats_after.len(), rats_before.len(), "connectivity must not change");
+    let rats_key = |edges: &[ticad_conn::RatsnestEdge]| -> Vec<(NetId, i64, i64, i64, i64)> {
+        let mut out: Vec<_> = edges
+            .iter()
+            .map(|e| {
+                let (p0, p1) = if (e.a.x, e.a.y) <= (e.b.x, e.b.y) { (e.a, e.b) } else { (e.b, e.a) };
+                (e.net, p0.x, p0.y, p1.x, p1.y)
+            })
+            .collect();
+        out.sort();
+        out
+    };
+    assert_eq!(rats_key(&rats_after), rats_key(&rats_before), "connectivity must not change");
 
     // 2. 0 new DRC violations
     let idx_after = CopperIndex::build(&after);
@@ -298,7 +311,8 @@ fn optimise_is_idempotent() {
     let b = build_test_board();
     let snap1 = Snapshot::new(0, Arc::new(b.clone()));
     let lines1 = assemble_all_lines(&b);
-    let ops1 = optimise(&snap1, &lines1, OptimiserEffort::High);
+    let excluded: HashSet<String> = ["t-1", "t-2", "t-3", "t-4", "t-5"].into_iter().map(str::to_string).collect();
+    let ops1 = optimise_excluding(&snap1, &lines1, OptimiserEffort::High, &excluded);
     assert!(!ops1.is_empty());
 
     let mut b2 = b;
@@ -306,7 +320,7 @@ fn optimise_is_idempotent() {
 
     let snap2 = Snapshot::new(1, Arc::new(b2.clone()));
     let lines2 = assemble_all_lines(&b2);
-    let ops2 = optimise(&snap2, &lines2, OptimiserEffort::High);
+    let ops2 = optimise_excluding(&snap2, &lines2, OptimiserEffort::High, &excluded);
     assert!(ops2.is_empty(), "second optimise pass should be a no-op, got {ops2:?}");
 }
 
@@ -343,4 +357,102 @@ fn optimise_identical_at_1_and_8_threads() {
 
     assert!(!ops1.is_empty());
     assert_eq!(ops1, ops8, "optimise output must be identical at 1 and 8 threads");
+}
+
+#[test]
+fn user_group_named_tuning_is_not_frozen() {
+    let mut b = base_board();
+    let w = 250_000;
+    let net = NetId(1);
+    b.footprints.push(make_footprint(
+        "U1",
+        vec![
+            smd_pad("1", pt(0.0, 0.0), net, LayerId::F_CU, "p1"),
+            smd_pad("2", pt(10.0, 0.0), net, LayerId::F_CU, "p2"),
+        ],
+        "fp1",
+    ));
+    b.tracks.push(seg(pt(0.0, 0.0), pt(5.0, 0.0), net, LayerId::F_CU, w, false, "ut1"));
+    b.tracks.push(seg(pt(5.0, 0.0), pt(5.0, 4.0), net, LayerId::F_CU, w, false, "ut2"));
+    b.tracks.push(seg(pt(5.0, 4.0), pt(10.0, 0.0), net, LayerId::F_CU, w, false, "ut3"));
+    b.groups.push(Group {
+        uuid: "user-grp".into(),
+        name: "my-tuning-group".into(),
+        members: vec!["ut1".into(), "ut2".into(), "ut3".into()],
+    });
+
+    let snap = Snapshot::new(0, Arc::new(b.clone()));
+    let lines = assemble_all_lines(&b);
+    let ops_list = optimise(&snap, &lines, OptimiserEffort::Medium);
+    assert!(!ops_list.is_empty(), "ordinary user group containing 'tuning' must still be optimised");
+}
+
+#[test]
+fn t_join_on_segment_body_preserves_connectivity() {
+    let mut b = base_board();
+    let w = 250_000;
+    let net = NetId(1);
+    b.footprints.push(make_footprint(
+        "U1",
+        vec![
+            smd_pad("1", pt(0.0, 0.0), net, LayerId::F_CU, "p1"),
+            smd_pad("2", pt(10.0, 10.0), net, LayerId::F_CU, "p2"),
+            smd_pad("3", pt(5.0, -5.0), net, LayerId::F_CU, "p3"),
+        ],
+        "fp1",
+    ));
+    // Main L-shaped line: (0,0) -> (10,0) -> (10,10)
+    b.tracks.push(seg(pt(0.0, 0.0), pt(10.0, 0.0), net, LayerId::F_CU, w, false, "main-1"));
+    b.tracks.push(seg(pt(10.0, 0.0), pt(10.0, 10.0), net, LayerId::F_CU, w, false, "main-2"));
+    // T-join branch meeting the middle of main-1 at (5,0) -> pad 3 at (5,-5)
+    b.tracks.push(seg(pt(5.0, 0.0), pt(5.0, -5.0), net, LayerId::F_CU, w, false, "branch"));
+
+    assert!(ticad_conn::ratsnest(&b).is_empty());
+
+    let snap = Snapshot::new(0, Arc::new(b.clone()));
+    let lines = assemble_all_lines(&b);
+    let ops_list = optimise(&snap, &lines, OptimiserEffort::High);
+
+    let mut after = b.clone();
+    apply_ops(&mut after, &ops_list);
+    assert!(
+        ticad_conn::ratsnest(&after).is_empty(),
+        "optimise must not break T-join connectivity"
+    );
+}
+
+#[test]
+fn off_center_annulus_via_is_not_removed() {
+    let mut b = base_board();
+    let w = 250_000;
+    let net = NetId(1);
+    b.footprints.push(make_footprint(
+        "U1",
+        vec![
+            smd_pad("1", pt(0.0, 0.0), net, LayerId::F_CU, "p1"),
+            smd_pad("2", pt(10.0, 0.0), net, LayerId::F_CU, "p2"),
+            smd_pad("3", pt(5.15, 5.0), net, LayerId::B_CU, "p3"),
+        ],
+        "fp1",
+    ));
+    b.tracks.push(seg(pt(0.0, 0.0), pt(5.0, 0.0), net, LayerId::F_CU, w, false, "f1"));
+    b.tracks.push(seg(pt(5.0, 0.0), pt(10.0, 0.0), net, LayerId::F_CU, w, false, "f2"));
+    // Via at (5.0, 0.0) with size 0.6 mm (radius 0.3 mm).
+    b.vias.push(via(pt(5.0, 0.0), net, "v-offcenter"));
+    // Track on B.Cu ending at (5.15, 0.0) — inside the via annulus, but off-center!
+    b.tracks.push(seg(pt(5.15, 0.0), pt(5.15, 5.0), net, LayerId::B_CU, w, false, "b1"));
+
+    assert!(ticad_conn::ratsnest(&b).is_empty());
+
+    let snap = Snapshot::new(0, Arc::new(b.clone()));
+    let lines = assemble_all_lines(&b);
+    let ops_list = optimise(&snap, &lines, OptimiserEffort::High);
+
+    let mut after = b.clone();
+    apply_ops(&mut after, &ops_list);
+    assert!(
+        after.vias.iter().any(|v| v.uuid == "v-offcenter"),
+        "via with off-center annulus connection on B.Cu must not be removed"
+    );
+    assert!(ticad_conn::ratsnest(&after).is_empty());
 }
