@@ -37,6 +37,7 @@ pub(crate) struct Found {
     pub(crate) required: Option<Nm>,
     pub(crate) actual: Option<Nm>,
     pub(crate) severity: ticad_drc::Severity,
+    pub(crate) rule: String,
     pub(crate) items: Vec<String>,
     /// Stable cross-run identity key from `ticad_drc::Violation::key`.
     pub(crate) violation_key: ticad_drc::ViolationKey,
@@ -57,7 +58,7 @@ impl Found {
             boxes.push(Rect::from_points(v.pos, v.pos));
         }
         let violation_key = v.key();
-        Found { kind: v.kind, pos: v.pos, layer: v.layer, required: v.required, actual: v.actual, severity: v.severity, items: v.items.iter().map(|i| ticad_drc::describe(b, *i)).collect(), violation_key, boxes }
+        Found { kind: v.kind, pos: v.pos, layer: v.layer, required: v.required, actual: v.actual, severity: v.severity, rule: v.rule, items: v.items.iter().map(|i| ticad_drc::describe(b, *i)).collect(), violation_key, boxes }
     }
 
     pub(crate) fn key(&self) -> String {

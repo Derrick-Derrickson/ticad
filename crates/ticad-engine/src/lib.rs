@@ -199,6 +199,9 @@ pub struct Engine {
     pub variants: Vec<Route>,
     /// Violations present when the board was opened, so `drc` can tell new ones from old.
     drc_baseline: Option<std::collections::HashSet<ticad_drc::ViolationKey>>,
+    /// Severities present in the board files when opened, so `drc` only tags `[warning]` on overrides.
+    initial_rule_severities: std::collections::BTreeMap<String, ticad_drc::Severity>,
+    initial_custom_rule_severities: std::collections::BTreeMap<String, ticad_drc::Severity>,
     /// The DRC stage's cache and rules epoch (see `pipeline::drc`).
     drc_shared: Arc<pipeline::drc::DrcShared>,
     /// Command registry hook (see `command.rs`).
@@ -326,7 +329,7 @@ pub fn resolve_layer(b: &Board, s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, eco_clock: Arc::new(eco::record::now_ms), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), undo_depth: usize::MAX }
+        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, eco_clock: Arc::new(eco::record::now_ms), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), undo_depth: usize::MAX }
     }
 
     /// Inject a clock for ECO log timestamps (milliseconds since Unix epoch).
@@ -601,6 +604,26 @@ impl Engine {
         self.route = None;
         self.sync_route_sizes();
         self.drc_baseline = None;
+        {
+            let b = &self.session.as_ref().unwrap().board;
+            self.initial_rule_severities = b
+                .rules
+                .rule_severities
+                .iter()
+                .filter_map(|(k, v)| ticad_drc::config::parse_severity(v).map(|sev| (k.clone(), sev)))
+                .collect();
+            self.initial_custom_rule_severities = ticad_rules::parse_rules(&b.custom_rules)
+                .into_iter()
+                .map(|r| {
+                    let sev = match r.severity {
+                        ticad_rules::Severity::Error => ticad_drc::Severity::Error,
+                        ticad_rules::Severity::Warning => ticad_drc::Severity::Warning,
+                        ticad_rules::Severity::Ignore => ticad_drc::Severity::Ignore,
+                    };
+                    (r.name, sev)
+                })
+                .collect();
+        }
         // The group stack holds UUIDs of the board that was open; they mean nothing here.
         self.group_scope.clear();
         self.pending_eco = None;
@@ -623,6 +646,8 @@ impl Engine {
         e.jobs = self.jobs.clone();
         e.install(s)?;
         e.drc_baseline = self.drc_baseline.clone();
+        e.initial_rule_severities = self.initial_rule_severities.clone();
+        e.initial_custom_rule_severities = self.initial_custom_rule_severities.clone();
         Ok(e)
     }
 
@@ -1951,9 +1976,16 @@ impl Engine {
         let lib_note = if region.is_none() { self.library_issues() } else { String::new() };
         let mut o = format!("DRC {} violations in {:.0?}{moved}: {:?}{split}{note}\n{lib_note}", v.len(), dt, counts);
         for (i, x) in v.iter().filter(|x| x.kind != "unconnected_items").take(limit).enumerate() {
-            let sev = match x.severity {
-                ticad_drc::Severity::Warning => " [warning]",
-                _ => "",
+            let default_sev = self
+                .initial_custom_rule_severities
+                .get(&x.rule)
+                .or_else(|| self.initial_rule_severities.get(x.kind))
+                .copied()
+                .unwrap_or(ticad_drc::Severity::Error);
+            let sev = if x.severity == ticad_drc::Severity::Warning && x.severity != default_sev {
+                " [warning]"
+            } else {
+                ""
             };
             let _ = writeln!(
                 o,
@@ -1984,16 +2016,18 @@ impl Engine {
         let incremental = incremental && region.is_none() && mode != "both" && mode != "gpu";
         let large = pipeline::drc::index_of(snap).copper().items.len() > 20_000 && region.is_none();
         let gpu_mode = mode == "gpu" || (mode == "auto" && large);
+        // The stage's result, when it is current, is the same list a check would give (ARCH_DRC_001)
+        // provided online and batch enables match.
+        let same_enables = ticad_drc::DrcConfig::from_board(&snap.board).online_equals_batch();
         // The newest cached result, if it is for a revision no newer than `snap`, and the areas
         // changed since it.
-        let from = match self.drc_shared.last().filter(|p| p.rev <= snap.rev && p.mode == ticad_drc::DrcMode::Batch) {
+        let from = match self.drc_shared.last().filter(|p| {
+            p.rev <= snap.rev && (p.mode == ticad_drc::DrcMode::Batch || same_enables)
+        }) {
             Some(p) if incremental => self.s()?.dirty_since(p.rev).map(|r| (p, r)),
             _ => None,
         };
-        // The stage's result, when it is current, is the same list a check would give (ARCH_DRC_001)
-        // provided online and batch enables match.
         // A GPU copper search is not reused: its note depends on the device.
-        let same_enables = ticad_drc::DrcConfig::from_board(&snap.board).online_equals_batch();
         if incremental && !gpu_mode && same_enables {
             // The same note an incremental run from the cache would give (the reply is frozen).
             let note = from
