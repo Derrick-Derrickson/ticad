@@ -17,12 +17,18 @@ pub const PREF_LAYER_CYCLE_SKIP_HIDDEN: &str = "editor.layer_cycle_skip_hidden";
 
 type LayerChangeCallback = Box<dyn FnMut(&Engine, LayerId) + Send + 'static>;
 
+#[derive(Default)]
+struct CallbackSlot {
+    cb: Option<LayerChangeCallback>,
+    generation: u64,
+}
+
 /// Callback handle notified whenever the active layer changes via `layer.*` commands.
 ///
 /// During interactive routing or drawing, the editor attaches a handler that forwards
 /// `Input::Layer(layer)` to the active tool.
 #[derive(Clone, Default)]
-pub struct LayerChangeHandle(Arc<Mutex<Option<LayerChangeCallback>>>);
+pub struct LayerChangeHandle(Arc<Mutex<CallbackSlot>>);
 
 impl LayerChangeHandle {
     pub fn new() -> Self {
@@ -34,19 +40,31 @@ impl LayerChangeHandle {
     where
         F: FnMut(&Engine, LayerId) + Send + 'static,
     {
-        *self.0.lock().unwrap() = Some(Box::new(f));
+        let mut guard = self.0.lock().unwrap();
+        guard.cb = Some(Box::new(f));
+        guard.generation = guard.generation.wrapping_add(1);
     }
 
     /// Remove any installed layer-change callback.
     pub fn clear_handler(&self) {
-        *self.0.lock().unwrap() = None;
+        let mut guard = self.0.lock().unwrap();
+        guard.cb = None;
+        guard.generation = guard.generation.wrapping_add(1);
     }
 
-    /// Notify the installed callback of a layer change.
+    /// Notify the installed callback of a layer change without holding the mutex during execution.
     pub fn notify(&self, engine: &Engine, layer: LayerId) {
+        let (mut cb, generation) = {
+            let mut guard = self.0.lock().unwrap();
+            let Some(cb) = guard.cb.take() else {
+                return;
+            };
+            (cb, guard.generation)
+        };
+        cb(engine, layer);
         let mut guard = self.0.lock().unwrap();
-        if let Some(cb) = guard.as_mut() {
-            cb(engine, layer);
+        if guard.generation == generation && guard.cb.is_none() {
+            guard.cb = Some(cb);
         }
     }
 }
@@ -90,9 +108,13 @@ fn resolve_layer_name(engine: &Engine, name: &str) -> Result<LayerId, String> {
         return Err("layer name cannot be empty".into());
     }
     if let Ok(board) = engine.board() {
-        return board
+        let id = board
             .layer_by_name(trimmed)
-            .ok_or_else(|| format!("unknown layer '{trimmed}'"));
+            .ok_or_else(|| format!("unknown layer '{trimmed}'"))?;
+        if !board.layers.is_empty() && !board.layers.iter().any(|d| d.id == id) {
+            return Err(format!("layer '{trimmed}' is not on this board"));
+        }
+        return Ok(id);
     }
     LayerId::from_name(trimmed).ok_or_else(|| format!("unknown layer '{trimmed}'"))
 }
@@ -105,6 +127,10 @@ fn display_layer_name(engine: &Engine, id: LayerId) -> String {
     }
 }
 
+/// Ordered list of layers for `layer.next` and `layer.prev`.
+///
+/// Intentionally includes all board layers (copper, technical, and user/mechanical layers) in
+/// stack order rather than copper-only, so boards with up to 50+ layers can be traversed.
 fn ordered_layers(engine: &Engine, appearance: &AppearanceHandle) -> Vec<LayerId> {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
@@ -182,7 +208,7 @@ fn bind_default_hotkeys(r: &Registry) {
 
     let mut bind_if_free = |seq_str: &str, cmd: &str| {
         if let Ok(seq) = KeySequence::parse(seq_str) {
-            let _ = km.bind(Context::Canvas, seq, cmd);
+            km.bind_default(Context::Canvas, seq, cmd);
         }
     };
 

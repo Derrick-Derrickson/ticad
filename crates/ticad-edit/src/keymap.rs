@@ -638,6 +638,23 @@ impl Keymap {
         self.generation = next_keymap_gen();
     }
 
+    /// Bind `(ctx, seq)` to `cmd` as a preset/base default binding (not a user override).
+    ///
+    /// Does nothing if `(ctx, seq)` is already bound or prefix-conflicts in `effective`.
+    pub(crate) fn bind_default(&mut self, ctx: Context, seq: KeySequence, cmd: impl Into<String>) {
+        let cmd = cmd.into();
+        if self.validate_binding(ctx, seq, &cmd, false).is_err() {
+            return;
+        }
+        self.preset_bindings.insert((ctx, seq), cmd.clone());
+        if !self.overrides_unbind.contains(&(ctx, seq))
+            && !self.overrides_bind.contains_key(&(ctx, seq))
+        {
+            self.effective.insert((ctx, seq), cmd);
+            self.generation = next_keymap_gen();
+        }
+    }
+
     /// Bind `(ctx, seq)` to `cmd`. Refuses duplicates and prefix conflicts (UIG-070).
     #[allow(clippy::result_large_err)] // public error enum with KeySequence fields; boxing would break pattern matching
     pub fn bind(&mut self, ctx: Context, seq: KeySequence, cmd: impl Into<String>) -> Result<(), BindError> {

@@ -5,9 +5,7 @@ use std::sync::{Arc, Mutex};
 use ticad_core::Snapshot;
 use ticad_edit::commands::registry;
 use ticad_edit::keymap::{Context, KeyEvent, KeySequence, Resolve};
-use ticad_edit::layer_cmds::{
-    default_layer_binding, PREF_LAYER_CYCLE_SKIP_HIDDEN,
-};
+use ticad_edit::layer_cmds::{default_layer_binding, PREF_LAYER_CYCLE_SKIP_HIDDEN};
 use ticad_edit::prefs::PrefValue;
 use ticad_edit::tl;
 use ticad_edit::tool::{Input, Overlay, Tool, ToolStep};
@@ -45,11 +43,11 @@ fn copy_corpus_board(dir: &Path, rel: &str) -> PathBuf {
     dst
 }
 
-fn dispatch_keymap(
+fn resolve_keymap_reply(
     reg: &ticad_edit::Registry,
     eng: &mut Engine,
     event: KeyEvent,
-) -> String {
+) -> ticad_engine::Reply {
     let km = reg.keymap();
     let mut guard = km.lock();
     let resolved = guard.resolve(event, Context::Canvas);
@@ -61,8 +59,16 @@ fn dispatch_keymap(
     let (id, params) = tl::parse_line(reg, &line)
         .expect("parse keymap command")
         .expect("non-empty keymap command");
-    let reply = reg.invoke(eng, &id, params);
-    assert!(!reply.is_error, "{line} failed: {}", reply.text);
+    reg.invoke(eng, &id, params)
+}
+
+fn dispatch_keymap(
+    reg: &ticad_edit::Registry,
+    eng: &mut Engine,
+    event: KeyEvent,
+) -> String {
+    let reply = resolve_keymap_reply(reg, eng, event);
+    assert!(!reply.is_error, "{event:?} failed: {}", reply.text);
     reply.text
 }
 
@@ -94,6 +100,13 @@ fn req_ui_081_layer_hotkeys_set_active_layer() {
     let mut eng = Engine::new();
     eng.open(&board_path).expect("open 6-layer corpus board");
     let reg = registry();
+
+    // Default layer hotkeys must live in preset/base bindings, not user overrides.
+    let saved_keymap = reg.keymap().lock().to_text();
+    assert!(
+        !saved_keymap.lines().any(|line| line.contains("layer.")),
+        "default layer.* bindings leaked into keymap overrides:\n{saved_keymap}"
+    );
 
     // Verify 6 copper layers on the corpus board: F.Cu, In1.Cu..In4.Cu, B.Cu.
     let copper = eng.board().unwrap().copper_stack();
@@ -163,6 +176,22 @@ fn req_ui_081_layer_hotkeys_set_active_layer() {
     let err = reg.invoke(&mut eng, "layer.set", Params::new().text("name", "NoSuch.Layer"));
     assert!(err.is_error);
     assert_eq!(reg.appearance().active_layer(), LayerId::B_CU);
+
+    // Syntactically valid copper layers not present on the 6-layer board must be rejected.
+    let err_missing_inner = reg.invoke(&mut eng, "layer.set", Params::new().text("name", "In5.Cu"));
+    assert!(err_missing_inner.is_error);
+    assert_eq!(reg.appearance().active_layer(), LayerId::B_CU);
+
+    let err_alt5 = resolve_keymap_reply(
+        &reg,
+        &mut eng,
+        KeyEvent::new(
+            ticad_edit::keymap::Key::Char('5'),
+            ticad_edit::keymap::Modifiers::ALT,
+        ),
+    );
+    assert!(err_alt5.is_error);
+    assert_eq!(reg.appearance().active_layer(), LayerId::B_CU);
 }
 
 // req: REQ_UI_082
@@ -174,6 +203,13 @@ fn req_ui_082_next_previous_and_pair_layer() {
     let mut eng = Engine::new();
     eng.open(&board_path).expect("open 6-layer corpus board");
     let reg = registry();
+
+    // Default layer hotkeys must live in preset/base bindings, not user overrides.
+    let saved_keymap = reg.keymap().lock().to_text();
+    assert!(
+        !saved_keymap.lines().any(|line| line.contains("layer.")),
+        "default layer.* bindings leaked into keymap overrides:\n{saved_keymap}"
+    );
 
     // Start on F.Cu.
     reg.invoke(&mut eng, "layer.set", Params::new().text("name", "F.Cu"));
