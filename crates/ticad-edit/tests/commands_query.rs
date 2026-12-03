@@ -372,6 +372,10 @@ fn commands_query_make_no_commit() {
         .join(format!("ticad_commands_query_theme_{}.toml", std::process::id()));
     let _theme_export_guard = TempFile(theme_export_path.clone());
     let theme_export_str = theme_export_path.display().to_string();
+    let stack_template_path = std::env::temp_dir()
+        .join(format!("ticad_commands_query_stack_{}.toml", std::process::id()));
+    let _stack_template_guard = TempFile(stack_template_path.clone());
+    let stack_template_str = stack_template_path.display().to_string();
     let calls: Vec<(&str, Params)> = vec![
         ("query.footprints", Params::new()),
         ("query.footprint", Params::new().text("reference", "U3")),
@@ -492,6 +496,10 @@ fn commands_query_make_no_commit() {
         ("select.recall_add", Params::new().with("slot", ticad_engine::command::Value::Int(1))),
         ("select.filter_by", Params::new().with("slot", ticad_engine::command::Value::Int(1))),
         ("stack.check_symmetry", Params::new()),
+        (
+            "stack.save_template",
+            Params::new().text("file", &stack_template_str),
+        ),
         ("stack.thickness", Params::new()),
         ("drc.online_mode", Params::new().text("mode", "block")),
         (
