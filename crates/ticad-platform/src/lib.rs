@@ -224,6 +224,11 @@ pub fn apply_environment_locale() -> Option<String> {
     }
 }
 
+/// Flushes all modified data and metadata of `file` to the underlying storage device.
+pub fn sync_file(file: &std::fs::File) -> std::io::Result<()> {
+    file.sync_all()
+}
+
 /// Flushes a directory's entries to disk, so a file just renamed into it survives a crash.
 /// Where directories cannot be opened for syncing (Windows), this does nothing.
 pub fn sync_dir(dir: &std::path::Path) -> std::io::Result<()> {

@@ -146,7 +146,7 @@ fn tab_order_reaches_every_shell_control() {
     );
 }
 
-// Infrastructure test, no requirement (T2.036 / UIG-130: F6 and Shift+F6 cycle between canvas, panels and command line).
+// Infrastructure test, no requirement (T2.036 / UIG-130: F6 and Shift+F6 cycle between canvas, panels, command line and toolbars).
 #[test]
 fn f6_cycles_regions() {
     let mut shell = HeadlessShell::new(None, [1280, 800]).expect("headless shell starts");
@@ -178,13 +178,15 @@ fn f6_cycles_regions() {
             .to_owned()
     };
 
-    // Forward cycle: Canvas -> Panel -> CommandLine -> Canvas.
+    // Forward cycle: Canvas -> Panel -> CommandLine -> Toolbars -> Canvas.
     assert_eq!(next_f6(false), "Board canvas");
     assert_eq!(next_f6(false), "Inspect Net");
     assert_eq!(next_f6(false), "Command input");
+    assert_eq!(next_f6(false), "File");
     assert_eq!(next_f6(false), "Board canvas");
 
-    // Reverse cycle with Shift+F6: Canvas -> CommandLine -> Panel -> Canvas.
+    // Reverse cycle with Shift+F6: Canvas -> Toolbars -> CommandLine -> Panel -> Canvas.
+    assert_eq!(next_f6(true), "File");
     assert_eq!(next_f6(true), "Command input");
     assert_eq!(next_f6(true), "Inspect Net");
     assert_eq!(next_f6(true), "Board canvas");
@@ -259,8 +261,21 @@ fn focus_ring_draws_outside_control_and_inside_canvas() {
     let focus = shell.shell.state.ui_tokens.focus;
     let focus_rgba = [focus.r(), focus.g(), focus.b(), focus.a()];
 
-    // Tab to the toolbar button -> keyboard_focus_visible is true and 2 px focus ring is drawn outside its border.
-    assert!(shell.step_input(key_event(egui::Key::Tab, false), Duration::from_millis(100)));
+    // Tab through the menubar to the toolbar button -> keyboard_focus_visible is true and 2 px focus ring is drawn outside its border.
+    let mut t = 100u64;
+    let mut reached_zoom_fit = false;
+    for _ in 0..32 {
+        assert!(shell.step_input(key_event(egui::Key::Tab, false), Duration::from_millis(t)));
+        t += 16;
+        if shell.focused_accesskit_node().and_then(|n| n.label()) == Some("Zoom Fit") {
+            reached_zoom_fit = true;
+            break;
+        }
+    }
+    assert!(
+        reached_zoom_fit,
+        "Tab order must reach the Zoom Fit toolbar button"
+    );
     assert!(shell.keyboard_focus_visible());
     let rect = btn_rect.lock().unwrap().expect("button rect recorded");
     let rgba = shell.screenshot_rgba();
@@ -275,8 +290,17 @@ fn focus_ring_draws_outside_control_and_inside_canvas() {
         "expected 2 px focus ring outside focused control"
     );
 
-    // Tab to the canvas -> 2 px focus frame is drawn inside the canvas edge.
-    assert!(shell.step_input(key_event(egui::Key::Tab, false), Duration::from_millis(120)));
+    // Tab past the toolbox to the canvas -> 2 px focus frame is drawn inside the canvas edge.
+    let mut reached_canvas = false;
+    for _ in 0..16 {
+        assert!(shell.step_input(key_event(egui::Key::Tab, false), Duration::from_millis(t)));
+        t += 16;
+        if shell.focused_accesskit_node().and_then(|n| n.label()) == Some("Board canvas") {
+            reached_canvas = true;
+            break;
+        }
+    }
+    assert!(reached_canvas, "Tab order must reach Board canvas");
     let canvas_rect = shell.regions().canvas.expect("canvas rect");
     let rgba = shell.screenshot_rgba();
     let inside_px = sample_rgba(

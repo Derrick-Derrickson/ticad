@@ -136,8 +136,9 @@ fn req_rul_023_loaded_profile_limits_are_enforced_by_drc() {
     assert!(text.contains("generic-class2"), "{text}");
     let k = kinds(&mut b);
     assert!(k.iter().any(|x| x == "track_width"), "{k:?}");
-    // Mask web and aspect ratio are loaded as rules, but DRC does not check them yet.
-    assert!(!k.iter().any(|x| x == "mask_web" || x == "aspect_ratio"), "{k:?}");
+    assert!(k.iter().any(|x| x == "aspect_ratio"), "{k:?}");
+    // Mask web is loaded as a rule, but DRC does not check it yet.
+    assert!(!k.iter().any(|x| x == "mask_web"), "{k:?}");
 
     // A board that meets every limit passes.
     let (mut g, _dir) = open("good", GOOD_BOARD, None);

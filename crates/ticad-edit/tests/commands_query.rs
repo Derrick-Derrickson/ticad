@@ -1,13 +1,17 @@
 use std::path::Path;
 use ticad_edit::Registry;
-use ticad_engine::command::Params;
 use ticad_engine::Engine;
+use ticad_engine::command::Params;
 use ticad_model::{LayerId, Point, Rect};
 use ticad_render::{LayerFilter, ViewRequest};
 
 fn setup() -> (Engine, Registry) {
     let mut e = Engine::new();
-    e.open(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards/pic_programmer/pic_programmer.kicad_pcb")).unwrap();
+    e.open(
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/boards/pic_programmer/pic_programmer.kicad_pcb"),
+    )
+    .unwrap();
     (e, ticad_edit::commands::registry())
 }
 
@@ -19,40 +23,128 @@ fn rev(e: &mut Engine) -> u64 {
 fn commands_query_replies_match_engine_methods() {
     let (mut e, r) = setup();
     let want = e.footprints(Some("U"), 200).unwrap();
-    assert_eq!(r.invoke(&mut e, "query.footprints", Params::new().text("filter", "U")).text, want);
+    assert_eq!(
+        r.invoke(
+            &mut e,
+            "query.footprints",
+            Params::new().text("filter", "U")
+        )
+        .text,
+        want
+    );
     let want = e.footprints(None, 3).unwrap();
-    assert_eq!(r.invoke(&mut e, "footprints", Params::new().text("limit", "3")).text, want);
+    assert_eq!(
+        r.invoke(&mut e, "footprints", Params::new().text("limit", "3"))
+            .text,
+        want
+    );
     let want = e.footprint("U3").unwrap();
-    assert_eq!(r.invoke(&mut e, "query.footprint", Params::new().text("reference", "U3")).text, want);
+    assert_eq!(
+        r.invoke(
+            &mut e,
+            "query.footprint",
+            Params::new().text("reference", "U3")
+        )
+        .text,
+        want
+    );
     let net = e.board().unwrap().nets[1].clone();
     let want = e.net(&net).unwrap();
-    assert_eq!(r.invoke(&mut e, "query.net", Params::new().text("net", &net)).text, want);
+    assert_eq!(
+        r.invoke(&mut e, "query.net", Params::new().text("net", &net))
+            .text,
+        want
+    );
     let want = e.unrouted(50).unwrap();
     assert_eq!(r.invoke(&mut e, "query.unrouted", Params::new()).text, want);
     let want = e.placement_score(10).unwrap();
-    assert_eq!(r.invoke(&mut e, "query.placement_score", Params::new()).text, want);
+    assert_eq!(
+        r.invoke(&mut e, "query.placement_score", Params::new())
+            .text,
+        want
+    );
     let want = e.layer_report(None).unwrap();
     assert_eq!(r.invoke(&mut e, "query.layers", Params::new()).text, want);
     let want = e.layer_report(Some(LayerId::F_CU)).unwrap();
-    assert_eq!(r.invoke(&mut e, "layers", Params::new().text("layer", "F.Cu")).text, want);
-    let want = e.probe(Point::mm(50.0, 50.0), Some(LayerId::F_CU), 0).unwrap();
-    let got = r.invoke(&mut e, "query.probe", Params::new().text("x", "50").text("y", "50").text("layer", "F.Cu"));
+    assert_eq!(
+        r.invoke(&mut e, "layers", Params::new().text("layer", "F.Cu"))
+            .text,
+        want
+    );
+    let want = e
+        .probe(Point::mm(50.0, 50.0), Some(LayerId::F_CU), 0)
+        .unwrap();
+    let got = r.invoke(
+        &mut e,
+        "query.probe",
+        Params::new()
+            .text("x", "50")
+            .text("y", "50")
+            .text("layer", "F.Cu"),
+    );
     assert_eq!(got.text, want);
     let want = e.footprint("U3").unwrap();
-    assert_eq!(r.invoke(&mut e, "footprint", Params::new().text("reference", "U3")).text, want);
+    assert_eq!(
+        r.invoke(&mut e, "footprint", Params::new().text("reference", "U3"))
+            .text,
+        want
+    );
     let want = e.net(&net).unwrap();
-    assert_eq!(r.invoke(&mut e, "net", Params::new().text("net", &net)).text, want);
+    assert_eq!(
+        r.invoke(&mut e, "net", Params::new().text("net", &net))
+            .text,
+        want
+    );
     let want = e.unrouted(5).unwrap();
-    assert_eq!(r.invoke(&mut e, "unrouted", Params::new().text("limit", "5")).text, want);
+    assert_eq!(
+        r.invoke(&mut e, "unrouted", Params::new().text("limit", "5"))
+            .text,
+        want
+    );
     let want = e.placement_score(3).unwrap();
-    assert_eq!(r.invoke(&mut e, "placement_score", Params::new().text("limit", "3")).text, want);
+    assert_eq!(
+        r.invoke(&mut e, "placement_score", Params::new().text("limit", "3"))
+            .text,
+        want
+    );
     let want = e.probe(Point::mm(50.0, 50.0), None, 0).unwrap();
-    assert_eq!(r.invoke(&mut e, "probe", Params::new().text("x", "50").text("y", "50")).text, want);
+    assert_eq!(
+        r.invoke(
+            &mut e,
+            "probe",
+            Params::new().text("x", "50").text("y", "50")
+        )
+        .text,
+        want
+    );
     // errors come through as errors
-    assert!(r.invoke(&mut e, "query.footprint", Params::new().text("reference", "NOPE")).is_error);
+    assert!(
+        r.invoke(
+            &mut e,
+            "query.footprint",
+            Params::new().text("reference", "NOPE")
+        )
+        .is_error
+    );
     // view.render returns the image through Reply, the same as the direct call
-    let direct = e.view_simple(Some((50.0, 50.0)), Some((20.0, 20.0)), Some(64), ticad_render::LayerFilter::Default, None).unwrap();
-    let got = r.invoke(&mut e, "view.render", Params::new().text("x", "50").text("y", "50").text("width", "20").text("tokens", "64"));
+    let direct = e
+        .view_simple(
+            Some((50.0, 50.0)),
+            Some((20.0, 20.0)),
+            Some(64),
+            ticad_render::LayerFilter::Default,
+            None,
+        )
+        .unwrap();
+    let got = r.invoke(
+        &mut e,
+        "view.render",
+        Params::new()
+            .text("x", "50")
+            .text("y", "50")
+            .text("width", "20")
+            .text("tokens", "64"),
+    );
     assert!(!got.is_error, "{}", got.text);
     assert!(got.png.is_some());
     assert_eq!(got.png, direct.png);
@@ -69,43 +161,160 @@ fn same(e: &mut Engine, r: &Registry, p: Params, req: ViewRequest) {
 }
 
 fn view_options(e: &mut Engine, r: &Registry, net: &str) {
-    let d = ViewRequest { tokens: Some(48), labels: true, grid: true, ..Default::default() };
+    let d = ViewRequest {
+        tokens: Some(48),
+        labels: true,
+        grid: true,
+        ..Default::default()
+    };
     // whole-board default
     same(e, r, Params::new().text("tokens", "48"), d.clone());
     let id = e.board().unwrap().net(net).unwrap().0;
-    same(e, r, Params::new().text("tokens", "48").text("highlight_net", net), ViewRequest { highlight_net: Some(id), ..d.clone() });
-    same(e, r, Params::new().text("tokens", "48").text("layers", "F.Cu,Edge.Cuts"), ViewRequest { layers: LayerFilter::Only(vec![e.layer("F.Cu").unwrap(), e.layer("Edge.Cuts").unwrap()]), ..d.clone() });
-    same(e, r, Params::new().text("tokens", "48").text("layers", "cu"), ViewRequest { layers: LayerFilter::Copper, ..d.clone() });
-    same(e, r, Params::new().text("tokens", "48").text("active", "B.Cu"), ViewRequest { active: Some(e.layer("B.Cu").unwrap()), ..d.clone() });
-    same(e, r, Params::new().text("tokens", "48").text("grid", "false"), ViewRequest { grid: false, ..d.clone() });
-    same(e, r, Params::new().text("tokens", "48").text("heat", "true"), ViewRequest { heat: true, ..d.clone() });
+    same(
+        e,
+        r,
+        Params::new()
+            .text("tokens", "48")
+            .text("highlight_net", net),
+        ViewRequest {
+            highlight_net: Some(id),
+            ..d.clone()
+        },
+    );
+    same(
+        e,
+        r,
+        Params::new()
+            .text("tokens", "48")
+            .text("layers", "F.Cu,Edge.Cuts"),
+        ViewRequest {
+            layers: LayerFilter::Only(vec![
+                e.layer("F.Cu").unwrap(),
+                e.layer("Edge.Cuts").unwrap(),
+            ]),
+            ..d.clone()
+        },
+    );
+    same(
+        e,
+        r,
+        Params::new().text("tokens", "48").text("layers", "cu"),
+        ViewRequest {
+            layers: LayerFilter::Copper,
+            ..d.clone()
+        },
+    );
+    same(
+        e,
+        r,
+        Params::new().text("tokens", "48").text("active", "B.Cu"),
+        ViewRequest {
+            active: Some(e.layer("B.Cu").unwrap()),
+            ..d.clone()
+        },
+    );
+    same(
+        e,
+        r,
+        Params::new().text("tokens", "48").text("grid", "false"),
+        ViewRequest {
+            grid: false,
+            ..d.clone()
+        },
+    );
+    same(
+        e,
+        r,
+        Params::new().text("tokens", "48").text("heat", "true"),
+        ViewRequest {
+            heat: true,
+            ..d.clone()
+        },
+    );
     // explicit centre and size in mm, height defaulting to width
-    same(e, r, Params::new().text("x", "50").text("y", "50").text("width", "20").text("height", "10").text("tokens", "48"), ViewRequest { center_mm: Some((50.0, 50.0)), size_mm: Some((20.0, 10.0)), ..d.clone() });
+    same(
+        e,
+        r,
+        Params::new()
+            .text("x", "50")
+            .text("y", "50")
+            .text("width", "20")
+            .text("height", "10")
+            .text("tokens", "48"),
+        ViewRequest {
+            center_mm: Some((50.0, 50.0)),
+            size_mm: Some((20.0, 10.0)),
+            ..d.clone()
+        },
+    );
     // fit: the fitted rectangle plus 1 mm, as the MCP and tl views do
-    let rect = e.board().unwrap().footprint("U3").unwrap().pads.iter().fold(Rect::EMPTY, |a, p| a.union(&ticad_model::geom::pad_bbox(p)));
-    let rect = e.board().unwrap().footprint("U3").unwrap().graphics.iter().fold(rect, |a, g| a.union(&ticad_model::geom::graphic_bbox(g)));
+    let rect = e
+        .board()
+        .unwrap()
+        .footprint("U3")
+        .unwrap()
+        .pads
+        .iter()
+        .fold(Rect::EMPTY, |a, p| a.union(&ticad_model::geom::pad_bbox(p)));
+    let rect = e
+        .board()
+        .unwrap()
+        .footprint("U3")
+        .unwrap()
+        .graphics
+        .iter()
+        .fold(rect, |a, g| a.union(&ticad_model::geom::graphic_bbox(g)));
     let req = ViewRequest {
-        center_mm: Some((ticad_model::to_mm(rect.center().x), ticad_model::to_mm(rect.center().y))),
-        size_mm: Some((ticad_model::to_mm(rect.width()) + 1.0, ticad_model::to_mm(rect.height()) + 1.0)),
+        center_mm: Some((
+            ticad_model::to_mm(rect.center().x),
+            ticad_model::to_mm(rect.center().y),
+        )),
+        size_mm: Some((
+            ticad_model::to_mm(rect.width()) + 1.0,
+            ticad_model::to_mm(rect.height()) + 1.0,
+        )),
         ..d.clone()
     };
-    same(e, r, Params::new().text("tokens", "48").text("fit", "ref:U3"), req);
+    same(
+        e,
+        r,
+        Params::new().text("tokens", "48").text("fit", "ref:U3"),
+        req,
+    );
     let board = e.board().unwrap().bbox();
     let bb = ViewRequest {
-        center_mm: Some((ticad_model::to_mm(board.center().x), ticad_model::to_mm(board.center().y))),
-        size_mm: Some((ticad_model::to_mm(board.width()) + 1.0, ticad_model::to_mm(board.height()) + 1.0)),
+        center_mm: Some((
+            ticad_model::to_mm(board.center().x),
+            ticad_model::to_mm(board.center().y),
+        )),
+        size_mm: Some((
+            ticad_model::to_mm(board.width()) + 1.0,
+            ticad_model::to_mm(board.height()) + 1.0,
+        )),
         ..d.clone()
     };
-    same(e, r, Params::new().text("tokens", "48").text("fit", "board"), bb);
+    same(
+        e,
+        r,
+        Params::new().text("tokens", "48").text("fit", "board"),
+        bb,
+    );
     for bad in ["fit", "x"] {
         let v = if bad == "fit" { "nonsense" } else { "abc" };
-        assert!(r.invoke(e, "view.render", Params::new().text(bad, v)).is_error);
+        assert!(
+            r.invoke(e, "view.render", Params::new().text(bad, v))
+                .is_error
+        );
     }
 }
 
 #[test]
 fn commands_query_make_no_commit() {
     let (mut e, r) = setup();
+    let (obj_a, obj_b) = {
+        let b = e.board().unwrap();
+        (b.footprints[0].uuid.clone(), b.tracks[0].uuid.clone())
+    };
     r.prefs()
         .register_schema(|schema| {
             schema
@@ -125,7 +334,8 @@ fn commands_query_make_no_commit() {
             let _ = std::fs::remove_file(&self.0);
         }
     }
-    let net_path = std::env::temp_dir().join(format!("ticad_commands_query_{}.net", std::process::id()));
+    let net_path =
+        std::env::temp_dir().join(format!("ticad_commands_query_{}.net", std::process::id()));
     let _net_guard = TempFile(net_path.clone());
     let preset_path = std::env::temp_dir().join(format!("ticad_commands_query_{}.layerset", std::process::id()));
     let _preset_guard = TempFile(preset_path.clone());
@@ -140,13 +350,35 @@ fn commands_query_make_no_commit() {
     // The matched group that matched.check reads is defined before the loop, so the check is not a
     // refusal; the definition is a commit made here, not by the check.
     let setup = [
-        ("netgroup.define", Params::new().text("name", "wf_bus").text("members", &net)),
-        ("matched.set", Params::new().text("group", "wf_bus").text("measure", "length").text("reference", "longest").text("tolerance", "0.5")),
+        (
+            "netgroup.define",
+            Params::new().text("name", "wf_bus").text("members", &net),
+        ),
+        (
+            "matched.set",
+            Params::new()
+                .text("group", "wf_bus")
+                .text("measure", "length")
+                .text("reference", "longest")
+                .text("tolerance", "0.5"),
+        ),
     ];
     for (id, p) in setup {
         let reply = r.invoke(&mut e, id, p);
         assert!(!reply.is_error, "setup {id}: {}", reply.text);
     }
+    let view_cfg_path =
+        std::env::temp_dir().join(format!("ticad_commands_query_{}.toml", std::process::id()));
+    let _view_cfg_guard = TempFile(view_cfg_path.clone());
+    let view_cfg_str = view_cfg_path.display().to_string();
+    let theme_export_path = std::env::temp_dir()
+        .join(format!("ticad_commands_query_theme_{}.toml", std::process::id()));
+    let _theme_export_guard = TempFile(theme_export_path.clone());
+    let theme_export_str = theme_export_path.display().to_string();
+    let stack_template_path = std::env::temp_dir()
+        .join(format!("ticad_commands_query_stack_{}.toml", std::process::id()));
+    let _stack_template_guard = TempFile(stack_template_path.clone());
+    let stack_template_str = stack_template_path.display().to_string();
     let calls: Vec<(&str, Params)> = vec![
         ("query.footprints", Params::new()),
         ("query.footprint", Params::new().text("reference", "U3")),
@@ -161,47 +393,178 @@ fn commands_query_make_no_commit() {
         ("object.props", Params::new().text("kind", "track")),
         ("view.units", Params::new().text("unit", "mm")),
         ("view.toggle_units", Params::new()),
+        ("view.zoom", Params::new().text("level", "200%")),
+        ("view.zoom_in", Params::new()),
+        ("view.zoom_out", Params::new()),
+        ("view.zoom_preset_next", Params::new()),
+        ("view.zoom_preset_prev", Params::new()),
+        ("view.pan_left", Params::new()),
+        ("view.pan_right", Params::new()),
+        ("view.pan_up", Params::new()),
+        ("view.pan_down", Params::new()),
+        ("view.back", Params::new()),
+        ("view.forward", Params::new()),
+        ("view.save", Params::new().text("name", "query-view")),
+        ("view.restore", Params::new().text("name", "query-view")),
+        ("view.delete", Params::new().text("name", "query-view")),
         ("view.theme", Params::new().text("name", "standard-dark")),
-        ("view.show", Params::new().text("class", "track").text("visible", "off")),
-        ("view.fill", Params::new().text("class", "track").text("mode", "outline")),
+        (
+            "view.show",
+            Params::new().text("class", "track").text("visible", "off"),
+        ),
+        (
+            "view.fill",
+            Params::new().text("class", "track").text("mode", "outline"),
+        ),
         ("view.preset", Params::new().text("name", "copper")),
         ("view.preset_save", Params::new().text("name", "query_test_preset")),
         ("view.preset_list", Params::new()),
         ("view.preset_cycle", Params::new()),
         ("view.preset_export", Params::new().text("name", "copper").text("file", &preset_str)),
         ("view.preset_import", Params::new().text("file", &preset_str).text("name", "imported_copper")),
+        (
+            "view.config_save",
+            Params::new().text("file", &view_cfg_str),
+        ),
+        (
+            "view.config_load",
+            Params::new().text("file", &view_cfg_str),
+        ),
         ("board.info", Params::new()),
         ("plugin.list", Params::new()),
         ("plugin.reload", Params::new()),
-        ("rules.explain_clearance", Params::new().text("a", "U3.1").text("b", "U3.2")),
+        (
+            "rules.explain_clearance",
+            Params::new().text("a", "U3.1").text("b", "U3.2"),
+        ),
         ("rules.explain_item", Params::new().text("target", "U3.1")),
         ("rules.precedence", Params::new()),
-        ("matched.check", Params::new().text("group", "wf_bus").text("values", "10.0,10.4,9.0")),
-        ("keys.bind", Params::new().text("command", "view.toggle_units").text("key", "Q")),
+        (
+            "matched.check",
+            Params::new()
+                .text("group", "wf_bus")
+                .text("values", "10.0,10.4,9.0"),
+        ),
+        (
+            "keys.bind",
+            Params::new()
+                .text("command", "view.toggle_units")
+                .text("key", "Q"),
+        ),
         ("keys.unbind", Params::new().text("key", "Q")),
         ("netlist.plan", Params::new().text("path", &net_str)),
-        ("prefs.get", Params::new().text("path", "display.anti_alias")),
-        ("prefs.set", Params::new().text("path", "display.anti_alias").text("value", "false")),
-        ("prefs.reset", Params::new().text("path", "display.anti_alias")),
+        (
+            "prefs.get",
+            Params::new().text("path", "display.anti_alias"),
+        ),
+        (
+            "prefs.set",
+            Params::new()
+                .text("path", "display.anti_alias")
+                .text("value", "false"),
+        ),
+        (
+            "prefs.reset",
+            Params::new().text("path", "display.anti_alias"),
+        ),
         ("setup.get", Params::new().text("name", "sheet.size")),
         ("ui.theme", Params::new().text("theme", "dark")),
         ("ui.language", Params::new().text("language", "en")),
+        ("panel.show", Params::new().text("id", "properties")),
+        ("workspace.reset", Params::new()),
+        ("edit.rotation_step", Params::new().text("angle", "45")),
+        ("snap.angle", Params::new().text("mode", "45")),
+        ("snap.angle_cycle", Params::new()),
+        ("theme.new", Params::new().text("name", "query-theme")),
+        (
+            "theme.set",
+            Params::new()
+                .text("name", "query-theme")
+                .text("item", "background")
+                .text("colour", "#101820"),
+        ),
+        (
+            "theme.export",
+            Params::new()
+                .text("name", "query-theme")
+                .text("file", &theme_export_str),
+        ),
+        (
+            "theme.import",
+            Params::new()
+                .text("file", &theme_export_str)
+                .text("name", "query-theme-copy"),
+        ),
+        ("theme.delete", Params::new().text("name", "query-theme")),
+        ("select.all", Params::new()),
+        ("select.connected", Params::new()),
+        ("select.set", Params::new()),
+        ("select.all_on_layer", Params::new()),
+        ("select.inside_outline", Params::new()),
+        ("select.unconnected", Params::new()),
+        ("select.store", Params::new().with("slot", ticad_engine::command::Value::Int(1))),
+        ("select.recall", Params::new().with("slot", ticad_engine::command::Value::Int(1))),
+        ("select.recall_add", Params::new().with("slot", ticad_engine::command::Value::Int(1))),
+        ("select.filter_by", Params::new().with("slot", ticad_engine::command::Value::Int(1))),
+        ("stack.check_symmetry", Params::new()),
+        (
+            "stack.save_template",
+            Params::new().text("file", &stack_template_str),
+        ),
+        ("stack.thickness", Params::new()),
+        ("drc.online_mode", Params::new().text("mode", "block")),
+        ("macro.record", Params::new()),
+        ("macro.stop", Params::new()),
+        (
+            "macro.save",
+            Params::new().text(
+                "file",
+                &std::env::temp_dir()
+                    .join(format!("ticad_cq_macro_{}.tl", std::process::id()))
+                    .display()
+                    .to_string(),
+            ),
+        ),
+        (
+            "inspect.distance",
+            Params::new().text("a", &obj_a).text("b", &obj_b),
+        ),
+        ("inspect.report", Params::new().text("item", &obj_a)),
+        ("inspect.report_copy", Params::new().text("item", &obj_a)),
+        ("layer.set", Params::new().text("name", "F.Cu")),
+        ("layer.next", Params::new()),
+        ("layer.prev", Params::new()),
+        ("layer.toggle_pair", Params::new()),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();
     for spec in r.iter() {
         let family = spec.id.starts_with("query.") || spec.id.starts_with("view.");
         if family || spec.read_only {
-            assert!(spec.read_only && listed.contains(&spec.id.as_str()), "{} is not declared read-only or not covered", spec.id);
+            assert!(
+                spec.read_only && listed.contains(&spec.id.as_str()),
+                "{} is not declared read-only or not covered",
+                spec.id
+            );
         }
     }
     for (id, p) in calls {
-        assert!(r.get(id).unwrap().read_only, "{id} must be declared read-only");
+        assert!(
+            r.get(id).unwrap().read_only,
+            "{id} must be declared read-only"
+        );
         let before = rev(&mut e);
         let hist = e.s_mut().unwrap().history().len();
         let reply = r.invoke(&mut e, id, p);
         assert!(!reply.is_error, "{id}: {}", reply.text);
         assert_eq!(rev(&mut e), before, "{id} changed the revision");
-        assert_eq!(e.s_mut().unwrap().history().len(), hist, "{id} added history");
+        assert_eq!(
+            e.s_mut().unwrap().history().len(),
+            hist,
+            "{id} added history"
+        );
     }
+    let _ = std::fs::remove_file(
+        std::env::temp_dir().join(format!("ticad_cq_macro_{}.tl", std::process::id())),
+    );
 }

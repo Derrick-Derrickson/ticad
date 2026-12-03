@@ -22,7 +22,9 @@ egui-wgpu = "0.37"
 egui-winit = "0.37"
 egui_tiles = "0.18"
 pollster = "1"
+tiny-skia = "0.11"
 png = { version = "0.18", optional = true }
 
 [dev-dependencies]
 ticad-ui = { path = ".", features = ["testkit"] }
+ticad-project = { path = "../ticad-project" }

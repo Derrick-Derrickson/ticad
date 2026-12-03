@@ -1,24 +1,29 @@
 //! Native DRC engine.
 //!
 //! Checks (KiCad violation type names in brackets):
-//! copper clearance [clearance], shorts [shorting_items], board-edge clearance
-//! [copper_edge_clearance], track width [track_width], via diameter [via_diameter],
-//! annular ring [annular_width], minimum hole [drill_out_of_range], hole-to-hole
-//! [hole_to_hole], unconnected [unconnected_items].
+//! copper clearance [clearance], shorts [shorting_items], crossing tracks
+//! [tracks_crossing], board-edge clearance [copper_edge_clearance], track width
+//! [track_width], via diameter [via_diameter], annular ring [annular_width],
+//! minimum hole [drill_out_of_range], hole-to-hole [hole_to_hole], unconnected
+//! [unconnected_items].
 
 pub mod check;
 pub mod checks;
 pub mod rules;
 pub use ticad_rules::Resolver;
-pub mod silk;
+pub use checks::silk;
 pub mod violation;
 
+pub use checks::clearance::{
+    copper_clearance, copper_clearance_gpu, copper_clearance_gpu_caps, copper_clearance_in,
+    copper_clearance_with_tile,
+};
+pub use checks::holes::{hole_to_hole, holes};
 pub use violation::{describe, fmt_mm_readout, item_uuid, Severity, Violation, ViolationKey, ViolationState};
 pub(crate) use violation::sort_violations_in;
 
-use ticad_model::annot::vars::resolved_graphic;
-use ticad_geom::par::{one_task, par_items, tile_list, Cancelled, NoCtx, TaskCtx};
-use ticad_geom::prim::{gap, seg_seg, P};
+use ticad_geom::par::{par_items, Cancelled, NoCtx, TaskCtx};
+use ticad_geom::prim::P;
 use ticad_geom::{CopperIndex, ItemRef, Prim};
 use ticad_model::*;
 
@@ -33,35 +38,6 @@ pub struct DrcOptions {
     pub skip_unconnected: bool,
     /// Restrict copper checks to items intersecting this region.
     pub region: Option<Rect>,
-}
-
-/// KiCad's short-vs-clearance classification for an overlapping pair, which depends on the
-/// DRC code path: pad/zone paths need real nets on both sides; track/graphic paths order the
-/// pair by UUID and call it a short when the higher-UUID item is a connected item.
-fn is_short(b: &Board, it: &ticad_geom::CopperItem, jt: &ticad_geom::CopperItem) -> bool {
-    let graphic = |i: ItemRef| matches!(i, ItemRef::Graphic(_) | ItemRef::FpGraphic { .. } | ItemRef::Text(_) | ItemRef::Barcode(_) | ItemRef::FpBarcode { .. });
-    let track = |i: ItemRef| matches!(i, ItemRef::Track(_) | ItemRef::Via(_));
-    let zone = |i: ItemRef| matches!(i, ItemRef::ZoneFill { .. });
-    let (a, c) = (it.item, jt.item);
-    // testItemAgainstZone only ever reports DRCE_CLEARANCE.
-    if zone(a) || zone(c) {
-        return false;
-    }
-    if !graphic(a) && !graphic(c) && !track(a) && !track(c) {
-        return !it.net.is_none() && !jt.net.is_none();
-    }
-    let (ua, uc) = (item_uuid(b, a).unwrap_or_default(), item_uuid(b, c).unwrap_or_default());
-    let other = if ua > uc { a } else { c };
-    connectable(other)
-}
-
-/// Items KiCad treats as connected (BOARD_CONNECTED_ITEM with a real shape).
-fn connectable(i: ItemRef) -> bool {
-    matches!(i, ItemRef::Track(_) | ItemRef::Via(_) | ItemRef::Pad { .. } | ItemRef::ZoneFill { .. })
-}
-
-fn subj(it: &ticad_geom::CopperItem) -> rules::Subject<'_> {
-    ticad_rules::resolver::copper_subject(it)
 }
 
 /// Maps `f` over `items` as one task per item through `par_items` (results in item order). The
@@ -91,29 +67,12 @@ pub(crate) fn par_chunks<R: Send>(len: usize, chunk: usize, ctx: &dyn TaskCtx, f
     Ok(parts.into_iter().flatten().collect())
 }
 
-/// The subjects a run can touch, primed into `res` before any fan-out. A whole-board run primes
-/// every item, fills included. A region run primes the non-fill items whose box reaches the region
-/// inflated by `max_clear` (the items it processes and their candidates); fills are left to the
-/// lookup, which then computes the same membership on demand. Only speed depends on this choice.
-fn prime(res: &mut Resolver, b: &Board, idx: &CopperIndex, opt: &DrcOptions, max_clear: Nm) {
-    let subs: Vec<rules::Subject<'_>> = idx
-        .items
-        .iter()
-        .filter(|it| match opt.region {
-            None => true,
-            Some(r) => it.fill.is_none() && r.inflate(max_clear).intersects(&it.bbox),
-        })
-        .map(subj)
-        .collect();
-    res.prime_areas(b, &subs);
-}
-
 /// Convenience for callers without geometry (no area conditions): required clearance.
 pub fn pair_clearance(b: &Board, a: ItemRef, an: NetId, c: ItemRef, cn: NetId) -> Nm {
     Resolver::new(b).clearance(b, rules::Subject { item: a, net: an, prims: &[] }, rules::Subject { item: c, net: cn, prims: &[] }, None)
 }
 
-fn anchor(prims: &[Prim]) -> Point {
+pub(crate) fn anchor(prims: &[Prim]) -> Point {
     match prims.first() {
         Some(p) => {
             let (a, b) = p.ends();
@@ -151,686 +110,52 @@ fn run_core(b: &Board, idx: &CopperIndex, opt: &DrcOptions, gpu: Option<&ticad_g
     check::Registry::default_checks().run_in(&c, opt.region)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn clearance_rule_name(
-    b: &Board,
-    res: &Resolver,
-    it: &ticad_geom::CopperItem,
-    jt: &ticad_geom::CopperItem,
-    l: LayerId,
-    hole: bool,
-    short: bool,
-    level: Option<ticad_rules::precedence::Level>,
-    custom_rule: Option<&str>,
-) -> String {
-    if short {
-        return "shorting items".to_owned();
-    }
-    if let Some(name) = custom_rule {
-        return name.to_owned();
-    }
-    if hole {
-        return "hole clearance".to_owned();
-    }
-    if let Some(lt) = res.explain_clearance(b, it, jt).layers.into_iter().find(|x| x.layer == l) {
-        return lt.source;
-    }
-    level.map_or_else(|| "clearance".to_owned(), |lvl| lvl.name().to_owned())
-}
-
-fn is_capsule_item(it: &ticad_geom::CopperItem) -> bool {
-    it.fill.is_none() && !it.hole_only && !it.prims.is_empty() && it.prims.iter().all(|p| matches!(p, Prim::Cap { .. }))
-}
-
-/// Exact check of one item pair on shared layers (CPU, f64, full rule resolution).
-fn check_pair(b: &Board, idx: &CopperIndex, res: &Resolver, i: u32, j: u32, out: &mut Vec<Violation>) {
-    let (it, jt) = (&idx.items[i as usize], &idx.items[j as usize]);
-    if (jt.net == it.net && !it.net.is_none()) || it.has_net(jt.net) || jt.has_net(it.net) {
-        return;
-    }
-    if it.hole_only && jt.hole_only {
-        return;
-    }
-    // KiCad SameLogicalPadAs: pads with the same number in one footprint must share a net;
-    // no-net or both "unconnected-(" nets are fine.
-    if let (ItemRef::Pad { fp: f1, pad: p1 }, ItemRef::Pad { fp: f2, pad: p2 }) = (it.item, jt.item) {
-        let fp = &b.footprints[f1 as usize];
-        if f1 == f2 && fp.pads[p1 as usize].number == fp.pads[p2 as usize].number && !fp.pads[p1 as usize].number.is_empty() {
-            let (n1, n2) = (b.net_name(it.net), b.net_name(jt.net));
-            if it.net.is_none() || jt.net.is_none() || it.net == jt.net || (n1.starts_with("unconnected-(") && n2.starts_with("unconnected-(")) {
-                return;
-            }
-        }
-    }
-    // Two copper graphics of the same (or no) net are never tested (itemNet == otherNet).
-    let gfx = |i: ItemRef| matches!(i, ItemRef::Graphic(_) | ItemRef::FpGraphic { .. } | ItemRef::Text(_) | ItemRef::Barcode(_) | ItemRef::FpBarcode { .. });
-    if gfx(it.item) && gfx(jt.item) && it.net == jt.net {
-        return;
-    }
-    // KiCad: graphics of one footprint are compound shapes; never checked against each other.
-    if let (ItemRef::FpGraphic { fp: f1, .. }, ItemRef::FpGraphic { fp: f2, .. }) = (it.item, jt.item)
-        && f1 == f2 {
-            return;
-        }
-    let hole = it.hole_only || jt.hole_only;
-    for l in it.layers.intersect(jt.layers).iter() {
-        let (req, level, custom_rule, sev) = if hole {
-            let (v, cr) = res.hole_clearance_rule(b, subj(it), it.hole_only, subj(jt), jt.hole_only, Some(l));
-            let sev = cr.map_or(rules::Severity::Error, |(_, s)| s);
-            (v, None, cr.map(|(n, _)| n), sev)
-        } else {
-            let (v, lvl, cr) = res.clearance_rule(b, subj(it), subj(jt), Some(l));
-            let sev = cr.map_or(rules::Severity::Error, |(_, s)| s);
-            (v, Some(lvl), cr.map(|(n, _)| n), sev)
-        };
-        if sev == rules::Severity::Ignore || !it.bbox.inflate(req).intersects(&jt.bbox) {
-            continue;
-        }
-        let g = idx.gap_items(i, j, l, req as f64);
-        if g < req as f64 - DRC_EPSILON {
-            let short = !hole && g <= 0.0 && is_short(b, it, jt);
-            let kind = if hole { "hole_clearance" } else if short { "shorting_items" } else { "clearance" };
-            let rule = clearance_rule_name(b, res, it, jt, l, hole, short, level, custom_rule);
-            out.push(
-                Violation::new(
-                    b,
-                    kind,
-                    rule,
-                    vec![it.item, jt.item],
-                    anchor(if it.fill.is_none() { &it.prims } else { &jt.prims }),
-                    Some(l),
-                    Some(req),
-                    Some(g.max(0.0) as Nm),
-                )
-                .with_severity(sev),
-            );
-        }
-    }
-}
-
-/// Copper clearance with the pair search on the GPU.
-///
-/// Every primitive becomes capsules for the GPU (polygon and zone-fill edges as radius-0
-/// capsules, arcs as chords padded by their sagitta), so the GPU finds *all* candidate item
-/// pairs; the CPU confirms each candidate exactly (f64, full rule resolution). A cheap CPU
-/// containment pass catches items lying wholly inside another net's polygon or fill.
-pub fn copper_clearance_gpu(b: &Board, idx: &CopperIndex, bp: &ticad_gpu::CapsuleBroadphase, opt: &DrcOptions) -> Vec<Violation> {
-    let tstart = std::time::Instant::now();
-    let mut res = Resolver::new(b);
-    let max_clear = res.max_clearance(b);
-    prime(&mut res, b, idx, opt, max_clear);
-    let bb = b.bbox().union(&idx.items.iter().fold(Rect::EMPTY, |r, it| r.union(&it.bbox)));
-    let (ox, oy) = (bb.min.x as f64, bb.min.y as f64);
-    let to = |p: P| [((p.x - ox) / 1e6) as f32, ((p.y - oy) / 1e6) as f32];
-    // Exact geometry behind each GPU capsule: a segment (a, b, r) or a reference to an arc prim.
-    #[derive(Clone, Copy)]
-    enum Exact {
-        Seg(P, P, f64),
-        Arc(u32, u32),
-    }
-    let mut caps = Vec::new();
-    let mut owner = Vec::new();
-    let mut exact = Vec::new();
-    let masks: Vec<(f32, u32, u32)> = fan(&idx.items, |it| res.gpu_masks(b, subj(it)));
-    for (i, it) in idx.items.iter().enumerate() {
-        if opt.region.is_some_and(|r| !r.intersects(&it.bbox)) {
-            continue;
-        }
-        let lm = it.layers.0;
-        let (base, ma, mb) = masks[i];
-        let mut push = |a: P, e: P, r: f64, ex: Exact| {
-            caps.push(ticad_gpu::GpuCap { a: to(a), b: to(e), r: (r / 1e6) as f32, net: it.net.0, layers_lo: lm as u32, layers_hi: (lm >> 32) as u32, reach: base, mask_a: ma, mask_b: mb, _pad: 0 });
-            owner.push(i as u32);
-            exact.push(ex);
-        };
-        if let Some(f) = &it.fill {
-            for k in 0..f.pts.len() as u32 {
-                let (a, e) = f.edge(k);
-                push(a, e, 0.0, Exact::Seg(a, e, 0.0));
-            }
-            continue;
-        }
-        for (pi, p) in it.prims.iter().enumerate() {
-            match p {
-                Prim::Cap { a, b: e, r } => push(*a, *e, *r, Exact::Seg(*a, *e, *r)),
-                Prim::Poly { pts } => {
-                    for k in 0..pts.len() {
-                        let (a, e) = (pts[k], pts[(k + 1) % pts.len()]);
-                        push(a, e, 0.0, Exact::Seg(a, e, 0.0));
-                    }
-                }
-                Prim::Arc { w, .. } => {
-                    let a = p.arc_c().unwrap();
-                    // Chords with the sagitta added to the radius: a conservative cover.
-                    let n = ((a.sweep.abs() * a.r / 50_000.0).ceil() as usize).clamp(2, 256);
-                    let sag = a.r * (1.0 - (a.sweep.abs() / n as f64 / 2.0).cos());
-                    for k in 0..n {
-                        push(a.point(k as f64 / n as f64), a.point((k + 1) as f64 / n as f64), *w + sag, Exact::Arc(i as u32, pi as u32));
-                    }
-                }
-            }
-        }
-    }
-    let exact_prim = |e: Exact| -> Prim {
-        match e {
-            Exact::Seg(a, b, r) => Prim::Cap { a, b, r },
-            Exact::Arc(i, p) => idx.items[i as usize].prims[p as usize].clone(),
-        }
-    };
-    let prof = std::env::var("TICAD_PROF").is_ok();
-    if prof {
-        eprintln!("  build caps: {:?}", tstart.elapsed());
-    }
-    let t0 = std::time::Instant::now();
-    let margin = 0.002; // mm; covers f32 error, confirmed exactly on the CPU
-    bp.set_rules(&res.gpu_rule_mins());
-    let pairs = bp.pairs(&caps, (max_clear as f64 / 1e6) as f32 + margin);
-    if prof {
-        eprintln!("  gpu pairs: {} caps -> {} cap pairs in {:?}", caps.len(), pairs.len(), t0.elapsed());
-    }
-    let t1 = std::time::Instant::now();
-    // Exact f64 distance for each candidate primitive pair; min per item pair.
-    let mut gaps: Vec<((u32, u32), f64)> = fan_some(&pairs, |&(a, c)| {
-        let (ia, ic) = (owner[a as usize], owner[c as usize]);
-        if ia == ic {
-            return None;
-        }
-        let g = gap(&exact_prim(exact[a as usize]), &exact_prim(exact[c as usize]));
-        Some(((ia.min(ic), ia.max(ic)), g))
-    });
-    gaps.sort_unstable_by(|x, y| x.0.cmp(&y.0).then(x.1.total_cmp(&y.1)));
-    gaps.dedup_by_key(|x| x.0);
-    // Containment: an item entirely inside another net's fill or polygon has no nearby edges.
-    let indices: Vec<u32> = (0..idx.items.len() as u32).collect();
-    let contained: Vec<(u32, u32)> = fan_vecs(&indices, |&i| {
-            let it = &idx.items[i as usize];
-            let mut v = Vec::new();
-            if it.fill.is_some() || it.prims.is_empty() || opt.region.is_some_and(|r| !r.intersects(&it.bbox)) {
-                return v;
-            }
-            let probe = it.prims[0].anchor();
-            let pt = Point::new(probe.x as i64, probe.y as i64);
-            for l in it.layers.iter() {
-                for f in idx.fills_containing(l, probe) {
-                    v.push((i.min(f), i.max(f)));
-                }
-                for j in idx.query_items(l, &Rect::from_points(pt, pt)) {
-                    let jt = &idx.items[j as usize];
-                    if j != i && jt.prims.iter().any(|q| matches!(q, Prim::Poly { pts } if ticad_geom::prim::pt_in_poly(probe, pts))) {
-                        v.push((i.min(j), i.max(j)));
-                    }
-                }
-            }
-            v
-    });
-    // Containment means overlap (gap 0).
-    let mut map: std::collections::HashMap<(u32, u32), f64> = gaps.into_iter().collect();
-    for p in contained {
-        map.insert(p, 0.0);
-    }
-    if prof {
-        eprintln!("  exact pair gaps + containment: {} item pairs in {:?}", map.len(), t1.elapsed());
-    }
-    // A gap at or beyond the largest clearance anywhere can never violate: skip rule work.
-    // Sorted by item pair: the HashMap order is random, the judged list must not be.
-    let mut pairs: Vec<((u32, u32), f64)> = map.into_iter().filter(|(_, g)| *g < max_clear as f64).collect();
-    pairs.sort_unstable_by_key(|p| p.0);
-    if prof {
-        eprintln!("  {} pairs need rule resolution, {:?}", pairs.len(), t1.elapsed());
-    }
-    let t2 = std::time::Instant::now();
-    let out: Vec<Violation> = fan_vecs(&pairs, |&((i, j), g)| {
-        let mut v = Vec::new();
-        judge_pair(b, idx, &res, i, j, g, &mut v);
-        v
-    });
-    if prof {
-        eprintln!("  judge: {:?}; total {:?}", t2.elapsed(), tstart.elapsed());
-    }
-    out
-}
-
-/// Rule check for an item pair whose exact gap is already known.
-fn judge_pair(b: &Board, idx: &CopperIndex, res: &Resolver, i: u32, j: u32, g: f64, out: &mut Vec<Violation>) {
-    let (it, jt) = (&idx.items[i as usize], &idx.items[j as usize]);
-    if (jt.net == it.net && !it.net.is_none()) || it.has_net(jt.net) || jt.has_net(it.net) || (it.hole_only && jt.hole_only) {
-        return;
-    }
-    // KiCad SameLogicalPadAs: pads with the same number in one footprint must share a net;
-    // no-net or both "unconnected-(" nets are fine.
-    if let (ItemRef::Pad { fp: f1, pad: p1 }, ItemRef::Pad { fp: f2, pad: p2 }) = (it.item, jt.item) {
-        let fp = &b.footprints[f1 as usize];
-        if f1 == f2 && fp.pads[p1 as usize].number == fp.pads[p2 as usize].number && !fp.pads[p1 as usize].number.is_empty() {
-            let (n1, n2) = (b.net_name(it.net), b.net_name(jt.net));
-            if it.net.is_none() || jt.net.is_none() || it.net == jt.net || (n1.starts_with("unconnected-(") && n2.starts_with("unconnected-(")) {
-                return;
-            }
-        }
-    }
-    // Two copper graphics of the same (or no) net are never tested (itemNet == otherNet).
-    let gfx = |i: ItemRef| matches!(i, ItemRef::Graphic(_) | ItemRef::FpGraphic { .. } | ItemRef::Text(_) | ItemRef::Barcode(_) | ItemRef::FpBarcode { .. });
-    if gfx(it.item) && gfx(jt.item) && it.net == jt.net {
-        return;
-    }
-    // KiCad: graphics of one footprint are compound shapes; never checked against each other.
-    if let (ItemRef::FpGraphic { fp: f1, .. }, ItemRef::FpGraphic { fp: f2, .. }) = (it.item, jt.item)
-        && f1 == f2 {
-            return;
-        }
-    let hole = it.hole_only || jt.hole_only;
-    for l in it.layers.intersect(jt.layers).iter() {
-        let (req, level, custom_rule, sev) = if hole {
-            let (v, cr) = res.hole_clearance_rule(b, subj(it), it.hole_only, subj(jt), jt.hole_only, Some(l));
-            let sev = cr.map_or(rules::Severity::Error, |(_, s)| s);
-            (v, None, cr.map(|(n, _)| n), sev)
-        } else {
-            let (v, lvl, cr) = res.clearance_rule(b, subj(it), subj(jt), Some(l));
-            let sev = cr.map_or(rules::Severity::Error, |(_, s)| s);
-            (v, Some(lvl), cr.map(|(n, _)| n), sev)
-        };
-        if sev != rules::Severity::Ignore && g < req as f64 - DRC_EPSILON {
-            let short = !hole && g <= 0.0 && is_short(b, it, jt);
-            let kind = if hole { "hole_clearance" } else if short { "shorting_items" } else { "clearance" };
-            let rule = clearance_rule_name(b, res, it, jt, l, hole, short, level, custom_rule);
-            out.push(
-                Violation::new(
-                    b,
-                    kind,
-                    rule,
-                    vec![it.item, jt.item],
-                    anchor(if it.fill.is_none() { &it.prims } else { &jt.prims }),
-                    Some(l),
-                    Some(req),
-                    Some(g.max(0.0) as Nm),
-                )
-                .with_severity(sev),
-            );
-        }
-    }
-}
-
-/// Hybrid: capsule-vs-capsule candidates from the GPU, everything involving polygons, arcs,
-/// fills or holes on the CPU (fills stay in their slab index, which the CPU handles well).
-pub fn copper_clearance_gpu_caps(b: &Board, idx: &CopperIndex, bp: &ticad_gpu::CapsuleBroadphase, opt: &DrcOptions) -> Vec<Violation> {
-    let mut res = Resolver::new(b);
-    let max_clear = res.max_clearance(b);
-    prime(&mut res, b, idx, opt, max_clear);
-    let bb = b.bbox().union(&idx.items.iter().fold(Rect::EMPTY, |r, it| r.union(&it.bbox)));
-    let (ox, oy) = (bb.min.x as f64, bb.min.y as f64);
-    let mut caps = Vec::new();
-    let mut owner = Vec::new();
-    for (i, it) in idx.items.iter().enumerate() {
-        if !is_capsule_item(it) || opt.region.is_some_and(|r| !r.intersects(&it.bbox)) {
-            continue;
-        }
-        let lm = it.layers.0;
-        for p in &it.prims {
-            if let Prim::Cap { a, b: e, r } = p {
-                caps.push(ticad_gpu::GpuCap {
-                    a: [((a.x - ox) / 1e6) as f32, ((a.y - oy) / 1e6) as f32],
-                    b: [((e.x - ox) / 1e6) as f32, ((e.y - oy) / 1e6) as f32],
-                    r: (*r / 1e6) as f32,
-                    net: it.net.0,
-                    layers_lo: lm as u32,
-                    layers_hi: (lm >> 32) as u32,
-                    reach: (max_clear as f64 / 1e6) as f32,
-                    mask_a: 0,
-                    mask_b: 0,
-                    _pad: 0,
-                });
-                owner.push(i as u32);
-            }
-        }
-    }
-    let pairs = bp.pairs(&caps, (max_clear as f64 / 1e6) as f32 + 0.002);
-    let mut ip: Vec<(u32, u32)> = pairs.into_iter().map(|(a, c)| (owner[a as usize], owner[c as usize])).filter(|(a, c)| a != c).map(|(a, c)| (a.min(c), a.max(c))).collect();
-    ip.sort_unstable();
-    ip.dedup();
-    let mut out: Vec<Violation> = fan_vecs(&ip, |&(i, j)| {
-        let mut v = Vec::new();
-        check_pair(b, idx, &res, i, j, &mut v);
-        v
-    });
-    out.extend(cpu_pairs(b, idx, &res, max_clear, opt, true, DRC_TILE, &NoCtx).expect("no cancellation"));
-    out
-}
-
-/// Checks every pair an item owns against the items it is near, for one item `i`.
-#[allow(clippy::too_many_arguments)]
-fn cpu_item(b: &Board, idx: &CopperIndex, res: &Resolver, max_clear: Nm, opt: &DrcOptions, skip_capsule_pairs: bool, i: u32, v: &mut Vec<Violation>) {
-    let it = &idx.items[i as usize];
-    // In a region check, fills (whose boxes span the board) are reached from the other
-    // item: via their nearby edges or because they contain it.
-    if opt.region.is_some_and(|r| !r.intersects(&it.bbox) || it.fill.is_some()) {
-        return;
-    }
-    let cap_i = is_capsule_item(it);
-    let mut cand = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for l in it.layers.iter() {
-        cand.clear();
-        idx.query(l, &it.bbox.inflate(max_clear + 1), &mut cand);
-        // Fills are indexed by their edges: an item lying wholly inside another net's
-        // fill has no nearby fill edge, so add the fills containing it explicitly.
-        if it.fill.is_none() && !it.prims.is_empty() {
-            for f in idx.fills_containing(l, it.prims[0].anchor()) {
-                cand.push((f, 0));
-            }
-        }
-        for &(j, _) in &cand {
-            // Each pair once, from its lower index. In a region check a pair whose
-            // lower item lies outside the region is checked from the higher one.
-            let lower_checked = opt.region.is_none_or(|r| {
-                let jt = &idx.items[j as usize];
-                jt.fill.is_none() && r.intersects(&jt.bbox)
-            });
-            if j == i || (j < i && lower_checked) || !seen.insert(j) {
-                continue;
-            }
-            if skip_capsule_pairs && cap_i && is_capsule_item(&idx.items[j as usize]) {
-                continue;
-            }
-            check_pair(b, idx, res, i, j, v);
-        }
-    }
-}
-
-/// The pairwise CPU checks as (check, tile) tasks: each item is checked in the fixed-size tile
-/// that holds its box corner, tiles run through `par_tiles`, and their outputs are merged in tile
-/// order. Items with an empty box run as one more task. Every pair is still produced by exactly
-/// one item, as before, so the set of violations is the same at any tile size.
-///
-/// A task holds the items of all layers of its tile, not one (check, layer, tile) per task as
-/// ARCH_DRC_001 sketches: an item's candidates are found once for all its layers, and a pair
-/// shared by several layers is still judged by its one owning item. The result is the same; the
-/// unit of work is the tile.
-#[allow(clippy::too_many_arguments)] // private helper dispatching tiled DRC pairs
-fn cpu_pairs(b: &Board, idx: &CopperIndex, res: &Resolver, max_clear: Nm, opt: &DrcOptions, skip_capsule_pairs: bool, tile: Nm, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
-    // The tiles scheduled: the whole board, or in a region check the boxes of the non-fill items
-    // the run processes (`cpu_item` skips the rest). A processed item's box lies in this region, so
-    // its tile is among them.
-    let (region, by_tile, loose) = one_task(ctx, || {
-        let region = match opt.region {
-            None => idx.items.iter().fold(Rect::EMPTY, |r, it| r.union(&it.bbox)),
-            Some(r) => idx.items.iter().filter(|it| it.fill.is_none() && r.intersects(&it.bbox)).fold(Rect::EMPTY, |acc, it| acc.union(&it.bbox)),
-        };
-        let mut by_tile: std::collections::BTreeMap<(Nm, Nm), Vec<u32>> = std::collections::BTreeMap::new();
-        let mut loose = Vec::new();
-        for (i, it) in idx.items.iter().enumerate() {
-            if it.bbox.is_empty() {
-                loose.push(i as u32);
-                continue;
-            }
-            let p = it.bbox.min;
-            by_tile.entry((p.x.div_euclid(tile), p.y.div_euclid(tile))).or_default().push(i as u32);
-        }
-        (region, by_tile, loose)
-    })?;
-    const TILE_ITEMS: usize = 64;
-    let chunks: Vec<&[u32]> = tile_list(region, tile)
-        .into_iter()
-        .filter_map(|rect| by_tile.get(&(rect.min.x.div_euclid(tile), rect.min.y.div_euclid(tile))))
-        .flat_map(|list| list.chunks(TILE_ITEMS))
-        .collect();
-    let per_tile = par_items(&chunks, ctx, |_, chunk, _| {
-        let mut v = Vec::new();
-        for &i in *chunk {
-            cpu_item(b, idx, res, max_clear, opt, skip_capsule_pairs, i, &mut v);
-        }
-        v
-    })?;
-    let per_loose = par_items(&loose, ctx, |_, &i, _| {
-        let mut v = Vec::new();
-        cpu_item(b, idx, res, max_clear, opt, skip_capsule_pairs, i, &mut v);
-        v
-    })?;
-    one_task(ctx, move || per_tile.into_iter().chain(per_loose).flatten().collect())
-}
-
-pub fn copper_clearance(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<Violation> {
-    copper_clearance_with_tile(b, idx, opt, DRC_TILE)
-}
-
-/// `copper_clearance` with the tiles of the schedule set to `tile` nm.
-pub fn copper_clearance_with_tile(b: &Board, idx: &CopperIndex, opt: &DrcOptions, tile: Nm) -> Vec<Violation> {
-    copper_clearance_in(b, idx, opt, tile, &NoCtx).expect("no cancellation")
-}
-
-/// `copper_clearance_with_tile` with its tile tasks run through `ctx` (see [`run_in`]).
-pub fn copper_clearance_in(b: &Board, idx: &CopperIndex, opt: &DrcOptions, tile: Nm, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
-    assert!(tile > 0, "tile size must be positive");
-    // The resolver and its priming are one serial stretch (priming uses the pool inside it).
-    let (res, max_clear) = one_task(ctx, || {
-        let mut res = Resolver::new(b);
-        let max_clear = res.max_clearance(b);
-        prime(&mut res, b, idx, opt, max_clear);
-        (res, max_clear)
-    })?;
-    cpu_pairs(b, idx, &res, max_clear, opt, false, tile, ctx)
-}
-
 /// Edge.Cuts segments approximated as capsules of zero radius.
 /// Closed board outline polygon, if the Edge.Cuts form a single loop we can chain.
 pub fn board_outline_poly(b: &Board) -> Option<Vec<P>> {
     ticad_geom::contour::chain(b).bodies.into_iter().next().map(|body| body.outer)
 }
 
-pub fn edge_prims(b: &Board) -> Vec<Prim> {
-    let mut v = Vec::new();
-    let mut add = |g: &Graphic| {
-        let mut g = g.clone();
-        g.width = 0;
-        v.extend(ticad_geom::index::graphic_prims(&g).into_iter().filter(|p| !matches!(p, Prim::Poly { .. })));
-    };
-    for g in b.graphics.iter().filter(|g| g.layer == LayerId::EDGE_CUTS) {
-        add(&resolved_graphic(b, None, g));
-    }
-    for f in &b.footprints {
-        for (_, g) in f.board_graphics().filter(|(_, g)| g.layer == LayerId::EDGE_CUTS) {
-            add(&resolved_graphic(b, Some(f), g));
-        }
-    }
-    v
-}
-
-pub fn edge_clearance(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<Violation> {
-    edge_clearance_in(b, idx, opt, &NoCtx).expect("no cancellation")
-}
-
-pub(crate) fn edge_clearance_in(b: &Board, idx: &CopperIndex, opt: &DrcOptions, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
-    let edges = edge_prims(b);
-    if edges.is_empty() {
-        return Ok(Vec::new());
-    }
-    // The required clearance is per item (the board-outline cell of its type, else the board
-    // minimum); the bounding-box prefilter uses the largest of them.
-    let res = Resolver::new(b);
-    let reach = res.max_edge_clearance(b);
-    // With a zero edge clearance KiCad still flags copper touching/crossing the edge.
-    let violates = |g: f64, req: Nm| if req > 0 { g < req as f64 - DRC_EPSILON } else { g <= 0.0 };
-    let ebox: Vec<Rect> = edges.iter().map(|e| e.bbox()).collect();
-    // Zone fills against the edge: KiCad checks them too (fills are normally inset already).
-    // Fills only change on a refill, which is always a whole-board check: a region check
-    // (incremental DRC) leaves them out.
-    let mut fill_v: Vec<Violation> = if opt.region.is_some() {
-        Vec::new()
-    } else {
-        let fill_ids: Vec<usize> = idx.items.iter().enumerate().filter_map(|(i, it)| it.fill.as_ref().map(|_| i)).collect();
-        let parts = par_items(&fill_ids, ctx, |_, &fi, _| {
-            let it = &idx.items[fi];
-            let f = it.fill.as_ref()?;
-            let req = res.edge_clearance(b, it.item, false);
-            let mut best = f64::INFINITY;
-            for (e, eb) in edges.iter().zip(&ebox) {
-                if !eb.inflate(reach).intersects(&it.bbox) {
-                    continue;
-                }
-                for k in 0..f.pts.len() as u32 {
-                    let (a, c) = f.edge(k);
-                    best = best.min(ticad_geom::gap(&Prim::Cap { a, b: c, r: 0.0 }, e));
-                }
-            }
-            violates(best, req).then(|| {
-                Violation::new(
-                    b,
-                    "copper_edge_clearance",
-                    "copper to edge clearance",
-                    vec![it.item],
-                    Point::new(f.pts[0].x as i64, f.pts[0].y as i64),
-                    it.layers.iter().next(),
-                    Some(req),
-                    Some(best.max(0.0) as Nm),
-                )
-            })
-        })?;
-        parts.into_iter().flatten().collect()
-    };
-    let mut v: Vec<Violation> = par_chunks(idx.items.len(), 2000, ctx, |r| {
-        let mut out = Vec::new();
-        for it in &idx.items[r] {
-            if it.fill.is_some() || !opt.region.is_none_or(|reg| reg.intersects(&it.bbox)) {
-                continue;
-            }
-            let req = res.edge_clearance(b, it.item, it.hole_only);
-            let mut best = f64::INFINITY;
-            for (e, eb) in edges.iter().zip(&ebox) {
-                if !eb.inflate(reach).intersects(&it.bbox) {
-                    continue;
-                }
-                for p in &it.prims {
-                    best = best.min(ticad_geom::gap(p, e));
-                }
-            }
-            if violates(best, req) {
-                out.push(Violation::new(
-                    b,
-                    "copper_edge_clearance",
-                    "copper to edge clearance",
-                    vec![it.item],
-                    anchor(&it.prims),
-                    it.layers.iter().next(),
-                    Some(req),
-                    Some(best.max(0.0) as Nm),
-                ));
-            }
-        }
-        out
-    })?;
-    v.append(&mut fill_v);
-    Ok(v)
-}
+pub use checks::edge::{edge_clearance, edge_prims};
 
 pub fn sizes(b: &Board) -> Vec<Violation> {
-    sizes_in(b, &NoCtx).expect("no cancellation")
+    let idx = CopperIndex::build(b);
+    sizes_with_index(b, &idx)
+}
+
+/// Runs per-item size, annular ring, drill size, and aspect ratio checks using a prebuilt
+/// [`CopperIndex`].
+pub fn sizes_with_index(b: &Board, idx: &CopperIndex) -> Vec<Violation> {
+    let mut v = checks::width::track_width_in(b, &NoCtx).expect("no cancellation");
+    v.extend(sizes_in(b, &NoCtx).expect("no cancellation"));
+    v.extend(checks::drill::annular_ring_in(b, idx, &NoCtx).expect("no cancellation"));
+    v.extend(checks::drill::drill_size_in(b, &NoCtx).expect("no cancellation"));
+    v.extend(checks::drill::aspect_ratio_in(b, &NoCtx).expect("no cancellation"));
+    v
 }
 
 pub(crate) fn sizes_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
     let res = Resolver::new(b);
-    let check_one = |v: &mut Vec<Violation>, kind: &'static str, it: ItemRef, prims: &[Prim], net: NetId, pos: Point, layer: Option<LayerId>, actual: Nm| {
-        let s = rules::Subject { item: it, net, prims };
-        let rk = match kind {
-            "track_width" => rules::RuleKind::TrackWidth,
-            "via_diameter" => rules::RuleKind::ViaDiameter,
-            "annular_width" => rules::RuleKind::AnnularWidth,
-            _ => rules::RuleKind::HoleSize,
-        };
-        let (min, max, custom_rule, sev) = res.item_limits_rule(b, &rk, s, layer);
-        let bad_min = min.is_some_and(|m| (actual as f64) < m as f64 - DRC_EPSILON);
-        let bad_max = max.is_some_and(|m| (actual as f64) > m as f64 + DRC_EPSILON);
-        if (bad_min || bad_max) && sev != rules::Severity::Ignore {
-            let rule = custom_rule.unwrap_or(match (kind, bad_min) {
-                ("track_width", true) => "minimum track width",
-                ("track_width", false) => "maximum track width",
-                ("via_diameter", true) => "minimum via diameter",
-                ("via_diameter", false) => "maximum via diameter",
-                ("annular_width", true) => "minimum annular width",
-                ("annular_width", false) => "maximum annular width",
-                (_, true) => "minimum hole size",
-                (_, false) => "maximum hole size",
-            });
-            v.push(
-                Violation::new(b, kind, rule, vec![it], pos, layer, if bad_min { min } else { max }, Some(actual))
-                    .with_severity(sev),
-            );
-        }
-    };
-    let mut v = par_chunks(b.tracks.len(), 4000, ctx, |r| {
-        let mut out = Vec::new();
-        for i in r {
-            let t = &b.tracks[i];
-            let (a, _) = t.endpoints();
-            let prims = ticad_geom::index::track_prims(t);
-            check_one(&mut out, "track_width", ItemRef::Track(i as u32), &prims, t.net, a, Some(t.layer), t.width);
-        }
-        out
-    })?;
-    v.extend(par_chunks(b.vias.len(), 2000, ctx, |r| {
+    par_chunks(b.vias.len(), 2000, ctx, |r| {
         let mut out = Vec::new();
         for i in r {
             let via = &b.vias[i];
             let it = ItemRef::Via(i as u32);
             let prims = [Prim::cap(via.pos, via.pos, via.size / 2)];
-            check_one(&mut out, "via_diameter", it, &prims, via.net, via.pos, None, via.size);
-            // The ring is the smallest over the layers the via is flashed on.
-            let ring = copper_stack_span(b, via.layers).into_iter().map(|l| (via.size_on(l) - via.drill) / 2).min().unwrap_or((via.size - via.drill) / 2);
-            check_one(&mut out, "annular_width", it, &prims, via.net, via.pos, None, ring);
-            check_one(&mut out, "drill_out_of_range", it, &prims, via.net, via.pos, None, via.drill);
-        }
-        out
-    })?);
-    let stack = b.copper_stack();
-    v.extend(par_chunks(b.footprints.len(), 500, ctx, |r| {
-        let mut out = Vec::new();
-        for fi in r {
-            let f = &b.footprints[fi];
-            for (pi, p) in f.pads.iter().enumerate() {
-                let Some(d) = &p.drill else { continue };
-                let m = d.size.0.min(d.size.1);
-                if m <= 0 {
-                    continue;
-                }
-                let it = ItemRef::Pad { fp: fi as u32, pad: pi as u32 };
-                let prims = ticad_geom::index::pad_prims(p);
-                if p.kind == PadKind::ThruHole {
-                    check_one(&mut out, "drill_out_of_range", it, &prims, p.net, p.pos, None, m);
-                    let mut ring = (p.size.0.min(p.size.1) - m) / 2;
-                    if p.padstack.is_per_layer() {
-                        ring = p.layers.iter().filter(|l| stack.contains(l)).map(|l| {
-                            let s = p.size_on(l);
-                            (s.0.min(s.1) - m) / 2
-                        }).min().unwrap_or(ring);
-                    }
-                    // KiCad aggregates same-number pads and subtracts *their* holes: if another
-                    // same-number pad's hole covers this pad's centre, the ring is 0.
-                    let centre = P::from(p.pos + d.offset.rotated(p.angle));
-                    for (qi, q) in f.pads.iter().enumerate() {
-                        if qi == pi || q.number != p.number {
-                            continue;
-                        }
-                        if let Some(qd) = &q.drill {
-                            let qc = P::from(q.pos + qd.offset.rotated(q.angle));
-                            if ticad_geom::prim::pt_seg(centre, qc, qc) <= qd.size.0.min(qd.size.1) as f64 / 2.0 {
-                                ring = 0;
-                            }
-                        }
-                    }
-                    if matches!(p.shape, PadShape::Circle | PadShape::Oval | PadShape::Rect | PadShape::RoundRect { .. } | PadShape::RoundRectAbs { .. } | PadShape::ChamferedRect { .. }) && d.offset == Point::ZERO {
-                        check_one(&mut out, "annular_width", it, &prims, p.net, p.pos, None, ring);
-                    }
-                }
+            let s = rules::Subject { item: it, net: via.net, prims: &prims };
+            let (min, max, custom_rule, sev) = res.item_limits_rule(b, &rules::RuleKind::ViaDiameter, s, None);
+            let bad_min = min.is_some_and(|m| (via.size as f64) < m as f64 - DRC_EPSILON);
+            let bad_max = max.is_some_and(|m| (via.size as f64) > m as f64 + DRC_EPSILON);
+            if (bad_min || bad_max) && sev != rules::Severity::Ignore {
+                let rule = custom_rule.unwrap_or(if bad_min { "minimum via diameter" } else { "maximum via diameter" });
+                out.push(
+                    Violation::new(b, "via_diameter", rule, vec![it], via.pos, None, if bad_min { min } else { max }, Some(via.size))
+                        .with_severity(sev),
+                );
             }
         }
         out
-    })?);
-    Ok(v)
-}
-
-/// Copper layers from `span.0` to `span.1` inclusive.
-fn copper_stack_span(b: &ticad_model::Board, span: (LayerId, LayerId)) -> Vec<LayerId> {
-    let copper = b.copper_stack();
-    let ti = copper.iter().position(|l| *l == span.0).unwrap_or(0);
-    let bi = copper.iter().position(|l| *l == span.1).unwrap_or(copper.len().saturating_sub(1));
-    copper[ti.min(bi)..=ti.max(bi)].to_vec()
+    })
 }
 
 /// Holes as capsules (centreline + radius).
@@ -975,65 +300,4 @@ fn seg_intersection(a: Point, b: Point, c: Point, d: Point) -> Option<(i64, i64)
     let t = (qx * v - qy * u) / den;
     let w = (qx * s - qy * r) / den;
     ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&w)).then(|| ((a.x as f64 + t * r).round() as i64, (a.y as f64 + t * s).round() as i64))
-}
-
-pub fn holes(b: &Board) -> Vec<(ItemRef, P, P, f64)> {
-    let mut h = Vec::new();
-    for (i, v) in b.vias.iter().enumerate() {
-        h.push((ItemRef::Via(i as u32), P::from(v.pos), P::from(v.pos), v.drill as f64 / 2.0));
-    }
-    for (fi, f) in b.footprints.iter().enumerate() {
-        for (pi, p) in f.pads.iter().enumerate() {
-            if let Some(d) = &p.drill {
-                let c = p.pos + d.offset.rotated(p.angle);
-                let (w, hh) = d.size;
-                let half = Point::new((w - w.min(hh)) / 2, (hh - hh.min(w)) / 2).rotated(p.angle);
-                h.push((ItemRef::Pad { fp: fi as u32, pad: pi as u32 }, P::from(c - half), P::from(c + half), w.min(hh) as f64 / 2.0));
-            }
-        }
-    }
-    h
-}
-
-pub fn hole_to_hole(b: &Board) -> Vec<Violation> {
-    hole_to_hole_in(b, &NoCtx).expect("no cancellation")
-}
-
-pub(crate) fn hole_to_hole_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
-    let req = b.rules.min_hole_to_hole as f64;
-    if req <= 0.0 {
-        return Ok(Vec::new());
-    }
-    let (hs, maxr) = one_task(ctx, || {
-        let mut hs = holes(b);
-        hs.sort_by(|x, y| x.1.x.total_cmp(&y.1.x));
-        let maxr = hs.iter().map(|h| h.3 + (h.2.sub(h.1)).len()).fold(0.0, f64::max);
-        (hs, maxr)
-    })?;
-    // Each hole owns the pairs with the holes after it, so every pair is produced once.
-    par_chunks(hs.len(), 500, ctx, |r| {
-        let mut v = Vec::new();
-        for i in r {
-            for j in i + 1..hs.len() {
-                if hs[j].1.x - hs[i].1.x > 2.0 * maxr + req {
-                    break;
-                }
-                let d = seg_seg(hs[i].1, hs[i].2, hs[j].1, hs[j].2) - hs[i].3 - hs[j].3;
-                // Co-located identical holes are a different check (holes_co_located); skip them.
-                if d < req - DRC_EPSILON && seg_seg(hs[i].1, hs[i].2, hs[j].1, hs[j].2) > 1.0 {
-                    v.push(Violation::new(
-                        b,
-                        "hole_to_hole",
-                        "hole to hole clearance",
-                        vec![hs[i].0, hs[j].0],
-                        Point::new(hs[i].1.x as i64, hs[i].1.y as i64),
-                        None,
-                        Some(req as Nm),
-                        Some(d.max(0.0) as Nm),
-                    ));
-                }
-            }
-        }
-        v
-    })
 }

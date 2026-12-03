@@ -175,7 +175,9 @@ fn is_job_worker(name: &str) -> bool {
     name.strip_prefix("ticad-job-").is_some_and(|rest| rest.starts_with(|ch: char| ch.is_ascii_digit()))
 }
 
-const KNOWN_ONCE: [&str; 2] = ["ticad", "ticad-commit"];
+// Single dedicated non-pool threads allowed by ARCH_CORE_005 (main, commit, and the
+// mostly-idle recovery journal writer service thread).
+const KNOWN_ONCE: [&str; 3] = ["ticad", "ticad-commit", "ticad-journal"];
 
 fn is_driver_thread(name: &str) -> bool {
     name == "ticad-gpu-open" || name == "gpu-compute" || name.starts_with("[vk") || name.starts_with("llvmpipe") || name.starts_with("ticad:") || name.starts_with("lp-rast")

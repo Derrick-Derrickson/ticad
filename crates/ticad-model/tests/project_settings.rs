@@ -60,3 +60,33 @@ fn broken_project_files_fail_independently() {
     assert_eq!(a.custom_rules, c.custom_rules);
     assert_eq!(c.custom_rules, "(version 1)\n");
 }
+
+#[test]
+fn dimension_units_automatic_and_variable_precision() {
+    let d = Tmp(std::env::temp_dir().join(format!("ticad-model-dimunits-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&d.0);
+    std::fs::create_dir_all(&d.0).unwrap();
+    let pcb = d.0.join("board.kicad_pcb");
+    let pro = d.0.join("board.kicad_pro");
+    std::fs::write(&pcb, "(kicad_pcb (version 20240108) (generator \"pcbnew\") (layers (0 \"F.Cu\" signal)))\n").unwrap();
+
+    // KiCad DIM_UNITS_MODE: 3 = AUTOMATIC (default in KiCad), 7 = variable precision (3 decimals).
+    std::fs::write(
+        &pro,
+        r#"{"board":{"design_settings":{"defaults":{"dimension_units":3,"dimension_precision":7}}}}"#,
+    )
+    .unwrap();
+    let (b, _) = ticad_model::read::load(&pcb).unwrap();
+    assert_eq!(b.dim_defaults.unit, ticad_model::numeric::LengthUnit::Mm);
+    assert_eq!(b.dim_defaults.precision, Some(3));
+
+    // Precision 6 is variable-precision (2 decimals), not 6 digits.
+    std::fs::write(
+        &pro,
+        r#"{"board":{"design_settings":{"defaults":{"dimension_units":3,"dimension_precision":6}}}}"#,
+    )
+    .unwrap();
+    let (b2, _) = ticad_model::read::load(&pcb).unwrap();
+    assert_eq!(b2.dim_defaults.unit, ticad_model::numeric::LengthUnit::Mm);
+    assert_eq!(b2.dim_defaults.precision, Some(2));
+}

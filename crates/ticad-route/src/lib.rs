@@ -6,8 +6,10 @@
 //! correct in one step.
 
 pub mod auto;
+pub mod drag;
 pub mod finish;
 pub mod line;
+pub mod optimise;
 pub mod session;
 pub mod settings;
 pub mod shove;

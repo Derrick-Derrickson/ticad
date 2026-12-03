@@ -14,6 +14,8 @@ use ticad_geom::CopperIndex;
 use ticad_model::{Board, Item, ItemKind};
 use ticad_sexpr::Sexpr;
 
+type Subscriber = (mpsc::Sender<Arc<ChangeSet>>, Option<Arc<dyn Fn() + Send + Sync>>);
+
 pub struct Session {
     pub board: Board,
     /// Board as loaded (for lossless save diffing).
@@ -36,7 +38,7 @@ pub struct Session {
     /// Revision last loaded from or saved to `path` (no unsaved edits when equal to `rev`).
     saved_rev: u64,
     /// Change publication: one unbounded channel per subscriber, so sending never waits.
-    subscribers: Vec<mpsc::Sender<Arc<ChangeSet>>>,
+    subscribers: Vec<Subscriber>,
     /// The newest snapshot, shared with readers; republished after every commit.
     latest: Arc<Latest>,
     /// The derived-data stages run after every commit, if any (see `set_pipeline`).
@@ -47,6 +49,9 @@ pub struct Session {
     /// The object-pair clearance table the project file was last written with (or read from): a
     /// save writes the table to the project file when the board's table differs from it (REQ_RUL_031).
     saved_pairs: Vec<(String, String, ticad_model::Nm)>,
+    saved_sizes: ticad_model::defaults::PredefinedSizes,
+    saved_tg_defaults: ticad_model::defaults::TextGraphicDefaults,
+    saved_dim_defaults: ticad_model::annot::DimStyle,
     /// The rule file text (`custom_rules`) the `.kicad_dru` file was last written with (or read
     /// from): a save writes the rule file when the board's rule text differs from it, so a rule
     /// edit reaches the file the user edits.
@@ -240,11 +245,17 @@ impl Session {
         let net_mark = board.nets.len();
         let saved_netclasses = netclass_state(&board);
         let saved_pairs = board.rules.clearance_pairs.clone();
+        let saved_sizes = board.sizes.clone();
+        let saved_tg_defaults = board.text_graphic_defaults.clone();
+        let saved_dim_defaults = board.dim_defaults.clone();
         let saved_rules = board.custom_rules.clone();
         Ok(Session {
             orig_board,
             saved_netclasses,
             saved_pairs,
+            saved_sizes,
+            saved_tg_defaults,
+            saved_dim_defaults,
             saved_rules,
             board,
             tree,
@@ -299,6 +310,9 @@ impl Session {
             pipeline: None,
             saved_netclasses: self.saved_netclasses.clone(),
             saved_pairs: self.saved_pairs.clone(),
+            saved_sizes: self.saved_sizes.clone(),
+            saved_tg_defaults: self.saved_tg_defaults.clone(),
+            saved_dim_defaults: self.saved_dim_defaults.clone(),
             saved_rules: self.saved_rules.clone(),
             scope_depth: 0,
             scope: Vec::new(),
@@ -332,6 +346,9 @@ impl Session {
             orig_board: board.clone(),
             saved_netclasses: netclass_state(&board),
             saved_pairs: board.rules.clearance_pairs.clone(),
+            saved_sizes: board.sizes.clone(),
+            saved_tg_defaults: board.text_graphic_defaults.clone(),
+            saved_dim_defaults: board.dim_defaults.clone(),
             saved_rules: board.custom_rules.clone(),
             net_mark: board.nets.len(),
             board,
@@ -394,6 +411,20 @@ impl Session {
         crate::save::update_tree(&self.tree, &self.orig_board, &self.board)
     }
 
+    /// The parsed `.kicad_pcb` S-expression tree as loaded.
+    pub fn tree(&self) -> &Sexpr {
+        &self.tree
+    }
+
+    /// Member UUIDs of all top-level `(generated ...)` nodes in the session tree.
+    pub fn generated_member_uuids(&self) -> std::collections::HashSet<String> {
+        self.tree
+            .children("generated")
+            .filter_map(ticad_model::group::Generated::from_node)
+            .flat_map(|g| g.members)
+            .collect()
+    }
+
     /// The nets of this board by the numbers a numbered-net file gives them now (the numbers
     /// `save` writes). Pass the result to [`Session::item_from_node`] for nodes that refer to nets
     /// by number.
@@ -438,7 +469,14 @@ impl Session {
     /// dropped receiver is forgotten at the next commit.
     pub fn subscribe(&mut self) -> mpsc::Receiver<Arc<ChangeSet>> {
         let (tx, rx) = mpsc::channel();
-        self.subscribers.push(tx);
+        self.subscribers.push((tx, None));
+        rx
+    }
+
+    /// Subscribe to change sets and invoke `wake` after each change set is queued.
+    pub fn subscribe_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>) -> mpsc::Receiver<Arc<ChangeSet>> {
+        let (tx, rx) = mpsc::channel();
+        self.subscribers.push((tx, Some(wake)));
         rx
     }
 
@@ -509,13 +547,16 @@ impl Session {
         if group.is_empty() {
             return Ok(());
         }
-        let (inv, changes) = self.apply_group(group, override_lock)?;
+        let (inv, mut changes) = self.apply_group(group, override_lock)?;
         let nets = self.new_net_names();
+        let resolved_title = title.map_or_else(|| label(&inv), str::to_owned);
+        changes.title = resolved_title.clone();
+        changes.author = self.user;
+        changes.added_nets = nets.clone();
         if self.scope_depth > 0 {
             self.scope.push(ScopedCommit { inv, nets, touched: touched_of(&changes) });
         } else {
-            let title = title.map_or_else(|| label(&inv), str::to_owned);
-            self.hist.push(title, self.user, inv, nets, touched_of(&changes), Kind::Change);
+            self.hist.push(resolved_title, self.user, inv, nets, touched_of(&changes), Kind::Change);
         }
         self.touch(changes);
         Ok(())
@@ -551,6 +592,7 @@ impl Session {
                     let after = op_bounds(&self.board, &i);
                     feeds |= feeds_tables(&applied);
                     changes.record(&self.board, &applied, &i, union_bounds(before, after));
+                    changes.ops.push(applied.clone());
                     if let Some(log) = self.log.as_mut() {
                         log.push(applied);
                     }
@@ -632,8 +674,11 @@ impl Session {
         // Names interned since history last moved belong to no entry: drop them first.
         self.board.truncate_nets(self.net_mark);
         // Undoing or redoing an already-applied history entry is never lock-gated.
-        let (inv, changes) = self.apply_group(flip, true)?;
+        let (inv, mut changes) = self.apply_group(flip, true)?;
         let nets = self.new_net_names();
+        changes.title = title.clone();
+        changes.author = user;
+        changes.added_nets = nets.clone();
         self.hist.push(title, user, inv, nets, touched_of(&changes), kind);
         self.touch(changes);
         Ok(())
@@ -692,9 +737,10 @@ impl Session {
             count += c.nets.len();
         }
         self.board.truncate_nets(self.net_mark);
-        let (_, changes) = self.replay(inv);
+        let (_, mut changes) = self.replay(inv);
         self.board.truncate_nets(self.board.nets.len().saturating_sub(count));
         self.net_mark = self.board.nets.len();
+        changes.removed_nets = count;
         self.touch(changes);
     }
 
@@ -749,6 +795,7 @@ impl Session {
                 let after = op_bounds(&self.board, &i);
                 feeds |= feeds_tables(&applied);
                 changes.record(&self.board, &applied, &i, union_bounds(before, after));
+                changes.ops.push(applied.clone());
                 if let Some(log) = self.log.as_mut() {
                     log.push(applied);
                 }
@@ -782,9 +829,13 @@ impl Session {
             return false;
         }
         let Some((i, g, nets)) = self.hist.step_back() else { return false };
+        let entry_title = self.hist.commit(i).entry.title.clone();
         // Names interned since the last commit belong to no entry: drop them first.
         self.board.truncate_nets(self.net_mark);
-        let (inv, changes) = self.replay(g);
+        let (inv, mut changes) = self.replay(g);
+        changes.title = format!("Undo {entry_title}");
+        changes.author = self.user;
+        changes.removed_nets = nets.len();
         // The names this commit interned leave the net table with it.
         self.board.truncate_nets(self.board.nets.len().saturating_sub(nets.len()));
         self.net_mark = self.board.nets.len();
@@ -798,12 +849,16 @@ impl Session {
             return false;
         }
         let Some((i, g, nets)) = self.hist.step_forward() else { return false };
+        let entry_title = self.hist.commit(i).entry.title.clone();
         self.board.truncate_nets(self.net_mark);
         // The same names, in the same order, so they get the ids the commit's operations use.
         for n in &nets {
             self.board.intern_net(n);
         }
-        let (inv, changes) = self.replay(g);
+        let (inv, mut changes) = self.replay(g);
+        changes.title = format!("Redo {entry_title}");
+        changes.author = self.user;
+        changes.added_nets = nets;
         self.net_mark = self.board.nets.len();
         self.hist.put(i, inv);
         self.touch(changes);
@@ -830,6 +885,9 @@ impl Session {
     fn touch_whole_board(&mut self) {
         let mut c = ChangeSet::whole_board(self.rev + 1);
         c.events.push(crate::changes::Event::Whole);
+        if !self.subscribers.is_empty() {
+            c.whole_board_kicad = Some(self.to_kicad_string());
+        }
         self.touch(c);
     }
 
@@ -848,7 +906,16 @@ impl Session {
         if let Some(p) = &self.pipeline {
             p.on_commit(changes.clone());
         }
-        self.subscribers.retain(|tx| tx.send(changes.clone()).is_ok());
+        self.subscribers.retain(|(tx, wake)| {
+            if tx.send(changes.clone()).is_ok() {
+                if let Some(w) = wake {
+                    w();
+                }
+                true
+            } else {
+                false
+            }
+        });
     }
 
     pub fn checkpoint(&mut self, name: &str) {
@@ -929,16 +996,25 @@ impl Session {
             return Err(SessionError(format!("not saved, the board has changes this save cannot write:\n{}", refused.join("\n"))));
         }
         let s = self.to_kicad_string();
-        std::fs::write(&p, s).map_err(|e| SessionError(format!("write {}: {e}", p.display())))?;
+        write_atomic_file(&p, s.as_bytes()).map_err(|e| SessionError(format!("write {}: {e}", p.display())))?;
         let own = Some(&p) == self.path.as_ref();
         // The netclasses are written to the project file when they changed since it was last
         // written; otherwise the project file is copied alongside if saving elsewhere.
         // The object-pair table (REQ_RUL_031) is written to the project file with the netclasses.
         let now = netclass_state(&self.board);
         let pairs_now = self.board.rules.clearance_pairs.clone();
-        let (classes_changed, pairs_changed) = (now != self.saved_netclasses, pairs_now != self.saved_pairs);
+        let sizes_now = self.board.sizes.clone();
+        let tg_now = self.board.text_graphic_defaults.clone();
+        let dim_now = self.board.dim_defaults.clone();
+        let (classes_changed, pairs_changed, sizes_changed, tg_changed, dim_changed) = (
+            now != self.saved_netclasses,
+            pairs_now != self.saved_pairs,
+            sizes_now != self.saved_sizes,
+            tg_now != self.saved_tg_defaults,
+            dim_now != self.saved_dim_defaults,
+        );
         let (sp, dp) = (self.path.as_ref().map(|s| s.with_extension("kicad_pro")), p.with_extension("kicad_pro"));
-        if classes_changed || pairs_changed {
+        if classes_changed || pairs_changed || sizes_changed || tg_changed || dim_changed {
             let base = match sp.as_ref().filter(|s| s.exists()).or(Some(&dp).filter(|d| d.exists())) {
                 Some(src) => {
                     let text = std::fs::read_to_string(src).map_err(|e| SessionError(format!("read {}: {e}", src.display())))?;
@@ -953,6 +1029,15 @@ impl Session {
             if pairs_changed {
                 doc = netfile::with_clearance_pairs(doc, &pairs_now).map_err(|e| SessionError(format!("{}: {e}", dp.display())))?;
             }
+            if sizes_changed {
+                doc = netfile::with_predefined_sizes(doc, &sizes_now).map_err(|e| SessionError(format!("{}: {e}", dp.display())))?;
+            }
+            if tg_changed {
+                doc = netfile::with_text_graphic_defaults(doc, &tg_now).map_err(|e| SessionError(format!("{}: {e}", dp.display())))?;
+            }
+            if dim_changed {
+                doc = netfile::with_dim_defaults(doc, &dim_now).map_err(|e| SessionError(format!("{}: {e}", dp.display())))?;
+            }
             let mut text = serde_json::to_string_pretty(&doc).map_err(|e| SessionError(e.to_string()))?;
             text.push('\n');
             std::fs::write(&dp, text).map_err(|e| SessionError(format!("write {}: {e}", dp.display())))?;
@@ -962,6 +1047,15 @@ impl Session {
                 }
                 if pairs_changed {
                     self.saved_pairs = pairs_now;
+                }
+                if sizes_changed {
+                    self.saved_sizes = sizes_now;
+                }
+                if tg_changed {
+                    self.saved_tg_defaults = tg_now;
+                }
+                if dim_changed {
+                    self.saved_dim_defaults = dim_now;
                 }
             }
         } else if let Some(sp) = sp.filter(|sp| *sp != dp && sp.exists() && !dp.exists()) {
@@ -1036,6 +1130,26 @@ fn label(inv: &[Op]) -> String {
     } else {
         parts.join(" ")
     }
+}
+
+fn write_atomic_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("board");
+    let tmp = parent.join(format!(".{name}.tmp-{}", std::process::id()));
+    {
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&tmp)?;
+        f.write_all(bytes)?;
+        f.flush()?;
+        ticad_platform::sync_file(&f)?;
+    }
+    std::fs::rename(&tmp, path)?;
+    ticad_platform::sync_dir(parent)?;
+    Ok(())
 }
 
 fn union_bounds(a: Option<ticad_model::Rect>, b: Option<ticad_model::Rect>) -> Option<ticad_model::Rect> {

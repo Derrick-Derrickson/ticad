@@ -29,24 +29,55 @@ fn registry() -> Registry {
         Some(Box::new(|_| Err("nothing selected".to_string()))),
     )
     .unwrap();
-    r.register(CommandSpec::new("view.zoom_fit", "Zoom To Fit"), Box::new(|_, _| Reply::text("fit"))).unwrap();
+    r.register(
+        CommandSpec::new("view.zoom_fit", "Zoom To Fit"),
+        Box::new(|_, _| Reply::text("fit")),
+    )
+    .unwrap();
     r
 }
 
-fn engine() -> Engine {
+struct TempDir(std::path::PathBuf);
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn engine() -> (TempDir, Engine) {
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = TempDir(std::env::temp_dir().join(format!("ticad_palette_{}_{n}", std::process::id())));
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let src = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../bench/exittest-route/ecc83-pp.kicad_pcb");
+    let dst = dir.0.join("ecc83-pp.kicad_pcb");
+    std::fs::copy(&src, &dst).unwrap();
     let mut e = Engine::new();
-    e.open(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/exittest-route/ecc83-pp.kicad_pcb")).unwrap();
+    e.open(&dst).unwrap();
     e.set_dispatch(Arc::new(registry()));
-    e
+    (dir, e)
 }
 
 #[test]
 fn palette_finds_by_name_description_keyword_and_runs() {
-    let mut e = engine();
+    let (_dir, mut e) = engine();
     let reg = registry();
-    for q in ["nudge", "ndgfp", "nudje", "millimetre", "displace", "NUDGE footprint"] {
+    for q in [
+        "nudge",
+        "ndgfp",
+        "nudje",
+        "millimetre",
+        "displace",
+        "NUDGE footprint",
+    ] {
         let m = search(&reg, q, &e);
-        assert_eq!(m.first().map(|m| m.id.as_str()), Some("edit.nudge"), "query {q}: {m:?}");
+        assert_eq!(
+            m.first().map(|m| m.id.as_str()),
+            Some("edit.nudge"),
+            "query {q}: {m:?}"
+        );
     }
     assert!(search(&reg, "qqqq", &e).is_empty());
     let m = search(&reg, "nudge", &e).remove(0);
@@ -60,19 +91,36 @@ fn palette_finds_by_name_description_keyword_and_runs() {
     let z = search(&reg, "zap", &e).remove(0);
     assert!(!z.enabled);
     assert_eq!(z.disabled_reason.as_deref(), Some("nothing selected"));
-    assert!(run(&reg, &mut e, &z, Params::new()).text.contains("nothing selected"));
+    assert!(
+        run(&reg, &mut e, &z, Params::new())
+            .text
+            .contains("nothing selected")
+    );
 }
 
 #[test]
 fn palette_ranking_is_deterministic() {
-    let e = engine();
+    let (_dir, e) = engine();
     let mut r = Registry::new();
     // identical titles: ties fall back to ID order whatever the registration order
     for id in ["b.same", "c.same", "a.same"] {
-        r.register(CommandSpec::new(id, "Same Title"), Box::new(|_, _| Reply::text(""))).unwrap();
+        r.register(
+            CommandSpec::new(id, "Same Title"),
+            Box::new(|_, _| Reply::text("")),
+        )
+        .unwrap();
     }
-    r.register(CommandSpec::new("z.other", "Sameness Other"), Box::new(|_, _| Reply::text(""))).unwrap();
-    let ids = |q: &str| search(&r, q, &e).into_iter().map(|m| m.id).collect::<Vec<_>>();
+    r.register(
+        CommandSpec::new("z.other", "Sameness Other"),
+        Box::new(|_, _| Reply::text("")),
+    )
+    .unwrap();
+    let ids = |q: &str| {
+        search(&r, q, &e)
+            .into_iter()
+            .map(|m| m.id)
+            .collect::<Vec<_>>()
+    };
     assert_eq!(ids("same title"), ["a.same", "b.same", "c.same"]);
     assert_eq!(ids("same"), ids("same"));
     assert_eq!(ids("")[0], "a.same");
@@ -85,8 +133,12 @@ fn palette_search_under_one_millisecond() {
     let e = Engine::new();
     let mut r = Registry::new();
     for i in 0..400 {
-        let mut s = CommandSpec::new(&format!("grp{}.action{}", i % 20, i), &format!("Do thing number {i} to the board"));
-        s.description = "A reasonably long description of what this command does to the selected items".into();
+        let mut s = CommandSpec::new(
+            &format!("grp{}.action{}", i % 20, i),
+            &format!("Do thing number {i} to the board"),
+        );
+        s.description =
+            "A reasonably long description of what this command does to the selected items".into();
         s.keywords = vec!["alpha".into(), "beta".into()];
         r.register(s, Box::new(|_, _| Reply::text(""))).unwrap();
     }
@@ -106,7 +158,11 @@ fn palette_search_under_one_millisecond() {
 fn palette_index_updates_when_commands_are_registered() {
     let e = Engine::new();
     let mut r = Registry::new();
-    r.register(CommandSpec::new("edit.alpha", "Alpha Action"), Box::new(|_, _| Reply::text("a"))).unwrap();
+    r.register(
+        CommandSpec::new("edit.alpha", "Alpha Action"),
+        Box::new(|_, _| Reply::text("a")),
+    )
+    .unwrap();
     assert_eq!(search(&r, "beta", &e).len(), 0);
     assert_eq!(search(&r, "alpha", &e).len(), 1);
 
@@ -115,23 +171,41 @@ fn palette_index_updates_when_commands_are_registered() {
     r.register(late, Box::new(|_, _| Reply::text("b"))).unwrap();
 
     let hits = search(&r, "beta", &e);
-    assert_eq!(hits.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["edit.beta"]);
+    assert_eq!(
+        hits.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+        ["edit.beta"]
+    );
     let kw_hits = search(&r, "gamma", &e);
-    assert_eq!(kw_hits.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["edit.beta"]);
+    assert_eq!(
+        kw_hits.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+        ["edit.beta"]
+    );
 }
 
 #[test]
 fn palette_index_stays_fresh_across_plugin_reload() {
     let mut e = Engine::new();
     let mut r1 = Registry::new();
-    ticad_edit::commands::script::register(&mut r1, ticad_edit::commands::script::PluginState::new(Vec::new())).unwrap();
-    r1.register(CommandSpec::new("plugin.stale_one", "Stale One"), Box::new(|_, _| Reply::text("1"))).unwrap();
+    ticad_edit::commands::script::register(
+        &mut r1,
+        ticad_edit::commands::script::PluginState::new(Vec::new()),
+    )
+    .unwrap();
+    r1.register(
+        CommandSpec::new("plugin.stale_one", "Stale One"),
+        Box::new(|_, _| Reply::text("1")),
+    )
+    .unwrap();
     e.set_dispatch(Arc::new(r1));
 
     {
         let d = e.dispatcher().unwrap();
         let reg = d.as_any().downcast_ref::<Registry>().unwrap();
-        assert!(search(reg, "stale_one", &e).iter().any(|m| m.id == "plugin.stale_one"));
+        assert!(
+            search(reg, "stale_one", &e)
+                .iter()
+                .any(|m| m.id == "plugin.stale_one")
+        );
     }
 
     // plugin.reload rebuilds the registry from scratch and installs it on the engine.
@@ -141,8 +215,16 @@ fn palette_index_stays_fresh_across_plugin_reload() {
     {
         let d = e.dispatcher().unwrap();
         let reg = d.as_any().downcast_ref::<Registry>().unwrap();
-        assert!(!search(reg, "stale_one", &e).iter().any(|m| m.id == "plugin.stale_one"));
-        assert!(search(reg, "reload plugins", &e).iter().any(|m| m.id == "plugin.reload"));
+        assert!(
+            !search(reg, "stale_one", &e)
+                .iter()
+                .any(|m| m.id == "plugin.stale_one")
+        );
+        assert!(
+            search(reg, "reload plugins", &e)
+                .iter()
+                .any(|m| m.id == "plugin.reload")
+        );
     }
 }
 
@@ -165,8 +247,43 @@ fn palette_search_edge_cases_and_tiebreaking() {
     }
 
     let ids: Vec<String> = search(&r, "trace", &e).into_iter().map(|m| m.id).collect();
-    assert_eq!(ids, ["z.exact", "a.prefix", "b.substr", "c.subseq", "d.typo"]);
+    assert_eq!(
+        ids,
+        ["z.exact", "a.prefix", "b.substr", "c.subseq", "d.typo"]
+    );
     assert_eq!(search(&r, "   ", &e).len(), 5);
-    assert_eq!(search(&r, "k", &e).iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["d.typo"]);
+    assert_eq!(
+        search(&r, "k", &e)
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect::<Vec<_>>(),
+        ["d.typo"]
+    );
     assert!(search(&r, "zzzz", &e).is_empty());
+}
+
+#[test]
+fn palette_finds_by_menu_path_only() {
+    let e = Engine::new();
+    let mut r = Registry::new();
+    let mut s = CommandSpec::new("item.action", "Do Thing");
+    s.description = "Performs the action".into();
+    s.menu = Some("Cabinet/Drawer".into());
+    r.register(s, Box::new(|_, _| Reply::text(""))).unwrap();
+    r.register(
+        CommandSpec::new("other.cmd", "Other"),
+        Box::new(|_, _| Reply::text("")),
+    )
+    .unwrap();
+
+    let hits = search(&r, "drawer", &e);
+    assert_eq!(
+        hits.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+        ["item.action"]
+    );
+    let hits_top = search(&r, "cabinet", &e);
+    assert_eq!(
+        hits_top.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+        ["item.action"]
+    );
 }

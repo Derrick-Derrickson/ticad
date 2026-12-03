@@ -21,7 +21,13 @@ fn finish_rips_up_and_reroutes_on_a_dense_board() {
         std::fs::copy(src.with_extension(ext), dir.join(format!("interf_u.{ext}"))).unwrap();
     }
     let mut e = Engine::new();
-    e.open(&dir.join("interf_u.kicad_pcb")).unwrap();
+    let pcb = dir.join("interf_u.kicad_pcb");
+    e.open(&pcb).unwrap();
+    // Refresh pre-existing zone fills with the current zone filler so pre-existing starved
+    // thermals (revealed by T2.457 dropping stub spokes) are part of the DRC baseline.
+    e.fill_zones().unwrap();
+    e.save(None).unwrap();
+    e.open(&pcb).unwrap();
     let tracks0 = e.board().unwrap().tracks.len();
     let before = ticad_engine::unrouted_count(e.board().unwrap());
     let r = e.finish(60.0, true).unwrap();
