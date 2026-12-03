@@ -448,3 +448,67 @@ fn status_bar_shows_journal_size_when_set() {
         "expected formatted journal size in status bar: {texts}"
     );
 }
+
+// REQ_RUL_172: status bar displays the active online DRC mode set via `drc.online_mode`.
+#[test]
+fn status_bar_reflects_drc_online_mode_command() {
+    let mut shell = HeadlessShell::new(None, [1280, 720]).expect("headless shell starts");
+    shell.render_initial();
+
+    let initial = shell.visible_strings().join("\n");
+    assert!(
+        initial.contains("DRC: Highlight"),
+        "expected default DRC: Highlight in status bar: {initial}"
+    );
+
+    shell.shell.state.send_command(
+        "drc.online_mode",
+        ticad_engine::command::Params::new().text("mode", "block"),
+    );
+    let mut t_ms = 50;
+    for _ in 0..10 {
+        shell.step_input(
+            egui::Event::PointerMoved(egui::pos2(20.0, 20.0)),
+            Duration::from_millis(t_ms),
+        );
+        t_ms += 20;
+        if shell
+            .visible_strings()
+            .iter()
+            .any(|s| s.contains("DRC: Block"))
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let after_block = shell.visible_strings().join("\n");
+    assert!(
+        after_block.contains("DRC: Block"),
+        "expected DRC: Block in status bar after drc.online_mode block: {after_block}"
+    );
+
+    shell.shell.state.send_command(
+        "drc.online_mode",
+        ticad_engine::command::Params::new().text("mode", "ignore"),
+    );
+    for _ in 0..10 {
+        shell.step_input(
+            egui::Event::PointerMoved(egui::pos2(22.0, 20.0)),
+            Duration::from_millis(t_ms),
+        );
+        t_ms += 20;
+        if shell
+            .visible_strings()
+            .iter()
+            .any(|s| s.contains("DRC: Ignore"))
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let after_ignore = shell.visible_strings().join("\n");
+    assert!(
+        after_ignore.contains("DRC: Ignore"),
+        "expected DRC: Ignore in status bar after drc.online_mode ignore: {after_ignore}"
+    );
+}

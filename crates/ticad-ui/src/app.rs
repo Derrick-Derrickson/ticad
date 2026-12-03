@@ -172,6 +172,9 @@ impl ShellState {
         let view_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.view()));
+        let online_drc_handle = handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.online_drc()));
         let antialiasing = Self::read_antialiasing(prefs_handle.as_ref());
         if let Some(th) = &theme_handle {
             theme_resolver.set_preference(th.get());
@@ -187,8 +190,13 @@ impl ShellState {
         }
         let ui_tokens =
             Tokens::for_theme(theme_resolver.resolve()).with_font_scale(scale.effective_font_scale());
+        let mut editor = EditorState::new();
+        if let Some(drc) = online_drc_handle {
+            editor.attach_online_drc(drc);
+        }
         let mut status = crate::status::StatusBarState::new();
         status.journal_bytes = journal_size;
+        status.rule_mode = editor.rule_mode();
         Self {
             handle,
             snapshot,
@@ -198,7 +206,7 @@ impl ShellState {
             log,
             remote,
             scene_cache: None,
-            editor: EditorState::new(),
+            editor,
             overlays: crate::overlays::OverlayRegistry::with_defaults(),
             fitted: false,
             filter: LayerFilter::Default,
@@ -524,6 +532,11 @@ impl ShellState {
             vh.settle_history_if_idle(Instant::now());
         }
         if self.sync_view_from_handle() {
+            changed = true;
+        }
+        let rule_mode = self.editor.rule_mode();
+        if self.status.rule_mode != rule_mode {
+            self.status.rule_mode = rule_mode;
             changed = true;
         }
         if changed {

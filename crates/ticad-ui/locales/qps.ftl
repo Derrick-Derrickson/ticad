@@ -174,3 +174,9 @@ panel-action-dock-center = [Ḓǿċķ Ƈḗƞŧḗř ·····]
 panel-action-tab-with = [Ŧȧƀ Ẇīŧħ ····]
 panel-actions-button = [⋯ ·]
 panel-actions-label = [Ƥȧƞḗŀ ȧƈŧīǿƞş ······]
+
+## Online DRC mode in status bar
+
+status-drc-block = [ḒŘƇ: Ɓŀǿƈķ ·····]
+status-drc-highlight = [ḒŘƇ: Ħīɠħŀīɠħŧ ·······]
+status-drc-ignore = [ḒŘƇ: Īɠƞǿřḗ ······]
