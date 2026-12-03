@@ -518,6 +518,9 @@ fn rotate_one(b: &Board, kind: ItemKind, uuid: &str, deg: f64, pivot: Point) -> 
             for g in &mut f.graphics {
                 rotate_graphic_about(g, pivot, deg);
             }
+            for fl in &mut f.fields {
+                fl.style.angle = norm_angle(fl.style.angle + deg);
+            }
             f.pos = rotate_about(f.pos, pivot, deg);
             f.angle = norm_angle(f.angle + deg);
             Op::Replace(Item::Footprint(f))

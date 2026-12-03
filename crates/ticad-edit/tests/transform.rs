@@ -120,3 +120,46 @@ fn edit_move_follows_display_units() {
         u1_pos0 + Point::mm(2.54, 0.0)
     );
 }
+
+#[test]
+fn edit_rotate_then_field_edit_saves_rotated_field_angles() {
+    let (dir, mut e) = open_pic("rotate_field_save");
+    let reg = registry();
+    e.set_dispatch(Arc::new(registry()));
+
+    let (u1_uuid, ref_ang0, val_ang0) = {
+        let b = e.board().unwrap();
+        let u1 = b.footprint("U1").unwrap();
+        (
+            u1.uuid.clone(),
+            u1.field("Reference").unwrap().style.angle,
+            u1.field("Value").unwrap().style.angle,
+        )
+    };
+
+    reg.selection().replace(vec![u1_uuid]);
+    let r = reg.invoke(&mut e, "edit.rotate", params_text(&[("direction", "ccw")]));
+    assert!(!r.is_error, "{}", r.text);
+
+    // Edit a field (rename reference and change value) in the same session, then save.
+    let mut u1_edited = e.board().unwrap().footprint("U1").unwrap().clone();
+    u1_edited.reference = "U99".into();
+    u1_edited.value = "PIC16F84A_MOD".into();
+    e.apply(vec![ticad_core::Op::Replace(ticad_model::Item::Footprint(u1_edited))])
+        .unwrap();
+
+    let saved_path = dir.0.join("rotated_saved.kicad_pcb");
+    e.save(Some(&saved_path)).unwrap();
+
+    let mut reloaded = Engine::new();
+    reloaded.open(&saved_path).unwrap();
+    let u99 = reloaded.board().unwrap().footprint("U99").unwrap();
+    assert_eq!(
+        u99.field("Reference").unwrap().style.angle,
+        ticad_core::ops::norm_angle(ref_ang0 + 90.0)
+    );
+    assert_eq!(
+        u99.field("Value").unwrap().style.angle,
+        ticad_core::ops::norm_angle(val_ang0 + 90.0)
+    );
+}
