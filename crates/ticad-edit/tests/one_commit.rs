@@ -341,6 +341,10 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             let g_uuid = e.board().unwrap().graphics.iter().next().expect("board graphic").uuid.clone();
             Params::new().text("reference", "U1").text("items", &g_uuid)
         }
+        "route.drag" => {
+            let t0 = first_track(e).uuids[0].clone();
+            Params::new().text("item", &t0).text("delta", "0.05,0.05").text("mode", "ignore")
+        }
         _ => Params::new(),
     }
 }
