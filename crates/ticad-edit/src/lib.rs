@@ -11,6 +11,7 @@ pub mod grid;
 pub mod grid_switch;
 pub mod grid_types;
 pub mod group_scope;
+pub mod inspect_report;
 pub mod keymap;
 pub mod language;
 pub mod lint;
