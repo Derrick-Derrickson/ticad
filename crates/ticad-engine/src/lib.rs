@@ -1889,11 +1889,11 @@ impl Engine {
                     (Some(info), device::DeviceKind::Hardware) => device::open_other_hardware(info),
                     _ => Vec::new(),
                 };
-                Some(GpuPool::from_devices((g.device.clone(), g.queue.clone(), device::DeviceInfo { kind: g.kind(), name: g.adapter_name.clone() }), others))
+                Some(GpuPool::from_devices((g.device.clone(), g.queue.clone(), g.device_info.clone()), others))
             }
             (Some(g), Some(w)) => {
                 let other = device::open(Some(&w)).ok()?;
-                Some(GpuPool::from_devices((g.device.clone(), g.queue.clone(), device::DeviceInfo { kind: g.kind(), name: g.adapter_name.clone() }), vec![other]))
+                Some(GpuPool::from_devices((g.device.clone(), g.queue.clone(), g.device_info.clone()), vec![other]))
             }
             (None, _) => GpuPool::open().ok(),
         }
@@ -1916,7 +1916,7 @@ impl Engine {
         if self.gpu.is_none() {
             let prefer = std::env::var("TICAD_GPU").ok();
             let gpu = Gpu::new(prefer.as_deref()).map_err(|e| EngineError(e.to_string()))?;
-            eprintln!("gpu: {} ({})", gpu.adapter_name, gpu.kind());
+            eprintln!("{}", gpu.startup_summary());
             self.gpu = Some(gpu);
         }
         Ok(self.gpu.clone().unwrap())
