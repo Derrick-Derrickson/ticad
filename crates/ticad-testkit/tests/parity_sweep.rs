@@ -78,6 +78,7 @@ const CASES: &[Case] = &[
     Case { id: "keys.unbind", pre: &["keys.bind command=view.toggle_units key=Q"], line: None },
     Case { id: "netgroup.define", pre: &[], line: Some("netgroup.define DDR_DQ /DATA-RB7,/CLOCK-RB6") },
     Case { id: "netlist.apply", pre: &["netlist.plan {DIR}/board.net"], line: None },
+    Case { id: "netlist.export", pre: &[], line: Some("netlist.export {DIR}/exported.net") },
     Case { id: "netlist.import", pre: &[], line: Some("netlist.import {DIR}/board.net") },
     Case { id: "netlist.plan", pre: &[], line: Some("netlist.plan {DIR}/board.net") },
     Case { id: "netlist.rule_diff", pre: &[], line: Some("netlist.rule_diff {DIR}/board.net") },
