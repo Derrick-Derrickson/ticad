@@ -43,6 +43,8 @@ const CASES: &[Case] = &[
     Case { id: "board.save_template", pre: &[], line: Some("board.save_template {DIR}/templates/mine") },
     Case { id: "checkpoint.diff", pre: &["checkpoint.save before_swap", "place.move U1 x=12.5 y=30 rotation=90"], line: None },
     Case { id: "checkpoint.restore", pre: &["checkpoint.save before_swap", "place.move U1 x=12.5 y=30 rotation=90"], line: None },
+    Case { id: "file.history_restore", pre: &["board.save", "place.move U1 x=12.5 y=30 rotation=90"], line: Some("file.history_restore id=latest") },
+    Case { id: "file.revert", pre: &["place.move U1 x=12.5 y=30 rotation=90"], line: Some("file.revert") },
     Case { id: "component.absorb", pre: &[], line: Some("component.absorb U1 {G0UUID}") },
     Case { id: "diffpair.define", pre: &[], line: Some("diffpair.define USB /DATA-RB7 /CLOCK-RB6") },
     Case { id: "edit.delete_at", pre: &[], line: Some("edit.delete_at 110.49 121.77 layer=F.Cu") },

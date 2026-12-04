@@ -321,3 +321,6 @@ array.polar
 via.array
 via.fence
 plane.split
+file.revert
+file.history_list
+file.history_restore

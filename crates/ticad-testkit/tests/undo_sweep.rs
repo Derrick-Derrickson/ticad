@@ -135,6 +135,8 @@ const CASES: &[Case] = &[
     Case { id: "edit.rotate_by", setup: &[], line: "edit.rotate_by 90 about=origin items={R0}", setup_may_refuse: false },
     Case { id: "edit.set", setup: &[], line: "edit.set Width +0.1mm items={T0}", setup_may_refuse: false },
     Case { id: "edit.unlock", setup: &["edit.lock {R0}"], line: "edit.unlock {R0}", setup_may_refuse: false },
+    Case { id: "file.history_restore", setup: &["board.save", "place.move {R0} x=12.5 y=30 rotation=90"], line: "file.history_restore id=latest", setup_may_refuse: false },
+    Case { id: "file.revert", setup: &["place.move {R0} x=12.5 y=30 rotation=90"], line: "file.revert", setup_may_refuse: false },
     Case { id: "find.replace", setup: &["object.add footprint Reference=FIND_T1 Value=FIND_OLD", "find.text FIND_OLD in=values"], line: "find.replace FIND_NEW", setup_may_refuse: false },
     Case { id: "find.replace_all", setup: &["object.add footprint Reference=FIND_T1 Value=FIND_OLD", "find.text FIND_OLD in=values"], line: "find.replace_all FIND_NEW", setup_may_refuse: false },
     Case { id: "grid.edit", setup: &["grid.add fine 0.1 0.2"], line: "grid.edit fine x=0.25", setup_may_refuse: false },

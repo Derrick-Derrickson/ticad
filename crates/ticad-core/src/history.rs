@@ -35,17 +35,31 @@ pub(crate) enum Kind {
 }
 
 /// What a commit changed, for the conflict check of a per-user undo or redo: the objects it
-/// added, removed or changed, and the design settings it changed by path.
+/// added, removed or changed, the design settings it changed by path, or a whole-board
+/// replacement that touches everything.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Touched {
+    pub(crate) whole: bool,
     pub(crate) items: Vec<ItemRef>,
     pub(crate) settings: BTreeSet<String>,
 }
 
 impl Touched {
-    /// What this and `later` both changed, as `kind uuid` for objects and `setting path` for
-    /// settings. Empty when they do not clash.
+    pub(crate) fn whole() -> Self {
+        Self { whole: true, items: Vec::new(), settings: BTreeSet::new() }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        !self.whole && self.items.is_empty() && self.settings.is_empty()
+    }
+
+    /// What this and `later` both changed, as `kind uuid` for objects, `setting path` for
+    /// settings, and `whole board` when a whole-board replacement is involved. Empty when they do
+    /// not clash.
     pub(crate) fn clashes(&self, later: &Touched) -> Vec<String> {
+        if (self.whole && !later.is_empty()) || (later.whole && !self.is_empty()) {
+            return vec!["whole board".to_owned()];
+        }
         let mut out: BTreeSet<String> = self
             .items
             .iter()
@@ -57,10 +71,17 @@ impl Touched {
     }
 }
 
+/// Flip payload stored in a history entry: either inverse operations or a whole-board snapshot.
+#[derive(Clone)]
+pub(crate) enum Payload {
+    Ops(Vec<Op>),
+    WholeBoard(Box<ticad_model::Board>),
+}
+
 pub(crate) struct Commit {
     pub(crate) entry: Entry,
-    /// Operations that flip this entry (see the module comment).
-    ops: Vec<Op>,
+    /// Operations (or whole-board snapshot) that flip this entry (see the module comment).
+    payload: Payload,
     /// Net names the commit interned, in the order they got their ids: undoing the entry
     /// removes them from the board's net table, redoing it interns them again.
     nets: Vec<String>,
@@ -86,10 +107,15 @@ impl History {
 
     /// Record a new commit after the current position; undone entries are dropped.
     pub(crate) fn push(&mut self, title: String, user: u32, inverse: Vec<Op>, nets: Vec<String>, touched: Touched, kind: Kind) -> EntryId {
+        self.push_payload(title, user, Payload::Ops(inverse), nets, touched, kind)
+    }
+
+    /// Record a new commit with an explicit [`Payload`] after the current position.
+    pub(crate) fn push_payload(&mut self, title: String, user: u32, payload: Payload, nets: Vec<String>, touched: Touched, kind: Kind) -> EntryId {
         self.commits.truncate(self.applied);
         let id = self.next_id;
         self.next_id += 1;
-        self.commits.push_back(Commit { entry: Entry { id, title, user, applied: true }, ops: inverse, nets, touched, kind });
+        self.commits.push_back(Commit { entry: Entry { id, title, user, applied: true }, payload, nets, touched, kind });
         self.applied += 1;
         self.enforce_depth();
         id
@@ -114,30 +140,32 @@ impl History {
         }
     }
 
-    /// Take the flip operations of the newest applied entry, moving the position back.
+    /// Take the flip payload of the newest applied entry, moving the position back.
     /// Returns its index, to be given back with [`History::put`], and the net names it interned.
-    pub(crate) fn step_back(&mut self) -> Option<(usize, Vec<Op>, Vec<String>)> {
+    pub(crate) fn step_back(&mut self) -> Option<(usize, Payload, Vec<String>)> {
         if self.applied == 0 {
             return None;
         }
         self.applied -= 1;
         let i = self.applied;
-        Some((i, std::mem::take(&mut self.commits[i].ops), self.commits[i].nets.clone()))
+        let payload = std::mem::replace(&mut self.commits[i].payload, Payload::Ops(Vec::new()));
+        Some((i, payload, self.commits[i].nets.clone()))
     }
 
-    /// Take the flip operations of the oldest undone entry, moving the position forward.
-    pub(crate) fn step_forward(&mut self) -> Option<(usize, Vec<Op>, Vec<String>)> {
+    /// Take the flip payload of the oldest undone entry, moving the position forward.
+    pub(crate) fn step_forward(&mut self) -> Option<(usize, Payload, Vec<String>)> {
         if self.applied == self.commits.len() {
             return None;
         }
         let i = self.applied;
         self.applied += 1;
-        Some((i, std::mem::take(&mut self.commits[i].ops), self.commits[i].nets.clone()))
+        let payload = std::mem::replace(&mut self.commits[i].payload, Payload::Ops(Vec::new()));
+        Some((i, payload, self.commits[i].nets.clone()))
     }
 
-    /// Store the flip operations of entry `i` after it was flipped.
-    pub(crate) fn put(&mut self, i: usize, ops: Vec<Op>) {
-        self.commits[i].ops = ops;
+    /// Store the flip payload of entry `i` after it was flipped.
+    pub(crate) fn put(&mut self, i: usize, payload: Payload) {
+        self.commits[i].payload = payload;
     }
 
     /// Index of the entry with this ID, if it is still kept.
@@ -198,9 +226,9 @@ impl History {
         self.commits.iter().take(self.applied).skip(i + 1)
     }
 
-    /// The flip operations of entry `i` as stored now.
-    pub(crate) fn flip_ops(&self, i: usize) -> Vec<Op> {
-        self.commits[i].ops.clone()
+    /// The flip payload of entry `i` as stored now.
+    pub(crate) fn flip_payload(&self, i: usize) -> Payload {
+        self.commits[i].payload.clone()
     }
 
     pub(crate) fn clear(&mut self) {
