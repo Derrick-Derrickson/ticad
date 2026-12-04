@@ -71,7 +71,7 @@ const GOLDEN: &[(&str, u64, usize)] = &[
     ("interf_u/interf_u.kicad_pcb", 0xbe70e449068a1121, 19955),
     ("pic_programmer/pic_programmer.kicad_pcb", 0x85f925bfce1daf91, 26108),
     // T2.427: StickHub's oval NPTH mounting hole (drill oval 4 1.5) is now knocked out as a capsule.
-    ("stickhub/StickHub.kicad_pcb", 0x39c96548ed854aa5, 17725),
+    ("stickhub/StickHub.kicad_pcb", 0x418463db289056e8, 17729),
     ("multichannel/multichannel_mixer-unrouted.kicad_pcb", 0x4685831979b6ee5c, 52017),
 ];
 
