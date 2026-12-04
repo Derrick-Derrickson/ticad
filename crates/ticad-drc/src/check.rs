@@ -4,6 +4,7 @@ use ticad_geom::par::{one_task, par_items, Cancelled, NoCtx, TaskCtx};
 use ticad_geom::CopperIndex;
 use ticad_model::{Board, Rect};
 
+use crate::checks::library::LibraryComparison;
 use crate::{sort_violations_in, DrcOptions, Violation};
 
 /// Spatial scope for a check run: `None` means the whole board.
@@ -24,12 +25,13 @@ pub struct Ctx<'a> {
     pub options: &'a DrcOptions,
     pub gpu: Option<&'a ticad_gpu::CapsuleBroadphase>,
     pub task: &'a dyn TaskCtx,
+    pub library: Option<&'a LibraryComparison>,
 }
 
 impl<'a> Ctx<'a> {
     /// Builds a context with no GPU broad phase and [`NoCtx`] as the task context.
     pub fn new(board: &'a Board, index: &'a CopperIndex, options: &'a DrcOptions) -> Self {
-        Self { board, index, options, gpu: None, task: &NoCtx }
+        Self { board, index, options, gpu: None, task: &NoCtx, library: None }
     }
 
     /// Attaches an optional GPU broad-phase accelerator.
@@ -41,6 +43,12 @@ impl<'a> Ctx<'a> {
     /// Attaches a scheduler or cancellation [`TaskCtx`].
     pub fn with_task(mut self, task: &'a dyn TaskCtx) -> Self {
         self.task = task;
+        self
+    }
+
+    /// Attaches precomputed library footprint comparison data.
+    pub fn with_library(mut self, library: Option<&'a LibraryComparison>) -> Self {
+        self.library = library;
         self
     }
 }

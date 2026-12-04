@@ -263,6 +263,18 @@ impl BoardBuilder {
             .expect("create synthetic board");
         crate::remove_scratch_board(&path);
 
+        if !self.footprints.is_empty() {
+            let mut cfg = ticad_drc::DrcConfig::default();
+            cfg.set_enabled("lib_footprint_issues", ticad_drc::DrcMode::Batch, false);
+            cfg.set_enabled("lib_footprint_mismatch", ticad_drc::DrcMode::Batch, false);
+            engine
+                .apply(vec![Op::SetSetting {
+                    path: "drc.config".into(),
+                    value: ticad_model::Value::Str(cfg.to_json()),
+                }])
+                .expect("disable library checks on synthetic board");
+        }
+
         let copper = engine.board().expect("open board").copper_layers();
         for fp in self.footprints {
             let item = build_footprint(&fp.reference, fp.shape, fp.x, fp.y, copper);
