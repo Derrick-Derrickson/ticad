@@ -4,6 +4,7 @@
 //! remain byte-for-byte identical.
 
 pub use crate::bom::BomGenerator;
+pub use crate::drill::DrillReportGenerator;
 pub use crate::gerber::GerberGenerator;
 pub use crate::placement::{PlacementGenerator, PositionGenerator};
 use crate::framework::{Generator, OutputSink, Registry, Schema, SettingKind, Settings, Snapshot};
@@ -18,6 +19,7 @@ use ticad_geom::par::{par_items, NoCtx};
 pub fn register_defaults(registry: &mut Registry) {
     registry.register(GerberGenerator);
     registry.register(ExcellonGenerator);
+    registry.register(DrillReportGenerator);
     registry.register(PositionGenerator);
     registry.register(BomGenerator);
     registry.register(PlacementGenerator);
