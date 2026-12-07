@@ -227,7 +227,15 @@ pub struct Engine {
     journal_fs: Arc<dyn ticad_project::JournalFs>,
     /// Periodic autosave-to-history policy (REQ_UI_183).
     autosave_policy: ticad_project::AutosaveHistoryPolicy,
+    /// Optional wrapper around `JobTasks` for `check.drc` jobs (used in tests to gate mid-run).
+    drc_task_wrap: Option<DrcTaskWrap>,
 }
+
+type DrcTaskWrap = Arc<
+    dyn Fn(ticad_core::jobs::JobTasks) -> Box<dyn ticad_geom::par::TaskCtx + Send + Sync>
+        + Send
+        + Sync,
+>;
 
 /// A command's answer that is still being computed on a worker. `wait` blocks (on the handle's
 /// own thread, never the commit thread) until the work is done and returns the step that turns
@@ -330,7 +338,19 @@ pub fn resolve_layer(b: &Board, s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, eco_clock: Arc::new(eco::record::now_ms), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), undo_depth: usize::MAX }
+        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, eco_clock: Arc::new(eco::record::now_ms), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), undo_depth: usize::MAX, drc_task_wrap: None }
+    }
+
+    /// Wrap the `JobTasks` passed to `check.drc` foreground jobs (for deterministic test gating).
+    #[doc(hidden)]
+    pub fn set_drc_task_wrap(
+        &mut self,
+        wrap: impl Fn(ticad_core::jobs::JobTasks) -> Box<dyn ticad_geom::par::TaskCtx + Send + Sync>
+            + Send
+            + Sync
+            + 'static,
+    ) {
+        self.drc_task_wrap = Some(Arc::new(wrap));
     }
 
     /// Inject a clock for ECO log timestamps (milliseconds since Unix epoch).
@@ -2436,7 +2456,14 @@ impl Engine {
             diff: if mode == "both" { self.broadphase.clone() } else { None },
         };
         let jobs = self.jobs.clone().ok_or_else(|| EngineError("no pipeline for the open board".into()))?;
-        let handle = jobs.spawn(ticad_core::jobs::JobClass::Foreground, "check.drc", move |ctx| check.run(&ctx.tasks()));
+        let wrap = self.drc_task_wrap.clone();
+        let handle = jobs.spawn(ticad_core::jobs::JobClass::Foreground, "check.drc", move |ctx| {
+            let tasks = ctx.tasks();
+            match wrap {
+                Some(w) => check.run(&*w(tasks)),
+                None => check.run(&tasks),
+            }
+        });
         Ok(CheckStart::Running(handle))
     }
 
@@ -3732,5 +3759,51 @@ mod tests {
             !text.contains(" [warning]"),
             "default warning without .kicad_pro override must not be tagged [warning]:\n{text}"
         );
+    }
+
+    #[test]
+    fn filter_first_found_keeps_first_per_check_and_object() {
+        use ticad_geom::ItemRef;
+
+        let mut b = Board::default();
+        for (i, uuid) in ["t-0", "t-1", "t-2"].iter().enumerate() {
+            b.tracks.push(ticad_model::Track {
+                geom: ticad_model::TrackGeom::Segment {
+                    a: ticad_model::Point::new(0, i as i64 * 10),
+                    b: ticad_model::Point::new(10, i as i64 * 10),
+                },
+                width: 250_000,
+                layer: ticad_model::LayerId::F_CU,
+                net: ticad_model::NetId(0),
+                locked: false,
+                uuid: (*uuid).into(),
+            });
+        }
+        let t0 = ItemRef::Track(0);
+        let t1 = ItemRef::Track(1);
+        let t2 = ItemRef::Track(2);
+        let bbox = Default::default();
+
+        let make = |kind: &'static str, rule: &str, items: Vec<ItemRef>, x: i64| {
+            pipeline::drc::Found::new(
+                &b,
+                &bbox,
+                ticad_drc::Violation::new(&b, kind, rule, items, ticad_model::Point::new(x, 0), None, None, None),
+            )
+        };
+
+        let found = [
+            make("clearance", "r", vec![t0, t1], 0),
+            make("clearance", "r", vec![t0, t2], 1),
+            make("track_width", "w", vec![t0], 2),
+            make("track_width", "w", vec![t0], 3),
+        ];
+        let refs: Vec<&pipeline::drc::Found> = found.iter().collect();
+        let first = super::filter_first_found(refs);
+        assert_eq!(first.len(), 2);
+        assert_eq!(first[0].kind, "clearance");
+        assert_eq!(first[0].pos, ticad_model::Point::new(0, 0));
+        assert_eq!(first[1].kind, "track_width");
+        assert_eq!(first[1].pos, ticad_model::Point::new(2, 0));
     }
 }

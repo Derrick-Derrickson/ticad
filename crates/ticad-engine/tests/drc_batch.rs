@@ -5,16 +5,15 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ticad_core::jobs::{JobClass, Jobs};
-use ticad_drc::batch::{parse_report_mode, run_batch, BatchOptions};
-use ticad_geom::par::{Cancelled, TaskCtx};
-use ticad_geom::CopperIndex;
 use ticad_core::ops::Op;
+use ticad_drc::batch::parse_report_mode;
 use ticad_engine::command::{Dispatch, Params};
 use ticad_engine::handle::EngineHandle;
 use ticad_engine::{Engine, Reply};
+use ticad_geom::par::TaskCtx;
 use ticad_model::Value;
 
 /// Board with:
@@ -99,6 +98,7 @@ impl Dispatch for Commands {
                 s.replace_board(board);
                 Reply::text(format!("rev {}", s.rev()))
             }
+            "last_drc_result" => Reply::text(format!("{:?}", engine.last_drc_result())),
             "gate" => {
                 let _ = self.gate.lock().unwrap().recv_timeout(Duration::from_secs(30));
                 Reply::text("open")
@@ -123,10 +123,12 @@ fn spawn_handle(name: &str, pcb: &str) -> (EngineHandle, std::sync::mpsc::Sender
     (EngineHandle::spawn(e), open, dir)
 }
 
-/// `TaskCtx` wrapper that delegates to `JobTasks` and pauses after the first task batch
-/// until `release` is set, so tests can deterministically observe mid-job progress and cancel.
+/// `TaskCtx` wrapper that delegates to `JobTasks` and, once `armed`, pauses after the first
+/// task batch until `release` is set, so tests can deterministically observe mid-job progress and
+/// cancel.
 struct PausingTaskCtx<T> {
     inner: T,
+    armed: Arc<AtomicBool>,
     paused_once: AtomicBool,
     in_pause: Arc<(Mutex<bool>, Condvar)>,
     release: Arc<(Mutex<bool>, Condvar)>,
@@ -147,7 +149,10 @@ impl<T: TaskCtx> TaskCtx for PausingTaskCtx<T> {
 
     fn run_tasks(&self, n: usize, f: &(dyn Fn(usize) + Sync)) {
         self.inner.run_tasks(n, f);
-        if n > 0 && !self.paused_once.swap(true, Ordering::SeqCst) {
+        if n > 0
+            && self.armed.load(Ordering::SeqCst)
+            && !self.paused_once.swap(true, Ordering::SeqCst)
+        {
             {
                 let (m, cv) = &*self.in_pause;
                 *m.lock().unwrap() = true;
@@ -169,61 +174,81 @@ fn req_rul_149_batch_drc_reports_progress_and_can_be_cancelled() {
     let path = dir.0.join("t.kicad_pcb");
     std::fs::write(&path, MULTI_VIOLATION_PCB).unwrap();
 
-    let mut e = Engine::new();
-    e.open(Path::new(&path)).unwrap();
-    // Run a first DRC to completion so previous results are cached.
-    let first_reply = e.drc_reply(None, 30);
-    assert!(!first_reply.is_error, "{}", first_reply.text);
-    let prev = e.last_drc_result().expect("previous DRC result cached");
-
-    // 1. Verify progress reporting and cancellation through the Jobs API.
-    let snap = e.snapshot().unwrap();
-    let idx = CopperIndex::build(&snap.board);
-    let jobs = Arc::new(Jobs::new(2));
+    let armed = Arc::new(AtomicBool::new(false));
     let in_pause = Arc::new((Mutex::new(false), Condvar::new()));
     let release = Arc::new((Mutex::new(false), Condvar::new()));
 
-    let snap_job = snap.clone();
-    let in_pause_job = in_pause.clone();
-    let release_job = release.clone();
-    let handle = jobs.spawn(JobClass::Foreground, "check.drc", move |ctx| {
-        let task_ctx = PausingTaskCtx {
-            inner: ctx.tasks(),
-            paused_once: AtomicBool::new(false),
-            in_pause: in_pause_job,
-            release: release_job,
-        };
-        run_batch(&snap_job.board, &idx, &BatchOptions::default(), None, None, &task_ctx)
-    });
+    let (_open, gate) = channel();
+    let mut e = Engine::new();
+    e.set_jobs(Arc::new(Jobs::new(2)));
+    e.set_dispatch(Arc::new(Commands { gate: Mutex::new(gate) }));
+    e.open(Path::new(&path)).unwrap();
+    {
+        let armed = armed.clone();
+        let in_pause = in_pause.clone();
+        let release = release.clone();
+        e.set_drc_task_wrap(move |inner| {
+            Box::new(PausingTaskCtx {
+                inner,
+                armed: armed.clone(),
+                paused_once: AtomicBool::new(false),
+                in_pause: in_pause.clone(),
+                release: release.clone(),
+            })
+        });
+    }
+    let h = EngineHandle::spawn(e);
+
+    // Ensure `check.drc` takes the foreground job path rather than reusing the online stage.
+    let cfg = h.invoke_wait("disable_online_track_width", Params::new());
+    assert!(!cfg.is_error, "{}", cfg.text);
+
+    // Run a first DRC to completion so previous results are cached on the engine.
+    let first_reply = h.invoke_wait("check.drc", Params::new());
+    assert!(!first_reply.is_error, "{}", first_reply.text);
+    let prev = h.invoke_wait("last_drc_result", Params::new());
+    assert!(!prev.is_error && prev.text.starts_with("Some("), "{}", prev.text);
+
+    // Arm the task gate and start a second `check.drc` through EngineHandle.
+    armed.store(true, Ordering::SeqCst);
+    let check = h.invoke("check.drc", Params::new());
 
     // Wait until the first task batch has completed and the job is paused mid-run.
+    let deadline = Instant::now() + Duration::from_secs(10);
     {
         let (m, cv) = &*in_pause;
         let mut paused = m.lock().unwrap();
         while !*paused {
-            paused = cv.wait_timeout(paused, Duration::from_secs(5)).unwrap().0;
-            assert!(*paused || true);
+            let rem = deadline.saturating_duration_since(Instant::now());
+            assert!(!rem.is_zero(), "timed out waiting for check.drc to pause after first task");
+            paused = cv.wait_timeout(paused, rem).unwrap().0;
         }
     }
 
-    let live = jobs.list();
+    let live = h.jobs().list();
     let job = live.iter().find(|j| j.key == "check.drc").expect("foreground check.drc job listed");
     assert_eq!(job.class, JobClass::Foreground);
     let (done, total) = job.progress.expect("progress reported by tasks done");
     assert!(done > 0 && total >= done, "unexpected progress ({done}, {total})");
 
-    // Cancel the job and release the pause; it must stop with Err(Cancelled) within one task.
-    assert!(jobs.cancel("check.drc"));
+    // Cancel the job through the jobs API and release the pause; reply must report cancellation.
+    assert!(h.jobs().cancel("check.drc"));
     {
         let (m, cv) = &*release;
         *m.lock().unwrap() = true;
         cv.notify_all();
     }
-    let res = handle.recv().unwrap().unwrap();
-    assert!(matches!(res, Err(Cancelled)), "cancelled batch DRC must return Err(Cancelled)");
+    let reply = check.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(reply.is_error, "cancelled check.drc must return error reply: {}", reply.text);
+    assert!(
+        reply.text.contains("cancelled"),
+        "cancelled check.drc reply must mention cancellation: {}",
+        reply.text
+    );
 
-    // Previous cached DRC results on the engine must still be intact.
-    assert_eq!(e.last_drc_result(), Some(prev));
+    // Previous cached DRC results on the engine must still match the earlier run.
+    let after = h.invoke_wait("last_drc_result", Params::new());
+    assert_eq!(after.text, prev.text);
 }
 
 // req: REQ_RUL_152

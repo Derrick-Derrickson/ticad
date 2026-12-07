@@ -16,7 +16,7 @@ pub use ticad_rules::Resolver;
 pub use checks::silk;
 pub mod violation;
 
-pub use batch::{apply_report_mode, parse_report_mode, run_batch, BatchOptions, ReportMode};
+pub use batch::{parse_report_mode, ReportMode};
 pub use checks::clearance::{
     copper_clearance, copper_clearance_gpu, copper_clearance_gpu_caps, copper_clearance_in,
     copper_clearance_with_tile,
