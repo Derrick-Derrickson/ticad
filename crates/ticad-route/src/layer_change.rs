@@ -153,14 +153,24 @@ pub(crate) fn nearest_legal_via_point(
 ) -> Point {
     let head = route.head;
     let holes = ticad_drc::holes(b);
-    let mut best: Option<(i128, Point)> = None;
-    let consider = |best: &mut Option<(i128, Point)>, p: Point| {
+    let mut best_reachable: Option<(i128, Point)> = None;
+    let mut best_any: Option<(i128, Point)> = None;
+    let update_best = |best: &mut Option<(i128, Point)>, d2: i128, p: Point| {
+        if best.is_none_or(|(bd2, _)| d2 < bd2) {
+            *best = Some((d2, p));
+        }
+    };
+    let consider = |best_reachable: &mut Option<(i128, Point)>,
+                    best_any: &mut Option<(i128, Point)>,
+                    p: Point,
+                    check_track: bool| {
         if via_legal_at(route, b, idx, &holes, p, pad, via_layers) {
             let dx = (p.x - head.x) as i128;
             let dy = (p.y - head.y) as i128;
             let d2 = dx * dx + dy * dy;
-            if best.is_none_or(|(bd2, _)| d2 < bd2) {
-                *best = Some((d2, p));
+            update_best(best_any, d2, p);
+            if !check_track || route.check_segment(b, idx, head, p).is_ok() {
+                update_best(best_reachable, d2, p);
             }
         }
     };
@@ -174,7 +184,7 @@ pub(crate) fn nearest_legal_via_point(
                 head.x + (st.x - head.x) * s / STEPS,
                 head.y + (st.y - head.y) * s / STEPS,
             );
-            consider(&mut best, p);
+            consider(&mut best_reachable, &mut best_any, p, false);
         }
     }
 
@@ -184,7 +194,7 @@ pub(crate) fn nearest_legal_via_point(
         5_000_000,
     ];
     for &r in &RADII {
-        if let Some((bd2, _)) = best
+        if let Some((bd2, _)) = best_reachable
             && (r as i128) * (r as i128) >= bd2
         {
             break;
@@ -195,9 +205,9 @@ pub(crate) fn nearest_legal_via_point(
                 head.x + (r as f64 * ang.cos()).round() as i64,
                 head.y + (r as f64 * ang.sin()).round() as i64,
             );
-            consider(&mut best, p);
+            consider(&mut best_reachable, &mut best_any, p, true);
         }
     }
 
-    best.map_or(head, |(_, p)| p)
+    best_reachable.or(best_any).map_or(head, |(_, p)| p)
 }
