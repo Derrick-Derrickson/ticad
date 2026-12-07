@@ -427,11 +427,31 @@ impl Engine {
         self.install(s)?;
         // Snapshot existing violations (skipped on very large boards, where it is slow).
         let ix = self.item_index()?;
-        let idx = ix.copper();
-        if idx.items.len() <= 20_000 {
-            let b = &self.session.as_ref().unwrap().board;
-            let v = install_carrying_uuids(&jobs, || ticad_drc::run_with(b, idx, &ticad_drc::DrcOptions::default(), None));
-            self.drc_baseline = Some(v.iter().map(ticad_drc::Violation::key).collect());
+        if ix.copper().items.len() <= 20_000 {
+            let snap = self.s()?.snapshot();
+            let board_path = path.to_path_buf();
+            let handle = jobs.spawn(ticad_core::jobs::JobClass::Foreground, "drc.baseline", move |_ctx| {
+                let b = &snap.board;
+                let lib_cmp = ticad_drc::DrcConfig::from_board(b)
+                    .is_enabled("lib_footprint_mismatch", ticad_drc::DrcMode::Batch)
+                    .then(|| {
+                        let libs = crate::structure::FootprintLibs::new(&[], Some(&board_path));
+                        crate::library_compare::compare_board(b, &libs)
+                    });
+                let v = ticad_drc::run_with_library(
+                    b,
+                    ix.copper(),
+                    &ticad_drc::DrcOptions::default(),
+                    None,
+                    lib_cmp.as_ref(),
+                );
+                v.iter().map(ticad_drc::Violation::key).collect::<std::collections::HashSet<_>>()
+            });
+            let baseline = match handle.recv() {
+                Some(Ok(keys)) => keys,
+                Some(Err(_)) | None => return err("the DRC baseline check failed"),
+            };
+            self.drc_baseline = Some(baseline);
         }
         let mut notes = self.s()?.notes.clone();
         if let Some(n) = journal_note {
@@ -1492,33 +1512,6 @@ impl Engine {
         Ok(o)
     }
 
-    /// Footprints whose library (or whose footprint in its library) cannot be found, as one
-    /// line per library; empty when all are found.
-    pub fn library_issues(&self) -> String {
-        let Ok(s) = self.s() else { return String::new() };
-        let libs = crate::structure::FootprintLibs::new(&[], s.path.as_deref());
-        let mut missing: std::collections::BTreeMap<String, Vec<String>> = Default::default();
-        let mut checked: std::collections::HashMap<&str, bool> = Default::default();
-        for f in &s.board.footprints {
-            if f.lib_id.is_empty() || !f.lib_id.contains(':') {
-                continue;
-            }
-            let ok = *checked.entry(f.lib_id.as_str()).or_insert_with(|| libs.find(&f.lib_id).is_ok());
-            if !ok {
-                missing.entry(f.lib_id.clone()).or_default().push(f.reference.clone());
-            }
-        }
-        if missing.is_empty() {
-            return String::new();
-        }
-        let n: usize = missing.values().map(Vec::len).sum();
-        let mut o = format!("lib_footprint_issues: {n} footprint(s) whose library footprint is not found (add a project fp-lib-table, or put the .pretty folders next to the board):\n");
-        for (lib, refs) in missing.iter().take(20) {
-            o.push_str(&format!("  {lib}: {}\n", refs.iter().take(12).cloned().collect::<Vec<_>>().join(" ")));
-        }
-        o
-    }
-
     /// The project config and where it came from (None = defaults).
     pub fn project_config(&self) -> R<(ticad_fab::outputs::Config, Option<std::path::PathBuf>)> {
         let path = match &self.config_path {
@@ -2277,7 +2270,7 @@ impl Engine {
     }
 
     /// The reply text of a check of `snap` that found `out` in `dt`.
-    fn drc_report(&mut self, snap: &Arc<ticad_core::Snapshot>, _region: Option<Rect>, limit: usize, out: Arc<pipeline::drc::DrcOut>, note: String, dt: std::time::Duration) -> R<String> {
+    fn drc_report(&mut self, snap: &Arc<ticad_core::Snapshot>, region: Option<Rect>, limit: usize, out: Arc<pipeline::drc::DrcOut>, note: String, dt: std::time::Duration) -> R<String> {
         let prof = std::env::var_os("TICAD_PROF_DRC").is_some();
         if prof {
             eprintln!("drc: check {dt:?}");
@@ -2300,7 +2293,21 @@ impl Engine {
         // A check of an older snapshot says which revision it checked.
         let cur = self.s()?.rev();
         let moved = if cur != snap.rev { format!(" (for revision {}; the board is at revision {cur} now)", snap.rev) } else { String::new() };
-        let mut o = format!("DRC {} violations in {:.0?}{moved}: {:?}{split}{note}\n", v.len(), dt, counts);
+        // Footprints whose library cannot be found or parsed (KiCad's lib_footprint_issues),
+        // listed apart: the result depends on this machine's library tables.
+        let lib_note = if region.is_none()
+            && ticad_drc::DrcConfig::from_board(&snap.board)
+                .is_enabled("lib_footprint_issues", ticad_drc::DrcMode::Batch)
+            && !ticad_drc::config::is_ignored(&snap.board, "lib_footprint_issues")
+        {
+            out.library
+                .as_ref()
+                .map(|cmp| format_library_issues(&snap.board, cmp))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let mut o = format!("DRC {} violations in {:.0?}{moved}: {:?}{split}{note}\n{lib_note}", v.len(), dt, counts);
         let cur_custom_rule_severities = if v.iter().any(|x| x.severity == ticad_drc::Severity::Warning && !x.rule.is_empty()) {
             parse_custom_rule_severities(&snap.board.custom_rules)
         } else {
@@ -2368,7 +2375,7 @@ impl Engine {
             _ => None,
         };
         // A GPU copper search is not reused: its note depends on the device.
-        if incremental && !gpu_mode && same_enables {
+        if incremental && !gpu_mode && same_enables && !pipeline::drc::needs_library(&snap.board, region) {
             // The same note an incremental run from the cache would give (the reply is frozen).
             let note = from
                 .as_ref()
@@ -3525,6 +3532,51 @@ fn fill_ops(b: &Board, stale: &std::collections::BTreeSet<String>, only_stale: b
         .collect();
     let msg = format!("filled {} zone-layers ({} polygons, {} zones changed) in {:.0?}", st.zones, st.polygons, ops.len(), t.elapsed());
     (ops, msg)
+}
+
+fn format_library_issues(board: &Board, cmp: &ticad_drc::checks::library::LibraryComparison) -> String {
+    use ticad_drc::checks::library::LibraryFootprintStatus;
+
+    let mut missing: std::collections::BTreeMap<&str, Vec<&str>> = Default::default();
+    let mut unreadable: std::collections::BTreeMap<(&str, &str), Vec<&str>> = Default::default();
+    for (fp, status) in board.footprints.iter().zip(cmp.statuses.iter()) {
+        match status {
+            LibraryFootprintStatus::Missing => {
+                missing.entry(fp.lib_id.as_str()).or_default().push(fp.reference.as_str());
+            }
+            LibraryFootprintStatus::Unreadable(reason) => {
+                unreadable
+                    .entry((fp.lib_id.as_str(), reason.as_str()))
+                    .or_default()
+                    .push(fp.reference.as_str());
+            }
+            LibraryFootprintStatus::Match | LibraryFootprintStatus::Mismatch(_) => {}
+        }
+    }
+    let mut o = String::new();
+    if !missing.is_empty() {
+        let n: usize = missing.values().map(Vec::len).sum();
+        let _ = writeln!(
+            o,
+            "lib_footprint_issues: {n} footprint(s) whose library footprint is not found (add a project fp-lib-table, or put the .pretty folders next to the board):"
+        );
+        for (lib, refs) in missing.iter().take(20) {
+            let joined = refs.iter().take(12).copied().collect::<Vec<_>>().join(" ");
+            let _ = writeln!(o, "  {lib}: {joined}");
+        }
+    }
+    if !unreadable.is_empty() {
+        let n: usize = unreadable.values().map(Vec::len).sum();
+        let _ = writeln!(
+            o,
+            "lib_footprint_issues: {n} footprint(s) whose library footprint could not be parsed:"
+        );
+        for ((lib, reason), refs) in unreadable.iter().take(20) {
+            let joined = refs.iter().take(12).copied().collect::<Vec<_>>().join(" ");
+            let _ = writeln!(o, "  {lib} ({reason}): {joined}");
+        }
+    }
+    o
 }
 
 fn parse_custom_rule_severities(custom_rules: &str) -> std::collections::BTreeMap<String, ticad_drc::Severity> {

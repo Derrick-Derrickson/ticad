@@ -85,12 +85,14 @@ pub(crate) struct DrcOut {
     pub(crate) local: Vec<Found>,
     /// Every violation: `local` plus the whole-board checks.
     pub(crate) all: Vec<Found>,
+    /// Library comparison results when computed on the worker.
+    pub(crate) library: Option<ticad_drc::checks::library::LibraryComparison>,
 }
 
 #[cfg(test)]
 impl DrcOut {
     pub(crate) fn for_test(rev: u64, all: Vec<Found>) -> Self {
-        Self { rev, epoch: 0, mode: ticad_drc::DrcMode::Batch, local: Vec::new(), all }
+        Self { rev, epoch: 0, mode: ticad_drc::DrcMode::Batch, local: Vec::new(), all, library: None }
     }
 }
 
@@ -301,7 +303,7 @@ pub(crate) fn finish(
     all.extend(global_checks(b, idx, conn, mode, region, library).into_iter().map(|v| Found::new(b, bbox, v)));
     sort_stable(&mut local);
     sort_stable(&mut all);
-    Some(DrcOut { rev, epoch, mode, local, all })
+    Some(DrcOut { rev, epoch, mode, local, all, library: library.cloned() })
 }
 
 /// The stable listing order: by [`Found::key`], then by position.
@@ -377,7 +379,7 @@ fn global_checks(
         let drc_ctx = ticad_drc::check::Ctx::new(b, idx, &opts).with_library(Some(cmp));
         let reg = ticad_drc::check::Registry::default_checks();
         for check in reg.checks() {
-            if matches!(check.id(), "lib_footprint_mismatch" | "lib_footprint_issues")
+            if check.id() == "lib_footprint_mismatch"
                 && cfg.is_enabled(check.id(), mode)
                 && check.enabled(&drc_ctx)
             {
@@ -411,6 +413,16 @@ pub(crate) fn merge_rects(mut rs: Vec<Rect>, max: usize) -> Vec<Rect> {
         rs = vec![u];
     }
     rs
+}
+
+/// Returns whether batch DRC on `b` in `region` needs library footprint comparison.
+pub(crate) fn needs_library(b: &Board, region: Option<Rect>) -> bool {
+    let mode = ticad_drc::DrcMode::Batch;
+    let cfg = ticad_drc::DrcConfig::from_board(b);
+    cfg.is_enabled("lib_footprint_mismatch", mode)
+        || (region.is_none()
+            && cfg.is_enabled("lib_footprint_issues", mode)
+            && !ticad_drc::config::is_ignored(b, "lib_footprint_issues"))
 }
 
 /// A foreground check, prepared on the engine's thread: everything it reads is captured here, so
@@ -464,13 +476,10 @@ impl Check {
             let g: BTreeSet<String> = ticad_drc::copper_clearance_gpu(b, idx, bp, &opts).into_iter().map(|v| Found::new(b, &bbox, v).key()).collect();
             note = format!(" | gpu differential: {} cpu-only, {} gpu-only", cpu.difference(&g).count(), g.difference(&cpu).count());
         }
-        let cfg = ticad_drc::DrcConfig::from_board(b);
-        let lib_cmp = (cfg.is_enabled("lib_footprint_mismatch", mode)
-            || cfg.is_enabled("lib_footprint_issues", mode))
-            .then(|| {
-                let libs = crate::structure::FootprintLibs::new(&[], self.board_path.as_deref());
-                crate::library_compare::compare_board(b, &libs)
-            });
+        let lib_cmp = needs_library(b, self.region).then(|| {
+            let libs = crate::structure::FootprintLibs::new(&[], self.board_path.as_deref());
+            crate::library_compare::compare_board(b, &libs)
+        });
         let out = Arc::new(finish(
             b,
             idx,
