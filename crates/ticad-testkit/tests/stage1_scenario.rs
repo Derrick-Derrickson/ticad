@@ -353,6 +353,36 @@ impl Drop for ScratchDir {
     }
 }
 
+/// Validate and normalize the UTC ISO-8601 timestamp prefix (`[YYYY-MM-DDTHH:MM:SS.mmmZ]`)
+/// on ECO log entry headers so legs run at different wall-clock times can be compared byte for byte.
+fn normalize_eco_log(bytes: &[u8]) -> Vec<u8> {
+    let text = std::str::from_utf8(bytes).expect("ECO log is valid UTF-8");
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        if let Some(rest) = line.strip_prefix('[')
+            && let Some((ts, after)) = rest.split_once(']')
+            && after.starts_with(" ")
+        {
+            let b = ts.as_bytes();
+            let valid_iso = b.len() == 24
+                && b[4] == b'-'
+                && b[7] == b'-'
+                && b[10] == b'T'
+                && b[13] == b':'
+                && b[16] == b':'
+                && b[19] == b'.'
+                && b[23] == b'Z'
+                && b.iter().enumerate().all(|(i, c)| matches!(i, 4 | 7 | 10 | 13 | 16 | 19 | 23) || c.is_ascii_digit());
+            assert!(valid_iso, "ECO log header has malformed timestamp: {ts:?}");
+            out.push_str("[<TIMESTAMP>]");
+            out.push_str(after);
+            continue;
+        }
+        out.push_str(line);
+    }
+    out.into_bytes()
+}
+
 /// Every file under `dir`, by path relative to it.
 fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
@@ -430,7 +460,16 @@ fn stage1_scenario_three_front_ends_give_identical_board_and_outputs() {
     for (name, files) in &runs[1..] {
         let keys: Vec<&String> = first.keys().chain(files.keys()).collect();
         for key in keys {
-            assert!(first.get(key) == files.get(key), "{name} differs from {first_name} in {key}");
+            let equal = if key.ends_with(".ticad.eco.log") {
+                match (first.get(key), files.get(key)) {
+                    (Some(a), Some(b)) => normalize_eco_log(a) == normalize_eco_log(b),
+                    (None, None) => true,
+                    _ => false,
+                }
+            } else {
+                first.get(key) == files.get(key)
+            };
+            assert!(equal, "{name} differs from {first_name} in {key}");
         }
     }
 }
