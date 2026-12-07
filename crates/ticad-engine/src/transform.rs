@@ -412,26 +412,30 @@ fn rotate_zone_about(z: &mut Zone, pivot: Point, deg: f64) {
     }
 }
 
+pub(crate) fn translate_footprint(f: &ticad_model::footprint::Footprint, delta: Point) -> Op {
+    // Moved by UUID with a whole-footprint replace, not Op::PlaceFootprint (which looks
+    // up by reference and would hit only the first footprint when several share a ref,
+    // such as REF** mounting holes or unannotated parts).
+    let mut f = f.clone();
+    f.pos = f.pos + delta;
+    for p in &mut f.pads {
+        p.pos = p.pos + delta;
+        if let PadShape::Custom { prims, .. } = &mut p.shape {
+            for g in prims {
+                translate_graphic(g, delta);
+            }
+        }
+    }
+    for g in &mut f.graphics {
+        translate_graphic(g, delta);
+    }
+    Op::Replace(Item::Footprint(f))
+}
+
 pub(crate) fn move_one(b: &Board, kind: ItemKind, uuid: &str, delta: Point) -> Op {
     match kind {
         ItemKind::Footprint => {
-            // Moved by UUID with a whole-footprint replace, not Op::PlaceFootprint (which looks
-            // up by reference and would hit only the first footprint when several share a ref,
-            // such as REF** mounting holes or unannotated parts).
-            let mut f = b.footprints[b.footprints.by_uuid(uuid).unwrap()].clone();
-            f.pos = f.pos + delta;
-            for p in &mut f.pads {
-                p.pos = p.pos + delta;
-                if let PadShape::Custom { prims, .. } = &mut p.shape {
-                    for g in prims {
-                        translate_graphic(g, delta);
-                    }
-                }
-            }
-            for g in &mut f.graphics {
-                translate_graphic(g, delta);
-            }
-            Op::Replace(Item::Footprint(f))
+            translate_footprint(&b.footprints[b.footprints.by_uuid(uuid).unwrap()], delta)
         }
         ItemKind::Track => {
             let mut t = b.tracks[b.tracks.by_uuid(uuid).unwrap()].clone();
