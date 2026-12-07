@@ -3,12 +3,12 @@
 //! Each generator delegates directly to the stage 1 writers so output bytes and file ordering
 //! remain byte-for-byte identical.
 
-use crate::compose::LayerComposition;
+pub use crate::gerber::GerberGenerator;
 use crate::framework::{Generator, OutputSink, Registry, Schema, SettingKind, Settings, Snapshot};
 use crate::origin::{resolve_drill_origin, resolve_placement_origin, OutputOrigin};
 use crate::outputs::{render_output_with_settings, OutputSpec};
 use crate::variant::{add_variant_settings, components_for_output, NotFittedMode};
-use crate::{excellon_with_origin, layers_gerber, position_csv_for_components, work_items};
+use crate::{excellon_with_origin, position_csv_for_components};
 use serde::Deserialize;
 use ticad_geom::par::{par_items, NoCtx};
 
@@ -19,55 +19,6 @@ pub fn register_defaults(registry: &mut Registry) {
     registry.register(PositionGenerator);
     registry.register(BomGenerator);
     registry.register(PlacementGenerator);
-}
-
-/// Gerber X2 (RS-274X) generator for copper, mask, silkscreen, paste, and Edge.Cuts layers.
-pub struct GerberGenerator;
-
-impl Generator for GerberGenerator {
-    fn id(&self) -> &'static str {
-        "gerber"
-    }
-
-    fn settings(&self) -> Schema {
-        Schema::new()
-            .field("layers", SettingKind::TextList, "Optional list of layer file stems to emit")
-            .field(
-                "files",
-                SettingKind::Any,
-                "Optional per-file layer composition (list of {name, layers} or map of stem -> layers)",
-            )
-            .field(
-                "add_to_all",
-                SettingKind::TextList,
-                "Optional list of layers added to every output file",
-            )
-            .field("name", SettingKind::Text, "Optional output label")
-    }
-
-    fn generate(
-        &self,
-        snapshot: &Snapshot,
-        settings: &Settings,
-        sink: &mut OutputSink,
-    ) -> Result<(), String> {
-        let b = &snapshot.board;
-        let name = &snapshot.name;
-        let comp = LayerComposition::from_settings(b, settings)?.compose();
-
-        let work = work_items(b);
-        let rendered: Vec<(String, String)> = par_items(&comp, &NoCtx, |_, f, _| {
-            let file = format!("{name}-{}.gbr", f.stem);
-            let text = layers_gerber(b, &work, &f.layers, name);
-            (file, text)
-        })
-        .expect("no cancellation");
-
-        for (file, text) in rendered {
-            sink.push_text(file, text);
-        }
-        Ok(())
-    }
 }
 
 /// Excellon drill file generator (PTH and NPTH).

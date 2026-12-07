@@ -1,0 +1,74 @@
+//! Extended Gerber (RS-274X / X2) fabrication output generator (ARCH_OUT_002).
+
+pub mod settings;
+pub mod writer;
+
+pub use settings::{gerber_schema, GerberNaming, GerberSettings, GerberUnits};
+pub use writer::{gerber_layer, gerber_layers};
+
+use crate::compose::{FileLayers, LayerComposition};
+use crate::framework::{Generator, OutputSink, Schema, Settings, Snapshot};
+use ticad_geom::par::{par_items, NoCtx};
+use ticad_model::LayerId;
+use writer::{layers_gerber, work_items};
+
+const DOC_LAYERS: [(LayerId, &str); 5] = [
+    (LayerId::F_FAB, "F_Fab"),
+    (LayerId::B_FAB, "B_Fab"),
+    (LayerId::F_CRTYD, "F_CrtYd"),
+    (LayerId::B_CRTYD, "B_CrtYd"),
+    (LayerId::DWGS_USER, "Dwgs_User"),
+];
+
+/// Gerber X2 (RS-274X) generator for copper, mask, silkscreen, paste, outline, and documentation
+/// layers, writing zone fills as regions (REQ_OUT_001, REQ_OUT_008).
+pub struct GerberGenerator;
+
+impl Generator for GerberGenerator {
+    fn id(&self) -> &'static str {
+        "gerber"
+    }
+
+    fn settings(&self) -> Schema {
+        gerber_schema()
+    }
+
+    fn generate(
+        &self,
+        snapshot: &Snapshot,
+        settings: &Settings,
+        sink: &mut OutputSink,
+    ) -> Result<(), String> {
+        let b = &snapshot.board;
+        let name = &snapshot.name;
+        let parsed = GerberSettings::from_settings(settings)?;
+        let mut layer_comp = LayerComposition::from_settings(b, settings)?;
+        if parsed.documentation && parsed.files.is_none() {
+            for (l, stem) in DOC_LAYERS {
+                if let Some(allowed) = &parsed.layers
+                    && !allowed.iter().any(|s| s == stem)
+                {
+                    continue;
+                }
+                layer_comp.files.push(FileLayers {
+                    stem: stem.to_string(),
+                    layers: vec![l],
+                });
+            }
+        }
+        let comp = layer_comp.compose();
+
+        let work = work_items(b);
+        let rendered: Vec<(String, String)> = par_items(&comp, &NoCtx, |_, f, _| {
+            let file = format!("{name}-{}.gbr", f.stem);
+            let text = layers_gerber(b, &work, &f.layers, name);
+            (file, text)
+        })
+        .expect("no cancellation");
+
+        for (file, text) in rendered {
+            sink.push_text(file, text);
+        }
+        Ok(())
+    }
+}

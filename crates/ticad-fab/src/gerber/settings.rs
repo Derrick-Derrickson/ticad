@@ -1,0 +1,138 @@
+//! Gerber output settings (ARCH_OUT_002).
+//!
+//! Holds one field per Gerber option so later tasks (X2/net attributes, units/precision,
+//! aperture macros, file naming, mask/legend/via/hole options) plug directly into this struct.
+
+use crate::compose::parse_layer;
+use crate::framework::{Schema, SettingKind, Settings};
+use ticad_model::LayerId;
+
+/// Coordinate units for Gerber output (T2.562).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum GerberUnits {
+    #[default]
+    Mm,
+    Inch,
+}
+
+/// Output file naming convention (T2.563).
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub enum GerberNaming {
+    #[default]
+    Standard,
+    Protel,
+    Pattern(String),
+}
+
+/// Complete settings for the [`super::GerberGenerator`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct GerberSettings {
+    /// Optional list of layer file stems to emit.
+    pub layers: Option<Vec<String>>,
+    /// Optional per-file layer composition (`files` setting).
+    pub files: Option<toml::Value>,
+    /// Optional list of layers added to every output file.
+    pub add_to_all: Vec<LayerId>,
+    /// Optional output label.
+    pub name: Option<String>,
+    /// Whether to include documentation layers (`F.Fab`, `B.Fab`, `F.CrtYd`, `B.CrtYd`, `Dwgs.User`).
+    pub documentation: bool,
+    /// Whether to write X2 file and aperture attributes (T2.559).
+    pub x2: bool,
+    /// Whether to write net, pin, and component object attributes on copper layers (T2.559).
+    pub net_attributes: bool,
+    /// Coordinate units: millimetre or inch (T2.562).
+    pub units: GerberUnits,
+    /// Integer digits in coordinate format (T2.562).
+    pub integer_digits: u8,
+    /// Decimal digits in coordinate format (T2.562).
+    pub decimal_digits: u8,
+    /// Whether to use aperture macros for rounded/rotated/custom pads (T2.562).
+    pub aperture_macros: bool,
+    /// File naming convention (T2.563).
+    pub naming: GerberNaming,
+    /// Whether to subtract solder mask openings from legend layers (T2.564).
+    pub subtract_mask_from_legend: bool,
+    /// Whether to include vias on plotted layers (T2.564).
+    pub include_vias: bool,
+    /// Whether to include non-plated through-holes on plotted layers (T2.564).
+    pub include_npth: bool,
+    /// Optional override for via tenting on mask layers (T2.564).
+    pub tent_vias: Option<bool>,
+}
+
+impl Default for GerberSettings {
+    fn default() -> Self {
+        Self {
+            layers: None,
+            files: None,
+            add_to_all: Vec::new(),
+            name: None,
+            documentation: false,
+            x2: true,
+            net_attributes: false,
+            units: GerberUnits::Mm,
+            integer_digits: 4,
+            decimal_digits: 6,
+            aperture_macros: true,
+            naming: GerberNaming::Standard,
+            subtract_mask_from_legend: false,
+            include_vias: true,
+            include_npth: true,
+            tent_vias: None,
+        }
+    }
+}
+
+impl GerberSettings {
+    /// Parse [`GerberSettings`] from validated framework [`Settings`].
+    pub fn from_settings(settings: &Settings) -> Result<Self, String> {
+        let mut out = Self::default();
+        if let Some(layers) = settings.get_str_list("layers") {
+            out.layers = Some(layers.into_iter().map(str::to_string).collect());
+        }
+        if let Some(files) = settings.get("files") {
+            out.files = Some(files.clone());
+        }
+        if let Some(val) = settings.get("add_to_all") {
+            let arr = val
+                .as_array()
+                .ok_or_else(|| "setting `add_to_all` expects an array of layer names".to_string())?;
+            for item in arr {
+                let s = item
+                    .as_str()
+                    .ok_or_else(|| "setting `add_to_all` expects string layer names".to_string())?;
+                out.add_to_all.push(parse_layer(s)?);
+            }
+        }
+        if let Some(name) = settings.get_str("name") {
+            out.name = Some(name.to_string());
+        }
+        if let Some(doc) = settings.get_bool("documentation") {
+            out.documentation = doc;
+        }
+        Ok(out)
+    }
+}
+
+/// Framework settings schema for [`super::GerberGenerator`].
+pub fn gerber_schema() -> Schema {
+    Schema::new()
+        .field("layers", SettingKind::TextList, "Optional list of layer file stems to emit")
+        .field(
+            "files",
+            SettingKind::Any,
+            "Optional per-file layer composition (list of {name, layers} or map of stem -> layers)",
+        )
+        .field(
+            "add_to_all",
+            SettingKind::TextList,
+            "Optional list of layers added to every output file",
+        )
+        .field(
+            "documentation",
+            SettingKind::Bool,
+            "Include documentation layers (F.Fab, B.Fab, F.CrtYd, B.CrtYd, Dwgs.User)",
+        )
+        .field("name", SettingKind::Text, "Optional output label")
+}
