@@ -122,6 +122,7 @@ const CASES: &[Case] = &[
     Case { id: "distribute.horizontal", setup: &["object.add footprint Reference=AL_A", "object.add footprint Reference=AL_B", "object.add footprint Reference=AL_C", "edit.move 10,10 items=AL_A", "edit.move 18,12 items=AL_B", "edit.move 40,14 items=AL_C"], line: "distribute.horizontal mode=centres items=AL_A,AL_B,AL_C", setup_may_refuse: false },
     Case { id: "distribute.vertical", setup: &["object.add footprint Reference=AL_A", "object.add footprint Reference=AL_B", "object.add footprint Reference=AL_C", "edit.move 10,10 items=AL_A", "edit.move 12,18 items=AL_B", "edit.move 14,40 items=AL_C"], line: "distribute.vertical mode=gaps items=AL_A,AL_B,AL_C", setup_may_refuse: false },
     Case { id: "component.absorb", setup: &[], line: "component.absorb {R0} {G0}", setup_may_refuse: false },
+    Case { id: "component.embed", setup: &["stack.set_copper_count 4", "object.set stack:In1.Cu cavity_height=1.5mm"], line: "component.embed {R0} In1.Cu up", setup_may_refuse: false },
     Case { id: "component.explode", setup: &["object.add footprint Reference=EXP1", "component.absorb EXP1 {G0}"], line: "component.explode EXP1", setup_may_refuse: false },
     Case { id: "component.swap", setup: &["object.add footprint Reference=SWAP_B"], line: "component.swap {R0} SWAP_B", setup_may_refuse: false },
     Case { id: "dimension.centre_mark", setup: &[], line: "dimension.centre_mark {R0}.1", setup_may_refuse: false },

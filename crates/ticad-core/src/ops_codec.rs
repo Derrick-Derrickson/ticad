@@ -2930,6 +2930,7 @@ impl Codec for StackLayer {
         self.sublayers.encode(enc);
         self.weight.encode(enc);
         self.roughness.encode(enc);
+        self.cavity_height.encode(enc);
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
         Ok(StackLayer {
@@ -2941,6 +2942,7 @@ impl Codec for StackLayer {
             sublayers: Vec::decode(dec)?,
             weight: Option::decode(dec)?,
             roughness: Roughness::decode(dec)?,
+            cavity_height: Option::decode(dec)?,
         })
     }
 }

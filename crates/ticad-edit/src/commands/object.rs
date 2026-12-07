@@ -118,7 +118,7 @@ pub(crate) fn kind_props(kind: ItemKind) -> Vec<PropInfo> {
 }
 
 /// The properties of one stack layer, reached as `object.set stack:<layer> name=value`.
-const LAYER_SETTINGS: [(&str, ValueType); 7] = [
+const LAYER_SETTINGS: [(&str, ValueType); 8] = [
     ("weight", ValueType::OptFloat),
     ("roughness_model", ValueType::Str),
     ("roughness", ValueType::Float),
@@ -126,6 +126,7 @@ const LAYER_SETTINGS: [(&str, ValueType); 7] = [
     ("color", ValueType::Str),
     ("epsilon_r", ValueType::OptFloat),
     ("loss_tangent", ValueType::OptFloat),
+    ("cavity_height", ValueType::OptLength),
 ];
 
 fn layer_setting_type(name: &str) -> Option<ValueType> {
@@ -142,6 +143,7 @@ fn layer_get(l: &StackLayer, name: &str) -> Option<Value> {
         "color" => Value::Str(l.slab.color.clone()),
         "epsilon_r" => Value::OptFloat(l.slab.epsilon_r),
         "loss_tangent" => Value::OptFloat(l.slab.loss_tangent),
+        "cavity_height" => Value::OptLength(l.cavity_height),
         _ => return None,
     })
 }
@@ -174,6 +176,12 @@ fn layer_set(l: &mut StackLayer, name: &str, v: Value) -> Result<(), String> {
         ("color", Value::Str(c)) => l.slab.color = c,
         ("epsilon_r", Value::OptFloat(x)) => l.slab.epsilon_r = x,
         ("loss_tangent", Value::OptFloat(x)) => l.slab.loss_tangent = x,
+        ("cavity_height", Value::OptLength(c)) => {
+            if c.is_some_and(|x| x <= 0) {
+                return Err(bad("the cavity height must be positive"));
+            }
+            l.cavity_height = c;
+        }
         _ => return Err(bad("unknown property")),
     }
     Ok(())
@@ -771,7 +779,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     r.register(s, Box::new(|e, p| done(add(e, p.str("kind").unwrap_or(""), p.str("props").unwrap_or("")))))?;
 
     let mut s = CommandSpec::new("object.set", "Set properties of an object");
-    s.description = "Set one or more properties of an object, of the design settings with the target design, or of a stack layer with the target stack:<layer> (weight, roughness_model, roughness, thickness, color, epsilon_r, loss_tangent).".into();
+    s.description = "Set one or more properties of an object, of the design settings with the target design, or of a stack layer with the target stack:<layer> (weight, roughness_model, roughness, thickness, color, epsilon_r, loss_tangent, cavity_height).".into();
     s.menu = Some("Edit/Objects/Set properties".into());
     s.keywords = vec!["set".into(), "object".into(), "property".into(), "change".into()];
     s.example = Some("object.set U3.7 Number=A1 Size=0.5mm 0.6mm".into());

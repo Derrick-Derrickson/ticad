@@ -83,6 +83,7 @@ pub mod journal_writer;
 pub mod library_compare;
 pub mod outline;
 pub mod pipeline;
+pub mod place_region;
 pub mod room_move;
 pub mod setup;
 pub mod shape_boolean;
@@ -1321,7 +1322,8 @@ impl Engine {
         let f = b.footprint(reference).ok_or_else(|| EngineError(format!("no footprint {reference}")))?;
         let pos = Point::new(x.map_or(f.pos.x, mm_f64), y.map_or(f.pos.y, mm_f64));
         let angle = rot.unwrap_or(f.angle);
-        self.apply(vec![Op::PlaceFootprint { reference: reference.to_owned(), pos, angle }])?;
+        let op = place_region::region_place_op(b, reference, pos, angle)?;
+        self.apply(vec![op])?;
         // Report courtyard overlaps as a heads-up.
         let b = self.board()?;
         let me = b.footprint(reference).unwrap();
@@ -1342,6 +1344,12 @@ impl Engine {
             let _ = write!(s, " (courtyard open: {})", open.join(", "));
         }
         Ok(s)
+    }
+
+    /// Place a component on an internal copper layer inside a cavity of sufficient height with
+    /// `up` or `down` orientation (REQ_BRD_046).
+    pub fn embed_component(&mut self, target: &str, layer: &str, orientation: &str) -> R<String> {
+        place_region::embed_component(self, target, layer, orientation)
     }
 
     /// Placement quality: airwire length (pad-to-pad minimum spanning tree per net, ignoring

@@ -171,7 +171,54 @@ pub struct Footprint {
     pub uuid: String,
 }
 
+/// Orientation of an embedded component inside an internal-layer cavity (REQ_BRD_046).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EmbedOrientation {
+    Up,
+    Down,
+}
+
+impl EmbedOrientation {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            EmbedOrientation::Up => "up",
+            EmbedOrientation::Down => "down",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "up" => Some(Self::Up),
+            "down" => Some(Self::Down),
+            _ => None,
+        }
+    }
+}
+
+const ATTR_EMBED_UP: &str = "embed_up";
+const ATTR_EMBED_DOWN: &str = "embed_down";
+
 impl Footprint {
+    /// Embedded component orientation when placed inside an internal-layer cavity.
+    pub fn embed_orientation(&self) -> Option<EmbedOrientation> {
+        if self.attrs.unknown.iter().any(|w| w == ATTR_EMBED_UP) {
+            Some(EmbedOrientation::Up)
+        } else if self.attrs.unknown.iter().any(|w| w == ATTR_EMBED_DOWN) {
+            Some(EmbedOrientation::Down)
+        } else {
+            None
+        }
+    }
+
+    /// Set or clear the embedded component orientation in footprint attributes.
+    pub fn set_embed_orientation(&mut self, orientation: Option<EmbedOrientation>) {
+        self.attrs.unknown.retain(|w| w != ATTR_EMBED_UP && w != ATTR_EMBED_DOWN);
+        match orientation {
+            Some(EmbedOrientation::Up) => self.attrs.unknown.push(ATTR_EMBED_UP.to_owned()),
+            Some(EmbedOrientation::Down) => self.attrs.unknown.push(ATTR_EMBED_DOWN.to_owned()),
+            None => {}
+        }
+    }
     /// The courtyard outline on `side` (`F_CRTYD` or `B_CRTYD`): the courtyard graphics on that
     /// layer joined into closed rings. Rectangles, circles and polygons are rings already;
     /// segments and arcs are chained by their end points, arcs sampled to 1 um. None when there

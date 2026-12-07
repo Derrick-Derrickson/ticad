@@ -265,6 +265,7 @@ outline.chamfer
 outline.dogbone
 outline.fillet
 component.absorb
+component.embed
 component.explode
 route.drag
 drc.online_mode

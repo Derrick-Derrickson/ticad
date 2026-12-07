@@ -530,6 +530,17 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             Params::new().text("item", &z_uuid).with("edge", EValue::Int(0)).with("height", EValue::Length(1_000_000))
         }
         "component.explode" => Params::new().text("reference", "U1"),
+        "component.embed" => {
+            let _ = e.invoke("stack.set_copper_count", Params::new().with("count", EValue::Int(4)));
+            let _ = e.invoke(
+                "object.set",
+                Params::new().text("target", "stack:In1.Cu").text("props", "cavity_height=1.5mm"),
+            );
+            Params::new()
+                .text("reference", "U1")
+                .text("layer", "In1.Cu")
+                .text("orientation", "up")
+        }
         "component.absorb" => {
             let g_uuid = e.board().unwrap().graphics.iter().next().expect("board graphic").uuid.clone();
             Params::new().text("reference", "U1").text("items", &g_uuid)
