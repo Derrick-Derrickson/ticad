@@ -46,14 +46,17 @@ pub fn is_island(idx: &CopperIndex, z: &Zone, l: LayerId, region: (&[P], &[Vec<P
     }
     let connected = idx.query_items(l, &ob).into_iter().any(|j| {
         let it = &idx.items[j as usize];
-        if it.fill.is_some() || it.hole_only || !(it.net == z.net || it.has_net(z.net)) {
+        if it.fill.is_some() || !(it.net == z.net || it.has_net(z.net)) {
             return false;
         }
         it.prims.iter().any(|pr| {
             let a = pr.anchor();
-            ticad_geom::prim::pt_in_poly(a, outer)
-                && !holes.iter().any(|h| ticad_geom::prim::pt_in_poly(a, h))
-                || ticad_geom::prim::gap(pr, &Prim::Poly { pts: outer.to_vec() }) <= 0.0
+            let inside = ticad_geom::prim::pt_in_poly(a, outer) && !holes.iter().any(|h| ticad_geom::prim::pt_in_poly(a, h));
+            if it.hole_only {
+                inside
+            } else {
+                inside || ticad_geom::prim::gap(pr, &Prim::Poly { pts: outer.to_vec() }) <= 0.0
+            }
         })
     });
     !connected

@@ -298,14 +298,48 @@ fn layer_rule<'a>(
     }
 }
 
+/// Returns `true` if `it` is active on `l` according to [`ticad_conn::copper_on`].
+fn item_active_on(
+    b: &Board,
+    it: &ticad_geom::CopperItem,
+    l: LayerId,
+    conn: Option<&ticad_conn::Connectivity>,
+) -> bool {
+    let has_remove = match it.item {
+        ItemRef::Via(vi) => b.vias.nth(vi as usize).is_some_and(|v| v.unused.remove),
+        ItemRef::Pad { fp, pad } => b
+            .footprints
+            .nth(fp as usize)
+            .and_then(|f| f.pads.get(pad as usize))
+            .is_some_and(|p| p.kind == PadKind::ThruHole && p.unused.remove),
+        _ => false,
+    };
+    if has_remove {
+        let has_copper = ticad_conn::copper_on(b, it.item, l, conn);
+        return if it.hole_only { !has_copper } else { has_copper };
+    }
+    true
+}
+
 /// Exact check of one item pair on shared layers (CPU, f64, full rule resolution).
-fn check_pair(b: &Board, idx: &CopperIndex, res: &Resolver, i: u32, j: u32, out: &mut Vec<Violation>) {
+fn check_pair(
+    b: &Board,
+    idx: &CopperIndex,
+    res: &Resolver,
+    conn: Option<&ticad_conn::Connectivity>,
+    i: u32,
+    j: u32,
+    out: &mut Vec<Violation>,
+) {
     let (it, jt) = (&idx.items[i as usize], &idx.items[j as usize]);
     if pair_excluded(b, it, jt) {
         return;
     }
     let hole = it.hole_only || jt.hole_only;
     for l in it.layers.intersect(jt.layers).iter() {
+        if !item_active_on(b, it, l, conn) || !item_active_on(b, jt, l, conn) {
+            continue;
+        }
         let (req, level, custom_rule, sev) = layer_rule(b, res, it, jt, l, hole);
         if sev == rules::Severity::Ignore || !it.bbox.inflate(req).intersects(&jt.bbox) {
             continue;
@@ -316,10 +350,12 @@ fn check_pair(b: &Board, idx: &CopperIndex, res: &Resolver, i: u32, j: u32, out:
 }
 
 /// Rule check for an item pair whose exact gap is already known.
+#[allow(clippy::too_many_arguments)]
 fn judge_pair(
     b: &Board,
     idx: &CopperIndex,
     res: &Resolver,
+    conn: Option<&ticad_conn::Connectivity>,
     i: u32,
     j: u32,
     g: f64,
@@ -331,6 +367,9 @@ fn judge_pair(
     }
     let hole = it.hole_only || jt.hole_only;
     for l in it.layers.intersect(jt.layers).iter() {
+        if !item_active_on(b, it, l, conn) || !item_active_on(b, jt, l, conn) {
+            continue;
+        }
         let (req, level, custom_rule, sev) = layer_rule(b, res, it, jt, l, hole);
         if sev != rules::Severity::Ignore {
             emit_pair_violation(b, res, it, jt, l, hole, req, level, custom_rule, sev, g, out);
@@ -511,10 +550,11 @@ pub fn copper_clearance_gpu(
     if prof {
         eprintln!("  {} pairs need rule resolution, {:?}", pairs.len(), t1.elapsed());
     }
+    let conn = ticad_conn::any_unused_pad_removal(b).then(|| ticad_conn::compute(b, idx));
     let t2 = std::time::Instant::now();
     let out: Vec<Violation> = fan_vecs(&pairs, |&((i, j), g)| {
         let mut v = Vec::new();
-        judge_pair(b, idx, &res, i, j, g, &mut v);
+        judge_pair(b, idx, &res, conn.as_ref(), i, j, g, &mut v);
         v
     });
     if prof {
@@ -572,12 +612,13 @@ pub fn copper_clearance_gpu_caps(
         .collect();
     ip.sort_unstable();
     ip.dedup();
+    let conn = ticad_conn::any_unused_pad_removal(b).then(|| ticad_conn::compute(b, idx));
     let mut out: Vec<Violation> = fan_vecs(&ip, |&(i, j)| {
         let mut v = Vec::new();
-        check_pair(b, idx, &res, i, j, &mut v);
+        check_pair(b, idx, &res, conn.as_ref(), i, j, &mut v);
         v
     });
-    out.extend(cpu_pairs(b, idx, &res, max_clear, opt, true, DRC_TILE, &NoCtx).expect("no cancellation"));
+    out.extend(cpu_pairs(b, idx, &res, conn.as_ref(), max_clear, opt, true, DRC_TILE, &NoCtx).expect("no cancellation"));
     out
 }
 
@@ -587,6 +628,7 @@ fn cpu_item(
     b: &Board,
     idx: &CopperIndex,
     res: &Resolver,
+    conn: Option<&ticad_conn::Connectivity>,
     max_clear: Nm,
     opt: &DrcOptions,
     skip_capsule_pairs: bool,
@@ -625,7 +667,7 @@ fn cpu_item(
             if skip_capsule_pairs && cap_i && is_capsule_item(&idx.items[j as usize]) {
                 continue;
             }
-            check_pair(b, idx, res, i, j, v);
+            check_pair(b, idx, res, conn, i, j, v);
         }
     }
 }
@@ -639,6 +681,7 @@ fn cpu_pairs(
     b: &Board,
     idx: &CopperIndex,
     res: &Resolver,
+    conn: Option<&ticad_conn::Connectivity>,
     max_clear: Nm,
     opt: &DrcOptions,
     skip_capsule_pairs: bool,
@@ -679,13 +722,13 @@ fn cpu_pairs(
     let per_tile = par_items(&chunks, ctx, |_, chunk, _| {
         let mut v = Vec::new();
         for &i in *chunk {
-            cpu_item(b, idx, res, max_clear, opt, skip_capsule_pairs, i, &mut v);
+            cpu_item(b, idx, res, conn, max_clear, opt, skip_capsule_pairs, i, &mut v);
         }
         v
     })?;
     let per_loose = par_items(&loose, ctx, |_, &i, _| {
         let mut v = Vec::new();
-        cpu_item(b, idx, res, max_clear, opt, skip_capsule_pairs, i, &mut v);
+        cpu_item(b, idx, res, conn, max_clear, opt, skip_capsule_pairs, i, &mut v);
         v
     })?;
     one_task(ctx, move || per_tile.into_iter().chain(per_loose).flatten().collect())
@@ -715,11 +758,12 @@ pub fn copper_clearance_in(
 ) -> Result<Vec<Violation>, Cancelled> {
     assert!(tile > 0, "tile size must be positive");
     // The resolver and its priming are one serial stretch (priming uses the pool inside it).
-    let (res, max_clear) = one_task(ctx, || {
+    let (res, max_clear, conn) = one_task(ctx, || {
         let mut res = Resolver::new_for_mode(b, opt.mode == crate::DrcMode::Online);
         let max_clear = res.max_clearance(b);
         prime(&mut res, b, idx, opt, max_clear);
-        (res, max_clear)
+        let conn = ticad_conn::any_unused_pad_removal(b).then(|| ticad_conn::compute(b, idx));
+        (res, max_clear, conn)
     })?;
-    cpu_pairs(b, idx, &res, max_clear, opt, false, tile, ctx)
+    cpu_pairs(b, idx, &res, conn.as_ref(), max_clear, opt, false, tile, ctx)
 }

@@ -261,8 +261,8 @@ pub(crate) enum Work<'a> {
     /// A copper barcode or QR code (board or footprint) with its layout in board coordinates. It
     /// is plotted from the same cells the copper index uses (REQ_OUT_126).
     Barcode(ticad_model::annot::BarcodeLayout),
-    /// A pad with its resolved mask and paste expansions from `ticad_rules::openings`.
-    Pad(&'a Pad, PadOpenings),
+    /// A pad with its resolved mask and paste expansions from `ticad_rules::openings` and item ref.
+    Pad(&'a Pad, PadOpenings, ticad_geom::ItemRef),
     Track(&'a Track),
     /// A via and its position in `Board::vias`, which indexes the per-mask-layer openings.
     Via(&'a Via, usize),
@@ -316,6 +316,7 @@ pub(crate) fn work_items(b: &Board) -> Vec<Work<'_>> {
                         res.paste_expansion_for(b, item, ticad_rules::Side::Bottom),
                     ],
                 },
+                item,
             )
         }));
         w.extend(
@@ -353,22 +354,13 @@ fn via_mask_openings(b: &Board, l: LayerId) -> Vec<Option<Nm>> {
         .collect()
 }
 
-/// Whether a via's layer span includes `l`.
-fn via_spans(v: &Via, l: LayerId, stack: &[LayerId]) -> bool {
-    let i0 = stack.iter().position(|x| *x == v.layers.0).unwrap_or(0);
-    let i1 = stack
-        .iter()
-        .position(|x| *x == v.layers.1)
-        .unwrap_or(stack.len() - 1);
-    stack[i0.min(i1)..=i0.max(i1)].contains(&l)
-}
-
 /// Drawing operations of one work item on layer `l`. `openings` holds the mask openings of the
 /// vias of a mask layer (see `via_mask_openings`; empty on other layers).
 pub(crate) fn work_ops(
     w: &Work,
+    b: &Board,
+    conn: Option<&ticad_conn::Connectivity>,
     l: LayerId,
-    stack: &[LayerId],
     openings: &[Option<Nm>],
     out: &mut Vec<Op>,
 ) {
@@ -395,7 +387,7 @@ pub(crate) fn work_ops(
                 }
             }
         }
-        Work::Pad(p, op) => {
+        Work::Pad(p, op, item) => {
             // Mask and paste openings follow the resolved expansions from `ticad_rules::openings`.
             let back = matches!(l, LayerId::B_MASK | LayerId::B_PASTE) as usize;
             let cu = copper_of(l);
@@ -416,9 +408,12 @@ pub(crate) fn work_ops(
                 },
                 _ => Cow::Borrowed(p),
             };
-            if p.layers.contains(l)
-                && !(l.is_copper() && (p.kind == PadKind::NpThruHole || p.kind.is_aperture_only()))
-            {
+            let draw = if l.is_copper() {
+                ticad_conn::copper_on(b, *item, l, conn)
+            } else {
+                p.layers.contains(l)
+            };
+            if draw {
                 // The pad functions are copper-layer aperture functions (as KiCad writes them).
                 let function = if l.is_copper() {
                     fab_function(p.fab_property)
@@ -446,10 +441,10 @@ pub(crate) fn work_ops(
         }
         Work::Via(v, i) => {
             if l.is_copper() {
-                if via_spans(v, l, stack) {
+                if ticad_conn::copper_on(b, ticad_geom::ItemRef::Via(*i as u32), l, conn) {
                     out.push(Op::Flash {
                         c: v.pos,
-                        dia: v.size,
+                        dia: v.size_on(l),
                     });
                 }
             } else if let Some(Some(dia)) = openings.get(*i) {
@@ -532,12 +527,35 @@ pub(crate) fn layer_gerber(b: &Board, work: &[Work], l: LayerId, name: &str) -> 
     layers_gerber(b, work, &[l], name)
 }
 
+pub(crate) fn fab_conn(b: &Board) -> Option<ticad_conn::Connectivity> {
+    ticad_conn::any_unused_pad_removal(b).then(|| {
+        let idx = ticad_geom::CopperIndex::build(b);
+        ticad_conn::compute(b, &idx)
+    })
+}
+
 /// Gerber combining an ordered list of board layers into one file.
 ///
 /// Layers are drawn in slice order; within each layer, items are drawn in `work` order.
 /// When `layers` has one element, header attributes and output bytes match [`layer_gerber`]
 /// identically.
 pub(crate) fn layers_gerber(b: &Board, work: &[Work], layers: &[LayerId], name: &str) -> String {
+    let conn = layers
+        .iter()
+        .any(|l| l.is_copper())
+        .then(|| fab_conn(b))
+        .flatten();
+    layers_gerber_with_conn(b, work, layers, name, conn.as_ref())
+}
+
+/// [`layers_gerber`] using a precomputed [`ticad_conn::Connectivity`].
+pub(crate) fn layers_gerber_with_conn(
+    b: &Board,
+    work: &[Work],
+    layers: &[LayerId],
+    name: &str,
+    conn: Option<&ticad_conn::Connectivity>,
+) -> String {
     let stack = b.copper_stack();
     let layer_fn = |l: LayerId| -> String {
         if l.is_copper() {
@@ -592,7 +610,7 @@ pub(crate) fn layers_gerber(b: &Board, work: &[Work], layers: &[LayerId], name: 
         let layer_ops: Vec<Vec<Op>> = par_items(&chunks, &NoCtx, |_, c, _| {
             let mut out = Vec::new();
             for w in c.iter() {
-                work_ops(w, l, &stack, &openings, &mut out);
+                work_ops(w, b, conn, l, &openings, &mut out);
             }
             out
         })

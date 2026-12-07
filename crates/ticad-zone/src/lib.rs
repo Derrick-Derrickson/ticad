@@ -211,6 +211,11 @@ pub(crate) fn fill_selected_core(orig: &Board, selected: Option<&std::collection
         res.prime_items(b, &idx, &(0..idx.items.len() as u32).collect::<Vec<_>>());
         res
     })?;
+    let conn = if ticad_conn::any_unused_pad_removal(b) {
+        Some(ticad_conn::compute_in(b, &idx, ctx)?)
+    } else {
+        None
+    };
     let (board_inset, order) = one_task(ctx, || {
         let edge_clear = b.rules.min_copper_edge_clearance as f64;
         let board_inset = board_inset_region(b, edge_clear);
@@ -255,7 +260,7 @@ pub(crate) fn fill_selected_core(orig: &Board, selected: Option<&std::collection
         }
         // Temporaries (Clipper paths, point vectors) use the global allocator, not the worker's
         // `Scratch`: that holds integer points and bytes only (see T1.052 in the stage plan).
-        let results = fill_wave(b, &idx, &res, &units, board_inset.as_ref(), &done, span, ctx)?;
+        let results = fill_wave(b, &idx, &res, conn.as_ref(), &units, board_inset.as_ref(), &done, span, ctx)?;
         for ((p, counts), &(zi, l)) in results.into_iter().zip(&units) {
             for ((fp, pad), cnt) in counts {
                 spoke_counts.insert((zi, l, fp, pad), cnt);
@@ -391,9 +396,9 @@ fn stage(units: Vec<Unit>, ctx: &dyn TaskCtx, f: impl Fn(Unit) -> Unit + Sync) -
 /// small ones: the knockout build, a knockout strip, a union, the difference, an opening strip.
 /// The strip pieces are joined in strip order, so the result does not depend on task timing.
 #[allow(clippy::too_many_arguments)]
-fn fill_wave(b: &Board, idx: &CopperIndex, res: &Resolver, pairs: &[(usize, LayerId)], board: Option<&Polys>, done: &[(usize, LayerId, Polys)], span: i64, ctx: &dyn TaskCtx) -> Result<Vec<(Polys, thermal::SpokeCounts)>, Cancelled> {
+fn fill_wave(b: &Board, idx: &CopperIndex, res: &Resolver, conn: Option<&ticad_conn::Connectivity>, pairs: &[(usize, LayerId)], board: Option<&Polys>, done: &[(usize, LayerId, Polys)], span: i64, ctx: &dyn TaskCtx) -> Result<Vec<(Polys, thermal::SpokeCounts)>, Cancelled> {
     // 1. The knockouts, gaps and spokes of each unit (the strips of a tall zone are cut here).
-    let units: Vec<Unit> = par_items(pairs, ctx, |_, &(zi, l), _| prepare_unit(b, idx, res, zi, l, board, done, span))?;
+    let units: Vec<Unit> = par_items(pairs, ctx, |_, &(zi, l), _| prepare_unit(b, idx, res, conn, zi, l, board, done, span))?;
     // 2. Knockout strips of the tall zones, chunked so no single clip task takes thousands of rings.
     let mut tasks: Vec<(usize, usize, Vec<usize>)> = Vec::new();
     for (i, u) in units.iter().enumerate() {
@@ -565,7 +570,7 @@ fn fill_wave(b: &Board, idx: &CopperIndex, res: &Resolver, pairs: &[(usize, Laye
 
 /// The first stage of a unit's fill: the outline region and the knockouts, gaps and spokes.
 #[allow(clippy::too_many_arguments)]
-fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: LayerId, board: Option<&Polys>, done: &[(usize, LayerId, Polys)], span: i64) -> Unit {
+fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, conn: Option<&ticad_conn::Connectivity>, zi: usize, l: LayerId, board: Option<&Polys>, done: &[(usize, LayerId, Polys)], span: i64) -> Unit {
     let z = &b.zones[zi];
     let mut unit = Unit {
         zi,
@@ -611,11 +616,78 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, zi: usize, l: Laye
         }
         let same = !z.net.is_none() && (it.net == z.net || it.has_net(z.net));
         let them = Subject { item: it.item, net: it.net, prims: &it.prims };
+        let has_copper = match it.item {
+            ItemRef::Via(vi) if b.vias[vi as usize].unused.remove => ticad_conn::copper_on(b, it.item, l, conn),
+            ItemRef::Pad { fp, pad } => {
+                let p = &b.footprints[fp as usize].pads[pad as usize];
+                if p.kind == PadKind::ThruHole && p.unused.remove {
+                    ticad_conn::copper_on(b, it.item, l, conn)
+                } else {
+                    true
+                }
+            }
+            _ => true,
+        };
         if it.hole_only {
+            if has_copper {
+                continue;
+            }
+            // A same-net via or through-hole pad sitting inside this zone's outline connects to
+            // the zone on layer `l` (fills were stripped before `idx` was built, so `idx` marked
+            // it `hole_only`); do not knock out a hole-clearance ring around it.
+            if same {
+                match it.item {
+                    ItemRef::Via(vi) if poly::contains(&region, P::from(b.vias[vi as usize].pos)) => {
+                        continue;
+                    }
+                    ItemRef::Pad { fp, pad } => {
+                        let p = &b.footprints[fp as usize].pads[pad as usize];
+                        if poly::contains(&region, P::from(p.pos)) {
+                            let prims = if p.padstack.is_per_layer() {
+                                ticad_geom::index::pad_prims(&p.on_layer(l))
+                            } else {
+                                ticad_geom::index::pad_prims(p)
+                            };
+                            let pad_item = ticad_geom::CopperItem {
+                                item: it.item,
+                                net: it.net,
+                                layers: LayerSet::single(l),
+                                prims,
+                                fill: None,
+                                bbox: it.bbox,
+                                hole_only: false,
+                                alt_nets: it.alt_nets.clone(),
+                            };
+                            let pad_them = Subject { item: it.item, net: it.net, prims: &pad_item.prims };
+                            if res.resolve_thermal_subject(b, pad_them, zi, l).connection != ZoneConnection::None {
+                                thermal::add_pad_connection(
+                                    b,
+                                    res,
+                                    zi,
+                                    z,
+                                    l,
+                                    fp,
+                                    pad,
+                                    &pad_item,
+                                    pad_them,
+                                    &mut knock,
+                                    &mut gaps,
+                                    &mut pad_spokes,
+                                );
+                                continue;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
             let hc = res.hole_clearance(b, zs, false, them, true, Some(l)).max(z.clearance) as f64;
             for p in &it.prims {
                 knock.add_prim(p, hc);
             }
+            continue;
+        }
+        if !has_copper {
             continue;
         }
         if same {

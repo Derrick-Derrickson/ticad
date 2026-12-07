@@ -50,10 +50,16 @@ fn fnv(bytes: &[u8], mut h: u64) -> u64 {
 /// `solder_paste_margin_ratio -1` and vme-wren has `solder_paste_margin -1518.485687`; the
 /// other 17 boards are byte-identical). Re-recorded for T2.516 review fixes: stroke text layout
 /// now uses the KiCad `GetEffectiveTextPenWidth` rule (width/8 or bold width/5 when thickness <= 0,
-/// explicit thickness otherwise, capped at min(h, w)/4) and `lines()` splitting. Re-recorded for
-/// T2.535 review fixes: Excellon drill files now emit `DrillTool::number` from `DrillTable`
-/// globally across PTH/NPTH and without merging distinct tools by `tool_size` (`ARCH_OUT_003`),
-/// changing tool numbers on boards with NPTH holes or multiple tools of equal size.
+/// explicit thickness otherwise, capped at min(h, w)/4) and `lines()` splitting. Re-recorded
+/// for T2.487 review fixes: unused-layer pad/via connectivity now follows KiCad 10's hole-contact
+/// and strict-overlap collide rules (tracks/arcs must strictly overlap the hole shape; same-net
+/// vias/pads must strictly overlap on common layers using full copper where unconditionally
+/// flashed and hole shape elsewhere, without zone-forced full shapes or cross-layer bleed from
+/// layers outside the hit item's span; merely touching at 0 nm does not flash), changing
+/// inner-layer flashes on `vme-wren`. Re-recorded for T2.535 review fixes: Excellon drill files
+/// now emit `DrillTool::number` from `DrillTable` globally across PTH/NPTH and without merging
+/// distinct tools by `tool_size` (`ARCH_OUT_003`), changing tool numbers on boards with NPTH holes
+/// or multiple tools of equal size.
 const PREVIOUS_OUTPUT: &[(&str, &str)] = &[
     ("CM5_MINIMA_3", "83ed8fee083ee2ea"),
     ("RoyalBlue54L-NFC-Antenna", "e064c22c01711662"),
@@ -64,7 +70,7 @@ const PREVIOUS_OUTPUT: &[(&str, &str)] = &[
     ("ecc83-pp_v2", "84bc87c4f8154213"),
     ("interf_u", "3565e97387de362b"),
     // T1.091: the footprint text "${REFERENCE}" on F.Fab is plotted as the designator now.
-    ("jetson-agx-thor-baseboard", "c7b177613da42c00"),
+    ("jetson-agx-thor-baseboard", "bd5e798d23d2350a"),
     ("kit-dev-coldfire-xilinx_5213", "c75f379ed69393b1"),
     ("microwave", "3f36a2d8571be08e"),
     ("multichannel_mixer-unrouted", "2199d7a1a0ab354a"),
@@ -74,7 +80,7 @@ const PREVIOUS_OUTPUT: &[(&str, &str)] = &[
     ("sonde xilinx", "d280d1d911a2cb7d"),
     ("tinytapeout-demo", "8383315371bec9b4"),
     ("video", "75421ffcff182448"),
-    ("vme-wren", "fce9af954a479b6a"),
+    ("vme-wren", "287e6f3e7c276f18"),
 ];
 
 // req: REQ_UI_293
