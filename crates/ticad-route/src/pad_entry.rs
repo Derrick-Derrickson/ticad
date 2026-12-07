@@ -205,11 +205,7 @@ fn start_is_compliant(pts: &[Point], pad: &Pad, rules: &PadEntryRules) -> bool {
         }
     }
 
-    if rules.no_acute_angle && (ux * nx + uy * ny) < SIDE_NORMAL_MIN_COS {
-        return false;
-    }
-
-    true
+    !(rules.no_acute_angle && (ux * nx + uy * ny) < SIDE_NORMAL_MIN_COS)
 }
 
 /// Returns `true` if every end of `line` that touches `pad` satisfies `rules`.
