@@ -793,7 +793,7 @@ fn has_via_pad_hit(
         for l in common.iter() {
             let pa = effective_via_pad_prims(b, ends_pair, item, l);
             let pb = effective_via_pad_prims(b, ends_pair, eb.item, l);
-            if pa.iter().any(|a| pb.iter().any(|c| crate::prim::gap(a, c) <= CONNECTIVITY_EPS_NM)) {
+            if pa.iter().any(|a| pb.iter().any(|c| crate::prim::strictly_overlap(a, c))) {
                 hit_layers = hit_layers.union(eb.layers);
                 break;
             }
@@ -831,8 +831,9 @@ fn is_layer_connected(
             // PAD/VIA::FlashLayer via IsConnectedOnLayer): a conditionally flashed pad or via
             // collides using its HOLE shape (drill size, rotated drill offset, oval/slot drill
             // as a capsule) rather than its copper annulus. Tracks and arcs connect only when
-            // their copper touches or overlaps the hole; netted graphic shapes do not count.
-            if matches!(jt.item, ItemRef::Track(_)) && idx.gap_prims_item(hole_prims, layer, j, 1.0) <= CONNECTIVITY_EPS_NM {
+            // their copper strictly overlaps the hole (touching at the drill radius does not
+            // count); netted graphic shapes do not count.
+            if matches!(jt.item, ItemRef::Track(_)) && idx.gap_prims_item(hole_prims, layer, j, 1.0) < crate::prim::STRICT_OVERLAP_GAP_NM {
                 return true;
             }
         }

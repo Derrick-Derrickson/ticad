@@ -39,9 +39,7 @@ const BASELINE: [(&str, usize, u64); 19] = [
     ("stickhub/StickHub", 0, 14695981039346656037),
     ("tiny_tapeout/tinytapeout-demo", 462, 2202047165855094123),
     ("video/video", 0, 14695981039346656037),
-    // T2.487: KiCad 10's via-via end-layer contact rule flashes 0.6 mm-spaced same-net vias on inner layers,
-    // yielding 160 clearance violations (500 nm gap) against vme-wren's saved KiCad 9 GND_plane zone fill.
-    ("vme-wren/vme-wren", 706, 18408414957763327083),
+    ("vme-wren/vme-wren", 546, 4253245155238487876),
     ("royalblue54L_feather/RoyalBlue54L-Feather", 227, 4434735565866903323),
 ];
 

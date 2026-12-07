@@ -952,3 +952,115 @@ fn zone_forced_via_does_not_flash_nearby_same_net_via() {
         );
     }
 }
+
+#[test]
+fn touching_same_net_vias_do_not_flash_inner_layers() {
+    let (_dir, mut e) = new_4layer_board("touching_vias");
+    let u = UnusedLayers { remove: true, keep_end_layers: true, zone_connections: LayerSet::EMPTY };
+    let mut v1 = make_via(Point::new(mm_f64(10.0), mm_f64(10.0)), u.clone(), "via-1");
+    v1.size = mm_f64(0.6);
+    v1.drill = mm_f64(0.3);
+    // Exactly touching: centres 0.6 mm apart (gap = 0 nm).
+    let mut v2 = make_via(Point::new(mm_f64(10.6), mm_f64(10.0)), u, "via-2");
+    v2.size = mm_f64(0.6);
+    v2.drill = mm_f64(0.3);
+
+    e.apply(vec![
+        Op::Add(Item::Via(v1)),
+        Op::SetNet { uuid: "via-1".into(), net: "SIG".into() },
+        Op::Add(Item::Via(v2)),
+        Op::SetNet { uuid: "via-2".into(), net: "SIG".into() },
+    ])
+    .unwrap();
+
+    let b = e.board().unwrap();
+    let idx = ticad_geom::CopperIndex::build(b);
+    let conn = ticad_conn::compute(b, &idx);
+
+    for vi in 0..2 {
+        for l in [LayerId::inner(1), LayerId::inner(2)] {
+            assert!(
+                !ticad_conn::copper_on(b, ItemRef::Via(vi), l, Some(&conn)),
+                "touching same-net via {vi} must not be flashed on {l:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn one_nm_overlapping_same_net_vias_flash_inner_layers() {
+    let (_dir, mut e) = new_4layer_board("one_nm_overlap_vias");
+    let u = UnusedLayers { remove: true, keep_end_layers: true, zone_connections: LayerSet::EMPTY };
+    let mut v1 = make_via(Point::new(mm_f64(10.0), mm_f64(10.0)), u.clone(), "via-1");
+    v1.size = mm_f64(0.6);
+    v1.drill = mm_f64(0.3);
+    // Overlapping by 1 nm: centres 0.6 mm - 1 nm apart.
+    let mut v2 = make_via(Point::new(mm_f64(10.6) - 1, mm_f64(10.0)), u, "via-2");
+    v2.size = mm_f64(0.6);
+    v2.drill = mm_f64(0.3);
+
+    e.apply(vec![
+        Op::Add(Item::Via(v1)),
+        Op::SetNet { uuid: "via-1".into(), net: "SIG".into() },
+        Op::Add(Item::Via(v2)),
+        Op::SetNet { uuid: "via-2".into(), net: "SIG".into() },
+    ])
+    .unwrap();
+
+    let b = e.board().unwrap();
+    let idx = ticad_geom::CopperIndex::build(b);
+    let conn = ticad_conn::compute(b, &idx);
+
+    for vi in 0..2 {
+        for l in [LayerId::inner(1), LayerId::inner(2)] {
+            assert!(
+                ticad_conn::copper_on(b, ItemRef::Via(vi), l, Some(&conn)),
+                "1 nm overlapping same-net via {vi} must be flashed on {l:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn track_edge_exactly_on_drill_radius_does_not_flash_inner_layer() {
+    let (_dir, mut e) = new_4layer_board("track_touch_drill");
+    let via_pos = Point::new(mm_f64(10.0), mm_f64(10.0));
+    let mut via = make_via(
+        via_pos,
+        UnusedLayers { remove: true, keep_end_layers: false, zone_connections: LayerSet::EMPTY },
+        "via-1",
+    );
+    via.size = mm_f64(0.6);
+    via.drill = mm_f64(0.3);
+
+    // Same-net track on In1.Cu at y = 10.25 mm with width = 0.20 mm:
+    // bottom edge is at y = 10.15 mm = exact drill radius (0 nm overlap).
+    let mut sig_track = make_track(
+        Point::new(mm_f64(5.0), mm_f64(10.25)),
+        Point::new(mm_f64(15.0), mm_f64(10.25)),
+        LayerId::inner(1),
+        "t-sig",
+    );
+    sig_track.width = mm_f64(0.20);
+
+    e.apply(vec![
+        Op::Add(Item::Via(via)),
+        Op::SetNet { uuid: "via-1".into(), net: "SIG".into() },
+        Op::Add(Item::Track(sig_track)),
+        Op::SetNet { uuid: "t-sig".into(), net: "SIG".into() },
+    ])
+    .unwrap();
+
+    let b = e.board().unwrap();
+    let idx = ticad_geom::CopperIndex::build(b);
+    let conn = ticad_conn::compute(b, &idx);
+
+    assert!(
+        !ticad_conn::copper_on(b, ItemRef::Via(0), LayerId::inner(1), Some(&conn)),
+        "track whose edge lies exactly on the drill radius must not flash In1.Cu"
+    );
+    let via_in1_flash = idx.items.iter().any(|it| it.item == ItemRef::Via(0) && !it.hole_only && it.layers.contains(LayerId::inner(1)));
+    let via_in1_hole = idx.items.iter().any(|it| it.item == ItemRef::Via(0) && it.hole_only && it.layers.contains(LayerId::inner(1)));
+    assert!(!via_in1_flash, "CopperIndex must not keep flash for Via(0) on In1.Cu");
+    assert!(via_in1_hole, "CopperIndex must emit hole_only for Via(0) on In1.Cu");
+}
