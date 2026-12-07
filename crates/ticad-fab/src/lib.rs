@@ -15,6 +15,7 @@ pub mod gerber_read;
 pub mod legacy;
 pub mod origin;
 pub mod outputs;
+pub mod variant;
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -680,24 +681,27 @@ pub fn position_csv(b: &Board) -> String {
 /// model coordinates, top-view, Y down). Output coordinates are in millimetres, top-view,
 /// **Y increasing upward** (`-(pos.y - origin.y)`).
 pub fn position_csv_with_origin(b: &Board, origin: Point) -> String {
+    let comps = variant::components_for_board(b, &framework::Settings::new()).unwrap_or_default();
+    position_csv_for_components(&comps, origin, false)
+}
+
+pub(crate) fn position_csv_for_components(
+    components: &[variant::OutputComponent],
+    origin: Point,
+    include_fitted_col: bool,
+) -> String {
     let q = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
-    let active = b.active_variant().map(|v| v.uuid.clone());
-    // `Board::resolved` finds a footprint by uuid with a linear search (the first of equal uuids)
-    // and builds all its fields; asking it once per footprint was quadratic in the part count
-    // (T1.153). The one answer needed here is read from a table of first footprints by uuid.
-    let variant_found = active.as_deref().is_none_or(|id| b.variant(id).is_some());
-    let mut first: std::collections::HashMap<&str, &ticad_model::Footprint> = std::collections::HashMap::with_capacity(b.footprints.len());
-    for f in b.footprints.iter() {
-        first.entry(f.uuid.as_str()).or_insert(f);
-    }
-    let placed = |f: &ticad_model::Footprint| variant_found && first.get(f.uuid.as_str()).is_some_and(|r| !r.attrs.exclude_from_pos_files);
-    let mut fps: Vec<&ticad_model::Footprint> = b.footprints.iter().filter(|f| placed(f)).collect();
-    fps.sort_by_cached_key(|f| (f.layer != LayerId::B_CU, natural_key(&f.reference)));
+    let mut fps: Vec<&variant::OutputComponent> = components
+        .iter()
+        .filter(|c| !c.exclude_from_pos_files)
+        .collect();
+    fps.sort_by_cached_key(|c| (c.footprint.layer != LayerId::B_CU, natural_key(&c.footprint.reference)));
     // The rows are formatted in chunks, one task each, and joined in order.
-    let chunks: Vec<&[&ticad_model::Footprint]> = fps.chunks(512).collect();
+    let chunks: Vec<&[&variant::OutputComponent]> = fps.chunks(512).collect();
     let rows: Vec<String> = par_items(&chunks, &NoCtx, |_, c, _| {
         let mut s = String::new();
-        for f in c.iter() {
+        for comp in c.iter() {
+            let f = &comp.footprint;
             let package = f.lib_id.rsplit(':').next().unwrap_or("");
             let mut rot = f.angle % 360.0;
             if rot > 180.0 {
@@ -707,20 +711,37 @@ pub fn position_csv_with_origin(b: &Board, origin: Point) -> String {
             }
             let side = if f.layer == LayerId::B_CU { "bottom" } else { "top" };
             let rel = origin::relative_point(f.pos, origin);
-            s.push_str(&format!(
-                "{},{},{},{:.6},{:.6},{:.6},{side}\n",
-                q(&f.reference),
-                q(&f.value),
-                q(package),
-                ticad_model::to_mm(rel.x),
-                -ticad_model::to_mm(rel.y),
-                rot
-            ));
+            if include_fitted_col {
+                let fitted = if comp.fitted { "yes" } else { "no" };
+                s.push_str(&format!(
+                    "{},{},{},{:.6},{:.6},{:.6},{side},{fitted}\n",
+                    q(&f.reference),
+                    q(&f.value),
+                    q(package),
+                    ticad_model::to_mm(rel.x),
+                    -ticad_model::to_mm(rel.y),
+                    rot
+                ));
+            } else {
+                s.push_str(&format!(
+                    "{},{},{},{:.6},{:.6},{:.6},{side}\n",
+                    q(&f.reference),
+                    q(&f.value),
+                    q(package),
+                    ticad_model::to_mm(rel.x),
+                    -ticad_model::to_mm(rel.y),
+                    rot
+                ));
+            }
         }
         s
     })
     .expect("no cancellation");
-    let mut s = String::from("Ref,Val,Package,PosX,PosY,Rot,Side\n");
+    let mut s = if include_fitted_col {
+        String::from("Ref,Val,Package,PosX,PosY,Rot,Side,Fitted\n")
+    } else {
+        String::from("Ref,Val,Package,PosX,PosY,Rot,Side\n")
+    };
     for r in rows {
         s.push_str(&r);
     }
