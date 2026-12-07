@@ -116,7 +116,7 @@ const RECORDED: &[(&str, u64, u64)] = &[
     ("ecc83/ecc83-pp.kicad_pcb", 0x4616e7f569fa97e4, 0xc210e8160d4f329d),
     ("ecc83/ecc83-pp_v2.kicad_pcb", 0xd45f6e8a420030bd, 0xc210e8160d4f329d),
     ("interf_u/interf_u.kicad_pcb", 0x290e78539ceff21d, 0xc210e8160d4f329d),
-    ("jetson-agx-thor-baseboard/jetson-agx-thor-baseboard.kicad_pcb", 0x89928bf7f0fe9fd4, 0xc210e8160d4f329d),
+    ("jetson-agx-thor-baseboard/jetson-agx-thor-baseboard.kicad_pcb", 0x757953dc843da891, 0xc210e8160d4f329d),
     ("kit-dev-coldfire-xilinx_5213/kit-dev-coldfire-xilinx_5213.kicad_pcb", 0xb887d7ecbda08bbd, 0xc210e8160d4f329d),
     ("microwave/microwave.kicad_pcb", 0x4c5d2da469086f59, 0xc210e8160d4f329d),
     ("multichannel/multichannel_mixer-unrouted.kicad_pcb", 0xb2b9722f51339863, 0x570d9279a2c797e0),
@@ -128,7 +128,7 @@ const RECORDED: &[(&str, u64, u64)] = &[
     ("stickhub/StickHub.kicad_pcb", 0x5c3edce92da25b8e, 0xc210e8160d4f329d),
     ("tiny_tapeout/tinytapeout-demo.kicad_pcb", 0x1bd35544ce7e1289, 0x1bbbfac12173722f),
     ("video/video.kicad_pcb", 0xbc81ab014965563b, 0xc210e8160d4f329d),
-    ("vme-wren/vme-wren.kicad_pcb", 0xa5559f448683ce39, 0xc210e8160d4f329d),
+    ("vme-wren/vme-wren.kicad_pcb", 0x642778dd3cadd73d, 0xc210e8160d4f329d),
 ];
 
 /// The same, for the boards of [`stripped`] (tracks and zone fills removed): many nets with
@@ -140,7 +140,7 @@ const RECORDED_STRIPPED: &[(&str, u64, u64)] = &[
     ("complex_hierarchy/complex_hierarchy.kicad_pcb", 0xb5aae7727619c7eb, 0x59767f71212abf1),
     ("ecc83/ecc83-pp.kicad_pcb", 0x2f800552c2ca804a, 0x65d12e9d19c982a0),
     ("interf_u/interf_u.kicad_pcb", 0x3759359fc5e6862f, 0xf2b1ca3c33871631),
-    ("jetson-agx-thor-baseboard/jetson-agx-thor-baseboard.kicad_pcb", 0xa9183e62faa6edaa, 0x9bf11b84a95b5bb),
+    ("jetson-agx-thor-baseboard/jetson-agx-thor-baseboard.kicad_pcb", 0x2be68ddc96476ddf, 0x7bb8ebf05e2f63b0),
     ("microwave/microwave.kicad_pcb", 0x4c5d2da469086f59, 0xc210e8160d4f329d),
     ("multichannel/multichannel_mixer.kicad_pcb", 0xb468c2315fbe64d7, 0xfb34e9930e356798),
     ("openair-max/One-Air-Max.kicad_pcb", 0xdf768f75b5ae8896, 0x122e03cdc8c1ca91),
@@ -150,7 +150,7 @@ const RECORDED_STRIPPED: &[(&str, u64, u64)] = &[
     ("stickhub/StickHub.kicad_pcb", 0x7d15ae7016bf1cde, 0x54494e9b394687fa),
     ("tiny_tapeout/tinytapeout-demo.kicad_pcb", 0x50f5990d9a7bba8a, 0x8737a2abee2d205c),
     ("video/video.kicad_pcb", 0xd08dcef190fa180f, 0x2ec2662553a49183),
-    ("vme-wren/vme-wren.kicad_pcb", 0x68526223f5f21f78, 0x32cbc9a13d3fe563),
+    ("vme-wren/vme-wren.kicad_pcb", 0xbc91cf049ece00dd, 0xa42b973ba9e965da),
 ];
 
 fn check_recorded(table: &[(&str, u64, u64)], stripped_boards: bool) {

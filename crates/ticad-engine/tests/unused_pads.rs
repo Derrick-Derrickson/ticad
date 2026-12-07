@@ -435,7 +435,8 @@ fn split_flash_and_copper_on_agree_when_track_overlaps_annulus() {
     via.drill = mm_f64(0.3);
 
     // Same-net track on In1.Cu ending 0.35mm from centre with width 0.25mm:
-    // endpoint is outside r=0.30mm, but copper reaches 0.35 - 0.125 = 0.225mm (overlaps annulus).
+    // copper reaches 0.35 - 0.125 = 0.225mm (overlaps the 0.30mm annulus, but is clear of the
+    // 0.15mm drill radius). Under KiCad 10's hole-contact rule, this does NOT flash the annulus.
     let mut sig_track = make_track(
         Point::new(mm_f64(10.35), mm_f64(10.0)),
         Point::new(mm_f64(15.0), mm_f64(10.0)),
@@ -444,11 +445,79 @@ fn split_flash_and_copper_on_agree_when_track_overlaps_annulus() {
     );
     sig_track.width = mm_f64(0.25);
 
-    // Other-net track on In1.Cu passing at y = 10.45mm with width 0.20mm (edge at 10.35mm):
-    // gap to 0.30mm annulus is 0.05mm < 0.20mm clearance -> must trigger DRC violation.
+    // Other-net track on In1.Cu passing at y = 10.50mm with width 0.20mm (edge at 10.40mm):
+    // gap to 0.15mm drill is 0.25mm (>= 0.25mm hole clearance), and no annulus is flashed -> no DRC violation.
     let mut other_track = make_track(
-        Point::new(mm_f64(5.0), mm_f64(10.45)),
-        Point::new(mm_f64(15.0), mm_f64(10.45)),
+        Point::new(mm_f64(5.0), mm_f64(10.50)),
+        Point::new(mm_f64(15.0), mm_f64(10.50)),
+        LayerId::inner(1),
+        "t-other",
+    );
+    other_track.width = mm_f64(0.20);
+
+    e.apply(vec![
+        Op::Add(Item::Via(via)),
+        Op::SetNet { uuid: "via-1".into(), net: "SIG".into() },
+        Op::Add(Item::Track(sig_track)),
+        Op::SetNet { uuid: "t-sig".into(), net: "SIG".into() },
+        Op::Add(Item::Track(other_track)),
+        Op::SetNet { uuid: "t-other".into(), net: "OTHER".into() },
+    ])
+    .unwrap();
+
+    let b = e.board().unwrap();
+    let idx = ticad_geom::CopperIndex::build(b);
+    let conn = ticad_conn::compute(b, &idx);
+
+    assert!(
+        !ticad_conn::copper_on(b, ticad_geom::ItemRef::Via(0), LayerId::inner(1), Some(&conn)),
+        "copper_on must be false when same-net track overlaps only annulus and misses drill"
+    );
+    let via_in1_flash = idx
+        .items
+        .iter()
+        .any(|it| it.item == ticad_geom::ItemRef::Via(0) && !it.hole_only && it.layers.contains(LayerId::inner(1)));
+    let via_in1_hole = idx
+        .items
+        .iter()
+        .any(|it| it.item == ticad_geom::ItemRef::Via(0) && it.hole_only && it.layers.contains(LayerId::inner(1)));
+    assert!(!via_in1_flash, "CopperIndex must not emit a flash item for Via(0) on In1.Cu");
+    assert!(via_in1_hole, "CopperIndex must emit a hole_only item for Via(0) on In1.Cu");
+
+    let vs: Vec<_> = ticad_drc::copper_clearance(b, &idx, &Default::default())
+        .into_iter()
+        .filter(|v| v.layer == Some(LayerId::inner(1)) && v.item_uuids.iter().any(|u| u == "via-1"))
+        .collect();
+    assert!(vs.is_empty(), "DRC must not report clearance violation against via-1 when annulus is not flashed, got {vs:?}");
+
+    let gbr = ticad_fab::gerber_layer(b, LayerId::inner(1), "in1");
+    assert!(!gbr.contains("X10000000Y-10000000D03*"), "Gerber must not flash the via annulus on In1.Cu");
+}
+
+#[test]
+fn split_flash_and_copper_on_agree_when_track_reaches_drill() {
+    let (_dir, mut e) = new_4layer_board("split_flash_reaches_drill");
+    // Via at (10, 10): 0.6mm pad (r=0.30mm), 0.3mm drill (r=0.15mm), remove_all.
+    let via_pos = Point::new(mm_f64(10.0), mm_f64(10.0));
+    let mut via = make_via(via_pos, UnusedLayers { remove: true, keep_end_layers: false, zone_connections: LayerSet::EMPTY }, "via-1");
+    via.size = mm_f64(0.6);
+    via.drill = mm_f64(0.3);
+
+    // Same-net track on In1.Cu ending 0.25mm from centre with width 0.25mm:
+    // copper reaches 0.25 - 0.125 = 0.125mm, inside the 0.15mm drill radius -> flashed.
+    let mut sig_track = make_track(
+        Point::new(mm_f64(10.25), mm_f64(10.0)),
+        Point::new(mm_f64(15.0), mm_f64(10.0)),
+        LayerId::inner(1),
+        "t-sig",
+    );
+    sig_track.width = mm_f64(0.25);
+
+    // Other-net track on In1.Cu passing at y = 10.50mm with width 0.20mm (edge at 10.40mm):
+    // gap to 0.30mm flashed annulus is 0.10mm < 0.20mm clearance -> must trigger DRC violation.
+    let mut other_track = make_track(
+        Point::new(mm_f64(5.0), mm_f64(10.50)),
+        Point::new(mm_f64(15.0), mm_f64(10.50)),
         LayerId::inner(1),
         "t-other",
     );
@@ -470,7 +539,7 @@ fn split_flash_and_copper_on_agree_when_track_overlaps_annulus() {
 
     assert!(
         ticad_conn::copper_on(b, ticad_geom::ItemRef::Via(0), LayerId::inner(1), Some(&conn)),
-        "copper_on must be true when same-net track overlaps via annulus"
+        "copper_on must be true when same-net track copper reaches via drill"
     );
     let via_in1_flash = idx
         .items
@@ -485,7 +554,7 @@ fn split_flash_and_copper_on_agree_when_track_overlaps_annulus() {
 
     let vs: Vec<_> = ticad_drc::copper_clearance(b, &idx, &Default::default())
         .into_iter()
-        .filter(|v| v.layer == Some(LayerId::inner(1)))
+        .filter(|v| v.layer == Some(LayerId::inner(1)) && v.item_uuids.iter().any(|u| u == "via-1"))
         .collect();
     assert!(!vs.is_empty(), "DRC must report clearance violation against the flashed annulus on In1.Cu");
 
@@ -601,11 +670,11 @@ fn passing_track_beside_via_does_not_keep_flash() {
     via.size = mm_f64(0.6);
     via.drill = mm_f64(0.3);
 
-    // Same-net track on In1.Cu passing beside the via (y=10.25, width=0.20):
-    // copper grazes the annulus (10.15 < 10.30), but neither passes through the centre nor ends on the via.
+    // Same-net track on In1.Cu passing beside the via (y=10.30, width=0.20):
+    // copper edge is at 10.20mm, overlapping the annulus (10.30mm) but clear of the 0.15mm drill radius (10.15mm).
     let mut sig_track = make_track(
-        Point::new(mm_f64(5.0), mm_f64(10.25)),
-        Point::new(mm_f64(15.0), mm_f64(10.25)),
+        Point::new(mm_f64(5.0), mm_f64(10.30)),
+        Point::new(mm_f64(15.0), mm_f64(10.30)),
         LayerId::inner(1),
         "t-sig",
     );
@@ -625,10 +694,171 @@ fn passing_track_beside_via_does_not_keep_flash() {
 
     assert!(
         !ticad_conn::copper_on(b, ItemRef::Via(0), LayerId::inner(1), Some(&conn)),
-        "copper_on must be false when passing track misses via centre and its end caps do not touch"
+        "copper_on must be false when passing track misses via drill"
     );
     let via_in1_flash = idx.items.iter().any(|it| it.item == ItemRef::Via(0) && !it.hole_only && it.layers.contains(LayerId::inner(1)));
     let via_in1_hole = idx.items.iter().any(|it| it.item == ItemRef::Via(0) && it.hole_only && it.layers.contains(LayerId::inner(1)));
     assert!(!via_in1_flash, "CopperIndex must not keep flash for Via(0) on In1.Cu");
     assert!(via_in1_hole, "CopperIndex must emit hole_only for Via(0) on In1.Cu");
+}
+
+#[test]
+fn passing_track_overlapping_drill_keeps_flash() {
+    let (_dir, mut e) = new_4layer_board("passing_track_drill");
+    let via_pos = Point::new(mm_f64(10.0), mm_f64(10.0));
+    let mut via = make_via(via_pos, UnusedLayers { remove: true, keep_end_layers: false, zone_connections: LayerSet::EMPTY }, "via-1");
+    via.size = mm_f64(0.6);
+    via.drill = mm_f64(0.3);
+
+    // Same-net track on In1.Cu passing at y=10.20 with width=0.20 (edge at 10.10mm < 10.15mm drill radius).
+    let mut sig_track = make_track(
+        Point::new(mm_f64(5.0), mm_f64(10.20)),
+        Point::new(mm_f64(15.0), mm_f64(10.20)),
+        LayerId::inner(1),
+        "t-sig",
+    );
+    sig_track.width = mm_f64(0.20);
+
+    e.apply(vec![
+        Op::Add(Item::Via(via)),
+        Op::SetNet { uuid: "via-1".into(), net: "SIG".into() },
+        Op::Add(Item::Track(sig_track)),
+        Op::SetNet { uuid: "t-sig".into(), net: "SIG".into() },
+    ])
+    .unwrap();
+
+    let b = e.board().unwrap();
+    let idx = ticad_geom::CopperIndex::build(b);
+    let conn = ticad_conn::compute(b, &idx);
+
+    assert!(
+        ticad_conn::copper_on(b, ItemRef::Via(0), LayerId::inner(1), Some(&conn)),
+        "copper_on must be true when passing track overlaps via drill on In1.Cu"
+    );
+    let via_in1_flash = idx.items.iter().any(|it| it.item == ItemRef::Via(0) && !it.hole_only && it.layers.contains(LayerId::inner(1)));
+    let via_in1_hole = idx.items.iter().any(|it| it.item == ItemRef::Via(0) && it.hole_only && it.layers.contains(LayerId::inner(1)));
+    assert!(via_in1_flash, "CopperIndex must keep flash for Via(0) on In1.Cu");
+    assert!(!via_in1_hole, "CopperIndex must not emit hole_only for Via(0) on In1.Cu");
+    assert!(conn.ratsnest.is_empty(), "ticad-conn must see the net as connected (no ratsnest)");
+}
+
+#[test]
+fn overlapping_same_net_vias_without_tracks_flash_inner_layers() {
+    let (_dir, mut e) = new_4layer_board("overlapping_vias");
+    let u = UnusedLayers { remove: true, keep_end_layers: true, zone_connections: LayerSet::EMPTY };
+    let mut v1 = make_via(Point::new(mm_f64(10.0), mm_f64(10.0)), u.clone(), "via-1");
+    v1.size = mm_f64(0.6);
+    v1.drill = mm_f64(0.3);
+    let mut v2 = make_via(Point::new(mm_f64(10.5), mm_f64(10.0)), u, "via-2");
+    v2.size = mm_f64(0.6);
+    v2.drill = mm_f64(0.3);
+
+    e.apply(vec![
+        Op::Add(Item::Via(v1)),
+        Op::SetNet { uuid: "via-1".into(), net: "SIG".into() },
+        Op::Add(Item::Via(v2)),
+        Op::SetNet { uuid: "via-2".into(), net: "SIG".into() },
+    ])
+    .unwrap();
+
+    let b = e.board().unwrap();
+    let idx = ticad_geom::CopperIndex::build(b);
+    let conn = ticad_conn::compute(b, &idx);
+
+    for vi in 0..2 {
+        for l in [LayerId::inner(1), LayerId::inner(2)] {
+            assert!(
+                ticad_conn::copper_on(b, ItemRef::Via(vi), l, Some(&conn)),
+                "overlapping same-net via {vi} must be flashed on {l:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn via_overlapping_pad_copper_on_fcu_flashes_inner_layers() {
+    let (_dir, mut e) = new_4layer_board("via_pad_fcu_overlap");
+    let u = UnusedLayers { remove: true, keep_end_layers: true, zone_connections: LayerSet::EMPTY };
+    let mut via = make_via(Point::new(mm_f64(10.0), mm_f64(10.0)), u.clone(), "via-1");
+    via.size = mm_f64(0.6);
+    via.drill = mm_f64(0.3);
+
+    let mut pad = make_thru_pad(Point::new(mm_f64(10.7), mm_f64(10.0)), u, "pad-1");
+    pad.size = (mm_f64(1.0), mm_f64(1.0));
+    if let Some(d) = &mut pad.drill {
+        d.size = (mm_f64(0.6), mm_f64(0.6));
+    }
+    let fp = make_fp(Point::ZERO, vec![pad], "fp-1");
+
+    e.apply(vec![
+        Op::Add(Item::Via(via)),
+        Op::SetNet { uuid: "via-1".into(), net: "SIG".into() },
+        Op::Add(Item::Footprint(fp)),
+        Op::SetPadNet { reference: "U1".into(), pad: "1".into(), net: "SIG".into() },
+    ])
+    .unwrap();
+
+    let b = e.board().unwrap();
+    let idx = ticad_geom::CopperIndex::build(b);
+    let conn = ticad_conn::compute(b, &idx);
+
+    for l in [LayerId::inner(1), LayerId::inner(2)] {
+        assert!(
+            ticad_conn::copper_on(b, ItemRef::Via(0), l, Some(&conn)),
+            "via overlapping pad on F.Cu must be flashed on {l:?}"
+        );
+        assert!(
+            ticad_conn::copper_on(b, ItemRef::Pad { fp: 0, pad: 0 }, l, Some(&conn)),
+            "pad overlapping via on F.Cu must be flashed on {l:?}"
+        );
+    }
+}
+
+#[test]
+fn pad_and_via_joined_only_by_fcu_track_do_not_flash_inner_layers() {
+    let (_dir, mut e) = new_4layer_board("pad_via_fcu_track");
+    let u = UnusedLayers { remove: true, keep_end_layers: true, zone_connections: LayerSet::EMPTY };
+    let mut via = make_via(Point::new(mm_f64(10.0), mm_f64(10.0)), u.clone(), "via-1");
+    via.size = mm_f64(0.6);
+    via.drill = mm_f64(0.3);
+
+    let mut pad = make_thru_pad(Point::new(mm_f64(15.0), mm_f64(10.0)), u, "pad-1");
+    pad.size = (mm_f64(1.0), mm_f64(1.0));
+    if let Some(d) = &mut pad.drill {
+        d.size = (mm_f64(0.6), mm_f64(0.6));
+    }
+    let fp = make_fp(Point::ZERO, vec![pad], "fp-1");
+
+    let mut fcu_track = make_track(
+        Point::new(mm_f64(10.0), mm_f64(10.0)),
+        Point::new(mm_f64(15.0), mm_f64(10.0)),
+        LayerId::F_CU,
+        "t-fcu",
+    );
+    fcu_track.width = mm_f64(0.25);
+
+    e.apply(vec![
+        Op::Add(Item::Via(via)),
+        Op::SetNet { uuid: "via-1".into(), net: "SIG".into() },
+        Op::Add(Item::Footprint(fp)),
+        Op::SetPadNet { reference: "U1".into(), pad: "1".into(), net: "SIG".into() },
+        Op::Add(Item::Track(fcu_track)),
+        Op::SetNet { uuid: "t-fcu".into(), net: "SIG".into() },
+    ])
+    .unwrap();
+
+    let b = e.board().unwrap();
+    let idx = ticad_geom::CopperIndex::build(b);
+    let conn = ticad_conn::compute(b, &idx);
+
+    for l in [LayerId::inner(1), LayerId::inner(2)] {
+        assert!(
+            !ticad_conn::copper_on(b, ItemRef::Via(0), l, Some(&conn)),
+            "via joined only by F.Cu track must not be flashed on {l:?}"
+        );
+        assert!(
+            !ticad_conn::copper_on(b, ItemRef::Pad { fp: 0, pad: 0 }, l, Some(&conn)),
+            "pad joined only by F.Cu track must not be flashed on {l:?}"
+        );
+    }
 }

@@ -490,16 +490,22 @@ impl CopperIndex {
 
         // 6. Unused-layer pad removal: evaluate full copper connectivity against the spatial index
         // so `split_flash` and `ticad_conn::copper_on` use the exact same predicate.
+        let ends_pair = (stack[0], *stack.last().unwrap());
+        let (vp_entries, vp_grid) = build_via_pad_grid(b, &stack, copper, CELL);
+
         let via_splits: Vec<(usize, LayerSet, LayerSet)> = par_items(
             &(0..b.vias.len()).filter(|&i| b.vias[i].unused.remove).collect::<Vec<_>>(),
             ctx,
             |_, &i, _| {
                 let v = &b.vias[i];
+                let item = ItemRef::Via(i as u32);
                 let span = via_layers(&stack, v);
+                let hole_prims = via_hole_prims(v);
+                let full_bbox = via_full_bbox(v, span);
+                let vp_hit = has_via_pad_hit(b, ends_pair, &vp_entries, &vp_grid, CELL, item, v.net, span, full_bbox);
                 let mut cand = Vec::new();
                 let (flash, holes) = split_flash(span, &v.unused, (v.layers.0, v.layers.1), |l| {
-                    let prims = [Prim::cap(v.pos, v.pos, v.size_on(l) / 2)];
-                    is_layer_connected(b, &idx, ItemRef::Via(i as u32), v.net, v.pos, l, &prims, &mut cand)
+                    vp_hit || is_layer_connected(&idx, item, v.net, v.pos, l, &hole_prims, &mut cand)
                 });
                 (i, flash, holes)
             },
@@ -518,14 +524,16 @@ impl CopperIndex {
                     .map(move |(pi, _)| (fi as u32, pi as u32))
             })
             .collect();
-        let ends_pair = (stack[0], *stack.last().unwrap());
         let pad_splits: Vec<((u32, u32), LayerSet, LayerSet)> = par_items(&pad_targets, ctx, |_, &(fi, pi), _| {
             let p = &b.footprints[fi as usize].pads[pi as usize];
+            let item = ItemRef::Pad { fp: fi, pad: pi };
             let layers = p.layers.intersect(copper);
+            let hole_prims = pad_hole_prims(p);
+            let full_bbox = pad_full_bbox(p, layers, &hole_prims);
+            let vp_hit = has_via_pad_hit(b, ends_pair, &vp_entries, &vp_grid, CELL, item, p.net, layers, full_bbox);
             let mut cand = Vec::new();
             let (flash, holes) = split_flash(layers, &p.unused, ends_pair, |l| {
-                let prims = if p.padstack.is_per_layer() { pad_prims(&p.on_layer(l)) } else { pad_prims(p) };
-                is_layer_connected(b, &idx, ItemRef::Pad { fp: fi, pad: pi }, p.net, p.pos, l, &prims, &mut cand)
+                vp_hit || is_layer_connected(&idx, item, p.net, p.pos, l, &hole_prims, &mut cand)
             });
             ((fi, pi), flash, holes)
         })?;
@@ -628,15 +636,15 @@ fn push_pad_items(p: &Pad, fi: u32, pi: u32, flash: LayerSet, holes: LayerSet, o
             alt_nets: Vec::new(),
         });
     }
-    if let (false, Some(d)) = (holes.is_empty(), &p.drill) {
-        let c = p.pos + d.offset.rotated(p.angle);
-        let (w, h) = d.size;
-        let half = Point::new((w - w.min(h)) / 2, (h - h.min(w)) / 2).rotated(p.angle);
+    if !holes.is_empty()
+        && let prims = pad_hole_prims(p)
+        && !prims.is_empty()
+    {
         out.push(CopperItem {
             item: ItemRef::Pad { fp: fi, pad: pi },
             net: p.net,
             layers: holes,
-            prims: vec![Prim::cap(c - half, c + half, w.min(h) / 2)],
+            prims,
             fill: None,
             bbox: Rect::EMPTY,
             hole_only: true,
@@ -645,52 +653,187 @@ fn push_pad_items(p: &Pad, fi: u32, pi: u32, flash: LayerSet, holes: LayerSet, o
     }
 }
 
+fn via_hole_prims(v: &Via) -> [Prim; 1] {
+    [Prim::cap(v.pos, v.pos, v.drill / 2)]
+}
+
+fn pad_hole_prims(p: &Pad) -> Vec<Prim> {
+    let Some(d) = &p.drill else {
+        return Vec::new();
+    };
+    let c = p.pos + d.offset.rotated(p.angle);
+    let (w, h) = d.size;
+    let half = Point::new((w - w.min(h)) / 2, (h - h.min(w)) / 2).rotated(p.angle);
+    vec![Prim::cap(c - half, c + half, w.min(h) / 2)]
+}
+
+fn via_full_bbox(v: &Via, span: LayerSet) -> Rect {
+    let max_d = span.iter().map(|l| v.size_on(l)).fold(v.drill, Nm::max);
+    Prim::cap(v.pos, v.pos, max_d / 2).bbox()
+}
+
+fn pad_full_bbox(p: &Pad, layers: LayerSet, hole_prims: &[Prim]) -> Rect {
+    let mut bb = Rect::EMPTY;
+    if p.padstack.is_per_layer() {
+        for l in layers.iter() {
+            for pr in pad_prims(&p.on_layer(l)) {
+                bb = bb.union(&pr.bbox());
+            }
+        }
+    } else {
+        for pr in pad_prims(p) {
+            bb = bb.union(&pr.bbox());
+        }
+    }
+    for pr in hole_prims {
+        bb = bb.union(&pr.bbox());
+    }
+    bb
+}
+
+struct ViaPadEntry {
+    item: ItemRef,
+    net: NetId,
+    layers: LayerSet,
+    bbox: Rect,
+}
+
+type ViaPadGrid = HashMap<(u32, i32, i32), Vec<u32>>;
+
+fn build_via_pad_grid(b: &Board, stack: &[LayerId], copper: LayerSet, cell: i64) -> (Vec<ViaPadEntry>, ViaPadGrid) {
+    let mut entries = Vec::new();
+    let mut grid = ViaPadGrid::new();
+    let mut push = |item: ItemRef, net: NetId, layers: LayerSet, bbox: Rect| {
+        if net.is_none() || layers.is_empty() || bbox.is_empty() {
+            return;
+        }
+        let id = entries.len() as u32;
+        cells(cell, &bbox.inflate(1), |cx, cy| {
+            grid.entry((net.0, cx, cy)).or_default().push(id);
+        });
+        entries.push(ViaPadEntry { item, net, layers, bbox });
+    };
+    for (i, v) in b.vias.iter().enumerate() {
+        let span = via_layers(stack, v);
+        push(ItemRef::Via(i as u32), v.net, span, via_full_bbox(v, span));
+    }
+    for (fi, f) in b.footprints.iter().enumerate() {
+        for (pi, p) in f.pads.iter().enumerate() {
+            let layers = p.layers.intersect(copper);
+            if layers.is_empty() || p.kind == PadKind::NpThruHole || p.kind.is_aperture_only() {
+                continue;
+            }
+            let hp = pad_hole_prims(p);
+            push(ItemRef::Pad { fp: fi as u32, pad: pi as u32 }, p.net, layers, pad_full_bbox(p, layers, &hp));
+        }
+    }
+    (entries, grid)
+}
+
+fn effective_via_pad_prims(b: &Board, ends_pair: (LayerId, LayerId), item: ItemRef, layer: LayerId) -> Vec<Prim> {
+    match item {
+        ItemRef::Via(i) => {
+            let v = &b.vias[i as usize];
+            let uncond = !v.unused.remove || (v.unused.keep_end_layers && (layer == v.layers.0 || layer == v.layers.1)) || v.unused.zone_connections.contains(layer);
+            if uncond {
+                vec![Prim::cap(v.pos, v.pos, v.size_on(layer) / 2)]
+            } else {
+                via_hole_prims(v).to_vec()
+            }
+        }
+        ItemRef::Pad { fp, pad } => {
+            let p = &b.footprints[fp as usize].pads[pad as usize];
+            let uncond = p.kind != PadKind::ThruHole
+                || !p.unused.remove
+                || (p.unused.keep_end_layers && (layer == ends_pair.0 || layer == ends_pair.1))
+                || p.unused.zone_connections.contains(layer);
+            if uncond {
+                if p.padstack.is_per_layer() { pad_prims(&p.on_layer(layer)) } else { pad_prims(p) }
+            } else {
+                pad_hole_prims(p)
+            }
+        }
+        _ => Vec::new(),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
-fn is_layer_connected(
+fn has_via_pad_hit(
     b: &Board,
+    ends_pair: (LayerId, LayerId),
+    vp_entries: &[ViaPadEntry],
+    vp_grid: &ViaPadGrid,
+    cell: i64,
+    item: ItemRef,
+    net: NetId,
+    layers_a: LayerSet,
+    bbox_a: Rect,
+) -> bool {
+    if net.is_none() || layers_a.is_empty() || bbox_a.is_empty() {
+        return false;
+    }
+    let query_bb = bbox_a.inflate(1);
+    let mut cands: Vec<u32> = Vec::new();
+    cells(cell, &query_bb, |cx, cy| {
+        if let Some(list) = vp_grid.get(&(net.0, cx, cy)) {
+            cands.extend_from_slice(list);
+        }
+    });
+    if cands.is_empty() {
+        return false;
+    }
+    cands.sort_unstable();
+    cands.dedup();
+    for &ei in &cands {
+        let eb = &vp_entries[ei as usize];
+        if eb.item == item || eb.net != net || !eb.bbox.intersects(&query_bb) {
+            continue;
+        }
+        let common = layers_a.intersect(eb.layers);
+        for l in common.iter() {
+            let pa = effective_via_pad_prims(b, ends_pair, item, l);
+            let pb = effective_via_pad_prims(b, ends_pair, eb.item, l);
+            if pa.iter().any(|a| pb.iter().any(|c| crate::prim::gap(a, c) <= CONNECTIVITY_EPS_NM)) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn is_layer_connected(
     idx: &CopperIndex,
     item: ItemRef,
     net: NetId,
     anchor: Point,
     layer: LayerId,
-    prims: &[Prim],
+    hole_prims: &[Prim],
     cand: &mut Vec<(u32, u32)>,
 ) -> bool {
     if net.is_none() {
         return false;
     }
     let mut r = Rect::EMPTY;
-    for p in prims {
+    for p in hole_prims {
         r = r.union(&p.bbox());
     }
-    r = r.inflate(1);
-    cand.clear();
-    idx.query_nonfill(layer, &r, cand);
-    for &(j, _) in cand.iter() {
-        let jt = &idx.items[j as usize];
-        if jt.hole_only || jt.item == item || !(jt.net == net || jt.has_net(net)) || !jt.bbox.intersects(&r) {
-            continue;
-        }
-        // KiCad's connectivity rule (CN_VISITOR in connectivity_algo.cpp, used by
-        // PAD/VIA::FlashLayer via IsConnectedOnLayer) is anchor-based and checked both ways:
-        // (a) either track endpoint inflated by width/2 (the round end cap) touches the
-        // pad/via copper, or (b) the pad/via anchor point lies within the track's copper.
-        // A passing track that neither ends on the copper nor crosses the anchor is not connected.
-        if let ItemRef::Track(ti) = jt.item {
-            let t = &b.tracks[ti as usize];
-            let (a, e) = t.endpoints();
-            let r = t.width / 2;
-            let pa = Prim::cap(a, a, r);
-            let pe = Prim::cap(e, e, r);
-            let end_touches = prims
-                .iter()
-                .any(|p| crate::prim::gap(p, &pa) <= CONNECTIVITY_EPS_NM || crate::prim::gap(p, &pe) <= CONNECTIVITY_EPS_NM);
-            let anchor_hits = idx.gap_prims_item(&[Prim::cap(anchor, anchor, 0)], layer, j, 1.0) <= CONNECTIVITY_EPS_NM;
-            if end_touches || anchor_hits {
+    if !r.is_empty() {
+        r = r.inflate(1);
+        cand.clear();
+        idx.query_nonfill(layer, &r, cand);
+        for &(j, _) in cand.iter() {
+            let jt = &idx.items[j as usize];
+            if jt.hole_only || jt.item == item || !(jt.net == net || jt.has_net(net)) || !jt.bbox.intersects(&r) {
+                continue;
+            }
+            // KiCad 10's connectivity rule (CN_VISITOR in connectivity_algo.cpp, used by
+            // PAD/VIA::FlashLayer via IsConnectedOnLayer): a conditionally flashed pad or via
+            // collides using its HOLE shape (drill size, rotated drill offset, oval/slot drill
+            // as a capsule) rather than its copper annulus. Tracks and arcs connect only when
+            // their copper touches or overlaps the hole; netted graphic shapes do not count.
+            if matches!(jt.item, ItemRef::Track(_)) && idx.gap_prims_item(hole_prims, layer, j, 1.0) <= CONNECTIVITY_EPS_NM {
                 return true;
             }
-        } else if idx.gap_prims_item(prims, layer, j, 1.0) <= CONNECTIVITY_EPS_NM {
-            return true;
         }
     }
     idx.net_fills_containing(layer, net, anchor.into()).next().is_some()
