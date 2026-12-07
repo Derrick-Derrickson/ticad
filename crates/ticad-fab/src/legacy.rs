@@ -4,11 +4,12 @@
 //! remain byte-for-byte identical.
 
 pub use crate::gerber::GerberGenerator;
+pub use crate::placement::{PlacementGenerator, PositionGenerator};
 use crate::framework::{Generator, OutputSink, Registry, Schema, SettingKind, Settings, Snapshot};
-use crate::origin::{resolve_drill_origin, resolve_placement_origin, OutputOrigin};
+use crate::origin::{resolve_drill_origin, OutputOrigin};
 use crate::outputs::{render_output_with_settings, OutputSpec};
-use crate::variant::{add_variant_settings, components_for_output, NotFittedMode};
-use crate::{excellon_with_origin, position_csv_for_components};
+use crate::variant::add_variant_settings;
+use crate::excellon_with_origin;
 use serde::Deserialize;
 use ticad_geom::par::{par_items, NoCtx};
 
@@ -69,39 +70,7 @@ impl Generator for ExcellonGenerator {
     }
 }
 
-/// KiCad-format component position CSV generator (`{name}-pos.csv`).
-pub struct PositionGenerator;
-
-impl Generator for PositionGenerator {
-    fn id(&self) -> &'static str {
-        "position"
-    }
-
-    fn settings(&self) -> Schema {
-        add_variant_settings(
-            Schema::new()
-                .field("origin", SettingKind::Text, "Coordinate origin: absolute (default), user, placement, or aux")
-                .field("name", SettingKind::Text, "Optional output label"),
-        )
-    }
-
-    fn generate(
-        &self,
-        snapshot: &Snapshot,
-        settings: &Settings,
-        sink: &mut OutputSink,
-    ) -> Result<(), String> {
-        let origin_mode = OutputOrigin::from_settings(settings)?;
-        let origin = resolve_placement_origin(&snapshot.board, origin_mode);
-        let components = components_for_output(snapshot, settings)?;
-        let include_fitted_col = NotFittedMode::from_settings(settings)? == Some(NotFittedMode::Flag);
-        let text = position_csv_for_components(&components, origin, include_fitted_col);
-        sink.push_text(format!("{}-pos.csv", snapshot.name), text);
-        Ok(())
-    }
-}
-
-fn template_schema() -> Schema {
+pub(crate) fn template_schema() -> Schema {
     add_variant_settings(
         Schema::new()
             .required("file", SettingKind::Text, "Output file name template")
@@ -116,7 +85,7 @@ fn template_schema() -> Schema {
     )
 }
 
-fn run_template_output(
+pub(crate) fn run_template_output(
     snapshot: &Snapshot,
     settings: &Settings,
     kind: &str,
@@ -155,31 +124,5 @@ impl Generator for BomGenerator {
         sink: &mut OutputSink,
     ) -> Result<(), String> {
         run_template_output(snapshot, settings, "bom", sink)
-    }
-}
-
-/// Template-driven component placement CSV generator.
-pub struct PlacementGenerator;
-
-impl Generator for PlacementGenerator {
-    fn id(&self) -> &'static str {
-        "placement"
-    }
-
-    fn settings(&self) -> Schema {
-        template_schema().field(
-            "origin",
-            SettingKind::Text,
-            "Coordinate origin: absolute (default), user, placement, or aux",
-        )
-    }
-
-    fn generate(
-        &self,
-        snapshot: &Snapshot,
-        settings: &Settings,
-        sink: &mut OutputSink,
-    ) -> Result<(), String> {
-        run_template_output(snapshot, settings, "placement", sink)
     }
 }
