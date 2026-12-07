@@ -16,6 +16,7 @@ pub mod finish;
 pub mod layer_change;
 pub mod limits_net;
 pub mod line;
+pub mod microvia;
 pub mod optimise;
 pub mod pad_entry;
 pub mod session;
@@ -26,6 +27,7 @@ pub mod via;
 pub mod walk;
 
 pub use endpoints::{head_ratsnest, snap_end, HeadRatsnest, SnapTarget, TrackSplit};
+pub use microvia::{chain_members, microvia_chain, remove_chain_ops, MicroviaChain, MicroviaStyle};
 pub use session::*;
 pub use settings::*;
 pub use via::{via_for, Padstack};
