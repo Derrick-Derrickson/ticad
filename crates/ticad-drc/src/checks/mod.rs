@@ -12,6 +12,7 @@ pub mod legacy;
 pub mod library;
 pub mod pour;
 pub mod silk;
+pub mod smd_entry;
 pub mod track_geometry;
 pub mod validity;
 pub mod via;
@@ -33,6 +34,7 @@ pub fn register(reg: &mut Registry) {
     library::register(reg);
     pour::register(reg);
     silk::register(reg);
+    smd_entry::register(reg);
     track_geometry::register(reg);
     validity::register(reg);
     via::register(reg);
