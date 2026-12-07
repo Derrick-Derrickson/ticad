@@ -6,6 +6,7 @@ use ticad_geom::index::via_layers;
 use ticad_geom::par::{one_task, Cancelled, NoCtx, TaskCtx};
 use ticad_geom::prim::{seg_seg, P};
 use ticad_geom::{CopperIndex, ItemRef, Prim};
+use ticad_model::stack::{StackKind, ViaKind};
 use ticad_model::{Board, LayerId, LayerSet, NetId, Nm, PadKind, Point, Rect};
 use ticad_rules::resolver::copper_subject;
 use ticad_rules::{Resolver, Severity, Subject};
@@ -90,8 +91,78 @@ pub fn hole_to_hole(b: &Board) -> Vec<Violation> {
     hole_to_hole_in(b, &NoCtx).expect("no cancellation")
 }
 
+fn is_microvia_span(b: &Board, stack: &[LayerId], layers: (LayerId, LayerId)) -> bool {
+    let pos = |l: LayerId| stack.iter().position(|&x| x == l);
+    let uid_of = |id: LayerId| {
+        let name = b.layer_name(id);
+        b.stack
+            .layers
+            .iter()
+            .find(|l| l.kind == StackKind::Copper && l.name == name)
+            .map(|l| l.uid)
+    };
+    let (Some(u0), Some(u1)) = (uid_of(layers.0), uid_of(layers.1)) else {
+        return false;
+    };
+    if b.stack
+        .spans_between(u0, u1)
+        .iter()
+        .any(|s| matches!(s.kind, ViaKind::Micro | ViaKind::StackedMicro | ViaKind::StaggeredMicro))
+    {
+        return true;
+    }
+    let (Some(i0), Some(i1)) = (pos(layers.0), pos(layers.1)) else {
+        return false;
+    };
+    let (lo, hi) = (i0.min(i1), i0.max(i1));
+    if hi - lo != 1 {
+        return false;
+    }
+    b.stack.spans.iter().any(|s| {
+        if !matches!(s.kind, ViaKind::StackedMicro | ViaKind::StaggeredMicro) {
+            return false;
+        }
+        if b.stack.spans_between(s.from, s.to).iter().all(|v| v.name != s.name) {
+            return false;
+        }
+        let pos_uid = |uid| {
+            b.stack
+                .layer_by_uid(uid)
+                .and_then(|l| b.layer_by_name(&l.name))
+                .and_then(pos)
+        };
+        let (Some(a), Some(c)) = (pos_uid(s.from), pos_uid(s.to)) else {
+            return false;
+        };
+        let (s_lo, s_hi) = (a.min(c), a.max(c));
+        s_lo <= lo && hi <= s_hi
+    })
+}
+
+fn via_dielectric_disjoint(b: &Board, stack: &[LayerId], a: ItemRef, c: ItemRef) -> bool {
+    let (ItemRef::Via(ia), ItemRef::Via(ic)) = (a, c) else {
+        return false;
+    };
+    let (va, vc) = (&b.vias[ia as usize], &b.vias[ic as usize]);
+    let pos = |l: LayerId| stack.iter().position(|&x| x == l);
+    let (Some(a0), Some(a1), Some(c0), Some(c1)) = (pos(va.layers.0), pos(va.layers.1), pos(vc.layers.0), pos(vc.layers.1)) else {
+        return false;
+    };
+    let (alo, ahi) = (a0.min(a1), a0.max(a1));
+    let (clo, chi) = (c0.min(c1), c0.max(c1));
+    if ahi < clo || chi < alo {
+        return true;
+    }
+    // Stacked microvias on the same net share one boundary copper layer without overlapping dielectric.
+    (ahi == clo || chi == alo)
+        && va.net == vc.net
+        && is_microvia_span(b, stack, va.layers)
+        && is_microvia_span(b, stack, vc.layers)
+}
+
 pub(crate) fn hole_to_hole_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
     let req = b.rules.min_hole_to_hole as f64;
+    let stack = b.copper_stack();
     let (hs, maxr) = one_task(ctx, || {
         let mut hs = holes(b);
         hs.sort_by(|x, y| x.1.x.total_cmp(&y.1.x));
@@ -106,6 +177,9 @@ pub(crate) fn hole_to_hole_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violat
             for j in i + 1..hs.len() {
                 if hs[j].1.x - hs[i].1.x > 2.0 * maxr + req.max(0.0) {
                     break;
+                }
+                if via_dielectric_disjoint(b, &stack, hs[i].0, hs[j].0) {
+                    continue;
                 }
                 let cj = P::new((hs[j].1.x + hs[j].2.x) * 0.5, (hs[j].1.y + hs[j].2.y) * 0.5);
                 if ci.sub(cj).len() <= 1.0 {
