@@ -183,7 +183,7 @@ fn parse(t: &str) -> Result<Vec<Seg>, String> {
                     Some((k, a)) => (k.to_owned(), Some(a.to_owned())),
                     None => (inner.clone(), None),
                 };
-                const KEYS: [&str; 16] = ["ref", "refs", "qty", "value", "footprint", "footprint_name", "lib", "field", "board", "x", "y", "y_up", "rot", "rot180", "side", "layer"];
+                const KEYS: [&str; 18] = ["ref", "refs", "qty", "value", "footprint", "footprint_name", "lib", "field", "board", "x", "y", "y_up", "rot", "rot180", "side", "layer", "fitted", "dnp"];
                 if !KEYS.contains(&key.as_str()) {
                     return Err(format!("unknown placeholder {{{key}}} in \"{t}\""));
                 }
@@ -195,7 +195,8 @@ fn parse(t: &str) -> Result<Vec<Seg>, String> {
                         return bad("a number takes a precision like :.4");
                     }
                     ("side" | "layer", Some(a)) if a.split('|').count() != 2 => return bad("takes TOP|BOTTOM, e.g. {side:Top|Bottom}"),
-                    ("x" | "y" | "y_up" | "rot" | "rot180" | "side" | "layer", _) => {}
+                    ("fitted" | "dnp", Some(a)) if a.split('|').count() != 2 => return bad("takes YES|NO, e.g. {fitted:Yes|No}"),
+                    ("x" | "y" | "y_up" | "rot" | "rot180" | "side" | "layer" | "fitted" | "dnp", _) => {}
                     (_, Some(_)) => return bad("takes no argument"),
                     _ => {}
                 }
@@ -277,6 +278,20 @@ fn render(segs: &[Seg], c: &Ctx) -> String {
                             None => (if bottom { "bottom" } else { "top" }).to_owned(),
                         }
                     }
+                    "fitted" => {
+                        let is_fitted = !f.has_attr("dnp");
+                        match a.and_then(|x| x.split_once('|')) {
+                            Some((yes, no)) => (if is_fitted { yes } else { no }).to_owned(),
+                            None => (if is_fitted { "yes" } else { "no" }).to_owned(),
+                        }
+                    }
+                    "dnp" => {
+                        let is_dnp = f.has_attr("dnp");
+                        match a.and_then(|x| x.split_once('|')) {
+                            Some((yes, no)) => (if is_dnp { yes } else { no }).to_owned(),
+                            None => (if is_dnp { "dnp" } else { "" }).to_owned(),
+                        }
+                    }
                     _ => String::new(),
                 };
                 o.push_str(&v);
@@ -298,6 +313,36 @@ fn cell(s: &str, sep: &str, q: Quote) -> Result<String, String> {
 
 /// Render one output: (file name, contents).
 pub fn render_output(b: &Board, board_name: &str, spec: &OutputSpec) -> Result<(String, String), String> {
+    render_output_for_board(b, board_name, &crate::framework::Settings::new(), spec)
+}
+
+/// Render one output from a [`Snapshot`] and generator [`Settings`], applying `variant` and
+/// `not_fitted` settings via [`crate::variant::components_for_output`].
+pub fn render_output_with_settings(
+    snapshot: &crate::framework::Snapshot,
+    settings: &crate::framework::Settings,
+    spec: &OutputSpec,
+) -> Result<(String, String), String> {
+    let view = crate::variant::components_for_output(snapshot, settings)?;
+    render_output_from_components(&snapshot.board, &snapshot.name, &view, spec)
+}
+
+fn render_output_for_board(
+    b: &Board,
+    board_name: &str,
+    settings: &crate::framework::Settings,
+    spec: &OutputSpec,
+) -> Result<(String, String), String> {
+    let view = crate::variant::components_for_board(b, settings)?;
+    render_output_from_components(b, board_name, &view, spec)
+}
+
+fn render_output_from_components(
+    b: &Board,
+    board_name: &str,
+    view: &[crate::variant::OutputComponent],
+    spec: &OutputSpec,
+) -> Result<(String, String), String> {
     let cols: Vec<(String, Vec<Seg>)> = spec.columns.iter().map(|(h, t)| parse(t).map(|s| (h.clone(), s))).collect::<Result<_, _>>()?;
     let group: Vec<Vec<Seg>> = if spec.group_by.is_empty() { vec![parse("{ref}")?] } else { spec.group_by.iter().map(|t| parse(t)).collect::<Result<_, _>>()? };
     // Placement placeholders mean nothing for a BOM row.
@@ -317,9 +362,9 @@ pub fn render_output(b: &Board, board_name: &str, spec: &OutputSpec) -> Result<(
     };
     let origin = crate::origin::resolve_placement_origin(b, origin_mode);
     let file = render(&parse(&spec.file)?, &Ctx { board: board_name, parts: &[&dummy()], refs_sep: ",", origin: Point::ZERO });
-    let view = active_view(b);
     let parts: Vec<&Footprint> = view
         .iter()
+        .map(|c| &c.footprint)
         .filter(|f| !f.reference.is_empty() && !f.reference.starts_with('#'))
         .filter(|f| !spec.skip.iter().any(|a| f.has_attr(a)))
         .collect();
@@ -404,35 +449,6 @@ pub fn render_output(b: &Board, board_name: &str, spec: &OutputSpec) -> Result<(
         out.push('\n');
     }
     Ok((file, out))
-}
-
-/// The footprints as the active variant resolves them, for rendering. The fitted state is the
-/// `dnp` attribute, the exclusion flags are the component flags and the field values are the
-/// variant's overrides; with no variant active the copies equal the board's footprints. Geometry
-/// is never changed.
-fn active_view(b: &Board) -> Vec<Footprint> {
-    let active = b.active_variant().map(|v| v.uuid.clone());
-    b.footprints
-        .iter()
-        .map(|f| {
-            let mut g = f.clone();
-            if let Some(r) = b.resolved(&f.uuid, active.as_deref()) {
-                g.attrs.dnp = !r.fitted;
-                g.attrs.exclude_from_bom = r.exclude_from_bom;
-                g.attrs.exclude_from_pos_files = r.exclude_from_pos_files;
-                if let Some(v) = r.fields.get("Value") {
-                    g.value = v.clone();
-                }
-                for (name, text) in r.fields.iter().filter(|(n, _)| *n != "Value" && *n != "Reference") {
-                    match g.fields.iter_mut().find(|x| x.name == *name) {
-                        Some(x) => x.text = text.clone(),
-                        None => g.fields.push(ticad_model::footprint::Field::user(name, text)),
-                    }
-                }
-            }
-            g
-        })
-        .collect()
 }
 
 /// A footprint for rendering file-name templates (only `{board}` is meaningful there).
