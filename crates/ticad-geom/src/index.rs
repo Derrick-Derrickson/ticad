@@ -499,7 +499,7 @@ impl CopperIndex {
                 let mut cand = Vec::new();
                 let (flash, holes) = split_flash(span, &v.unused, (v.layers.0, v.layers.1), |l| {
                     let prims = [Prim::cap(v.pos, v.pos, v.size_on(l) / 2)];
-                    is_layer_connected(&idx, ItemRef::Via(i as u32), v.net, v.pos, l, &prims, &mut cand)
+                    is_layer_connected(b, &idx, ItemRef::Via(i as u32), v.net, v.pos, l, &prims, &mut cand)
                 });
                 (i, flash, holes)
             },
@@ -525,7 +525,7 @@ impl CopperIndex {
             let mut cand = Vec::new();
             let (flash, holes) = split_flash(layers, &p.unused, ends_pair, |l| {
                 let prims = if p.padstack.is_per_layer() { pad_prims(&p.on_layer(l)) } else { pad_prims(p) };
-                is_layer_connected(&idx, ItemRef::Pad { fp: fi, pad: pi }, p.net, p.pos, l, &prims, &mut cand)
+                is_layer_connected(b, &idx, ItemRef::Pad { fp: fi, pad: pi }, p.net, p.pos, l, &prims, &mut cand)
             });
             ((fi, pi), flash, holes)
         })?;
@@ -645,7 +645,9 @@ fn push_pad_items(p: &Pad, fi: u32, pi: u32, flash: LayerSet, holes: LayerSet, o
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn is_layer_connected(
+    b: &Board,
     idx: &CopperIndex,
     item: ItemRef,
     net: NetId,
@@ -669,7 +671,17 @@ fn is_layer_connected(
         if jt.hole_only || jt.item == item || !(jt.net == net || jt.has_net(net)) || !jt.bbox.intersects(&r) {
             continue;
         }
-        if idx.gap_prims_item(prims, layer, j, 1.0) <= CONNECTIVITY_EPS_NM {
+        // In KiCad, a track connects to a pad/via only when one of its endpoints lies inside
+        // the pad/via copper (a passing trace whose width merely grazes the annulus does not
+        // prevent unused-layer removal).
+        if let ItemRef::Track(ti) = jt.item {
+            let (a, e) = b.tracks[ti as usize].endpoints();
+            let pa = Prim::cap(a, a, 0);
+            let pe = Prim::cap(e, e, 0);
+            if prims.iter().any(|p| crate::prim::gap(p, &pa) <= CONNECTIVITY_EPS_NM || crate::prim::gap(p, &pe) <= CONNECTIVITY_EPS_NM) {
+                return true;
+            }
+        } else if idx.gap_prims_item(prims, layer, j, 1.0) <= CONNECTIVITY_EPS_NM {
             return true;
         }
     }

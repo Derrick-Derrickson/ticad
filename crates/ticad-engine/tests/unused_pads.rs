@@ -434,10 +434,10 @@ fn split_flash_and_copper_on_agree_when_track_overlaps_annulus() {
     via.size = mm_f64(0.6);
     via.drill = mm_f64(0.3);
 
-    // Same-net track on In1.Cu ending 0.35mm from centre with width 0.25mm:
-    // endpoint is outside r=0.30mm, but copper reaches 0.35 - 0.125 = 0.225mm (overlaps annulus).
+    // Same-net track on In1.Cu ending 0.25mm from centre:
+    // endpoint is inside r=0.30mm annulus (and outside r=0.15mm drill), so it connects.
     let mut sig_track = make_track(
-        Point::new(mm_f64(10.35), mm_f64(10.0)),
+        Point::new(mm_f64(10.25), mm_f64(10.0)),
         Point::new(mm_f64(15.0), mm_f64(10.0)),
         LayerId::inner(1),
         "t-sig",
