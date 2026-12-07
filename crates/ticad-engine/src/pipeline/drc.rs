@@ -177,7 +177,7 @@ impl Stage for DrcStage {
             _ => Scope::Board,
         };
         let stop = || ctx.cancelled();
-        let out = local_violations(&snap.board, ix.copper(), &bbox, scope, mode, None, &stop).and_then(|local| finish(&snap.board, ix.copper(), &conn, &bbox, snap.rev, epoch, mode, None, None, local, &stop));
+        let out = local_violations(&snap.board, ix.copper(), &bbox, scope, mode, None, &stop).and_then(|local| finish(&snap.board, ix.copper(), &conn, &bbox, snap.rev, epoch, mode, None, None, None, local, &stop));
         match out {
             Some(out) => Part::Stage(KEY, Arc::new(out)),
             // A superseded run. The pipeline discards its part (see `run_stage`), so this only
@@ -292,6 +292,7 @@ pub(crate) fn finish(
     mode: ticad_drc::DrcMode,
     region: Option<Rect>,
     library: Option<&ticad_drc::checks::library::LibraryComparison>,
+    parity: Option<&ticad_drc::checks::parity::NetlistParity>,
     mut local: Vec<Found>,
     stop: &dyn Fn() -> bool,
 ) -> Option<DrcOut> {
@@ -300,7 +301,7 @@ pub(crate) fn finish(
     }
     // Per-item and connectivity checks are global and cheap: always run in full.
     let mut all = local.clone();
-    all.extend(global_checks(b, idx, conn, mode, region, library).into_iter().map(|v| Found::new(b, bbox, v)));
+    all.extend(global_checks(b, idx, conn, mode, region, library, parity).into_iter().map(|v| Found::new(b, bbox, v)));
     sort_stable(&mut local);
     sort_stable(&mut all);
     Some(DrcOut { rev, epoch, mode, local, all, library: library.cloned() })
@@ -345,6 +346,7 @@ fn global_checks(
     mode: ticad_drc::DrcMode,
     region: Option<Rect>,
     library: Option<&ticad_drc::checks::library::LibraryComparison>,
+    parity: Option<&ticad_drc::checks::parity::NetlistParity>,
 ) -> Vec<ticad_drc::Violation> {
     let cfg = ticad_drc::DrcConfig::from_board(b);
     let mut out = ticad_drc::sizes_with_index_for_mode(b, idx, mode);
@@ -380,6 +382,19 @@ fn global_checks(
         let reg = ticad_drc::check::Registry::default_checks();
         for check in reg.checks() {
             if check.id() == "lib_footprint_mismatch"
+                && cfg.is_enabled(check.id(), mode)
+                && check.enabled(&drc_ctx)
+            {
+                out.extend(check.run(&drc_ctx, region));
+            }
+        }
+    }
+    if let Some(par) = parity {
+        let opts = ticad_drc::DrcOptions { region, skip_unconnected: false, mode };
+        let drc_ctx = ticad_drc::check::Ctx::new(b, idx, &opts).with_parity(Some(par));
+        let reg = ticad_drc::check::Registry::default_checks();
+        for check in reg.checks() {
+            if matches!(check.id(), "schematic_parity" | "footprint_net")
                 && cfg.is_enabled(check.id(), mode)
                 && check.enabled(&drc_ctx)
             {
@@ -423,6 +438,12 @@ pub(crate) fn needs_library(b: &Board, region: Option<Rect>) -> bool {
         || (region.is_none()
             && cfg.is_enabled("lib_footprint_issues", mode)
             && !ticad_drc::config::is_ignored(b, "lib_footprint_issues"))
+}
+
+fn needs_parity(b: &Board) -> bool {
+    let mode = ticad_drc::DrcMode::Batch;
+    let cfg = ticad_drc::DrcConfig::from_board(b);
+    cfg.is_enabled("schematic_parity", mode) || cfg.is_enabled("footprint_net", mode)
 }
 
 /// A foreground check, prepared on the engine's thread: everything it reads is captured here, so
@@ -480,6 +501,10 @@ impl Check {
             let libs = crate::structure::FootprintLibs::new(&[], self.board_path.as_deref());
             crate::library_compare::compare_board(b, &libs)
         });
+        let parity = needs_parity(b)
+            .then(|| crate::eco::parity::for_board_path(snap, self.board_path.as_deref()).ok())
+            .flatten()
+            .filter(|p| !matches!(p, ticad_drc::checks::parity::NetlistParity::NoNetlist));
         let out = Arc::new(finish(
             b,
             idx,
@@ -490,6 +515,7 @@ impl Check {
             mode,
             self.region,
             lib_cmp.as_ref(),
+            parity.as_ref(),
             local,
             stop,
         )?);

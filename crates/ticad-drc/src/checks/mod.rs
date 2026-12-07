@@ -10,6 +10,7 @@ pub mod footprint;
 pub mod holes;
 pub mod legacy;
 pub mod library;
+pub mod parity;
 pub mod pour;
 pub mod silk;
 pub mod smd_entry;
@@ -32,6 +33,7 @@ pub fn register(reg: &mut Registry) {
     holes::register(reg);
     legacy::register(reg);
     library::register(reg);
+    parity::register(reg);
     pour::register(reg);
     silk::register(reg);
     smd_entry::register(reg);
