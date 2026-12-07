@@ -200,7 +200,9 @@ pub fn parity_run(make: MakeRegistry, board: &Path, pre: &[&str], id: &str, para
         let text = v["content"].as_array().into_iter().flatten().filter(|c| c["type"] == "text").filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n");
         let steps = handle.query(history_len).unwrap_or(0) - before;
         let rules = handle.query(rules_state).unwrap_or_default();
-        Leg::new("MCP", v["isError"].as_bool().unwrap_or(false), text, has_image(&v), steps, handle_saved_bytes(&handle), rules, _tmp.dir_patterns())
+        let leg = Leg::new("MCP", v["isError"].as_bool().unwrap_or(false), text, has_image(&v), steps, handle_saved_bytes(&handle), rules, _tmp.dir_patterns());
+        let _ = handle.close_clean();
+        leg
     };
 
     for leg in [&tl_leg, &mcp_leg] {
@@ -229,8 +231,10 @@ fn reply_agrees(leg: &Leg, registry: &Leg, tl_front_end: bool) -> bool {
 }
 
 fn mask_board_dirs(text: &str, patterns: &[String]) -> String {
+    let mut ordered: Vec<&str> = patterns.iter().map(String::as_str).collect();
+    ordered.sort_by_key(|p| std::cmp::Reverse(p.len()));
     let mut out = text.to_owned();
-    for pat in patterns {
+    for pat in ordered {
         out = out.replace(pat, "<BOARD_DIR>");
     }
     out
@@ -337,7 +341,9 @@ pub fn parity_reply_run(make: MakeRegistry, board: &Path, pre: &[&str], id: &str
         let v = serde_json::to_value(&result).expect("tool result serialises");
         let text = v["content"].as_array().into_iter().flatten().filter(|c| c["type"] == "text").filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n");
         let history = handle.query(history_len).unwrap_or(0) - base;
-        Leg::new("MCP", v["isError"].as_bool().unwrap_or(false), text, has_image(&v), history, handle_saved_bytes(&handle), String::new(), _tmp.dir_patterns())
+        let leg = Leg::new("MCP", v["isError"].as_bool().unwrap_or(false), text, has_image(&v), history, handle_saved_bytes(&handle), String::new(), _tmp.dir_patterns());
+        let _ = handle.close_clean();
+        leg
     };
     assert!(!registry_leg.is_error, "registry refused '{id}': {}", registry_leg.text);
     for leg in [&tl_leg, &mcp_leg] {
@@ -397,6 +403,11 @@ struct TempBoardDir {
 }
 
 impl TempBoardDir {
+    /// Copy `src` and its sibling project files (`kicad_pro`, `kicad_prl`, `kicad_dru`,
+    /// `fp-lib-table`, `sym-lib-table`) into a fresh temporary directory.
+    ///
+    /// Note: `.pretty` folders next to the board and `${KIPRJMOD}`-relative libraries are not
+    /// copied.
     fn copy_board(src: &Path) -> Self {
         static N: AtomicUsize = AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(
@@ -404,6 +415,7 @@ impl TempBoardDir {
             std::process::id(),
             N.fetch_add(1, Ordering::Relaxed)
         ));
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir)
             .unwrap_or_else(|err| panic!("create temp dir {}: {err}", dir.display()));
 
