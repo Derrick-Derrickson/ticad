@@ -434,10 +434,10 @@ fn split_flash_and_copper_on_agree_when_track_overlaps_annulus() {
     via.size = mm_f64(0.6);
     via.drill = mm_f64(0.3);
 
-    // Same-net track on In1.Cu ending 0.25mm from centre:
-    // endpoint is inside r=0.30mm annulus (and outside r=0.15mm drill), so it connects.
+    // Same-net track on In1.Cu ending 0.35mm from centre with width 0.25mm:
+    // endpoint is outside r=0.30mm, but copper reaches 0.35 - 0.125 = 0.225mm (overlaps annulus).
     let mut sig_track = make_track(
-        Point::new(mm_f64(10.25), mm_f64(10.0)),
+        Point::new(mm_f64(10.35), mm_f64(10.0)),
         Point::new(mm_f64(15.0), mm_f64(10.0)),
         LayerId::inner(1),
         "t-sig",
@@ -553,4 +553,82 @@ fn same_net_zone_on_inner_layer_connects_remove_all_via() {
 
     let gbr = ticad_fab::gerber_layer(b, LayerId::inner(1), "in1");
     assert!(gbr.contains("X10000000Y-10000000D03*"), "Gerber must flash the via annulus when connected to same-net zone");
+}
+
+#[test]
+fn passing_track_through_via_centre_keeps_flash_and_connects() {
+    let (_dir, mut e) = new_4layer_board("passing_track_centre");
+    let via_pos = Point::new(mm_f64(10.0), mm_f64(10.0));
+    let mut via = make_via(via_pos, UnusedLayers { remove: true, keep_end_layers: false, zone_connections: LayerSet::EMPTY }, "via-1");
+    via.size = mm_f64(0.6);
+    via.drill = mm_f64(0.3);
+
+    // Same-net track on In1.Cu running straight through the via's centre without ending there.
+    let mut sig_track = make_track(
+        Point::new(mm_f64(5.0), mm_f64(10.0)),
+        Point::new(mm_f64(15.0), mm_f64(10.0)),
+        LayerId::inner(1),
+        "t-sig",
+    );
+    sig_track.width = mm_f64(0.20);
+
+    e.apply(vec![
+        Op::Add(Item::Via(via)),
+        Op::SetNet { uuid: "via-1".into(), net: "SIG".into() },
+        Op::Add(Item::Track(sig_track)),
+        Op::SetNet { uuid: "t-sig".into(), net: "SIG".into() },
+    ])
+    .unwrap();
+
+    let b = e.board().unwrap();
+    let idx = ticad_geom::CopperIndex::build(b);
+    let conn = ticad_conn::compute(b, &idx);
+
+    assert!(
+        ticad_conn::copper_on(b, ItemRef::Via(0), LayerId::inner(1), Some(&conn)),
+        "copper_on must be true when same-net track runs through via centre on In1.Cu"
+    );
+    let via_in1_flash = idx.items.iter().any(|it| it.item == ItemRef::Via(0) && !it.hole_only && it.layers.contains(LayerId::inner(1)));
+    assert!(via_in1_flash, "CopperIndex must keep flash for Via(0) on In1.Cu");
+    assert!(conn.ratsnest.is_empty(), "ticad-conn must see the net as connected (no ratsnest)");
+}
+
+#[test]
+fn passing_track_beside_via_does_not_keep_flash() {
+    let (_dir, mut e) = new_4layer_board("passing_track_beside");
+    let via_pos = Point::new(mm_f64(10.0), mm_f64(10.0));
+    let mut via = make_via(via_pos, UnusedLayers { remove: true, keep_end_layers: false, zone_connections: LayerSet::EMPTY }, "via-1");
+    via.size = mm_f64(0.6);
+    via.drill = mm_f64(0.3);
+
+    // Same-net track on In1.Cu passing beside the via (y=10.25, width=0.20):
+    // copper grazes the annulus (10.15 < 10.30), but neither passes through the centre nor ends on the via.
+    let mut sig_track = make_track(
+        Point::new(mm_f64(5.0), mm_f64(10.25)),
+        Point::new(mm_f64(15.0), mm_f64(10.25)),
+        LayerId::inner(1),
+        "t-sig",
+    );
+    sig_track.width = mm_f64(0.20);
+
+    e.apply(vec![
+        Op::Add(Item::Via(via)),
+        Op::SetNet { uuid: "via-1".into(), net: "SIG".into() },
+        Op::Add(Item::Track(sig_track)),
+        Op::SetNet { uuid: "t-sig".into(), net: "SIG".into() },
+    ])
+    .unwrap();
+
+    let b = e.board().unwrap();
+    let idx = ticad_geom::CopperIndex::build(b);
+    let conn = ticad_conn::compute(b, &idx);
+
+    assert!(
+        !ticad_conn::copper_on(b, ItemRef::Via(0), LayerId::inner(1), Some(&conn)),
+        "copper_on must be false when passing track misses via centre and its end caps do not touch"
+    );
+    let via_in1_flash = idx.items.iter().any(|it| it.item == ItemRef::Via(0) && !it.hole_only && it.layers.contains(LayerId::inner(1)));
+    let via_in1_hole = idx.items.iter().any(|it| it.item == ItemRef::Via(0) && it.hole_only && it.layers.contains(LayerId::inner(1)));
+    assert!(!via_in1_flash, "CopperIndex must not keep flash for Via(0) on In1.Cu");
+    assert!(via_in1_hole, "CopperIndex must emit hole_only for Via(0) on In1.Cu");
 }

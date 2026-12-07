@@ -671,14 +671,22 @@ fn is_layer_connected(
         if jt.hole_only || jt.item == item || !(jt.net == net || jt.has_net(net)) || !jt.bbox.intersects(&r) {
             continue;
         }
-        // In KiCad, a track connects to a pad/via only when one of its endpoints lies inside
-        // the pad/via copper (a passing trace whose width merely grazes the annulus does not
-        // prevent unused-layer removal).
+        // KiCad's connectivity rule (CN_VISITOR in connectivity_algo.cpp, used by
+        // PAD/VIA::FlashLayer via IsConnectedOnLayer) is anchor-based and checked both ways:
+        // (a) either track endpoint inflated by width/2 (the round end cap) touches the
+        // pad/via copper, or (b) the pad/via anchor point lies within the track's copper.
+        // A passing track that neither ends on the copper nor crosses the anchor is not connected.
         if let ItemRef::Track(ti) = jt.item {
-            let (a, e) = b.tracks[ti as usize].endpoints();
-            let pa = Prim::cap(a, a, 0);
-            let pe = Prim::cap(e, e, 0);
-            if prims.iter().any(|p| crate::prim::gap(p, &pa) <= CONNECTIVITY_EPS_NM || crate::prim::gap(p, &pe) <= CONNECTIVITY_EPS_NM) {
+            let t = &b.tracks[ti as usize];
+            let (a, e) = t.endpoints();
+            let r = t.width / 2;
+            let pa = Prim::cap(a, a, r);
+            let pe = Prim::cap(e, e, r);
+            let end_touches = prims
+                .iter()
+                .any(|p| crate::prim::gap(p, &pa) <= CONNECTIVITY_EPS_NM || crate::prim::gap(p, &pe) <= CONNECTIVITY_EPS_NM);
+            let anchor_hits = idx.gap_prims_item(&[Prim::cap(anchor, anchor, 0)], layer, j, 1.0) <= CONNECTIVITY_EPS_NM;
+            if end_touches || anchor_hits {
                 return true;
             }
         } else if idx.gap_prims_item(prims, layer, j, 1.0) <= CONNECTIVITY_EPS_NM {
