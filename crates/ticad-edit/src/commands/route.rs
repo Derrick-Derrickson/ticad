@@ -156,15 +156,15 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         spec(
             "route.via",
             "Route via",
-            "Drop a via at the route head and continue on another copper layer; the reply is an image of the head.",
+            "Drop a via at the route head and continue on another copper layer (or toggle the active layer pair when layer is omitted); the reply is an image of the head.",
             "v",
             "route_via",
             &["v"],
-            vec![ParamSpec::required("layer", ParamType::Text).doc("Layer to continue on after the via (\"B.Cu\", \"In1.Cu\", \"L2\", ...).")],
+            vec![text("layer").doc("Layer to continue on after the via (\"B.Cu\", \"In1.Cu\", \"L2\", ...), or omit to toggle between the active layer pair.")],
             "Route/Via",
             "route.via B.Cu",
         ),
-        Box::new(|e, p| rp(e.route_via(p.str("layer").unwrap()))),
+        Box::new(|e, p| rp(e.route_via(opt(p, "layer")))),
     )?;
     reg.register(
         spec(
