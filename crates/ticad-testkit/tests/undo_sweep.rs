@@ -164,6 +164,7 @@ const CASES: &[Case] = &[
     Case { id: "place.move", setup: &[], line: "place.move {R0} x=12.5 y=30 rotation=90", setup_may_refuse: false },
     Case { id: "route.drag", setup: &[], line: "route.drag {T0} 0.05,0.05 mode=ignore", setup_may_refuse: false },
     Case { id: "route.optimise", setup: &[], line: "route.optimise effort=medium {NP}", setup_may_refuse: false },
+    Case { id: "route.use_pair", setup: &["route.layer_pair sig F.Cu B.Cu"], line: "route.use_pair sig", setup_may_refuse: false },
     Case { id: "group.add", setup: &["group.create pair {U0}"], line: "group.add pair {U1}", setup_may_refuse: false },
     Case { id: "group.dissolve", setup: &[GROUP], line: "group.dissolve pair", setup_may_refuse: false },
     Case { id: "group.enter", setup: &[GROUP], line: "group.enter pair", setup_may_refuse: false },

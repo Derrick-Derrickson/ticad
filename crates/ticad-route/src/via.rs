@@ -76,7 +76,18 @@ pub(crate) fn via_for_board(
     to_layer: LayerId,
     position: Point,
 ) -> Result<Padstack, RouteError> {
-    let (kind, span_name, layers) = span_for_board(b, from_layer, to_layer)?;
+    via_for_board_with_kind(b, net, from_layer, to_layer, position, None)
+}
+
+pub(crate) fn via_for_board_with_kind(
+    b: &Board,
+    net: NetId,
+    from_layer: LayerId,
+    to_layer: LayerId,
+    position: Point,
+    preferred_kind: Option<ViaKind>,
+) -> Result<Padstack, RouteError> {
+    let (kind, span_name, layers) = span_for_board(b, from_layer, to_layer, preferred_kind)?;
     let res = Resolver::new(b);
     let probe = [Prim::cap(position, position, 1)];
     let subject = Subject { item: ItemRef::Via(u32::MAX), net, prims: &probe };
@@ -129,6 +140,7 @@ pub(crate) fn span_for_board(
     b: &Board,
     from_layer: LayerId,
     to_layer: LayerId,
+    preferred_kind: Option<ViaKind>,
 ) -> Result<(ViaKind, String, (LayerId, LayerId)), RouteError> {
     let copper = copper_layers_in_stack(b);
     let pos = |layer: LayerId| copper.iter().position(|(id, _, _)| *id == layer);
@@ -156,6 +168,15 @@ pub(crate) fn span_for_board(
     let (lo_idx, hi_idx) = (from_idx.min(to_idx), from_idx.max(to_idx));
 
     if b.stack.spans.is_empty() {
+        if let Some(kind) = preferred_kind
+            && kind != ViaKind::Through
+        {
+            return Err(RouteError(format!(
+                "via type '{}' is not permitted; permitted spans: {}",
+                kind.as_str(),
+                format_permitted_spans(b, &copper)
+            )));
+        }
         // With no explicit span table (e.g. imported KiCad boards), a through via connects
         // every copper layer and spans the outermost top and bottom copper layers.
         let outer = (copper[0].0, copper[copper.len() - 1].0);
@@ -165,7 +186,7 @@ pub(crate) fn span_for_board(
     let from_uid = copper[from_idx].1;
     let to_uid = copper[to_idx].1;
     let matching = b.stack.spans_between(from_uid, to_uid);
-    if let Some(span) = matching.first() {
+    if let Some(span) = matching.iter().find(|s| preferred_kind.is_none_or(|k| s.kind == k)) {
         return Ok((span.kind, span.name.clone(), (copper[lo_idx].0, copper[hi_idx].0)));
     }
 
@@ -176,6 +197,7 @@ pub(crate) fn span_for_board(
         .stack
         .spans
         .iter()
+        .filter(|s| preferred_kind.is_none_or(|k| s.kind == k))
         .filter(|s| b.stack.spans_between(s.from, s.to).iter().any(|v| std::ptr::eq(*v, *s)))
         .filter_map(|s| {
             let (a, c) = (pos_uid(s.from)?, pos_uid(s.to)?);

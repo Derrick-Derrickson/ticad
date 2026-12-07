@@ -457,10 +457,9 @@ mod barcode_plot_tests {
 
     /// The regions the Gerber writer draws on F.Cu, one per ring.
     fn plotted(b: &Board) -> Vec<Vec<(i64, i64)>> {
-        let stack = b.copper_stack();
         let mut ops = Vec::new();
         for w in &work_items(b) {
-            work_ops(w, LayerId::F_CU, &stack, &[], &mut ops);
+            work_ops(w, b, None, LayerId::F_CU, &[], &mut ops);
         }
         let mut rings: Vec<Vec<(i64, i64)>> = ops
             .iter()
