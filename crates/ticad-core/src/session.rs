@@ -1211,7 +1211,11 @@ impl Session {
             }
             if waivers_changed {
                 let excl = ticad_model::waivers::kicad_exclusions(&waivers_now);
-                doc = netfile::with_drc_exclusions(doc, &excl).map_err(|e| SessionError(format!("{}: {e}", dp.display())))?;
+                let prev_keys: Vec<String> = ticad_model::waivers::kicad_exclusions(&self.saved_waivers)
+                    .into_iter()
+                    .map(|(k, _)| k)
+                    .collect();
+                doc = netfile::with_drc_exclusions(doc, &excl, &prev_keys).map_err(|e| SessionError(format!("{}: {e}", dp.display())))?;
             }
             let mut text = serde_json::to_string_pretty(&doc).map_err(|e| SessionError(e.to_string()))?;
             text.push('\n');

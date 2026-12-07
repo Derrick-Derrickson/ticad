@@ -110,22 +110,6 @@ impl Waiver {
             WaiverStatus::Invalidated
         }
     }
-
-    /// Formats this waiver as a KiCad `.kicad_pro` `drc_exclusions` entry.
-    pub fn to_kicad_exclusion(&self) -> String {
-        let p = self.kicad_pos.unwrap_or(self.pos);
-        let mut s = format!("{}|{}|{}", self.check, p[0], p[1]);
-        for u in &self.item_uuids {
-            s.push('|');
-            s.push_str(u);
-        }
-        if !self.comment.is_empty() {
-            s.push_str("|[");
-            s.push_str(&self.comment);
-            s.push(']');
-        }
-        s
-    }
 }
 
 /// Parse stored waivers from `board.waivers`.

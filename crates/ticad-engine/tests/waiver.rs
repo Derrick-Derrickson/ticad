@@ -136,14 +136,21 @@ fn req_rul_158_waiver_stores_comment_author_and_timestamp_in_board() {
     assert_eq!(waivers[0].timestamp_ms, 1_700_000_000_123);
     assert_ne!(waivers[0].geometry_hash, 0);
 
-    // Undo removes the waiver; redo restores it.
+    // Undo removes the waiver; redo restores it (verify both drc_violations and check.drc).
     eng.undo().unwrap();
     assert!(parse_waivers(&eng.board().unwrap().waivers).is_empty());
     let undone = eng.drc_violations(None).unwrap();
     assert_eq!(undone.iter().find(|v| v.kind == "clearance").unwrap().state, ViolationState::Open);
+    let undo_reply = eng.drc_reply(None, 30);
+    assert!(!undo_reply.is_error);
+    assert!(!undo_reply.text.contains("[waived]"), "check.drc after undo must not show [waived]:\n{}", undo_reply.text);
+    assert!(undo_reply.text.contains("clearance"), "check.drc after undo must show open clearance:\n{}", undo_reply.text);
 
     eng.redo().unwrap();
     assert_eq!(parse_waivers(&eng.board().unwrap().waivers).len(), 1);
+    let redo_reply = eng.drc_reply(None, 30);
+    assert!(!redo_reply.is_error);
+    assert!(redo_reply.text.contains("[waived]"), "check.drc after redo must show [waived]:\n{}", redo_reply.text);
 
     // Save and reload preserves comment, author, timestamp, and Waived state.
     eng.save(None).unwrap();
@@ -281,10 +288,13 @@ fn board_with_waivers_keeps_exclusions_readable_by_kicad() {
         .as_array()
         .expect("drc_exclusions array in .kicad_pro");
     assert_eq!(excl.len(), 1);
-    let excl_str = excl[0].as_str().unwrap();
+    let pair = excl[0].as_array().expect("[key, comment] pair in drc_exclusions");
+    assert_eq!(pair.len(), 2);
+    let excl_str = pair[0].as_str().unwrap();
     assert!(excl_str.starts_with("clearance|"), "{excl_str}");
     assert!(excl_str.contains("00000000-0000-0000-0000-000000000010"), "{excl_str}");
     assert!(excl_str.contains("00000000-0000-0000-0000-000000000011"), "{excl_str}");
+    assert_eq!(pair[1].as_str().unwrap(), "kicad readable");
 
     // Verify with kicad-cli if available.
     if let Ok(status) = std::process::Command::new("kicad-cli").arg("--version").output()
@@ -315,4 +325,93 @@ fn board_with_waivers_keeps_exclusions_readable_by_kicad() {
             .expect("clearance violation in kicad-cli report");
         assert_eq!(cl["excluded"], serde_json::Value::Bool(true), "kicad-cli must recognize exclusion: {cl}");
     }
+}
+
+#[test]
+fn waive_by_index_matches_drc_report_order_after_new_violation() {
+    let dir = TempDir::new("waive-index-order");
+    let pcb_path = write_clearance_board(dir.path());
+
+    let mut eng = Engine::new();
+    eng.open(&pcb_path).unwrap();
+    eng.set_waiver_clock(|| 1_700_000_004_000);
+
+    // Add a new 0.05 mm track (min_track_width is 0.15 mm), which becomes #0 in check.drc
+    // while the pre-existing clearance violation becomes #1 [pre-existing].
+    let thin = Track {
+        geom: TrackGeom::Segment {
+            a: Point::mm(30.0, 30.0),
+            b: Point::mm(35.0, 30.0),
+        },
+        width: 50_000,
+        layer: LayerId::F_CU,
+        net: NetId(1),
+        uuid: "00000000-0000-0000-0000-000000000098".into(),
+        locked: false,
+    };
+    eng.apply(vec![Op::AddTrack(thin)]).unwrap();
+
+    let report = eng.drc_reply(None, 30);
+    assert!(!report.is_error);
+    assert!(report.text.contains("#0 track_width"), "expected #0 track_width in:\n{}", report.text);
+    assert!(report.text.contains("#1 [pre-existing] clearance"), "expected #1 [pre-existing] clearance in:\n{}", report.text);
+
+    let msg = eng.waive_violation("#0", "thin trace ok").unwrap();
+    assert!(msg.starts_with("waived track_width|"), "waived wrong violation: {msg}");
+
+    let v = eng.drc_violations(None).unwrap();
+    let tw = v.iter().find(|x| x.kind == "track_width").unwrap();
+    let cl = v.iter().find(|x| x.kind == "clearance").unwrap();
+    assert_eq!(tw.state, ViolationState::Waived);
+    assert_eq!(cl.state, ViolationState::Open);
+}
+
+#[test]
+fn saving_waivers_preserves_existing_kicad_exclusions_and_undo_keeps_them() {
+    let dir = TempDir::new("preserve-kicad-excl");
+    let pcb_path = write_clearance_board(dir.path());
+    let pro_path = pcb_path.with_extension("kicad_pro");
+    let pro = r#"{
+  "board": {
+    "design_settings": {
+      "drc_exclusions": [
+        [
+          "courtyards_overlap|100221000|45955000|11659109-eea0-488c-af3a-a134aa53be7b|86b7aa3e-5fae-4956-9584-486046f4c3e7",
+          "Intentional Overlap"
+        ]
+      ],
+      "rules": {
+        "min_track_width": 0.15
+      }
+    }
+  },
+  "meta": { "filename": "board.kicad_pro", "version": 3 }
+}"#;
+    std::fs::write(&pro_path, pro).unwrap();
+
+    let mut eng = Engine::new();
+    eng.open(&pcb_path).unwrap();
+    eng.set_waiver_clock(|| 1_700_000_005_000);
+
+    let key = eng.drc_violations(None).unwrap().into_iter().find(|v| v.kind == "clearance").unwrap().key().to_string();
+    eng.waive_violation(&key, "ticad waiver").unwrap();
+    eng.save(None).unwrap();
+
+    let pro_after_save: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&pro_path).unwrap()).unwrap();
+    let excl = pro_after_save["board"]["design_settings"]["drc_exclusions"].as_array().unwrap();
+    assert_eq!(excl.len(), 2, "both pre-existing KiCad exclusion and new ticad waiver must be present: {excl:?}");
+    assert_eq!(excl[0][0].as_str().unwrap(), "courtyards_overlap|100221000|45955000|11659109-eea0-488c-af3a-a134aa53be7b|86b7aa3e-5fae-4956-9584-486046f4c3e7");
+    assert_eq!(excl[0][1].as_str().unwrap(), "Intentional Overlap");
+    assert!(excl[1][0].as_str().unwrap().starts_with("clearance|"));
+    assert_eq!(excl[1][1].as_str().unwrap(), "ticad waiver");
+
+    // Undoing the waiver and saving removes ticad's waiver but keeps the pre-existing KiCad exclusion.
+    eng.undo().unwrap();
+    eng.save(None).unwrap();
+
+    let pro_after_undo: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&pro_path).unwrap()).unwrap();
+    let excl_undo = pro_after_undo["board"]["design_settings"]["drc_exclusions"].as_array().unwrap();
+    assert_eq!(excl_undo.len(), 1, "pre-existing KiCad exclusion must survive undo + save: {excl_undo:?}");
+    assert_eq!(excl_undo[0][0].as_str().unwrap(), "courtyards_overlap|100221000|45955000|11659109-eea0-488c-af3a-a134aa53be7b|86b7aa3e-5fae-4956-9584-486046f4c3e7");
+    assert_eq!(excl_undo[0][1].as_str().unwrap(), "Intentional Overlap");
 }

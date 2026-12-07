@@ -315,18 +315,20 @@ pub(crate) fn finish(
 }
 
 fn apply_waivers_to_found(b: &Board, items: &mut [Found]) {
-    if b.waivers.trim().is_empty() {
-        return;
-    }
-    let waivers = ticad_drc::waiver::parse_waivers(&b.waivers);
-    let active: Vec<_> = waivers.into_iter().filter(|w| w.is_valid_for(b)).collect();
-    if active.is_empty() {
-        return;
-    }
+    let active: Vec<_> = if b.waivers.trim().is_empty() {
+        Vec::new()
+    } else {
+        ticad_drc::waiver::parse_waivers(&b.waivers)
+            .into_iter()
+            .filter(|w| w.is_valid_for(b))
+            .collect()
+    };
     for f in items {
-        if active.iter().any(|w| w.matches_key(&f.violation_key)) {
-            f.state = ticad_drc::ViolationState::Waived;
-        }
+        f.state = if active.iter().any(|w| w.matches_key(&f.violation_key)) {
+            ticad_drc::ViolationState::Waived
+        } else {
+            ticad_drc::ViolationState::Open
+        };
     }
 }
 

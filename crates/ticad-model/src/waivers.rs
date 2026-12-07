@@ -30,9 +30,9 @@ pub fn read(b: &mut Board, root: &Sexpr) {
     }
 }
 
-/// Format stored waivers as KiCad `drc_exclusions` strings
-/// (`<check>|<x_nm>|<y_nm>|<uuid1>|...|[comment]`).
-pub fn kicad_exclusions(waivers_json: &str) -> Vec<String> {
+/// Format stored waivers as KiCad `drc_exclusions` `(key, comment)` pairs, where `key` is
+/// `<check>|<x_nm>|<y_nm>|<uuid1>|...`.
+pub fn kicad_exclusions(waivers_json: &str) -> Vec<(String, String)> {
     let trimmed = waivers_json.trim();
     if trimmed.is_empty() {
         return Vec::new();
@@ -51,18 +51,13 @@ pub fn kicad_exclusions(waivers_json: &str) -> Vec<String> {
             .and_then(|u| u.as_array())
             .map(|arr| arr.iter().filter_map(|v| v.as_str()).collect())
             .unwrap_or_default();
-        let comment = item.get("comment").and_then(|v| v.as_str()).unwrap_or("");
+        let comment = item.get("comment").and_then(|v| v.as_str()).unwrap_or("").to_owned();
         let mut s = format!("{check}|{x}|{y}");
         for u in uuids {
             s.push('|');
             s.push_str(u);
         }
-        if !comment.is_empty() {
-            s.push_str("|[");
-            s.push_str(comment);
-            s.push(']');
-        }
-        out.push(s);
+        out.push((s, comment));
     }
     out
 }

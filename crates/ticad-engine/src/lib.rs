@@ -2326,13 +2326,28 @@ impl Engine {
         if target.is_empty() {
             return Err(EngineError("violation identifier must not be empty".into()));
         }
-        let violations = self.drc_violations(None)?;
-        let picked = if target.contains('|') {
-            violations.iter().find(|v| v.key().to_string() == target)
+        let target_key = if target.contains('|') {
+            None
         } else if let Ok(idx) = target.strip_prefix('#').unwrap_or(target).parse::<usize>() {
-            violations.iter().filter(|v| v.kind != "unconnected_items").nth(idx)
+            let snap = self.route_snapshot()?;
+            let (out, _) = self.check_snapshot(&snap, None, true)?;
+            let ordered = self.ordered_drc_found(&out);
+            let found = ordered
+                .into_iter()
+                .filter(|x| x.kind != "unconnected_items")
+                .nth(idx)
+                .ok_or_else(|| EngineError(format!("no violation matching '{target}'")))?;
+            if found.state == ticad_drc::ViolationState::Waived {
+                return Err(EngineError(format!("violation '{}' is already waived", found.violation_key)));
+            }
+            Some(found.violation_key.clone())
         } else {
             return Err(EngineError(format!("invalid violation identifier '{target}'")));
+        };
+        let violations = self.drc_violations(None)?;
+        let picked = match &target_key {
+            Some(k) => violations.iter().find(|v| &v.key() == k),
+            None => violations.iter().find(|v| v.key().to_string() == target),
         };
         let Some(v) = picked else {
             return Err(EngineError(format!("no violation matching '{target}'")));
@@ -2350,7 +2365,7 @@ impl Engine {
         let encoded = ticad_drc::waiver::encode_waivers(&waivers);
         let op = ticad_core::Op::SetBoardPart(ticad_core::ops::BoardPart::Waivers(encoded));
         self.s_mut()?.apply_named("waive violation", vec![op]).map_err(|e| EngineError(e.0))?;
-        self.drc_shared.invalidate();
+        self.invalidate_drc();
         Ok(format!("waived {key_str}"))
     }
 
@@ -2381,7 +2396,7 @@ impl Engine {
         let encoded = ticad_drc::waiver::encode_waivers(&waivers);
         let op = ticad_core::Op::SetBoardPart(ticad_core::ops::BoardPart::Waivers(encoded));
         self.s_mut()?.apply_named(&format!("waive rule {rule}"), vec![op]).map_err(|e| EngineError(e.0))?;
-        self.drc_shared.invalidate();
+        self.invalidate_drc();
         Ok(format!("waived {count} violation(s) of rule '{rule}'"))
     }
 
@@ -2420,13 +2435,22 @@ impl Engine {
         self.drc_report(snap, region, limit, out, note, t.elapsed())
     }
 
+    /// Order `out.all` identically to `check.drc`: new violations first, pre-existing second,
+    /// preserving the stable `Found::key` order within each group.
+    fn ordered_drc_found<'a>(&self, out: &'a pipeline::drc::DrcOut) -> Vec<&'a pipeline::drc::Found> {
+        let mut v: Vec<&pipeline::drc::Found> = out.all.iter().collect();
+        let old = |x: &pipeline::drc::Found| self.drc_baseline.as_ref().is_some_and(|s| s.contains(&x.violation_key));
+        v.sort_by_key(|x| old(x));
+        v
+    }
+
     /// The reply text of a check of `snap` that found `out` in `dt`.
     fn drc_report(&mut self, snap: &Arc<ticad_core::Snapshot>, region: Option<Rect>, limit: usize, out: Arc<pipeline::drc::DrcOut>, note: String, dt: std::time::Duration) -> R<String> {
         let prof = std::env::var_os("TICAD_PROF_DRC").is_some();
         if prof {
             eprintln!("drc: check {dt:?}");
         }
-        let mut v: Vec<&pipeline::drc::Found> = out.all.iter().collect();
+        let v = self.ordered_drc_found(&out);
         let mut counts: std::collections::BTreeMap<&str, usize> = Default::default();
         let mut open_count = 0usize;
         let mut waived_count = 0usize;
@@ -2438,10 +2462,7 @@ impl Engine {
                 *counts.entry(x.kind).or_default() += 1;
             }
         }
-        // New violations first; ones already present when the board was opened are marked. The
-        // sort is stable, so each group keeps the stable key order of the check.
         let old = |x: &pipeline::drc::Found| self.drc_baseline.as_ref().is_some_and(|s| s.contains(&x.violation_key));
-        v.sort_by_key(|x| old(x));
         let n_old = v.iter().filter(|x| x.state == ticad_drc::ViolationState::Open && old(x)).count();
         let split = if self.drc_baseline.is_some() {
             format!(" | {} new since the board was opened, {} pre-existing (leave those alone)", open_count.saturating_sub(n_old), n_old)

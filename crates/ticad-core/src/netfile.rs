@@ -67,14 +67,53 @@ pub fn with_rule_severities(mut doc: Value, severities: &BTreeMap<String, String
     Ok(doc)
 }
 
-/// `doc` with `board.design_settings.drc_exclusions` (REQ_RUL_158..160) set to `exclusions`.
-/// An empty list removes the key; every other key is kept.
-pub fn with_drc_exclusions(mut doc: Value, exclusions: &[String]) -> Result<Value, String> {
+/// Key string of a KiCad `drc_exclusions` entry (`[key, comment]` pair or legacy `"key"` /
+/// `"key|[comment]"` string).
+fn exclusion_entry_key(v: &Value) -> Option<&str> {
+    match v {
+        Value::Array(arr) => arr.first().and_then(Value::as_str),
+        Value::String(s) => Some(s.split("|[").next().unwrap_or(s.as_str())),
+        _ => None,
+    }
+}
+
+/// `doc` with `board.design_settings.drc_exclusions` (REQ_RUL_158..160) merged with `exclusions`
+/// (`(key, comment)` pairs) in KiCad's `[key, comment]` pair form. Existing entries not in
+/// `remove_keys` (such as exclusions written by KiCad outside ticad) are preserved. Only removes
+/// the key when the resulting list is empty; every other key is kept.
+pub fn with_drc_exclusions(
+    mut doc: Value,
+    exclusions: &[(String, String)],
+    remove_keys: &[String],
+) -> Result<Value, String> {
     let ds = design_settings_mut(&mut doc)?;
-    if exclusions.is_empty() {
+    let by_key: HashMap<&str, &str> = exclusions.iter().map(|(k, c)| (k.as_str(), c.as_str())).collect();
+    let mut written = std::collections::HashSet::new();
+    let mut merged = Vec::new();
+    if let Some(existing) = ds.get("drc_exclusions").and_then(Value::as_array) {
+        for entry in existing {
+            if let Some(k) = exclusion_entry_key(entry) {
+                if let Some(&comment) = by_key.get(k) {
+                    if written.insert(k) {
+                        merged.push(json!([k, comment]));
+                    }
+                } else if !remove_keys.iter().any(|rk| rk == k) {
+                    merged.push(entry.clone());
+                }
+            } else {
+                merged.push(entry.clone());
+            }
+        }
+    }
+    for (k, comment) in exclusions {
+        if written.insert(k.as_str()) {
+            merged.push(json!([k, comment]));
+        }
+    }
+    if merged.is_empty() {
         ds.remove("drc_exclusions");
     } else {
-        ds.insert("drc_exclusions".into(), json!(exclusions));
+        ds.insert("drc_exclusions".into(), Value::Array(merged));
     }
     Ok(doc)
 }
