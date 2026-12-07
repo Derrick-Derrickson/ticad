@@ -622,6 +622,8 @@ pub struct Board {
     pub locks: std::collections::BTreeSet<String>,
     /// Logged pin and gate swaps for schematic back-annotation (REQ_LIB_160).
     pub swap_log: Vec<crate::swap_log::SwapLogEntry>,
+    /// DRC waivers (REQ_RUL_158, REQ_RUL_159, REQ_RUL_160) as JSON text; see `waivers`.
+    pub waivers: String,
     /// Per-net class membership and effective values, built once per state of the rules and
     /// net list (see `netclass::NetTable`).
     pub(crate) netclass_table: crate::netclass::TableCache,

@@ -106,6 +106,8 @@ pub enum BoardPart {
     LibTexts(std::collections::BTreeMap<String, ticad_model::footprint::LibTextDefaults>),
     /// Named routing layer pairs and active pair (REQ_RTE_021).
     RouteLayerPairs(ticad_model::layerdefs::RouteLayerPairs),
+    /// DRC waivers (`ticad:waivers`, REQ_RUL_158..160).
+    Waivers(String),
 }
 
 impl BoardPart {
@@ -127,6 +129,7 @@ impl BoardPart {
             BoardPart::SwapLog(_) => "swap_log",
             BoardPart::LibTexts(_) => "lib_texts",
             BoardPart::RouteLayerPairs(_) => "route_layer_pairs",
+            BoardPart::Waivers(_) => "waivers",
         }
     }
 }
@@ -148,6 +151,7 @@ fn swap_board_part(b: &mut Board, part: BoardPart) -> BoardPart {
         BoardPart::SwapLog(l) => BoardPart::SwapLog(std::mem::replace(&mut b.swap_log, l)),
         BoardPart::LibTexts(t) => BoardPart::LibTexts(std::mem::replace(&mut b.lib_texts, t)),
         BoardPart::RouteLayerPairs(p) => BoardPart::RouteLayerPairs(std::mem::replace(&mut b.route_layer_pairs, p)),
+        BoardPart::Waivers(w) => BoardPart::Waivers(std::mem::replace(&mut b.waivers, w)),
     }
 }
 
