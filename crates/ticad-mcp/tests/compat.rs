@@ -59,7 +59,12 @@ fn existing_tools_keep_names_and_parameters() {
             let pname = p["name"].as_str().unwrap();
             let prop = props.get(pname).unwrap_or_else(|| panic!("{name}: no parameter '{pname}'"));
             assert!(accepts(prop, p), "{name}.{pname}: served type {prop} does not accept v0.2.0 type {p}");
-            assert_eq!(required.contains(pname), p["required"].as_bool().unwrap(), "{name}.{pname}: required flag differs");
+            // A v0.2.0 optional parameter must stay optional so v0.2.0 calls still work; a v0.2.0
+            // required parameter may become optional (e.g. `route_via.layer` when toggling an
+            // active layer pair).
+            if !p["required"].as_bool().unwrap() {
+                assert!(!required.contains(pname), "{name}.{pname}: v0.2.0 optional parameter became required");
+            }
         }
         // A parameter the registry adds beyond v0.2.0 is optional, so a v0.2.0 call still works.
         for extra in props.keys().filter(|k| !want.contains(k.as_str())) {
