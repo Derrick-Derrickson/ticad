@@ -74,6 +74,7 @@ pub mod cutout;
 pub mod duplicate;
 pub mod eco;
 pub mod explode;
+mod fab_refill;
 pub mod find_text;
 pub mod flip;
 pub mod global_edit;
@@ -1920,36 +1921,63 @@ impl Engine {
         self.import_netlist_with(path, &[])
     }
 
-    /// Write Gerber X2 + Excellon fabrication files into `dir`.
-    pub fn fab_export(&self, dir: &Path) -> R<String> {
-        let (snap, defs, user_count, from) = self.fab_parts()?;
+    /// Write Gerber X2 + Excellon fabrication files into `dir`, refilling out-of-date zones first.
+    pub fn fab_export(&mut self, dir: &Path) -> R<String> {
+        self.fab_export_with(dir, true)
+    }
+
+    /// Write Gerber X2 + Excellon fabrication files into `dir`. When `refill` is true, out-of-date
+    /// zones are refilled and committed before generating outputs; when false, outputs are
+    /// generated as is and out-of-date zones are reported as warnings.
+    pub fn fab_export_with(&mut self, dir: &Path, refill: bool) -> R<String> {
+        let (input, rev, user_count, from) = self.fab_parts(dir.to_path_buf(), refill)?;
         let jobs = self.jobs.clone().unwrap_or_else(shared_jobs);
-        let files = run_fab_job(&jobs, snap, dir.to_path_buf(), defs).map_err(EngineError)?;
-        Ok(fab_message(files.as_slice(), dir, from.as_deref(), user_count))
+        let out = fab_refill::run_fab_job(&jobs, input).map_err(EngineError)?;
+        if !out.refill_ops.is_empty() && self.s().is_ok_and(|s| s.rev() == rev) {
+            self.apply(out.refill_ops.clone())?;
+        }
+        Ok(fab_refill::format_reply(&out, dir, from.as_deref(), user_count))
     }
 
     /// `fab.export` as a command reply. The files are written off the commit thread as a
     /// foreground job with progress.
-    pub fn fab_export_reply(&mut self, dir: std::path::PathBuf) -> Reply {
-        let (snap, defs, user_count, from) = match self.fab_parts() {
+    pub fn fab_export_reply(&mut self, dir: std::path::PathBuf, refill: bool) -> Reply {
+        let (input, rev, user_count, from) = match self.fab_parts(dir.clone(), refill) {
             Ok(p) => p,
             Err(e) => return Reply::error(e.0),
         };
         let jobs = self.jobs.clone().unwrap_or_else(shared_jobs);
-        let shown = dir.clone();
         self.run_or_defer_uninstalled(
-            move || run_fab_job(&jobs, snap, dir, defs),
-            move |_e, out| match out {
-                Ok(files) => Reply::text(fab_message(files.as_slice(), &shown, from.as_deref(), user_count)),
+            move || fab_refill::run_fab_job(&jobs, input),
+            move |e, out| match out {
+                Ok(res) => {
+                    if !res.refill_ops.is_empty()
+                        && e.s().is_ok_and(|s| s.rev() == rev)
+                        && let Err(err) = e.apply(res.refill_ops.clone())
+                    {
+                        return Reply::error(err.0);
+                    }
+                    Reply::text(fab_refill::format_reply(&res, &dir, from.as_deref(), user_count))
+                }
                 Err(err) => Reply::error(err),
             },
         )
     }
 
-    /// What a fabrication export reads: an immutable board snapshot, the output definitions,
-    /// the count of user-defined outputs, and the config file path it came from.
-    fn fab_parts(&self) -> R<(ticad_fab::framework::Snapshot, Vec<ticad_fab::framework::OutputDef>, usize, Option<std::path::PathBuf>)> {
+    /// What a fabrication export reads: a snapshot at the current revision (with zone staleness
+    /// published), the output definitions, the count of user-defined outputs, and the config file
+    /// path it came from.
+    fn fab_parts(
+        &self,
+        dir: std::path::PathBuf,
+        refill: bool,
+    ) -> R<(fab_refill::FabJobInput, u64, usize, Option<std::path::PathBuf>)> {
         let s = self.s()?;
+        if let Some(pipe) = s.pipeline() {
+            let _ = pipe.wait_stage(ticad_zone::job::KEY, std::time::Duration::from_secs(10));
+        }
+        let core_snap = s.snapshot();
+        let rev = core_snap.rev;
         let name = s.path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "board".into());
         let path = match &self.config_path {
             Some(p) => Some(p.clone()),
@@ -1962,8 +1990,14 @@ impl Engine {
         };
         let user_count = user_defs.len();
         let defs = ticad_fab::framework::merge_with_defaults(user_defs);
-        let snap = ticad_fab::framework::Snapshot::new(Arc::new(s.board.clone()), name);
-        Ok((snap, defs, user_count, path))
+        let input = fab_refill::FabJobInput {
+            core_snap,
+            name,
+            dir,
+            defs,
+            refill,
+        };
+        Ok((input, rev, user_count, path))
     }
 
     /// Refill all zones with the native filler (one undo step). Zones marked out of date are
@@ -3510,35 +3544,8 @@ fn finish_options(secs: f64, rip: bool, layers: Option<Vec<LayerId>>) -> ticad_r
     ticad_route::finish::FinishOptions { budget: std::time::Duration::from_secs_f64(secs.max(1.0)), rip, layers, ..Default::default() }
 }
 
-/// Run fabrication export as a foreground job with progress reporting.
-fn run_fab_job(
-    jobs: &Arc<ticad_core::jobs::Jobs>,
-    snap: ticad_fab::framework::Snapshot,
-    dir: std::path::PathBuf,
-    defs: Vec<ticad_fab::framework::OutputDef>,
-) -> Result<Vec<std::path::PathBuf>, String> {
-    let registry = ticad_fab::framework::Registry::with_defaults();
-    let seq = ticad_core::capture_uuid_sequence();
-    let handle = jobs.spawn_titled(
-        ticad_core::jobs::JobClass::Foreground,
-        "fab.export",
-        "Export fabrication outputs",
-        move |ctx| {
-            ticad_core::with_captured_uuid_sequence(seq, || {
-                let tasks = ctx.tasks();
-                ticad_fab::framework::write_outputs_ctx(&snap, &dir, &registry, &defs, &tasks, None)
-            })
-        },
-    );
-    match handle.recv() {
-        Some(Ok(res)) => res,
-        Some(Err(_)) => Err("fabrication export panicked".into()),
-        None => Err("fabrication export was cancelled".into()),
-    }
-}
-
 /// The report of a fabrication export: where the files went and which came from templates.
-fn fab_message<P: AsRef<Path>>(files: &[P], dir: &Path, from: Option<&Path>, outputs: usize) -> String {
+pub(crate) fn fab_message<P: AsRef<Path>>(files: &[P], dir: &Path, from: Option<&Path>, outputs: usize) -> String {
     let mut o = format!("wrote {} files to {} (Gerbers, drills, position file", files.len(), dir.display());
     match (from, outputs) {
         (Some(p), n) if n > 0 => o.push_str(&format!(", and {n} output(s) from {}: {})", p.display(), files.iter().rev().take(n).rev().filter_map(|f| f.as_ref().file_name()).map(|f| f.to_string_lossy().into_owned()).collect::<Vec<_>>().join(", "))),
