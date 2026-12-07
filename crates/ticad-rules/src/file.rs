@@ -162,7 +162,19 @@ pub(crate) fn parse_file(src: &str) -> (Vec<Rule>, Layout, Vec<String>) {
                         None => {
                             if let Some(atom) = x.as_str() {
                                 if kind == RuleKind::ZoneConnection
-                                    || matches!(&kind, RuleKind::Other(k) if k == "assertion")
+                                    || matches!(
+                                        &kind,
+                                        RuleKind::Other(k)
+                                            if matches!(
+                                                k.as_str(),
+                                                "assertion"
+                                                    | "disallow"
+                                                    | "via_in_pad"
+                                                    | "vias_under_smd"
+                                                    | "routing_layers"
+                                                    | "permitted_layers"
+                                            )
+                                    )
                                 {
                                     choices.push(atom.to_owned());
                                 } else if matches!(kind, RuleKind::ThermalSpokeCount | RuleKind::ThermalSpokeAngle) {
@@ -270,6 +282,14 @@ fn bad_choice(kind: &RuleKind, words: &[String]) -> Option<String> {
             .iter()
             .find(|w| !matches!(w.as_str(), "solid" | "full" | "thermal" | "none" | "thru_hole_only" | "tht_thermal"))
             .map(|w| format!("zone_connection {w:?} is not solid, thermal, none or thru_hole_only")),
+        RuleKind::Other(k) if k == "via_in_pad" || k == "vias_under_smd" => words
+            .iter()
+            .find(|w| crate::resolver::parse_vip_choice(w).is_none())
+            .map(|w| format!("{k} {w:?} is not yes/allow or no/forbid")),
+        RuleKind::Other(k) if k == "routing_layers" || k == "permitted_layers" => words
+            .iter()
+            .find(|w| !crate::resolver::is_valid_routing_layer_choice(w))
+            .map(|w| format!("{k} {w:?} is not a copper layer or any/outer/inner")),
         _ => None,
     }
 }
@@ -499,6 +519,8 @@ fn block(r: &Rule, sel: &LayerSel, cons: &[(&RuleKind, &MinOptMax, &Vec<String>)
                 s += &format!(" {}", choices[0]);
             } else if matches!(&**kind, RuleKind::Other(k) if k == "assertion") && choices.len() == 1 {
                 s += &format!(" {}", quote(&choices[0]));
+            } else if matches!(&**kind, RuleKind::Other(k) if k == "disallow") {
+                s += &format!(" {}", choices.join(" "));
             } else {
                 s += &format!(" (allowed {})", choices.join(" "));
             }
