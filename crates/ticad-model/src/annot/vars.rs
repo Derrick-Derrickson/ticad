@@ -57,6 +57,28 @@ pub fn resolve_text(board: &Board, item: &TextItem, footprint: Option<&Footprint
     expand(&mut ctx, &item.text, 0)
 }
 
+/// Returns the unresolved variable or field reference names in `item` (without `${...}`),
+/// in expansion order, using the same resolver as [`resolve_text`].
+pub fn unresolved_vars(board: &Board, item: &TextItem, footprint: Option<&Footprint>) -> Vec<String> {
+    unresolved_vars_in_str(board, footprint, item.layer, &item.text)
+}
+
+/// Returns the unresolved variable or field reference names in raw string `text` on `layer`.
+pub fn unresolved_vars_in_str(
+    board: &Board,
+    footprint: Option<&Footprint>,
+    layer: LayerId,
+    text: &str,
+) -> Vec<String> {
+    if !text.contains("${") {
+        return Vec::new();
+    }
+    let mut ctx = Ctx { board, fp: footprint, layer, budget: MAX_EXPANSIONS };
+    let mut out = Vec::new();
+    expand_with(&mut ctx, text, 0, Some(&mut out));
+    out
+}
+
 /// `item` with its variables substituted, for a consumer that lays out or checks the text.
 /// Borrowed when the text has no variable, so plain text costs nothing.
 pub fn resolved_text<'a>(board: &Board, fp: Option<&Footprint>, item: &'a TextItem) -> Cow<'a, TextItem> {
@@ -140,6 +162,15 @@ struct Ctx<'a> {
 }
 
 fn expand(ctx: &mut Ctx, s: &str, depth: usize) -> String {
+    expand_with(ctx, s, depth, None)
+}
+
+fn expand_with(
+    ctx: &mut Ctx,
+    s: &str,
+    depth: usize,
+    mut unresolved: Option<&mut Vec<String>>,
+) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(start) = rest.find("${") {
@@ -157,10 +188,17 @@ fn expand(ctx: &mut Ctx, s: &str, depth: usize) -> String {
         match allowed.then(|| lookup(ctx.board, ctx.fp, ctx.layer, name)).flatten() {
             Some(v) => {
                 ctx.budget -= 1;
-                let inner = expand(ctx, &v, depth + 1);
+                let inner = expand_with(ctx, &v, depth + 1, unresolved.as_deref_mut());
                 out.push_str(&inner);
             }
-            None => out.push_str(whole),
+            None => {
+                if !name.is_empty()
+                    && let Some(u) = unresolved.as_deref_mut()
+                {
+                    u.push(name.to_owned());
+                }
+                out.push_str(whole);
+            }
         }
     }
     out.push_str(rest);
