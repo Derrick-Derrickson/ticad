@@ -163,3 +163,33 @@ fn edit_rotate_then_field_edit_saves_rotated_field_angles() {
         ticad_core::ops::norm_angle(val_ang0 + 90.0)
     );
 }
+
+#[test]
+fn edit_move_push_and_avoid_modes() {
+    let dir = TmpDir::new("modes");
+    let path = dir.0.join("modes.kicad_pcb");
+    let mut e = Engine::new();
+    e.new_board(&path, 2, &[], None).unwrap();
+    let reg = registry();
+    e.set_dispatch(Arc::new(registry()));
+
+    let r1 = reg.invoke(&mut e, "object.add", params_text(&[("kind", "footprint"), ("props", "Reference=M1")]));
+    assert!(!r1.is_error, "{}", r1.text);
+    let r2 = reg.invoke(&mut e, "object.add", params_text(&[("kind", "footprint"), ("props", "Reference=M2")]));
+    assert!(!r2.is_error, "{}", r2.text);
+
+    // Move M1 to (10,10) and M2 to (14,10) in free mode.
+    let r = reg.invoke(&mut e, "edit.move", params_text(&[("target", "10,10"), ("items", "M1"), ("mode", "free")]));
+    assert!(!r.is_error, "{}", r.text);
+    let r = reg.invoke(&mut e, "edit.move", params_text(&[("target", "14,10"), ("items", "M2"), ("mode", "free")]));
+    assert!(!r.is_error, "{}", r.text);
+
+    // Push and avoid modes are accepted by edit.move.
+    let r = reg.invoke(&mut e, "edit.move", params_text(&[("target", "+1,+0"), ("items", "M1"), ("mode", "push")]));
+    assert!(!r.is_error, "{}", r.text);
+    let r = reg.invoke(&mut e, "edit.move", params_text(&[("target", "+1,+0"), ("items", "M1"), ("mode", "avoid")]));
+    assert!(!r.is_error, "{}", r.text);
+    // Invalid mode is rejected.
+    let r = reg.invoke(&mut e, "edit.move", params_text(&[("target", "+1,+0"), ("items", "M1"), ("mode", "bogus")]));
+    assert!(r.is_error);
+}
