@@ -8,6 +8,7 @@
 //! chunks are numbered and written in order, so the bytes do not depend on the thread count
 //! (ARCH_OUT_001, ARCH_CORE_009).
 
+pub mod bom;
 pub mod compose;
 pub mod drill;
 pub mod framework;
