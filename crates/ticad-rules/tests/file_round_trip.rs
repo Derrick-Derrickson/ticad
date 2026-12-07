@@ -65,6 +65,7 @@ fn built_rules() -> Vec<Rule> {
         condition: Some(Expr::parse("A.NetClass == 'gnd'").expect("condition")),
         values: LayerValues(values),
         choices: choices.into_iter().map(str::to_owned).collect(),
+        message: None,
         severity: Severity::Error,
         enabled,
         priority,
