@@ -112,7 +112,7 @@ pub fn edge_clearance(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<Vio
     edge_clearance_in(b, idx, opt, &NoCtx).expect("no cancellation")
 }
 
-pub(crate) fn edge_clearance_in(b: &Board, idx: &CopperIndex, opt: &DrcOptions, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
+pub fn edge_clearance_in(b: &Board, idx: &CopperIndex, opt: &DrcOptions, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
     let edges = edge_prims(b);
     if edges.is_empty() {
         return Ok(Vec::new());
@@ -239,7 +239,7 @@ pub fn silk_edge_clearance(b: &Board) -> Vec<Violation> {
     silk_edge_clearance_in(b, &NoCtx).expect("no cancellation")
 }
 
-pub(crate) fn silk_edge_clearance_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
+pub fn silk_edge_clearance_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
     let (es, boxes) = one_task(ctx, || {
         let es = edge_items(b);
         let boxes: Vec<Rect> = es.iter().map(|(_, ep)| bbox_of(ep)).collect();

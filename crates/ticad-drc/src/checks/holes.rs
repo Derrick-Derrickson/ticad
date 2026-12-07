@@ -90,7 +90,7 @@ pub fn hole_to_hole(b: &Board) -> Vec<Violation> {
     hole_to_hole_in(b, &NoCtx).expect("no cancellation")
 }
 
-pub(crate) fn hole_to_hole_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
+pub fn hole_to_hole_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
     let req = b.rules.min_hole_to_hole as f64;
     let (hs, maxr) = one_task(ctx, || {
         let mut hs = holes(b);

@@ -2201,17 +2201,22 @@ impl Engine {
     /// and the reply comes when it finishes, so commits go on meanwhile: a board that moved on
     /// is then named in the reply. Without a commit thread the call waits for the check.
     pub fn drc_reply(&mut self, region: Option<Rect>, limit: usize) -> Reply {
+        self.drc_reply_with(region, limit, ticad_drc::ReportMode::All)
+    }
+
+    /// `check.drc` as a command reply with an explicit [`ticad_drc::ReportMode`].
+    pub fn drc_reply_with(&mut self, region: Option<Rect>, limit: usize, report: ticad_drc::ReportMode) -> Reply {
         let r = (|| -> R<Option<Reply>> {
             let snap = self.route_snapshot()?;
             let t = std::time::Instant::now();
             let on = self.s()?.latest();
             let handle = match self.check_begin(&snap, region, true)? {
-                CheckStart::Ready(out, note) => { let s = self.drc_report(&snap, region, limit, out, note, t.elapsed())?; return Ok(Some(self.drc_text_reply(s))); }
+                CheckStart::Ready(out, note) => { let s = self.drc_report_with(&snap, region, limit, report, out, note, t.elapsed())?; return Ok(Some(self.drc_text_reply(s))); }
                 CheckStart::Running(h) => h,
             };
             if !self.defer_ok {
                 let (out, note) = self.check_end(region, handle.recv())?;
-                let s = self.drc_report(&snap, region, limit, out, note, t.elapsed())?;
+                let s = self.drc_report_with(&snap, region, limit, report, out, note, t.elapsed())?;
                 return Ok(Some(self.drc_text_reply(s)));
             }
             let finish = move |e: &mut Engine, r: DrcJobResult| -> Reply {
@@ -2219,7 +2224,7 @@ impl Engine {
                 if !same_board {
                     return Reply::error("the board was replaced while the DRC check ran");
                 }
-                match e.check_end(region, r).and_then(|(out, note)| e.drc_report(&snap, region, limit, out, note, t.elapsed())) {
+                match e.check_end(region, r).and_then(|(out, note)| e.drc_report_with(&snap, region, limit, report, out, note, t.elapsed())) {
                     Ok(s) => e.drc_text_reply(s),
                     Err(x) => Reply::error(x.0),
                 }
@@ -2271,11 +2276,19 @@ impl Engine {
 
     /// The reply text of a check of `snap` that found `out` in `dt`.
     fn drc_report(&mut self, snap: &Arc<ticad_core::Snapshot>, region: Option<Rect>, limit: usize, out: Arc<pipeline::drc::DrcOut>, note: String, dt: std::time::Duration) -> R<String> {
+        self.drc_report_with(snap, region, limit, ticad_drc::ReportMode::All, out, note, dt)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn drc_report_with(&mut self, snap: &Arc<ticad_core::Snapshot>, region: Option<Rect>, limit: usize, report: ticad_drc::ReportMode, out: Arc<pipeline::drc::DrcOut>, note: String, dt: std::time::Duration) -> R<String> {
         let prof = std::env::var_os("TICAD_PROF_DRC").is_some();
         if prof {
             eprintln!("drc: check {dt:?}");
         }
         let mut v: Vec<&pipeline::drc::Found> = out.all.iter().collect();
+        if report == ticad_drc::ReportMode::First {
+            v = filter_first_found(v);
+        }
         let mut counts: std::collections::BTreeMap<&str, usize> = Default::default();
         for x in &v {
             *counts.entry(x.kind).or_default() += 1;
@@ -2353,7 +2366,28 @@ impl Engine {
         }
         Ok(o)
     }
+}
 
+/// Keeps only the first violation of each check for each object, preserving the stable sort order.
+fn filter_first_found(violations: Vec<&pipeline::drc::Found>) -> Vec<&pipeline::drc::Found> {
+    let mut seen: std::collections::HashSet<(&'static str, &str)> = std::collections::HashSet::new();
+    let mut out = Vec::with_capacity(violations.len());
+    for f in violations {
+        let uuids = &f.violation_key.item_uuids;
+        let use_uuids = !uuids.is_empty() && uuids.iter().all(|u| !u.is_empty());
+        let keys: &[String] = if use_uuids { uuids } else { &f.items };
+        let keep = keys.is_empty() || keys.iter().all(|k| !seen.contains(&(f.kind, k.as_str())));
+        if keep {
+            for k in keys {
+                seen.insert((f.kind, k.as_str()));
+            }
+            out.push(f);
+        }
+    }
+    out
+}
+
+impl Engine {
     /// The violations of `snap`'s board. An incremental check uses the result the pipeline
     /// published for `snap` when that is current; otherwise it re-checks the areas changed since
     /// the last cached result. A check of the whole board becomes the new cache.
@@ -2402,7 +2436,7 @@ impl Engine {
             diff: if mode == "both" { self.broadphase.clone() } else { None },
         };
         let jobs = self.jobs.clone().ok_or_else(|| EngineError("no pipeline for the open board".into()))?;
-        let handle = jobs.spawn(ticad_core::jobs::JobClass::Foreground, "check.drc", move |ctx| check.run(&|| ctx.cancelled()));
+        let handle = jobs.spawn(ticad_core::jobs::JobClass::Foreground, "check.drc", move |ctx| check.run(&ctx.tasks()));
         Ok(CheckStart::Running(handle))
     }
 
@@ -2434,6 +2468,11 @@ impl Engine {
         if let Some(p) = &self.pipeline {
             p.rerun(pipeline::drc::KEY);
         }
+    }
+
+    /// Revision and violation keys of the last completed whole-board DRC run, if any.
+    pub fn last_drc_result(&self) -> Option<(u64, std::collections::BTreeSet<String>)> {
+        self.drc_shared.last().map(|out| (out.rev, out.all.iter().map(|f| f.key()).collect()))
     }
 
     /// Keys of every violation a full-board check reports now (for tests and differential runs).

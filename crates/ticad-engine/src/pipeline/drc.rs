@@ -176,8 +176,9 @@ impl Stage for DrcStage {
             (Some(p), Some(r)) => Scope::incremental(p, r),
             _ => Scope::Board,
         };
-        let stop = || ctx.cancelled();
-        let out = local_violations(&snap.board, ix.copper(), &bbox, scope, mode, None, &stop).and_then(|local| finish(&snap.board, ix.copper(), &conn, &bbox, snap.rev, epoch, mode, None, None, local, &stop));
+        let tasks = ctx.tasks();
+        let out = local_violations(&snap.board, ix.copper(), &bbox, scope, mode, None, &tasks)
+            .and_then(|local| finish(&snap.board, ix.copper(), &conn, &bbox, snap.rev, epoch, mode, None, None, local, &tasks));
         match out {
             Some(out) => Part::Stage(KEY, Arc::new(out)),
             // A superseded run. The pipeline discards its part (see `run_stage`), so this only
@@ -244,17 +245,27 @@ fn dirty_rects(dirty: &ChangeSet) -> Option<Vec<Rect>> {
     }
 }
 
-/// Copper and edge violations of `b` in `scope`, or `None` when `stop` says the run was superseded
-/// (checked before each rectangle). An incremental scope keeps the cached violations that touch
-/// none of its rectangles and re-checks the rectangles. `gpu` (a copper search on the GPU) applies
-/// to a board or region check, never to an incremental one.
-pub(crate) fn local_violations(b: &Board, idx: &ticad_geom::CopperIndex, bbox: &HashMap<ItemRef, Rect>, scope: Scope, mode: ticad_drc::DrcMode, gpu: Option<&CapsuleBroadphase>, stop: &dyn Fn() -> bool) -> Option<Vec<Found>> {
+/// Copper and edge violations of `b` in `scope`, or `None` when `task` says the run was
+/// cancelled. An incremental scope keeps the cached violations that touch none of its rectangles
+/// and re-checks the rectangles. `gpu` (a copper search on the GPU) applies to a board or region
+/// check, never to an incremental one.
+pub(crate) fn local_violations(
+    b: &Board,
+    idx: &ticad_geom::CopperIndex,
+    bbox: &HashMap<ItemRef, Rect>,
+    scope: Scope,
+    mode: ticad_drc::DrcMode,
+    gpu: Option<&CapsuleBroadphase>,
+    task: &dyn ticad_geom::par::TaskCtx,
+) -> Option<Vec<Found>> {
     let full = |region: Option<Rect>| {
-        if stop() {
+        if task.cancelled() {
             return None;
         }
         let opt = ticad_drc::DrcOptions { region, skip_unconnected: false, mode };
-        Some(local_checks(b, idx, &opt, gpu).into_iter().map(|v| Found::new(b, bbox, v)).collect())
+        local_checks(b, idx, &opt, gpu, task)
+            .ok()
+            .map(|vs| vs.into_iter().map(|v| Found::new(b, bbox, v)).collect())
     };
     match scope {
         Scope::Board => full(None),
@@ -263,11 +274,11 @@ pub(crate) fn local_violations(b: &Board, idx: &ticad_geom::CopperIndex, bbox: &
             let mut out: Vec<Found> = untouched(prev, &rects).cloned().collect();
             let mut seen: HashSet<String> = out.iter().map(Found::key).collect();
             for r in &rects {
-                if stop() {
+                if task.cancelled() {
                     return None;
                 }
                 let o = ticad_drc::DrcOptions { region: Some(*r), skip_unconnected: true, mode };
-                for v in local_checks(b, idx, &o, None) {
+                for v in local_checks(b, idx, &o, None, task).ok()? {
                     let f = Found::new(b, bbox, v);
                     if seen.insert(f.key()) {
                         out.push(f);
@@ -280,7 +291,7 @@ pub(crate) fn local_violations(b: &Board, idx: &ticad_geom::CopperIndex, bbox: &
 }
 
 /// Add the whole-board checks to `local`, giving the complete result for `rev`. Both lists are
-/// sorted into the stable order. `None` when `stop` says the run was superseded.
+/// sorted into the stable order. `None` when `task` says the run was cancelled.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn finish(
     b: &Board,
@@ -293,16 +304,20 @@ pub(crate) fn finish(
     region: Option<Rect>,
     library: Option<&ticad_drc::checks::library::LibraryComparison>,
     mut local: Vec<Found>,
-    stop: &dyn Fn() -> bool,
+    task: &dyn ticad_geom::par::TaskCtx,
 ) -> Option<DrcOut> {
-    if stop() {
+    if task.cancelled() {
         return None;
     }
     // Per-item and connectivity checks are global and cheap: always run in full.
     let mut all = local.clone();
-    all.extend(global_checks(b, idx, conn, mode, region, library).into_iter().map(|v| Found::new(b, bbox, v)));
-    sort_stable(&mut local);
-    sort_stable(&mut all);
+    let global = global_checks(b, idx, conn, mode, region, library, task).ok()?;
+    all.extend(global.into_iter().map(|v| Found::new(b, bbox, v)));
+    ticad_geom::par::one_task(task, || {
+        sort_stable(&mut local);
+        sort_stable(&mut all);
+    })
+    .ok()?;
     Some(DrcOut { rev, epoch, mode, local, all, library: library.cloned() })
 }
 
@@ -313,12 +328,18 @@ fn sort_stable(v: &mut [Found]) {
 
 /// Copper clearance (each item pair once, as KiCad reports it) and copper-to-edge checks:
 /// the region-restricted part of DRC.
-fn local_checks(b: &Board, idx: &ticad_geom::CopperIndex, opt: &ticad_drc::DrcOptions, gpu: Option<&CapsuleBroadphase>) -> Vec<ticad_drc::Violation> {
+fn local_checks(
+    b: &Board,
+    idx: &ticad_geom::CopperIndex,
+    opt: &ticad_drc::DrcOptions,
+    gpu: Option<&CapsuleBroadphase>,
+    task: &dyn ticad_geom::par::TaskCtx,
+) -> Result<Vec<ticad_drc::Violation>, ticad_geom::par::Cancelled> {
     let cfg = ticad_drc::DrcConfig::from_board(b);
     let mut out = if cfg.is_enabled("copper_clearance", opt.mode) {
         let mut cc = match gpu {
-            Some(bp) => ticad_drc::copper_clearance_gpu(b, idx, bp, opt),
-            None => ticad_drc::copper_clearance(b, idx, opt),
+            Some(bp) => ticad_geom::par::one_task(task, || ticad_drc::copper_clearance_gpu(b, idx, bp, opt))?,
+            None => ticad_drc::copper_clearance_in(b, idx, opt, ticad_drc::DRC_TILE, task)?,
         };
         let mut seen = HashSet::new();
         cc.retain(|v| {
@@ -331,10 +352,10 @@ fn local_checks(b: &Board, idx: &ticad_geom::CopperIndex, opt: &ticad_drc::DrcOp
         Vec::new()
     };
     if cfg.is_enabled("copper_edge_clearance", opt.mode) {
-        out.extend(ticad_drc::edge_clearance(b, idx, opt));
+        out.extend(ticad_drc::edge_clearance_in(b, idx, opt, task)?);
     }
     ticad_drc::config::filter_and_stamp(b, opt.mode, &mut out);
-    out
+    Ok(out)
 }
 
 /// Per-item sizes, hole-to-hole, library footprint checks, and unconnected items.
@@ -345,20 +366,21 @@ fn global_checks(
     mode: ticad_drc::DrcMode,
     region: Option<Rect>,
     library: Option<&ticad_drc::checks::library::LibraryComparison>,
-) -> Vec<ticad_drc::Violation> {
+    task: &dyn ticad_geom::par::TaskCtx,
+) -> Result<Vec<ticad_drc::Violation>, ticad_geom::par::Cancelled> {
     let cfg = ticad_drc::DrcConfig::from_board(b);
-    let mut out = ticad_drc::sizes_with_index_for_mode(b, idx, mode);
+    let mut out = ticad_drc::sizes_with_index_for_mode_in(b, idx, mode, task)?;
     if cfg.is_enabled("hole_to_hole", mode) {
-        out.extend(ticad_drc::hole_to_hole(b));
+        out.extend(ticad_drc::hole_to_hole_in(b, task)?);
     }
     if cfg.is_enabled("starved_thermal", mode) {
-        out.extend(ticad_drc::starved_thermals(b));
+        out.extend(ticad_geom::par::one_task(task, || ticad_drc::starved_thermals(b))?);
     }
     if cfg.is_enabled("silk_edge_clearance", mode) {
-        out.extend(ticad_drc::silk::silk_edge_clearance(b));
+        out.extend(ticad_drc::checks::edge::silk_edge_clearance_in(b, task)?);
     }
     if cfg.is_enabled("silk_over_copper", mode) {
-        out.extend(ticad_drc::silk::silk_over_copper(b));
+        out.extend(ticad_drc::silk::silk_over_copper_in(b, task)?);
     }
     if cfg.is_enabled("unconnected_items", mode) {
         for e in &conn.ratsnest {
@@ -376,19 +398,21 @@ fn global_checks(
     }
     if let Some(cmp) = library {
         let opts = ticad_drc::DrcOptions { region, skip_unconnected: false, mode };
-        let drc_ctx = ticad_drc::check::Ctx::new(b, idx, &opts).with_library(Some(cmp));
+        let drc_ctx = ticad_drc::check::Ctx::new(b, idx, &opts)
+            .with_library(Some(cmp))
+            .with_task(task);
         let reg = ticad_drc::check::Registry::default_checks();
         for check in reg.checks() {
             if check.id() == "lib_footprint_mismatch"
                 && cfg.is_enabled(check.id(), mode)
                 && check.enabled(&drc_ctx)
             {
-                out.extend(check.run(&drc_ctx, region));
+                out.extend(check.run_in(&drc_ctx, region)?);
             }
         }
     }
     ticad_drc::config::filter_and_stamp(b, mode, &mut out);
-    out
+    Ok(out)
 }
 
 /// Merge overlapping rectangles; past `max` of them, collapse to their overall bounding box.
@@ -442,9 +466,9 @@ pub(crate) struct Check {
 }
 
 impl Check {
-    /// Run the check; `None` when `stop` says it was cancelled. Returns the result and the note
+    /// Run the check; `None` when `task` says it was cancelled. Returns the result and the note
     /// the reply shows about how it was computed.
-    pub(crate) fn run(&self, stop: &dyn Fn() -> bool) -> Option<(Arc<DrcOut>, String)> {
+    pub(crate) fn run(&self, task: &dyn ticad_geom::par::TaskCtx) -> Option<(Arc<DrcOut>, String)> {
         let snap = &*self.snap;
         let b = &snap.board;
         let ix = index_of(snap);
@@ -469,7 +493,7 @@ impl Check {
         }
         let mode = ticad_drc::DrcMode::Batch;
         let gpu = if incremental { None } else { self.search.as_deref() };
-        let local = local_violations(b, idx, &bbox, scope, mode, gpu, stop)?;
+        let local = local_violations(b, idx, &bbox, scope, mode, gpu, task)?;
         if let Some(bp) = &self.diff {
             let opts = ticad_drc::DrcOptions { region: self.region, skip_unconnected: false, mode };
             let cpu: BTreeSet<String> = local.iter().filter(|x| matches!(x.kind, "clearance" | "shorting_items" | "tracks_crossing" | "hole_clearance")).map(Found::key).collect();
@@ -491,7 +515,7 @@ impl Check {
             self.region,
             lib_cmp.as_ref(),
             local,
-            stop,
+            task,
         )?);
         Some((out, note))
     }
