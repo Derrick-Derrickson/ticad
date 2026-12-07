@@ -28,8 +28,7 @@ const BASELINE: [(&str, usize, u64); 19] = [
     ("ecc83/ecc83-pp", 2, 13881084796043976864),
     ("ecc83/ecc83-pp_v2", 0, 14695981039346656037),
     ("interf_u/interf_u", 2, 12091852599522636412),
-    // T2.487 review fixes: inner-layer flashes on jetson-agx-thor-baseboard follow KiCad 10's hole-contact rule.
-    ("jetson-agx-thor-baseboard/jetson-agx-thor-baseboard", 1027, 2986921196849738400),
+    ("jetson-agx-thor-baseboard/jetson-agx-thor-baseboard", 373, 16626390585871854056),
     ("kit-dev-coldfire-xilinx_5213/kit-dev-coldfire-xilinx_5213", 0, 14695981039346656037),
     ("microwave/microwave", 8, 4496032253123373756),
     ("multichannel/multichannel_mixer-unrouted", 362, 7272664709229054718),
@@ -40,8 +39,9 @@ const BASELINE: [(&str, usize, u64); 19] = [
     ("stickhub/StickHub", 0, 14695981039346656037),
     ("tiny_tapeout/tinytapeout-demo", 462, 2202047165855094123),
     ("video/video", 0, 14695981039346656037),
-    // T2.487 review fixes: inner-layer flashes on vme-wren follow KiCad 10's hole-contact rule.
-    ("vme-wren/vme-wren", 1773, 14475870503890247956),
+    // T2.487: KiCad 10's via-via end-layer contact rule flashes 0.6 mm-spaced same-net vias on inner layers,
+    // yielding 160 clearance violations (500 nm gap) against vme-wren's saved KiCad 9 GND_plane zone fill.
+    ("vme-wren/vme-wren", 706, 18408414957763327083),
     ("royalblue54L_feather/RoyalBlue54L-Feather", 227, 4434735565866903323),
 ];
 

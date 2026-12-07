@@ -862,3 +862,93 @@ fn pad_and_via_joined_only_by_fcu_track_do_not_flash_inner_layers() {
         );
     }
 }
+
+#[test]
+fn smd_pad_on_fcu_with_via_inside_does_not_flash_inner_layers() {
+    let (_dir, mut e) = new_4layer_board("smd_pad_via_inside");
+    let u = UnusedLayers { remove: true, keep_end_layers: true, zone_connections: LayerSet::EMPTY };
+    let mut via = make_via(Point::new(mm_f64(10.0), mm_f64(10.0)), u, "via-1");
+    via.size = mm_f64(0.6);
+    via.drill = mm_f64(0.3);
+
+    let mut smd = make_thru_pad(Point::new(mm_f64(10.0), mm_f64(10.0)), UnusedLayers::default(), "smd-1");
+    smd.kind = PadKind::Smd;
+    smd.drill = None;
+    smd.size = (mm_f64(2.0), mm_f64(2.0));
+    smd.layers = {
+        let mut s = LayerSet::EMPTY;
+        s.insert(LayerId::F_CU);
+        s.insert(LayerId::F_PASTE);
+        s.insert(LayerId::F_MASK);
+        s
+    };
+    let fp = make_fp(Point::ZERO, vec![smd], "fp-1");
+
+    e.apply(vec![
+        Op::Add(Item::Via(via)),
+        Op::SetNet { uuid: "via-1".into(), net: "SIG".into() },
+        Op::Add(Item::Footprint(fp)),
+        Op::SetPadNet { reference: "U1".into(), pad: "1".into(), net: "SIG".into() },
+    ])
+    .unwrap();
+
+    let b = e.board().unwrap();
+    let idx = ticad_geom::CopperIndex::build(b);
+    let conn = ticad_conn::compute(b, &idx);
+
+    for l in [LayerId::inner(1), LayerId::inner(2)] {
+        assert!(
+            !ticad_conn::copper_on(b, ItemRef::Via(0), l, Some(&conn)),
+            "via inside F.Cu SMD pad must not be flashed on {l:?}"
+        );
+        let has_flash = idx.items.iter().any(|it| it.item == ItemRef::Via(0) && !it.hole_only && it.layers.contains(l));
+        assert!(!has_flash, "CopperIndex must not emit flash for Via(0) on {l:?}");
+    }
+}
+
+#[test]
+fn zone_forced_via_does_not_flash_nearby_same_net_via() {
+    let (_dir, mut e) = new_4layer_board("zone_forced_nearby_via");
+    let mut zc = LayerSet::EMPTY;
+    zc.insert(LayerId::inner(1));
+    let mut via_a = make_via(
+        Point::new(mm_f64(10.0), mm_f64(10.0)),
+        UnusedLayers { remove: true, keep_end_layers: false, zone_connections: zc },
+        "via-a",
+    );
+    via_a.size = mm_f64(0.6);
+    via_a.drill = mm_f64(0.3);
+
+    let mut via_b = make_via(
+        Point::new(mm_f64(10.4), mm_f64(10.0)),
+        UnusedLayers { remove: true, keep_end_layers: false, zone_connections: LayerSet::EMPTY },
+        "via-b",
+    );
+    via_b.size = mm_f64(0.6);
+    via_b.drill = mm_f64(0.3);
+
+    e.apply(vec![
+        Op::Add(Item::Via(via_a)),
+        Op::SetNet { uuid: "via-a".into(), net: "SIG".into() },
+        Op::Add(Item::Via(via_b)),
+        Op::SetNet { uuid: "via-b".into(), net: "SIG".into() },
+    ])
+    .unwrap();
+
+    let b = e.board().unwrap();
+    let idx = ticad_geom::CopperIndex::build(b);
+    let conn = ticad_conn::compute(b, &idx);
+
+    for l in [LayerId::F_CU, LayerId::inner(1), LayerId::inner(2), LayerId::B_CU] {
+        let expect_a = l == LayerId::inner(1);
+        assert_eq!(
+            ticad_conn::copper_on(b, ItemRef::Via(0), l, Some(&conn)),
+            expect_a,
+            "via A flash mismatch on {l:?}"
+        );
+        assert!(
+            !ticad_conn::copper_on(b, ItemRef::Via(1), l, Some(&conn)),
+            "via B must not be flashed on {l:?}"
+        );
+    }
+}

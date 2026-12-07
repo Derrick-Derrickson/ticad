@@ -502,10 +502,10 @@ impl CopperIndex {
                 let span = via_layers(&stack, v);
                 let hole_prims = via_hole_prims(v);
                 let full_bbox = via_full_bbox(v, span);
-                let vp_hit = has_via_pad_hit(b, ends_pair, &vp_entries, &vp_grid, CELL, item, v.net, span, full_bbox);
+                let vp_hit_layers = has_via_pad_hit(b, ends_pair, &vp_entries, &vp_grid, CELL, item, v.net, span, full_bbox);
                 let mut cand = Vec::new();
                 let (flash, holes) = split_flash(span, &v.unused, (v.layers.0, v.layers.1), |l| {
-                    vp_hit || is_layer_connected(&idx, item, v.net, v.pos, l, &hole_prims, &mut cand)
+                    vp_hit_layers.contains(l) || is_layer_connected(&idx, item, v.net, v.pos, l, &hole_prims, &mut cand)
                 });
                 (i, flash, holes)
             },
@@ -530,10 +530,10 @@ impl CopperIndex {
             let layers = p.layers.intersect(copper);
             let hole_prims = pad_hole_prims(p);
             let full_bbox = pad_full_bbox(p, layers, &hole_prims);
-            let vp_hit = has_via_pad_hit(b, ends_pair, &vp_entries, &vp_grid, CELL, item, p.net, layers, full_bbox);
+            let vp_hit_layers = has_via_pad_hit(b, ends_pair, &vp_entries, &vp_grid, CELL, item, p.net, layers, full_bbox);
             let mut cand = Vec::new();
             let (flash, holes) = split_flash(layers, &p.unused, ends_pair, |l| {
-                vp_hit || is_layer_connected(&idx, item, p.net, p.pos, l, &hole_prims, &mut cand)
+                vp_hit_layers.contains(l) || is_layer_connected(&idx, item, p.net, p.pos, l, &hole_prims, &mut cand)
             });
             ((fi, pi), flash, holes)
         })?;
@@ -734,7 +734,7 @@ fn effective_via_pad_prims(b: &Board, ends_pair: (LayerId, LayerId), item: ItemR
     match item {
         ItemRef::Via(i) => {
             let v = &b.vias[i as usize];
-            let uncond = !v.unused.remove || (v.unused.keep_end_layers && (layer == v.layers.0 || layer == v.layers.1)) || v.unused.zone_connections.contains(layer);
+            let uncond = !v.unused.remove || (v.unused.keep_end_layers && (layer == v.layers.0 || layer == v.layers.1));
             if uncond {
                 vec![Prim::cap(v.pos, v.pos, v.size_on(layer) / 2)]
             } else {
@@ -745,8 +745,7 @@ fn effective_via_pad_prims(b: &Board, ends_pair: (LayerId, LayerId), item: ItemR
             let p = &b.footprints[fp as usize].pads[pad as usize];
             let uncond = p.kind != PadKind::ThruHole
                 || !p.unused.remove
-                || (p.unused.keep_end_layers && (layer == ends_pair.0 || layer == ends_pair.1))
-                || p.unused.zone_connections.contains(layer);
+                || (p.unused.keep_end_layers && (layer == ends_pair.0 || layer == ends_pair.1));
             if uncond {
                 if p.padstack.is_per_layer() { pad_prims(&p.on_layer(layer)) } else { pad_prims(p) }
             } else {
@@ -768,9 +767,9 @@ fn has_via_pad_hit(
     net: NetId,
     layers_a: LayerSet,
     bbox_a: Rect,
-) -> bool {
+) -> LayerSet {
     if net.is_none() || layers_a.is_empty() || bbox_a.is_empty() {
-        return false;
+        return LayerSet::EMPTY;
     }
     let query_bb = bbox_a.inflate(1);
     let mut cands: Vec<u32> = Vec::new();
@@ -780,10 +779,11 @@ fn has_via_pad_hit(
         }
     });
     if cands.is_empty() {
-        return false;
+        return LayerSet::EMPTY;
     }
     cands.sort_unstable();
     cands.dedup();
+    let mut hit_layers = LayerSet::EMPTY;
     for &ei in &cands {
         let eb = &vp_entries[ei as usize];
         if eb.item == item || eb.net != net || !eb.bbox.intersects(&query_bb) {
@@ -794,11 +794,12 @@ fn has_via_pad_hit(
             let pa = effective_via_pad_prims(b, ends_pair, item, l);
             let pb = effective_via_pad_prims(b, ends_pair, eb.item, l);
             if pa.iter().any(|a| pb.iter().any(|c| crate::prim::gap(a, c) <= CONNECTIVITY_EPS_NM)) {
-                return true;
+                hit_layers = hit_layers.union(eb.layers);
+                break;
             }
         }
     }
-    false
+    hit_layers
 }
 
 fn is_layer_connected(
