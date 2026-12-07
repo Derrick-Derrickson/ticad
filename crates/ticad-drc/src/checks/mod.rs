@@ -1,5 +1,6 @@
 //! Built-in DRC checks registered in [`Registry`](crate::check::Registry).
 
+pub mod assertion;
 pub mod clearance;
 pub mod connectivity;
 pub mod dangling;
@@ -20,6 +21,7 @@ use crate::check::Registry;
 
 /// Registers all built-in DRC checks.
 pub fn register(reg: &mut Registry) {
+    assertion::register(reg);
     clearance::register(reg);
     connectivity::register(reg);
     dangling::register(reg);
