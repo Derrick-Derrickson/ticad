@@ -969,7 +969,7 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
         // Per-violation-type severities (REQ_RUL_014), as JSON text (`{kind: "error"|"warning"|"ignore"}`).
         "rules.severities" => {
             let Value::Str(text) = value else { return Err(bad("expected text")) };
-            let next: std::collections::HashMap<String, String> =
+            let next: std::collections::BTreeMap<String, String> =
                 serde_json::from_str(&text).map_err(|e| bad(&e.to_string()))?;
             let rules = std::sync::Arc::make_mut(&mut b.rules);
             let old = std::mem::replace(&mut rules.rule_severities, next);
@@ -980,8 +980,7 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
                 .map(|(k, _)| k.clone())
                 .collect();
             rules.ignored.sort();
-            let old_sorted: std::collections::BTreeMap<String, String> = old.into_iter().collect();
-            Value::Str(serde_json::to_string(&old_sorted).map_err(|e| bad(&e.to_string()))?)
+            Value::Str(serde_json::to_string(&old).map_err(|e| bad(&e.to_string()))?)
         }
         // Schematic-originated rule names (REQ_RUL_025), as JSON text, replaced as a whole.
         "rules.schematic_origins" => {
