@@ -4,7 +4,6 @@ use std::sync::Arc;
 use ticad_fab::framework::{
     run_outputs, OutputDef, Registry, Settings, Snapshot,
 };
-use ticad_fab::position_csv;
 use ticad_fab::variant::{components_for_output, NotFittedMode};
 use ticad_model::*;
 
@@ -40,20 +39,16 @@ const R1: &str = "11111111-1111-1111-1111-111111111111";
 const R2: &str = "22222222-2222-2222-2222-222222222221";
 const C1: &str = "33333333-3333-3333-3333-333333333331";
 
-fn board_with_variant() -> Board {
-    let dir = std::env::temp_dir().join(format!("ticad-fab-variant-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let p = dir.join("board.kicad_pcb");
-    std::fs::write(&p, BOARD).unwrap();
-    let mut b = ticad_model::load(&p).unwrap().0;
-    let _ = std::fs::remove_dir_all(&dir);
+fn board_with_variant() -> (Board, String) {
+    let tree = ticad_model::read::parse_parallel(BOARD).unwrap();
+    let mut b = ticad_model::read::from_sexpr(&tree).unwrap();
     let lite = b.add_variant("Lite");
     let v = b.variant_mut(&lite).unwrap();
     v.set_fitted(R2, Some(false));
     v.set_fitted(C1, Some(true));
     v.set_field(R1, "Value", Some("10k 1%"));
     v.set_field(R1, "MPN", Some("RC0603-LITE"));
-    b
+    (b, lite)
 }
 
 fn template_settings(file: &str, cols: &[(&str, &str)], variant: Option<&str>, not_fitted: Option<&str>) -> Settings {
@@ -87,7 +82,7 @@ fn run_one(snap: &Snapshot, generator: &str, settings: Settings) -> String {
 
 #[test]
 fn not_fitted_component_omitted_from_placement_and_bom() {
-    let b = board_with_variant();
+    let (b, _) = board_with_variant();
     let snap = Snapshot::new(Arc::new(b), "test");
 
     let mut pos_settings = Settings::new();
@@ -130,7 +125,7 @@ fn not_fitted_component_omitted_from_placement_and_bom() {
 
 #[test]
 fn not_fitted_component_flagged_when_selected() {
-    let b = board_with_variant();
+    let (b, _) = board_with_variant();
     let snap = Snapshot::new(Arc::new(b), "test");
 
     let mut pos_settings = Settings::new();
@@ -175,17 +170,30 @@ fn not_fitted_component_flagged_when_selected() {
 
 #[test]
 fn default_variant_output_unchanged() {
-    let b = board_with_variant();
-    let expected_pos = position_csv(&b);
-    let snap = Snapshot::new(Arc::new(b), "test");
+    let (mut b, lite) = board_with_variant();
+    let snap = Snapshot::new(Arc::new(b.clone()), "test");
 
-    // Empty settings: no variant, no not_fitted -> unchanged base board output.
+    // Empty settings: no variant, no active variant -> unchanged base board output.
+    let expected_pos = concat!(
+        "Ref,Val,Package,PosX,PosY,Rot,Side\n",
+        "\"C1\",\"100n\",\"C_0603\",30.000000,-25.000000,0.000000,bottom\n",
+        "\"R1\",\"10k\",\"R_0603\",10.000000,-20.000000,0.000000,top\n",
+        "\"R2\",\"1k\",\"R_0603\",20.000000,-20.000000,0.000000,top\n",
+    );
     let pos_csv = run_one(&snap, "position", Settings::new());
     assert_eq!(pos_csv, expected_pos);
-    assert!(pos_csv.starts_with("Ref,Val,Package,PosX,PosY,Rot,Side\n"));
-    assert!(pos_csv.contains("\"R1\",\"10k\""));
-    assert!(pos_csv.contains("\"R2\",\"1k\""));
-    assert!(pos_csv.contains("\"C1\",\"100n\""));
+
+    // When `variant` is unset and a variant is active, `board.active_variant()` is used.
+    assert!(b.set_active_variant(Some(&lite)));
+    let snap_active = Snapshot::new(Arc::new(b), "test");
+    let comps = components_for_output(&snap_active, &Settings::new()).unwrap();
+    assert_eq!(comps.len(), 3);
+    assert_eq!(comps[0].fields["Value"], "10k 1%");
+    assert_eq!(comps[0].fields["MPN"], "RC0603-LITE");
+    assert!(!comps[1].fitted);
+    assert!(comps[2].fitted);
+    let active_pos_csv = run_one(&snap_active, "position", Settings::new());
+    assert!(active_pos_csv.contains("\"R1\",\"10k 1%\""), "{active_pos_csv}");
 
     // Invalid variant or not_fitted values are rejected.
     let mut bad_var = Settings::new();

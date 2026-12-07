@@ -6,7 +6,7 @@
 //! place and no generator reads raw component fields.
 
 use std::collections::BTreeMap;
-use ticad_model::variant::Variant;
+use ticad_model::variant::{resolve_footprint, Variant};
 use ticad_model::Footprint;
 
 use crate::framework::{Schema, SettingKind, Settings, Snapshot};
@@ -98,25 +98,18 @@ pub(crate) fn components_for_board(
     let mut out = Vec::with_capacity(board.footprints.len());
     for f in board.footprints.iter() {
         let overlay = variant.and_then(|v| v.overlay.get(&f.uuid));
-        let fitted = overlay.and_then(|o| o.fitted).unwrap_or(!f.has_attr("dnp"));
-        if mode == NotFittedMode::Omit && !fitted {
+        let resolved = resolve_footprint(f, overlay);
+        if mode == NotFittedMode::Omit && !resolved.fitted {
             continue;
-        }
-        let mut fields: BTreeMap<String, String> = f
-            .fields_for_save()
-            .into_iter()
-            .map(|x| (x.name, x.text))
-            .collect();
-        if let Some(o) = overlay {
-            fields.extend(o.fields.iter().map(|(k, v)| (k.clone(), v.clone())));
         }
 
         let mut footprint = f.clone();
-        footprint.attrs.dnp = !fitted;
-        if let Some(v) = fields.get("Value") {
+        footprint.attrs.dnp = !resolved.fitted;
+        if let Some(v) = resolved.fields.get("Value") {
             footprint.value = v.clone();
         }
-        for (name, text) in fields
+        for (name, text) in resolved
+            .fields
             .iter()
             .filter(|(n, _)| *n != "Value" && *n != "Reference")
         {
@@ -130,10 +123,10 @@ pub(crate) fn components_for_board(
 
         out.push(OutputComponent {
             footprint,
-            fitted,
-            exclude_from_bom: f.attrs.exclude_from_bom,
-            exclude_from_pos_files: f.attrs.exclude_from_pos_files,
-            fields,
+            fitted: resolved.fitted,
+            exclude_from_bom: resolved.exclude_from_bom,
+            exclude_from_pos_files: resolved.exclude_from_pos_files,
+            fields: resolved.fields,
         });
     }
     Ok(out)
