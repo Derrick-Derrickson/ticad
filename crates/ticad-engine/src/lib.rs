@@ -427,25 +427,31 @@ impl Engine {
         self.install(s)?;
         // Snapshot existing violations (skipped on very large boards, where it is slow).
         let ix = self.item_index()?;
-        let idx = ix.copper();
-        if idx.items.len() <= 20_000 {
-            let b = &self.session.as_ref().unwrap().board;
-            let lib_cmp = ticad_drc::DrcConfig::from_board(b)
-                .is_enabled("lib_footprint_mismatch", ticad_drc::DrcMode::Batch)
-                .then(|| {
-                    let libs = crate::structure::FootprintLibs::new(&[], Some(path));
-                    crate::library_compare::compare_board(b, &libs)
-                });
-            let v = install_carrying_uuids(&jobs, || {
-                ticad_drc::run_with_library(
+        if ix.copper().items.len() <= 20_000 {
+            let snap = self.s()?.snapshot();
+            let board_path = path.to_path_buf();
+            let handle = jobs.spawn(ticad_core::jobs::JobClass::Foreground, "drc.baseline", move |_ctx| {
+                let b = &snap.board;
+                let lib_cmp = ticad_drc::DrcConfig::from_board(b)
+                    .is_enabled("lib_footprint_mismatch", ticad_drc::DrcMode::Batch)
+                    .then(|| {
+                        let libs = crate::structure::FootprintLibs::new(&[], Some(&board_path));
+                        crate::library_compare::compare_board(b, &libs)
+                    });
+                let v = ticad_drc::run_with_library(
                     b,
-                    idx,
+                    ix.copper(),
                     &ticad_drc::DrcOptions::default(),
                     None,
                     lib_cmp.as_ref(),
-                )
+                );
+                v.iter().map(ticad_drc::Violation::key).collect::<std::collections::HashSet<_>>()
             });
-            self.drc_baseline = Some(v.iter().map(ticad_drc::Violation::key).collect());
+            let baseline = match handle.recv() {
+                Some(Ok(keys)) => keys,
+                Some(Err(_)) | None => return err("the DRC baseline check failed"),
+            };
+            self.drc_baseline = Some(baseline);
         }
         let mut notes = self.s()?.notes.clone();
         if let Some(n) = journal_note {
@@ -1504,15 +1510,6 @@ impl Engine {
             }
         }
         Ok(o)
-    }
-
-    /// Footprints whose library (or whose footprint in its library) cannot be found or parsed,
-    /// as one line per library; empty when all are found and readable.
-    pub fn library_issues(&self) -> String {
-        let Ok(s) = self.s() else { return String::new() };
-        let libs = crate::structure::FootprintLibs::new(&[], s.path.as_deref());
-        let cmp = crate::library_compare::compare_board(&s.board, &libs);
-        format_library_issues(&s.board, &cmp)
     }
 
     /// The project config and where it came from (None = defaults).
