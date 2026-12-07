@@ -109,7 +109,22 @@ pub(crate) fn needs_microvia_chain(
     from_layer: LayerId,
     to_layer: LayerId,
 ) -> Option<MicroviaStyle> {
-    match span_for_board(b, from_layer, to_layer) {
+    needs_microvia_chain_with_kind(b, from_layer, to_layer, None)
+}
+
+pub(crate) fn needs_microvia_chain_with_kind(
+    b: &Board,
+    from_layer: LayerId,
+    to_layer: LayerId,
+    preferred_kind: Option<ViaKind>,
+) -> Option<MicroviaStyle> {
+    match preferred_kind {
+        Some(ViaKind::StackedMicro) => return Some(MicroviaStyle::Stacked),
+        Some(ViaKind::StaggeredMicro) => return Some(MicroviaStyle::Staggered),
+        Some(_) => return None,
+        None => {}
+    }
+    match span_for_board(b, from_layer, to_layer, None) {
         Ok((ViaKind::StackedMicro, _, _)) => Some(MicroviaStyle::Stacked),
         Ok((ViaKind::StaggeredMicro, _, _)) => Some(MicroviaStyle::Staggered),
         Ok(_) => None,

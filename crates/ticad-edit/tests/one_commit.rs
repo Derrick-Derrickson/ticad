@@ -136,6 +136,18 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         "place.move" => Params::new().text("reference", "U3").text("x", "140").text("y", "60"),
         "check.enable" => Params::new().text("name", "copper_clearance").text("scope", "online").text("state", "off"),
         "check.severity" => Params::new().text("name", "track_width").text("severity", "warning"),
+        "file.revert" => {
+            let r = e.invoke("place.move", Params::new().text("reference", "U3").text("x", "140").text("y", "60"));
+            assert!(!r.is_error, "setup file.revert: {}", r.text);
+            Params::new()
+        }
+        "file.history_restore" => {
+            let r = e.invoke("board.save", Params::new());
+            assert!(!r.is_error, "setup file.history_restore save: {}", r.text);
+            let r = e.invoke("place.move", Params::new().text("reference", "U3").text("x", "140").text("y", "60"));
+            assert!(!r.is_error, "setup file.history_restore move: {}", r.text);
+            Params::new().text("id", "latest")
+        }
         "place.flip" => Params::new().text("ref", "U3"),
         "place.table" => Params::new().text("path", dir.join("wf.csv").to_str().unwrap()),
         "script.run" => {
@@ -308,6 +320,12 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
                 assert!(!r.is_error, "setup layer.add_user: {}", r.text);
             }
             Params::new().text("a", "PairTop").text("b", "PairBottom")
+        }
+        "route.layer_pair" => Params::new().text("name", "sig").text("a", "F.Cu").text("b", "B.Cu"),
+        "route.use_pair" => {
+            let r = e.invoke("route.layer_pair", Params::new().text("name", "sig").text("a", "F.Cu").text("b", "B.Cu"));
+            assert!(!r.is_error, "setup route.layer_pair: {}", r.text);
+            Params::new().text("name", "sig")
         }
         "origin.set" => Params::new().text("origin", "grid").with("x", EValue::Length(1_000_000)).with("y", EValue::Length(2_000_000)),
         "layer.rename" => Params::new().text("layer", "F.Cu").text("name", "Top"),
@@ -520,6 +538,7 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             let t0 = first_track(e).uuids[0].clone();
             Params::new().text("item", &t0).text("delta", "0.05,0.05").text("mode", "ignore")
         }
+        "pads.unused_layers" => Params::new().text("mode", "remove_all").text("scope", "all"),
         "via.fence" => {
             let ft = first_track(e);
             let t0 = ft.uuids[0].clone();

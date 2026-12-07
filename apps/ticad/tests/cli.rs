@@ -218,8 +218,19 @@ fn persistent(seen: &std::collections::HashMap<u32, usize>, min_polls: usize) ->
 
 fn run_bounded(mut cmd: Command, threads: usize, check_cpu: bool, label: &str) {
     let start = Instant::now();
-    let child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("run ticad");
+    let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("run ticad");
     let pid = child.id();
+    // Drain both pipes while sampling: a child whose output outgrows the pipe buffer would
+    // otherwise block on write and never exit.
+    let drain = |mut r: Box<dyn std::io::Read + Send>| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            r.read_to_end(&mut buf).expect("read ticad output");
+            buf
+        })
+    };
+    let out_reader = drain(Box::new(child.stdout.take().unwrap()));
+    let err_reader = drain(Box::new(child.stderr.take().unwrap()));
 
     let mut cpu = 0.0_f64;
     let (mut jobs, mut others) = (std::collections::HashMap::new(), std::collections::HashMap::<(u32, String), usize>::new());
@@ -237,8 +248,10 @@ fn run_bounded(mut cmd: Command, threads: usize, check_cpu: bool, label: &str) {
         std::thread::sleep(Duration::from_millis(1));
     }
     let wall = start.elapsed().as_secs_f64();
-    let out = child.wait_with_output().expect("wait for ticad");
-    assert!(out.status.success(), "{label} failed: {}", String::from_utf8_lossy(&out.stderr));
+    let status = child.wait().expect("wait for ticad");
+    let _stdout = out_reader.join().expect("stdout reader");
+    let stderr = err_reader.join().expect("stderr reader");
+    assert!(status.success(), "{label} failed: {}", String::from_utf8_lossy(&stderr));
 
     if check_cpu {
         assert!(wall > 0.0 && cpu / wall <= 1.15, "{label}: cpu {cpu:.2} s over wall {wall:.2} s");

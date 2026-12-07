@@ -600,7 +600,7 @@ impl Route {
         Ok(())
     }
 
-    fn check_segment(&self, b: &Board, idx: &CopperIndex, from: Point, to: Point) -> Result<(), (Blocker, Point)> {
+    pub(crate) fn check_segment(&self, b: &Board, idx: &CopperIndex, from: Point, to: Point) -> Result<(), (Blocker, Point)> {
         let seg = |t: f64| {
             let p = Point::new(from.x + ((to.x - from.x) as f64 * t) as i64, from.y + ((to.y - from.y) as f64 * t) as i64);
             (p, Prim::cap(from, p, self.width / 2))
@@ -804,10 +804,22 @@ impl Route {
     /// Place a via (or microvia chain when the span needs more than one microvia) at the head
     /// and switch to `layer`.
     pub fn via(&mut self, b: &Board, idx: &CopperIndex, layer: LayerId) -> Outcome {
-        if let Some(style) = crate::microvia::needs_microvia_chain(b, self.layer, layer) {
+        if let Some(style) = crate::microvia::needs_microvia_chain_with_kind(
+            b,
+            self.layer,
+            layer,
+            self.settings.via_kind,
+        ) {
             return self.place_microvia_chain(b, idx, layer, style);
         }
-        let mut pad = match crate::via::via_for_board(b, self.net, self.layer, layer, self.head) {
+        let mut pad = match crate::via::via_for_board_with_kind(
+            b,
+            self.net,
+            self.layer,
+            layer,
+            self.head,
+            self.settings.via_kind,
+        ) {
             Ok(p) => p,
             Err(e) => {
                 return Outcome::Rejected {
@@ -822,7 +834,9 @@ impl Route {
         }
         let via = pad.to_via(self.head, self.net, new_uuid());
         if let Some(blocker) = self.check_via_candidate(b, idx, &via, &[]) {
-            return Outcome::Rejected { blocker, furthest: self.head };
+            let via_layers = pad.span_layers(&b.copper_stack());
+            let furthest = crate::layer_change::nearest_legal_via_point(self, b, idx, &pad, &via_layers);
+            return Outcome::Rejected { blocker, furthest };
         }
         self.vias.push(via);
         self.steps.push((true, self.head, self.layer));
@@ -831,14 +845,81 @@ impl Route {
         Outcome::Accepted { head: self.head, reached_pad: self.pad_at(b, self.head) }
     }
 
-    fn via_dielectric_disjoint(stack: &[LayerId], a: (LayerId, LayerId), c: (LayerId, LayerId)) -> bool {
+    fn is_microvia_span(b: &Board, stack: &[LayerId], layers: (LayerId, LayerId)) -> bool {
+        let pos = |l: LayerId| stack.iter().position(|&x| x == l);
+        let uid_of = |id: LayerId| {
+            let name = b.layer_name(id);
+            b.stack
+                .layers
+                .iter()
+                .find(|l| l.kind == ticad_model::stack::StackKind::Copper && l.name == name)
+                .map(|l| l.uid)
+        };
+        let (Some(u0), Some(u1)) = (uid_of(layers.0), uid_of(layers.1)) else {
+            return false;
+        };
+        if b.stack.spans_between(u0, u1).iter().any(|s| {
+            matches!(
+                s.kind,
+                ticad_model::stack::ViaKind::Micro
+                    | ticad_model::stack::ViaKind::StackedMicro
+                    | ticad_model::stack::ViaKind::StaggeredMicro
+            )
+        }) {
+            return true;
+        }
+        let (Some(i0), Some(i1)) = (pos(layers.0), pos(layers.1)) else {
+            return false;
+        };
+        let (lo, hi) = (i0.min(i1), i0.max(i1));
+        if hi - lo != 1 {
+            return false;
+        }
+        b.stack.spans.iter().any(|s| {
+            if !matches!(
+                s.kind,
+                ticad_model::stack::ViaKind::StackedMicro
+                    | ticad_model::stack::ViaKind::StaggeredMicro
+            ) {
+                return false;
+            }
+            if b.stack.spans_between(s.from, s.to).iter().all(|v| v.name != s.name) {
+                return false;
+            }
+            let pos_uid = |uid| {
+                b.stack
+                    .layer_by_uid(uid)
+                    .and_then(|l| b.layer_by_name(&l.name))
+                    .and_then(pos)
+            };
+            let (Some(a), Some(c)) = (pos_uid(s.from), pos_uid(s.to)) else {
+                return false;
+            };
+            let (s_lo, s_hi) = (a.min(c), a.max(c));
+            s_lo <= lo && hi <= s_hi
+        })
+    }
+
+    fn via_dielectric_disjoint(
+        b: &Board,
+        stack: &[LayerId],
+        a: (LayerId, LayerId),
+        c: (LayerId, LayerId),
+        same_net: bool,
+    ) -> bool {
         let pos = |l: LayerId| stack.iter().position(|&x| x == l);
         let (Some(a0), Some(a1), Some(c0), Some(c1)) = (pos(a.0), pos(a.1), pos(c.0), pos(c.1)) else {
             return false;
         };
         let (alo, ahi) = (a0.min(a1), a0.max(a1));
         let (clo, chi) = (c0.min(c1), c0.max(c1));
-        ahi <= clo || chi <= alo
+        if ahi < clo || chi < alo {
+            return true;
+        }
+        (ahi == clo || chi == alo)
+            && same_net
+            && Self::is_microvia_span(b, stack, a)
+            && Self::is_microvia_span(b, stack, c)
     }
 
     fn check_via_candidate(&self, b: &Board, idx: &CopperIndex, via: &Via, extra_vias: &[Via]) -> Option<Blocker> {
@@ -860,7 +941,8 @@ impl Route {
                 let (same, disjoint) = match it {
                     ItemRef::Via(i) => {
                         let bv = &b.vias[i as usize];
-                        (bv.net == self.net, Self::via_dielectric_disjoint(&stack, bv.layers, via.layers))
+                        let same = bv.net == self.net;
+                        (same, Self::via_dielectric_disjoint(b, &stack, bv.layers, via.layers, same))
                     }
                     _ => (false, false),
                 };
@@ -876,7 +958,7 @@ impl Route {
             }
         }
         for pv in self.vias.iter().chain(extra_vias.iter()) {
-            if Self::via_dielectric_disjoint(&stack, pv.layers, via.layers) {
+            if Self::via_dielectric_disjoint(b, &stack, pv.layers, via.layers, true) {
                 continue;
             }
             let vp = P::from(pv.pos);

@@ -79,15 +79,18 @@ route.begin
 route.commit
 route.finish
 route.follow
+route.layer_pair
 route.optimise
 route.options
 route.pick
 route.shove
 route.to
 route.undo
+route.use_pair
 route.variants
 route.via
 route.via_size
+route.via_type
 route.width
 rule.add
 rule.enable
@@ -180,6 +183,7 @@ keys.bind
 keys.unbind
 netlist.apply
 netlist.back_annotate
+netlist.export
 netlist.log
 netlist.plan
 netlist.rule_diff
@@ -320,3 +324,7 @@ array.polar
 via.array
 via.fence
 plane.split
+file.revert
+file.history_list
+file.history_restore
+pads.unused_layers

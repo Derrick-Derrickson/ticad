@@ -36,6 +36,8 @@ pub fn dirty_scene_layers(changes: &ChangeSet) -> Option<BTreeSet<SceneLayer>> {
         if let Event::Refill { old, new, .. } = ev {
             for (l, _) in old.iter().chain(new.iter()) {
                 dirty.insert(SceneLayer::ZoneFill(*l));
+                // Zone connectivity can add/remove unused-layer pads/vias on that copper layer.
+                dirty.insert(SceneLayer::Board(*l));
             }
         }
     }

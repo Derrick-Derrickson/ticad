@@ -229,6 +229,40 @@ fn req_rte_140_islands_removed_always_never_and_below_area_threshold() {
     assert_eq!(region_area_in(&p_area, 17 * MM, 0, 19 * MM, 2 * MM), 0.0);
 }
 
+#[test]
+fn filler_islands_with_mode_1_match_drc_isolated_copper() {
+    let mut b = island_board(1, 0.0);
+    let (fills, _) = ticad_zone::fill_all(&b);
+    b.zones[0].fills = std::sync::Arc::new(fills[0].clone());
+    assert_eq!(b.zones[0].fills.len(), 3, "expected 1 connected region and 2 kept islands");
+
+    let idx = CopperIndex::build(&b);
+    let expected_island_fills: Vec<u32> = b.zones[0]
+        .fills
+        .iter()
+        .enumerate()
+        .filter_map(|(k, (l, pts))| {
+            let outer: Vec<P> = pts.iter().copied().map(P::from).collect();
+            is_island(&idx, &b.zones[0], *l, (&outer, &[])).then_some(k as u32)
+        })
+        .collect();
+    assert_eq!(expected_island_fills.len(), 2);
+
+    let opts = ticad_drc::DrcOptions::default();
+    let viols = ticad_drc::check::Registry::default_checks()
+        .run(&ticad_drc::check::Ctx::new(&b, &idx, &opts), None);
+    let drc_island_fills: Vec<u32> = viols
+        .iter()
+        .filter(|v| v.kind == "isolated_copper")
+        .flat_map(|v| v.items.iter())
+        .filter_map(|it| match *it {
+            ticad_geom::ItemRef::ZoneFill { zone: 0, fill } => Some(fill),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(drc_island_fills, expected_island_fills);
+}
+
 /// Board with a 20x10 mm zone (island_removal = Never) and keepouts forming:
 /// - a narrow neck at x in [6, 8] mm of height 0.30 mm (y in [4.85, 5.15] mm)
 /// - a wide corridor at x in [12, 14] mm of height 0.90 mm (y in [4.55, 5.45] mm)
@@ -369,7 +403,7 @@ fn corpus_fills_unchanged() {
         ("interf_u/interf_u.kicad_pcb", 0xbe70e449068a1121, 19955),
         ("pic_programmer/pic_programmer.kicad_pcb", 0x85f925bfce1daf91, 26108),
         // T2.427: StickHub's oval NPTH mounting hole (drill oval 4 1.5) is now knocked out as a capsule.
-        ("stickhub/StickHub.kicad_pcb", 0x39c96548ed854aa5, 17725),
+        ("stickhub/StickHub.kicad_pcb", 0x418463db289056e8, 17729),
         ("multichannel/multichannel_mixer-unrouted.kicad_pcb", 0x4685831979b6ee5c, 52017),
     ];
     for (rel, hash, n) in GOLDEN {

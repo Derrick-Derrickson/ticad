@@ -23,7 +23,7 @@ const BOARDS: [&str; 4] = ["interf_u/interf_u", "ecc83/ecc83-pp", "stickhub/Stic
 /// (violations, FNV-1a of the sorted violation lines) of `ticad_drc::run` with default options.
 const BASELINE: [(&str, usize, u64); 19] = [
     ("RoyalBlue54L-NFC-Antenna/RoyalBlue54L-NFC-Antenna", 2, 1621978438029057241),
-    ("cm5_minima/CM5_MINIMA_3", 67, 8577487872739456014),
+    ("cm5_minima/CM5_MINIMA_3", 68, 5035796352999244457),
     ("complex_hierarchy/complex_hierarchy", 5, 12595199455413183586),
     ("ecc83/ecc83-pp", 2, 13881084796043976864),
     ("ecc83/ecc83-pp_v2", 0, 14695981039346656037),

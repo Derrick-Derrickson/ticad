@@ -376,7 +376,7 @@ fn rule_add_refuses_a_bad_scope_expression() {
     // An unfinished scope: the position is where the expression ran out, in the argument typed.
     let reply = reg.invoke(&mut e, "rule.add", bad("A.NetClass ==", "-"));
     assert!(reply.is_error, "an unfinished scope is refused");
-    assert_eq!(reply.text, "rule.add: scope_a: unexpected token None at position 13", "scope_a and its position are named");
+    assert_eq!(reply.text, "rule.add: scope_a: expected expression at position 13", "scope_a and its position are named");
     // A missing ')' in the second scope names scope_b and the position of the end of its text.
     let reply = reg.invoke(&mut e, "rule.add", bad("-", "(B.Via_Type == 'x'"));
     assert!(reply.is_error, "a missing parenthesis is refused");

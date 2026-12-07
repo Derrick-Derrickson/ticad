@@ -367,6 +367,66 @@ pub fn gap(x: &Prim, y: &Prim) -> f64 {
     }
 }
 
+/// Minimum signed-gap overlap depth (nm) required to treat two primitives as strictly overlapping
+/// (matching KiCad's `Collide` behaviour: touching at 0 nm does not count, 1 nm overlap does).
+pub const STRICT_OVERLAP_GAP_NM: f64 = -1e-3;
+
+fn pt_strictly_in_poly(p: P, pts: &[P]) -> bool {
+    pt_in_poly(p, pts) && edges(pts).map(|(c, d)| pt_seg(p, c, d)).fold(f64::INFINITY, f64::min) > 1e-3
+}
+
+fn poly_poly_strictly_overlap(p: &[P], q: &[P]) -> bool {
+    if poly_poly(p, q) > 0.0 {
+        return false;
+    }
+    for (a, b) in edges(p) {
+        for (c, d) in edges(q) {
+            let d1 = orient(c, d, a);
+            let d2 = orient(c, d, b);
+            let d3 = orient(a, b, c);
+            let d4 = orient(a, b, d);
+            if d1 * d2 < -1e-6 && d3 * d4 < -1e-6 {
+                return true;
+            }
+        }
+    }
+    for (a, b) in edges(p) {
+        if pt_strictly_in_poly(a, q) || pt_strictly_in_poly(P::new((a.x + b.x) * 0.5, (a.y + b.y) * 0.5), q) {
+            return true;
+        }
+    }
+    for (c, d) in edges(q) {
+        if pt_strictly_in_poly(c, p) || pt_strictly_in_poly(P::new((c.x + d.x) * 0.5, (c.y + d.y) * 0.5), p) {
+            return true;
+        }
+    }
+    // Identical or boundary-aligned polygons: probe an interior point of p against q.
+    for (a, b) in edges(p) {
+        let d = b.sub(a);
+        let len = d.len();
+        if len <= 1e-3 {
+            continue;
+        }
+        let mid = P::new((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
+        let n = P::new(-d.y / len * 1e-2, d.x / len * 1e-2);
+        for probe in [mid.add(n), mid.sub(n)] {
+            if pt_strictly_in_poly(probe, p) {
+                return pt_strictly_in_poly(probe, q);
+            }
+        }
+    }
+    false
+}
+
+/// Returns `true` when `x` and `y` strictly overlap (interiors intersect by more than ~1 pm),
+/// rejecting shapes that merely touch at a boundary point or edge.
+pub fn strictly_overlap(x: &Prim, y: &Prim) -> bool {
+    match (x, y) {
+        (Prim::Poly { pts: p }, Prim::Poly { pts: q }) => poly_poly_strictly_overlap(p, q),
+        _ => gap(x, y) < STRICT_OVERLAP_GAP_NM,
+    }
+}
+
 /// Closest point on segment ab to p (parameter t in [0,1]).
 pub fn closest_t(p: P, a: P, b: P) -> f64 {
     let ab = b.sub(a);
@@ -407,5 +467,26 @@ mod tests {
         // Concentric arcs.
         let b = ArcC { c: P::new(0.0, 0.0), r: 12.0, a0: 0.0, sweep: 1.0 };
         assert!((arc_arc(&a, &b) - 2.0).abs() < 1e-9);
+    }
+    #[test]
+    fn strict_overlap_rejects_touching() {
+        let c1 = Prim::Cap { a: P::new(0.0, 0.0), b: P::new(0.0, 0.0), r: 300_000.0 };
+        let c_touch = Prim::Cap { a: P::new(600_000.0, 0.0), b: P::new(600_000.0, 0.0), r: 300_000.0 };
+        let c_overlap = Prim::Cap { a: P::new(599_999.0, 0.0), b: P::new(599_999.0, 0.0), r: 300_000.0 };
+        assert!(!strictly_overlap(&c1, &c_touch));
+        assert!(strictly_overlap(&c1, &c_overlap));
+
+        let p1 = Prim::Poly {
+            pts: vec![P::new(0.0, 0.0), P::new(100.0, 0.0), P::new(100.0, 100.0), P::new(0.0, 100.0)],
+        };
+        let p_touch = Prim::Poly {
+            pts: vec![P::new(100.0, 0.0), P::new(200.0, 0.0), P::new(200.0, 100.0), P::new(100.0, 100.0)],
+        };
+        let p_overlap = Prim::Poly {
+            pts: vec![P::new(99.0, 0.0), P::new(200.0, 0.0), P::new(200.0, 100.0), P::new(99.0, 100.0)],
+        };
+        assert!(!strictly_overlap(&p1, &p_touch));
+        assert!(strictly_overlap(&p1, &p_overlap));
+        assert!(strictly_overlap(&p1, &p1));
     }
 }

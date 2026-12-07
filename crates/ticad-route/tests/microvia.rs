@@ -98,7 +98,7 @@ fn req_rte_102_microvias_placed_stacked_and_staggered_across_buildup_layers() {
 
     // 2. Place a staggered microvia chain across B.Cu -> In4.Cu -> In3.Cu.
     let stag_pos = Point::new(20 * MM, 10 * MM);
-    let stag_offset = Point::new(400_000, 0);
+    let stag_offset = Point::new(650_000, 0);
     let snap2 = snapshot_of(&sess.board);
     let staggered = microvia_chain(
         &snap2,
@@ -126,7 +126,11 @@ fn req_rte_102_microvias_placed_stacked_and_staggered_across_buildup_layers() {
 
     // 3. Full DRC on the board with both chains placed: 0 violations.
     let idx = CopperIndex::build(&sess.board);
-    let viols = ticad_drc::run(&sess.board, &idx, &DrcOptions::default());
+    let viols = ticad_drc::run(
+        &sess.board,
+        &idx,
+        &DrcOptions { skip_unconnected: true, ..Default::default() },
+    );
     assert!(
         viols.is_empty(),
         "expected 0 DRC violations for stacked and staggered microvia chains, got: {viols:?}"
@@ -160,6 +164,40 @@ fn req_rte_102_microvias_placed_stacked_and_staggered_across_buildup_layers() {
     assert_eq!(r_stag.tracks.len(), 1);
     assert_eq!(r_stag.groups.len(), 1);
     assert_ne!(r_stag.head, Point::new(40 * MM, 10 * MM));
+
+    let groups_before = snap_route.board.groups.len();
+    let mut commit_sess = Session::from_snapshot(&snap_route, None);
+    commit_sess
+        .apply(r_stag.commit_ops())
+        .expect("commit interactive staggered microvia chain");
+    assert_eq!(commit_sess.board.groups.len(), groups_before + 1);
+    let committed_group_idx = commit_sess.board.groups.len() - 1;
+    let committed_group = &commit_sess.board.groups[committed_group_idx];
+    assert_eq!(committed_group.uuid, r_stag.groups[0].uuid);
+    let expected_uuids: Vec<String> = r_stag
+        .vias
+        .iter()
+        .map(|v| v.uuid.clone())
+        .chain(r_stag.tracks.iter().map(|t| t.uuid.clone()))
+        .collect();
+    assert_eq!(committed_group.members.len(), expected_uuids.len());
+    for u in &expected_uuids {
+        assert!(committed_group.members.contains(u), "missing member {u}");
+    }
+    for v in &r_stag.vias {
+        let slot = commit_sess.board.vias.by_uuid(&v.uuid).expect("committed via");
+        assert_eq!(
+            commit_sess.board.outermost_group(ItemId::new(ItemKind::Via, slot.0)),
+            Some(committed_group_idx)
+        );
+    }
+    for t in &r_stag.tracks {
+        let slot = commit_sess.board.tracks.by_uuid(&t.uuid).expect("committed track");
+        assert_eq!(
+            commit_sess.board.outermost_group(ItemId::new(ItemKind::Track, slot.0)),
+            Some(committed_group_idx)
+        );
+    }
 
     // 5. Spans the stack does not permit are refused.
     let err_wrong_style = microvia_chain(

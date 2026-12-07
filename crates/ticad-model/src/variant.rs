@@ -85,6 +85,21 @@ impl Variant {
     }
 }
 
+/// Resolve one footprint's effective state under an optional variant overlay.
+pub fn resolve_footprint(f: &Footprint, overlay: Option<&Overlay>) -> Resolved {
+    let fitted = overlay.and_then(|o| o.fitted).unwrap_or(!f.has_attr("dnp"));
+    let mut fields: BTreeMap<String, String> = f.fields_for_save().into_iter().map(|x| (x.name, x.text)).collect();
+    if let Some(o) = overlay {
+        fields.extend(o.fields.iter().map(|(k, v)| (k.clone(), v.clone())));
+    }
+    Resolved {
+        fitted,
+        exclude_from_bom: f.attrs.exclude_from_bom,
+        exclude_from_pos_files: f.attrs.exclude_from_pos_files,
+        fields,
+    }
+}
+
 impl Board {
     /// Add a variant with a fresh uuid and no overlay; returns its uuid.
     pub fn add_variant(&mut self, name: &str) -> String {
@@ -128,17 +143,7 @@ impl Board {
             Some(id) => self.variant(id)?.overlay.get(component),
             None => None,
         };
-        let fitted = overlay.and_then(|o| o.fitted).unwrap_or(!f.has_attr("dnp"));
-        let mut fields: BTreeMap<String, String> = f.fields_for_save().into_iter().map(|x| (x.name, x.text)).collect();
-        if let Some(o) = overlay {
-            fields.extend(o.fields.iter().map(|(k, v)| (k.clone(), v.clone())));
-        }
-        Some(Resolved {
-            fitted,
-            exclude_from_bom: f.attrs.exclude_from_bom,
-            exclude_from_pos_files: f.attrs.exclude_from_pos_files,
-            fields,
-        })
+        Some(resolve_footprint(f, overlay))
     }
 }
 

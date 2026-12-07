@@ -27,6 +27,7 @@ pub mod draw;
 pub mod duplicate;
 pub mod edit;
 pub mod fence;
+pub mod file_history;
 pub mod find_text;
 pub mod flip;
 mod global_edit;
@@ -44,6 +45,7 @@ pub mod room;
 pub mod rules;
 pub mod route;
 pub mod route_drag;
+pub mod route_layers;
 pub mod route_optimise;
 pub mod route_sizes;
 pub mod script;
@@ -58,6 +60,7 @@ pub mod stack_thickness;
 pub mod transform;
 pub mod ui;
 pub mod units;
+pub mod unused_pads;
 pub mod variant;
 pub mod vertex;
 pub mod via_array;
@@ -109,6 +112,7 @@ pub(crate) fn build_registry_with_macro(
         reg.set_macro_rec(handle);
     }
     board::register(&mut reg).expect("board command family");
+    file_history::register(&mut reg).expect("file history command family");
     corner::register(&mut reg).expect("outline corner command family");
     cutout::register(&mut reg).expect("cutout command family");
     outline::register(&mut reg).expect("outline command family");
@@ -147,6 +151,7 @@ pub(crate) fn build_registry_with_macro(
     route_drag::register(&mut reg).expect("route drag command");
     route_optimise::register(&mut reg).expect("route optimise command");
     route_sizes::register(&mut reg).expect("route sizes commands");
+    route_layers::register(&mut reg).expect("route layers commands");
     fence::register(&mut reg).expect("via fence command");
     query::register(&mut reg).expect("query family registers");
     group::register(&mut reg).expect("group command family");
@@ -173,6 +178,7 @@ pub(crate) fn build_registry_with_macro(
     defaults::register(&mut reg).expect("defaults command family");
     shape::register(&mut reg).expect("shape boolean command family");
     lock::register(&mut reg).expect("lock command family");
+    unused_pads::register(&mut reg).expect("unused_pads command family");
     rules::register(&mut reg).expect("rules exchange command family");
     crate::keymap::register(&mut reg).expect("keymap command family");
     crate::keymap_io::register(&mut reg).expect("keymap io command family");

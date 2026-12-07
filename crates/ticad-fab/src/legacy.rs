@@ -3,11 +3,13 @@
 //! Each generator delegates directly to the stage 1 writers so output bytes and file ordering
 //! remain byte-for-byte identical.
 
-use crate::compose::LayerComposition;
+pub use crate::gerber::GerberGenerator;
+pub use crate::placement::{PlacementGenerator, PositionGenerator};
 use crate::framework::{Generator, OutputSink, Registry, Schema, SettingKind, Settings, Snapshot};
-use crate::origin::{resolve_drill_origin, resolve_placement_origin, OutputOrigin};
-use crate::outputs::{render_output, OutputSpec};
-use crate::{excellon_with_origin, layers_gerber, position_csv_with_origin, work_items};
+use crate::origin::{resolve_drill_origin, OutputOrigin};
+use crate::outputs::{render_output_with_settings, OutputSpec};
+use crate::variant::add_variant_settings;
+use crate::excellon_with_origin;
 use serde::Deserialize;
 use ticad_geom::par::{par_items, NoCtx};
 
@@ -18,55 +20,6 @@ pub fn register_defaults(registry: &mut Registry) {
     registry.register(PositionGenerator);
     registry.register(BomGenerator);
     registry.register(PlacementGenerator);
-}
-
-/// Gerber X2 (RS-274X) generator for copper, mask, silkscreen, paste, and Edge.Cuts layers.
-pub struct GerberGenerator;
-
-impl Generator for GerberGenerator {
-    fn id(&self) -> &'static str {
-        "gerber"
-    }
-
-    fn settings(&self) -> Schema {
-        Schema::new()
-            .field("layers", SettingKind::TextList, "Optional list of layer file stems to emit")
-            .field(
-                "files",
-                SettingKind::Any,
-                "Optional per-file layer composition (list of {name, layers} or map of stem -> layers)",
-            )
-            .field(
-                "add_to_all",
-                SettingKind::TextList,
-                "Optional list of layers added to every output file",
-            )
-            .field("name", SettingKind::Text, "Optional output label")
-    }
-
-    fn generate(
-        &self,
-        snapshot: &Snapshot,
-        settings: &Settings,
-        sink: &mut OutputSink,
-    ) -> Result<(), String> {
-        let b = &snapshot.board;
-        let name = &snapshot.name;
-        let comp = LayerComposition::from_settings(b, settings)?.compose();
-
-        let work = work_items(b);
-        let rendered: Vec<(String, String)> = par_items(&comp, &NoCtx, |_, f, _| {
-            let file = format!("{name}-{}.gbr", f.stem);
-            let text = layers_gerber(b, &work, &f.layers, name);
-            (file, text)
-        })
-        .expect("no cancellation");
-
-        for (file, text) in rendered {
-            sink.push_text(file, text);
-        }
-        Ok(())
-    }
 }
 
 /// Excellon drill file generator (PTH and NPTH).
@@ -117,48 +70,22 @@ impl Generator for ExcellonGenerator {
     }
 }
 
-/// KiCad-format component position CSV generator (`{name}-pos.csv`).
-pub struct PositionGenerator;
-
-impl Generator for PositionGenerator {
-    fn id(&self) -> &'static str {
-        "position"
-    }
-
-    fn settings(&self) -> Schema {
+pub(crate) fn template_schema() -> Schema {
+    add_variant_settings(
         Schema::new()
-            .field("origin", SettingKind::Text, "Coordinate origin: absolute (default), user, placement, or aux")
-            .field("name", SettingKind::Text, "Optional output label")
-    }
-
-    fn generate(
-        &self,
-        snapshot: &Snapshot,
-        settings: &Settings,
-        sink: &mut OutputSink,
-    ) -> Result<(), String> {
-        let origin_mode = OutputOrigin::from_settings(settings)?;
-        let origin = resolve_placement_origin(&snapshot.board, origin_mode);
-        let text = position_csv_with_origin(&snapshot.board, origin);
-        sink.push_text(format!("{}-pos.csv", snapshot.name), text);
-        Ok(())
-    }
+            .required("file", SettingKind::Text, "Output file name template")
+            .required("columns", SettingKind::Any, "List of [header, template] column pairs")
+            .field("group_by", SettingKind::TextList, "Templates whose values group rows")
+            .field("skip", SettingKind::TextList, "Footprint attributes to omit")
+            .field("sort", SettingKind::Text, "Row sort template")
+            .field("separator", SettingKind::Text, "Column separator")
+            .field("quote", SettingKind::Text, "Quoting mode: always | needed | never")
+            .field("refs_separator", SettingKind::Text, "Separator inside {refs}")
+            .field("name", SettingKind::Text, "Optional output label"),
+    )
 }
 
-fn template_schema() -> Schema {
-    Schema::new()
-        .required("file", SettingKind::Text, "Output file name template")
-        .required("columns", SettingKind::Any, "List of [header, template] column pairs")
-        .field("group_by", SettingKind::TextList, "Templates whose values group rows")
-        .field("skip", SettingKind::TextList, "Footprint attributes to omit")
-        .field("sort", SettingKind::Text, "Row sort template")
-        .field("separator", SettingKind::Text, "Column separator")
-        .field("quote", SettingKind::Text, "Quoting mode: always | needed | never")
-        .field("refs_separator", SettingKind::Text, "Separator inside {refs}")
-        .field("name", SettingKind::Text, "Optional output label")
-}
-
-fn run_template_output(
+pub(crate) fn run_template_output(
     snapshot: &Snapshot,
     settings: &Settings,
     kind: &str,
@@ -166,8 +93,10 @@ fn run_template_output(
 ) -> Result<(), String> {
     let mut table = settings.to_toml_table();
     table.insert("kind".into(), toml::Value::String(kind.into()));
+    table.remove("variant");
+    table.remove("not_fitted");
     let spec = OutputSpec::deserialize(toml::Value::Table(table)).map_err(|e| e.to_string())?;
-    let (file, text) = render_output(&snapshot.board, &snapshot.name, &spec)?;
+    let (file, text) = render_output_with_settings(snapshot, settings, &spec)?;
     sink.push_text(file, text);
     Ok(())
 }
@@ -195,31 +124,5 @@ impl Generator for BomGenerator {
         sink: &mut OutputSink,
     ) -> Result<(), String> {
         run_template_output(snapshot, settings, "bom", sink)
-    }
-}
-
-/// Template-driven component placement CSV generator.
-pub struct PlacementGenerator;
-
-impl Generator for PlacementGenerator {
-    fn id(&self) -> &'static str {
-        "placement"
-    }
-
-    fn settings(&self) -> Schema {
-        template_schema().field(
-            "origin",
-            SettingKind::Text,
-            "Coordinate origin: absolute (default), user, placement, or aux",
-        )
-    }
-
-    fn generate(
-        &self,
-        snapshot: &Snapshot,
-        settings: &Settings,
-        sink: &mut OutputSink,
-    ) -> Result<(), String> {
-        run_template_output(snapshot, settings, "placement", sink)
     }
 }

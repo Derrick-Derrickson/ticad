@@ -290,6 +290,9 @@ fn add_route(b: &mut Board, r: &Route) {
     for v in &r.vias {
         b.vias.push(v.clone());
     }
+    for g in &r.groups {
+        b.groups.push(g.clone());
+    }
 }
 
 /// Ways to start a route at one end of a connection: (start, layer).

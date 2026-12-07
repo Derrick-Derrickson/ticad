@@ -50,7 +50,13 @@ fn fnv(bytes: &[u8], mut h: u64) -> u64 {
 /// `solder_paste_margin_ratio -1` and vme-wren has `solder_paste_margin -1518.485687`; the
 /// other 17 boards are byte-identical). Re-recorded for T2.516 review fixes: stroke text layout
 /// now uses the KiCad `GetEffectiveTextPenWidth` rule (width/8 or bold width/5 when thickness <= 0,
-/// explicit thickness otherwise, capped at min(h, w)/4) and `lines()` splitting.
+/// explicit thickness otherwise, capped at min(h, w)/4) and `lines()` splitting. Re-recorded
+/// for T2.487 review fixes: unused-layer pad/via connectivity now follows KiCad 10's hole-contact
+/// and strict-overlap collide rules (tracks/arcs must strictly overlap the hole shape; same-net
+/// vias/pads must strictly overlap on common layers using full copper where unconditionally
+/// flashed and hole shape elsewhere, without zone-forced full shapes or cross-layer bleed from
+/// layers outside the hit item's span; merely touching at 0 nm does not flash), changing
+/// inner-layer flashes on `vme-wren`.
 const PREVIOUS_OUTPUT: &[(&str, &str)] = &[
     ("CM5_MINIMA_3", "f9d98c356c61c1be"),
     ("RoyalBlue54L-NFC-Antenna", "e064c22c01711662"),
@@ -61,7 +67,7 @@ const PREVIOUS_OUTPUT: &[(&str, &str)] = &[
     ("ecc83-pp_v2", "84bc87c4f8154213"),
     ("interf_u", "3565e97387de362b"),
     // T1.091: the footprint text "${REFERENCE}" on F.Fab is plotted as the designator now.
-    ("jetson-agx-thor-baseboard", "d477530c1b99b832"),
+    ("jetson-agx-thor-baseboard", "bd4c1f7722b24254"),
     ("kit-dev-coldfire-xilinx_5213", "1ad1dde556d76405"),
     ("microwave", "3f36a2d8571be08e"),
     ("multichannel_mixer-unrouted", "b3a4407903d6c308"),
@@ -71,7 +77,7 @@ const PREVIOUS_OUTPUT: &[(&str, &str)] = &[
     ("sonde xilinx", "d280d1d911a2cb7d"),
     ("tinytapeout-demo", "ac71f78f2f5a3fe9"),
     ("video", "75421ffcff182448"),
-    ("vme-wren", "b0f197ac42174f82"),
+    ("vme-wren", "a27cf7051bf109ec"),
 ];
 
 // req: REQ_UI_293

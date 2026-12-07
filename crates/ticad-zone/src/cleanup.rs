@@ -1,7 +1,9 @@
 //! Zone fill cleanup: island removal (REQ_RTE_140) and minimum-width opening (REQ_RTE_141).
 //!
-//! Exports [`is_island`] so isolated-island DRC checks use the exact same connectivity test as the
-//! filler.
+//! [`is_island`] tests direct contact with non-fill, non-hole-only copper of the zone's net (it
+//! does not chain through other same-net fills; `ticad-drc`'s `isolated_copper` check uses
+//! `ticad_conn::compute` cluster connectivity so touching same-net fills count as connected,
+//! matching KiCad).
 
 use ticad_geom::par::{Cancelled, TaskCtx};
 use ticad_geom::poly::{self, Join, Polys, Rule};
@@ -44,14 +46,17 @@ pub fn is_island(idx: &CopperIndex, z: &Zone, l: LayerId, region: (&[P], &[Vec<P
     }
     let connected = idx.query_items(l, &ob).into_iter().any(|j| {
         let it = &idx.items[j as usize];
-        if it.fill.is_some() || it.hole_only || !(it.net == z.net || it.has_net(z.net)) {
+        if it.fill.is_some() || !(it.net == z.net || it.has_net(z.net)) {
             return false;
         }
         it.prims.iter().any(|pr| {
             let a = pr.anchor();
-            ticad_geom::prim::pt_in_poly(a, outer)
-                && !holes.iter().any(|h| ticad_geom::prim::pt_in_poly(a, h))
-                || ticad_geom::prim::gap(pr, &Prim::Poly { pts: outer.to_vec() }) <= 0.0
+            let inside = ticad_geom::prim::pt_in_poly(a, outer) && !holes.iter().any(|h| ticad_geom::prim::pt_in_poly(a, h));
+            if it.hole_only {
+                inside
+            } else {
+                inside || ticad_geom::prim::gap(pr, &Prim::Poly { pts: outer.to_vec() }) <= 0.0
+            }
         })
     });
     !connected

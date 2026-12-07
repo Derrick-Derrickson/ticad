@@ -34,6 +34,76 @@ impl Default for LayerPairs {
     }
 }
 
+/// A named copper layer pair for quick via toggling during routing (REQ_RTE_021).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NamedLayerPair {
+    pub name: String,
+    pub a: LayerId,
+    pub b: LayerId,
+}
+
+/// Named routing layer pairs and the currently active pair name (REQ_RTE_021).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RouteLayerPairs {
+    pub pairs: Vec<NamedLayerPair>,
+    pub active: Option<String>,
+}
+
+impl RouteLayerPairs {
+    /// Define or update a named layer pair. Refuses empty names or pairing a layer with itself.
+    pub fn define(&mut self, name: &str, a: LayerId, b: LayerId) -> Result<(), String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("layer pair name must not be empty".into());
+        }
+        if a == b {
+            return Err(format!("layer \"{}\" cannot be paired with itself", a.name()));
+        }
+        if let Some(existing) = self.pairs.iter_mut().find(|p| p.name == name) {
+            existing.a = a;
+            existing.b = b;
+        } else {
+            self.pairs.push(NamedLayerPair { name: name.to_owned(), a, b });
+        }
+        Ok(())
+    }
+
+    /// Look up a named pair.
+    pub fn get(&self, name: &str) -> Option<&NamedLayerPair> {
+        self.pairs.iter().find(|p| p.name == name)
+    }
+
+    /// Activate a defined named pair.
+    pub fn use_pair(&mut self, name: &str) -> Result<(LayerId, LayerId), String> {
+        let name = name.trim();
+        let Some(p) = self.pairs.iter().find(|p| p.name == name) else {
+            let known: Vec<&str> = self.pairs.iter().map(|p| p.name.as_str()).collect();
+            let avail = if known.is_empty() { "none".to_owned() } else { known.join(", ") };
+            return Err(format!("unknown layer pair '{name}' (defined: {avail})"));
+        };
+        let layers = (p.a, p.b);
+        self.active = Some(name.to_owned());
+        Ok(layers)
+    }
+
+    /// Clear the active layer pair.
+    pub fn clear_active(&mut self) {
+        self.active = None;
+    }
+
+    /// The currently active named layer pair, if any.
+    pub fn active_pair(&self) -> Option<&NamedLayerPair> {
+        let name = self.active.as_deref()?;
+        self.get(name)
+    }
+
+    /// If a pair is active, return the target layer to toggle to from `current`.
+    pub fn toggle_target(&self, current: LayerId) -> Option<LayerId> {
+        let p = self.active_pair()?;
+        Some(if current == p.a { p.b } else { p.a })
+    }
+}
+
 /// Movable origins. The absolute origin is [`Origins::ABSOLUTE`], a constant: no field holds it and
 /// no operation moves it, so stored coordinates never change when the others are set.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -129,7 +199,10 @@ impl Board {
 
 /// True if the layer definitions, pairs or origins differ, so a save must rewrite them.
 pub fn changed(a: &Board, b: &Board) -> bool {
-    a.layers != b.layers || a.layer_pairs != b.layer_pairs || a.origins != b.origins
+    a.layers != b.layers
+        || a.layer_pairs != b.layer_pairs
+        || a.origins != b.origins
+        || a.route_layer_pairs != b.route_layer_pairs
 }
 
 fn mm_pair(n: Option<&Sexpr>) -> Option<Point> {
@@ -188,6 +261,31 @@ pub fn read(b: &mut Board, root: &Sexpr) {
             && let [Value::Length(x), Value::Length(y)] = v.as_slice() {
                 b.origins.drill = Point { x: *x, y: *y };
             }
+    if let Some(Value::Map(rp)) = ext::get_value(root, "route_layer_pairs") {
+        let mut pairs = Vec::new();
+        if let Some(Value::List(items)) = rp.get("pairs") {
+            for item in items {
+                let Value::Map(m) = item else { continue };
+                if let (Some(Value::Str(name)), Some(Value::Int(a)), Some(Value::Int(c))) =
+                    (m.get("name"), m.get("a"), m.get("b"))
+                    && (0..128).contains(a)
+                    && (0..128).contains(c)
+                    && a != c
+                {
+                    pairs.push(NamedLayerPair {
+                        name: name.clone(),
+                        a: LayerId(*a as u8),
+                        b: LayerId(*c as u8),
+                    });
+                }
+            }
+        }
+        let active = match rp.get("active") {
+            Some(Value::Str(name)) if pairs.iter().any(|p| p.name == *name) => Some(name.clone()),
+            _ => None,
+        };
+        b.route_layer_pairs = RouteLayerPairs { pairs, active };
+    }
 }
 
 /// Write the layer definitions into `root` (the `kicad_pcb` node): user names and new layers in
@@ -257,5 +355,28 @@ pub fn write(b: &Board, root: &mut Sexpr) -> Result<(), ext::ExtError> {
     ext::set_value(root, "layer_pairs", &Value::List(pairs))?;
     let mut o = BTreeMap::new();
     o.insert("drill".to_string(), Value::List(vec![Value::Length(b.origins.drill.x), Value::Length(b.origins.drill.y)]));
-    ext::set_value(root, "origins", &Value::Map(o))
+    ext::set_value(root, "origins", &Value::Map(o))?;
+    if b.route_layer_pairs == RouteLayerPairs::default() {
+        ext::remove(root, "route_layer_pairs");
+        Ok(())
+    } else {
+        let mut rp = BTreeMap::new();
+        let pairs = b
+            .route_layer_pairs
+            .pairs
+            .iter()
+            .map(|p| {
+                let mut m = BTreeMap::new();
+                m.insert("name".to_string(), Value::Str(p.name.clone()));
+                m.insert("a".to_string(), Value::Int(p.a.0 as i64));
+                m.insert("b".to_string(), Value::Int(p.b.0 as i64));
+                Value::Map(m)
+            })
+            .collect();
+        rp.insert("pairs".to_string(), Value::List(pairs));
+        if let Some(active) = &b.route_layer_pairs.active {
+            rp.insert("active".to_string(), Value::Str(active.clone()));
+        }
+        ext::set_value(root, "route_layer_pairs", &Value::Map(rp))
+    }
 }

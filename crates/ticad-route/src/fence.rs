@@ -134,6 +134,7 @@ pub fn fence(
 
     let mut placed_vias: Vec<Via> = Vec::new();
     let mut placed_tracks: Vec<ticad_model::Track> = Vec::new();
+    let mut chain_groups: Vec<Group> = Vec::new();
     let mut skipped = 0usize;
     let chain_style = crate::microvia::needs_microvia_chain(b, from_layer, to_layer);
 
@@ -181,6 +182,7 @@ pub fn fence(
             if ok {
                 placed_vias.extend(chain.vias);
                 placed_tracks.extend(chain.tracks);
+                chain_groups.push(chain.group);
             } else {
                 skipped += 1;
             }
@@ -209,20 +211,28 @@ pub fn fence(
     }
 
     let group_name = unique_fence_group_name(b, &opts.ground_net);
-    let mut members: Vec<String> = placed_vias.iter().map(|v| v.uuid.clone()).collect();
-    members.extend(placed_tracks.iter().map(|t| t.uuid.clone()));
+    let members: Vec<String> = if chain_groups.is_empty() {
+        placed_vias.iter().map(|v| v.uuid.clone()).collect()
+    } else {
+        chain_groups.iter().map(|g| g.uuid.clone()).collect()
+    };
     let group = Group {
         name: group_name,
         uuid: new_uuid(),
         members,
     };
 
-    let mut ops = Vec::with_capacity(placed_vias.len() + placed_tracks.len() + 1);
+    let mut ops = Vec::with_capacity(
+        placed_vias.len() + placed_tracks.len() + chain_groups.len() + 1,
+    );
     for v in &placed_vias {
         ops.push(Op::AddVia(v.clone()));
     }
     for t in &placed_tracks {
         ops.push(Op::AddTrack(t.clone()));
+    }
+    for cg in &chain_groups {
+        ops.push(Op::Add(Item::Group(cg.clone())));
     }
     if !placed_vias.is_empty() {
         ops.push(Op::Add(Item::Group(group.clone())));
