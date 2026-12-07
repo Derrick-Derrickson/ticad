@@ -25,7 +25,7 @@ use ticad_model::footprint::{
 };
 use ticad_model::grid::{Grid, GridKind, GridList, GridObjectType};
 use ticad_model::group::{Generated, Group};
-use ticad_model::layerdefs::{LayerPairs, Origins};
+use ticad_model::layerdefs::{LayerPairs, NamedLayerPair, Origins, RouteLayerPairs};
 use ticad_model::netgroup::{MatchedGroup, Measure, Member, NetGroup, NetGroups, Reference};
 use ticad_model::numeric::LengthUnit;
 use ticad_model::pad::{FabProperty, MaskPaste, Pad, SideSetting};
@@ -854,6 +854,7 @@ impl Codec for BoardPart {
             BoardPart::ZoneDefaults(d) => { enc.u8(11); d.encode(enc); }
             BoardPart::ZoneFillStyles(s) => { enc.u8(12); s.encode(enc); }
             BoardPart::LibTexts(t) => { enc.u8(13); t.encode(enc); }
+            BoardPart::RouteLayerPairs(p) => { enc.u8(14); p.encode(enc); }
         }
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
@@ -872,6 +873,7 @@ impl Codec for BoardPart {
             11 => Ok(BoardPart::ZoneDefaults(ZoneDefaults::decode(dec)?)),
             12 => Ok(BoardPart::ZoneFillStyles(BTreeMap::<String, ZoneFillStyle>::decode(dec)?)),
             13 => Ok(BoardPart::LibTexts(BTreeMap::<String, LibTextDefaults>::decode(dec)?)),
+            14 => Ok(BoardPart::RouteLayerPairs(RouteLayerPairs::decode(dec)?)),
             v => Err(err(format!("invalid BoardPart tag {v}"))),
         }
     }
@@ -3048,6 +3050,34 @@ impl Codec for LayerPairs {
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
         Ok(LayerPairs(Vec::decode(dec)?))
+    }
+}
+
+impl Codec for NamedLayerPair {
+    fn encode(&self, enc: &mut Encoder) {
+        self.name.encode(enc);
+        self.a.encode(enc);
+        self.b.encode(enc);
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        Ok(NamedLayerPair {
+            name: String::decode(dec)?,
+            a: LayerId::decode(dec)?,
+            b: LayerId::decode(dec)?,
+        })
+    }
+}
+
+impl Codec for RouteLayerPairs {
+    fn encode(&self, enc: &mut Encoder) {
+        self.pairs.encode(enc);
+        self.active.encode(enc);
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        Ok(RouteLayerPairs {
+            pairs: Vec::decode(dec)?,
+            active: Option::decode(dec)?,
+        })
     }
 }
 

@@ -263,7 +263,7 @@ fn auto_routing_keeps_off_planes_and_honours_rule_areas() {
     assert_eq!(sig_unrouted(&e), 1);
     e.route_begin("R1.2", Some("F.Cu"), None, None).unwrap();
     assert!(!e.route_to(8.0, 10.0).unwrap().is_error);
-    let v = e.route_via("B.Cu").unwrap();
+    let v = e.route_via(Some("B.Cu")).unwrap();
     assert!(!v.is_error, "a via in a rule area that allows vias: {}", v.text);
     let _ = e.route_abort();
 }
