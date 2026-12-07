@@ -33,6 +33,13 @@ impl Check for StarvedThermalsCheck {
 }
 
 /// Isolated copper fill islands with no electrical connection.
+///
+/// Uses [`ticad_conn::compute`] cluster connectivity: a fill region is flagged when its connected
+/// cluster contains no non-fill, non-hole-only item. Unlike `ticad_zone::cleanup::is_island`
+/// (which tests direct contact with non-fill items of the same net), cluster connectivity treats a
+/// fill touching another same-net fill in a connected cluster as connected, matching KiCad (for
+/// example on `One-Air-Max`, where 4 fills touch only other same-net fills and KiCad reports 0
+/// `isolated_copper`).
 pub struct IsolatedCopperCheck;
 
 impl Check for IsolatedCopperCheck {

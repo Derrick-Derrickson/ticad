@@ -256,3 +256,43 @@ fn kicad_agrees_on_both() {
     assert!(!k_isolated.is_empty(), "expected KiCad isolated_copper");
     assert_eq!(t_isolated, k_isolated, "isolated_copper mismatch");
 }
+
+#[test]
+fn same_net_fill_touching_connected_fill_not_flagged() {
+    // Zone 1's fill covers the GND pad at (10, 10). Zone 2's fill (same net GND) has no pad,
+    // track, or via of its own, but overlaps Zone 1's fill. Because `isolated_copper` uses
+    // `ticad_conn::compute` cluster connectivity (matching KiCad), Zone 2's fill joins Zone 1's
+    // connected cluster and is not flagged as an isolated copper island.
+    let src = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+  (net 0 "")
+  (net 1 "GND")
+  (gr_rect (start 0 0) (end 50 50) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts") (uuid "00000000-0000-0000-0000-000000000001"))
+
+  (footprint "L:P" (layer "F.Cu") (at 10 10) (uuid "00000000-0000-0000-0000-000000000010")
+    (pad "1" smd rect (at 0 0) (size 1.5 1.5) (layers "F.Cu") (net 1 "GND") (uuid "00000000-0000-0000-0000-000000000011"))
+  )
+
+  (zone (net 1) (net_name "GND") (layer "F.Cu") (uuid "00000000-0000-0000-0000-000000000020")
+    (priority 1)
+    (connect_pads yes (clearance 0.2))
+    (min_thickness 0.25)
+    (fill yes (thermal_gap 0.3) (thermal_bridge_width 0.3) (island_removal_mode 1))
+    (polygon (pts (xy 5 5) (xy 15 5) (xy 15 15) (xy 5 15)))
+    (filled_polygon (layer "F.Cu") (pts (xy 5 5) (xy 15 5) (xy 15 15) (xy 5 15)))
+  )
+
+  (zone (net 1) (net_name "GND") (layer "F.Cu") (uuid "00000000-0000-0000-0000-000000000021")
+    (priority 0)
+    (connect_pads yes (clearance 0.2))
+    (min_thickness 0.25)
+    (fill yes (thermal_gap 0.3) (thermal_bridge_width 0.3) (island_removal_mode 1))
+    (polygon (pts (xy 14 5) (xy 25 5) (xy 25 15) (xy 14 15)))
+    (filled_polygon (layer "F.Cu") (pts (xy 14 5) (xy 25 5) (xy 25 15) (xy 14 15)))
+  )
+)"#;
+    let b = parse_board(src);
+    let viols = run_default(&b);
+    let isolated: Vec<&Violation> = viols.iter().filter(|v| v.kind == "isolated_copper").collect();
+    assert!(isolated.is_empty(), "expected no isolated_copper, got {isolated:?}");
+}
