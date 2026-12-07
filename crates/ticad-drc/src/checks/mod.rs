@@ -14,6 +14,7 @@ pub mod pour;
 pub mod routing_layers;
 pub mod silk;
 pub mod smd_entry;
+pub mod text_vars;
 pub mod track_geometry;
 pub mod validity;
 pub mod via;
@@ -37,6 +38,7 @@ pub fn register(reg: &mut Registry) {
     routing_layers::register(reg);
     silk::register(reg);
     smd_entry::register(reg);
+    text_vars::register(reg);
     track_geometry::register(reg);
     validity::register(reg);
     via::register(reg);
