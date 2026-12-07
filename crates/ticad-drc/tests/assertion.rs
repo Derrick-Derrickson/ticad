@@ -83,6 +83,10 @@ fn rule_with_syntax_error_reported_once() {
         "(rule \"bad_assert_syntax\"\n",
         "  (constraint assertion \"A.Width >\")\n",
         ")\n",
+        "(rule \"bad_assert_cond\"\n",
+        "  (condition \"A.NoSuchProp == 1\")\n",
+        "  (constraint assertion \"A.Width >= 0.3mm\")\n",
+        ")\n",
         "(rule \"ok_assert\"\n",
         "  (condition \"A.NetName == 'GND'\")\n",
         "  (constraint assertion \"A.Width >= 0.3mm\")\n",
@@ -95,10 +99,12 @@ fn rule_with_syntax_error_reported_once() {
     let assertions: Vec<_> = violations.iter().filter(|v| v.kind == "assertion").collect();
     let bad_expr: Vec<_> = assertions.iter().filter(|v| v.rule.contains("bad_assert_expr")).collect();
     let bad_syntax: Vec<_> = assertions.iter().filter(|v| v.rule.contains("bad_assert_syntax")).collect();
+    let bad_cond: Vec<_> = assertions.iter().filter(|v| v.rule.contains("bad_assert_cond")).collect();
     let ok: Vec<_> = assertions.iter().filter(|v| v.rule.contains("ok_assert")).collect();
 
     assert_eq!(bad_expr.len(), 1, "bad_assert_expr must be reported once: {bad_expr:?}");
     assert_eq!(bad_syntax.len(), 1, "bad_assert_syntax must be reported once: {bad_syntax:?}");
+    assert_eq!(bad_cond.len(), 1, "bad_assert_cond must be reported once: {bad_cond:?}");
     assert_eq!(ok.len(), 1, "valid assertion rule must still run: {ok:?}");
     assert_eq!(ok[0].items, vec![ItemRef::Track(4)]);
 }

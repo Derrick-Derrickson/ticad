@@ -89,9 +89,12 @@ fn parse_assertion_rules(b: &Board) -> (Vec<AssertionRule>, Vec<Violation>) {
     if b.custom_rules.trim().is_empty() {
         return (Vec::new(), Vec::new());
     }
-    let (parsed_rules, _) = parse_rules_checked(&b.custom_rules);
+    let (parsed_rules, rule_errors) = parse_rules_checked(&b.custom_rules);
     let mut rules = Vec::new();
-    let mut errors = Vec::new();
+    let mut errors: Vec<Violation> = rule_errors
+        .into_iter()
+        .map(|err| syntax_violation(b, err, Severity::Error))
+        .collect();
 
     for r in parsed_rules {
         if !r.enabled || r.severity == Severity::Ignore {
