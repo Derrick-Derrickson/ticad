@@ -74,6 +74,7 @@ pub mod cutout;
 pub mod duplicate;
 pub mod eco;
 pub mod explode;
+mod fab_refill;
 pub mod find_text;
 pub mod flip;
 pub mod global_edit;
@@ -83,6 +84,7 @@ pub mod journal_writer;
 pub mod library_compare;
 pub mod outline;
 pub mod pipeline;
+pub mod place_modes;
 pub mod room_move;
 pub mod setup;
 pub mod shape_boolean;
@@ -219,6 +221,10 @@ pub struct Engine {
     pub pending_eco: Option<eco::Eco>,
     /// Clock used to timestamp ECO log entries (injectable in tests for determinism).
     pub(crate) eco_clock: Arc<dyn Fn() -> u64 + Send + Sync>,
+    /// Clock used to timestamp DRC waivers (injectable in tests for determinism).
+    pub(crate) waiver_clock: Arc<dyn Fn() -> u64 + Send + Sync>,
+    /// Author name from the user's profile (may be empty).
+    pub(crate) user_author: String,
     /// Applied ECO metadata keyed by session history entry ID, so `undo` logs a reversal.
     pub(crate) eco_undo_meta: std::collections::HashMap<u64, eco::record::EcoLogMeta>,
     /// Background commit journal writer for the open board file, if any.
@@ -330,12 +336,27 @@ pub fn resolve_layer(b: &Board, s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, eco_clock: Arc::new(eco::record::now_ms), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), undo_depth: usize::MAX }
+        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), undo_depth: usize::MAX }
     }
 
     /// Inject a clock for ECO log timestamps (milliseconds since Unix epoch).
     pub fn set_eco_clock(&mut self, clock: impl Fn() -> u64 + Send + Sync + 'static) {
         self.eco_clock = Arc::new(clock);
+    }
+
+    /// Inject a clock for DRC waiver timestamps (milliseconds since Unix epoch).
+    pub fn set_waiver_clock(&mut self, clock: impl Fn() -> u64 + Send + Sync + 'static) {
+        self.waiver_clock = Arc::new(clock);
+    }
+
+    /// Set the author name from the user's profile (may be empty).
+    pub fn set_user_author(&mut self, author: impl Into<String>) {
+        self.user_author = author.into();
+    }
+
+    /// Current user author string (may be empty).
+    pub fn user_author(&self) -> &str {
+        &self.user_author
     }
 
     /// Current ECO log timestamp in milliseconds since Unix epoch.
@@ -1919,36 +1940,63 @@ impl Engine {
         self.import_netlist_with(path, &[])
     }
 
-    /// Write Gerber X2 + Excellon fabrication files into `dir`.
-    pub fn fab_export(&self, dir: &Path) -> R<String> {
-        let (snap, defs, user_count, from) = self.fab_parts()?;
+    /// Write Gerber X2 + Excellon fabrication files into `dir`, refilling out-of-date zones first.
+    pub fn fab_export(&mut self, dir: &Path) -> R<String> {
+        self.fab_export_with(dir, true)
+    }
+
+    /// Write Gerber X2 + Excellon fabrication files into `dir`. When `refill` is true, out-of-date
+    /// zones are refilled and committed before generating outputs; when false, outputs are
+    /// generated as is and out-of-date zones are reported as warnings.
+    pub fn fab_export_with(&mut self, dir: &Path, refill: bool) -> R<String> {
+        let (input, rev, user_count, from) = self.fab_parts(dir.to_path_buf(), refill)?;
         let jobs = self.jobs.clone().unwrap_or_else(shared_jobs);
-        let files = run_fab_job(&jobs, snap, dir.to_path_buf(), defs).map_err(EngineError)?;
-        Ok(fab_message(files.as_slice(), dir, from.as_deref(), user_count))
+        let out = fab_refill::run_fab_job(&jobs, input).map_err(EngineError)?;
+        if !out.refill_ops.is_empty() && self.s().is_ok_and(|s| s.rev() == rev) {
+            self.apply(out.refill_ops.clone())?;
+        }
+        Ok(fab_refill::format_reply(&out, dir, from.as_deref(), user_count))
     }
 
     /// `fab.export` as a command reply. The files are written off the commit thread as a
     /// foreground job with progress.
-    pub fn fab_export_reply(&mut self, dir: std::path::PathBuf) -> Reply {
-        let (snap, defs, user_count, from) = match self.fab_parts() {
+    pub fn fab_export_reply(&mut self, dir: std::path::PathBuf, refill: bool) -> Reply {
+        let (input, rev, user_count, from) = match self.fab_parts(dir.clone(), refill) {
             Ok(p) => p,
             Err(e) => return Reply::error(e.0),
         };
         let jobs = self.jobs.clone().unwrap_or_else(shared_jobs);
-        let shown = dir.clone();
         self.run_or_defer_uninstalled(
-            move || run_fab_job(&jobs, snap, dir, defs),
-            move |_e, out| match out {
-                Ok(files) => Reply::text(fab_message(files.as_slice(), &shown, from.as_deref(), user_count)),
+            move || fab_refill::run_fab_job(&jobs, input),
+            move |e, out| match out {
+                Ok(res) => {
+                    if !res.refill_ops.is_empty()
+                        && e.s().is_ok_and(|s| s.rev() == rev)
+                        && let Err(err) = e.apply(res.refill_ops.clone())
+                    {
+                        return Reply::error(err.0);
+                    }
+                    Reply::text(fab_refill::format_reply(&res, &dir, from.as_deref(), user_count))
+                }
                 Err(err) => Reply::error(err),
             },
         )
     }
 
-    /// What a fabrication export reads: an immutable board snapshot, the output definitions,
-    /// the count of user-defined outputs, and the config file path it came from.
-    fn fab_parts(&self) -> R<(ticad_fab::framework::Snapshot, Vec<ticad_fab::framework::OutputDef>, usize, Option<std::path::PathBuf>)> {
+    /// What a fabrication export reads: a snapshot at the current revision (with zone staleness
+    /// published), the output definitions, the count of user-defined outputs, and the config file
+    /// path it came from.
+    fn fab_parts(
+        &self,
+        dir: std::path::PathBuf,
+        refill: bool,
+    ) -> R<(fab_refill::FabJobInput, u64, usize, Option<std::path::PathBuf>)> {
         let s = self.s()?;
+        if let Some(pipe) = s.pipeline() {
+            let _ = pipe.wait_stage(ticad_zone::job::KEY, std::time::Duration::from_secs(10));
+        }
+        let core_snap = s.snapshot();
+        let rev = core_snap.rev;
         let name = s.path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "board".into());
         let path = match &self.config_path {
             Some(p) => Some(p.clone()),
@@ -1961,8 +2009,14 @@ impl Engine {
         };
         let user_count = user_defs.len();
         let defs = ticad_fab::framework::merge_with_defaults(user_defs);
-        let snap = ticad_fab::framework::Snapshot::new(Arc::new(s.board.clone()), name);
-        Ok((snap, defs, user_count, path))
+        let input = fab_refill::FabJobInput {
+            core_snap,
+            name,
+            dir,
+            defs,
+            refill,
+        };
+        Ok((input, rev, user_count, path))
     }
 
     /// Refill all zones with the native filler (one undo step). Zones marked out of date are
@@ -2251,6 +2305,101 @@ impl Engine {
         }
     }
 
+    /// Run DRC on the open board and return the violation records (with active waivers applied).
+    pub fn drc_violations(&mut self, region: Option<Rect>) -> R<Vec<ticad_drc::Violation>> {
+        let snap = self.route_snapshot()?;
+        let ix = snap.index().ok_or_else(|| EngineError("item index unavailable".into()))?;
+        let opts = ticad_drc::DrcOptions {
+            region,
+            ..Default::default()
+        };
+        let mut v = ticad_drc::run(&snap.board, ix, &opts);
+        // Sort deterministically by key string then position, matching `drc_report`.
+        v.sort_by_key(|x| (x.key().to_string(), x.pos.x, x.pos.y));
+        Ok(v)
+    }
+
+    /// Waive one open violation (identified by `ViolationKey` string or `#N`/`N` index) with
+    /// `comment`, as one undoable commit (REQ_RUL_158).
+    pub fn waive_violation(&mut self, violation: &str, comment: &str) -> R<String> {
+        let target = violation.trim();
+        if target.is_empty() {
+            return Err(EngineError("violation identifier must not be empty".into()));
+        }
+        let target_key = if target.contains('|') {
+            None
+        } else if let Ok(idx) = target.strip_prefix('#').unwrap_or(target).parse::<usize>() {
+            let snap = self.route_snapshot()?;
+            let (out, _) = self.check_snapshot(&snap, None, true)?;
+            let ordered = self.ordered_drc_found(&out);
+            let found = ordered
+                .into_iter()
+                .filter(|x| x.kind != "unconnected_items")
+                .nth(idx)
+                .ok_or_else(|| EngineError(format!("no violation matching '{target}'")))?;
+            if found.state == ticad_drc::ViolationState::Waived {
+                return Err(EngineError(format!("violation '{}' is already waived", found.violation_key)));
+            }
+            Some(found.violation_key.clone())
+        } else {
+            return Err(EngineError(format!("invalid violation identifier '{target}'")));
+        };
+        let violations = self.drc_violations(None)?;
+        let picked = match &target_key {
+            Some(k) => violations.iter().find(|v| &v.key() == k),
+            None => violations.iter().find(|v| v.key().to_string() == target),
+        };
+        let Some(v) = picked else {
+            return Err(EngineError(format!("no violation matching '{target}'")));
+        };
+        if v.state == ticad_drc::ViolationState::Waived {
+            return Err(EngineError(format!("violation '{}' is already waived", v.key())));
+        }
+        let ts = (self.waiver_clock)();
+        let author = self.user_author.clone();
+        let board = self.board()?;
+        let mut waivers = ticad_drc::waiver::parse_waivers(&board.waivers);
+        let w = ticad_drc::waiver::Waiver::from_violation(board, v, comment.to_owned(), author, ts);
+        let key_str = v.key().to_string();
+        ticad_drc::waiver::merge_waiver(&mut waivers, w);
+        let encoded = ticad_drc::waiver::encode_waivers(&waivers);
+        let op = ticad_core::Op::SetBoardPart(ticad_core::ops::BoardPart::Waivers(encoded));
+        self.s_mut()?.apply_named("waive violation", vec![op]).map_err(|e| EngineError(e.0))?;
+        self.invalidate_drc();
+        Ok(format!("waived {key_str}"))
+    }
+
+    /// Waive every open violation of `rule` (matching `v.rule` or `v.kind`) with `comment`, as one
+    /// undoable commit (REQ_RUL_159).
+    pub fn waive_rule(&mut self, rule: &str, comment: &str) -> R<String> {
+        let rule = rule.trim();
+        if rule.is_empty() {
+            return Err(EngineError("rule name must not be empty".into()));
+        }
+        let violations = self.drc_violations(None)?;
+        let matching: Vec<_> = violations
+            .iter()
+            .filter(|v| v.state == ticad_drc::ViolationState::Open && (v.rule == rule || v.kind == rule))
+            .collect();
+        if matching.is_empty() {
+            return Err(EngineError(format!("no open violations for rule '{rule}'")));
+        }
+        let ts = (self.waiver_clock)();
+        let author = self.user_author.clone();
+        let board = self.board()?;
+        let mut waivers = ticad_drc::waiver::parse_waivers(&board.waivers);
+        let count = matching.len();
+        for v in matching {
+            let w = ticad_drc::waiver::Waiver::from_violation(board, v, comment.to_owned(), author.clone(), ts);
+            ticad_drc::waiver::merge_waiver(&mut waivers, w);
+        }
+        let encoded = ticad_drc::waiver::encode_waivers(&waivers);
+        let op = ticad_core::Op::SetBoardPart(ticad_core::ops::BoardPart::Waivers(encoded));
+        self.s_mut()?.apply_named(&format!("waive rule {rule}"), vec![op]).map_err(|e| EngineError(e.0))?;
+        self.invalidate_drc();
+        Ok(format!("waived {count} violation(s) of rule '{rule}'"))
+    }
+
     /// The newest snapshot of the open board.
     pub fn snapshot(&self) -> R<Arc<ticad_core::Snapshot>> {
         Ok(self.s()?.snapshot())
@@ -2286,24 +2435,37 @@ impl Engine {
         self.drc_report(snap, region, limit, out, note, t.elapsed())
     }
 
+    /// Order `out.all` identically to `check.drc`: new violations first, pre-existing second,
+    /// preserving the stable `Found::key` order within each group.
+    fn ordered_drc_found<'a>(&self, out: &'a pipeline::drc::DrcOut) -> Vec<&'a pipeline::drc::Found> {
+        let mut v: Vec<&pipeline::drc::Found> = out.all.iter().collect();
+        let old = |x: &pipeline::drc::Found| self.drc_baseline.as_ref().is_some_and(|s| s.contains(&x.violation_key));
+        v.sort_by_key(|x| old(x));
+        v
+    }
+
     /// The reply text of a check of `snap` that found `out` in `dt`.
     fn drc_report(&mut self, snap: &Arc<ticad_core::Snapshot>, region: Option<Rect>, limit: usize, out: Arc<pipeline::drc::DrcOut>, note: String, dt: std::time::Duration) -> R<String> {
         let prof = std::env::var_os("TICAD_PROF_DRC").is_some();
         if prof {
             eprintln!("drc: check {dt:?}");
         }
-        let mut v: Vec<&pipeline::drc::Found> = out.all.iter().collect();
+        let v = self.ordered_drc_found(&out);
         let mut counts: std::collections::BTreeMap<&str, usize> = Default::default();
+        let mut open_count = 0usize;
+        let mut waived_count = 0usize;
         for x in &v {
-            *counts.entry(x.kind).or_default() += 1;
+            if x.state == ticad_drc::ViolationState::Waived {
+                waived_count += 1;
+            } else {
+                open_count += 1;
+                *counts.entry(x.kind).or_default() += 1;
+            }
         }
-        // New violations first; ones already present when the board was opened are marked. The
-        // sort is stable, so each group keeps the stable key order of the check.
         let old = |x: &pipeline::drc::Found| self.drc_baseline.as_ref().is_some_and(|s| s.contains(&x.violation_key));
-        v.sort_by_key(|x| old(x));
-        let n_old = v.iter().filter(|x| old(x)).count();
+        let n_old = v.iter().filter(|x| x.state == ticad_drc::ViolationState::Open && old(x)).count();
         let split = if self.drc_baseline.is_some() {
-            format!(" | {} new since the board was opened, {} pre-existing (leave those alone)", v.len() - n_old, n_old)
+            format!(" | {} new since the board was opened, {} pre-existing (leave those alone)", open_count.saturating_sub(n_old), n_old)
         } else {
             String::new()
         };
@@ -2324,7 +2486,8 @@ impl Engine {
         } else {
             String::new()
         };
-        let mut o = format!("DRC {} violations in {:.0?}{moved}: {:?}{split}{note}\n{lib_note}", v.len(), dt, counts);
+        let waived_note = if waived_count > 0 { format!(" ({waived_count} waived)") } else { String::new() };
+        let mut o = format!("DRC {open_count} violations in {:.0?}{moved}: {:?}{waived_note}{split}{note}\n{lib_note}", dt, counts);
         let cur_custom_rule_severities = if v.iter().any(|x| x.severity == ticad_drc::Severity::Warning && !x.rule.is_empty()) {
             parse_custom_rule_severities(&snap.board.custom_rules)
         } else {
@@ -2351,11 +2514,13 @@ impl Engine {
                 false
             };
             let sev = if has_changed_override { " [warning]" } else { "" };
+            let waived_tag = if x.state == ticad_drc::ViolationState::Waived { " [waived]" } else { "" };
             let _ = writeln!(
                 o,
-                "#{i}{}{} {} @{}{}{} :: {}",
+                "#{i}{}{}{} {} @{}{}{} :: {}",
                 if old(x) { " [pre-existing]" } else { "" },
                 sev,
+                waived_tag,
                 x.kind,
                 x.pos,
                 x.layer.map(|l| format!(" {l}")).unwrap_or_default(),
@@ -3361,7 +3526,7 @@ pub fn courtyard(f: &Footprint) -> Rect {
 /// A footprint's closed courtyard as one area per side, each grown by half that side's widest
 /// courtyard line (the outline is drawn that far either side of its centre line). None when a
 /// side's outline is open; a footprint with no courtyard gives an empty list.
-fn courtyard_polys(f: &Footprint) -> Option<Vec<Polys>> {
+pub(crate) fn courtyard_polys(f: &Footprint) -> Option<Vec<Polys>> {
     let mut out = Vec::new();
     for side in [LayerId::F_CRTYD, LayerId::B_CRTYD] {
         if f.courtyard_open(side) {
@@ -3381,7 +3546,7 @@ fn courtyard_polys(f: &Footprint) -> Option<Vec<Polys>> {
 
 /// Whether two closed courtyards overlap: some pair of their side areas meets. Touching outlines
 /// count, as the bounding-box test did.
-fn outlines_overlap(a: &[Polys], b: &[Polys]) -> bool {
+pub(crate) fn outlines_overlap(a: &[Polys], b: &[Polys]) -> bool {
     a.iter().any(|p| {
         let grown = ticad_geom::poly::offset(p.clone(), 1.0, Join::Miter);
         b.iter().any(|q| !ticad_geom::poly::intersection(grown.clone(), q.clone(), Rule::NonZero).is_empty())
@@ -3509,35 +3674,8 @@ fn finish_options(secs: f64, rip: bool, layers: Option<Vec<LayerId>>) -> ticad_r
     ticad_route::finish::FinishOptions { budget: std::time::Duration::from_secs_f64(secs.max(1.0)), rip, layers, ..Default::default() }
 }
 
-/// Run fabrication export as a foreground job with progress reporting.
-fn run_fab_job(
-    jobs: &Arc<ticad_core::jobs::Jobs>,
-    snap: ticad_fab::framework::Snapshot,
-    dir: std::path::PathBuf,
-    defs: Vec<ticad_fab::framework::OutputDef>,
-) -> Result<Vec<std::path::PathBuf>, String> {
-    let registry = ticad_fab::framework::Registry::with_defaults();
-    let seq = ticad_core::capture_uuid_sequence();
-    let handle = jobs.spawn_titled(
-        ticad_core::jobs::JobClass::Foreground,
-        "fab.export",
-        "Export fabrication outputs",
-        move |ctx| {
-            ticad_core::with_captured_uuid_sequence(seq, || {
-                let tasks = ctx.tasks();
-                ticad_fab::framework::write_outputs_ctx(&snap, &dir, &registry, &defs, &tasks, None)
-            })
-        },
-    );
-    match handle.recv() {
-        Some(Ok(res)) => res,
-        Some(Err(_)) => Err("fabrication export panicked".into()),
-        None => Err("fabrication export was cancelled".into()),
-    }
-}
-
 /// The report of a fabrication export: where the files went and which came from templates.
-fn fab_message<P: AsRef<Path>>(files: &[P], dir: &Path, from: Option<&Path>, outputs: usize) -> String {
+pub(crate) fn fab_message<P: AsRef<Path>>(files: &[P], dir: &Path, from: Option<&Path>, outputs: usize) -> String {
     let mut o = format!("wrote {} files to {} (Gerbers, drills, position file", files.len(), dir.display());
     match (from, outputs) {
         (Some(p), n) if n > 0 => o.push_str(&format!(", and {n} output(s) from {}: {})", p.display(), files.iter().rev().take(n).rev().filter_map(|f| f.as_ref().file_name()).map(|f| f.to_string_lossy().into_owned()).collect::<Vec<_>>().join(", "))),

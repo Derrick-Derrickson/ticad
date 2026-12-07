@@ -65,6 +65,7 @@ pub mod variant;
 pub mod vertex;
 pub mod via_array;
 pub mod view;
+pub mod waiver;
 pub mod zone;
 pub mod zone_cutout;
 pub mod zone_edit;
@@ -147,6 +148,7 @@ pub(crate) fn build_registry_with_macro(
     vertex::register(&mut reg).expect("vertex command family");
     check::register(&mut reg).expect("check command family");
     check_config::register(&mut reg).expect("check config command family");
+    waiver::register(&mut reg).expect("waiver command family");
     route::register(&mut reg).expect("route command family");
     route_drag::register(&mut reg).expect("route drag command");
     route_optimise::register(&mut reg).expect("route optimise command");

@@ -179,6 +179,22 @@ const CASES: &[Case] = &[
     Case { id: "select.sheet", pre: &[], line: Some("select.sheet /") },
     Case { id: "select.component_class", pre: &[], line: Some("select.component_class Power") },
     Case { id: "select.set", pre: &[], line: Some("select.set {U1UUID}") },
+    Case {
+        id: "check.waive",
+        pre: &[
+            "object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={NP}\"",
+            "object.add track \"Start=10mm 10.30mm End=15mm 10.30mm Width=0.25mm Layer=F.Cu\"",
+        ],
+        line: Some("check.waive 0 accepted"),
+    },
+    Case {
+        id: "check.waive_rule",
+        pre: &[
+            "object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={NP}\"",
+            "object.add track \"Start=10mm 10.30mm End=15mm 10.30mm Width=0.25mm Layer=F.Cu\"",
+        ],
+        line: Some("check.waive_rule clearance accepted"),
+    },
 ];
 
 /// Commands the sweep does not run, each with the reason. A command is either swept or listed here.
