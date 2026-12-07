@@ -1,14 +1,18 @@
 //! Custom assertion rules DRC check (REQ_RUL_015, ARCH_DRC_001).
+//!
+//! Follows KiCad's `(constraint assertion "expr")` semantics (`DRCE_ASSERTION_FAILURE`):
+//! every object matching the rule's `(layer ...)` and `(condition ...)` is required to
+//! satisfy `"expr"`, and is flagged when `"expr"` evaluates to false.
 
 use ticad_geom::index::{graphic_prims, pad_prims, text_prims, track_prims};
 use ticad_geom::par::{Cancelled, TaskCtx};
 use ticad_geom::prim::Prim;
 use ticad_geom::ItemRef;
 use ticad_model::{Board, LayerId, LayerSet, NetId, Point};
-use ticad_rules::model::LayerSel;
+use ticad_rules::file::parse_rules_checked;
+use ticad_rules::model::{LayerSel, RuleKind};
 use ticad_rules::scope::{Ctx as RuleCtx, Expr, Subject};
 use ticad_rules::Severity;
-use ticad_sexpr::Sexpr;
 
 use crate::check::{Check, Ctx, Region, Registry, Unit};
 use crate::{anchor, par_chunks, Violation};
@@ -44,7 +48,7 @@ pub fn register(reg: &mut Registry) {
 
 struct AssertionRule {
     label: String,
-    layer: LayerSel,
+    layers: Vec<LayerSel>,
     condition: Option<Expr>,
     expr: Expr,
     severity: Severity,
@@ -77,51 +81,6 @@ impl ItemLayers<'_> {
     }
 }
 
-fn blank_comments(src: &str) -> String {
-    let mut b = src.as_bytes().to_vec();
-    let mut i = 0;
-    while i < b.len() {
-        match b[i] {
-            b'"' => {
-                i += 1;
-                while i < b.len() && b[i] != b'"' {
-                    if b[i] == b'\\' && i + 1 < b.len() {
-                        i += 2;
-                    } else {
-                        i += 1;
-                    }
-                }
-                i += 1;
-            }
-            b'#' => {
-                while i < b.len() && b[i] != b'\n' {
-                    b[i] = b' ';
-                    i += 1;
-                }
-            }
-            _ => i += 1,
-        }
-    }
-    String::from_utf8(b).unwrap_or_else(|_| src.to_owned())
-}
-
-fn parse_layer_sel(r: &Sexpr) -> LayerSel {
-    match r.child_str("layer") {
-        None => LayerSel::Any,
-        Some("outer") => LayerSel::Outer,
-        Some("inner") => LayerSel::Inner,
-        Some(name) => LayerId::from_name(name).map_or(LayerSel::Any, LayerSel::One),
-    }
-}
-
-fn parse_severity(r: &Sexpr) -> Severity {
-    match r.child_str("severity") {
-        Some("ignore") => Severity::Ignore,
-        Some("warning") => Severity::Warning,
-        _ => Severity::Error,
-    }
-}
-
 fn syntax_violation(b: &Board, label: impl Into<String>, severity: Severity) -> Violation {
     Violation::new(b, "assertion", label, Vec::new(), Point::ZERO, None, None, None).with_severity(severity)
 }
@@ -130,66 +89,42 @@ fn parse_assertion_rules(b: &Board) -> (Vec<AssertionRule>, Vec<Violation>) {
     if b.custom_rules.trim().is_empty() {
         return (Vec::new(), Vec::new());
     }
-    let wrapped = format!("(rules {})", blank_comments(&b.custom_rules));
-    let root = match ticad_sexpr::parse(&wrapped) {
-        Ok(r) => r,
-        Err(e) => {
-            return (Vec::new(), vec![syntax_violation(b, format!("custom_rules: {e}"), Severity::Error)]);
-        }
-    };
-
+    let (parsed_rules, _) = parse_rules_checked(&b.custom_rules);
     let mut rules = Vec::new();
     let mut errors = Vec::new();
 
-    for r in root.children("rule") {
-        if r.child_str("enabled") == Some("no") {
+    for r in parsed_rules {
+        if !r.enabled || r.severity == Severity::Ignore {
             continue;
         }
-        let severity = parse_severity(r);
-        if severity == Severity::Ignore {
+        if !matches!(&r.kind, RuleKind::Other(k) if k == "assertion") {
             continue;
         }
-        let assertion_constraints: Vec<&Sexpr> = r
-            .children("constraint")
-            .filter(|c| c.arg(0).and_then(|a| a.as_str()) == Some("assertion"))
-            .collect();
-        if assertion_constraints.is_empty() {
+        let Some(expr_str) = r.choices.first() else {
+            errors.push(syntax_violation(b, format!("{}: missing assertion expression", r.name), r.severity));
             continue;
-        }
-
-        let name = r.arg(0).and_then(|a| a.as_str()).unwrap_or("");
-        let layer = parse_layer_sel(r);
-        let rule_msg = r.child_str("message");
-
-        let condition = match r.child_str("condition") {
-            None => None,
-            Some(cond_str) => match Expr::parse(cond_str) {
-                Ok(e) => Some(e),
-                Err(e) => {
-                    errors.push(syntax_violation(b, format!("{name}: condition {cond_str:?}: {e}"), severity));
-                    continue;
-                }
-            },
         };
-
-        for c in assertion_constraints {
-            let expr_str = c.args().iter().skip(1).find_map(|a| a.as_str());
-            let msg = c.child_str("message").or(rule_msg);
-            let Some(expr_str) = expr_str else {
-                errors.push(syntax_violation(b, format!("{name}: missing assertion expression"), severity));
-                continue;
-            };
-            match Expr::parse(expr_str) {
-                Ok(expr) => {
-                    let label = match msg {
-                        Some(m) if !m.is_empty() => format!("{name}: {m}"),
-                        _ => name.to_owned(),
-                    };
-                    rules.push(AssertionRule { label, layer: layer.clone(), condition: condition.clone(), expr, severity });
-                }
-                Err(e) => {
-                    errors.push(syntax_violation(b, format!("{name}: {e}"), severity));
-                }
+        match Expr::parse(expr_str) {
+            Ok(expr) => {
+                let label = match r.message.as_deref() {
+                    Some(m) if !m.is_empty() => format!("{}: {m}", r.name),
+                    _ => r.name.clone(),
+                };
+                let layers = if r.values.0.is_empty() {
+                    vec![LayerSel::Any]
+                } else {
+                    r.values.0.iter().map(|(l, _)| l.clone()).collect()
+                };
+                rules.push(AssertionRule {
+                    label,
+                    layers,
+                    condition: r.condition,
+                    expr,
+                    severity: r.severity,
+                });
+            }
+            Err(e) => {
+                errors.push(syntax_violation(b, format!("{}: {e}", r.name), r.severity));
             }
         }
     }
@@ -230,7 +165,7 @@ fn eval_item(
         maybe: None,
     };
     for rule in rules {
-        if !layers.matches(&rule.layer, b) {
+        if !rule.layers.iter().any(|l| layers.matches(l, b)) {
             continue;
         }
         if let Some(cond) = &rule.condition
@@ -238,7 +173,8 @@ fn eval_item(
         {
             continue;
         }
-        if rctx.matches(&rule.expr) {
+        // KiCad assertion semantics: flag objects in scope for which the assertion is false.
+        if !rctx.matches(&rule.expr) {
             out.push(
                 Violation::new(b, "assertion", rule.label.as_str(), vec![item], pos, layer, None, None)
                     .with_severity(rule.severity),
@@ -359,6 +295,7 @@ pub(crate) fn assertion_in(b: &Board, scope: Region, ctx: &dyn TaskCtx) -> Resul
             let z = &b.zones[i];
             let pos = z.outline.first().and_then(|ring| ring.first()).copied().unwrap_or(Point::ZERO);
             let layer = single_layer(&z.layers);
+            // ItemRef has no zone-only variant yet; fill: 0 is used as the zone-level ref (matching validity.rs).
             eval_item(
                 b,
                 &rules,

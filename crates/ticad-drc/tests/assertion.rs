@@ -4,6 +4,7 @@ use ticad_drc::check::{Ctx, Registry};
 use ticad_drc::{DrcOptions, Severity};
 use ticad_geom::{CopperIndex, ItemRef};
 use ticad_model::{read, Board};
+use ticad_rules::{write_rules, RuleSet};
 use ticad_sexpr::parse;
 
 fn parse_board(src: &str) -> Board {
@@ -46,7 +47,8 @@ fn req_rul_015_every_object_matching_assertion_rule_is_flagged() {
         "(rule \"HV_narrow_trace\"\n",
         "  (severity warning)\n",
         "  (message \"HV trace must be at least 0.30 mm\")\n",
-        "  (constraint assertion \"A.NetName == 'HV' && A.Width < 0.3mm\")\n",
+        "  (condition \"A.NetName == 'HV'\")\n",
+        "  (constraint assertion \"A.Width >= 0.3mm\")\n",
         ")\n",
     );
     let b = five_track_board(rules);
@@ -82,7 +84,8 @@ fn rule_with_syntax_error_reported_once() {
         "  (constraint assertion \"A.Width >\")\n",
         ")\n",
         "(rule \"ok_assert\"\n",
-        "  (constraint assertion \"A.NetName == 'GND'\")\n",
+        "  (condition \"A.NetName == 'GND'\")\n",
+        "  (constraint assertion \"A.Width >= 0.3mm\")\n",
         ")\n",
     );
     let b = five_track_board(rules);
@@ -98,4 +101,51 @@ fn rule_with_syntax_error_reported_once() {
     assert_eq!(bad_syntax.len(), 1, "bad_assert_syntax must be reported once: {bad_syntax:?}");
     assert_eq!(ok.len(), 1, "valid assertion rule must still run: {ok:?}");
     assert_eq!(ok[0].items, vec![ItemRef::Track(4)]);
+}
+
+#[test]
+fn disabled_assertion_rule_round_trip_via_enable_toggle() {
+    let rules = concat!(
+        "(version 1)\n",
+        "(rule \"HV_narrow_trace\"\n",
+        "  (severity warning)\n",
+        "  (message \"HV trace must be at least 0.30 mm\")\n",
+        "  (condition \"A.NetName == 'HV'\")\n",
+        "  (constraint assertion \"A.Width >= 0.3mm\")\n",
+        ")\n",
+    );
+    let mut b = five_track_board(rules);
+    let idx = CopperIndex::build(&b);
+    let run_assertions = |board: &Board| {
+        Registry::default_checks()
+            .run(&Ctx::new(board, &idx, &DrcOptions::default()), None)
+            .into_iter()
+            .filter(|v| v.kind == "assertion")
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(run_assertions(&b).len(), 3);
+
+    // Disable via RuleSet + write_rules (same path as `rule.enable off`), which emits `# ticad: disabled`.
+    let mut rs = RuleSet::parse(&b.custom_rules);
+    assert_eq!(rs.len(), 1);
+    rs.0[0].enabled = false;
+    b.custom_rules = write_rules(&rs);
+    assert!(b.custom_rules.contains("# ticad: disabled"), "expected # ticad: disabled in:\n{}", b.custom_rules);
+
+    let when_disabled = run_assertions(&b);
+    assert!(when_disabled.is_empty(), "disabled assertion rule must produce no violations, got: {when_disabled:?}");
+
+    // Re-enable via RuleSet + write_rules (same path as `rule.enable on`); expression and message must survive.
+    let mut rs = RuleSet::parse(&b.custom_rules);
+    rs.0[0].enabled = true;
+    b.custom_rules = write_rules(&rs);
+
+    let when_enabled = run_assertions(&b);
+    assert_eq!(when_enabled.len(), 3, "re-enabled assertion rule must flag 3 tracks, got: {when_enabled:?}");
+    for v in &when_enabled {
+        assert_eq!(v.severity, Severity::Warning);
+        assert!(v.rule.contains("HV_narrow_trace"), "rule name missing: {}", v.rule);
+        assert!(v.rule.contains("HV trace must be at least 0.30 mm"), "message missing: {}", v.rule);
+    }
 }
