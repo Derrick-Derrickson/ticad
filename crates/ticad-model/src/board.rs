@@ -409,7 +409,7 @@ pub struct Rules {
     /// Violation kinds the project sets to "ignore" (`rule_severities`): never reported.
     pub ignored: Vec<String>,
     /// Explicit rule severities from `.kicad_pro` (`board.design_settings.rule_severities`).
-    pub rule_severities: HashMap<String, String>,
+    pub rule_severities: std::collections::BTreeMap<String, String>,
     /// Thermal spokes a zone-connected pad needs ("min_resolved_spokes", KiCad default 2).
     pub min_resolved_spokes: u32,
     /// Object-pair clearance cells as `(type, type, clearance)` with the type names of the rules
@@ -497,7 +497,7 @@ impl Default for Rules {
             tent_vias_back: true,
             min_silk_clearance: 0,
             ignored: Vec::new(),
-            rule_severities: HashMap::new(),
+            rule_severities: std::collections::BTreeMap::new(),
             min_resolved_spokes: 2,
             clearance_pairs: Vec::new(),
             netclasses: Vec::new(),

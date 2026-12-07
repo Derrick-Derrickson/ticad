@@ -53,7 +53,7 @@ pub struct Session {
     saved_tg_defaults: ticad_model::defaults::TextGraphicDefaults,
     saved_dim_defaults: ticad_model::annot::DimStyle,
     saved_mask_rules: (ticad_model::Nm, ticad_model::Nm),
-    saved_rule_severities: std::collections::HashMap<String, String>,
+    saved_rule_severities: std::collections::BTreeMap<String, String>,
     /// The rule file text (`custom_rules`) the `.kicad_dru` file was last written with (or read
     /// from): a save writes the rule file when the board's rule text differs from it, so a rule
     /// edit reaches the file the user edits.
