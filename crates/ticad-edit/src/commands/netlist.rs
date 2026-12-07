@@ -1,5 +1,5 @@
 //! Netlist ECO commands: `netlist.plan`, `netlist.apply`, `netlist.log`, `netlist.rule_diff`,
-//! and `netlist.back_annotate`.
+//! `netlist.back_annotate`, and `netlist.export`.
 
 use super::reply;
 use crate::params::{ParamSpec, ParamType};
@@ -151,6 +151,29 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         Box::new(|e: &mut Engine, p| {
             let out = p.str("path").filter(|s| !s.is_empty()).map(Path::new);
             reply(e.back_annotation_report(out))
+        }),
+    )?;
+
+    let mut s = spec(
+        "netlist.export",
+        "Export netlist",
+        "Export the board's current connectivity (components with footprint, value and path; nets with their pads) to a native .net file.",
+    );
+    s.keywords = ["netlist", "export", "connectivity", "schematic"]
+        .iter()
+        .map(|k| k.to_string())
+        .collect();
+    s.menu = Some("File/Export netlist".into());
+    s.params = vec![
+        ParamSpec::required("path", ParamType::Text).doc("Output .net file path."),
+    ];
+    s.mcp_name = Some("netlist_export".into());
+    s.read_only = true;
+    s.example = Some("netlist.export path=board.net".into());
+    reg.register(
+        s,
+        Box::new(|e: &mut Engine, p| {
+            reply(e.export_netlist(Path::new(p.str("path").unwrap_or_default())))
         }),
     )
 }

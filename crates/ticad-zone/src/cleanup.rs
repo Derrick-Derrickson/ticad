@@ -1,7 +1,9 @@
 //! Zone fill cleanup: island removal (REQ_RTE_140) and minimum-width opening (REQ_RTE_141).
 //!
-//! Exports [`is_island`] so isolated-island DRC checks use the exact same connectivity test as the
-//! filler.
+//! [`is_island`] tests direct contact with non-fill, non-hole-only copper of the zone's net (it
+//! does not chain through other same-net fills; `ticad-drc`'s `isolated_copper` check uses
+//! `ticad_conn::compute` cluster connectivity so touching same-net fills count as connected,
+//! matching KiCad).
 
 use ticad_geom::par::{Cancelled, TaskCtx};
 use ticad_geom::poly::{self, Join, Polys, Rule};

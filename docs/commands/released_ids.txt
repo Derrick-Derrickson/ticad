@@ -183,6 +183,7 @@ keys.bind
 keys.unbind
 netlist.apply
 netlist.back_annotate
+netlist.export
 netlist.log
 netlist.plan
 netlist.rule_diff
@@ -323,3 +324,6 @@ array.polar
 via.array
 via.fence
 plane.split
+file.revert
+file.history_list
+file.history_restore

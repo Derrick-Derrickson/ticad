@@ -57,8 +57,12 @@ impl Found {
         if boxes.is_empty() && !only_fills {
             boxes.push(Rect::from_points(v.pos, v.pos));
         }
+        let mut items: Vec<String> = v.items.iter().map(|i| ticad_drc::describe(b, *i)).collect();
+        if items.is_empty() && !v.rule.is_empty() {
+            items.push(v.rule.clone());
+        }
         let violation_key = v.key();
-        Found { kind: v.kind, pos: v.pos, layer: v.layer, required: v.required, actual: v.actual, severity: v.severity, rule: v.rule, items: v.items.iter().map(|i| ticad_drc::describe(b, *i)).collect(), violation_key, boxes }
+        Found { kind: v.kind, pos: v.pos, layer: v.layer, required: v.required, actual: v.actual, severity: v.severity, rule: v.rule, items, violation_key, boxes }
     }
 
     pub(crate) fn key(&self) -> String {
@@ -81,12 +85,14 @@ pub(crate) struct DrcOut {
     pub(crate) local: Vec<Found>,
     /// Every violation: `local` plus the whole-board checks.
     pub(crate) all: Vec<Found>,
+    /// Library comparison results when computed on the worker.
+    pub(crate) library: Option<ticad_drc::checks::library::LibraryComparison>,
 }
 
 #[cfg(test)]
 impl DrcOut {
     pub(crate) fn for_test(rev: u64, all: Vec<Found>) -> Self {
-        Self { rev, epoch: 0, mode: ticad_drc::DrcMode::Batch, local: Vec::new(), all }
+        Self { rev, epoch: 0, mode: ticad_drc::DrcMode::Batch, local: Vec::new(), all, library: None }
     }
 }
 
@@ -171,7 +177,7 @@ impl Stage for DrcStage {
             _ => Scope::Board,
         };
         let stop = || ctx.cancelled();
-        let out = local_violations(&snap.board, ix.copper(), &bbox, scope, mode, None, &stop).and_then(|local| finish(&snap.board, ix.copper(), &conn, &bbox, snap.rev, epoch, mode, local, &stop));
+        let out = local_violations(&snap.board, ix.copper(), &bbox, scope, mode, None, &stop).and_then(|local| finish(&snap.board, ix.copper(), &conn, &bbox, snap.rev, epoch, mode, None, None, local, &stop));
         match out {
             Some(out) => Part::Stage(KEY, Arc::new(out)),
             // A superseded run. The pipeline discards its part (see `run_stage`), so this only
@@ -276,16 +282,28 @@ pub(crate) fn local_violations(b: &Board, idx: &ticad_geom::CopperIndex, bbox: &
 /// Add the whole-board checks to `local`, giving the complete result for `rev`. Both lists are
 /// sorted into the stable order. `None` when `stop` says the run was superseded.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn finish(b: &Board, idx: &ticad_geom::CopperIndex, conn: &Connectivity, bbox: &HashMap<ItemRef, Rect>, rev: u64, epoch: u64, mode: ticad_drc::DrcMode, mut local: Vec<Found>, stop: &dyn Fn() -> bool) -> Option<DrcOut> {
+pub(crate) fn finish(
+    b: &Board,
+    idx: &ticad_geom::CopperIndex,
+    conn: &Connectivity,
+    bbox: &HashMap<ItemRef, Rect>,
+    rev: u64,
+    epoch: u64,
+    mode: ticad_drc::DrcMode,
+    region: Option<Rect>,
+    library: Option<&ticad_drc::checks::library::LibraryComparison>,
+    mut local: Vec<Found>,
+    stop: &dyn Fn() -> bool,
+) -> Option<DrcOut> {
     if stop() {
         return None;
     }
     // Per-item and connectivity checks are global and cheap: always run in full.
     let mut all = local.clone();
-    all.extend(global_checks(b, idx, conn, mode).into_iter().map(|v| Found::new(b, bbox, v)));
+    all.extend(global_checks(b, idx, conn, mode, region, library).into_iter().map(|v| Found::new(b, bbox, v)));
     sort_stable(&mut local);
     sort_stable(&mut all);
-    Some(DrcOut { rev, epoch, mode, local, all })
+    Some(DrcOut { rev, epoch, mode, local, all, library: library.cloned() })
 }
 
 /// The stable listing order: by [`Found::key`], then by position.
@@ -319,8 +337,15 @@ fn local_checks(b: &Board, idx: &ticad_geom::CopperIndex, opt: &ticad_drc::DrcOp
     out
 }
 
-/// Per-item sizes, hole-to-hole and unconnected items: whole-board, cheap.
-fn global_checks(b: &Board, idx: &ticad_geom::CopperIndex, conn: &Connectivity, mode: ticad_drc::DrcMode) -> Vec<ticad_drc::Violation> {
+/// Per-item sizes, hole-to-hole, library footprint checks, and unconnected items.
+fn global_checks(
+    b: &Board,
+    idx: &ticad_geom::CopperIndex,
+    conn: &Connectivity,
+    mode: ticad_drc::DrcMode,
+    region: Option<Rect>,
+    library: Option<&ticad_drc::checks::library::LibraryComparison>,
+) -> Vec<ticad_drc::Violation> {
     let cfg = ticad_drc::DrcConfig::from_board(b);
     let mut out = ticad_drc::sizes_with_index_for_mode(b, idx, mode);
     if cfg.is_enabled("hole_to_hole", mode) {
@@ -347,6 +372,19 @@ fn global_checks(b: &Board, idx: &ticad_geom::CopperIndex, conn: &Connectivity, 
                 None,
                 Some(e.length as Nm),
             ));
+        }
+    }
+    if let Some(cmp) = library {
+        let opts = ticad_drc::DrcOptions { region, skip_unconnected: false, mode };
+        let drc_ctx = ticad_drc::check::Ctx::new(b, idx, &opts).with_library(Some(cmp));
+        let reg = ticad_drc::check::Registry::default_checks();
+        for check in reg.checks() {
+            if check.id() == "lib_footprint_mismatch"
+                && cfg.is_enabled(check.id(), mode)
+                && check.enabled(&drc_ctx)
+            {
+                out.extend(check.run(&drc_ctx, region));
+            }
         }
     }
     ticad_drc::config::filter_and_stamp(b, mode, &mut out);
@@ -377,10 +415,21 @@ pub(crate) fn merge_rects(mut rs: Vec<Rect>, max: usize) -> Vec<Rect> {
     rs
 }
 
+/// Returns whether batch DRC on `b` in `region` needs library footprint comparison.
+pub(crate) fn needs_library(b: &Board, region: Option<Rect>) -> bool {
+    let mode = ticad_drc::DrcMode::Batch;
+    let cfg = ticad_drc::DrcConfig::from_board(b);
+    cfg.is_enabled("lib_footprint_mismatch", mode)
+        || (region.is_none()
+            && cfg.is_enabled("lib_footprint_issues", mode)
+            && !ticad_drc::config::is_ignored(b, "lib_footprint_issues"))
+}
+
 /// A foreground check, prepared on the engine's thread: everything it reads is captured here, so
 /// it runs on a worker with no access to the engine.
 pub(crate) struct Check {
     pub(crate) snap: Arc<Snapshot>,
+    pub(crate) board_path: Option<std::path::PathBuf>,
     pub(crate) region: Option<Rect>,
     /// The cached result to start from, and the rectangles changed since it (incremental runs).
     pub(crate) from: Option<(Arc<DrcOut>, Vec<Rect>)>,
@@ -427,7 +476,23 @@ impl Check {
             let g: BTreeSet<String> = ticad_drc::copper_clearance_gpu(b, idx, bp, &opts).into_iter().map(|v| Found::new(b, &bbox, v).key()).collect();
             note = format!(" | gpu differential: {} cpu-only, {} gpu-only", cpu.difference(&g).count(), g.difference(&cpu).count());
         }
-        let out = Arc::new(finish(b, idx, &conn, &bbox, snap.rev, self.epoch, mode, local, stop)?);
+        let lib_cmp = needs_library(b, self.region).then(|| {
+            let libs = crate::structure::FootprintLibs::new(&[], self.board_path.as_deref());
+            crate::library_compare::compare_board(b, &libs)
+        });
+        let out = Arc::new(finish(
+            b,
+            idx,
+            &conn,
+            &bbox,
+            snap.rev,
+            self.epoch,
+            mode,
+            self.region,
+            lib_cmp.as_ref(),
+            local,
+            stop,
+        )?);
         Some((out, note))
     }
 }

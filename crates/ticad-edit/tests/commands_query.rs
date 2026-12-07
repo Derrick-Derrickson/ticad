@@ -346,6 +346,10 @@ fn commands_query_make_no_commit() {
     )
     .expect("write temp netlist");
     let net_str = net_path.display().to_string();
+    let net_export_path =
+        std::env::temp_dir().join(format!("ticad_commands_query_export_{}.net", std::process::id()));
+    let _net_export_guard = TempFile(net_export_path.clone());
+    let net_export_str = net_export_path.display().to_string();
     let net = e.board().unwrap().nets[1].clone();
     // The matched group that matched.check reads is defined before the loop, so the check is not a
     // refusal; the definition is a commit made here, not by the check.
@@ -498,6 +502,7 @@ fn commands_query_make_no_commit() {
         ("keys.list", Params::new().text("file", &keys_list_str)),
         ("netlist.plan", Params::new().text("path", &net_str)),
         ("netlist.rule_diff", Params::new().text("path", &net_str)),
+        ("netlist.export", Params::new().text("path", &net_export_str)),
         (
             "prefs.get",
             Params::new().text("path", "display.anti_alias"),
@@ -613,6 +618,7 @@ fn commands_query_make_no_commit() {
         ("route.width", Params::new().text("value", "rule")),
         ("route.via_size", Params::new().text("value", "rule")),
         ("route.via_type", Params::new().text("value", "auto")),
+        ("file.history_list", Params::new()),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();

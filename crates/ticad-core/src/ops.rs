@@ -349,47 +349,9 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
             if b.footprints[id].locked {
                 return Err(OpError(format!("{reference} is locked")));
             }
-            let xf = FlipXf { axis, origin: b.footprints[id].pos, pairs: b.layer_pairs.clone() };
+            let pairs = b.layer_pairs.clone();
             let f = b.footprints.get_mut(id).expect("indexed footprint is live");
-            for p in &mut f.pads {
-                p.pos = xf.point(p.pos);
-                p.angle = axis.angle(p.angle);
-                p.layers = xf.layers(p.layers);
-                xf.shape(&mut p.shape);
-                if let Some(d) = &mut p.drill {
-                    d.offset = flip_local(d.offset);
-                }
-                for (l, shape) in &mut p.padstack.layers {
-                    *l = xf.layer(*l);
-                    xf.shape(&mut shape.shape);
-                }
-                for (l, extra) in &mut p.padstack.extra {
-                    *l = xf.layer(*l);
-                    for s in [&mut extra.anti_pad, &mut extra.thermal, &mut extra.keepout].into_iter().flatten() {
-                        xf.shape(&mut s.shape);
-                    }
-                }
-                p.unused.zone_connections = xf.layers(p.unused.zone_connections);
-            }
-            for g in &mut f.graphics {
-                xf.graphic(g);
-            }
-            for l in &mut f.private_layers {
-                *l = xf.layer(*l);
-            }
-            for fl in &mut f.fields {
-                // A field's angle is written as an absolute board angle and flipped with the text
-                // rule (see `FlipAxis::text_angle`); the mirror flag only changes on a paired layer.
-                let paired = xf.paired(fl.layer);
-                fl.layer = xf.layer(fl.layer);
-                fl.position = flip_local(fl.position);
-                fl.style.angle = axis.text_angle(fl.style.angle);
-                if paired {
-                    fl.style.mirror = !fl.style.mirror;
-                }
-            }
-            f.layer = xf.layer(f.layer);
-            f.angle = axis.angle(f.angle);
+            flip_footprint_in_place(f, axis, &pairs);
             Ok(Op::FlipFootprint { reference, axis })
         }
         Op::PlaceFootprint { reference, pos, angle } => {
@@ -1011,7 +973,7 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
         // Per-violation-type severities (REQ_RUL_014), as JSON text (`{kind: "error"|"warning"|"ignore"}`).
         "rules.severities" => {
             let Value::Str(text) = value else { return Err(bad("expected text")) };
-            let next: std::collections::HashMap<String, String> =
+            let next: std::collections::BTreeMap<String, String> =
                 serde_json::from_str(&text).map_err(|e| bad(&e.to_string()))?;
             let rules = std::sync::Arc::make_mut(&mut b.rules);
             let old = std::mem::replace(&mut rules.rule_severities, next);
@@ -1022,8 +984,7 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
                 .map(|(k, _)| k.clone())
                 .collect();
             rules.ignored.sort();
-            let old_sorted: std::collections::BTreeMap<String, String> = old.into_iter().collect();
-            Value::Str(serde_json::to_string(&old_sorted).map_err(|e| bad(&e.to_string()))?)
+            Value::Str(serde_json::to_string(&old).map_err(|e| bad(&e.to_string()))?)
         }
         // Schematic-originated rule names (REQ_RUL_025), as JSON text, replaced as a whole.
         "rules.schematic_origins" => {
@@ -1288,6 +1249,50 @@ fn transform_graphic(g: &mut Graphic, xf: &impl Fn(Point) -> Point, delta: f64) 
             item.angle = norm_angle(item.angle + delta);
         }
     }
+}
+
+/// Flip a footprint in place about its origin using `axis` and `pairs`, matching `Op::FlipFootprint`.
+pub fn flip_footprint_in_place(f: &mut Footprint, axis: FlipAxis, pairs: &LayerPairs) {
+    let xf = FlipXf { axis, origin: f.pos, pairs: pairs.clone() };
+    for p in &mut f.pads {
+        p.pos = xf.point(p.pos);
+        p.angle = axis.angle(p.angle);
+        p.layers = xf.layers(p.layers);
+        xf.shape(&mut p.shape);
+        if let Some(d) = &mut p.drill {
+            d.offset = flip_local(d.offset);
+        }
+        for (l, shape) in &mut p.padstack.layers {
+            *l = xf.layer(*l);
+            xf.shape(&mut shape.shape);
+        }
+        for (l, extra) in &mut p.padstack.extra {
+            *l = xf.layer(*l);
+            for s in [&mut extra.anti_pad, &mut extra.thermal, &mut extra.keepout].into_iter().flatten() {
+                xf.shape(&mut s.shape);
+            }
+        }
+        p.unused.zone_connections = xf.layers(p.unused.zone_connections);
+    }
+    for g in &mut f.graphics {
+        xf.graphic(g);
+    }
+    for l in &mut f.private_layers {
+        *l = xf.layer(*l);
+    }
+    for fl in &mut f.fields {
+        // A field's angle is written as an absolute board angle and flipped with the text
+        // rule (see `FlipAxis::text_angle`); the mirror flag only changes on a paired layer.
+        let paired = xf.paired(fl.layer);
+        fl.layer = xf.layer(fl.layer);
+        fl.position = flip_local(fl.position);
+        fl.style.angle = axis.text_angle(fl.style.angle);
+        if paired {
+            fl.style.mirror = !fl.style.mirror;
+        }
+    }
+    f.layer = xf.layer(f.layer);
+    f.angle = axis.angle(f.angle);
 }
 
 /// Move and rotate a footprint in place from its current `(pos, angle)` to `(pos, angle)`,
