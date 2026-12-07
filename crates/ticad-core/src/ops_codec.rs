@@ -855,6 +855,7 @@ impl Codec for BoardPart {
             BoardPart::ZoneFillStyles(s) => { enc.u8(12); s.encode(enc); }
             BoardPart::LibTexts(t) => { enc.u8(13); t.encode(enc); }
             BoardPart::RouteLayerPairs(p) => { enc.u8(14); p.encode(enc); }
+            BoardPart::Waivers(w) => { enc.u8(15); w.encode(enc); }
         }
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
@@ -874,6 +875,7 @@ impl Codec for BoardPart {
             12 => Ok(BoardPart::ZoneFillStyles(BTreeMap::<String, ZoneFillStyle>::decode(dec)?)),
             13 => Ok(BoardPart::LibTexts(BTreeMap::<String, LibTextDefaults>::decode(dec)?)),
             14 => Ok(BoardPart::RouteLayerPairs(RouteLayerPairs::decode(dec)?)),
+            15 => Ok(BoardPart::Waivers(String::decode(dec)?)),
             v => Err(err(format!("invalid BoardPart tag {v}"))),
         }
     }
