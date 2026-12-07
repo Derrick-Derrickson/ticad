@@ -49,6 +49,7 @@ fn board(pad_to_die_a: Option<Nm>) -> (Board, NetId, NetId) {
         overrides: Default::default(),
         mask_paste: Default::default(),
         heights: Default::default(),
+        embed_orientation: None,
         sheet_path: String::new(),
         symbol_path: String::new(),
         zones: vec![],

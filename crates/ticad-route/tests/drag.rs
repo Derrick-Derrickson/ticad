@@ -153,6 +153,7 @@ fn req_rte_078_segment_and_corner_dragged_keeping_45_degree_neighbours_with_shov
         fields: vec![],
         component_class: vec![],
         heights: Default::default(),
+        embed_orientation: None,
         overrides: Default::default(),
         sheet_path: String::new(),
         symbol_path: String::new(),

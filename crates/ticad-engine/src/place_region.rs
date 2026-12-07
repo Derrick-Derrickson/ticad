@@ -1,12 +1,11 @@
 //! Region-aware placement (REQ_BRD_028) and embedded cavity placement (REQ_BRD_046).
 
 use crate::{Engine, EngineError};
-use ticad_core::ops::place_footprint_in_place;
+use ticad_core::ops::{flip_footprint_in_place, place_footprint_in_place, FlipAxis};
 use ticad_core::Op;
 use ticad_model::board::{Board, PadKind};
-use ticad_model::footprint::EmbedOrientation;
+use ticad_model::footprint::{EmbedOrientation, Footprint};
 use ticad_model::layer::{LayerId, LayerSet};
-use ticad_model::layerdefs::LayerPairs;
 use ticad_model::padstack::PadstackMode;
 use ticad_model::stack::{LayerStack, StackKind};
 use ticad_model::units::Point;
@@ -30,56 +29,33 @@ fn outer_copper_pair(board: &Board, stack: &LayerStack) -> (Option<LayerId>, Opt
     (copper.first().copied(), copper.last().copied(), set)
 }
 
-fn flip_non_copper_layers(pairs: &LayerPairs, set: LayerSet) -> LayerSet {
-    let mut out = LayerSet::EMPTY;
-    for l in set.iter() {
-        if l.is_copper() {
-            out.insert(l);
-        } else {
-            out.insert(pairs.partner(l));
-        }
-    }
-    out
-}
+/// Remap `updated` from the stack at `src_pos` to the stack at `updated.pos` when moving between
+/// regions with different stacks (for example rigid to flex). Embedded components keep their
+/// internal layer.
+pub(crate) fn remap_footprint_to_region_stack(board: &Board, updated: &mut Footprint, src_pos: Point) {
+    let src_stack = board.stack_at(src_pos);
+    let dst_stack = board.stack_at(updated.pos);
 
-/// Build the placement operation for moving/rotating `reference` to `(pos, angle)`.
-///
-/// When moving between regions with different stacks (for example rigid to flex), a surface
-/// component is mapped to the outer copper layer of the destination region on its side and pad
-/// layer sets are kept consistent with the destination stack.
-pub(crate) fn region_place_op(board: &Board, reference: &str, pos: Point, angle: f64) -> Result<Op, EngineError> {
-    let f = board
-        .footprint(reference)
-        .ok_or_else(|| EngineError(format!("no footprint {reference}")))?;
-    let src_stack = board.stack_at(f.pos);
-    let dst_stack = board.stack_at(pos);
-
-    if src_stack == dst_stack || f.embed_orientation().is_some() {
-        return Ok(Op::PlaceFootprint {
-            reference: reference.to_owned(),
-            pos,
-            angle,
-        });
+    if src_stack == dst_stack || updated.embed_orientation().is_some() {
+        return;
     }
 
     let (src_top, src_bot, _) = outer_copper_pair(board, src_stack);
     let (dst_top, dst_bot, dst_cu_set) = outer_copper_pair(board, dst_stack);
 
     let is_bottom = if src_top == src_bot {
-        f.layer == LayerId::B_CU || f.pads.iter().any(|p| p.layers.iter().any(|l| l.is_back()))
+        updated.layer == LayerId::B_CU || updated.pads.iter().any(|p| p.layers.iter().any(|l| l.is_back()))
     } else {
-        f.layer == src_bot.unwrap_or(LayerId::B_CU)
+        updated.layer == src_bot.unwrap_or(LayerId::B_CU)
     };
 
     let target_layer = if is_bottom {
-        dst_bot.unwrap_or(f.layer)
+        dst_bot.unwrap_or(updated.layer)
     } else {
-        dst_top.unwrap_or(f.layer)
+        dst_top.unwrap_or(updated.layer)
     };
 
-    let old_layer = f.layer;
-    let mut updated = f.clone();
-    place_footprint_in_place(&mut updated, pos, angle);
+    let old_layer = updated.layer;
     updated.layer = target_layer;
 
     for pad in &mut updated.pads {
@@ -122,6 +98,31 @@ pub(crate) fn region_place_op(board: &Board, reference: &str, pos: Point, angle:
             g.layer = target_layer;
         }
     }
+}
+
+/// Build the placement operation for moving/rotating `reference` to `(pos, angle)`.
+///
+/// When moving between regions with different stacks (for example rigid to flex), a surface
+/// component is mapped to the outer copper layer of the destination region on its side and pad
+/// layer sets are kept consistent with the destination stack.
+pub(crate) fn region_place_op(board: &Board, reference: &str, pos: Point, angle: f64) -> Result<Op, EngineError> {
+    let f = board
+        .footprint(reference)
+        .ok_or_else(|| EngineError(format!("no footprint {reference}")))?;
+    let src_stack = board.stack_at(f.pos);
+    let dst_stack = board.stack_at(pos);
+
+    if src_stack == dst_stack || f.embed_orientation().is_some() {
+        return Ok(Op::PlaceFootprint {
+            reference: reference.to_owned(),
+            pos,
+            angle,
+        });
+    }
+
+    let mut updated = f.clone();
+    place_footprint_in_place(&mut updated, pos, angle);
+    remap_footprint_to_region_stack(board, &mut updated, f.pos);
 
     Ok(Op::Replace(Item::Footprint(updated)))
 }
@@ -197,21 +198,21 @@ pub(crate) fn embed_component(
     let new_is_bottom = orient == EmbedOrientation::Down;
 
     let mut updated = f.clone();
-    let old_layer = updated.layer;
+    if old_is_bottom != new_is_bottom {
+        flip_footprint_in_place(&mut updated, FlipAxis::TopBottom, &b.layer_pairs);
+    }
+    let source_cu = updated.layer;
     updated.layer = layer_id;
     updated.set_embed_orientation(Some(orient));
 
     for pad in &mut updated.pads {
-        if pad.layers.contains(old_layer) {
-            pad.layers.remove(old_layer);
+        if pad.layers.contains(source_cu) {
+            pad.layers.remove(source_cu);
             pad.layers.insert(layer_id);
-        }
-        if old_is_bottom != new_is_bottom {
-            pad.layers = flip_non_copper_layers(&b.layer_pairs, pad.layers);
         }
         if pad.padstack.mode == PadstackMode::Custom {
             for (l, _) in &mut pad.padstack.layers {
-                if *l == old_layer {
+                if *l == source_cu {
                     *l = layer_id;
                 }
             }
@@ -219,18 +220,8 @@ pub(crate) fn embed_component(
     }
 
     for g in &mut updated.graphics {
-        if g.layer == old_layer {
+        if g.layer == source_cu {
             g.layer = layer_id;
-        } else if old_is_bottom != new_is_bottom && !g.layer.is_copper() {
-            g.layer = b.layer_pairs.partner(g.layer);
-        }
-    }
-
-    if old_is_bottom != new_is_bottom {
-        for field in &mut updated.fields {
-            if !field.layer.is_copper() {
-                field.layer = b.layer_pairs.partner(field.layer);
-            }
         }
     }
 

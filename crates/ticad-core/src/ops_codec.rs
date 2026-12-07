@@ -20,8 +20,8 @@ use ticad_model::board::{
 };
 use ticad_model::fab::{EdgeConnector, FabNote, FabParams};
 use ticad_model::footprint::{
-    Attrs, Field, FieldStyle, Footprint, FootprintOverrides, Height, Heights, LibTextDefaults,
-    LibTextPose, MountType,
+    Attrs, EmbedOrientation, Field, FieldStyle, Footprint, FootprintOverrides, Height, Heights,
+    LibTextDefaults, LibTextPose, MountType,
 };
 use ticad_model::grid::{Grid, GridKind, GridList, GridObjectType};
 use ticad_model::group::{Generated, Group};
@@ -1536,6 +1536,22 @@ impl Codec for FootprintOverrides {
     }
 }
 
+impl Codec for EmbedOrientation {
+    fn encode(&self, enc: &mut Encoder) {
+        enc.u8(match self {
+            EmbedOrientation::Up => 0,
+            EmbedOrientation::Down => 1,
+        });
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        match dec.u8()? {
+            0 => Ok(EmbedOrientation::Up),
+            1 => Ok(EmbedOrientation::Down),
+            v => Err(CodecError(format!("bad EmbedOrientation tag {v}"))),
+        }
+    }
+}
+
 impl Codec for Footprint {
     fn encode(&self, enc: &mut Encoder) {
         self.lib_id.encode(enc);
@@ -1560,6 +1576,7 @@ impl Codec for Footprint {
         self.fields.encode(enc);
         self.component_class.encode(enc);
         self.heights.encode(enc);
+        self.embed_orientation.encode(enc);
         self.overrides.encode(enc);
         self.sheet_path.encode(enc);
         self.symbol_path.encode(enc);
@@ -1589,6 +1606,7 @@ impl Codec for Footprint {
             fields: Vec::decode(dec)?,
             component_class: Vec::decode(dec)?,
             heights: Heights::decode(dec)?,
+            embed_orientation: Option::decode(dec)?,
             overrides: FootprintOverrides::decode(dec)?,
             sheet_path: String::decode(dec)?,
             symbol_path: String::decode(dec)?,

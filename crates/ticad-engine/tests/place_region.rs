@@ -1,10 +1,12 @@
 use std::path::PathBuf;
 use ticad_core::ops::{BoardPart, FlipAxis};
 use ticad_core::{new_uuid, with_uuid_sequence, Op};
+use ticad_engine::transform::{move_items, MoveTarget};
 use ticad_engine::Engine;
 use ticad_model::board::{Drill, DrillInfo, NetId, Pad, PadKind, PadShape, UnusedLayers};
 use ticad_model::footprint::{
-    Attrs, EmbedOrientation, Footprint, FootprintOverrides, Height, Heights, MountType,
+    Attrs, EmbedOrientation, Field, FieldStyle, Footprint, FootprintOverrides, Height, Heights,
+    MountType,
 };
 use ticad_model::layer::{LayerId, LayerSet};
 use ticad_model::pad::{FabProperty, MaskPaste};
@@ -93,9 +95,18 @@ fn make_smd_fp(reference: &str, pos: Point) -> Footprint {
         description: String::new(),
         keywords: String::new(),
         datasheet: String::new(),
-        fields: Vec::new(),
+        fields: vec![Field {
+            name: "Reference".into(),
+            text: reference.into(),
+            layer: LayerId::F_SILKS,
+            position: Point::ZERO,
+            size: (mm_f64(1.0), mm_f64(1.0)),
+            style: FieldStyle::default(),
+            visible: true,
+        }],
         component_class: Vec::new(),
         heights: Heights::default(),
+        embed_orientation: None,
         overrides: FootprintOverrides::default(),
         sheet_path: String::new(),
         symbol_path: String::new(),
@@ -167,9 +178,18 @@ fn make_th_fp(reference: &str, pos: Point) -> Footprint {
         description: String::new(),
         keywords: String::new(),
         datasheet: String::new(),
-        fields: Vec::new(),
+        fields: vec![Field {
+            name: "Reference".into(),
+            text: reference.into(),
+            layer: LayerId::F_SILKS,
+            position: Point::ZERO,
+            size: (mm_f64(1.0), mm_f64(1.0)),
+            style: FieldStyle::default(),
+            visible: true,
+        }],
         component_class: Vec::new(),
         heights: Heights::default(),
+        embed_orientation: None,
         overrides: FootprintOverrides::default(),
         sheet_path: String::new(),
         symbol_path: String::new(),
@@ -302,7 +322,18 @@ fn req_brd_028_component_moved_to_flex_region_lands_on_that_regions_outer_layer(
 #[test]
 fn req_brd_046_component_embedded_on_inner_layer_in_cavity_with_orientation() {
     let (_dir, path, mut engine) = new_engine_4l("req_brd_046");
-    let mut fp = make_smd_fp("U1", Point::new(mm_f64(20.0), mm_f64(20.0)));
+    let center = Point::new(mm_f64(20.0), mm_f64(20.0));
+    let mut fp = make_smd_fp("U1", center);
+    // Give U1 two off-centre pads so mirroring on `down` is observable.
+    let mut pad2 = fp.pads[0].clone();
+    pad2.number = "2".into();
+    pad2.uuid = new_uuid();
+    fp.pads[0].pos = Point::new(mm_f64(19.0), mm_f64(18.5));
+    fp.pads[0].angle = 15.0;
+    pad2.pos = Point::new(mm_f64(21.0), mm_f64(21.5));
+    pad2.angle = 0.0;
+    fp.pads.push(pad2);
+
     fp.heights.footprint = Some(Height {
         min: 0,
         max: mm_f64(1.0),
@@ -320,25 +351,51 @@ fn req_brd_046_component_embedded_on_inner_layer_in_cavity_with_orientation() {
     engine.save(None).unwrap();
     let before = std::fs::read(&path).unwrap();
 
-    // Embed on In1.Cu facing up.
+    // Embed on In1.Cu facing up: pads keep their positions and top-side mask/paste.
     engine.embed_component("U1", "In1.Cu", "up").unwrap();
     let u1 = engine.board().unwrap().footprint("U1").unwrap();
     assert_eq!(u1.layer, LayerId::inner(1));
     assert_eq!(u1.embed_orientation(), Some(EmbedOrientation::Up));
+    assert_eq!(u1.pads[0].pos, Point::new(mm_f64(19.0), mm_f64(18.5)));
+    assert_eq!(u1.pads[0].angle, 15.0);
+    assert_eq!(u1.pads[1].pos, Point::new(mm_f64(21.0), mm_f64(21.5)));
     for p in &u1.pads {
         assert_eq!(p.layers.copper(), LayerSet::single(LayerId::inner(1)));
         assert!(p.layers.contains(LayerId::F_MASK));
     }
 
-    // Embed on In2.Cu facing down.
+    // Save and reopen: `ticad:embed` = "up" survives, and no bare `embed_up` attr token is written.
+    engine.save(None).unwrap();
+    let saved_up = std::fs::read_to_string(&path).unwrap();
+    assert!(saved_up.contains(r#"(property "ticad:embed" "up""#), "missing ticad:embed up in:\n{saved_up}");
+    assert!(!saved_up.contains("embed_up"), "unexpected bare embed_up attr token");
+    let mut reopened = Engine::new();
+    reopened.open(&path).unwrap();
+    assert_eq!(reopened.board().unwrap().footprint("U1").unwrap().embed_orientation(), Some(EmbedOrientation::Up));
+
+    // Embed on In2.Cu facing down: pads and angles are mirrored across the footprint centre.
     engine.embed_component("U1", "In2.Cu", "down").unwrap();
     let u1 = engine.board().unwrap().footprint("U1").unwrap();
     assert_eq!(u1.layer, LayerId::inner(2));
     assert_eq!(u1.embed_orientation(), Some(EmbedOrientation::Down));
+    assert_eq!(u1.pads[0].pos, Point::new(mm_f64(19.0), mm_f64(21.5)));
+    assert_eq!(u1.pads[0].angle, -15.0);
+    assert_eq!(u1.pads[1].pos, Point::new(mm_f64(21.0), mm_f64(18.5)));
     for p in &u1.pads {
         assert_eq!(p.layers.copper(), LayerSet::single(LayerId::inner(2)));
         assert!(p.layers.contains(LayerId::B_MASK));
     }
+
+    // Save and reopen: `ticad:embed` = "down" survives, and no bare `embed_down` attr token is written.
+    engine.save(None).unwrap();
+    let saved_down = std::fs::read_to_string(&path).unwrap();
+    assert!(saved_down.contains(r#"(property "ticad:embed" "down""#), "missing ticad:embed down in:\n{saved_down}");
+    assert!(!saved_down.contains("embed_down"), "unexpected bare embed_down attr token");
+    let mut reopened = Engine::new();
+    reopened.open(&path).unwrap();
+    let u1_rt = reopened.board().unwrap().footprint("U1").unwrap();
+    assert_eq!(u1_rt.embed_orientation(), Some(EmbedOrientation::Down));
+    assert_eq!(u1_rt.pads[0].pos, Point::new(mm_f64(19.0), mm_f64(21.5)));
 
     // Undo both embeds and check restoration.
     engine.undo().unwrap();
@@ -346,8 +403,37 @@ fn req_brd_046_component_embedded_on_inner_layer_in_cavity_with_orientation() {
     let u1 = engine.board().unwrap().footprint("U1").unwrap();
     assert_eq!(u1.layer, LayerId::F_CU);
     assert_eq!(u1.embed_orientation(), None);
+    assert_eq!(u1.pads[0].pos, Point::new(mm_f64(19.0), mm_f64(18.5)));
     engine.save(None).unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn edit_move_across_rigid_and_flex_remaps_layers() {
+    let (_dir, _path, mut engine) = rigid_flex_board("edit_move_region");
+    let u1_uuid = engine.board().unwrap().footprint("U1").unwrap().uuid.clone();
+    let ops = move_items(
+        &engine.snapshot().unwrap(),
+        std::slice::from_ref(&u1_uuid),
+        MoveTarget::Relative(Point::new(mm_f64(50.0), 0)),
+    )
+    .unwrap();
+    engine.apply(ops).unwrap();
+    let b = engine.board().unwrap();
+    let u1 = b.footprint("U1").unwrap();
+    assert_eq!(u1.layer, LayerId::inner(1));
+    for p in &u1.pads {
+        assert_eq!(p.layers.copper(), LayerSet::single(LayerId::inner(1)));
+    }
+    let ops = move_items(
+        &engine.snapshot().unwrap(),
+        &[u1_uuid],
+        MoveTarget::Relative(Point::new(mm_f64(-50.0), 0)),
+    )
+    .unwrap();
+    engine.apply(ops).unwrap();
+    let b = engine.board().unwrap();
+    assert_eq!(b.footprint("U1").unwrap().layer, LayerId::F_CU);
 }
 
 #[test]

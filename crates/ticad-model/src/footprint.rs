@@ -11,6 +11,8 @@ use ticad_sexpr::Sexpr;
 
 /// Extension property (footprint node) holding the component heights.
 pub const HEIGHTS_KEY: &str = "heights";
+/// Extension property (footprint node) holding the embedded component orientation (`up` or `down`).
+pub const EMBED_KEY: &str = "embed";
 /// Extension property (board node) holding recorded library text poses per footprint UUID.
 pub const LIB_TEXTS_KEY: &str = "lib_texts";
 /// Sampling error for arcs in an outline, in nm (1 um).
@@ -160,6 +162,8 @@ pub struct Footprint {
     pub component_class: Vec<String>,
     /// Component heights (`ticad:heights` extension property), see `read_heights`.
     pub heights: Heights,
+    /// Embedded component orientation (`ticad:embed` extension property), see `read_embed`.
+    pub embed_orientation: Option<EmbedOrientation>,
     /// Footprint-level clearance, mask, paste and zone connection overrides (REQ_LIB_053).
     pub overrides: FootprintOverrides,
     /// Hierarchical sheet path the footprint belongs to, as KiCad 8 and later write it in the
@@ -195,29 +199,15 @@ impl EmbedOrientation {
     }
 }
 
-const ATTR_EMBED_UP: &str = "embed_up";
-const ATTR_EMBED_DOWN: &str = "embed_down";
-
 impl Footprint {
     /// Embedded component orientation when placed inside an internal-layer cavity.
     pub fn embed_orientation(&self) -> Option<EmbedOrientation> {
-        if self.attrs.unknown.iter().any(|w| w == ATTR_EMBED_UP) {
-            Some(EmbedOrientation::Up)
-        } else if self.attrs.unknown.iter().any(|w| w == ATTR_EMBED_DOWN) {
-            Some(EmbedOrientation::Down)
-        } else {
-            None
-        }
+        self.embed_orientation
     }
 
-    /// Set or clear the embedded component orientation in footprint attributes.
+    /// Set or clear the embedded component orientation.
     pub fn set_embed_orientation(&mut self, orientation: Option<EmbedOrientation>) {
-        self.attrs.unknown.retain(|w| w != ATTR_EMBED_UP && w != ATTR_EMBED_DOWN);
-        match orientation {
-            Some(EmbedOrientation::Up) => self.attrs.unknown.push(ATTR_EMBED_UP.to_owned()),
-            Some(EmbedOrientation::Down) => self.attrs.unknown.push(ATTR_EMBED_DOWN.to_owned()),
-            None => {}
-        }
+        self.embed_orientation = orientation;
     }
     /// The courtyard outline on `side` (`F_CRTYD` or `B_CRTYD`): the courtyard graphics on that
     /// layer joined into closed rings. Rectangles, circles and polygons are rings already;
@@ -493,6 +483,22 @@ pub fn write_heights(e: &mut Sexpr, f: &Footprint) -> Result<(), ExtError> {
         m.insert("regions".to_owned(), Value::Map(f.heights.regions.iter().map(|(k, h)| (k.clone(), height_value(h))).collect()));
     }
     ext::set_value(e, HEIGHTS_KEY, &Value::Map(m))
+}
+
+/// Read the `ticad:embed` property of footprint node `e` into `f`.
+pub fn read_embed(e: &Sexpr, f: &mut Footprint) {
+    f.embed_orientation = ext::get(e, EMBED_KEY).as_deref().and_then(EmbedOrientation::parse);
+}
+
+/// Write the embedded orientation of `f` into its footprint node `e`; the property is removed when unset.
+pub fn write_embed(e: &mut Sexpr, f: &Footprint) -> Result<(), ExtError> {
+    match f.embed_orientation {
+        Some(o) => ext::set(e, EMBED_KEY, o.as_str()),
+        None => {
+            ext::remove(e, EMBED_KEY);
+            Ok(())
+        }
+    }
 }
 
 /// The footprint-level override nodes, in KiCad's spelling.
