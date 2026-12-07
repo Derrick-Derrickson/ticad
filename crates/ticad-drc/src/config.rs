@@ -134,6 +134,16 @@ pub fn severity_str(s: Severity) -> &'static str {
     }
 }
 
+/// Returns whether `kind` is suppressed by `b.rules.ignored` or `rule_severities[kind] == "ignore"`.
+pub fn is_ignored(b: &Board, kind: &str) -> bool {
+    b.rules.ignored.iter().any(|k| k == kind)
+        || b.rules
+            .rule_severities
+            .get(kind)
+            .and_then(|s| parse_severity(s))
+            == Some(Severity::Ignore)
+}
+
 /// Stamps configured severity onto `v` and returns `false` if the violation is ignored.
 pub fn apply_severity(b: &Board, v: &mut Violation) -> bool {
     if b.rules.ignored.iter().any(|k| k == v.kind) || v.severity == Severity::Ignore {
