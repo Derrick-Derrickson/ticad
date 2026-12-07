@@ -3,6 +3,7 @@
 //! Each generator delegates directly to the stage 1 writers so output bytes and file ordering
 //! remain byte-for-byte identical.
 
+pub use crate::bom::BomGenerator;
 pub use crate::gerber::GerberGenerator;
 pub use crate::placement::{PlacementGenerator, PositionGenerator};
 use crate::framework::{Generator, OutputSink, Registry, Schema, SettingKind, Settings, Snapshot};
@@ -99,30 +100,4 @@ pub(crate) fn run_template_output(
     let (file, text) = render_output_with_settings(snapshot, settings, &spec)?;
     sink.push_text(file, text);
     Ok(())
-}
-
-/// Template-driven BOM CSV generator.
-pub struct BomGenerator;
-
-impl Generator for BomGenerator {
-    fn id(&self) -> &'static str {
-        "bom"
-    }
-
-    fn settings(&self) -> Schema {
-        template_schema().field(
-            "origin",
-            SettingKind::Text,
-            "Coordinate origin: absolute (default), user, placement, or aux",
-        )
-    }
-
-    fn generate(
-        &self,
-        snapshot: &Snapshot,
-        settings: &Settings,
-        sink: &mut OutputSink,
-    ) -> Result<(), String> {
-        run_template_output(snapshot, settings, "bom", sink)
-    }
 }
