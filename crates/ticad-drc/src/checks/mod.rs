@@ -11,6 +11,7 @@ pub mod holes;
 pub mod legacy;
 pub mod library;
 pub mod pour;
+pub mod routing_layers;
 pub mod silk;
 pub mod track_geometry;
 pub mod validity;
@@ -32,6 +33,7 @@ pub fn register(reg: &mut Registry) {
     legacy::register(reg);
     library::register(reg);
     pour::register(reg);
+    routing_layers::register(reg);
     silk::register(reg);
     track_geometry::register(reg);
     validity::register(reg);

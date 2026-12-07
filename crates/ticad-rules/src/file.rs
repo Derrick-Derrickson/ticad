@@ -162,7 +162,19 @@ pub(crate) fn parse_file(src: &str) -> (Vec<Rule>, Layout, Vec<String>) {
                         None => {
                             if let Some(atom) = x.as_str() {
                                 if kind == RuleKind::ZoneConnection
-                                    || matches!(&kind, RuleKind::Other(k) if k == "assertion")
+                                    || matches!(
+                                        &kind,
+                                        RuleKind::Other(k)
+                                            if matches!(
+                                                k.as_str(),
+                                                "assertion"
+                                                    | "disallow"
+                                                    | "via_in_pad"
+                                                    | "vias_under_smd"
+                                                    | "routing_layers"
+                                                    | "permitted_layers"
+                                            )
+                                    )
                                 {
                                     choices.push(atom.to_owned());
                                 } else if matches!(kind, RuleKind::ThermalSpokeCount | RuleKind::ThermalSpokeAngle) {
@@ -499,6 +511,8 @@ fn block(r: &Rule, sel: &LayerSel, cons: &[(&RuleKind, &MinOptMax, &Vec<String>)
                 s += &format!(" {}", choices[0]);
             } else if matches!(&**kind, RuleKind::Other(k) if k == "assertion") && choices.len() == 1 {
                 s += &format!(" {}", quote(&choices[0]));
+            } else if matches!(&**kind, RuleKind::Other(k) if k == "disallow") {
+                s += &format!(" {}", choices.join(" "));
             } else {
                 s += &format!(" (allowed {})", choices.join(" "));
             }
