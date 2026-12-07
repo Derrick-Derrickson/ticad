@@ -315,7 +315,7 @@ mod tests {
     (uuid "00000000-0000-0000-0000-000000000201")
     (at 30 30)
     (attr board_only exclude_from_pos_files exclude_from_bom)
-    (property "Reference" "H1" (at 0 -2 0) (layer "F.SilkS") (uuid "00000000-0000-0000-0000-000000000202"))
+    (property "Reference" "H1" (at 0 -4 0) (layer "F.SilkS") (uuid "00000000-0000-0000-0000-000000000202"))
     (property "Value" "MountingHole" (at 0 2 0) (layer "F.Fab") (uuid "00000000-0000-0000-0000-000000000203"))
     (pad "1" np_thru_hole circle (at 0 0) (size 3.2 3.2) (drill 3.2) (layers "*.Cu" "*.Mask") (uuid "00000000-0000-0000-0000-000000000204"))
   )
@@ -367,6 +367,7 @@ mod tests {
         assert_eq!(info[0].severity, Severity::Warning);
     }
 
+    // req: REQ_RUL_112
     #[test]
     fn compute_parity_detects_missing_extra_duplicate_net_and_attribute_mismatches() {
         let dir = TempDir::new("ticad-parity-diff");
@@ -423,6 +424,122 @@ mod tests {
         assert!(diff.duplicate_components.iter().any(|d| d.reference == "R1"), "{diff:?}");
         assert!(diff.pad_net_mismatches.iter().any(|p| p.reference == "R1" && p.pad == "1"), "{diff:?}");
         assert!(diff.attribute_mismatches.iter().any(|a| a.reference == "R1" && a.attribute == "Value"), "{diff:?}");
+    }
+
+    #[test]
+    fn engine_drc_surfaces_no_netlist_notice_and_corrupt_netlist_error() {
+        let dir = TempDir::new("ticad-parity-engine-notice");
+        let pcb = dir.0.join("board.kicad_pcb");
+        std::fs::write(&pcb, BOARD_PCB).unwrap();
+        let mut eng = Engine::new();
+        eng.open(&pcb).unwrap();
+
+        let report = eng.drc(None, 50).unwrap();
+        assert!(report.starts_with("DRC 0 violations"), "unexpected report: {report}");
+        assert_eq!(report.matches("no netlist imported").count(), 1, "expected once-only notice in report: {report}");
+
+        let reply = eng.drc_reply(None, 50);
+        assert!(!reply.is_error, "{}", reply.text);
+        assert!(reply.text.starts_with("DRC 0 violations"), "{}", reply.text);
+        assert!(
+            reply.warning.as_deref().unwrap_or("").contains("no netlist imported"),
+            "expected no-netlist notice in reply.warning: {:?}",
+            reply.warning
+        );
+
+        let proj = Project::open_lenient(&pcb).unwrap();
+        proj.save_last_netlist("(not a valid netlist").unwrap();
+        let err_report = eng.drc(None, 50).unwrap();
+        assert!(
+            err_report.contains("failed to check stored netlist"),
+            "expected stored netlist error in report: {err_report}"
+        );
+        assert!(
+            !err_report.contains("no netlist imported"),
+            "corrupt netlist must not look like no netlist: {err_report}"
+        );
+        let err_reply = eng.drc_reply(None, 50);
+        assert!(
+            err_reply.warning.as_deref().unwrap_or("").contains("failed to check stored netlist"),
+            "expected stored netlist error in reply.warning: {:?}",
+            err_reply.warning
+        );
+    }
+
+    // req: REQ_RUL_112, REQ_BRD_212
+    #[test]
+    fn req_rul_112_req_brd_212_engine_drc_with_stored_netlist_reports_mismatches_and_clean_when_matching() {
+        let dir = TempDir::new("ticad-parity-engine-e2e");
+        let pcb = dir.0.join("board.kicad_pcb");
+        let pcb_with_extra = format!(
+            "{}\n{}\n",
+            BOARD_PCB.trim_end().trim_end_matches(')'),
+            r#"  (footprint "TestLib:C_0603"
+    (layer "F.Cu")
+    (uuid "00000000-0000-0000-0000-000000000401")
+    (at 50 10)
+    (property "Reference" "C9" (at 0 -1.5 0) (layer "F.SilkS") (uuid "00000000-0000-0000-0000-000000000402"))
+    (property "Value" "100n" (at 0 1.5 0) (layer "F.Fab") (uuid "00000000-0000-0000-0000-000000000403"))
+    (pad "1" smd rect (at -0.8 0) (size 0.9 0.95) (layers "F.Cu" "F.Paste" "F.Mask") (uuid "00000000-0000-0000-0000-000000000404"))
+  )
+)"#
+        );
+        std::fs::write(&pcb, pcb_with_extra).unwrap();
+        let proj = Project::open_lenient(&pcb).unwrap();
+        let nl_mismatch = r#"(export (version "E")
+  (components
+    (comp (ref "R1") (value "4k7") (footprint "TestLib:R_0603"))
+    (comp (ref "U1") (value "LM358") (footprint "Package_SO:SOIC-8"))
+  )
+  (nets
+    (net (code "1") (name "GND") (node (ref "R1") (pin "1")))
+    (net (code "2") (name "VCC") (node (ref "R1") (pin "2")))
+  )
+)
+"#;
+        proj.save_last_netlist(nl_mismatch).unwrap();
+
+        let mut eng = Engine::new();
+        eng.open(&pcb).unwrap();
+        let report = eng.drc(None, 100).unwrap();
+        for kind in [
+            "missing_footprint",
+            "extra_footprint",
+            "net_conflict",
+            "schematic_parity",
+            "footprint_net",
+        ] {
+            assert!(report.contains(kind), "expected {kind} in engine DRC report:\n{report}");
+        }
+
+        // Clean matching board (with an MP1 shield pad that has no net, which must be exempted).
+        let dir_clean = TempDir::new("ticad-parity-engine-clean");
+        let pcb_clean = dir_clean.0.join("board.kicad_pcb");
+        let board_with_mp = BOARD_PCB.replace(
+            r#"(pad "2" smd rect (at 0.8 0) (size 0.9 0.95) (layers "F.Cu" "F.Paste" "F.Mask") (net 2 "GND") (uuid "00000000-0000-0000-0000-000000000105"))"#,
+            "(pad \"2\" smd rect (at 0.8 0) (size 0.9 0.95) (layers \"F.Cu\" \"F.Paste\" \"F.Mask\") (net 2 \"GND\") (uuid \"00000000-0000-0000-0000-000000000105\"))\n    (pad \"MP1\" smd rect (at 0 1.2) (size 0.5 0.5) (layers \"F.Cu\" \"F.Paste\" \"F.Mask\") (uuid \"00000000-0000-0000-0000-000000000106\"))",
+        );
+        std::fs::write(&pcb_clean, board_with_mp).unwrap();
+        let proj_clean = Project::open_lenient(&pcb_clean).unwrap();
+        proj_clean.save_last_netlist(MATCHING_NETLIST).unwrap();
+
+        let mut eng_clean = Engine::new();
+        eng_clean.open(&pcb_clean).unwrap();
+        let clean_report = eng_clean.drc(None, 100).unwrap();
+        assert!(clean_report.starts_with("DRC 0 violations"), "expected clean DRC:\n{clean_report}");
+        assert!(!clean_report.contains("no netlist imported"), "{clean_report}");
+        for kind in [
+            "missing_footprint",
+            "extra_footprint",
+            "duplicate_footprint",
+            "net_conflict",
+            "schematic_parity",
+            "footprint_net",
+        ] {
+            assert!(!clean_report.contains(kind), "unexpected {kind} in clean DRC:\n{clean_report}");
+        }
+        let clean_reply = eng_clean.drc_reply(None, 100);
+        assert_eq!(clean_reply.warning, None, "expected no warning on clean matching board");
     }
 }
 

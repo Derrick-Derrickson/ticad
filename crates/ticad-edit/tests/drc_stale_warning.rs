@@ -39,7 +39,7 @@ fn run(dir: &std::path::Path) {
 
     let fresh = drc(&mut e);
     assert!(!fresh.is_error, "{}", fresh.text);
-    assert_eq!(fresh.warning, None, "no warning on a fresh board");
+    assert!(!fresh.warning.as_deref().unwrap_or("").contains("zone.fill_stale"), "no stale-fill warning on a fresh board: {:?}", fresh.warning);
     assert_eq!(body(&fresh.text), body(&e.drc(None, 30).unwrap()), "the reply text is the engine report, unchanged");
 
     // A track across the middle of a zone marks that zone's fill stale.
@@ -60,5 +60,6 @@ fn run(dir: &std::path::Path) {
     assert!(!reply.text.starts_with("warning:"), "the report text stays frozen: {}", reply.text);
     assert_eq!(body(&reply.text), body(&e.drc(None, 30).unwrap()), "the reply text is the engine report, unchanged");
     e.fill_stale_zones().unwrap();
-    assert_eq!(drc(&mut e).warning, None, "no warning once the fills are refilled");
+    let after = drc(&mut e);
+    assert!(!after.warning.as_deref().unwrap_or("").contains("zone.fill_stale"), "no stale-fill warning once the fills are refilled: {:?}", after.warning);
 }

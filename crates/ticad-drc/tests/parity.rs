@@ -166,3 +166,21 @@ fn no_netlist_imported_reports_once_as_information() {
     assert_eq!(info[0].severity, Severity::Warning);
     assert!(info[0].rule.contains("no netlist"), "got: {}", info[0].rule);
 }
+
+#[test]
+fn footprint_net_exempts_mounting_shield_mp_pads() {
+    let mut b = sample_board();
+    b.footprints[0].pads[1].net = b.footprints[1].pads[1].net;
+    let mut mp = b.footprints[0].pads[1].clone();
+    mp.number = "MP1".into();
+    mp.net = ticad_model::NetId(0);
+    mp.uuid = "00000000-0000-0000-0000-000000000106".into();
+    b.footprints[0].pads.push(mp);
+
+    let idx = CopperIndex::build(&b);
+    let parity = NetlistParity::Compared(NetlistDiff::default());
+    let opts = DrcOptions { mode: DrcMode::Batch, ..Default::default() };
+    let v = Registry::default_checks().run(&Ctx::new(&b, &idx, &opts).with_parity(Some(&parity)), None);
+    let fp_net: Vec<_> = v.iter().filter(|x| x.kind == "footprint_net").collect();
+    assert!(fp_net.is_empty(), "MP1 pad should be exempted: {fp_net:?}");
+}

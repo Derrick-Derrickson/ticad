@@ -319,7 +319,7 @@ pub(crate) fn footprint_net_in(
                 let item = vec![ItemRef::Pad { fp: fp_idx as u32, pad: pad_idx as u32 }];
                 if board_net.is_empty() {
                     let is_nc = diff.is_some_and(|d| d.no_connect_pads.contains(&(fp_idx, pad_idx)));
-                    if !is_nc {
+                    if !is_nc && !pad.number.starts_with("MP") {
                         let rule = format!("pad {}.{} has no net", fp.reference, pad.number);
                         out.push(Violation::new(b, "footprint_net", rule, item, pad.pos, None, None, None));
                     }

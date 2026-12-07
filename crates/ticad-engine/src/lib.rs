@@ -2190,10 +2190,16 @@ impl Engine {
         Ok(Some(format!("warning: {zones} zone fill(s) out of date: {}; run zone.fill_stale or zone.fill_all", names.join(", "))))
     }
 
-    /// A DRC report as a reply, with the stale-fill warning beside the frozen text.
-    fn drc_text_reply(&mut self, text: String) -> Reply {
+    /// A DRC report as a reply, with the stale-fill warning and parity notice beside the frozen text.
+    fn drc_text_reply(&mut self, text: String, parity_notice: Option<&str>) -> Reply {
         let mut r = Reply::text(text);
-        r.warning = self.drc_warning().ok().flatten();
+        let stale = self.drc_warning().ok().flatten();
+        r.warning = match (stale, parity_notice) {
+            (Some(w), Some(p)) => Some(format!("{w}\n{p}")),
+            (Some(w), None) => Some(w),
+            (None, Some(p)) => Some(p.to_owned()),
+            (None, None) => None,
+        };
         r
     }
 
@@ -2206,21 +2212,29 @@ impl Engine {
             let t = std::time::Instant::now();
             let on = self.s()?.latest();
             let handle = match self.check_begin(&snap, region, true)? {
-                CheckStart::Ready(out, note) => { let s = self.drc_report(&snap, region, limit, out, note, t.elapsed())?; return Ok(Some(self.drc_text_reply(s))); }
+                CheckStart::Ready(out, note) => {
+                    let notice = out.parity_notice.clone();
+                    let s = self.drc_report(&snap, region, limit, out, note, t.elapsed())?;
+                    return Ok(Some(self.drc_text_reply(s, notice.as_deref())));
+                }
                 CheckStart::Running(h) => h,
             };
             if !self.defer_ok {
                 let (out, note) = self.check_end(region, handle.recv())?;
+                let notice = out.parity_notice.clone();
                 let s = self.drc_report(&snap, region, limit, out, note, t.elapsed())?;
-                return Ok(Some(self.drc_text_reply(s)));
+                return Ok(Some(self.drc_text_reply(s, notice.as_deref())));
             }
             let finish = move |e: &mut Engine, r: DrcJobResult| -> Reply {
                 let same_board = e.s().is_ok_and(|s| Arc::ptr_eq(&s.latest(), &on));
                 if !same_board {
                     return Reply::error("the board was replaced while the DRC check ran");
                 }
-                match e.check_end(region, r).and_then(|(out, note)| e.drc_report(&snap, region, limit, out, note, t.elapsed())) {
-                    Ok(s) => e.drc_text_reply(s),
+                match e.check_end(region, r).and_then(|(out, note)| {
+                    let notice = out.parity_notice.clone();
+                    e.drc_report(&snap, region, limit, out, note, t.elapsed()).map(|s| (s, notice))
+                }) {
+                    Ok((s, notice)) => e.drc_text_reply(s, notice.as_deref()),
                     Err(x) => Reply::error(x.0),
                 }
             };
@@ -2265,7 +2279,10 @@ impl Engine {
     /// names the revision it checked when the board has moved on since.
     pub fn drc_at(&mut self, snap: &Arc<ticad_core::Snapshot>, region: Option<Rect>, limit: usize) -> R<String> {
         let t = std::time::Instant::now();
-        let (out, note) = self.check_snapshot(snap, region, true)?;
+        let (out, mut note) = self.check_snapshot(snap, region, true)?;
+        if let Some(notice) = &out.parity_notice {
+            note = format!("{note} | {notice}");
+        }
         self.drc_report(snap, region, limit, out, note, t.elapsed())
     }
 
@@ -2375,7 +2392,12 @@ impl Engine {
             _ => None,
         };
         // A GPU copper search is not reused: its note depends on the device.
-        if incremental && !gpu_mode && same_enables && !pipeline::drc::needs_library(&snap.board, region) {
+        if incremental
+            && !gpu_mode
+            && same_enables
+            && !pipeline::drc::needs_library(&snap.board, region)
+            && !pipeline::drc::needs_parity(&snap.board)
+        {
             // The same note an incremental run from the cache would give (the reply is frozen).
             let note = from
                 .as_ref()

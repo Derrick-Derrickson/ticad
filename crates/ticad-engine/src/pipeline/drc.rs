@@ -87,12 +87,15 @@ pub(crate) struct DrcOut {
     pub(crate) all: Vec<Found>,
     /// Library comparison results when computed on the worker.
     pub(crate) library: Option<ticad_drc::checks::library::LibraryComparison>,
+    /// Informational or error notice from netlist parity (e.g. no netlist imported, or corrupt
+    /// stored netlist), surfaced once in the DRC reply without inflating violation counts.
+    pub(crate) parity_notice: Option<String>,
 }
 
 #[cfg(test)]
 impl DrcOut {
     pub(crate) fn for_test(rev: u64, all: Vec<Found>) -> Self {
-        Self { rev, epoch: 0, mode: ticad_drc::DrcMode::Batch, local: Vec::new(), all, library: None }
+        Self { rev, epoch: 0, mode: ticad_drc::DrcMode::Batch, local: Vec::new(), all, library: None, parity_notice: None }
     }
 }
 
@@ -304,7 +307,7 @@ pub(crate) fn finish(
     all.extend(global_checks(b, idx, conn, mode, region, library, parity).into_iter().map(|v| Found::new(b, bbox, v)));
     sort_stable(&mut local);
     sort_stable(&mut all);
-    Some(DrcOut { rev, epoch, mode, local, all, library: library.cloned() })
+    Some(DrcOut { rev, epoch, mode, local, all, library: library.cloned(), parity_notice: None })
 }
 
 /// The stable listing order: by [`Found::key`], then by position.
@@ -440,7 +443,7 @@ pub(crate) fn needs_library(b: &Board, region: Option<Rect>) -> bool {
             && !ticad_drc::config::is_ignored(b, "lib_footprint_issues"))
 }
 
-fn needs_parity(b: &Board) -> bool {
+pub(crate) fn needs_parity(b: &Board) -> bool {
     let mode = ticad_drc::DrcMode::Batch;
     let cfg = ticad_drc::DrcConfig::from_board(b);
     cfg.is_enabled("schematic_parity", mode) || cfg.is_enabled("footprint_net", mode)
@@ -501,11 +504,22 @@ impl Check {
             let libs = crate::structure::FootprintLibs::new(&[], self.board_path.as_deref());
             crate::library_compare::compare_board(b, &libs)
         });
-        let parity = needs_parity(b)
-            .then(|| crate::eco::parity::for_board_path(snap, self.board_path.as_deref()).ok())
-            .flatten()
-            .filter(|p| !matches!(p, ticad_drc::checks::parity::NetlistParity::NoNetlist));
-        let out = Arc::new(finish(
+        let (parity, parity_notice) = if needs_parity(b) {
+            match crate::eco::parity::for_board_path(snap, self.board_path.as_deref()) {
+                Ok(ticad_drc::checks::parity::NetlistParity::Compared(diff)) => {
+                    (Some(ticad_drc::checks::parity::NetlistParity::Compared(diff)), None)
+                }
+                Ok(ticad_drc::checks::parity::NetlistParity::NoNetlist) => {
+                    (None, Some("info: schematic_parity: no netlist imported".to_owned()))
+                }
+                Err(e) => {
+                    (None, Some(format!("warning: schematic_parity: failed to check stored netlist: {e}")))
+                }
+            }
+        } else {
+            (None, None)
+        };
+        let mut out = finish(
             b,
             idx,
             &conn,
@@ -518,8 +532,9 @@ impl Check {
             parity.as_ref(),
             local,
             stop,
-        )?);
-        Some((out, note))
+        )?;
+        out.parity_notice = parity_notice;
+        Some((Arc::new(out), note))
     }
 }
 
