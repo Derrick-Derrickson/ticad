@@ -2277,7 +2277,7 @@ impl Engine {
     }
 
     /// The reply text of a check of `snap` that found `out` in `dt`.
-    fn drc_report(&mut self, snap: &Arc<ticad_core::Snapshot>, _region: Option<Rect>, limit: usize, out: Arc<pipeline::drc::DrcOut>, note: String, dt: std::time::Duration) -> R<String> {
+    fn drc_report(&mut self, snap: &Arc<ticad_core::Snapshot>, region: Option<Rect>, limit: usize, out: Arc<pipeline::drc::DrcOut>, note: String, dt: std::time::Duration) -> R<String> {
         let prof = std::env::var_os("TICAD_PROF_DRC").is_some();
         if prof {
             eprintln!("drc: check {dt:?}");
@@ -2300,7 +2300,17 @@ impl Engine {
         // A check of an older snapshot says which revision it checked.
         let cur = self.s()?.rev();
         let moved = if cur != snap.rev { format!(" (for revision {}; the board is at revision {cur} now)", snap.rev) } else { String::new() };
-        let mut o = format!("DRC {} violations in {:.0?}{moved}: {:?}{split}{note}\n", v.len(), dt, counts);
+        // Footprints whose library cannot be found (KiCad's lib_footprint_issues), listed apart:
+        // the result depends on this machine's library tables.
+        let lib_note = if region.is_none()
+            && ticad_drc::DrcConfig::from_board(&snap.board)
+                .is_enabled("lib_footprint_issues", ticad_drc::DrcMode::Batch)
+        {
+            self.library_issues()
+        } else {
+            String::new()
+        };
+        let mut o = format!("DRC {} violations in {:.0?}{moved}: {:?}{split}{note}\n{lib_note}", v.len(), dt, counts);
         let cur_custom_rule_severities = if v.iter().any(|x| x.severity == ticad_drc::Severity::Warning && !x.rule.is_empty()) {
             parse_custom_rule_severities(&snap.board.custom_rules)
         } else {

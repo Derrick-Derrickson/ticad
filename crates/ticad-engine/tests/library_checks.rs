@@ -135,10 +135,14 @@ fn req_rul_114_footprint_whose_library_source_is_missing_flagged() {
     eng.open(&pcb).unwrap();
     let report = eng.drc(None, 50).unwrap();
     assert!(
-        report.contains("\"lib_footprint_issues\": 1"),
-        "expected 1 lib_footprint_issues in batch DRC report:\n{report}"
+        report.starts_with("DRC 0 violations"),
+        "missing library footprint must stay out of violation count:\n{report}"
     );
-    assert!(report.contains("U1"), "expected U1 flagged:\n{report}");
+    assert!(
+        report.contains("lib_footprint_issues: 1 footprint(s) whose library footprint is not found"),
+        "expected grouped lib_footprint_issues summary in batch DRC report:\n{report}"
+    );
+    assert!(report.contains("TestLib:MissingPart: U1"), "expected U1 flagged:\n{report}");
 }
 
 fn serialize_footprint(

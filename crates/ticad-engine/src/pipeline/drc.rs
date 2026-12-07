@@ -377,7 +377,7 @@ fn global_checks(
         let drc_ctx = ticad_drc::check::Ctx::new(b, idx, &opts).with_library(Some(cmp));
         let reg = ticad_drc::check::Registry::default_checks();
         for check in reg.checks() {
-            if matches!(check.id(), "lib_footprint_mismatch" | "lib_footprint_issues")
+            if check.id() == "lib_footprint_mismatch"
                 && cfg.is_enabled(check.id(), mode)
                 && check.enabled(&drc_ctx)
             {
@@ -465,12 +465,10 @@ impl Check {
             note = format!(" | gpu differential: {} cpu-only, {} gpu-only", cpu.difference(&g).count(), g.difference(&cpu).count());
         }
         let cfg = ticad_drc::DrcConfig::from_board(b);
-        let lib_cmp = (cfg.is_enabled("lib_footprint_mismatch", mode)
-            || cfg.is_enabled("lib_footprint_issues", mode))
-            .then(|| {
-                let libs = crate::structure::FootprintLibs::new(&[], self.board_path.as_deref());
-                crate::library_compare::compare_board(b, &libs)
-            });
+        let lib_cmp = cfg.is_enabled("lib_footprint_mismatch", mode).then(|| {
+            let libs = crate::structure::FootprintLibs::new(&[], self.board_path.as_deref());
+            crate::library_compare::compare_board(b, &libs)
+        });
         let out = Arc::new(finish(
             b,
             idx,
