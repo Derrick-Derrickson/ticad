@@ -45,7 +45,7 @@ impl Generator for BomGenerator {
         sink: &mut OutputSink,
     ) -> Result<(), String> {
         let spec = spec_from_settings(settings)?;
-        let (table, first_refs) = build_rows_with_refs(snapshot, settings, &spec, true)?;
+        let (table, first_refs) = build_rows_with_refs(snapshot, settings, &spec)?;
         let text = write_csv_with_context(&table, &spec.separator, spec.quote, &first_refs)?;
         sink.push_text(table.file, text);
         Ok(())
@@ -64,7 +64,7 @@ fn spec_from_settings(settings: &Settings) -> Result<OutputSpec, String> {
 /// `settings`.
 pub fn build_rows(snapshot: &Snapshot, settings: &Settings) -> Result<BomTable, String> {
     let spec = spec_from_settings(settings)?;
-    let (table, _) = build_rows_with_refs(snapshot, settings, &spec, true)?;
+    let (table, _) = build_rows_with_refs(snapshot, settings, &spec)?;
     Ok(table)
 }
 
@@ -72,10 +72,9 @@ fn build_rows_with_refs(
     snapshot: &Snapshot,
     settings: &Settings,
     spec: &OutputSpec,
-    omit_exclude_from_bom: bool,
 ) -> Result<(BomTable, Vec<String>), String> {
     let view = components_for_output(snapshot, settings)?;
-    build_rows_from_components(&snapshot.name, &view, spec, omit_exclude_from_bom)
+    build_rows_from_components(&snapshot.name, &view, spec)
 }
 
 pub(crate) fn render_bom_csv_from_components(
@@ -83,7 +82,7 @@ pub(crate) fn render_bom_csv_from_components(
     view: &[OutputComponent],
     spec: &OutputSpec,
 ) -> Result<(String, String), String> {
-    let (table, first_refs) = build_rows_from_components(board_name, view, spec, false)?;
+    let (table, first_refs) = build_rows_from_components(board_name, view, spec)?;
     let text = write_csv_with_context(&table, &spec.separator, spec.quote, &first_refs)?;
     Ok((table.file, text))
 }
@@ -92,7 +91,6 @@ pub(crate) fn build_rows_from_components(
     board_name: &str,
     view: &[OutputComponent],
     spec: &OutputSpec,
-    omit_exclude_from_bom: bool,
 ) -> Result<(BomTable, Vec<String>), String> {
     let cols: Vec<(String, Vec<Seg>)> = spec
         .columns
@@ -150,7 +148,7 @@ pub(crate) fn build_rows_from_components(
 
     let parts: Vec<&Footprint> = view
         .iter()
-        .filter(|c| !(omit_exclude_from_bom && c.exclude_from_bom))
+        .filter(|c| !c.exclude_from_bom)
         .map(|c| &c.footprint)
         .filter(|f| !f.reference.is_empty() && !f.reference.starts_with('#'))
         .filter(|f| !spec.skip.iter().any(|a| f.has_attr(a)))

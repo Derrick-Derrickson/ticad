@@ -115,11 +115,20 @@ fn req_out_074_bom_with_user_defined_columns_grouping_sorting_and_filtering() {
     assert!(always_csv.starts_with("\"Count\",\"Designators\",\"Val\",\"Pkg\"\n"));
     assert!(write_csv(&table, ",", Quote::Never).is_err());
 
-    // 4. Custom sort by {value} orders 10k before 4k7? No, natural sort puts 10k after or before
-    // depending on numeric prefix; verify sort changes order vs {ref}.
+    // 4. Custom sort by {value} orders rows by natural key of the Value column
+    // (e.g. "0" first, "1N4004" before "2.2K", "10k" before "220uF").
     let mut sort_val_pairs = settings_pairs.to_vec();
     sort_val_pairs[4] = ("sort", toml::Value::String("{value}".into()));
+    let val_settings = make_settings(&sort_val_pairs);
+    let table_by_val = build_rows(&snap, &val_settings).unwrap();
+    let vals: Vec<&str> = table_by_val.rows.iter().map(|r| r[2].as_str()).collect();
+    assert_eq!(vals.first().copied(), Some("0"));
+    let pos_1k = vals.iter().position(|&v| v == "1K").unwrap();
+    let pos_10k = vals.iter().position(|&v| v == "10k").unwrap();
+    let pos_220uf = vals.iter().position(|&v| v == "220uF").unwrap();
+    assert!(pos_1k < pos_10k && pos_10k < pos_220uf, "vals={vals:?}");
     let (_, csv_by_val) = run_bom(board, "pic", &sort_val_pairs);
+    assert_eq!(csv_by_val, write_csv(&table_by_val, ",", Quote::Needed).unwrap());
     assert_ne!(csv, csv_by_val);
 }
 
@@ -254,11 +263,7 @@ fn existing_template_outputs_byte_identical() {
             if spec.kind != Kind::Bom {
                 continue;
             }
-            let mut spec = spec.clone();
-            if !spec.skip.iter().any(|s| s == "exclude_from_bom") {
-                spec.skip.push("exclude_from_bom".into());
-            }
-            let (expected_name, expected_text) = render_output(&board, "pic", &spec).unwrap();
+            let (expected_name, expected_text) = render_output(&board, "pic", spec).unwrap();
             let generator = reg.get(&def.generator).unwrap();
             let mut sink = OutputSink::new();
             generator.generate(&snap, &def.settings, &mut sink).unwrap();
