@@ -3,6 +3,7 @@
 
 pub mod back_annotation;
 pub mod export;
+pub mod parity;
 pub mod plan;
 pub mod record;
 pub mod rules;
@@ -12,5 +13,6 @@ pub use back_annotation::{
     BackAnnotationKind, ChangeList,
 };
 pub use export::export_netlist;
+pub use parity::{compute_parity, for_board_path};
 pub use plan::{plan_update, Change, ChangeId, ChangeKind, Eco, PlanOptions};
 pub use rules::{rule_diff, NetlistLengthGroup, NetlistRules, RuleDiff, RuleDiffEntry, RuleDiffKind};
