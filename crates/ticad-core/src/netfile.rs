@@ -67,6 +67,18 @@ pub fn with_rule_severities(mut doc: Value, severities: &BTreeMap<String, String
     Ok(doc)
 }
 
+/// `doc` with `board.design_settings.drc_exclusions` (REQ_RUL_158..160) set to `exclusions`.
+/// An empty list removes the key; every other key is kept.
+pub fn with_drc_exclusions(mut doc: Value, exclusions: &[String]) -> Result<Value, String> {
+    let ds = design_settings_mut(&mut doc)?;
+    if exclusions.is_empty() {
+        ds.remove("drc_exclusions");
+    } else {
+        ds.insert("drc_exclusions".into(), json!(exclusions));
+    }
+    Ok(doc)
+}
+
 fn design_settings_mut(doc: &mut Value) -> Result<&mut Map<String, Value>, String> {
     let root = doc.as_object_mut().ok_or("not a JSON object")?;
     let board = root.entry("board").or_insert_with(|| json!({}));

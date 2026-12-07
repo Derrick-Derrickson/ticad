@@ -372,7 +372,8 @@ fn op_layers(b: &Board, op: &Op, out: &mut LayerSet) -> bool {
         Op::SetBoardPart(crate::ops::BoardPart::Origins(_))
         | Op::SetBoardPart(crate::ops::BoardPart::ZoneCutouts(_))
         | Op::SetBoardPart(crate::ops::BoardPart::LibTexts(_))
-        | Op::SetBoardPart(crate::ops::BoardPart::RouteLayerPairs(_)) => {}
+        | Op::SetBoardPart(crate::ops::BoardPart::RouteLayerPairs(_))
+        | Op::SetBoardPart(crate::ops::BoardPart::Waivers(_)) => {}
         // Settings are not described per layer.
         Op::SetSetting { .. } | Op::SetNetGroups(_) | Op::SetPairs { .. } | Op::SetNetclasses { .. } | Op::SetBoardPart(_) | Op::SetRooms(_) | Op::SetLocked { .. } => return false,
     }

@@ -219,6 +219,10 @@ pub struct Engine {
     pub pending_eco: Option<eco::Eco>,
     /// Clock used to timestamp ECO log entries (injectable in tests for determinism).
     pub(crate) eco_clock: Arc<dyn Fn() -> u64 + Send + Sync>,
+    /// Clock used to timestamp DRC waivers (injectable in tests for determinism).
+    pub(crate) waiver_clock: Arc<dyn Fn() -> u64 + Send + Sync>,
+    /// Author name from the user's profile (may be empty).
+    pub(crate) user_author: String,
     /// Applied ECO metadata keyed by session history entry ID, so `undo` logs a reversal.
     pub(crate) eco_undo_meta: std::collections::HashMap<u64, eco::record::EcoLogMeta>,
     /// Background commit journal writer for the open board file, if any.
@@ -330,12 +334,27 @@ pub fn resolve_layer(b: &Board, s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, eco_clock: Arc::new(eco::record::now_ms), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), undo_depth: usize::MAX }
+        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), undo_depth: usize::MAX }
     }
 
     /// Inject a clock for ECO log timestamps (milliseconds since Unix epoch).
     pub fn set_eco_clock(&mut self, clock: impl Fn() -> u64 + Send + Sync + 'static) {
         self.eco_clock = Arc::new(clock);
+    }
+
+    /// Inject a clock for DRC waiver timestamps (milliseconds since Unix epoch).
+    pub fn set_waiver_clock(&mut self, clock: impl Fn() -> u64 + Send + Sync + 'static) {
+        self.waiver_clock = Arc::new(clock);
+    }
+
+    /// Set the author name from the user's profile (may be empty).
+    pub fn set_user_author(&mut self, author: impl Into<String>) {
+        self.user_author = author.into();
+    }
+
+    /// Current user author string (may be empty).
+    pub fn user_author(&self) -> &str {
+        &self.user_author
     }
 
     /// Current ECO log timestamp in milliseconds since Unix epoch.
@@ -2251,6 +2270,86 @@ impl Engine {
         }
     }
 
+    /// Run DRC on the open board and return the violation records (with active waivers applied).
+    pub fn drc_violations(&mut self, region: Option<Rect>) -> R<Vec<ticad_drc::Violation>> {
+        let snap = self.route_snapshot()?;
+        let ix = snap.index().ok_or_else(|| EngineError("item index unavailable".into()))?;
+        let opts = ticad_drc::DrcOptions {
+            region,
+            ..Default::default()
+        };
+        let mut v = ticad_drc::run(&snap.board, ix, &opts);
+        // Sort deterministically by key string then position, matching `drc_report`.
+        v.sort_by_key(|x| (x.key().to_string(), x.pos.x, x.pos.y));
+        Ok(v)
+    }
+
+    /// Waive one open violation (identified by `ViolationKey` string or `#N`/`N` index) with
+    /// `comment`, as one undoable commit (REQ_RUL_158).
+    pub fn waive_violation(&mut self, violation: &str, comment: &str) -> R<String> {
+        let target = violation.trim();
+        if target.is_empty() {
+            return Err(EngineError("violation identifier must not be empty".into()));
+        }
+        let violations = self.drc_violations(None)?;
+        let picked = if target.contains('|') {
+            violations.iter().find(|v| v.key().to_string() == target)
+        } else if let Ok(idx) = target.strip_prefix('#').unwrap_or(target).parse::<usize>() {
+            violations.iter().filter(|v| v.kind != "unconnected_items").nth(idx)
+        } else {
+            return Err(EngineError(format!("invalid violation identifier '{target}'")));
+        };
+        let Some(v) = picked else {
+            return Err(EngineError(format!("no violation matching '{target}'")));
+        };
+        if v.state == ticad_drc::ViolationState::Waived {
+            return Err(EngineError(format!("violation '{}' is already waived", v.key())));
+        }
+        let ts = (self.waiver_clock)();
+        let author = self.user_author.clone();
+        let board = self.board()?;
+        let mut waivers = ticad_drc::waiver::parse_waivers(&board.waivers);
+        let w = ticad_drc::waiver::Waiver::from_violation(board, v, comment.to_owned(), author, ts);
+        let key_str = v.key().to_string();
+        ticad_drc::waiver::merge_waiver(&mut waivers, w);
+        let encoded = ticad_drc::waiver::encode_waivers(&waivers);
+        let op = ticad_core::Op::SetBoardPart(ticad_core::ops::BoardPart::Waivers(encoded));
+        self.s_mut()?.apply_named("waive violation", vec![op]).map_err(|e| EngineError(e.0))?;
+        self.drc_shared.invalidate();
+        Ok(format!("waived {key_str}"))
+    }
+
+    /// Waive every open violation of `rule` (matching `v.rule` or `v.kind`) with `comment`, as one
+    /// undoable commit (REQ_RUL_159).
+    pub fn waive_rule(&mut self, rule: &str, comment: &str) -> R<String> {
+        let rule = rule.trim();
+        if rule.is_empty() {
+            return Err(EngineError("rule name must not be empty".into()));
+        }
+        let violations = self.drc_violations(None)?;
+        let matching: Vec<_> = violations
+            .iter()
+            .filter(|v| v.state == ticad_drc::ViolationState::Open && (v.rule == rule || v.kind == rule))
+            .collect();
+        if matching.is_empty() {
+            return Err(EngineError(format!("no open violations for rule '{rule}'")));
+        }
+        let ts = (self.waiver_clock)();
+        let author = self.user_author.clone();
+        let board = self.board()?;
+        let mut waivers = ticad_drc::waiver::parse_waivers(&board.waivers);
+        let count = matching.len();
+        for v in matching {
+            let w = ticad_drc::waiver::Waiver::from_violation(board, v, comment.to_owned(), author.clone(), ts);
+            ticad_drc::waiver::merge_waiver(&mut waivers, w);
+        }
+        let encoded = ticad_drc::waiver::encode_waivers(&waivers);
+        let op = ticad_core::Op::SetBoardPart(ticad_core::ops::BoardPart::Waivers(encoded));
+        self.s_mut()?.apply_named(&format!("waive rule {rule}"), vec![op]).map_err(|e| EngineError(e.0))?;
+        self.drc_shared.invalidate();
+        Ok(format!("waived {count} violation(s) of rule '{rule}'"))
+    }
+
     /// The newest snapshot of the open board.
     pub fn snapshot(&self) -> R<Arc<ticad_core::Snapshot>> {
         Ok(self.s()?.snapshot())
@@ -2294,16 +2393,23 @@ impl Engine {
         }
         let mut v: Vec<&pipeline::drc::Found> = out.all.iter().collect();
         let mut counts: std::collections::BTreeMap<&str, usize> = Default::default();
+        let mut open_count = 0usize;
+        let mut waived_count = 0usize;
         for x in &v {
-            *counts.entry(x.kind).or_default() += 1;
+            if x.state == ticad_drc::ViolationState::Waived {
+                waived_count += 1;
+            } else {
+                open_count += 1;
+                *counts.entry(x.kind).or_default() += 1;
+            }
         }
         // New violations first; ones already present when the board was opened are marked. The
         // sort is stable, so each group keeps the stable key order of the check.
         let old = |x: &pipeline::drc::Found| self.drc_baseline.as_ref().is_some_and(|s| s.contains(&x.violation_key));
         v.sort_by_key(|x| old(x));
-        let n_old = v.iter().filter(|x| old(x)).count();
+        let n_old = v.iter().filter(|x| x.state == ticad_drc::ViolationState::Open && old(x)).count();
         let split = if self.drc_baseline.is_some() {
-            format!(" | {} new since the board was opened, {} pre-existing (leave those alone)", v.len() - n_old, n_old)
+            format!(" | {} new since the board was opened, {} pre-existing (leave those alone)", open_count.saturating_sub(n_old), n_old)
         } else {
             String::new()
         };
@@ -2324,7 +2430,8 @@ impl Engine {
         } else {
             String::new()
         };
-        let mut o = format!("DRC {} violations in {:.0?}{moved}: {:?}{split}{note}\n{lib_note}", v.len(), dt, counts);
+        let waived_note = if waived_count > 0 { format!(" ({waived_count} waived)") } else { String::new() };
+        let mut o = format!("DRC {open_count} violations in {:.0?}{moved}: {:?}{waived_note}{split}{note}\n{lib_note}", dt, counts);
         let cur_custom_rule_severities = if v.iter().any(|x| x.severity == ticad_drc::Severity::Warning && !x.rule.is_empty()) {
             parse_custom_rule_severities(&snap.board.custom_rules)
         } else {
@@ -2351,11 +2458,13 @@ impl Engine {
                 false
             };
             let sev = if has_changed_override { " [warning]" } else { "" };
+            let waived_tag = if x.state == ticad_drc::ViolationState::Waived { " [waived]" } else { "" };
             let _ = writeln!(
                 o,
-                "#{i}{}{} {} @{}{}{} :: {}",
+                "#{i}{}{}{} {} @{}{}{} :: {}",
                 if old(x) { " [pre-existing]" } else { "" },
                 sev,
+                waived_tag,
                 x.kind,
                 x.pos,
                 x.layer.map(|l| format!(" {l}")).unwrap_or_default(),

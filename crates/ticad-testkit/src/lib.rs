@@ -475,6 +475,7 @@ fn open_with(board: &Path, reg: &Arc<Registry>, pre: &[&str]) -> (TempBoardDir, 
     let mut e = Engine::new();
     e.open(&tmp.board).unwrap_or_else(|err| panic!("open {}: {}", tmp.board.display(), err.0));
     e.set_dispatch(reg.clone());
+    e.set_waiver_clock(|| 1_700_000_000_000);
     for line in pre {
         let r = ticad_dsl::exec_line(&mut e, line).unwrap_or_else(|| panic!("pre-line: no command in '{line}'"));
         assert!(!r.reply.is_error, "pre-line '{line}' refused: {}", r.reply.text);

@@ -14,6 +14,8 @@ check.drc
 check.enable
 check.integrity
 check.severity
+check.waive
+check.waive_rule
 checkpoint.diff
 checkpoint.restore
 checkpoint.save

@@ -43,6 +43,7 @@ pub mod text;
 pub mod units;
 pub mod uuids;
 pub mod variant;
+pub mod waivers;
 
 pub use board::*;
 pub use item::{Item, ItemId, ItemKind};
