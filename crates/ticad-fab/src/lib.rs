@@ -11,598 +11,21 @@
 pub mod compose;
 pub mod drill;
 pub mod framework;
+pub mod gerber;
 pub mod gerber_read;
 pub mod legacy;
 pub mod origin;
 pub mod outputs;
+pub mod variant;
 
-use std::borrow::Cow;
+pub use gerber::{gerber_layer, gerber_layers};
+
+use gerber::writer::{layer_gerber, work_items};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use ticad_geom::par::{par_items, NoCtx};
-use ticad_model::annot::vars::{resolved_graphic, resolved_text};
-use ticad_model::geom::{arc_points, pad_polygon};
 use ticad_model::*;
-
-/// Drawing items per parallel chunk. A fixed count, so the split depends only on the board.
-const CHUNK: usize = 4096;
-
-/// An aperture of a layer: its diameter and the `.AperFunction` it is defined with (none for an
-/// untagged aperture). Two apertures of the same size with different functions are distinct.
-type Aper = (Nm, Option<&'static str>);
-
-/// One drawing operation of a layer, in drawing order. An aperture is named by its size and
-/// function until the layer is written; D codes are given out in order of first use.
-enum Op {
-    /// Stroke from `a` to `b` with aperture `w`.
-    Line { a: Point, b: Point, w: Nm },
-    /// Stroke through `pts` (at least two points) with aperture `w`.
-    Polyline { pts: Vec<Point>, w: Nm },
-    /// Flash of a circular aperture of diameter `dia`.
-    Flash { c: Point, dia: Nm },
-    /// Filled region (at least three points); selects no aperture.
-    Region { pts: Vec<Point> },
-    /// Aperture attribute `.AperFunction` for the apertures and regions that follow: `Some(function)`
-    /// sets it, `None` deletes it. Selects no aperture itself.
-    Function(Option<&'static str>),
-}
-
-impl Op {
-    /// The aperture diameter this operation selects, if it selects one.
-    fn aperture(&self) -> Option<Nm> {
-        match self {
-            Op::Line { w, .. } | Op::Polyline { w, .. } => Some((*w).max(1)),
-            Op::Flash { dia, .. } => Some((*dia).max(1)),
-            Op::Region { .. } | Op::Function(_) => None,
-        }
-    }
-}
-
-fn xy(p: Point) -> String {
-    format!("X{}Y{}", p.x, -p.y)
-}
-
-/// Writes one operation. `cur` is the D code selected so far in the file and `func` the
-/// `.AperFunction` in force.
-fn emit(op: &Op, codes: &BTreeMap<Aper, u32>, cur: &mut Option<u32>, func: &mut Option<&'static str>, s: &mut String) {
-    if let Op::Function(f) = op {
-        *func = *f;
-        return;
-    }
-    if let Some(d) = op.aperture() {
-        let c = codes[&(d, *func)];
-        if *cur != Some(c) {
-            let _ = writeln!(s, "D{c}*");
-            *cur = Some(c);
-        }
-    }
-    match op {
-        Op::Line { a, b, .. } => {
-            let _ = writeln!(s, "{}D02*\n{}D01*", xy(*a), xy(*b));
-        }
-        Op::Polyline { pts, .. } => {
-            let _ = writeln!(s, "{}D02*", xy(pts[0]));
-            for p in &pts[1..] {
-                let _ = writeln!(s, "{}D01*", xy(*p));
-            }
-        }
-        Op::Flash { c, .. } => {
-            let _ = writeln!(s, "{}D03*", xy(*c));
-        }
-        Op::Region { pts } => {
-            if let Some(f) = func {
-                let _ = writeln!(s, "%TA.AperFunction,{f}*%");
-            }
-            let _ = writeln!(s, "G36*\n{}D02*", xy(pts[0]));
-            for p in &pts[1..] {
-                let _ = writeln!(s, "{}D01*", xy(*p));
-            }
-            let _ = writeln!(s, "{}D01*\nG37*", xy(pts[0]));
-            if func.is_some() {
-                s.push_str("%TD.AperFunction*%\n");
-            }
-        }
-        Op::Function(_) => {}
-    }
-}
-
-fn gerber_header(function: &str, polarity: &str, name: &str) -> String {
-    let mut header = String::new();
-    let _ = writeln!(header, "%TF.GenerationSoftware,ticad,ticad,{}*%", env!("CARGO_PKG_VERSION"));
-    let _ = writeln!(header, "%TF.FileFunction,{function}*%");
-    let _ = writeln!(header, "%TF.FilePolarity,{polarity}*%");
-    let _ = writeln!(header, "%TF.ProjectId,{name},00000000-0000-0000-0000-000000000000,1*%");
-    header.push_str("%FSLAX46Y46*%\n%MOMM*%\n%LPD*%\nG01*\nG75*\n");
-    header
-}
-
-fn polyline(out: &mut Vec<Op>, pts: Vec<Point>, w: Nm) {
-    if pts.len() >= 2 {
-        out.push(Op::Polyline { pts, w });
-    }
-}
-
-fn region(out: &mut Vec<Op>, pts: Vec<Point>) {
-    if pts.len() >= 3 {
-        out.push(Op::Region { pts });
-    }
-}
-
-fn graphic(out: &mut Vec<Op>, gr: &Graphic) {
-    let w = gr.width.max(1);
-    match &gr.geom {
-        GraphicGeom::Simple(Shape::Segment { a, b }) => out.push(Op::Line { a: *a, b: *b, w }),
-        GraphicGeom::Simple(Shape::Arc { start, mid, end }) => polyline(out, arc_points(*start, *mid, *end, 1000.0), w),
-        GraphicGeom::Simple(Shape::Circle { center, radius }) => {
-            if gr.filled {
-                out.push(Op::Flash { c: *center, dia: 2 * radius + gr.width });
-            } else {
-                let n = 72;
-                let pts: Vec<Point> = (0..=n)
-                    .map(|i| {
-                        let t = std::f64::consts::TAU * i as f64 / n as f64;
-                        Point::new(center.x + (*radius as f64 * t.cos()).round() as i64, center.y + (*radius as f64 * t.sin()).round() as i64)
-                    })
-                    .collect();
-                polyline(out, pts, w);
-            }
-        }
-        GraphicGeom::Simple(Shape::Rect { a, b }) => {
-            let c = [*a, Point::new(b.x, a.y), *b, Point::new(a.x, b.y), *a];
-            if gr.filled {
-                region(out, c[..4].to_vec());
-            }
-            if gr.width > 0 || !gr.filled {
-                polyline(out, c.to_vec(), w);
-            }
-        }
-        GraphicGeom::Poly(pts) => {
-            if gr.filled {
-                region(out, pts.clone());
-            }
-            if gr.width > 0 {
-                let mut p = pts.clone();
-                p.push(pts[0]);
-                polyline(out, p, w);
-            }
-        }
-        GraphicGeom::Text { item, .. } => text(out, item, Point::ZERO, 0.0),
-    }
-}
-
-/// A text as the strokes of its model layout (a knockout is written as its ink for now).
-fn text(out: &mut Vec<Op>, t: &ticad_model::annot::TextItem, parent_pos: Point, parent_angle: f64) {
-    let l = t.layout(parent_pos, parent_angle);
-    for s in l.strokes {
-        if s.len() == 1 {
-            out.push(Op::Flash { c: s[0], dia: l.pen });
-        } else {
-            polyline(out, s, l.pen);
-        }
-    }
-}
-
-/// The X2 `AperFunction` value of a pad's fabrication property (none for `None`, and for the
-/// properties the Gerber specification has no value for).
-fn fab_function(f: FabProperty) -> Option<&'static str> {
-    match f {
-        FabProperty::None | FabProperty::Mechanical | FabProperty::PressFit => None,
-        FabProperty::Bga => Some("BGAPad,CuDef"),
-        FabProperty::GlobalFiducial => Some("FiducialPad,Global"),
-        FabProperty::LocalFiducial => Some("FiducialPad,Local"),
-        FabProperty::TestPoint => Some("TestPad"),
-        FabProperty::Heatsink => Some("HeatsinkPad"),
-        FabProperty::Castellated => Some("CastellatedPad"),
-    }
-}
-
-/// The copper layer whose shape a mask or paste opening follows: the outer copper of its side.
-fn copper_of(l: LayerId) -> LayerId {
-    match l {
-        LayerId::F_MASK | LayerId::F_PASTE => LayerId::F_CU,
-        LayerId::B_MASK | LayerId::B_PASTE => LayerId::B_CU,
-        _ => l,
-    }
-}
-
-fn pad(out: &mut Vec<Op>, p: &Pad) {
-    match p.shape {
-        PadShape::Circle => out.push(Op::Flash { c: p.pos, dia: p.size.0 }),
-        PadShape::Oval => {
-            let (w, h) = p.size;
-            let r = w.min(h) / 2;
-            let half = Point::new(w / 2 - r, h / 2 - r).rotated(p.angle);
-            out.push(Op::Line { a: p.pos - half, b: p.pos + half, w: 2 * r });
-        }
-        _ => {
-            region(out, pad_polygon(p, 1000.0));
-            if let PadShape::Custom { prims, .. } = &p.shape {
-                for pr in prims {
-                    let mut pr = pr.clone();
-                    if matches!(pr.geom, GraphicGeom::Poly(_)) {
-                        pr.filled = true;
-                    }
-                    graphic(out, &pr);
-                }
-            }
-        }
-    }
-}
-
-/// Resolved mask and paste expansions (in nm) on front (index 0) and back (index 1) for a pad.
-struct PadOpenings {
-    mask: [Option<Nm>; 2],
-    paste: [Option<Nm>; 2],
-}
-
-/// A board item that may be drawn on some layer, in the order the Gerber writer draws them.
-enum Work<'a> {
-    Zone(LayerId, &'a [Point]),
-    /// Graphics and texts carry their variables resolved (`annot::vars`).
-    Graphic(Cow<'a, Graphic>),
-    Text(Cow<'a, ticad_model::annot::TextItem>, LayerId),
-    /// A copper barcode or QR code (board or footprint) with its layout in board coordinates. It
-    /// is plotted from the same cells the copper index uses (REQ_OUT_126).
-    Barcode(ticad_model::annot::BarcodeLayout),
-    /// A pad with its resolved mask and paste expansions from `ticad_rules::openings` and item ref.
-    Pad(&'a Pad, PadOpenings, ticad_geom::ItemRef),
-    Track(&'a Track),
-    /// A via and its position in `Board::vias`, which indexes the per-mask-layer openings.
-    Via(&'a Via, usize),
-}
-
-pub(crate) fn work_items(b: &Board) -> Vec<Work<'_>> {
-    let mut w = Vec::new();
-    for z in &b.zones {
-        for (zl, pts) in z.fills.iter() {
-            w.push(Work::Zone(*zl, pts));
-        }
-    }
-    w.extend(b.graphics.iter().map(|g| Work::Graphic(resolved_graphic(b, None, g))));
-    w.extend(b.texts.iter().map(|t| {
-        let t = resolved_text(b, None, t);
-        let layer = t.layer;
-        Work::Text(t, layer)
-    }));
-    w.extend(b.barcodes.iter().filter(|c| c.layer.is_copper()).filter_map(|c| c.layout_in(b, None).ok()).map(Work::Barcode));
-    let res = ticad_rules::Resolver::new(b);
-    let stored = ticad_rules::stored::stored_rules(b);
-    for (fi, f) in b.footprints.iter().enumerate() {
-        w.extend(f.board_graphics().map(|(_, g)| Work::Graphic(resolved_graphic(b, Some(f), g))));
-        w.extend(f.pads.iter().enumerate().map(|(pi, p)| {
-            let item = ticad_geom::ItemRef::Pad { fp: fi as u32, pad: pi as u32 };
-            Work::Pad(
-                p,
-                PadOpenings {
-                    mask: [
-                        res.mask_expansion_for(b, item, ticad_rules::Side::Top, &stored),
-                        res.mask_expansion_for(b, item, ticad_rules::Side::Bottom, &stored),
-                    ],
-                    paste: [
-                        res.paste_expansion_for(b, item, ticad_rules::Side::Top),
-                        res.paste_expansion_for(b, item, ticad_rules::Side::Bottom),
-                    ],
-                },
-                item,
-            )
-        }));
-        w.extend(f.barcodes.iter().filter(|c| c.layer.is_copper()).filter_map(|c| c.layout_in(b, Some(f)).ok()).map(Work::Barcode));
-    }
-    w.extend(b.tracks.iter().map(Work::Track));
-    w.extend(b.vias.iter().enumerate().map(|(i, v)| Work::Via(v, i)));
-    w
-}
-
-/// The solder mask opening diameter of each via of `b` on mask layer `l`, indexed as
-/// `Board::vias`; `None` where the via is tented, does not reach that side, or is shrunk away.
-fn via_mask_openings(b: &Board, l: LayerId) -> Vec<Option<Nm>> {
-    let res = ticad_rules::Resolver::new(b);
-    let stored = ticad_rules::stored::stored_rules(b);
-    let side = if l == LayerId::F_MASK { ticad_rules::Side::Top } else { ticad_rules::Side::Bottom };
-    b.vias
-        .iter()
-        .enumerate()
-        .map(|(i, v)| {
-            let exp = res.mask_expansion_for(b, ticad_geom::ItemRef::Via(i as u32), side, &stored)?;
-            let dia = v.size() + 2 * exp;
-            (dia > 0).then_some(dia)
-        })
-        .collect()
-}
-
-/// Drawing operations of one work item on layer `l`. `openings` holds the mask openings of the
-/// vias of a mask layer (see `via_mask_openings`; empty on other layers).
-fn work_ops(w: &Work, b: &Board, conn: Option<&ticad_conn::Connectivity>, l: LayerId, openings: &[Option<Nm>], out: &mut Vec<Op>) {
-    match w {
-        Work::Zone(zl, pts) => {
-            if *zl == l {
-                region(out, pts.to_vec());
-            }
-        }
-        Work::Graphic(gr) => {
-            if gr.layer == l {
-                graphic(out, gr);
-            }
-        }
-        Work::Text(t, tl) => {
-            if *tl == l {
-                text(out, t, Point::ZERO, 0.0);
-            }
-        }
-        Work::Barcode(bl) => {
-            if bl.layer == l {
-                for cell in &bl.cells {
-                    region(out, cell.clone());
-                }
-            }
-        }
-        Work::Pad(p, op, item) => {
-            // Mask and paste openings follow the resolved expansions from `ticad_rules::openings`.
-            let back = matches!(l, LayerId::B_MASK | LayerId::B_PASTE) as usize;
-            let cu = copper_of(l);
-            let p: Cow<Pad> = match l {
-                LayerId::F_MASK | LayerId::B_MASK => match op.mask[back] {
-                    Some(exp) => match ticad_rules::openings::grow_pad_checked(p, cu, exp) {
-                        Some(g) => g,
-                        None => return,
-                    },
-                    None => return,
-                },
-                LayerId::F_PASTE | LayerId::B_PASTE => match op.paste[back] {
-                    Some(exp) => match ticad_rules::openings::grow_pad_checked(p, cu, exp) {
-                        Some(g) => g,
-                        None => return,
-                    },
-                    None => return,
-                },
-                _ => Cow::Borrowed(p),
-            };
-            let draw = if l.is_copper() {
-                ticad_conn::copper_on(b, *item, l, conn)
-            } else {
-                p.layers.contains(l)
-            };
-            if draw {
-                // The pad functions are copper-layer aperture functions (as KiCad writes them).
-                let function = if l.is_copper() { fab_function(p.fab_property) } else { None };
-                if let Some(f) = function {
-                    out.push(Op::Function(Some(f)));
-                }
-                pad(out, &p);
-                if function.is_some() {
-                    out.push(Op::Function(None));
-                }
-            }
-        }
-        Work::Track(t) => {
-            if l.is_copper() && t.layer == l {
-                match t.geom {
-                    TrackGeom::Segment { a, b: e } => out.push(Op::Line { a, b: e, w: t.width }),
-                    TrackGeom::Arc { start, mid, end } => polyline(out, arc_points(start, mid, end, 1000.0), t.width),
-                }
-            }
-        }
-        Work::Via(v, i) => {
-            if l.is_copper() {
-                if ticad_conn::copper_on(b, ticad_geom::ItemRef::Via(*i as u32), l, conn) {
-                    out.push(Op::Flash { c: v.pos, dia: v.size_on(l) });
-                }
-            } else if let Some(Some(dia)) = openings.get(*i) {
-                out.push(Op::Flash { c: v.pos, dia: *dia });
-            }
-        }
-    }
-}
-
-/// Board fabrication parameters as Gerber comment lines (`G04 ticad fab <key>=<value>*`) for the
-/// outline file. An unset parameter writes nothing.
-fn fab_attributes(b: &Board) -> String {
-    use ticad_model::fab::{self, EdgeConnector};
-    use ticad_model::region;
-    fn clean(v: &str) -> String {
-        v.chars().map(|c| if c.is_whitespace() || c == '*' || c == '%' { '_' } else { c }).collect()
-    }
-    let yn = |v: bool| if v { "yes" } else { "no" };
-    let p = &b.fab;
-    let mut s = String::new();
-    let mut put = |key: &str, value: Option<&str>| {
-        if let Some(v) = value {
-            let _ = writeln!(s, "G04 ticad fab {key}={}*", clean(v));
-        }
-    };
-    put("surface_finish", fab::surface_finish(b));
-    put("mask_colour", fab::mask_colour(b));
-    put("legend_colour", fab::legend_colour(b));
-    put("plated_edge", p.plated_edge.map(yn));
-    put("castellation", p.castellation.map(yn));
-    put("press_fit", p.press_fit.map(yn));
-    put(
-        "edge_connector",
-        p.edge_connector.as_ref().map(|c| match c {
-            EdgeConnector::Plain => "yes",
-            EdgeConnector::Bevelled { .. } => "bevelled",
-        }),
-    );
-    let angle = match p.edge_connector {
-        Some(EdgeConnector::Bevelled { angle_deg: Some(d) }) => Some(d.to_string()),
-        _ => None,
-    };
-    put("edge_bevel_deg", angle.as_deref());
-    // Board regions (REQ_BRD_023): one line per region, with the flex layer types of its stack.
-    for r in &b.regions {
-        let _ = write!(s, "G04 ticad region {} kind={}", clean(&r.name), r.kind.as_str());
-        let flex: Vec<&str> = r.stack.layers.iter().filter(|l| region::is_flex_kind(l.kind)).map(|l| region::kind_str(l.kind)).collect();
-        if !flex.is_empty() {
-            let _ = write!(s, " flex_layers={}", flex.join(","));
-        }
-        s.push_str("*\n");
-    }
-    s
-}
-
-/// Gerber for one layer, from the board's work list.
-pub(crate) fn layer_gerber(b: &Board, work: &[Work], l: LayerId, name: &str) -> String {
-    layers_gerber(b, work, &[l], name)
-}
-
-pub(crate) fn fab_conn(b: &Board) -> Option<ticad_conn::Connectivity> {
-    ticad_conn::any_unused_pad_removal(b).then(|| {
-        let idx = ticad_geom::CopperIndex::build(b);
-        ticad_conn::compute(b, &idx)
-    })
-}
-
-/// Gerber combining an ordered list of board layers into one file.
-///
-/// Layers are drawn in slice order; within each layer, items are drawn in `work` order.
-/// When `layers` has one element, header attributes and output bytes match [`layer_gerber`]
-/// identically.
-pub(crate) fn layers_gerber(b: &Board, work: &[Work], layers: &[LayerId], name: &str) -> String {
-    let conn = layers.iter().any(|l| l.is_copper()).then(|| fab_conn(b)).flatten();
-    layers_gerber_with_conn(b, work, layers, name, conn.as_ref())
-}
-
-/// [`layers_gerber`] using a precomputed [`ticad_conn::Connectivity`].
-pub(crate) fn layers_gerber_with_conn(
-    b: &Board,
-    work: &[Work],
-    layers: &[LayerId],
-    name: &str,
-    conn: Option<&ticad_conn::Connectivity>,
-) -> String {
-    let stack = b.copper_stack();
-    let layer_fn = |l: LayerId| -> String {
-        if l.is_copper() {
-            let i = stack.iter().position(|x| *x == l).unwrap_or(0) + 1;
-            format!(
-                "Copper,L{i},{}",
-                if l == LayerId::F_CU {
-                    "Top"
-                } else if l == LayerId::B_CU {
-                    "Bot"
-                } else {
-                    "Inr"
-                }
-            )
-        } else {
-            match l {
-                LayerId::F_MASK => "Soldermask,Top".into(),
-                LayerId::B_MASK => "Soldermask,Bot".into(),
-                LayerId::F_SILKS => "Legend,Top".into(),
-                LayerId::B_SILKS => "Legend,Bot".into(),
-                LayerId::F_PASTE => "Paste,Top".into(),
-                LayerId::B_PASTE => "Paste,Bot".into(),
-                LayerId::EDGE_CUTS => "Profile,NP".into(),
-                _ => "Other,User".into(),
-            }
-        }
-    };
-    let (function, polarity) = match layers.first().copied() {
-        Some(l) => {
-            let pol = if matches!(l, LayerId::F_MASK | LayerId::B_MASK) {
-                "Negative"
-            } else {
-                "Positive"
-            };
-            (layer_fn(l), pol)
-        }
-        None => ("Other,User".to_string(), "Positive"),
-    };
-
-    // 1. Each layer's chunks become drawing operations in parallel, preserving layer then chunk order.
-    let chunks: Vec<&[Work]> = work.chunks(CHUNK).collect();
-    let mut ops: Vec<Vec<Op>> = Vec::new();
-    for &l in layers {
-        let openings = if matches!(l, LayerId::F_MASK | LayerId::B_MASK) {
-            via_mask_openings(b, l)
-        } else {
-            Vec::new()
-        };
-        let layer_ops: Vec<Vec<Op>> = par_items(&chunks, &NoCtx, |_, c, _| {
-            let mut out = Vec::new();
-            for w in c.iter() {
-                work_ops(w, b, conn, l, &openings, &mut out);
-            }
-            out
-        })
-        .expect("no cancellation");
-        ops.extend(layer_ops);
-    }
-
-    // 2. Apertures get D codes in order of first use over the whole file (serial, cheap). An
-    // aperture is keyed by its size and the `.AperFunction` in force when it is selected.
-    let mut codes: BTreeMap<Aper, u32> = BTreeMap::new();
-    let mut next_d = 10u32;
-    let mut func: Option<&'static str> = None;
-    for op in ops.iter().flatten() {
-        if let Op::Function(f) = op {
-            func = *f;
-        } else if let Some(d) = op.aperture()
-            && let std::collections::btree_map::Entry::Vacant(e) = codes.entry((d, func))
-        {
-            e.insert(next_d);
-            next_d += 1;
-        }
-    }
-    // The aperture and function a chunk starts with are the last ones in force before it.
-    let mut entry = Vec::with_capacity(ops.len());
-    let mut cur: Option<u32> = None;
-    let mut func: Option<&'static str> = None;
-    for chunk in &ops {
-        entry.push((cur, func));
-        for op in chunk {
-            if let Op::Function(f) = op {
-                func = *f;
-            } else if let Some(d) = op.aperture() {
-                cur = Some(codes[&(d, func)]);
-            }
-        }
-    }
-
-    // 3. Each chunk is serialised to text in parallel; the texts are joined in chunk order.
-    let idx: Vec<usize> = (0..ops.len()).collect();
-    let bodies: Vec<String> = par_items(&idx, &NoCtx, |_, &i, _| {
-        let (mut cur, mut func) = entry[i];
-        let mut s = String::new();
-        for op in &ops[i] {
-            emit(op, &codes, &mut cur, &mut func, &mut s);
-        }
-        s
-    })
-    .expect("no cancellation");
-
-    let mut s = gerber_header(&function, polarity, name);
-    if layers.first() == Some(&LayerId::EDGE_CUTS) {
-        s.push_str(&fab_attributes(b));
-    }
-    // An aperture with a function is defined between `%TA` and `%TD`, which set the attribute
-    // of that definition only.
-    for ((dia, f), d) in &codes {
-        if let Some(f) = f {
-            let _ = writeln!(s, "%TA.AperFunction,{f}*%");
-        }
-        let _ = writeln!(s, "%ADD{d}C,{}*%", fmt_mm(*dia));
-        if f.is_some() {
-            s.push_str("%TD.AperFunction*%\n");
-        }
-    }
-    for body in &bodies {
-        s.push_str(body);
-    }
-    s.push_str("M02*\n");
-    s
-}
-
-/// Gerber for one board layer.
-pub fn gerber_layer(b: &Board, l: LayerId, name: &str) -> String {
-    layer_gerber(b, &work_items(b), l, name)
-}
-
-/// Gerber combining an ordered list of board layers into one file (REQ_OUT_010).
-pub fn gerber_layers(b: &Board, layers: &[LayerId], name: &str) -> String {
-    layers_gerber(b, &work_items(b), layers, name)
-}
 
 /// Excellon drill file (plated or non-plated holes), reading from [`drill::DrillTable`].
 pub fn excellon(b: &Board, plated: bool) -> String {
@@ -698,24 +121,27 @@ pub fn position_csv(b: &Board) -> String {
 /// model coordinates, top-view, Y down). Output coordinates are in millimetres, top-view,
 /// **Y increasing upward** (`-(pos.y - origin.y)`).
 pub fn position_csv_with_origin(b: &Board, origin: Point) -> String {
+    let comps = variant::components_for_board(b, &framework::Settings::new()).unwrap_or_default();
+    position_csv_for_components(&comps, origin, false)
+}
+
+pub(crate) fn position_csv_for_components(
+    components: &[variant::OutputComponent],
+    origin: Point,
+    include_fitted_col: bool,
+) -> String {
     let q = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
-    let active = b.active_variant().map(|v| v.uuid.clone());
-    // `Board::resolved` finds a footprint by uuid with a linear search (the first of equal uuids)
-    // and builds all its fields; asking it once per footprint was quadratic in the part count
-    // (T1.153). The one answer needed here is read from a table of first footprints by uuid.
-    let variant_found = active.as_deref().is_none_or(|id| b.variant(id).is_some());
-    let mut first: std::collections::HashMap<&str, &ticad_model::Footprint> = std::collections::HashMap::with_capacity(b.footprints.len());
-    for f in b.footprints.iter() {
-        first.entry(f.uuid.as_str()).or_insert(f);
-    }
-    let placed = |f: &ticad_model::Footprint| variant_found && first.get(f.uuid.as_str()).is_some_and(|r| !r.attrs.exclude_from_pos_files);
-    let mut fps: Vec<&ticad_model::Footprint> = b.footprints.iter().filter(|f| placed(f)).collect();
-    fps.sort_by_cached_key(|f| (f.layer != LayerId::B_CU, natural_key(&f.reference)));
+    let mut fps: Vec<&variant::OutputComponent> = components
+        .iter()
+        .filter(|c| !c.exclude_from_pos_files)
+        .collect();
+    fps.sort_by_cached_key(|c| (c.footprint.layer != LayerId::B_CU, natural_key(&c.footprint.reference)));
     // The rows are formatted in chunks, one task each, and joined in order.
-    let chunks: Vec<&[&ticad_model::Footprint]> = fps.chunks(512).collect();
+    let chunks: Vec<&[&variant::OutputComponent]> = fps.chunks(512).collect();
     let rows: Vec<String> = par_items(&chunks, &NoCtx, |_, c, _| {
         let mut s = String::new();
-        for f in c.iter() {
+        for comp in c.iter() {
+            let f = &comp.footprint;
             let package = f.lib_id.rsplit(':').next().unwrap_or("");
             let mut rot = f.angle % 360.0;
             if rot > 180.0 {
@@ -725,20 +151,37 @@ pub fn position_csv_with_origin(b: &Board, origin: Point) -> String {
             }
             let side = if f.layer == LayerId::B_CU { "bottom" } else { "top" };
             let rel = origin::relative_point(f.pos, origin);
-            s.push_str(&format!(
-                "{},{},{},{:.6},{:.6},{:.6},{side}\n",
-                q(&f.reference),
-                q(&f.value),
-                q(package),
-                ticad_model::to_mm(rel.x),
-                -ticad_model::to_mm(rel.y),
-                rot
-            ));
+            if include_fitted_col {
+                let fitted = if comp.fitted { "yes" } else { "no" };
+                s.push_str(&format!(
+                    "{},{},{},{:.6},{:.6},{:.6},{side},{fitted}\n",
+                    q(&f.reference),
+                    q(&f.value),
+                    q(package),
+                    ticad_model::to_mm(rel.x),
+                    -ticad_model::to_mm(rel.y),
+                    rot
+                ));
+            } else {
+                s.push_str(&format!(
+                    "{},{},{},{:.6},{:.6},{:.6},{side}\n",
+                    q(&f.reference),
+                    q(&f.value),
+                    q(package),
+                    ticad_model::to_mm(rel.x),
+                    -ticad_model::to_mm(rel.y),
+                    rot
+                ));
+            }
         }
         s
     })
     .expect("no cancellation");
-    let mut s = String::from("Ref,Val,Package,PosX,PosY,Rot,Side\n");
+    let mut s = if include_fitted_col {
+        String::from("Ref,Val,Package,PosX,PosY,Rot,Side,Fitted\n")
+    } else {
+        String::from("Ref,Val,Package,PosX,PosY,Rot,Side\n")
+    };
     for r in rows {
         s.push_str(&r);
     }
@@ -838,6 +281,8 @@ pub(crate) fn write_if_changed(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod grow_tests {
     use super::*;
+    use crate::gerber::writer::copper_of;
+    use std::borrow::Cow;
     use ticad_model::padstack::{LayerShape, Padstack, PadstackMode};
 
     const MM: Nm = 1_000_000;
@@ -990,6 +435,7 @@ mod grow_tests {
 #[cfg(test)]
 mod barcode_plot_tests {
     use super::*;
+    use crate::gerber::writer::{work_ops, Op};
     use ticad_geom::prim::Prim;
     use ticad_geom::{CopperIndex, ItemRef};
     use ticad_model::annot::{Barcode, BarcodeKind};

@@ -107,6 +107,7 @@ const CASES: &[Case] = &[
     Case { id: "route.to", pre: &["route.begin U1.5 layer=F.Cu width=0.25"], line: Some("route.to x=182.69 y=116.84") },
     Case { id: "route.undo", pre: &["route.begin {P0} layer=F.Cu width=0.25", "route.auto {P1}"], line: Some("route.undo steps=2") },
     Case { id: "route.via", pre: &["route.begin U1.5 layer=F.Cu width=0.25", "route.to x=182.69 y=116.84"], line: Some("route.via B.Cu") },
+    Case { id: "route.use_pair", pre: &["route.layer_pair sig F.Cu B.Cu"], line: Some("route.use_pair sig") },
     Case { id: "route.variants", pre: &[], line: Some("route.variants {P0} {P1} count=4") },
     Case { id: "rule.enable", pre: &["rule.add fine_pitch clearance \"A.NetClass=='fine'\" - \"min=0.1\""], line: None },
     Case { id: "rule.remove", pre: &["rule.add fine_pitch clearance \"A.NetClass=='fine'\" - \"min=0.1\""], line: None },

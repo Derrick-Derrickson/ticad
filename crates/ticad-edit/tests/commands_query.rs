@@ -617,6 +617,7 @@ fn commands_query_make_no_commit() {
         ("netlist.back_annotate", Params::new()),
         ("route.width", Params::new().text("value", "rule")),
         ("route.via_size", Params::new().text("value", "rule")),
+        ("route.via_type", Params::new().text("value", "auto")),
         ("file.history_list", Params::new()),
     ];
     // every read-only command and every query.* / view.* command is in the list above
