@@ -159,25 +159,25 @@ pub fn parity_run(make: MakeRegistry, board: &Path, pre: &[&str], id: &str, para
     let registry_leg = {
         reseed();
         let reg = Arc::new(make());
-        let mut e = open_with(board, &reg, pre);
+        let (_tmp, mut e) = open_with(board, &reg, pre);
         reseed();
         let before = history_len(&e);
         let reply = reg.invoke(&mut e, id, params.clone());
         let steps = history_len(&e) - before;
         let rules = rules_state(&e);
-        Leg::new("registry", reply.is_error, reply.text, reply.png.is_some(), steps, saved_bytes(&mut e), rules)
+        Leg::new("registry", reply.is_error, reply.text, reply.png.is_some(), steps, saved_bytes(&mut e), rules, _tmp.dir_patterns())
     };
 
     let tl_leg = {
         reseed();
         let reg = Arc::new(make());
-        let mut e = open_with(board, &reg, pre);
+        let (_tmp, mut e) = open_with(board, &reg, pre);
         reseed();
         let before = history_len(&e);
         let res = ticad_dsl::exec_line(&mut e, &line).unwrap_or_else(|| panic!("tl: no command in '{line}'"));
         let steps = history_len(&e) - before;
         let rules = rules_state(&e);
-        Leg::new("tl", res.reply.is_error, res.reply.text, res.reply.png.is_some(), steps, saved_bytes(&mut e), rules)
+        Leg::new("tl", res.reply.is_error, res.reply.text, res.reply.png.is_some(), steps, saved_bytes(&mut e), rules, _tmp.dir_patterns())
     };
 
     let mcp_leg = {
@@ -185,7 +185,7 @@ pub fn parity_run(make: MakeRegistry, board: &Path, pre: &[&str], id: &str, para
         let reg = Arc::new(make());
         let name = mcp_name(&reg, id);
         let args = json_args(&params);
-        let e = open_with(board, &reg, pre);
+        let (_tmp, e) = open_with(board, &reg, pre);
         reseed();
         let handle = ticad_mcp::spawn_engine(e);
         // The uuid sequence is per thread: seed it on the commit thread, where the commands run.
@@ -200,7 +200,7 @@ pub fn parity_run(make: MakeRegistry, board: &Path, pre: &[&str], id: &str, para
         let text = v["content"].as_array().into_iter().flatten().filter(|c| c["type"] == "text").filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n");
         let steps = handle.query(history_len).unwrap_or(0) - before;
         let rules = handle.query(rules_state).unwrap_or_default();
-        Leg::new("MCP", v["isError"].as_bool().unwrap_or(false), text, has_image(&v), steps, handle_saved_bytes(&handle), rules)
+        Leg::new("MCP", v["isError"].as_bool().unwrap_or(false), text, has_image(&v), steps, handle_saved_bytes(&handle), rules, _tmp.dir_patterns())
     };
 
     for leg in [&tl_leg, &mcp_leg] {
@@ -216,13 +216,24 @@ pub fn parity_run(make: MakeRegistry, board: &Path, pre: &[&str], id: &str, para
 }
 
 /// Whether a leg's reply agrees with the registry's. The MCP and registry replies are compared
-/// as they are, with durations removed. The tl leg is compared with [`comparable_tl_reply`].
+/// as they are, with durations and each leg's temp dir removed. The tl leg is compared with
+/// [`comparable_tl_reply`].
 fn reply_agrees(leg: &Leg, registry: &Leg, tl_front_end: bool) -> bool {
+    let leg_text = mask_board_dirs(&leg.text, &leg.dir_patterns);
+    let reg_text = mask_board_dirs(&registry.text, &registry.dir_patterns);
     if !tl_front_end {
-        return comparable_reply(&leg.text) == comparable_reply(&registry.text);
+        return comparable_reply(&leg_text) == comparable_reply(&reg_text);
     }
     let pictures_differ = leg.image != registry.image;
-    comparable_tl_reply(&leg.text, pictures_differ) == comparable_tl_reply(&registry.text, pictures_differ)
+    comparable_tl_reply(&leg_text, pictures_differ) == comparable_tl_reply(&reg_text, pictures_differ)
+}
+
+fn mask_board_dirs(text: &str, patterns: &[String]) -> String {
+    let mut out = text.to_owned();
+    for pat in patterns {
+        out = out.replace(pat, "<BOARD_DIR>");
+    }
+    out
 }
 
 /// The reply text as the front-ends are compared. Durations (a number followed by `s`, `ms`, `us`,
@@ -290,7 +301,7 @@ pub fn parity_reply_run(make: MakeRegistry, board: &Path, pre: &[&str], id: &str
     let registry_leg = {
         reseed();
         let reg = Arc::new(make());
-        let mut e = open_with(board, &reg, pre);
+        let (_tmp, mut e) = open_with(board, &reg, pre);
         let before = saved_bytes(&mut e);
         // The entries the `pre` lines made are not the command's: count only what the command adds.
         let base = history_len(&e);
@@ -298,23 +309,23 @@ pub fn parity_reply_run(make: MakeRegistry, board: &Path, pre: &[&str], id: &str
         let history = history_len(&e) - base;
         let after = saved_bytes(&mut e);
         assert!(after == before, "registry: read-only command '{id}' changed the saved board");
-        Leg::new("registry", reply.is_error, reply.text, reply.png.is_some(), history, after, String::new())
+        Leg::new("registry", reply.is_error, reply.text, reply.png.is_some(), history, after, String::new(), _tmp.dir_patterns())
     };
     let tl_leg = {
         reseed();
         let reg = Arc::new(make());
-        let mut e = open_with(board, &reg, pre);
+        let (_tmp, mut e) = open_with(board, &reg, pre);
         let base = history_len(&e);
         let res = ticad_dsl::exec_line(&mut e, &line).unwrap_or_else(|| panic!("tl: no command in '{line}'"));
         let history = history_len(&e) - base;
-        Leg::new("tl", res.reply.is_error, res.reply.text, res.reply.png.is_some(), history, saved_bytes(&mut e), String::new())
+        Leg::new("tl", res.reply.is_error, res.reply.text, res.reply.png.is_some(), history, saved_bytes(&mut e), String::new(), _tmp.dir_patterns())
     };
     let mcp_leg = {
         reseed();
         let reg = Arc::new(make());
         let name = mcp_name(&reg, id);
         let args = json_args(&params);
-        let e = open_with(board, &reg, pre);
+        let (_tmp, e) = open_with(board, &reg, pre);
         let handle = ticad_mcp::spawn_engine(e);
         // The uuid sequence is per thread: seed it on the commit thread, where the commands run.
         handle.query(|_| reseed());
@@ -326,7 +337,7 @@ pub fn parity_reply_run(make: MakeRegistry, board: &Path, pre: &[&str], id: &str
         let v = serde_json::to_value(&result).expect("tool result serialises");
         let text = v["content"].as_array().into_iter().flatten().filter(|c| c["type"] == "text").filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n");
         let history = handle.query(history_len).unwrap_or(0) - base;
-        Leg::new("MCP", v["isError"].as_bool().unwrap_or(false), text, has_image(&v), history, handle_saved_bytes(&handle), String::new())
+        Leg::new("MCP", v["isError"].as_bool().unwrap_or(false), text, has_image(&v), history, handle_saved_bytes(&handle), String::new(), _tmp.dir_patterns())
     };
     assert!(!registry_leg.is_error, "registry refused '{id}': {}", registry_leg.text);
     for leg in [&tl_leg, &mcp_leg] {
@@ -356,11 +367,13 @@ struct Leg {
     history: i64,
     bytes: Vec<u8>,
     rules: String,
+    dir_patterns: Vec<String>,
 }
 
 impl Leg {
-    fn new(name: &'static str, is_error: bool, text: String, image: bool, history: i64, bytes: Vec<u8>, rules: String) -> Leg {
-        Leg { name, is_error, text, image, history, bytes, rules }
+    #[allow(clippy::too_many_arguments)]
+    fn new(name: &'static str, is_error: bool, text: String, image: bool, history: i64, bytes: Vec<u8>, rules: String, dir_patterns: Vec<String>) -> Leg {
+        Leg { name, is_error, text, image, history, bytes, rules, dir_patterns }
     }
 
     /// The reply text is compared unless the reply is a picture alone: the MCP server answers a
@@ -376,16 +389,85 @@ fn has_image(v: &serde_json::Value) -> bool {
     v["content"].as_array().is_some_and(|c| c.iter().any(|b| b["type"] == "image"))
 }
 
-/// Opens `board` on `reg`'s dispatch and runs the lines `pre` on it, each of which must succeed.
-fn open_with(board: &Path, reg: &Arc<Registry>, pre: &[&str]) -> Engine {
+/// A per-leg temporary directory holding a copy of a board and its sibling project files.
+/// Deleted when dropped.
+struct TempBoardDir {
+    dir: PathBuf,
+    board: PathBuf,
+}
+
+impl TempBoardDir {
+    fn copy_board(src: &Path) -> Self {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "ticad_parity_{}_{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir)
+            .unwrap_or_else(|err| panic!("create temp dir {}: {err}", dir.display()));
+
+        let file_name = src
+            .file_name()
+            .unwrap_or_else(|| panic!("board path {} has no file name", src.display()));
+        let board = dir.join(file_name);
+        std::fs::copy(src, &board)
+            .unwrap_or_else(|err| panic!("copy {} to {}: {err}", src.display(), board.display()));
+
+        for ext in ["kicad_pro", "kicad_prl", "kicad_dru"] {
+            let sibling = src.with_extension(ext);
+            if sibling.is_file() {
+                let dst = board.with_extension(ext);
+                std::fs::copy(&sibling, &dst)
+                    .unwrap_or_else(|err| panic!("copy {} to {}: {err}", sibling.display(), dst.display()));
+            }
+        }
+
+        if let Some(parent) = src.parent() {
+            for table in ["fp-lib-table", "sym-lib-table"] {
+                let sibling = parent.join(table);
+                if sibling.is_file() {
+                    let dst = dir.join(table);
+                    std::fs::copy(&sibling, &dst)
+                        .unwrap_or_else(|err| panic!("copy {} to {}: {err}", sibling.display(), dst.display()));
+                }
+            }
+        }
+
+        Self { dir, board }
+    }
+
+    fn dir_patterns(&self) -> Vec<String> {
+        let raw = self.dir.to_string_lossy().into_owned();
+        let mut out = vec![raw.clone()];
+        if let Ok(canon) = self.dir.canonicalize() {
+            let c = canon.to_string_lossy().into_owned();
+            if c != raw {
+                out.push(c);
+            }
+        }
+        out
+    }
+}
+
+impl Drop for TempBoardDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// Opens a fresh temporary copy of `board` on `reg`'s dispatch and runs the lines `pre` on it,
+/// each of which must succeed.
+fn open_with(board: &Path, reg: &Arc<Registry>, pre: &[&str]) -> (TempBoardDir, Engine) {
+    let tmp = TempBoardDir::copy_board(board);
     let mut e = Engine::new();
-    e.open(board).unwrap_or_else(|err| panic!("open {}: {}", board.display(), err.0));
+    e.open(&tmp.board).unwrap_or_else(|err| panic!("open {}: {}", tmp.board.display(), err.0));
     e.set_dispatch(reg.clone());
     for line in pre {
         let r = ticad_dsl::exec_line(&mut e, line).unwrap_or_else(|| panic!("pre-line: no command in '{line}'"));
         assert!(!r.reply.is_error, "pre-line '{line}' refused: {}", r.reply.text);
     }
-    e
+    (tmp, e)
 }
 
 fn history_len(e: &Engine) -> i64 {
