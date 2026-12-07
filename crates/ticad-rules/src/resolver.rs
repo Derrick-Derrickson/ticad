@@ -3,7 +3,7 @@
 use crate::precedence::Level;
 use crate::trace::{record_considered, skip_below, step, LayerTrace, Rec, Recording, Reject, Resolved, Trace, Verdict};
 use crate::stored::{via_protection, StoredRule, ViaProtection};
-use crate::{areas::{AreaIndex, Membership}, model::{MinOptMax, RuleKind, RuleSet, Severity}, pairs::{object_type, ObjectType, PairTable}, scope::{area_names, AreaCache, Ctx, Subject}, xnet::{ExtendedNet, XNets}};
+use crate::{areas::{AreaIndex, Membership}, model::{LayerSel, MinOptMax, Rule, RuleKind, RuleSet, Severity}, pairs::{object_type, ObjectType, PairTable}, scope::{area_names, AreaCache, Ctx, Subject}, xnet::{ExtendedNet, XNets}};
 use ticad_geom::par::{par_items, NoCtx};
 use ticad_geom::{CopperIndex, CopperItem, ItemRef};
 use ticad_model::*;
@@ -21,9 +21,18 @@ pub struct Resolver {
     pub custom: std::sync::Arc<RuleSet>,
     has_custom_clearance: bool,
     has_parallel: bool,
+    has_routing_layers: bool,
+    has_via_in_pad: bool,
     pub(crate) areas: AreaCache,
     pairs: PairTable,
     xnets: XNets,
+}
+
+/// Whether a via-in-pad rule allows or forbids placing a via inside an SMD pad.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ViaInPadPolicy {
+    Allow,
+    Forbid,
 }
 
 /// The rule subject of a copper item.
@@ -49,7 +58,18 @@ impl Resolver {
         let custom = custom_rules(b);
         let has_custom_clearance = custom.iter().any(|r| r.kind == RuleKind::Clearance);
         let has_parallel = custom.iter().any(|r| r.kind == RuleKind::ParallelLength);
-        Resolver { custom, has_custom_clearance, has_parallel, areas: Default::default(), pairs: PairTable::from_board(b), xnets: XNets::default() }
+        let has_routing_layers = custom.iter().any(|r| r.enabled && (is_routing_layers_rule(r) || is_disallow_track_rule(r)));
+        let has_via_in_pad = custom.iter().any(|r| r.enabled && is_vip_rule(r));
+        Resolver {
+            custom,
+            has_custom_clearance,
+            has_parallel,
+            has_routing_layers,
+            has_via_in_pad,
+            areas: Default::default(),
+            pairs: PairTable::from_board(b),
+            xnets: XNets::default(),
+        }
     }
 
     /// A resolver for `b` respecting per-rule `online` / `batch` enables in `b.drc_config` (REQ_RUL_013).
@@ -79,6 +99,8 @@ impl Resolver {
             }
             res.has_custom_clearance = filtered.iter().any(|r| r.enabled && r.kind == RuleKind::Clearance);
             res.has_parallel = filtered.iter().any(|r| r.enabled && r.kind == RuleKind::ParallelLength);
+            res.has_routing_layers = filtered.iter().any(|r| r.enabled && (is_routing_layers_rule(r) || is_disallow_track_rule(r)));
+            res.has_via_in_pad = filtered.iter().any(|r| r.enabled && is_vip_rule(r));
             res.custom = std::sync::Arc::new(filtered);
         }
         res
@@ -87,6 +109,146 @@ impl Resolver {
     /// Whether the board has any `parallel_length` custom rules.
     pub fn has_parallel_rules(&self) -> bool {
         self.has_parallel
+    }
+
+    /// Whether the board has any enabled `routing_layers`, `permitted_layers`, or `disallow track` rules.
+    pub fn has_routing_layer_rules(&self) -> bool {
+        self.has_routing_layers
+    }
+
+    /// Whether the board has any enabled `via_in_pad`, `vias_under_smd`, or `disallow via_in_pad` rules.
+    pub fn has_via_in_pad_rules(&self) -> bool {
+        self.has_via_in_pad
+    }
+
+    /// Checks whether `subj` is permitted on `layer` by `routing_layers`, `permitted_layers`, or
+    /// `disallow track` rules. Returns `Some((rule_label, severity))` when the layer is forbidden.
+    pub fn permitted_layer_verdict(&self, b: &Board, subj: Subject<'_>, layer: LayerId) -> Option<(&str, Severity)> {
+        if !self.has_routing_layers {
+            return None;
+        }
+        let rctx = Ctx {
+            b,
+            a: subj,
+            bb: None,
+            layer: Some(layer),
+            cache: Some(&self.areas),
+            maybe: None,
+        };
+
+        let mut permitted_verdict: Option<(&str, Severity, bool)> = None;
+        let mut disallow_verdict: Option<(&str, Severity)> = None;
+
+        for r in self.custom.iter() {
+            if !r.enabled || !(is_routing_layers_rule(r) || is_disallow_track_rule(r)) {
+                continue;
+            }
+            if let Some(cond) = &r.condition
+                && !rctx.matches(cond)
+            {
+                continue;
+            }
+            if is_routing_layers_rule(r) {
+                if r.severity == Severity::Ignore {
+                    permitted_verdict = Some((r.name.as_str(), Severity::Ignore, true));
+                } else {
+                    let ok = rule_permits_layer(b, r, layer);
+                    permitted_verdict = Some((r.name.as_str(), r.severity, ok));
+                }
+            } else if is_disallow_track_rule(r) && r.value_on(&r.kind, Some(layer), b).is_some() {
+                if r.severity == Severity::Ignore {
+                    disallow_verdict = None;
+                } else {
+                    disallow_verdict = Some((r.name.as_str(), r.severity));
+                }
+            }
+        }
+
+        if let Some((name, sev, ok)) = permitted_verdict
+            && !ok
+            && sev != Severity::Ignore
+        {
+            let label = if name.is_empty() {
+                "track on unpermitted routing layer"
+            } else {
+                name
+            };
+            return Some((label, sev));
+        }
+
+        if let Some((name, sev)) = disallow_verdict {
+            let label = if name.is_empty() {
+                "track disallowed on layer"
+            } else {
+                name
+            };
+            return Some((label, sev));
+        }
+
+        None
+    }
+
+    /// Evaluates `via_in_pad`, `vias_under_smd`, and `disallow via_in_pad` rules for `via_subj`
+    /// inside `pad_subj` on `layer`. Returns `None` when no matching rule applies.
+    pub fn via_in_pad_policy(
+        &self,
+        b: &Board,
+        via_subj: Subject<'_>,
+        pad_subj: Subject<'_>,
+        layer: LayerId,
+    ) -> Option<(ViaInPadPolicy, &str, Severity)> {
+        if !self.has_via_in_pad {
+            return None;
+        }
+        let via_ctx = Ctx {
+            b,
+            a: via_subj,
+            bb: Some(pad_subj),
+            layer: Some(layer),
+            cache: Some(&self.areas),
+            maybe: None,
+        };
+        let pad_ctx = Ctx {
+            b,
+            a: pad_subj,
+            bb: Some(via_subj),
+            layer: Some(layer),
+            cache: Some(&self.areas),
+            maybe: None,
+        };
+
+        let mut verdict: Option<(&str, Severity, ViaInPadPolicy)> = None;
+        for r in self.custom.iter() {
+            if !r.enabled || !layer_sel_covers(r, layer, b) {
+                continue;
+            }
+            let Some(policy) = parse_vip_policy(r) else {
+                continue;
+            };
+            if let Some(cond) = &r.condition
+                && !(via_ctx.matches(cond) || pad_ctx.matches(cond))
+            {
+                continue;
+            }
+            verdict = Some((r.name.as_str(), r.severity, policy));
+        }
+
+        verdict.map(|(name, sev, policy)| {
+            let effective = if sev == Severity::Ignore {
+                ViaInPadPolicy::Allow
+            } else {
+                policy
+            };
+            let label = if name.is_empty() {
+                match effective {
+                    ViaInPadPolicy::Forbid => "via in SMD pad forbidden",
+                    ViaInPadPolicy::Allow => "via in SMD pad allowed",
+                }
+            } else {
+                name
+            };
+            (effective, label, sev)
+        })
     }
 
     /// Highest-priority matching `(threshold_length, parallel_clearance, rule_name)` for `(a, c)` on `layer`.
@@ -1019,4 +1181,118 @@ fn ordered_pair<'a>(b: &Board, a: Subject<'a>, c: Subject<'a>) -> Option<(Subjec
     } else {
         Some((c, a))
     }
+}
+
+fn is_routing_layers_rule(r: &Rule) -> bool {
+    matches!(
+        &r.kind,
+        RuleKind::Other(k) if k == "routing_layers" || k == "permitted_layers"
+    )
+}
+
+fn is_disallow_track_rule(r: &Rule) -> bool {
+    matches!(&r.kind, RuleKind::Other(k) if k == "disallow")
+        && r.choices
+            .iter()
+            .any(|c| matches!(c.to_ascii_lowercase().as_str(), "track" | "tracks" | "all"))
+}
+
+pub(crate) fn is_valid_routing_layer_choice(choice: &str) -> bool {
+    let lc = choice.trim().to_ascii_lowercase();
+    matches!(lc.as_str(), "any" | "all" | "*" | "outer" | "inner")
+        || LayerId::from_name(choice.trim()).is_some_and(|id| id.is_copper())
+}
+
+fn layer_matches_choice(b: &Board, layer: LayerId, choice: &str) -> bool {
+    let lc = choice.trim().to_ascii_lowercase();
+    match lc.as_str() {
+        "any" | "all" | "*" => true,
+        "outer" => layer == LayerId::F_CU || layer == LayerId::B_CU,
+        "inner" => {
+            layer.is_copper()
+                && layer != LayerId::F_CU
+                && layer != LayerId::B_CU
+                && b.copper_layers().contains(layer)
+        }
+        _ => LayerId::from_name(choice.trim())
+            .or_else(|| b.layer_by_name(choice.trim()))
+            .is_some_and(|id| id == layer),
+    }
+}
+
+fn rule_permits_layer(b: &Board, r: &Rule, layer: LayerId) -> bool {
+    if r.choices.is_empty() {
+        return r.value_on(&r.kind, Some(layer), b).is_some();
+    }
+    r.choices.iter().any(|c| layer_matches_choice(b, layer, c))
+}
+
+pub(crate) fn parse_vip_choice(choice: &str) -> Option<ViaInPadPolicy> {
+    match choice.trim().to_ascii_lowercase().as_str() {
+        "no" | "false" | "disallow" | "forbid" | "forbidden" | "off" | "0" => {
+            Some(ViaInPadPolicy::Forbid)
+        }
+        "yes" | "true" | "allow" | "allowed" | "on" | "1" => Some(ViaInPadPolicy::Allow),
+        _ => None,
+    }
+}
+
+fn parse_vip_policy(r: &Rule) -> Option<ViaInPadPolicy> {
+    match &r.kind {
+        RuleKind::Other(k) if k == "via_in_pad" || k == "vias_under_smd" => {
+            if r.severity == Severity::Ignore {
+                return Some(ViaInPadPolicy::Allow);
+            }
+            for c in &r.choices {
+                if let Some(p) = parse_vip_choice(c) {
+                    return Some(p);
+                }
+            }
+            if let Some((_, v)) = r.values.0.first()
+                && let Some(opt) = v.opt
+            {
+                return Some(if opt == 0 {
+                    ViaInPadPolicy::Forbid
+                } else {
+                    ViaInPadPolicy::Allow
+                });
+            }
+            None
+        }
+        RuleKind::Other(k) if k == "disallow" => {
+            let targets_vip = r.choices.iter().any(|c| {
+                matches!(
+                    c.trim().to_ascii_lowercase().as_str(),
+                    "via_in_pad" | "vias_under_smd"
+                )
+            });
+            if !targets_vip {
+                return None;
+            }
+            if r.severity == Severity::Ignore {
+                Some(ViaInPadPolicy::Allow)
+            } else {
+                Some(ViaInPadPolicy::Forbid)
+            }
+        }
+        _ => None,
+    }
+}
+
+fn is_vip_rule(r: &Rule) -> bool {
+    parse_vip_policy(r).is_some()
+}
+
+fn layer_sel_covers(r: &Rule, layer: LayerId, b: &Board) -> bool {
+    r.values.0.iter().any(|(sel, _)| match sel {
+        LayerSel::Any => true,
+        LayerSel::Outer => layer == LayerId::F_CU || layer == LayerId::B_CU,
+        LayerSel::Inner => {
+            layer.is_copper()
+                && layer != LayerId::F_CU
+                && layer != LayerId::B_CU
+                && b.copper_layers().contains(layer)
+        }
+        LayerSel::One(target) => *target == layer,
+    }) || r.values.0.is_empty()
 }

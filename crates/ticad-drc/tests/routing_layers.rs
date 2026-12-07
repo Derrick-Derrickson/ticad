@@ -164,6 +164,7 @@ fn req_rul_071_via_in_smd_pad_flagged_only_where_forbidden() {
     (pad "2" smd rect (at 5 0) (size 1 1) (layers "F.Cu") (net 2 "ALLOW_VIP"))
     (pad "3" smd rect (at 10 0) (size 1 1) (layers "F.Cu") (net 1 "SIG_NO_VIP"))
     (pad "4" smd rect (at 15 0) (size 1 1) (layers "F.Cu") (net 3 "FREE_VIP"))
+    (pad "5" thru_hole circle (at 25 0) (size 1.5 1.5) (drill 0.8) (layers "*.Cu" "*.Mask") (net 1 "SIG_NO_VIP"))
   )
   (footprint "Test:U2"
     (layer "F.Cu")
@@ -198,6 +199,8 @@ fn req_rul_071_via_in_smd_pad_flagged_only_where_forbidden() {
     b.vias.push(make_via(Point::new(15 * MM, 0), (LayerId::F_CU, LayerId::B_CU), sig_free, "via_free_ok"));
     // 6. Inside U2.1 (U2 forbidden by `disallow via_in_pad` on A.Reference == 'U2') -> flagged.
     b.vias.push(make_via(Point::new(20 * MM, 0), (LayerId::F_CU, LayerId::B_CU), sig_free, "via_u2_1_bad"));
+    // 7. Inside U1.5 (through-hole pad on SIG_NO_VIP) -> allowed (check applies only to SMD pads).
+    b.vias.push(make_via(Point::new(25 * MM, 0), (LayerId::F_CU, LayerId::B_CU), sig_no_vip, "via_tht_ok"));
 
     let flagged: BTreeSet<String> = run_drc(&b)
         .into_iter()

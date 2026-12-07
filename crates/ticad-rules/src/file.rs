@@ -282,6 +282,14 @@ fn bad_choice(kind: &RuleKind, words: &[String]) -> Option<String> {
             .iter()
             .find(|w| !matches!(w.as_str(), "solid" | "full" | "thermal" | "none" | "thru_hole_only" | "tht_thermal"))
             .map(|w| format!("zone_connection {w:?} is not solid, thermal, none or thru_hole_only")),
+        RuleKind::Other(k) if k == "via_in_pad" || k == "vias_under_smd" => words
+            .iter()
+            .find(|w| crate::resolver::parse_vip_choice(w).is_none())
+            .map(|w| format!("{k} {w:?} is not yes/allow or no/forbid")),
+        RuleKind::Other(k) if k == "routing_layers" || k == "permitted_layers" => words
+            .iter()
+            .find(|w| !crate::resolver::is_valid_routing_layer_choice(w))
+            .map(|w| format!("{k} {w:?} is not a copper layer or any/outer/inner")),
         _ => None,
     }
 }
