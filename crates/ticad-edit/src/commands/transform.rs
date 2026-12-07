@@ -9,9 +9,10 @@ use crate::selection::SelectionHandle;
 use crate::{CommandSpec, ParamSpec, ParamType, Registry};
 use std::collections::HashSet;
 use ticad_engine::command::Value;
+use ticad_engine::place_modes::{parse_place_mode, resolve_move, PlaceMode};
 use ticad_engine::transform::{
     move_items_with_report, parse_move_target_with_unit, rotate_by_increment, rotate_items,
-    RotateDirection, RotatePivot,
+    MoveTarget, RotateDirection, RotatePivot,
 };
 use ticad_engine::{Engine, EngineError};
 
@@ -96,6 +97,8 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             .doc("Target coordinates: X,Y (absolute), +DX,+DY (relative Cartesian), or +R<ANGLE (relative polar)."),
         ParamSpec::optional("relative", ParamType::Bool, Value::Bool(false))
             .doc("Treat unprefixed coordinates as a relative offset (default false)."),
+        ParamSpec::optional("mode", ParamType::Text, Value::Text("free".into()))
+            .doc("Placement mode: 'free' (default), 'push', or 'avoid'."),
         ParamSpec::optional("items", ParamType::Text, Value::Text(String::new()))
             .rest()
             .doc("Optional space-separated object UUIDs or footprint references (defaults to the current selection)."),
@@ -110,8 +113,27 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                     p.bool("relative").unwrap_or(false),
                     units_move.get().unit,
                 )?;
+                let mode = parse_place_mode(p.str("mode").unwrap_or("free"))?;
                 let snap = e.snapshot()?;
-                let (ops, partly_outside) = move_items_with_report(&snap, &uuids, target)?;
+                let (ops, partly_outside) = if mode == PlaceMode::Free {
+                    move_items_with_report(&snap, &uuids, target)?
+                } else {
+                    if uuids.len() != 1 {
+                        return Err(EngineError(
+                            "push and avoid modes apply to a single component".into(),
+                        ));
+                    }
+                    let Some(fp_idx) = snap.board.footprints.by_uuid(&uuids[0]) else {
+                        return Err(EngineError(
+                            "push and avoid modes apply to a single component".into(),
+                        ));
+                    };
+                    let target_pos = match target {
+                        MoveTarget::Absolute(pt) => pt,
+                        MoveTarget::Relative(d) => snap.board.footprints[fp_idx].pos + d,
+                    };
+                    (resolve_move(&snap, &uuids[0], target_pos, mode)?, Vec::new())
+                };
                 let n = ops.len();
                 e.apply(ops)?;
                 let mut msg = format!("moved {n} object(s)");

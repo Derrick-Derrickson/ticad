@@ -83,6 +83,7 @@ pub mod journal_writer;
 pub mod library_compare;
 pub mod outline;
 pub mod pipeline;
+pub mod place_modes;
 pub mod room_move;
 pub mod setup;
 pub mod shape_boolean;
@@ -3361,7 +3362,7 @@ pub fn courtyard(f: &Footprint) -> Rect {
 /// A footprint's closed courtyard as one area per side, each grown by half that side's widest
 /// courtyard line (the outline is drawn that far either side of its centre line). None when a
 /// side's outline is open; a footprint with no courtyard gives an empty list.
-fn courtyard_polys(f: &Footprint) -> Option<Vec<Polys>> {
+pub(crate) fn courtyard_polys(f: &Footprint) -> Option<Vec<Polys>> {
     let mut out = Vec::new();
     for side in [LayerId::F_CRTYD, LayerId::B_CRTYD] {
         if f.courtyard_open(side) {
@@ -3381,7 +3382,7 @@ fn courtyard_polys(f: &Footprint) -> Option<Vec<Polys>> {
 
 /// Whether two closed courtyards overlap: some pair of their side areas meets. Touching outlines
 /// count, as the bounding-box test did.
-fn outlines_overlap(a: &[Polys], b: &[Polys]) -> bool {
+pub(crate) fn outlines_overlap(a: &[Polys], b: &[Polys]) -> bool {
     a.iter().any(|p| {
         let grown = ticad_geom::poly::offset(p.clone(), 1.0, Join::Miter);
         b.iter().any(|q| !ticad_geom::poly::intersection(grown.clone(), q.clone(), Rule::NonZero).is_empty())
