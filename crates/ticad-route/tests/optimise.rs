@@ -107,6 +107,7 @@ fn base_board() -> Board {
     b.layers = vec![
         LayerDef { id: LayerId::F_CU, kind: "signal".into(), user_name: None, function: None },
         LayerDef { id: LayerId::B_CU, kind: "signal".into(), user_name: None, function: None },
+        LayerDef { id: LayerId::EDGE_CUTS, kind: "user".into(), user_name: None, function: None },
     ];
     b.nets = Arc::new(vec![
         String::new(),
@@ -119,6 +120,17 @@ fn base_board() -> Board {
     let rules = Arc::make_mut(&mut b.rules);
     rules.clearance = 200_000;
     rules.min_track_width = 150_000;
+    b.graphics.push(ticad_model::Graphic {
+        geom: ticad_model::GraphicGeom::Simple(ticad_model::Shape::Rect {
+            a: pt(-50.0, -50.0),
+            b: pt(150.0, 150.0),
+        }),
+        layer: LayerId::EDGE_CUTS,
+        width: 100_000,
+        filled: false,
+        net: NetId::NONE,
+        uuid: "outline".into(),
+    });
     b
 }
 

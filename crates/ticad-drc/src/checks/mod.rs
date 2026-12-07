@@ -10,6 +10,7 @@ pub mod footprint;
 pub mod holes;
 pub mod legacy;
 pub mod library;
+pub mod outline;
 pub mod parity;
 pub mod pour;
 pub mod routing_layers;
@@ -36,6 +37,7 @@ pub fn register(reg: &mut Registry) {
     holes::register(reg);
     legacy::register(reg);
     library::register(reg);
+    outline::register(reg);
     parity::register(reg);
     pour::register(reg);
     routing_layers::register(reg);
