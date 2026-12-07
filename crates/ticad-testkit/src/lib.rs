@@ -165,7 +165,8 @@ pub fn parity_run(make: MakeRegistry, board: &Path, pre: &[&str], id: &str, para
         let reply = reg.invoke(&mut e, id, params.clone());
         let steps = history_len(&e) - before;
         let rules = rules_state(&e);
-        Leg::new("registry", reply.is_error, reply.text, reply.png.is_some(), steps, saved_bytes(&mut e), rules, _tmp.dir_patterns())
+        let text = reply_text_with_warning(reply.text, reply.warning.as_deref());
+        Leg::new("registry", reply.is_error, text, reply.png.is_some(), steps, saved_bytes(&mut e), rules, _tmp.dir_patterns())
     };
 
     let tl_leg = {
@@ -177,7 +178,8 @@ pub fn parity_run(make: MakeRegistry, board: &Path, pre: &[&str], id: &str, para
         let res = ticad_dsl::exec_line(&mut e, &line).unwrap_or_else(|| panic!("tl: no command in '{line}'"));
         let steps = history_len(&e) - before;
         let rules = rules_state(&e);
-        Leg::new("tl", res.reply.is_error, res.reply.text, res.reply.png.is_some(), steps, saved_bytes(&mut e), rules, _tmp.dir_patterns())
+        let text = reply_text_with_warning(res.reply.text, res.reply.warning.as_deref());
+        Leg::new("tl", res.reply.is_error, text, res.reply.png.is_some(), steps, saved_bytes(&mut e), rules, _tmp.dir_patterns())
     };
 
     let mcp_leg = {
@@ -220,6 +222,14 @@ pub fn parity_run(make: MakeRegistry, board: &Path, pre: &[&str], id: &str, para
 /// Whether a leg's reply agrees with the registry's. The MCP and registry replies are compared
 /// as they are, with durations and each leg's temp dir removed. The tl leg is compared with
 /// [`comparable_tl_reply`].
+fn reply_text_with_warning(text: String, warning: Option<&str>) -> String {
+    match warning {
+        Some(w) if text.is_empty() => w.to_owned(),
+        Some(w) => format!("{text}\n{w}"),
+        None => text,
+    }
+}
+
 fn reply_agrees(leg: &Leg, registry: &Leg, tl_front_end: bool) -> bool {
     let leg_text = mask_board_dirs(&leg.text, &leg.dir_patterns);
     let reg_text = mask_board_dirs(&registry.text, &registry.dir_patterns);

@@ -154,12 +154,17 @@ fn commands_zone_check_match_engine_methods() {
     assert_eq!(c.info().unwrap().replace(dc.to_str().unwrap(), "<d>"), m.info().unwrap().replace(dm.to_str().unwrap(), "<d>"), "rules differ after netclass.set");
     same_board(&mut c, &dc, &mut m, &dm, "netclass");
 
-    let strip = |s: String| norm(&s);
+    // `drc_at` appends the parity notice to the header line while `drc_reply` puts it in `Reply.warning`.
+    let strip = |s: String| norm(&s.replace(" | info: schematic_parity: no netlist imported", ""));
     let want = strip(m.drc(None, 30).unwrap());
-    assert_eq!(strip(c.invoke("check.drc", Params::new()).text), want);
+    let got = c.invoke("check.drc", Params::new());
+    assert!(got.warning.as_deref().unwrap_or("").contains("info: schematic_parity: no netlist imported"));
+    assert_eq!(strip(got.text), want);
     let region = ticad_model::Rect::from_points(ticad_model::Point::mm(90.0, 90.0), ticad_model::Point::mm(120.0, 120.0));
     let want = strip(m.drc(Some(region), 5).unwrap());
-    assert_eq!(strip(c.invoke("drc", Params::new().text("region", "90,90,120,120").text("limit", "5")).text), want);
+    let got = c.invoke("drc", Params::new().text("region", "90,90,120,120").text("limit", "5"));
+    assert!(got.warning.as_deref().unwrap_or("").contains("info: schematic_parity: no netlist imported"));
+    assert_eq!(strip(got.text), want);
 
     let want = m.fab_export(&dm.join("fab")).unwrap().replace(dm.to_str().unwrap(), "<d>");
     let got = c.invoke("fab_export", Params::new().text("path", dc.join("fab").to_str().unwrap()));
