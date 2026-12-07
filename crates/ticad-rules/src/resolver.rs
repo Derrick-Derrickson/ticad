@@ -864,6 +864,26 @@ impl Resolver {
         (v.min, v.max, name, sev)
     }
 
+    /// The `(allowed ...)` choices of the last matching enabled rule of `kind` on `layer` for
+    /// `it`, together with the winning rule's name and severity.
+    pub fn item_choices_rule(&self, b: &Board, kind: &RuleKind, it: Subject, layer: Option<LayerId>) -> Option<(&[String], &str, Severity)> {
+        let ctx = Ctx { b, a: it, bb: None, layer, cache: Some(&self.areas), maybe: None };
+        let mut winner = None;
+        for r in self.custom.iter() {
+            if &r.kind != kind || r.choices.is_empty() {
+                continue;
+            }
+            if r.value_on(kind, layer, b).is_none() || !r.enabled {
+                continue;
+            }
+            if !r.condition.as_ref().is_none_or(|e| ctx.matches(e)) {
+                continue;
+            }
+            winner = Some((r.choices.as_slice(), r.name.as_str(), r.severity));
+        }
+        winner
+    }
+
     /// Severity of the rule supplying the limits of `kind` (`Error` when none matches).
     pub fn severity(&self, b: &Board, kind: &RuleKind, it: Subject, layer: Option<LayerId>) -> Severity {
         let ctx = Ctx { b, a: it, bb: None, layer, cache: Some(&self.areas), maybe: None };

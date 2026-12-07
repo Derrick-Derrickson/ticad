@@ -86,10 +86,9 @@ fn req_rul_072_entry_side_angle_and_first_corner_distance_checked() {
     b.custom_rules = r#"(version 1)
 (rule "smd_entry_sig"
   (condition "A.NetName == 'SIG'")
-  (constraint smd_entry
-    (side long)
-    (angle 90deg)
-    (corner_dist 0.5mm)))
+  (constraint smd_entry_side (allowed long))
+  (constraint smd_entry_angle (min 90deg) (max 90deg))
+  (constraint smd_to_corner (min 0.5mm)))
 "#
     .to_owned();
 
@@ -172,11 +171,9 @@ fn req_rul_073_fanout_not_matching_rule_style_flagged() {
     b.custom_rules = r#"(version 1)
 (rule "u1_fanout"
   (condition "A.Reference == 'U1'")
-  (constraint fanout
-    (style out)
-    (via_position outside)
-    (min_length 0.5mm)
-    (max_length 2.0mm)))
+  (constraint fanout_style (allowed out))
+  (constraint fanout_via (allowed outside))
+  (constraint fanout_length (min 0.5mm) (max 2.0mm)))
 "#
     .to_owned();
 
@@ -204,4 +201,67 @@ fn req_rul_073_fanout_not_matching_rule_style_flagged() {
         !fanout_v.iter().any(|x| x.item_uuids.iter().any(|u| u.ends_with("0015"))),
         "pad 5 with no fanout yet must not be flagged: {fanout_v:#?}"
     );
+}
+
+#[test]
+fn dogleg_fanout_measures_summed_track_length_and_sets_layer() {
+    // Pad 1 at (0, 0) has a dog-leg fanout: (0,0) -> (0,-1) -> (1,-1) (total 2.0mm, straight-line 1.414mm).
+    // Rule max_length = 1.6mm: straight-line would pass, summed track length (2.0mm) must fail,
+    // and the violation must carry layer F.Cu.
+    let src = r#"(kicad_pcb (version 20241229) (generator "pcbnew")
+  (general (thickness 1.6))
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+  (net 0 "")
+  (net 1 "N1")
+  (gr_rect (start -10 -10) (end 10 10) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts"))
+  (footprint "Test:QFP" (layer "F.Cu") (at 0 0) (property "Reference" "U1")
+    (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "N1") (uuid "00000000-0000-0000-0000-000000000021")))
+  (segment (start 0 0) (end 0 -1) (width 0.2) (layer "F.Cu") (net 1))
+  (segment (start 0 -1) (end 1 -1) (width 0.2) (layer "F.Cu") (net 1))
+  (via (at 1 -1) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1))
+)"#;
+    let mut b = board_from_sexpr(src);
+    b.custom_rules = r#"(version 1)
+(rule "len_limit"
+  (constraint fanout_length (max 1.6mm)))
+"#
+    .to_owned();
+
+    let v = run_drc(&b);
+    let fanout_v: Vec<&Violation> = v.iter().filter(|x| x.kind == "smd_fanout").collect();
+    assert_eq!(fanout_v.len(), 1, "expected 1 dogleg length violation, got: {fanout_v:#?}");
+    assert_eq!(fanout_v[0].layer, Some(ticad_model::LayerId::F_CU));
+    assert_eq!(fanout_v[0].actual, Some(2_000_000));
+}
+
+#[test]
+fn arc_entry_uses_tangent_at_pad() {
+    // 2mm x 1mm SMD pad at (0, 0) on F.Cu.
+    // A 90-degree quarter-circle arc centered at (2, 0) with radius 2mm:
+    //   start = (0, 0) (tangent is (0, -1), perpendicular to the top long edge),
+    //   mid   = (2 - sqrt(2), -sqrt(2)) ≈ (0.5858, -1.4142),
+    //   end   = (2, -2).
+    // Its chord direction is (2, -2) (45 deg), but its tangent at (0, 0) is straight up (90 deg to edge).
+    // With smd_entry_angle (min 85deg) (max 90deg), the tangent passes while chord would fail.
+    let src = r#"(kicad_pcb (version 20241229) (generator "pcbnew")
+  (general (thickness 1.6))
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+  (net 0 "")
+  (net 1 "SIG")
+  (gr_rect (start -10 -10) (end 10 10) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts"))
+  (footprint "Test:R" (layer "F.Cu") (at 0 0) (property "Reference" "R1")
+    (pad "1" smd rect (at 0 0) (size 2 1) (layers "F.Cu") (net 1 "SIG")))
+  (arc (start 0 0) (mid 0.585786 -1.414214) (end 2 -2) (width 0.2) (layer "F.Cu") (net 1))
+)"#;
+    let mut b = board_from_sexpr(src);
+    b.custom_rules = r#"(version 1)
+(rule "arc_perp"
+  (constraint smd_entry_side (allowed long))
+  (constraint smd_entry_angle (min 85deg) (max 90deg)))
+"#
+    .to_owned();
+
+    let v = run_drc(&b);
+    let entry_v: Vec<&Violation> = v.iter().filter(|x| x.kind == "smd_entry").collect();
+    assert!(entry_v.is_empty(), "expected arc tangent entry to be compliant, got: {entry_v:#?}");
 }

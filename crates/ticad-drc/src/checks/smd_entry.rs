@@ -1,4 +1,37 @@
 //! SMD pad entry (REQ_RUL_072) and fanout (REQ_RUL_073) checks.
+//!
+//! These checks resolve standard `ticad_rules::Rule` constraints via [`ticad_rules::Resolver`]
+//! using `RuleKind::Other(...)` so `(layer ...)`, `(severity ...)`, `(condition ...)`,
+//! `(enabled no)`, `# ticad: disabled`, rule sets, and precedence work identically to every
+//! other DRC check, and rules round-trip through `RuleSet::parse` / `write_rules`.
+//!
+//! Accepted constraints and grammar:
+//!
+//! ```text
+//! (rule "smd_entry_sig"
+//!   (condition "A.NetName == 'SIG'")
+//!   (constraint smd_entry_side (allowed long))
+//!   (constraint smd_entry_angle (min 90deg) (max 90deg))
+//!   (constraint smd_to_corner (min 0.5mm)))
+//!
+//! (rule "u1_fanout"
+//!   (condition "A.Reference == 'U1'")
+//!   (constraint fanout_style (allowed out))
+//!   (constraint fanout_via (allowed outside))
+//!   (constraint fanout_length (min 0.5mm) (max 2.0mm)))
+//! ```
+//!
+//! - `smd_entry_side`: `(allowed <side>...)` where `<side>` is one of `any`, `side`, `long`,
+//!   `short`, `left`, `right`, `top`, `bottom`, `corner`, `center`.
+//! - `smd_entry_angle`: `(min <angle>)`, `(max <angle>)`, and/or `(allowed <angle>...)` in
+//!   degrees (e.g. `45deg`, `90deg`, `45`, `90`). Measured between the track tangent at the pad
+//!   and the pad edge (90° is perpendicular entry).
+//! - `smd_to_corner`: `(min <len>)` and/or `(max <len>)` from the pad edge to the first bend.
+//! - `fanout_style`: `(allowed <style>...)` where `<style>` is one of `any`, `in`, `out`,
+//!   `in_out`, `via_in_pad`, `dog_bone`, `diagonal`, `orthogonal`, `left`, `right`, `up`, `down`.
+//! - `fanout_via`: `(allowed <pos>...)` where `<pos>` is `in_pad` or `outside`.
+//! - `fanout_length`: `(min <len>)` and/or `(max <len>)` for the summed track length from the
+//!   pad to the fanout via (`0` for via-in-pad).
 
 use std::collections::{HashMap, HashSet};
 
@@ -8,8 +41,8 @@ use ticad_geom::par::{one_task, Cancelled};
 use ticad_geom::prim::{gap, ArcC, P};
 use ticad_geom::{ItemRef, Prim};
 use ticad_model::{Board, Footprint, LayerId, NetId, Nm, Pad, PadKind, PadShape, Point, Track, TrackGeom};
-use ticad_rules::scope::{Ctx as RuleCtx, Expr, Subject};
-use ticad_rules::Severity;
+use ticad_rules::scope::Subject;
+use ticad_rules::{Resolver, RuleKind, Severity};
 
 use crate::check::{Check, Ctx, Region, Registry, Unit};
 use crate::{Violation, DRC_EPSILON};
@@ -87,36 +120,23 @@ impl EntrySide {
     fn parse(s: &str) -> Option<Self> {
         Some(match s.to_ascii_lowercase().as_str() {
             "any" => Self::Any,
-            "side" | "flat" => Self::Side,
-            "long" | "long_side" => Self::Long,
-            "short" | "short_side" => Self::Short,
+            "side" => Self::Side,
+            "long" => Self::Long,
+            "short" => Self::Short,
             "left" => Self::Left,
             "right" => Self::Right,
             "top" => Self::Top,
             "bottom" => Self::Bottom,
             "corner" => Self::Corner,
-            "center" | "centre" => Self::Center,
+            "center" => Self::Center,
             _ => return None,
         })
     }
 }
 
-#[derive(Clone, Debug)]
-struct SmdEntryRule {
-    name: String,
-    condition: Option<Expr>,
-    severity: Severity,
-    allowed_sides: Vec<EntrySide>,
-    min_angle_mdeg: Option<Nm>,
-    max_angle_mdeg: Option<Nm>,
-    allowed_angles_mdeg: Vec<Nm>,
-    no_acute_angle: bool,
-    min_corner_dist: Option<Nm>,
-    max_corner_dist: Option<Nm>,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FanoutStyle {
+    Any,
     In,
     Out,
     InOut,
@@ -124,50 +144,27 @@ enum FanoutStyle {
     DogBone,
     Diagonal,
     Orthogonal,
-    Any,
+    Left,
+    Right,
+    Up,
+    Down,
 }
 
 impl FanoutStyle {
     fn parse(s: &str) -> Option<Self> {
         Some(match s.to_ascii_lowercase().as_str() {
-            "in" | "inward" => Self::In,
-            "out" | "outward" => Self::Out,
-            "in_out" | "inout" | "alternating" => Self::InOut,
-            "via_in_pad" | "in_pad" => Self::ViaInPad,
-            "dog_bone" | "dogbone" => Self::DogBone,
-            "diagonal" | "bga" | "quadrant" => Self::Diagonal,
-            "orthogonal" | "ortho" => Self::Orthogonal,
-            "any" | "auto" => Self::Any,
-            _ => return None,
-        })
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum FanoutDir {
-    In,
-    Out,
-    Left,
-    Right,
-    Up,
-    Down,
-    Diagonal,
-    Orthogonal,
-    Any,
-}
-
-impl FanoutDir {
-    fn parse(s: &str) -> Option<Self> {
-        Some(match s.to_ascii_lowercase().as_str() {
-            "in" | "inward" => Self::In,
-            "out" | "outward" => Self::Out,
-            "left" | "west" => Self::Left,
-            "right" | "east" => Self::Right,
-            "up" | "north" => Self::Up,
-            "down" | "south" => Self::Down,
-            "diagonal" | "45" => Self::Diagonal,
-            "orthogonal" | "ortho" => Self::Orthogonal,
             "any" => Self::Any,
+            "in" => Self::In,
+            "out" => Self::Out,
+            "in_out" => Self::InOut,
+            "via_in_pad" => Self::ViaInPad,
+            "dog_bone" => Self::DogBone,
+            "diagonal" => Self::Diagonal,
+            "orthogonal" => Self::Orthogonal,
+            "left" => Self::Left,
+            "right" => Self::Right,
+            "up" => Self::Up,
+            "down" => Self::Down,
             _ => return None,
         })
     }
@@ -182,238 +179,16 @@ enum ViaPosition {
 impl ViaPosition {
     fn parse(s: &str) -> Option<Self> {
         Some(match s.to_ascii_lowercase().as_str() {
-            "in_pad" | "via_in_pad" | "center" | "centre" => Self::InPad,
-            "outside" | "dog_bone" | "dogbone" => Self::Outside,
+            "in_pad" => Self::InPad,
+            "outside" => Self::Outside,
             _ => return None,
         })
     }
 }
 
-#[derive(Clone, Debug)]
-struct FanoutRule {
-    name: String,
-    condition: Option<Expr>,
-    severity: Severity,
-    style: Option<FanoutStyle>,
-    direction: Option<FanoutDir>,
-    via_position: Option<ViaPosition>,
-    min_length: Option<Nm>,
-    max_length: Option<Nm>,
-}
-
-fn parse_len(s: &str) -> Option<Nm> {
-    let s = s.trim();
-    let (num, mul) = if let Some(n) = s.strip_suffix("mm") {
-        (n, 1_000_000.0)
-    } else if let Some(n) = s.strip_suffix("mil") {
-        (n, 25_400.0)
-    } else if let Some(n) = s.strip_suffix("um") {
-        (n, 1_000.0)
-    } else if let Some(n) = s.strip_suffix("nm") {
-        (n, 1.0)
-    } else if let Some(n) = s.strip_suffix("in") {
-        (n, 25_400_000.0)
-    } else {
-        (s, 1_000_000.0)
-    };
-    num.trim().parse::<f64>().ok().map(|v| (v * mul).round() as Nm)
-}
-
 fn parse_angle_mdeg(s: &str) -> Option<Nm> {
     let s = s.trim();
-    let (num, mul) = if let Some(n) = s.strip_suffix("mdeg") {
-        (n, 1.0)
-    } else if let Some(n) = s.strip_suffix("deg") {
-        (n, 1_000.0)
-    } else {
-        (s, 1_000.0)
-    };
-    num.trim().parse::<f64>().ok().map(|v| (v * mul).round() as Nm)
-}
-
-fn parse_rules_from_board(b: &Board) -> (Vec<SmdEntryRule>, Vec<FanoutRule>) {
-    let mut entry_rules = Vec::new();
-    let mut fanout_rules = Vec::new();
-    if b.custom_rules.is_empty() {
-        return (entry_rules, fanout_rules);
-    }
-    let Ok(root) = ticad_sexpr::parse(&format!("(rules {})", b.custom_rules)) else {
-        return (entry_rules, fanout_rules);
-    };
-
-    for r in root.children("rule") {
-        if r.child_str("enabled") == Some("no") {
-            continue;
-        }
-        let name = r.arg(0).and_then(|a| a.as_str()).unwrap_or("").to_owned();
-        let condition = match r.child_str("condition") {
-            None => None,
-            Some(c) => match Expr::parse(c) {
-                Ok(e) => Some(e),
-                Err(_) => continue,
-            },
-        };
-        let severity = match r.child_str("severity") {
-            Some("ignore") => Severity::Ignore,
-            Some("warning") => Severity::Warning,
-            _ => Severity::Error,
-        };
-
-        for c in r.children("constraint") {
-            let Some(kind) = c.arg(0).and_then(|a| a.as_str()) else { continue };
-            match kind {
-                "smd_entry" | "smd_entry_side" | "smd_entry_angle" | "smd_to_corner" | "first_corner_distance" => {
-                    let mut rule = SmdEntryRule {
-                        name: name.clone(),
-                        condition: condition.clone(),
-                        severity,
-                        allowed_sides: Vec::new(),
-                        min_angle_mdeg: None,
-                        max_angle_mdeg: None,
-                        allowed_angles_mdeg: Vec::new(),
-                        no_acute_angle: false,
-                        min_corner_dist: None,
-                        max_corner_dist: None,
-                    };
-                    for x in c.args().iter().skip(1) {
-                        match x.head() {
-                            Some("side") | Some("allowed") => {
-                                for w in x.args() {
-                                    if let Some(s) = w.as_str() {
-                                        if let Some(side) = EntrySide::parse(s) {
-                                            rule.allowed_sides.push(side);
-                                        } else if kind == "smd_entry_angle"
-                                            && let Some(ang) = parse_angle_mdeg(s)
-                                        {
-                                            rule.allowed_angles_mdeg.push(ang);
-                                        }
-                                    }
-                                }
-                            }
-                            Some("value") => {
-                                if let Some(v) = x.arg(0).and_then(|a| a.as_str()) {
-                                    if kind == "smd_entry_angle" {
-                                        if let Some(ang) = parse_angle_mdeg(v) {
-                                            rule.min_angle_mdeg = Some(ang);
-                                            rule.max_angle_mdeg = Some(ang);
-                                        }
-                                    } else if let Some(side) = EntrySide::parse(v) {
-                                        rule.allowed_sides.push(side);
-                                    }
-                                }
-                            }
-                            Some("angle") => {
-                                if let Some(v) = x.arg(0).and_then(|a| a.as_str())
-                                    && let Some(ang) = parse_angle_mdeg(v)
-                                {
-                                    rule.min_angle_mdeg = Some(ang);
-                                    rule.max_angle_mdeg = Some(ang);
-                                }
-                            }
-                            Some("min_angle") => {
-                                rule.min_angle_mdeg = x.arg(0).and_then(|a| a.as_str()).and_then(parse_angle_mdeg);
-                            }
-                            Some("max_angle") => {
-                                rule.max_angle_mdeg = x.arg(0).and_then(|a| a.as_str()).and_then(parse_angle_mdeg);
-                            }
-                            Some("no_acute_angle") => {
-                                rule.no_acute_angle = x.arg(0).and_then(|a| a.as_str()) != Some("no");
-                            }
-                            Some("corner_dist") | Some("min_corner_dist") | Some("first_corner") => {
-                                rule.min_corner_dist = x.arg(0).and_then(|a| a.as_str()).and_then(parse_len);
-                            }
-                            Some("max_corner_dist") => {
-                                rule.max_corner_dist = x.arg(0).and_then(|a| a.as_str()).and_then(parse_len);
-                            }
-                            Some("min") => {
-                                let v = x.arg(0).and_then(|a| a.as_str());
-                                if kind == "smd_entry_angle" {
-                                    rule.min_angle_mdeg = v.and_then(parse_angle_mdeg);
-                                } else {
-                                    rule.min_corner_dist = v.and_then(parse_len);
-                                }
-                            }
-                            Some("max") => {
-                                let v = x.arg(0).and_then(|a| a.as_str());
-                                if kind == "smd_entry_angle" {
-                                    rule.max_angle_mdeg = v.and_then(parse_angle_mdeg);
-                                } else {
-                                    rule.max_corner_dist = v.and_then(parse_len);
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                    entry_rules.push(rule);
-                }
-                "fanout" | "fanout_style" => {
-                    let mut rule = FanoutRule {
-                        name: name.clone(),
-                        condition: condition.clone(),
-                        severity,
-                        style: None,
-                        direction: None,
-                        via_position: None,
-                        min_length: None,
-                        max_length: None,
-                    };
-                    for x in c.args().iter().skip(1) {
-                        match x.head() {
-                            Some("style") | Some("value") => {
-                                rule.style = x.arg(0).and_then(|a| a.as_str()).and_then(FanoutStyle::parse);
-                            }
-                            Some("direction") => {
-                                rule.direction = x.arg(0).and_then(|a| a.as_str()).and_then(FanoutDir::parse);
-                            }
-                            Some("via_position") | Some("via_placement") => {
-                                rule.via_position = x.arg(0).and_then(|a| a.as_str()).and_then(ViaPosition::parse);
-                            }
-                            Some("min_length") | Some("min") => {
-                                rule.min_length = x.arg(0).and_then(|a| a.as_str()).and_then(parse_len);
-                            }
-                            Some("max_length") | Some("max") => {
-                                rule.max_length = x.arg(0).and_then(|a| a.as_str()).and_then(parse_len);
-                            }
-                            Some("length") => {
-                                if let Some(v) = x.arg(0).and_then(|a| a.as_str()).and_then(parse_len) {
-                                    rule.min_length = Some(v);
-                                    rule.max_length = Some(v);
-                                } else {
-                                    for sub in x.args() {
-                                        match sub.head() {
-                                            Some("min") => rule.min_length = sub.arg(0).and_then(|a| a.as_str()).and_then(parse_len),
-                                            Some("max") => rule.max_length = sub.arg(0).and_then(|a| a.as_str()).and_then(parse_len),
-                                            _ => {}
-                                        }
-                                    }
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                    fanout_rules.push(rule);
-                }
-                _ => {}
-            }
-        }
-    }
-
-    (entry_rules, fanout_rules)
-}
-
-fn match_entry_rule<'a>(
-    rules: &'a [SmdEntryRule],
-    b: &Board,
-    subj: Subject<'_>,
-    layer: LayerId,
-) -> Option<&'a SmdEntryRule> {
-    let ctx = RuleCtx { b, a: subj, bb: None, layer: Some(layer), cache: None, maybe: None };
-    rules.iter().rev().find(|r| r.condition.as_ref().is_none_or(|e| ctx.matches(e)))
-}
-
-fn match_fanout_rule<'a>(rules: &'a [FanoutRule], b: &Board, subj: Subject<'_>) -> Option<&'a FanoutRule> {
-    let ctx = RuleCtx { b, a: subj, bb: None, layer: None, cache: None, maybe: None };
-    rules.iter().rev().find(|r| r.condition.as_ref().is_none_or(|e| ctx.matches(e)))
+    s.strip_suffix("deg").unwrap_or(s).trim().parse::<f64>().ok().map(|d| (d * 1000.0).round() as Nm)
 }
 
 fn pad_contains(pad: &Pad, layer: LayerId, p: Point) -> bool {
@@ -427,22 +202,25 @@ fn pad_contains(pad: &Pad, layer: LayerId, p: Point) -> bool {
 
 fn to_local(p: Point, pad: &Pad) -> (f64, f64) {
     let d = p - pad.pos;
+    to_local_dir(d.x as f64, d.y as f64, pad)
+}
+
+fn to_local_dir(dx: f64, dy: f64, pad: &Pad) -> (f64, f64) {
     let deg = (-pad.angle).rem_euclid(360.0);
     if deg == 0.0 {
-        return (d.x as f64, d.y as f64);
+        return (dx, dy);
     }
     if deg == 90.0 {
-        return (d.y as f64, -d.x as f64);
+        return (dy, -dx);
     }
     if deg == 180.0 {
-        return (-d.x as f64, -d.y as f64);
+        return (-dx, -dy);
     }
     if deg == 270.0 {
-        return (-d.y as f64, d.x as f64);
+        return (-dy, dx);
     }
     let (s, c) = deg.to_radians().sin_cos();
-    let (x, y) = (d.x as f64, d.y as f64);
-    (x * c + y * s, -x * s + y * c)
+    (dx * c + dy * s, -dx * s + dy * c)
 }
 
 fn from_local(lx: f64, ly: f64, pad: &Pad) -> Point {
@@ -589,15 +367,9 @@ struct EntryGeom {
     uy: f64,
 }
 
-fn analyze_entry(pad: &Pad, p_in: Point, p_out: Point) -> Option<EntryGeom> {
+fn analyze_entry(pad: &Pad, p_in: Point, board_dir: (f64, f64)) -> Option<EntryGeom> {
     let (lx0, ly0) = to_local(p_in, pad);
-    let (lx1, ly1) = to_local(p_out, pad);
-    let (dx, dy) = (lx1 - lx0, ly1 - ly0);
-    let len = dx.hypot(dy);
-    if len < 1.0 {
-        return None;
-    }
-    let (ux, uy) = (dx / len, dy / len);
+    let (ux, uy) = to_local_dir(board_dir.0, board_dir.1, pad);
 
     if matches!(pad.shape, PadShape::Circle) {
         let r = (pad.size.0 as f64) / 2.0;
@@ -666,9 +438,9 @@ fn analyze_entry(pad: &Pad, p_in: Point, p_out: Point) -> Option<EntryGeom> {
     let on_center_line = if is_corner {
         lx0.hypot(ly0) <= TOL_NM || (lx0 * uy - ly0 * ux).abs() <= TOL_NM
     } else if crossed_x_edge {
-        ly0.abs() <= TOL_NM && ly1.abs() <= TOL_NM
+        ly0.abs() <= TOL_NM && by.abs() <= TOL_NM
     } else {
-        lx0.abs() <= TOL_NM && lx1.abs() <= TOL_NM
+        lx0.abs() <= TOL_NM && bx.abs() <= TOL_NM
     };
 
     Some(EntryGeom {
@@ -728,8 +500,15 @@ fn side_matches(allowed: &[EntrySide], pad: &Pad, g: &EntryGeom) -> bool {
 }
 
 fn smd_entry_checks(b: &Board) -> Vec<Violation> {
-    let (entry_rules, _) = parse_rules_from_board(b);
-    if entry_rules.is_empty() {
+    let res = Resolver::new(b);
+    let side_kind = RuleKind::Other("smd_entry_side".into());
+    let angle_kind = RuleKind::Other("smd_entry_angle".into());
+    let corner_kind = RuleKind::Other("smd_to_corner".into());
+
+    let has_any = res.custom.iter().any(|r| {
+        r.enabled && (r.kind == side_kind || r.kind == angle_kind || r.kind == corner_kind)
+    });
+    if !has_any {
         return Vec::new();
     }
 
@@ -750,8 +529,35 @@ fn smd_entry_checks(b: &Board) -> Vec<Violation> {
 
             for layer in pad.layers.iter() {
                 let Some(tracks) = tracks_by_ln.get(&(layer, pad.net)) else { continue };
-                let Some(rule) = match_entry_rule(&entry_rules, b, subj, layer) else { continue };
-                if rule.severity == Severity::Ignore {
+
+                let side_rule = res
+                    .item_choices_rule(b, &side_kind, subj, Some(layer))
+                    .filter(|(_, _, sev)| *sev != Severity::Ignore)
+                    .map(|(words, name, sev)| {
+                        let sides: Vec<EntrySide> = words.iter().filter_map(|w| EntrySide::parse(w)).collect();
+                        (sides, name, sev)
+                    })
+                    .filter(|(sides, _, _)| !sides.is_empty());
+
+                let (min_ang, max_ang, ang_lim_name, ang_lim_sev) =
+                    res.item_limits_rule(b, &angle_kind, subj, Some(layer));
+                let ang_lim_active = (min_ang.is_some() || max_ang.is_some()) && ang_lim_sev != Severity::Ignore;
+
+                let ang_choices = res
+                    .item_choices_rule(b, &angle_kind, subj, Some(layer))
+                    .filter(|(_, _, sev)| *sev != Severity::Ignore)
+                    .map(|(words, name, sev)| {
+                        let angs: Vec<Nm> = words.iter().filter_map(|w| parse_angle_mdeg(w)).collect();
+                        (angs, name, sev)
+                    })
+                    .filter(|(angs, _, _)| !angs.is_empty());
+
+                let (min_corner, max_corner, corner_name, corner_sev) =
+                    res.item_limits_rule(b, &corner_kind, subj, Some(layer));
+                let corner_active =
+                    (min_corner.is_some() || max_corner.is_some()) && corner_sev != Severity::Ignore;
+
+                if side_rule.is_none() && !ang_lim_active && ang_choices.is_none() && !corner_active {
                     continue;
                 }
 
@@ -760,58 +566,98 @@ fn smd_entry_checks(b: &Board) -> Vec<Violation> {
                     let (a, e) = tr.endpoints();
                     let a_in = pad_contains(pad, layer, a);
                     let e_in = pad_contains(pad, layer, e);
-                    let (p_in, p_out, out_end_idx) = match (a_in, e_in) {
-                        (true, false) => (a, e, 1u8),
-                        (false, true) => (e, a, 0u8),
+                    let (p_in, out_end_idx) = match (a_in, e_in) {
+                        (true, false) => (a, 1u8),
+                        (false, true) => (e, 0u8),
                         _ => continue,
                     };
-                    let Some(geom) = analyze_entry(pad, p_in, p_out) else { continue };
+                    let Some(board_dir) = outgoing_unit_dir(tr, 1 - out_end_idx) else { continue };
+                    let Some(geom) = analyze_entry(pad, p_in, board_dir) else { continue };
                     let exit_pos = from_local(geom.bx, geom.by, pad);
                     let items = vec![ItemRef::Track(ti as u32), pad_ref];
 
-                    if !side_matches(&rule.allowed_sides, pad, &geom) {
+                    if let Some((allowed_sides, rule_name, sev)) = &side_rule
+                        && !side_matches(allowed_sides, pad, &geom)
+                    {
                         out.push(
-                            Violation::new(b, "smd_entry", &rule.name, items, exit_pos, Some(layer), None, None)
-                                .with_severity(rule.severity),
+                            Violation::new(b, "smd_entry", *rule_name, items, exit_pos, Some(layer), None, None)
+                                .with_severity(*sev),
                         );
                         continue;
                     }
 
-                    let cos_n = (geom.ux * geom.nx + geom.uy * geom.ny).clamp(-1.0, 1.0);
-                    let edge_angle_mdeg = ((90.0 - cos_n.acos().to_degrees()) * 1000.0).round() as Nm;
-                    let bad_min_ang = rule.min_angle_mdeg.is_some_and(|m| edge_angle_mdeg < m - ANGLE_EPS_MDEG);
-                    let bad_max_ang = rule.max_angle_mdeg.is_some_and(|m| edge_angle_mdeg > m + ANGLE_EPS_MDEG);
-                    let bad_allowed_ang = !rule.allowed_angles_mdeg.is_empty()
-                        && !rule.allowed_angles_mdeg.iter().any(|&m| (edge_angle_mdeg - m).abs() <= ANGLE_EPS_MDEG);
-                    let bad_acute = rule.no_acute_angle && edge_angle_mdeg < 90_000 - ANGLE_EPS_MDEG;
-                    if bad_min_ang || bad_max_ang || bad_allowed_ang || bad_acute {
-                        let req = rule.min_angle_mdeg.or(rule.max_angle_mdeg).or_else(|| rule.allowed_angles_mdeg.first().copied());
-                        out.push(
-                            Violation::new(b, "smd_entry", &rule.name, items, exit_pos, Some(layer), req, Some(edge_angle_mdeg))
-                                .with_severity(rule.severity),
-                        );
-                        continue;
-                    }
+                    if ang_lim_active || ang_choices.is_some() {
+                        let cos_n = (geom.ux * geom.nx + geom.uy * geom.ny).clamp(-1.0, 1.0);
+                        let edge_angle_mdeg = ((90.0 - cos_n.acos().to_degrees()) * 1000.0).round() as Nm;
 
-                    if rule.min_corner_dist.is_some() || rule.max_corner_dist.is_some() {
-                        let seg_dist_outside = (track_len(tr) - geom.t_exit).max(0.0);
-                        if let Some(corner_dist) = dist_to_first_corner(b, &buckets, ti, out_end_idx, seg_dist_outside) {
-                            let bad_min = rule.min_corner_dist.is_some_and(|m| (corner_dist as f64) < m as f64 - DRC_EPSILON);
-                            let bad_max = rule.max_corner_dist.is_some_and(|m| (corner_dist as f64) > m as f64 + DRC_EPSILON);
+                        if ang_lim_active {
+                            let bad_min = min_ang.is_some_and(|m| edge_angle_mdeg < m - ANGLE_EPS_MDEG);
+                            let bad_max = max_ang.is_some_and(|m| edge_angle_mdeg > m + ANGLE_EPS_MDEG);
                             if bad_min || bad_max {
-                                let req = if bad_min { rule.min_corner_dist } else { rule.max_corner_dist };
+                                let req = if bad_min { min_ang } else { max_ang };
+                                let rule_name = ang_lim_name.unwrap_or("smd_entry_angle");
                                 out.push(
                                     Violation::new(
                                         b,
                                         "smd_entry",
-                                        &rule.name,
+                                        rule_name,
+                                        items,
+                                        exit_pos,
+                                        Some(layer),
+                                        req,
+                                        Some(edge_angle_mdeg),
+                                    )
+                                    .with_severity(ang_lim_sev),
+                                );
+                                continue;
+                            }
+                        }
+
+                        if let Some((allowed_angs, rule_name, sev)) = &ang_choices
+                            && !allowed_angs.iter().any(|&m| (edge_angle_mdeg - m).abs() <= ANGLE_EPS_MDEG)
+                        {
+                            let req = allowed_angs.first().copied();
+                            out.push(
+                                Violation::new(
+                                    b,
+                                    "smd_entry",
+                                    *rule_name,
+                                    items,
+                                    exit_pos,
+                                    Some(layer),
+                                    req,
+                                    Some(edge_angle_mdeg),
+                                )
+                                .with_severity(*sev),
+                            );
+                            continue;
+                        }
+                    }
+
+                    if corner_active {
+                        let seg_dist_outside = (track_len(tr) - geom.t_exit).max(0.0);
+                        if let Some(corner_dist) =
+                            dist_to_first_corner(b, &buckets, ti, out_end_idx, seg_dist_outside)
+                        {
+                            let bad_min =
+                                min_corner.is_some_and(|m| (corner_dist as f64) < m as f64 - DRC_EPSILON);
+                            let bad_max =
+                                max_corner.is_some_and(|m| (corner_dist as f64) > m as f64 + DRC_EPSILON);
+                            if bad_min || bad_max {
+                                let req = if bad_min { min_corner } else { max_corner };
+                                let rule_name = corner_name.unwrap_or("smd_to_corner");
+                                out.push(
+                                    Violation::new(
+                                        b,
+                                        "smd_entry",
+                                        rule_name,
                                         items,
                                         exit_pos,
                                         Some(layer),
                                         req,
                                         Some(corner_dist),
                                     )
-                                    .with_severity(rule.severity),
+                                    .with_severity(corner_sev),
                                 );
                             }
                         }
@@ -841,14 +687,14 @@ fn find_pad_fanout(
     vias_by_net: &HashMap<NetId, Vec<usize>>,
     tracks_by_ln: &HashMap<(LayerId, NetId), Vec<usize>>,
     buckets: &EndpointBuckets,
-) -> Option<(usize, Point, Nm, bool)> {
+) -> Option<(usize, Point, Nm, bool, Option<LayerId>)> {
     // 1. Check via-in-pad first.
     if let Some(vias) = vias_by_net.get(&pad.net) {
         for &vi in vias {
             let via = &b.vias[vi];
             let vlayers = via_layers(stack, via);
             if pad.layers.iter().any(|l| vlayers.contains(l) && pad_contains(pad, l, via.pos)) {
-                return Some((vi, via.pos, 0, true));
+                return Some((vi, via.pos, 0, true, None));
             }
         }
     }
@@ -867,6 +713,7 @@ fn find_pad_fanout(
                 (false, true) => a,
                 _ => continue,
             };
+            let mut total_len = track_len(tr);
             let mut visited = HashSet::new();
             visited.insert(ti);
 
@@ -876,8 +723,7 @@ fn find_pad_fanout(
                     via_layers(stack, via).contains(layer) && curr_pt.dist(via.pos) <= CONNECTIVITY_EPS_NM
                 }) {
                     let via_pos = b.vias[vi].pos;
-                    let len = pad.pos.dist(via_pos).round() as Nm;
-                    return Some((vi, via_pos, len, false));
+                    return Some((vi, via_pos, total_len.round() as Nm, false, Some(layer)));
                 }
                 let nexts = connected_tracks_at(buckets, layer, pad.net, curr_pt, &visited);
                 if nexts.len() != 1 {
@@ -885,7 +731,9 @@ fn find_pad_fanout(
                 }
                 let (nj, end_j) = nexts[0];
                 visited.insert(nj);
-                let (aj, ej) = b.tracks[nj].endpoints();
+                let tj = &b.tracks[nj];
+                total_len += track_len(tj);
+                let (aj, ej) = tj.endpoints();
                 curr_pt = if end_j == 0 { ej } else { aj };
             }
         }
@@ -893,9 +741,18 @@ fn find_pad_fanout(
     None
 }
 
-fn fanout_dir_ok(dir: FanoutDir, pad: &Pad, fp_center: Point, via_pos: Point, is_in_pad: bool) -> bool {
+fn fanout_style_ok(style: FanoutStyle, pad: &Pad, fp_center: Point, via_pos: Point, is_in_pad: bool) -> bool {
+    if style == FanoutStyle::Any {
+        return true;
+    }
+    if style == FanoutStyle::ViaInPad {
+        return is_in_pad;
+    }
     if is_in_pad {
         return false;
+    }
+    if matches!(style, FanoutStyle::DogBone | FanoutStyle::InOut) {
+        return true;
     }
     let vx = (via_pos.x - pad.pos.x) as f64;
     let vy = (via_pos.y - pad.pos.y) as f64;
@@ -908,35 +765,29 @@ fn fanout_dir_ok(dir: FanoutDir, pad: &Pad, fp_center: Point, via_pos: Point, is
     let ry = (pad.pos.y - fp_center.y) as f64;
     let rlen = rx.hypot(ry);
 
-    match dir {
-        FanoutDir::Any => true,
-        FanoutDir::In => rlen <= TOL_NM || (vx * rx + vy * ry) < 0.0,
-        FanoutDir::Out => rlen <= TOL_NM || (vx * rx + vy * ry) > 0.0,
-        FanoutDir::Left => ux < -0.707,
-        FanoutDir::Right => ux > 0.707,
-        FanoutDir::Up => uy < -0.707,
-        FanoutDir::Down => uy > 0.707,
-        FanoutDir::Orthogonal => ux.abs() > 0.996 || uy.abs() > 0.996,
-        FanoutDir::Diagonal => (ux.abs() - uy.abs()).abs() < 0.35,
-    }
-}
-
-fn fanout_style_ok(style: FanoutStyle, pad: &Pad, fp_center: Point, via_pos: Point, is_in_pad: bool) -> bool {
     match style {
-        FanoutStyle::Any => true,
-        FanoutStyle::ViaInPad => is_in_pad,
-        FanoutStyle::DogBone => !is_in_pad,
-        FanoutStyle::InOut => !is_in_pad,
-        FanoutStyle::In => fanout_dir_ok(FanoutDir::In, pad, fp_center, via_pos, is_in_pad),
-        FanoutStyle::Out => fanout_dir_ok(FanoutDir::Out, pad, fp_center, via_pos, is_in_pad),
-        FanoutStyle::Diagonal => fanout_dir_ok(FanoutDir::Diagonal, pad, fp_center, via_pos, is_in_pad),
-        FanoutStyle::Orthogonal => fanout_dir_ok(FanoutDir::Orthogonal, pad, fp_center, via_pos, is_in_pad),
+        FanoutStyle::In => rlen <= TOL_NM || (vx * rx + vy * ry) < 0.0,
+        FanoutStyle::Out => rlen <= TOL_NM || (vx * rx + vy * ry) > 0.0,
+        FanoutStyle::Left => ux < -0.707,
+        FanoutStyle::Right => ux > 0.707,
+        FanoutStyle::Up => uy < -0.707,
+        FanoutStyle::Down => uy > 0.707,
+        FanoutStyle::Orthogonal => ux.abs() > 0.996 || uy.abs() > 0.996,
+        FanoutStyle::Diagonal => (ux.abs() - uy.abs()).abs() < 0.35,
+        FanoutStyle::Any | FanoutStyle::ViaInPad | FanoutStyle::DogBone | FanoutStyle::InOut => true,
     }
 }
 
 fn smd_fanout_checks(b: &Board) -> Vec<Violation> {
-    let (_, fanout_rules) = parse_rules_from_board(b);
-    if fanout_rules.is_empty() {
+    let res = Resolver::new(b);
+    let style_kind = RuleKind::Other("fanout_style".into());
+    let via_kind = RuleKind::Other("fanout_via".into());
+    let len_kind = RuleKind::Other("fanout_length".into());
+
+    let has_any = res.custom.iter().any(|r| {
+        r.enabled && (r.kind == style_kind || r.kind == via_kind || r.kind == len_kind)
+    });
+    if !has_any {
         return Vec::new();
     }
 
@@ -960,47 +811,123 @@ fn smd_fanout_checks(b: &Board) -> Vec<Violation> {
             }
             let pad_ref = ItemRef::Pad { fp: fp_idx as u32, pad: pad_idx as u32 };
             let subj = Subject { item: pad_ref, net: pad.net, prims: &[] };
-            let Some(rule) = match_fanout_rule(&fanout_rules, b, subj) else { continue };
-            if rule.severity == Severity::Ignore {
-                continue;
-            }
 
-            let Some((vi, via_pos, fan_len, is_in_pad)) =
+            let Some((vi, via_pos, fan_len, is_in_pad, fan_layer)) =
                 find_pad_fanout(b, &stack, pad, &vias_by_net, &tracks_by_ln, &buckets)
             else {
                 continue;
             };
-
+            let rule_layer = fan_layer.or_else(|| pad.layers.iter().next());
             let items = vec![pad_ref, ItemRef::Via(vi as u32)];
-            let bad_via_pos = rule.via_position.is_some_and(|vp| match vp {
-                ViaPosition::InPad => !is_in_pad,
-                ViaPosition::Outside => is_in_pad,
-            });
-            let bad_style = rule
-                .style
-                .is_some_and(|st| !fanout_style_ok(st, pad, fp_center, via_pos, is_in_pad));
-            let bad_dir = rule
-                .direction
-                .is_some_and(|d| !fanout_dir_ok(d, pad, fp_center, via_pos, is_in_pad));
-            if bad_via_pos || bad_style || bad_dir {
-                out.push(
-                    Violation::new(b, "smd_fanout", &rule.name, items, via_pos, None, None, None)
-                        .with_severity(rule.severity),
-                );
-                continue;
+
+            if let Some((words, rule_name, sev)) = res.item_choices_rule(b, &via_kind, subj, rule_layer)
+                && sev != Severity::Ignore
+            {
+                let positions: Vec<ViaPosition> = words.iter().filter_map(|w| ViaPosition::parse(w)).collect();
+                if !positions.is_empty()
+                    && !positions.iter().any(|vp| match vp {
+                        ViaPosition::InPad => is_in_pad,
+                        ViaPosition::Outside => !is_in_pad,
+                    })
+                {
+                    out.push(
+                        Violation::new(b, "smd_fanout", rule_name, items, via_pos, fan_layer, None, None)
+                            .with_severity(sev),
+                    );
+                    continue;
+                }
             }
 
-            let bad_min_len = rule.min_length.is_some_and(|m| (fan_len as f64) < m as f64 - DRC_EPSILON);
-            let bad_max_len = rule.max_length.is_some_and(|m| (fan_len as f64) > m as f64 + DRC_EPSILON);
-            if bad_min_len || bad_max_len {
-                let req = if bad_min_len { rule.min_length } else { rule.max_length };
-                out.push(
-                    Violation::new(b, "smd_fanout", &rule.name, items, via_pos, None, req, Some(fan_len))
-                        .with_severity(rule.severity),
-                );
+            if let Some((words, rule_name, sev)) = res.item_choices_rule(b, &style_kind, subj, rule_layer)
+                && sev != Severity::Ignore
+            {
+                let styles: Vec<FanoutStyle> = words.iter().filter_map(|w| FanoutStyle::parse(w)).collect();
+                if !styles.is_empty()
+                    && !styles.iter().any(|&st| fanout_style_ok(st, pad, fp_center, via_pos, is_in_pad))
+                {
+                    out.push(
+                        Violation::new(b, "smd_fanout", rule_name, items, via_pos, fan_layer, None, None)
+                            .with_severity(sev),
+                    );
+                    continue;
+                }
+            }
+
+            let (min_len, max_len, len_name, len_sev) =
+                res.item_limits_rule(b, &len_kind, subj, rule_layer);
+            if len_sev != Severity::Ignore && (min_len.is_some() || max_len.is_some()) {
+                let bad_min = min_len.is_some_and(|m| (fan_len as f64) < m as f64 - DRC_EPSILON);
+                let bad_max = max_len.is_some_and(|m| (fan_len as f64) > m as f64 + DRC_EPSILON);
+                if bad_min || bad_max {
+                    let req = if bad_min { min_len } else { max_len };
+                    let rule_name = len_name.unwrap_or("fanout_length");
+                    out.push(
+                        Violation::new(
+                            b,
+                            "smd_fanout",
+                            rule_name,
+                            items,
+                            via_pos,
+                            fan_layer,
+                            req,
+                            Some(fan_len),
+                        )
+                        .with_severity(len_sev),
+                    );
+                }
             }
         }
     }
 
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ticad_model::read::board_from_tree;
+    use ticad_rules::model::RuleSet;
+    use ticad_sexpr::parse;
+
+    fn board_with_rules(rules: &str) -> Board {
+        let src = r#"(kicad_pcb (version 20241229) (generator "pcbnew")
+  (general (thickness 1.6))
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+  (net 0 "")
+  (net 1 "SIG")
+  (footprint "Test:R" (layer "F.Cu") (at 0 0) (property "Reference" "R1")
+    (pad "1" smd rect (at 0 0) (size 2 1) (layers "F.Cu") (net 1 "SIG")))
+  (segment (start 0 0) (end 3 0) (width 0.2) (layer "F.Cu") (net 1))
+)"#;
+        let mut b = board_from_tree(&parse(src).unwrap(), None).unwrap();
+        b.custom_rules = rules.to_owned();
+        b
+    }
+
+    #[test]
+    fn rules_survive_ruleset_roundtrip_and_respect_layer_and_disabled_meta() {
+        let raw = r#"(version 1)
+(rule "entry_fcu"
+  (layer F.Cu)
+  (constraint smd_entry_side (allowed long))
+  (constraint smd_entry_angle (min 90deg) (max 90deg))
+  (constraint smd_to_corner (min 0.5mm)))
+(rule "entry_bcu_only"
+  (layer B.Cu)
+  (constraint smd_entry_side (allowed short)))
+(rule "entry_disabled"
+  # ticad: disabled
+  (constraint smd_entry_side (allowed corner)))
+"#;
+        let parsed = RuleSet::parse(raw);
+        let rewritten = ticad_rules::file::write_rules(&parsed);
+
+        // Board has track on F.Cu entering short side -> should trigger entry_fcu only;
+        // entry_bcu_only (wrong layer) and entry_disabled (# ticad: disabled) must not apply.
+        let b = board_with_rules(&rewritten);
+        let v = smd_entry_checks(&b);
+        assert_eq!(v.len(), 1, "expected 1 violation after RuleSet roundtrip, got: {v:#?}");
+        assert_eq!(v[0].rule, "entry_fcu");
+        assert_eq!(v[0].layer, Some(LayerId::F_CU));
+    }
 }
