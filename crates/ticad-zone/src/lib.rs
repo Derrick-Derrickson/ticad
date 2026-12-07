@@ -657,6 +657,11 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, conn: Option<&tica
             if same {
                 match it.item {
                     ItemRef::Via(vi) if poly::contains(&region, P::from(b.vias[vi as usize].pos)) => {
+                        if let Some(m) = hatch_margin {
+                            for pr in &it.prims {
+                                full_pads.extend(prim_shape(pr, m));
+                            }
+                        }
                         continue;
                     }
                     ItemRef::Pad { fp, pad } => {
@@ -711,22 +716,32 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, conn: Option<&tica
             continue;
         }
         if same {
-            if let ItemRef::Pad { fp, pad } = it.item {
-                thermal::add_pad_connection(
-                    b,
-                    res,
-                    zi,
-                    z,
-                    l,
-                    fp,
-                    pad,
-                    it,
-                    them,
-                    &mut knock,
-                    &mut gaps,
-                    &mut pad_spokes,
-                    hatch_margin.map(|m| (&mut full_pads, m)),
-                );
+            match it.item {
+                ItemRef::Pad { fp, pad } => {
+                    thermal::add_pad_connection(
+                        b,
+                        res,
+                        zi,
+                        z,
+                        l,
+                        fp,
+                        pad,
+                        it,
+                        them,
+                        &mut knock,
+                        &mut gaps,
+                        &mut pad_spokes,
+                        hatch_margin.map(|m| (&mut full_pads, m)),
+                    );
+                }
+                ItemRef::Via(_) => {
+                    if let Some(m) = hatch_margin {
+                        for pr in &it.prims {
+                            full_pads.extend(prim_shape(pr, m));
+                        }
+                    }
+                }
+                _ => {}
             }
             continue;
         }

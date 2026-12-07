@@ -293,8 +293,8 @@ impl Default for ZoneDefaults {
 ///
 /// New hatched zones also write KiCad-native `(mode hatch)`, `(hatch_thickness ...)`,
 /// `(hatch_gap ...)`, and `(hatch_orientation ...)` into their `(fill ...)` node on save;
-/// `hatch_offset` has no native KiCad field and lives here. T2.459 (hatched fill) must
-/// consume this map (and/or the `(fill ...)` hatch fields) when generating hatched copper.
+/// `hatch_offset` has no native KiCad field and lives here. Consumed by `ticad_zone::hatch`
+/// when generating hatched copper (native `(fill ...)` hatch fields are not yet imported).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ZoneFillStyle {
     pub fill_mode: ZoneFillMode,

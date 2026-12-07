@@ -252,6 +252,7 @@ fn hatched_zone_still_connects_its_pads() {
   (footprint "R" (layer "F.Cu") (at 14 6)
     (pad "1" smd rect (at 0 0) (size 1.0 1.0) (layers "F.Cu") (net 2 "SIG"))
   )
+  (via (at 10.5 10.5) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1 "GND"))
 "#,
     );
     let style = ZoneFillStyle {
@@ -299,13 +300,23 @@ fn hatched_zone_still_connects_its_pads() {
     };
     let c_full = conn.cluster[idx_of(ticad_geom::ItemRef::Pad { fp: 0, pad: 0 })];
     let c_therm = conn.cluster[idx_of(ticad_geom::ItemRef::Pad { fp: 1, pad: 0 })];
+    let c_via = conn.cluster[idx_of(ticad_geom::ItemRef::Via(0))];
+    let c_zone = conn.cluster[idx_of(ticad_geom::ItemRef::ZoneFill { zone: 0, fill: 0 })];
     assert_eq!(
         c_full, c_therm,
         "full pad and thermal pad should be in the same connected cluster via the hatched zone"
     );
+    assert_eq!(
+        c_via, c_zone,
+        "same-net via at hatch-cell centre should share a connected cluster with the hatched zone"
+    );
+    assert_eq!(
+        c_via, c_full,
+        "same-net via should connect through the hatched zone to the GND pads"
+    );
     assert!(
         conn.ratsnest.is_empty(),
-        "expected empty ratsnest when both GND pads connect through hatched zone, got {:?}",
+        "expected empty ratsnest when GND pads and via connect through hatched zone, got {:?}",
         conn.ratsnest
     );
 

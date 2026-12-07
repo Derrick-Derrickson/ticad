@@ -2,7 +2,16 @@
 //!
 //! Intersects the solid fill with an orthogonal grid of lines of the configured width, gap,
 //! orientation and offset, adds a solid copper border around the solid fill perimeter, and
-//! preserves solid copper connections around `Full`-connected same-net pads.
+//! preserves solid copper connections around `Full`-connected same-net pads and same-net vias.
+//!
+//! Note on KiCad rasterisation comparison (deferred):
+//! - `hatch_style` currently reads only `Board::zone_fill_styles`; KiCad-native `(fill ...)`
+//!   hatch fields (`(mode hatch)`, `(hatch_thickness ...)`, `(hatch_gap ...)`,
+//!   `(hatch_orientation ...)`, `(hatch_min_hole_area ...)`) are not yet imported by
+//!   `ticad-model`, so corpus boards with hatched zones still refill solid.
+//! - KiCad also places hole squares starting at multiples of `pitch` (centring lines at
+//!   `gap + width / 2 mod pitch`) and filters small holes via `hatch_min_hole_area`, whereas
+//!   `hatch_grid` centres lines at `0 mod pitch`.
 
 use ticad_geom::poly::{self, Join, Polys, Rule};
 use ticad_geom::prim::P;
