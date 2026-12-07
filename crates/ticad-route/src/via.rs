@@ -44,7 +44,7 @@ impl Padstack {
 }
 
 /// Copper layers between `layers.0` and `layers.1` (inclusive) in `stack` order.
-pub(crate) fn span_layers_of(stack: &[LayerId], layers: (LayerId, LayerId)) -> Vec<LayerId> {
+pub fn span_layers_of(stack: &[LayerId], layers: (LayerId, LayerId)) -> Vec<LayerId> {
     let a = stack.iter().position(|&l| l == layers.0);
     let b = stack.iter().position(|&l| l == layers.1);
     match (a, b) {
@@ -91,7 +91,7 @@ pub(crate) fn via_for_board(
     })
 }
 
-fn copper_layers_in_stack(b: &Board) -> Vec<(LayerId, LayerUid, &str)> {
+pub(crate) fn copper_layers_in_stack(b: &Board) -> Vec<(LayerId, LayerUid, &str)> {
     b.stack
         .layers
         .iter()
@@ -100,7 +100,7 @@ fn copper_layers_in_stack(b: &Board) -> Vec<(LayerId, LayerUid, &str)> {
         .collect()
 }
 
-fn format_permitted_spans(b: &Board, copper: &[(LayerId, LayerUid, &str)]) -> String {
+pub(crate) fn format_permitted_spans(b: &Board, copper: &[(LayerId, LayerUid, &str)]) -> String {
     if b.stack.spans.is_empty() {
         if copper.len() >= 2 {
             return format!("through ({}..{}, through)", copper[0].2, copper[copper.len() - 1].2);

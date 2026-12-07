@@ -90,8 +90,23 @@ pub fn hole_to_hole(b: &Board) -> Vec<Violation> {
     hole_to_hole_in(b, &NoCtx).expect("no cancellation")
 }
 
+fn via_dielectric_disjoint(b: &Board, stack: &[LayerId], a: ItemRef, c: ItemRef) -> bool {
+    let (ItemRef::Via(ia), ItemRef::Via(ic)) = (a, c) else {
+        return false;
+    };
+    let (va, vc) = (&b.vias[ia as usize], &b.vias[ic as usize]);
+    let pos = |l: LayerId| stack.iter().position(|&x| x == l);
+    let (Some(a0), Some(a1), Some(c0), Some(c1)) = (pos(va.layers.0), pos(va.layers.1), pos(vc.layers.0), pos(vc.layers.1)) else {
+        return false;
+    };
+    let (alo, ahi) = (a0.min(a1), a0.max(a1));
+    let (clo, chi) = (c0.min(c1), c0.max(c1));
+    ahi <= clo || chi <= alo
+}
+
 pub(crate) fn hole_to_hole_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
     let req = b.rules.min_hole_to_hole as f64;
+    let stack = b.copper_stack();
     let (hs, maxr) = one_task(ctx, || {
         let mut hs = holes(b);
         hs.sort_by(|x, y| x.1.x.total_cmp(&y.1.x));
@@ -106,6 +121,9 @@ pub(crate) fn hole_to_hole_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violat
             for j in i + 1..hs.len() {
                 if hs[j].1.x - hs[i].1.x > 2.0 * maxr + req.max(0.0) {
                     break;
+                }
+                if via_dielectric_disjoint(b, &stack, hs[i].0, hs[j].0) {
+                    continue;
                 }
                 let cj = P::new((hs[j].1.x + hs[j].2.x) * 0.5, (hs[j].1.y + hs[j].2.y) * 0.5);
                 if ci.sub(cj).len() <= 1.0 {

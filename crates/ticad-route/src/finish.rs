@@ -361,13 +361,34 @@ fn path_geometry(b: &Board, r: &Route, steps: &[Step]) -> Result<(Vec<Track>, Ve
                 head = *p;
             }
             Step::Via(l) => {
-                let mut pad = crate::via::via_for_board(b, r.net, layer, *l, head).map_err(|e| e.0)?;
-                if let crate::settings::ViaChoice::Fixed { size, drill } = r.settings.via_choice {
-                    pad.size = size;
-                    pad.drill = drill;
+                if let Some(style) = crate::microvia::needs_microvia_chain(b, layer, *l) {
+                    let offset = match style {
+                        crate::microvia::MicroviaStyle::Stacked => Point::ZERO,
+                        crate::microvia::MicroviaStyle::Staggered => {
+                            crate::microvia::default_stagger_offset(b, r.net, head)
+                        }
+                    };
+                    let mut chain = crate::microvia::microvia_chain_board(b, r.net, layer, *l, head, style, offset)
+                        .map_err(|e| e.0)?;
+                    if let crate::settings::ViaChoice::Fixed { size, drill } = r.settings.via_choice {
+                        for v in &mut chain.vias {
+                            v.size = size;
+                            v.drill = drill;
+                        }
+                    }
+                    ts.extend(chain.tracks);
+                    vs.extend(chain.vias);
+                    head = chain.end_pos;
+                    layer = *l;
+                } else {
+                    let mut pad = crate::via::via_for_board(b, r.net, layer, *l, head).map_err(|e| e.0)?;
+                    if let crate::settings::ViaChoice::Fixed { size, drill } = r.settings.via_choice {
+                        pad.size = size;
+                        pad.drill = drill;
+                    }
+                    vs.push(pad.to_via(head, r.net, String::new()));
+                    layer = *l;
                 }
-                vs.push(pad.to_via(head, r.net, String::new()));
-                layer = *l;
             }
         }
     }

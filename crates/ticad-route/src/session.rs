@@ -49,8 +49,11 @@ pub struct Route {
     /// Pending items (not yet committed).
     pub tracks: Vec<Track>,
     pub vias: Vec<Via>,
+    pub groups: Vec<ticad_model::group::Group>,
     /// Undo stack of pending steps: true = via, false = track.
     steps: Vec<(bool, Point, LayerId)>,
+    /// Extra `(tracks_count, vias_count)` for multi-item microvia chain steps keyed by step index.
+    chain_batches: Vec<(usize, usize, usize)>,
     pub opts: RouteOptions,
     pub settings: RouteSettings,
     snapshot: Option<Arc<Snapshot>>,
@@ -268,7 +271,9 @@ impl Route {
             start_pad: pad,
             tracks: Vec::new(),
             vias: Vec::new(),
+            groups: Vec::new(),
             steps: Vec::new(),
+            chain_batches: Vec::new(),
             opts: RouteOptions::default(),
             settings: settings.clone(),
             snapshot: None,
@@ -796,8 +801,12 @@ impl Route {
         Outcome::Accepted { head: to, reached_pad: self.pad_at(b, to) }
     }
 
-    /// Place a via at the head and switch to `layer`.
+    /// Place a via (or microvia chain when the span needs more than one microvia) at the head
+    /// and switch to `layer`.
     pub fn via(&mut self, b: &Board, idx: &CopperIndex, layer: LayerId) -> Outcome {
+        if let Some(style) = crate::microvia::needs_microvia_chain(b, self.layer, layer) {
+            return self.place_microvia_chain(b, idx, layer, style);
+        }
         let mut pad = match crate::via::via_for_board(b, self.net, self.layer, layer, self.head) {
             Ok(p) => p,
             Err(e) => {
@@ -811,47 +820,130 @@ impl Route {
             pad.size = size;
             pad.drill = drill;
         }
-        let stack = b.copper_stack();
-        let via_layers = pad.span_layers(&stack);
-        let prim = Prim::cap(self.head, self.head, pad.size / 2);
-        let res = ticad_rules::Resolver::new(b);
-        if let Some(blocker) = crate::limits_net::check_via_limit(b, &res, self.net, &self.vias, self.head, &prim) {
+        let via = pad.to_via(self.head, self.net, new_uuid());
+        if let Some(blocker) = self.check_via_candidate(b, idx, &via, &[]) {
             return Outcome::Rejected { blocker, furthest: self.head };
+        }
+        self.vias.push(via);
+        self.steps.push((true, self.head, self.layer));
+        self.layer = layer;
+        self.refresh_sizes(b);
+        Outcome::Accepted { head: self.head, reached_pad: self.pad_at(b, self.head) }
+    }
+
+    fn via_dielectric_disjoint(stack: &[LayerId], a: (LayerId, LayerId), c: (LayerId, LayerId)) -> bool {
+        let pos = |l: LayerId| stack.iter().position(|&x| x == l);
+        let (Some(a0), Some(a1), Some(c0), Some(c1)) = (pos(a.0), pos(a.1), pos(c.0), pos(c.1)) else {
+            return false;
+        };
+        let (alo, ahi) = (a0.min(a1), a0.max(a1));
+        let (clo, chi) = (c0.min(c1), c0.max(c1));
+        ahi <= clo || chi <= alo
+    }
+
+    fn check_via_candidate(&self, b: &Board, idx: &CopperIndex, via: &Via, extra_vias: &[Via]) -> Option<Blocker> {
+        let stack = b.copper_stack();
+        let via_layers = crate::via::span_layers_of(&stack, via.layers);
+        let prim = Prim::cap(via.pos, via.pos, via.size / 2);
+        let res = ticad_rules::Resolver::new(b);
+        if let Some(blocker) = crate::limits_net::check_via_limit(b, &res, self.net, &self.vias, via.pos, &prim) {
+            return Some(blocker);
         }
         if let Some(blocker) = self.check_item(b, idx, &prim, &via_layers, true) {
-            return Outcome::Rejected { blocker, furthest: self.head };
+            return Some(blocker);
         }
-        // Hole-to-hole against board holes and pending vias.
         let min_h2h = b.rules.min_hole_to_hole as f64;
-        let hp = P::from(self.head);
+        let hp = P::from(via.pos);
         for (it, a, c, r) in ticad_drc::holes(b) {
-            let d = ticad_geom::prim::pt_seg(hp, a, c) - r - pad.drill as f64 / 2.0;
-            if d < min_h2h - ticad_drc::DRC_EPSILON && d > -(r + pad.drill as f64) {
-                let same = match it {
-                    ItemRef::Via(i) => b.vias[i as usize].net == self.net,
-                    _ => false,
+            let d = ticad_geom::prim::pt_seg(hp, a, c) - r - via.drill as f64 / 2.0;
+            if d < min_h2h - ticad_drc::DRC_EPSILON && d > -(r + via.drill as f64) {
+                let (same, disjoint) = match it {
+                    ItemRef::Via(i) => {
+                        let bv = &b.vias[i as usize];
+                        (bv.net == self.net, Self::via_dielectric_disjoint(&stack, bv.layers, via.layers))
+                    }
+                    _ => (false, false),
                 };
-                if !same || d < 0.0 {
-                    return Outcome::Rejected {
-                        blocker: Blocker { item: Some(it), what: format!("hole of {}", ticad_drc::describe(b, it)), required: min_h2h as Nm, actual: d.max(0.0) as Nm, at: self.head },
-                        furthest: self.head,
-                    };
+                if (!same || d < 0.0) && !disjoint {
+                    return Some(Blocker {
+                        item: Some(it),
+                        what: format!("hole of {}", ticad_drc::describe(b, it)),
+                        required: min_h2h as Nm,
+                        actual: d.max(0.0) as Nm,
+                        at: via.pos,
+                    });
                 }
             }
         }
-        for pv in &self.vias {
+        for pv in self.vias.iter().chain(extra_vias.iter()) {
+            if Self::via_dielectric_disjoint(&stack, pv.layers, via.layers) {
+                continue;
+            }
             let vp = P::from(pv.pos);
             let r = pv.drill as f64 / 2.0;
-            let d = ticad_geom::prim::pt_seg(hp, vp, vp) - r - pad.drill as f64 / 2.0;
+            let d = ticad_geom::prim::pt_seg(hp, vp, vp) - r - via.drill as f64 / 2.0;
             if d < 0.0 {
+                return Some(Blocker {
+                    item: None,
+                    what: "pending via hole".into(),
+                    required: 0,
+                    actual: 0,
+                    at: via.pos,
+                });
+            }
+        }
+        None
+    }
+
+    fn place_microvia_chain(
+        &mut self,
+        b: &Board,
+        idx: &CopperIndex,
+        layer: LayerId,
+        style: crate::microvia::MicroviaStyle,
+    ) -> Outcome {
+        let offset = match style {
+            crate::microvia::MicroviaStyle::Stacked => Point::ZERO,
+            crate::microvia::MicroviaStyle::Staggered => {
+                crate::microvia::default_stagger_offset(b, self.net, self.head)
+            }
+        };
+        let mut chain = match crate::microvia::microvia_chain_board(b, self.net, self.layer, layer, self.head, style, offset) {
+            Ok(c) => c,
+            Err(e) => {
                 return Outcome::Rejected {
-                    blocker: Blocker { item: None, what: "pending via hole".into(), required: 0, actual: 0, at: self.head },
+                    blocker: Blocker { item: None, what: e.0, required: 0, actual: 0, at: self.head },
                     furthest: self.head,
                 };
             }
+        };
+        if let ViaChoice::Fixed { size, drill } = self.settings.via_choice {
+            for v in &mut chain.vias {
+                v.size = size;
+                v.drill = drill;
+            }
         }
-        self.vias.push(pad.to_via(self.head, self.net, new_uuid()));
+        for (i, via) in chain.vias.iter().enumerate() {
+            if let Some(blocker) = self.check_via_candidate(b, idx, via, &chain.vias[..i]) {
+                return Outcome::Rejected { blocker, furthest: self.head };
+            }
+        }
+        for t in &chain.tracks {
+            let (a, c) = t.endpoints();
+            let prim = Prim::cap(a, c, t.width / 2);
+            if let Some(blocker) = self.check_item(b, idx, &prim, &[t.layer], false) {
+                return Outcome::Rejected { blocker, furthest: self.head };
+            }
+        }
+        let step_idx = self.steps.len();
+        let n_tracks = chain.tracks.len();
+        let n_vias = chain.vias.len();
+        self.tracks.extend(chain.tracks);
+        self.vias.extend(chain.vias);
+        self.groups.push(chain.group);
         self.steps.push((true, self.head, self.layer));
+        self.chain_batches.push((step_idx, n_tracks, n_vias));
+        self.head = chain.end_pos;
         self.layer = layer;
         self.refresh_sizes(b);
         Outcome::Accepted { head: self.head, reached_pad: self.pad_at(b, self.head) }
@@ -867,8 +959,14 @@ impl Route {
     pub fn undo(&mut self, n: usize) -> usize {
         let mut k = 0;
         while k < n {
+            let step_idx = self.steps.len().saturating_sub(1);
             let Some((is_via, head, layer)) = self.steps.pop() else { break };
-            if is_via {
+            if self.chain_batches.last().is_some_and(|&(idx, _, _)| idx == step_idx) {
+                let (_, nt, nv) = self.chain_batches.pop().unwrap();
+                self.tracks.truncate(self.tracks.len().saturating_sub(nt));
+                self.vias.truncate(self.vias.len().saturating_sub(nv));
+                self.groups.pop();
+            } else if is_via {
                 self.vias.pop();
             } else {
                 self.tracks.pop();
@@ -946,6 +1044,7 @@ impl Route {
         }
         ops.extend(self.tracks.iter().cloned().map(Op::AddTrack));
         ops.extend(self.vias.iter().cloned().map(Op::AddVia));
+        ops.extend(self.groups.iter().cloned().map(|g| Op::Add(ticad_model::item::Item::Group(g))));
         ops
     }
 
