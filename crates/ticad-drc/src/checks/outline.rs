@@ -137,12 +137,14 @@ pub(crate) fn text_on_edge_cuts_in(
                     ));
                 }
             }
-            for f in &fp.fields {
-                if f.layer == LayerId::EDGE_CUTS {
-                    let pos = Point::new(fp.pos.x + f.position.x, fp.pos.y + f.position.y);
-                    if in_scope(pos) {
-                        v.push(text_violation(b, Vec::new(), pos));
+            for f in fp.fields.iter().filter(|f| !f.visible && f.layer == LayerId::EDGE_CUTS) {
+                let pos = f.position.rotated(fp.angle) + fp.pos;
+                if in_scope(pos) {
+                    let mut viol = text_violation(b, Vec::new(), pos);
+                    if !fp.uuid.is_empty() {
+                        viol.item_uuids.push(fp.uuid.clone());
                     }
+                    v.push(viol);
                 }
             }
         }

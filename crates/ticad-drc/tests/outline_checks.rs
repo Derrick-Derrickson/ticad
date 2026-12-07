@@ -191,6 +191,25 @@ fn req_rul_075_text_and_dimension_on_outline_layer_flagged() {
         scoped_uuids,
         BTreeSet::from(["00000000-0000-0000-0000-000000000010".to_owned()])
     );
+
+    // Hidden footprint field on Edge.Cuts on a rotated footprint uses the footprint's
+    // local-to-board transform and carries the footprint UUID.
+    let rot_src = r#"(kicad_pcb (version 20241229) (generator "pcbnew")
+  (layers (0 "F.Cu" signal) (25 "Edge.Cuts" user))
+  (net 0 "")
+  (gr_rect (start 0 0) (end 40 30) (stroke (width 0.1) (type solid)) (fill none) (layer "Edge.Cuts") (uuid "00000000-0000-0000-0000-000000000001"))
+  (footprint "FP_ROT" (layer "F.Cu") (at 30 20 90) (uuid "00000000-0000-0000-0000-000000000200")
+    (property "HiddenEdge" "val" (at 5 0) (layer "Edge.Cuts") (hide yes) (effects (font (size 1 1) (thickness 0.15))))
+  )
+)"#;
+    let rot_board = board_from_sexpr(rot_src);
+    let rot_viols: Vec<Violation> = run_drc(&rot_board)
+        .into_iter()
+        .filter(|v| v.kind == "text_on_edge_cuts")
+        .collect();
+    assert_eq!(rot_viols.len(), 1, "expected 1 violation: {rot_viols:?}");
+    assert_eq!(rot_viols[0].pos, Point::mm(30.0, 15.0));
+    assert_eq!(rot_viols[0].item_uuids, vec!["00000000-0000-0000-0000-000000000200".to_owned()]);
 }
 
 // req: REQ_RUL_076
@@ -210,7 +229,7 @@ fn req_rul_076_invalid_and_unclosed_outline_flagged_at_defect() {
     assert_eq!(missing_viols[0].layer, Some(LayerId::EDGE_CUTS));
     assert_eq!(missing_viols[0].severity, Severity::Error);
 
-    // 2. Unclosed outline + an unrelated track_width violation to confirm other checks still run.
+    // 2. Unclosed outline + an unrelated track_dangling violation to confirm other checks still run.
     let unclosed_src = r#"(kicad_pcb (version 20241229) (generator "pcbnew")
   (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
   (net 0 "")

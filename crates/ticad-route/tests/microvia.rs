@@ -27,6 +27,7 @@ fn six_layer_hdi_board() -> Board {
     ] {
         b.layers.push(LayerDef { id, kind: "signal".into(), user_name: None, function: None });
     }
+    b.layers.push(LayerDef { id: LayerId::EDGE_CUTS, kind: "user".into(), user_name: None, function: None });
     b.stack = LayerStack::default_for(
         &[
             "F.Cu".to_owned(),
@@ -57,6 +58,17 @@ fn six_layer_hdi_board() -> Board {
         })
         .unwrap();
     b.intern_net("SIG");
+    b.graphics.push(Graphic {
+        geom: GraphicGeom::Simple(Shape::Rect {
+            a: Point::new(-50 * MM, -50 * MM),
+            b: Point::new(150 * MM, 150 * MM),
+        }),
+        layer: LayerId::EDGE_CUTS,
+        width: 100_000,
+        filled: false,
+        net: NetId::NONE,
+        uuid: "outline".into(),
+    });
     b
 }
 
