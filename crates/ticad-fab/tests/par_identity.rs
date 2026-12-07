@@ -50,28 +50,31 @@ fn fnv(bytes: &[u8], mut h: u64) -> u64 {
 /// `solder_paste_margin_ratio -1` and vme-wren has `solder_paste_margin -1518.485687`; the
 /// other 17 boards are byte-identical). Re-recorded for T2.516 review fixes: stroke text layout
 /// now uses the KiCad `GetEffectiveTextPenWidth` rule (width/8 or bold width/5 when thickness <= 0,
-/// explicit thickness otherwise, capped at min(h, w)/4) and `lines()` splitting.
+/// explicit thickness otherwise, capped at min(h, w)/4) and `lines()` splitting. Re-recorded for
+/// T2.535 review fixes: Excellon drill files now emit `DrillTool::number` from `DrillTable`
+/// globally across PTH/NPTH and without merging distinct tools by `tool_size` (`ARCH_OUT_003`),
+/// changing tool numbers on boards with NPTH holes or multiple tools of equal size.
 const PREVIOUS_OUTPUT: &[(&str, &str)] = &[
-    ("CM5_MINIMA_3", "f9d98c356c61c1be"),
+    ("CM5_MINIMA_3", "83ed8fee083ee2ea"),
     ("RoyalBlue54L-NFC-Antenna", "e064c22c01711662"),
-    ("RoyalBlue54L-Feather", "32fe7328d4aada11"),
-    ("StickHub", "279c7e44eedfa6a8"),
+    ("RoyalBlue54L-Feather", "e8dc330f1bf87a9b"),
+    ("StickHub", "5dfa275becacfd54"),
     ("complex_hierarchy", "696fe5ed0947db2d"),
     ("ecc83-pp", "b7498db76585da4c"),
     ("ecc83-pp_v2", "84bc87c4f8154213"),
     ("interf_u", "3565e97387de362b"),
     // T1.091: the footprint text "${REFERENCE}" on F.Fab is plotted as the designator now.
-    ("jetson-agx-thor-baseboard", "d477530c1b99b832"),
-    ("kit-dev-coldfire-xilinx_5213", "1ad1dde556d76405"),
+    ("jetson-agx-thor-baseboard", "c7b177613da42c00"),
+    ("kit-dev-coldfire-xilinx_5213", "c75f379ed69393b1"),
     ("microwave", "3f36a2d8571be08e"),
-    ("multichannel_mixer-unrouted", "b3a4407903d6c308"),
-    ("multichannel_mixer", "dcf31badc74d5128"),
+    ("multichannel_mixer-unrouted", "2199d7a1a0ab354a"),
+    ("multichannel_mixer", "7804e9859630c3f0"),
     ("One-Air-Max", "f7d99eba9d4121fd"),
-    ("pic_programmer", "b0a732712fab92ec"),
+    ("pic_programmer", "ad2d0e9c8be9975c"),
     ("sonde xilinx", "d280d1d911a2cb7d"),
-    ("tinytapeout-demo", "ac71f78f2f5a3fe9"),
+    ("tinytapeout-demo", "8383315371bec9b4"),
     ("video", "75421ffcff182448"),
-    ("vme-wren", "b0f197ac42174f82"),
+    ("vme-wren", "fce9af954a479b6a"),
 ];
 
 // req: REQ_UI_293

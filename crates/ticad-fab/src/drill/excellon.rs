@@ -1,10 +1,9 @@
 //! Excellon NC drill file generator reading from [`super::DrillTable`]
 //! (REQ_OUT_018, REQ_OUT_021, ARCH_OUT_003).
 
-use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use crate::drill::{DrillHit, DrillTable};
+use crate::drill::{DrillHit, DrillTable, DrillTool};
 use crate::framework::{Generator, OutputSink, Schema, SettingKind, Settings, Snapshot};
 use crate::origin::{relative_point, resolve_drill_origin, OutputOrigin};
 use ticad_geom::par::{par_items, NoCtx};
@@ -23,6 +22,8 @@ pub enum ExcellonUnits {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ZeroSuppression {
     /// Explicit decimal point, shortest decimal with no trailing zeros (default, matches stage 1).
+    /// Note: when an explicit `coordinate_format` is set in this mode, `decimal_digits` controls
+    /// rounding precision, `integer_digits` does not cap values, and the header omits the mask.
     #[default]
     Decimal,
     /// Leading zeros suppressed, trailing zeros kept (`TZ` in Excellon header).
@@ -208,7 +209,7 @@ impl Generator for ExcellonGenerator {
         let origin = resolve_drill_origin(b, parsed.origin);
 
         if parsed.merge_pth_npth {
-            let text = render_excellon(b, parsed.plated, origin, &parsed);
+            let text = render_excellon(b, parsed.plated, origin, &parsed)?;
             sink.push_text(format!("{name}.drl"), text);
             return Ok(());
         }
@@ -217,14 +218,15 @@ impl Generator for ExcellonGenerator {
             Some(p) => vec![p],
             None => vec![true, false],
         };
-        let rendered: Vec<(String, String)> = par_items(&jobs, &NoCtx, |_, &plated, _| {
+        let rendered: Vec<Result<(String, String), String>> = par_items(&jobs, &NoCtx, |_, &plated, _| {
             let suffix = if plated { "PTH" } else { "NPTH" };
-            let text = render_excellon(b, Some(plated), origin, &parsed);
-            (format!("{name}-{suffix}.drl"), text)
+            let text = render_excellon(b, Some(plated), origin, &parsed)?;
+            Ok((format!("{name}-{suffix}.drl"), text))
         })
         .expect("no cancellation");
 
-        for (file, text) in rendered {
+        for item in rendered {
+            let (file, text) = item?;
             sink.push_text(file, text);
         }
         Ok(())
@@ -247,94 +249,104 @@ pub fn excellon_with_allowance(b: &Board, plated: bool, plating_allowance: Nm) -
 ///
 /// Coordinates are written in top-view millimetres with **Y increasing upward** (`-(p.y - origin.y)`).
 ///
-/// Note: tools are merged and renumbered by `tool_size` (so `T` numbers here may differ from
-/// `DrillTool::number` when tools differ only by tolerance or symbol), keeping corpus Excellon
-/// output byte-identical. A drill-chart generator must either map by `tool_size` or use the
-/// Excellon numbering when cross-referencing `.drl` tool numbers.
+/// Tool numbers (`T1`, `T2`, ...) match [`DrillTool::number`](super::DrillTool::number) from
+/// [`DrillTable`] in every file (PTH, NPTH, and merged), per `ARCH_OUT_003`.
 pub fn excellon_with_origin(b: &Board, plated: bool, plating_allowance: Nm, origin: Point) -> String {
     let settings = ExcellonSettings {
         plating_allowance_nm: plating_allowance,
         ..ExcellonSettings::default()
     };
     render_excellon(b, Some(plated), origin, &settings)
+        .expect("default decimal format cannot overflow")
 }
 
 /// Render an Excellon drill file from [`DrillTable`] for `filter` (`Some(true)` = PTH,
 /// `Some(false)` = NPTH, `None` = merged PTH + NPTH).
+///
+/// Emits [`DrillTool::number`] for every tool so tool numbers are consistent across all drill
+/// outputs (`ARCH_OUT_003`). Returns an error if a coordinate overflows `integer_digits` in a
+/// fixed-width zero-suppression mode.
 pub fn render_excellon(
     b: &Board,
     filter: Option<bool>,
     origin: Point,
     settings: &ExcellonSettings,
-) -> String {
+) -> Result<String, String> {
     let table = DrillTable::from_board(b, settings.plating_allowance_nm);
-    let mut by_tool_size: BTreeMap<Nm, Vec<&DrillHit>> = BTreeMap::new();
-    for tool in table.tools() {
-        if tool.back_drill.is_some() {
-            continue;
-        }
-        if let Some(plated) = filter
-            && tool.plated != plated
-        {
-            continue;
-        }
-        by_tool_size
-            .entry(tool.tool_size)
-            .or_default()
-            .extend(tool.hits.iter());
-    }
+    let tools: Vec<&DrillTool> = table
+        .tools()
+        .iter()
+        .filter(|tool| tool.back_drill.is_none())
+        .filter(|tool| filter.is_none_or(|plated| tool.plated == plated))
+        .collect();
 
     let fmt = settings
         .coordinate_format
         .unwrap_or_else(|| CoordinateFormat::default_for(settings.units));
     let use_default_mm = settings.coordinate_format.is_none();
 
-    let file_func = match filter {
-        Some(true) => "Plated",
-        Some(false) => "NonPlated",
-        None => "MixedPlating",
-    };
-
+    let n_copper = b.copper_stack().len();
     let mut s = String::new();
     s.push_str("M48\n; DRILL file {ticad} \n");
-    let _ = writeln!(
-        s,
-        "; #@! TF.FileFunction,{file_func},1,{},PTH",
-        b.copper_stack().len()
-    );
+    match filter {
+        Some(true) => {
+            let _ = writeln!(s, "; #@! TF.FileFunction,Plated,1,{n_copper},PTH");
+        }
+        Some(false) => {
+            let _ = writeln!(s, "; #@! TF.FileFunction,NonPlated,1,{n_copper},PTH");
+        }
+        None => {
+            let _ = writeln!(s, "; #@! TF.FileFunction,MixedPlating,1,{n_copper}");
+        }
+    }
     s.push_str("FMAT,2\n");
     let _ = writeln!(
         s,
         "{}",
         header_format_line(settings.units, settings.zero_suppression, fmt)
     );
-    for (idx, d) in by_tool_size.keys().enumerate() {
-        let t = idx + 1;
-        let _ = writeln!(s, "T{t}C{}", fmt_tool_diameter(*d, settings.units));
+    for tool in &tools {
+        if filter.is_none() {
+            let aper = if tool.plated { "Plated" } else { "NonPlated" };
+            let _ = writeln!(s, "; #@! TA.AperFunction,{aper}");
+        }
+        let _ = writeln!(
+            s,
+            "T{}C{}",
+            tool.number,
+            fmt_tool_diameter(tool.tool_size, settings.units)
+        );
     }
     s.push_str("%\nG90\nG05\n");
 
     let f = |n: Nm| fmt_coord(n, settings.units, settings.zero_suppression, fmt, use_default_mm);
-    for (idx, mut hits) in by_tool_size.into_values().enumerate() {
+    for tool in &tools {
+        let mut hits: Vec<&DrillHit> = tool.hits.iter().collect();
         hits.sort_by_key(|h| h.order);
-        let t = idx + 1;
-        let _ = writeln!(s, "T{t}");
+        let _ = writeln!(s, "T{}", tool.number);
         for hit in hits {
             match hit.slot {
                 None => {
                     let rel = relative_point(hit.pos, origin);
-                    let _ = writeln!(s, "X{}Y{}", f(rel.x), f(-rel.y));
+                    let _ = writeln!(s, "X{}Y{}", f(rel.x)?, f(-rel.y)?);
                 }
                 Some((a, e)) => {
                     let ra = relative_point(a, origin);
                     let re = relative_point(e, origin);
-                    let _ = writeln!(s, "X{}Y{}G85X{}Y{}", f(ra.x), f(-ra.y), f(re.x), f(-re.y));
+                    let _ = writeln!(
+                        s,
+                        "X{}Y{}G85X{}Y{}",
+                        f(ra.x)?,
+                        f(-ra.y)?,
+                        f(re.x)?,
+                        f(-re.y)?
+                    );
                 }
             }
         }
     }
     s.push_str("M30\n");
-    s
+    Ok(s)
 }
 
 fn header_format_line(
@@ -408,12 +420,26 @@ fn fmt_coord(
     zero: ZeroSuppression,
     fmt: CoordinateFormat,
     use_default_mm: bool,
-) -> String {
+) -> Result<String, String> {
     if zero == ZeroSuppression::Decimal && units == ExcellonUnits::Mm && use_default_mm {
-        return fmt_mm(val_nm);
+        return Ok(fmt_mm(val_nm));
     }
     let scaled = scale_nm(val_nm, units, fmt.decimal_digits);
-    match zero {
+    if zero != ZeroSuppression::Decimal {
+        let total_digits = fmt.integer_digits as u32 + fmt.decimal_digits as u32;
+        let limit = 10u128.pow(total_digits);
+        if scaled.unsigned_abs() >= limit {
+            let unit_label = match units {
+                ExcellonUnits::Mm => "mm",
+                ExcellonUnits::Inch => "inch",
+            };
+            return Err(format!(
+                "coordinate {val_nm} nm overflows {}.{} {unit_label} format (max < 10^{} {unit_label})",
+                fmt.integer_digits, fmt.decimal_digits, fmt.integer_digits
+            ));
+        }
+    }
+    Ok(match zero {
         ZeroSuppression::Decimal => fmt_decimal_scaled(scaled, fmt.decimal_digits),
         ZeroSuppression::SuppressLeading => scaled.to_string(),
         ZeroSuppression::KeepZeros => {
@@ -437,5 +463,5 @@ fn fmt_coord(
                 format!("{int_part}{frac_part}")
             }
         }
-    }
+    })
 }

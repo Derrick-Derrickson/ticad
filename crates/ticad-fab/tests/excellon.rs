@@ -5,12 +5,13 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 use ticad_fab::drill::excellon::{CoordinateFormat, ExcellonSettings, ExcellonUnits, ZeroSuppression};
-use ticad_fab::fab_files;
+use ticad_fab::drill::DrillTable;
 use ticad_fab::framework::{run_outputs, OutputDef, Registry, Settings, Snapshot};
+use ticad_fab::origin::relative_point;
 use ticad_model::board::{Board, Drill, DrillInfo, Footprint, NetId, Pad, PadKind, PadShape, Via};
 use ticad_model::layer::{LayerId, LayerSet};
 use ticad_model::padstack::Padstack;
-use ticad_model::units::{Nm, Point};
+use ticad_model::units::{fmt_mm, Nm, Point};
 
 fn test_board() -> Board {
     let mut b = Board::new();
@@ -55,6 +56,18 @@ fn test_board() -> Board {
         uuid: "pad-npth".into(),
         ..pth_pad.clone()
     };
+    let pth_pad_1mm = Pad {
+        number: "4".into(),
+        kind: PadKind::ThruHole,
+        pos: Point::new(30_000_000, 10_000_000),
+        drill: Some(Drill {
+            size: (1_000_000, 1_000_000),
+            offset: Point::new(0, 0),
+            info: DrillInfo::default(),
+        }),
+        uuid: "pad-pth-1mm".into(),
+        ..pth_pad.clone()
+    };
     let slot_pad = Pad {
         number: "3".into(),
         kind: PadKind::ThruHole,
@@ -77,7 +90,7 @@ fn test_board() -> Board {
         pos: Point::new(0, 0),
         angle: 0.0,
         locked: false,
-        pads: vec![pth_pad, npth_pad, slot_pad],
+        pads: vec![pth_pad, npth_pad, pth_pad_1mm, slot_pad],
         graphics: Vec::new(),
         barcodes: Vec::new(),
         mask_paste: Default::default(),
@@ -314,6 +327,7 @@ fn req_out_018_excellon_in_each_unit_zero_suppression_and_coordinate_format() {
 #[test]
 fn req_out_021_plated_and_non_plated_holes_separate_or_merged() {
     let board = test_board();
+    let table = DrillTable::from_board(&board, 0);
 
     // Separate (default): two files, PTH and NPTH.
     let separate = run_excellon(&board, Settings::new());
@@ -323,10 +337,20 @@ fn req_out_021_plated_and_non_plated_holes_separate_or_merged() {
     assert!(separate[0].1.contains("TF.FileFunction,Plated,"));
     assert!(separate[1].1.contains("TF.FileFunction,NonPlated,"));
 
-    let (_, _, pth_hits) = parse_excellon_hits(&separate[0].1);
-    let (_, _, npth_hits) = parse_excellon_hits(&separate[1].1);
-    assert_eq!(pth_hits.len(), 3, "via + pth pad + pth slot");
+    let (_, pth_tools, pth_hits) = parse_excellon_hits(&separate[0].1);
+    let (_, npth_tools, npth_hits) = parse_excellon_hits(&separate[1].1);
+    assert_eq!(pth_hits.len(), 4, "via + 2 pth pads + pth slot");
     assert_eq!(npth_hits.len(), 1, "npth pad");
+
+    // Tool numbers in both files match DrillTable::tools() (global numbering, no restart at T1).
+    let expected_pth_nums: Vec<usize> = table.tools().iter().filter(|t| t.plated).map(|t| t.number).collect();
+    let expected_npth_nums: Vec<usize> = table.tools().iter().filter(|t| !t.plated).map(|t| t.number).collect();
+    assert_eq!(pth_tools.keys().copied().collect::<Vec<_>>(), expected_pth_nums);
+    assert_eq!(npth_tools.keys().copied().collect::<Vec<_>>(), expected_npth_nums);
+    assert!(
+        npth_tools.keys().all(|k| !pth_tools.contains_key(k)),
+        "PTH and NPTH tool numbers must not collide: pth={pth_tools:?} npth={npth_tools:?}"
+    );
 
     // Merged: one file containing all holes from both PTH and NPTH.
     let mut merged_settings = Settings::new();
@@ -334,10 +358,90 @@ fn req_out_021_plated_and_non_plated_holes_separate_or_merged() {
     let merged = run_excellon(&board, merged_settings);
     assert_eq!(merged.len(), 1);
     assert_eq!(merged[0].0, "board.drl");
-    assert!(merged[0].1.contains("TF.FileFunction,MixedPlating,"));
+    let file_func_line = merged[0]
+        .1
+        .lines()
+        .find(|l| l.contains("TF.FileFunction"))
+        .expect("FileFunction line");
+    assert!(file_func_line.contains("TF.FileFunction,MixedPlating,1,"), "{file_func_line}");
+    assert!(!file_func_line.ends_with(",PTH"), "mixed file must not end with ,PTH: {file_func_line}");
+    assert!(merged[0].1.contains("; #@! TA.AperFunction,Plated\n"));
+    assert!(merged[0].1.contains("; #@! TA.AperFunction,NonPlated\n"));
 
-    let (_, _, merged_hits) = parse_excellon_hits(&merged[0].1);
+    let (_, merged_tools, merged_hits) = parse_excellon_hits(&merged[0].1);
     assert_eq!(merged_hits.len(), pth_hits.len() + npth_hits.len());
+
+    // Equal-size 1.0 mm PTH pad (30, -10) and 1.0 mm NPTH pad (25.4, -12.7) must use different T codes.
+    let pth_1mm_tool = merged_hits
+        .iter()
+        .find(|(_, h)| *h == ParsedHit::Round(30_000_000, -10_000_000))
+        .map(|(t, _)| *t)
+        .expect("1.0 mm PTH hit");
+    let npth_1mm_tool = merged_hits
+        .iter()
+        .find(|(_, h)| *h == ParsedHit::Round(25_400_000, -12_700_000))
+        .map(|(t, _)| *t)
+        .expect("1.0 mm NPTH hit");
+    assert_ne!(
+        pth_1mm_tool, npth_1mm_tool,
+        "1.0 mm PTH and 1.0 mm NPTH must be in separate tools in merged file"
+    );
+    assert_eq!(merged_tools[&pth_1mm_tool], 1.0);
+    assert_eq!(merged_tools[&npth_1mm_tool], 1.0);
+}
+
+/// Frozen copy of `excellon_with_origin` from `main` before T2.535 (used to verify
+/// `default_output_byte_identical_to_before` without circularly calling `fab_files()`).
+fn frozen_main_excellon(b: &Board, plated: bool) -> String {
+    use std::fmt::Write as _;
+    let table = DrillTable::from_board(b, 0);
+    let mut by_tool_size: BTreeMap<Nm, Vec<&ticad_fab::drill::DrillHit>> = BTreeMap::new();
+    for tool in table.tools() {
+        if tool.plated != plated || tool.back_drill.is_some() {
+            continue;
+        }
+        by_tool_size.entry(tool.tool_size).or_default().extend(tool.hits.iter());
+    }
+    let mut s = String::new();
+    s.push_str("M48\n; DRILL file {ticad} \n");
+    let _ = writeln!(
+        s,
+        "; #@! TF.FileFunction,{},1,{},PTH",
+        if plated { "Plated" } else { "NonPlated" },
+        b.copper_stack().len()
+    );
+    s.push_str("FMAT,2\nMETRIC\n");
+    for (idx, d) in by_tool_size.keys().enumerate() {
+        let t = idx + 1;
+        let _ = writeln!(s, "T{t}C{}", fmt_mm(*d));
+    }
+    s.push_str("%\nG90\nG05\n");
+    for (idx, hits) in by_tool_size.into_values().enumerate() {
+        let t = idx + 1;
+        let _ = writeln!(s, "T{t}");
+        for hit in hits {
+            match hit.slot {
+                None => {
+                    let rel = relative_point(hit.pos, Point::ZERO);
+                    let _ = writeln!(s, "X{}Y{}", fmt_mm(rel.x), fmt_mm(-rel.y));
+                }
+                Some((a, e)) => {
+                    let ra = relative_point(a, Point::ZERO);
+                    let re = relative_point(e, Point::ZERO);
+                    let _ = writeln!(
+                        s,
+                        "X{}Y{}G85X{}Y{}",
+                        fmt_mm(ra.x),
+                        fmt_mm(-ra.y),
+                        fmt_mm(re.x),
+                        fmt_mm(-re.y)
+                    );
+                }
+            }
+        }
+    }
+    s.push_str("M30\n");
+    s
 }
 
 #[test]
@@ -351,31 +455,73 @@ fn default_output_byte_identical_to_before() {
     assert_eq!(CoordinateFormat::default_for(ExcellonUnits::Inch), CoordinateFormat { integer_digits: 2, decimal_digits: 4 });
 
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards");
-    for rel in [
-        "pic_programmer/pic_programmer.kicad_pcb",
-        "interf_u/interf_u.kicad_pcb",
-    ] {
-        let path = root.join(rel);
-        let name = path.file_stem().unwrap().to_string_lossy().into_owned();
-        let (board, _) = ticad_model::load(&path).unwrap();
 
-        let reg = Registry::with_defaults();
-        let snap = Snapshot::new(Arc::new(board.clone()), name.clone());
+    // interf_u has no NPTH holes and one tool per size, so default output is byte-identical to main.
+    let interf_path = root.join("interf_u/interf_u.kicad_pcb");
+    let (interf_board, _) = ticad_model::load(&interf_path).unwrap();
+    let interf_got = run_excellon(&interf_board, Settings::new());
+    let interf_expected = vec![
+        ("board-PTH.drl".to_string(), frozen_main_excellon(&interf_board, true)),
+        ("board-NPTH.drl".to_string(), frozen_main_excellon(&interf_board, false)),
+    ];
+    assert_eq!(interf_got, interf_expected, "interf_u: default Excellon output differs from main");
+
+    // pic_programmer has 2 NPTH tools (T12, T13 in DrillTable): PTH.drl is byte-identical to main,
+    // and NPTH.drl is byte-identical to main once global DrillTable tool numbers (T12/T13) are
+    // mapped to per-file T1/T2 (conflict with plan's byte-identity note vs ARCH_OUT_003).
+    let pic_path = root.join("pic_programmer/pic_programmer.kicad_pcb");
+    let (pic_board, _) = ticad_model::load(&pic_path).unwrap();
+    let pic_got = run_excellon(&pic_board, Settings::new());
+    assert_eq!(pic_got[0].1, frozen_main_excellon(&pic_board, true), "pic_programmer PTH differs from main");
+    let npth_normalized = pic_got[1]
+        .1
+        .replace("T12C", "T1C")
+        .replace("T13C", "T2C")
+        .replace("\nT12\n", "\nT1\n")
+        .replace("\nT13\n", "\nT2\n");
+    assert_eq!(npth_normalized, frozen_main_excellon(&pic_board, false), "pic_programmer NPTH body differs from main");
+    assert!(pic_got[1].1.contains("T12C3.5\nT13C4.3\n"));
+}
+
+#[test]
+fn coordinate_overflow_returns_error_in_fixed_width_modes() {
+    let mut board = Board::new();
+    board.vias.push(Via {
+        pos: Point::new(1_000_000_000, 0), // 1000.0 mm — overflows 3.3 format
+        size: 800_000,
+        drill: 400_000,
+        layers: (LayerId::F_CU, LayerId::B_CU),
+        net: NetId::NONE,
+        locked: false,
+        unused: Default::default(),
+        padstack: Padstack::default(),
+        uuid: "via-overflow".into(),
+        drill_info: DrillInfo::default(),
+    });
+
+    let reg = Registry::with_defaults();
+    let snap = Snapshot::new(Arc::new(board), "overflow".to_string());
+    for zero in ["trailing", "none", "leading"] {
+        let mut s = Settings::new();
+        s.set("zero_suppression", toml::Value::String(zero.into()));
+        s.set("coordinate_format", toml::Value::String("3.3".into()));
         let defs = vec![OutputDef {
             generator: "excellon".to_string(),
-            settings: Settings::new(),
+            settings: s,
             name: None,
         }];
-        let got: Vec<(String, String)> = run_outputs(&snap, &reg, &defs, None)
-            .unwrap()
-            .into_iter()
-            .map(|f| (f.name, String::from_utf8(f.bytes).unwrap()))
-            .collect();
-        let expected: Vec<(String, String)> = fab_files(&board, &name)
-            .into_iter()
-            .filter(|f| f.name.ends_with(".drl"))
-            .map(|f| (f.name, f.text))
-            .collect();
-        assert_eq!(got, expected, "{name}: default Excellon output changed");
+        let err = run_outputs(&snap, &reg, &defs, None).unwrap_err();
+        assert!(err.contains("overflows 3.3 mm"), "{zero}: {err}");
     }
+
+    // Decimal mode has no integer_digits cap and succeeds.
+    let mut dec_s = Settings::new();
+    dec_s.set("zero_suppression", toml::Value::String("decimal".into()));
+    dec_s.set("coordinate_format", toml::Value::String("3.3".into()));
+    let defs = vec![OutputDef {
+        generator: "excellon".to_string(),
+        settings: dec_s,
+        name: None,
+    }];
+    assert!(run_outputs(&snap, &reg, &defs, None).is_ok());
 }
