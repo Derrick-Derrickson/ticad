@@ -355,8 +355,78 @@ pub fn place_via_array(
     let mut accepted: Vec<AcceptedVia> = Vec::with_capacity(positions.len());
     let mut ops = Vec::with_capacity(positions.len());
     let mut rejected = Vec::new();
+    let mut placed = 0usize;
+    let needs_chain = b.stack.spans_between(
+        b.stack.layer(&from_layer.name()).map_or(ticad_model::stack::LayerUid(0), |l| l.uid),
+        b.stack.layer(&to_layer.name()).map_or(ticad_model::stack::LayerUid(0), |l| l.uid),
+    )
+    .iter()
+    .find_map(|s| match s.kind {
+        ticad_model::stack::ViaKind::StackedMicro => Some(ticad_route::MicroviaStyle::Stacked),
+        ticad_model::stack::ViaKind::StaggeredMicro => Some(ticad_route::MicroviaStyle::Staggered),
+        _ => None,
+    });
 
     for (index, pos) in positions.into_iter().enumerate() {
+        if let Some(style) = needs_chain {
+            let offset = match style {
+                ticad_route::MicroviaStyle::Stacked => Point::ZERO,
+                ticad_route::MicroviaStyle::Staggered => {
+                    let probe = [Prim::cap(pos, pos, 1)];
+                    let subj = Subject { item: ItemRef::Via(u32::MAX), net: opts.net, prims: &probe };
+                    let vs = res.via_style(b, subj);
+                    let step = vs.size.max(b.rules.min_hole_to_hole + vs.drill).max(1);
+                    Point::new(step, 0)
+                }
+            };
+            let mut chain = ticad_route::microvia_chain(snapshot, opts.net, from_layer, to_layer, pos, style, offset)
+                .map_err(|e| EngineError(e.0))?;
+            if let Some((size, drill)) = opts.style {
+                for v in &mut chain.vias {
+                    v.size = size;
+                    v.drill = drill;
+                }
+            }
+            let mut bad_reason = None;
+            for v in &chain.vias {
+                let pad = ticad_route::Padstack {
+                    kind: ticad_model::stack::ViaKind::Micro,
+                    span_name: String::new(),
+                    layers: v.layers,
+                    size: v.size,
+                    drill: v.drill,
+                    padstack: v.padstack.clone(),
+                };
+                if let Some(reason) = check_position(&ctx, &accepted, v.pos, &pad) {
+                    bad_reason = Some(reason);
+                    break;
+                }
+            }
+            if let Some(reason) = bad_reason {
+                if opts.strict {
+                    return Err(EngineError(format!(
+                        "strict mode: position #{} at ({}, {}) rejected: {reason}",
+                        index + 1,
+                        fmt_mm(pos.x),
+                        fmt_mm(pos.y),
+                    )));
+                }
+                rejected.push(RejectedPosition { index, pos, reason });
+            } else {
+                for v in &chain.vias {
+                    accepted.push(AcceptedVia {
+                        pos: P::from(v.pos),
+                        half_drill: v.drill as f64 / 2.0,
+                        prim: Prim::cap(v.pos, v.pos, v.size / 2),
+                        hole_prim: Prim::cap(v.pos, v.pos, v.drill / 2),
+                        layers: ticad_route::via::span_layers_of(&stack, v.layers),
+                    });
+                }
+                ops.extend(chain.to_ops());
+                placed += 1;
+            }
+            continue;
+        }
         let mut pad = via_for(snapshot, opts.net, from_layer, to_layer, pos)
             .map_err(|e| EngineError(e.0))?;
         if let Some((size, drill)) = opts.style {
@@ -382,11 +452,12 @@ pub fn place_via_array(
                 layers: pad.span_layers(&stack),
             });
             ops.push(Op::AddVia(pad.to_via(pos, opts.net, new_uuid())));
+            placed += 1;
         }
     }
 
     Ok(ViaArrayResult {
-        placed: ops.len(),
+        placed,
         skipped: rejected.len(),
         ops,
         rejected,
