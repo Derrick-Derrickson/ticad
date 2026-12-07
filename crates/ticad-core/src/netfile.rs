@@ -56,13 +56,12 @@ pub fn with_clearance_pairs(mut doc: Value, pairs: &[(String, String, Nm)]) -> R
 
 /// `doc` with `board.design_settings.rule_severities` (REQ_RUL_014) set to `severities`.
 /// An empty map removes the key; every other key is kept.
-pub fn with_rule_severities(mut doc: Value, severities: &HashMap<String, String>) -> Result<Value, String> {
+pub fn with_rule_severities(mut doc: Value, severities: &BTreeMap<String, String>) -> Result<Value, String> {
     let ds = design_settings_mut(&mut doc)?;
     if severities.is_empty() {
         ds.remove("rule_severities");
     } else {
-        let sorted: BTreeMap<&String, &String> = severities.iter().collect();
-        let obj: Map<String, Value> = sorted.into_iter().map(|(k, v)| (k.clone(), json!(v))).collect();
+        let obj: Map<String, Value> = severities.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
         ds.insert("rule_severities".into(), Value::Object(obj));
     }
     Ok(doc)

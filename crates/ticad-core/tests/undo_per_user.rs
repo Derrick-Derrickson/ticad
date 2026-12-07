@@ -281,3 +281,33 @@ fn single_user_undo_unchanged() {
     assert!(!has_track(&s, 0));
     assert!(!s.undo());
 }
+
+#[test]
+fn whole_board_replacement_clashes_with_other_users_edits_both_ways() {
+    // Case 1: user 1 replaces the whole board, user 2 then edits, user 1's undo_for is refused.
+    let (_d1, mut s1) = open("whole-then-edit");
+    let baseline = s1.board.clone();
+    s1.set_user(1);
+    s1.replace_board_undoable("Revert", baseline.clone());
+    s1.set_user(2);
+    s1.apply_named("Add track 0", vec![add_track(0)]).unwrap();
+    let rev1 = s1.rev();
+    let err1 = s1.undo_for(1).unwrap_err().to_string();
+    assert!(err1.contains("user 2"), "{err1}");
+    assert!(err1.contains("whole board"), "{err1}");
+    assert!(has_track(&s1, 0), "user 2's edit must not be overwritten");
+    assert_eq!(s1.rev(), rev1);
+
+    // Case 2: user 2 edits, user 1 then replaces the whole board, user 2's undo_for is refused.
+    let (_d2, mut s2) = open("edit-then-whole");
+    s2.set_user(2);
+    s2.apply_named("Add track 0", vec![add_track(0)]).unwrap();
+    s2.set_user(1);
+    s2.replace_board_undoable("Revert", baseline);
+    let rev2 = s2.rev();
+    let err2 = s2.undo_for(2).unwrap_err().to_string();
+    assert!(err2.contains("user 1"), "{err2}");
+    assert!(err2.contains("whole board"), "{err2}");
+    assert!(!has_track(&s2, 0), "board remains at user 1's replacement");
+    assert_eq!(s2.rev(), rev2);
+}

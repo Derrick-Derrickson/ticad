@@ -136,6 +136,18 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         "place.move" => Params::new().text("reference", "U3").text("x", "140").text("y", "60"),
         "check.enable" => Params::new().text("name", "copper_clearance").text("scope", "online").text("state", "off"),
         "check.severity" => Params::new().text("name", "track_width").text("severity", "warning"),
+        "file.revert" => {
+            let r = e.invoke("place.move", Params::new().text("reference", "U3").text("x", "140").text("y", "60"));
+            assert!(!r.is_error, "setup file.revert: {}", r.text);
+            Params::new()
+        }
+        "file.history_restore" => {
+            let r = e.invoke("board.save", Params::new());
+            assert!(!r.is_error, "setup file.history_restore save: {}", r.text);
+            let r = e.invoke("place.move", Params::new().text("reference", "U3").text("x", "140").text("y", "60"));
+            assert!(!r.is_error, "setup file.history_restore move: {}", r.text);
+            Params::new().text("id", "latest")
+        }
         "place.flip" => Params::new().text("ref", "U3"),
         "place.table" => Params::new().text("path", dir.join("wf.csv").to_str().unwrap()),
         "script.run" => {

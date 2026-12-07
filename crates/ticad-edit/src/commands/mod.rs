@@ -27,6 +27,7 @@ pub mod draw;
 pub mod duplicate;
 pub mod edit;
 pub mod fence;
+pub mod file_history;
 pub mod find_text;
 pub mod flip;
 mod global_edit;
@@ -110,6 +111,7 @@ pub(crate) fn build_registry_with_macro(
         reg.set_macro_rec(handle);
     }
     board::register(&mut reg).expect("board command family");
+    file_history::register(&mut reg).expect("file history command family");
     corner::register(&mut reg).expect("outline corner command family");
     cutout::register(&mut reg).expect("cutout command family");
     outline::register(&mut reg).expect("outline command family");

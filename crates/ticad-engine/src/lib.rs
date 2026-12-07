@@ -80,6 +80,7 @@ pub mod global_edit;
 pub mod graphics;
 pub mod handle;
 pub mod journal_writer;
+pub mod library_compare;
 pub mod outline;
 pub mod pipeline;
 pub mod room_move;
@@ -426,11 +427,31 @@ impl Engine {
         self.install(s)?;
         // Snapshot existing violations (skipped on very large boards, where it is slow).
         let ix = self.item_index()?;
-        let idx = ix.copper();
-        if idx.items.len() <= 20_000 {
-            let b = &self.session.as_ref().unwrap().board;
-            let v = install_carrying_uuids(&jobs, || ticad_drc::run_with(b, idx, &ticad_drc::DrcOptions::default(), None));
-            self.drc_baseline = Some(v.iter().map(ticad_drc::Violation::key).collect());
+        if ix.copper().items.len() <= 20_000 {
+            let snap = self.s()?.snapshot();
+            let board_path = path.to_path_buf();
+            let handle = jobs.spawn(ticad_core::jobs::JobClass::Foreground, "drc.baseline", move |_ctx| {
+                let b = &snap.board;
+                let lib_cmp = ticad_drc::DrcConfig::from_board(b)
+                    .is_enabled("lib_footprint_mismatch", ticad_drc::DrcMode::Batch)
+                    .then(|| {
+                        let libs = crate::structure::FootprintLibs::new(&[], Some(&board_path));
+                        crate::library_compare::compare_board(b, &libs)
+                    });
+                let v = ticad_drc::run_with_library(
+                    b,
+                    ix.copper(),
+                    &ticad_drc::DrcOptions::default(),
+                    None,
+                    lib_cmp.as_ref(),
+                );
+                v.iter().map(ticad_drc::Violation::key).collect::<std::collections::HashSet<_>>()
+            });
+            let baseline = match handle.recv() {
+                Some(Ok(keys)) => keys,
+                Some(Err(_)) | None => return err("the DRC baseline check failed"),
+            };
+            self.drc_baseline = Some(baseline);
         }
         let mut notes = self.s()?.notes.clone();
         if let Some(n) = journal_note {
@@ -532,6 +553,105 @@ impl Engine {
         self.autosave_policy
             .maybe_record(now_ms, unsaved, || s.to_kicad_string(), &history)
             .map_err(|e| EngineError(format!("autosave history: {e}")))
+    }
+
+    /// Replace the open session's board with `board` as one undoable step and reset per-board
+    /// derived caches without dropping the session, pipeline, or view.
+    fn apply_whole_board_replacement(&mut self, title: &str, mut board: Board, mark_saved: bool) -> R<()> {
+        ticad_model::annot::table_gen::refresh_all(&mut board);
+        let s = self.s_mut()?;
+        s.replace_board_undoable(title, board);
+        if mark_saved {
+            s.mark_saved();
+        }
+        self.scene = None;
+        self.route = None;
+        self.sync_route_sizes();
+        self.group_scope.clear();
+        self.pending_eco = None;
+        self.eco_undo_meta.clear();
+        Ok(())
+    }
+
+    /// Discard unsaved changes and reload the last saved board file as one undoable step
+    /// (REQ_UI_186).
+    pub fn revert_to_saved(&mut self) -> R<String> {
+        let path = self
+            .board_path()
+            .ok_or_else(|| EngineError("no board file path (save the board first)".into()))?;
+        let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
+        let (board, _tree, _notes) = install_carrying_uuids(&jobs, || {
+            ticad_model::read::load_with_notes(&path)
+        })
+        .map_err(|e| EngineError(format!("read {}: {e}", path.display())))?;
+        self.apply_whole_board_replacement("Revert to saved", board, true)?;
+        Ok(format!("reverted to {}", path.display()))
+    }
+
+    /// List local history versions for the open board, newest first (REQ_UI_185).
+    pub fn history_list(&self, limit: Option<usize>) -> R<Vec<ticad_project::HistoryEntry>> {
+        let path = self
+            .board_path()
+            .ok_or_else(|| EngineError("no board file path".into()))?;
+        if !ticad_project::History::dir_for_board(&path).exists() {
+            return Ok(Vec::new());
+        }
+        let history = ticad_project::History::open(&path)
+            .map_err(|e| EngineError(format!("open history {}: {e}", path.display())))?;
+        let mut entries = history
+            .list()
+            .map_err(|e| EngineError(format!("list history {}: {e}", path.display())))?;
+        if let Some(n) = limit {
+            entries.truncate(n);
+        }
+        Ok(entries)
+    }
+
+    /// Replace the open board with the version `id` (or `"latest"`) from local history as one
+    /// undoable step (REQ_UI_185).
+    pub fn history_restore(&mut self, id: &str) -> R<String> {
+        let id = id.trim();
+        if id.is_empty() {
+            return Err(EngineError("history version ID cannot be empty".into()));
+        }
+        let path = self
+            .board_path()
+            .ok_or_else(|| EngineError("no board file path".into()))?;
+        let history = ticad_project::History::open(&path)
+            .map_err(|e| EngineError(format!("open history {}: {e}", path.display())))?;
+        let resolved_id = if id == "latest" {
+            history
+                .list()
+                .map_err(|e| EngineError(format!("list history {}: {e}", path.display())))?
+                .into_iter()
+                .next()
+                .ok_or_else(|| EngineError("no local history versions".into()))?
+                .id
+        } else {
+            id.to_owned()
+        };
+        let text = history
+            .read(&resolved_id)
+            .map_err(|e| EngineError(format!("read history version '{resolved_id}': {e}")))?;
+        let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
+        let board = install_carrying_uuids(&jobs, || {
+            let mut tree = ticad_model::read::parse_parallel(&text)
+                .map_err(|e| EngineError(format!("parse history version '{resolved_id}': {e}")))?;
+            ticad_model::read::dedup_uuids(&mut tree);
+            ticad_model::read::board_from_tree(&tree, Some(&path))
+                .map_err(|e| EngineError(format!("load history version '{resolved_id}': {e}")))
+        })?;
+        self.apply_whole_board_replacement(
+            &format!("Restore from history {resolved_id}"),
+            board,
+            false,
+        )?;
+        let reply = if id == "latest" {
+            "restored latest history version".to_owned()
+        } else {
+            format!("restored history version {resolved_id}")
+        };
+        Ok(reply)
     }
 
     /// Flush all pending commits to the recovery journal and fsync.
@@ -1392,33 +1512,6 @@ impl Engine {
         Ok(o)
     }
 
-    /// Footprints whose library (or whose footprint in its library) cannot be found, as one
-    /// line per library; empty when all are found.
-    pub fn library_issues(&self) -> String {
-        let Ok(s) = self.s() else { return String::new() };
-        let libs = crate::structure::FootprintLibs::new(&[], s.path.as_deref());
-        let mut missing: std::collections::BTreeMap<String, Vec<String>> = Default::default();
-        let mut checked: std::collections::HashMap<&str, bool> = Default::default();
-        for f in &s.board.footprints {
-            if f.lib_id.is_empty() || !f.lib_id.contains(':') {
-                continue;
-            }
-            let ok = *checked.entry(f.lib_id.as_str()).or_insert_with(|| libs.find(&f.lib_id).is_ok());
-            if !ok {
-                missing.entry(f.lib_id.clone()).or_default().push(f.reference.clone());
-            }
-        }
-        if missing.is_empty() {
-            return String::new();
-        }
-        let n: usize = missing.values().map(Vec::len).sum();
-        let mut o = format!("lib_footprint_issues: {n} footprint(s) whose library footprint is not found (add a project fp-lib-table, or put the .pretty folders next to the board):\n");
-        for (lib, refs) in missing.iter().take(20) {
-            o.push_str(&format!("  {lib}: {}\n", refs.iter().take(12).cloned().collect::<Vec<_>>().join(" ")));
-        }
-        o
-    }
-
     /// The project config and where it came from (None = defaults).
     pub fn project_config(&self) -> R<(ticad_fab::outputs::Config, Option<std::path::PathBuf>)> {
         let path = match &self.config_path {
@@ -2200,9 +2293,20 @@ impl Engine {
         // A check of an older snapshot says which revision it checked.
         let cur = self.s()?.rev();
         let moved = if cur != snap.rev { format!(" (for revision {}; the board is at revision {cur} now)", snap.rev) } else { String::new() };
-        // Footprints whose library cannot be found (KiCad's lib_footprint_issues), listed apart:
-        // the result depends on this machine's library tables.
-        let lib_note = if region.is_none() { self.library_issues() } else { String::new() };
+        // Footprints whose library cannot be found or parsed (KiCad's lib_footprint_issues),
+        // listed apart: the result depends on this machine's library tables.
+        let lib_note = if region.is_none()
+            && ticad_drc::DrcConfig::from_board(&snap.board)
+                .is_enabled("lib_footprint_issues", ticad_drc::DrcMode::Batch)
+            && !ticad_drc::config::is_ignored(&snap.board, "lib_footprint_issues")
+        {
+            out.library
+                .as_ref()
+                .map(|cmp| format_library_issues(&snap.board, cmp))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
         let mut o = format!("DRC {} violations in {:.0?}{moved}: {:?}{split}{note}\n{lib_note}", v.len(), dt, counts);
         let cur_custom_rule_severities = if v.iter().any(|x| x.severity == ticad_drc::Severity::Warning && !x.rule.is_empty()) {
             parse_custom_rule_severities(&snap.board.custom_rules)
@@ -2271,7 +2375,7 @@ impl Engine {
             _ => None,
         };
         // A GPU copper search is not reused: its note depends on the device.
-        if incremental && !gpu_mode && same_enables {
+        if incremental && !gpu_mode && same_enables && !pipeline::drc::needs_library(&snap.board, region) {
             // The same note an incremental run from the cache would give (the reply is frozen).
             let note = from
                 .as_ref()
@@ -2287,8 +2391,10 @@ impl Engine {
         if full && (mode == "gpu" || mode == "both" || (mode == "auto" && large)) {
             self.ensure_broadphase();
         }
+        let board_path = self.s()?.path.clone();
         let check = pipeline::drc::Check {
             snap: snap.clone(),
+            board_path,
             region,
             from,
             epoch: self.drc_shared.epoch(),
@@ -3426,6 +3532,51 @@ fn fill_ops(b: &Board, stale: &std::collections::BTreeSet<String>, only_stale: b
         .collect();
     let msg = format!("filled {} zone-layers ({} polygons, {} zones changed) in {:.0?}", st.zones, st.polygons, ops.len(), t.elapsed());
     (ops, msg)
+}
+
+fn format_library_issues(board: &Board, cmp: &ticad_drc::checks::library::LibraryComparison) -> String {
+    use ticad_drc::checks::library::LibraryFootprintStatus;
+
+    let mut missing: std::collections::BTreeMap<&str, Vec<&str>> = Default::default();
+    let mut unreadable: std::collections::BTreeMap<(&str, &str), Vec<&str>> = Default::default();
+    for (fp, status) in board.footprints.iter().zip(cmp.statuses.iter()) {
+        match status {
+            LibraryFootprintStatus::Missing => {
+                missing.entry(fp.lib_id.as_str()).or_default().push(fp.reference.as_str());
+            }
+            LibraryFootprintStatus::Unreadable(reason) => {
+                unreadable
+                    .entry((fp.lib_id.as_str(), reason.as_str()))
+                    .or_default()
+                    .push(fp.reference.as_str());
+            }
+            LibraryFootprintStatus::Match | LibraryFootprintStatus::Mismatch(_) => {}
+        }
+    }
+    let mut o = String::new();
+    if !missing.is_empty() {
+        let n: usize = missing.values().map(Vec::len).sum();
+        let _ = writeln!(
+            o,
+            "lib_footprint_issues: {n} footprint(s) whose library footprint is not found (add a project fp-lib-table, or put the .pretty folders next to the board):"
+        );
+        for (lib, refs) in missing.iter().take(20) {
+            let joined = refs.iter().take(12).copied().collect::<Vec<_>>().join(" ");
+            let _ = writeln!(o, "  {lib}: {joined}");
+        }
+    }
+    if !unreadable.is_empty() {
+        let n: usize = unreadable.values().map(Vec::len).sum();
+        let _ = writeln!(
+            o,
+            "lib_footprint_issues: {n} footprint(s) whose library footprint could not be parsed:"
+        );
+        for ((lib, reason), refs) in unreadable.iter().take(20) {
+            let joined = refs.iter().take(12).copied().collect::<Vec<_>>().join(" ");
+            let _ = writeln!(o, "  {lib} ({reason}): {joined}");
+        }
+    }
+    o
 }
 
 fn parse_custom_rule_severities(custom_rules: &str) -> std::collections::BTreeMap<String, ticad_drc::Severity> {

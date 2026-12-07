@@ -146,6 +146,7 @@ changes = {
     "padstack": ("Padstack_Mode", "normal", "front_inner_back", "front_inner_back"),
     "variant": ("Name", "", "V_NEW", "V_NEW"),
     "group": ("Name", "", "G_NEW", "G_NEW"),
+    "generated": ("Name", "", "GEN_NEW", "GEN_NEW"),
     "region": ("Name", "", "R_NEW", "R_NEW"),
     "text": ("Text", "", "hello", "hello"),
     "dimension": ("Prefix", "", "pre", "pre"),

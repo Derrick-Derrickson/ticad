@@ -343,6 +343,7 @@ fn item_enum_covers_every_board_field() {
     b.areas.push(Default::default());
     b.variants.push(Default::default());
     b.groups.push(Default::default());
+    b.generated.push(Default::default());
     b.fab_notes.push(Default::default());
     b.regions.push(Default::default());
     b.texts.push(Default::default());

@@ -98,7 +98,19 @@ pub fn run_board(b: &Board, opt: &DrcOptions) -> Vec<Violation> {
 
 /// Full DRC; the copper-clearance search runs on the GPU when `gpu` is given.
 pub fn run_with(b: &Board, idx: &CopperIndex, opt: &DrcOptions, gpu: Option<&ticad_gpu::CapsuleBroadphase>) -> Vec<Violation> {
-    run_core(b, idx, opt, gpu, &NoCtx).expect("no cancellation")
+    run_core(b, idx, opt, gpu, None, &NoCtx).expect("no cancellation")
+}
+
+/// Full DRC with precomputed library comparison results; the copper-clearance search runs on the
+/// GPU when `gpu` is given.
+pub fn run_with_library(
+    b: &Board,
+    idx: &CopperIndex,
+    opt: &DrcOptions,
+    gpu: Option<&ticad_gpu::CapsuleBroadphase>,
+    library: Option<&checks::library::LibraryComparison>,
+) -> Vec<Violation> {
+    run_core(b, idx, opt, gpu, library, &NoCtx).expect("no cancellation")
 }
 
 /// Full DRC (CPU) whose tile and rule tasks run through `ctx`: a scheduler's job runs each one
@@ -106,11 +118,21 @@ pub fn run_with(b: &Board, idx: &CopperIndex, opt: &DrcOptions, gpu: Option<&tic
 /// T1.158). The result is the one `run` gives, whatever the context. Returns `Err(Cancelled)` if
 /// the context cancels the run before every task ran.
 pub fn run_in(b: &Board, idx: &CopperIndex, opt: &DrcOptions, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
-    run_core(b, idx, opt, None, ctx)
+    run_core(b, idx, opt, None, None, ctx)
 }
 
-fn run_core(b: &Board, idx: &CopperIndex, opt: &DrcOptions, gpu: Option<&ticad_gpu::CapsuleBroadphase>, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
-    let c = check::Ctx::new(b, idx, opt).with_gpu(gpu).with_task(ctx);
+fn run_core(
+    b: &Board,
+    idx: &CopperIndex,
+    opt: &DrcOptions,
+    gpu: Option<&ticad_gpu::CapsuleBroadphase>,
+    library: Option<&checks::library::LibraryComparison>,
+    ctx: &dyn TaskCtx,
+) -> Result<Vec<Violation>, Cancelled> {
+    let c = check::Ctx::new(b, idx, opt)
+        .with_gpu(gpu)
+        .with_library(library)
+        .with_task(ctx);
     check::Registry::default_checks().run_in(&c, opt.region)
 }
 

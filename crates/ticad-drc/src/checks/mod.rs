@@ -8,6 +8,7 @@ pub mod edge;
 pub mod footprint;
 pub mod holes;
 pub mod legacy;
+pub mod library;
 pub mod silk;
 pub mod track_geometry;
 pub mod validity;
@@ -26,6 +27,7 @@ pub fn register(reg: &mut Registry) {
     footprint::register(reg);
     holes::register(reg);
     legacy::register(reg);
+    library::register(reg);
     silk::register(reg);
     track_geometry::register(reg);
     validity::register(reg);
