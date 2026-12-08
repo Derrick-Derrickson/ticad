@@ -82,6 +82,8 @@ route.commit
 route.finish
 route.follow
 route.layer_pair
+route.mode
+route.next_mode
 route.optimise
 route.options
 route.pick
