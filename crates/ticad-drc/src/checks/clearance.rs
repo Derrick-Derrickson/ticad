@@ -172,11 +172,30 @@ fn is_capsule_item(it: &ticad_geom::CopperItem) -> bool {
         && it.prims.iter().all(|p| matches!(p, Prim::Cap { .. }))
 }
 
+fn is_pad_connectable(b: &Board, item: &ticad_geom::CopperItem, net: ticad_model::NetId) -> bool {
+    if item.hole_only {
+        if let ItemRef::Pad { fp, pad } = item.item {
+            return ticad_geom::net_tie::pad_connectable_from(b, fp as usize, pad as usize, net);
+        }
+        return false;
+    }
+    ticad_geom::net_tie::copper_item_connectable_from(b, item, net)
+}
+
 fn pair_excluded(b: &Board, it: &ticad_geom::CopperItem, jt: &ticad_geom::CopperItem) -> bool {
     if (jt.net == it.net && !it.net.is_none()) || it.has_net(jt.net) || jt.has_net(it.net) {
         return true;
     }
     if it.hole_only && jt.hole_only {
+        return true;
+    }
+    if (!it.hole_only
+        && matches!(it.item, ItemRef::Track(_) | ItemRef::Via(_))
+        && is_pad_connectable(b, jt, it.net))
+        || (!jt.hole_only
+            && matches!(jt.item, ItemRef::Track(_) | ItemRef::Via(_))
+            && is_pad_connectable(b, it, jt.net))
+    {
         return true;
     }
     // KiCad SameLogicalPadAs: pads with the same number in one footprint must share a net;

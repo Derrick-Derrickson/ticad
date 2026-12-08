@@ -145,7 +145,7 @@ impl<'a> WalkCtx<'a> {
         let mut worst: Option<(f64, Blocker, ObstacleId)> = None;
         for j in cands {
             let it = &self.idx.items[j as usize];
-            if it.has_net(self.pending.net) && !it.hole_only {
+            if crate::net_tie::copper_item_connectable_from(self.b, it, self.pending.net) {
                 continue;
             }
             if it.fill.is_some() && !self.pending.opts.zones_are_obstacles {

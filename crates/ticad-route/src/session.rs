@@ -395,7 +395,7 @@ impl Route {
         for &l in layers {
             for j in idx.query_items(l, &bb.inflate(max_clear)) {
                 let it = &idx.items[j as usize];
-                if it.has_net(self.net) && !it.hole_only {
+                if crate::net_tie::copper_item_connectable_from(b, it, self.net) {
                     continue;
                 }
                 if it.fill.is_some() && !self.opts.zones_are_obstacles {
@@ -507,7 +507,7 @@ impl Route {
         res.prime_items(b, idx, &cands);
         for j in cands {
             let it = &idx.items[j as usize];
-            if it.has_net(self.net) && !it.hole_only {
+            if crate::net_tie::copper_item_connectable_from(b, it, self.net) {
                 continue;
             }
             if it.fill.is_some() && !self.opts.zones_are_obstacles {
@@ -1097,11 +1097,13 @@ impl Route {
         k
     }
 
-    /// Same-net pad whose copper contains `p` on the current layer.
+    /// Same-net or net-tie-connected pad whose copper contains `p` on the current layer.
     pub fn pad_at(&self, b: &Board, p: Point) -> Option<String> {
-        for f in &b.footprints {
-            for pad in &f.pads {
-                if pad.net != self.net || !pad.layers.contains(self.layer) {
+        for (fi, f) in b.footprints.iter().enumerate() {
+            for (pi, pad) in f.pads.iter().enumerate() {
+                let connectable = pad.net == self.net
+                    || crate::net_tie::pad_connectable_from(b, fi, pi, self.net);
+                if !connectable || !pad.layers.contains(self.layer) {
                     continue;
                 }
                 let pr = ticad_geom::index::pad_prims(pad);

@@ -92,7 +92,7 @@ fn rasterise(b: &Board, idx: &CopperIndex, route: &Route, rect: Rect, pitch: Nm,
             .par_iter()
             .filter_map(|&j| {
                 let it = &idx.items[j as usize];
-                if it.has_net(route.net) && !it.hole_only {
+                if crate::net_tie::copper_item_connectable_from(b, it, route.net) {
                     return None;
                 }
                 if it.fill.is_some() && !opts_zones {
