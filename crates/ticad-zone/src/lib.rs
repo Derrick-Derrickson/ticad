@@ -730,7 +730,7 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, conn: Option<&tica
                 }
             }
             if let ItemRef::Via(vi) = it.item {
-                let ap_ctx = antipad::ZoneLayerCtx { b, res, zs, z, l };
+                let ap_ctx = antipad::ZoneLayerCtx { b, idx, res, conn, zs, z, l };
                 antipad::add_via_knockout(
                     &ap_ctx,
                     vi,
@@ -794,7 +794,7 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, conn: Option<&tica
         }
         let c = res.clearance(b, zs, them, Some(l)).max(z.clearance) as f64;
         if let ItemRef::Via(vi) = it.item {
-            let ap_ctx = antipad::ZoneLayerCtx { b, res, zs, z, l };
+            let ap_ctx = antipad::ZoneLayerCtx { b, idx, res, conn, zs, z, l };
             antipad::add_via_knockout(
                 &ap_ctx,
                 vi,
@@ -805,11 +805,6 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, conn: Option<&tica
                 &mut knock,
                 &mut unit.warnings,
             );
-            continue;
-        }
-        if let ItemRef::Pad { fp, pad } = it.item
-            && antipad::add_pad_antipad_knockout(b, fp, pad, l, c, &mut knock, &mut unit.warnings)
-        {
             continue;
         }
         // KiCad knocks text out of zones as its bounding box (+ clearance), not glyph by glyph.

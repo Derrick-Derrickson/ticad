@@ -219,3 +219,57 @@ fn req_rte_116_undersized_antipad_ignored_with_warning() {
     // Because the undersized anti-pad is ignored, this point must still be voided!
     assert!(!filled_at(&fills[0], LayerId::inner(1), (5.42, 6.0)), "rule clearance must still be enforced");
 }
+
+// req: REQ_RTE_116
+#[test]
+fn req_rte_116_ordinary_two_via_group_is_not_treated_as_pair() {
+    let mut b = board_from_text(
+        r#"
+  (via (at 5 6) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 2) (uuid "va"))
+  (via (at 6.6 6) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 3) (uuid "vb"))
+"#,
+    );
+    outline(&mut b);
+    let gnd = b.intern_net("GND");
+    b.zones.push(zone(gnd, LayerSet::single(LayerId::inner(1)), "plane", ZoneConnection::Full));
+
+    // An ordinary user group containing two vias (e.g., to move them together) must not create a shared void.
+    b.add_group(ticad_model::group::Group {
+        name: "move_together".into(),
+        uuid: String::new(),
+        members: vec!["va".into(), "vb".into()],
+    })
+    .unwrap();
+
+    let (fills, _) = ticad_zone::fill_all(&b);
+    assert!(filled_at(&fills[0], LayerId::inner(1), (5.8, 6.0)), "ordinary 2-via group must leave plane bridge");
+
+    // Marking as a via pair uses a generated group of kind "via_pair" and creates the shared void.
+    let gen_uuid = ticad_zone::antipad::mark_via_pair(&mut b, "dp_pair", "va", "vb").unwrap();
+    assert!(b.generated.iter().any(|g| g.uuid == gen_uuid && g.kind == "via_pair"));
+    let (paired_fills, _) = ticad_zone::fill_all(&b);
+    assert!(!filled_at(&paired_fills[0], LayerId::inner(1), (5.8, 6.0)), "marked via pair must share void");
+}
+
+// req: REQ_RTE_116
+#[test]
+fn req_rte_116_via_pair_partner_with_remove_unused_connected_on_layer_keeps_pad_clearance() {
+    // Partner vb has remove_unused_layers set, but is connected on In1.Cu by a segment,
+    // so ticad_conn::copper_on is true and vb keeps its 0.6 mm pad on In1.Cu (0.3 + 0.2 = 0.5 mm void radius)
+    // instead of hole-only (0.15 + 0.25 = 0.4 mm void radius).
+    let mut b = board_from_text(
+        r#"
+  (via (at 5 6) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 2) (uuid "va"))
+  (via (at 6.6 6) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (remove_unused_layers) (net 3) (uuid "vb"))
+  (segment (start 6.6 6) (end 12 6) (width 0.25) (layer "In1.Cu") (net 3) (uuid "seg_b"))
+"#,
+    );
+    outline(&mut b);
+    let gnd = b.intern_net("GND");
+    b.zones.push(zone(gnd, LayerSet::single(LayerId::inner(1)), "plane", ZoneConnection::Full));
+    ticad_zone::antipad::mark_via_pair(&mut b, "dp_pair", "va", "vb").unwrap();
+
+    let (fills, _) = ticad_zone::fill_all(&b);
+    // At (6.6, 6.45): 0.45 mm from vb's centre. Outside hole-only 0.4 mm radius, inside pad+clearance 0.5 mm radius.
+    assert!(!filled_at(&fills[0], LayerId::inner(1), (6.6, 6.45)), "connected partner pad clearance (0.5 mm) must be voided");
+}

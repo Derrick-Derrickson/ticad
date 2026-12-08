@@ -2,14 +2,15 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use ticad_conn::Connectivity;
 use ticad_geom::poly::Polys;
 use ticad_geom::prim::P;
-use ticad_geom::{ItemRef, Prim};
-use ticad_model::board::{Board, NetId, Via, Zone};
-use ticad_model::group::Group;
+use ticad_geom::{CopperIndex, ItemRef, Prim};
+use ticad_model::board::{Board, Via, Zone};
+use ticad_model::group::Generated;
 use ticad_model::layer::LayerId;
 use ticad_model::padstack::LayerShape;
-use ticad_model::{PadShape, Point};
+use ticad_model::{PadShape, Point, Rect};
 use ticad_rules::{Resolver, Subject};
 
 use crate::{prim_shape, shape_prims, KnockSet};
@@ -30,42 +31,35 @@ pub fn mark_via_pair(
     if b.vias.by_uuid(via_b_uuid).is_none() {
         return Err(format!("unknown via '{via_b_uuid}'"));
     }
-    let idx = b
-        .add_group(Group {
-            name: name.to_owned(),
-            uuid: String::new(),
-            members: vec![via_a_uuid.to_owned(), via_b_uuid.to_owned()],
-        })
-        .map_err(|e| e.to_string())?;
-    Ok(b.groups[idx].uuid.clone())
+    let uuid = ticad_model::uuids::new_uuid();
+    b.generated.push(Generated {
+        uuid: uuid.clone(),
+        kind: "via_pair".to_owned(),
+        name: name.to_owned(),
+        params: Vec::new(),
+        members: vec![via_a_uuid.to_owned(), via_b_uuid.to_owned()],
+    });
+    Ok(uuid)
 }
 
 /// Map each paired via's positional index in `b.vias` to its partner's positional index.
 pub(crate) fn via_pairs(b: &Board) -> HashMap<u32, u32> {
     let mut map = HashMap::new();
-    let mut register = |members: &[String]| {
-        if members.len() != 2 {
-            return;
+    for g in &b.generated {
+        if g.kind != "via_pair" || g.members.len() != 2 {
+            continue;
         }
-        let Some(a_id) = b.vias.by_uuid(&members[0]) else { return };
-        let Some(b_id) = b.vias.by_uuid(&members[1]) else { return };
+        let Some(a_id) = b.vias.by_uuid(&g.members[0]) else { continue };
+        let Some(b_id) = b.vias.by_uuid(&g.members[1]) else { continue };
         if a_id == b_id {
-            return;
+            continue;
         }
         let (Some(ai), Some(bi)) = (b.vias.position_of(a_id), b.vias.position_of(b_id)) else {
-            return;
+            continue;
         };
         let (ai, bi) = (ai as u32, bi as u32);
         map.insert(ai, bi);
         map.insert(bi, ai);
-    };
-    for g in &b.groups {
-        register(&g.members);
-    }
-    for g in &b.generated {
-        if g.kind == "via_pair" {
-            register(&g.members);
-        }
     }
     map
 }
@@ -124,7 +118,9 @@ fn checked_antipad_polys(
 /// Zone-layer context passed to anti-pad helpers.
 pub(crate) struct ZoneLayerCtx<'a> {
     pub b: &'a Board,
+    pub idx: &'a CopperIndex,
     pub res: &'a Resolver,
+    pub conn: Option<&'a Connectivity>,
     pub zs: Subject<'a>,
     pub z: &'a Zone,
     pub l: LayerId,
@@ -172,10 +168,25 @@ fn via_void_polys(
     out
 }
 
-/// Default copper primitive for via `vi` when looked up directly (e.g. partner of a paired via).
-fn partner_via_prims(b: &Board, vi: u32, l: LayerId) -> (Vec<Prim>, bool) {
-    let v = &b.vias[vi as usize];
-    let hole_only = v.unused.remove && l != v.layers.0 && l != v.layers.1;
+/// Look up the active `CopperItem` primitives and `hole_only` state for partner via `vj` in `idx`.
+fn partner_via_item<'a>(ctx: &ZoneLayerCtx<'a>, vj: u32) -> Option<(&'a [Prim], bool)> {
+    let partner = &ctx.b.vias[vj as usize];
+    let want_hole_only = partner.unused.remove && !ticad_conn::copper_on(ctx.b, ItemRef::Via(vj), ctx.l, ctx.conn);
+    let mut q = Rect::EMPTY;
+    q.add_point(partner.pos);
+    for j in ctx.idx.query_items(ctx.l, &q.inflate(1)) {
+        let it = &ctx.idx.items[j as usize];
+        if it.item == ItemRef::Via(vj) && it.hole_only == want_hole_only {
+            return Some((&it.prims, it.hole_only));
+        }
+    }
+    None
+}
+
+/// Fallback copper primitive for partner via `vj` if not found in `idx`.
+fn partner_via_prims(b: &Board, vj: u32, l: LayerId, conn: Option<&Connectivity>) -> (Vec<Prim>, bool) {
+    let v = &b.vias[vj as usize];
+    let hole_only = v.unused.remove && !ticad_conn::copper_on(b, ItemRef::Via(vj), l, conn);
     let r = if hole_only { v.drill / 2 } else { v.size_on(l) / 2 };
     (vec![Prim::cap(v.pos, v.pos, r)], hole_only)
 }
@@ -245,8 +256,13 @@ pub(crate) fn add_via_knockout(
             let key = (vi.min(vj), vi.max(vj));
             if emitted_pairs.insert(key) {
                 let void_a = via_void_polys(ctx, vi, hole_only, prims, warnings);
-                let (p_prims, p_hole_only) = partner_via_prims(ctx.b, vj, ctx.l);
-                let void_b = via_void_polys(ctx, vj, p_hole_only, &p_prims, warnings);
+                let void_b = match partner_via_item(ctx, vj) {
+                    Some((p_prims, p_hole_only)) => via_void_polys(ctx, vj, p_hole_only, p_prims, warnings),
+                    None => {
+                        let (p_prims, p_hole_only) = partner_via_prims(ctx.b, vj, ctx.l, ctx.conn);
+                        via_void_polys(ctx, vj, p_hole_only, &p_prims, warnings)
+                    }
+                };
                 knock.add(shared_pair_void(void_a, void_b));
             }
             return;
@@ -254,40 +270,3 @@ pub(crate) fn add_via_knockout(
     }
     knock.add(via_void_polys(ctx, vi, hole_only, prims, warnings));
 }
-
-/// Add the anti-pad knockout for a pad if a valid anti-pad is set on `l`.
-/// Returns `true` if an anti-pad was applied, `false` if the caller should fall back to default clearance.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn add_pad_antipad_knockout(
-    b: &Board,
-    fp: u32,
-    pad: u32,
-    l: LayerId,
-    req_clear: f64,
-    knock: &mut KnockSet,
-    warnings: &mut Vec<String>,
-) -> bool {
-    let p = &b.footprints[fp as usize].pads[pad as usize];
-    let Some(shape) = p.padstack.anti_pad_on(l) else {
-        return false;
-    };
-    let copper_min = p.size.0.min(p.size.1) as f64;
-    let req_diam = copper_min + 2.0 * req_clear;
-    if let Some(ap) = checked_antipad_polys(
-        shape,
-        p.pos,
-        p.angle,
-        req_diam,
-        &format!("pad {} ({})", p.number, p.uuid),
-        l,
-        warnings,
-    ) {
-        knock.add(ap);
-        true
-    } else {
-        false
-    }
-}
-
-/// Silence unused import warning when `NetId` is not directly named in signatures.
-const _: Option<NetId> = None;
