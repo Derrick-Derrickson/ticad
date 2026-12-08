@@ -281,6 +281,9 @@ fn layer_value(l: &StackLayer) -> Value {
     }
     put(&mut m, "roughness", Value::Str(l.roughness.model.as_str().into()));
     put(&mut m, "roughness_factor", fstr(l.roughness.factor));
+    if let Some(c) = l.cavity_height {
+        put(&mut m, "cavity_height", Value::Length(c));
+    }
     Value::Map(m)
 }
 
@@ -291,6 +294,7 @@ fn layer_of(m: &BTreeMap<String, Value>) -> Option<StackLayer> {
     l.sublayers = map_items(list_of(m, "sublayers")?)?.into_iter().map(slab_of).collect::<Option<Vec<_>>>()?;
     l.weight = f_of(m, "weight");
     l.roughness = Roughness { model: RoughnessModel::parse(s_of(m, "roughness")?)?, factor: f_of(m, "roughness_factor")? };
+    l.cavity_height = m.get("cavity_height").and_then(|v| match v { Value::Length(c) => Some(*c), _ => None });
     Some(l)
 }
 

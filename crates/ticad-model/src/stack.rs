@@ -172,6 +172,8 @@ pub struct StackLayer {
     /// Nominal copper weight in oz/ft^2 when set; see [`StackLayer::weight_oz`].
     pub weight: Option<f64>,
     pub roughness: Roughness,
+    /// Optional cavity height in nanometres for embedded components on this layer (REQ_BRD_046).
+    pub cavity_height: Option<Nm>,
 }
 
 impl PartialEq for StackLayer {
@@ -183,6 +185,7 @@ impl PartialEq for StackLayer {
             && self.sublayers == o.sublayers
             && self.weight == o.weight
             && self.roughness == o.roughness
+            && self.cavity_height == o.cavity_height
     }
 }
 
@@ -200,6 +203,7 @@ impl StackLayer {
             sublayers: Vec::new(),
             weight: None,
             roughness: Roughness::default(),
+            cavity_height: None,
         }
     }
 
@@ -583,6 +587,9 @@ pub fn read(b: &mut Board, root: &Sexpr, general: Nm) {
                 let Some(Value::Str(name)) = e.get("name") else { continue };
                 let Some(l) = st.layer_mut(name) else { continue };
                 l.weight = getf(e, "weight");
+                if let Some(Value::Length(c)) = e.get("cavity_height") {
+                    l.cavity_height = Some(*c);
+                }
                 if let (Some(Value::Str(r)), Some(f)) = (e.get("roughness"), getf(e, "factor"))
                     && let Some(model) = RoughnessModel::parse(r) {
                         l.roughness = Roughness { model, factor: f };
@@ -712,13 +719,16 @@ pub fn write(b: &Board, root: &mut Sexpr) -> Result<(), ext::ExtError> {
     }
     let mut extras = Vec::new();
     for l in &st.layers {
-        if l.weight.is_none() && l.roughness.model == RoughnessModel::None {
+        if l.weight.is_none() && l.roughness.model == RoughnessModel::None && l.cavity_height.is_none() {
             continue;
         }
         let mut e = BTreeMap::new();
         e.insert("name".to_string(), Value::Str(l.name.clone()));
         if let Some(w) = l.weight {
             e.insert("weight".to_string(), fval(w));
+        }
+        if let Some(c) = l.cavity_height {
+            e.insert("cavity_height".to_string(), Value::Length(c));
         }
         if l.roughness.model != RoughnessModel::None {
             e.insert("roughness".to_string(), Value::Str(l.roughness.model.as_str().into()));

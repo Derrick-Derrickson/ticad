@@ -170,8 +170,14 @@ fn justify_aligns(justify: &str) -> (HAlign, VAlign) {
     (h, v)
 }
 
-fn matches_field_graphic(fp_text: &str, field: &Field, kind: TextFieldKind, g: &Graphic) -> bool {
-    if g.layer != field.layer {
+fn matches_field_graphic(
+    fp_text: &str,
+    field: &Field,
+    kind: TextFieldKind,
+    old_layer: LayerId,
+    g: &Graphic,
+) -> bool {
+    if g.layer != field.layer && g.layer != old_layer {
         return false;
     }
     let GraphicGeom::Text { item, .. } = &g.geom else {
@@ -215,7 +221,7 @@ fn graphic_from_field(fp: &Footprint, field: &Field, kind: TextFieldKind) -> Gra
     }
 }
 
-fn sync_field_graphic(fp: &mut Footprint, kind: TextFieldKind) {
+fn sync_field_graphic(fp: &mut Footprint, kind: TextFieldKind, old_layer: LayerId) {
     let Some(field) = fp.field(kind.field_name()).cloned() else {
         return;
     };
@@ -226,13 +232,13 @@ fn sync_field_graphic(fp: &mut Footprint, kind: TextFieldKind) {
     };
     if !field.visible {
         fp.graphics
-            .retain(|g| !matches_field_graphic(&fp_text, &field, kind, g));
+            .retain(|g| !matches_field_graphic(&fp_text, &field, kind, old_layer, g));
         return;
     }
     if let Some(g) = fp
         .graphics
         .iter_mut()
-        .find(|g| matches_field_graphic(&fp_text, &field, kind, g))
+        .find(|g| matches_field_graphic(&fp_text, &field, kind, old_layer, g))
     {
         let (h, v) = justify_aligns(&field.style.justify);
         if let GraphicGeom::Text { item, face } = &mut g.geom {
@@ -243,6 +249,9 @@ fn sync_field_graphic(fp: &mut Footprint, kind: TextFieldKind) {
             item.layer = field.layer;
             item.h = h;
             item.v = v;
+            item.style.bold = field.style.bold;
+            item.style.italic = field.style.italic;
+            item.style.mirrored = field.style.mirror;
             item.font = field.style.face.clone();
             *face = field.style.face.clone();
         }
@@ -278,8 +287,9 @@ pub fn move_component_text(
         MoveTarget::Absolute(p) => p,
         MoveTarget::Relative(d) => cur_board + d,
     };
+    let old_layer = fp.fields[idx].layer;
     fp.fields[idx].position = (new_board - fp.pos).rotated(-fp.angle);
-    sync_field_graphic(&mut fp, kind);
+    sync_field_graphic(&mut fp, kind, old_layer);
     let msg = format!(
         "{}: {} text moved to ({:.3}, {:.3}) mm",
         fp.reference,
@@ -306,8 +316,9 @@ pub fn rotate_component_text(
     let mut lib_texts = snap.board.lib_texts.clone();
     let lib_changed = record_lib_defaults_in_map(&mut lib_texts, &fp);
     let angle = norm_angle(angle_deg);
+    let old_layer = fp.fields[idx].layer;
     fp.fields[idx].style.angle = angle;
-    sync_field_graphic(&mut fp, kind);
+    sync_field_graphic(&mut fp, kind, old_layer);
     let msg = format!("{}: {} text rotated to {angle}°", fp.reference, kind.label());
     let mut ops = vec![Op::Replace(Item::Footprint(fp))];
     if lib_changed {
@@ -335,11 +346,12 @@ pub fn resize_component_text(
     let idx = require_fixed_field(&fp, kind)?;
     let mut lib_texts = snap.board.lib_texts.clone();
     let lib_changed = record_lib_defaults_in_map(&mut lib_texts, &fp);
+    let old_layer = fp.fields[idx].layer;
     fp.fields[idx].size = resize.size;
     if let Some(t) = resize.thickness {
         fp.fields[idx].style.thickness = t;
     }
-    sync_field_graphic(&mut fp, kind);
+    sync_field_graphic(&mut fp, kind, old_layer);
     let msg = format!(
         "{}: {} text resized to {:.3}x{:.3} mm",
         fp.reference,
@@ -370,8 +382,9 @@ pub fn set_component_text_visibility(
     let mut lib_texts = snap.board.lib_texts.clone();
     let lib_changed = record_lib_defaults_in_map(&mut lib_texts, &fp);
     for (&kind, idx) in target.kinds().iter().zip(indices) {
+        let old_layer = fp.fields[idx].layer;
         fp.fields[idx].visible = visible;
-        sync_field_graphic(&mut fp, kind);
+        sync_field_graphic(&mut fp, kind, old_layer);
     }
     let verb = if visible { "shown" } else { "hidden" };
     let msg = format!("{}: {} {verb}", fp.reference, target.label());
@@ -416,12 +429,13 @@ pub fn reset_component_text(
             || f.style != rec.style
             || f.visible != rec.visible
         {
+            let old_layer = f.layer;
             f.layer = rec.layer;
             f.position = rec.position;
             f.size = rec.size;
             f.style = rec.style.clone();
             f.visible = rec.visible;
-            sync_field_graphic(&mut fp, kind);
+            sync_field_graphic(&mut fp, kind, old_layer);
             changed = true;
         }
     }

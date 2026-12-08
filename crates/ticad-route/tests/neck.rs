@@ -108,6 +108,7 @@ fn add_pad_pair(b: &mut Board, ref_name: &str, net: NetId, x_mm: f64, half_y_mm:
         overrides: Default::default(),
         sheet_path: String::new(),
         symbol_path: String::new(),
+        embed_orientation: None,
         uuid: format!("fp-{ref_name}"),
     };
     b.footprints.push(fp);

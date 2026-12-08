@@ -125,6 +125,7 @@ fn make_fp(pos: Point, pads: Vec<Pad>, uuid: &str) -> Footprint {
         fields: Vec::new(),
         overrides: FootprintOverrides::default(),
         heights: Heights::default(),
+        embed_orientation: None,
         component_class: Vec::new(),
         sheet_path: String::new(),
         symbol_path: String::new(),

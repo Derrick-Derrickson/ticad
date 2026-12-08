@@ -95,6 +95,7 @@ fn make_footprint(reference: &str, pads: Vec<Pad>, uuid: &str) -> Footprint {
         fields: vec![],
         component_class: vec![],
         heights: Default::default(),
+        embed_orientation: None,
         overrides: Default::default(),
         sheet_path: String::new(),
         symbol_path: String::new(),

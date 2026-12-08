@@ -59,13 +59,27 @@ enum Msg {
 }
 
 /// The caller's end of one board's commit thread. Dropping the last handle stops the thread
-/// once its queue is empty.
+/// once its queue is empty and waits for it to finish tearing down the engine.
 #[derive(Clone)]
 pub struct EngineHandle {
     tx: Sender<Msg>,
     /// What the commit thread publishes after every command: the newest latest-snapshot pointer
     /// of the current board, and the command registry the engine dispatches to.
     published: Arc<Published>,
+    /// Joins the commit thread when the last handle is dropped (after `tx` closes).
+    _commit_thread: Arc<CommitThread>,
+}
+
+struct CommitThread(std::sync::Mutex<Option<thread::JoinHandle<()>>>);
+
+impl Drop for CommitThread {
+    fn drop(&mut self) {
+        if let Some(h) = self.0.get_mut().unwrap_or_else(|e| e.into_inner()).take()
+            && thread::current().id() != h.thread().id()
+        {
+            let _ = h.join();
+        }
+    }
 }
 
 /// The state the commit thread publishes for the handle's readers.
@@ -95,11 +109,15 @@ impl EngineHandle {
         });
         let (tx, rx) = mpsc::channel();
         let shared = published.clone();
-        thread::Builder::new()
+        let handle = thread::Builder::new()
             .name("ticad-commit".into())
             .spawn(move || run(engine, rx, shared))
             .expect("start commit thread");
-        EngineHandle { tx, published }
+        EngineHandle {
+            tx,
+            published,
+            _commit_thread: Arc::new(CommitThread(std::sync::Mutex::new(Some(handle)))),
+        }
     }
 
     /// The command registry the board's engine dispatches to now. It follows the engine: a

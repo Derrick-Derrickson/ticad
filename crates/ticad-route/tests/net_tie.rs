@@ -95,6 +95,7 @@ fn single_pad_fp(reference: &str, pos: Point, net: NetId, uuid: &str) -> Footpri
         overrides: Default::default(),
         sheet_path: String::new(),
         symbol_path: String::new(),
+        embed_orientation: None,
         uuid: uuid.into(),
     }
 }
@@ -147,6 +148,7 @@ fn net_tie_board(groups: Vec<Vec<String>>) -> (Board, NetId, NetId, NetId, NetId
         overrides: Default::default(),
         sheet_path: String::new(),
         symbol_path: String::new(),
+        embed_orientation: None,
         uuid: "fp-nt1".into(),
     };
 

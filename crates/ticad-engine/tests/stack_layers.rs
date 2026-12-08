@@ -339,6 +339,7 @@ fn smd_pads_on_1_layer_board_stay_on_f_cu_when_count_raised() {
         fields: Vec::new(),
         component_class: Vec::new(),
         heights: Heights::default(),
+        embed_orientation: None,
         overrides: FootprintOverrides::default(),
         sheet_path: String::new(),
         symbol_path: String::new(),

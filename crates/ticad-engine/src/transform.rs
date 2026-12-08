@@ -435,7 +435,12 @@ pub(crate) fn translate_footprint(f: &ticad_model::footprint::Footprint, delta: 
 pub(crate) fn move_one(b: &Board, kind: ItemKind, uuid: &str, delta: Point) -> Op {
     match kind {
         ItemKind::Footprint => {
-            translate_footprint(&b.footprints[b.footprints.by_uuid(uuid).unwrap()], delta)
+            let f = &b.footprints[b.footprints.by_uuid(uuid).unwrap()];
+            let Op::Replace(Item::Footprint(mut updated)) = translate_footprint(f, delta) else {
+                unreachable!()
+            };
+            crate::place_region::remap_footprint_to_region_stack(b, &mut updated, f.pos);
+            Op::Replace(Item::Footprint(updated))
         }
         ItemKind::Track => {
             let mut t = b.tracks[b.tracks.by_uuid(uuid).unwrap()].clone();

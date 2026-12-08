@@ -87,6 +87,7 @@ pub mod markers;
 pub mod outline;
 pub mod pipeline;
 pub mod place_modes;
+pub mod place_region;
 pub mod room_move;
 pub mod setup;
 pub mod shape_boolean;
@@ -235,7 +236,15 @@ pub struct Engine {
     journal_fs: Arc<dyn ticad_project::JournalFs>,
     /// Periodic autosave-to-history policy (REQ_UI_183).
     autosave_policy: ticad_project::AutosaveHistoryPolicy,
+    /// Optional wrapper around `JobTasks` for `check.drc` jobs (used in tests to gate mid-run).
+    drc_task_wrap: Option<DrcTaskWrap>,
 }
+
+type DrcTaskWrap = Arc<
+    dyn Fn(ticad_core::jobs::JobTasks) -> Box<dyn ticad_geom::par::TaskCtx + Send + Sync>
+        + Send
+        + Sync,
+>;
 
 /// A command's answer that is still being computed on a worker. `wait` blocks (on the handle's
 /// own thread, never the commit thread) until the work is done and returns the step that turns
@@ -338,7 +347,19 @@ pub fn resolve_layer(b: &Board, s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), undo_depth: usize::MAX }
+        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), undo_depth: usize::MAX, drc_task_wrap: None }
+    }
+
+    /// Wrap the `JobTasks` passed to `check.drc` foreground jobs (for deterministic test gating).
+    #[doc(hidden)]
+    pub fn set_drc_task_wrap(
+        &mut self,
+        wrap: impl Fn(ticad_core::jobs::JobTasks) -> Box<dyn ticad_geom::par::TaskCtx + Send + Sync>
+            + Send
+            + Sync
+            + 'static,
+    ) {
+        self.drc_task_wrap = Some(Arc::new(wrap));
     }
 
     /// Inject a clock for ECO log timestamps (milliseconds since Unix epoch).
@@ -1727,7 +1748,8 @@ impl Engine {
         let f = b.footprint(reference).ok_or_else(|| EngineError(format!("no footprint {reference}")))?;
         let pos = Point::new(x.map_or(f.pos.x, mm_f64), y.map_or(f.pos.y, mm_f64));
         let angle = rot.unwrap_or(f.angle);
-        self.apply(vec![Op::PlaceFootprint { reference: reference.to_owned(), pos, angle }])?;
+        let op = place_region::region_place_op(b, reference, pos, angle)?;
+        self.apply(vec![op])?;
         // Report courtyard overlaps as a heads-up.
         let b = self.board()?;
         let me = b.footprint(reference).unwrap();
@@ -1748,6 +1770,12 @@ impl Engine {
             let _ = write!(s, " (courtyard open: {})", open.join(", "));
         }
         Ok(s)
+    }
+
+    /// Place a component on an internal copper layer inside a cavity of sufficient height with
+    /// `up` or `down` orientation (REQ_BRD_046).
+    pub fn embed_component(&mut self, target: &str, layer: &str, orientation: &str) -> R<String> {
+        place_region::embed_component(self, target, layer, orientation)
     }
 
     /// Placement quality: airwire length (pad-to-pad minimum spanning tree per net, ignoring
@@ -2635,6 +2663,11 @@ impl Engine {
     /// and the reply comes when it finishes, so commits go on meanwhile: a board that moved on
     /// is then named in the reply. Without a commit thread the call waits for the check.
     pub fn drc_reply(&mut self, region: Option<Rect>, limit: usize) -> Reply {
+        self.drc_reply_with(region, limit, ticad_drc::ReportMode::All)
+    }
+
+    /// `check.drc` as a command reply with an explicit [`ticad_drc::ReportMode`].
+    pub fn drc_reply_with(&mut self, region: Option<Rect>, limit: usize, report: ticad_drc::ReportMode) -> Reply {
         let r = (|| -> R<Option<Reply>> {
             let snap = self.route_snapshot()?;
             let t = std::time::Instant::now();
@@ -2642,7 +2675,7 @@ impl Engine {
             let handle = match self.check_begin(&snap, region, true)? {
                 CheckStart::Ready(out, note) => {
                     let notice = out.parity_notice.clone();
-                    let s = self.drc_report(&snap, region, limit, out, note, t.elapsed())?;
+                    let s = self.drc_report_with(&snap, region, limit, report, out, note, t.elapsed())?;
                     return Ok(Some(self.drc_text_reply(s, notice.as_deref())));
                 }
                 CheckStart::Running(h) => h,
@@ -2650,7 +2683,7 @@ impl Engine {
             if !self.defer_ok {
                 let (out, note) = self.check_end(region, handle.recv())?;
                 let notice = out.parity_notice.clone();
-                let s = self.drc_report(&snap, region, limit, out, note, t.elapsed())?;
+                let s = self.drc_report_with(&snap, region, limit, report, out, note, t.elapsed())?;
                 return Ok(Some(self.drc_text_reply(s, notice.as_deref())));
             }
             let finish = move |e: &mut Engine, r: DrcJobResult| -> Reply {
@@ -2660,7 +2693,7 @@ impl Engine {
                 }
                 match e.check_end(region, r).and_then(|(out, note)| {
                     let notice = out.parity_notice.clone();
-                    e.drc_report(&snap, region, limit, out, note, t.elapsed()).map(|s| (s, notice))
+                    e.drc_report_with(&snap, region, limit, report, out, note, t.elapsed()).map(|s| (s, notice))
                 }) {
                     Ok((s, notice)) => e.drc_text_reply(s, notice.as_deref()),
                     Err(x) => Reply::error(x.0),
@@ -2878,6 +2911,11 @@ impl Engine {
 
     /// The reply text of a check of `snap` that found `out` in `dt`.
     fn drc_report(&mut self, snap: &Arc<ticad_core::Snapshot>, region: Option<Rect>, limit: usize, out: Arc<pipeline::drc::DrcOut>, note: String, dt: std::time::Duration) -> R<String> {
+        self.drc_report_with(snap, region, limit, ticad_drc::ReportMode::All, out, note, dt)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn drc_report_with(&mut self, snap: &Arc<ticad_core::Snapshot>, region: Option<Rect>, limit: usize, report: ticad_drc::ReportMode, out: Arc<pipeline::drc::DrcOut>, note: String, dt: std::time::Duration) -> R<String> {
         let prof = std::env::var_os("TICAD_PROF_DRC").is_some();
         if prof {
             eprintln!("drc: check {dt:?}");
@@ -2885,7 +2923,10 @@ impl Engine {
         let new_markers: Vec<markers::Marker> = out.all.iter().map(markers::Marker::from_found).collect();
         let store = self.drc_shared.update_markers(region, None, new_markers);
         self.publish_markers(snap.rev, store);
-        let v = self.ordered_drc_found(&out);
+        let mut v = self.ordered_drc_found(&out);
+        if report == ticad_drc::ReportMode::First {
+            v = filter_first_found(v);
+        }
         let mut counts: std::collections::BTreeMap<&str, usize> = Default::default();
         let mut open_count = 0usize;
         let mut waived_count = 0usize;
@@ -2970,7 +3011,28 @@ impl Engine {
         }
         Ok(o)
     }
+}
 
+/// Keeps only the first violation of each check for each object, preserving the stable sort order.
+fn filter_first_found(violations: Vec<&pipeline::drc::Found>) -> Vec<&pipeline::drc::Found> {
+    let mut seen: std::collections::HashSet<(&'static str, &str)> = std::collections::HashSet::new();
+    let mut out = Vec::with_capacity(violations.len());
+    for f in violations {
+        let uuids = &f.violation_key.item_uuids;
+        let use_uuids = !uuids.is_empty() && uuids.iter().all(|u| !u.is_empty());
+        let keys: &[String] = if use_uuids { uuids } else { &f.items };
+        let keep = keys.is_empty() || keys.iter().all(|k| !seen.contains(&(f.kind, k.as_str())));
+        if keep {
+            for k in keys {
+                seen.insert((f.kind, k.as_str()));
+            }
+            out.push(f);
+        }
+    }
+    out
+}
+
+impl Engine {
     /// The violations of `snap`'s board. An incremental check uses the result the pipeline
     /// published for `snap` when that is current; otherwise it re-checks the areas changed since
     /// the last cached result. A check of the whole board becomes the new cache.
@@ -3024,7 +3086,14 @@ impl Engine {
             diff: if mode == "both" { self.broadphase.clone() } else { None },
         };
         let jobs = self.jobs.clone().ok_or_else(|| EngineError("no pipeline for the open board".into()))?;
-        let handle = jobs.spawn(ticad_core::jobs::JobClass::Foreground, "check.drc", move |ctx| check.run(&|| ctx.cancelled()));
+        let wrap = self.drc_task_wrap.clone();
+        let handle = jobs.spawn(ticad_core::jobs::JobClass::Foreground, "check.drc", move |ctx| {
+            let tasks = ctx.tasks();
+            match wrap {
+                Some(w) => check.run(&*w(tasks)),
+                None => check.run(&tasks),
+            }
+        });
         Ok(CheckStart::Running(handle))
     }
 
@@ -3056,6 +3125,11 @@ impl Engine {
         if let Some(p) = &self.pipeline {
             p.rerun(pipeline::drc::KEY);
         }
+    }
+
+    /// Revision and violation keys of the last completed whole-board DRC run, if any.
+    pub fn last_drc_result(&self) -> Option<(u64, std::collections::BTreeSet<String>)> {
+        self.drc_shared.last().map(|out| (out.rev, out.all.iter().map(|f| f.key()).collect()))
     }
 
     /// Keys of every violation a full-board check reports now (for tests and differential runs).
@@ -4300,5 +4374,51 @@ mod tests {
             !text.contains(" [warning]"),
             "default warning without .kicad_pro override must not be tagged [warning]:\n{text}"
         );
+    }
+
+    #[test]
+    fn filter_first_found_keeps_first_per_check_and_object() {
+        use ticad_geom::ItemRef;
+
+        let mut b = Board::default();
+        for (i, uuid) in ["t-0", "t-1", "t-2"].iter().enumerate() {
+            b.tracks.push(ticad_model::Track {
+                geom: ticad_model::TrackGeom::Segment {
+                    a: ticad_model::Point::new(0, i as i64 * 10),
+                    b: ticad_model::Point::new(10, i as i64 * 10),
+                },
+                width: 250_000,
+                layer: ticad_model::LayerId::F_CU,
+                net: ticad_model::NetId(0),
+                locked: false,
+                uuid: (*uuid).into(),
+            });
+        }
+        let t0 = ItemRef::Track(0);
+        let t1 = ItemRef::Track(1);
+        let t2 = ItemRef::Track(2);
+        let bbox = Default::default();
+
+        let make = |kind: &'static str, rule: &str, items: Vec<ItemRef>, x: i64| {
+            pipeline::drc::Found::new(
+                &b,
+                &bbox,
+                ticad_drc::Violation::new(&b, kind, rule, items, ticad_model::Point::new(x, 0), None, None, None),
+            )
+        };
+
+        let found = [
+            make("clearance", "r", vec![t0, t1], 0),
+            make("clearance", "r", vec![t0, t2], 1),
+            make("track_width", "w", vec![t0], 2),
+            make("track_width", "w", vec![t0], 3),
+        ];
+        let refs: Vec<&pipeline::drc::Found> = found.iter().collect();
+        let first = super::filter_first_found(refs);
+        assert_eq!(first.len(), 2);
+        assert_eq!(first[0].kind, "clearance");
+        assert_eq!(first[0].pos, ticad_model::Point::new(0, 0));
+        assert_eq!(first[1].kind, "track_width");
+        assert_eq!(first[1].pos, ticad_model::Point::new(2, 0));
     }
 }

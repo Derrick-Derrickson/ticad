@@ -262,6 +262,7 @@ pub fn deserialize_stack(text: &str) -> Result<LayerStack, String> {
             sublayers: l.sublayers.into_iter().map(slab_from_template).collect(),
             weight: l.weight_oz,
             roughness,
+            cavity_height: None,
         });
     }
 

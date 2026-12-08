@@ -150,6 +150,7 @@ fn add_smd_footprint_on_back(e: &mut Engine, reference: &str, x_mm: f64, y_mm: f
         overrides: FootprintOverrides::default(),
         sheet_path: String::new(),
         symbol_path: String::new(),
+        embed_orientation: None,
         uuid: ticad_core::new_uuid(),
     };
     e.apply(vec![Op::Add(Item::Footprint(fp))]).unwrap();
