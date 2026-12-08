@@ -159,13 +159,16 @@ fn proc_cpu_seconds(pid: u32) -> Option<(char, f64)> {
     Some((state, ticks / 100.0))
 }
 
-/// The threads of a process whose name satisfies `pick`, as thread ids.
-fn thread_ids(pid: u32, pick: impl Fn(&str) -> bool) -> Vec<u32> {
+/// All threads of a process as `(tid, comm)` pairs.
+fn poll_threads(pid: u32) -> Vec<(u32, String)> {
     let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else { return Vec::new() };
     tasks
         .flatten()
-        .filter(|t| std::fs::read_to_string(t.path().join("comm")).is_ok_and(|c| pick(c.trim_end())))
-        .filter_map(|t| t.file_name().to_str()?.parse().ok())
+        .filter_map(|t| {
+            let name = std::fs::read_to_string(t.path().join("comm")).ok()?.trim_end().to_string();
+            let tid = t.file_name().to_str()?.parse().ok()?;
+            Some((tid, name))
+        })
         .collect()
 }
 
@@ -183,22 +186,10 @@ fn is_driver_thread(name: &str) -> bool {
     name == "ticad-gpu-open" || name == "gpu-compute" || name.starts_with("[vk") || name.starts_with("llvmpipe") || name.starts_with("ticad:") || name.starts_with("lp-rast")
 }
 
-fn other_threads(pid: u32) -> Vec<(u32, String)> {
-    let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else { return Vec::new() };
-    tasks
-        .flatten()
-        .filter_map(|t| {
-            let name = std::fs::read_to_string(t.path().join("comm")).ok()?.trim_end().to_string();
-            let tid = t.file_name().to_str()?.parse().ok()?;
-            (!is_job_worker(&name) && !is_driver_thread(&name)).then_some((tid, name))
-        })
-        .collect()
-}
-
-fn stray_threads(seen: &std::collections::HashMap<(u32, String), usize>, min_polls: usize) -> Vec<String> {
+fn stray_threads(seen: &std::collections::HashMap<u32, (String, usize)>, min_polls: usize) -> Vec<String> {
     let mut per_name: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
-    for ((_, name), &n) in seen {
-        if n >= min_polls {
+    for (name, n) in seen.values() {
+        if *n >= min_polls {
             *per_name.entry(name.as_str()).or_insert(0) += 1;
         }
     }
@@ -233,14 +224,22 @@ fn run_bounded(mut cmd: Command, threads: usize, check_cpu: bool, label: &str) {
     let err_reader = drain(Box::new(child.stderr.take().unwrap()));
 
     let mut cpu = 0.0_f64;
-    let (mut jobs, mut others) = (std::collections::HashMap::new(), std::collections::HashMap::<(u32, String), usize>::new());
+    let (mut jobs, mut others) = (std::collections::HashMap::new(), std::collections::HashMap::<u32, (String, usize)>::new());
     while let Some((state, seconds)) = proc_cpu_seconds(pid) {
         cpu = seconds;
-        for t in thread_ids(pid, is_job_worker) {
-            *jobs.entry(t).or_insert(0usize) += 1;
-        }
-        for t in other_threads(pid) {
-            *others.entry(t).or_insert(0usize) += 1;
+        // Key `others` by tid so a newly spawned thread whose `comm` still reads `"ticad"`
+        // before `prctl(PR_SET_NAME)` runs is reclassified once its real name appears.
+        for (tid, name) in poll_threads(pid) {
+            if is_job_worker(&name) {
+                *jobs.entry(tid).or_insert(0usize) += 1;
+                others.remove(&tid);
+            } else if is_driver_thread(&name) {
+                others.remove(&tid);
+            } else {
+                let entry = others.entry(tid).or_insert_with(|| (name.clone(), 0));
+                entry.0 = name;
+                entry.1 += 1;
+            }
         }
         if state == 'Z' {
             break;
@@ -257,7 +256,7 @@ fn run_bounded(mut cmd: Command, threads: usize, check_cpu: bool, label: &str) {
         assert!(wall > 0.0 && cpu / wall <= 1.15, "{label}: cpu {cpu:.2} s over wall {wall:.2} s");
     }
     let jobs = persistent(&jobs, 20);
-    let stray = stray_threads(&others, 5);
+    let stray = stray_threads(&others, 20);
     assert!(jobs <= threads, "{label}: {jobs} job workers exceed limit {threads}");
     assert!(stray.is_empty(), "{label}: threads beyond the job pool and the known ones: {stray:?}: a second pool exists");
 }

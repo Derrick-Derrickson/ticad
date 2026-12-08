@@ -18,6 +18,7 @@ pub struct Minimums {
     pub silk_clearance: Option<f64>,
     pub solder_mask_min_width: Option<f64>,
     pub solder_mask_to_copper_clearance: Option<f64>,
+    pub min_connection: Option<f64>,
     pub resolved_spokes: Option<u32>,
 }
 
@@ -177,6 +178,7 @@ pub fn settings_from_json(v: &Value) -> Settings {
             silk_clearance: g("min_silk_clearance"),
             solder_mask_min_width: g("solder_mask_min_width"),
             solder_mask_to_copper_clearance: g("solder_mask_to_copper_clearance"),
+            min_connection: g("min_connection"),
             resolved_spokes: r.get("min_resolved_spokes").and_then(Value::as_u64).map(|n| n as u32),
         };
     }
