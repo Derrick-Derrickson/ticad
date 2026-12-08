@@ -412,7 +412,8 @@ fn exec(e: &mut Engine, id: &str, line: &str) -> (bool, String) {
 /// which an undo or a redo may order differently from a fresh read of the saved text, so the items
 /// are described by what they are (kind without its index, box and layers), never by their id:
 /// clusters, dangling items and index tiles are compared as sorted lists of those descriptions.
-/// The ratsnest is compared as the sorted lines of `unrouted`, which name the pads and nets.
+/// The ratsnest is compared as the sorted `(net, length)` lines of `unrouted` (plus its header),
+/// because `mst_edges` breaks equal-length ties by cluster order, which depends on item-list order.
 fn derived(e: &Engine) -> Vec<(&'static str, String)> {
     let conn = e.connectivity().unwrap_or_else(|err| panic!("connectivity: {}", err.0));
     let idx = e.item_index().unwrap_or_else(|err| panic!("item index: {}", err.0));
@@ -432,7 +433,19 @@ fn derived(e: &Engine) -> Vec<(&'static str, String)> {
     clusters.sort();
     let mut dangling: Vec<String> = conn.dangling.iter().map(|i| describe(*i)).collect();
     dangling.sort();
-    let mut ratsnest: Vec<String> = e.unrouted(usize::MAX).unwrap_or_else(|err| panic!("unrouted: {}", err.0)).lines().map(str::to_owned).collect();
+    let mut ratsnest: Vec<String> = e
+        .unrouted(usize::MAX)
+        .unwrap_or_else(|err| panic!("unrouted: {}", err.0))
+        .lines()
+        .map(|line| {
+            if let (Some(rbr), Some(lp)) = (line.find("] "), line.rfind(" ("))
+                && rbr < lp
+            {
+                return format!("{}{}", &line[..=rbr], &line[lp..]);
+            }
+            line.to_owned()
+        })
+        .collect();
     ratsnest.sort();
     let mut items: Vec<String> = (0..idx.len() as u32).map(describe).collect();
     items.sort();
