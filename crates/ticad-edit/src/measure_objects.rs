@@ -60,10 +60,10 @@ impl ObjectDistance {
     }
 }
 
-struct ObjectShape {
-    centre: Point,
-    layers: LayerSet,
-    prims: Vec<(LayerSet, Prim)>,
+pub(crate) struct ObjectShape {
+    pub(crate) centre: Point,
+    pub(crate) layers: LayerSet,
+    pub(crate) prims: Vec<(LayerSet, Prim)>,
 }
 
 fn copper_stack(board: &Board) -> Vec<LayerId> {
@@ -92,7 +92,7 @@ fn bbox_centre(prims: &[(LayerSet, Prim)]) -> Point {
     }
 }
 
-fn resolve_object(board: &Board, uuid: &str) -> Option<ObjectShape> {
+pub(crate) fn resolve_object(board: &Board, uuid: &str) -> Option<ObjectShape> {
     if let Some(t) = board.tracks.iter().find(|t| t.uuid == uuid) {
         let layers = LayerSet::single(t.layer);
         let prims: Vec<(LayerSet, Prim)> =
