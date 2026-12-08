@@ -37,8 +37,8 @@ use ticad_model::padstack::{
 };
 use ticad_model::pinpair::{PadKey, PinPair};
 use ticad_model::defaults::{
-    DiffPairSize, LayerClassDefaults, PredefinedSizes, TextGraphicDefaults, ViaSize, ZoneDefaults,
-    ZoneFillMode, ZoneFillStyle,
+    DegassingShape, DiffPairSize, LayerClassDefaults, PredefinedSizes, TextGraphicDefaults, ViaSize,
+    ZoneDefaults, ZoneDegassing, ZoneFillMode, ZoneFillStyle,
 };
 use ticad_model::diffpair::{DiffPair, PairSource};
 use ticad_model::reflect::Value;
@@ -856,6 +856,7 @@ impl Codec for BoardPart {
             BoardPart::LibTexts(t) => { enc.u8(13); t.encode(enc); }
             BoardPart::RouteLayerPairs(p) => { enc.u8(14); p.encode(enc); }
             BoardPart::Waivers(w) => { enc.u8(15); w.encode(enc); }
+            BoardPart::ZoneDegassing(d) => { enc.u8(16); d.encode(enc); }
         }
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
@@ -876,6 +877,7 @@ impl Codec for BoardPart {
             13 => Ok(BoardPart::LibTexts(BTreeMap::<String, LibTextDefaults>::decode(dec)?)),
             14 => Ok(BoardPart::RouteLayerPairs(RouteLayerPairs::decode(dec)?)),
             15 => Ok(BoardPart::Waivers(String::decode(dec)?)),
+            16 => Ok(BoardPart::ZoneDegassing(BTreeMap::<String, ZoneDegassing>::decode(dec)?)),
             v => Err(err(format!("invalid BoardPart tag {v}"))),
         }
     }
@@ -3332,6 +3334,37 @@ impl Codec for ZoneFillStyle {
             hatch_gap: Nm::decode(dec)?,
             hatch_orientation: i64::decode(dec)?,
             hatch_offset: (Nm::decode(dec)?, Nm::decode(dec)?),
+        })
+    }
+}
+
+impl Codec for DegassingShape {
+    fn encode(&self, enc: &mut Encoder) {
+        enc.u8(match self {
+            DegassingShape::Circle => 0,
+            DegassingShape::Square => 1,
+        });
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        match dec.u8()? {
+            0 => Ok(DegassingShape::Circle),
+            1 => Ok(DegassingShape::Square),
+            v => Err(err(format!("invalid DegassingShape {v}"))),
+        }
+    }
+}
+
+impl Codec for ZoneDegassing {
+    fn encode(&self, enc: &mut Encoder) {
+        self.shape.encode(enc);
+        self.size.encode(enc);
+        self.pitch.encode(enc);
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        Ok(ZoneDegassing {
+            shape: DegassingShape::decode(dec)?,
+            size: Nm::decode(dec)?,
+            pitch: Nm::decode(dec)?,
         })
     }
 }
