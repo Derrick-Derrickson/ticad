@@ -1842,19 +1842,48 @@ impl Route {
         crate::endpoints::head_ratsnest(self, b, idx)
     }
 
-    /// Ops that commit the pending route (including any start track split).
+    /// Ops that commit the pending route (including any start track split and automatic loop removal).
     pub fn commit_ops(&self) -> Vec<Op> {
         let mut ops = self.coalesced_shove_ops();
+        let loop_removals = if let Some(snap) = &self.snapshot {
+            let eff = self.effective_board_and_index(&snap.board);
+            let b: &Board = match &eff {
+                Some(arc) => &arc.0,
+                None => &snap.board,
+            };
+            crate::loops::redundant_ops(b, self, self.start_split.as_ref())
+        } else {
+            Vec::new()
+        };
+        let removed_uuids: Vec<&str> = loop_removals
+            .iter()
+            .filter_map(|op| match op {
+                Op::RemoveTrack { uuid } => Some(uuid.as_str()),
+                _ => None,
+            })
+            .collect();
+
         if (!self.tracks.is_empty() || !self.vias.is_empty())
             && let Some(split) = &self.start_split
         {
             ops.push(Op::RemoveTrack { uuid: split.remove_uuid.clone() });
-            ops.push(Op::AddTrack(split.parts[0].clone()));
-            ops.push(Op::AddTrack(split.parts[1].clone()));
+            for part in &split.parts {
+                if !removed_uuids.contains(&part.uuid.as_str()) {
+                    ops.push(Op::AddTrack(part.clone()));
+                }
+            }
         }
         ops.extend(self.tracks.iter().cloned().map(Op::AddTrack));
         ops.extend(self.vias.iter().cloned().map(Op::AddVia));
         ops.extend(self.groups.iter().cloned().map(|g| Op::Add(ticad_model::item::Item::Group(g))));
+        if let Some(split) = &self.start_split {
+            let split_uuids = [split.parts[0].uuid.as_str(), split.parts[1].uuid.as_str()];
+            ops.extend(loop_removals.into_iter().filter(|op| {
+                !matches!(op, Op::RemoveTrack { uuid } if split_uuids.contains(&uuid.as_str()))
+            }));
+        } else {
+            ops.extend(loop_removals);
+        }
         ops
     }
 
