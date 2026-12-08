@@ -438,7 +438,7 @@ impl Session {
     /// The board as a `.kicad_pcb` tree, with every edit so far applied.
     pub fn current_tree(&self) -> Sexpr {
         let snap = self.snapshot();
-        let b = if snap.rev == self.rev { &*snap.board } else { &self.board };
+        let b = if snap.rev == self.rev { snap.stage_board().map(|b| &**b).unwrap_or(&self.board) } else { &self.board };
         crate::save::update_tree(&self.tree, &self.orig_board, b)
     }
 
@@ -1158,7 +1158,7 @@ impl Session {
     pub fn save(&mut self, path: Option<&Path>) -> Result<PathBuf, SessionError> {
         let p = path.map(Path::to_owned).or_else(|| self.path.clone()).ok_or_else(|| SessionError("no path".into()))?;
         let snap = self.snapshot();
-        let save_board = if snap.rev == self.rev { &*snap.board } else { &self.board };
+        let save_board = if snap.rev == self.rev { snap.stage_board().map(|b| &**b).unwrap_or(&self.board) } else { &self.board };
         let refused = crate::save::unwritable(&self.orig_board, save_board);
         if !refused.is_empty() {
             return Err(SessionError(format!("not saved, the board has changes this save cannot write:\n{}", refused.join("\n"))));

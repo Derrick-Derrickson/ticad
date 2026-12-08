@@ -46,6 +46,7 @@ pub enum Part {
 pub struct Snapshot {
     pub rev: u64,
     pub board: Arc<Board>,
+    has_stage_board: bool,
     index: Option<Tagged<Arc<CopperIndex>>>,
     connectivity: Option<Tagged<Arc<Connectivity>>>,
     violations: Option<Tagged<Arc<Vec<Violation>>>>,
@@ -55,7 +56,12 @@ pub struct Snapshot {
 impl Snapshot {
     /// A snapshot of revision `rev` with no derived parts yet.
     pub fn new(rev: u64, board: Arc<Board>) -> Snapshot {
-        Snapshot { rev, board, index: None, connectivity: None, violations: None, stages: BTreeMap::new() }
+        Snapshot { rev, board, has_stage_board: false, index: None, connectivity: None, violations: None, stages: BTreeMap::new() }
+    }
+
+    /// The stage-updated board if a pipeline stage replaced `board` for this revision.
+    pub fn stage_board(&self) -> Option<&Arc<Board>> {
+        self.has_stage_board.then_some(&self.board)
     }
 
     /// The copper index, if it was computed for this revision.
@@ -95,6 +101,7 @@ impl Snapshot {
                 s.stages.insert(key.to_owned(), Tagged { rev, value: v });
                 if rev == self.rev {
                     s.board = b;
+                    s.has_stage_board = true;
                 }
             }
         }
