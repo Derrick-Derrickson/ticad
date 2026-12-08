@@ -48,6 +48,7 @@ pub mod rules;
 pub mod route;
 pub mod route_drag;
 pub mod route_layers;
+pub mod route_mode;
 pub mod route_optimise;
 pub mod route_sizes;
 pub mod script;
@@ -162,6 +163,7 @@ pub(crate) fn build_registry_with_macro(
     route_optimise::register(&mut reg).expect("route optimise command");
     route_sizes::register(&mut reg).expect("route sizes commands");
     route_layers::register(&mut reg).expect("route layers commands");
+    route_mode::register(&mut reg).expect("route mode commands");
     fence::register(&mut reg).expect("via fence command");
     query::register(&mut reg).expect("query family registers");
     group::register(&mut reg).expect("group command family");

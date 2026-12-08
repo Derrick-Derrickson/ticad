@@ -54,11 +54,15 @@ pub struct Route {
     steps: Vec<(bool, Point, LayerId)>,
     /// Extra `(tracks_count, vias_count)` for multi-item microvia chain steps keyed by step index.
     chain_batches: Vec<(usize, usize, usize)>,
+    /// Clearance violations created in `ConflictMode::Ignore`, keyed by step index.
+    step_violations: Vec<(usize, Blocker)>,
+    /// Violations created by the most recent accepted step.
+    last_step_violations: Vec<Blocker>,
     pub opts: RouteOptions,
     pub settings: RouteSettings,
     snapshot: Option<Arc<Snapshot>>,
-    edges: Vec<Prim>,
-    bodies: Vec<Body>,
+    pub(crate) edges: Vec<Prim>,
+    pub(crate) bodies: Vec<Body>,
     start_split: Option<crate::endpoints::TrackSplit>,
     net_endpoints: Option<crate::endpoints::NetEndpoints>,
 }
@@ -274,6 +278,8 @@ impl Route {
             groups: Vec::new(),
             steps: Vec::new(),
             chain_batches: Vec::new(),
+            step_violations: Vec::new(),
+            last_step_violations: Vec::new(),
             opts: RouteOptions::default(),
             settings: settings.clone(),
             snapshot: None,
@@ -366,7 +372,7 @@ impl Route {
     }
 
     /// Required clearance between the new `prim` (an item of kind `me`: a via or a track) and `other`.
-    fn clearance_for(&self, b: &Board, res: &ticad_rules::Resolver, me: ItemRef, prim: &Prim, other: &ticad_geom::CopperItem, layer: LayerId) -> Nm {
+    pub(crate) fn clearance_for(&self, b: &Board, res: &ticad_rules::Resolver, me: ItemRef, prim: &Prim, other: &ticad_geom::CopperItem, layer: LayerId) -> Nm {
         let me = ticad_rules::Subject { item: me, net: self.net, prims: std::slice::from_ref(prim) };
         let them = ticad_rules::Subject { item: other.item, net: other.net, prims: &other.prims };
         if other.hole_only {
@@ -567,7 +573,7 @@ impl Route {
         next
     }
 
-    fn check_arc(&self, b: &Board, idx: &CopperIndex, start: Point, mid: Point, end: Point) -> Result<(), (Blocker, Point)> {
+    pub(crate) fn check_arc(&self, b: &Board, idx: &CopperIndex, start: Point, mid: Point, end: Point) -> Result<(), (Blocker, Point)> {
         let prim = Prim::arc(start, mid, end, self.width / 2);
         if let Some(full_blocker) = self.check(b, idx, &prim, &[self.layer]) {
             if let Some(arc) = ArcC::from_3pts(start.into(), mid.into(), end.into()) {
@@ -628,6 +634,35 @@ impl Route {
         Ok(())
     }
 
+    /// All clearance violations created by pending steps in [`ConflictMode::Ignore`].
+    pub fn violations(&self) -> Vec<Blocker> {
+        self.step_violations.iter().map(|(_, b)| b.clone()).collect()
+    }
+
+    /// Clearance violations created by the most recent accepted step.
+    pub fn last_step_violations(&self) -> &[Blocker] {
+        &self.last_step_violations
+    }
+
+    /// Switch the session's conflict mode without altering pending segments or the route head.
+    pub fn set_conflict_mode(&mut self, mode: ConflictMode) {
+        self.settings.conflict_mode = mode;
+    }
+
+    /// Cycle to the next conflict mode in the fixed order without altering pending segments.
+    pub fn next_conflict_mode(&mut self) -> ConflictMode {
+        let next = self.settings.conflict_mode.next();
+        self.settings.conflict_mode = next;
+        next
+    }
+
+    fn geom_prim(&self, geom: &TrackGeom) -> Prim {
+        match *geom {
+            TrackGeom::Segment { a, b } => Prim::cap(a, b, self.width / 2),
+            TrackGeom::Arc { start, mid, end } => Prim::arc(start, mid, end, self.width / 2),
+        }
+    }
+
     /// Rule-checked preview of the planned segments from `self.head` to `to`, without mutating `self`.
     pub fn preview_to(&self, b: &Board, idx: &CopperIndex, to: Point) -> Result<Vec<Track>, (Blocker, Point)> {
         if self.settings.conflict_mode == ConflictMode::Walkaround {
@@ -653,6 +688,87 @@ impl Route {
             };
         }
         let geoms = self.plan_geoms(to);
+        if self.settings.conflict_mode == ConflictMode::Ignore {
+            return Ok(geoms
+                .into_iter()
+                .map(|geom| Track {
+                    geom,
+                    width: self.width,
+                    layer: self.layer,
+                    net: self.net,
+                    locked: false,
+                    uuid: String::new(),
+                })
+                .collect());
+        }
+        if self.settings.conflict_mode == ConflictMode::Stop {
+            let mut out = Vec::with_capacity(geoms.len());
+            let mut first_err = None;
+            for geom in geoms {
+                match geom {
+                    TrackGeom::Segment { a, b: seg_b } => {
+                        match crate::modes::stop_segment(self, b, idx, a, seg_b) {
+                            Ok(pt) => out.push(Track {
+                                geom: TrackGeom::Segment { a, b: pt },
+                                width: self.width,
+                                layer: self.layer,
+                                net: self.net,
+                                locked: false,
+                                uuid: String::new(),
+                            }),
+                            Err((blocker, furthest)) => {
+                                if furthest != a {
+                                    out.push(Track {
+                                        geom: TrackGeom::Segment { a, b: furthest },
+                                        width: self.width,
+                                        layer: self.layer,
+                                        net: self.net,
+                                        locked: false,
+                                        uuid: String::new(),
+                                    });
+                                } else if out.is_empty() {
+                                    first_err = Some((blocker, a));
+                                }
+                                break;
+                            }
+                        }
+                    }
+                    TrackGeom::Arc { start, mid, end } => {
+                        match crate::modes::stop_arc(self, b, idx, start, mid, end) {
+                            Ok((s, m, e)) => out.push(Track {
+                                geom: TrackGeom::Arc { start: s, mid: m, end: e },
+                                width: self.width,
+                                layer: self.layer,
+                                net: self.net,
+                                locked: false,
+                                uuid: String::new(),
+                            }),
+                            Err((blocker, sub_mid, furthest)) => {
+                                if furthest != start {
+                                    out.push(Track {
+                                        geom: TrackGeom::Arc { start, mid: sub_mid, end: furthest },
+                                        width: self.width,
+                                        layer: self.layer,
+                                        net: self.net,
+                                        locked: false,
+                                        uuid: String::new(),
+                                    });
+                                } else if out.is_empty() {
+                                    first_err = Some((blocker, start));
+                                }
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            if out.is_empty()
+                && let Some(err) = first_err
+            {
+                return Err(err);
+            }
+            return Ok(out);
+        }
         let mut out = Vec::with_capacity(geoms.len());
         for geom in geoms {
             match geom {
@@ -694,6 +810,7 @@ impl Route {
     /// Extend the route to `to` using the session's step planner (`settings.corner_style` and
     /// `settings.posture`), checking every segment against the design rules.
     pub fn step_to(&mut self, b: &Board, idx: &CopperIndex, to: Point) -> Outcome {
+        self.last_step_violations.clear();
         if self.settings.conflict_mode == ConflictMode::Walkaround {
             let walked = {
                 let pending = crate::walk::Pending::from_route(self);
@@ -733,6 +850,114 @@ impl Route {
         let geoms = self.plan_geoms(to);
         if geoms.is_empty() {
             return Outcome::Accepted { head: self.head, reached_pad: self.pad_at(b, to) };
+        }
+        if self.settings.conflict_mode == ConflictMode::Ignore {
+            for geom in geoms {
+                let prim = self.geom_prim(&geom);
+                let vios = crate::modes::check_all_violations(self, b, idx, &prim, &[self.layer], false);
+                let step_idx = self.steps.len();
+                for v in vios {
+                    self.last_step_violations.push(v.clone());
+                    self.step_violations.push((step_idx, v));
+                }
+                let next_head = match geom {
+                    TrackGeom::Segment { b: seg_b, .. } => seg_b,
+                    TrackGeom::Arc { end, .. } => end,
+                };
+                self.tracks.push(Track {
+                    geom,
+                    width: self.width,
+                    layer: self.layer,
+                    net: self.net,
+                    locked: false,
+                    uuid: new_uuid(),
+                });
+                self.steps.push((false, self.head, self.layer));
+                self.head = next_head;
+            }
+            self.refresh_sizes(b);
+            return Outcome::Accepted { head: self.head, reached_pad: self.pad_at(b, self.head) };
+        }
+        if self.settings.conflict_mode == ConflictMode::Stop {
+            let mark = self.pending_len();
+            let mut blocked: Option<(Blocker, Point)> = None;
+            for geom in geoms {
+                match geom {
+                    TrackGeom::Segment { a, b: seg_b } => {
+                        match crate::modes::stop_segment(self, b, idx, a, seg_b) {
+                            Ok(pt) => {
+                                self.tracks.push(Track {
+                                    geom: TrackGeom::Segment { a, b: pt },
+                                    width: self.width,
+                                    layer: self.layer,
+                                    net: self.net,
+                                    locked: false,
+                                    uuid: new_uuid(),
+                                });
+                                self.steps.push((false, self.head, self.layer));
+                                self.head = pt;
+                            }
+                            Err((blocker, furthest)) => {
+                                if furthest != a {
+                                    self.tracks.push(Track {
+                                        geom: TrackGeom::Segment { a, b: furthest },
+                                        width: self.width,
+                                        layer: self.layer,
+                                        net: self.net,
+                                        locked: false,
+                                        uuid: new_uuid(),
+                                    });
+                                    self.steps.push((false, self.head, self.layer));
+                                    self.head = furthest;
+                                } else {
+                                    blocked = Some((blocker, a));
+                                }
+                                break;
+                            }
+                        }
+                    }
+                    TrackGeom::Arc { start, mid, end } => {
+                        match crate::modes::stop_arc(self, b, idx, start, mid, end) {
+                            Ok((s, m, e)) => {
+                                self.tracks.push(Track {
+                                    geom: TrackGeom::Arc { start: s, mid: m, end: e },
+                                    width: self.width,
+                                    layer: self.layer,
+                                    net: self.net,
+                                    locked: false,
+                                    uuid: new_uuid(),
+                                });
+                                self.steps.push((false, self.head, self.layer));
+                                self.head = e;
+                            }
+                            Err((blocker, sub_mid, furthest)) => {
+                                if furthest != start {
+                                    self.tracks.push(Track {
+                                        geom: TrackGeom::Arc { start, mid: sub_mid, end: furthest },
+                                        width: self.width,
+                                        layer: self.layer,
+                                        net: self.net,
+                                        locked: false,
+                                        uuid: new_uuid(),
+                                    });
+                                    self.steps.push((false, self.head, self.layer));
+                                    self.head = furthest;
+                                } else {
+                                    blocked = Some((blocker, start));
+                                }
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            if self.pending_len() == mark
+                && let Some((blocker, furthest)) = blocked
+            {
+                return Outcome::Rejected { blocker, furthest };
+            }
+            self.refresh_sizes(b);
+            return Outcome::Accepted { head: self.head, reached_pad: self.pad_at(b, self.head) };
         }
         let mark = self.pending_len();
         for geom in geoms {
@@ -823,8 +1048,63 @@ impl Route {
 
     /// Try to extend the route with a straight segment to `to`.
     pub fn to(&mut self, b: &Board, idx: &CopperIndex, to: Point) -> Outcome {
+        self.last_step_violations.clear();
         if to == self.head {
             return Outcome::Accepted { head: self.head, reached_pad: self.pad_at(b, to) };
+        }
+        if self.settings.conflict_mode == ConflictMode::Ignore {
+            let prim = Prim::cap(self.head, to, self.width / 2);
+            let vios = crate::modes::check_all_violations(self, b, idx, &prim, &[self.layer], false);
+            let step_idx = self.steps.len();
+            for v in vios {
+                self.last_step_violations.push(v.clone());
+                self.step_violations.push((step_idx, v));
+            }
+            self.tracks.push(Track {
+                geom: TrackGeom::Segment { a: self.head, b: to },
+                width: self.width,
+                layer: self.layer,
+                net: self.net,
+                locked: false,
+                uuid: new_uuid(),
+            });
+            self.steps.push((false, self.head, self.layer));
+            self.head = to;
+            return Outcome::Accepted { head: to, reached_pad: self.pad_at(b, to) };
+        }
+        if self.settings.conflict_mode == ConflictMode::Stop {
+            return match crate::modes::stop_segment(self, b, idx, self.head, to) {
+                Ok(pt) => {
+                    self.tracks.push(Track {
+                        geom: TrackGeom::Segment { a: self.head, b: pt },
+                        width: self.width,
+                        layer: self.layer,
+                        net: self.net,
+                        locked: false,
+                        uuid: new_uuid(),
+                    });
+                    self.steps.push((false, self.head, self.layer));
+                    self.head = pt;
+                    Outcome::Accepted { head: pt, reached_pad: self.pad_at(b, pt) }
+                }
+                Err((blocker, furthest)) => {
+                    if furthest != self.head {
+                        self.tracks.push(Track {
+                            geom: TrackGeom::Segment { a: self.head, b: furthest },
+                            width: self.width,
+                            layer: self.layer,
+                            net: self.net,
+                            locked: false,
+                            uuid: new_uuid(),
+                        });
+                        self.steps.push((false, self.head, self.layer));
+                        self.head = furthest;
+                        Outcome::Accepted { head: furthest, reached_pad: self.pad_at(b, furthest) }
+                    } else {
+                        Outcome::Rejected { blocker, furthest }
+                    }
+                }
+            };
         }
         let segs = match crate::neck::plan_segment(self, b, idx, self.head, to) {
             Ok(s) => s,
@@ -1106,6 +1386,7 @@ impl Route {
     }
 
     pub fn undo(&mut self, n: usize) -> usize {
+        self.last_step_violations.clear();
         let mut k = 0;
         while k < n {
             let step_idx = self.steps.len().saturating_sub(1);
@@ -1124,6 +1405,8 @@ impl Route {
             self.layer = layer;
             k += 1;
         }
+        let keep = self.steps.len();
+        self.step_violations.retain(|(idx, _)| *idx < keep);
         k
     }
 

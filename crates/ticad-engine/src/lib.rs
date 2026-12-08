@@ -3586,6 +3586,11 @@ impl Engine {
                 if let Some(p) = reached_pad {
                     let _ = write!(m, " | reached pad {p} (route_commit to finish)");
                 }
+                let vios = r.last_step_violations();
+                if !vios.is_empty() {
+                    let names: Vec<&str> = vios.iter().map(|v| v.what.as_str()).collect();
+                    let _ = write!(m, " | {} violation(s) marked: {}", vios.len(), names.join("; "));
+                }
                 Ok(self.route_reply(m, false)?)
             }
             Outcome::Rejected { blocker, furthest } => {
