@@ -102,7 +102,7 @@ impl Changed {
             ItemRef::Graphic(i) => self.graphics.contains(&i),
             ItemRef::Text(i) => self.texts.contains(&i),
             ItemRef::Barcode(i) => self.barcodes.contains(&i),
-            ItemRef::FpBarcode { fp, .. } => self.footprints.contains(&fp),
+            ItemRef::FpBarcode { fp, .. } | ItemRef::Footprint(fp) => self.footprints.contains(&fp),
         }
     }
 

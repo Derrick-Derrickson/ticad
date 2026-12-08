@@ -176,6 +176,11 @@ fn req_rul_016_each_of_eight_object_kinds_flagged_in_forbidding_area_on_its_laye
     (keepout (tracks not_allowed) (vias not_allowed) (pads not_allowed) (copperpour not_allowed) (footprints not_allowed))
     (polygon (pts (xy -20 -20) (xy 20 -20) (xy 20 20) (xy -20 20)))
   )
+  ;; Area that allows pads/vias so only the `disallow hole` rule can flag holes inside it.
+  (zone (net 0) (net_name "") (layer "F.Cu") (name "KO_HOLE") (uuid "00000000-0000-0000-0000-000000000015")
+    (keepout (tracks allowed) (vias allowed) (pads allowed) (copperpour allowed) (footprints allowed))
+    (polygon (pts (xy 25 -5) (xy 35 -5) (xy 35 15) (xy 25 15)))
+  )
 
   ;; 1. Track on F.Cu (flagged) and B.Cu (not flagged)
   (segment (start -5 -10) (end 5 -10) (width 0.25) (layer "F.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000101"))
@@ -213,10 +218,12 @@ fn req_rul_016_each_of_eight_object_kinds_flagged_in_forbidding_area_on_its_laye
   (gr_line (start -5 12) (end 5 12) (stroke (width 0.2) (type solid)) (layer "F.Cu") (uuid "00000000-0000-0000-0000-000000000601"))
   (gr_line (start -5 12) (end 5 12) (stroke (width 0.2) (type solid)) (layer "B.Cu") (uuid "00000000-0000-0000-0000-000000000602"))
 
-  ;; 7. Hole: NPTH pad on F.Cu (via disallow hole on F.Cu) vs outside KO_FCU on F.Cu
-  (footprint "MH" (layer "F.Cu") (at 0 15) (uuid "00000000-0000-0000-0000-000000000701")
+  ;; 7. Hole: NPTH pad and via drill inside KO_HOLE (allows pads/vias, only `disallow hole` flags them)
+  ;;    vs NPTH pad outside KO_HOLE on F.Cu.
+  (footprint "MH" (layer "F.Cu") (at 30 5) (uuid "00000000-0000-0000-0000-000000000701")
     (pad "" np_thru_hole circle (at 0 0) (size 2 2) (drill 1.5) (layers "*.Cu" "*.Mask") (uuid "00000000-0000-0000-0000-000000000702"))
   )
+  (via (at 28 5) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000705"))
   (footprint "MH_OUT" (layer "F.Cu") (at 35 35) (uuid "00000000-0000-0000-0000-000000000703")
     (pad "" np_thru_hole circle (at 0 0) (size 2 2) (drill 1.5) (layers "*.Cu" "*.Mask") (uuid "00000000-0000-0000-0000-000000000704"))
   )
@@ -234,7 +241,7 @@ fn req_rul_016_each_of_eight_object_kinds_flagged_in_forbidding_area_on_its_laye
   (constraint disallow graphic))
 (rule "no_hole_in_ko"
   (layer F.Cu)
-  (condition "A.insideArea('KO_FCU')")
+  (condition "A.insideArea('KO_HOLE')")
   (constraint disallow hole))
 "#;
 
@@ -254,11 +261,22 @@ fn req_rul_016_each_of_eight_object_kinds_flagged_in_forbidding_area_on_its_laye
         ("zone", "00000000-0000-0000-0000-000000000401"),
         ("text", "00000000-0000-0000-0000-000000000501"),
         ("graphic", "00000000-0000-0000-0000-000000000601"),
-        ("hole", "00000000-0000-0000-0000-000000000702"),
+        ("hole (npth pad)", "00000000-0000-0000-0000-000000000702"),
+        ("hole (via drill)", "00000000-0000-0000-0000-000000000705"),
     ] {
         assert!(
             flagged_uuids.contains(&uuid),
             "expected {kind} ({uuid}) on F.Cu to be flagged; got {flagged_uuids:?}"
+        );
+    }
+
+    for (kind, uuid) in [
+        ("hole (npth pad)", "00000000-0000-0000-0000-000000000702"),
+        ("hole (via drill)", "00000000-0000-0000-0000-000000000705"),
+    ] {
+        assert!(
+            viols.iter().any(|v| v.rule == "no_hole_in_ko" && v.item_uuids.iter().any(|u| u == uuid)),
+            "expected {kind} ({uuid}) to be flagged specifically by rule 'no_hole_in_ko'; got {viols:?}"
         );
     }
 
@@ -463,5 +481,64 @@ fn track_outside_routing_keep_in_and_footprint_outside_placement_keep_in_flagged
         r3_viol.rule.contains("pads' bounds") || r3_viol.rule.contains("pad bounds"),
         "expected pads' bounds in rule message, got: {}",
         r3_viol.rule
+    );
+}
+
+#[test]
+fn footprint_own_keepout_ignored_and_footprint_subject_matches_type() {
+    let pcb = r#"(kicad_pcb (version 20241229) (generator "pcbnew")
+  (general (thickness 1.6))
+  (layers
+    (0 "F.Cu" signal)
+    (39 "F.CrtYd" user "F.Courtyard")
+    (44 "Edge.Cuts" user)
+  )
+  (setup (pad_to_mask_clearance 0))
+  (net 0 "")
+  (net 1 "SIG")
+  (gr_rect (start -50 -50) (end 50 50) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts") (uuid "00000000-0000-0000-0000-000000000099"))
+
+  ;; Footprint with its own keep-out forbidding footprints and pads: must NOT flag itself or its pads.
+  (footprint "ANTENNA_MOD" (layer "F.Cu") (at 0 0) (uuid "00000000-0000-0000-0000-000000000801")
+    (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "SIG") (uuid "00000000-0000-0000-0000-000000000802"))
+    (fp_rect (start -2 -2) (end 2 2) (stroke (width 0.05) (type solid)) (layer "F.CrtYd") (uuid "00000000-0000-0000-0000-000000000803"))
+    (zone (net 0) (net_name "") (layer "F.Cu") (uuid "00000000-0000-0000-0000-000000000804")
+      (keepout (tracks allowed) (vias allowed) (pads not_allowed) (copperpour allowed) (footprints not_allowed))
+      (polygon (pts (xy -3 -3) (xy 3 -3) (xy 3 3) (xy -3 3)))
+    )
+  )
+
+  ;; Empty footprint (no pads, no graphics) targeted by A.Type == 'Footprint' && A.Footprint == 'FIDUCIAL'
+  (footprint "FIDUCIAL" (layer "F.Cu") (at 20 20) (uuid "00000000-0000-0000-0000-000000000810"))
+
+  ;; Unnamed keep-out area on F.Cu: violation message must include its UUID.
+  (zone (net 0) (net_name "") (layer "F.Cu") (uuid "00000000-0000-0000-0000-000000000820")
+    (keepout (tracks not_allowed) (vias allowed) (pads allowed) (copperpour allowed) (footprints allowed))
+    (polygon (pts (xy 30 30) (xy 40 30) (xy 40 40) (xy 30 40)))
+  )
+  (segment (start 32 35) (end 38 35) (width 0.25) (layer "F.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000821"))
+)
+"#;
+
+    let dru = r#"(version 1)
+(rule "no_fiducial"
+  (condition "A.Type == 'Footprint' && A.Footprint == 'FIDUCIAL'")
+  (constraint disallow footprint))
+"#;
+
+    let board = load_board_str(pcb, dru);
+    let viols = disallow_viols(&board);
+
+    assert!(
+        !viols.iter().any(|v| v.item_uuids.iter().any(|u| u == "00000000-0000-0000-0000-000000000801" || u == "00000000-0000-0000-0000-000000000802")),
+        "footprint's own keep-out must not flag itself or its pads: {viols:?}"
+    );
+    assert!(
+        viols.iter().any(|v| v.rule.starts_with("no_fiducial") && v.item_uuids.iter().any(|u| u == "00000000-0000-0000-0000-000000000810")),
+        "expected A.Type == 'Footprint' rule to match FIDUCIAL: {viols:?}"
+    );
+    assert!(
+        viols.iter().any(|v| v.rule.contains("00000000-0000-0000-0000-000000000820") && v.item_uuids.iter().any(|u| u == "00000000-0000-0000-0000-000000000821")),
+        "expected unnamed keep-out area uuid in violation message: {viols:?}"
     );
 }

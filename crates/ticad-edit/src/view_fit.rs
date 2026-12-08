@@ -494,6 +494,7 @@ fn copper_item_selected(board: &Board, kind: ItemRef, selected: &HashSet<&str>) 
                     .and_then(|f| f.barcodes.get(idx as usize))
                     .is_some_and(|b| selected.contains(b.uuid.as_str()))
         }
+        ItemRef::Footprint(fp) => footprint_selected(board, fp, selected),
     }
 }
 

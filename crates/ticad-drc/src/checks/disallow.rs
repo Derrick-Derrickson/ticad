@@ -4,7 +4,7 @@ use ticad_geom::index::{graphic_prims, pad_prims, track_prims, via_layers};
 use ticad_geom::par::{Cancelled, TaskCtx};
 use ticad_geom::prim::P;
 use ticad_geom::{ItemRef, Prim};
-use ticad_model::area::{KeepIn, ObjectKind, RuleArea};
+use ticad_model::area::{interior_overlaps, KeepIn, ObjectKind, RuleArea};
 use ticad_model::geom::pad_polygon;
 use ticad_model::stack::ViaKind;
 use ticad_model::{Board, Footprint, GraphicGeom, LayerId, LayerSet, Point, TrackGeom, Via};
@@ -132,6 +132,47 @@ struct DisallowRule<'a> {
     targets: DisallowTargets,
 }
 
+struct AreaEntry {
+    area: RuleArea,
+    parent_fp: Option<usize>,
+    idx: usize,
+}
+
+impl AreaEntry {
+    fn forbids_shape(&self, shape: &[Point], layer: LayerId) -> bool {
+        self.area.layers.contains(layer) && interior_overlaps(&self.area.outline, shape)
+    }
+}
+
+fn collect_areas(b: &Board) -> Vec<AreaEntry> {
+    let mut out = Vec::new();
+    for z in &b.zones {
+        if let Some(mut area) = RuleArea::from_zone(z) {
+            area.room = b.rooms.get(&area.uuid).cloned();
+            let idx = out.len();
+            out.push(AreaEntry {
+                area,
+                parent_fp: None,
+                idx,
+            });
+        }
+    }
+    for (fi, fp) in b.footprints.iter().enumerate() {
+        for z in &fp.zones {
+            let bz = fp.zone_on_board(z);
+            if let Some(area) = RuleArea::from_zone(&bz) {
+                let idx = out.len();
+                out.push(AreaEntry {
+                    area,
+                    parent_fp: Some(fi),
+                    idx,
+                });
+            }
+        }
+    }
+    out
+}
+
 pub(crate) fn disallow_in(
     b: &Board,
     scope: Region,
@@ -141,7 +182,7 @@ pub(crate) fn disallow_in(
         return Err(Cancelled);
     }
 
-    let areas = b.areas();
+    let areas = collect_areas(b);
     let parsed_rules = if b.custom_rules.trim().is_empty() {
         RuleSet::default()
     } else {
@@ -160,13 +201,13 @@ pub(crate) fn disallow_in(
         return Ok(Vec::new());
     }
 
-    let routing_keep_ins: Vec<&RuleArea> = areas
+    let routing_keep_ins: Vec<&AreaEntry> = areas
         .iter()
-        .filter(|a| a.keep_in == Some(KeepIn::Routing))
+        .filter(|a| a.area.keep_in == Some(KeepIn::Routing))
         .collect();
-    let placement_keep_ins: Vec<&RuleArea> = areas
+    let placement_keep_ins: Vec<&AreaEntry> = areas
         .iter()
-        .filter(|a| a.keep_in == Some(KeepIn::Placement))
+        .filter(|a| a.area.keep_in == Some(KeepIn::Placement))
         .collect();
 
     let in_scope = |pos: Point| scope.is_none_or(|r| r.contains(pos));
@@ -184,8 +225,8 @@ pub(crate) fn disallow_in(
 
 fn check_tracks(
     b: &Board,
-    areas: &[RuleArea],
-    routing_keep_ins: &[&RuleArea],
+    areas: &[AreaEntry],
+    routing_keep_ins: &[&AreaEntry],
     rules: &[DisallowRule<'_>],
     in_scope: &impl Fn(Point) -> bool,
     out: &mut Vec<Violation>,
@@ -196,12 +237,12 @@ fn check_tracks(
             continue;
         }
         let shape = track_shape(t);
-        for area in areas {
-            if area.forbids.track && !area.permits(ObjectKind::Track, &shape, t.layer) {
+        for entry in areas {
+            if entry.area.forbids.track && entry.forbids_shape(&shape, t.layer) {
                 out.push(Violation::new(
                     b,
                     "items_not_allowed",
-                    area_rule_label("track", area),
+                    area_rule_label("track", entry),
                     vec![ItemRef::Track(ti as u32)],
                     pos,
                     Some(t.layer),
@@ -210,14 +251,14 @@ fn check_tracks(
                 ));
             }
         }
-        let layer_keep_ins: Vec<&&RuleArea> = routing_keep_ins
+        let layer_keep_ins: Vec<&&AreaEntry> = routing_keep_ins
             .iter()
-            .filter(|a| a.layers.contains(t.layer))
+            .filter(|a| a.area.layers.contains(t.layer))
             .collect();
         if !layer_keep_ins.is_empty()
             && !layer_keep_ins
                 .iter()
-                .any(|a| a.permits(ObjectKind::Track, &shape, t.layer))
+                .any(|a| a.area.permits(ObjectKind::Track, &shape, t.layer))
         {
             out.push(Violation::new(
                 b,
@@ -257,8 +298,8 @@ fn check_tracks(
 
 fn check_vias(
     b: &Board,
-    areas: &[RuleArea],
-    routing_keep_ins: &[&RuleArea],
+    areas: &[AreaEntry],
+    routing_keep_ins: &[&AreaEntry],
     rules: &[DisallowRule<'_>],
     in_scope: &impl Fn(Point) -> bool,
     out: &mut Vec<Violation>,
@@ -271,15 +312,15 @@ fn check_vias(
         let layers = via_layers(&stack, v);
         let shape = [v.pos];
 
-        for area in areas {
-            if !area.forbids.via {
+        for entry in areas {
+            if !entry.area.forbids.via {
                 continue;
             }
-            if let Some(l) = first_forbidding_layer(area, ObjectKind::Via, &shape, layers) {
+            if let Some(l) = first_forbidding_layer(entry, &shape, layers) {
                 out.push(Violation::new(
                     b,
                     "items_not_allowed",
-                    area_rule_label("via", area),
+                    area_rule_label("via", entry),
                     vec![ItemRef::Via(vi as u32)],
                     v.pos,
                     Some(l),
@@ -290,14 +331,14 @@ fn check_vias(
         }
 
         'keepin: for l in layers.iter() {
-            let layer_keep_ins: Vec<&&RuleArea> = routing_keep_ins
+            let layer_keep_ins: Vec<&&AreaEntry> = routing_keep_ins
                 .iter()
-                .filter(|a| a.layers.contains(l))
+                .filter(|a| a.area.layers.contains(l))
                 .collect();
             if !layer_keep_ins.is_empty()
                 && !layer_keep_ins
                     .iter()
-                    .any(|a| a.permits(ObjectKind::Via, &shape, l))
+                    .any(|a| a.area.permits(ObjectKind::Via, &shape, l))
             {
                 out.push(Violation::new(
                     b,
@@ -360,8 +401,8 @@ fn check_vias(
 
 fn check_footprints(
     b: &Board,
-    areas: &[RuleArea],
-    placement_keep_ins: &[&RuleArea],
+    areas: &[AreaEntry],
+    placement_keep_ins: &[&AreaEntry],
     rules: &[DisallowRule<'_>],
     in_scope: &impl Fn(Point) -> bool,
     out: &mut Vec<Violation>,
@@ -372,18 +413,21 @@ fn check_footprints(
         }
         let (rings, basis) = footprint_shapes(fp);
 
-        for area in areas {
-            if area.forbids.footprint
+        for entry in areas {
+            if entry.parent_fp == Some(fi) {
+                continue;
+            }
+            if entry.area.forbids.footprint
                 && rings
                     .iter()
-                    .any(|r| !area.permits(ObjectKind::Footprint, r, fp.layer))
+                    .any(|r| entry.forbids_shape(r, fp.layer))
             {
                 let mut v = Violation::new(
                     b,
                     "items_not_allowed",
                     format!(
                         "footprint ({basis}) forbidden in {}",
-                        area_desc(area)
+                        area_desc(entry)
                     ),
                     Vec::new(),
                     fp.pos,
@@ -398,15 +442,15 @@ fn check_footprints(
             }
         }
 
-        let layer_keep_ins: Vec<&&RuleArea> = placement_keep_ins
+        let layer_keep_ins: Vec<&&AreaEntry> = placement_keep_ins
             .iter()
-            .filter(|a| a.layers.contains(fp.layer))
+            .filter(|a| a.parent_fp != Some(fi) && a.area.layers.contains(fp.layer))
             .collect();
         if !layer_keep_ins.is_empty()
             && !layer_keep_ins.iter().any(|a| {
                 rings
                     .iter()
-                    .all(|r| a.permits(ObjectKind::Footprint, r, fp.layer))
+                    .all(|r| a.area.permits(ObjectKind::Footprint, r, fp.layer))
             })
         {
             let mut v = Violation::new(
@@ -440,19 +484,7 @@ fn check_footprints(
                 }
             })
             .collect();
-        let item = if !fp.pads.is_empty() {
-            ItemRef::Pad {
-                fp: fi as u32,
-                pad: 0,
-            }
-        } else if !fp.graphics.is_empty() {
-            ItemRef::FpGraphic {
-                fp: fi as u32,
-                idx: 0,
-            }
-        } else {
-            ItemRef::Track(u32::MAX)
-        };
+        let item = ItemRef::Footprint(fi as u32);
         let subj = Subject {
             item,
             net: Default::default(),
@@ -461,28 +493,26 @@ fn check_footprints(
         if let Some((label, sev)) =
             eval_disallow_single(b, rules, subj, fp.layer, |dt| dt.footprint)
         {
-            let mut v = Violation::new(
-                b,
-                "items_not_allowed",
-                format!("{label} ({basis})"),
-                Vec::new(),
-                fp.pos,
-                Some(fp.layer),
-                None,
-                None,
-            )
-            .with_severity(sev);
-            if !fp.uuid.is_empty() {
-                v.item_uuids.push(fp.uuid.clone());
-            }
-            out.push(v);
+            out.push(
+                Violation::new(
+                    b,
+                    "items_not_allowed",
+                    format!("{label} ({basis})"),
+                    vec![item],
+                    fp.pos,
+                    Some(fp.layer),
+                    None,
+                    None,
+                )
+                .with_severity(sev),
+            );
         }
     }
 }
 
 fn check_pads(
     b: &Board,
-    areas: &[RuleArea],
+    areas: &[AreaEntry],
     rules: &[DisallowRule<'_>],
     in_scope: &impl Fn(Point) -> bool,
     out: &mut Vec<Violation>,
@@ -505,15 +535,15 @@ fn check_pads(
                 pad: pi as u32,
             };
 
-            for area in areas {
-                if !area.forbids.pad {
+            for entry in areas {
+                if entry.parent_fp == Some(fi) || !entry.area.forbids.pad {
                     continue;
                 }
-                if let Some(l) = first_forbidding_layer(area, ObjectKind::Pad, &shape, layers) {
+                if let Some(l) = first_forbidding_layer(entry, &shape, layers) {
                     out.push(Violation::new(
                         b,
                         "items_not_allowed",
-                        area_rule_label("pad", area),
+                        area_rule_label("pad", entry),
                         vec![item],
                         pad.pos,
                         Some(l),
@@ -570,7 +600,7 @@ fn check_pads(
 
 fn check_zones(
     b: &Board,
-    areas: &[RuleArea],
+    areas: &[AreaEntry],
     rules: &[DisallowRule<'_>],
     in_scope: &impl Fn(Point) -> bool,
     out: &mut Vec<Violation>,
@@ -590,33 +620,21 @@ fn check_zones(
             fill: 0,
         };
 
-        for area in areas {
-            if !area.forbids.zone {
+        for entry in areas {
+            if !entry.area.forbids.zone {
                 continue;
             }
-            let overlap_layers = z.layers.intersect(area.layers);
-            let mut hit_layer = None;
-            'layer_loop: for l in overlap_layers.iter() {
-                let has_layer_fills = z.fills.iter().any(|(fl, _)| *fl == l);
-                if has_layer_fills {
-                    for (fl, ring) in z.fills.iter() {
-                        if *fl == l && !area.permits(ObjectKind::Zone, ring, l) {
-                            hit_layer = Some(l);
-                            break 'layer_loop;
-                        }
-                    }
-                } else if let Some(outer) = z.outline.first()
-                    && !area.permits(ObjectKind::Zone, outer, l)
-                {
-                    hit_layer = Some(l);
-                    break 'layer_loop;
-                }
-            }
+            let overlap_layers = z.layers.intersect(entry.area.layers);
+            let hit_layer = overlap_layers.iter().find(|&l| {
+                z.fills
+                    .iter()
+                    .any(|(fl, ring)| *fl == l && interior_overlaps(&entry.area.outline, ring))
+            });
             if let Some(l) = hit_layer {
                 out.push(Violation::new(
                     b,
                     "items_not_allowed",
-                    area_rule_label("zone", area),
+                    area_rule_label("zone", entry),
                     vec![item],
                     pos,
                     Some(l),
@@ -868,15 +886,14 @@ fn eval_disallow_multi<'a>(
 }
 
 fn first_forbidding_layer(
-    area: &RuleArea,
-    kind: ObjectKind,
+    entry: &AreaEntry,
     shape: &[Point],
     layers: LayerSet,
 ) -> Option<LayerId> {
     layers
-        .intersect(area.layers)
+        .intersect(entry.area.layers)
         .iter()
-        .find(|&l| !area.permits(kind, shape, l))
+        .find(|&l| entry.forbids_shape(shape, l))
 }
 
 fn track_shape(t: &ticad_model::Track) -> Vec<Point> {
@@ -898,28 +915,14 @@ fn footprint_shapes(fp: &Footprint) -> (Vec<Vec<Point>>, &'static str) {
         return (poly.rings, "courtyard");
     }
 
-    let mut min_x = i64::MAX;
-    let mut min_y = i64::MAX;
-    let mut max_x = i64::MIN;
-    let mut max_y = i64::MIN;
-    let mut any_pad = false;
-    for p in &fp.pads {
-        for pt in pad_polygon(p, ARC_ERR) {
-            min_x = min_x.min(pt.x);
-            min_y = min_y.min(pt.y);
-            max_x = max_x.max(pt.x);
-            max_y = max_y.max(pt.y);
-            any_pad = true;
-        }
-    }
-    if any_pad {
-        let rect = vec![
-            Point::new(min_x, min_y),
-            Point::new(max_x, min_y),
-            Point::new(max_x, max_y),
-            Point::new(min_x, max_y),
-        ];
-        (vec![rect], "pads' bounds")
+    let pads: Vec<Vec<Point>> = fp
+        .pads
+        .iter()
+        .map(|p| pad_polygon(p, ARC_ERR))
+        .filter(|poly| !poly.is_empty())
+        .collect();
+    if !pads.is_empty() {
+        (pads, "pads' bounds")
     } else {
         (vec![vec![fp.pos]], "pads' bounds")
     }
@@ -954,26 +957,26 @@ fn graphic_anchor(g: &ticad_model::Graphic) -> Point {
     }
 }
 
-fn area_desc(area: &RuleArea) -> String {
-    if area.name.is_empty() {
-        "keep-out area".to_owned()
+fn area_desc(entry: &AreaEntry) -> String {
+    if !entry.area.name.is_empty() {
+        format!("rule area '{}'", entry.area.name)
+    } else if !entry.area.uuid.is_empty() {
+        format!("keep-out area ({})", entry.area.uuid)
     } else {
-        format!("rule area '{}'", area.name)
+        format!("keep-out area #{}", entry.idx)
     }
 }
 
-fn area_rule_label(kind: &str, area: &RuleArea) -> String {
-    if area.name.is_empty() {
-        format!("{kind} forbidden in keep-out area")
-    } else {
-        format!("{kind} forbidden in rule area '{}'", area.name)
-    }
+fn area_rule_label(kind: &str, entry: &AreaEntry) -> String {
+    format!("{kind} forbidden in {}", area_desc(entry))
 }
 
-fn keep_in_label(kind: &str, keep_in_kind: &str, area: &RuleArea) -> String {
-    if area.name.is_empty() {
-        format!("{kind} outside {keep_in_kind} keep-in area")
+fn keep_in_label(kind: &str, keep_in_kind: &str, entry: &AreaEntry) -> String {
+    if !entry.area.name.is_empty() {
+        format!("{kind} outside {keep_in_kind} keep-in area '{}'", entry.area.name)
+    } else if !entry.area.uuid.is_empty() {
+        format!("{kind} outside {keep_in_kind} keep-in area ({})", entry.area.uuid)
     } else {
-        format!("{kind} outside {keep_in_kind} keep-in area '{}'", area.name)
+        format!("{kind} outside {keep_in_kind} keep-in area #{}", entry.idx)
     }
 }

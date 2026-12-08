@@ -84,7 +84,7 @@ pub fn object_type(b: &Board, it: ItemRef) -> Option<ObjectType> {
         }
         ItemRef::Text(_) => Some(ObjectType::Text),
         // Barcodes are not keyed by the pair table (their clearance is the default).
-        ItemRef::Barcode(_) | ItemRef::FpBarcode { .. } => None,
+        ItemRef::Barcode(_) | ItemRef::FpBarcode { .. } | ItemRef::Footprint(_) => None,
     }
 }
 

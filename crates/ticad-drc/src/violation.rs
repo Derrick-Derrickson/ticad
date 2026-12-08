@@ -244,6 +244,10 @@ pub fn describe(b: &Board, it: ItemRef) -> String {
             let c = &f.barcodes[idx as usize];
             format!("{} barcode of {} on {}", c.kind.name(), f.reference, c.layer)
         }
+        ItemRef::Footprint(fp) => {
+            let f = &b.footprints[fp as usize];
+            format!("footprint {} on {}", f.reference, f.layer)
+        }
     }
 }
 
@@ -270,5 +274,6 @@ pub fn item_uuid(b: &Board, it: ItemRef) -> Option<String> {
         ItemRef::Text(t) => b.texts.nth(t as usize)?.uuid.clone(),
         ItemRef::Barcode(i) => b.barcodes.nth(i as usize)?.uuid.clone(),
         ItemRef::FpBarcode { fp, idx } => b.footprints.nth(fp as usize)?.barcodes.get(idx as usize)?.uuid.clone(),
+        ItemRef::Footprint(fp) => b.footprints.nth(fp as usize)?.uuid.clone(),
     })
 }
