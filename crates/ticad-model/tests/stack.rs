@@ -287,3 +287,31 @@ fn default_stack_thin_board_keeps_general_thickness() {
     let (s, _, _dir) = open("thin", &text);
     assert_eq!(s.board.thickness(), 50_000);
 }
+
+// req: REQ_BRD_046
+#[test]
+fn req_brd_046_cavity_height_round_trips_in_board_stack() {
+    let four = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
+	(general (thickness 1.6))
+	(layers (0 "F.Cu" signal) (1 "In1.Cu" signal) (2 "In2.Cu" signal) (31 "B.Cu" signal))
+	(setup
+		(stackup
+			(layer "F.Cu" (type "copper") (thickness 0.035))
+			(layer "dielectric 1" (type "core") (thickness 0.5))
+			(layer "In1.Cu" (type "copper") (thickness 0.035))
+			(layer "dielectric 2" (type "prepreg") (thickness 0.5))
+			(layer "In2.Cu" (type "copper") (thickness 0.035))
+			(layer "dielectric 3" (type "core") (thickness 0.5))
+			(layer "B.Cu" (type "copper") (thickness 0.035))
+		)
+	)
+	(net 0 "")
+)"#;
+    let (mut s, p, _dir) = open("cavity-rt", four);
+    s.board.stack.layer_mut("In1.Cu").unwrap().cavity_height = Some(1_250_000);
+    s.board.stack.layer_mut("In2.Cu").unwrap().cavity_height = Some(750_000);
+    let b = reload(&mut s, &p);
+    assert_eq!(b.stack.layer("In1.Cu").unwrap().cavity_height, Some(1_250_000));
+    assert_eq!(b.stack.layer("In2.Cu").unwrap().cavity_height, Some(750_000));
+    assert_eq!(b.stack.layer("F.Cu").unwrap().cavity_height, None);
+}

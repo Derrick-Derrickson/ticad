@@ -116,6 +116,7 @@ fn add_footprint(
             component_class: class.map(|c| vec![c.to_string()]).unwrap_or_default(),
             overrides: FootprintOverrides::default(),
             heights: Heights::default(),
+            embed_orientation: None,
             sheet_path: String::new(),
             symbol_path: String::new(),
         };

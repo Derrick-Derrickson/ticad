@@ -93,6 +93,7 @@ fn add_anchor_pad(e: &mut Engine, reference: &str, pos: Point, net_name: &str) {
         overrides: FootprintOverrides::default(),
         sheet_path: String::new(),
         symbol_path: String::new(),
+        embed_orientation: None,
         uuid: new_uuid(),
     };
     e.apply(vec![

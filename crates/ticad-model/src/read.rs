@@ -775,6 +775,7 @@ fn read_footprint(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
     let mut f = read_footprint_body(ctx, e);
     crate::padstack::read_footprint(e, &mut f);
     crate::footprint::read_heights(e, &mut f);
+    crate::footprint::read_embed(e, &mut f);
     f
 }
 
@@ -853,6 +854,7 @@ fn read_footprint_body(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
     Footprint {
         barcodes: Vec::new(),
         heights: Default::default(),
+        embed_orientation: None,
         jumper_groups,
         overrides: crate::footprint::read_overrides(e),
         mask_paste: crate::pad::MaskPaste {

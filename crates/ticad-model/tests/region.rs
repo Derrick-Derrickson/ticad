@@ -230,3 +230,15 @@ fn req_brd_024_bend_line_orphaned_by_region_change_or_removal() {
     assert_eq!(f.len(), 1, "{f:#?}");
     assert!(f[0].message.contains("no region"), "{}", f[0].message);
 }
+
+// req: REQ_BRD_046
+#[test]
+fn req_brd_046_cavity_height_round_trips_in_region_stack() {
+    let (mut s, p, _dir) = open("cavity-region", BOARD);
+    let mut r = rigid_region();
+    r.stack.layer_mut("F.Cu").unwrap().cavity_height = Some(900_000);
+    s.board.regions = [r].into_iter().collect();
+    let b = reload(&mut s, &p);
+    let loaded = b.regions.iter().find(|x| x.uuid == "r-rigid").unwrap();
+    assert_eq!(loaded.stack.layer("F.Cu").unwrap().cavity_height, Some(900_000));
+}

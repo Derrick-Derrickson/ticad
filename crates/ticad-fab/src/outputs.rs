@@ -403,6 +403,7 @@ pub(crate) fn dummy() -> Footprint {
         mask_paste: Default::default(),
         zones: Vec::new(),
         heights: Default::default(),
+        embed_orientation: None,
         sheet_path: String::new(),
         symbol_path: String::new(),
         lib_id: String::new(),

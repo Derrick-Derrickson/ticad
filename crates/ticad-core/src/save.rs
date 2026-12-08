@@ -1591,6 +1591,7 @@ fn footprint_node(b: &Board, nf: &NetFmtHandle, f: &Footprint) -> Sexpr {
     }
     n = patch_mask_paste_ext(&n, f, None);
     let _ = ticad_model::padstack::write_footprint(&mut n, f);
+    let _ = ticad_model::footprint::write_embed(&mut n, f);
     n
 }
 
@@ -1730,6 +1731,9 @@ fn patch_footprint_node(it: &Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footprint,
     }
     if f.heights != o.heights {
         let _ = ticad_model::footprint::write_heights(&mut n, f);
+    }
+    if f.embed_orientation != o.embed_orientation {
+        let _ = ticad_model::footprint::write_embed(&mut n, f);
     }
     n
 }

@@ -164,6 +164,7 @@ fn footprint_at(reference: &str, pos: Point, angle: f64, barcodes: Vec<Barcode>)
         fields: vec![],
         component_class: vec![],
         heights: Default::default(),
+        embed_orientation: None,
         sheet_path: String::new(),
         symbol_path: String::new(),
         uuid: format!("fp-{reference}"),
