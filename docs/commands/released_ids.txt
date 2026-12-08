@@ -325,6 +325,7 @@ array.rect
 array.polar
 via.array
 via.fence
+via.place
 plane.split
 file.revert
 file.history_list

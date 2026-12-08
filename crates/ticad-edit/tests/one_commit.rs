@@ -372,6 +372,7 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             .with("dx", EValue::Length(5_000_000))
             .with("dy", EValue::Length(5_000_000))
             .text("items", "U3"),
+        "via.place" => Params::new().text("at", "120,100"),
         "via.array" => Params::new()
             .text("kind", "rect")
             .with("rows", EValue::Int(2))

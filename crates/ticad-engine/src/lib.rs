@@ -77,6 +77,7 @@ pub mod explode;
 mod fab_refill;
 pub mod find_text;
 pub mod flip;
+pub mod free_via;
 pub mod global_edit;
 pub mod graphics;
 pub mod handle;
