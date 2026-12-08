@@ -79,7 +79,7 @@ fn add_connected_track(e: &mut Engine, x0: f64, y0: f64, x1: f64, y1: f64, net: 
         width: mm_f64(0.3),
         layer,
         net: NetId::NONE,
-        locked: net == "CLK",
+        locked: false,
         uuid,
     };
     e.apply(vec![

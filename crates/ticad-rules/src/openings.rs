@@ -388,27 +388,29 @@ impl Resolver {
     }
 
     /// Solder paste opening polygons of `pad` on `side`, after applying the resolved absolute
-    /// margin and ratio. When an SMD pad omits the paste layer itself, any overlapping
-    /// `PadKind::Aperture` paste windows in the same footprint on `side` provide its opening
-    /// (REQ_LIB_017). Returns an empty [`Polys`] when the opening is suppressed or shrunk to
+    /// margin and ratio. Returns an empty [`Polys`] when the opening is suppressed or shrunk to
     /// nothing.
     pub fn paste_opening(&self, b: &Board, pad: ItemRef, side: Side) -> Polys {
-        if let Some(exp) = self.paste_expansion_for(b, pad, side) {
-            let ItemRef::Pad { fp, pad: pi } = pad else {
-                return Polys::new();
-            };
-            let Some(p) = b.footprints.nth(fp as usize).and_then(|f| f.pads.get(pi as usize)) else {
-                return Polys::new();
-            };
-            let Some(grown) = grow_pad_checked(p, cu_layer(side), exp) else {
-                return Polys::new();
-            };
-            return pad_to_polys(&grown);
-        }
-        self.window_pane_paste_opening(b, pad, side)
+        let Some(exp) = self.paste_expansion_for(b, pad, side) else {
+            return Polys::new();
+        };
+        let ItemRef::Pad { fp, pad: pi } = pad else {
+            return Polys::new();
+        };
+        let Some(p) = b.footprints.nth(fp as usize).and_then(|f| f.pads.get(pi as usize)) else {
+            return Polys::new();
+        };
+        let Some(grown) = grow_pad_checked(p, cu_layer(side), exp) else {
+            return Polys::new();
+        };
+        pad_to_polys(&grown)
     }
 
-    fn window_pane_paste_opening(&self, b: &Board, pad: ItemRef, side: Side) -> Polys {
+    /// Window-pane paste for an SMD pad that omits the paste layer itself: the paste openings of
+    /// `PadKind::Aperture` pads in the same footprint on `side` that overlap its copper
+    /// (REQ_LIB_017). These openings belong to the aperture pads, so outputs must not plot them
+    /// again for `pad`; checks use this to tell "paste supplied by apertures" from "no paste".
+    pub fn window_pane_paste_opening(&self, b: &Board, pad: ItemRef, side: Side) -> Polys {
         let ItemRef::Pad { fp, pad: pi } = pad else {
             return Polys::new();
         };
