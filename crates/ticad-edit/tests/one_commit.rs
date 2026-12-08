@@ -307,6 +307,18 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             assert!(!r.is_error, "setup zone.add zm2: {}", r.text);
             Params::new().text("items", "zm1 zm2")
         }
+        "zone.set_priority" => {
+            let r = e.invoke("zone.add", Params::new().text("net", &t.net).text("layers", "F.Cu").text("points", "120,100 130,100 130,110").text("settings", "name=zp1"));
+            assert!(!r.is_error, "setup zone.add zp1: {}", r.text);
+            Params::new().text("zone", "zp1").with("priority", EValue::Int(3))
+        }
+        "zone.reorder" => {
+            let r = e.invoke("zone.add", Params::new().text("net", &t.net).text("layers", "F.Cu").text("points", "120,100 130,100 130,110").text("settings", "name=zr1 priority=1"));
+            assert!(!r.is_error, "setup zone.add zr1: {}", r.text);
+            let r = e.invoke("zone.add", Params::new().text("net", &t.net).text("layers", "F.Cu").text("points", "125,105 135,105 135,115").text("settings", "name=zr2 priority=0"));
+            assert!(!r.is_error, "setup zone.add zr2: {}", r.text);
+            Params::new().text("zone", "zr2").text("direction", "up")
+        }
         "route.begin" => Params::new().text("from", &at_text(t.at)).text("layer", &t.layer).text("net", &t.net),
         "stack.insert_layer" => core_layer_params(),
         "stack.move_layer" | "stack.remove_layer" | "stack.set_material" => {
