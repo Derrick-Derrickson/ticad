@@ -401,7 +401,7 @@ impl Route {
         for &l in layers {
             for j in idx.query_items(l, &bb.inflate(max_clear)) {
                 let it = &idx.items[j as usize];
-                if it.has_net(self.net) && !it.hole_only {
+                if crate::net_tie::copper_item_connectable_from(b, it, self.net) {
                     continue;
                 }
                 if it.fill.is_some() && !self.opts.zones_are_obstacles {
@@ -513,7 +513,7 @@ impl Route {
         res.prime_items(b, idx, &cands);
         for j in cands {
             let it = &idx.items[j as usize];
-            if it.has_net(self.net) && !it.hole_only {
+            if crate::net_tie::copper_item_connectable_from(b, it, self.net) {
                 continue;
             }
             if it.fill.is_some() && !self.opts.zones_are_obstacles {
@@ -607,9 +607,13 @@ impl Route {
     }
 
     pub(crate) fn check_segment(&self, b: &Board, idx: &CopperIndex, from: Point, to: Point) -> Result<(), (Blocker, Point)> {
+        self.check_segment_with_width(b, idx, from, to, self.width)
+    }
+
+    pub(crate) fn check_segment_with_width(&self, b: &Board, idx: &CopperIndex, from: Point, to: Point, width: Nm) -> Result<(), (Blocker, Point)> {
         let seg = |t: f64| {
             let p = Point::new(from.x + ((to.x - from.x) as f64 * t) as i64, from.y + ((to.y - from.y) as f64 * t) as i64);
-            (p, Prim::cap(from, p, self.width / 2))
+            (p, Prim::cap(from, p, width / 2))
         };
         let (_, full) = seg(1.0);
         if let Some(full_blocker) = self.check(b, idx, &full, &[self.layer]) {
@@ -768,17 +772,30 @@ impl Route {
         let mut out = Vec::with_capacity(geoms.len());
         for geom in geoms {
             match geom {
-                TrackGeom::Segment { a, b: seg_b } => self.check_segment(b, idx, a, seg_b)?,
-                TrackGeom::Arc { start, mid, end } => self.check_arc(b, idx, start, mid, end)?,
+                TrackGeom::Segment { a, b: seg_b } => {
+                    for seg in crate::neck::plan_segment(self, b, idx, a, seg_b)? {
+                        out.push(Track {
+                            geom: TrackGeom::Segment { a: seg.a, b: seg.b },
+                            width: seg.width,
+                            layer: self.layer,
+                            net: self.net,
+                            locked: false,
+                            uuid: String::new(),
+                        });
+                    }
+                }
+                TrackGeom::Arc { start, mid, end } => {
+                    self.check_arc(b, idx, start, mid, end)?;
+                    out.push(Track {
+                        geom,
+                        width: self.width,
+                        layer: self.layer,
+                        net: self.net,
+                        locked: false,
+                        uuid: String::new(),
+                    });
+                }
             }
-            out.push(Track {
-                geom,
-                width: self.width,
-                layer: self.layer,
-                net: self.net,
-                locked: false,
-                uuid: String::new(),
-            });
         }
         Ok(out)
     }
@@ -944,28 +961,45 @@ impl Route {
         }
         let mark = self.pending_len();
         for geom in geoms {
-            let check = match geom {
-                TrackGeom::Segment { a, b: seg_b } => self.check_segment(b, idx, a, seg_b),
-                TrackGeom::Arc { start, mid, end } => self.check_arc(b, idx, start, mid, end),
-            };
-            if let Err((blocker, furthest)) = check {
-                self.undo(self.pending_len() - mark);
-                return Outcome::Rejected { blocker, furthest };
+            match geom {
+                TrackGeom::Segment { a, b: seg_b } => {
+                    let segs = match crate::neck::plan_segment(self, b, idx, a, seg_b) {
+                        Ok(s) => s,
+                        Err((blocker, furthest)) => {
+                            self.undo(self.pending_len() - mark);
+                            return Outcome::Rejected { blocker, furthest };
+                        }
+                    };
+                    for seg in segs {
+                        self.tracks.push(Track {
+                            geom: TrackGeom::Segment { a: seg.a, b: seg.b },
+                            width: seg.width,
+                            layer: self.layer,
+                            net: self.net,
+                            locked: false,
+                            uuid: new_uuid(),
+                        });
+                        self.steps.push((false, self.head, self.layer));
+                        self.head = seg.b;
+                    }
+                }
+                TrackGeom::Arc { start, mid, end } => {
+                    if let Err((blocker, furthest)) = self.check_arc(b, idx, start, mid, end) {
+                        self.undo(self.pending_len() - mark);
+                        return Outcome::Rejected { blocker, furthest };
+                    }
+                    self.tracks.push(Track {
+                        geom,
+                        width: self.width,
+                        layer: self.layer,
+                        net: self.net,
+                        locked: false,
+                        uuid: new_uuid(),
+                    });
+                    self.steps.push((false, self.head, self.layer));
+                    self.head = end;
+                }
             }
-            let next_head = match geom {
-                TrackGeom::Segment { b: seg_b, .. } => seg_b,
-                TrackGeom::Arc { end, .. } => end,
-            };
-            self.tracks.push(Track {
-                geom,
-                width: self.width,
-                layer: self.layer,
-                net: self.net,
-                locked: false,
-                uuid: new_uuid(),
-            });
-            self.steps.push((false, self.head, self.layer));
-            self.head = next_head;
         }
         self.refresh_sizes(b);
         Outcome::Accepted { head: self.head, reached_pad: self.pad_at(b, self.head) }
@@ -1072,12 +1106,15 @@ impl Route {
                 }
             };
         }
-        if let Err((blocker, furthest)) = self.check_segment(b, idx, self.head, to) {
-            return Outcome::Rejected { blocker, furthest };
+        let segs = match crate::neck::plan_segment(self, b, idx, self.head, to) {
+            Ok(s) => s,
+            Err((blocker, furthest)) => return Outcome::Rejected { blocker, furthest },
+        };
+        for seg in segs {
+            self.tracks.push(Track { geom: TrackGeom::Segment { a: seg.a, b: seg.b }, width: seg.width, layer: self.layer, net: self.net, locked: false, uuid: new_uuid() });
+            self.steps.push((false, self.head, self.layer));
+            self.head = seg.b;
         }
-        self.tracks.push(Track { geom: TrackGeom::Segment { a: self.head, b: to }, width: self.width, layer: self.layer, net: self.net, locked: false, uuid: new_uuid() });
-        self.steps.push((false, self.head, self.layer));
-        self.head = to;
         Outcome::Accepted { head: to, reached_pad: self.pad_at(b, to) }
     }
 
@@ -1112,12 +1149,23 @@ impl Route {
             pad.size = size;
             pad.drill = drill;
         }
-        let via = pad.to_via(self.head, self.net, new_uuid());
-        if let Some(blocker) = self.check_via_candidate(b, idx, &via, &[]) {
-            let via_layers = pad.span_layers(&b.copper_stack());
-            let furthest = crate::layer_change::nearest_legal_via_point(self, b, idx, &pad, &via_layers);
-            return Outcome::Rejected { blocker, furthest };
-        }
+        let mut via = pad.to_via(self.head, self.net, new_uuid());
+        let vip_hits = match self.check_via_candidate_hits(b, idx, &via, &[]) {
+            Ok(hits) => hits,
+            Err(blocker) => {
+                let via_layers = pad.span_layers(&b.copper_stack());
+                let furthest = crate::layer_change::nearest_legal_via_point(self, b, idx, &pad, &via_layers);
+                return Outcome::Rejected { blocker, furthest };
+            }
+        };
+        let res = ticad_rules::Resolver::new(b);
+        crate::via_in_pad::apply_via_in_pad_protection(
+            b,
+            &mut via,
+            &vip_hits,
+            &res,
+            self.settings.via_in_pad_fill,
+        );
         self.vias.push(via);
         self.steps.push((true, self.head, self.layer));
         self.layer = layer;
@@ -1202,17 +1250,24 @@ impl Route {
             && Self::is_microvia_span(b, stack, c)
     }
 
-    fn check_via_candidate(&self, b: &Board, idx: &CopperIndex, via: &Via, extra_vias: &[Via]) -> Option<Blocker> {
+    fn check_via_candidate_hits(
+        &self,
+        b: &Board,
+        idx: &CopperIndex,
+        via: &Via,
+        extra_vias: &[Via],
+    ) -> Result<Vec<crate::via_in_pad::ViaInPadHit>, Blocker> {
         let stack = b.copper_stack();
         let via_layers = crate::via::span_layers_of(&stack, via.layers);
         let prim = Prim::cap(via.pos, via.pos, via.size / 2);
         let res = ticad_rules::Resolver::new(b);
         if let Some(blocker) = crate::limits_net::check_via_limit(b, &res, self.net, &self.vias, via.pos, &prim) {
-            return Some(blocker);
+            return Err(blocker);
         }
         if let Some(blocker) = self.check_item(b, idx, &prim, &via_layers, true) {
-            return Some(blocker);
+            return Err(blocker);
         }
+        let vip_hits = crate::via_in_pad::check_via_in_pad(b, idx, via, &res)?;
         let min_h2h = b.rules.min_hole_to_hole as f64;
         let hp = P::from(via.pos);
         for (it, a, c, r) in ticad_drc::holes(b) {
@@ -1227,7 +1282,7 @@ impl Route {
                     _ => (false, false),
                 };
                 if (!same || d < 0.0) && !disjoint {
-                    return Some(Blocker {
+                    return Err(Blocker {
                         item: Some(it),
                         what: format!("hole of {}", ticad_drc::describe(b, it)),
                         required: min_h2h as Nm,
@@ -1245,7 +1300,7 @@ impl Route {
             let r = pv.drill as f64 / 2.0;
             let d = ticad_geom::prim::pt_seg(hp, vp, vp) - r - via.drill as f64 / 2.0;
             if d < 0.0 {
-                return Some(Blocker {
+                return Err(Blocker {
                     item: None,
                     what: "pending via hole".into(),
                     required: 0,
@@ -1254,7 +1309,7 @@ impl Route {
                 });
             }
         }
-        None
+        Ok(vip_hits)
     }
 
     fn place_microvia_chain(
@@ -1285,10 +1340,22 @@ impl Route {
                 v.drill = drill;
             }
         }
+        let mut hits_per_via = Vec::with_capacity(chain.vias.len());
         for (i, via) in chain.vias.iter().enumerate() {
-            if let Some(blocker) = self.check_via_candidate(b, idx, via, &chain.vias[..i]) {
-                return Outcome::Rejected { blocker, furthest: self.head };
+            match self.check_via_candidate_hits(b, idx, via, &chain.vias[..i]) {
+                Ok(hits) => hits_per_via.push(hits),
+                Err(blocker) => return Outcome::Rejected { blocker, furthest: self.head },
             }
+        }
+        let res = ticad_rules::Resolver::new(b);
+        for (via, hits) in chain.vias.iter_mut().zip(hits_per_via.iter()) {
+            crate::via_in_pad::apply_via_in_pad_protection(
+                b,
+                via,
+                hits,
+                &res,
+                self.settings.via_in_pad_fill,
+            );
         }
         for t in &chain.tracks {
             let (a, c) = t.endpoints();
@@ -1343,11 +1410,13 @@ impl Route {
         k
     }
 
-    /// Same-net pad whose copper contains `p` on the current layer.
+    /// Same-net or net-tie-connected pad whose copper contains `p` on the current layer.
     pub fn pad_at(&self, b: &Board, p: Point) -> Option<String> {
-        for f in &b.footprints {
-            for pad in &f.pads {
-                if pad.net != self.net || !pad.layers.contains(self.layer) {
+        for (fi, f) in b.footprints.iter().enumerate() {
+            for (pi, pad) in f.pads.iter().enumerate() {
+                let connectable = pad.net == self.net
+                    || crate::net_tie::pad_connectable_from(b, fi, pi, self.net);
+                if !connectable || !pad.layers.contains(self.layer) {
                     continue;
                 }
                 let pr = ticad_geom::index::pad_prims(pad);

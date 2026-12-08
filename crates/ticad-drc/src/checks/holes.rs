@@ -160,7 +160,7 @@ fn via_dielectric_disjoint(b: &Board, stack: &[LayerId], a: ItemRef, c: ItemRef)
         && is_microvia_span(b, stack, vc.layers)
 }
 
-pub(crate) fn hole_to_hole_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
+pub fn hole_to_hole_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
     let req = b.rules.min_hole_to_hole as f64;
     let stack = b.copper_stack();
     let (hs, maxr) = one_task(ctx, || {

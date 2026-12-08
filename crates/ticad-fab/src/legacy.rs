@@ -4,16 +4,14 @@
 //! remain byte-for-byte identical.
 
 pub use crate::bom::BomGenerator;
+pub use crate::drill::excellon::ExcellonGenerator;
 pub use crate::drill::DrillReportGenerator;
 pub use crate::gerber::GerberGenerator;
 pub use crate::placement::{PlacementGenerator, PositionGenerator};
-use crate::framework::{Generator, OutputSink, Registry, Schema, SettingKind, Settings, Snapshot};
-use crate::origin::{resolve_drill_origin, OutputOrigin};
+use crate::framework::{OutputSink, Registry, Schema, SettingKind, Settings, Snapshot};
 use crate::outputs::{render_output_with_settings, OutputSpec};
 use crate::variant::add_variant_settings;
-use crate::excellon_with_origin;
 use serde::Deserialize;
-use ticad_geom::par::{par_items, NoCtx};
 
 /// Register all built-in legacy generators on `registry`.
 pub fn register_defaults(registry: &mut Registry) {
@@ -23,54 +21,6 @@ pub fn register_defaults(registry: &mut Registry) {
     registry.register(PositionGenerator);
     registry.register(BomGenerator);
     registry.register(PlacementGenerator);
-}
-
-/// Excellon drill file generator (PTH and NPTH).
-pub struct ExcellonGenerator;
-
-impl Generator for ExcellonGenerator {
-    fn id(&self) -> &'static str {
-        "excellon"
-    }
-
-    fn settings(&self) -> Schema {
-        Schema::new()
-            .field("plated", SettingKind::Bool, "Emit only PTH (true) or NPTH (false); omit for both")
-            .field("plating_allowance", SettingKind::Float, "Plating allowance in mm added to finished size for plated holes")
-            .field("origin", SettingKind::Text, "Coordinate origin: absolute (default), user, drill, or aux")
-            .field("name", SettingKind::Text, "Optional output label")
-    }
-
-    fn generate(
-        &self,
-        snapshot: &Snapshot,
-        settings: &Settings,
-        sink: &mut OutputSink,
-    ) -> Result<(), String> {
-        let b = &snapshot.board;
-        let name = &snapshot.name;
-        let which = settings.get_bool("plated");
-        let allowance_nm = settings
-            .get_float("plating_allowance")
-            .map(|mm| (mm * 1_000_000.0).round() as ticad_model::Nm)
-            .unwrap_or(0);
-        let origin_mode = OutputOrigin::from_settings(settings)?;
-        let origin = resolve_drill_origin(b, origin_mode);
-        let jobs: Vec<bool> = match which {
-            Some(p) => vec![p],
-            None => vec![true, false],
-        };
-        let rendered: Vec<(String, String)> = par_items(&jobs, &NoCtx, |_, &plated, _| {
-            let suffix = if plated { "PTH" } else { "NPTH" };
-            (format!("{name}-{suffix}.drl"), excellon_with_origin(b, plated, allowance_nm, origin))
-        })
-        .expect("no cancellation");
-
-        for (file, text) in rendered {
-            sink.push_text(file, text);
-        }
-        Ok(())
-    }
 }
 
 pub(crate) fn template_schema() -> Schema {

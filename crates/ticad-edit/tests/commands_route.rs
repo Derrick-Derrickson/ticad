@@ -413,6 +413,7 @@ fn route_options_reads_and_writes_route_settings() {
             .text("arc_radius", "1.0")
             .text("shove_vias", "off")
             .text("loop_removal", "false")
+            .text("neck_down", "false")
             .text("optimiser", "high"),
     );
     assert!(!r.is_error, "{}", r.text);
@@ -432,6 +433,7 @@ fn route_options_reads_and_writes_route_settings() {
     assert_eq!(e.route_settings.arc_radius, Some(ticad_model::mm_f64(1.0)));
     assert!(!e.route_settings.shove_vias);
     assert!(!e.route_settings.loop_removal);
+    assert!(!e.route_settings.neck_down);
     assert_eq!(e.route_settings.optimiser_effort, ticad_engine::OptimiserEffort::High);
 
     // Resetting width, via, and arc_radius back to rule/auto.

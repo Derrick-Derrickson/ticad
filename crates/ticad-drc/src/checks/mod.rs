@@ -12,6 +12,7 @@ pub mod legacy;
 pub mod library;
 pub mod outline;
 pub mod parity;
+pub mod paste;
 pub mod pour;
 pub mod routing_layers;
 pub mod silk;
@@ -39,6 +40,7 @@ pub fn register(reg: &mut Registry) {
     library::register(reg);
     outline::register(reg);
     parity::register(reg);
+    paste::register(reg);
     pour::register(reg);
     routing_layers::register(reg);
     silk::register(reg);

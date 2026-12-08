@@ -23,6 +23,7 @@ pub struct Resolver {
     has_parallel: bool,
     has_routing_layers: bool,
     has_via_in_pad: bool,
+    has_via_in_pad_fill: bool,
     pub(crate) areas: AreaCache,
     pairs: PairTable,
     xnets: XNets,
@@ -33,6 +34,34 @@ pub struct Resolver {
 pub enum ViaInPadPolicy {
     Allow,
     Forbid,
+}
+
+/// Fabrication fill/cap treatment applied to a via placed inside an SMD pad.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ViaInPadFill {
+    /// IPC-4761 Type V: filled on both sides, not capped (`(filling yes) (capping no)`).
+    #[default]
+    Filled,
+    /// IPC-4761 Type VII: filled and capped on both sides (`(filling yes) (capping yes)`).
+    Capped,
+}
+
+impl ViaInPadFill {
+    /// KiCad-native [`padstack::Protection`] corresponding to this fill/cap treatment.
+    pub fn protection(self) -> padstack::Protection {
+        match self {
+            Self::Filled => padstack::IpcType::V.protection(),
+            Self::Capped => padstack::IpcType::VII.protection(),
+        }
+    }
+
+    /// Lowercase label for reports and diagnostics.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Filled => "filled",
+            Self::Capped => "capped",
+        }
+    }
 }
 
 /// The rule subject of a copper item.
@@ -60,12 +89,14 @@ impl Resolver {
         let has_parallel = custom.iter().any(|r| r.kind == RuleKind::ParallelLength);
         let has_routing_layers = custom.iter().any(|r| r.enabled && (is_routing_layers_rule(r) || is_disallow_track_rule(r)));
         let has_via_in_pad = custom.iter().any(|r| r.enabled && is_vip_rule(r));
+        let has_via_in_pad_fill = custom.iter().any(|r| r.enabled && parse_vip_fill_rule(r).is_some());
         Resolver {
             custom,
             has_custom_clearance,
             has_parallel,
             has_routing_layers,
             has_via_in_pad,
+            has_via_in_pad_fill,
             areas: Default::default(),
             pairs: PairTable::from_board(b),
             xnets: XNets::default(),
@@ -101,6 +132,7 @@ impl Resolver {
             res.has_parallel = filtered.iter().any(|r| r.enabled && r.kind == RuleKind::ParallelLength);
             res.has_routing_layers = filtered.iter().any(|r| r.enabled && (is_routing_layers_rule(r) || is_disallow_track_rule(r)));
             res.has_via_in_pad = filtered.iter().any(|r| r.enabled && is_vip_rule(r));
+            res.has_via_in_pad_fill = filtered.iter().any(|r| r.enabled && parse_vip_fill_rule(r).is_some());
             res.custom = std::sync::Arc::new(filtered);
         }
         res
@@ -249,6 +281,53 @@ impl Resolver {
             };
             (effective, label, sev)
         })
+    }
+
+    /// Evaluates `via_in_pad` / `vias_under_smd` fill/cap choice (`filled` or `capped`) for
+    /// `via_subj` inside `pad_subj` on `layer`. Returns `None` when no matching rule specifies one.
+    pub fn via_in_pad_fill(
+        &self,
+        b: &Board,
+        via_subj: Subject<'_>,
+        pad_subj: Subject<'_>,
+        layer: LayerId,
+    ) -> Option<ViaInPadFill> {
+        if !self.has_via_in_pad_fill {
+            return None;
+        }
+        let via_ctx = Ctx {
+            b,
+            a: via_subj,
+            bb: Some(pad_subj),
+            layer: Some(layer),
+            cache: Some(&self.areas),
+            maybe: None,
+        };
+        let pad_ctx = Ctx {
+            b,
+            a: pad_subj,
+            bb: Some(via_subj),
+            layer: Some(layer),
+            cache: Some(&self.areas),
+            maybe: None,
+        };
+
+        let mut resolved: Option<ViaInPadFill> = None;
+        for r in self.custom.iter() {
+            if !r.enabled || r.severity == Severity::Ignore || !layer_sel_covers(r, layer, b) {
+                continue;
+            }
+            let Some(fill) = parse_vip_fill_rule(r) else {
+                continue;
+            };
+            if let Some(cond) = &r.condition
+                && !(via_ctx.matches(cond) || pad_ctx.matches(cond))
+            {
+                continue;
+            }
+            resolved = Some(fill);
+        }
+        resolved
     }
 
     /// Highest-priority matching `(threshold_length, parallel_clearance, rule_name)` for `(a, c)` on `layer`.
@@ -1274,6 +1353,23 @@ fn parse_vip_policy(r: &Rule) -> Option<ViaInPadPolicy> {
             } else {
                 Some(ViaInPadPolicy::Forbid)
             }
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn parse_vip_fill(choice: &str) -> Option<ViaInPadFill> {
+    match choice.trim().to_ascii_lowercase().as_str() {
+        "filled" => Some(ViaInPadFill::Filled),
+        "capped" => Some(ViaInPadFill::Capped),
+        _ => None,
+    }
+}
+
+fn parse_vip_fill_rule(r: &Rule) -> Option<ViaInPadFill> {
+    match &r.kind {
+        RuleKind::Other(k) if k == "via_in_pad" || k == "vias_under_smd" => {
+            r.choices.iter().filter_map(|c| parse_vip_fill(c)).next_back()
         }
         _ => None,
     }

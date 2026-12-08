@@ -7,6 +7,7 @@
 //! minimum hole [drill_out_of_range], hole-to-hole [hole_to_hole], unconnected
 //! [unconnected_items].
 
+pub mod batch;
 pub mod check;
 pub mod checks;
 pub mod config;
@@ -16,11 +17,12 @@ pub use checks::silk;
 pub mod violation;
 pub mod waiver;
 
+pub use batch::{parse_report_mode, ReportMode};
 pub use checks::clearance::{
     copper_clearance, copper_clearance_gpu, copper_clearance_gpu_caps, copper_clearance_in,
     copper_clearance_with_tile,
 };
-pub use checks::holes::{hole_to_hole, holes};
+pub use checks::holes::{hole_to_hole, hole_to_hole_in, holes};
 pub use checks::pour::starved_thermals;
 pub use config::{DrcConfig, DrcMode, EnableState};
 pub use violation::{describe, fmt_mm_readout, item_uuid, Severity, Violation, ViolationKey, ViolationState};
@@ -150,7 +152,7 @@ pub fn board_outline_poly(b: &Board) -> Option<Vec<P>> {
     board_bodies(b).into_iter().next().map(|body| body.outer)
 }
 
-pub use checks::edge::{edge_clearance, edge_prims};
+pub use checks::edge::{edge_clearance, edge_clearance_in, edge_prims};
 
 pub fn sizes(b: &Board) -> Vec<Violation> {
     let idx = CopperIndex::build(b);
@@ -165,24 +167,35 @@ pub fn sizes_with_index(b: &Board, idx: &CopperIndex) -> Vec<Violation> {
 
 /// Runs enabled per-item size, annular ring, drill size, and aspect ratio checks for `mode`.
 pub fn sizes_with_index_for_mode(b: &Board, idx: &CopperIndex, mode: DrcMode) -> Vec<Violation> {
+    sizes_with_index_for_mode_in(b, idx, mode, &NoCtx).expect("no cancellation")
+}
+
+/// Runs enabled per-item size, annular ring, drill size, and aspect ratio checks for `mode`
+/// through `ctx`.
+pub fn sizes_with_index_for_mode_in(
+    b: &Board,
+    idx: &CopperIndex,
+    mode: DrcMode,
+    ctx: &dyn TaskCtx,
+) -> Result<Vec<Violation>, Cancelled> {
     let cfg = DrcConfig::from_board(b);
     let mut v = Vec::new();
     if cfg.is_enabled("track_width", mode) {
-        v.extend(checks::width::track_width_in(b, &NoCtx).expect("no cancellation"));
+        v.extend(checks::width::track_width_in(b, ctx)?);
     }
     if cfg.is_enabled("sizes", mode) {
-        v.extend(sizes_in(b, &NoCtx).expect("no cancellation"));
+        v.extend(sizes_in(b, ctx)?);
     }
     if cfg.is_enabled("annular_width", mode) {
-        v.extend(checks::drill::annular_ring_in(b, idx, &NoCtx).expect("no cancellation"));
+        v.extend(checks::drill::annular_ring_in(b, idx, ctx)?);
     }
     if cfg.is_enabled("drill_out_of_range", mode) {
-        v.extend(checks::drill::drill_size_in(b, &NoCtx).expect("no cancellation"));
+        v.extend(checks::drill::drill_size_in(b, ctx)?);
     }
     if cfg.is_enabled("aspect_ratio", mode) {
-        v.extend(checks::drill::aspect_ratio_in(b, &NoCtx).expect("no cancellation"));
+        v.extend(checks::drill::aspect_ratio_in(b, ctx)?);
     }
-    v
+    Ok(v)
 }
 
 pub(crate) fn sizes_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {

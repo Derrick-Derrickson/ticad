@@ -252,6 +252,16 @@ impl Footprint {
             None => self.fields.push(Field::user(name, text)),
         }
     }
+    /// Remove a user property by name (case-insensitive); returns `true` if one was removed.
+    pub fn remove_prop(&mut self, name: &str) -> bool {
+        let len = self.fields.len();
+        self.fields.retain(|f| {
+            f.is_fixed()
+                || crate::component::is_record_name(&f.name)
+                || !f.name.eq_ignore_ascii_case(name)
+        });
+        self.fields.len() != len
+    }
     /// The persistent unique-identifier path to this footprint's schematic symbol (KiCad's `(path ...)`).
     pub fn symbol_path(&self) -> &str {
         &self.symbol_path

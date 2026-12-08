@@ -39,9 +39,10 @@ class CiWiring(unittest.TestCase):
     def test_gate_ci_report_is_uploaded(self):
         wf = workflow()
         on = wf.get("on", wf.get(True))
-        for ev in ("push", "pull_request"):
-            self.assertIn(ev, on)
-            cfg = on[ev] or {}
+        # CI runs by hand (stage gates); the same checks run locally before every push.
+        self.assertIn("workflow_dispatch", on)
+        for ev, cfg in on.items():
+            cfg = cfg or {}
             self.assertNotIn("paths", cfg, "a path filter could skip the gate")
             self.assertNotIn("paths-ignore", cfg)
         job = wf["jobs"]["stage-gate"]
@@ -112,7 +113,7 @@ class CiWiring(unittest.TestCase):
             self.assertIn(f"scripts/parity-checks.sh {k}", text)
 
     def test_scale_jobs_present_in_workflows(self):
-        # Identity job: every push and pull request, hosted runner, no timing, never waits.
+        # Identity job: hosted runner, no timing, never waits (run by hand at stage gates).
         jobs = workflow()["jobs"]
         ident = [j for j in jobs.values()
                  if any("--identity-only" in s.get("run", "") for s in j.get("steps", []))]
@@ -125,14 +126,14 @@ class CiWiring(unittest.TestCase):
         self.assertNotIn("--min-speedup", ident_run)
         self.assertNotIn("self-hosted", str(ident[0].get("runs-on")))
 
-        # Scaling workflow: main and on request only, on the performance machine.
+        # Scaling workflow: on request only, on the performance machine.
         scale_text = (ROOT / ".github/workflows/scale.yml").read_text()
         scale = yaml.safe_load(scale_text)
         on = scale.get("on", scale.get(True))
         self.assertIn("workflow_dispatch", on)
-        self.assertEqual(on["push"]["branches"], ["main"])
         self.assertNotIn("pull_request", on)
-        self.assertNotIn("paths", on["push"])
+        for cfg in on.values():
+            self.assertNotIn("paths", cfg or {})
         job = scale["jobs"]["scaling"]
         self.assertIn("self-hosted", job["runs-on"])
         self.assertFalse(job.get("continue-on-error", False), "the scaling bound is enforced (T1.149)")

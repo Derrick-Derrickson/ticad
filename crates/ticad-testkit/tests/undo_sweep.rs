@@ -203,6 +203,8 @@ const CASES: &[Case] = &[
     Case { id: "zone.cutout", setup: &["zone.add {N0} F.Cu 10,10 25,25 name=zc1"], line: "zone.cutout zc1 F.Cu 14,14 20,14 20,20 14,20", setup_may_refuse: true },
     Case { id: "zone.duplicate", setup: &[], line: "zone.duplicate F.Cu zone={Z0}", setup_may_refuse: true },
     Case { id: "zone.merge", setup: &["zone.add {N0} F.Cu 10,10 20,20 name=zm1", "zone.add {N0} F.Cu 15,15 25,25 name=zm2"], line: "zone.merge zm1 zm2", setup_may_refuse: true },
+    Case { id: "zone.reorder", setup: &["zone.add {N0} F.Cu 10,10 20,20 name=zr1 priority=1", "zone.add {N0} F.Cu 15,15 25,25 name=zr2 priority=0"], line: "zone.reorder zr2 up", setup_may_refuse: true },
+    Case { id: "zone.set_priority", setup: &["zone.add {N0} F.Cu 10,10 20,20 name=zp1"], line: "zone.set_priority zp1 3", setup_may_refuse: true },
     Case { id: "stack.load_template", setup: &["stack.save_template {DIR}/stack.toml", "stack.fit_thickness 2.0mm"], line: "stack.load_template {DIR}/stack.toml", setup_may_refuse: false },
     Case { id: "stack.remove_layer", setup: &["stack.insert_layer In3.Cu copper 0.035mm 2"], line: "stack.remove_layer In3.Cu", setup_may_refuse: false },
     Case { id: "stack.set_material", setup: &[], line: "stack.set_material \"dielectric 1\" \"Generic FR-4\" {MATERIALS}", setup_may_refuse: false },
@@ -210,7 +212,9 @@ const CASES: &[Case] = &[
     Case { id: "variant.select", setup: &[VARIANT], line: "variant.select Production", setup_may_refuse: false },
     Case { id: "variant.set", setup: &[VARIANT, "variant.select Production"], line: "variant.set {R0} fitted=no", setup_may_refuse: false },
     Case { id: "via.fence", setup: &[], line: "via.fence {T0} {N1} offset=1.5 pitch=2.5", setup_may_refuse: false },
+    Case { id: "via.place", setup: &[], line: "via.place 120,100", setup_may_refuse: false },
     Case { id: "plane.split", setup: &[], line: "plane.split B.Cu 0.5mm {G0} {N0}", setup_may_refuse: false },
+    Case { id: "thieving.add", setup: &[], line: "thieving.add board F.Cu dots 0.6mm 2.0mm 0.4mm", setup_may_refuse: false },
     Case { id: "setup.import", setup: &["board.save {DIR}/import_src.kicad_pcb", "setup.sizes add track 0.77mm"], line: "setup.import {DIR}/import_src.kicad_pcb defaults", setup_may_refuse: false },
     Case { id: "macro.play", setup: &[], line: "macro.play {MACRO}", setup_may_refuse: false },
 ];

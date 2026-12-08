@@ -21,20 +21,7 @@ impl fmt::Display for ChangeId {
     }
 }
 
-/// Options controlling how `plan_update` compares a netlist against a board snapshot.
-#[derive(Debug, Clone, Default)]
-pub struct PlanOptions {
-    /// Extra footprint library folders (`.pretty` directories, or folders containing them / `.kicad_mod` files).
-    pub libs: Vec<PathBuf>,
-    /// Path to the board file (used to resolve project/board-relative footprint libraries).
-    pub board_path: Option<PathBuf>,
-    /// Which netlist fields to carry onto footprints.
-    pub fields: ticad_fab::outputs::Fields,
-    /// Plan removal of board footprints absent from the netlist (non-board-only).
-    pub remove_extra: bool,
-    /// Plan replacement of footprints whose library ID differs from the netlist.
-    pub replace_footprints: bool,
-}
+pub use crate::eco::options::{MatchBy, PlanOptions};
 
 /// Typed engineering change in an [`Eco`].
 #[derive(Debug, Clone, PartialEq)]
@@ -72,6 +59,25 @@ pub enum ChangeKind {
         name: String,
         old_value: Option<String>,
         new_value: String,
+    },
+    RemoveField {
+        uuid: String,
+        reference: String,
+        name: String,
+        old_value: String,
+    },
+    TransferGroup {
+        footprint_uuid: String,
+        reference: String,
+        group_name: String,
+    },
+    ApplyDesignBlockLayout {
+        uuid: String,
+        reference: String,
+        block_name: String,
+        pos: Point,
+        angle: f64,
+        layer: Option<LayerId>,
     },
     LinkSymbolPath {
         uuid: String,
@@ -152,6 +158,19 @@ impl Change {
                 let old = old_value.as_deref().unwrap_or("");
                 format!("change field {reference}.{name}: \"{old}\" -> \"{new_value}\"")
             }
+            ChangeKind::RemoveField { reference, name, old_value, .. } => {
+                format!("remove field {reference}.{name} (was \"{old_value}\")")
+            }
+            ChangeKind::TransferGroup { reference, group_name, .. } => {
+                format!("add {reference} to group \"{group_name}\"")
+            }
+            ChangeKind::ApplyDesignBlockLayout { reference, block_name, pos, angle, .. } => {
+                format!(
+                    "apply design block \"{block_name}\" layout to {reference} at ({:.2}, {:.2}) angle {angle:.1}",
+                    pos.x as f64 / 1_000_000.0,
+                    pos.y as f64 / 1_000_000.0,
+                )
+            }
             ChangeKind::LinkSymbolPath { reference, symbol_path, .. } => {
                 format!("link symbol path {reference} -> {symbol_path}")
             }
@@ -220,23 +239,75 @@ pub struct Eco {
     pub extra: Vec<String>,
     pub source_text: String,
     pub source_path: Option<PathBuf>,
+    pub override_locks: bool,
 }
 
 impl Eco {
     /// Include or exclude a change by its stable ID. Returns `true` if the ID was found.
+    /// Excluding a change also excludes changes that depend on it.
     pub fn set_included(&mut self, id: &ChangeId, included: bool) -> bool {
         if let Some(c) = self.changes.iter_mut().find(|c| &c.id == id) {
             c.included = included;
+            if !included {
+                self.propagate_exclusions();
+            }
             true
         } else {
             false
         }
     }
 
-    /// Exclude all changes whose ID string is in `ids`.
+    /// Exclude all changes whose ID string is in `ids`, along with any dependent changes.
     pub fn exclude(&mut self, ids: &[&str]) {
         for c in &mut self.changes {
             if ids.iter().any(|id| *id == c.id.0) {
+                c.included = false;
+            }
+        }
+        self.propagate_exclusions();
+    }
+
+    fn propagate_exclusions(&mut self) {
+        let mut excluded_add_uuids: BTreeSet<String> = BTreeSet::new();
+        let mut excluded_replace_uuids: BTreeSet<String> = BTreeSet::new();
+        let mut excluded_new_netclasses: BTreeSet<String> = BTreeSet::new();
+        for c in &self.changes {
+            if c.included {
+                continue;
+            }
+            match &c.kind {
+                ChangeKind::AddFootprint { footprint, .. } => {
+                    excluded_add_uuids.insert(footprint.uuid.clone());
+                }
+                ChangeKind::ReplaceFootprint { uuid, .. } => {
+                    excluded_replace_uuids.insert(uuid.clone());
+                }
+                ChangeKind::ImportNetClass { name, old: None, new: Some(_), .. } => {
+                    excluded_new_netclasses.insert(name.clone());
+                }
+                _ => {}
+            }
+        }
+        for c in &mut self.changes {
+            if !c.included {
+                continue;
+            }
+            let dep_excluded = match &c.kind {
+                ChangeKind::ChangeReference { uuid, .. }
+                | ChangeKind::ChangeValue { uuid, .. }
+                | ChangeKind::ChangeField { uuid, .. }
+                | ChangeKind::RemoveField { uuid, .. }
+                | ChangeKind::LinkSymbolPath { uuid, .. } => excluded_add_uuids.contains(uuid),
+                ChangeKind::ChangeNet { uuid, .. }
+                | ChangeKind::ChangePinInfo { uuid, .. }
+                | ChangeKind::ApplyDesignBlockLayout { uuid, .. } => {
+                    excluded_add_uuids.contains(uuid) || excluded_replace_uuids.contains(uuid)
+                }
+                ChangeKind::TransferGroup { footprint_uuid, .. } => excluded_add_uuids.contains(footprint_uuid),
+                ChangeKind::ChangeNetClass { new_class, .. } => excluded_new_netclasses.contains(new_class),
+                _ => false,
+            };
+            if dep_excluded {
                 c.included = false;
             }
         }
@@ -305,9 +376,11 @@ impl Eco {
             }
         }
 
+        let mut added_fps_map: BTreeMap<String, usize> = BTreeMap::new();
         for c in self.changes.iter().filter(|c| c.included) {
             match &c.kind {
                 ChangeKind::AddFootprint { footprint, .. } => {
+                    added_fps_map.insert(footprint.uuid.clone(), group.len());
                     group.push(Op::Add(Item::Footprint((**footprint).clone())));
                 }
                 ChangeKind::RemoveFootprint { uuid, .. } => {
@@ -315,6 +388,7 @@ impl Eco {
                 }
                 ChangeKind::ReplaceFootprint { uuid, footprint, .. } => {
                     group.push(Op::Remove(ItemRef::new(ItemKind::Footprint, uuid.clone())));
+                    added_fps_map.insert(uuid.clone(), group.len());
                     group.push(Op::Add(Item::Footprint((**footprint).clone())));
                 }
                 ChangeKind::ChangeReference { uuid, new_ref, .. } if !skip_uuids.contains(uuid) => {
@@ -332,9 +406,31 @@ impl Eco {
                         fp.set_prop(name, new_value);
                     }
                 }
+                ChangeKind::RemoveField { uuid, name, .. } if !skip_uuids.contains(uuid) => {
+                    if let Some(fp) = edit_fp(&board, &mut fp_edits, uuid) {
+                        fp.remove_prop(name);
+                    }
+                }
                 ChangeKind::LinkSymbolPath { uuid, symbol_path, .. } if !skip_uuids.contains(uuid) => {
                     if let Some(fp) = edit_fp(&board, &mut fp_edits, uuid) {
                         fp.set_symbol_path(symbol_path);
+                    }
+                }
+                ChangeKind::ApplyDesignBlockLayout { uuid, pos, angle, layer, .. }
+                    if !skip_uuids.contains(uuid) =>
+                {
+                    if let Some(&idx) = added_fps_map.get(uuid)
+                        && let Some(Op::Add(Item::Footprint(fp))) = group.get_mut(idx)
+                    {
+                        ticad_core::ops::place_footprint_in_place(fp, *pos, *angle);
+                        if let Some(l) = layer {
+                            fp.layer = *l;
+                        }
+                    } else if let Some(fp) = edit_fp(&board, &mut fp_edits, uuid) {
+                        ticad_core::ops::place_footprint_in_place(fp, *pos, *angle);
+                        if let Some(l) = layer {
+                            fp.layer = *l;
+                        }
                     }
                 }
                 _ => {}
@@ -345,14 +441,64 @@ impl Eco {
             group.push(Op::Replace(Item::Footprint(fp)));
         }
 
-        // Pad pin-info and pad-net ops use the footprint's post-rename reference if renamed.
+        // Transfer schematic groups into board groups.
+        let mut group_edits: BTreeMap<String, ticad_model::group::Group> = BTreeMap::new();
+        let mut new_groups: BTreeMap<String, ticad_model::group::Group> = BTreeMap::new();
+        for c in self.changes.iter().filter(|c| c.included) {
+            if let ChangeKind::TransferGroup { footprint_uuid, group_name, .. } = &c.kind
+                && !skip_uuids.contains(footprint_uuid)
+            {
+                // Remove from any other existing group first to preserve the forest invariant.
+                for g in board.groups.iter() {
+                    if g.name != *group_name && g.members.contains(footprint_uuid) {
+                        let ge = group_edits.entry(g.uuid.clone()).or_insert_with(|| g.clone());
+                        ge.members.retain(|m| m != footprint_uuid);
+                    }
+                }
+                if let Some(existing) = board.groups.iter().find(|g| g.name == *group_name) {
+                    let ge = group_edits
+                        .entry(existing.uuid.clone())
+                        .or_insert_with(|| existing.clone());
+                    if !ge.members.contains(footprint_uuid) {
+                        ge.members.push(footprint_uuid.clone());
+                    }
+                } else {
+                    let ng = new_groups.entry(group_name.clone()).or_insert_with(|| {
+                        ticad_model::group::Group {
+                            name: group_name.clone(),
+                            uuid: ticad_core::new_uuid(),
+                            members: Vec::new(),
+                        }
+                    });
+                    if !ng.members.contains(footprint_uuid) {
+                        ng.members.push(footprint_uuid.clone());
+                    }
+                }
+            }
+        }
+        for g in group_edits.into_values() {
+            group.push(Op::Replace(Item::Group(g)));
+        }
+        for g in new_groups.into_values() {
+            group.push(Op::Add(Item::Group(g)));
+        }
+
+        // Pad pin-info and pad-net ops use the footprint's post-rename reference if renamed,
+        // or the board's current reference if ChangeReference was excluded.
+        let board_ref = |uuid: &str| -> Option<String> {
+            board.footprints.iter().find(|f| f.uuid == uuid).map(|f| f.reference.clone())
+        };
         let mut net_ops: Vec<Op> = Vec::new();
         for c in self.changes.iter().filter(|c| c.included) {
             match &c.kind {
                 ChangeKind::ChangePinInfo { uuid, reference, pad_index, function, pin_type, .. }
                     if !skip_uuids.contains(uuid) =>
                 {
-                    let eff_ref = renamed_refs.get(uuid).unwrap_or(reference).clone();
+                    let eff_ref = renamed_refs
+                        .get(uuid)
+                        .cloned()
+                        .or_else(|| board_ref(uuid))
+                        .unwrap_or_else(|| reference.clone());
                     net_ops.push(Op::SetPadPinAt {
                         reference: eff_ref,
                         index: *pad_index,
@@ -361,7 +507,11 @@ impl Eco {
                     });
                 }
                 ChangeKind::ChangeNet { uuid, reference, pad, new_net, .. } if !skip_uuids.contains(uuid) => {
-                    let eff_ref = renamed_refs.get(uuid).unwrap_or(reference).clone();
+                    let eff_ref = renamed_refs
+                        .get(uuid)
+                        .cloned()
+                        .or_else(|| board_ref(uuid))
+                        .unwrap_or_else(|| reference.clone());
                     net_ops.push(Op::SetPadNet {
                         reference: eff_ref,
                         pad: pad.clone(),
@@ -432,7 +582,11 @@ impl Eco {
         }
 
         let touched = !group.is_empty();
-        engine.apply_with_lock_override(group)?;
+        if self.override_locks {
+            engine.apply_with_lock_override(group)?;
+        } else {
+            engine.apply(group)?;
+        }
         if touched {
             engine.scene = None;
             engine.route = None;
@@ -748,12 +902,14 @@ pub fn plan_update(snapshot: &Snapshot, nl: &Netlist, options: &PlanOptions) -> 
     let mut matched_fp: Vec<Option<usize>> = vec![None; nl.comps.len()];
     let mut used_fp: BTreeSet<usize> = BTreeSet::new();
 
-    for (ci, c) in nl.comps.iter().enumerate() {
-        if !c.symbol_path.is_empty()
-            && let Some(&fi) = by_path.get(c.symbol_path.as_str())
-            && used_fp.insert(fi)
-        {
-            matched_fp[ci] = Some(fi);
+    if options.match_by == MatchBy::PersistentId {
+        for (ci, c) in nl.comps.iter().enumerate() {
+            if !c.symbol_path.is_empty()
+                && let Some(&fi) = by_path.get(c.symbol_path.as_str())
+                && used_fp.insert(fi)
+            {
+                matched_fp[ci] = Some(fi);
+            }
         }
     }
     for (ci, c) in nl.comps.iter().enumerate() {
@@ -815,10 +971,12 @@ pub fn plan_update(snapshot: &Snapshot, nl: &Netlist, options: &PlanOptions) -> 
     let not_added_count = missing.len().saturating_sub(added_fps.len());
 
     let mut added_uuids: BTreeSet<String> = BTreeSet::new();
+    let mut added_by_ref: BTreeMap<String, String> = BTreeMap::new();
     if !added_fps.is_empty() {
         arrange_positions(b, &mut added_fps);
         for fp in added_fps {
             added_uuids.insert(fp.uuid.clone());
+            added_by_ref.insert(fp.reference.clone(), fp.uuid.clone());
             changes.push(Change {
                 id: ChangeId(format!("add:{}", fp.reference)),
                 kind: ChangeKind::AddFootprint {
@@ -836,6 +994,7 @@ pub fn plan_update(snapshot: &Snapshot, nl: &Netlist, options: &PlanOptions) -> 
     for (ci, c) in nl.comps.iter().enumerate() {
         let Some(fi) = matched_fp[ci] else { continue };
         let f = &b.footprints[fi];
+        let is_locked = ticad_core::lock::is_locked(b, &f.uuid);
 
         if f.reference != c.reference {
             changes.push(Change {
@@ -863,6 +1022,7 @@ pub fn plan_update(snapshot: &Snapshot, nl: &Netlist, options: &PlanOptions) -> 
 
         if !lib_id_matches(&f.lib_id, &c.footprint) {
             if options.replace_footprints
+                && (options.override_locks || !is_locked)
                 && let Ok(m) = load_lib(&c.footprint)
                 && let Ok(mut new_fp) = parse_lib_footprint(b, &m, c, &options.fields)
             {
@@ -898,30 +1058,112 @@ pub fn plan_update(snapshot: &Snapshot, nl: &Netlist, options: &PlanOptions) -> 
             });
         }
 
-        for (k, v) in &c.props {
-            if options.fields.carries(k) && f.prop(k) != Some(v.as_str()) {
+        if options.update_fields {
+            for (k, v) in &c.props {
+                if options.fields.carries(k) && f.prop(k) != Some(v.as_str()) {
+                    changes.push(Change {
+                        id: ChangeId(format!("field:{}:{k}", f.uuid)),
+                        kind: ChangeKind::ChangeField {
+                            uuid: f.uuid.clone(),
+                            reference: c.reference.clone(),
+                            name: k.clone(),
+                            old_value: f.prop(k).map(str::to_owned),
+                            new_value: v.clone(),
+                        },
+                        included: true,
+                    });
+                }
+            }
+        }
+
+        if options.remove_extra_fields {
+            for uf in f.user_fields() {
+                if options.fields.carries(&uf.name)
+                    && !c.props.iter().any(|(k, _)| k.eq_ignore_ascii_case(&uf.name))
+                {
+                    changes.push(Change {
+                        id: ChangeId(format!("rm_field:{}:{}", f.uuid, uf.name)),
+                        kind: ChangeKind::RemoveField {
+                            uuid: f.uuid.clone(),
+                            reference: c.reference.clone(),
+                            name: uf.name.clone(),
+                            old_value: uf.text.clone(),
+                        },
+                        included: true,
+                    });
+                }
+            }
+        }
+    }
+
+    // Transfer schematic groups and apply design block layouts when enabled.
+    for (ci, c) in nl.comps.iter().enumerate() {
+        let (fp_uuid, fp_key, existing_fp) = if let Some(fi) = matched_fp[ci] {
+            let f = &b.footprints[fi];
+            (f.uuid.clone(), f.uuid.clone(), Some(f))
+        } else if let Some(uuid) = added_by_ref.get(&c.reference) {
+            (uuid.clone(), c.reference.clone(), None)
+        } else {
+            continue;
+        };
+
+        if options.transfer_groups
+            && let Some(group_name) = &c.group
+        {
+            let already_in_group = b
+                .groups
+                .iter()
+                .any(|g| g.name == *group_name && g.members.contains(&fp_uuid));
+            if !already_in_group {
                 changes.push(Change {
-                    id: ChangeId(format!("field:{}:{k}", f.uuid)),
-                    kind: ChangeKind::ChangeField {
-                        uuid: f.uuid.clone(),
+                    id: ChangeId(format!("group:{fp_key}:{group_name}")),
+                    kind: ChangeKind::TransferGroup {
+                        footprint_uuid: fp_uuid.clone(),
                         reference: c.reference.clone(),
-                        name: k.clone(),
-                        old_value: f.prop(k).map(str::to_owned),
-                        new_value: v.clone(),
+                        group_name: group_name.clone(),
                     },
                     included: true,
                 });
             }
         }
+
+        if options.apply_design_blocks
+            && let Some(blk) = nl.design_blocks.get(&c.reference)
+        {
+            let is_locked = existing_fp.is_some_and(|f| ticad_core::lock::is_locked(b, &f.uuid));
+            if options.override_locks || !is_locked {
+                let differs = existing_fp.is_none_or(|f| {
+                    f.pos != blk.pos
+                        || (f.angle - blk.angle).abs() > 1e-6
+                        || blk.layer.is_some_and(|l| l != f.layer)
+                });
+                if differs {
+                    changes.push(Change {
+                        id: ChangeId(format!("block:{fp_key}:{}", blk.block_name)),
+                        kind: ChangeKind::ApplyDesignBlockLayout {
+                            uuid: fp_uuid,
+                            reference: c.reference.clone(),
+                            block_name: blk.block_name.clone(),
+                            pos: blk.pos,
+                            angle: blk.angle,
+                            layer: blk.layer,
+                        },
+                        included: true,
+                    });
+                }
+            }
+        }
     }
 
     // Extra footprints on the board not in the netlist.
+    // Board-only footprints (REQ_BRD_201) are never proposed for removal.
     let mut extra: Vec<String> = Vec::new();
     for (fi, f) in b.footprints.iter().enumerate() {
         if used_fp.contains(&fi) || f.is_board_only() || f.reference.starts_with('#') || f.reference.is_empty() {
             continue;
         }
-        if options.remove_extra {
+        let is_locked = ticad_core::lock::is_locked(b, &f.uuid);
+        if options.remove_extra && (options.override_locks || !is_locked) {
             changes.push(Change {
                 id: ChangeId(format!("rm:{}", f.uuid)),
                 kind: ChangeKind::RemoveFootprint {
@@ -1170,5 +1412,6 @@ pub fn plan_update(snapshot: &Snapshot, nl: &Netlist, options: &PlanOptions) -> 
         extra,
         source_text: nl.source_text.clone(),
         source_path: None,
+        override_locks: options.override_locks,
     })
 }
