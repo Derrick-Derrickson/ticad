@@ -460,6 +460,37 @@ fn net_groups_of(b: &Board, net: NetId) -> impl Iterator<Item = &ticad_model::ne
     })
 }
 
+fn item_uuid(b: &Board, item: ItemRef) -> Option<&str> {
+    match item {
+        ItemRef::Track(i) => b.tracks.nth(i as usize).map(|t| t.uuid.as_str()),
+        ItemRef::Via(i) => b.vias.nth(i as usize).map(|v| v.uuid.as_str()),
+        ItemRef::Pad { fp, pad } => b.footprints.nth(fp as usize).and_then(|f| f.pads.get(pad as usize)).map(|p| p.uuid.as_str()),
+        ItemRef::ZoneFill { zone, .. } => b.zones.nth(zone as usize).map(|z| z.uuid.as_str()),
+        ItemRef::Graphic(i) => b.graphics.nth(i as usize).map(|g| g.uuid.as_str()),
+        ItemRef::FpGraphic { fp, idx } => b.footprints.nth(fp as usize).and_then(|f| f.graphics.get(idx as usize)).map(|g| g.uuid.as_str()),
+        ItemRef::Text(i) => b.texts.nth(i as usize).map(|t| t.uuid.as_str()),
+        ItemRef::Barcode(i) => b.barcodes.nth(i as usize).map(|bc| bc.uuid.as_str()),
+        ItemRef::FpBarcode { fp, idx } => b.footprints.nth(fp as usize).and_then(|f| f.barcodes.get(idx as usize)).map(|bc| bc.uuid.as_str()),
+    }
+}
+
+fn item_in_matching_group(b: &Board, item: ItemRef, pat: &str) -> bool {
+    let Some(mut cur_uuid) = item_uuid(b, item) else {
+        return false;
+    };
+    for _ in 0..b.groups.len() {
+        let Some(gi) = b.group_of_uuid(cur_uuid) else {
+            return false;
+        };
+        let g = &b.groups[gi];
+        if wild_eq(pat, &g.name) {
+            return true;
+        }
+        cur_uuid = g.uuid.as_str();
+    }
+    false
+}
+
 /// Does the condition target the net group `group`? True when it names the group with
 /// `A.inNetGroup(pattern)` or `A.NetGroup == pattern`, or when one side of an `&&` does. Such a
 /// rule is a group rule: `Resolver::group_limits` reads it.
@@ -777,7 +808,20 @@ impl Ctx<'_> {
                 Val::B(if name == "hasNetclass" { wild_eq(&arg(0), &c) } else { arg(0) == c })
             }
             "isPlated" => Val::B(matches!(s.item, ItemRef::Via(_)) || matches!(s.item, ItemRef::Pad { fp, pad } if b.footprints[fp as usize].pads[pad as usize].kind == PadKind::ThruHole)),
-            "memberOf" | "memberOfGroup" | "memberOfFootprint" => {
+            "memberOf" | "memberOfGroup" => {
+                let r = arg(0);
+                let in_fp = match s.item {
+                    ItemRef::Pad { fp, .. } | ItemRef::FpGraphic { fp, .. } => {
+                        wild_eq(&r, &b.footprints[fp as usize].reference)
+                    }
+                    _ => false,
+                };
+                if in_fp {
+                    return Val::B(true);
+                }
+                Val::B(!b.groups.is_empty() && item_in_matching_group(b, s.item, &r))
+            }
+            "memberOfFootprint" => {
                 let r = arg(0);
                 Val::B(match s.item {
                     ItemRef::Pad { fp, .. } | ItemRef::FpGraphic { fp, .. } => wild_eq(&r, &b.footprints[fp as usize].reference),

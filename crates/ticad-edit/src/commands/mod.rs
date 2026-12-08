@@ -61,6 +61,7 @@ pub mod stack;
 pub mod stack_symmetry;
 pub mod stack_template;
 pub mod stack_thickness;
+pub mod stitch;
 pub mod transform;
 pub mod ui;
 pub mod units;
@@ -169,6 +170,7 @@ pub(crate) fn build_registry_with_macro(
     route_layers::register(&mut reg).expect("route layers commands");
     route_mode::register(&mut reg).expect("route mode commands");
     fence::register(&mut reg).expect("via fence command");
+    stitch::register(&mut reg).expect("via stitch commands");
     query::register(&mut reg).expect("query family registers");
     group::register(&mut reg).expect("group command family");
     silk::register(&mut reg).expect("silk command family");
