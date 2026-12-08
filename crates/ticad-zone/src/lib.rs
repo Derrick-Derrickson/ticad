@@ -225,7 +225,7 @@ pub(crate) fn fill_selected_core(orig: &Board, selected: Option<&std::collection
         let mut order: Vec<usize> = (0..b.zones.len())
             .filter(|&i| b.zones[i].keepout.is_none() && selected.is_none_or(|s| s.contains(b.zones[i].uuid.as_str())))
             .collect();
-        order.sort_by_key(|&i| (std::cmp::Reverse(b.zones[i].priority), b.zones[i].uuid.as_str()));
+        order.sort_by_key(|&i| std::cmp::Reverse(b.zones[i].priority));
         (board_inset, order)
     })?;
     if order.is_empty() {

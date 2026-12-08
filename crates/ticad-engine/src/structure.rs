@@ -1404,7 +1404,7 @@ impl Engine {
             .filter(|z| z.keepout.is_none())
             .map(|z| (z.uuid.clone(), z.priority))
             .collect();
-        ordered.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        ordered.sort_by_key(|z| std::cmp::Reverse(z.1));
 
         let matches: Vec<String> = b
             .zones
@@ -1551,7 +1551,7 @@ impl Engine {
             return Ok("no zones".into());
         }
         let mut zones: Vec<&ticad_model::board::Zone> = b.zones.iter().collect();
-        zones.sort_by(|a, c| c.priority.cmp(&a.priority).then_with(|| a.uuid.cmp(&c.uuid)));
+        zones.sort_by_key(|z| std::cmp::Reverse(z.priority));
         let mut o = String::new();
         for z in zones {
             let layers: Vec<String> = z.layers.iter().map(|l| l.name()).collect();
