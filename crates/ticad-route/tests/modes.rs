@@ -62,6 +62,7 @@ fn make_fp(reference: &str, pos: Point, pads: Vec<Pad>) -> Footprint {
         overrides: Default::default(),
         sheet_path: String::new(),
         symbol_path: String::new(),
+        embed_orientation: None,
         uuid: format!("fp-{reference}"),
     }
 }
