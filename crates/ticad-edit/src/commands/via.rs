@@ -31,6 +31,15 @@ fn parse_layers(
     Ok(Some((from, to)))
 }
 
+fn strip_leading_net(s: &str) -> Option<&str> {
+    let prefix = s.get(..3)?;
+    if !prefix.eq_ignore_ascii_case("net") {
+        return None;
+    }
+    let after = &s[3..];
+    after.starts_with(char::is_whitespace).then(|| after.trim_start())
+}
+
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let units = r.units();
     let mut s = CommandSpec::new("via.place", "Place free via");
@@ -50,7 +59,8 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         ParamSpec::optional("layers", ParamType::Text, Value::Text(String::new()))
             .doc("Optional layer span 'FROM,TO' (e.g. 'F.Cu,B.Cu'); omit for through via."),
         ParamSpec::optional("net", ParamType::Text, Value::Text(String::new()))
-            .doc("Optional net name; omit to inherit the net of the highest-priority enclosing zone."),
+            .rest()
+            .doc("Optional net name (or 'net NET'); omit to inherit the net of the highest-priority enclosing zone."),
     ];
 
     r.register(
@@ -64,13 +74,17 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 let raw_layers = p.str("layers").unwrap_or("").trim();
                 let raw_net = p.str("net").unwrap_or("").trim();
 
-                // Support both `via.place X,Y net=NET` and positional `via.place X,Y net NET`.
-                let (layers_str, net_str) =
-                    if raw_layers.eq_ignore_ascii_case("net") && !raw_net.is_empty() {
-                        ("", raw_net)
-                    } else {
-                        (raw_layers, raw_net)
-                    };
+                // Support `via.place X,Y net=NET`, `via.place X,Y net NET`, and `via.place X,Y LAYERS net NET`.
+                let (layers_str, net_str) = if raw_layers.eq_ignore_ascii_case("net") {
+                    if raw_net.is_empty() {
+                        return Err(EngineError("expected net name after 'net'".into()));
+                    }
+                    ("", raw_net)
+                } else if let Some(rest) = strip_leading_net(raw_net) {
+                    (raw_layers, rest)
+                } else {
+                    (raw_layers, raw_net)
+                };
 
                 let snap = e.snapshot()?;
                 let layers = parse_layers(&snap.board, layers_str)?;
