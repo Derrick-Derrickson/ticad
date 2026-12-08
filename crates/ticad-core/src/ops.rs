@@ -1050,6 +1050,10 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
         "dimension.ext_offset" => length!(b.dim_defaults.ext_offset),
         p if p.starts_with("defaults.zone.") => apply_zone_default(b, p, value)?,
         p if p.starts_with("defaults.") => apply_tg_default(b, p, value)?,
+        "zones.auto_refill" => {
+            let Value::Bool(v) = value else { return Err(bad("expected a boolean")) };
+            Value::Bool(std::mem::replace(&mut b.auto_refill, v))
+        }
         "sheet.size" => {
             let Value::Str(s) = value else { return Err(bad("expected text")) };
             let next = ticad_model::sheet::Sheet::parse(&s).map_err(|e| bad(&e))?;
@@ -1089,6 +1093,7 @@ pub(crate) fn is_non_copper_setting(path: &str) -> bool {
             | "rules.pad_to_paste_ratio"
             | "rules.tent_vias_front"
             | "rules.tent_vias_back"
+            | "zones.auto_refill"
     )
 }
 

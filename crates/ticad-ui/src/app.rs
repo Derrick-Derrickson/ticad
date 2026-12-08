@@ -84,7 +84,7 @@ pub struct ShellState {
     pending_replies: Vec<Receiver<Reply>>,
     pub log: Vec<String>,
     pub(crate) remote: Vec<Remote>,
-    scene_cache: Option<(u64, Arc<GpuScene>)>,
+    scene_cache: Option<(u64, Arc<ticad_model::Board>, Arc<GpuScene>)>,
     pub editor: EditorState,
     pub overlays: crate::overlays::OverlayRegistry,
     pub fitted: bool,
@@ -561,7 +561,11 @@ impl ShellState {
         let latest = self.handle.latest();
         let prev_rev = self.snapshot.as_ref().map(|s| s.rev);
         let next_rev = latest.as_ref().map(|s| s.rev);
-        if prev_rev != next_rev || (self.snapshot.is_none() && latest.is_some()) {
+        let board_changed = match (&self.snapshot, &latest) {
+            (Some(a), Some(b)) => !Arc::ptr_eq(&a.board, &b.board),
+            _ => false,
+        };
+        if prev_rev != next_rev || board_changed || (self.snapshot.is_none() && latest.is_some()) {
             self.snapshot = latest;
             self.board_path = self.handle.path();
             if let Some(snap) = &self.snapshot {
@@ -613,14 +617,15 @@ impl ShellState {
 
     fn scene_for_draw(&mut self, gpu: &Gpu) -> Option<Arc<GpuScene>> {
         let snap = self.snapshot.as_ref()?;
-        if let Some((rev, scene)) = &self.scene_cache
+        if let Some((rev, board, scene)) = &self.scene_cache
             && *rev == snap.rev
+            && Arc::ptr_eq(board, &snap.board)
         {
             return Some(scene.clone());
         }
         let built = Scene::build(&snap.board, ticad_model::font::FontDb::system());
         let uploaded = Arc::new(gpu.upload(&built));
-        self.scene_cache = Some((snap.rev, uploaded.clone()));
+        self.scene_cache = Some((snap.rev, snap.board.clone(), uploaded.clone()));
         Some(uploaded)
     }
 }

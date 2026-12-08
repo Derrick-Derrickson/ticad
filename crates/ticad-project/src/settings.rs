@@ -93,6 +93,8 @@ pub struct Settings {
     pub text_graphic_defaults: ProTextGraphicDefaults,
     /// Dimension defaults (`board.design_settings.defaults.dimensions`, REQ_BRD_074).
     pub dim_defaults: ProDimDefaults,
+    /// Automatic refill of affected zones on commit (`board.design_settings.auto_refill`, REQ_RTE_143).
+    pub auto_refill: bool,
 }
 
 /// Optional per-layer-class defaults read from `.kicad_pro`.
@@ -156,7 +158,13 @@ pub struct LayerPreset {
 
 /// Parse the typed settings out of a `.kicad_pro` JSON value.
 pub fn settings_from_json(v: &Value) -> Settings {
-    let mut s = Settings::default();
+    let mut s = Settings {
+        auto_refill: v
+            .pointer("/board/design_settings/auto_refill")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        ..Settings::default()
+    };
     if let Some(sev) = v.pointer("/board/design_settings/rule_severities").and_then(Value::as_object) {
         s.ignored_checks = sev.iter().filter(|(_, v)| v.as_str() == Some("ignore")).map(|(k, _)| k.clone()).collect();
         s.rule_severities = sev

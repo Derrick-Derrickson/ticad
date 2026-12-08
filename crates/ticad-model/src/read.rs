@@ -1141,6 +1141,7 @@ fn read_zone(ctx: &mut Ctx, e: &Sexpr) -> Zone {
 /// Apply netclasses and design-rule minimums from the typed project settings (read through
 /// `ticad-project`, which owns the project files).
 pub fn apply_settings(b: &mut Board, s: &ticad_project::Settings) {
+    b.auto_refill = s.auto_refill;
     let mm = crate::units::mm_f64;
     let rules = std::sync::Arc::make_mut(&mut b.rules);
     rules.ignored = s.ignored_checks.to_vec();
