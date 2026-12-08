@@ -34,6 +34,21 @@ pub enum ConflictMode {
 }
 
 impl ConflictMode {
+    /// Fixed cycle order for `route.next_mode` (REQ_RTE_008).
+    pub const CYCLE: [Self; 5] = [
+        Self::Reject,
+        Self::Stop,
+        Self::Ignore,
+        Self::Walkaround,
+        Self::Shove,
+    ];
+
+    /// Return the next conflict mode in the fixed cycle order.
+    pub fn next(self) -> Self {
+        let idx = Self::CYCLE.iter().position(|&m| m == self).unwrap_or(0);
+        Self::CYCLE[(idx + 1) % Self::CYCLE.len()]
+    }
+
     pub fn parse(s: &str) -> Result<Self, String> {
         match s.trim().to_ascii_lowercase().as_str() {
             "reject" | "highlight" => Ok(Self::Reject),

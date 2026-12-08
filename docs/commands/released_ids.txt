@@ -10,6 +10,7 @@ board.open
 board.outline
 board.save
 board.save_template
+check.clear_markers
 check.drc
 check.enable
 check.integrity
@@ -82,6 +83,8 @@ route.commit
 route.finish
 route.follow
 route.layer_pair
+route.mode
+route.next_mode
 route.optimise
 route.options
 route.pick

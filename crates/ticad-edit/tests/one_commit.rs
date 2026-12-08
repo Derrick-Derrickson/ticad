@@ -152,6 +152,16 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             assert!(!r2.is_error, "setup check.waive_rule track 2: {}", r2.text);
             Params::new().text("rule", "clearance").text("comment", "accepted")
         }
+        "check.clear_markers" => {
+            let nets = nets_of(e);
+            let r1 = e.invoke("object.add", Params::new().text("kind", "track").text("props", &format!("Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={}", nets[0])));
+            assert!(!r1.is_error, "setup check.clear_markers track 1: {}", r1.text);
+            let r2 = e.invoke("object.add", Params::new().text("kind", "track").text("props", &format!("Start=10mm 10.30mm End=15mm 10.30mm Width=0.25mm Layer=F.Cu Net={}", nets[1])));
+            assert!(!r2.is_error, "setup check.clear_markers track 2: {}", r2.text);
+            let r3 = e.invoke("check.waive", Params::new().text("violation", "0").text("comment", "accepted"));
+            assert!(!r3.is_error, "setup check.clear_markers waive: {}", r3.text);
+            Params::new().text("waivers", "remove_waivers")
+        }
         "file.revert" => {
             let r = e.invoke("place.move", Params::new().text("reference", "U3").text("x", "140").text("y", "60"));
             assert!(!r.is_error, "setup file.revert: {}", r.text);
