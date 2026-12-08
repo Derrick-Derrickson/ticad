@@ -74,6 +74,7 @@ pub mod waiver;
 pub mod zone;
 pub mod zone_cutout;
 pub mod zone_edit;
+pub mod zone_fill;
 pub mod zone_order;
 
 pub mod query;
@@ -148,6 +149,7 @@ pub(crate) fn build_registry_with_macro(
     zone::register(&mut reg).expect("zone command family");
     zone_cutout::register(&mut reg).expect("zone cutout command");
     zone_edit::register(&mut reg).expect("zone edit command family");
+    zone_fill::register(&mut reg).expect("zone fill command family");
     zone_order::register(&mut reg).expect("zone order command family");
     plane::register(&mut reg).expect("plane command family");
     pattern::register(&mut reg).expect("pattern command family");

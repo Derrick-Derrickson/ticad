@@ -7,7 +7,7 @@ use crate::{CommandSpec, ParamSpec, ParamType, Registry};
 use ticad_engine::command::Value;
 use ticad_engine::{Engine, EngineError};
 
-fn resolve_selectors(
+pub(crate) fn resolve_selectors(
     selection: &SelectionHandle,
     raw: &str,
     empty_msg: &str,
