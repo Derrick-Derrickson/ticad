@@ -694,10 +694,10 @@ fn req_rte_021_layer_pair_commands_toggle_via_and_survive_save_reload() {
     e.set_dispatch(Arc::new(commands::registry()));
     e.open(&copy_path).unwrap();
 
-    // Without an active pair, route.via with no layer must error.
+    // Without an active pair, route.via with empty layer must error.
     assert!(!e.invoke("route.begin", Params::new().text("from", "U1.5").text("layer", "F.Cu")).is_error);
     assert!(!e.invoke("route.to", Params::new().text("x", "182.69").text("y", "116.84")).is_error);
-    let no_pair = e.invoke("route.via", Params::new());
+    let no_pair = e.invoke("route.via", Params::new().text("layer", ""));
     assert!(no_pair.is_error, "expected error when no layer and no active pair: {}", no_pair.text);
     assert!(!e.invoke("route.abort", Params::new()).is_error);
 
@@ -707,15 +707,15 @@ fn req_rte_021_layer_pair_commands_toggle_via_and_survive_save_reload() {
     let use_r = e.invoke("route.use_pair", Params::new().text("name", "sig"));
     assert!(!use_r.is_error, "{}", use_r.text);
 
-    // Toggle F.Cu -> B.Cu -> F.Cu using route.via with no layer parameter.
+    // Toggle F.Cu -> B.Cu -> F.Cu using route.via with empty layer parameter.
     assert!(!e.invoke("route.begin", Params::new().text("from", "U1.5").text("layer", "F.Cu")).is_error);
     assert!(!e.invoke("route.to", Params::new().text("x", "182.69").text("y", "116.84")).is_error);
-    let v1 = e.invoke("route.via", Params::new());
+    let v1 = e.invoke("route.via", Params::new().text("layer", ""));
     assert!(!v1.is_error, "first toggle failed: {}", v1.text);
     assert_eq!(e.route.as_ref().unwrap().layer, ticad_model::LayerId::B_CU);
 
     assert!(!e.invoke("route.to", Params::new().text("x", "183.69").text("y", "116.84")).is_error);
-    let v2 = e.invoke("route.via", Params::new());
+    let v2 = e.invoke("route.via", Params::new().text("layer", ""));
     assert!(!v2.is_error, "second toggle failed: {}", v2.text);
     assert_eq!(e.route.as_ref().unwrap().layer, ticad_model::LayerId::F_CU);
     assert!(!e.invoke("route.abort", Params::new()).is_error);
@@ -732,7 +732,7 @@ fn req_rte_021_layer_pair_commands_toggle_via_and_survive_save_reload() {
 
     assert!(!e2.invoke("route.begin", Params::new().text("from", "U1.5").text("layer", "F.Cu")).is_error);
     assert!(!e2.invoke("route.to", Params::new().text("x", "182.69").text("y", "116.84")).is_error);
-    let v3 = e2.invoke("route.via", Params::new());
+    let v3 = e2.invoke("route.via", Params::new().text("layer", ""));
     assert!(!v3.is_error, "toggle after reload failed: {}", v3.text);
     assert_eq!(e2.route.as_ref().unwrap().layer, ticad_model::LayerId::B_CU);
     assert!(!e2.invoke("route.abort", Params::new()).is_error);
