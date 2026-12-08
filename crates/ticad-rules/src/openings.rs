@@ -17,7 +17,7 @@ use crate::resolver::Resolver;
 use crate::scope::{Ctx, Subject};
 use crate::stored::{stored_rules, StoredRule};
 use ticad_geom::index::{graphic_prims, pad_prims};
-use ticad_geom::poly::{offset_ring, stroke, End, Join, Polys};
+use ticad_geom::poly::{intersection, offset_ring, stroke, End, Join, Polys, Rule};
 use ticad_geom::prim::{Prim, P};
 use ticad_geom::ItemRef;
 use ticad_model::geom::pad_polygon;
@@ -388,22 +388,63 @@ impl Resolver {
     }
 
     /// Solder paste opening polygons of `pad` on `side`, after applying the resolved absolute
-    /// margin and ratio. Returns an empty [`Polys`] when the opening is suppressed or shrunk to
+    /// margin and ratio. When an SMD pad omits the paste layer itself, any overlapping
+    /// `PadKind::Aperture` paste windows in the same footprint on `side` provide its opening
+    /// (REQ_LIB_017). Returns an empty [`Polys`] when the opening is suppressed or shrunk to
     /// nothing.
     pub fn paste_opening(&self, b: &Board, pad: ItemRef, side: Side) -> Polys {
-        let Some(exp) = self.paste_expansion_for(b, pad, side) else {
-            return Polys::new();
-        };
+        if let Some(exp) = self.paste_expansion_for(b, pad, side) {
+            let ItemRef::Pad { fp, pad: pi } = pad else {
+                return Polys::new();
+            };
+            let Some(p) = b.footprints.nth(fp as usize).and_then(|f| f.pads.get(pi as usize)) else {
+                return Polys::new();
+            };
+            let Some(grown) = grow_pad_checked(p, cu_layer(side), exp) else {
+                return Polys::new();
+            };
+            return pad_to_polys(&grown);
+        }
+        self.window_pane_paste_opening(b, pad, side)
+    }
+
+    fn window_pane_paste_opening(&self, b: &Board, pad: ItemRef, side: Side) -> Polys {
         let ItemRef::Pad { fp, pad: pi } = pad else {
             return Polys::new();
         };
-        let Some(p) = b.footprints.nth(fp as usize).and_then(|f| f.pads.get(pi as usize)) else {
+        let Some(f) = b.footprints.nth(fp as usize) else {
             return Polys::new();
         };
-        let Some(grown) = grow_pad_checked(p, cu_layer(side), exp) else {
+        let Some(p) = f.pads.get(pi as usize) else {
             return Polys::new();
         };
-        pad_to_polys(&grown)
+        let cu = cu_layer(side);
+        let tech = paste_layer(side);
+        if p.kind != PadKind::Smd || !p.layers.contains(cu) || p.layers.contains(tech) {
+            return Polys::new();
+        }
+        let back = matches!(side, Side::Bottom) as usize;
+        if !resolve_mask_paste(b, f, p).paste_on[back] {
+            return Polys::new();
+        }
+        let cu_polys = pad_to_polys(&p.on_layer(cu));
+        if cu_polys.is_empty() {
+            return Polys::new();
+        }
+        let mut out = Polys::new();
+        for (ap_idx, ap) in f.pads.iter().enumerate() {
+            if ap.kind != PadKind::Aperture || !ap.layers.contains(tech) {
+                continue;
+            }
+            let ap_item = ItemRef::Pad { fp, pad: ap_idx as u32 };
+            let ap_polys = self.paste_opening(b, ap_item, side);
+            if !ap_polys.is_empty()
+                && !intersection(cu_polys.clone(), ap_polys.clone(), Rule::NonZero).is_empty()
+            {
+                out.extend(ap_polys);
+            }
+        }
+        out
     }
 
     /// Board-level minimum solder mask web width (in nm).

@@ -79,7 +79,7 @@ fn add_connected_track(e: &mut Engine, x0: f64, y0: f64, x1: f64, y1: f64, net: 
         width: mm_f64(0.3),
         layer,
         net: NetId::NONE,
-        locked: false,
+        locked: net == "CLK",
         uuid,
     };
     e.apply(vec![
@@ -113,7 +113,12 @@ fn add_smd_footprint_on_back(e: &mut Engine, reference: &str, x_mm: f64, y_mm: f
             size: (mm_f64(1.2), mm_f64(1.4)),
             shape: PadShape::Rect,
             drill: None,
-            layers: LayerSet::single(LayerId::B_CU),
+            layers: {
+                let mut s = LayerSet::single(LayerId::B_CU);
+                s.insert(LayerId::B_MASK);
+                s.insert(LayerId::B_PASTE);
+                s
+            },
             net: NetId::NONE,
             clearance: None,
             mask_margin: None,

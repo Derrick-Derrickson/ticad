@@ -25,6 +25,18 @@ fn seg(a: Point, b: Point, net: NetId, layer: LayerId, width: i64, locked: bool,
     }
 }
 
+fn smd_layers(cu: LayerId) -> LayerSet {
+    let mut s = LayerSet::single(cu);
+    if cu == LayerId::F_CU {
+        s.insert(LayerId::F_MASK);
+        s.insert(LayerId::F_PASTE);
+    } else if cu == LayerId::B_CU {
+        s.insert(LayerId::B_MASK);
+        s.insert(LayerId::B_PASTE);
+    }
+    s
+}
+
 fn pad(pos: Point, net: NetId, layer: LayerId, number: &str, uuid: &str) -> Pad {
     Pad {
         number: number.to_string(),
@@ -34,7 +46,7 @@ fn pad(pos: Point, net: NetId, layer: LayerId, number: &str, uuid: &str) -> Pad 
         angle: 0.0,
         size: (800_000, 800_000),
         drill: None,
-        layers: LayerSet::single(layer),
+        layers: smd_layers(layer),
         net,
         clearance: None,
         mask_margin: None,
