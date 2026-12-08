@@ -128,7 +128,9 @@ const RECORDED: &[(&str, u64, u64)] = &[
     ("stickhub/StickHub.kicad_pcb", 0x5c3edce92da25b8e, 0xc210e8160d4f329d),
     ("tiny_tapeout/tinytapeout-demo.kicad_pcb", 0x1bd35544ce7e1289, 0x1bbbfac12173722f),
     ("video/video.kicad_pcb", 0xbc81ab014965563b, 0xc210e8160d4f329d),
-    ("vme-wren/vme-wren.kicad_pcb", 0xa5559f448683ce39, 0xc210e8160d4f329d),
+    // T2.487: vias that keep their inner-layer flashes (KiCad 10 hole-contact / strict-overlap rule) no longer
+    // leave hole-only items, so the cluster numbering changes; the ratsnest and dangling items are unchanged.
+    ("vme-wren/vme-wren.kicad_pcb", 0x3ea3bd31c76afb54, 0xc210e8160d4f329d),
 ];
 
 /// The same, for the boards of [`stripped`] (tracks and zone fills removed): many nets with
@@ -150,7 +152,8 @@ const RECORDED_STRIPPED: &[(&str, u64, u64)] = &[
     ("stickhub/StickHub.kicad_pcb", 0x7d15ae7016bf1cde, 0x54494e9b394687fa),
     ("tiny_tapeout/tinytapeout-demo.kicad_pcb", 0x50f5990d9a7bba8a, 0x8737a2abee2d205c),
     ("video/video.kicad_pcb", 0xd08dcef190fa180f, 0x2ec2662553a49183),
-    ("vme-wren/vme-wren.kicad_pcb", 0x68526223f5f21f78, 0x32cbc9a13d3fe563),
+    // T2.487: as above; the ratsnest is unchanged, only the dangling items' index ids shift.
+    ("vme-wren/vme-wren.kicad_pcb", 0xc70e65fbbfca0312, 0x7a4d20f0e2457d61),
 ];
 
 fn check_recorded(table: &[(&str, u64, u64)], stripped_boards: bool) {

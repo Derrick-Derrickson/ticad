@@ -1,5 +1,6 @@
 //! Built-in DRC checks registered in [`Registry`](crate::check::Registry).
 
+pub mod assertion;
 pub mod clearance;
 pub mod connectivity;
 pub mod dangling;
@@ -9,8 +10,14 @@ pub mod footprint;
 pub mod holes;
 pub mod legacy;
 pub mod library;
+pub mod outline;
+pub mod parity;
 pub mod pour;
+pub mod routing_layers;
 pub mod silk;
+pub mod smd_entry;
+pub mod spacing;
+pub mod text_vars;
 pub mod track_geometry;
 pub mod validity;
 pub mod via;
@@ -20,6 +27,7 @@ use crate::check::Registry;
 
 /// Registers all built-in DRC checks.
 pub fn register(reg: &mut Registry) {
+    assertion::register(reg);
     clearance::register(reg);
     connectivity::register(reg);
     dangling::register(reg);
@@ -29,8 +37,14 @@ pub fn register(reg: &mut Registry) {
     holes::register(reg);
     legacy::register(reg);
     library::register(reg);
+    outline::register(reg);
+    parity::register(reg);
     pour::register(reg);
+    routing_layers::register(reg);
     silk::register(reg);
+    smd_entry::register(reg);
+    spacing::register(reg);
+    text_vars::register(reg);
     track_geometry::register(reg);
     validity::register(reg);
     via::register(reg);

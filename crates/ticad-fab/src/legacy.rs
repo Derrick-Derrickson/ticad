@@ -3,38 +3,42 @@
 //! Each generator delegates directly to the stage 1 writers so output bytes and file ordering
 //! remain byte-for-byte identical.
 
-pub use crate::drill::excellon::ExcellonGenerator;
+pub use crate::bom::BomGenerator;
+pub use crate::drill::DrillReportGenerator;
 pub use crate::gerber::GerberGenerator;
+pub use crate::placement::{PlacementGenerator, PositionGenerator};
 use crate::framework::{Generator, OutputSink, Registry, Schema, SettingKind, Settings, Snapshot};
-use crate::origin::{resolve_placement_origin, OutputOrigin};
+use crate::origin::{resolve_drill_origin, OutputOrigin};
 use crate::outputs::{render_output_with_settings, OutputSpec};
-use crate::variant::{add_variant_settings, components_for_output, NotFittedMode};
-use crate::position_csv_for_components;
+use crate::variant::add_variant_settings;
+use crate::excellon_with_origin;
 use serde::Deserialize;
+use ticad_geom::par::{par_items, NoCtx};
 
 /// Register all built-in legacy generators on `registry`.
 pub fn register_defaults(registry: &mut Registry) {
     registry.register(GerberGenerator);
     registry.register(ExcellonGenerator);
+    registry.register(DrillReportGenerator);
     registry.register(PositionGenerator);
     registry.register(BomGenerator);
     registry.register(PlacementGenerator);
 }
 
-/// KiCad-format component position CSV generator (`{name}-pos.csv`).
-pub struct PositionGenerator;
+/// Excellon drill file generator (PTH and NPTH).
+pub struct ExcellonGenerator;
 
-impl Generator for PositionGenerator {
+impl Generator for ExcellonGenerator {
     fn id(&self) -> &'static str {
-        "position"
+        "excellon"
     }
 
     fn settings(&self) -> Schema {
-        add_variant_settings(
-            Schema::new()
-                .field("origin", SettingKind::Text, "Coordinate origin: absolute (default), user, placement, or aux")
-                .field("name", SettingKind::Text, "Optional output label"),
-        )
+        Schema::new()
+            .field("plated", SettingKind::Bool, "Emit only PTH (true) or NPTH (false); omit for both")
+            .field("plating_allowance", SettingKind::Float, "Plating allowance in mm added to finished size for plated holes")
+            .field("origin", SettingKind::Text, "Coordinate origin: absolute (default), user, drill, or aux")
+            .field("name", SettingKind::Text, "Optional output label")
     }
 
     fn generate(
@@ -43,17 +47,33 @@ impl Generator for PositionGenerator {
         settings: &Settings,
         sink: &mut OutputSink,
     ) -> Result<(), String> {
+        let b = &snapshot.board;
+        let name = &snapshot.name;
+        let which = settings.get_bool("plated");
+        let allowance_nm = settings
+            .get_float("plating_allowance")
+            .map(|mm| (mm * 1_000_000.0).round() as ticad_model::Nm)
+            .unwrap_or(0);
         let origin_mode = OutputOrigin::from_settings(settings)?;
-        let origin = resolve_placement_origin(&snapshot.board, origin_mode);
-        let components = components_for_output(snapshot, settings)?;
-        let include_fitted_col = NotFittedMode::from_settings(settings)? == Some(NotFittedMode::Flag);
-        let text = position_csv_for_components(&components, origin, include_fitted_col);
-        sink.push_text(format!("{}-pos.csv", snapshot.name), text);
+        let origin = resolve_drill_origin(b, origin_mode);
+        let jobs: Vec<bool> = match which {
+            Some(p) => vec![p],
+            None => vec![true, false],
+        };
+        let rendered: Vec<(String, String)> = par_items(&jobs, &NoCtx, |_, &plated, _| {
+            let suffix = if plated { "PTH" } else { "NPTH" };
+            (format!("{name}-{suffix}.drl"), excellon_with_origin(b, plated, allowance_nm, origin))
+        })
+        .expect("no cancellation");
+
+        for (file, text) in rendered {
+            sink.push_text(file, text);
+        }
         Ok(())
     }
 }
 
-fn template_schema() -> Schema {
+pub(crate) fn template_schema() -> Schema {
     add_variant_settings(
         Schema::new()
             .required("file", SettingKind::Text, "Output file name template")
@@ -68,7 +88,7 @@ fn template_schema() -> Schema {
     )
 }
 
-fn run_template_output(
+pub(crate) fn run_template_output(
     snapshot: &Snapshot,
     settings: &Settings,
     kind: &str,
@@ -82,56 +102,4 @@ fn run_template_output(
     let (file, text) = render_output_with_settings(snapshot, settings, &spec)?;
     sink.push_text(file, text);
     Ok(())
-}
-
-/// Template-driven BOM CSV generator.
-pub struct BomGenerator;
-
-impl Generator for BomGenerator {
-    fn id(&self) -> &'static str {
-        "bom"
-    }
-
-    fn settings(&self) -> Schema {
-        template_schema().field(
-            "origin",
-            SettingKind::Text,
-            "Coordinate origin: absolute (default), user, placement, or aux",
-        )
-    }
-
-    fn generate(
-        &self,
-        snapshot: &Snapshot,
-        settings: &Settings,
-        sink: &mut OutputSink,
-    ) -> Result<(), String> {
-        run_template_output(snapshot, settings, "bom", sink)
-    }
-}
-
-/// Template-driven component placement CSV generator.
-pub struct PlacementGenerator;
-
-impl Generator for PlacementGenerator {
-    fn id(&self) -> &'static str {
-        "placement"
-    }
-
-    fn settings(&self) -> Schema {
-        template_schema().field(
-            "origin",
-            SettingKind::Text,
-            "Coordinate origin: absolute (default), user, placement, or aux",
-        )
-    }
-
-    fn generate(
-        &self,
-        snapshot: &Snapshot,
-        settings: &Settings,
-        sink: &mut OutputSink,
-    ) -> Result<(), String> {
-        run_template_output(snapshot, settings, "placement", sink)
-    }
 }

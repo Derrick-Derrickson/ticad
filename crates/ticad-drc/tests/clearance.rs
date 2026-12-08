@@ -345,6 +345,17 @@ fn req_rul_040_clearance_flagged_between_each_pair_of_copper_object_kinds() {
 fn req_rul_041_crossing_tracks_reported_separately_from_clearance() {
     // 1. Crossing tracks of different nets on F.Cu -> `tracks_crossing` only, no `clearance` or `shorting_items`.
     let mut b = base_board();
+    b.graphics.push(Graphic {
+        geom: GraphicGeom::Simple(Shape::Rect {
+            a: Point::new(-10 * MM, -10 * MM),
+            b: Point::new(10 * MM, 10 * MM),
+        }),
+        layer: LayerId::EDGE_CUTS,
+        width: 100_000,
+        filled: false,
+        net: NetId::NONE,
+        uuid: "00000000-0000-0000-0000-0000000000ff".into(),
+    });
     let net_a = b.intern_net("A");
     let net_b = b.intern_net("B");
     b.tracks.push(Track {

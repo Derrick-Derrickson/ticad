@@ -44,7 +44,7 @@ columns = [["Qty", "{qty}"], ["Refs", "{refs}"], ["Value", "{value}"]]
     assert_eq!(lines[0], "Qty,Refs,Value");
     // Every part appears once; refs inside a row in natural order.
     let total: usize = lines[1..].iter().map(|l| l.split(',').next().unwrap().parse::<usize>().unwrap()).sum();
-    let parts = b.footprints.iter().filter(|f| !f.reference.is_empty() && !f.reference.starts_with('#')).count();
+    let parts = b.footprints.iter().filter(|f| !f.reference.is_empty() && !f.reference.starts_with('#') && !f.attrs.exclude_from_bom).count();
     assert_eq!(total, parts - 1, "DNP R1 counts 0");
     for l in &lines[1..] {
         let refs: Vec<&str> = l.trim_matches('"').split('"').nth(1).map_or(vec![], |r| r.split(',').collect());

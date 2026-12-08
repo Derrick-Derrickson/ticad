@@ -1,9 +1,9 @@
 name: ci
 
+# Manual only (stage gates): too many pushes to run on each. Before every push, run the same checks
+# locally: the full release suite, these lints and clippy with CI's Rust version.
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always

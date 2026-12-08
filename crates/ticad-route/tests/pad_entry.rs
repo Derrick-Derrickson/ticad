@@ -233,7 +233,11 @@ fn pad_entry_never_creates_drc_violation_and_leaves_entry_with_reply_when_blocke
     assert!(!ops.is_empty());
     // Verify with line::verify over the full region that 0 violations are introduced.
     let region = ticad_model::Rect { min: pt(-2.0, -2.0), max: pt(4.0, 4.0) };
-    let violations = line::verify(&snap, &ops, region).expect("verify succeeds");
+    let violations: Vec<_> = line::verify(&snap, &ops, region)
+        .expect("verify succeeds")
+        .into_iter()
+        .filter(|v| v.kind != "invalid_outline")
+        .collect();
     assert!(violations.is_empty(), "expected 0 DRC violations, got {violations:?}");
 
     // Now block ALL 4 sides around pad1 so no legal reshaping exists.
@@ -444,4 +448,46 @@ fn pad_entry_behind_face_and_short_exit_avoid_hairpins_and_pad_crossings() {
         let d2y = (w[2].y - w[1].y) as f64;
         assert!(d1x * d2x + d1y * d2y >= -1.0, "must not double back: {:?}", out.line.pts);
     }
+}
+
+#[test]
+fn pre_existing_unrelated_violation_does_not_block_pad_entry_reshape() {
+    let net1 = NetId(1);
+    let net2 = NetId(2);
+    let pad1 = make_pad("1", pt(0.0, 0.0), (1_000_000, 600_000), 0.0, net1, PadShape::Rect);
+    let mut b = make_board_with_pads(vec![(pad1.clone(), "U1")]);
+    // Track to reshape (index 0): diagonal entry out of pad1.
+    b.tracks.push(Track {
+        geom: TrackGeom::Segment { a: pt(0.0, 0.0), b: pt(2.0, 1.0) },
+        width: 250_000,
+        layer: LayerId::F_CU,
+        net: net1,
+        locked: false,
+        uuid: "target-track".to_string(),
+    });
+    // Pre-existing unrelated clearance violation on the board in the same area (two tracks too close).
+    b.tracks.push(Track {
+        geom: TrackGeom::Segment { a: pt(-3.0, 2.0), b: pt(-1.0, 2.0) },
+        width: 250_000,
+        layer: LayerId::F_CU,
+        net: net1,
+        locked: false,
+        uuid: "unrelated-a".to_string(),
+    });
+    b.tracks.push(Track {
+        geom: TrackGeom::Segment { a: pt(-3.0, 2.3), b: pt(-1.0, 2.3) },
+        width: 250_000,
+        layer: LayerId::F_CU,
+        net: net2,
+        locked: false,
+        uuid: "unrelated-b".to_string(),
+    });
+
+    let snap = make_snapshot(b);
+    let line = Line::assemble(&snap.board, 0);
+    let rules = PadEntryRules::default();
+    let (out, ops) = pad_entry::fix_ops(&snap, &line, &pad1, &rules);
+    assert_eq!(out.status, FixStatus::Reshaped, "unrelated violation must not block reshape: {}", out.reply);
+    assert!(!ops.is_empty());
+    assert!(pad_entry::is_entry_compliant(&out.line, &pad1, &rules));
 }

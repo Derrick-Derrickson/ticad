@@ -157,18 +157,34 @@ fn annular_ring_uses_smallest_layer() {
 // req: REQ_RTE_104
 #[test]
 fn unused_layer_uses_layer_size() {
-    // A track ending 0.3 from the via centre on In1.Cu: inside the 0.4 outer radius, outside
-    // the 0.2 inner radius, so it does not connect the inner pad.
-    let text = |stack: &str| {
+    // Under KiCad 10's hole-contact rule (T2.487), a conditionally flashed inner layer connects
+    // only when a track overlaps the drill hole (r = 0.15 mm), not merely the outer annulus.
+    // 1. Track ending 0.35 mm from centre (width 0.2 -> reaches 0.25 mm > 0.15 mm): not flashed.
+    // 2. Track ending 0.20 mm from centre (width 0.2 -> reaches 0.10 mm < 0.15 mm): flashed, and
+    //    its CopperIndex item uses the layer's padstack size (0.4 mm -> bbox half-width 0.2 mm)
+    //    rather than the via's default size (0.8 mm -> bbox half-width 0.4 mm).
+    let text = |start_x: &str, stack: &str| {
         format!(
             r#"(via (at 0 0) (size 0.8) (drill 0.3) (layers "F.Cu" "B.Cu") (remove_unused_layers yes) {stack} (net 1) (uuid "v1"))
-  (segment (start 0.3 0) (end 3 0) (width 0.2) (layer "In1.Cu") (net 1) (uuid "t1"))"#
+  (segment (start {start_x} 0) (end 3 0) (width 0.2) (layer "In1.Cu") (net 1) (uuid "t1"))"#
         )
     };
-    let n = |stack: &str| {
-        let b = board(&text(stack));
-        ticad_geom::CopperIndex::build(&b).items.iter().filter(|i| matches!(i.item, ticad_geom::ItemRef::Via(0)) && !i.hole_only && i.layers.contains(LayerId::inner(1))).count()
+    let in1_items = |start_x: &str, stack: &str| {
+        let b = board(&text(start_x, stack));
+        ticad_geom::CopperIndex::build(&b)
+            .items
+            .into_iter()
+            .filter(|i| matches!(i.item, ticad_geom::ItemRef::Via(0)) && !i.hole_only && i.layers.contains(LayerId::inner(1)))
+            .collect::<Vec<_>>()
     };
-    assert_eq!(n(""), 1);
-    assert_eq!(n(VIA_STACK), 0);
+    assert_eq!(in1_items("0.35", "").len(), 0);
+    assert_eq!(in1_items("0.35", VIA_STACK).len(), 0);
+
+    let default_flashed = in1_items("0.2", "");
+    assert_eq!(default_flashed.len(), 1);
+    assert_eq!(default_flashed[0].bbox.max.x, 400_000);
+
+    let stack_flashed = in1_items("0.2", VIA_STACK);
+    assert_eq!(stack_flashed.len(), 1);
+    assert_eq!(stack_flashed[0].bbox.max.x, 200_000);
 }

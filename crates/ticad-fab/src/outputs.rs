@@ -153,12 +153,12 @@ pub fn project_config_path(board: &Path) -> Option<PathBuf> {
 }
 
 /// One template, parsed.
-enum Seg {
+pub(crate) enum Seg {
     Lit(String),
     Key { key: String, arg: Option<String> },
 }
 
-fn parse(t: &str) -> Result<Vec<Seg>, String> {
+pub(crate) fn parse(t: &str) -> Result<Vec<Seg>, String> {
     let mut out = Vec::new();
     let mut lit = String::new();
     let cs: Vec<char> = t.chars().collect();
@@ -216,11 +216,11 @@ fn parse(t: &str) -> Result<Vec<Seg>, String> {
 }
 
 /// What a template is rendered against: one part, or a BOM group of parts.
-struct Ctx<'a> {
-    board: &'a str,
-    parts: &'a [&'a Footprint],
-    refs_sep: &'a str,
-    origin: Point,
+pub(crate) struct Ctx<'a> {
+    pub(crate) board: &'a str,
+    pub(crate) parts: &'a [&'a Footprint],
+    pub(crate) refs_sep: &'a str,
+    pub(crate) origin: Point,
 }
 
 fn num(v: f64, arg: Option<&str>) -> String {
@@ -234,7 +234,7 @@ fn num(v: f64, arg: Option<&str>) -> String {
     }
 }
 
-fn render(segs: &[Seg], c: &Ctx) -> String {
+pub(crate) fn render(segs: &[Seg], c: &Ctx) -> String {
     let f = c.parts[0];
     let mut o = String::new();
     for s in segs {
@@ -301,7 +301,7 @@ fn render(segs: &[Seg], c: &Ctx) -> String {
     o
 }
 
-fn cell(s: &str, sep: &str, q: Quote) -> Result<String, String> {
+pub(crate) fn cell(s: &str, sep: &str, q: Quote) -> Result<String, String> {
     let needs = s.contains(sep) || s.contains('"') || s.contains('\n') || s.contains('\r');
     Ok(match q {
         Quote::Always => format!("\"{}\"", s.replace('"', "\"\"")),
@@ -343,18 +343,10 @@ fn render_output_from_components(
     view: &[crate::variant::OutputComponent],
     spec: &OutputSpec,
 ) -> Result<(String, String), String> {
-    let cols: Vec<(String, Vec<Seg>)> = spec.columns.iter().map(|(h, t)| parse(t).map(|s| (h.clone(), s))).collect::<Result<_, _>>()?;
-    let group: Vec<Vec<Seg>> = if spec.group_by.is_empty() { vec![parse("{ref}")?] } else { spec.group_by.iter().map(|t| parse(t)).collect::<Result<_, _>>()? };
-    // Placement placeholders mean nothing for a BOM row.
     if spec.kind == Kind::Bom {
-        for t in spec.columns.iter().map(|(_, t)| t).chain(spec.group_by.iter()).chain(spec.sort.iter()) {
-            for k in ["{x", "{y", "{y_up", "{rot", "{side", "{layer"] {
-                if t.contains(&format!("{k}}}")) || t.contains(&format!("{k}:")) {
-                    return Err(format!("{}: {k}}} is a placement placeholder; a BOM row has no position (in \"{t}\")", spec.file));
-                }
-            }
-        }
+        return crate::bom::render_bom_csv_from_components(board_name, view, spec);
     }
+    let cols: Vec<(String, Vec<Seg>)> = spec.columns.iter().map(|(h, t)| parse(t).map(|s| (h.clone(), s))).collect::<Result<_, _>>()?;
     let sort = parse(spec.sort.as_deref().unwrap_or("{ref}"))?;
     let origin_mode = match spec.origin.as_deref() {
         Some(s) => crate::origin::OutputOrigin::parse(s)?,
@@ -369,12 +361,6 @@ fn render_output_from_components(
         .filter(|f| !spec.skip.iter().any(|a| f.has_attr(a)))
         .collect();
     let sep = spec.separator.as_str();
-    if spec.quote == Quote::Never && spec.refs_separator.contains(sep) && spec.columns.iter().any(|(_, t)| t.contains("{refs}")) {
-        return Err(format!("{}: quote = \"never\" with {{refs}} joined by the column separator \"{sep}\" would split rows; set refs_separator or quote", spec.file));
-    }
-    // Columns describing the whole row (vs. each part, which must then agree).
-    let row_level: Vec<bool> = spec.columns.iter().map(|(_, t)| t.contains("{ref}") || t.contains("{refs}") || t.contains("{qty}")).collect();
-    let mut mixed: Option<String> = None;
     let mut rows: Vec<(Vec<(String, u64)>, String)> = Vec::new();
     let mut bad_cell: Option<String> = None;
     let mut push = |ps: &[&Footprint]| {
@@ -391,53 +377,11 @@ fn render_output_from_components(
         }
         rows.push((crate::natural_key(&render(&sort, &c)), cells.join(sep)));
     };
-    match spec.kind {
-        Kind::Placement => {
-            for f in &parts {
-                push(std::slice::from_ref(f));
-            }
-        }
-        Kind::Bom => {
-            let mut groups: Vec<(Vec<String>, Vec<&Footprint>)> = Vec::new();
-            for f in &parts {
-                let one = [*f];
-                let c = Ctx { board: board_name, parts: &one, refs_sep: ",", origin: Point::ZERO };
-                let k: Vec<String> = group.iter().map(|g| render(g, &c)).collect();
-                match groups.iter_mut().find(|(gk, _)| *gk == k) {
-                    Some((_, v)) => v.push(f),
-                    None => groups.push((k, vec![f])),
-                }
-            }
-            for (_, mut v) in groups {
-                v.sort_by_key(|f| crate::natural_key(&f.reference));
-                if mixed.is_none() {
-                    for (ci, (h, t)) in cols.iter().enumerate() {
-                        if row_level[ci] {
-                            continue;
-                        }
-                        let vals: Vec<(String, String)> = v
-                            .iter()
-                            .map(|f| {
-                                let one = [*f];
-                                (f.reference.clone(), render(t, &Ctx { board: board_name, parts: &one, refs_sep: ",", origin: Point::ZERO }))
-                            })
-                            .collect();
-                        if vals.iter().any(|(_, x)| *x != vals[0].1) {
-                            mixed = Some(format!(
-                                "{}: column \"{h}\" differs within one row ({}); add it to group_by",
-                                spec.file,
-                                vals.iter().map(|(r, x)| format!("{r}={x:?}")).collect::<Vec<_>>().join(", ")
-                            ));
-                            break;
-                        }
-                    }
-                }
-                push(&v);
-            }
-        }
+    for f in &parts {
+        push(std::slice::from_ref(f));
     }
-    if let Some(m) = mixed.or(bad_cell) {
-        return Err(m);
+    if let Some(e) = bad_cell {
+        return Err(e);
     }
     rows.sort_by(|a, b| a.0.cmp(&b.0));
     let mut out = String::new();
@@ -452,7 +396,7 @@ fn render_output_from_components(
 }
 
 /// A footprint for rendering file-name templates (only `{board}` is meaningful there).
-fn dummy() -> Footprint {
+pub(crate) fn dummy() -> Footprint {
     Footprint {
         barcodes: Vec::new(),
         overrides: Default::default(),

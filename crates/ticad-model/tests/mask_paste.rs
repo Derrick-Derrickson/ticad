@@ -225,13 +225,24 @@ fn region_boxes(gerber: &str) -> Vec<(i64, i64, i64, i64)> {
 fn req_lib_017_window_pane_paste_apertures_without_connectivity() {
     // A thermal pad on net A with no paste of its own, and four aperture-only paste windows
     // grouped with it: they carry no net and no copper.
-    let b = board(
+    let mut b = board(
         r#"(pad "1" smd rect (at 0 0) (size 3 3) (layers "F.Cu" "F.Mask") (net "A"))
            (pad "" smd rect (at -0.8 -0.8) (size 1 1) (layers "F.Paste"))
            (pad "" smd rect (at 0.8 -0.8) (size 1 1) (layers "F.Paste"))
            (pad "" smd rect (at -0.8 0.8) (size 1 1) (layers "F.Paste"))
            (pad "" smd rect (at 0.8 0.8) (size 1 1) (layers "F.Paste"))"#,
     );
+    b.graphics.push(Graphic {
+        geom: GraphicGeom::Simple(Shape::Rect {
+            a: Point::new(-20 * MM, -20 * MM),
+            b: Point::new(20 * MM, 20 * MM),
+        }),
+        layer: LayerId::EDGE_CUTS,
+        width: 100_000,
+        filled: false,
+        net: NetId::NONE,
+        uuid: "outline".into(),
+    });
     let pads = &b.footprints[0].pads;
     assert!(pads[1..].iter().all(|p| p.kind == PadKind::Aperture && p.net.is_none()));
     let idx = CopperIndex::build(&b);

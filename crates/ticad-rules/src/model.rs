@@ -194,8 +194,11 @@ pub struct Rule {
     pub kind: RuleKind,
     pub condition: Option<Expr>,
     pub values: LayerValues,
-    /// The words of a placement rule (`allowed_side`, `allowed_rotation`); empty for other kinds.
+    /// The words of a placement rule (`allowed_side`, `allowed_rotation`), or the assertion
+    /// expression of an `assertion` rule; empty for other kinds.
     pub choices: Vec<String>,
+    /// Optional user message from `(message "...")` on the rule or constraint.
+    pub message: Option<String>,
     pub severity: Severity,
     pub enabled: bool,
     /// Position in the rule text: the number of rules before the block the rule was read from

@@ -54,6 +54,7 @@ pub struct Session {
     saved_dim_defaults: ticad_model::annot::DimStyle,
     saved_mask_rules: (ticad_model::Nm, ticad_model::Nm),
     saved_rule_severities: std::collections::BTreeMap<String, String>,
+    saved_waivers: String,
     /// The rule file text (`custom_rules`) the `.kicad_dru` file was last written with (or read
     /// from): a save writes the rule file when the board's rule text differs from it, so a rule
     /// edit reaches the file the user edits.
@@ -128,7 +129,8 @@ fn op_bounds(b: &Board, op: &Op) -> Option<ticad_model::Rect> {
         Op::SetBoardPart(BoardPart::Origins(_))
         | Op::SetBoardPart(BoardPart::ZoneCutouts(_))
         | Op::SetBoardPart(BoardPart::LibTexts(_))
-        | Op::SetBoardPart(BoardPart::RouteLayerPairs(_)) => Rect::EMPTY,
+        | Op::SetBoardPart(BoardPart::RouteLayerPairs(_))
+        | Op::SetBoardPart(BoardPart::Waivers(_)) => Rect::EMPTY,
         Op::SetSetting { .. } | Op::SetNetGroups(_) | Op::SetPairs { .. } | Op::SetNetclasses { .. } | Op::SetBoardPart(_) | Op::SetRooms(_) => return None,
         Op::SetLocked { items, .. } => {
             let mut r = Rect::EMPTY;
@@ -162,7 +164,8 @@ fn feeds_tables(op: &Op) -> bool {
         Op::SetBoardPart(BoardPart::Origins(_))
         | Op::SetBoardPart(BoardPart::ZoneCutouts(_))
         | Op::SetBoardPart(BoardPart::LibTexts(_))
-        | Op::SetBoardPart(BoardPart::RouteLayerPairs(_)) => false,
+        | Op::SetBoardPart(BoardPart::RouteLayerPairs(_))
+        | Op::SetBoardPart(BoardPart::Waivers(_)) => false,
         Op::AddTrack(_)
         | Op::RemoveTrack { .. }
         | Op::AddVia(_)
@@ -259,6 +262,7 @@ impl Session {
         let saved_dim_defaults = board.dim_defaults.clone();
         let saved_mask_rules = (board.rules.min_mask_web, board.rules.mask_to_copper_clearance);
         let saved_rule_severities = board.rules.rule_severities.clone();
+        let saved_waivers = board.waivers.clone();
         let saved_rules = board.custom_rules.clone();
         Ok(Session {
             orig_board,
@@ -269,6 +273,7 @@ impl Session {
             saved_dim_defaults,
             saved_mask_rules,
             saved_rule_severities,
+            saved_waivers,
             saved_rules,
             board,
             tree,
@@ -328,6 +333,7 @@ impl Session {
             saved_dim_defaults: self.saved_dim_defaults.clone(),
             saved_mask_rules: self.saved_mask_rules,
             saved_rule_severities: self.saved_rule_severities.clone(),
+            saved_waivers: self.saved_waivers.clone(),
             saved_rules: self.saved_rules.clone(),
             scope_depth: 0,
             scope: Vec::new(),
@@ -366,6 +372,7 @@ impl Session {
             saved_dim_defaults: board.dim_defaults.clone(),
             saved_mask_rules: (board.rules.min_mask_web, board.rules.mask_to_copper_clearance),
             saved_rule_severities: board.rules.rule_severities.clone(),
+            saved_waivers: board.waivers.clone(),
             saved_rules: board.custom_rules.clone(),
             net_mark: board.nets.len(),
             board,
@@ -1160,7 +1167,8 @@ impl Session {
         let dim_now = self.board.dim_defaults.clone();
         let mask_now = (self.board.rules.min_mask_web, self.board.rules.mask_to_copper_clearance);
         let sev_now = self.board.rules.rule_severities.clone();
-        let (classes_changed, pairs_changed, sizes_changed, tg_changed, dim_changed, mask_changed, sev_changed) = (
+        let waivers_now = self.board.waivers.clone();
+        let (classes_changed, pairs_changed, sizes_changed, tg_changed, dim_changed, mask_changed, sev_changed, waivers_changed) = (
             now != self.saved_netclasses,
             pairs_now != self.saved_pairs,
             sizes_now != self.saved_sizes,
@@ -1168,9 +1176,10 @@ impl Session {
             dim_now != self.saved_dim_defaults,
             mask_now != self.saved_mask_rules,
             sev_now != self.saved_rule_severities,
+            waivers_now != self.saved_waivers,
         );
         let (sp, dp) = (self.path.as_ref().map(|s| s.with_extension("kicad_pro")), p.with_extension("kicad_pro"));
-        if classes_changed || pairs_changed || sizes_changed || tg_changed || dim_changed || mask_changed || sev_changed {
+        if classes_changed || pairs_changed || sizes_changed || tg_changed || dim_changed || mask_changed || sev_changed || waivers_changed {
             let base = match sp.as_ref().filter(|s| s.exists()).or(Some(&dp).filter(|d| d.exists())) {
                 Some(src) => {
                     let text = std::fs::read_to_string(src).map_err(|e| SessionError(format!("read {}: {e}", src.display())))?;
@@ -1200,6 +1209,14 @@ impl Session {
             if sev_changed {
                 doc = netfile::with_rule_severities(doc, &sev_now).map_err(|e| SessionError(format!("{}: {e}", dp.display())))?;
             }
+            if waivers_changed {
+                let excl = ticad_model::waivers::kicad_exclusions(&waivers_now);
+                let prev_keys: Vec<String> = ticad_model::waivers::kicad_exclusions(&self.saved_waivers)
+                    .into_iter()
+                    .map(|(k, _)| k)
+                    .collect();
+                doc = netfile::with_drc_exclusions(doc, &excl, &prev_keys).map_err(|e| SessionError(format!("{}: {e}", dp.display())))?;
+            }
             let mut text = serde_json::to_string_pretty(&doc).map_err(|e| SessionError(e.to_string()))?;
             text.push('\n');
             std::fs::write(&dp, text).map_err(|e| SessionError(format!("write {}: {e}", dp.display())))?;
@@ -1224,6 +1241,9 @@ impl Session {
                 }
                 if sev_changed {
                     self.saved_rule_severities = sev_now;
+                }
+                if waivers_changed {
+                    self.saved_waivers = waivers_now;
                 }
             }
         } else if let Some(sp) = sp.filter(|sp| *sp != dp && sp.exists() && !dp.exists()) {

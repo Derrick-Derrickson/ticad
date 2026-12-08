@@ -131,6 +131,7 @@ const CASES: &[Case] = &[
     Case { id: "zone.duplicate", pre: &["select.set {Z0UUID}"], line: Some("zone.duplicate F.Cu") },
     Case { id: "zone.merge", pre: &["zone.add {NP} F.Cu 120,100 130,110 name=zm1", "zone.add {NP} F.Cu 125,105 135,115 name=zm2"], line: Some("zone.merge zm1 zm2") },
     Case { id: "plane.split", pre: &[], line: Some("plane.split B.Cu 0.5mm {G0UUID} {NP}") },
+    Case { id: "thieving.add", pre: &[], line: Some("thieving.add board F.Cu dots 0.6mm 2.0mm 0.4mm") },
     Case { id: "stack.add_span", pre: &["stack.insert_layer In1.Cu copper 0.035mm 1"], line: None },
     Case { id: "stack.load_template", pre: &["stack.save_template {DIR}/stack.toml"], line: Some("stack.load_template {DIR}/stack.toml") },
     Case { id: "stack.move_layer", pre: &["stack.insert_layer In1.Cu copper 0.035mm 1"], line: None },
@@ -179,6 +180,22 @@ const CASES: &[Case] = &[
     Case { id: "select.sheet", pre: &[], line: Some("select.sheet /") },
     Case { id: "select.component_class", pre: &[], line: Some("select.component_class Power") },
     Case { id: "select.set", pre: &[], line: Some("select.set {U1UUID}") },
+    Case {
+        id: "check.waive",
+        pre: &[
+            "object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={NP}\"",
+            "object.add track \"Start=10mm 10.30mm End=15mm 10.30mm Width=0.25mm Layer=F.Cu\"",
+        ],
+        line: Some("check.waive 0 accepted"),
+    },
+    Case {
+        id: "check.waive_rule",
+        pre: &[
+            "object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={NP}\"",
+            "object.add track \"Start=10mm 10.30mm End=15mm 10.30mm Width=0.25mm Layer=F.Cu\"",
+        ],
+        line: Some("check.waive_rule clearance accepted"),
+    },
 ];
 
 /// Commands the sweep does not run, each with the reason. A command is either swept or listed here.
