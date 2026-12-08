@@ -3412,7 +3412,8 @@ impl Engine {
         // First: push the blocking tracks aside (their ends stay put, so nothing disconnects).
         let seg = Track { geom: TrackGeom::Segment { a: r.head, b: target }, width: r.width, layer: r.layer, net: r.net, locked: false, uuid: String::new() };
         let mut push_note = String::new();
-        match ticad_route::shove::push(&b, &r.tracks, &r.vias, &seg, 6) {
+        let shove_opts = ticad_route::shove::ShoveOptions { max_lines: 6, shove_vias: r.settings.shove_vias };
+        match ticad_route::shove::push_with_options(&b, &r.tracks, &r.vias, &seg, shove_opts) {
             Err(why) => push_note = format!("push not possible ({why}); "),
             Ok(p) if !p.removed.is_empty() || !p.removed_vias.is_empty() => {
                 let mut ops: Vec<Op> = p.removed.iter().map(|u| Op::RemoveTrack { uuid: u.clone() }).collect();
