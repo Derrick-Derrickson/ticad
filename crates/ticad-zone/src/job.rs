@@ -64,11 +64,21 @@ pub fn fill(snapshot: &Snapshot, zones: &[ZoneId], ctx: &JobCtx) -> Result<Vec<O
 /// Fill the chosen `zones` on `snapshot` through an explicit [`TaskCtx`], returning
 /// `Op::SetZoneFills` operations for one commit.
 pub fn fill_in(snapshot: &Snapshot, zones: &[ZoneId], tasks: &dyn TaskCtx) -> Result<Vec<Op>, Cancelled> {
+    fill_in_with_stats(snapshot, zones, tasks).map(|(ops, _)| ops)
+}
+
+/// Fill the chosen `zones` on `snapshot` through an explicit [`TaskCtx`], returning
+/// `Op::SetZoneFills` operations for one commit along with fill statistics.
+pub fn fill_in_with_stats(
+    snapshot: &Snapshot,
+    zones: &[ZoneId],
+    tasks: &dyn TaskCtx,
+) -> Result<(Vec<Op>, crate::FillStats), Cancelled> {
     if zones.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), crate::FillStats::default()));
     }
     let selected: BTreeSet<&str> = zones.iter().map(String::as_str).collect();
-    let (fills, _) = fill_selected_core(&snapshot.board, Some(&selected), STRIP_SPAN, tasks)?;
+    let (fills, stats) = fill_selected_core(&snapshot.board, Some(&selected), STRIP_SPAN, tasks)?;
     let ops = snapshot
         .board
         .zones
@@ -77,7 +87,7 @@ pub fn fill_in(snapshot: &Snapshot, zones: &[ZoneId], tasks: &dyn TaskCtx) -> Re
         .filter(|(z, _)| z.keepout.is_none() && selected.contains(z.uuid.as_str()))
         .map(|(z, f)| Op::SetZoneFills { uuid: z.uuid.clone(), fills: Arc::new(f) })
         .collect();
-    Ok(ops)
+    Ok((ops, stats))
 }
 
 impl Stage for ZoneStage {
@@ -124,7 +134,7 @@ fn update(b: &Board, dirty: &ChangeSet, prev: &Stale) -> Stale {
     let mut zs: Vec<Track> = b
         .zones
         .iter()
-        .filter(|z| z.keepout.is_none())
+        .filter(|z| z.keepout.is_none() && z.filled)
         .map(|z| {
             let mut outline = Rect::EMPTY;
             for p in z.outline.iter().flatten() {
