@@ -2812,10 +2812,7 @@ impl Engine {
     /// names the revision it checked when the board has moved on since.
     pub fn drc_at(&mut self, snap: &Arc<ticad_core::Snapshot>, region: Option<Rect>, limit: usize) -> R<String> {
         let t = std::time::Instant::now();
-        let (out, mut note) = self.check_snapshot(snap, region, true)?;
-        if let Some(notice) = &out.parity_notice {
-            note = format!("{note} | {notice}");
-        }
+        let (out, note) = self.check_snapshot(snap, region, true)?;
         self.drc_report(snap, region, limit, out, note, t.elapsed())
     }
 
@@ -2871,7 +2868,12 @@ impl Engine {
             String::new()
         };
         let waived_note = if waived_count > 0 { format!(" ({waived_count} waived)") } else { String::new() };
-        let mut o = format!("DRC {open_count} violations in {:.0?}{moved}: {:?}{waived_note}{split}{note}\n{lib_note}", dt, counts);
+        let parity_note = out
+            .parity_notice
+            .as_ref()
+            .map(|notice| format!(" | {notice}"))
+            .unwrap_or_default();
+        let mut o = format!("DRC {open_count} violations in {:.0?}{moved}: {:?}{waived_note}{split}{note}{parity_note}\n{lib_note}", dt, counts);
         let cur_custom_rule_severities = if v.iter().any(|x| x.severity == ticad_drc::Severity::Warning && !x.rule.is_empty()) {
             parse_custom_rule_severities(&snap.board.custom_rules)
         } else {

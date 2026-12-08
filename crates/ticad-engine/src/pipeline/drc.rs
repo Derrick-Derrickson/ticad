@@ -532,7 +532,7 @@ impl Check {
                     (Some(ticad_drc::checks::parity::NetlistParity::Compared(diff)), None)
                 }
                 Ok(ticad_drc::checks::parity::NetlistParity::NoNetlist) => {
-                    (None, Some("info: schematic_parity: no netlist imported".to_owned()))
+                    (None, None)
                 }
                 Err(e) => {
                     (None, Some(format!("warning: schematic_parity: failed to check stored netlist: {e}")))
