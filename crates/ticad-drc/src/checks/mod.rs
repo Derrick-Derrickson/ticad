@@ -11,6 +11,7 @@ pub mod edge;
 pub mod flex;
 pub mod footprint;
 pub mod holes;
+pub mod interlayer;
 pub mod legacy;
 pub mod library;
 pub mod outline;
@@ -26,6 +27,7 @@ pub mod track_geometry;
 pub mod validity;
 pub mod via;
 pub mod width;
+pub mod zone_overlap;
 
 use crate::check::Registry;
 
@@ -42,6 +44,7 @@ pub fn register(reg: &mut Registry) {
     flex::register(reg);
     footprint::register(reg);
     holes::register(reg);
+    interlayer::register(reg);
     legacy::register(reg);
     library::register(reg);
     outline::register(reg);
@@ -57,4 +60,5 @@ pub fn register(reg: &mut Registry) {
     validity::register(reg);
     via::register(reg);
     width::register(reg);
+    zone_overlap::register(reg);
 }
