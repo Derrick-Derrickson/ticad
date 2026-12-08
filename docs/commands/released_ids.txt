@@ -326,6 +326,7 @@ array.polar
 via.array
 via.fence
 plane.split
+thieving.add
 file.revert
 file.history_list
 file.history_restore

@@ -325,6 +325,59 @@ impl ZoneFillStyle {
 
 const ZONE_DEFAULTS_KEY: &str = "zone_defaults";
 const ZONE_FILL_STYLES_KEY: &str = "zone_fill_styles";
+const ZONE_DEGASSING_KEY: &str = "zone_degassing";
+
+/// Void shape for copper zone degassing (REQ_RTE_149).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DegassingShape {
+    #[default]
+    Circle,
+    Square,
+}
+
+impl DegassingShape {
+    pub fn name(self) -> &'static str {
+        match self {
+            DegassingShape::Circle => "circle",
+            DegassingShape::Square => "square",
+        }
+    }
+
+    pub fn from_name(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "circle" | "dot" | "dots" | "round" => Some(DegassingShape::Circle),
+            "square" | "squares" | "rect" => Some(DegassingShape::Square),
+            _ => None,
+        }
+    }
+}
+
+/// Per-zone degassing parameters (REQ_RTE_149), keyed by zone uuid on `Board`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ZoneDegassing {
+    pub shape: DegassingShape,
+    pub size: Nm,
+    pub pitch: Nm,
+}
+
+fn degassing_to_ext(d: &ZoneDegassing) -> crate::ext::Value {
+    use crate::ext::Value as V;
+    let mut m = std::collections::BTreeMap::new();
+    m.insert("shape".into(), V::Str(d.shape.name().into()));
+    m.insert("size".into(), V::Length(d.size));
+    m.insert("pitch".into(), V::Length(d.pitch));
+    V::Map(m)
+}
+
+fn degassing_from_ext(v: &crate::ext::Value) -> Option<ZoneDegassing> {
+    use crate::ext::Value as V;
+    let V::Map(m) = v else { return None };
+    let V::Str(shape_name) = m.get("shape")? else { return None };
+    let shape = DegassingShape::from_name(shape_name)?;
+    let V::Length(size) = m.get("size")? else { return None };
+    let V::Length(pitch) = m.get("pitch")? else { return None };
+    Some(ZoneDegassing { shape, size: *size, pitch: *pitch })
+}
 
 pub fn zone_connection_name(c: crate::board::ZoneConnection) -> &'static str {
     match c {
@@ -379,9 +432,11 @@ fn fill_style_from_ext(v: &crate::ext::Value) -> Option<ZoneFillStyle> {
     Some(s)
 }
 
-/// Whether `a` and `b` differ in zone defaults or per-zone fill styles.
+/// Whether `a` and `b` differ in zone defaults, per-zone fill styles, or degassing.
 pub fn zone_defaults_changed(a: &crate::board::Board, b: &crate::board::Board) -> bool {
-    a.zone_defaults != b.zone_defaults || a.zone_fill_styles != b.zone_fill_styles
+    a.zone_defaults != b.zone_defaults
+        || a.zone_fill_styles != b.zone_fill_styles
+        || a.zone_degassing != b.zone_degassing
 }
 
 /// Read `ticad:zone_defaults` and `ticad:zone_fill_styles` into `b` from `root`.
@@ -434,6 +489,15 @@ pub fn read_zone_defaults(b: &mut crate::board::Board, root: &ticad_sexpr::Sexpr
             }
         }
     }
+    if let Some(V::Map(m)) = get_value(root, ZONE_DEGASSING_KEY) {
+        for (uuid, val) in m {
+            if b.zones.iter().any(|z| z.uuid == *uuid)
+                && let Some(d) = degassing_from_ext(&val)
+            {
+                b.zone_degassing.insert(uuid.clone(), d);
+            }
+        }
+    }
 }
 
 /// Write `ticad:zone_defaults` and `ticad:zone_fill_styles` onto `root` (removing when default/empty).
@@ -467,6 +531,17 @@ pub fn write_zone_defaults(b: &crate::board::Board, root: &mut ticad_sexpr::Sexp
         remove(root, ZONE_FILL_STYLES_KEY);
     } else {
         set_value(root, ZONE_FILL_STYLES_KEY, &V::Map(styles))?;
+    }
+    let mut degas = std::collections::BTreeMap::new();
+    for (uuid, d) in &b.zone_degassing {
+        if b.zones.iter().any(|z| z.uuid == *uuid) {
+            degas.insert(uuid.clone(), degassing_to_ext(d));
+        }
+    }
+    if degas.is_empty() {
+        remove(root, ZONE_DEGASSING_KEY);
+    } else {
+        set_value(root, ZONE_DEGASSING_KEY, &V::Map(degas))?;
     }
     Ok(())
 }
