@@ -258,7 +258,7 @@
         "content": [
           {
             "type": "text",
-            "text": "DRC 2 violations in 6ms: {\"silk_edge_clearance\": 2} | 0 new since the board was opened, 2 pre-existing (leave those alone)\nlib_footprint_issues: 15 footprint(s) whose library footprint is not found (add a project fp-lib-table, or put the .pretty folders next to the board):\n  Footprints:Altech_AK300_1x02_P5.00mm_45-Degree: P2 P3 P4 P1\n  Footprints:CP_Radial_D10.0mm_P5.00mm: C1\n  Footprints:C_Disc_D4.7mm_W2.5mm_P5.00mm: C2\n  Footprints:MountingHole_3.2mm_M3_DIN965_Pad: P5 P6 P7 P8\n  Footprints:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal: R1 R2 R4 R3\n  Footprints:Valve_ECC-83-1: U1\n#0 [pre-existing] silk_edge_clearance @142.922,125.071 F.SilkS need 0 have 0 :: line on Edge.Cuts | line of P4 on F.SilkS\n#1 [pre-existing] silk_edge_clearance @153.162,125.071 F.SilkS need 0 have 0 :: line on Edge.Cuts | line of P4 on F.SilkS\n"
+            "text": "DRC 2 violations in 6ms: {\"silk_edge_clearance\": 2} | 0 new since the board was opened, 2 pre-existing (leave those alone) | info: schematic_parity: no netlist imported\nlib_footprint_issues: 15 footprint(s) whose library footprint is not found (add a project fp-lib-table, or put the .pretty folders next to the board):\n  Footprints:Altech_AK300_1x02_P5.00mm_45-Degree: P2 P3 P4 P1\n  Footprints:CP_Radial_D10.0mm_P5.00mm: C1\n  Footprints:C_Disc_D4.7mm_W2.5mm_P5.00mm: C2\n  Footprints:MountingHole_3.2mm_M3_DIN965_Pad: P5 P6 P7 P8\n  Footprints:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal: R1 R2 R4 R3\n  Footprints:Valve_ECC-83-1: U1\n#0 [pre-existing] silk_edge_clearance @142.922,125.071 F.SilkS need 0 have 0 :: line on Edge.Cuts | line of P4 on F.SilkS\n#1 [pre-existing] silk_edge_clearance @153.162,125.071 F.SilkS need 0 have 0 :: line on Edge.Cuts | line of P4 on F.SilkS\n"
           }
         ],
         "isError": false
@@ -272,7 +272,7 @@
         "content": [
           {
             "type": "text",
-            "text": "DRC 2 violations in 4ms: {\"silk_edge_clearance\": 2} | 0 new since the board was opened, 2 pre-existing (leave those alone) | incremental: 0 areas re-checked, 0 cached\nlib_footprint_issues: 15 footprint(s) whose library footprint is not found (add a project fp-lib-table, or put the .pretty folders next to the board):\n  Footprints:Altech_AK300_1x02_P5.00mm_45-Degree: P2 P3 P4 P1\n  Footprints:CP_Radial_D10.0mm_P5.00mm: C1\n  Footprints:C_Disc_D4.7mm_W2.5mm_P5.00mm: C2\n  Footprints:MountingHole_3.2mm_M3_DIN965_Pad: P5 P6 P7 P8\n  Footprints:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal: R1 R2 R4 R3\n  Footprints:Valve_ECC-83-1: U1\n#0 [pre-existing] silk_edge_clearance @142.922,125.071 F.SilkS need 0 have 0 :: line on Edge.Cuts | line of P4 on F.SilkS\n#1 [pre-existing] silk_edge_clearance @153.162,125.071 F.SilkS need 0 have 0 :: line on Edge.Cuts | line of P4 on F.SilkS\n"
+            "text": "DRC 2 violations in 4ms: {\"silk_edge_clearance\": 2} | 0 new since the board was opened, 2 pre-existing (leave those alone) | incremental: 0 areas re-checked, 0 cached | info: schematic_parity: no netlist imported\nlib_footprint_issues: 15 footprint(s) whose library footprint is not found (add a project fp-lib-table, or put the .pretty folders next to the board):\n  Footprints:Altech_AK300_1x02_P5.00mm_45-Degree: P2 P3 P4 P1\n  Footprints:CP_Radial_D10.0mm_P5.00mm: C1\n  Footprints:C_Disc_D4.7mm_W2.5mm_P5.00mm: C2\n  Footprints:MountingHole_3.2mm_M3_DIN965_Pad: P5 P6 P7 P8\n  Footprints:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal: R1 R2 R4 R3\n  Footprints:Valve_ECC-83-1: U1\n#0 [pre-existing] silk_edge_clearance @142.922,125.071 F.SilkS need 0 have 0 :: line on Edge.Cuts | line of P4 on F.SilkS\n#1 [pre-existing] silk_edge_clearance @153.162,125.071 F.SilkS need 0 have 0 :: line on Edge.Cuts | line of P4 on F.SilkS\n"
           }
         ],
         "isError": false
@@ -963,7 +963,7 @@
         "content": [
           {
             "type": "text",
-            "text": "DRC 2 violations in 12ms: {\"silk_edge_clearance\": 2} | 0 new since the board was opened, 2 pre-existing (leave those alone)\n#0 [pre-existing] silk_edge_clearance @142.922,125.071 F.SilkS need 0 have 0 :: line on Edge.Cuts | line of P4 on F.SilkS\n#1 [pre-existing] silk_edge_clearance @153.162,125.071 F.SilkS need 0 have 0 :: line on Edge.Cuts | line of P4 on F.SilkS\n"
+            "text": "DRC 2 violations in 12ms: {\"silk_edge_clearance\": 2} | 0 new since the board was opened, 2 pre-existing (leave those alone) | info: schematic_parity: no netlist imported\n#0 [pre-existing] silk_edge_clearance @142.922,125.071 F.SilkS need 0 have 0 :: line on Edge.Cuts | line of P4 on F.SilkS\n#1 [pre-existing] silk_edge_clearance @153.162,125.071 F.SilkS need 0 have 0 :: line on Edge.Cuts | line of P4 on F.SilkS\n"
           }
         ],
         "isError": false
