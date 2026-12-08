@@ -1900,13 +1900,8 @@ impl Engine {
             .tracks
             .iter()
             .filter(|t| t.net == id)
-            .map(|t| Op::Remove(ticad_core::ops::ItemRef::new(ticad_model::ItemKind::Track, t.uuid.clone())))
-            .chain(
-                b.vias
-                    .iter()
-                    .filter(|v| v.net == id)
-                    .map(|v| Op::Remove(ticad_core::ops::ItemRef::new(ticad_model::ItemKind::Via, v.uuid.clone()))),
-            )
+            .map(|t| Op::RemoveTrack { uuid: t.uuid.clone() })
+            .chain(b.vias.iter().filter(|v| v.net == id).map(|v| Op::RemoveVia { uuid: v.uuid.clone() }))
             .collect();
         let n = ops.len();
         self.apply(ops)?;
@@ -4362,7 +4357,7 @@ fn fill_ops(b: &Board, stale: &std::collections::BTreeSet<String>, only_stale: b
         .zones
         .iter()
         .zip(fills)
-        .filter(|(z, _)| z.keepout.is_none())
+        .filter(|(z, _)| z.keepout.is_none() && z.filled)
         .filter(|(z, f)| {
             let marked = stale.contains(&z.uuid);
             if only_stale {

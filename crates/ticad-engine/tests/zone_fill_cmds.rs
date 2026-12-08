@@ -11,7 +11,8 @@ use ticad_core::jobs::{JobClass, Jobs};
 use ticad_core::ops::Op;
 use ticad_engine::command::{Dispatch, Params};
 use ticad_engine::handle::EngineHandle;
-use ticad_engine::{Engine, Reply};
+use ticad_engine::structure::ZoneSettings;
+use ticad_engine::{Engine, Outline, Reply};
 use ticad_geom::par::TaskCtx;
 use ticad_model::{LayerId, NetId, Point, Track, TrackGeom};
 
@@ -355,4 +356,44 @@ fn cancelled_fill_leaves_board_unchanged() {
 
     let after = h.invoke_wait("state", Params::new());
     assert_eq!(after.text, before.text, "cancelled fill must leave board revision and fills unchanged");
+}
+
+#[test]
+fn edit_triggered_refill_leaves_shelved_zone_empty() {
+    let (mut e, _dir) = open_two_zones("edit-refill-shelved");
+    let r = e.fill_all_reply();
+    assert!(!r.is_error, "{}", r.text);
+
+    // Shelve all zones, then add a new copper zone (which runs with_zone_fills).
+    e.unfill_all().unwrap();
+    e.add_zone(
+        Some("GND"),
+        &["F.Cu".into()],
+        Some(Outline::Rect { x0: 6.0, y0: 10.0, x1: 14.0, y1: 20.0, r: 0.0 }),
+        &ZoneSettings::default(),
+    )
+    .unwrap();
+    {
+        let b = e.board().unwrap();
+        let z1 = b.zones.iter().find(|z| z.uuid == "z-1").unwrap();
+        let z2 = b.zones.iter().find(|z| z.uuid == "z-2").unwrap();
+        let added = b.zones.iter().find(|z| z.uuid != "z-1" && z.uuid != "z-2").unwrap();
+        assert!(z1.fills.is_empty() && !z1.filled, "shelved z-1 must stay empty after zone.add");
+        assert!(z2.fills.is_empty() && !z2.filled, "shelved z-2 must stay empty after zone.add");
+        assert!(!added.fills.is_empty() && added.filled, "newly added zone must be filled");
+    }
+
+    // Re-fill z-2 only and edit it via set_zone (which also runs with_zone_fills):
+    // shelved z-1 must still remain empty.
+    let r = e.fill_selected_reply(&["Z_VCC".into()]);
+    assert!(!r.is_error, "{}", r.text);
+    let zs = ZoneSettings::parse(&["clearance=0.4"]).unwrap();
+    e.set_zone("Z_VCC", &zs).unwrap();
+    {
+        let b = e.board().unwrap();
+        let z1 = b.zones.iter().find(|z| z.uuid == "z-1").unwrap();
+        let z2 = b.zones.iter().find(|z| z.uuid == "z-2").unwrap();
+        assert!(z1.fills.is_empty() && !z1.filled, "shelved z-1 must stay empty after zone.set on Z_VCC");
+        assert!(!z2.fills.is_empty() && z2.filled, "active z-2 must remain filled after zone.set");
+    }
 }
