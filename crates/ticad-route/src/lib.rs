@@ -26,6 +26,7 @@ pub mod settings;
 pub mod shove;
 pub mod sizes;
 pub mod via;
+pub mod via_in_pad;
 pub mod walk;
 
 pub use endpoints::{head_ratsnest, snap_end, HeadRatsnest, SnapTarget, TrackSplit};
@@ -33,3 +34,4 @@ pub use microvia::{chain_members, microvia_chain, remove_chain_ops, MicroviaChai
 pub use session::*;
 pub use settings::*;
 pub use via::{via_for, Padstack};
+pub use via_in_pad::ViaInPadFill;
