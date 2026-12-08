@@ -424,6 +424,12 @@ fn resolve_min_clearance(
     Some((default_nm, Severity::Error, primary.to_owned()))
 }
 
+/// Check coverlay-to-pad clearance:
+/// - For pads inside a coverlay region, `mask_margin` is the coverlay opening around the pad and
+///   must meet the required clearance.
+/// - For pads outside a coverlay region (including pads in an adjacent rigid region next to a
+///   rigid-flex transition), the distance from the pad copper to the coverlay region's outline
+///   must meet the required clearance.
 fn coverlay_to_pad_clearance(b: &Board, scope: Region) -> Vec<Violation> {
     if !has_flex_regions(b) {
         return Vec::new();
@@ -702,4 +708,75 @@ fn track_direction_across_bend(b: &Board, scope: Region) -> Vec<Violation> {
     }
 
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ticad_model::layer::LayerId;
+    use ticad_model::stack::{LayerStack, StackKind, StackLayer};
+
+    fn pt_mm(x: f64, y: f64) -> Point {
+        Point::new((x * 1_000_000.0).round() as Nm, (y * 1_000_000.0).round() as Nm)
+    }
+
+    fn flex_region() -> BoardRegion {
+        let mut stack = LayerStack::default_for(&["F.Cu".to_owned(), "B.Cu".to_owned()], 200_000);
+        stack.layers.push(StackLayer::new("coverlay", StackKind::Coverlay, 25_000));
+        stack.assign_uids();
+        BoardRegion {
+            uuid: "r-flex".into(),
+            name: "flex".into(),
+            outline: vec![pt_mm(0.0, 0.0), pt_mm(20.0, 0.0), pt_mm(20.0, 10.0), pt_mm(0.0, 10.0)],
+            stack,
+            kind: RegionKind::Flex,
+        }
+    }
+
+    #[test]
+    fn bend_area_geometry_and_track_crossing_angles() {
+        let region = flex_region();
+        let bl = BendLine {
+            region: "r-flex".into(),
+            line: (pt_mm(10.0, 0.0), pt_mm(10.0, 10.0)),
+            angle: 90.0,
+            radius: 1_000_000,
+            sequence: 1,
+        };
+        let ba = BendArea::from_bend_line(&bl, &region).expect("valid bend area");
+        assert!(ba.contains(P::from(pt_mm(10.0, 5.0))));
+        assert!(!ba.contains(P::from(pt_mm(5.0, 5.0))));
+
+        let perp = Track {
+            geom: TrackGeom::Segment { a: pt_mm(8.0, 5.0), b: pt_mm(12.0, 5.0) },
+            width: 200_000,
+            layer: LayerId::F_CU,
+            net: ticad_model::NetId(1),
+            locked: false,
+            uuid: "t-perp".into(),
+        };
+        let (deg_perp, _) = track_bend_crossing(&perp, &ba).expect("perpendicular crosses bend");
+        assert!((deg_perp - 90.0).abs() < 1e-3, "got {deg_perp}");
+
+        let diag = Track {
+            geom: TrackGeom::Segment { a: pt_mm(8.0, 3.0), b: pt_mm(12.0, 7.0) },
+            width: 200_000,
+            layer: LayerId::F_CU,
+            net: ticad_model::NetId(1),
+            locked: false,
+            uuid: "t-diag".into(),
+        };
+        let (deg_diag, _) = track_bend_crossing(&diag, &ba).expect("diagonal crosses bend");
+        assert!((deg_diag - 45.0).abs() < 1e-3, "got {deg_diag}");
+
+        let outside = Track {
+            geom: TrackGeom::Segment { a: pt_mm(2.0, 2.0), b: pt_mm(4.0, 4.0) },
+            width: 200_000,
+            layer: LayerId::F_CU,
+            net: ticad_model::NetId(1),
+            locked: false,
+            uuid: "t-out".into(),
+        };
+        assert!(track_bend_crossing(&outside, &ba).is_none());
+    }
 }
