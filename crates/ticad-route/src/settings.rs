@@ -213,6 +213,7 @@ pub struct RouteSettings {
     pub arc_radius: Option<Nm>,
     pub shove_vias: bool,
     pub loop_removal: bool,
+    pub neck_down: bool,
     pub optimiser_effort: OptimiserEffort,
     /// Board predefined track widths, via sizes, and differential-pair dimensions (REQ_BRD_072).
     pub predefined_sizes: ticad_model::defaults::PredefinedSizes,
@@ -230,6 +231,7 @@ impl Default for RouteSettings {
             arc_radius: None,
             shove_vias: true,
             loop_removal: true,
+            neck_down: true,
             optimiser_effort: OptimiserEffort::default(),
             predefined_sizes: ticad_model::defaults::PredefinedSizes::default(),
         }
