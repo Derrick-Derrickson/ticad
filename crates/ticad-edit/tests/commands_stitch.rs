@@ -54,6 +54,7 @@ fn call(e: &mut Engine, id: &str, p: Params) -> Reply {
     r
 }
 
+// req: REQ_RTE_121
 #[test]
 fn via_stitch_group_select_move_edit_and_remove_via_commands() {
     let (_dir, board_path) = copy_corpus_board("stitch", "pic_programmer");

@@ -1075,4 +1075,52 @@ mod tests {
         assert!(Expr::parse("A.Area > 100mm2").is_ok());
         assert!(Expr::parse("A.Area > 100").is_ok());
     }
+
+    #[test]
+    fn member_of_group_matches_direct_and_nested_group_names() {
+        let mut b = Board::default();
+        let via_in_nested = Via {
+            pos: Point { x: 0, y: 0 },
+            size: 800_000,
+            drill: 400_000,
+            layers: (LayerId::F_CU, LayerId::B_CU),
+            net: NetId::NONE,
+            locked: false,
+            unused: Default::default(),
+            padstack: Default::default(),
+            uuid: "via-1".into(),
+            drill_info: Default::default(),
+        };
+        let via_ungrouped = Via {
+            uuid: "via-2".into(),
+            ..via_in_nested.clone()
+        };
+        b.vias.push(via_in_nested);
+        b.vias.push(via_ungrouped);
+
+        b.groups.push(ticad_model::group::Group {
+            name: "inner_chain".into(),
+            uuid: "grp-inner".into(),
+            members: vec!["via-1".into()],
+        });
+        b.groups.push(ticad_model::group::Group {
+            name: "stitch_GND_1".into(),
+            uuid: "grp-outer".into(),
+            members: vec!["grp-inner".into()],
+        });
+
+        let expr_wild = Expr::parse("A.memberOfGroup('stitch_*')").unwrap();
+        let expr_inner = Expr::parse("A.memberOf('inner_chain')").unwrap();
+        let expr_other = Expr::parse("A.memberOfGroup('other_*')").unwrap();
+
+        let sub1 = Subject { item: ItemRef::Via(0), net: NetId::NONE, prims: &[] };
+        let ctx1 = Ctx { b: &b, a: sub1, bb: None, layer: Some(LayerId::F_CU), cache: None, maybe: None };
+        assert!(ctx1.matches(&expr_wild), "nested member should match outer group name");
+        assert!(ctx1.matches(&expr_inner), "direct member should match inner group name");
+        assert!(!ctx1.matches(&expr_other), "unrelated group name should not match");
+
+        let sub2 = Subject { item: ItemRef::Via(1), net: NetId::NONE, prims: &[] };
+        let ctx2 = Ctx { b: &b, a: sub2, bb: None, layer: Some(LayerId::F_CU), cache: None, maybe: None };
+        assert!(!ctx2.matches(&expr_wild), "ungrouped via should not match");
+    }
 }

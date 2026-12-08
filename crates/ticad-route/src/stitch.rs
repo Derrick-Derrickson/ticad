@@ -155,6 +155,11 @@ pub fn regenerate_stitch(
         gen_obj.uuid.clone(),
         Some(&old_members),
     )?;
+    if res.placed == 0 {
+        return Err(RouteError(
+            "stitch edit placed 0 vias; existing stitching group left unchanged".into(),
+        ));
+    }
 
     // Prepend removal of old members and replace the existing Group and Generated nodes.
     let mut ops = Vec::with_capacity(old_members.len() + res.ops.len());
@@ -232,7 +237,31 @@ fn stitch_with_ids(
     gen_uuid: String,
     ignore_old: Option<&[OpsItemRef]>,
 ) -> Result<StitchResult, RouteError> {
-    let b = &snap.board;
+    let filtered_snap;
+    let work_snap: &Arc<Snapshot> = if let Some(refs) = ignore_old.filter(|r| !r.is_empty()) {
+        let ignored_uuids: std::collections::HashSet<&str> =
+            refs.iter().map(|r| r.uuid.as_str()).collect();
+        let mut filtered_board = (*snap.board).clone();
+        filtered_board
+            .vias
+            .retain(|v| !ignored_uuids.contains(v.uuid.as_str()));
+        filtered_board
+            .tracks
+            .retain(|t| !ignored_uuids.contains(t.uuid.as_str()));
+        filtered_board
+            .groups
+            .retain(|g| !ignored_uuids.contains(g.uuid.as_str()));
+        for g in filtered_board.groups.iter_mut() {
+            g.members
+                .retain(|m| !ignored_uuids.contains(m.as_str()));
+        }
+        filtered_snap = Arc::new(Snapshot::new(snap.rev, Arc::new(filtered_board)));
+        &filtered_snap
+    } else {
+        snap
+    };
+
+    let b = &work_snap.board;
     if opts.pitch <= 0 {
         return Err(RouteError("stitch pitch must be positive".into()));
     }
@@ -255,7 +284,7 @@ fn stitch_with_ids(
     }
 
     let route = Route::begin_on(
-        snap.clone(),
+        work_snap.clone(),
         Start::Point {
             at: Point::new(0, 0),
             layer: from_layer,
@@ -266,7 +295,7 @@ fn stitch_with_ids(
         RouteSettings::default(),
     )?;
     let built_idx;
-    let idx = match snap.index() {
+    let idx = match work_snap.index() {
         Some(i) => i,
         None => {
             built_idx = CopperIndex::build(b);
@@ -274,25 +303,7 @@ fn stitch_with_ids(
         }
     };
 
-    let ignored_uuids: std::collections::HashSet<&str> = ignore_old
-        .map(|refs| refs.iter().map(|r| r.uuid.as_str()).collect())
-        .unwrap_or_default();
-
-    let existing_holes: Vec<_> = ticad_drc::holes(b)
-        .into_iter()
-        .filter(|(r, _, _, _)| {
-            if ignored_uuids.is_empty() {
-                return true;
-            }
-            match *r {
-                ItemRef::Via(i) => b
-                    .vias
-                    .nth(i as usize)
-                    .is_none_or(|v| !ignored_uuids.contains(v.uuid.as_str())),
-                _ => true,
-            }
-        })
-        .collect();
+    let existing_holes = ticad_drc::holes(b);
     let edges = ticad_drc::edge_prims(b);
     let res = Resolver::new(b);
     let min_h2h = b.rules.min_hole_to_hole as f64;
@@ -328,7 +339,9 @@ fn stitch_with_ids(
                 let prim = Prim::cap(v.pos, v.pos, v.size / 2);
                 crate::limits_net::check_via_limit(b, &res, net_id, &placed_vias, v.pos, &prim)
                     .is_none()
-                    && check_item_ignoring(&route, b, idx, &prim, &via_layers, true, &ignored_uuids)
+                    && route
+                        .check_item(b, idx, &prim, &via_layers, true)
+                        .is_none()
                     && (hole_edge_req <= 0.0 || {
                         let hp = Prim::cap(v.pos, v.pos, v.drill / 2);
                         edges
@@ -349,7 +362,9 @@ fn stitch_with_ids(
             }) && chain.tracks.iter().all(|t| {
                 let (a, c) = t.endpoints();
                 let prim = Prim::cap(a, c, t.width / 2);
-                check_item_ignoring(&route, b, idx, &prim, &[t.layer], false, &ignored_uuids)
+                route
+                    .check_item(b, idx, &prim, &[t.layer], false)
+                    .is_none()
             });
             if ok {
                 placed_vias.extend(chain.vias);
@@ -374,7 +389,6 @@ fn stitch_with_ids(
             opts,
             pos,
             &placed_vias,
-            &ignored_uuids,
         ) {
             let pad = resolve_padstack(b, net_id, from_layer, to_layer, pos, opts)?;
             placed_vias.push(pad.to_via(pos, net_id, new_uuid()));
@@ -429,35 +443,6 @@ fn stitch_with_ids(
     })
 }
 
-fn check_item_ignoring(
-    route: &Route,
-    b: &Board,
-    idx: &CopperIndex,
-    prim: &Prim,
-    layers: &[LayerId],
-    is_via: bool,
-    ignored_uuids: &std::collections::HashSet<&str>,
-) -> bool {
-    match route.check_item(b, idx, prim, layers, is_via) {
-        None => true,
-        Some(hit) if !ignored_uuids.is_empty() => {
-            // If the hit is one of the old vias being replaced during regeneration, ignore it.
-            match hit.item {
-                Some(ItemRef::Via(i)) => b
-                    .vias
-                    .nth(i as usize)
-                    .is_some_and(|v| ignored_uuids.contains(v.uuid.as_str())),
-                Some(ItemRef::Track(i)) => b
-                    .tracks
-                    .nth(i as usize)
-                    .is_some_and(|t| ignored_uuids.contains(t.uuid.as_str())),
-                _ => false,
-            }
-        }
-        Some(_) => false,
-    }
-}
-
 fn resolve_area(b: &Board, target: &StitchTarget) -> Result<ResolvedArea, RouteError> {
     let mut outers: Vec<Vec<P>> = Vec::new();
     let mut holes: Vec<Vec<P>> = Vec::new();
@@ -473,9 +458,14 @@ fn resolve_area(b: &Board, target: &StitchTarget) -> Result<ResolvedArea, RouteE
                         || z.uuid.starts_with(key)
                 })
                 .ok_or_else(|| RouteError(format!("unknown zone '{key}'")))?;
-            for ring in &z.outline {
-                if ring.len() >= 3 {
-                    outers.push(ring.iter().copied().map(P::from).collect());
+            if let Some((outer, rest)) = z.outline.split_first() {
+                if outer.len() >= 3 {
+                    outers.push(outer.iter().copied().map(P::from).collect());
+                }
+                for hole in rest {
+                    if hole.len() >= 3 {
+                        holes.push(hole.iter().copied().map(P::from).collect());
+                    }
                 }
             }
         }
@@ -624,7 +614,6 @@ fn check_via_candidate(
     opts: &StitchOptions,
     pos: Point,
     placed_vias: &[Via],
-    ignored_uuids: &std::collections::HashSet<&str>,
 ) -> bool {
     let Ok(pad) = resolve_padstack(b, net, from_layer, to_layer, pos, opts) else {
         return false;
@@ -635,7 +624,7 @@ fn check_via_candidate(
     if crate::limits_net::check_via_limit(b, res, net, placed_vias, pos, &prim).is_some() {
         return false;
     }
-    if !check_item_ignoring(route, b, idx, &prim, &via_layers, true, ignored_uuids) {
+    if route.check_item(b, idx, &prim, &via_layers, true).is_some() {
         return false;
     }
 

@@ -443,3 +443,252 @@ fn stitching_vias_exempted_from_dangling_via_rule() {
         );
     }
 }
+
+#[test]
+fn stitch_zone_excludes_cutout() {
+    let mut engine = make_board_with_gnd_zones_and_obstacle();
+    let gnd_net = engine.board().expect("board").net("GND").expect("GND net");
+    let zone_uuid = new_uuid();
+    let zone = ticad_model::Zone {
+        net: gnd_net,
+        layers: ticad_model::LayerSet::single(LayerId::F_CU),
+        name: "GND_CUTOUT_ZONE".into(),
+        priority: 0,
+        outline: vec![
+            // Outer boundary: (4, 4) to (46, 36)
+            vec![
+                Point::mm(4.0, 4.0),
+                Point::mm(46.0, 4.0),
+                Point::mm(46.0, 36.0),
+                Point::mm(4.0, 36.0),
+            ],
+            // Cutout hole: (14, 8) to (36, 32)
+            vec![
+                Point::mm(14.0, 8.0),
+                Point::mm(36.0, 8.0),
+                Point::mm(36.0, 32.0),
+                Point::mm(14.0, 32.0),
+            ],
+        ],
+        fills: Default::default(),
+        clearance: mm_f64(0.25),
+        min_thickness: mm_f64(0.2),
+        thermal_gap: mm_f64(0.3),
+        thermal_bridge_width: mm_f64(0.4),
+        keepout: None,
+        pad_connection: ticad_model::ZoneConnection::Full,
+        island_removal: 0,
+        min_island_area: 0.0,
+        filled: false,
+        teardrop: false,
+        smoothing: None,
+        uuid: zone_uuid.clone(),
+    };
+    engine
+        .apply(vec![Op::Add(ticad_model::Item::Zone(zone))])
+        .expect("add zone with cutout");
+
+    let snap = engine.snapshot().expect("snapshot");
+    let res = stitch(
+        &snap,
+        &StitchTarget::Zone(zone_uuid),
+        &StitchOptions {
+            net: "GND".into(),
+            pitch: mm_f64(3.0),
+            via_size: None,
+            via_drill: None,
+            layers: None,
+        },
+    )
+    .expect("stitch zone with cutout");
+
+    assert!(res.placed > 0, "expected vias placed in outer ring");
+    let added_vias: Vec<&ticad_model::Via> = res
+        .ops
+        .iter()
+        .filter_map(|op| match op {
+            Op::AddVia(v) => Some(v),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(added_vias.len(), res.placed);
+
+    for v in added_vias {
+        let in_cutout = v.pos.x >= mm_f64(14.0)
+            && v.pos.x <= mm_f64(36.0)
+            && v.pos.y >= mm_f64(8.0)
+            && v.pos.y <= mm_f64(32.0);
+        assert!(
+            !in_cutout,
+            "via placed inside zone cutout at ({:.2}mm, {:.2}mm)",
+            v.pos.x as f64 / 1_000_000.0,
+            v.pos.y as f64 / 1_000_000.0
+        );
+    }
+}
+
+#[test]
+fn regenerate_stitch_net_change_respects_nearby_obstacles() {
+    let mut engine = make_board_with_gnd_zones_and_obstacle();
+
+    // Ensure net "OTHER" exists on the board.
+    let other_uuid = new_uuid();
+    let other_t = Track {
+        geom: TrackGeom::Segment {
+            a: Point::mm(2.0, 4.0),
+            b: Point::mm(4.0, 4.0),
+        },
+        width: mm_f64(0.25),
+        layer: LayerId::F_CU,
+        net: NetId::NONE,
+        locked: false,
+        uuid: other_uuid.clone(),
+    };
+    engine
+        .apply(vec![
+            Op::AddTrack(other_t),
+            Op::SetNet {
+                uuid: other_uuid,
+                net: "OTHER".into(),
+            },
+        ])
+        .expect("add OTHER track");
+
+    // Stitch an area on GND with pitch 10mm: candidates land at (25, 15) and (35, 15).
+    let area = StitchTarget::Area(vec![vec![
+        Point::mm(20.0, 10.0),
+        Point::mm(40.0, 10.0),
+        Point::mm(40.0, 20.0),
+        Point::mm(20.0, 20.0),
+    ]]);
+    let snap = engine.snapshot().expect("snapshot");
+    let res = stitch(
+        &snap,
+        &area,
+        &StitchOptions {
+            net: "GND".into(),
+            pitch: mm_f64(10.0),
+            via_size: None,
+            via_drill: None,
+            layers: None,
+        },
+    )
+    .expect("initial stitch");
+    assert_eq!(res.placed, 2);
+    let group_name = res.group.name.clone();
+    engine.apply(res.ops).expect("apply initial stitch");
+
+    // Add a SIG track 0.6mm from the placed via at (25, 15) — closer than clearance,
+    // so changing the stitching net to OTHER must reject (25, 15) instead of letting
+    // the old GND via hide the SIG track, while still placing (35, 15).
+    let sig_t_uuid = new_uuid();
+    let sig_t = Track {
+        geom: TrackGeom::Segment {
+            a: Point::mm(22.0, 15.6),
+            b: Point::mm(28.0, 15.6),
+        },
+        width: mm_f64(0.3),
+        layer: LayerId::F_CU,
+        net: NetId::NONE,
+        locked: false,
+        uuid: sig_t_uuid.clone(),
+    };
+    engine
+        .apply(vec![
+            Op::AddTrack(sig_t),
+            Op::SetNet {
+                uuid: sig_t_uuid,
+                net: "SIG".into(),
+            },
+        ])
+        .expect("add nearby SIG track");
+    engine.fill_zones().expect("refill zones before edit");
+
+    // Edit net to OTHER at the same 10mm pitch: (25, 15) must be rejected, (35, 15) placed.
+    let snap2 = engine.snapshot().expect("snapshot 2");
+    let edit_res = regenerate_stitch(
+        &snap2,
+        &group_name,
+        &StitchEdit {
+            pitch: None,
+            via_size: None,
+            via_drill: None,
+            net: Some("OTHER".into()),
+        },
+    )
+    .expect("regenerate stitch with net change");
+    assert_eq!(edit_res.placed, 1, "only (35, 15) should be placed");
+    engine.apply(edit_res.ops).expect("apply edit");
+    engine.fill_zones().expect("refill zones after edit");
+
+    let b = engine.board().expect("board");
+    let idx = CopperIndex::build(b);
+    let viols = ticad_drc::run(b, &idx, &DrcOptions::default());
+    let clearance_viols: Vec<_> = viols.iter().filter(|v| v.kind == "clearance").collect();
+    assert!(
+        clearance_viols.is_empty(),
+        "expected 0 clearance violations after net change, got: {clearance_viols:#?}"
+    );
+}
+
+#[test]
+fn regenerate_stitch_refuses_when_zero_vias_placed() {
+    let mut engine = make_board_with_gnd_zones_and_obstacle();
+    let area = StitchTarget::Area(vec![vec![
+        Point::mm(5.0, 5.0),
+        Point::mm(12.0, 5.0),
+        Point::mm(12.0, 12.0),
+        Point::mm(5.0, 12.0),
+    ]]);
+    let snap = engine.snapshot().expect("snapshot");
+    let res = stitch(
+        &snap,
+        &area,
+        &StitchOptions {
+            net: "GND".into(),
+            pitch: mm_f64(4.0),
+            via_size: None,
+            via_drill: None,
+            layers: None,
+        },
+    )
+    .expect("initial stitch");
+    assert!(res.placed > 0);
+    let group_name = res.group.name.clone();
+    let initial_members = res.generated.members.clone();
+    engine.apply(res.ops).expect("apply initial stitch");
+
+    // Editing with an oversized via (100mm) places 0 vias and must be refused,
+    // leaving the existing group, generated record, and vias intact.
+    let snap2 = engine.snapshot().expect("snapshot 2");
+    let err = regenerate_stitch(
+        &snap2,
+        &group_name,
+        &StitchEdit {
+            pitch: None,
+            via_size: Some(mm_f64(100.0)),
+            via_drill: None,
+            net: None,
+        },
+    )
+    .expect_err("expected edit placing 0 vias to be refused");
+    assert!(
+        err.0.contains("0 vias"),
+        "unexpected error message: {}",
+        err.0
+    );
+
+    let b = engine.board().expect("board");
+    let gen_obj = b
+        .generated
+        .iter()
+        .find(|g| g.kind == GENERATED_KIND && g.name == group_name)
+        .expect("generated record still present");
+    assert_eq!(gen_obj.members, initial_members);
+    let grp = b
+        .groups
+        .iter()
+        .find(|g| g.name == group_name)
+        .expect("group still present");
+    assert_eq!(grp.members, initial_members);
+}
