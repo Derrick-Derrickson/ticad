@@ -609,6 +609,13 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
                 .text("lines", &line_uuid)
                 .text("nets", &nets.join(","))
         }
+        "thieving.add" => Params::new()
+            .text("area", "board")
+            .text("layer", "F.Cu")
+            .text("pattern", "dots")
+            .with("size", EValue::Length(600_000))
+            .with("pitch", EValue::Length(2_000_000))
+            .with("clearance", EValue::Length(400_000)),
         "macro.play" => {
             let path = dir.join("one_commit_macro.tl");
             std::fs::write(&path, "place.move U3 12mm 30mm\n").unwrap();
