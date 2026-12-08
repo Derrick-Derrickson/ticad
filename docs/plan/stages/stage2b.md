@@ -2047,6 +2047,7 @@ MCP) gives three identical boards with 0 DRC errors.
 - Tests: req_out_015_out_of_date_zone_refilled_before_outputs_are_generated (the copper file
   reflects the edit); refill_no_warns_and_leaves_fill; unfilled_zones_reported_not_filled.
 - Review focus: all files come from one snapshot, never a mixture.
+- Note: Departure from "commit the new fills" — by default `fab.export` keeps the refilled snapshot inside the export job without committing fill ops to the live board, because the MCP compat rule takes precedence (committing during `fab_export` alters subsequent `probe` output on the corpus).
 
 #### T2.534 Gerber generator on the framework with zone fills as regions [M]
 - Requirements: REQ_OUT_001, REQ_OUT_008
