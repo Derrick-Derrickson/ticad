@@ -18,7 +18,7 @@ use crate::{Engine, EngineError, R};
 
 const MIN_RING_AREA_SQ_NM: f64 = 1.0;
 
-fn resolve_zones<'a>(b: &'a Board, selectors: &[String]) -> R<Vec<&'a Zone>> {
+pub(crate) fn resolve_zones<'a>(b: &'a Board, selectors: &[String]) -> R<Vec<&'a Zone>> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for raw in selectors {

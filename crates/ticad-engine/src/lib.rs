@@ -237,6 +237,8 @@ pub struct Engine {
     autosave_policy: ticad_project::AutosaveHistoryPolicy,
     /// Optional wrapper around `JobTasks` for `check.drc` jobs (used in tests to gate mid-run).
     drc_task_wrap: Option<DrcTaskWrap>,
+    /// Optional wrapper around `JobTasks` for `zone.fill*` jobs (used in tests to gate mid-run).
+    zone_task_wrap: Option<DrcTaskWrap>,
 }
 
 type DrcTaskWrap = Arc<
@@ -346,7 +348,7 @@ pub fn resolve_layer(b: &Board, s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), undo_depth: usize::MAX, drc_task_wrap: None }
+        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), undo_depth: usize::MAX, drc_task_wrap: None, zone_task_wrap: None }
     }
 
     /// Wrap the `JobTasks` passed to `check.drc` foreground jobs (for deterministic test gating).
@@ -359,6 +361,18 @@ impl Engine {
             + 'static,
     ) {
         self.drc_task_wrap = Some(Arc::new(wrap));
+    }
+
+    /// Wrap the `JobTasks` passed to `zone.fill*` foreground jobs (for deterministic test gating).
+    #[doc(hidden)]
+    pub fn set_zone_task_wrap(
+        &mut self,
+        wrap: impl Fn(ticad_core::jobs::JobTasks) -> Box<dyn ticad_geom::par::TaskCtx + Send + Sync>
+            + Send
+            + Sync
+            + 'static,
+    ) {
+        self.zone_task_wrap = Some(Arc::new(wrap));
     }
 
     /// Inject a clock for ECO log timestamps (milliseconds since Unix epoch).
@@ -1885,8 +1899,13 @@ impl Engine {
             .tracks
             .iter()
             .filter(|t| t.net == id)
-            .map(|t| Op::RemoveTrack { uuid: t.uuid.clone() })
-            .chain(b.vias.iter().filter(|v| v.net == id).map(|v| Op::RemoveVia { uuid: v.uuid.clone() }))
+            .map(|t| Op::Remove(ticad_core::ops::ItemRef::new(ticad_model::ItemKind::Track, t.uuid.clone())))
+            .chain(
+                b.vias
+                    .iter()
+                    .filter(|v| v.net == id)
+                    .map(|v| Op::Remove(ticad_core::ops::ItemRef::new(ticad_model::ItemKind::Via, v.uuid.clone()))),
+            )
             .collect();
         let n = ops.len();
         self.apply(ops)?;
@@ -2433,26 +2452,164 @@ impl Engine {
         Ok(msg)
     }
 
-    /// `zone.fill_all` as a command reply. The fill is worked out off the commit thread; if the
-    /// board moved on meanwhile the command fails and changes nothing (as `route.finish` does), so
+    /// `zone.fill_all` as a command reply. Runs as a foreground job with progress and
+    /// cancellation; if the board moved on meanwhile the command fails and changes nothing, so
     /// the fill is never applied to a board it was not made for and never runs on the commit thread.
     pub fn fill_all_reply(&mut self) -> Reply {
+        self.fill_zones_reply("zone.fill_all", "Fill all zones", None)
+    }
+
+    /// `zone.fill` as a command reply for the selected zones. Runs as a foreground job with
+    /// progress and cancellation, landing as one commit.
+    pub fn fill_selected_reply(&mut self, selectors: &[String]) -> Reply {
+        self.fill_zones_reply("zone.fill", "Fill selected zones", Some(selectors))
+    }
+
+    fn fill_zones_reply(&mut self, key: &'static str, title: &'static str, selected: Option<&[String]>) -> Reply {
         let r = (|| -> R<Reply> {
             let stale = self.stale_zones()?;
             let s = self.s()?;
-            let (board, rev) = (s.board.clone(), s.rev());
-            Ok(self.run_or_defer(
-                move || fill_ops(&board, &stale, false),
-                move |e, (ops, msg)| {
-                    if e.s().is_ok_and(|s| s.rev() == rev) {
-                        text_reply(e.apply(ops).map(|()| msg))
-                    } else {
-                        Reply::error("the board changed while zone.fill_all ran, so nothing was changed: run zone.fill_all again")
+            let snap = s.snapshot();
+            let rev = snap.rev;
+            let zone_uuids: Vec<String> = match selected {
+                None => snap.board.zones.iter().filter(|z| z.keepout.is_none()).map(|z| z.uuid.clone()).collect(),
+                Some(selectors) => {
+                    if selectors.is_empty() {
+                        return err("select at least one zone or pass zone selectors");
                     }
+                    let matched = zone_edit::resolve_zones(&snap.board, selectors)?;
+                    let uuids: Vec<String> = matched.into_iter().filter(|z| z.keepout.is_none()).map(|z| z.uuid.clone()).collect();
+                    if uuids.is_empty() {
+                        return err("no copper zone matches the selection");
+                    }
+                    uuids
+                }
+            };
+            if zone_uuids.is_empty() {
+                return Ok(Reply::text("no copper zones to fill"));
+            }
+            let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
+            let wrap = self.zone_task_wrap.clone();
+            Ok(self.run_or_defer_uninstalled(
+                move || {
+                    let handle = jobs.spawn_titled(
+                        ticad_core::jobs::JobClass::Foreground,
+                        key,
+                        title,
+                        move |ctx| {
+                            let t = std::time::Instant::now();
+                            let tasks = ctx.tasks();
+                            let res = match wrap {
+                                Some(w) => ticad_zone::job::fill_in_with_stats(&snap, &zone_uuids, &*w(tasks)),
+                                None => ticad_zone::job::fill_in_with_stats(&snap, &zone_uuids, &tasks),
+                            };
+                            let (fill_ops, st) = match res {
+                                Ok(v) => v,
+                                Err(ticad_geom::par::Cancelled) => return Err("cancelled".to_string()),
+                            };
+                            let mut ops = Vec::new();
+                            let mut changed = 0usize;
+                            for op in fill_ops {
+                                if let Op::SetZoneFills { ref uuid, ref fills } = op
+                                    && let Some(z) = snap.board.zones.iter().find(|z| z.uuid == *uuid)
+                                {
+                                    let was_unfilled = !z.filled;
+                                    let marked = stale.contains(uuid);
+                                    if was_unfilled {
+                                        let mut next = z.clone();
+                                        next.filled = true;
+                                        ops.push(Op::Replace(ticad_model::Item::Zone(next)));
+                                    }
+                                    if was_unfilled || marked || *z.fills != **fills {
+                                        ops.push(op);
+                                        changed += 1;
+                                    }
+                                }
+                            }
+                            let msg = format!(
+                                "filled {} zone-layers ({} polygons, {} zones changed) in {:.0?}",
+                                st.zones,
+                                st.polygons,
+                                changed,
+                                t.elapsed()
+                            );
+                            Ok((ops, msg))
+                        },
+                    );
+                    match handle.recv() {
+                        Some(Ok(res)) => res,
+                        Some(Err(_)) => Err(format!("{key} panicked")),
+                        None => Err(format!("{key} was cancelled")),
+                    }
+                },
+                move |e, res| match res {
+                    Ok((ops, msg)) => {
+                        if e.s().is_ok_and(|s| s.rev() == rev) {
+                            text_reply(e.apply(ops).map(|()| msg))
+                        } else {
+                            Reply::error(format!(
+                                "the board changed while {key} ran, so nothing was changed: run {key} again"
+                            ))
+                        }
+                    }
+                    Err(msg) if msg == "cancelled" => Reply::error(format!("{key} was cancelled")),
+                    Err(msg) => Reply::error(msg),
                 },
             ))
         })();
         r.unwrap_or_else(|e| Reply::error(e.0))
+    }
+
+    fn unfill_zones_internal(&mut self, selected: Option<&[String]>) -> R<String> {
+        let b = self.board()?;
+        let targets: std::collections::BTreeSet<String> = match selected {
+            None => b.zones.iter().filter(|z| z.keepout.is_none()).map(|z| z.uuid.clone()).collect(),
+            Some(selectors) => {
+                if selectors.is_empty() {
+                    return err("select at least one zone or pass zone selectors");
+                }
+                let matched = zone_edit::resolve_zones(b, selectors)?;
+                let copper: std::collections::BTreeSet<String> = matched
+                    .into_iter()
+                    .filter(|z| z.keepout.is_none())
+                    .map(|z| z.uuid.clone())
+                    .collect();
+                if copper.is_empty() {
+                    return err("no copper zone matches the selection");
+                }
+                copper
+            }
+        };
+        let mut ops = Vec::new();
+        let mut unfilled = 0usize;
+        for z in &b.zones {
+            if targets.contains(&z.uuid) && (z.filled || !z.fills.is_empty()) {
+                if z.filled {
+                    let mut next = z.clone();
+                    next.filled = false;
+                    ops.push(Op::Replace(ticad_model::Item::Zone(next)));
+                }
+                if !z.fills.is_empty() {
+                    ops.push(Op::SetZoneFills {
+                        uuid: z.uuid.clone(),
+                        fills: Arc::new(Vec::new()),
+                    });
+                }
+                unfilled += 1;
+            }
+        }
+        self.apply(ops)?;
+        Ok(format!("unfilled {unfilled} zone(s)"))
+    }
+
+    /// Remove fills from all copper zones, keeping outlines and marking them unfilled (one undo step).
+    pub fn unfill_all(&mut self) -> R<String> {
+        self.unfill_zones_internal(None)
+    }
+
+    /// Remove fills from the selected copper zones, keeping outlines and marking them unfilled (one undo step).
+    pub fn unfill_zones(&mut self, selectors: &[String]) -> R<String> {
+        self.unfill_zones_internal(Some(selectors))
     }
 
     /// Refill only the zones marked out of date (one undo step; nothing when none is marked).

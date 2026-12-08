@@ -170,6 +170,7 @@ view.zoom_rect
 zone.add
 zone.cutout
 zone.duplicate
+zone.fill
 zone.fill_all
 zone.fill_stale
 zone.keepout
@@ -178,6 +179,8 @@ zone.merge
 zone.reorder
 zone.set
 zone.set_priority
+zone.unfill
+zone.unfill_all
 clearance.clear_pair
 clearance.set_pair
 matched.check

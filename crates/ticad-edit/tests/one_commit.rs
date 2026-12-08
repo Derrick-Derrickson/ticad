@@ -319,6 +319,18 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             assert!(!r.is_error, "setup zone.add zr2: {}", r.text);
             Params::new().text("zone", "zr2").text("direction", "up")
         }
+        "zone.fill" => {
+            let r = e.invoke("zone.add", Params::new().text("net", &t.net).text("layers", "F.Cu").text("points", "120,100 130,100 130,110").text("settings", "name=zf1"));
+            assert!(!r.is_error, "setup zone.add zf1: {}", r.text);
+            let r = e.invoke("zone.unfill", Params::new().text("items", "zf1"));
+            assert!(!r.is_error, "setup zone.unfill zf1: {}", r.text);
+            Params::new().text("items", "zf1")
+        }
+        "zone.unfill" => {
+            let r = e.invoke("zone.add", Params::new().text("net", &t.net).text("layers", "F.Cu").text("points", "120,100 130,100 130,110").text("settings", "name=zu1"));
+            assert!(!r.is_error, "setup zone.add zu1: {}", r.text);
+            Params::new().text("items", "zu1")
+        }
         "route.begin" => Params::new().text("from", &at_text(t.at)).text("layer", &t.layer).text("net", &t.net),
         "stack.insert_layer" => core_layer_params(),
         "stack.move_layer" | "stack.remove_layer" | "stack.set_material" => {
