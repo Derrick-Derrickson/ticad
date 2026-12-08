@@ -6,6 +6,8 @@ pub mod export;
 pub mod options;
 pub mod parity;
 pub mod plan;
+pub mod read_ascii;
+pub mod read_telesis;
 pub mod record;
 pub mod rules;
 
