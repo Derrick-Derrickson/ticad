@@ -217,6 +217,8 @@ pub struct RouteSettings {
     pub optimiser_effort: OptimiserEffort,
     /// Board predefined track widths, via sizes, and differential-pair dimensions (REQ_BRD_072).
     pub predefined_sizes: ticad_model::defaults::PredefinedSizes,
+    /// Default fill/cap fabrication attribute for vias placed inside SMD pads (REQ_RTE_113).
+    pub via_in_pad_fill: crate::via_in_pad::ViaInPadFill,
 }
 
 impl Default for RouteSettings {
@@ -234,6 +236,7 @@ impl Default for RouteSettings {
             neck_down: true,
             optimiser_effort: OptimiserEffort::default(),
             predefined_sizes: ticad_model::defaults::PredefinedSizes::default(),
+            via_in_pad_fill: crate::via_in_pad::ViaInPadFill::default(),
         }
     }
 }

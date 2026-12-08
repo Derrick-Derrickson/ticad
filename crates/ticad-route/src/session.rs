@@ -869,12 +869,21 @@ impl Route {
             pad.size = size;
             pad.drill = drill;
         }
-        let via = pad.to_via(self.head, self.net, new_uuid());
-        if let Some(blocker) = self.check_via_candidate(b, idx, &via, &[]) {
-            let via_layers = pad.span_layers(&b.copper_stack());
-            let furthest = crate::layer_change::nearest_legal_via_point(self, b, idx, &pad, &via_layers);
-            return Outcome::Rejected { blocker, furthest };
-        }
+        let mut via = pad.to_via(self.head, self.net, new_uuid());
+        let vip_hits = match self.check_via_candidate_hits(b, idx, &via, &[]) {
+            Ok(hits) => hits,
+            Err(blocker) => {
+                let via_layers = pad.span_layers(&b.copper_stack());
+                let furthest = crate::layer_change::nearest_legal_via_point(self, b, idx, &pad, &via_layers);
+                return Outcome::Rejected { blocker, furthest };
+            }
+        };
+        crate::via_in_pad::apply_via_in_pad_protection(
+            b,
+            &mut via,
+            &vip_hits,
+            self.settings.via_in_pad_fill,
+        );
         self.vias.push(via);
         self.steps.push((true, self.head, self.layer));
         self.layer = layer;
@@ -959,17 +968,24 @@ impl Route {
             && Self::is_microvia_span(b, stack, c)
     }
 
-    fn check_via_candidate(&self, b: &Board, idx: &CopperIndex, via: &Via, extra_vias: &[Via]) -> Option<Blocker> {
+    fn check_via_candidate_hits(
+        &self,
+        b: &Board,
+        idx: &CopperIndex,
+        via: &Via,
+        extra_vias: &[Via],
+    ) -> Result<Vec<crate::via_in_pad::ViaInPadHit>, Blocker> {
         let stack = b.copper_stack();
         let via_layers = crate::via::span_layers_of(&stack, via.layers);
         let prim = Prim::cap(via.pos, via.pos, via.size / 2);
         let res = ticad_rules::Resolver::new(b);
         if let Some(blocker) = crate::limits_net::check_via_limit(b, &res, self.net, &self.vias, via.pos, &prim) {
-            return Some(blocker);
+            return Err(blocker);
         }
         if let Some(blocker) = self.check_item(b, idx, &prim, &via_layers, true) {
-            return Some(blocker);
+            return Err(blocker);
         }
+        let vip_hits = crate::via_in_pad::check_via_in_pad(b, idx, via, &res)?;
         let min_h2h = b.rules.min_hole_to_hole as f64;
         let hp = P::from(via.pos);
         for (it, a, c, r) in ticad_drc::holes(b) {
@@ -984,7 +1000,7 @@ impl Route {
                     _ => (false, false),
                 };
                 if (!same || d < 0.0) && !disjoint {
-                    return Some(Blocker {
+                    return Err(Blocker {
                         item: Some(it),
                         what: format!("hole of {}", ticad_drc::describe(b, it)),
                         required: min_h2h as Nm,
@@ -1002,7 +1018,7 @@ impl Route {
             let r = pv.drill as f64 / 2.0;
             let d = ticad_geom::prim::pt_seg(hp, vp, vp) - r - via.drill as f64 / 2.0;
             if d < 0.0 {
-                return Some(Blocker {
+                return Err(Blocker {
                     item: None,
                     what: "pending via hole".into(),
                     required: 0,
@@ -1011,7 +1027,7 @@ impl Route {
                 });
             }
         }
-        None
+        Ok(vip_hits)
     }
 
     fn place_microvia_chain(
@@ -1042,10 +1058,20 @@ impl Route {
                 v.drill = drill;
             }
         }
+        let mut hits_per_via = Vec::with_capacity(chain.vias.len());
         for (i, via) in chain.vias.iter().enumerate() {
-            if let Some(blocker) = self.check_via_candidate(b, idx, via, &chain.vias[..i]) {
-                return Outcome::Rejected { blocker, furthest: self.head };
+            match self.check_via_candidate_hits(b, idx, via, &chain.vias[..i]) {
+                Ok(hits) => hits_per_via.push(hits),
+                Err(blocker) => return Outcome::Rejected { blocker, furthest: self.head },
             }
+        }
+        for (via, hits) in chain.vias.iter_mut().zip(hits_per_via.iter()) {
+            crate::via_in_pad::apply_via_in_pad_protection(
+                b,
+                via,
+                hits,
+                self.settings.via_in_pad_fill,
+            );
         }
         for t in &chain.tracks {
             let (a, c) = t.endpoints();
