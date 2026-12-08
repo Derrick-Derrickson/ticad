@@ -1389,14 +1389,171 @@ impl Engine {
         Ok(format!("updated {} zone(s) matching '{sel}'; {fill}{extra}. One undo step.", uuids.len()))
     }
 
-    /// One line per zone and rule area.
+    /// Set the fill priority of the zones matching `sel`, then refill in one undo step.
+    pub fn set_zone_priority(&mut self, sel: &str, priority: u32) -> R<String> {
+        self.set_zone(sel, &ZoneSettings { priority: Some(priority), ..Default::default() })
+    }
+
+    /// Reorder one copper zone in the priority-ordered zone list (`up`, `down`, `top`, `bottom`),
+    /// then refill in one undo step.
+    pub fn reorder_zone(&mut self, sel: &str, dir: ZoneOrder) -> R<String> {
+        let b = self.board()?;
+        let mut ordered: Vec<(String, u32)> = b
+            .zones
+            .iter()
+            .filter(|z| z.keepout.is_none())
+            .map(|z| (z.uuid.clone(), z.priority))
+            .collect();
+        ordered.sort_by_key(|z| std::cmp::Reverse(z.1));
+
+        let matches: Vec<String> = b
+            .zones
+            .iter()
+            .filter(|z| z.keepout.is_none() && zone_matches(b, z, sel))
+            .map(|z| z.uuid.clone())
+            .collect();
+        let target_uuid = match matches.as_slice() {
+            [] => {
+                return Err(EngineError(format!(
+                    "no copper zone matches '{sel}' (use a zone name, NET, NET@LAYER or a uuid prefix; ?z lists them)"
+                )));
+            }
+            [u] => u.clone(),
+            _ => {
+                return Err(EngineError(format!(
+                    "multiple copper zones match '{sel}'; use a zone name or uuid prefix"
+                )));
+            }
+        };
+
+        let pos = ordered
+            .iter()
+            .position(|(u, _)| u == &target_uuid)
+            .expect("matched copper zone must be in ordered list");
+
+        let mut updates: Vec<(String, u32)> = Vec::new();
+        match dir {
+            ZoneOrder::Top => {
+                if ordered.len() > 1 && !(pos == 0 && ordered[0].1 > ordered[1].1) {
+                    updates.push((target_uuid.clone(), ordered[0].1.saturating_add(1)));
+                }
+            }
+            ZoneOrder::Bottom => {
+                if ordered.len() > 1 && !(pos + 1 == ordered.len() && ordered[pos].1 < ordered[pos - 1].1) {
+                    let min_pri = ordered.last().unwrap().1;
+                    if min_pri > 0 {
+                        updates.push((target_uuid.clone(), min_pri - 1));
+                    } else {
+                        if ordered[pos].1 != 0 {
+                            updates.push((target_uuid.clone(), 0));
+                        }
+                        for (i, (u, pri)) in ordered.iter().enumerate() {
+                            if i != pos {
+                                updates.push((u.clone(), pri.saturating_add(1)));
+                            }
+                        }
+                    }
+                }
+            }
+            ZoneOrder::Up => {
+                if pos == 0 {
+                    if ordered.len() > 1 && ordered[0].1 == ordered[1].1 {
+                        updates.push((target_uuid.clone(), ordered[0].1.saturating_add(1)));
+                    }
+                } else {
+                    let target_pri = ordered[pos - 1].1.saturating_add(1);
+                    updates.push((target_uuid.clone(), target_pri));
+                    if pos >= 2 {
+                        let mut min_allowed = target_pri.saturating_add(1);
+                        for i in (0..=pos - 2).rev() {
+                            if ordered[i].1 < min_allowed {
+                                updates.push((ordered[i].0.clone(), min_allowed));
+                                min_allowed = min_allowed.saturating_add(1);
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            ZoneOrder::Down => {
+                if pos + 1 == ordered.len() {
+                    if pos > 0 && ordered[pos].1 == ordered[pos - 1].1 {
+                        if ordered[pos].1 > 0 {
+                            updates.push((target_uuid.clone(), ordered[pos].1 - 1));
+                        } else {
+                            for (u, pri) in &ordered[..pos] {
+                                updates.push((u.clone(), pri.saturating_add(1)));
+                            }
+                        }
+                    }
+                } else {
+                    let below_pri = ordered[pos + 1].1;
+                    let floor_pri = if pos + 2 < ordered.len() { Some(ordered[pos + 2].1) } else { None };
+                    if below_pri > 0 && floor_pri.is_none_or(|f| below_pri - 1 > f) {
+                        updates.push((target_uuid.clone(), below_pri - 1));
+                    } else {
+                        let target_pri = floor_pri.map_or(0, |f| f.saturating_add(1));
+                        if ordered[pos].1 != target_pri {
+                            updates.push((target_uuid.clone(), target_pri));
+                        }
+                        let mut min_allowed = target_pri.saturating_add(1);
+                        for i in (0..=pos + 1).rev() {
+                            if i == pos {
+                                continue;
+                            }
+                            if ordered[i].1 < min_allowed {
+                                updates.push((ordered[i].0.clone(), min_allowed));
+                                min_allowed = min_allowed.saturating_add(1);
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if updates.is_empty() {
+            return Ok(format!("zone '{sel}' is already in that position"));
+        }
+
+        let s = self.s_mut()?;
+        let numbers = s.legacy_nets();
+        let mut tree = s.current_tree();
+        let mut ops = Vec::new();
+        if let Some(list) = tree.as_list_mut() {
+            for n in list.iter_mut().filter(|x| x.is("zone")) {
+                if let Some(u) = n.child_str("uuid")
+                    && let Some(&(_, pri)) = updates.iter().find(|(uuid, _)| uuid == u)
+                {
+                    let zs = ZoneSettings { priority: Some(pri), ..Default::default() };
+                    apply_zone_settings(n, &zs);
+                    let item = s
+                        .item_from_node(n, &numbers)
+                        .ok_or_else(|| EngineError("a zone did not read back after its priority changed".into()))?;
+                    ops.push(Op::Replace(item));
+                }
+            }
+        }
+        let (group, fill) = self.with_zone_fills(ops, true)?;
+        self.s_mut()?.apply(group).map_err(|e| EngineError(e.0))?;
+        self.scene = None;
+        self.route = None;
+        self.invalidate_drc();
+        Ok(format!("reordered zone '{sel}'; {fill}. One undo step."))
+    }
+
+    /// One line per zone and rule area, ordered by priority (highest first).
     pub fn zones_text(&self) -> R<String> {
         let b = self.board()?;
         if b.zones.is_empty() {
             return Ok("no zones".into());
         }
+        let mut zones: Vec<&ticad_model::board::Zone> = b.zones.iter().collect();
+        zones.sort_by_key(|z| std::cmp::Reverse(z.priority));
         let mut o = String::new();
-        for z in &b.zones {
+        for z in zones {
             let layers: Vec<String> = z.layers.iter().map(|l| l.name()).collect();
             let what = match &z.keepout {
                 Some(k) => {
@@ -1423,6 +1580,30 @@ impl Engine {
             o.push_str(&format!("{} {} on {} — {what}\n", if z.name.is_empty() { "-" } else { &z.name }, &z.uuid[..8.min(z.uuid.len())], layers.join(",")));
         }
         Ok(o)
+    }
+}
+
+/// Direction for [`Engine::reorder_zone`] in the priority-ordered zone list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ZoneOrder {
+    Up,
+    Down,
+    Top,
+    Bottom,
+}
+
+impl ZoneOrder {
+    /// Parse `"up"`, `"down"`, `"top"`, or `"bottom"` (case-insensitive).
+    pub fn parse(s: &str) -> Result<Self, EngineError> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "up" => Ok(Self::Up),
+            "down" => Ok(Self::Down),
+            "top" => Ok(Self::Top),
+            "bottom" => Ok(Self::Bottom),
+            other => Err(EngineError(format!(
+                "invalid reorder direction '{other}'; expected up, down, top, or bottom"
+            ))),
+        }
     }
 }
 

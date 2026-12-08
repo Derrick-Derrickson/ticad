@@ -1149,7 +1149,7 @@
         "content": [
           {
             "type": "text",
-            "text": "via [Net-(U1A-G)] at 140,107 d1.2 on B.Cu\ninside courtyard of U1 (ECC83)\n"
+            "text": "via [Net-(U1A-G)] at 140,107 d1.2 on B.Cu\nzone [GND]  on B.Cu\ninside courtyard of U1 (ECC83)\n"
           }
         ],
         "isError": false
@@ -1167,7 +1167,7 @@
         "content": [
           {
             "type": "text",
-            "text": "track [Net-(U1A-G)] F.Cu 136.271,107.95->140,107 w0.8 on F.Cu\nvia [Net-(U1A-G)] at 140,107 d1.2 on F.Cu\nvia [Net-(U1A-G)] at 140,107 d1.2 on B.Cu\ninside courtyard of U1 (ECC83)\n"
+            "text": "track [Net-(U1A-G)] F.Cu 136.271,107.95->140,107 w0.8 on F.Cu\nvia [Net-(U1A-G)] at 140,107 d1.2 on F.Cu\nvia [Net-(U1A-G)] at 140,107 d1.2 on B.Cu\nzone [GND]  on B.Cu\ninside courtyard of U1 (ECC83)\n"
           }
         ],
         "isError": false

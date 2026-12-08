@@ -175,7 +175,9 @@ zone.fill_stale
 zone.keepout
 zone.list
 zone.merge
+zone.reorder
 zone.set
+zone.set_priority
 clearance.clear_pair
 clearance.set_pair
 matched.check
