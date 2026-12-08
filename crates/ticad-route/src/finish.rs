@@ -413,7 +413,7 @@ fn collisions(b: &Board, idx: &CopperIndex, net: NetId, ts: &[Track], vs: &[Via]
         for &l in layers {
             for j in idx.query_items(l, &p.bbox().inflate(2_000_000)) {
                 let it = &idx.items[j as usize];
-                if it.fill.is_some() || it.has_net(net) && !it.hole_only {
+                if it.fill.is_some() || crate::net_tie::copper_item_connectable_from(b, it, net) {
                     continue;
                 }
                 let me = ticad_rules::Subject { item: ItemRef::Track(u32::MAX), net, prims: &[] };

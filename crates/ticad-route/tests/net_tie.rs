@@ -2,9 +2,19 @@
 
 use std::sync::Arc;
 use ticad_core::{snapshot::Part, Snapshot};
+use ticad_drc::DrcOptions;
 use ticad_geom::{CopperIndex, ItemRef};
 use ticad_model::*;
 use ticad_route::{ConflictMode, Outcome, Route, RouteSettings, Start};
+
+fn commit_and_drc(b: &Board, ops: Vec<ticad_core::Op>) -> Vec<ticad_drc::Violation> {
+    let mut after = b.clone();
+    for op in ops {
+        ticad_core::ops::apply(&mut after, op).unwrap();
+    }
+    let idx = CopperIndex::build(&after);
+    ticad_drc::run(&after, &idx, &DrcOptions::default())
+}
 
 const MM: Nm = 1_000_000;
 
@@ -169,6 +179,11 @@ fn req_rte_034_route_into_net_tie_from_either_net_without_short() {
         }
         other => panic!("expected AGND route into NT1.2 to be accepted, got {other:?}"),
     }
+    let viols_agnd = commit_and_drc(&snap.board, r_agnd.commit_ops());
+    assert!(
+        !viols_agnd.iter().any(|v| v.kind == "shorting_items" || v.kind == "clearance"),
+        "AGND route committed onto NT1.2 must not report shorting_items or clearance: {viols_agnd:?}"
+    );
 
     // Route on DGND from R2.1 directly onto NT1.1 (which belongs to AGND).
     let mut r_dgnd = Route::begin_on(
@@ -186,6 +201,11 @@ fn req_rte_034_route_into_net_tie_from_either_net_without_short() {
         }
         other => panic!("expected DGND route into NT1.1 to be accepted, got {other:?}"),
     }
+    let viols_dgnd = commit_and_drc(&snap.board, r_dgnd.commit_ops());
+    assert!(
+        !viols_dgnd.iter().any(|v| v.kind == "shorting_items" || v.kind == "clearance"),
+        "DGND route committed onto NT1.1 must not report shorting_items or clearance: {viols_dgnd:?}"
+    );
 
     // Walkaround conflict mode should also route directly into the tied pad without detouring.
     let walk_settings = RouteSettings {
@@ -279,4 +299,91 @@ fn pads_outside_tie_group_still_block() {
         }
         other => panic!("expected AGND route into NT1.2 to be rejected with partial group, got {other:?}"),
     }
+}
+
+#[test]
+fn optimise_and_drc_agree_on_net_tie_tracks_and_vias() {
+    let (mut b, agnd, _dgnd, vcc, _) = net_tie_board(vec![vec!["1".into(), "2".into()]]);
+    // Dogleg AGND track from NT1.1 (10, 10) -> (11, 12) -> NT1.2 (12, 10) on F.Cu.
+    let seg1 = Track {
+        geom: TrackGeom::Segment {
+            a: Point::new(10 * MM, 10 * MM),
+            b: Point::new(11 * MM, 12 * MM),
+        },
+        width: 250_000,
+        layer: LayerId::F_CU,
+        net: agnd,
+        uuid: "trk-dogleg-1".into(),
+        locked: false,
+    };
+    let seg2 = Track {
+        geom: TrackGeom::Segment {
+            a: Point::new(11 * MM, 12 * MM),
+            b: Point::new(12 * MM, 10 * MM),
+        },
+        width: 250_000,
+        layer: LayerId::F_CU,
+        net: agnd,
+        uuid: "trk-dogleg-2".into(),
+        locked: false,
+    };
+    b.tracks.push(seg1);
+    b.tracks.push(seg2);
+
+    let idx = Arc::new(CopperIndex::build(&b));
+    let snap = Arc::new(Snapshot::new(1, Arc::new(b.clone())).with_part(1, Part::Index(idx)));
+    let line = ticad_route::line::Line::assemble(&b, 0);
+    let ops = ticad_route::optimise::optimise(
+        &snap,
+        &[line],
+        ticad_route::OptimiserEffort::High,
+    );
+    let mut optimised = b.clone();
+    for op in ops {
+        ticad_core::ops::apply(&mut optimised, op).unwrap();
+    }
+    // Optimiser should shortcut the dogleg straight into NT1.2 without treating NT1.2 as an obstacle.
+    assert_eq!(
+        optimised.tracks.len(),
+        1,
+        "expected optimiser to collapse dogleg into a single straight track into NT1.2, got {:?}",
+        optimised.tracks
+    );
+
+    // A via on AGND at NT1.2 should also be exempt from DRC shorting_items.
+    optimised.vias.push(Via {
+        pos: Point::new(12 * MM, 10 * MM),
+        size: 600_000,
+        drill: 300_000,
+        layers: (LayerId::F_CU, LayerId::B_CU),
+        net: agnd,
+        locked: false,
+        uuid: "via-agnd-nt2".into(),
+        unused: Default::default(),
+        padstack: Default::default(),
+        drill_info: Default::default(),
+    });
+    let viols_tied = ticad_drc::run(&optimised, &CopperIndex::build(&optimised), &DrcOptions::default());
+    assert!(
+        !viols_tied.iter().any(|v| v.kind == "shorting_items" || v.kind == "clearance"),
+        "AGND track and via on NT1.2 must not report shorting_items or clearance: {viols_tied:?}"
+    );
+
+    // A track on an untied net (VCC) touching NT1.2 must still report a DRC short.
+    optimised.tracks.push(Track {
+        geom: TrackGeom::Segment {
+            a: Point::new(10 * MM, 15 * MM),
+            b: Point::new(12 * MM, 10 * MM),
+        },
+        width: 250_000,
+        layer: LayerId::F_CU,
+        net: vcc,
+        uuid: "trk-vcc-short".into(),
+        locked: false,
+    });
+    let viols_untied = ticad_drc::run(&optimised, &CopperIndex::build(&optimised), &DrcOptions::default());
+    assert!(
+        viols_untied.iter().any(|v| v.kind == "shorting_items"),
+        "untied VCC track touching NT1.2 must still report shorting_items: {viols_untied:?}"
+    );
 }

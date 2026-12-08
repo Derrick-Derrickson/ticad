@@ -780,7 +780,7 @@ fn is_segment_clean(ctx: &ProbeCtx<'_>, a: Point, b: Point) -> bool {
 
     for j in ctx.idx.query_items(ctx.layer, &bb) {
         let it = &ctx.idx.items[j as usize];
-        if it.has_net(ctx.net) && !it.hole_only {
+        if crate::net_tie::copper_item_connectable_from(ctx.board, it, ctx.net) {
             continue;
         }
         if let ItemRef::Track(ti) = it.item
@@ -856,7 +856,7 @@ fn try_smooth_around(ctx: &ProbeCtx<'_>, a: Point, b: Point) -> Option<Vec<Point
     let mut blocker: Option<(Track, Nm)> = None;
     for j in ctx.idx.query_items(ctx.layer, &bb) {
         let it = &ctx.idx.items[j as usize];
-        if it.has_net(ctx.net) && !it.hole_only {
+        if crate::net_tie::copper_item_connectable_from(ctx.board, it, ctx.net) {
             continue;
         }
         if let ItemRef::Track(ti) = it.item
