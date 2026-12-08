@@ -385,6 +385,7 @@ fn local_checks(
 }
 
 /// Per-item sizes, hole-to-hole, library footprint checks, and unconnected items.
+#[allow(clippy::too_many_arguments)]
 fn global_checks(
     b: &Board,
     idx: &ticad_geom::CopperIndex,
