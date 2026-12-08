@@ -204,24 +204,33 @@ pub fn preset_from_config(
     })
 }
 
-/// Apply `preset` to `config_path`, preserving any unrelated sections in `ticad.toml`.
+/// Apply `preset` to `config_path`, preserving comments, formatting, and unrelated sections.
 pub fn apply_preset_to_config(preset: &OutputPreset, config_path: &Path) -> Result<(), String> {
-    let mut root: toml::map::Map<String, toml::Value> = if config_path.exists() {
+    let mut doc: toml_edit::DocumentMut = if config_path.exists() {
         let src = std::fs::read_to_string(config_path)
             .map_err(|e| format!("{}: {e}", config_path.display()))?;
-        toml::from_str(&src).map_err(|e| format!("{}: {e}", config_path.display()))?
+        src.parse::<toml_edit::DocumentMut>()
+            .map_err(|e| format!("{}: {e}", config_path.display()))?
     } else {
-        toml::map::Map::new()
+        toml_edit::DocumentMut::new()
     };
 
-    if let Some(fields) = &preset.fields {
-        let val = toml::Value::try_from(fields).map_err(|e| e.to_string())?;
-        root.insert("fields".into(), val);
-    }
-    let arr: Vec<toml::Value> = preset.outputs.iter().map(output_def_to_toml).collect();
-    root.insert("output".into(), toml::Value::Array(arr));
+    let preset_src = preset.to_toml_string()?;
+    let preset_doc = preset_src
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|e| e.to_string())?;
 
-    let text = toml::to_string_pretty(&toml::Value::Table(root)).map_err(|e| e.to_string())?;
+    doc.remove("fields");
+    doc.remove("output");
+
+    if let Some(fields_item) = preset_doc.get("fields") {
+        doc.insert("fields", fields_item.clone());
+    }
+    if let Some(output_item) = preset_doc.get("output") {
+        doc.insert("output", output_item.clone());
+    }
+
+    let text = doc.to_string();
     if let Some(parent) = config_path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }

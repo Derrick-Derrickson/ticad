@@ -174,15 +174,38 @@ fn req_out_185_nothing_shipped_names_a_manufacturer() {
         }
     }
 
-    // 3. Shipped source and resource files in crates/ticad-fab/src contain no manufacturer names.
-    let src_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut stack = vec![src_dir];
+    // 3. Shipped source and resource dirs contain no manufacturer names (in paths or contents).
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let repo_root = manifest_dir.join("../..");
+    let mut stack = vec![
+        manifest_dir.join("src"),
+        repo_root.join("examples"),
+        repo_root.join("crates/ticad-edit/assets"),
+        repo_root.join("crates/ticad-ui/assets"),
+    ];
     while let Some(dir) = stack.pop() {
+        if !dir.exists() {
+            continue;
+        }
         for entry in std::fs::read_dir(&dir).unwrap() {
             let path = entry.unwrap().path();
+            if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
+                let lower_name = name.to_ascii_lowercase();
+                for m in MANUFACTURERS {
+                    assert!(
+                        !lower_name.contains(m),
+                        "shipped path {} names manufacturer `{m}`",
+                        path.display()
+                    );
+                }
+            }
             if path.is_dir() {
                 stack.push(path);
-            } else if path.extension().is_some_and(|e| e == "rs" || e == "toml") {
+            } else if path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| matches!(e, "rs" | "toml" | "md" | "txt" | "json" | "ftl" | "svg"))
+            {
                 let text = std::fs::read_to_string(&path).unwrap().to_ascii_lowercase();
                 for m in MANUFACTURERS {
                     assert!(
@@ -224,4 +247,53 @@ fn preset_list_and_name_validation() {
             ("shared", PresetScope::User),
         ]
     );
+}
+
+#[test]
+fn apply_preset_preserves_comments_and_removes_absent_fields() {
+    let reg = Registry::with_defaults();
+    let dir = TempDir::new("preserve");
+    let config_path = dir.0.join("ticad.toml");
+
+    let initial = r#"# Top-level project comment
+[paths]
+# Keep this path comment
+Z_CUSTOM = "/tmp/z"
+A_CUSTOM = "/tmp/a"
+
+[checks]
+min_track = "0.15mm" # inline comment
+
+[fields]
+carry = ["old_field"]
+ignore = ["old_ignore"]
+
+[[output]]
+generator = "gerber"
+"#;
+    std::fs::write(&config_path, initial).unwrap();
+
+    // Load a preset with no [fields]: existing [fields] must be removed,
+    // while comments, key order, and unrelated sections remain intact.
+    let preset = OutputPreset {
+        fields: None,
+        outputs: default_outputs(),
+    };
+    apply_preset_to_config(&preset, &config_path).unwrap();
+
+    let updated = std::fs::read_to_string(&config_path).unwrap();
+    assert!(updated.contains("# Top-level project comment"), "{updated}");
+    assert!(updated.contains("# Keep this path comment"), "{updated}");
+    assert!(updated.contains("min_track = \"0.15mm\" # inline comment"), "{updated}");
+    let z_pos = updated.find("Z_CUSTOM").unwrap();
+    let a_pos = updated.find("A_CUSTOM").unwrap();
+    assert!(z_pos < a_pos, "key order in [paths] must be preserved:\n{updated}");
+    assert!(
+        !updated.contains("[fields]") && !updated.contains("old_field"),
+        "existing [fields] must be removed when preset has no fields:\n{updated}"
+    );
+
+    let parsed = OutputPreset::load(&config_path, &reg).unwrap();
+    assert_eq!(parsed.fields, None);
+    assert_eq!(parsed.outputs, preset.outputs);
 }

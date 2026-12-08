@@ -55,7 +55,7 @@ ticad fab board.kicad_pcb fab/                         # Gerbers, drills, pos + 
 BOMs, placement lists and other tabular outputs are templates in a `ticad.toml` next to the
 board (columns from placeholders such as `{refs}`, `{value}`, `{field:mpn}`, `{x:.4}`; grouping,
 skipped attributes, quoting). No vendor format is built in: `examples/outputs/` has a plain BOM
-and a JLCPCB BOM/CPL as configs.
+and an assembly BOM/CPL as configs.
 
 The same are tl commands (`outline`, `netlist FILE [lib DIR]`, `place FILE`) and MCP tools
 (`board_outline`, `netlist_import`, `place_table`). Boards whose copied footprints share uuids
