@@ -305,3 +305,16 @@ fn req_rte_018_only_rule_permitted_via_sizes_offered() {
     );
     assert!(r.set_via_size(&b, 450_000, 250_000).is_err());
 }
+
+#[test]
+fn clearance_rule_min_below_board_default_overrides_default_opt() {
+    let mut b = base_board();
+    let sig = b.intern_net("SIG");
+    // Board default clearance is 0.20mm (which Resolver::default_value sets as both min and opt).
+    // A custom rule setting only (min 0.12mm) must lower resolved clearance to 0.12mm rather than
+    // staying at the board default opt of 0.20mm.
+    b.custom_rules = "(rule tight (constraint clearance (min 0.12mm)))".into();
+
+    let resolved = resolve_sizes(&b, sig, LayerId::F_CU, Point::new(0, 0));
+    assert_eq!(resolved.clearance, 120_000);
+}
