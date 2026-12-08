@@ -90,6 +90,7 @@ route.options
 route.pick
 route.shove
 route.to
+route.toggle_posture
 route.undo
 route.use_pair
 route.variants

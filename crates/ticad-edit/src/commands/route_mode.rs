@@ -2,7 +2,7 @@
 
 use crate::{CommandSpec, ParamSpec, ParamType, Registry};
 use ticad_engine::command::Params;
-use ticad_engine::{ConflictMode, Engine, Reply};
+use ticad_engine::{ConflictMode, Engine, Posture, Reply};
 
 fn mode_cmd(e: &mut Engine, p: &Params) -> Reply {
     let raw = p.str("mode").unwrap_or_default().trim();
@@ -26,6 +26,20 @@ fn next_mode_cmd(e: &mut Engine, _p: &Params) -> Reply {
         r.set_conflict_mode(next);
     }
     Reply::text(format!("mode={next}"))
+}
+
+fn toggle_posture_cmd(e: &mut Engine, _p: &Params) -> Reply {
+    let next = if let Some(r) = e.route.as_mut() {
+        r.toggle_posture()
+    } else {
+        let next = match e.route_settings.posture {
+            Posture::Auto | Posture::DiagonalFirst => Posture::StraightFirst,
+            Posture::StraightFirst => Posture::DiagonalFirst,
+        };
+        e.route_settings.posture = next;
+        next
+    };
+    Reply::text(format!("posture={next}"))
 }
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
@@ -65,6 +79,22 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     next_mode.read_only = true;
     next_mode.example = Some("route.next_mode".into());
     r.register(next_mode, Box::new(next_mode_cmd))?;
+
+    let mut toggle_posture = CommandSpec::new("route.toggle_posture", "Toggle route corner posture");
+    toggle_posture.description = "Toggle the active route corner posture between diagonal-first and straight-first.".into();
+    toggle_posture.keywords = vec![
+        "route".into(),
+        "posture".into(),
+        "corner".into(),
+        "toggle".into(),
+    ];
+    toggle_posture.menu = Some("Route/Toggle corner posture".into());
+    toggle_posture.mcp_name = Some("route_toggle_posture".into());
+    toggle_posture.aliases = vec!["route_toggle_posture".into()];
+    toggle_posture.bindings = vec!["/".into()];
+    toggle_posture.read_only = true;
+    toggle_posture.example = Some("route.toggle_posture".into());
+    r.register(toggle_posture, Box::new(toggle_posture_cmd))?;
 
     Ok(())
 }
