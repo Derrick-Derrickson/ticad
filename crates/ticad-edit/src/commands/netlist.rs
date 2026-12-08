@@ -33,6 +33,18 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
             .doc("Plan removal of board footprints absent from the netlist."),
         ParamSpec::optional("replace_footprints", ParamType::Bool, Value::Bool(false))
             .doc("Plan replacement of footprints whose library ID differs from the netlist."),
+        ParamSpec::optional("match_by_reference", ParamType::Bool, Value::Bool(false))
+            .doc("Match footprints strictly by reference instead of persistent symbol path."),
+        ParamSpec::optional("override_locks", ParamType::Bool, Value::Bool(false))
+            .doc("Allow updating or removing locked footprints."),
+        ParamSpec::optional("update_fields", ParamType::Bool, Value::Bool(true))
+            .doc("Update user fields on matched footprints from the netlist."),
+        ParamSpec::optional("remove_extra_fields", ParamType::Bool, Value::Bool(false))
+            .doc("Remove user fields on matched footprints absent from the netlist."),
+        ParamSpec::optional("transfer_groups", ParamType::Bool, Value::Bool(false))
+            .doc("Transfer schematic component groups to board groups."),
+        ParamSpec::optional("apply_design_blocks", ParamType::Bool, Value::Bool(false))
+            .doc("Apply design block layout positions and orientations from the netlist."),
     ];
     s.mcp_name = Some("netlist_plan".into());
     s.read_only = true;
@@ -48,13 +60,27 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
                 .filter(|x| !x.is_empty())
                 .map(PathBuf::from)
                 .collect();
-            let remove_extra = p.bool("remove_extra").unwrap_or(false);
-            let replace_footprints = p.bool("replace_footprints").unwrap_or(false);
-            reply(e.plan_netlist_with(
+            let fields = e.project_config().map(|(c, _)| c.fields).unwrap_or_default();
+            let opts = ticad_engine::eco::PlanOptions {
+                libs,
+                board_path: None,
+                fields,
+                match_by: if p.bool("match_by_reference").unwrap_or(false) {
+                    ticad_engine::eco::MatchBy::Reference
+                } else {
+                    ticad_engine::eco::MatchBy::PersistentId
+                },
+                remove_extra: p.bool("remove_extra").unwrap_or(false),
+                replace_footprints: p.bool("replace_footprints").unwrap_or(false),
+                override_locks: p.bool("override_locks").unwrap_or(false),
+                update_fields: p.bool("update_fields").unwrap_or(true),
+                remove_extra_fields: p.bool("remove_extra_fields").unwrap_or(false),
+                transfer_groups: p.bool("transfer_groups").unwrap_or(false),
+                apply_design_blocks: p.bool("apply_design_blocks").unwrap_or(false),
+            };
+            reply(e.plan_netlist_with_options(
                 Path::new(p.str("path").unwrap_or_default()),
-                &libs,
-                remove_extra,
-                replace_footprints,
+                opts,
             ))
         }),
     )?;
