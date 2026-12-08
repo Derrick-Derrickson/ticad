@@ -10,6 +10,7 @@ board.open
 board.outline
 board.save
 board.save_template
+check.clear_markers
 check.drc
 check.enable
 check.integrity

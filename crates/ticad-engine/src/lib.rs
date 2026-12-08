@@ -83,6 +83,7 @@ pub mod graphics;
 pub mod handle;
 pub mod journal_writer;
 pub mod library_compare;
+pub mod markers;
 pub mod outline;
 pub mod pipeline;
 pub mod place_modes;
@@ -2722,7 +2723,65 @@ impl Engine {
         let mut v = ticad_drc::run(&snap.board, ix, &opts);
         // Sort deterministically by key string then position, matching `drc_report`.
         v.sort_by_key(|x| (x.key().to_string(), x.pos.x, x.pos.y));
+        let bbox = pipeline::drc::bbox_map(ix);
+        let new_markers: Vec<markers::Marker> = v
+            .iter()
+            .map(|viol| markers::Marker::from_violation(&snap.board, &bbox, viol))
+            .collect();
+        let store = self.drc_shared.update_markers(region, None, new_markers);
+        self.publish_markers(snap.rev, store);
         Ok(v)
+    }
+
+    /// Return the current DRC violation marker store (from the latest snapshot when attached).
+    pub fn markers(&self) -> R<Arc<markers::MarkerStore>> {
+        let snap = self.snapshot()?;
+        if let Some(store) = markers::from_snapshot(&snap) {
+            return Ok(store);
+        }
+        Ok(self.drc_shared.markers())
+    }
+
+    /// Delete all DRC violation markers, keeping or removing waivers as requested (REQ_RUL_171).
+    ///
+    /// Clearing markers is not a board item change and does not create an undo step; removing
+    /// waivers is a single undoable commit.
+    pub fn clear_markers(&mut self, remove_waivers: bool) -> R<String> {
+        let removed_waivers = if remove_waivers {
+            let has_waivers = !self.board()?.waivers.trim().is_empty();
+            if has_waivers {
+                let op = ticad_core::Op::SetBoardPart(ticad_core::ops::BoardPart::Waivers(String::new()));
+                self.s_mut()?
+                    .apply_named("clear markers and remove waivers", vec![op])
+                    .map_err(|e| EngineError(e.0))?;
+                self.invalidate_drc();
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        let store = self.drc_shared.clear_markers();
+        if let Ok(s) = self.s_mut() {
+            let rev = s.rev();
+            s.attach(rev, ticad_core::snapshot::Part::Stage(markers::KEY, store));
+        }
+        if remove_waivers {
+            if removed_waivers {
+                Ok("cleared all markers and removed waivers".into())
+            } else {
+                Ok("cleared all markers (no waivers to remove)".into())
+            }
+        } else {
+            Ok("cleared all markers (waivers kept)".into())
+        }
+    }
+
+    fn publish_markers(&mut self, rev: u64, store: Arc<markers::MarkerStore>) {
+        if let Ok(s) = self.s_mut() {
+            s.attach(rev, ticad_core::snapshot::Part::Stage(markers::KEY, store));
+        }
     }
 
     /// Waive one open violation (identified by `ViolationKey` string or `#N`/`N` index) with
@@ -2861,6 +2920,9 @@ impl Engine {
         if prof {
             eprintln!("drc: check {dt:?}");
         }
+        let new_markers: Vec<markers::Marker> = out.all.iter().map(markers::Marker::from_found).collect();
+        let store = self.drc_shared.update_markers(region, None, new_markers);
+        self.publish_markers(snap.rev, store);
         let mut v = self.ordered_drc_found(&out);
         if report == ticad_drc::ReportMode::First {
             v = filter_first_found(v);
