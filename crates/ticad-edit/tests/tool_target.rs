@@ -450,6 +450,9 @@ fn all_acts_on_selection_commands_run_via_target_pick_tool() {
                     .collect();
                 params.0.insert("items".into(), Value::Text(two.join(" ")));
             }
+            "pads.unused_layers" => {
+                params.0.insert("mode".into(), Value::Text("remove_all".into()));
+            }
             _ => {}
         }
         let spec_sel = if spec.id.starts_with("distribute.") {
