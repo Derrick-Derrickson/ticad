@@ -1657,6 +1657,10 @@ MCP) gives three identical boards with 0 DRC errors.
   req_rul_059_sliver_and_acute_angle_feature_flagged; wide_copper_not_flagged.
 - Review focus: per-net work fans out deterministically; the measured time on the reference scale
   board is stated in the review.
+- Note: `connection_width` reads `rules.min_connection` from `.kicad_pro` into `b.rules.min_connection`
+  (and also accepts `.kicad_dru` `connection_width` rules). `copper_sliver` is not a KiCad `.kicad_dru`
+  constraint keyword (KiCad's `DRCE_COPPER_SLIVER` is an internal DRC provider without a `.kicad_dru`
+  keyword); in ticad it is configured via `b.rules.min_sliver` or a `copper_sliver` custom rule.
 
 #### T2.506 Track angle, segment length and off-centre via entry [S]
 - Requirements: REQ_RUL_060, REQ_RUL_061, REQ_RUL_062

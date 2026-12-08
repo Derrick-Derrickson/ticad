@@ -153,6 +153,21 @@ impl Resolver {
         self.has_via_in_pad
     }
 
+    /// Whether the board has any enabled custom rule of `kind` (not ignored).
+    pub fn has_enabled_rule(&self, kind: &RuleKind) -> bool {
+        self.custom.iter().any(|r| r.enabled && r.kind == *kind && r.severity != Severity::Ignore)
+    }
+
+    /// Whether the board has any enabled custom rule of `kind` that applies to `layer`.
+    pub fn has_enabled_rule_on_layer(&self, b: &Board, kind: &RuleKind, layer: LayerId) -> bool {
+        self.custom.iter().any(|r| {
+            r.enabled
+                && r.kind == *kind
+                && r.severity != Severity::Ignore
+                && r.values.for_layer(Some(layer), b).is_some()
+        })
+    }
+
     /// Checks whether `subj` is permitted on `layer` by `routing_layers`, `permitted_layers`, or
     /// `disallow track` rules. Returns `Some((rule_label, severity))` when the layer is forbidden.
     pub fn permitted_layer_verdict(&self, b: &Board, subj: Subject<'_>, layer: LayerId) -> Option<(&str, Severity)> {
@@ -925,6 +940,8 @@ impl Resolver {
             RuleKind::HoleSize => min(r.min_through_hole),
             RuleKind::AnnularWidth => min(r.min_annular_ring),
             RuleKind::HoleClearance => min(r.min_hole_clearance),
+            RuleKind::Other(k) if k == "connection_width" => min(r.min_connection),
+            RuleKind::Other(k) if k == "copper_sliver" => min(r.min_sliver),
             _ => MinOptMax::default(),
         }
     }

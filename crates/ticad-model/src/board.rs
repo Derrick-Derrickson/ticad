@@ -406,6 +406,10 @@ pub struct Rules {
     pub tent_vias_back: bool,
     /// Minimum silkscreen clearance (`min_silk_clearance` in the project rules).
     pub min_silk_clearance: Nm,
+    /// Minimum copper connection width (`min_connection` in the project rules, REQ_RUL_058).
+    pub min_connection: Nm,
+    /// Minimum copper sliver / acute-angle feature width (fabrication setting, REQ_RUL_059).
+    pub min_sliver: Nm,
     /// Violation kinds the project sets to "ignore" (`rule_severities`): never reported.
     pub ignored: Vec<String>,
     /// Explicit rule severities from `.kicad_pro` (`board.design_settings.rule_severities`).
@@ -496,6 +500,8 @@ impl Default for Rules {
             tent_vias_front: true,
             tent_vias_back: true,
             min_silk_clearance: 0,
+            min_connection: 0,
+            min_sliver: 0,
             ignored: Vec::new(),
             rule_severities: std::collections::BTreeMap::new(),
             min_resolved_spokes: 2,

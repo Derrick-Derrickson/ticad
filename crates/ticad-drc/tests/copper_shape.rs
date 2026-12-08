@@ -263,3 +263,68 @@ fn copper_shape_order_identical_at_1_and_8_threads() {
     assert!(t1.iter().any(|v| v.kind == "connection_width"));
     assert!(t1.iter().any(|v| v.kind == "copper_sliver"));
 }
+
+#[test]
+fn board_setup_min_connection_and_min_sliver_work_without_custom_rules() {
+    let dir = std::env::temp_dir().join(format!("ticad-copper-shape-pro-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let pcb_path = dir.join("board.kicad_pcb");
+    let pro_path = dir.join("board.kicad_pro");
+
+    let pcb = r#"(kicad_pcb (version 20241229) (generator "pcbnew")
+  (general (thickness 1.6))
+  (layers
+    (0 "F.Cu" signal)
+    (31 "B.Cu" signal)
+    (44 "Edge.Cuts" user)
+  )
+  (setup (pad_to_mask_clearance 0))
+  (net 0 "")
+  (net 1 "PWR")
+  (gr_rect (start -10 -10) (end 20 20) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts") (uuid "00000000-0000-0000-0000-000000000099"))
+  (zone (net 1) (net_name "PWR") (layer "F.Cu") (uuid "00000000-0000-0000-0000-000000000501")
+    (min_thickness 0.05)
+    (fill yes (thermal_gap 0.2) (thermal_bridge_width 0.3))
+    (polygon (pts (xy 0 0) (xy 5 0) (xy 5 2) (xy 0 2)))
+    (filled_polygon (layer "F.Cu") (pts
+      (xy 0 0) (xy 2 0) (xy 2 0.925) (xy 3 0.925) (xy 3 0)
+      (xy 5 0) (xy 5 2) (xy 3 2) (xy 3 1.075) (xy 2 1.075) (xy 2 2) (xy 0 2)
+    ))
+  )
+)
+"#;
+    let pro = r#"{
+  "board": {
+    "design_settings": {
+      "rules": {
+        "min_connection": 0.3
+      }
+    }
+  }
+}
+"#;
+    std::fs::write(&pcb_path, pcb).unwrap();
+    std::fs::write(&pro_path, pro).unwrap();
+
+    let (mut b, _) = ticad_model::read::load(&pcb_path).unwrap();
+    assert_eq!(b.rules.min_connection, 300_000);
+    assert!(b.custom_rules.trim().is_empty());
+
+    let conn_hits: Vec<Violation> = run_drc(&b)
+        .into_iter()
+        .filter(|v| v.kind == "connection_width")
+        .collect();
+    assert_eq!(conn_hits.len(), 1, "expected min_connection from .kicad_pro to flag neck, got: {conn_hits:?}");
+
+    std::sync::Arc::make_mut(&mut b.rules).min_sliver = 200_000;
+    let sliver_hits: Vec<Violation> = run_drc(&b)
+        .into_iter()
+        .filter(|v| v.kind == "copper_sliver")
+        .collect();
+    assert!(
+        sliver_hits.iter().any(|v| v.kind == "copper_sliver"),
+        "expected b.rules.min_sliver to flag narrow neck/sliver, got: {sliver_hits:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
