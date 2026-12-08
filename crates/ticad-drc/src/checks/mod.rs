@@ -3,6 +3,7 @@
 pub mod assertion;
 pub mod clearance;
 pub mod connectivity;
+pub mod creepage;
 pub mod dangling;
 pub mod drill;
 pub mod edge;
@@ -31,6 +32,7 @@ pub fn register(reg: &mut Registry) {
     assertion::register(reg);
     clearance::register(reg);
     connectivity::register(reg);
+    creepage::register(reg);
     dangling::register(reg);
     drill::register(reg);
     edge::register(reg);
