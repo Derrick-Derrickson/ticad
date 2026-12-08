@@ -214,9 +214,9 @@ fn req_rul_080_opening_exposing_two_nets_flagged() {
 // req: REQ_RUL_081
 #[test]
 fn req_rul_081_footprint_allowing_bridge_not_flagged() {
-    // Footprint with `allow_soldermask_bridges` suppresses bridge between its own pads,
-    // while a bridge between a pad of that footprint and a pad of another footprint without
-    // the attribute is still flagged.
+    // KiCad ignores every mask aperture of a footprint with `allow_soldermask_bridges`:
+    // both intra-footprint bridges and cross-footprint bridges involving that footprint are
+    // suppressed, while a control footprint without the attribute is still flagged.
     let src = format!(
         r#"{HEAD}
   (setup (pad_to_mask_clearance 0.2))
@@ -228,19 +228,23 @@ fn req_rul_081_footprint_allowing_bridge_not_flagged() {
     (pad "1" smd rect (at -0.5 0) (size 0.8 0.8) (layers "F.Cu" "F.Mask") (net 1 "A") (uuid "allow-1"))
     (pad "2" smd rect (at 0.5 0) (size 0.8 0.8) (layers "F.Cu" "F.Mask") (net 2 "B") (uuid "allow-2"))
   )
-  (footprint "lib:OTHER" (layer "F.Cu") (at 1.5 0) (uuid "fp-other")
+  (footprint "lib:OTHER" (layer "F.Cu") (at 1.55 0) (uuid "fp-other")
     (pad "1" smd rect (at 0 0) (size 0.8 0.8) (layers "F.Cu" "F.Mask") (net 1 "A") (uuid "other-1"))
+  )
+  (footprint "lib:CONTROL" (layer "F.Cu") (at 0 5) (uuid "fp-ctrl")
+    (pad "1" smd rect (at -0.5 0) (size 0.8 0.8) (layers "F.Cu" "F.Mask") (net 1 "A") (uuid "ctrl-1"))
+    (pad "2" smd rect (at 0.5 0) (size 0.8 0.8) (layers "F.Cu" "F.Mask") (net 2 "B") (uuid "ctrl-2"))
   )
 )"#
     );
     let b = board_from_sexpr(&src);
     let v = run_drc(&b);
     let bridge_v: Vec<&Violation> = v.iter().filter(|x| x.kind == "solder_mask_bridge").collect();
-    assert_eq!(bridge_v.len(), 1, "expected 1 solder_mask_bridge (allow-2 <-> other-1), got: {bridge_v:#?}");
+    assert_eq!(bridge_v.len(), 1, "expected 1 solder_mask_bridge (ctrl-1 <-> ctrl-2), got: {bridge_v:#?}");
 
     let mut uuids = bridge_v[0].item_uuids.clone();
     uuids.sort();
-    assert_eq!(uuids, vec!["allow-2", "other-1"]);
+    assert_eq!(uuids, vec!["ctrl-1", "ctrl-2"]);
 }
 
 #[test]
@@ -273,6 +277,10 @@ fn kicad_agrees() {
     (attr smd allow_soldermask_bridges)
     (pad "1" smd rect (at -0.5 0) (size 0.8 0.8) (layers "F.Cu" "F.Mask") (net 1 "A") (uuid "00000000-0000-0000-0000-000000000201"))
     (pad "2" smd rect (at 0.5 0) (size 0.8 0.8) (layers "F.Cu" "F.Mask") (net 2 "B") (uuid "00000000-0000-0000-0000-000000000202"))
+  )
+
+  (footprint "FP_ALLOW_OTHER" (layer "F.Cu") (at 1.55 5) (uuid "00000000-0000-0000-0000-000000000210")
+    (pad "1" smd rect (at 0 0) (size 0.8 0.8) (layers "F.Cu" "F.Mask") (net 1 "A") (uuid "00000000-0000-0000-0000-000000000211"))
   )
 
   (footprint "FP_SAME_NET" (layer "F.Cu") (at 0 -5) (uuid "00000000-0000-0000-0000-000000000300")

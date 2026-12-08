@@ -308,15 +308,6 @@ fn canonical_pair(a: ItemRef, b: ItemRef) -> (ItemRef, ItemRef) {
     if a <= b { (a, b) } else { (b, a) }
 }
 
-fn item_allows_bridge(b: &Board, item: ItemRef) -> bool {
-    match item {
-        ItemRef::Pad { fp, .. } | ItemRef::FpGraphic { fp, .. } => {
-            b.footprints.nth(fp as usize).is_some_and(|f| f.attrs.allow_soldermask_bridges)
-        }
-        _ => false,
-    }
-}
-
 fn mask_web_in(b: &Board, scope: Region, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
     let min_web = Resolver::new(b).min_mask_web(b);
     if min_web <= 0 {
@@ -386,6 +377,9 @@ fn mask_bridge_in(ctx: &Ctx<'_>, scope: Region) -> Result<Vec<Violation>, Cancel
             for i in range {
                 let a = &openings[i];
                 let Some(net_a) = a.net else { continue };
+                if a.allow_bridge {
+                    continue;
+                }
                 for j in grid.near(&a.bbox.inflate(1)) {
                     let j = j as usize;
                     if j <= i {
@@ -393,7 +387,7 @@ fn mask_bridge_in(ctx: &Ctx<'_>, scope: Region) -> Result<Vec<Violation>, Cancel
                     }
                     let op_b = &openings[j];
                     let Some(net_b) = op_b.net else { continue };
-                    if same_net(net_a, net_b) || (a.allow_bridge && op_b.allow_bridge) {
+                    if same_net(net_a, net_b) || op_b.allow_bridge {
                         continue;
                     }
                     if scope.is_some_and(|r| !r.intersects(&a.bbox) && !r.intersects(&op_b.bbox)) {
@@ -430,6 +424,9 @@ fn mask_bridge_in(ctx: &Ctx<'_>, scope: Region) -> Result<Vec<Violation>, Cancel
                 if scope.is_some_and(|r| !r.intersects(&a.bbox)) {
                     continue;
                 }
+                if a.allow_bridge {
+                    continue;
+                }
                 let cu_items = ctx.index.query_items(cu_layer, &a.bbox);
                 if let Some(net_a) = a.net {
                     for &cu_idx in &cu_items {
@@ -437,25 +434,20 @@ fn mask_bridge_in(ctx: &Ctx<'_>, scope: Region) -> Result<Vec<Violation>, Cancel
                         if ci.item == a.item || same_net(net_a, ci.net) {
                             continue;
                         }
-                        if a.allow_bridge && item_allows_bridge(b, ci.item) {
-                            continue;
-                        }
                         if ctx.index.gap_prims_item(&a.prims, cu_layer, cu_idx, 1.0) <= 0.0 {
                             v.push((a.item, ci.item, a.center));
                         }
                     }
                 } else {
-                    let mut exposed: Vec<(ItemRef, NetId, bool)> = Vec::new();
+                    let mut exposed: Vec<(ItemRef, NetId)> = Vec::new();
                     for &cu_idx in &cu_items {
                         let ci = &ctx.index.items[cu_idx as usize];
                         if ctx.index.gap_prims_item(&a.prims, cu_layer, cu_idx, 1.0) <= 0.0 {
-                            exposed.push((ci.item, ci.net, item_allows_bridge(b, ci.item)));
+                            exposed.push((ci.item, ci.net));
                         }
                     }
-                    if let Some(&(first_item, _, _)) = exposed.iter().find(|(i1, n1, ab1)| {
-                        exposed.iter().any(|(i2, n2, ab2)| {
-                            i1 != i2 && !same_net(*n1, *n2) && !(*ab1 && *ab2)
-                        })
+                    if let Some(&(first_item, _)) = exposed.iter().find(|(i1, n1)| {
+                        exposed.iter().any(|(i2, n2)| i1 != i2 && !same_net(*n1, *n2))
                     }) {
                         v.push((a.item, first_item, a.center));
                     }
