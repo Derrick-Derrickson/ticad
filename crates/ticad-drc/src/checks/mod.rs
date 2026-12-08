@@ -8,6 +8,7 @@ pub mod creepage;
 pub mod dangling;
 pub mod drill;
 pub mod edge;
+pub mod flex;
 pub mod footprint;
 pub mod holes;
 pub mod legacy;
@@ -38,6 +39,7 @@ pub fn register(reg: &mut Registry) {
     dangling::register(reg);
     drill::register(reg);
     edge::register(reg);
+    flex::register(reg);
     footprint::register(reg);
     holes::register(reg);
     legacy::register(reg);
