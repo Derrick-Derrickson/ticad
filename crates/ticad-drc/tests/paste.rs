@@ -2,7 +2,7 @@
 //! (REQ_RUL_083), and unintended through-hole paste (REQ_RUL_084).
 
 use ticad_drc::check::Registry;
-use ticad_drc::{DrcOptions, Violation};
+use ticad_drc::{DrcOptions, Severity, Violation};
 use ticad_geom::CopperIndex;
 use ticad_model::read::board_from_tree;
 use ticad_model::{Board, LayerId};
@@ -106,6 +106,7 @@ fn req_rul_083_smd_pad_without_paste_opening_flagged() {
 
     let back_v = paste_v.iter().find(|x| x.item_uuids[0] == "pad-back-no-paste").unwrap();
     assert_eq!(back_v.layer, Some(LayerId::B_PASTE));
+    assert!(paste_v.iter().all(|x| x.severity == Severity::Warning));
 }
 
 // req: REQ_RUL_084

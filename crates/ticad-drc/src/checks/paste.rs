@@ -12,7 +12,7 @@ use ticad_model::{Board, Footprint, LayerId, Pad, PadKind};
 use ticad_rules::{Resolver, Side};
 
 use crate::check::{Check, Ctx, Region, Registry, Unit};
-use crate::{par_chunks, Violation};
+use crate::{par_chunks, Severity, Violation};
 
 const FOOTPRINT_CHUNK: usize = 100;
 
@@ -129,7 +129,7 @@ fn missing_smd_opening_in(
                         OpeningKind::Paste => (res.paste_opening(b, item, side).is_empty(), paste_layer),
                     };
                     if empty {
-                        out.push(Violation::new(
+                        let mut v = Violation::new(
                             b,
                             check_id,
                             rule_msg,
@@ -138,7 +138,11 @@ fn missing_smd_opening_in(
                             Some(layer),
                             None,
                             None,
-                        ));
+                        );
+                        if matches!(kind, OpeningKind::Paste) {
+                            v = v.with_severity(Severity::Warning);
+                        }
+                        out.push(v);
                     }
                 }
             }
