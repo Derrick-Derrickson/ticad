@@ -319,3 +319,51 @@ fn shove_mode_preview_and_undo_restore_pushed_board() {
     assert_clean(&session.board);
     assert_eq!(ticad_conn::ratsnest(&session.board).len(), 0);
 }
+
+#[test]
+fn via_after_shove_checks_effective_board() {
+    let mut b = base_board();
+    let n0 = b.intern_net("N0");
+    let n1 = b.intern_net("N1");
+
+    let y1 = 450_000;
+    b.footprints.push(make_fp("U1", Point::new(0, 0), vec![
+        make_pad("1", Point::new(2 * MM, 2 * MM), n1),
+        make_pad("2", Point::new(18 * MM, 2 * MM), n1),
+    ]));
+    b.tracks.push(seg(Point::new(2 * MM, 2 * MM), Point::new(2 * MM, y1), n1, LayerId::F_CU, false, "t-n1-l"));
+    b.tracks.push(seg(Point::new(2 * MM, y1), Point::new(18 * MM, y1), n1, LayerId::F_CU, false, "t-n1"));
+    b.tracks.push(seg(Point::new(18 * MM, y1), Point::new(18 * MM, 2 * MM), n1, LayerId::F_CU, false, "t-n1-r"));
+    b.footprints.push(make_fp("U0", Point::new(0, 0), vec![
+        make_pad("1", Point::new(6 * MM, -2 * MM), n0),
+        make_pad("2", Point::new(14 * MM, -2 * MM), n0),
+    ]));
+    assert_clean(&b);
+
+    let snap = snap_of(b.clone());
+    let settings = RouteSettings {
+        conflict_mode: ConflictMode::Shove,
+        corner_style: CornerStyle::AnyAngle,
+        ..RouteSettings::default()
+    };
+    let mut route = Route::begin_on(snap, Start::Pad("U0.1"), Some(LayerId::F_CU), None, settings).unwrap();
+
+    // Push t-n1 up from y=0.45mm to y>=0.75mm across x=5..7mm.
+    assert!(matches!(route.step(Point::new(5 * MM, 300_000)), Outcome::Accepted { .. }));
+    assert!(matches!(route.step(Point::new(7 * MM, 300_000)), Outcome::Accepted { .. }));
+    assert!(matches!(route.step(Point::new(6 * MM, 300_000)), Outcome::Accepted { .. }));
+    // Via at (6, 0.3) needs 0.625mm to t-n1; pushed t-n1 is only ~0.45mm away, so via must be rejected.
+    assert!(matches!(route.via_on_snapshot(LayerId::B_CU), Outcome::Rejected { .. }));
+
+    // Step down to (6, 0.1), which is 0.65mm from pushed t-n1 (but only 0.35mm from the original t-n1).
+    assert!(matches!(route.step(Point::new(6 * MM, 100_000)), Outcome::Accepted { .. }));
+    let via_out = route.via_on_snapshot(LayerId::B_CU);
+    assert!(matches!(via_out, Outcome::Accepted { .. }), "via should succeed after t-n1 was shoved away: {via_out:?}");
+
+    // Finish on B.Cu to U0.2 and verify the committed board is DRC-clean.
+    assert!(matches!(route.step(Point::new(14 * MM, -2 * MM)), Outcome::Accepted { .. }));
+    let mut session = Session::from_snapshot(&snap_of(b), None);
+    session.apply(route.commit_ops()).unwrap();
+    assert_clean(&session.board);
+    assert_eq!(ticad_conn::ratsnest(&session.board).len(), 0);
+}

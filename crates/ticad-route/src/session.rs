@@ -60,6 +60,8 @@ pub struct Route {
     last_step_violations: Vec<Blocker>,
     /// Push-and-shove edits performed in `ConflictMode::Shove`, keyed by step index.
     step_shoves: Vec<(usize, crate::shove::Pushed)>,
+    /// Cached board + copper index with `step_shoves` applied.
+    shove_cache: ShoveCache,
     pub opts: RouteOptions,
     pub settings: RouteSettings,
     snapshot: Option<Arc<Snapshot>>,
@@ -80,6 +82,38 @@ impl std::fmt::Debug for Route {
             .field("vias", &self.vias.len())
             .field("settings", &self.settings)
             .finish_non_exhaustive()
+    }
+}
+
+#[derive(Default)]
+struct ShoveCache {
+    inner: std::sync::Mutex<Option<ShoveCacheEntry>>,
+}
+
+struct ShoveCacheEntry {
+    shove_len: usize,
+    base_ptr: usize,
+    data: Arc<(Board, CopperIndex)>,
+}
+
+impl ShoveCache {
+    fn invalidate(&self) {
+        if let Ok(mut guard) = self.inner.lock() {
+            *guard = None;
+        }
+    }
+}
+
+impl Clone for ShoveCache {
+    fn clone(&self) -> Self {
+        let entry = self.inner.lock().ok().and_then(|g| {
+            g.as_ref().map(|e| ShoveCacheEntry {
+                shove_len: e.shove_len,
+                base_ptr: e.base_ptr,
+                data: Arc::clone(&e.data),
+            })
+        });
+        Self { inner: std::sync::Mutex::new(entry) }
     }
 }
 
@@ -283,6 +317,7 @@ impl Route {
             step_violations: Vec::new(),
             last_step_violations: Vec::new(),
             step_shoves: Vec::new(),
+            shove_cache: ShoveCache::default(),
             opts: RouteOptions::default(),
             settings: settings.clone(),
             snapshot: None,
@@ -703,15 +738,29 @@ impl Route {
         }
     }
 
-    fn effective_board<'a>(&self, b: &'a Board) -> std::borrow::Cow<'a, Board> {
+    fn effective_board_and_index(&self, b: &Board) -> Option<Arc<(Board, CopperIndex)>> {
         if self.step_shoves.is_empty() {
-            return std::borrow::Cow::Borrowed(b);
+            return None;
+        }
+        let shove_len = self.step_shoves.len();
+        let base_ptr = b as *const Board as usize;
+        if let Ok(guard) = self.shove_cache.inner.lock()
+            && let Some(entry) = guard.as_ref()
+            && entry.shove_len == shove_len
+            && (entry.base_ptr == base_ptr || std::ptr::eq(b, &entry.data.0))
+        {
+            return Some(Arc::clone(&entry.data));
         }
         let mut out = b.clone();
         for (_, pushed) in &self.step_shoves {
             Self::apply_shove_to_board(&mut out, pushed);
         }
-        std::borrow::Cow::Owned(out)
+        let idx = CopperIndex::build(&out);
+        let data = Arc::new((out, idx));
+        if let Ok(mut guard) = self.shove_cache.inner.lock() {
+            *guard = Some(ShoveCacheEntry { shove_len, base_ptr, data: Arc::clone(&data) });
+        }
+        Some(data)
     }
 
     fn coalesced_shove_ops(&self) -> Vec<Op> {
@@ -750,18 +799,16 @@ impl Route {
 
     /// Rule-checked preview of the planned segments from `self.head` to `to`, without mutating `self`.
     pub fn preview_to(&self, b: &Board, idx: &CopperIndex, to: Point) -> Result<Vec<Track>, (Blocker, Point)> {
-        let eff_cow = self.effective_board(b);
-        let eff_idx_owned;
-        let (b, idx): (&Board, &CopperIndex) = match &eff_cow {
-            std::borrow::Cow::Borrowed(_) => (b, idx),
-            std::borrow::Cow::Owned(eb) => {
-                eff_idx_owned = CopperIndex::build(eb);
-                (eb, &eff_idx_owned)
-            }
+        let eff = self.effective_board_and_index(b);
+        let (b, idx): (&Board, &CopperIndex) = match &eff {
+            Some(arc) => (&arc.0, &arc.1),
+            None => (b, idx),
         };
         if self.settings.conflict_mode == ConflictMode::Walkaround {
             let pending = crate::walk::Pending::from_route(self);
-            let walked = if let Some(snap) = &self.snapshot {
+            let walked = if eff.is_none()
+                && let Some(snap) = &self.snapshot
+            {
                 crate::walk::around(snap, &pending, self.head, to, &self.settings)
             } else {
                 crate::walk::around_board(b, idx, &pending, self.head, to, &self.settings)
@@ -977,19 +1024,17 @@ impl Route {
     /// `settings.posture`), checking every segment against the design rules.
     pub fn step_to(&mut self, b: &Board, idx: &CopperIndex, to: Point) -> Outcome {
         self.last_step_violations.clear();
-        let eff_cow = self.effective_board(b);
-        let eff_idx_owned;
-        let (b, idx): (&Board, &CopperIndex) = match &eff_cow {
-            std::borrow::Cow::Borrowed(_) => (b, idx),
-            std::borrow::Cow::Owned(eb) => {
-                eff_idx_owned = CopperIndex::build(eb);
-                (eb, &eff_idx_owned)
-            }
+        let eff = self.effective_board_and_index(b);
+        let (b, idx): (&Board, &CopperIndex) = match &eff {
+            Some(arc) => (&arc.0, &arc.1),
+            None => (b, idx),
         };
         if self.settings.conflict_mode == ConflictMode::Walkaround {
             let walked = {
                 let pending = crate::walk::Pending::from_route(self);
-                if let Some(snap) = &self.snapshot {
+                if eff.is_none()
+                    && let Some(snap) = &self.snapshot
+                {
                     crate::walk::around(snap, &pending, self.head, to, &self.settings)
                 } else {
                     crate::walk::around_board(b, idx, &pending, self.head, to, &self.settings)
@@ -1093,6 +1138,7 @@ impl Route {
                                         if !pushed.removed.is_empty() || !pushed.removed_vias.is_empty() {
                                             Self::update_shove_board(&mut work_board, b, &pushed);
                                             self.step_shoves.push((self.steps.len(), pushed));
+                                            self.shove_cache.invalidate();
                                         }
                                         self.tracks.push(seg);
                                         self.steps.push((false, self.head, self.layer));
@@ -1216,88 +1262,6 @@ impl Route {
             self.refresh_sizes(b);
             return Outcome::Accepted { head: self.head, reached_pad: self.pad_at(b, self.head) };
         }
-        if self.settings.conflict_mode == ConflictMode::Shove {
-            let mark = self.pending_len();
-            let shove_opts = self.shove_options();
-            let mut work_board: Option<(Board, CopperIndex)> = None;
-            for geom in geoms {
-                match geom {
-                    TrackGeom::Segment { a, b: seg_b } => {
-                        let (cb, cidx) = match &work_board {
-                            Some((wb, wi)) => (wb, wi),
-                            None => (b, idx),
-                        };
-                        match crate::neck::plan_segment(self, cb, cidx, a, seg_b) {
-                            Ok(segs) => {
-                                for seg in segs {
-                                    self.tracks.push(Track {
-                                        geom: TrackGeom::Segment { a: seg.a, b: seg.b },
-                                        width: seg.width,
-                                        layer: self.layer,
-                                        net: self.net,
-                                        locked: false,
-                                        uuid: new_uuid(),
-                                    });
-                                    self.steps.push((false, self.head, self.layer));
-                                    self.head = seg.b;
-                                }
-                            }
-                            Err((blocker, furthest)) => {
-                                let seg = Track {
-                                    geom: TrackGeom::Segment { a, b: seg_b },
-                                    width: self.width,
-                                    layer: self.layer,
-                                    net: self.net,
-                                    locked: false,
-                                    uuid: new_uuid(),
-                                };
-                                match crate::shove::push_with_options(cb, &self.tracks, &self.vias, &seg, shove_opts) {
-                                    Ok(pushed) => {
-                                        if !pushed.removed.is_empty() || !pushed.removed_vias.is_empty() {
-                                            Self::update_shove_board(&mut work_board, b, &pushed);
-                                            self.step_shoves.push((self.steps.len(), pushed));
-                                        }
-                                        self.tracks.push(seg);
-                                        self.steps.push((false, self.head, self.layer));
-                                        self.head = seg_b;
-                                    }
-                                    Err(why) => {
-                                        self.undo(self.pending_len() - mark);
-                                        return Outcome::Rejected {
-                                            blocker: Blocker { what: why, ..blocker },
-                                            furthest,
-                                        };
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    TrackGeom::Arc { start, mid, end } => {
-                        let (cb, cidx) = match &work_board {
-                            Some((wb, wi)) => (wb, wi),
-                            None => (b, idx),
-                        };
-                        if let Err((blocker, furthest)) = self.check_arc(cb, cidx, start, mid, end) {
-                            self.undo(self.pending_len() - mark);
-                            return Outcome::Rejected { blocker, furthest };
-                        }
-                        self.tracks.push(Track {
-                            geom,
-                            width: self.width,
-                            layer: self.layer,
-                            net: self.net,
-                            locked: false,
-                            uuid: new_uuid(),
-                        });
-                        self.steps.push((false, self.head, self.layer));
-                        self.head = end;
-                    }
-                }
-            }
-            let final_b = work_board.as_ref().map(|(wb, _)| wb).unwrap_or(b);
-            self.refresh_sizes(final_b);
-            return Outcome::Accepted { head: self.head, reached_pad: self.pad_at(final_b, self.head) };
-        }
         let mark = self.pending_len();
         for geom in geoms {
             match geom {
@@ -1355,6 +1319,11 @@ impl Route {
     /// to the projection of `cursor` onto the offset curve, checking every generated segment and
     /// arc against the design rules.
     pub fn follow(&mut self, b: &Board, idx: &CopperIndex, item: &str, offset: Nm, cursor: Point) -> Result<Outcome, RouteError> {
+        let eff = self.effective_board_and_index(b);
+        let (b, idx): (&Board, &CopperIndex) = match &eff {
+            Some(arc) => (&arc.0, &arc.1),
+            None => (b, idx),
+        };
         let pending = crate::walk::Pending::from_route(self);
         let followed = crate::contour::follow_board(b, &pending, self.head, cursor, item, offset, &self.settings)?;
         if followed.tracks.is_empty() {
@@ -1391,14 +1360,10 @@ impl Route {
         if to == self.head {
             return Outcome::Accepted { head: self.head, reached_pad: self.pad_at(b, to) };
         }
-        let eff_cow = self.effective_board(b);
-        let eff_idx_owned;
-        let (b, idx): (&Board, &CopperIndex) = match &eff_cow {
-            std::borrow::Cow::Borrowed(_) => (b, idx),
-            std::borrow::Cow::Owned(eb) => {
-                eff_idx_owned = CopperIndex::build(eb);
-                (eb, &eff_idx_owned)
-            }
+        let eff = self.effective_board_and_index(b);
+        let (b, idx): (&Board, &CopperIndex) = match &eff {
+            Some(arc) => (&arc.0, &arc.1),
+            None => (b, idx),
         };
         if self.settings.conflict_mode == ConflictMode::Ignore {
             let prim = Prim::cap(self.head, to, self.width / 2);
@@ -1479,6 +1444,7 @@ impl Route {
                                 let mut eb = b.clone();
                                 Self::apply_shove_to_board(&mut eb, &pushed);
                                 self.step_shoves.push((self.steps.len(), pushed));
+                                self.shove_cache.invalidate();
                                 self.pad_at(&eb, to)
                             } else {
                                 self.pad_at(b, to)
@@ -1511,6 +1477,11 @@ impl Route {
     /// Place a via (or microvia chain when the span needs more than one microvia) at the head
     /// and switch to `layer`.
     pub fn via(&mut self, b: &Board, idx: &CopperIndex, layer: LayerId) -> Outcome {
+        let eff = self.effective_board_and_index(b);
+        let (b, idx): (&Board, &CopperIndex) = match &eff {
+            Some(arc) => (&arc.0, &arc.1),
+            None => (b, idx),
+        };
         if let Some(style) = crate::microvia::needs_microvia_chain_with_kind(
             b,
             self.layer,
@@ -1797,7 +1768,11 @@ impl Route {
         }
         let keep = self.steps.len();
         self.step_violations.retain(|(idx, _)| *idx < keep);
+        let prev_shoves = self.step_shoves.len();
         self.step_shoves.retain(|(idx, _)| *idx < keep);
+        if self.step_shoves.len() != prev_shoves {
+            self.shove_cache.invalidate();
+        }
         k
     }
 
@@ -1829,7 +1804,7 @@ impl Route {
     pub fn snap_end(&self, cursor: Point, snap_radius: Nm) -> Option<crate::endpoints::SnapTarget> {
         let snap = self.snapshot.as_ref()?;
         let idx = snap.index()?;
-        crate::endpoints::snap_end(self, &snap.board, idx, self.head, cursor, snap_radius)
+        self.snap_end_on(&snap.board, idx, self.head, cursor, snap_radius)
     }
 
     /// [`Route::snap_end`] against an explicit board and copper index.
@@ -1841,6 +1816,11 @@ impl Route {
         cursor: Point,
         snap_radius: Nm,
     ) -> Option<crate::endpoints::SnapTarget> {
+        let eff = self.effective_board_and_index(b);
+        let (b, idx): (&Board, &CopperIndex) = match &eff {
+            Some(arc) => (&arc.0, &arc.1),
+            None => (b, idx),
+        };
         crate::endpoints::snap_end(self, b, idx, head, cursor, snap_radius)
     }
 
@@ -1849,11 +1829,16 @@ impl Route {
     pub fn head_ratsnest(&self) -> Option<crate::endpoints::HeadRatsnest> {
         let snap = self.snapshot.as_ref()?;
         let idx = snap.index()?;
-        crate::endpoints::head_ratsnest(self, &snap.board, idx)
+        self.head_ratsnest_on(&snap.board, idx)
     }
 
     /// [`Route::head_ratsnest`] against an explicit board and copper index.
     pub fn head_ratsnest_on(&self, b: &Board, idx: &CopperIndex) -> Option<crate::endpoints::HeadRatsnest> {
+        let eff = self.effective_board_and_index(b);
+        let (b, idx): (&Board, &CopperIndex) = match &eff {
+            Some(arc) => (&arc.0, &arc.1),
+            None => (b, idx),
+        };
         crate::endpoints::head_ratsnest(self, b, idx)
     }
 
