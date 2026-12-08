@@ -209,9 +209,11 @@ pub struct RouteSettings {
     pub posture: Posture,
     pub width_choice: WidthChoice,
     pub via_choice: ViaChoice,
+    pub via_kind: Option<ticad_model::stack::ViaKind>,
     pub arc_radius: Option<Nm>,
     pub shove_vias: bool,
     pub loop_removal: bool,
+    pub neck_down: bool,
     pub optimiser_effort: OptimiserEffort,
     /// Board predefined track widths, via sizes, and differential-pair dimensions (REQ_BRD_072).
     pub predefined_sizes: ticad_model::defaults::PredefinedSizes,
@@ -225,9 +227,11 @@ impl Default for RouteSettings {
             posture: Posture::default(),
             width_choice: WidthChoice::default(),
             via_choice: ViaChoice::default(),
+            via_kind: None,
             arc_radius: None,
             shove_vias: true,
             loop_removal: true,
+            neck_down: true,
             optimiser_effort: OptimiserEffort::default(),
             predefined_sizes: ticad_model::defaults::PredefinedSizes::default(),
         }

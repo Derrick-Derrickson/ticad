@@ -304,7 +304,29 @@ fn is_microvia(b: &Board, via: &Via) -> bool {
         }
     }
     if !b.stack.spans.is_empty() {
-        return false;
+        let Some((lo, hi)) = copper_span_indices(b, via.layers) else {
+            return false;
+        };
+        if hi - lo != 1 {
+            return false;
+        }
+        let stack = b.copper_stack();
+        return b.stack.spans.iter().any(|sp| {
+            if !matches!(sp.kind, ViaKind::StackedMicro | ViaKind::StaggeredMicro) {
+                return false;
+            }
+            let (Some(sn_a), Some(sn_b)) = (b.stack.layer_by_uid(sp.from), b.stack.layer_by_uid(sp.to)) else {
+                return false;
+            };
+            let (Some(la), Some(lb)) = (b.layer_by_name(&sn_a.name), b.layer_by_name(&sn_b.name)) else {
+                return false;
+            };
+            let (Some(pa), Some(pb)) = (stack.iter().position(|&l| l == la), stack.iter().position(|&l| l == lb)) else {
+                return false;
+            };
+            let (s_lo, s_hi) = (pa.min(pb), pa.max(pb));
+            s_lo <= lo && hi <= s_hi
+        });
     }
     let stack = b.copper_stack();
     let Some((lo, hi)) = copper_span_indices(b, via.layers) else {

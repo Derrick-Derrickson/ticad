@@ -100,10 +100,16 @@ pub enum BoardPart {
     ZoneDefaults(ticad_model::defaults::ZoneDefaults),
     /// Per-zone fill mode and hatch parameters (REQ_BRD_079), keyed by zone uuid.
     ZoneFillStyles(std::collections::BTreeMap<String, ticad_model::defaults::ZoneFillStyle>),
+    /// Per-zone degassing parameters (REQ_RTE_149), keyed by zone uuid.
+    ZoneDegassing(std::collections::BTreeMap<String, ticad_model::defaults::ZoneDegassing>),
     /// Back-annotation swap log (REQ_LIB_160).
     SwapLog(Vec<ticad_model::swap_log::SwapLogEntry>),
     /// Recorded library text poses (`ticad:lib_texts`), keyed by footprint uuid.
     LibTexts(std::collections::BTreeMap<String, ticad_model::footprint::LibTextDefaults>),
+    /// Named routing layer pairs and active pair (REQ_RTE_021).
+    RouteLayerPairs(ticad_model::layerdefs::RouteLayerPairs),
+    /// DRC waivers (`ticad:waivers`, REQ_RUL_158..160).
+    Waivers(String),
 }
 
 impl BoardPart {
@@ -122,8 +128,11 @@ impl BoardPart {
             BoardPart::ZoneCutouts(_) => "zone_cutouts",
             BoardPart::ZoneDefaults(_) => "zone_defaults",
             BoardPart::ZoneFillStyles(_) => "zone_fill_styles",
+            BoardPart::ZoneDegassing(_) => "zone_degassing",
             BoardPart::SwapLog(_) => "swap_log",
             BoardPart::LibTexts(_) => "lib_texts",
+            BoardPart::RouteLayerPairs(_) => "route_layer_pairs",
+            BoardPart::Waivers(_) => "waivers",
         }
     }
 }
@@ -142,8 +151,11 @@ fn swap_board_part(b: &mut Board, part: BoardPart) -> BoardPart {
         BoardPart::ZoneCutouts(c) => BoardPart::ZoneCutouts(std::mem::replace(&mut b.zone_cutouts, c)),
         BoardPart::ZoneDefaults(d) => BoardPart::ZoneDefaults(std::mem::replace(&mut b.zone_defaults, d)),
         BoardPart::ZoneFillStyles(s) => BoardPart::ZoneFillStyles(std::mem::replace(&mut b.zone_fill_styles, s)),
+        BoardPart::ZoneDegassing(d) => BoardPart::ZoneDegassing(std::mem::replace(&mut b.zone_degassing, d)),
         BoardPart::SwapLog(l) => BoardPart::SwapLog(std::mem::replace(&mut b.swap_log, l)),
         BoardPart::LibTexts(t) => BoardPart::LibTexts(std::mem::replace(&mut b.lib_texts, t)),
+        BoardPart::RouteLayerPairs(p) => BoardPart::RouteLayerPairs(std::mem::replace(&mut b.route_layer_pairs, p)),
+        BoardPart::Waivers(w) => BoardPart::Waivers(std::mem::replace(&mut b.waivers, w)),
     }
 }
 

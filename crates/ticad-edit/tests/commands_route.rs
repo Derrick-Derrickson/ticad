@@ -150,7 +150,7 @@ fn replay_net(pr: &mut Pair, net: &str) {
     for (at, l0, l1) in &vias {
         pr.begin(&pt(*at), l0, None, Some(net));
         let l1c = l1.clone();
-        pr.step(move |e| rp(e.route_via(&l1c)), "route.via", Params::new().text("layer", l1));
+        pr.step(move |e| rp(e.route_via(Some(&l1c))), "route.via", Params::new().text("layer", l1));
         if let Some((_, s, z, _)) = segs.iter().find(|(l, s, z, _)| l == l1 && (*s == *at || *z == *at)) {
             let far = if *s == *at { *z } else { *s };
             pr.to(far.0, far.1);
@@ -231,7 +231,7 @@ fn commands_route_each_command_matches_method() {
     // begin, to, via, undo, to-offset, abort.
     pr.begin(&pt(s), &layer, None, Some(NET));
     pr.to(s.0 + 0.5, s.1);
-    pr.step(|e| rp(e.route_via("B.Cu")), "route.via", Params::new().text("layer", "B.Cu"));
+    pr.step(|e| rp(e.route_via(Some("B.Cu"))), "route.via", Params::new().text("layer", "B.Cu"));
     pr.step(|e| rp(e.route_undo(1)), "route.undo", Params::new());
     pr.step(|e| rp(e.route_undo(1)), "route.undo", Params::new().text("steps", "1"));
     pr.step(
@@ -413,6 +413,7 @@ fn route_options_reads_and_writes_route_settings() {
             .text("arc_radius", "1.0")
             .text("shove_vias", "off")
             .text("loop_removal", "false")
+            .text("neck_down", "false")
             .text("optimiser", "high"),
     );
     assert!(!r.is_error, "{}", r.text);
@@ -432,6 +433,7 @@ fn route_options_reads_and_writes_route_settings() {
     assert_eq!(e.route_settings.arc_radius, Some(ticad_model::mm_f64(1.0)));
     assert!(!e.route_settings.shove_vias);
     assert!(!e.route_settings.loop_removal);
+    assert!(!e.route_settings.neck_down);
     assert_eq!(e.route_settings.optimiser_effort, ticad_engine::OptimiserEffort::High);
 
     // Resetting width, via, and arc_radius back to rule/auto.
@@ -670,4 +672,68 @@ fn route_width_and_via_size_commands_validate_and_step() {
     let v_rule = e.invoke("route.via_size", Params::new().text("value", "rule"));
     assert!(!v_rule.is_error, "{}", v_rule.text);
     assert!(v_rule.text.ends_with("(rule)"), "{}", v_rule.text);
+}
+
+// req: REQ_RTE_021
+#[test]
+fn req_rte_021_layer_pair_commands_toggle_via_and_survive_save_reload() {
+    let dir = std::env::temp_dir().join(format!("ticad_rte_021_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    struct Cleanup(PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _cleanup = Cleanup(dir.clone());
+    let copy_path = dir.join("board.kicad_pcb");
+    std::fs::copy(board_path(), &copy_path).unwrap();
+
+    let mut e = Engine::new();
+    e.set_dispatch(Arc::new(commands::registry()));
+    e.open(&copy_path).unwrap();
+
+    // Without an active pair, route.via with no layer must error.
+    assert!(!e.invoke("route.begin", Params::new().text("from", "U1.5").text("layer", "F.Cu")).is_error);
+    assert!(!e.invoke("route.to", Params::new().text("x", "182.69").text("y", "116.84")).is_error);
+    let no_pair = e.invoke("route.via", Params::new());
+    assert!(no_pair.is_error, "expected error when no layer and no active pair: {}", no_pair.text);
+    assert!(!e.invoke("route.abort", Params::new()).is_error);
+
+    // Define and activate a layer pair through the commands.
+    let def_r = e.invoke("route.layer_pair", Params::new().text("name", "sig").text("a", "F.Cu").text("b", "B.Cu"));
+    assert!(!def_r.is_error, "{}", def_r.text);
+    let use_r = e.invoke("route.use_pair", Params::new().text("name", "sig"));
+    assert!(!use_r.is_error, "{}", use_r.text);
+
+    // Toggle F.Cu -> B.Cu -> F.Cu using route.via with no layer parameter.
+    assert!(!e.invoke("route.begin", Params::new().text("from", "U1.5").text("layer", "F.Cu")).is_error);
+    assert!(!e.invoke("route.to", Params::new().text("x", "182.69").text("y", "116.84")).is_error);
+    let v1 = e.invoke("route.via", Params::new());
+    assert!(!v1.is_error, "first toggle failed: {}", v1.text);
+    assert_eq!(e.route.as_ref().unwrap().layer, ticad_model::LayerId::B_CU);
+
+    assert!(!e.invoke("route.to", Params::new().text("x", "183.69").text("y", "116.84")).is_error);
+    let v2 = e.invoke("route.via", Params::new());
+    assert!(!v2.is_error, "second toggle failed: {}", v2.text);
+    assert_eq!(e.route.as_ref().unwrap().layer, ticad_model::LayerId::F_CU);
+    assert!(!e.invoke("route.abort", Params::new()).is_error);
+
+    // Save and reload; active pair and toggling must survive the round trip.
+    e.save(Some(&copy_path)).unwrap();
+    let mut e2 = Engine::new();
+    e2.set_dispatch(Arc::new(commands::registry()));
+    e2.open(&copy_path).unwrap();
+    let pairs = &e2.board().unwrap().route_layer_pairs;
+    assert_eq!(pairs.active.as_deref(), Some("sig"));
+    let active = pairs.active_pair().expect("active pair after reload");
+    assert_eq!((active.a, active.b), (ticad_model::LayerId::F_CU, ticad_model::LayerId::B_CU));
+
+    assert!(!e2.invoke("route.begin", Params::new().text("from", "U1.5").text("layer", "F.Cu")).is_error);
+    assert!(!e2.invoke("route.to", Params::new().text("x", "182.69").text("y", "116.84")).is_error);
+    let v3 = e2.invoke("route.via", Params::new());
+    assert!(!v3.is_error, "toggle after reload failed: {}", v3.text);
+    assert_eq!(e2.route.as_ref().unwrap().layer, ticad_model::LayerId::B_CU);
+    assert!(!e2.invoke("route.abort", Params::new()).is_error);
 }

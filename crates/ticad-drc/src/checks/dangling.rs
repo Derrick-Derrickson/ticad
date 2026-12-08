@@ -181,6 +181,18 @@ fn point_connected_on_layer(
     false
 }
 
+fn thieving_member_uuids(b: &Board) -> std::collections::HashSet<&str> {
+    let mut set = std::collections::HashSet::new();
+    for g in &b.generated {
+        if g.kind == "thieving" {
+            for m in &g.members {
+                set.insert(m.as_str());
+            }
+        }
+    }
+    set
+}
+
 pub(crate) fn track_dangling_in(
     b: &Board,
     idx: &CopperIndex,
@@ -189,12 +201,16 @@ pub(crate) fn track_dangling_in(
     if b.tracks.is_empty() {
         return Ok(Vec::new());
     }
+    let thieving = thieving_member_uuids(b);
     let res = Resolver::new(b);
     par_chunks(b.tracks.len(), 2000, ctx, |r| {
         let mut out = Vec::new();
         let mut cand = Vec::new();
         for i in r {
             let t = &b.tracks[i];
+            if thieving.contains(t.uuid.as_str()) {
+                continue;
+            }
             let it = ItemRef::Track(i as u32);
             let (a, c) = t.endpoints();
             let r = t.width / 2;
@@ -248,12 +264,16 @@ pub(crate) fn via_dangling_in(
     if stack.is_empty() {
         return Ok(Vec::new());
     }
+    let thieving = thieving_member_uuids(b);
     let res = Resolver::new(b);
     par_chunks(b.vias.len(), 2000, ctx, |r| {
         let mut out = Vec::new();
         let mut cand = Vec::new();
         for i in r {
             let v = &b.vias[i];
+            if thieving.contains(v.uuid.as_str()) {
+                continue;
+            }
             let it = ItemRef::Via(i as u32);
             let span = ticad_geom::index::via_layers(&stack, v);
             let mut connected_layers = 0u32;

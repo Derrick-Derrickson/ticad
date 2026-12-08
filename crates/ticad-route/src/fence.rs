@@ -133,10 +133,60 @@ pub fn fence(
     let hole_edge_req = res.edge_clearance(b, ItemRef::Via(u32::MAX), true) as f64;
 
     let mut placed_vias: Vec<Via> = Vec::new();
+    let mut placed_tracks: Vec<ticad_model::Track> = Vec::new();
+    let mut chain_groups: Vec<Group> = Vec::new();
     let mut skipped = 0usize;
+    let chain_style = crate::microvia::needs_microvia_chain(b, from_layer, to_layer);
 
     for pos in candidates {
-        if check_via_candidate(
+        if let Some(style) = chain_style {
+            let offset = match style {
+                crate::microvia::MicroviaStyle::Stacked => Point::ZERO,
+                crate::microvia::MicroviaStyle::Staggered => {
+                    crate::microvia::default_stagger_offset(b, ground_net, pos)
+                }
+            };
+            let mut chain = crate::microvia::microvia_chain_board(b, ground_net, from_layer, to_layer, pos, style, offset)?;
+            for v in &mut chain.vias {
+                if let Some(sz) = opts.via_size.filter(|&s| s > 0) {
+                    v.size = sz;
+                }
+                if let Some(dr) = opts.via_drill.filter(|&d| d > 0) {
+                    v.drill = dr;
+                }
+            }
+            let ok = chain.vias.iter().all(|v| {
+                let via_layers = crate::via::span_layers_of(&stack, v.layers);
+                let prim = Prim::cap(v.pos, v.pos, v.size / 2);
+                crate::limits_net::check_via_limit(b, &res, ground_net, &placed_vias, v.pos, &prim).is_none()
+                    && route.check_item(b, idx, &prim, &via_layers, true).is_none()
+                    && (hole_edge_req <= 0.0 || {
+                        let hp = Prim::cap(v.pos, v.pos, v.drill / 2);
+                        edges.iter().all(|e| gap(&hp, e) >= hole_edge_req - DRC_EPSILON)
+                    })
+                    && {
+                        let hp = P::from(v.pos);
+                        let my_r = v.drill as f64 / 2.0;
+                        existing_holes.iter().all(|&(_, a, c, r)| pt_seg(hp, a, c) - r - my_r >= min_h2h - DRC_EPSILON)
+                            && placed_vias.iter().all(|pv| {
+                                let vp = P::from(pv.pos);
+                                let r = pv.drill as f64 / 2.0;
+                                hp.sub(vp).len() - r - my_r >= min_h2h - DRC_EPSILON
+                            })
+                    }
+            }) && chain.tracks.iter().all(|t| {
+                let (a, c) = t.endpoints();
+                let prim = Prim::cap(a, c, t.width / 2);
+                route.check_item(b, idx, &prim, &[t.layer], false).is_none()
+            });
+            if ok {
+                placed_vias.extend(chain.vias);
+                placed_tracks.extend(chain.tracks);
+                chain_groups.push(chain.group);
+            } else {
+                skipped += 1;
+            }
+        } else if check_via_candidate(
             b,
             idx,
             &route,
@@ -161,16 +211,28 @@ pub fn fence(
     }
 
     let group_name = unique_fence_group_name(b, &opts.ground_net);
-    let members: Vec<String> = placed_vias.iter().map(|v| v.uuid.clone()).collect();
+    let members: Vec<String> = if chain_groups.is_empty() {
+        placed_vias.iter().map(|v| v.uuid.clone()).collect()
+    } else {
+        chain_groups.iter().map(|g| g.uuid.clone()).collect()
+    };
     let group = Group {
         name: group_name,
         uuid: new_uuid(),
         members,
     };
 
-    let mut ops = Vec::with_capacity(placed_vias.len() + 1);
+    let mut ops = Vec::with_capacity(
+        placed_vias.len() + placed_tracks.len() + chain_groups.len() + 1,
+    );
     for v in &placed_vias {
         ops.push(Op::AddVia(v.clone()));
+    }
+    for t in &placed_tracks {
+        ops.push(Op::AddTrack(t.clone()));
+    }
+    for cg in &chain_groups {
+        ops.push(Op::Add(Item::Group(cg.clone())));
     }
     if !placed_vias.is_empty() {
         ops.push(Op::Add(Item::Group(group.clone())));

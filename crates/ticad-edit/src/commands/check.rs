@@ -54,9 +54,19 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.aliases = vec!["fab_export".into()];
     s.mcp_name = Some("fab_export".into());
     s.long = true;
-    s.params = vec![ParamSpec::required("path", ParamType::Text).doc("Directory to write the fabrication outputs into (created if missing).")];
+    s.params = vec![
+        ParamSpec::required("path", ParamType::Text).doc("Directory to write the fabrication outputs into (created if missing)."),
+        ParamSpec::optional("refill", ParamType::Bool, Value::Bool(true)).doc("Refill out-of-date zones before generating outputs (default true)."),
+    ];
     s.example = Some("fab.export out".into());
-    r.register(s, Box::new(|e, p| e.fab_export_reply(std::path::PathBuf::from(p.str("path").unwrap_or("")))))?;
+    r.register(
+        s,
+        Box::new(|e, p| {
+            let dir = std::path::PathBuf::from(p.str("path").unwrap_or(""));
+            let refill = p.bool("refill").unwrap_or(true);
+            e.fab_export_reply(dir, refill)
+        }),
+    )?;
 
     let mut s = CommandSpec::new("check.integrity", "Check board integrity");
     s.description = "List the board's integrity findings (duplicate uuids, items on layers the board does not define, orphaned nets, variant entries and net groups that name missing things), numbered for `check.repair`.".into();

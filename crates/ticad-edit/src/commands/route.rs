@@ -156,15 +156,15 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         spec(
             "route.via",
             "Route via",
-            "Drop a via at the route head and continue on another copper layer; the reply is an image of the head.",
+            "Drop a via at the route head and continue on another copper layer (or toggle the active layer pair when layer is omitted); the reply is an image of the head.",
             "v",
             "route_via",
             &["v"],
-            vec![ParamSpec::required("layer", ParamType::Text).doc("Layer to continue on after the via (\"B.Cu\", \"In1.Cu\", \"L2\", ...).")],
+            vec![text("layer").doc("Layer to continue on after the via (\"B.Cu\", \"In1.Cu\", \"L2\", ...), or omit to toggle between the active layer pair.")],
             "Route/Via",
             "route.via B.Cu",
         ),
-        Box::new(|e, p| rp(e.route_via(p.str("layer").unwrap()))),
+        Box::new(|e, p| rp(e.route_via(opt(p, "layer")))),
     )?;
     reg.register(
         spec(
@@ -269,6 +269,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
                 text("arc_radius").doc("Corner arc radius for arc45/arc90: \"auto\" (default) or a length in mm."),
                 ParamSpec::optional_keep("shove_vias", ParamType::Bool).doc("Allow shoving vias in shove mode (default true)."),
                 ParamSpec::optional_keep("loop_removal", ParamType::Bool).doc("Remove redundant same-net loops automatically (default true)."),
+                ParamSpec::optional_keep("neck_down", ParamType::Bool).doc("Automatically narrow track width to the rule minimum through narrow gaps (default true)."),
                 text("optimiser").doc("Live route optimiser effort: \"off\", \"low\", \"medium\" (default), or \"high\"."),
             ],
             "Route/Options",
@@ -434,6 +435,7 @@ fn options(e: &mut Engine, p: &Params) -> Reply {
     };
     let parsed_shove_vias = p.bool("shove_vias");
     let parsed_loop_removal = p.bool("loop_removal");
+    let parsed_neck_down = p.bool("neck_down");
     if let Some(l) = opt(p, "auto_layers") {
         // Validate first so a bad value leaves every setting unchanged.
         let saved = e.auto_layers.clone();
@@ -466,7 +468,8 @@ fn options(e: &mut Engine, p: &Params) -> Reply {
         || parsed_via.is_some()
         || parsed_arc_radius.is_some()
         || parsed_shove_vias.is_some()
-        || parsed_loop_removal.is_some();
+        || parsed_loop_removal.is_some()
+        || parsed_neck_down.is_some();
     if let Some(m) = parsed_mode {
         e.route_settings.conflict_mode = m;
     }
@@ -494,6 +497,9 @@ fn options(e: &mut Engine, p: &Params) -> Reply {
     if let Some(lr) = parsed_loop_removal {
         e.route_settings.loop_removal = lr;
     }
+    if let Some(nd) = parsed_neck_down {
+        e.route_settings.neck_down = nd;
+    }
     if settings_changed && let Some(r) = e.route.as_mut() {
         r.settings = e.route_settings.clone();
     }
@@ -519,8 +525,8 @@ fn options(e: &mut Engine, p: &Params) -> Reply {
             Some(r) => format!("{}mm", fmt_mm(r)),
         };
         format!(
-            "\nsettings: mode={} corner={} posture={} width={} via={} arc_radius={} shove_vias={} loop_removal={} optimiser={}",
-            s.conflict_mode, s.corner_style, s.posture, width_s, via_s, arc_s, s.shove_vias, s.loop_removal, s.optimiser_effort
+            "\nsettings: mode={} corner={} posture={} width={} via={} arc_radius={} shove_vias={} loop_removal={} neck_down={} optimiser={}",
+            s.conflict_mode, s.corner_style, s.posture, width_s, via_s, arc_s, s.shove_vias, s.loop_removal, s.neck_down, s.optimiser_effort
         )
     } else {
         String::new()

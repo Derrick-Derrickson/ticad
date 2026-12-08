@@ -59,6 +59,17 @@ fn make_board() -> Board {
     let rules = Arc::make_mut(&mut b.rules);
     rules.clearance = 200_000; // 0.2 mm
     rules.min_track_width = 150_000;
+    b.graphics.push(ticad_model::Graphic {
+        geom: ticad_model::GraphicGeom::Simple(ticad_model::Shape::Rect {
+            a: pt(-50.0, -50.0),
+            b: pt(150.0, 150.0),
+        }),
+        layer: LayerId::EDGE_CUTS,
+        width: 100_000,
+        filled: false,
+        net: NetId::NONE,
+        uuid: "outline".into(),
+    });
     b
 }
 

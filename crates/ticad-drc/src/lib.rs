@@ -15,6 +15,7 @@ pub mod rules;
 pub use ticad_rules::Resolver;
 pub use checks::silk;
 pub mod violation;
+pub mod waiver;
 
 pub use batch::{parse_report_mode, ReportMode};
 pub use checks::clearance::{
@@ -136,7 +137,9 @@ fn run_core(
         .with_gpu(gpu)
         .with_library(library)
         .with_task(ctx);
-    check::Registry::default_checks().run_in(&c, opt.region)
+    let mut violations = check::Registry::default_checks().run_in(&c, opt.region)?;
+    waiver::apply_waivers(b, &mut violations);
+    Ok(violations)
 }
 
 /// All closed board bodies on `Edge.Cuts` (outer contour with its holes).

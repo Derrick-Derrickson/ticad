@@ -131,11 +131,13 @@ pub(crate) fn parse_file(src: &str) -> (Vec<Rule>, Layout, Vec<String>) {
             let enabled = !meta.disabled && r.child_str("enabled") != Some("no");
             // The position of the rule in the file; its constraints share it.
             let priority = before;
-            let mut kinds: Vec<(RuleKind, MinOptMax, Vec<String>)> = Vec::new();
+            let rule_msg = r.child_str("message").map(str::to_owned);
+            let mut kinds: Vec<(RuleKind, MinOptMax, Vec<String>, Option<String>)> = Vec::new();
             for c in r.children("constraint") {
                 let kind: RuleKind = c.arg(0).and_then(|a| a.as_str()).unwrap_or("").parse().unwrap();
                 let mut v = MinOptMax::default();
                 let mut choices = Vec::new();
+                let msg = c.child_str("message").map(str::to_owned).or_else(|| rule_msg.clone());
                 for x in c.args().iter().skip(1) {
                     let text = x.arg(0).and_then(|a| a.as_str());
                     // Delay is in picoseconds; relative paste margin is a ratio/percentage;
@@ -147,7 +149,7 @@ pub(crate) fn parse_file(src: &str) -> (Vec<Rule>, Layout, Vec<String>) {
                         RuleKind::ThermalSpokeCount | RuleKind::ViaCount => parse_count(t),
                         RuleKind::Other(k) if k == "microvia_stack_height" => parse_count(t),
                         RuleKind::ThermalSpokeAngle => parse_angle(t),
-                        RuleKind::Other(k) if k == "track_angle" => parse_angle(t),
+                        RuleKind::Other(k) if k == "track_angle" || k == "smd_entry_angle" => parse_angle(t),
                         _ => parse_len(t),
                     };
                     let val = text.and_then(parse_val);
@@ -159,7 +161,21 @@ pub(crate) fn parse_file(src: &str) -> (Vec<Rule>, Layout, Vec<String>) {
                         Some("allowed") => choices.extend(x.args().iter().filter_map(|w| w.as_str().map(str::to_owned))),
                         None => {
                             if let Some(atom) = x.as_str() {
-                                if kind == RuleKind::ZoneConnection {
+                                if kind == RuleKind::ZoneConnection
+                                    || matches!(
+                                        &kind,
+                                        RuleKind::Other(k)
+                                            if matches!(
+                                                k.as_str(),
+                                                "assertion"
+                                                    | "disallow"
+                                                    | "via_in_pad"
+                                                    | "vias_under_smd"
+                                                    | "routing_layers"
+                                                    | "permitted_layers"
+                                            )
+                                    )
+                                {
                                     choices.push(atom.to_owned());
                                 } else if matches!(kind, RuleKind::ThermalSpokeCount | RuleKind::ThermalSpokeAngle) {
                                     v.opt = parse_val(atom);
@@ -178,11 +194,21 @@ pub(crate) fn parse_file(src: &str) -> (Vec<Rule>, Layout, Vec<String>) {
                     errors.push(format!("rule \"{name}\" constraint dropped: {bad}"));
                     continue;
                 }
-                kinds.push((kind, v, choices));
+                kinds.push((kind, v, choices, msg));
             }
-            for (kind, v, choices) in kinds {
+            for (kind, v, choices, message) in kinds {
                 let values = if meta.empty { LayerValues(Vec::new()) } else { LayerValues(vec![(layer.clone(), v)]) };
-                new.push(Rule { name: name.clone(), kind, condition: condition.clone(), values, choices, severity, enabled, priority });
+                new.push(Rule {
+                    name: name.clone(),
+                    kind,
+                    condition: condition.clone(),
+                    values,
+                    choices,
+                    message,
+                    severity,
+                    enabled,
+                    priority,
+                });
             }
         }
         // A `more` block that follows a rule of the same name and kind adds its entry to that rule.
@@ -256,6 +282,14 @@ fn bad_choice(kind: &RuleKind, words: &[String]) -> Option<String> {
             .iter()
             .find(|w| !matches!(w.as_str(), "solid" | "full" | "thermal" | "none" | "thru_hole_only" | "tht_thermal"))
             .map(|w| format!("zone_connection {w:?} is not solid, thermal, none or thru_hole_only")),
+        RuleKind::Other(k) if k == "via_in_pad" || k == "vias_under_smd" => words
+            .iter()
+            .find(|w| crate::resolver::parse_vip_choice(w).is_none())
+            .map(|w| format!("{k} {w:?} is not yes/allow or no/forbid")),
+        RuleKind::Other(k) if k == "routing_layers" || k == "permitted_layers" => words
+            .iter()
+            .find(|w| !crate::resolver::is_valid_routing_layer_choice(w))
+            .map(|w| format!("{k} {w:?} is not a copper layer or any/outer/inner")),
         _ => None,
     }
 }
@@ -409,6 +443,7 @@ fn group_len(rules: &[Rule]) -> usize {
             r.values.0.len() == 1
                 && r.name == first.name
                 && r.condition == first.condition
+                && r.message == first.message
                 && r.severity == first.severity
                 && r.enabled == first.enabled
                 && r.values.0[0].0 == first.values.0[0].0
@@ -439,7 +474,7 @@ fn canonical(rules: &[Rule]) -> String {
 /// One `(rule ...)` block. Destructuring every field makes a new field fail to compile until the
 /// writer covers it. `more` and `empty` are the `# ticad:` flags of the block (see the module doc).
 fn block(r: &Rule, sel: &LayerSel, cons: &[(&RuleKind, &MinOptMax, &Vec<String>)], more: bool, empty: bool) -> String {
-    let Rule { name, kind: _, condition, values: _, choices: _, severity, enabled, priority: _ } = r;
+    let Rule { name, kind: _, condition, values: _, choices: _, message, severity, enabled, priority: _ } = r;
     let mut s = format!("(rule {}\n", quote(name));
     let mut flags = Vec::new();
     if !enabled {
@@ -466,6 +501,9 @@ fn block(r: &Rule, sel: &LayerSel, cons: &[(&RuleKind, &MinOptMax, &Vec<String>)
         Severity::Error => "error",
     };
     s += &format!("\t(severity {sev})\n");
+    if let Some(m) = message {
+        s += &format!("\t(message {})\n", quote(m));
+    }
     if let Some(c) = condition {
         s += &format!("\t(condition {})\n", quote(&expr_text(c)));
     }
@@ -479,6 +517,10 @@ fn block(r: &Rule, sel: &LayerSel, cons: &[(&RuleKind, &MinOptMax, &Vec<String>)
         if !choices.is_empty() {
             if **kind == RuleKind::ZoneConnection && choices.len() == 1 {
                 s += &format!(" {}", choices[0]);
+            } else if matches!(&**kind, RuleKind::Other(k) if k == "assertion") && choices.len() == 1 {
+                s += &format!(" {}", quote(&choices[0]));
+            } else if matches!(&**kind, RuleKind::Other(k) if k == "disallow") {
+                s += &format!(" {}", choices.join(" "));
             } else {
                 s += &format!(" (allowed {})", choices.join(" "));
             }
@@ -508,7 +550,7 @@ fn value_text(kind: &RuleKind, n: Nm) -> String {
         return format!("{n}");
     }
     if *kind == RuleKind::ThermalSpokeAngle
-        || matches!(kind, RuleKind::Other(k) if k == "track_angle")
+        || matches!(kind, RuleKind::Other(k) if k == "track_angle" || k == "smd_entry_angle")
     {
         return format!("{}", n as f64 / 1000.0);
     }

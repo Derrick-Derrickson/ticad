@@ -5,9 +5,8 @@ name: scale
 # not a dedicated machine). The check waits for a quiet machine (T1.151) before timing; when the
 # machine does not become quiet in time it reports "not measured" and never a failure.
 
+# Manual only (stage gates).
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 jobs:

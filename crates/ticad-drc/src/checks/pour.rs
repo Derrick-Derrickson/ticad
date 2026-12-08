@@ -84,6 +84,13 @@ fn isolated_copper_in(
         }
     }
 
+    let thieving: HashSet<&str> = b
+        .generated
+        .iter()
+        .filter(|g| g.kind == "thieving")
+        .flat_map(|g| g.members.iter().map(String::as_str))
+        .collect();
+
     let mut out = Vec::new();
     for (i, it) in idx.items.iter().enumerate() {
         let ItemRef::ZoneFill { zone, fill } = it.item else {
@@ -95,6 +102,9 @@ fn isolated_copper_in(
         let Some(z) = b.zones.nth(zone as usize) else {
             continue;
         };
+        if thieving.contains(z.uuid.as_str()) {
+            continue;
+        }
         let Some((l, pts)) = z.fills.get(fill as usize) else {
             continue;
         };

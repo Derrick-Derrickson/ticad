@@ -65,6 +65,7 @@ fn built_rules() -> Vec<Rule> {
         condition: Some(Expr::parse("A.NetClass == 'gnd'").expect("condition")),
         values: LayerValues(values),
         choices: choices.into_iter().map(str::to_owned).collect(),
+        message: None,
         severity: Severity::Error,
         enabled,
         priority,
@@ -178,4 +179,41 @@ fn corpus_dru_files_round_trip_byte_identical() {
         assert!(!rs.is_empty(), "{} has rules", f.display());
         assert_eq!(write_rules(&rs), src, "{} is written back byte for byte", f.display());
     }
+}
+
+#[test]
+fn disallow_and_via_in_pad_bare_choices_round_trip_and_reject_unknowns() {
+    let src = "\
+(version 1)
+
+(rule \"no_track_via\"
+\t(constraint disallow track via)
+)
+
+(rule \"no_vip\"
+\t(constraint via_in_pad no)
+)
+";
+    let rs = RuleSet::parse(src);
+    assert_eq!(rs.len(), 2);
+    assert_eq!(rs.0[0].choices, vec!["track", "via"]);
+    assert_eq!(rs.0[1].choices, vec!["no"]);
+    assert_eq!(write_rules(&rs), src, "parsed rules write back unchanged");
+
+    // Canonical write (without preserved layout) keeps `disallow` choices bare and preserves choices.
+    let canonical = write_rules(&RuleSet(rs.0.clone(), Layout::default()));
+    assert!(canonical.contains("(constraint disallow track via)"), "canonical:\n{canonical}");
+    let reparsed = RuleSet::parse(&canonical);
+    assert_eq!(reparsed.0[0].choices, vec!["track", "via"]);
+    assert_eq!(reparsed.0[1].choices, vec!["no"]);
+
+    // Unknown words in `via_in_pad` and `routing_layers` are rejected by `bad_choice`.
+    let bad_src = "\
+(version 1)
+(rule \"bad_vip\" (constraint via_in_pad (allowed maybe)))
+(rule \"bad_layer\" (constraint routing_layers (allowed maybe)))
+";
+    let (rules, errors) = ticad_rules::file::parse_rules_checked(bad_src);
+    assert!(rules.is_empty(), "invalid constraints should be dropped: {rules:?}");
+    assert_eq!(errors.len(), 2, "expected two errors, got: {errors:?}");
 }

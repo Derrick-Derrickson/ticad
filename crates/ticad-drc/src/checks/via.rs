@@ -135,6 +135,26 @@ fn copper_layers(b: &Board) -> Vec<(LayerId, LayerUid)> {
     b.copper_stack().into_iter().map(|id| (id, LayerUid(0))).collect()
 }
 
+fn covered_by_microvia_chain_span(b: &Board, copper: &[(LayerId, LayerUid)], lo: usize, hi: usize) -> bool {
+    if hi - lo != 1 {
+        return false;
+    }
+    let pos_uid = |uid: LayerUid| copper.iter().position(|(_, u)| *u == uid);
+    b.stack.spans.iter().any(|s| {
+        if !matches!(s.kind, ViaKind::StackedMicro | ViaKind::StaggeredMicro) {
+            return false;
+        }
+        if b.stack.spans_between(s.from, s.to).iter().all(|v| v.name != s.name) {
+            return false;
+        }
+        let (Some(a), Some(c)) = (pos_uid(s.from), pos_uid(s.to)) else {
+            return false;
+        };
+        let (s_lo, s_hi) = (a.min(c), a.max(c));
+        s_lo <= lo && hi <= s_hi
+    })
+}
+
 /// Checks each via's type and layer span against `b.stack.spans` (or any two distinct copper
 /// layers when `b.stack.spans` is empty, as on imported KiCad boards).
 pub(crate) fn via_span_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
@@ -154,7 +174,10 @@ pub(crate) fn via_span_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>
                 continue;
             }
             let (lo, hi) = (a.min(c), a.max(c));
-            if !b.stack.spans.is_empty() && b.stack.spans_between(copper[lo].1, copper[hi].1).is_empty() {
+            if !b.stack.spans.is_empty()
+                && b.stack.spans_between(copper[lo].1, copper[hi].1).is_empty()
+                && !covered_by_microvia_chain_span(b, &copper, lo, hi)
+            {
                 out.push(Violation::new(b, "via_span", "via span not permitted", vec![it], via.pos, None, None, None));
             }
         }
@@ -206,10 +229,10 @@ fn microvia_stack(b: &Board) -> Vec<Violation> {
         let (lo, hi) = (a.min(c), a.max(c));
         let (is_micro, is_buried) = if has_spans {
             let matching = b.stack.spans_between(copper[lo].1, copper[hi].1);
-            (
-                matching.iter().any(|s| s.kind == ViaKind::Micro),
-                matching.iter().any(|s| s.kind == ViaKind::Buried),
-            )
+            let is_buried = matching.iter().any(|s| s.kind == ViaKind::Buried);
+            let is_micro = matching.iter().any(|s| s.kind == ViaKind::Micro)
+                || (!is_buried && covered_by_microvia_chain_span(b, &copper, lo, hi));
+            (is_micro, is_buried)
         } else {
             let outer_ends = (lo == 0 || lo + 1 == n) as u8 + (hi == 0 || hi + 1 == n) as u8;
             (outer_ends == 1 && hi - lo == 1, outer_ends == 0)

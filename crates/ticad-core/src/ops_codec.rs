@@ -25,7 +25,7 @@ use ticad_model::footprint::{
 };
 use ticad_model::grid::{Grid, GridKind, GridList, GridObjectType};
 use ticad_model::group::{Generated, Group};
-use ticad_model::layerdefs::{LayerPairs, Origins};
+use ticad_model::layerdefs::{LayerPairs, NamedLayerPair, Origins, RouteLayerPairs};
 use ticad_model::netgroup::{MatchedGroup, Measure, Member, NetGroup, NetGroups, Reference};
 use ticad_model::numeric::LengthUnit;
 use ticad_model::pad::{FabProperty, MaskPaste, Pad, SideSetting};
@@ -37,8 +37,8 @@ use ticad_model::padstack::{
 };
 use ticad_model::pinpair::{PadKey, PinPair};
 use ticad_model::defaults::{
-    DiffPairSize, LayerClassDefaults, PredefinedSizes, TextGraphicDefaults, ViaSize, ZoneDefaults,
-    ZoneFillMode, ZoneFillStyle,
+    DegassingShape, DiffPairSize, LayerClassDefaults, PredefinedSizes, TextGraphicDefaults, ViaSize,
+    ZoneDefaults, ZoneDegassing, ZoneFillMode, ZoneFillStyle,
 };
 use ticad_model::diffpair::{DiffPair, PairSource};
 use ticad_model::reflect::Value;
@@ -854,6 +854,9 @@ impl Codec for BoardPart {
             BoardPart::ZoneDefaults(d) => { enc.u8(11); d.encode(enc); }
             BoardPart::ZoneFillStyles(s) => { enc.u8(12); s.encode(enc); }
             BoardPart::LibTexts(t) => { enc.u8(13); t.encode(enc); }
+            BoardPart::RouteLayerPairs(p) => { enc.u8(14); p.encode(enc); }
+            BoardPart::Waivers(w) => { enc.u8(15); w.encode(enc); }
+            BoardPart::ZoneDegassing(d) => { enc.u8(16); d.encode(enc); }
         }
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
@@ -872,6 +875,9 @@ impl Codec for BoardPart {
             11 => Ok(BoardPart::ZoneDefaults(ZoneDefaults::decode(dec)?)),
             12 => Ok(BoardPart::ZoneFillStyles(BTreeMap::<String, ZoneFillStyle>::decode(dec)?)),
             13 => Ok(BoardPart::LibTexts(BTreeMap::<String, LibTextDefaults>::decode(dec)?)),
+            14 => Ok(BoardPart::RouteLayerPairs(RouteLayerPairs::decode(dec)?)),
+            15 => Ok(BoardPart::Waivers(String::decode(dec)?)),
+            16 => Ok(BoardPart::ZoneDegassing(BTreeMap::<String, ZoneDegassing>::decode(dec)?)),
             v => Err(err(format!("invalid BoardPart tag {v}"))),
         }
     }
@@ -3051,6 +3057,34 @@ impl Codec for LayerPairs {
     }
 }
 
+impl Codec for NamedLayerPair {
+    fn encode(&self, enc: &mut Encoder) {
+        self.name.encode(enc);
+        self.a.encode(enc);
+        self.b.encode(enc);
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        Ok(NamedLayerPair {
+            name: String::decode(dec)?,
+            a: LayerId::decode(dec)?,
+            b: LayerId::decode(dec)?,
+        })
+    }
+}
+
+impl Codec for RouteLayerPairs {
+    fn encode(&self, enc: &mut Encoder) {
+        self.pairs.encode(enc);
+        self.active.encode(enc);
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        Ok(RouteLayerPairs {
+            pairs: Vec::decode(dec)?,
+            active: Option::decode(dec)?,
+        })
+    }
+}
+
 impl Codec for Origins {
     fn encode(&self, enc: &mut Encoder) {
         self.grid.encode(enc);
@@ -3300,6 +3334,37 @@ impl Codec for ZoneFillStyle {
             hatch_gap: Nm::decode(dec)?,
             hatch_orientation: i64::decode(dec)?,
             hatch_offset: (Nm::decode(dec)?, Nm::decode(dec)?),
+        })
+    }
+}
+
+impl Codec for DegassingShape {
+    fn encode(&self, enc: &mut Encoder) {
+        enc.u8(match self {
+            DegassingShape::Circle => 0,
+            DegassingShape::Square => 1,
+        });
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        match dec.u8()? {
+            0 => Ok(DegassingShape::Circle),
+            1 => Ok(DegassingShape::Square),
+            v => Err(err(format!("invalid DegassingShape {v}"))),
+        }
+    }
+}
+
+impl Codec for ZoneDegassing {
+    fn encode(&self, enc: &mut Encoder) {
+        self.shape.encode(enc);
+        self.size.encode(enc);
+        self.pitch.encode(enc);
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        Ok(ZoneDegassing {
+            shape: DegassingShape::decode(dec)?,
+            size: Nm::decode(dec)?,
+            pitch: Nm::decode(dec)?,
         })
     }
 }

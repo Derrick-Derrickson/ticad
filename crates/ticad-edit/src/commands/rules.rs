@@ -214,6 +214,7 @@ fn rule_add(e: &mut Engine, name: &str, kind: &str, scope_a: &str, scope_b: &str
         condition,
         values: layer_values,
         choices,
+        message: None,
         severity: Severity::Error,
         enabled: true,
         priority,
