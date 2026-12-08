@@ -1,46 +1,18 @@
 //! Via-in-pad placement validation and fill/cap fabrication flagging (T2.488, REQ_RTE_112, REQ_RTE_113).
 //!
-//! Shares the `ticad_rules::Resolver::via_in_pad_policy` evaluation with DRC so interactive
-//! routing accepts a via inside an SMD pad of the same net when permitted by the active design
-//! rules, and flags accepted via-in-pad vias with KiCad's native `(filling yes)` / `(capping yes)`
-//! protection attributes (`Protection` / `IpcType::V` or `IpcType::VII`).
+//! Shares `ticad_rules::Resolver::via_in_pad_policy` and `via_in_pad_fill` with DRC so
+//! interactive routing accepts a via inside an SMD pad of the same net when permitted by the
+//! active design rules, and flags accepted via-in-pad vias with KiCad's native `(filling yes)` /
+//! `(capping yes)` protection attributes (`Protection` / `IpcType::V` or `IpcType::VII`).
 
 use ticad_geom::prim::gap;
 use ticad_geom::{CopperIndex, ItemRef, Prim};
-use ticad_model::padstack::{IpcType, Protection};
 use ticad_model::{Board, LayerId, NetId, PadKind, Point, Rect, Via};
-use ticad_rules::{Ctx, Expr, Resolver, Subject, ViaInPadPolicy};
-use ticad_sexpr::{parse, Sexpr};
+use ticad_rules::{Resolver, Subject, ViaInPadPolicy};
+
+pub use ticad_rules::ViaInPadFill;
 
 use crate::session::Blocker;
-
-/// Fabrication fill/cap treatment applied to a via placed inside an SMD pad (REQ_RTE_113).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ViaInPadFill {
-    /// IPC-4761 Type V: filled on both sides, not capped (`(filling yes) (capping no)`).
-    #[default]
-    Filled,
-    /// IPC-4761 Type VII: filled and capped on both sides (`(filling yes) (capping yes)`).
-    Capped,
-}
-
-impl ViaInPadFill {
-    /// KiCad-native [`Protection`] corresponding to this fill/cap treatment.
-    pub fn protection(self) -> Protection {
-        match self {
-            Self::Filled => IpcType::V.protection(),
-            Self::Capped => IpcType::VII.protection(),
-        }
-    }
-
-    /// Lowercase label for reports and diagnostics.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Filled => "filled",
-            Self::Capped => "capped",
-        }
-    }
-}
 
 /// An SMD pad hit by a candidate via on one of its copper layers.
 #[derive(Clone, Debug, PartialEq)]
@@ -63,6 +35,9 @@ pub struct ViaInPadReportEntry {
 
 /// Check whether `via` lies inside any SMD pad on its copper layers, enforcing
 /// `Resolver::via_in_pad_policy` for same-net pads and rejecting foreign-net pads.
+///
+/// Uses the same 1 nm centre probe (`Prim::cap(via.pos, via.pos, 1)`) as
+/// `ticad_drc::checks::routing_layers` so the router and DRC agree on when a via is in-pad.
 ///
 /// Returns the list of same-net SMD pads that contain `via` (empty if `via` is not inside
 /// any SMD pad).
@@ -143,73 +118,34 @@ pub fn check_via_in_pad(
 }
 
 /// Resolve whether a via-in-pad should be flagged `Filled` or `Capped`, consulting matching
-/// rules in `b.custom_rules` first and falling back to `default_fill`.
+/// rules via `res.via_in_pad_fill` first and falling back to `default_fill`.
 pub fn resolve_via_in_pad_fill(
     b: &Board,
     via: &Via,
     hits: &[ViaInPadHit],
+    res: &Resolver,
     default_fill: ViaInPadFill,
 ) -> ViaInPadFill {
-    if hits.is_empty() || b.custom_rules.trim().is_empty() {
+    if hits.is_empty() {
         return default_fill;
     }
-    let wrapped = format!("(rules {})", b.custom_rules);
-    let Ok(tree) = parse(&wrapped) else {
-        return default_fill;
-    };
     let via_probe = [Prim::cap(via.pos, via.pos, 1)];
     let via_subj = Subject {
         item: ItemRef::Via(u32::MAX),
         net: via.net,
         prims: &via_probe,
     };
-    let mut resolved: Option<ViaInPadFill> = None;
-
-    for rule in tree.children("rule") {
-        if rule_disabled_or_ignored(rule) {
-            continue;
-        }
-        let Some(fill) = rule_fill_choice(rule) else {
-            continue;
+    let mut resolved = None;
+    for hit in hits {
+        let pad_subj = Subject {
+            item: hit.pad_item,
+            net: hit.pad_net,
+            prims: &hit.pad_prims,
         };
-        if !rule_layer_matches(rule, hits, b) {
-            continue;
+        if let Some(fill) = res.via_in_pad_fill(b, via_subj, pad_subj, hit.layer) {
+            resolved = Some(fill);
         }
-        if let Some(cond_str) = rule.child_str("condition") {
-            let Ok(expr) = Expr::parse(cond_str) else {
-                continue;
-            };
-            let matches = hits.iter().any(|hit| {
-                let pad_subj = Subject {
-                    item: hit.pad_item,
-                    net: hit.pad_net,
-                    prims: &hit.pad_prims,
-                };
-                let via_ctx = Ctx {
-                    b,
-                    a: via_subj,
-                    bb: Some(pad_subj),
-                    layer: Some(hit.layer),
-                    cache: None,
-                    maybe: None,
-                };
-                let pad_ctx = Ctx {
-                    b,
-                    a: pad_subj,
-                    bb: Some(via_subj),
-                    layer: Some(hit.layer),
-                    cache: None,
-                    maybe: None,
-                };
-                via_ctx.matches(&expr) || pad_ctx.matches(&expr)
-            });
-            if !matches {
-                continue;
-            }
-        }
-        resolved = Some(fill);
     }
-
     resolved.unwrap_or(default_fill)
 }
 
@@ -218,12 +154,13 @@ pub fn apply_via_in_pad_protection(
     b: &Board,
     via: &mut Via,
     hits: &[ViaInPadHit],
+    res: &Resolver,
     default_fill: ViaInPadFill,
 ) {
     if hits.is_empty() {
         return;
     }
-    let fill = resolve_via_in_pad_fill(b, via, hits, default_fill);
+    let fill = resolve_via_in_pad_fill(b, via, hits, res, default_fill);
     via.padstack.protection = fill.protection();
 }
 
@@ -254,70 +191,4 @@ pub fn list_filled_or_capped_vias(b: &Board) -> Vec<ViaInPadReportEntry> {
             })
         })
         .collect()
-}
-
-fn rule_disabled_or_ignored(rule: &Sexpr) -> bool {
-    if rule
-        .child_str("severity")
-        .is_some_and(|s| s.eq_ignore_ascii_case("ignore"))
-    {
-        return true;
-    }
-    rule.child_str("enabled")
-        .is_some_and(|s| s.eq_ignore_ascii_case("no") || s.eq_ignore_ascii_case("false"))
-}
-
-fn rule_fill_choice(rule: &Sexpr) -> Option<ViaInPadFill> {
-    let mut found = None;
-    for c in rule.children("constraint") {
-        let Some(kind) = c.arg(0).and_then(|a| a.as_str()) else {
-            continue;
-        };
-        if !matches!(
-            kind,
-            "via_in_pad" | "vias_under_smd" | "via_in_pad_fill" | "via_protection" | "via_tenting"
-        ) {
-            continue;
-        }
-        for arg in c.args().iter().skip(1) {
-            if let Some(word) = arg.as_str()
-                && let Some(fill) = parse_fill_word(word)
-            {
-                found = Some(fill);
-            } else if matches!(
-                arg.head(),
-                Some("value" | "fill" | "protection" | "ipc" | "cap")
-            ) && let Some(word) = arg.arg(0).and_then(|a| a.as_str())
-                && let Some(fill) = parse_fill_word(word)
-            {
-                found = Some(fill);
-            }
-        }
-    }
-    found
-}
-
-fn parse_fill_word(word: &str) -> Option<ViaInPadFill> {
-    match word.trim().to_ascii_lowercase().as_str() {
-        "filled" | "fill" | "ipc_v" | "type_v" | "v" => Some(ViaInPadFill::Filled),
-        "capped" | "cap" | "ipc_vii" | "type_vii" | "vii" => Some(ViaInPadFill::Capped),
-        _ => None,
-    }
-}
-
-fn rule_layer_matches(rule: &Sexpr, hits: &[ViaInPadHit], b: &Board) -> bool {
-    let Some(layer_spec) = rule.child_str("layer") else {
-        return true;
-    };
-    hits.iter().any(|h| match layer_spec {
-        "*" | "all" | "any" => true,
-        "outer" => h.layer == LayerId::F_CU || h.layer == LayerId::B_CU,
-        "inner" => {
-            h.layer.is_copper()
-                && h.layer != LayerId::F_CU
-                && h.layer != LayerId::B_CU
-                && b.copper_layers().contains(h.layer)
-        }
-        name => LayerId::from_name(name) == Some(h.layer),
-    })
 }

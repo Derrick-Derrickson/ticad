@@ -94,7 +94,7 @@ fn req_rte_112_via_in_smd_pad_accepted_when_rules_allow_and_refused_otherwise() 
     );
     assert_eq!(r_allow.vias.len(), 1);
 
-    // 2. Forbidden by `via_in_pad (allowed no)`: refused.
+    // 2. Forbidden by `via_in_pad (allowed no)`: refused, and `furthest` lies outside U1.2.
     let mut r_forbid = Route::begin_on(
         snap.clone(),
         Start::Pad("U1.2"),
@@ -103,17 +103,30 @@ fn req_rte_112_via_in_smd_pad_accepted_when_rules_allow_and_refused_otherwise() 
         RouteSettings::default(),
     )
     .unwrap();
-    match r_forbid.via_on_snapshot(LayerId::B_CU) {
-        Outcome::Rejected { blocker, .. } => {
+    let furthest = match r_forbid.via_on_snapshot(LayerId::B_CU) {
+        Outcome::Rejected { blocker, furthest } => {
             assert!(
                 blocker.what.contains("SMD pad") || blocker.what.contains("forbid"),
                 "expected SMD pad rule blocker, got: {}",
                 blocker.what
             );
+            assert!(
+                (furthest.x - 5 * MM).abs() > 800_000 || furthest.y.abs() > 800_000,
+                "expected furthest {furthest:?} to lie outside U1.2 (1.6x1.6 mm at (5mm, 0))"
+            );
+            furthest
         }
         other => panic!("expected rejection for forbidden via-in-pad, got: {other:?}"),
-    }
+    };
     assert!(r_forbid.vias.is_empty());
+    assert!(
+        matches!(r_forbid.step_to(&snap.board, snap.index().unwrap(), furthest), Outcome::Accepted { .. }),
+        "stepping to furthest {furthest:?} should be accepted"
+    );
+    assert!(
+        matches!(r_forbid.via_on_snapshot(LayerId::B_CU), Outcome::Accepted { .. }),
+        "via placed at furthest {furthest:?} should be accepted"
+    );
 
     // 3. Forbidden by `disallow via_in_pad` on U2: refused.
     let mut r_disallow = Route::begin_on(

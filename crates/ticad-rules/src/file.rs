@@ -155,7 +155,16 @@ pub(crate) fn parse_file(src: &str) -> (Vec<Rule>, Layout, Vec<String>) {
                     let val = text.and_then(parse_val);
                     match x.head() {
                         Some("min") => v.min = val,
-                        Some("opt") | Some("value") => v.opt = val,
+                        Some("opt") | Some("value") => {
+                            if val.is_some() {
+                                v.opt = val;
+                            } else if matches!(&kind, RuleKind::Other(k) if k == "via_in_pad" || k == "vias_under_smd")
+                                && let Some(t) = text
+                                && crate::resolver::parse_vip_fill(t).is_some()
+                            {
+                                choices.push(t.to_owned());
+                            }
+                        }
                         Some("max") => v.max = val,
                         // `(allowed top bottom)` and `(allowed 0 90)`: words, kept as written.
                         Some("allowed") => choices.extend(x.args().iter().filter_map(|w| w.as_str().map(str::to_owned))),
@@ -284,8 +293,11 @@ fn bad_choice(kind: &RuleKind, words: &[String]) -> Option<String> {
             .map(|w| format!("zone_connection {w:?} is not solid, thermal, none or thru_hole_only")),
         RuleKind::Other(k) if k == "via_in_pad" || k == "vias_under_smd" => words
             .iter()
-            .find(|w| crate::resolver::parse_vip_choice(w).is_none())
-            .map(|w| format!("{k} {w:?} is not yes/allow or no/forbid")),
+            .find(|w| {
+                crate::resolver::parse_vip_choice(w).is_none()
+                    && crate::resolver::parse_vip_fill(w).is_none()
+            })
+            .map(|w| format!("{k} {w:?} is not yes/allow, no/forbid, filled, or capped")),
         RuleKind::Other(k) if k == "routing_layers" || k == "permitted_layers" => words
             .iter()
             .find(|w| !crate::resolver::is_valid_routing_layer_choice(w))

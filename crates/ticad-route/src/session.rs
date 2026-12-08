@@ -878,10 +878,12 @@ impl Route {
                 return Outcome::Rejected { blocker, furthest };
             }
         };
+        let res = ticad_rules::Resolver::new(b);
         crate::via_in_pad::apply_via_in_pad_protection(
             b,
             &mut via,
             &vip_hits,
+            &res,
             self.settings.via_in_pad_fill,
         );
         self.vias.push(via);
@@ -1065,11 +1067,13 @@ impl Route {
                 Err(blocker) => return Outcome::Rejected { blocker, furthest: self.head },
             }
         }
+        let res = ticad_rules::Resolver::new(b);
         for (via, hits) in chain.vias.iter_mut().zip(hits_per_via.iter()) {
             crate::via_in_pad::apply_via_in_pad_protection(
                 b,
                 via,
                 hits,
+                &res,
                 self.settings.via_in_pad_fill,
             );
         }
