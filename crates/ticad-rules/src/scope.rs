@@ -471,6 +471,7 @@ fn item_uuid(b: &Board, item: ItemRef) -> Option<&str> {
         ItemRef::Text(i) => b.texts.nth(i as usize).map(|t| t.uuid.as_str()),
         ItemRef::Barcode(i) => b.barcodes.nth(i as usize).map(|bc| bc.uuid.as_str()),
         ItemRef::FpBarcode { fp, idx } => b.footprints.nth(fp as usize).and_then(|f| f.barcodes.get(idx as usize)).map(|bc| bc.uuid.as_str()),
+        ItemRef::Footprint(i) => b.footprints.nth(i as usize).map(|f| f.uuid.as_str()),
     }
 }
 
