@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use ticad_core::jobs::{JobClass, Jobs};
 use ticad_core::snapshot::Snapshot as CoreSnapshot;
-use ticad_core::Op;
 use ticad_fab::framework::{write_outputs_ctx, OutputDef, Registry, Snapshot as FabSnapshot};
 use ticad_model::{Board, Zone};
 use ticad_zone::job::{fill, out_of_date, ZoneId};
@@ -19,11 +18,10 @@ pub(crate) struct FabJobInput {
     pub refill: bool,
 }
 
-/// Result of a fabrication export job: the files written, any zone-fill ops to commit, and
-/// any warnings about out-of-date or unfilled zones.
+/// Result of a fabrication export job: the files written and any warnings about out-of-date or
+/// unfilled zones.
 pub(crate) struct FabJobOutput {
     pub files: Vec<PathBuf>,
-    pub refill_ops: Vec<Op>,
     pub warnings: Vec<String>,
 }
 
@@ -43,16 +41,16 @@ pub(crate) fn run_fab_job(jobs: &Arc<Jobs>, input: FabJobInput) -> Result<FabJob
         "Export fabrication outputs",
         move |ctx| {
             ticad_core::with_captured_uuid_sequence(seq, || {
-                let (board, refill_ops) = if input.refill && !stale.is_empty() {
+                let board = if input.refill && !stale.is_empty() {
                     let ops = fill(&input.core_snap, &stale, ctx)
                         .map_err(|_| "fabrication export was cancelled".to_string())?;
                     let mut b = input.core_snap.board.as_ref().clone();
                     for op in &ops {
                         ticad_core::ops::apply(&mut b, op.clone()).map_err(|e| e.0)?;
                     }
-                    (Arc::new(b), ops)
+                    Arc::new(b)
                 } else {
-                    (Arc::clone(&input.core_snap.board), Vec::new())
+                    Arc::clone(&input.core_snap.board)
                 };
 
                 let warnings = collect_warnings(&board, &stale, input.refill);
@@ -66,11 +64,7 @@ pub(crate) fn run_fab_job(jobs: &Arc<Jobs>, input: FabJobInput) -> Result<FabJob
                     &tasks,
                     None,
                 )?;
-                Ok(FabJobOutput {
-                    files,
-                    refill_ops,
-                    warnings,
-                })
+                Ok(FabJobOutput { files, warnings })
             })
         },
     );

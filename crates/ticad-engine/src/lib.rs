@@ -2330,38 +2330,28 @@ impl Engine {
     }
 
     /// Write Gerber X2 + Excellon fabrication files into `dir`. When `refill` is true, out-of-date
-    /// zones are refilled and committed before generating outputs; when false, outputs are
-    /// generated as is and out-of-date zones are reported as warnings.
+    /// zones are refilled in the job's snapshot before generating outputs (without mutating the
+    /// live board, preserving MCP compatibility); when false, outputs are generated as is and
+    /// out-of-date zones are reported as warnings.
     pub fn fab_export_with(&mut self, dir: &Path, refill: bool) -> R<String> {
-        let (input, rev, user_count, from) = self.fab_parts(dir.to_path_buf(), refill)?;
+        let (input, user_count, from) = self.fab_parts(dir.to_path_buf(), refill)?;
         let jobs = self.jobs.clone().unwrap_or_else(shared_jobs);
         let out = fab_refill::run_fab_job(&jobs, input).map_err(EngineError)?;
-        if !out.refill_ops.is_empty() && self.s().is_ok_and(|s| s.rev() == rev) {
-            self.apply(out.refill_ops.clone())?;
-        }
         Ok(fab_refill::format_reply(&out, dir, from.as_deref(), user_count))
     }
 
     /// `fab.export` as a command reply. The files are written off the commit thread as a
     /// foreground job with progress.
     pub fn fab_export_reply(&mut self, dir: std::path::PathBuf, refill: bool) -> Reply {
-        let (input, rev, user_count, from) = match self.fab_parts(dir.clone(), refill) {
+        let (input, user_count, from) = match self.fab_parts(dir.clone(), refill) {
             Ok(p) => p,
             Err(e) => return Reply::error(e.0),
         };
         let jobs = self.jobs.clone().unwrap_or_else(shared_jobs);
         self.run_or_defer_uninstalled(
             move || fab_refill::run_fab_job(&jobs, input),
-            move |e, out| match out {
-                Ok(res) => {
-                    if !res.refill_ops.is_empty()
-                        && e.s().is_ok_and(|s| s.rev() == rev)
-                        && let Err(err) = e.apply(res.refill_ops.clone())
-                    {
-                        return Reply::error(err.0);
-                    }
-                    Reply::text(fab_refill::format_reply(&res, &dir, from.as_deref(), user_count))
-                }
+            move |_e, out| match out {
+                Ok(res) => Reply::text(fab_refill::format_reply(&res, &dir, from.as_deref(), user_count)),
                 Err(err) => Reply::error(err),
             },
         )
@@ -2374,13 +2364,12 @@ impl Engine {
         &self,
         dir: std::path::PathBuf,
         refill: bool,
-    ) -> R<(fab_refill::FabJobInput, u64, usize, Option<std::path::PathBuf>)> {
+    ) -> R<(fab_refill::FabJobInput, usize, Option<std::path::PathBuf>)> {
         let s = self.s()?;
         if let Some(pipe) = s.pipeline() {
             let _ = pipe.wait_stage(ticad_zone::job::KEY, std::time::Duration::from_secs(10));
         }
         let core_snap = s.snapshot();
-        let rev = core_snap.rev;
         let name = s.path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "board".into());
         let path = match &self.config_path {
             Some(p) => Some(p.clone()),
@@ -2400,7 +2389,7 @@ impl Engine {
             defs,
             refill,
         };
-        Ok((input, rev, user_count, path))
+        Ok((input, user_count, path))
     }
 
     /// Refill all zones with the native filler (one undo step). Zones marked out of date are
