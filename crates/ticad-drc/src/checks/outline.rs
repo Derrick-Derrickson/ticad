@@ -181,7 +181,7 @@ pub(crate) fn invalid_outline(b: &Board, scope: Region) -> Vec<Violation> {
                 None,
             ));
         }
-    } else if outline.bodies.is_empty() && has_outline_items(b) && in_scope(Point::ZERO) {
+    } else if outline.bodies.is_empty() && in_scope(Point::ZERO) {
         out.push(Violation::new(
             b,
             "invalid_outline",
@@ -195,9 +195,4 @@ pub(crate) fn invalid_outline(b: &Board, scope: Region) -> Vec<Violation> {
     }
 
     out
-}
-
-fn has_outline_items(b: &Board) -> bool {
-    b.graphics.iter().any(|g| g.layer == LayerId::EDGE_CUTS)
-        || b.footprints.iter().any(|f| f.board_graphics().any(|(_, g)| g.layer == LayerId::EDGE_CUTS))
 }

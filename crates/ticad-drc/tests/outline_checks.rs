@@ -215,7 +215,7 @@ fn req_rul_075_text_and_dimension_on_outline_layer_flagged() {
 // req: REQ_RUL_076
 #[test]
 fn req_rul_076_invalid_and_unclosed_outline_flagged_at_defect() {
-    // 1. No outline items: KiCad 10 does not report invalid_outline when a board has no Edge.Cuts items.
+    // 1. Missing outline.
     let missing_src = r#"(kicad_pcb (version 20241229) (generator "pcbnew")
   (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
   (net 0 "")
@@ -225,7 +225,9 @@ fn req_rul_076_invalid_and_unclosed_outline_flagged_at_defect() {
         .into_iter()
         .filter(|v| v.kind == "invalid_outline")
         .collect();
-    assert_eq!(missing_viols.len(), 0, "expected 0 violations when board has no outline items: {missing_viols:?}");
+    assert_eq!(missing_viols.len(), 1, "expected 1 missing outline violation: {missing_viols:?}");
+    assert_eq!(missing_viols[0].layer, Some(LayerId::EDGE_CUTS));
+    assert_eq!(missing_viols[0].severity, Severity::Error);
 
     // 2. Unclosed outline + an unrelated track_dangling violation to confirm other checks still run.
     let unclosed_src = r#"(kicad_pcb (version 20241229) (generator "pcbnew")
@@ -352,9 +354,7 @@ fn kicad_agrees_on_the_fixtures() {
     assert!(ours_a.iter().any(|v| v.kind == "invalid_outline"));
     assert!(kicad_a.iter().any(|(k, _)| k == "invalid_outline"));
 
-    // Fixture B: no Edge.Cuts items at all.
-    // ticad-drc intentionally does not report `invalid_outline` when there are no outline items
-    // (synthetic test boards often omit Edge.Cuts), whereas KiCad 10.0.8 flags an empty Edge.Cuts layer.
+    // Fixture B: missing outline.
     let pcb_b = r#"(kicad_pcb (version 20241229) (generator "pcbnew") (generator_version "9.0")
   (general (thickness 1.6))
   (paper "A4")
@@ -365,7 +365,7 @@ fn kicad_agrees_on_the_fixtures() {
 "#;
     let (board_b, kicad_b) = run_kicad("fixture_b", pcb_b);
     let ours_b = run_drc(&board_b);
-    assert!(!ours_b.iter().any(|v| v.kind == "invalid_outline"));
+    assert!(ours_b.iter().any(|v| v.kind == "invalid_outline"));
     assert!(kicad_b.iter().any(|(k, _)| k == "invalid_outline"));
 
     // Fixture C: clean closed outline with silk text.

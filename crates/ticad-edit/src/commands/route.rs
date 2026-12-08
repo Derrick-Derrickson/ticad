@@ -160,7 +160,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
             "v",
             "route_via",
             &["v"],
-            vec![ParamSpec::required("layer", ParamType::Text).doc("Layer to continue on after the via (\"B.Cu\", \"In1.Cu\", \"L2\", ...), or \"\" to toggle between the active layer pair.")],
+            vec![text("layer").doc("Layer to continue on after the via (\"B.Cu\", \"In1.Cu\", \"L2\", ...), or omit to toggle between the active layer pair.")],
             "Route/Via",
             "route.via B.Cu",
         ),
