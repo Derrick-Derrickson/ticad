@@ -397,3 +397,16 @@ fn edit_triggered_refill_leaves_shelved_zone_empty() {
         assert!(!z2.fills.is_empty() && z2.filled, "active z-2 must remain filled after zone.set");
     }
 }
+
+#[test]
+fn fill_zones_refills_shelved_zones_and_marks_filled() {
+    let (mut e, _dir) = open_two_zones("fill-zones-shelved");
+    e.fill_zones().unwrap();
+    let b = e.board().unwrap();
+    assert!(b.zones.iter().all(|z| z.filled && !z.fills.is_empty()), "fill_zones() must fill every copper zone and set filled=true");
+
+    e.unfill_all().unwrap();
+    e.fill_zones().unwrap();
+    let b = e.board().unwrap();
+    assert!(b.zones.iter().all(|z| z.filled && !z.fills.is_empty()), "fill_zones() must un-shelve and fill all zones");
+}

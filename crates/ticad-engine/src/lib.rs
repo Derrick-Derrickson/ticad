@@ -1184,7 +1184,7 @@ impl Engine {
                     .flat_map(|g| g.members.iter().map(String::as_str))
                     .collect();
                 let (fills, _) = install_carrying_uuids(&jobs, || {
-                    fill_ops(b, &std::collections::BTreeSet::new(), false)
+                    fill_ops(b, &std::collections::BTreeSet::new(), false, true)
                 });
                 fills
                     .into_iter()
@@ -2442,7 +2442,7 @@ impl Engine {
         let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
         let (ops, msg) = {
             let b = self.board()?;
-            install_carrying_uuids(&jobs, || fill_ops(b, &stale, false))
+            install_carrying_uuids(&jobs, || fill_ops(b, &stale, false, false))
         };
         self.apply(ops)?;
         Ok(msg)
@@ -2617,7 +2617,7 @@ impl Engine {
         let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
         let (ops, msg) = {
             let b = self.board()?;
-            install_carrying_uuids(&jobs, || fill_ops(b, &stale, true))
+            install_carrying_uuids(&jobs, || fill_ops(b, &stale, true, true))
         };
         self.apply(ops)?;
         Ok(msg)
@@ -2648,7 +2648,7 @@ impl Engine {
             ticad_core::ops::apply(&mut probe, op.clone()).map_err(|e| EngineError(e.0))?;
         }
         let jobs = self.jobs.clone().unwrap_or_else(shared_jobs);
-        let (fills, msg) = install_carrying_uuids(&jobs, || fill_ops(&probe, &std::collections::BTreeSet::new(), false));
+        let (fills, msg) = install_carrying_uuids(&jobs, || fill_ops(&probe, &std::collections::BTreeSet::new(), false, true));
         let mut all = ops;
         all.extend(fills);
         Ok((all, msg))
@@ -4350,25 +4350,35 @@ pub(crate) fn fab_message<P: AsRef<Path>>(files: &[P], dir: &Path, from: Option<
     o
 }
 
-fn fill_ops(b: &Board, stale: &std::collections::BTreeSet<String>, only_stale: bool) -> (Vec<Op>, String) {
+fn fill_ops(b: &Board, stale: &std::collections::BTreeSet<String>, only_stale: bool, skip_unfilled: bool) -> (Vec<Op>, String) {
     let t = std::time::Instant::now();
     let (fills, st) = ticad_zone::fill_all(b);
-    let ops: Vec<Op> = b
-        .zones
-        .iter()
-        .zip(fills)
-        .filter(|(z, _)| z.keepout.is_none() && z.filled)
-        .filter(|(z, f)| {
-            let marked = stale.contains(&z.uuid);
-            if only_stale {
+    let mut ops = Vec::new();
+    let mut changed = 0usize;
+    for (z, f) in b.zones.iter().zip(fills) {
+        if z.keepout.is_some() || (skip_unfilled && !z.filled) {
+            continue;
+        }
+        let was_unfilled = !z.filled;
+        let marked = stale.contains(&z.uuid);
+        let needs_fill = was_unfilled
+            || if only_stale {
                 marked
             } else {
-                marked || *z.fills != *f
-            }
-        })
-        .map(|(z, f)| Op::SetZoneFills { uuid: z.uuid.clone(), fills: Arc::new(f) })
-        .collect();
-    let msg = format!("filled {} zone-layers ({} polygons, {} zones changed) in {:.0?}", st.zones, st.polygons, ops.len(), t.elapsed());
+                marked || *z.fills != f
+            };
+        if !needs_fill {
+            continue;
+        }
+        if was_unfilled {
+            let mut next = z.clone();
+            next.filled = true;
+            ops.push(Op::Replace(ticad_model::Item::Zone(next)));
+        }
+        ops.push(Op::SetZoneFills { uuid: z.uuid.clone(), fills: Arc::new(f) });
+        changed += 1;
+    }
+    let msg = format!("filled {} zone-layers ({} polygons, {} zones changed) in {:.0?}", st.zones, st.polygons, changed, t.elapsed());
     (ops, msg)
 }
 
