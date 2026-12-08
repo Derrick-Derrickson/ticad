@@ -29,6 +29,7 @@ pub mod edit;
 pub mod fence;
 pub mod file_history;
 pub mod find_text;
+pub mod findings;
 pub mod flip;
 mod global_edit;
 pub mod group;
@@ -162,6 +163,7 @@ pub(crate) fn build_registry_with_macro(
     check_config::register(&mut reg).expect("check config command family");
     waiver::register(&mut reg).expect("waiver command family");
     markers::register(&mut reg).expect("markers command family");
+    findings::register(&mut reg).expect("findings command family");
     route::register(&mut reg).expect("route command family");
     route_drag::register(&mut reg).expect("route drag command");
     route_optimise::register(&mut reg).expect("route optimise command");

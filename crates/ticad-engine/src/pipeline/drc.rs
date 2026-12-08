@@ -123,6 +123,16 @@ impl DrcShared {
         Arc::new(store.clone())
     }
 
+    /// Replace only `"external"` markers (imported DFM findings), preserving DRC markers.
+    pub(crate) fn replace_external_markers(
+        &self,
+        new_markers: Vec<crate::markers::Marker>,
+    ) -> Arc<crate::markers::MarkerStore> {
+        let mut store = self.markers.lock().unwrap();
+        store.replace_run(None, Some(&["external"]), new_markers);
+        Arc::new(store.clone())
+    }
+
     /// Clear all markers in the store and return the empty snapshot-ready store.
     pub(crate) fn clear_markers(&self) -> Arc<crate::markers::MarkerStore> {
         let mut store = self.markers.lock().unwrap();

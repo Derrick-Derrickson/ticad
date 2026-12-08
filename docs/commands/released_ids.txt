@@ -13,6 +13,8 @@ board.save_template
 check.clear_markers
 check.drc
 check.enable
+check.export_findings
+check.import_findings
 check.integrity
 check.severity
 check.waive

@@ -2936,6 +2936,32 @@ impl Engine {
         }
     }
 
+    /// Import external DFM findings from a JSON file as `external` markers (REQ_OUT_188).
+    ///
+    /// Imported findings stay until cleared and are never mixed into ticad's own DRC results.
+    pub fn import_findings(&mut self, path: &Path) -> R<String> {
+        let _ = self.s()?;
+        let findings = ticad_drc::findings::read_findings_file(path).map_err(EngineError)?;
+        let count = findings.len();
+        let new_markers: Vec<markers::Marker> = findings
+            .iter()
+            .map(markers::Marker::from_external)
+            .collect();
+        let store = self.drc_shared.replace_external_markers(new_markers);
+        let rev = self.s()?.rev();
+        self.publish_markers(rev, store);
+        Ok(format!("imported {count} external finding(s)"))
+    }
+
+    /// Export ticad's own DRC violations to a JSON findings file (REQ_OUT_189).
+    pub fn export_findings(&mut self, path: &Path) -> R<String> {
+        let violations = self.drc_violations(None)?;
+        let report = ticad_drc::findings::FindingsReport::from_violations(&violations);
+        let count = report.findings.len();
+        ticad_drc::findings::write_findings_file(path, &report).map_err(EngineError)?;
+        Ok(format!("exported {count} finding(s) to {}", path.display()))
+    }
+
     /// Waive one open violation (identified by `ViolationKey` string or `#N`/`N` index) with
     /// `comment`, as one undoable commit (REQ_RUL_158).
     pub fn waive_violation(&mut self, violation: &str, comment: &str) -> R<String> {
