@@ -902,6 +902,8 @@ pub struct ZoneSettings {
     pub allow_pads: Option<bool>,
     pub allow_pour: Option<bool>,
     pub allow_footprints: Option<bool>,
+    /// Zone degassing voids: `Some(Some(d))` enables, `Some(None)` disables (`degassing=none`).
+    pub degassing: Option<Option<ticad_model::defaults::ZoneDegassing>>,
 }
 
 impl ZoneSettings {
@@ -946,6 +948,24 @@ impl ZoneSettings {
                 "pads" => z.allow_pads = Some(yn(v)?),
                 "pour" | "copperpour" | "fill" => z.allow_pour = Some(yn(v)?),
                 "footprints" => z.allow_footprints = Some(yn(v)?),
+                "degassing" | "degas" => {
+                    if matches!(v.to_ascii_lowercase().as_str(), "none" | "off" | "no") {
+                        z.degassing = Some(None);
+                    } else {
+                        let parts: Vec<&str> = v.split(',').collect();
+                        if parts.len() != 3 {
+                            return Err("degassing=SHAPE,SIZE,PITCH (e.g. degassing=circle,0.8,2.5) or degassing=none".into());
+                        }
+                        let shape = ticad_model::defaults::DegassingShape::from_name(parts[0])
+                            .ok_or_else(|| format!("degassing shape '{}': use circle or square", parts[0]))?;
+                        let size = mm_f64(num(k, parts[1])?);
+                        let pitch = mm_f64(num(k, parts[2])?);
+                        if size <= 0 || pitch <= size {
+                            return Err("degassing requires size > 0 and pitch > size".into());
+                        }
+                        z.degassing = Some(Some(ticad_model::defaults::ZoneDegassing { shape, size, pitch }));
+                    }
+                }
                 _ => return Err(format!("unknown zone setting '{k}'")),
             }
         }
@@ -1219,7 +1239,16 @@ impl Engine {
             _ => None,
         };
         // The zone and its fill are one commit.
-        let (mut group, fill_msg) = match self.with_zone_fills(vec![Op::Add(item)], net.is_some()) {
+        let mut initial_ops = vec![Op::Add(item)];
+        if net.is_some()
+            && let Some(Some(d)) = z.degassing
+            && let Some(uuid) = zone_uuid.as_ref()
+        {
+            let mut degas = self.board()?.zone_degassing.clone();
+            degas.insert(uuid.clone(), d);
+            initial_ops.push(Op::SetBoardPart(ticad_core::ops::BoardPart::ZoneDegassing(degas)));
+        }
+        let (mut group, fill_msg) = match self.with_zone_fills(initial_ops, net.is_some()) {
             Ok(g) => g,
             Err(e) => {
                 self.s_mut()?.discard_new_nets();
@@ -1240,7 +1269,7 @@ impl Engine {
                 group.push(op);
             }
         }
-        self.s_mut()?.apply(group).map_err(|e| EngineError(e.0))?;
+        self.apply_ops_with_thieving_regen(group)?;
         self.scene = None;
         self.route = None;
         self.invalidate_drc();
@@ -1299,7 +1328,7 @@ impl Engine {
         cutouts.entry(target.uuid.clone()).or_default().push((lid, pts));
         let ops = vec![Op::SetBoardPart(ticad_core::ops::BoardPart::ZoneCutouts(cutouts))];
         let (group, fill_msg) = self.with_zone_fills(ops, true)?;
-        self.s_mut()?.apply(group).map_err(|e| EngineError(e.0))?;
+        self.apply_ops_with_thieving_regen(group)?;
         self.scene = None;
         self.route = None;
         self.invalidate_drc();
@@ -1330,6 +1359,20 @@ impl Engine {
                 }
             }
         }
+        if let Some(degas_opt) = z.degassing {
+            let mut degas = self.board()?.zone_degassing.clone();
+            for u in &uuids {
+                match degas_opt {
+                    Some(d) => {
+                        degas.insert(u.clone(), d);
+                    }
+                    None => {
+                        degas.remove(u);
+                    }
+                }
+            }
+            ops.push(Op::SetBoardPart(ticad_core::ops::BoardPart::ZoneDegassing(degas)));
+        }
         // The changed zones and their refill are one commit.
         let (group, fill) = match self.with_zone_fills(ops, true) {
             Ok(g) => g,
@@ -1338,7 +1381,7 @@ impl Engine {
                 return Err(e);
             }
         };
-        self.s_mut()?.apply(group).map_err(|e| EngineError(e.0))?;
+        self.apply_ops_with_thieving_regen(group)?;
         self.scene = None;
         self.route = None;
         self.invalidate_drc();

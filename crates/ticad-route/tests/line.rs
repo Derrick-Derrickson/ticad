@@ -189,6 +189,17 @@ fn line_hull_clears_obstacle_by_exact_clearance() {
 
     // Now test walk-round reshape of a horizontal line around a crossing pusher at exact clearance.
     let mut board = make_board();
+    board.graphics.push(ticad_model::Graphic {
+        geom: ticad_model::GraphicGeom::Simple(ticad_model::Shape::Rect {
+            a: pt(-10.0, -10.0),
+            b: pt(30.0, 10.0),
+        }),
+        layer: LayerId::EDGE_CUTS,
+        width: 100_000,
+        filled: false,
+        net: NetId::NONE,
+        uuid: "outline-0".into(),
+    });
     let w = 200_000; // 0.2 mm
     let req = 300_000; // 0.3 mm
     let line_track = seg(pt(0.0, 0.0), pt(20.0, 0.0), NetId(1), LayerId::F_CU, w, false, "line-0");

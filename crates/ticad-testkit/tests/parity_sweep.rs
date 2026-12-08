@@ -133,6 +133,7 @@ const CASES: &[Case] = &[
     Case { id: "zone.reorder", pre: &["zone.add {NP} F.Cu 120,100 130,110 name=zr1 priority=1", "zone.add {NP} F.Cu 125,105 135,115 name=zr2 priority=0"], line: Some("zone.reorder zr2 up") },
     Case { id: "zone.set_priority", pre: &["zone.add {NP} F.Cu 120,100 130,110 name=zp1"], line: Some("zone.set_priority zp1 3") },
     Case { id: "plane.split", pre: &[], line: Some("plane.split B.Cu 0.5mm {G0UUID} {NP}") },
+    Case { id: "thieving.add", pre: &[], line: Some("thieving.add board F.Cu dots 0.6mm 2.0mm 0.4mm") },
     Case { id: "stack.add_span", pre: &["stack.insert_layer In1.Cu copper 0.035mm 1"], line: None },
     Case { id: "stack.load_template", pre: &["stack.save_template {DIR}/stack.toml"], line: Some("stack.load_template {DIR}/stack.toml") },
     Case { id: "stack.move_layer", pre: &["stack.insert_layer In1.Cu copper 0.035mm 1"], line: None },

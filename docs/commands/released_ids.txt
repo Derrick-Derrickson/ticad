@@ -327,7 +327,9 @@ array.rect
 array.polar
 via.array
 via.fence
+via.place
 plane.split
+thieving.add
 file.revert
 file.history_list
 file.history_restore

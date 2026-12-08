@@ -59,6 +59,8 @@ fn existing_tools_keep_names_and_parameters() {
             let pname = p["name"].as_str().unwrap();
             let prop = props.get(pname).unwrap_or_else(|| panic!("{name}: no parameter '{pname}'"));
             assert!(accepts(prop, p), "{name}.{pname}: served type {prop} does not accept v0.2.0 type {p}");
+            // Relaxing a v0.2.0 parameter from required to optional is backward compatible (every
+            // old call still works), whereas making an optional parameter required breaks callers.
             assert!(
                 !required.contains(pname) || p["required"].as_bool().unwrap(),
                 "{name}.{pname}: v0.2.0 optional parameter became required"
