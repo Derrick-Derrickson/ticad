@@ -6,6 +6,7 @@ pub mod connectivity;
 pub mod copper_shape;
 pub mod creepage;
 pub mod dangling;
+pub mod disallow;
 pub mod drill;
 pub mod edge;
 pub mod flex;
@@ -37,6 +38,7 @@ pub fn register(reg: &mut Registry) {
     copper_shape::register(reg);
     creepage::register(reg);
     dangling::register(reg);
+    disallow::register(reg);
     drill::register(reg);
     edge::register(reg);
     flex::register(reg);
