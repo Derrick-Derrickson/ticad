@@ -278,6 +278,13 @@ impl Route {
         if !b.copper_layers().contains(lyr) {
             return Err(RouteError(format!("{lyr} is not a copper layer of this board")));
         }
+        {
+            let res = ticad_rules::Resolver::new(b);
+            let start_prim = Prim::cap(pos, pos, 1);
+            if let Some(blocker) = crate::limits_region::check_permitted_layer(b, &res, net, lyr, pos, &start_prim) {
+                return Err(RouteError(blocker.what));
+            }
+        }
         let resolved = crate::sizes::resolve_sizes(b, net, lyr, pos);
         let chosen_width = width.or(match settings.width_choice {
             WidthChoice::Rule => None,
@@ -428,6 +435,18 @@ impl Route {
     /// [`Route::check`] for a track (`is_via` false) or a via: a rule area forbids each
     /// separately ("no tracks" still lets a via through, as in KiCad).
     pub fn check_item(&self, b: &Board, idx: &CopperIndex, prim: &Prim, layers: &[LayerId], is_via: bool) -> Option<Blocker> {
+        self.check_item_with_rule_prim(b, idx, prim, prim, layers, is_via)
+    }
+
+    pub(crate) fn check_item_with_rule_prim(
+        &self,
+        b: &Board,
+        idx: &CopperIndex,
+        prim: &Prim,
+        rule_prim: &Prim,
+        layers: &[LayerId],
+        is_via: bool,
+    ) -> Option<Blocker> {
         let mut res = ticad_rules::Resolver::new(b);
         let max_clear = res.max_clearance(b) + 1_000_000;
         let bb = prim.bbox();
@@ -445,7 +464,7 @@ impl Route {
                 if it.fill.is_some() && !self.opts.zones_are_obstacles {
                     continue;
                 }
-                let mut req = self.clearance_for(b, &res, me_item, prim, it, l);
+                let mut req = self.clearance_for(b, &res, me_item, rule_prim, it, l);
                 let mut note = None;
                 if !is_via
                     && let Some((par_req, par_note)) = crate::limits_net::parallel_clearance_for(
@@ -649,23 +668,35 @@ impl Route {
     }
 
     pub(crate) fn check_segment_with_width(&self, b: &Board, idx: &CopperIndex, from: Point, to: Point, width: Nm) -> Result<(), (Blocker, Point)> {
+        self.check_segment_with_rule_prim(b, idx, from, to, width, &Prim::cap(from, to, width / 2))
+    }
+
+    pub(crate) fn check_segment_with_rule_prim(
+        &self,
+        b: &Board,
+        idx: &CopperIndex,
+        from: Point,
+        to: Point,
+        width: Nm,
+        rule_prim: &Prim,
+    ) -> Result<(), (Blocker, Point)> {
         let seg = |t: f64| {
             let p = Point::new(from.x + ((to.x - from.x) as f64 * t) as i64, from.y + ((to.y - from.y) as f64 * t) as i64);
             (p, Prim::cap(from, p, width / 2))
         };
         let (_, full) = seg(1.0);
-        if let Some(full_blocker) = self.check(b, idx, &full, &[self.layer]) {
+        if let Some(full_blocker) = self.check_item_with_rule_prim(b, idx, &full, rule_prim, &[self.layer], false) {
             let (mut lo, mut hi) = (0.0, 1.0);
             for _ in 0..24 {
                 let mid = (lo + hi) / 2.0;
-                if self.check(b, idx, &seg(mid).1, &[self.layer]).is_none() {
+                if self.check_item_with_rule_prim(b, idx, &seg(mid).1, rule_prim, &[self.layer], false).is_none() {
                     lo = mid;
                 } else {
                     hi = mid;
                 }
             }
             let furthest = seg(lo).0;
-            let blocker = self.check(b, idx, &seg(hi).1, &[self.layer]).unwrap_or(full_blocker);
+            let blocker = self.check_item_with_rule_prim(b, idx, &seg(hi).1, rule_prim, &[self.layer], false).unwrap_or(full_blocker);
             let furthest = Point::new((furthest.x / 1000) * 1000, (furthest.y / 1000) * 1000);
             return Err((blocker, furthest));
         }
@@ -804,6 +835,13 @@ impl Route {
             Some(arc) => (&arc.0, &arc.1),
             None => (b, idx),
         };
+        {
+            let res = ticad_rules::Resolver::new(b);
+            let step_prim = Prim::cap(self.head, to, (self.width / 2).max(1));
+            if let Some(blocker) = crate::limits_region::check_permitted_layer(b, &res, self.net, self.layer, self.head, &step_prim) {
+                return Err((blocker, self.head));
+            }
+        }
         if self.settings.conflict_mode == ConflictMode::Walkaround {
             let pending = crate::walk::Pending::from_route(self);
             let walked = if eff.is_none()
@@ -1029,6 +1067,13 @@ impl Route {
             Some(arc) => (&arc.0, &arc.1),
             None => (b, idx),
         };
+        {
+            let res = ticad_rules::Resolver::new(b);
+            let step_prim = Prim::cap(self.head, to, (self.width / 2).max(1));
+            if let Some(blocker) = crate::limits_region::check_permitted_layer(b, &res, self.net, self.layer, self.head, &step_prim) {
+                return Outcome::Rejected { blocker, furthest: self.head };
+            }
+        }
         if self.settings.conflict_mode == ConflictMode::Walkaround {
             let walked = {
                 let pending = crate::walk::Pending::from_route(self);
@@ -1365,6 +1410,13 @@ impl Route {
             Some(arc) => (&arc.0, &arc.1),
             None => (b, idx),
         };
+        {
+            let res = ticad_rules::Resolver::new(b);
+            let step_prim = Prim::cap(self.head, to, (self.width / 2).max(1));
+            if let Some(blocker) = crate::limits_region::check_permitted_layer(b, &res, self.net, self.layer, self.head, &step_prim) {
+                return Outcome::Rejected { blocker, furthest: self.head };
+            }
+        }
         if self.settings.conflict_mode == ConflictMode::Ignore {
             let prim = Prim::cap(self.head, to, self.width / 2);
             let vios = crate::modes::check_all_violations(self, b, idx, &prim, &[self.layer], false);
@@ -1471,6 +1523,7 @@ impl Route {
             self.steps.push((false, self.head, self.layer));
             self.head = seg.b;
         }
+        self.refresh_sizes(b);
         Outcome::Accepted { head: to, reached_pad: self.pad_at(b, to) }
     }
 
@@ -1482,6 +1535,13 @@ impl Route {
             Some(arc) => (&arc.0, &arc.1),
             None => (b, idx),
         };
+        {
+            let res = ticad_rules::Resolver::new(b);
+            let via_prim = Prim::cap(self.head, self.head, 1);
+            if let Some(blocker) = crate::limits_region::check_permitted_layer(b, &res, self.net, layer, self.head, &via_prim) {
+                return Outcome::Rejected { blocker, furthest: self.head };
+            }
+        }
         if let Some(style) = crate::microvia::needs_microvia_chain_with_kind(
             b,
             self.layer,
