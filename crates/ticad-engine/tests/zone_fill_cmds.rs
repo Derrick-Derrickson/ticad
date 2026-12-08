@@ -410,3 +410,57 @@ fn fill_zones_refills_shelved_zones_and_marks_filled() {
     let b = e.board().unwrap();
     assert!(b.zones.iter().all(|z| z.filled && !z.fills.is_empty()), "fill_zones() must un-shelve and fill all zones");
 }
+
+// req: REQ_UI_174
+#[test]
+fn req_ui_174_unfill_all_undo_redo_matches_fresh_ratsnest() {
+    let pcb = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
+  (general (thickness 1.6))
+  (paper "A4")
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+  (net 0 "")
+  (net 1 "GND")
+  (gr_rect (start 0 0) (end 40 30) (stroke (width 0.1)) (layer "Edge.Cuts") (uuid "edge-1"))
+  (segment (start 6 10) (end 6 12) (width 0.25) (layer "F.Cu") (net 1) (uuid "seg-a1"))
+  (segment (start 10 10) (end 10 12) (width 0.25) (layer "F.Cu") (net 1) (uuid "seg-b1"))
+  (segment (start 6 15) (end 10 15) (width 0.25) (layer "F.Cu") (net 1) (uuid "seg-a2"))
+  (segment (start 6 18) (end 6 20) (width 0.25) (layer "F.Cu") (net 1) (uuid "seg-a3"))
+  (segment (start 10 18) (end 10 20) (width 0.25) (layer "F.Cu") (net 1) (uuid "seg-b3"))
+  (zone (net 1) (net_name "GND") (layer "F.Cu") (uuid "z-1") (name "Z_GND")
+    (connect_pads (clearance 0.2))
+    (min_thickness 0.2)
+    (fill yes (thermal_gap 0.3) (thermal_bridge_width 0.4))
+    (polygon (pts (xy 2 2) (xy 20 2) (xy 20 28) (xy 2 28))))
+)
+"#;
+    let dir = TempDir::new("unfill-redo-ratsnest");
+    let path = dir.0.join("board.kicad_pcb");
+    std::fs::write(&path, pcb).unwrap();
+    let mut e = Engine::new();
+    e.open(&path).unwrap();
+    e.fill_zones().unwrap();
+    assert_eq!(e.connectivity().unwrap().ratsnest.len(), 0);
+
+    // Reorder `b.tracks` in memory relative to the saved S-expression by removing and undoing `seg-a1`.
+    e.apply(vec![Op::RemoveTrack { uuid: "seg-a1".into() }]).unwrap();
+    assert_eq!(e.undo().unwrap(), "undone");
+    assert_eq!(e.connectivity().unwrap().ratsnest.len(), 0);
+
+    e.unfill_all().unwrap();
+    assert_eq!(e.connectivity().unwrap().ratsnest.len(), 4);
+
+    assert_eq!(e.undo().unwrap(), "undone");
+    assert_eq!(e.connectivity().unwrap().ratsnest.len(), 0);
+
+    assert_eq!(e.redo().unwrap(), "redone");
+
+    let saved = e.s().unwrap().to_kicad_string();
+    let fresh_path = dir.0.join("fresh.kicad_pcb");
+    std::fs::write(&fresh_path, &saved).unwrap();
+    let mut fresh = Engine::new();
+    fresh.open(&fresh_path).unwrap();
+
+    let live_rn = e.unrouted(usize::MAX).unwrap();
+    let fresh_rn = fresh.unrouted(usize::MAX).unwrap();
+    assert_eq!(live_rn, fresh_rn, "ratsnest mismatch after unfill_all -> undo -> redo");
+}
