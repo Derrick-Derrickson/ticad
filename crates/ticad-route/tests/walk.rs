@@ -76,6 +76,7 @@ fn obstacle_board() -> Board {
     for id in [LayerId::F_CU, LayerId::B_CU] {
         b.layers.push(LayerDef { id, kind: "signal".into(), user_name: None, function: None });
     }
+    b.layers.push(LayerDef { id: LayerId::EDGE_CUTS, kind: "user".into(), user_name: None, function: None });
     let net_a = b.intern_net("A");
     let net_b = b.intern_net("B");
     {
@@ -114,6 +115,17 @@ fn obstacle_board() -> Board {
         net: net_b,
         locked: false,
         uuid: "trk-b".into(),
+    });
+    b.graphics.push(Graphic {
+        geom: GraphicGeom::Simple(Shape::Rect {
+            a: Point::new(-50 * MM, -50 * MM),
+            b: Point::new(150 * MM, 150 * MM),
+        }),
+        layer: LayerId::EDGE_CUTS,
+        width: 100_000,
+        filled: false,
+        net: NetId::NONE,
+        uuid: "outline".into(),
     });
 
     b

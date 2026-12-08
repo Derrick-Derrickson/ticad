@@ -139,6 +139,7 @@ impl Profile {
                 condition: None,
                 values: LayerValues(vec![(LayerSel::Any, values)]),
                 choices: Vec::new(),
+                message: None,
                 severity: Severity::Error,
                 enabled: true,
                 priority: i,

@@ -117,6 +117,8 @@ const CASES: &[Case] = &[
     Case { id: "align.right", setup: &["object.add footprint Reference=AL_A", "object.add footprint Reference=AL_B", "edit.move 10,10 items=AL_A", "edit.move 30,25 items=AL_B"], line: "align.right items=AL_A,AL_B", setup_may_refuse: false },
     Case { id: "align.to_grid", setup: &["object.add footprint Reference=AL_A", "edit.move 10.3,12.7 items=AL_A"], line: "align.to_grid items=AL_A", setup_may_refuse: false },
     Case { id: "align.top", setup: &["object.add footprint Reference=AL_A", "object.add footprint Reference=AL_B", "edit.move 10,10 items=AL_A", "edit.move 30,25 items=AL_B"], line: "align.top items=AL_A,AL_B", setup_may_refuse: false },
+    Case { id: "check.waive", setup: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={N0}\"", "object.add track \"Start=10mm 10.30mm End=15mm 10.30mm Width=0.25mm Layer=F.Cu Net={N1}\""], line: "check.waive 0 accepted", setup_may_refuse: false },
+    Case { id: "check.waive_rule", setup: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={N0}\"", "object.add track \"Start=10mm 10.30mm End=15mm 10.30mm Width=0.25mm Layer=F.Cu Net={N1}\""], line: "check.waive_rule clearance accepted", setup_may_refuse: false },
     Case { id: "array.polar", setup: &["object.add footprint Reference=PARR_TEST1"], line: "array.polar 0,0 90 4 items=PARR_TEST1", setup_may_refuse: false },
     Case { id: "array.rect", setup: &["object.add footprint Reference=ARR_TEST1"], line: "array.rect 2 2 5 5 items=ARR_TEST1", setup_may_refuse: false },
     Case { id: "distribute.horizontal", setup: &["object.add footprint Reference=AL_A", "object.add footprint Reference=AL_B", "object.add footprint Reference=AL_C", "edit.move 10,10 items=AL_A", "edit.move 18,12 items=AL_B", "edit.move 40,14 items=AL_C"], line: "distribute.horizontal mode=centres items=AL_A,AL_B,AL_C", setup_may_refuse: false },
@@ -208,7 +210,9 @@ const CASES: &[Case] = &[
     Case { id: "variant.select", setup: &[VARIANT], line: "variant.select Production", setup_may_refuse: false },
     Case { id: "variant.set", setup: &[VARIANT, "variant.select Production"], line: "variant.set {R0} fitted=no", setup_may_refuse: false },
     Case { id: "via.fence", setup: &[], line: "via.fence {T0} {N1} offset=1.5 pitch=2.5", setup_may_refuse: false },
+    Case { id: "via.place", setup: &[], line: "via.place 120,100", setup_may_refuse: false },
     Case { id: "plane.split", setup: &[], line: "plane.split B.Cu 0.5mm {G0} {N0}", setup_may_refuse: false },
+    Case { id: "thieving.add", setup: &[], line: "thieving.add board F.Cu dots 0.6mm 2.0mm 0.4mm", setup_may_refuse: false },
     Case { id: "setup.import", setup: &["board.save {DIR}/import_src.kicad_pcb", "setup.sizes add track 0.77mm"], line: "setup.import {DIR}/import_src.kicad_pcb defaults", setup_may_refuse: false },
     Case { id: "macro.play", setup: &[], line: "macro.play {MACRO}", setup_may_refuse: false },
 ];
