@@ -77,7 +77,9 @@ pub(crate) fn plan_segment(
         from,
         to,
     );
-    let use_route_width = regions.len() == 1 && b.zones.is_empty();
+    let use_route_width = regions.len() == 1
+        && regions[0].width
+            == crate::sizes::resolve_sizes(b, route.net, route.layer, route.head).track_width;
     let mut out = Vec::with_capacity(regions.len());
     for mut rseg in regions {
         if use_route_width {

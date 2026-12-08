@@ -271,3 +271,33 @@ fn req_rte_038_routing_restricted_to_layers_permitted_for_net_class() {
     .unwrap();
     assert!(matches!(sig_inner.step(Point::new(4 * MM, 0)), Outcome::Accepted { .. }));
 }
+
+#[test]
+fn explicit_width_preserved_on_board_with_unrelated_copper_zone() {
+    let mut b = board_with_layers(&[LayerId::F_CU, LayerId::B_CU]);
+    let gnd = b.intern_net("GND");
+    let _sig = b.intern_net("SIG");
+
+    let mut pour = rect_zone("GND", LayerSet::single(LayerId::F_CU), 5 * MM, -5 * MM, 15 * MM, 5 * MM);
+    pour.net = gnd;
+    b.zones.push(pour);
+
+    let idx = Arc::new(CopperIndex::build(&b));
+    let snap = Arc::new(Snapshot::new(1, Arc::new(b)).with_part(1, Part::Index(idx)));
+
+    let explicit_w = 500_000;
+    let mut route = Route::begin_on(
+        snap,
+        Start::Point { at: Point::new(0, 0), layer: LayerId::F_CU, net: Some("SIG") },
+        None,
+        Some(explicit_w),
+        RouteSettings::default(),
+    )
+    .unwrap();
+    assert_eq!(route.width, explicit_w);
+
+    let out = route.step(Point::new(4 * MM, 0));
+    assert!(matches!(out, Outcome::Accepted { head, .. } if head == Point::new(4 * MM, 0)), "unexpected outcome: {out:?}");
+    assert_eq!(route.tracks.len(), 1);
+    assert_eq!(route.tracks[0].width, explicit_w);
+}

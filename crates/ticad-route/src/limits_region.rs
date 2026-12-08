@@ -136,37 +136,47 @@ pub fn resolve_region_segments(
         return Vec::new();
     }
     let res = Resolver::new(b);
-    parts
-        .into_iter()
-        .map(|(a, b_pt)| {
-            let mid = Point::new(a.x + (b_pt.x - a.x) / 2, a.y + (b_pt.y - a.y) / 2);
-            let probe = region_probe(mid);
-            let sub = Subject {
-                item: ItemRef::Track(u32::MAX),
-                net,
-                prims: std::slice::from_ref(&probe),
-            };
-            let width = match width_choice {
-                WidthChoice::Rule => {
-                    let wv = res.value_extended(b, &RuleKind::TrackWidth, sub, Some(layer));
-                    let track_min = wv
-                        .min
-                        .map_or(b.rules.min_track_width, |m| m.max(b.rules.min_track_width));
-                    wv.preferred()
-                        .unwrap_or(b.rules.min_track_width)
-                        .max(track_min)
-                }
-                WidthChoice::Fixed(w) => w,
-            };
-            let cv = res.value_extended(b, &RuleKind::Clearance, sub, Some(layer));
-            let clearance = cv
-                .min
-                .or(cv.opt)
-                .unwrap_or_else(|| b.net_clearance(net).max(b.rules.min_clearance))
-                .max(b.rules.min_clearance);
-            RegionSegment { a, b: b_pt, width, clearance, mid }
-        })
-        .collect()
+    let mut out: Vec<RegionSegment> = Vec::with_capacity(parts.len());
+    for (a, b_pt) in parts {
+        let mid = Point::new(a.x + (b_pt.x - a.x) / 2, a.y + (b_pt.y - a.y) / 2);
+        let probe = region_probe(mid);
+        let sub = Subject {
+            item: ItemRef::Track(u32::MAX),
+            net,
+            prims: std::slice::from_ref(&probe),
+        };
+        let width = match width_choice {
+            WidthChoice::Rule => {
+                let wv = res.value_extended(b, &RuleKind::TrackWidth, sub, Some(layer));
+                let track_min = wv
+                    .min
+                    .map_or(b.rules.min_track_width, |m| m.max(b.rules.min_track_width));
+                wv.preferred()
+                    .unwrap_or(b.rules.min_track_width)
+                    .max(track_min)
+            }
+            WidthChoice::Fixed(w) => w,
+        };
+        let cv = res.value_extended(b, &RuleKind::Clearance, sub, Some(layer));
+        let clearance = cv
+            .min
+            .or(cv.opt)
+            .unwrap_or_else(|| b.net_clearance(net).max(b.rules.min_clearance))
+            .max(b.rules.min_clearance);
+        if let Some(prev) = out.last_mut()
+            && prev.width == width
+            && prev.clearance == clearance
+        {
+            prev.b = b_pt;
+            prev.mid = Point::new(
+                prev.a.x + (prev.b.x - prev.a.x) / 2,
+                prev.a.y + (prev.b.y - prev.a.y) / 2,
+            );
+        } else {
+            out.push(RegionSegment { a, b: b_pt, width, clearance, mid });
+        }
+    }
+    out
 }
 
 /// Exact integer-arithmetic intersection of open segment `(a, b)` with closed edge `(c, d)`.
