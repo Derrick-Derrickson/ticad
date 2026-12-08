@@ -659,7 +659,7 @@ mod tests {
 
         let started = Arc::new(AtomicBool::new(false));
         let gate = Arc::new((Mutex::new(false), Condvar::new()));
-        let stages: Vec<Arc<dyn Stage>> = crate::pipeline::engine_stages(Arc::new(DrcShared::default()))
+        let stages: Vec<Arc<dyn Stage>> = crate::pipeline::engine_stages(Arc::new(DrcShared::default()), Default::default())
             .into_iter()
             .map(|st| {
                 if st.key() == KEY {

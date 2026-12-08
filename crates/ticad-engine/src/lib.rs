@@ -240,6 +240,8 @@ pub struct Engine {
     drc_task_wrap: Option<DrcTaskWrap>,
     /// Optional wrapper around `JobTasks` for `zone.fill*` jobs (used in tests to gate mid-run).
     zone_task_wrap: Option<DrcTaskWrap>,
+    /// Optional hook called after each zone finishes in `ZoneStage` (used in tests).
+    zone_stage_hook: pipeline::zones::ZoneHookSlot,
 }
 
 type DrcTaskWrap = Arc<
@@ -349,7 +351,7 @@ pub fn resolve_layer(b: &Board, s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), undo_depth: usize::MAX, drc_task_wrap: None, zone_task_wrap: None }
+        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), undo_depth: usize::MAX, drc_task_wrap: None, zone_task_wrap: None, zone_stage_hook: Default::default() }
     }
 
     /// Wrap the `JobTasks` passed to `check.drc` foreground jobs (for deterministic test gating).
@@ -374,6 +376,12 @@ impl Engine {
             + 'static,
     ) {
         self.zone_task_wrap = Some(Arc::new(wrap));
+    }
+
+    /// Hook called after each zone finishes in `ZoneStage` (for deterministic test gating).
+    #[doc(hidden)]
+    pub fn set_zone_stage_hook(&mut self, hook: impl Fn(&str) + Send + Sync + 'static) {
+        *self.zone_stage_hook.lock().unwrap() = Some(Arc::new(hook));
     }
 
     /// Inject a clock for ECO log timestamps (milliseconds since Unix epoch).
@@ -773,7 +781,7 @@ impl Engine {
         let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
         // The online DRC stage runs after the index and connectivity stages, on the same workers.
         self.drc_shared = Arc::new(pipeline::drc::DrcShared::default());
-        let stages = pipeline::engine_stages(self.drc_shared.clone());
+        let stages = pipeline::engine_stages(self.drc_shared.clone(), self.zone_stage_hook.clone());
         let p = Arc::new(ticad_core::pipeline::Pipeline::new(jobs, s.latest(), stages).map_err(|e| EngineError(e.0))?);
         s.set_pipeline(p.clone());
         self.pipeline = Some(p);

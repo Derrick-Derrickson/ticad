@@ -32,6 +32,14 @@ pub const KEY: &str = "zones.stale";
 pub struct Stale {
     pub zones: BTreeSet<String>,
     pub filled_at: BTreeMap<String, u64>,
+    /// Auto-refilled polygons per zone UUID published as derived snapshot data (REQ_RTE_143).
+    pub auto_fills: BTreeMap<String, Fills>,
+    /// Zone UUIDs refilled in the most recent auto-refill run (computed or kept from superseded run).
+    pub last_refilled: BTreeSet<String>,
+    /// Zone UUIDs whose fill was freshly computed in the most recent auto-refill run.
+    pub last_computed: BTreeSet<String>,
+    /// Zone UUIDs whose fill was reused from a superseded auto-refill run.
+    pub last_reused: BTreeSet<String>,
     replaced: BTreeMap<String, Fills>,
     prev_filled_at: BTreeMap<String, u64>,
 }
@@ -128,7 +136,7 @@ struct Track<'a> {
 }
 
 /// The stale state after the events of `dirty` on `b`, given the state `prev` published before them.
-fn update(b: &Board, dirty: &ChangeSet, prev: &Stale) -> Stale {
+pub fn update(b: &Board, dirty: &ChangeSet, prev: &Stale) -> Stale {
     let res = Resolver::new(b);
     let max_reach = res.max_clearance(b).max(res.max_edge_clearance(b));
     let mut zs: Vec<Track> = b
@@ -187,6 +195,10 @@ fn update(b: &Board, dirty: &ChangeSet, prev: &Stale) -> Stale {
     Stale {
         zones: zs.iter().filter(|t| t.stale).map(|t| t.zone.uuid.clone()).collect(),
         filled_at: zs.iter().filter_map(|t| Some((t.zone.uuid.clone(), t.filled_at?))).collect(),
+        auto_fills: BTreeMap::new(),
+        last_refilled: BTreeSet::new(),
+        last_computed: BTreeSet::new(),
+        last_reused: BTreeSet::new(),
         replaced: zs.iter().filter_map(|t| Some((t.zone.uuid.clone(), t.replaced.clone()?))).collect(),
         prev_filled_at: zs.iter().filter_map(|t| Some((t.zone.uuid.clone(), t.prev_filled_at?))).collect(),
     }

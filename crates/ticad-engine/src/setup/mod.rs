@@ -23,7 +23,7 @@ use ticad_model::{Board, Value, ValueType};
 
 /// Reflected design settings reachable via `setup.set` / `setup.get` and `object.set design` /
 /// `object.get design`, with their types.
-pub const SETTINGS: [(&str, ValueType); 74] = [
+pub const SETTINGS: [(&str, ValueType); 75] = [
     ("rules.clearance", ValueType::Length),
     ("rules.track_width", ValueType::Length),
     ("rules.via_size", ValueType::Length),
@@ -98,6 +98,7 @@ pub const SETTINGS: [(&str, ValueType); 74] = [
     ("defaults.zone.hatch_gap", ValueType::Length),
     ("defaults.zone.hatch_orientation", ValueType::Angle),
     ("defaults.zone.hatch_offset", ValueType::Point),
+    ("zones.auto_refill", ValueType::Bool),
 ];
 
 /// Declared type of a reflected design setting.
@@ -206,6 +207,7 @@ pub fn setting_get(b: &Board, path: &str) -> Option<Value> {
         "dimension.ext_offset" => Value::Length(b.dim_defaults.ext_offset),
         "defaults.courtyard.line_width" => Value::Length(b.text_graphic_defaults.courtyard_line_width),
         "defaults.board_outline.line_width" => Value::Length(b.text_graphic_defaults.board_outline_line_width),
+        "zones.auto_refill" => Value::Bool(b.auto_refill),
         p if p.starts_with("defaults.zone.") => return zone_defaults::zone_default_get(b, p),
         p if p.starts_with("defaults.") => return tg_default_get(b, p),
         _ => return None,

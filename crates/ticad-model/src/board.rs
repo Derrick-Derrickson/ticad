@@ -591,6 +591,8 @@ pub struct Board {
     pub text_graphic_defaults: crate::defaults::TextGraphicDefaults,
     /// Default properties applied to every new copper zone (REQ_BRD_079).
     pub zone_defaults: crate::defaults::ZoneDefaults,
+    /// Automatic refill of affected zones after edits (REQ_RTE_143); off by default.
+    pub auto_refill: bool,
     /// Per-zone fill mode and hatch parameters (REQ_BRD_079), keyed by zone uuid.
     pub zone_fill_styles: std::collections::BTreeMap<String, crate::defaults::ZoneFillStyle>,
     /// Per-zone degassing parameters (REQ_RTE_149), keyed by zone uuid.
