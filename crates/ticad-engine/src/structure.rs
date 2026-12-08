@@ -37,6 +37,15 @@ fn fmt_num(v: f64) -> String {
     }
 }
 
+/// Design-block layout placement carried in a netlist for a component.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DesignBlockPlacement {
+    pub block_name: String,
+    pub pos: Point,
+    pub angle: f64,
+    pub layer: Option<LayerId>,
+}
+
 /// One component of a netlist.
 #[derive(Debug, Clone)]
 pub struct NetComp {
@@ -51,6 +60,8 @@ pub struct NetComp {
     pub part: String,
     /// Persistent hierarchical symbol path (from `(path ...)` or `(sheetpath (tstamps ...))` + `(tstamps ...)`).
     pub symbol_path: String,
+    /// Schematic group name this component belongs to, if any.
+    pub group: Option<String>,
 }
 
 /// A parsed KiCad netlist (`.net`).
@@ -68,6 +79,8 @@ pub struct Netlist {
     pub pin_info: BTreeMap<(String, String), (Option<String>, Option<String>)>,
     /// Net name -> net class name (from `(class "...")` on `(net ...)`).
     pub net_classes: BTreeMap<String, String>,
+    /// Design block layout placements keyed by component reference.
+    pub design_blocks: BTreeMap<String, DesignBlockPlacement>,
     /// Raw netlist text as read from disk, for keeping the last imported netlist with the project.
     pub source_text: String,
     /// Design rules carried in the netlist (net classes, diff pairs, directives, length groups).
@@ -129,6 +142,7 @@ pub fn parse_netlist(src: &str) -> R<Netlist> {
                 lib: source.and_then(|l| l.child_str("lib")).unwrap_or("").to_owned(),
                 part: source.and_then(|l| l.child_str("part")).unwrap_or("").to_owned(),
                 symbol_path: comp_symbol_path(comp),
+                group: comp.child_str("group").filter(|s| !s.is_empty()).map(str::to_owned),
             });
         }
     }
@@ -184,8 +198,61 @@ pub fn parse_netlist(src: &str) -> R<Netlist> {
             pin_info.entry((c.reference.clone(), num.clone())).or_insert((function.clone(), ty.clone()));
         }
     }
+    if let Some(grps) = tree.child("groups") {
+        for g in grps.children("group") {
+            let Some(gname) = g.arg(0).and_then(Sexpr::as_str).filter(|s| !s.is_empty()) else { continue };
+            if let Some(members) = g.child("members") {
+                for m in members.args().iter().filter_map(Sexpr::as_str) {
+                    if let Some(c) = comps.iter_mut().find(|c| c.reference == m)
+                        && c.group.is_none()
+                    {
+                        c.group = Some(gname.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    let mut design_blocks: BTreeMap<String, DesignBlockPlacement> = BTreeMap::new();
+    if let Some(blocks) = tree.child("design_blocks") {
+        for blk in blocks.children("design_block") {
+            let block_name = blk
+                .child_str("name")
+                .or_else(|| blk.arg(0).and_then(Sexpr::as_str))
+                .unwrap_or("")
+                .to_owned();
+            if block_name.is_empty() {
+                continue;
+            }
+            for comp in blk.children("comp") {
+                let Some(r) = comp.child_str("ref") else { continue };
+                let Some(at_node) = comp.child("at") else { continue };
+                let x = at_node.arg(0).and_then(Sexpr::as_f64).unwrap_or(0.0);
+                let y = at_node.arg(1).and_then(Sexpr::as_f64).unwrap_or(0.0);
+                let angle = at_node.arg(2).and_then(Sexpr::as_f64).unwrap_or(0.0);
+                let layer = comp.child_str("layer").and_then(LayerId::from_name);
+                design_blocks.insert(
+                    r.to_owned(),
+                    DesignBlockPlacement {
+                        block_name: block_name.clone(),
+                        pos: Point::mm(x, y),
+                        angle,
+                        layer,
+                    },
+                );
+            }
+        }
+    }
     let rules = crate::eco::rules::parse_netlist_rules(&tree);
-    Ok(Netlist { comps, pins, no_connect, pin_info, net_classes, source_text: src.to_owned(), rules })
+    Ok(Netlist {
+        comps,
+        pins,
+        no_connect,
+        pin_info,
+        net_classes,
+        design_blocks,
+        source_text: src.to_owned(),
+        rules,
+    })
 }
 
 
@@ -475,17 +542,26 @@ impl Engine {
         remove_extra: bool,
         replace_footprints: bool,
     ) -> R<String> {
-        let nl = read_netlist(path)?;
         let (cfg, _) = self.project_config()?;
         let board_path = self.s()?.path.clone();
-        let snap = self.snapshot()?;
         let opts = crate::eco::PlanOptions {
             libs: libs.to_vec(),
             board_path,
             fields: cfg.fields,
             remove_extra,
             replace_footprints,
+            ..Default::default()
         };
+        self.plan_netlist_with_options(path, opts)
+    }
+
+    /// Plan a netlist update using full [`crate::eco::PlanOptions`].
+    pub fn plan_netlist_with_options(&mut self, path: &Path, mut opts: crate::eco::PlanOptions) -> R<String> {
+        let nl = read_netlist(path)?;
+        if opts.board_path.is_none() {
+            opts.board_path = self.s()?.path.clone();
+        }
+        let snap = self.snapshot()?;
         let mut eco = crate::eco::plan_update(&snap, &nl, &opts)?;
         eco.source_path = Some(path.to_path_buf());
         let summary = eco.summary();
@@ -509,14 +585,13 @@ impl Engine {
         let nl = read_netlist(path)?;
         let (cfg, _) = self.project_config()?;
         let board_path = self.s()?.path.clone();
-        let snap = self.snapshot()?;
         let opts = crate::eco::PlanOptions {
             libs: libs.to_vec(),
             board_path,
             fields: cfg.fields,
-            remove_extra: false,
-            replace_footprints: false,
+            ..Default::default()
         };
+        let snap = self.snapshot()?;
         let mut eco = crate::eco::plan_update(&snap, &nl, &opts)?;
         eco.source_path = Some(path.to_path_buf());
         eco.apply(self)
