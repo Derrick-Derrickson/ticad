@@ -281,6 +281,7 @@ fn item_ref_uuid(board: &Board, item: ItemRef) -> Option<String> {
             .nth(fp as usize)
             .and_then(|f| f.barcodes.get(idx as usize))
             .map(|bc| bc.uuid.clone()),
+        ItemRef::Footprint(fp) => board.footprints.nth(fp as usize).map(|f| f.uuid.clone()),
     }
 }
 

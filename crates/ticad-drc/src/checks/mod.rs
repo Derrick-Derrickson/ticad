@@ -6,11 +6,13 @@ pub mod connectivity;
 pub mod copper_shape;
 pub mod creepage;
 pub mod dangling;
+pub mod disallow;
 pub mod drill;
 pub mod edge;
 pub mod flex;
 pub mod footprint;
 pub mod holes;
+pub mod interlayer;
 pub mod legacy;
 pub mod library;
 pub mod outline;
@@ -26,6 +28,7 @@ pub mod track_geometry;
 pub mod validity;
 pub mod via;
 pub mod width;
+pub mod zone_overlap;
 
 use crate::check::Registry;
 
@@ -37,11 +40,13 @@ pub fn register(reg: &mut Registry) {
     copper_shape::register(reg);
     creepage::register(reg);
     dangling::register(reg);
+    disallow::register(reg);
     drill::register(reg);
     edge::register(reg);
     flex::register(reg);
     footprint::register(reg);
     holes::register(reg);
+    interlayer::register(reg);
     legacy::register(reg);
     library::register(reg);
     outline::register(reg);
@@ -57,4 +62,5 @@ pub fn register(reg: &mut Registry) {
     validity::register(reg);
     via::register(reg);
     width::register(reg);
+    zone_overlap::register(reg);
 }

@@ -464,7 +464,7 @@ fn collect_copper_item(
                 );
             }
         }
-        ItemRef::FpGraphic { fp, .. } | ItemRef::FpBarcode { fp, .. } => {
+        ItemRef::FpGraphic { fp, .. } | ItemRef::FpBarcode { fp, .. } | ItemRef::Footprint(fp) => {
             if let Some(f) = board.footprints.nth(fp as usize) {
                 insert_footprint_candidate(board, fp, f, active_layer, filter, appearance, map);
             }

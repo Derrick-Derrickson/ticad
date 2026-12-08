@@ -613,6 +613,7 @@ fn type_name(it: ItemRef) -> Option<&'static str> {
         ItemRef::Pad { .. } => "Pad",
         ItemRef::ZoneFill { .. } => "Zone",
         ItemRef::Graphic(_) | ItemRef::FpGraphic { .. } | ItemRef::Text(_) | ItemRef::Barcode(_) | ItemRef::FpBarcode { .. } => "Graphic",
+        ItemRef::Footprint(_) => "Footprint",
     })
 }
 
@@ -647,7 +648,7 @@ impl Ctx<'_> {
                 },
                 // Multi-layer items have no single layer in KiCad's expression system.
                 ItemRef::Via(_) => return Val::Null,
-                ItemRef::Pad { fp, .. } => b.footprints[fp as usize].layer.name(),
+                ItemRef::Pad { fp, .. } | ItemRef::Footprint(fp) => b.footprints[fp as usize].layer.name(),
                 ItemRef::ZoneFill { zone, .. } => {
                     let z = &b.zones[zone as usize];
                     // ZONE::GetLayer(): first layer of its set in layer-id order (F.Cu, B.Cu, In1..).
@@ -661,7 +662,7 @@ impl Ctx<'_> {
             }),
             // The footprint's reference designator and library id (`Reference` in its table).
             "Reference" | "Component" | "Footprint" => match s.item {
-                ItemRef::Pad { fp, .. } | ItemRef::FpGraphic { fp, .. } => {
+                ItemRef::Footprint(fp) | ItemRef::Pad { fp, .. } | ItemRef::FpGraphic { fp, .. } => {
                     let key = if name == "Footprint" { "Library_Id" } else { "Reference" };
                     b.footprints.nth(fp as usize).and_then(|f| f.get(key).ok()).map_or(Val::Null, |v| self.value(v))
                 }
@@ -669,7 +670,7 @@ impl Ctx<'_> {
             },
             // The footprint's component classes, joined with commas; `==` tests membership (see eval).
             "ComponentClass" => match s.item {
-                ItemRef::Pad { fp, .. } | ItemRef::FpGraphic { fp, .. } => match b.footprints.nth(fp as usize) {
+                ItemRef::Footprint(fp) | ItemRef::Pad { fp, .. } | ItemRef::FpGraphic { fp, .. } => match b.footprints.nth(fp as usize) {
                     Some(f) if !f.component_class.is_empty() => Val::S(f.component_class.join(",")),
                     _ => Val::Null,
                 },
@@ -694,7 +695,7 @@ impl Ctx<'_> {
                 (Some(r), item)
                     if !matches!(
                         item,
-                        ItemRef::Track(u32::MAX) | ItemRef::Text(_) | ItemRef::Barcode(_) | ItemRef::FpBarcode { .. }
+                        ItemRef::Track(u32::MAX) | ItemRef::Text(_) | ItemRef::Barcode(_) | ItemRef::FpBarcode { .. } | ItemRef::Footprint(_)
                     ) =>
                 {
                     Val::N(r.clearance_bound(b, s) as f64)
@@ -725,6 +726,7 @@ impl Ctx<'_> {
             ItemRef::FpGraphic { fp, idx } => b.footprints.nth(fp as usize)?.graphics.get(idx as usize)?.get(name).ok(),
             ItemRef::ZoneFill { zone, .. } => b.zones.nth(zone as usize)?.get(name).ok(),
             ItemRef::Graphic(i) => b.graphics.nth(i as usize)?.get(name).ok(),
+            ItemRef::Footprint(fp) => b.footprints.nth(fp as usize)?.get(name).ok(),
             // Board text and barcodes have no `Reflect` table: only the board-aware properties apply.
             ItemRef::Text(_) | ItemRef::Barcode(_) | ItemRef::FpBarcode { .. } => None,
         }
