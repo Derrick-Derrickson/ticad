@@ -807,6 +807,15 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, conn: Option<&tica
             );
             continue;
         }
+        if let ItemRef::Pad { fp, pad } = it.item {
+            let p = &b.footprints[fp as usize].pads[pad as usize];
+            if let Some(s) = p.padstack.anti_pad_on(l) {
+                for pr in shape_prims(s, p.pos, p.angle) {
+                    knock.add_prim(&pr, 0.0);
+                }
+                continue;
+            }
+        }
         // KiCad knocks text out of zones as its bounding box (+ clearance), not glyph by glyph.
         let text_box = match it.item {
             ItemRef::Graphic(gi) => text_bbox(&resolved_graphic(b, None, &b.graphics[gi as usize])),
