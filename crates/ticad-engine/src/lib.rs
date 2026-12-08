@@ -1100,8 +1100,11 @@ impl Engine {
         if !affected_splits.is_empty() {
             self.regenerate_split_planes(&affected_splits);
         }
-        if !affected_thiev.is_empty() {
-            self.regenerate_thieving(&affected_thiev);
+        if !affected_thiev.is_empty()
+            && let Err(e) = self.regenerate_thieving(&affected_thiev)
+        {
+            self.s_mut()?.abort_scope(mark);
+            return Err(e);
         }
         let scope_name = if !affected_splits.is_empty() {
             "Regenerate split plane"
@@ -1121,12 +1124,47 @@ impl Engine {
             self.s_mut()?.apply(ops).map_err(|e| EngineError(e.0))?;
             return Ok(());
         }
+        let has_zone_fills = ops.iter().any(|op| matches!(op, Op::SetZoneFills { .. }));
         let mark = self.s_mut()?.begin_scope();
         if let Err(e) = self.s_mut()?.apply(ops) {
             self.s_mut()?.abort_scope(mark);
             return Err(EngineError(e.0));
         }
-        self.regenerate_thieving(&affected_thiev);
+        if let Err(e) = self.regenerate_thieving(&affected_thiev) {
+            self.s_mut()?.abort_scope(mark);
+            return Err(e);
+        }
+        if has_zone_fills {
+            // Recompute zone fills after thieving under/around the zone has been regenerated,
+            // so the new pour does not keep knock-out holes from removed thieving items.
+            let jobs = self.jobs.clone().unwrap_or_else(shared_jobs);
+            let refills = {
+                let b = self.board()?;
+                let thiev_members: std::collections::HashSet<&str> = b
+                    .generated
+                    .iter()
+                    .filter(|g| ThievingParams::from_generated(g).is_some())
+                    .flat_map(|g| g.members.iter().map(String::as_str))
+                    .collect();
+                let (fills, _) = install_carrying_uuids(&jobs, || {
+                    fill_ops(b, &std::collections::BTreeSet::new(), false)
+                });
+                fills
+                    .into_iter()
+                    .filter(|op| !matches!(op, Op::SetZoneFills { uuid, .. } if thiev_members.contains(uuid.as_str())))
+                    .collect::<Vec<_>>()
+            };
+            if !refills.is_empty() {
+                if let Err(e) = self.s_mut()?.apply(refills) {
+                    self.s_mut()?.abort_scope(mark);
+                    return Err(EngineError(e.0));
+                }
+                if let Err(e) = self.regenerate_thieving(&affected_thiev) {
+                    self.s_mut()?.abort_scope(mark);
+                    return Err(e);
+                }
+            }
+        }
         self.s_mut()?.end_scope("Update zone and regenerate thieving");
         Ok(())
     }
@@ -1481,16 +1519,45 @@ fn parse_thieving_area(b: &Board, spec: &str) -> Result<Vec<Vec<Point>>, EngineE
 
 fn op_touches_copper_layer(op: &Op, layer: LayerId, ignore: &std::collections::HashSet<&str>, board: &Board) -> bool {
     match op {
-        Op::Add(item) | Op::Replace(item) | Op::Insert { item, .. } => match item {
+        Op::Add(item) | Op::Insert { item, .. } => match item {
             Item::Track(t) => t.layer == layer && !ignore.contains(t.uuid.as_str()),
             Item::Via(v) => !ignore.contains(v.uuid.as_str()),
-            Item::Zone(z) => (z.layers.contains(layer)) && !ignore.contains(z.uuid.as_str()),
+            Item::Zone(z) => z.layers.contains(layer) && !ignore.contains(z.uuid.as_str()),
             Item::Footprint(_) => true,
             Item::Graphic(g) => g.layer == layer || g.layer == LayerId::EDGE_CUTS,
             _ => false,
         },
+        Op::Replace(item) => match item {
+            Item::Track(t) => {
+                !ignore.contains(t.uuid.as_str())
+                    && (t.layer == layer
+                        || board.tracks.iter().any(|old| old.uuid == t.uuid && old.layer == layer))
+            }
+            Item::Via(v) => !ignore.contains(v.uuid.as_str()),
+            Item::Zone(z) => {
+                !ignore.contains(z.uuid.as_str())
+                    && (z.layers.contains(layer)
+                        || board.zones.iter().any(|old| old.uuid == z.uuid && old.layers.contains(layer)))
+            }
+            Item::Footprint(_) => true,
+            Item::Graphic(g) => {
+                g.layer == layer
+                    || g.layer == LayerId::EDGE_CUTS
+                    || board
+                        .graphics
+                        .iter()
+                        .any(|old| old.uuid == g.uuid && (old.layer == layer || old.layer == LayerId::EDGE_CUTS))
+            }
+            _ => false,
+        },
+        Op::AddTrack(t) => t.layer == layer && !ignore.contains(t.uuid.as_str()),
+        Op::RemoveTrack { uuid } => {
+            !ignore.contains(uuid.as_str())
+                && board.tracks.iter().any(|t| t.uuid == *uuid && t.layer == layer)
+        }
         Op::AddVia(v) => !ignore.contains(v.uuid.as_str()),
-        Op::PlaceFootprint { .. } => true,
+        Op::RemoveVia { uuid } => !ignore.contains(uuid.as_str()),
+        Op::PlaceFootprint { .. } | Op::FlipFootprint { .. } | Op::AddPad { .. } => true,
         Op::Remove(r) => {
             if ignore.contains(r.uuid.as_str()) {
                 return false;
@@ -1597,12 +1664,10 @@ impl Engine {
         out
     }
 
-    fn regenerate_thieving(&mut self, gen_uuids: &[String]) {
+    fn regenerate_thieving(&mut self, gen_uuids: &[String]) -> R<()> {
         for gen_uuid in gen_uuids {
             let ops = {
-                let Ok(b) = self.board() else {
-                    continue;
-                };
+                let b = self.board()?;
                 let Some(g) = b.generated.iter().find(|g| g.uuid == *gen_uuid) else {
                     continue;
                 };
@@ -1639,10 +1704,9 @@ impl Engine {
                 ops.push(Op::Replace(Item::Generated(updated)));
                 ops
             };
-            if let Ok(s) = self.s_mut() {
-                let _ = s.apply(ops);
-            }
+            self.s_mut()?.apply(ops).map_err(|e| EngineError(e.0))?;
         }
+        Ok(())
     }
 }
 

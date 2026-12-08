@@ -3,11 +3,16 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use ticad_core::ops::FlipAxis;
 use ticad_core::Op;
 use ticad_engine::structure::ZoneSettings;
 use ticad_engine::{Engine, Outline};
-use ticad_model::board::{DrillInfo, Track, TrackGeom, UnusedLayers, Via};
-use ticad_model::layer::LayerId;
+use ticad_model::board::{
+    DrillInfo, Footprint, Pad, PadKind, PadShape, Track, TrackGeom, UnusedLayers, Via,
+};
+use ticad_model::footprint::{Attrs, FootprintOverrides, Heights, MountType};
+use ticad_model::layer::{LayerId, LayerSet};
+use ticad_model::pad::{FabProperty, MaskPaste};
 use ticad_model::padstack::Padstack;
 use ticad_model::units::{mm_f64, Point};
 use ticad_model::{Item, NetId};
@@ -90,6 +95,66 @@ fn add_connected_track(e: &mut Engine, x0: f64, y0: f64, x1: f64, y1: f64, net: 
     .unwrap();
 }
 
+fn add_smd_footprint_on_back(e: &mut Engine, reference: &str, x_mm: f64, y_mm: f64) {
+    let pos = Point::mm(x_mm, y_mm);
+    let fp = Footprint {
+        lib_id: "Device:R_0805".to_owned(),
+        reference: reference.to_owned(),
+        value: "10k".to_owned(),
+        pos,
+        angle: 0.0,
+        layer: LayerId::B_CU,
+        locked: false,
+        pads: vec![Pad {
+            number: "1".to_owned(),
+            kind: PadKind::Smd,
+            pos,
+            angle: 0.0,
+            size: (mm_f64(1.2), mm_f64(1.4)),
+            shape: PadShape::Rect,
+            drill: None,
+            layers: LayerSet::single(LayerId::B_CU),
+            net: NetId::NONE,
+            clearance: None,
+            mask_margin: None,
+            mask_paste: MaskPaste::default(),
+            unused: UnusedLayers::default(),
+            padstack: Padstack::default(),
+            zone_connect: None,
+            thermal_gap: None,
+            thermal_bridge_width: None,
+            thermal_bridge_angle: None,
+            pin_function: None,
+            pin_type: None,
+            pad_to_die: None,
+            fab_property: FabProperty::None,
+            uuid: ticad_core::new_uuid(),
+        }],
+        graphics: vec![],
+        barcodes: vec![],
+        mask_paste: MaskPaste::default(),
+        zones: vec![],
+        private_layers: vec![],
+        net_tie_groups: vec![],
+        jumper_groups: vec![],
+        attrs: Attrs {
+            mount: MountType::Smd,
+            ..Attrs::default()
+        },
+        description: String::new(),
+        keywords: String::new(),
+        datasheet: String::new(),
+        fields: vec![],
+        component_class: vec![],
+        heights: Heights::default(),
+        overrides: FootprintOverrides::default(),
+        sheet_path: String::new(),
+        symbol_path: String::new(),
+        uuid: ticad_core::new_uuid(),
+    };
+    e.apply(vec![Op::Add(Item::Footprint(fp))]).unwrap();
+}
+
 fn poly_area_mm2(pts: &[Point]) -> f64 {
     let mut sum = 0.0f64;
     for i in 0..pts.len() {
@@ -105,8 +170,11 @@ fn poly_area_mm2(pts: &[Point]) -> f64 {
 fn req_rte_147_dots_squares_and_lines_generated_within_boundary_and_clearance() {
     for pattern in ["dots", "squares", "lines"] {
         let (dir, mut e) = new_board(pattern, 30.0, 20.0);
-        // Place a connected track across the middle of the board so thieving must stay clear of it.
+        // Place a connected track across the middle of the board, two CLK tracks/vias to route between,
+        // and an SMD footprint on B.Cu so flipping it brings pads onto F.Cu.
         add_connected_track(&mut e, 5.0, 10.0, 25.0, 10.0, "SIG");
+        add_connected_track(&mut e, 15.0, 3.0, 15.0, 8.0, "CLK");
+        add_smd_footprint_on_back(&mut e, "R1", 22.0, 6.0);
 
         e.save(None).unwrap();
         let before_bytes = std::fs::read(dir.0.join("board.kicad_pcb")).unwrap();
@@ -163,30 +231,160 @@ fn req_rte_147_dots_squares_and_lines_generated_within_boundary_and_clearance() 
             drc.iter().map(|v| (&v.kind, &v.rule)).collect::<Vec<_>>()
         );
 
-        // Adding new copper under the thieving regenerates it and keeps 0 DRC violations.
+        // 1) Route a second parallel track on F.Cu through the real route command path (emits Op::AddTrack).
+        let existing_clk_tracks: std::collections::HashSet<String> = e
+            .board()
+            .unwrap()
+            .tracks
+            .iter()
+            .filter(|t| t.layer == LayerId::F_CU)
+            .map(|t| t.uuid.clone())
+            .collect();
         let members_before = gen_obj.members.clone();
-        add_connected_track(&mut e, 15.0, 3.0, 15.0, 8.0, "CLK");
+        e.route_begin("15,3", Some("F.Cu"), None, Some("CLK")).unwrap();
+        e.route_to(15.5, 5.5).unwrap();
+        e.route_to(15.0, 8.0).unwrap();
+        e.route_commit().unwrap();
         let b2 = e.board().unwrap();
         let gen2 = b2
             .generated
             .iter()
             .find(|g| g.kind == "thieving")
             .expect("thieving generated object must still exist");
-        assert_ne!(gen2.members, members_before, "{pattern}: thieving must regenerate when copper changes");
+        assert_ne!(
+            gen2.members, members_before,
+            "{pattern}: thieving must regenerate when route_commit adds a track"
+        );
         let idx2 = ticad_geom::CopperIndex::build(b2);
         let drc2 = ticad_drc::run(b2, &idx2, &ticad_drc::DrcOptions::default());
         assert!(
             drc2.is_empty(),
-            "{pattern} after regen: expected 0 DRC violations, got: {:?}",
+            "{pattern} after route_commit: expected 0 DRC violations, got: {:?}",
             drc2.iter().map(|v| (&v.kind, &v.rule)).collect::<Vec<_>>()
+        );
+
+        // 2) Flip footprint R1 from B.Cu onto F.Cu (emits Op::FlipFootprint).
+        let members_before_flip = gen2.members.clone();
+        e.apply(vec![Op::FlipFootprint {
+            reference: "R1".into(),
+            axis: FlipAxis::LeftRight,
+        }])
+        .unwrap();
+        let b3 = e.board().unwrap();
+        let gen3 = b3
+            .generated
+            .iter()
+            .find(|g| g.kind == "thieving")
+            .expect("thieving generated object must still exist");
+        assert_ne!(
+            gen3.members, members_before_flip,
+            "{pattern}: thieving must regenerate when FlipFootprint moves SMD pad onto F.Cu"
+        );
+        let idx3 = ticad_geom::CopperIndex::build(b3);
+        let drc3 = ticad_drc::run(b3, &idx3, &ticad_drc::DrcOptions::default());
+        assert!(
+            drc3.is_empty(),
+            "{pattern} after FlipFootprint: expected 0 DRC violations, got: {:?}",
+            drc3.iter().map(|v| (&v.kind, &v.rule)).collect::<Vec<_>>()
+        );
+
+        // 3) Remove the routed tracks via Op::RemoveTrack (emitted by delete_at / rip_net).
+        let remove_ops: Vec<Op> = b3
+            .tracks
+            .iter()
+            .filter(|t| {
+                t.layer == LayerId::F_CU
+                    && b3.net_name(t.net) == "CLK"
+                    && !existing_clk_tracks.contains(&t.uuid)
+            })
+            .map(|t| Op::RemoveTrack { uuid: t.uuid.clone() })
+            .collect();
+        assert!(!remove_ops.is_empty(), "routed CLK tracks must exist");
+        let members_before_remove = gen3.members.clone();
+        e.apply(remove_ops).unwrap();
+        let b4 = e.board().unwrap();
+        let gen4 = b4
+            .generated
+            .iter()
+            .find(|g| g.kind == "thieving")
+            .expect("thieving generated object must still exist");
+        assert_ne!(
+            gen4.members, members_before_remove,
+            "{pattern}: thieving must regenerate when RemoveTrack deletes routed copper"
+        );
+        let idx4 = ticad_geom::CopperIndex::build(b4);
+        let drc4 = ticad_drc::run(b4, &idx4, &ticad_drc::DrcOptions::default());
+        assert!(
+            drc4.is_empty(),
+            "{pattern} after RemoveTrack: expected 0 DRC violations, got: {:?}",
+            drc4.iter().map(|v| (&v.kind, &v.rule)).collect::<Vec<_>>()
         );
 
         // Undo back to before thieving restores byte-identical board.
         e.undo().unwrap();
         e.undo().unwrap();
+        e.undo().unwrap();
+        e.undo().unwrap();
         e.save(None).unwrap();
         assert_eq!(std::fs::read(dir.0.join("board.kicad_pcb")).unwrap(), before_bytes);
     }
+}
+
+#[test]
+fn add_zone_over_thieving_refills_cleanly_without_pockmarks() {
+    let (_dir, mut e) = new_board("zone_over_thiev", 30.0, 20.0);
+    add_connected_track(&mut e, 14.0, 10.0, 16.0, 10.0, "GND");
+
+    e.add_thieving(
+        "2,2,28,18",
+        "F.Cu",
+        "dots",
+        mm_f64(0.6),
+        mm_f64(2.0),
+        mm_f64(0.4),
+    )
+    .unwrap();
+
+    let zone_settings = ZoneSettings::parse(&["name=GND_POUR", "connect=solid"]).unwrap();
+    e.add_zone(
+        Some("GND"),
+        &["F.Cu".into()],
+        Some(Outline::Rect {
+            x0: 10.0,
+            y0: 4.0,
+            x1: 26.0,
+            y1: 16.0,
+            r: 0.0,
+        }),
+        &zone_settings,
+    )
+    .unwrap();
+
+    let b = e.board().unwrap();
+    let pour = b
+        .zones
+        .iter()
+        .find(|z| z.name == "GND_POUR")
+        .expect("GND_POUR zone must exist");
+    assert_eq!(
+        pour.fills.len(),
+        1,
+        "GND_POUR must fill as a single solid polygon without pockmark holes from removed thieving dots, got {} polygons",
+        pour.fills.len()
+    );
+    assert!(
+        pour.fills[0].1.len() < 100,
+        "GND_POUR must not contain keyhole pockmark vertices from removed thieving dots, got {} vertices",
+        pour.fills[0].1.len()
+    );
+
+    let idx = ticad_geom::CopperIndex::build(b);
+    let drc = ticad_drc::run(b, &idx, &ticad_drc::DrcOptions::default());
+    assert!(
+        drc.is_empty(),
+        "expected 0 DRC violations, got: {:?}",
+        drc.iter().take(5).map(|v| (&v.kind, &v.rule, &v.items, v.pos)).collect::<Vec<_>>()
+    );
 }
 
 // req: REQ_RTE_149

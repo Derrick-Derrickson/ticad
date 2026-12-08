@@ -177,9 +177,20 @@ pub fn generate_thieving(
             prims: &it.prims,
         };
         let rule_clr = res.clearance(b, none_subj, them, Some(layer));
-        let clr = (clearance as f64).max(rule_clr as f64);
+        let zone_clr = match it.item {
+            ItemRef::ZoneFill { zone, .. } => b.zones.nth(zone as usize).map_or(0, |z| z.clearance),
+            _ => 0,
+        };
+        let clr = (clearance as f64).max(rule_clr as f64).max(zone_clr as f64);
         for pr in &it.prims {
             obstacles.extend(prim_shape(pr, clr));
+        }
+        if let Some(fill) = &it.fill {
+            if clr > 0.0 {
+                obstacles.extend(poly::offset_ring(&fill.pts, clr + knock_margin()));
+            } else {
+                obstacles.extend(Polys::ring(&fill.pts));
+            }
         }
     }
 
