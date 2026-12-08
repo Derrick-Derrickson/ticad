@@ -31,15 +31,17 @@ const BASELINE: [(&str, usize, u64); 19] = [
     ("jetson-agx-thor-baseboard/jetson-agx-thor-baseboard", 373, 16626390585871854056),
     ("kit-dev-coldfire-xilinx_5213/kit-dev-coldfire-xilinx_5213", 0, 14695981039346656037),
     ("microwave/microwave", 8, 4496032253123373756),
-    ("multichannel/multichannel_mixer-unrouted", 362, 7272664709229054718),
-    ("multichannel/multichannel_mixer", 29, 3236270674979821953),
+    // T2.517 text-mirroring check adds 1 violation (nonmirrored_text_on_back_layer on R3 Reference); matches KiCad.
+    ("multichannel/multichannel_mixer-unrouted", 363, 2345062032427270661),
+    ("multichannel/multichannel_mixer", 30, 13718704242308060182),
     ("openair-max/One-Air-Max", 479, 3919272411335225695),
     ("pic_programmer/pic_programmer", 0, 14695981039346656037),
     ("sonde_xilinx/sonde xilinx", 0, 14695981039346656037),
     ("stickhub/StickHub", 0, 14695981039346656037),
     ("tiny_tapeout/tinytapeout-demo", 462, 2202047165855094123),
     ("video/video", 0, 14695981039346656037),
-    ("vme-wren/vme-wren", 546, 4253245155238487876),
+    // T2.517 text-mirroring check adds 10 violations; matches KiCad.
+    ("vme-wren/vme-wren", 556, 3476477710820702186),
     ("royalblue54L_feather/RoyalBlue54L-Feather", 227, 4434735565866903323),
 ];
 
