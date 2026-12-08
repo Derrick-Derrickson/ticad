@@ -287,7 +287,7 @@ fn explicit_width_preserved_on_board_with_unrelated_copper_zone() {
 
     let explicit_w = 500_000;
     let mut route = Route::begin_on(
-        snap,
+        snap.clone(),
         Start::Point { at: Point::new(0, 0), layer: LayerId::F_CU, net: Some("SIG") },
         None,
         Some(explicit_w),
@@ -296,8 +296,70 @@ fn explicit_width_preserved_on_board_with_unrelated_copper_zone() {
     .unwrap();
     assert_eq!(route.width, explicit_w);
 
-    let out = route.step(Point::new(4 * MM, 0));
-    assert!(matches!(out, Outcome::Accepted { head, .. } if head == Point::new(4 * MM, 0)), "unexpected outcome: {out:?}");
-    assert_eq!(route.tracks.len(), 1);
+    let out1 = route.step(Point::new(2 * MM, 0));
+    assert!(matches!(out1, Outcome::Accepted { head, .. } if head == Point::new(2 * MM, 0)), "unexpected outcome: {out1:?}");
+    let out2 = route.step(Point::new(4 * MM, 0));
+    assert!(matches!(out2, Outcome::Accepted { head, .. } if head == Point::new(4 * MM, 0)), "unexpected outcome: {out2:?}");
+    assert_eq!(route.tracks.len(), 2);
     assert_eq!(route.tracks[0].width, explicit_w);
+    assert_eq!(route.tracks[1].width, explicit_w);
+
+    let mut route_to = Route::begin_on(
+        snap.clone(),
+        Start::Point { at: Point::new(0, 0), layer: LayerId::F_CU, net: Some("SIG") },
+        None,
+        Some(explicit_w),
+        RouteSettings::default(),
+    )
+    .unwrap();
+    let idx = snap.index().unwrap();
+    let to1 = route_to.to(&snap.board, idx, Point::new(2 * MM, 0));
+    assert!(matches!(to1, Outcome::Accepted { head, .. } if head == Point::new(2 * MM, 0)), "unexpected outcome: {to1:?}");
+    let to2 = route_to.to(&snap.board, idx, Point::new(4 * MM, 0));
+    assert!(matches!(to2, Outcome::Accepted { head, .. } if head == Point::new(4 * MM, 0)), "unexpected outcome: {to2:?}");
+    assert_eq!(route_to.tracks.len(), 2);
+    assert_eq!(route_to.tracks[0].width, explicit_w);
+    assert_eq!(route_to.tracks[1].width, explicit_w);
+}
+
+#[test]
+fn head_region_width_preserved_when_crossing_rule_area() {
+    let mut b = board_with_layers(&[LayerId::F_CU, LayerId::B_CU]);
+    let _sig = b.intern_net("SIG");
+
+    // CLR_AREA: x in [5mm, 10mm] changes only clearance.
+    // WID_AREA: x in [10mm, 15mm] changes track width to 0.45mm.
+    b.zones.push(rect_zone("CLR_AREA", LayerSet::single(LayerId::F_CU), 5 * MM, -5 * MM, 10 * MM, 5 * MM));
+    b.zones.push(rect_zone("WID_AREA", LayerSet::single(LayerId::F_CU), 10 * MM, -5 * MM, 15 * MM, 5 * MM));
+    b.custom_rules = r#"(version 1)
+(rule "clr_only"
+    (condition "A.insideArea('CLR_AREA')")
+    (constraint clearance (min 0.50mm)))
+(rule "wid_only"
+    (condition "A.insideArea('WID_AREA')")
+    (constraint track_width (min 0.40mm) (opt 0.45mm) (max 0.50mm)))
+"#
+    .into();
+
+    let idx = Arc::new(CopperIndex::build(&b));
+    let snap = Arc::new(Snapshot::new(1, Arc::new(b)).with_part(1, Part::Index(idx)));
+
+    let mut route = Route::begin_on(
+        snap.clone(),
+        Start::Point { at: Point::new(0, 0), layer: LayerId::F_CU, net: Some("SIG") },
+        None,
+        None,
+        RouteSettings::default(),
+    )
+    .unwrap();
+    // Simulate a user/active width different from the head's rule width (300_000) while width_choice is Rule.
+    route.width = 400_000;
+
+    let idx = snap.index().unwrap();
+    let out = route.to(&snap.board, idx, Point::new(14 * MM, 0));
+    assert!(matches!(out, Outcome::Accepted { head, .. } if head == Point::new(14 * MM, 0)), "unexpected outcome: {out:?}");
+    assert_eq!(route.tracks.len(), 3, "expected 3 split segments across CLR_AREA and WID_AREA");
+    assert_eq!(route.tracks[0].width, 400_000, "head region must keep route.width");
+    assert_eq!(route.tracks[1].width, 400_000, "clearance-only rule area must keep route.width");
+    assert_eq!(route.tracks[2].width, 450_000, "width-overriding rule area must use its own rule width");
 }

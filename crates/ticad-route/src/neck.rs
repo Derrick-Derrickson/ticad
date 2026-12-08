@@ -77,12 +77,10 @@ pub(crate) fn plan_segment(
         from,
         to,
     );
-    let use_route_width = regions.len() == 1
-        && regions[0].width
-            == crate::sizes::resolve_sizes(b, route.net, route.layer, route.head).track_width;
+    let head_resolved = crate::sizes::resolve_sizes(b, route.net, route.layer, route.head);
     let mut out = Vec::with_capacity(regions.len());
     for mut rseg in regions {
-        if use_route_width {
+        if rseg.width == head_resolved.track_width {
             rseg.width = route.width;
         }
         let mut sub = plan_region_segment(route, b, idx, rseg)?;

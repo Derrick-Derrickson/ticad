@@ -174,7 +174,6 @@ impl Route {
             let idx = snap.index().expect("index attached above");
             Self::begin_inner(b, idx, snap.connectivity().map(|c| c.as_ref()), start, layer, width, &settings)?
         };
-        r.settings = settings;
         r.snapshot = Some(snap);
         Ok(r)
     }
@@ -290,8 +289,13 @@ impl Route {
             WidthChoice::Rule => None,
             WidthChoice::Fixed(w) => Some(w),
         });
+        let mut settings = settings.clone();
         let width = match chosen_width {
-            Some(w) => crate::sizes::validate_track_width(b, resolved.track_width_limits, w).map_err(RouteError)?,
+            Some(w) => {
+                let w = crate::sizes::validate_track_width(b, resolved.track_width_limits, w).map_err(RouteError)?;
+                settings.width_choice = WidthChoice::Fixed(w);
+                w
+            }
             None => resolved.track_width,
         };
         let (via_size, via_drill) = match settings.via_choice {
@@ -326,7 +330,7 @@ impl Route {
             step_shoves: Vec::new(),
             shove_cache: ShoveCache::default(),
             opts: RouteOptions::default(),
-            settings: settings.clone(),
+            settings,
             snapshot: None,
             edges: ticad_drc::edge_prims(b),
             bodies: board_bodies(b),
