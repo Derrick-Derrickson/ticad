@@ -33,6 +33,7 @@ fn footprint(uuid: &str, barcodes: Vec<Barcode>) -> Footprint {
         fields: vec![],
         component_class: vec![],
         heights: Default::default(),
+        embed_orientation: None,
         sheet_path: String::new(),
         symbol_path: String::new(),
         uuid: uuid.into(),

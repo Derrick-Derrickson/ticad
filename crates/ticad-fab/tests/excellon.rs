@@ -108,6 +108,7 @@ fn test_board() -> Board {
         overrides: Default::default(),
         sheet_path: String::new(),
         symbol_path: String::new(),
+        embed_orientation: None,
         uuid: "fp-1".into(),
     });
     b.vias.push(Via {

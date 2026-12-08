@@ -155,6 +155,7 @@ fn add_footprint(e: &mut Engine, reference: &str, value: &str, pos: Point) -> St
             ],
             component_class: Vec::new(),
             heights: Heights::default(),
+            embed_orientation: None,
             overrides: FootprintOverrides::default(),
             sheet_path: String::new(),
             symbol_path: String::new(),

@@ -113,6 +113,7 @@ fn make_resistor(reference: &str, x_mm: f64, y_mm: f64) -> Footprint {
         fields: Vec::new(),
         component_class: Vec::new(),
         heights: Heights::default(),
+        embed_orientation: None,
         overrides: FootprintOverrides::default(),
         sheet_path: String::new(),
         symbol_path: String::new(),

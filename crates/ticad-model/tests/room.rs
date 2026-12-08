@@ -56,6 +56,7 @@ fn footprint(uuid: &str, sheet_file: &str, sheet_name: &str, classes: &[&str]) -
         fields: vec![Field::user("Sheetfile", sheet_file), Field::user("Sheetname", sheet_name)],
         component_class: classes.iter().map(|c| c.to_string()).collect(),
         heights: Default::default(),
+        embed_orientation: None,
         sheet_path: String::new(),
         symbol_path: String::new(),
         uuid: uuid.into(),

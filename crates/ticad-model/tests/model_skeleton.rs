@@ -50,6 +50,7 @@ fn footprint() -> Footprint {
         mask_paste: Default::default(),
         zones: Vec::new(),
         heights: Default::default(),
+        embed_orientation: None,
         sheet_path: String::new(),
         symbol_path: String::new(),
         lib_id: "R:0603".into(),

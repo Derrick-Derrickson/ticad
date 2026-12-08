@@ -69,6 +69,7 @@ fn make_footprint(reference: &str, value: &str, x: f64, y: f64) -> Footprint {
         graphics: Vec::new(),
         overrides: FootprintOverrides::default(),
         heights: Heights::default(),
+        embed_orientation: None,
         attrs: Attrs {
             mount: MountType::Smd,
             ..Default::default()

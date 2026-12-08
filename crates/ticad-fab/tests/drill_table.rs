@@ -92,6 +92,7 @@ fn test_board_with_holes() -> Board {
         fields: Vec::new(),
         component_class: Vec::new(),
         heights: Default::default(),
+        embed_orientation: None,
         overrides: Default::default(),
         sheet_path: String::new(),
         symbol_path: String::new(),

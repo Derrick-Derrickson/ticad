@@ -120,6 +120,7 @@ fn add_pad_footprint(e: &mut Engine, reference: &str, pos: Point, net_name: &str
         fields: Vec::new(),
         component_class: Vec::new(),
         heights: Heights::default(),
+        embed_orientation: None,
         overrides: FootprintOverrides::default(),
         sheet_path: String::new(),
         symbol_path: String::new(),
