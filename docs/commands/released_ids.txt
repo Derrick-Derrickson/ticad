@@ -14,6 +14,8 @@ check.drc
 check.enable
 check.integrity
 check.severity
+check.waive
+check.waive_rule
 checkpoint.diff
 checkpoint.restore
 checkpoint.save
@@ -173,7 +175,9 @@ zone.fill_stale
 zone.keepout
 zone.list
 zone.merge
+zone.reorder
 zone.set
+zone.set_priority
 clearance.clear_pair
 clearance.set_pair
 matched.check
@@ -324,7 +328,9 @@ array.rect
 array.polar
 via.array
 via.fence
+via.place
 plane.split
+thieving.add
 file.revert
 file.history_list
 file.history_restore

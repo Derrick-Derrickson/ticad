@@ -152,6 +152,11 @@ pub(crate) fn nearest_legal_via_point(
     via_layers: &[LayerId],
 ) -> Point {
     let head = route.head;
+    let res = ticad_rules::Resolver::new(b);
+    let head_prim = Prim::cap(head, head, pad.size / 2);
+    if crate::limits_net::check_via_limit(b, &res, route.net, &route.vias, head, &head_prim).is_some() {
+        return head;
+    }
     let holes = ticad_drc::holes(b);
     let mut best_reachable: Option<(i128, Point)> = None;
     let mut best_any: Option<(i128, Point)> = None;

@@ -265,6 +265,8 @@ impl Engine {
             let mut ops = Vec::with_capacity(zones.len() + 1);
             let mut cutouts = b.zone_cutouts.clone();
             let mut cutouts_changed = false;
+            let mut degassing = b.zone_degassing.clone();
+            let mut degas_changed = false;
             let mut need_fill = false;
             for src in &zones {
                 let mut dup = (*src).clone();
@@ -276,6 +278,10 @@ impl Engine {
                 dup.fills = Arc::new(Vec::new());
                 if dup.keepout.is_none() && dup.filled {
                     need_fill = true;
+                }
+                if let Some(d) = b.zone_degassing.get(&src.uuid) {
+                    degassing.insert(dup.uuid.clone(), *d);
+                    degas_changed = true;
                 }
                 if let Some(src_cutouts) = b.zone_cutouts.get(&src.uuid) {
                     let mut dup_cutouts = Vec::new();
@@ -296,6 +302,9 @@ impl Engine {
             }
             if cutouts_changed {
                 ops.push(Op::SetBoardPart(BoardPart::ZoneCutouts(cutouts)));
+            }
+            if degas_changed {
+                ops.push(Op::SetBoardPart(BoardPart::ZoneDegassing(degassing)));
             }
             (ops, zones.len(), need_fill)
         };

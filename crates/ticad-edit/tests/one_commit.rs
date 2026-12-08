@@ -136,6 +136,22 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         "place.move" => Params::new().text("reference", "U3").text("x", "140").text("y", "60"),
         "check.enable" => Params::new().text("name", "copper_clearance").text("scope", "online").text("state", "off"),
         "check.severity" => Params::new().text("name", "track_width").text("severity", "warning"),
+        "check.waive" => {
+            let nets = nets_of(e);
+            let r1 = e.invoke("object.add", Params::new().text("kind", "track").text("props", &format!("Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={}", nets[0])));
+            assert!(!r1.is_error, "setup check.waive track 1: {}", r1.text);
+            let r2 = e.invoke("object.add", Params::new().text("kind", "track").text("props", &format!("Start=10mm 10.30mm End=15mm 10.30mm Width=0.25mm Layer=F.Cu Net={}", nets[1])));
+            assert!(!r2.is_error, "setup check.waive track 2: {}", r2.text);
+            Params::new().text("violation", "0").text("comment", "accepted")
+        }
+        "check.waive_rule" => {
+            let nets = nets_of(e);
+            let r1 = e.invoke("object.add", Params::new().text("kind", "track").text("props", &format!("Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={}", nets[0])));
+            assert!(!r1.is_error, "setup check.waive_rule track 1: {}", r1.text);
+            let r2 = e.invoke("object.add", Params::new().text("kind", "track").text("props", &format!("Start=10mm 10.30mm End=15mm 10.30mm Width=0.25mm Layer=F.Cu Net={}", nets[1])));
+            assert!(!r2.is_error, "setup check.waive_rule track 2: {}", r2.text);
+            Params::new().text("rule", "clearance").text("comment", "accepted")
+        }
         "file.revert" => {
             let r = e.invoke("place.move", Params::new().text("reference", "U3").text("x", "140").text("y", "60"));
             assert!(!r.is_error, "setup file.revert: {}", r.text);
@@ -291,6 +307,18 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             assert!(!r.is_error, "setup zone.add zm2: {}", r.text);
             Params::new().text("items", "zm1 zm2")
         }
+        "zone.set_priority" => {
+            let r = e.invoke("zone.add", Params::new().text("net", &t.net).text("layers", "F.Cu").text("points", "120,100 130,100 130,110").text("settings", "name=zp1"));
+            assert!(!r.is_error, "setup zone.add zp1: {}", r.text);
+            Params::new().text("zone", "zp1").with("priority", EValue::Int(3))
+        }
+        "zone.reorder" => {
+            let r = e.invoke("zone.add", Params::new().text("net", &t.net).text("layers", "F.Cu").text("points", "120,100 130,100 130,110").text("settings", "name=zr1 priority=1"));
+            assert!(!r.is_error, "setup zone.add zr1: {}", r.text);
+            let r = e.invoke("zone.add", Params::new().text("net", &t.net).text("layers", "F.Cu").text("points", "125,105 135,105 135,115").text("settings", "name=zr2 priority=0"));
+            assert!(!r.is_error, "setup zone.add zr2: {}", r.text);
+            Params::new().text("zone", "zr2").text("direction", "up")
+        }
         "route.begin" => Params::new().text("from", &at_text(t.at)).text("layer", &t.layer).text("net", &t.net),
         "stack.insert_layer" => core_layer_params(),
         "stack.move_layer" | "stack.remove_layer" | "stack.set_material" => {
@@ -356,6 +384,7 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             .with("dx", EValue::Length(5_000_000))
             .with("dy", EValue::Length(5_000_000))
             .text("items", "U3"),
+        "via.place" => Params::new().text("at", "120,100"),
         "via.array" => Params::new()
             .text("kind", "rect")
             .with("rows", EValue::Int(2))
@@ -604,6 +633,13 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
                 .text("lines", &line_uuid)
                 .text("nets", &nets.join(","))
         }
+        "thieving.add" => Params::new()
+            .text("area", "board")
+            .text("layer", "F.Cu")
+            .text("pattern", "dots")
+            .with("size", EValue::Length(600_000))
+            .with("pitch", EValue::Length(2_000_000))
+            .with("clearance", EValue::Length(400_000)),
         "macro.play" => {
             let path = dir.join("one_commit_macro.tl");
             std::fs::write(&path, "place.move U3 12mm 30mm\n").unwrap();

@@ -69,6 +69,7 @@ fn set_unused_layers(
     selection: &SelectionHandle,
     mode_raw: &str,
     scope_raw: &str,
+    items_raw: &str,
 ) -> Result<String, EngineError> {
     let mode = UnusedLayerMode::parse(mode_raw).ok_or_else(|| {
         EngineError(format!(
@@ -76,7 +77,8 @@ fn set_unused_layers(
         ))
     })?;
 
-    let scope = scope_raw.trim();
+    let items = items_raw.trim();
+    let scope = if items.is_empty() { scope_raw.trim() } else { items };
     let mut ops = Vec::new();
     let mut seen = HashSet::new();
     let matched: usize = {
@@ -168,6 +170,8 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         ParamSpec::optional("scope", ParamType::Text, ticad_engine::command::Value::Text("all".into()))
             .rest()
             .doc("Target scope: 'all' (default), 'selection', or space-separated pad/via/footprint references or UUIDs (e.g. U1.1)."),
+        ParamSpec::optional("items", ParamType::Text, ticad_engine::command::Value::Text(String::new()))
+            .doc("Optional space-separated pad, via, or footprint references or UUIDs; narrows scope to the given items."),
     ];
     r.register(
         s,
@@ -177,6 +181,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 &sel,
                 p.str("mode").unwrap_or(""),
                 p.str("scope").unwrap_or("all"),
+                p.str("items").unwrap_or(""),
             ))
         }),
     )?;

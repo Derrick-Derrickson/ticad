@@ -20,76 +20,14 @@ pub mod outputs;
 pub mod placement;
 pub mod variant;
 
+pub use drill::excellon::{excellon, excellon_with_allowance, excellon_with_origin};
 pub use gerber::{gerber_layer, gerber_layers};
 pub use placement::{position_csv, position_csv_with_origin};
 
 use gerber::writer::{layer_gerber, work_items};
-use std::collections::BTreeMap;
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use ticad_geom::par::{par_items, NoCtx};
 use ticad_model::*;
-
-/// Excellon drill file (plated or non-plated holes), reading from [`drill::DrillTable`].
-pub fn excellon(b: &Board, plated: bool) -> String {
-    excellon_with_allowance(b, plated, 0)
-}
-
-/// Excellon drill file (plated or non-plated holes) with a plating allowance (in nm) added to
-/// finished sizes for plated tools, using the absolute origin `(0, 0)`.
-pub fn excellon_with_allowance(b: &Board, plated: bool, plating_allowance: Nm) -> String {
-    excellon_with_origin(b, plated, plating_allowance, Point::ZERO)
-}
-
-/// Excellon drill file (plated or non-plated holes) with a plating allowance (in nm) and
-/// coordinate `origin` (in model coordinates, top-view, Y down).
-///
-/// Coordinates are written in top-view millimetres with **Y increasing upward** (`-(p.y - origin.y)`).
-///
-/// Note: tools are merged and renumbered by `tool_size` (so `T` numbers here may differ from
-/// `DrillTool::number` when tools differ only by tolerance or symbol), keeping corpus Excellon
-/// output byte-identical. A drill-chart generator must either map by `tool_size` or use the
-/// Excellon numbering when cross-referencing `.drl` tool numbers.
-pub fn excellon_with_origin(b: &Board, plated: bool, plating_allowance: Nm, origin: Point) -> String {
-    let table = drill::DrillTable::from_board(b, plating_allowance);
-    let mut by_tool_size: BTreeMap<Nm, Vec<&drill::DrillHit>> = BTreeMap::new();
-    for tool in table.tools() {
-        if tool.plated != plated || tool.back_drill.is_some() {
-            continue;
-        }
-        by_tool_size.entry(tool.tool_size).or_default().extend(tool.hits.iter());
-    }
-    let mut s = String::new();
-    s.push_str("M48\n; DRILL file {ticad} \n");
-    let _ = writeln!(s, "; #@! TF.FileFunction,{},1,{},PTH", if plated { "Plated" } else { "NonPlated" }, b.copper_stack().len());
-    s.push_str("FMAT,2\nMETRIC\n");
-    for (idx, d) in by_tool_size.keys().enumerate() {
-        let t = idx + 1;
-        let _ = writeln!(s, "T{t}C{}", fmt_mm(*d));
-    }
-    s.push_str("%\nG90\nG05\n");
-    let f = |n: Nm| fmt_mm(n);
-    for (idx, mut hits) in by_tool_size.into_values().enumerate() {
-        hits.sort_by_key(|h| h.order);
-        let t = idx + 1;
-        let _ = writeln!(s, "T{t}");
-        for hit in hits {
-            match hit.slot {
-                None => {
-                    let rel = origin::relative_point(hit.pos, origin);
-                    let _ = writeln!(s, "X{}Y{}", f(rel.x), f(-rel.y));
-                }
-                Some((a, e)) => {
-                    let ra = origin::relative_point(a, origin);
-                    let re = origin::relative_point(e, origin);
-                    let _ = writeln!(s, "X{}Y{}G85X{}Y{}", f(ra.x), f(-ra.y), f(re.x), f(-re.y));
-                }
-            }
-        }
-    }
-    s.push_str("M30\n");
-    s
-}
 
 /// Write a full fabrication set; returns the files written.
 /// Natural order for references: R2 before R10.

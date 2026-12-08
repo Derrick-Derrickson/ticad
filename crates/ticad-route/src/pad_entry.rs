@@ -5,7 +5,9 @@
 //! no acute entry angle) without introducing DRC violations (`line::verify`).
 
 use std::cmp::Ordering;
+use std::collections::HashSet;
 use ticad_core::{Op, Snapshot};
+use ticad_drc::ViolationKey;
 use ticad_geom::prim::{gap, P};
 use ticad_geom::Prim;
 use ticad_model::{LayerId, Nm, Pad, PadShape, Point, Rect, TrackGeom};
@@ -546,8 +548,31 @@ fn verify_region(snapshot: &Snapshot, orig: &Line, cand: &Line, pad: &Pad) -> Re
     }
 }
 
+/// Returns `true` if `line::verify(snap, cand_ops, region)` succeeds and introduces no
+/// violations whose identity key (`Violation::key`) was absent from `baseline_ops` in the
+/// same `region` (so pre-existing unrelated violations such as missing outlines do not block
+/// reshaping).
+fn introduces_no_new_violations(
+    snap: &Snapshot,
+    baseline_ops: &[Op],
+    cand_ops: &[Op],
+    region: Rect,
+) -> bool {
+    let Ok(after) = line::verify(snap, cand_ops, region) else {
+        return false;
+    };
+    if after.is_empty() {
+        return true;
+    }
+    let Ok(before) = line::verify(snap, baseline_ops, region) else {
+        return false;
+    };
+    let baseline_keys: HashSet<ViolationKey> = before.into_iter().map(|v| v.key()).collect();
+    after.into_iter().all(|v| baseline_keys.contains(&v.key()))
+}
+
 /// Reshape the first and/or last segments of `line` on `pad` according to `rules`, verifying each
-/// candidate with [`line::verify`] against `snapshot` so no DRC violation is ever created.
+/// candidate with [`line::verify`] against `snapshot` so no new DRC violation is created.
 ///
 /// Returns the [`FixOutcome`] and the corresponding `Op`s (empty if unchanged).
 pub fn fix_ops(snapshot: &Snapshot, line: &Line, pad: &Pad, rules: &PadEntryRules) -> (FixOutcome, Vec<Op>) {
@@ -581,9 +606,7 @@ pub fn fix_ops(snapshot: &Snapshot, line: &Line, pad: &Pad, rules: &PadEntryRule
             continue;
         }
         let region = verify_region(snapshot, line, &cand, pad);
-        if let Ok(violations) = line::verify(snapshot, &ops_list, region)
-            && violations.is_empty()
-        {
+        if introduces_no_new_violations(snapshot, &[], &ops_list, region) {
             return (
                 FixOutcome {
                     status: FixStatus::Reshaped,
@@ -652,13 +675,12 @@ fn fix_route_run_pad(
     };
 
     let proto = route.tracks[range.start].clone();
+    let baseline_ops: Vec<Op> = route.tracks[range.clone()].iter().cloned().map(Op::AddTrack).collect();
     for cand in cands {
         let new_tracks = cand.split(&proto);
         let ops_list: Vec<Op> = new_tracks.iter().cloned().map(Op::AddTrack).collect();
         let region = verify_region(snap, &cur_line, &cand, pad);
-        if let Ok(violations) = line::verify(snap, &ops_list, region)
-            && violations.is_empty()
-        {
+        if introduces_no_new_violations(snap, &baseline_ops, &ops_list, region) {
             route.replace_track_run(range, new_tracks);
             return FixOutcome {
                 status: FixStatus::Reshaped,

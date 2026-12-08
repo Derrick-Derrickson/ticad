@@ -3,6 +3,7 @@
 pub mod contour;
 pub mod corner;
 pub mod index;
+pub mod net_tie;
 pub mod par;
 pub mod poly;
 pub mod prim;

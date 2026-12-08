@@ -36,6 +36,7 @@ pub mod layer_content;
 pub mod layers;
 pub mod lock;
 pub mod paste;
+pub mod pattern;
 pub mod place_region;
 pub mod plane;
 pub mod history;
@@ -64,11 +65,14 @@ pub mod units;
 pub mod unused_pads;
 pub mod variant;
 pub mod vertex;
+pub mod via;
 pub mod via_array;
 pub mod view;
+pub mod waiver;
 pub mod zone;
 pub mod zone_cutout;
 pub mod zone_edit;
+pub mod zone_order;
 
 pub mod query;
 
@@ -124,6 +128,7 @@ pub(crate) fn build_registry_with_macro(
     duplicate::register(&mut reg).expect("duplicate command family");
     array::register(&mut reg).expect("array command family");
     array_polar::register(&mut reg).expect("polar array command family");
+    via::register(&mut reg).expect("via command family");
     via_array::register(&mut reg).expect("via array command family");
     transform::register(&mut reg).expect("transform command family");
     bulk_edit::register(&mut reg).expect("bulk edit command family");
@@ -141,7 +146,9 @@ pub(crate) fn build_registry_with_macro(
     zone::register(&mut reg).expect("zone command family");
     zone_cutout::register(&mut reg).expect("zone cutout command");
     zone_edit::register(&mut reg).expect("zone edit command family");
+    zone_order::register(&mut reg).expect("zone order command family");
     plane::register(&mut reg).expect("plane command family");
+    pattern::register(&mut reg).expect("pattern command family");
     area::register(&mut reg).expect("area command family");
     room::register(&mut reg).expect("room command family");
     convert::register(&mut reg).expect("convert command family");
@@ -149,6 +156,7 @@ pub(crate) fn build_registry_with_macro(
     vertex::register(&mut reg).expect("vertex command family");
     check::register(&mut reg).expect("check command family");
     check_config::register(&mut reg).expect("check config command family");
+    waiver::register(&mut reg).expect("waiver command family");
     route::register(&mut reg).expect("route command family");
     route_drag::register(&mut reg).expect("route drag command");
     route_optimise::register(&mut reg).expect("route optimise command");

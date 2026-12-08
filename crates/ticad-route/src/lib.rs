@@ -17,6 +17,8 @@ pub mod layer_change;
 pub mod limits_net;
 pub mod line;
 pub mod microvia;
+pub mod neck;
+pub mod net_tie;
 pub mod optimise;
 pub mod pad_entry;
 pub mod session;

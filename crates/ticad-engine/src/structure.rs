@@ -37,6 +37,15 @@ fn fmt_num(v: f64) -> String {
     }
 }
 
+/// Design-block layout placement carried in a netlist for a component.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DesignBlockPlacement {
+    pub block_name: String,
+    pub pos: Point,
+    pub angle: f64,
+    pub layer: Option<LayerId>,
+}
+
 /// One component of a netlist.
 #[derive(Debug, Clone)]
 pub struct NetComp {
@@ -51,6 +60,8 @@ pub struct NetComp {
     pub part: String,
     /// Persistent hierarchical symbol path (from `(path ...)` or `(sheetpath (tstamps ...))` + `(tstamps ...)`).
     pub symbol_path: String,
+    /// Schematic group name this component belongs to, if any.
+    pub group: Option<String>,
 }
 
 /// A parsed KiCad netlist (`.net`).
@@ -68,6 +79,8 @@ pub struct Netlist {
     pub pin_info: BTreeMap<(String, String), (Option<String>, Option<String>)>,
     /// Net name -> net class name (from `(class "...")` on `(net ...)`).
     pub net_classes: BTreeMap<String, String>,
+    /// Design block layout placements keyed by component reference.
+    pub design_blocks: BTreeMap<String, DesignBlockPlacement>,
     /// Raw netlist text as read from disk, for keeping the last imported netlist with the project.
     pub source_text: String,
     /// Design rules carried in the netlist (net classes, diff pairs, directives, length groups).
@@ -129,6 +142,7 @@ pub fn parse_netlist(src: &str) -> R<Netlist> {
                 lib: source.and_then(|l| l.child_str("lib")).unwrap_or("").to_owned(),
                 part: source.and_then(|l| l.child_str("part")).unwrap_or("").to_owned(),
                 symbol_path: comp_symbol_path(comp),
+                group: comp.child_str("group").filter(|s| !s.is_empty()).map(str::to_owned),
             });
         }
     }
@@ -184,8 +198,61 @@ pub fn parse_netlist(src: &str) -> R<Netlist> {
             pin_info.entry((c.reference.clone(), num.clone())).or_insert((function.clone(), ty.clone()));
         }
     }
+    if let Some(grps) = tree.child("groups") {
+        for g in grps.children("group") {
+            let Some(gname) = g.arg(0).and_then(Sexpr::as_str).filter(|s| !s.is_empty()) else { continue };
+            if let Some(members) = g.child("members") {
+                for m in members.args().iter().filter_map(Sexpr::as_str) {
+                    if let Some(c) = comps.iter_mut().find(|c| c.reference == m)
+                        && c.group.is_none()
+                    {
+                        c.group = Some(gname.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    let mut design_blocks: BTreeMap<String, DesignBlockPlacement> = BTreeMap::new();
+    if let Some(blocks) = tree.child("design_blocks") {
+        for blk in blocks.children("design_block") {
+            let block_name = blk
+                .child_str("name")
+                .or_else(|| blk.arg(0).and_then(Sexpr::as_str))
+                .unwrap_or("")
+                .to_owned();
+            if block_name.is_empty() {
+                continue;
+            }
+            for comp in blk.children("comp") {
+                let Some(r) = comp.child_str("ref") else { continue };
+                let Some(at_node) = comp.child("at") else { continue };
+                let x = at_node.arg(0).and_then(Sexpr::as_f64).unwrap_or(0.0);
+                let y = at_node.arg(1).and_then(Sexpr::as_f64).unwrap_or(0.0);
+                let angle = at_node.arg(2).and_then(Sexpr::as_f64).unwrap_or(0.0);
+                let layer = comp.child_str("layer").and_then(LayerId::from_name);
+                design_blocks.insert(
+                    r.to_owned(),
+                    DesignBlockPlacement {
+                        block_name: block_name.clone(),
+                        pos: Point::mm(x, y),
+                        angle,
+                        layer,
+                    },
+                );
+            }
+        }
+    }
     let rules = crate::eco::rules::parse_netlist_rules(&tree);
-    Ok(Netlist { comps, pins, no_connect, pin_info, net_classes, source_text: src.to_owned(), rules })
+    Ok(Netlist {
+        comps,
+        pins,
+        no_connect,
+        pin_info,
+        net_classes,
+        design_blocks,
+        source_text: src.to_owned(),
+        rules,
+    })
 }
 
 
@@ -475,17 +542,26 @@ impl Engine {
         remove_extra: bool,
         replace_footprints: bool,
     ) -> R<String> {
-        let nl = read_netlist(path)?;
         let (cfg, _) = self.project_config()?;
         let board_path = self.s()?.path.clone();
-        let snap = self.snapshot()?;
         let opts = crate::eco::PlanOptions {
             libs: libs.to_vec(),
             board_path,
             fields: cfg.fields,
             remove_extra,
             replace_footprints,
+            ..Default::default()
         };
+        self.plan_netlist_with_options(path, opts)
+    }
+
+    /// Plan a netlist update using full [`crate::eco::PlanOptions`].
+    pub fn plan_netlist_with_options(&mut self, path: &Path, mut opts: crate::eco::PlanOptions) -> R<String> {
+        let nl = read_netlist(path)?;
+        if opts.board_path.is_none() {
+            opts.board_path = self.s()?.path.clone();
+        }
+        let snap = self.snapshot()?;
         let mut eco = crate::eco::plan_update(&snap, &nl, &opts)?;
         eco.source_path = Some(path.to_path_buf());
         let summary = eco.summary();
@@ -509,14 +585,13 @@ impl Engine {
         let nl = read_netlist(path)?;
         let (cfg, _) = self.project_config()?;
         let board_path = self.s()?.path.clone();
-        let snap = self.snapshot()?;
         let opts = crate::eco::PlanOptions {
             libs: libs.to_vec(),
             board_path,
             fields: cfg.fields,
-            remove_extra: false,
-            replace_footprints: false,
+            ..Default::default()
         };
+        let snap = self.snapshot()?;
         let mut eco = crate::eco::plan_update(&snap, &nl, &opts)?;
         eco.source_path = Some(path.to_path_buf());
         eco.apply(self)
@@ -902,6 +977,8 @@ pub struct ZoneSettings {
     pub allow_pads: Option<bool>,
     pub allow_pour: Option<bool>,
     pub allow_footprints: Option<bool>,
+    /// Zone degassing voids: `Some(Some(d))` enables, `Some(None)` disables (`degassing=none`).
+    pub degassing: Option<Option<ticad_model::defaults::ZoneDegassing>>,
 }
 
 impl ZoneSettings {
@@ -946,6 +1023,24 @@ impl ZoneSettings {
                 "pads" => z.allow_pads = Some(yn(v)?),
                 "pour" | "copperpour" | "fill" => z.allow_pour = Some(yn(v)?),
                 "footprints" => z.allow_footprints = Some(yn(v)?),
+                "degassing" | "degas" => {
+                    if matches!(v.to_ascii_lowercase().as_str(), "none" | "off" | "no") {
+                        z.degassing = Some(None);
+                    } else {
+                        let parts: Vec<&str> = v.split(',').collect();
+                        if parts.len() != 3 {
+                            return Err("degassing=SHAPE,SIZE,PITCH (e.g. degassing=circle,0.8,2.5) or degassing=none".into());
+                        }
+                        let shape = ticad_model::defaults::DegassingShape::from_name(parts[0])
+                            .ok_or_else(|| format!("degassing shape '{}': use circle or square", parts[0]))?;
+                        let size = mm_f64(num(k, parts[1])?);
+                        let pitch = mm_f64(num(k, parts[2])?);
+                        if size <= 0 || pitch <= size {
+                            return Err("degassing requires size > 0 and pitch > size".into());
+                        }
+                        z.degassing = Some(Some(ticad_model::defaults::ZoneDegassing { shape, size, pitch }));
+                    }
+                }
                 _ => return Err(format!("unknown zone setting '{k}'")),
             }
         }
@@ -1219,7 +1314,16 @@ impl Engine {
             _ => None,
         };
         // The zone and its fill are one commit.
-        let (mut group, fill_msg) = match self.with_zone_fills(vec![Op::Add(item)], net.is_some()) {
+        let mut initial_ops = vec![Op::Add(item)];
+        if net.is_some()
+            && let Some(Some(d)) = z.degassing
+            && let Some(uuid) = zone_uuid.as_ref()
+        {
+            let mut degas = self.board()?.zone_degassing.clone();
+            degas.insert(uuid.clone(), d);
+            initial_ops.push(Op::SetBoardPart(ticad_core::ops::BoardPart::ZoneDegassing(degas)));
+        }
+        let (mut group, fill_msg) = match self.with_zone_fills(initial_ops, net.is_some()) {
             Ok(g) => g,
             Err(e) => {
                 self.s_mut()?.discard_new_nets();
@@ -1240,7 +1344,7 @@ impl Engine {
                 group.push(op);
             }
         }
-        self.s_mut()?.apply(group).map_err(|e| EngineError(e.0))?;
+        self.apply_ops_with_thieving_regen(group)?;
         self.scene = None;
         self.route = None;
         self.invalidate_drc();
@@ -1299,7 +1403,7 @@ impl Engine {
         cutouts.entry(target.uuid.clone()).or_default().push((lid, pts));
         let ops = vec![Op::SetBoardPart(ticad_core::ops::BoardPart::ZoneCutouts(cutouts))];
         let (group, fill_msg) = self.with_zone_fills(ops, true)?;
-        self.s_mut()?.apply(group).map_err(|e| EngineError(e.0))?;
+        self.apply_ops_with_thieving_regen(group)?;
         self.scene = None;
         self.route = None;
         self.invalidate_drc();
@@ -1330,6 +1434,20 @@ impl Engine {
                 }
             }
         }
+        if let Some(degas_opt) = z.degassing {
+            let mut degas = self.board()?.zone_degassing.clone();
+            for u in &uuids {
+                match degas_opt {
+                    Some(d) => {
+                        degas.insert(u.clone(), d);
+                    }
+                    None => {
+                        degas.remove(u);
+                    }
+                }
+            }
+            ops.push(Op::SetBoardPart(ticad_core::ops::BoardPart::ZoneDegassing(degas)));
+        }
         // The changed zones and their refill are one commit.
         let (group, fill) = match self.with_zone_fills(ops, true) {
             Ok(g) => g,
@@ -1338,7 +1456,7 @@ impl Engine {
                 return Err(e);
             }
         };
-        self.s_mut()?.apply(group).map_err(|e| EngineError(e.0))?;
+        self.apply_ops_with_thieving_regen(group)?;
         self.scene = None;
         self.route = None;
         self.invalidate_drc();
@@ -1346,14 +1464,171 @@ impl Engine {
         Ok(format!("updated {} zone(s) matching '{sel}'; {fill}{extra}. One undo step.", uuids.len()))
     }
 
-    /// One line per zone and rule area.
+    /// Set the fill priority of the zones matching `sel`, then refill in one undo step.
+    pub fn set_zone_priority(&mut self, sel: &str, priority: u32) -> R<String> {
+        self.set_zone(sel, &ZoneSettings { priority: Some(priority), ..Default::default() })
+    }
+
+    /// Reorder one copper zone in the priority-ordered zone list (`up`, `down`, `top`, `bottom`),
+    /// then refill in one undo step.
+    pub fn reorder_zone(&mut self, sel: &str, dir: ZoneOrder) -> R<String> {
+        let b = self.board()?;
+        let mut ordered: Vec<(String, u32)> = b
+            .zones
+            .iter()
+            .filter(|z| z.keepout.is_none())
+            .map(|z| (z.uuid.clone(), z.priority))
+            .collect();
+        ordered.sort_by_key(|z| std::cmp::Reverse(z.1));
+
+        let matches: Vec<String> = b
+            .zones
+            .iter()
+            .filter(|z| z.keepout.is_none() && zone_matches(b, z, sel))
+            .map(|z| z.uuid.clone())
+            .collect();
+        let target_uuid = match matches.as_slice() {
+            [] => {
+                return Err(EngineError(format!(
+                    "no copper zone matches '{sel}' (use a zone name, NET, NET@LAYER or a uuid prefix; ?z lists them)"
+                )));
+            }
+            [u] => u.clone(),
+            _ => {
+                return Err(EngineError(format!(
+                    "multiple copper zones match '{sel}'; use a zone name or uuid prefix"
+                )));
+            }
+        };
+
+        let pos = ordered
+            .iter()
+            .position(|(u, _)| u == &target_uuid)
+            .expect("matched copper zone must be in ordered list");
+
+        let mut updates: Vec<(String, u32)> = Vec::new();
+        match dir {
+            ZoneOrder::Top => {
+                if ordered.len() > 1 && !(pos == 0 && ordered[0].1 > ordered[1].1) {
+                    updates.push((target_uuid.clone(), ordered[0].1.saturating_add(1)));
+                }
+            }
+            ZoneOrder::Bottom => {
+                if ordered.len() > 1 && !(pos + 1 == ordered.len() && ordered[pos].1 < ordered[pos - 1].1) {
+                    let min_pri = ordered.last().unwrap().1;
+                    if min_pri > 0 {
+                        updates.push((target_uuid.clone(), min_pri - 1));
+                    } else {
+                        if ordered[pos].1 != 0 {
+                            updates.push((target_uuid.clone(), 0));
+                        }
+                        for (i, (u, pri)) in ordered.iter().enumerate() {
+                            if i != pos {
+                                updates.push((u.clone(), pri.saturating_add(1)));
+                            }
+                        }
+                    }
+                }
+            }
+            ZoneOrder::Up => {
+                if pos == 0 {
+                    if ordered.len() > 1 && ordered[0].1 == ordered[1].1 {
+                        updates.push((target_uuid.clone(), ordered[0].1.saturating_add(1)));
+                    }
+                } else {
+                    let target_pri = ordered[pos - 1].1.saturating_add(1);
+                    updates.push((target_uuid.clone(), target_pri));
+                    if pos >= 2 {
+                        let mut min_allowed = target_pri.saturating_add(1);
+                        for i in (0..=pos - 2).rev() {
+                            if ordered[i].1 < min_allowed {
+                                updates.push((ordered[i].0.clone(), min_allowed));
+                                min_allowed = min_allowed.saturating_add(1);
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            ZoneOrder::Down => {
+                if pos + 1 == ordered.len() {
+                    if pos > 0 && ordered[pos].1 == ordered[pos - 1].1 {
+                        if ordered[pos].1 > 0 {
+                            updates.push((target_uuid.clone(), ordered[pos].1 - 1));
+                        } else {
+                            for (u, pri) in &ordered[..pos] {
+                                updates.push((u.clone(), pri.saturating_add(1)));
+                            }
+                        }
+                    }
+                } else {
+                    let below_pri = ordered[pos + 1].1;
+                    let floor_pri = if pos + 2 < ordered.len() { Some(ordered[pos + 2].1) } else { None };
+                    if below_pri > 0 && floor_pri.is_none_or(|f| below_pri - 1 > f) {
+                        updates.push((target_uuid.clone(), below_pri - 1));
+                    } else {
+                        let target_pri = floor_pri.map_or(0, |f| f.saturating_add(1));
+                        if ordered[pos].1 != target_pri {
+                            updates.push((target_uuid.clone(), target_pri));
+                        }
+                        let mut min_allowed = target_pri.saturating_add(1);
+                        for i in (0..=pos + 1).rev() {
+                            if i == pos {
+                                continue;
+                            }
+                            if ordered[i].1 < min_allowed {
+                                updates.push((ordered[i].0.clone(), min_allowed));
+                                min_allowed = min_allowed.saturating_add(1);
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if updates.is_empty() {
+            return Ok(format!("zone '{sel}' is already in that position"));
+        }
+
+        let s = self.s_mut()?;
+        let numbers = s.legacy_nets();
+        let mut tree = s.current_tree();
+        let mut ops = Vec::new();
+        if let Some(list) = tree.as_list_mut() {
+            for n in list.iter_mut().filter(|x| x.is("zone")) {
+                if let Some(u) = n.child_str("uuid")
+                    && let Some(&(_, pri)) = updates.iter().find(|(uuid, _)| uuid == u)
+                {
+                    let zs = ZoneSettings { priority: Some(pri), ..Default::default() };
+                    apply_zone_settings(n, &zs);
+                    let item = s
+                        .item_from_node(n, &numbers)
+                        .ok_or_else(|| EngineError("a zone did not read back after its priority changed".into()))?;
+                    ops.push(Op::Replace(item));
+                }
+            }
+        }
+        let (group, fill) = self.with_zone_fills(ops, true)?;
+        self.s_mut()?.apply(group).map_err(|e| EngineError(e.0))?;
+        self.scene = None;
+        self.route = None;
+        self.invalidate_drc();
+        Ok(format!("reordered zone '{sel}'; {fill}. One undo step."))
+    }
+
+    /// One line per zone and rule area, ordered by priority (highest first).
     pub fn zones_text(&self) -> R<String> {
         let b = self.board()?;
         if b.zones.is_empty() {
             return Ok("no zones".into());
         }
+        let mut zones: Vec<&ticad_model::board::Zone> = b.zones.iter().collect();
+        zones.sort_by_key(|z| std::cmp::Reverse(z.priority));
         let mut o = String::new();
-        for z in &b.zones {
+        for z in zones {
             let layers: Vec<String> = z.layers.iter().map(|l| l.name()).collect();
             let what = match &z.keepout {
                 Some(k) => {
@@ -1380,6 +1655,30 @@ impl Engine {
             o.push_str(&format!("{} {} on {} — {what}\n", if z.name.is_empty() { "-" } else { &z.name }, &z.uuid[..8.min(z.uuid.len())], layers.join(",")));
         }
         Ok(o)
+    }
+}
+
+/// Direction for [`Engine::reorder_zone`] in the priority-ordered zone list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ZoneOrder {
+    Up,
+    Down,
+    Top,
+    Bottom,
+}
+
+impl ZoneOrder {
+    /// Parse `"up"`, `"down"`, `"top"`, or `"bottom"` (case-insensitive).
+    pub fn parse(s: &str) -> Result<Self, EngineError> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "up" => Ok(Self::Up),
+            "down" => Ok(Self::Down),
+            "top" => Ok(Self::Top),
+            "bottom" => Ok(Self::Bottom),
+            other => Err(EngineError(format!(
+                "invalid reorder direction '{other}'; expected up, down, top, or bottom"
+            ))),
+        }
     }
 }
 

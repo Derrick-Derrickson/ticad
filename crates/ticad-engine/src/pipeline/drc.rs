@@ -41,6 +41,8 @@ pub(crate) struct Found {
     pub(crate) items: Vec<String>,
     /// Stable cross-run identity key from `ticad_drc::Violation::key`.
     pub(crate) violation_key: ticad_drc::ViolationKey,
+    /// Current state (`Open` or `Waived`).
+    pub(crate) state: ticad_drc::ViolationState,
     /// Bounding box of each item except zone fills: a cached violation is re-checked when an
     /// edit touches one of these (then that item is inside the re-checked area).
     pub(crate) boxes: Vec<Rect>,
@@ -62,7 +64,7 @@ impl Found {
             items.push(v.rule.clone());
         }
         let violation_key = v.key();
-        Found { kind: v.kind, pos: v.pos, layer: v.layer, required: v.required, actual: v.actual, severity: v.severity, rule: v.rule, items, violation_key, boxes }
+        Found { kind: v.kind, pos: v.pos, layer: v.layer, required: v.required, actual: v.actual, severity: v.severity, rule: v.rule, items, violation_key, state: v.state, boxes }
     }
 
     pub(crate) fn key(&self) -> String {
@@ -305,9 +307,29 @@ pub(crate) fn finish(
     // Per-item and connectivity checks are global and cheap: always run in full.
     let mut all = local.clone();
     all.extend(global_checks(b, idx, conn, mode, region, library, parity).into_iter().map(|v| Found::new(b, bbox, v)));
+    apply_waivers_to_found(b, &mut local);
+    apply_waivers_to_found(b, &mut all);
     sort_stable(&mut local);
     sort_stable(&mut all);
     Some(DrcOut { rev, epoch, mode, local, all, library: library.cloned(), parity_notice: None })
+}
+
+fn apply_waivers_to_found(b: &Board, items: &mut [Found]) {
+    let active: Vec<_> = if b.waivers.trim().is_empty() {
+        Vec::new()
+    } else {
+        ticad_drc::waiver::parse_waivers(&b.waivers)
+            .into_iter()
+            .filter(|w| w.is_valid_for(b))
+            .collect()
+    };
+    for f in items {
+        f.state = if active.iter().any(|w| w.matches_key(&f.violation_key)) {
+            ticad_drc::ViolationState::Waived
+        } else {
+            ticad_drc::ViolationState::Open
+        };
+    }
 }
 
 /// The stable listing order: by [`Found::key`], then by position.
