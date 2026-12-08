@@ -4,11 +4,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use ticad_core::Op;
+use ticad_engine::structure::ZoneSettings;
 use ticad_engine::{Engine, Outline};
-use ticad_model::board::{Zone, ZoneConnection};
 use ticad_model::layer::{LayerId, LayerSet};
 use ticad_model::units::Point;
-use ticad_model::{Item, NetId, Track, TrackGeom};
+use ticad_model::{NetId, Track, TrackGeom};
 
 struct TempDir(PathBuf);
 
@@ -47,34 +47,38 @@ fn new_rect_board(tag: &str, w: f64, h: f64) -> (TempDir, Engine) {
     (dir, e)
 }
 
-fn add_copper_zone(e: &mut Engine, name: &str, _net: &str, w: f64, h: f64, layers: LayerSet) -> String {
-    let uuid = ticad_core::new_uuid();
-    let z = Zone {
-        net: NetId::NONE,
-        layers,
-        name: name.into(),
-        priority: 0,
-        outline: vec![vec![
-            Point::mm(2.0, 2.0),
-            Point::mm(w - 2.0, 2.0),
-            Point::mm(w - 2.0, h - 2.0),
-            Point::mm(2.0, h - 2.0),
-        ]],
-        fills: Default::default(),
-        clearance: 250_000,
-        min_thickness: 250_000,
-        thermal_gap: 500_000,
-        thermal_bridge_width: 500_000,
-        keepout: None,
-        pad_connection: ZoneConnection::Full,
-        island_removal: 1,
-        min_island_area: 0.0,
-        filled: false,
-        teardrop: false,
-        smoothing: None,
-        uuid: uuid.clone(),
+fn add_copper_zone(e: &mut Engine, name: &str, net: &str, w: f64, h: f64, layers: LayerSet) -> String {
+    if !net.is_empty() {
+        let tmp = ticad_core::new_uuid();
+        e.apply(vec![
+            Op::AddTrack(Track {
+                geom: TrackGeom::Segment { a: Point::mm(0.0, 0.0), b: Point::mm(1.0, 0.0) },
+                width: 200_000,
+                layer: LayerId::F_CU,
+                net: NetId::NONE,
+                locked: false,
+                uuid: tmp.clone(),
+            }),
+            Op::SetNet { uuid: tmp.clone(), net: net.into() },
+            Op::RemoveTrack { uuid: tmp },
+        ])
+        .unwrap();
+    }
+    let layer_names: Vec<String> = layers.iter().map(|l| l.name().to_string()).collect();
+    let settings = ZoneSettings {
+        name: Some(name.into()),
+        clearance: Some(0.25),
+        min_width: Some(0.25),
+        thermal_gap: Some(0.5),
+        thermal_bridge: Some(0.5),
+        connect: Some("solid".into()),
+        islands: Some("keep".into()),
+        ..Default::default()
     };
-    e.apply(vec![Op::Add(Item::Zone(z))]).unwrap();
+    let shape = Some(Outline::Rect { x0: 2.0, y0: 2.0, x1: w - 2.0, y1: h - 2.0, r: 0.0 });
+    e.add_zone(Some(net), &layer_names, shape, &settings).unwrap();
+    let uuid = e.board().unwrap().zones.iter().last().unwrap().uuid.clone();
+    e.apply(vec![Op::SetZoneFills { uuid: uuid.clone(), fills: Default::default() }]).unwrap();
     uuid
 }
 
@@ -122,18 +126,23 @@ fn req_out_015_out_of_date_zone_refilled_before_outputs_are_generated() {
         "zone must be out of date after adding track inside it"
     );
 
-    // Export with default refill=true: fab.export must refill the out-of-date zone, commit the
-    // new fills, and generate the copper Gerber from the refilled snapshot.
+    // Export with default refill=true: fab.export must refill the out-of-date zone inside the
+    // job and generate the copper Gerber from the refilled snapshot, without mutating the live
+    // board (preserving MCP compat).
     let fab_auto = dir.0.join("fab_auto");
     let reply = e.fab_export(&fab_auto).unwrap();
     assert!(!reply.contains("out of date"), "unexpected stale warning on refill=true: {reply}");
-    assert!(e.stale_zones().unwrap().is_empty(), "refill must be committed to the engine");
+    assert!(
+        e.stale_zones().unwrap().contains(&z_uuid),
+        "fab_export must leave the live board untouched (MCP compat)"
+    );
 
     let after_fills = e.board().unwrap().zones.iter().find(|z| z.uuid == z_uuid).unwrap().fills.clone();
-    assert_ne!(before_fills, after_fills, "zone fill must change after refilling around the track");
+    assert_eq!(before_fills, after_fills, "live board zone fill must remain unchanged");
 
-    // Export again (now up to date): the copper file from fab_auto must be byte-identical to a
-    // clean export on the already-refilled board.
+    // Refill the live board explicitly and export again: the copper file from fab_auto must be
+    // byte-identical to a clean export on the refilled board.
+    e.fill_zones().unwrap();
     let fab_clean = dir.0.join("fab_clean");
     e.fab_export(&fab_clean).unwrap();
     assert_eq!(
