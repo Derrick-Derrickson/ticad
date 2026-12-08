@@ -41,6 +41,7 @@ pub fn register(reg: &mut Registry) {
 struct PreparedZone {
     idx: u32,
     net: ticad_model::NetId,
+    priority: u32,
     copper_layers: LayerSet,
     bbox: Rect,
     polys: Polys,
@@ -78,6 +79,7 @@ fn prepare_zones(b: &Board) -> Vec<PreparedZone> {
         out.push(PreparedZone {
             idx: idx as u32,
             net: z.net,
+            priority: z.priority,
             copper_layers,
             bbox,
             polys,
@@ -110,6 +112,9 @@ fn zone_overlap_in(
         for j in (i + 1)..zones.len() {
             let (za, zb) = (&zones[i], &zones[j]);
             if za.net == zb.net {
+                continue;
+            }
+            if za.priority != zb.priority {
                 continue;
             }
             if za.copper_layers.intersect(zb.copper_layers).is_empty() {

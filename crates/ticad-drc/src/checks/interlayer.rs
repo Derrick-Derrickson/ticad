@@ -10,7 +10,7 @@ use ticad_rules::scope::{Ctx as ScopeCtx, Subject};
 use ticad_rules::Resolver;
 
 use crate::check::{Check, Ctx, Region, Registry, Unit};
-use crate::{par_chunks, sort_violations_in, DrcOptions, Violation, DRC_EPSILON};
+use crate::{par_chunks, sort_violations_in, DrcMode, DrcOptions, Violation, DRC_EPSILON};
 
 const ITEM_CHUNK: usize = 64;
 
@@ -40,7 +40,7 @@ impl Check for InterLayerCheck {
     }
 
     fn enabled(&self, ctx: &Ctx<'_>) -> bool {
-        let res = Resolver::new(ctx.board);
+        let res = Resolver::new_for_mode(ctx.board, ctx.options.mode == DrcMode::Online);
         res.custom.iter().any(is_interlayer_rule)
     }
 }
@@ -216,7 +216,7 @@ fn interlayer_in(
     opt: &DrcOptions,
     ctx: &dyn TaskCtx,
 ) -> Result<Vec<Violation>, Cancelled> {
-    let res = Resolver::new(b);
+    let res = Resolver::new_for_mode(b, opt.mode == DrcMode::Online);
     if !res.custom.iter().any(is_interlayer_rule) {
         return Ok(Vec::new());
     }
@@ -258,7 +258,7 @@ fn interlayer_in(
                         continue;
                     }
                     let jt = &idx.items[j as usize];
-                    if jt.hole_only {
+                    if jt.hole_only || jt.layers.contains(pair.layer_a) {
                         continue;
                     }
                     if it.net == jt.net && !it.net.is_none() {

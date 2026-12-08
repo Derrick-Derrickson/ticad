@@ -4,9 +4,9 @@ use std::sync::Arc;
 
 use ticad_drc::check::{Check, Ctx, Registry};
 use ticad_drc::checks::interlayer::InterLayerCheck;
-use ticad_drc::{run_board, DrcOptions, Violation};
+use ticad_drc::{run_board, DrcConfig, DrcMode, DrcOptions, Violation};
 use ticad_geom::CopperIndex;
-use ticad_model::board::{Keepout, Track, TrackGeom, Zone, ZoneConnection};
+use ticad_model::board::{Keepout, Track, TrackGeom, Via, Zone, ZoneConnection};
 use ticad_model::stack::{LayerStack, StackKind};
 use ticad_model::*;
 
@@ -459,4 +459,123 @@ fn zone_overlap_and_interlayer_region_scope_and_determinism() {
         .collect();
     let scoped = reg.run(&Ctx::new(&b, &idx, &opts), Some(region));
     assert_eq!(scoped, expected);
+}
+
+#[test]
+fn different_priority_overlapping_zones_not_flagged() {
+    let mut b = base_board_2layer();
+    let gnd = b.intern_net("GND");
+    let vcc = b.intern_net("VCC");
+
+    let mut z_low = make_zone(
+        "z-gnd-low",
+        gnd,
+        LayerSet::single(LayerId::F_CU),
+        vec![rect_ring(0, 0, 10 * MM, 10 * MM)],
+    );
+    z_low.priority = 0;
+
+    let mut z_high = make_zone(
+        "z-vcc-high",
+        vcc,
+        LayerSet::single(LayerId::F_CU),
+        vec![rect_ring(2 * MM, 2 * MM, 8 * MM, 8 * MM)],
+    );
+    z_high.priority = 1;
+
+    b.zones.push(z_low);
+    b.zones.push(z_high);
+
+    let all = run_board(&b, &DrcOptions::default());
+    let hits = zone_overlap_violations(&all);
+    assert!(
+        hits.is_empty(),
+        "overlapping different-net zones with different priorities must not be flagged, got {hits:?}"
+    );
+}
+
+#[test]
+fn close_different_net_vias_not_duplicated_by_interlayer() {
+    let mut b = board_3layer_with_dielectric(100_000, 400_000);
+    let net_a = b.intern_net("HV");
+    let net_b = b.intern_net("LV");
+
+    for (uuid, net, x) in [("via-a", net_a, 0), ("via-b", net_b, 400_000)] {
+        b.vias.push(Via {
+            uuid: uuid.into(),
+            net,
+            pos: Point::new(x, 0),
+            size: 300_000,
+            drill: 150_000,
+            layers: (LayerId::F_CU, LayerId::B_CU),
+            locked: false,
+            unused: Default::default(),
+            padstack: Default::default(),
+            drill_info: Default::default(),
+        });
+    }
+
+    b.custom_rules = r#"(version 1)
+(rule "z_clear"
+  (constraint inter_layer_clearance (min 0.25mm)))
+"#
+    .into();
+
+    let all = run_board(&b, &DrcOptions::default());
+    let hits = interlayer_violations(&all);
+    assert!(
+        hits.is_empty(),
+        "through-vias sharing adjacent layers must not be reported by inter_layer_clearance, got {hits:?}"
+    );
+}
+
+#[test]
+fn interlayer_honours_drc_config_mode() {
+    let mut b = board_3layer_with_dielectric(100_000, 400_000);
+    let net_a = b.intern_net("HV");
+    let net_b = b.intern_net("LV");
+
+    add_track(
+        &mut b,
+        "ta",
+        net_a,
+        LayerId::F_CU,
+        Point::new(0, 0),
+        Point::new(5 * MM, 0),
+        100_000,
+    );
+    add_track(
+        &mut b,
+        "tb",
+        net_b,
+        in1_cu(),
+        Point::new(0, 0),
+        Point::new(5 * MM, 0),
+        100_000,
+    );
+    b.custom_rules = r#"(version 1)
+(rule "z_clear"
+  (constraint inter_layer_clearance (min 0.25mm)))
+"#
+    .into();
+
+    let mut cfg = DrcConfig::from_board(&b);
+    cfg.set_enabled("z_clear", DrcMode::Online, false);
+    b.drc_config = cfg.to_json();
+
+    let idx = CopperIndex::build(&b);
+    let batch_opts = DrcOptions {
+        mode: DrcMode::Batch,
+        ..Default::default()
+    };
+    let online_opts = DrcOptions {
+        mode: DrcMode::Online,
+        ..Default::default()
+    };
+
+    assert!(InterLayerCheck.enabled(&Ctx::new(&b, &idx, &batch_opts)));
+    assert!(!InterLayerCheck.enabled(&Ctx::new(&b, &idx, &online_opts)));
+
+    assert_eq!(interlayer_violations(&run_board(&b, &batch_opts)).len(), 1);
+    assert!(interlayer_violations(&run_board(&b, &online_opts)).is_empty());
 }
