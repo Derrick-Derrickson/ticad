@@ -151,11 +151,15 @@ fn req_rul_088_text_height_and_stroke_thickness_outside_limits_flagged() {
     let (_, _, mut b) = height_and_thickness_fixture();
     // Also add a non-silk/non-copper text (F.Fab) with tiny size/thickness: must not be flagged
     // by REQ_RUL_088 (which applies to silkscreen or copper text).
+    // Also add an outline-font text on F.SilkS with tiny stored thickness: pen-width thickness
+    // does not apply to outline fonts.
     let extra = board_from_sexpr(
         r#"(kicad_pcb (version 20241229) (generator "pcbnew")
-  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (48 "F.Fab" user))
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (37 "F.SilkS" user "F.Silkscreen") (48 "F.Fab" user))
   (gr_text "FAB_TINY" (at 0 0 0) (layer "F.Fab") (uuid "00000000-0000-0000-0000-000000000999")
     (effects (font (size 0.3 0.3) (thickness 0.05))))
+  (gr_text "OUTLINE_FONT" (at 5 0 0) (layer "F.SilkS") (uuid "00000000-0000-0000-0000-000000000998")
+    (effects (font (face "DejaVu Sans") (size 1.2 1.2) (thickness 0.01))))
 )"#,
     );
     for t in extra.texts.iter().cloned() {

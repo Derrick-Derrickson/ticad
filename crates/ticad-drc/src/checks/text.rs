@@ -205,6 +205,10 @@ fn check_dim_in(b: &Board, ctx: &dyn TaskCtx, kind: DimKind) -> Result<Vec<Viola
         if !is_silk_or_copper(layer) {
             return;
         }
+        // Pen-width thickness applies only to stroke-font text; outline fonts ignore `item.thickness`.
+        if matches!(kind, DimKind::Thickness) && item.font.is_some() {
+            return;
+        }
         let prims = ticad_geom::index::text_prims(&resolved_text(b, fp, item));
         let s = rules::Subject { item: it, net: NetId(0), prims: &prims };
         let (min, max, custom_rule, sev) = res.item_limits_rule(b, &rule_kind, s, Some(layer));
