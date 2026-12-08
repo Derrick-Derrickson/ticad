@@ -3,7 +3,7 @@ use ticad_core::{snapshot::Part, Snapshot};
 use ticad_geom::CopperIndex;
 use ticad_model::*;
 use ticad_route::posture::infer_posture;
-use ticad_route::{CornerStyle, Outcome, Posture, Route, RouteSettings, Start};
+use ticad_route::{ConflictMode, CornerStyle, Outcome, Posture, Route, RouteSettings, Start};
 
 const MM: Nm = 1_000_000;
 
@@ -118,7 +118,7 @@ fn seg_is_straight(t: &Track) -> bool {
 fn req_rte_010_toggle_switches_preview_between_diagonal_first_and_straight_first() {
     let snap = make_snapshot(make_board());
     let settings = RouteSettings { corner_style: CornerStyle::Deg45, ..Default::default() };
-    let mut route = Route::begin_on(snap, Start::Pad("U1.1"), None, None, settings).unwrap();
+    let mut route = Route::begin_on(snap.clone(), Start::Pad("U1.1"), None, None, settings).unwrap();
     let target = Point::new(8 * MM, 3 * MM);
 
     // Default static posture is diagonal-first.
@@ -158,6 +158,24 @@ fn req_rte_010_toggle_switches_preview_between_diagonal_first_and_straight_first
     let p_after = route.preview(next_target).unwrap();
     assert_eq!(p_after.len(), 2);
     assert!(seg_is_diagonal(&p_after[0]));
+
+    // Walkaround mode also honors effective_posture() in preview_to.
+    let walk_settings = RouteSettings {
+        corner_style: CornerStyle::Deg45,
+        conflict_mode: ConflictMode::Walkaround,
+        ..Default::default()
+    };
+    let mut walk_route = Route::begin_on(snap, Start::Pad("U1.1"), None, None, walk_settings).unwrap();
+    let wp1 = walk_route.preview(target).unwrap();
+    assert_eq!(wp1.len(), 2);
+    assert!(seg_is_diagonal(&wp1[0]), "walkaround default should be diagonal-first, got {:?}", wp1[0].geom);
+    assert!(seg_is_straight(&wp1[1]));
+
+    assert_eq!(walk_route.toggle_posture(), Posture::StraightFirst);
+    let wp2 = walk_route.preview(target).unwrap();
+    assert_eq!(wp2.len(), 2);
+    assert!(seg_is_straight(&wp2[0]), "walkaround preview should switch to straight-first after toggle, got {:?}", wp2[0].geom);
+    assert!(seg_is_diagonal(&wp2[1]));
 }
 
 // req: REQ_RTE_011
@@ -165,7 +183,7 @@ fn req_rte_010_toggle_switches_preview_between_diagonal_first_and_straight_first
 fn req_rte_011_posture_inferred_from_cursor_trail_without_toggling() {
     let snap = make_snapshot(make_board());
     let settings = RouteSettings { corner_style: CornerStyle::Deg45, posture: Posture::Auto, ..Default::default() };
-    let mut route = Route::begin_on(snap, Start::Pad("U1.1"), None, None, settings).unwrap();
+    let mut route = Route::begin_on(snap.clone(), Start::Pad("U1.1"), None, None, settings).unwrap();
 
     // Move horizontally first, then turn diagonally toward (8, 3).
     let trail_straight = [

@@ -126,6 +126,12 @@ fn route_toggle_posture_switches_active_route_and_parity() {
 
     eng.set_dispatch(Arc::new(reg));
 
+    // Without an active route, toggling is a no-op that preserves Auto inference.
+    let rep_idle = eng.invoke("route.toggle_posture", Params::new());
+    assert!(!rep_idle.is_error, "{}", rep_idle.text);
+    assert!(rep_idle.text.contains("auto"), "{}", rep_idle.text);
+    assert_eq!(eng.route_settings.posture, ticad_engine::Posture::Auto);
+
     let r = eng.invoke("route.begin", Params::new().text("from", "U1.1"));
     assert!(!r.is_error, "{}", r.text);
 
@@ -147,7 +153,7 @@ fn route_toggle_posture_switches_active_route_and_parity() {
         ticad_engine::Posture::DiagonalFirst
     );
 
-    // Parity across registry, tl, and MCP.
+    // Parity across registry, tl, and MCP (no active route: reports current posture without mutating).
     let p = ticad_testkit::parity_reply(&board_path, "route.toggle_posture", Params::new());
-    assert!(p.contains("straight_first"), "{p}");
+    assert!(p.contains("auto"), "{p}");
 }

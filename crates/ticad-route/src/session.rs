@@ -720,15 +720,21 @@ impl Route {
         }
     }
 
+    fn walk_to(&self, b: &Board, idx: &CopperIndex, to: Point) -> crate::walk::Walked {
+        let mut walk_settings = self.settings.clone();
+        walk_settings.posture = self.effective_posture();
+        let pending = crate::walk::Pending::from_route(self);
+        if let Some(snap) = &self.snapshot {
+            crate::walk::around(snap, &pending, self.head, to, &walk_settings)
+        } else {
+            crate::walk::around_board(b, idx, &pending, self.head, to, &walk_settings)
+        }
+    }
+
     /// Rule-checked preview of the planned segments from `self.head` to `to`, without mutating `self`.
     pub fn preview_to(&self, b: &Board, idx: &CopperIndex, to: Point) -> Result<Vec<Track>, (Blocker, Point)> {
         if self.settings.conflict_mode == ConflictMode::Walkaround {
-            let pending = crate::walk::Pending::from_route(self);
-            let walked = if let Some(snap) = &self.snapshot {
-                crate::walk::around(snap, &pending, self.head, to, &self.settings)
-            } else {
-                crate::walk::around_board(b, idx, &pending, self.head, to, &self.settings)
-            };
+            let walked = self.walk_to(b, idx, to);
             return if walked.reached {
                 Ok(walked.tracks)
             } else {
@@ -869,16 +875,7 @@ impl Route {
     pub fn step_to(&mut self, b: &Board, idx: &CopperIndex, to: Point) -> Outcome {
         self.last_step_violations.clear();
         if self.settings.conflict_mode == ConflictMode::Walkaround {
-            let mut walk_settings = self.settings.clone();
-            walk_settings.posture = self.effective_posture();
-            let walked = {
-                let pending = crate::walk::Pending::from_route(self);
-                if let Some(snap) = &self.snapshot {
-                    crate::walk::around(snap, &pending, self.head, to, &walk_settings)
-                } else {
-                    crate::walk::around_board(b, idx, &pending, self.head, to, &walk_settings)
-                }
-            };
+            let walked = self.walk_to(b, idx, to);
             return if walked.reached {
                 for tr in walked.tracks {
                     let next_head = match tr.geom {

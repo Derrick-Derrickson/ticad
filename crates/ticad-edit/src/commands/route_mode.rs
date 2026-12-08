@@ -2,7 +2,7 @@
 
 use crate::{CommandSpec, ParamSpec, ParamType, Registry};
 use ticad_engine::command::Params;
-use ticad_engine::{ConflictMode, Engine, Posture, Reply};
+use ticad_engine::{ConflictMode, Engine, Reply};
 
 fn mode_cmd(e: &mut Engine, p: &Params) -> Reply {
     let raw = p.str("mode").unwrap_or_default().trim();
@@ -29,17 +29,12 @@ fn next_mode_cmd(e: &mut Engine, _p: &Params) -> Reply {
 }
 
 fn toggle_posture_cmd(e: &mut Engine, _p: &Params) -> Reply {
-    let next = if let Some(r) = e.route.as_mut() {
+    let posture = if let Some(r) = e.route.as_mut() {
         r.toggle_posture()
     } else {
-        let next = match e.route_settings.posture {
-            Posture::Auto | Posture::DiagonalFirst => Posture::StraightFirst,
-            Posture::StraightFirst => Posture::DiagonalFirst,
-        };
-        e.route_settings.posture = next;
-        next
+        e.route_settings.posture
     };
-    Reply::text(format!("posture={next}"))
+    Reply::text(format!("posture={posture}"))
 }
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
