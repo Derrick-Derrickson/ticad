@@ -173,7 +173,7 @@ pub fn silk_over_copper(b: &Board) -> Vec<Violation> {
     silk_over_copper_in(b, &NoCtx).expect("no cancellation")
 }
 
-pub(crate) fn silk_over_copper_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
+pub fn silk_over_copper_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
     let (bodies, outline_edges) = one_task(ctx, || {
         let bodies: Vec<Body> = crate::board_bodies(b);
         let mut outline_edges: Vec<Prim> = Vec::new();

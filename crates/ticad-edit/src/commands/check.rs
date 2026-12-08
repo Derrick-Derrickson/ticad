@@ -22,6 +22,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.params = vec![
         ParamSpec::optional_keep("region", ParamType::NumList).doc("Optional region [x0, y0, x1, y1] in mm."),
         ParamSpec::optional("limit", ParamType::Int, Value::Int(30)).doc("Most violations listed (default 30)."),
+        ParamSpec::optional("report", ParamType::Text, Value::Text("all".into())).doc("Report mode: `first` (first violation of a check per object) or `all` (default)."),
     ];
     s.example = Some("drc".into());
     r.register(
@@ -37,8 +38,12 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                     Some(Rect::from_points(Point::mm(v[0], v[1]), Point::mm(v[2], v[3])))
                 }
             };
+            let report = match ticad_drc::parse_report_mode(p.str("report").unwrap_or("all")) {
+                Some(m) => m,
+                None => return Reply::error("report: expected first or all"),
+            };
             // The report text is frozen; the stale-fill warning travels beside it (drc_reply).
-            e.drc_reply(region, p.int("limit").unwrap_or(30).max(0) as usize)
+            e.drc_reply_with(region, p.int("limit").unwrap_or(30).max(0) as usize, report)
         }),
     )?;
 
