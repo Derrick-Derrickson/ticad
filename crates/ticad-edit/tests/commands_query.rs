@@ -621,6 +621,7 @@ fn commands_query_make_no_commit() {
         ("route.mode", Params::new().text("mode", "ignore")),
         ("route.next_mode", Params::new()),
         ("file.history_list", Params::new()),
+        ("fab.preset_list", Params::new()),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();

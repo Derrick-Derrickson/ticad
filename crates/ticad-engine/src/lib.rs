@@ -2448,6 +2448,120 @@ impl Engine {
         Ok((input, user_count, path))
     }
 
+    fn fab_preset_dirs(&self) -> (Option<std::path::PathBuf>, Option<std::path::PathBuf>) {
+        let proj = self
+            .s()
+            .ok()
+            .and_then(|s| s.path.as_deref())
+            .and_then(|p| p.parent())
+            .or_else(|| self.config_path.as_deref().and_then(|p| p.parent()))
+            .map(|d| d.join("output_presets"));
+        let user = ticad_platform::config_dir().map(|d| d.join("ticad").join("output_presets"));
+        (proj, user)
+    }
+
+    fn active_fab_config_path(&self) -> Option<std::path::PathBuf> {
+        self.config_path.clone().or_else(|| {
+            self.s()
+                .ok()
+                .and_then(|s| s.path.as_deref().and_then(ticad_fab::outputs::project_config_path))
+        })
+    }
+
+    fn target_fab_config_path(&self) -> R<std::path::PathBuf> {
+        if let Some(p) = &self.config_path {
+            return Ok(p.clone());
+        }
+        if let Some(dir) = self
+            .s()
+            .ok()
+            .and_then(|s| s.path.as_deref())
+            .and_then(|p| p.parent())
+        {
+            return Ok(dir.join("ticad.toml"));
+        }
+        Err(EngineError("no open board with a project directory to write ticad.toml".into()))
+    }
+
+    /// Save the current fabrication output settings as a named TOML preset (REQ_OUT_184).
+    pub fn fab_preset_save(&self, name: &str, scope: Option<&str>) -> R<String> {
+        let (proj_dir, user_dir) = self.fab_preset_dirs();
+        let resolved_scope = match scope.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(s) => ticad_fab::presets::PresetScope::parse(s).map_err(EngineError)?,
+            None if proj_dir.is_some() => ticad_fab::presets::PresetScope::Project,
+            None => ticad_fab::presets::PresetScope::User,
+        };
+        let dir = match resolved_scope {
+            ticad_fab::presets::PresetScope::Project => proj_dir.ok_or_else(|| {
+                EngineError("no open board with a project directory".into())
+            })?,
+            ticad_fab::presets::PresetScope::User => user_dir.ok_or_else(|| {
+                EngineError("no user configuration directory available".into())
+            })?,
+        };
+        let path = ticad_fab::presets::preset_file_path(&dir, name).map_err(EngineError)?;
+        let reg = ticad_fab::framework::Registry::with_defaults();
+        let preset = ticad_fab::presets::preset_from_config(
+            self.active_fab_config_path().as_deref(),
+            &reg,
+        )
+        .map_err(EngineError)?;
+        preset.save(&path).map_err(EngineError)?;
+        Ok(format!(
+            "saved output preset `{}` ({}) to {}",
+            name.trim(),
+            resolved_scope.as_str(),
+            path.display()
+        ))
+    }
+
+    /// Load a named fabrication output preset into the project's `ticad.toml` (REQ_OUT_184).
+    pub fn fab_preset_load(&self, name: &str, scope: Option<&str>) -> R<String> {
+        let valid = ticad_fab::presets::validate_preset_name(name).map_err(EngineError)?;
+        let (proj_dir, user_dir) = self.fab_preset_dirs();
+        let candidates: Vec<std::path::PathBuf> = match scope.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(s) => {
+                let sc = ticad_fab::presets::PresetScope::parse(s).map_err(EngineError)?;
+                let dir = match sc {
+                    ticad_fab::presets::PresetScope::Project => proj_dir,
+                    ticad_fab::presets::PresetScope::User => user_dir,
+                };
+                dir.into_iter().map(|d| d.join(format!("{valid}.toml"))).collect()
+            }
+            None => proj_dir
+                .into_iter()
+                .chain(user_dir)
+                .map(|d| d.join(format!("{valid}.toml")))
+                .collect(),
+        };
+        let Some(preset_path) = candidates.into_iter().find(|p| p.exists()) else {
+            return Err(EngineError(format!("output preset `{valid}` not found")));
+        };
+        let reg = ticad_fab::framework::Registry::with_defaults();
+        let preset = ticad_fab::presets::OutputPreset::load(&preset_path, &reg).map_err(EngineError)?;
+        let config_path = self.target_fab_config_path()?;
+        ticad_fab::presets::apply_preset_to_config(&preset, &config_path).map_err(EngineError)?;
+        Ok(format!(
+            "loaded output preset `{valid}` from {} into {}",
+            preset_path.display(),
+            config_path.display()
+        ))
+    }
+
+    /// List available user-defined fabrication output presets (REQ_OUT_184, REQ_OUT_185).
+    pub fn fab_preset_list(&self) -> R<String> {
+        let (proj_dir, user_dir) = self.fab_preset_dirs();
+        let entries = ticad_fab::presets::list_presets(proj_dir.as_deref(), user_dir.as_deref())
+            .map_err(EngineError)?;
+        if entries.is_empty() {
+            return Ok("no user-defined output presets\n".into());
+        }
+        Ok(entries
+            .into_iter()
+            .map(|e| format!("{} ({})\n", e.name, e.scope.as_str()))
+            .collect())
+    }
+
     /// Refill all zones with the native filler (one undo step). Zones marked out of date are
     /// refilled too, even when their fill would not change, so the marks clear.
     pub fn fill_zones(&mut self) -> R<String> {

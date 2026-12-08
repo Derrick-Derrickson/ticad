@@ -18,6 +18,7 @@ pub mod legacy;
 pub mod origin;
 pub mod outputs;
 pub mod placement;
+pub mod presets;
 pub mod variant;
 
 pub use drill::excellon::{excellon, excellon_with_allowance, excellon_with_origin};
