@@ -46,12 +46,19 @@ pub(crate) fn add_pad_connection(
     knock: &mut KnockSet,
     gaps: &mut Polys,
     pad_spokes: &mut Vec<PadSpokes>,
+    full_pads: Option<(&mut Polys, f64)>,
 ) {
     let f = &b.footprints[fp as usize];
     let p = &f.pads[pad as usize];
     let t = res.resolve_thermal_subject(b, them, zi, l);
     match t.connection {
-        ZoneConnection::Full => {}
+        ZoneConnection::Full => {
+            if let Some((pads, margin)) = full_pads {
+                for pr in &it.prims {
+                    pads.extend(prim_shape(pr, margin));
+                }
+            }
+        }
         ZoneConnection::ThtThermal => {
             unreachable!("Resolver::resolve_thermal_subject maps ThtThermal to Thermal or Full")
         }

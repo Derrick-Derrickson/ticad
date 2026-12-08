@@ -7,7 +7,9 @@
 
 pub mod cleanup;
 pub mod exclude;
+pub mod hatch;
 pub mod job;
+pub mod pattern;
 pub mod smooth;
 pub mod split;
 pub mod thermal;
@@ -330,6 +332,8 @@ struct Unit {
     region: Polys,
     knock: Polys,
     gaps: Polys,
+    full_pads: Polys,
+    pad_conns: Polys,
     pad_spokes: Vec<thermal::PadSpokes>,
     spoke_counts: thermal::SpokeCounts,
     strips: Vec<Rect>,
@@ -544,6 +548,34 @@ fn fill_wave(b: &Board, idx: &CopperIndex, res: &Resolver, conn: Option<&ticad_c
             u.fill = fill;
         }
     }
+    // 5.5. Hatched fill (REQ_RTE_142): intersect solid fill with hatch grid, keeping a solid
+    // border and solid copper around Full-connected same-net pads.
+    let units = stage(units, ctx, |mut u| {
+        if !u.skip
+            && let Some(style) = hatch::hatch_style(b, &b.zones[u.zi])
+        {
+            u.fill = hatch::apply_hatch(
+                std::mem::take(&mut u.fill),
+                &std::mem::take(&mut u.full_pads),
+                style,
+            );
+        }
+        u
+    })?;
+    // 5.6. Zone degassing (REQ_RTE_149): punch a grid of voids in large solid areas away from
+    // pad connections.
+    let units = stage(units, ctx, |mut u| {
+        if !u.skip
+            && let Some(degas) = pattern::degassing_style(b, &b.zones[u.zi])
+        {
+            u.fill = pattern::apply_degassing(
+                std::mem::take(&mut u.fill),
+                &std::mem::take(&mut u.pad_conns),
+                degas,
+            );
+        }
+        u
+    })?;
     // 6. Thermal spokes, clipped to the zone region: inside the zone and out of every knockout.
     let units = stage(units, ctx, |mut u| {
         if !u.skip && !u.pad_spokes.is_empty() {
@@ -579,6 +611,8 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, conn: Option<&tica
         region: Polys::new(),
         knock: Polys::new(),
         gaps: Polys::new(),
+        full_pads: Polys::new(),
+        pad_conns: Polys::new(),
         pad_spokes: Vec::new(),
         spoke_counts: Vec::new(),
         strips: Vec::new(),
@@ -607,6 +641,10 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, conn: Option<&tica
     let mut knock = KnockSet::default();
     // Thermal-gap rings: removed from the fill but *not* from the spokes that cross them.
     let mut gaps = Polys::new();
+    let mut full_pads = Polys::new();
+    let mut pad_conns = Polys::new();
+    let hatch_margin = hatch::hatch_style(b, z).map(|s| s.hatch_width as f64);
+    let degas_margin = pattern::degassing_style(b, z).map(|d| d.size as f64);
     let mut pad_spokes = Vec::new();
     let zs = zone_subject(zi, z);
     for j in idx.query_items(l, &zb.inflate(max_clear)) {
@@ -638,6 +676,16 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, conn: Option<&tica
             if same {
                 match it.item {
                     ItemRef::Via(vi) if poly::contains(&region, P::from(b.vias[vi as usize].pos)) => {
+                        if let Some(m) = hatch_margin {
+                            for pr in &it.prims {
+                                full_pads.extend(prim_shape(pr, m));
+                            }
+                        }
+                        if let Some(m) = degas_margin {
+                            for pr in &it.prims {
+                                pad_conns.extend(prim_shape(pr, m));
+                            }
+                        }
                         continue;
                     }
                     ItemRef::Pad { fp, pad } => {
@@ -660,6 +708,11 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, conn: Option<&tica
                             };
                             let pad_them = Subject { item: it.item, net: it.net, prims: &pad_item.prims };
                             if res.resolve_thermal_subject(b, pad_them, zi, l).connection != ZoneConnection::None {
+                                if let Some(m) = degas_margin {
+                                    for pr in &pad_item.prims {
+                                        pad_conns.extend(prim_shape(pr, m));
+                                    }
+                                }
                                 thermal::add_pad_connection(
                                     b,
                                     res,
@@ -673,6 +726,7 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, conn: Option<&tica
                                     &mut knock,
                                     &mut gaps,
                                     &mut pad_spokes,
+                                    hatch_margin.map(|m| (&mut full_pads, m)),
                                 );
                                 continue;
                             }
@@ -691,8 +745,42 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, conn: Option<&tica
             continue;
         }
         if same {
-            if let ItemRef::Pad { fp, pad } = it.item {
-                thermal::add_pad_connection(b, res, zi, z, l, fp, pad, it, them, &mut knock, &mut gaps, &mut pad_spokes);
+            match it.item {
+                ItemRef::Pad { fp, pad } => {
+                    if let Some(m) = degas_margin {
+                        for pr in &it.prims {
+                            pad_conns.extend(prim_shape(pr, m));
+                        }
+                    }
+                    thermal::add_pad_connection(
+                        b,
+                        res,
+                        zi,
+                        z,
+                        l,
+                        fp,
+                        pad,
+                        it,
+                        them,
+                        &mut knock,
+                        &mut gaps,
+                        &mut pad_spokes,
+                        hatch_margin.map(|m| (&mut full_pads, m)),
+                    );
+                }
+                ItemRef::Via(_) => {
+                    if let Some(m) = hatch_margin {
+                        for pr in &it.prims {
+                            full_pads.extend(prim_shape(pr, m));
+                        }
+                    }
+                    if let Some(m) = degas_margin {
+                        for pr in &it.prims {
+                            pad_conns.extend(prim_shape(pr, m));
+                        }
+                    }
+                }
+                _ => {}
             }
             continue;
         }
@@ -769,6 +857,8 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, conn: Option<&tica
     }
     unit.region = region;
     unit.gaps = gaps;
+    unit.full_pads = full_pads;
+    unit.pad_conns = pad_conns;
     unit.pad_spokes = pad_spokes;
     unit.strips = strips;
     unit

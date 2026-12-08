@@ -601,9 +601,13 @@ impl Route {
     }
 
     pub(crate) fn check_segment(&self, b: &Board, idx: &CopperIndex, from: Point, to: Point) -> Result<(), (Blocker, Point)> {
+        self.check_segment_with_width(b, idx, from, to, self.width)
+    }
+
+    pub(crate) fn check_segment_with_width(&self, b: &Board, idx: &CopperIndex, from: Point, to: Point, width: Nm) -> Result<(), (Blocker, Point)> {
         let seg = |t: f64| {
             let p = Point::new(from.x + ((to.x - from.x) as f64 * t) as i64, from.y + ((to.y - from.y) as f64 * t) as i64);
-            (p, Prim::cap(from, p, self.width / 2))
+            (p, Prim::cap(from, p, width / 2))
         };
         let (_, full) = seg(1.0);
         if let Some(full_blocker) = self.check(b, idx, &full, &[self.layer]) {
@@ -652,17 +656,30 @@ impl Route {
         let mut out = Vec::with_capacity(geoms.len());
         for geom in geoms {
             match geom {
-                TrackGeom::Segment { a, b: seg_b } => self.check_segment(b, idx, a, seg_b)?,
-                TrackGeom::Arc { start, mid, end } => self.check_arc(b, idx, start, mid, end)?,
+                TrackGeom::Segment { a, b: seg_b } => {
+                    for seg in crate::neck::plan_segment(self, b, idx, a, seg_b)? {
+                        out.push(Track {
+                            geom: TrackGeom::Segment { a: seg.a, b: seg.b },
+                            width: seg.width,
+                            layer: self.layer,
+                            net: self.net,
+                            locked: false,
+                            uuid: String::new(),
+                        });
+                    }
+                }
+                TrackGeom::Arc { start, mid, end } => {
+                    self.check_arc(b, idx, start, mid, end)?;
+                    out.push(Track {
+                        geom,
+                        width: self.width,
+                        layer: self.layer,
+                        net: self.net,
+                        locked: false,
+                        uuid: String::new(),
+                    });
+                }
             }
-            out.push(Track {
-                geom,
-                width: self.width,
-                layer: self.layer,
-                net: self.net,
-                locked: false,
-                uuid: String::new(),
-            });
         }
         Ok(out)
     }
@@ -719,28 +736,45 @@ impl Route {
         }
         let mark = self.pending_len();
         for geom in geoms {
-            let check = match geom {
-                TrackGeom::Segment { a, b: seg_b } => self.check_segment(b, idx, a, seg_b),
-                TrackGeom::Arc { start, mid, end } => self.check_arc(b, idx, start, mid, end),
-            };
-            if let Err((blocker, furthest)) = check {
-                self.undo(self.pending_len() - mark);
-                return Outcome::Rejected { blocker, furthest };
+            match geom {
+                TrackGeom::Segment { a, b: seg_b } => {
+                    let segs = match crate::neck::plan_segment(self, b, idx, a, seg_b) {
+                        Ok(s) => s,
+                        Err((blocker, furthest)) => {
+                            self.undo(self.pending_len() - mark);
+                            return Outcome::Rejected { blocker, furthest };
+                        }
+                    };
+                    for seg in segs {
+                        self.tracks.push(Track {
+                            geom: TrackGeom::Segment { a: seg.a, b: seg.b },
+                            width: seg.width,
+                            layer: self.layer,
+                            net: self.net,
+                            locked: false,
+                            uuid: new_uuid(),
+                        });
+                        self.steps.push((false, self.head, self.layer));
+                        self.head = seg.b;
+                    }
+                }
+                TrackGeom::Arc { start, mid, end } => {
+                    if let Err((blocker, furthest)) = self.check_arc(b, idx, start, mid, end) {
+                        self.undo(self.pending_len() - mark);
+                        return Outcome::Rejected { blocker, furthest };
+                    }
+                    self.tracks.push(Track {
+                        geom,
+                        width: self.width,
+                        layer: self.layer,
+                        net: self.net,
+                        locked: false,
+                        uuid: new_uuid(),
+                    });
+                    self.steps.push((false, self.head, self.layer));
+                    self.head = end;
+                }
             }
-            let next_head = match geom {
-                TrackGeom::Segment { b: seg_b, .. } => seg_b,
-                TrackGeom::Arc { end, .. } => end,
-            };
-            self.tracks.push(Track {
-                geom,
-                width: self.width,
-                layer: self.layer,
-                net: self.net,
-                locked: false,
-                uuid: new_uuid(),
-            });
-            self.steps.push((false, self.head, self.layer));
-            self.head = next_head;
         }
         self.refresh_sizes(b);
         Outcome::Accepted { head: self.head, reached_pad: self.pad_at(b, self.head) }
@@ -792,12 +826,15 @@ impl Route {
         if to == self.head {
             return Outcome::Accepted { head: self.head, reached_pad: self.pad_at(b, to) };
         }
-        if let Err((blocker, furthest)) = self.check_segment(b, idx, self.head, to) {
-            return Outcome::Rejected { blocker, furthest };
+        let segs = match crate::neck::plan_segment(self, b, idx, self.head, to) {
+            Ok(s) => s,
+            Err((blocker, furthest)) => return Outcome::Rejected { blocker, furthest },
+        };
+        for seg in segs {
+            self.tracks.push(Track { geom: TrackGeom::Segment { a: seg.a, b: seg.b }, width: seg.width, layer: self.layer, net: self.net, locked: false, uuid: new_uuid() });
+            self.steps.push((false, self.head, self.layer));
+            self.head = seg.b;
         }
-        self.tracks.push(Track { geom: TrackGeom::Segment { a: self.head, b: to }, width: self.width, layer: self.layer, net: self.net, locked: false, uuid: new_uuid() });
-        self.steps.push((false, self.head, self.layer));
-        self.head = to;
         Outcome::Accepted { head: to, reached_pad: self.pad_at(b, to) }
     }
 

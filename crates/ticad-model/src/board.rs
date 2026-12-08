@@ -593,6 +593,8 @@ pub struct Board {
     pub zone_defaults: crate::defaults::ZoneDefaults,
     /// Per-zone fill mode and hatch parameters (REQ_BRD_079), keyed by zone uuid.
     pub zone_fill_styles: std::collections::BTreeMap<String, crate::defaults::ZoneFillStyle>,
+    /// Per-zone degassing parameters (REQ_RTE_149), keyed by zone uuid.
+    pub zone_degassing: std::collections::BTreeMap<String, crate::defaults::ZoneDegassing>,
     /// Leaders: an arrow to a board object with callout text (REQ_BRD_226, REQ_OUT_111).
     pub leaders: Store<crate::annot::Leader>,
     pub tables: Store<crate::annot::Table>,
@@ -622,6 +624,8 @@ pub struct Board {
     pub locks: std::collections::BTreeSet<String>,
     /// Logged pin and gate swaps for schematic back-annotation (REQ_LIB_160).
     pub swap_log: Vec<crate::swap_log::SwapLogEntry>,
+    /// DRC waivers (REQ_RUL_158, REQ_RUL_159, REQ_RUL_160) as JSON text; see `waivers`.
+    pub waivers: String,
     /// Per-net class membership and effective values, built once per state of the rules and
     /// net list (see `netclass::NetTable`).
     pub(crate) netclass_table: crate::netclass::TableCache,

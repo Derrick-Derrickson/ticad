@@ -75,7 +75,12 @@ fn registry_covers_every_v0_2_0_tool() {
             let pname = p["name"].as_str().unwrap();
             let prop = props.get(pname).unwrap_or_else(|| panic!("{name}: no parameter '{pname}'"));
             assert!(accepts(prop, p), "{name}.{pname}: registry type {prop} does not accept v0.2.0 type {p}");
-            assert_eq!(required.contains(pname), p["required"].as_bool().unwrap(), "{name}.{pname}: required flag differs");
+            // Relaxing a v0.2.0 parameter from required to optional is backward compatible (every
+            // old call still works), whereas making an optional parameter required breaks callers.
+            assert!(
+                !required.contains(pname) || p["required"].as_bool().unwrap(),
+                "{name}.{pname}: v0.2.0 optional parameter became required"
+            );
             if let Some(want_default) = p.get("default") {
                 match prop.get("default") {
                     Some(got) => {

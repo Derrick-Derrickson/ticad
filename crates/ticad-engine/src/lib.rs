@@ -77,6 +77,7 @@ pub mod explode;
 mod fab_refill;
 pub mod find_text;
 pub mod flip;
+pub mod free_via;
 pub mod global_edit;
 pub mod graphics;
 pub mod handle;
@@ -84,6 +85,7 @@ pub mod journal_writer;
 pub mod library_compare;
 pub mod outline;
 pub mod pipeline;
+pub mod place_modes;
 pub mod room_move;
 pub mod setup;
 pub mod shape_boolean;
@@ -220,6 +222,10 @@ pub struct Engine {
     pub pending_eco: Option<eco::Eco>,
     /// Clock used to timestamp ECO log entries (injectable in tests for determinism).
     pub(crate) eco_clock: Arc<dyn Fn() -> u64 + Send + Sync>,
+    /// Clock used to timestamp DRC waivers (injectable in tests for determinism).
+    pub(crate) waiver_clock: Arc<dyn Fn() -> u64 + Send + Sync>,
+    /// Author name from the user's profile (may be empty).
+    pub(crate) user_author: String,
     /// Applied ECO metadata keyed by session history entry ID, so `undo` logs a reversal.
     pub(crate) eco_undo_meta: std::collections::HashMap<u64, eco::record::EcoLogMeta>,
     /// Background commit journal writer for the open board file, if any.
@@ -331,12 +337,27 @@ pub fn resolve_layer(b: &Board, s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, eco_clock: Arc::new(eco::record::now_ms), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), undo_depth: usize::MAX }
+        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), undo_depth: usize::MAX }
     }
 
     /// Inject a clock for ECO log timestamps (milliseconds since Unix epoch).
     pub fn set_eco_clock(&mut self, clock: impl Fn() -> u64 + Send + Sync + 'static) {
         self.eco_clock = Arc::new(clock);
+    }
+
+    /// Inject a clock for DRC waiver timestamps (milliseconds since Unix epoch).
+    pub fn set_waiver_clock(&mut self, clock: impl Fn() -> u64 + Send + Sync + 'static) {
+        self.waiver_clock = Arc::new(clock);
+    }
+
+    /// Set the author name from the user's profile (may be empty).
+    pub fn set_user_author(&mut self, author: impl Into<String>) {
+        self.user_author = author.into();
+    }
+
+    /// Current user author string (may be empty).
+    pub fn user_author(&self) -> &str {
+        &self.user_author
     }
 
     /// Current ECO log timestamp in milliseconds since Unix epoch.
@@ -1065,8 +1086,9 @@ impl Engine {
     }
 
     pub fn apply(&mut self, ops: Vec<Op>) -> R<()> {
-        let affected = self.affected_split_planes(&ops);
-        if affected.is_empty() {
+        let affected_splits = self.affected_split_planes(&ops);
+        let affected_thiev = self.affected_thieving(&ops);
+        if affected_splits.is_empty() && affected_thiev.is_empty() {
             self.s_mut()?.apply(ops).map_err(|e| EngineError(e.0))?;
             self.sync_route_sizes();
             return Ok(());
@@ -1076,11 +1098,75 @@ impl Engine {
             self.s_mut()?.abort_scope(mark);
             return Err(EngineError(e.0));
         }
-        self.regenerate_split_planes(&affected);
-        self.s_mut()?.end_scope("Regenerate split plane");
+        if !affected_splits.is_empty() {
+            self.regenerate_split_planes(&affected_splits);
+        }
+        if !affected_thiev.is_empty()
+            && let Err(e) = self.regenerate_thieving(&affected_thiev)
+        {
+            self.s_mut()?.abort_scope(mark);
+            return Err(e);
+        }
+        let scope_name = if !affected_splits.is_empty() {
+            "Regenerate split plane"
+        } else {
+            "Regenerate copper thieving"
+        };
+        self.s_mut()?.end_scope(scope_name);
         self.scene = None;
         self.invalidate_drc();
         self.sync_route_sizes();
+        Ok(())
+    }
+
+    pub(crate) fn apply_ops_with_thieving_regen(&mut self, ops: Vec<Op>) -> R<()> {
+        let affected_thiev = self.affected_thieving(&ops);
+        if affected_thiev.is_empty() {
+            self.s_mut()?.apply(ops).map_err(|e| EngineError(e.0))?;
+            return Ok(());
+        }
+        let has_zone_fills = ops.iter().any(|op| matches!(op, Op::SetZoneFills { .. }));
+        let mark = self.s_mut()?.begin_scope();
+        if let Err(e) = self.s_mut()?.apply(ops) {
+            self.s_mut()?.abort_scope(mark);
+            return Err(EngineError(e.0));
+        }
+        if let Err(e) = self.regenerate_thieving(&affected_thiev) {
+            self.s_mut()?.abort_scope(mark);
+            return Err(e);
+        }
+        if has_zone_fills {
+            // Recompute zone fills after thieving under/around the zone has been regenerated,
+            // so the new pour does not keep knock-out holes from removed thieving items.
+            let jobs = self.jobs.clone().unwrap_or_else(shared_jobs);
+            let refills = {
+                let b = self.board()?;
+                let thiev_members: std::collections::HashSet<&str> = b
+                    .generated
+                    .iter()
+                    .filter(|g| ThievingParams::from_generated(g).is_some())
+                    .flat_map(|g| g.members.iter().map(String::as_str))
+                    .collect();
+                let (fills, _) = install_carrying_uuids(&jobs, || {
+                    fill_ops(b, &std::collections::BTreeSet::new(), false)
+                });
+                fills
+                    .into_iter()
+                    .filter(|op| !matches!(op, Op::SetZoneFills { uuid, .. } if thiev_members.contains(uuid.as_str())))
+                    .collect::<Vec<_>>()
+            };
+            if !refills.is_empty() {
+                if let Err(e) = self.s_mut()?.apply(refills) {
+                    self.s_mut()?.abort_scope(mark);
+                    return Err(EngineError(e.0));
+                }
+                if let Err(e) = self.regenerate_thieving(&affected_thiev) {
+                    self.s_mut()?.abort_scope(mark);
+                    return Err(e);
+                }
+            }
+        }
+        self.s_mut()?.end_scope("Update zone and regenerate thieving");
         Ok(())
     }
 
@@ -1304,6 +1390,324 @@ fn op_touches_split_line(
             .iter()
             .any(|o| op_touches_split_line(o, line_uuids, board)),
         _ => false,
+    }
+}
+
+const THIEVING_KIND: &str = "thieving";
+
+struct ThievingParams {
+    area: Vec<Vec<Point>>,
+    layer: LayerId,
+    shape: ticad_zone::pattern::ThievingShape,
+    size: Nm,
+    pitch: Nm,
+    clearance: Nm,
+}
+
+impl ThievingParams {
+    fn to_generated(&self, uuid: String, members: Vec<String>) -> ticad_model::group::Generated {
+        use ticad_sexpr::Sexpr;
+        let mut params = vec![
+            Sexpr::List(vec![Sexpr::atom("layer"), Sexpr::string(self.layer.name())]),
+            Sexpr::List(vec![Sexpr::atom("pattern"), Sexpr::atom(self.shape.name())]),
+            Sexpr::List(vec![Sexpr::atom("size"), Sexpr::atom(self.size.to_string())]),
+            Sexpr::List(vec![Sexpr::atom("pitch"), Sexpr::atom(self.pitch.to_string())]),
+            Sexpr::List(vec![Sexpr::atom("clearance"), Sexpr::atom(self.clearance.to_string())]),
+        ];
+        for ring in &self.area {
+            let mut pts = vec![Sexpr::atom("area")];
+            for p in ring {
+                pts.push(Sexpr::List(vec![
+                    Sexpr::atom("xy"),
+                    Sexpr::atom(p.x.to_string()),
+                    Sexpr::atom(p.y.to_string()),
+                ]));
+            }
+            params.push(Sexpr::List(pts));
+        }
+        ticad_model::group::Generated {
+            uuid,
+            kind: THIEVING_KIND.to_owned(),
+            name: format!("thieving:{}:{}", self.layer.name(), self.shape.name()),
+            params,
+            members,
+        }
+    }
+
+    fn from_generated(g: &ticad_model::group::Generated) -> Option<ThievingParams> {
+        if g.kind != THIEVING_KIND {
+            return None;
+        }
+        let param = |head: &str| g.params.iter().find(|p| p.is(head));
+        let layer = LayerId::from_name(param("layer")?.arg(0)?.as_str()?)?;
+        let shape = ticad_zone::pattern::ThievingShape::from_name(param("pattern")?.arg(0)?.as_str()?)?;
+        let size = param("size")?.arg(0)?.as_str()?.parse::<Nm>().ok()?;
+        let pitch = param("pitch")?.arg(0)?.as_str()?.parse::<Nm>().ok()?;
+        let clearance = param("clearance")?.arg(0)?.as_str()?.parse::<Nm>().ok()?;
+        let mut area = Vec::new();
+        for node in g.params.iter().filter(|p| p.is("area")) {
+            let mut ring = Vec::new();
+            for pt in node.args() {
+                let x = pt.arg(0)?.as_str()?.parse::<Nm>().ok()?;
+                let y = pt.arg(1)?.as_str()?.parse::<Nm>().ok()?;
+                ring.push(Point::new(x, y));
+            }
+            if ring.len() >= 3 {
+                area.push(ring);
+            }
+        }
+        Some(ThievingParams {
+            area,
+            layer,
+            shape,
+            size,
+            pitch,
+            clearance,
+        })
+    }
+}
+
+fn parse_thieving_area(b: &Board, spec: &str) -> Result<Vec<Vec<Point>>, EngineError> {
+    let s = spec.trim();
+    if s.is_empty() || s.eq_ignore_ascii_case("board") || s.eq_ignore_ascii_case("outline") {
+        return Ok(Vec::new());
+    }
+    let nums4: Option<Vec<f64>> = s.split(',').map(|x| x.trim().parse().ok()).collect();
+    if let Some(v) = nums4
+        && v.len() == 4
+    {
+        let (x0, x1) = (mm_f64(v[0].min(v[2])), mm_f64(v[0].max(v[2])));
+        let (y0, y1) = (mm_f64(v[1].min(v[3])), mm_f64(v[1].max(v[3])));
+        return Ok(vec![vec![
+            Point::new(x0, y0),
+            Point::new(x1, y0),
+            Point::new(x1, y1),
+            Point::new(x0, y1),
+        ]]);
+    }
+    let pairs: Option<Vec<(f64, f64)>> = s
+        .split(|c: char| c.is_whitespace() || c == ';')
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let (a, b) = w.split_once(',')?;
+            Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
+        })
+        .collect();
+    if let Some(pts) = pairs {
+        if pts.len() == 2 {
+            let (x0, x1) = (mm_f64(pts[0].0.min(pts[1].0)), mm_f64(pts[0].0.max(pts[1].0)));
+            let (y0, y1) = (mm_f64(pts[0].1.min(pts[1].1)), mm_f64(pts[0].1.max(pts[1].1)));
+            return Ok(vec![vec![
+                Point::new(x0, y0),
+                Point::new(x1, y0),
+                Point::new(x1, y1),
+                Point::new(x0, y1),
+            ]]);
+        }
+        if pts.len() >= 3 {
+            return Ok(vec![pts.into_iter().map(|(x, y)| Point::mm(x, y)).collect()]);
+        }
+    }
+    if let Some(z) = b.zones.iter().find(|z| {
+        (!z.name.is_empty() && z.name.eq_ignore_ascii_case(s)) || z.uuid.starts_with(s)
+    }) {
+        return Ok(z.outline.clone());
+    }
+    Err(EngineError(format!(
+        "invalid thieving area '{spec}': use 'board', 'x0,y0,x1,y1', polygon points, or a zone name/uuid"
+    )))
+}
+
+fn op_touches_copper_layer(op: &Op, layer: LayerId, ignore: &std::collections::HashSet<&str>, board: &Board) -> bool {
+    match op {
+        Op::Add(item) | Op::Insert { item, .. } => match item {
+            Item::Track(t) => t.layer == layer && !ignore.contains(t.uuid.as_str()),
+            Item::Via(v) => !ignore.contains(v.uuid.as_str()),
+            Item::Zone(z) => z.layers.contains(layer) && !ignore.contains(z.uuid.as_str()),
+            Item::Footprint(_) => true,
+            Item::Graphic(g) => g.layer == layer || g.layer == LayerId::EDGE_CUTS,
+            _ => false,
+        },
+        Op::Replace(item) => match item {
+            Item::Track(t) => {
+                !ignore.contains(t.uuid.as_str())
+                    && (t.layer == layer
+                        || board.tracks.iter().any(|old| old.uuid == t.uuid && old.layer == layer))
+            }
+            Item::Via(v) => !ignore.contains(v.uuid.as_str()),
+            Item::Zone(z) => {
+                !ignore.contains(z.uuid.as_str())
+                    && (z.layers.contains(layer)
+                        || board.zones.iter().any(|old| old.uuid == z.uuid && old.layers.contains(layer)))
+            }
+            Item::Footprint(_) => true,
+            Item::Graphic(g) => {
+                g.layer == layer
+                    || g.layer == LayerId::EDGE_CUTS
+                    || board
+                        .graphics
+                        .iter()
+                        .any(|old| old.uuid == g.uuid && (old.layer == layer || old.layer == LayerId::EDGE_CUTS))
+            }
+            _ => false,
+        },
+        Op::AddTrack(t) => t.layer == layer && !ignore.contains(t.uuid.as_str()),
+        Op::RemoveTrack { uuid } => {
+            !ignore.contains(uuid.as_str())
+                && board.tracks.iter().any(|t| t.uuid == *uuid && t.layer == layer)
+        }
+        Op::AddVia(v) => !ignore.contains(v.uuid.as_str()),
+        Op::RemoveVia { uuid } => !ignore.contains(uuid.as_str()),
+        Op::PlaceFootprint { .. } | Op::FlipFootprint { .. } | Op::AddPad { .. } => true,
+        Op::Remove(r) => {
+            if ignore.contains(r.uuid.as_str()) {
+                return false;
+            }
+            match r.kind {
+                ItemKind::Track => board.tracks.iter().any(|t| t.uuid == r.uuid && t.layer == layer),
+                ItemKind::Zone => board.zones.iter().any(|z| z.uuid == r.uuid && z.layers.contains(layer)),
+                ItemKind::Via | ItemKind::Footprint => true,
+                ItemKind::Graphic => board.graphics.iter().any(|g| g.uuid == r.uuid && (g.layer == layer || g.layer == LayerId::EDGE_CUTS)),
+                _ => false,
+            }
+        }
+        Op::Group(inner) => inner.iter().any(|o| op_touches_copper_layer(o, layer, ignore, board)),
+        _ => false,
+    }
+}
+
+impl Engine {
+    /// Generate a non-functional copper thieving pattern (`dots`, `squares`, or `lines`) in
+    /// the empty parts of `area_spec` on `layer`, clear of other copper and the board edge,
+    /// stored as a [`Generated`] object that regenerates when copper under it changes (T2.467).
+    pub fn add_thieving(
+        &mut self,
+        area_spec: &str,
+        layer: &str,
+        pattern: &str,
+        size: Nm,
+        pitch: Nm,
+        clearance: Nm,
+    ) -> R<String> {
+        let lid = self.layer(layer)?;
+        let shape = ticad_zone::pattern::ThievingShape::from_name(pattern).ok_or_else(|| {
+            EngineError(format!("unknown thieving pattern '{pattern}': use dots, squares, or lines"))
+        })?;
+        let (out, area) = {
+            let b = self.board()?;
+            let area = parse_thieving_area(b, area_spec)?;
+            let out = ticad_zone::pattern::generate_thieving(
+                b,
+                &area,
+                lid,
+                shape,
+                size,
+                pitch,
+                clearance,
+                &std::collections::HashSet::new(),
+            )
+            .map_err(EngineError)?;
+            (out, area)
+        };
+        let mut members: Vec<String> = out.zones.iter().map(|z| z.uuid.clone()).collect();
+        members.extend(out.tracks.iter().map(|t| t.uuid.clone()));
+        let count = members.len();
+        let params = ThievingParams {
+            area,
+            layer: lid,
+            shape,
+            size,
+            pitch,
+            clearance,
+        };
+        let gen_obj = params.to_generated(ticad_core::new_uuid(), members);
+        let mut ops: Vec<Op> = out.zones.into_iter().map(|z| Op::Add(Item::Zone(z))).collect();
+        ops.extend(out.tracks.into_iter().map(|t| Op::Add(Item::Track(t))));
+        ops.push(Op::Add(Item::Generated(gen_obj)));
+        self.s_mut()?
+            .apply_named("Add copper thieving", ops)
+            .map_err(|e| EngineError(e.0))?;
+        self.scene = None;
+        self.invalidate_drc();
+        Ok(format!(
+            "added {} thieving on {} ({count} item(s), size {}, pitch {}, clearance {}). One undo step.",
+            shape.name(),
+            lid.name(),
+            fmt_mm(size),
+            fmt_mm(pitch),
+            fmt_mm(clearance)
+        ))
+    }
+
+    fn affected_thieving(&self, ops: &[Op]) -> Vec<String> {
+        let Ok(b) = self.board() else {
+            return Vec::new();
+        };
+        if b.generated.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for g in &b.generated {
+            let Some(params) = ThievingParams::from_generated(g) else {
+                continue;
+            };
+            let ignore: std::collections::HashSet<&str> = g.members.iter().map(String::as_str).collect();
+            let being_removed = ops.iter().any(|op| {
+                matches!(op, Op::Remove(r) if r.kind == ItemKind::Generated && r.uuid == g.uuid)
+            });
+            if being_removed {
+                continue;
+            }
+            if ops.iter().any(|op| op_touches_copper_layer(op, params.layer, &ignore, b)) {
+                out.push(g.uuid.clone());
+            }
+        }
+        out
+    }
+
+    fn regenerate_thieving(&mut self, gen_uuids: &[String]) -> R<()> {
+        for gen_uuid in gen_uuids {
+            let ops = {
+                let b = self.board()?;
+                let Some(g) = b.generated.iter().find(|g| g.uuid == *gen_uuid) else {
+                    continue;
+                };
+                let Some(params) = ThievingParams::from_generated(g) else {
+                    continue;
+                };
+                let ignore: std::collections::HashSet<&str> = g.members.iter().map(String::as_str).collect();
+                let Ok(out) = ticad_zone::pattern::generate_thieving(
+                    b,
+                    &params.area,
+                    params.layer,
+                    params.shape,
+                    params.size,
+                    params.pitch,
+                    params.clearance,
+                    &ignore,
+                ) else {
+                    continue;
+                };
+                let mut new_members: Vec<String> = out.zones.iter().map(|z| z.uuid.clone()).collect();
+                new_members.extend(out.tracks.iter().map(|t| t.uuid.clone()));
+                let mut ops = Vec::new();
+                for u in &g.members {
+                    if b.zones.iter().any(|z| z.uuid == *u) {
+                        ops.push(Op::Remove(ticad_core::ops::ItemRef::new(ItemKind::Zone, u.clone())));
+                    } else if b.tracks.iter().any(|t| t.uuid == *u) {
+                        ops.push(Op::Remove(ticad_core::ops::ItemRef::new(ItemKind::Track, u.clone())));
+                    }
+                }
+                ops.extend(out.zones.into_iter().map(|z| Op::Add(Item::Zone(z))));
+                ops.extend(out.tracks.into_iter().map(|t| Op::Add(Item::Track(t))));
+                let mut updated = g.clone();
+                updated.members = new_members;
+                ops.push(Op::Replace(Item::Generated(updated)));
+                ops
+            };
+            self.s_mut()?.apply(ops).map_err(|e| EngineError(e.0))?;
+        }
+        Ok(())
     }
 }
 
@@ -2285,6 +2689,101 @@ impl Engine {
         }
     }
 
+    /// Run DRC on the open board and return the violation records (with active waivers applied).
+    pub fn drc_violations(&mut self, region: Option<Rect>) -> R<Vec<ticad_drc::Violation>> {
+        let snap = self.route_snapshot()?;
+        let ix = snap.index().ok_or_else(|| EngineError("item index unavailable".into()))?;
+        let opts = ticad_drc::DrcOptions {
+            region,
+            ..Default::default()
+        };
+        let mut v = ticad_drc::run(&snap.board, ix, &opts);
+        // Sort deterministically by key string then position, matching `drc_report`.
+        v.sort_by_key(|x| (x.key().to_string(), x.pos.x, x.pos.y));
+        Ok(v)
+    }
+
+    /// Waive one open violation (identified by `ViolationKey` string or `#N`/`N` index) with
+    /// `comment`, as one undoable commit (REQ_RUL_158).
+    pub fn waive_violation(&mut self, violation: &str, comment: &str) -> R<String> {
+        let target = violation.trim();
+        if target.is_empty() {
+            return Err(EngineError("violation identifier must not be empty".into()));
+        }
+        let target_key = if target.contains('|') {
+            None
+        } else if let Ok(idx) = target.strip_prefix('#').unwrap_or(target).parse::<usize>() {
+            let snap = self.route_snapshot()?;
+            let (out, _) = self.check_snapshot(&snap, None, true)?;
+            let ordered = self.ordered_drc_found(&out);
+            let found = ordered
+                .into_iter()
+                .filter(|x| x.kind != "unconnected_items")
+                .nth(idx)
+                .ok_or_else(|| EngineError(format!("no violation matching '{target}'")))?;
+            if found.state == ticad_drc::ViolationState::Waived {
+                return Err(EngineError(format!("violation '{}' is already waived", found.violation_key)));
+            }
+            Some(found.violation_key.clone())
+        } else {
+            return Err(EngineError(format!("invalid violation identifier '{target}'")));
+        };
+        let violations = self.drc_violations(None)?;
+        let picked = match &target_key {
+            Some(k) => violations.iter().find(|v| &v.key() == k),
+            None => violations.iter().find(|v| v.key().to_string() == target),
+        };
+        let Some(v) = picked else {
+            return Err(EngineError(format!("no violation matching '{target}'")));
+        };
+        if v.state == ticad_drc::ViolationState::Waived {
+            return Err(EngineError(format!("violation '{}' is already waived", v.key())));
+        }
+        let ts = (self.waiver_clock)();
+        let author = self.user_author.clone();
+        let board = self.board()?;
+        let mut waivers = ticad_drc::waiver::parse_waivers(&board.waivers);
+        let w = ticad_drc::waiver::Waiver::from_violation(board, v, comment.to_owned(), author, ts);
+        let key_str = v.key().to_string();
+        ticad_drc::waiver::merge_waiver(&mut waivers, w);
+        let encoded = ticad_drc::waiver::encode_waivers(&waivers);
+        let op = ticad_core::Op::SetBoardPart(ticad_core::ops::BoardPart::Waivers(encoded));
+        self.s_mut()?.apply_named("waive violation", vec![op]).map_err(|e| EngineError(e.0))?;
+        self.invalidate_drc();
+        Ok(format!("waived {key_str}"))
+    }
+
+    /// Waive every open violation of `rule` (matching `v.rule` or `v.kind`) with `comment`, as one
+    /// undoable commit (REQ_RUL_159).
+    pub fn waive_rule(&mut self, rule: &str, comment: &str) -> R<String> {
+        let rule = rule.trim();
+        if rule.is_empty() {
+            return Err(EngineError("rule name must not be empty".into()));
+        }
+        let violations = self.drc_violations(None)?;
+        let matching: Vec<_> = violations
+            .iter()
+            .filter(|v| v.state == ticad_drc::ViolationState::Open && (v.rule == rule || v.kind == rule))
+            .collect();
+        if matching.is_empty() {
+            return Err(EngineError(format!("no open violations for rule '{rule}'")));
+        }
+        let ts = (self.waiver_clock)();
+        let author = self.user_author.clone();
+        let board = self.board()?;
+        let mut waivers = ticad_drc::waiver::parse_waivers(&board.waivers);
+        let count = matching.len();
+        for v in matching {
+            let w = ticad_drc::waiver::Waiver::from_violation(board, v, comment.to_owned(), author.clone(), ts);
+            ticad_drc::waiver::merge_waiver(&mut waivers, w);
+        }
+        let encoded = ticad_drc::waiver::encode_waivers(&waivers);
+        let op = ticad_core::Op::SetBoardPart(ticad_core::ops::BoardPart::Waivers(encoded));
+        self.s_mut()?.apply_named(&format!("waive rule {rule}"), vec![op]).map_err(|e| EngineError(e.0))?;
+        self.invalidate_drc();
+        Ok(format!("waived {count} violation(s) of rule '{rule}'"))
+    }
+
     /// The newest snapshot of the open board.
     pub fn snapshot(&self) -> R<Arc<ticad_core::Snapshot>> {
         Ok(self.s()?.snapshot())
@@ -2320,24 +2819,37 @@ impl Engine {
         self.drc_report(snap, region, limit, out, note, t.elapsed())
     }
 
+    /// Order `out.all` identically to `check.drc`: new violations first, pre-existing second,
+    /// preserving the stable `Found::key` order within each group.
+    fn ordered_drc_found<'a>(&self, out: &'a pipeline::drc::DrcOut) -> Vec<&'a pipeline::drc::Found> {
+        let mut v: Vec<&pipeline::drc::Found> = out.all.iter().collect();
+        let old = |x: &pipeline::drc::Found| self.drc_baseline.as_ref().is_some_and(|s| s.contains(&x.violation_key));
+        v.sort_by_key(|x| old(x));
+        v
+    }
+
     /// The reply text of a check of `snap` that found `out` in `dt`.
     fn drc_report(&mut self, snap: &Arc<ticad_core::Snapshot>, region: Option<Rect>, limit: usize, out: Arc<pipeline::drc::DrcOut>, note: String, dt: std::time::Duration) -> R<String> {
         let prof = std::env::var_os("TICAD_PROF_DRC").is_some();
         if prof {
             eprintln!("drc: check {dt:?}");
         }
-        let mut v: Vec<&pipeline::drc::Found> = out.all.iter().collect();
+        let v = self.ordered_drc_found(&out);
         let mut counts: std::collections::BTreeMap<&str, usize> = Default::default();
+        let mut open_count = 0usize;
+        let mut waived_count = 0usize;
         for x in &v {
-            *counts.entry(x.kind).or_default() += 1;
+            if x.state == ticad_drc::ViolationState::Waived {
+                waived_count += 1;
+            } else {
+                open_count += 1;
+                *counts.entry(x.kind).or_default() += 1;
+            }
         }
-        // New violations first; ones already present when the board was opened are marked. The
-        // sort is stable, so each group keeps the stable key order of the check.
         let old = |x: &pipeline::drc::Found| self.drc_baseline.as_ref().is_some_and(|s| s.contains(&x.violation_key));
-        v.sort_by_key(|x| old(x));
-        let n_old = v.iter().filter(|x| old(x)).count();
+        let n_old = v.iter().filter(|x| x.state == ticad_drc::ViolationState::Open && old(x)).count();
         let split = if self.drc_baseline.is_some() {
-            format!(" | {} new since the board was opened, {} pre-existing (leave those alone)", v.len() - n_old, n_old)
+            format!(" | {} new since the board was opened, {} pre-existing (leave those alone)", open_count.saturating_sub(n_old), n_old)
         } else {
             String::new()
         };
@@ -2358,7 +2870,8 @@ impl Engine {
         } else {
             String::new()
         };
-        let mut o = format!("DRC {} violations in {:.0?}{moved}: {:?}{split}{note}\n{lib_note}", v.len(), dt, counts);
+        let waived_note = if waived_count > 0 { format!(" ({waived_count} waived)") } else { String::new() };
+        let mut o = format!("DRC {open_count} violations in {:.0?}{moved}: {:?}{waived_note}{split}{note}\n{lib_note}", dt, counts);
         let cur_custom_rule_severities = if v.iter().any(|x| x.severity == ticad_drc::Severity::Warning && !x.rule.is_empty()) {
             parse_custom_rule_severities(&snap.board.custom_rules)
         } else {
@@ -2385,11 +2898,13 @@ impl Engine {
                 false
             };
             let sev = if has_changed_override { " [warning]" } else { "" };
+            let waived_tag = if x.state == ticad_drc::ViolationState::Waived { " [waived]" } else { "" };
             let _ = writeln!(
                 o,
-                "#{i}{}{} {} @{}{}{} :: {}",
+                "#{i}{}{}{} {} @{}{}{} :: {}",
                 if old(x) { " [pre-existing]" } else { "" },
                 sev,
+                waived_tag,
                 x.kind,
                 x.pos,
                 x.layer.map(|l| format!(" {l}")).unwrap_or_default(),
@@ -3395,7 +3910,7 @@ pub fn courtyard(f: &Footprint) -> Rect {
 /// A footprint's closed courtyard as one area per side, each grown by half that side's widest
 /// courtyard line (the outline is drawn that far either side of its centre line). None when a
 /// side's outline is open; a footprint with no courtyard gives an empty list.
-fn courtyard_polys(f: &Footprint) -> Option<Vec<Polys>> {
+pub(crate) fn courtyard_polys(f: &Footprint) -> Option<Vec<Polys>> {
     let mut out = Vec::new();
     for side in [LayerId::F_CRTYD, LayerId::B_CRTYD] {
         if f.courtyard_open(side) {
@@ -3415,7 +3930,7 @@ fn courtyard_polys(f: &Footprint) -> Option<Vec<Polys>> {
 
 /// Whether two closed courtyards overlap: some pair of their side areas meets. Touching outlines
 /// count, as the bounding-box test did.
-fn outlines_overlap(a: &[Polys], b: &[Polys]) -> bool {
+pub(crate) fn outlines_overlap(a: &[Polys], b: &[Polys]) -> bool {
     a.iter().any(|p| {
         let grown = ticad_geom::poly::offset(p.clone(), 1.0, Join::Miter);
         b.iter().any(|q| !ticad_geom::poly::intersection(grown.clone(), q.clone(), Rule::NonZero).is_empty())

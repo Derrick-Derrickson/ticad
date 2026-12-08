@@ -165,8 +165,7 @@ pub fn parity_run(make: MakeRegistry, board: &Path, pre: &[&str], id: &str, para
         let reply = reg.invoke(&mut e, id, params.clone());
         let steps = history_len(&e) - before;
         let rules = rules_state(&e);
-        let text = reply_text_with_warning(reply.text, reply.warning.as_deref());
-        Leg::new("registry", reply.is_error, text, reply.png.is_some(), steps, saved_bytes(&mut e), rules, _tmp.dir_patterns())
+        Leg::new("registry", reply.is_error, reply_text(&reply), reply.png.is_some(), steps, saved_bytes(&mut e), rules, _tmp.dir_patterns())
     };
 
     let tl_leg = {
@@ -178,8 +177,7 @@ pub fn parity_run(make: MakeRegistry, board: &Path, pre: &[&str], id: &str, para
         let res = ticad_dsl::exec_line(&mut e, &line).unwrap_or_else(|| panic!("tl: no command in '{line}'"));
         let steps = history_len(&e) - before;
         let rules = rules_state(&e);
-        let text = reply_text_with_warning(res.reply.text, res.reply.warning.as_deref());
-        Leg::new("tl", res.reply.is_error, text, res.reply.png.is_some(), steps, saved_bytes(&mut e), rules, _tmp.dir_patterns())
+        Leg::new("tl", res.reply.is_error, reply_text(&res.reply), res.reply.png.is_some(), steps, saved_bytes(&mut e), rules, _tmp.dir_patterns())
     };
 
     let mcp_leg = {
@@ -222,14 +220,6 @@ pub fn parity_run(make: MakeRegistry, board: &Path, pre: &[&str], id: &str, para
 /// Whether a leg's reply agrees with the registry's. The MCP and registry replies are compared
 /// as they are, with durations and each leg's temp dir removed. The tl leg is compared with
 /// [`comparable_tl_reply`].
-fn reply_text_with_warning(text: String, warning: Option<&str>) -> String {
-    match warning {
-        Some(w) if text.is_empty() => w.to_owned(),
-        Some(w) => format!("{text}\n{w}"),
-        None => text,
-    }
-}
-
 fn reply_agrees(leg: &Leg, registry: &Leg, tl_front_end: bool) -> bool {
     let leg_text = mask_board_dirs(&leg.text, &leg.dir_patterns);
     let reg_text = mask_board_dirs(&registry.text, &registry.dir_patterns);
@@ -323,7 +313,7 @@ pub fn parity_reply_run(make: MakeRegistry, board: &Path, pre: &[&str], id: &str
         let history = history_len(&e) - base;
         let after = saved_bytes(&mut e);
         assert!(after == before, "registry: read-only command '{id}' changed the saved board");
-        Leg::new("registry", reply.is_error, reply.text, reply.png.is_some(), history, after, String::new(), _tmp.dir_patterns())
+        Leg::new("registry", reply.is_error, reply_text(&reply), reply.png.is_some(), history, after, String::new(), _tmp.dir_patterns())
     };
     let tl_leg = {
         reseed();
@@ -332,7 +322,7 @@ pub fn parity_reply_run(make: MakeRegistry, board: &Path, pre: &[&str], id: &str
         let base = history_len(&e);
         let res = ticad_dsl::exec_line(&mut e, &line).unwrap_or_else(|| panic!("tl: no command in '{line}'"));
         let history = history_len(&e) - base;
-        Leg::new("tl", res.reply.is_error, res.reply.text, res.reply.png.is_some(), history, saved_bytes(&mut e), String::new(), _tmp.dir_patterns())
+        Leg::new("tl", res.reply.is_error, reply_text(&res.reply), res.reply.png.is_some(), history, saved_bytes(&mut e), String::new(), _tmp.dir_patterns())
     };
     let mcp_leg = {
         reseed();
@@ -363,6 +353,15 @@ pub fn parity_reply_run(make: MakeRegistry, board: &Path, pre: &[&str], id: &str
     }
     assert!(registry_leg.history == 0 && tl_leg.history == 0 && mcp_leg.history == 0, "read-only command '{id}' added undo entries");
     registry_leg.text
+}
+
+/// The reply's text plus any warning, matching how MCP joins text blocks with a newline.
+fn reply_text(r: &ticad_engine::Reply) -> String {
+    match &r.warning {
+        Some(w) if !(r.text.is_empty() && r.png.is_some()) => format!("{}\n{w}", r.text),
+        Some(w) => w.clone(),
+        None => r.text.clone(),
+    }
 }
 
 /// The seed of the uuid sequence the parity legs use.
@@ -485,6 +484,7 @@ fn open_with(board: &Path, reg: &Arc<Registry>, pre: &[&str]) -> (TempBoardDir, 
     let mut e = Engine::new();
     e.open(&tmp.board).unwrap_or_else(|err| panic!("open {}: {}", tmp.board.display(), err.0));
     e.set_dispatch(reg.clone());
+    e.set_waiver_clock(|| 1_700_000_000_000);
     for line in pre {
         let r = ticad_dsl::exec_line(&mut e, line).unwrap_or_else(|| panic!("pre-line: no command in '{line}'"));
         assert!(!r.reply.is_error, "pre-line '{line}' refused: {}", r.reply.text);
