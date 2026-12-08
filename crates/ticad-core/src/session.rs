@@ -55,6 +55,7 @@ pub struct Session {
     saved_mask_rules: (ticad_model::Nm, ticad_model::Nm),
     saved_rule_severities: std::collections::BTreeMap<String, String>,
     saved_waivers: String,
+    saved_auto_refill: bool,
     /// The rule file text (`custom_rules`) the `.kicad_dru` file was last written with (or read
     /// from): a save writes the rule file when the board's rule text differs from it, so a rule
     /// edit reaches the file the user edits.
@@ -263,6 +264,7 @@ impl Session {
         let saved_mask_rules = (board.rules.min_mask_web, board.rules.mask_to_copper_clearance);
         let saved_rule_severities = board.rules.rule_severities.clone();
         let saved_waivers = board.waivers.clone();
+        let saved_auto_refill = board.auto_refill;
         let saved_rules = board.custom_rules.clone();
         Ok(Session {
             orig_board,
@@ -274,6 +276,7 @@ impl Session {
             saved_mask_rules,
             saved_rule_severities,
             saved_waivers,
+            saved_auto_refill,
             saved_rules,
             board,
             tree,
@@ -334,6 +337,7 @@ impl Session {
             saved_mask_rules: self.saved_mask_rules,
             saved_rule_severities: self.saved_rule_severities.clone(),
             saved_waivers: self.saved_waivers.clone(),
+            saved_auto_refill: self.saved_auto_refill,
             saved_rules: self.saved_rules.clone(),
             scope_depth: 0,
             scope: Vec::new(),
@@ -373,6 +377,7 @@ impl Session {
             saved_mask_rules: (board.rules.min_mask_web, board.rules.mask_to_copper_clearance),
             saved_rule_severities: board.rules.rule_severities.clone(),
             saved_waivers: board.waivers.clone(),
+            saved_auto_refill: board.auto_refill,
             saved_rules: board.custom_rules.clone(),
             net_mark: board.nets.len(),
             board,
@@ -432,7 +437,9 @@ impl Session {
 
     /// The board as a `.kicad_pcb` tree, with every edit so far applied.
     pub fn current_tree(&self) -> Sexpr {
-        crate::save::update_tree(&self.tree, &self.orig_board, &self.board)
+        let snap = self.snapshot();
+        let b = if snap.rev == self.rev { &*snap.board } else { &self.board };
+        crate::save::update_tree(&self.tree, &self.orig_board, b)
     }
 
     /// The parsed `.kicad_pcb` S-expression tree as loaded.
@@ -1144,13 +1151,15 @@ impl Session {
     }
 
     pub fn to_kicad_string(&self) -> String {
-        let t = crate::save::update_tree(&self.tree, &self.orig_board, &self.board);
+        let t = self.current_tree();
         ticad_sexpr::to_kicad_string(&t, ticad_sexpr::FormatMode::Normal)
     }
 
     pub fn save(&mut self, path: Option<&Path>) -> Result<PathBuf, SessionError> {
         let p = path.map(Path::to_owned).or_else(|| self.path.clone()).ok_or_else(|| SessionError("no path".into()))?;
-        let refused = crate::save::unwritable(&self.orig_board, &self.board);
+        let snap = self.snapshot();
+        let save_board = if snap.rev == self.rev { &*snap.board } else { &self.board };
+        let refused = crate::save::unwritable(&self.orig_board, save_board);
         if !refused.is_empty() {
             return Err(SessionError(format!("not saved, the board has changes this save cannot write:\n{}", refused.join("\n"))));
         }
@@ -1168,7 +1177,8 @@ impl Session {
         let mask_now = (self.board.rules.min_mask_web, self.board.rules.mask_to_copper_clearance);
         let sev_now = self.board.rules.rule_severities.clone();
         let waivers_now = self.board.waivers.clone();
-        let (classes_changed, pairs_changed, sizes_changed, tg_changed, dim_changed, mask_changed, sev_changed, waivers_changed) = (
+        let auto_refill_now = self.board.auto_refill;
+        let (classes_changed, pairs_changed, sizes_changed, tg_changed, dim_changed, mask_changed, sev_changed, waivers_changed, auto_refill_changed) = (
             now != self.saved_netclasses,
             pairs_now != self.saved_pairs,
             sizes_now != self.saved_sizes,
@@ -1177,9 +1187,10 @@ impl Session {
             mask_now != self.saved_mask_rules,
             sev_now != self.saved_rule_severities,
             waivers_now != self.saved_waivers,
+            auto_refill_now != self.saved_auto_refill,
         );
         let (sp, dp) = (self.path.as_ref().map(|s| s.with_extension("kicad_pro")), p.with_extension("kicad_pro"));
-        if classes_changed || pairs_changed || sizes_changed || tg_changed || dim_changed || mask_changed || sev_changed || waivers_changed {
+        if classes_changed || pairs_changed || sizes_changed || tg_changed || dim_changed || mask_changed || sev_changed || waivers_changed || auto_refill_changed {
             let base = match sp.as_ref().filter(|s| s.exists()).or(Some(&dp).filter(|d| d.exists())) {
                 Some(src) => {
                     let text = std::fs::read_to_string(src).map_err(|e| SessionError(format!("read {}: {e}", src.display())))?;
@@ -1217,6 +1228,9 @@ impl Session {
                     .collect();
                 doc = netfile::with_drc_exclusions(doc, &excl, &prev_keys).map_err(|e| SessionError(format!("{}: {e}", dp.display())))?;
             }
+            if auto_refill_changed {
+                doc = netfile::with_auto_refill(doc, auto_refill_now).map_err(|e| SessionError(format!("{}: {e}", dp.display())))?;
+            }
             let mut text = serde_json::to_string_pretty(&doc).map_err(|e| SessionError(e.to_string()))?;
             text.push('\n');
             std::fs::write(&dp, text).map_err(|e| SessionError(format!("write {}: {e}", dp.display())))?;
@@ -1244,6 +1258,9 @@ impl Session {
                 }
                 if waivers_changed {
                     self.saved_waivers = waivers_now;
+                }
+                if auto_refill_changed {
+                    self.saved_auto_refill = auto_refill_now;
                 }
             }
         } else if let Some(sp) = sp.filter(|sp| *sp != dp && sp.exists() && !dp.exists()) {

@@ -37,7 +37,7 @@ pub(crate) fn engine_stages(drc: Arc<drc::DrcShared>, zone_hook: zones::ZoneHook
 /// The value a stage published, if it is a `T`.
 pub(crate) fn value<T: Any + Send + Sync>(p: &Part) -> Option<Arc<T>> {
     match p {
-        Part::Stage(_, v) => v.clone().downcast::<T>().ok(),
+        Part::Stage(_, v) | Part::StageWithBoard(_, v, _) => v.clone().downcast::<T>().ok(),
         _ => None,
     }
 }

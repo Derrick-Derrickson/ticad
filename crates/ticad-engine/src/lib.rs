@@ -184,7 +184,7 @@ pub struct Engine {
     // TODO(ARCH_UI_012): move this into the Prefs store (stage 2a) once it exists.
     pub undo_depth: usize,
     gpu: Option<Gpu>,
-    scene: Option<(u64, Arc<GpuScene>)>,
+    scene: Option<(u64, Arc<Board>, Arc<GpuScene>)>,
     pub route: Option<Route>,
     pub tokens: TokenModel,
     pub route_image: RouteImage,
@@ -549,6 +549,11 @@ impl Engine {
     /// failing the save.
     pub fn save(&mut self, path: Option<&Path>) -> R<String> {
         let old_path = self.board_path();
+        if let Some(pipe) = self.s()?.pipeline()
+            && self.board()?.auto_refill
+        {
+            let _ = pipe.wait_stage(ticad_zone::job::KEY, STAGE_WAIT);
+        }
         let p = self.s_mut()?.save(path).map_err(|e| EngineError(e.0))?;
         let saved_text = self.s()?.to_kicad_string();
         let rev = self.s()?.rev();
@@ -3207,10 +3212,15 @@ impl Engine {
         let same_enables = ticad_drc::DrcConfig::from_board(&snap.board).online_equals_batch();
         // The newest cached result, if it is for a revision no newer than `snap`, and the areas
         // changed since it.
+        let auto_refilled_since = |rev: u64| -> bool {
+            snap.stage(ticad_zone::job::KEY)
+                .and_then(|s| s.downcast_ref::<ticad_zone::job::Stale>())
+                .is_some_and(|st| st.filled_at.values().any(|&r| r > rev))
+        };
         let from = match self.drc_shared.last().filter(|p| {
             p.rev <= snap.rev && (p.mode == ticad_drc::DrcMode::Batch || same_enables)
         }) {
-            Some(p) if incremental => self.s()?.dirty_since(p.rev).map(|r| (p, r)),
+            Some(p) if incremental && !auto_refilled_since(p.rev) => self.s()?.dirty_since(p.rev).map(|r| (p, r)),
             _ => None,
         };
         // A GPU copper search is not reused: its note depends on the device.
@@ -3372,14 +3382,23 @@ impl Engine {
     }
 
     fn scene(&mut self) -> R<Arc<GpuScene>> {
-        let rev = self.s()?.rev();
-        if let Some((r, s)) = &self.scene
-            && *r == rev && self.route.is_none() {
-                return Ok(s.clone());
-            }
+        if let Some(pipe) = self.s()?.pipeline()
+            && self.board()?.auto_refill
+        {
+            let _ = pipe.wait_stage(ticad_zone::job::KEY, STAGE_WAIT);
+        }
+        let snap = self.s()?.snapshot();
+        let rev = snap.rev;
+        if let Some((r, b, s)) = &self.scene
+            && *r == rev
+            && Arc::ptr_eq(b, &snap.board)
+            && self.route.is_none()
+        {
+            return Ok(s.clone());
+        }
         let gpu = self.gpu()?;
         // Include the pending route so the model sees what it is drawing.
-        let mut b = self.board()?.clone();
+        let mut b = (*snap.board).clone();
         if let Some(r) = &self.route {
             r.tracks.iter().cloned().for_each(|t| {
                 b.tracks.push(t);
@@ -3390,7 +3409,7 @@ impl Engine {
         }
         let s = Arc::new(gpu.upload(&Scene::build(&b, ticad_model::font::FontDb::system())));
         if self.route.is_none() {
-            self.scene = Some((rev, s.clone()));
+            self.scene = Some((rev, snap.board.clone(), s.clone()));
         }
         Ok(s)
     }

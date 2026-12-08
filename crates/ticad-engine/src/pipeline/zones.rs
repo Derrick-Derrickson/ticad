@@ -221,6 +221,15 @@ fn zone_inputs_unchanged(cached: &Board, current: &Board, zone_uuid: &str) -> bo
     true
 }
 
+fn publish_zones(board: &Board, next: Stale) -> Part {
+    if next.auto_fills.is_empty() {
+        Part::Stage(KEY, Arc::new(next))
+    } else {
+        let eff = Arc::new(apply_auto_fills(board, &next.auto_fills));
+        Part::StageWithBoard(KEY, Arc::new(next), eff)
+    }
+}
+
 impl Stage for ZoneStage {
     fn key(&self) -> StageKey {
         KEY
@@ -236,11 +245,18 @@ impl Stage for ZoneStage {
 
     fn run(&self, ctx: &JobCtx, snap: &Snapshot, dirty: &ChangeSet, previous: Option<&Part>) -> Part {
         let prev = match previous {
-            Some(Part::Stage(_, v)) => v.downcast_ref::<Stale>().cloned().unwrap_or_default(),
+            Some(Part::Stage(_, v) | Part::StageWithBoard(_, v, _)) => v.downcast_ref::<Stale>().cloned().unwrap_or_default(),
             _ => Stale::default(),
         };
         let mut next = ticad_zone::job::update(&snap.board, dirty, &prev);
         if !snap.board.auto_refill {
+            // Auto-refill is off: any previously auto-refilled zones are no longer applied to
+            // `snap.board`, so mark them stale again if they still exist on the board.
+            for uuid in prev.auto_fills.keys() {
+                if snap.board.zones.iter().any(|z| z.uuid == *uuid && z.keepout.is_none() && z.filled) {
+                    next.zones.insert(uuid.clone());
+                }
+            }
             return Part::Stage(KEY, Arc::new(next));
         }
 
@@ -265,7 +281,7 @@ impl Stage for ZoneStage {
 
         let targets = expand_dependent_zones(&snap.board, &next.zones);
         if targets.is_empty() {
-            return Part::Stage(KEY, Arc::new(next));
+            return publish_zones(&snap.board, next);
         }
 
         let mut work_board = apply_auto_fills(&snap.board, &next.auto_fills);
@@ -280,7 +296,7 @@ impl Stage for ZoneStage {
 
         for (_, uuid) in order {
             if ctx.cancelled() {
-                return Part::Stage(KEY, Arc::new(next));
+                return publish_zones(&snap.board, next);
             }
             let cached_fills = {
                 let cache = self.cache.lock().unwrap();
@@ -297,7 +313,7 @@ impl Stage for ZoneStage {
                 let work_arc = Arc::new(work_board.clone());
                 let work_snap = Snapshot::new(snap.rev, work_arc.clone());
                 let Ok(ops) = ticad_zone::job::fill_in(&work_snap, std::slice::from_ref(&uuid), &ctx.tasks()) else {
-                    return Part::Stage(KEY, Arc::new(next));
+                    return publish_zones(&snap.board, next);
                 };
                 let f = ops
                     .into_iter()
@@ -326,6 +342,6 @@ impl Stage for ZoneStage {
             }
         }
 
-        Part::Stage(KEY, Arc::new(next))
+        publish_zones(&snap.board, next)
     }
 }

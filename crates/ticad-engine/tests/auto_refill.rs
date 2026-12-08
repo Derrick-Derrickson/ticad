@@ -106,12 +106,29 @@ fn req_rte_143_only_zones_affected_by_edit_are_refilled() {
     let expected: BTreeSet<String> = ["z-1", "z-2"].into_iter().map(str::to_owned).collect();
     assert_eq!(refilled, expected, "only z-1 and dependent z-2 must be refilled, not z-3");
 
-    // Auto-refill is derived data, not a separate undo step: one undo restores the earlier fill.
+    // Auto-refill is derived data, not a separate undo step: two edits produce two distinct
+    // fills, and each single undo restores the earlier fill without mutating `Session::board`.
+    let snap_1 = e.s().unwrap().snapshot();
+    let fills_1 = snapshot_fills(&snap_1.board);
+    assert_ne!(fills_1, before_fills, "edit 1 must change z-1/z-2 fills");
+    assert_eq!(snapshot_fills(e.board().unwrap()), before_fills, "auto-refill must not mutate committed Session::board");
+
+    add_track(&mut e, Point::new(4_000_000, 14_000_000), Point::new(8_000_000, 14_000_000));
+    assert!(e.stale_zones().unwrap().is_empty());
+    let snap_2 = e.s().unwrap().snapshot();
+    let fills_2 = snapshot_fills(&snap_2.board);
+    assert_ne!(fills_2, fills_1, "edit 2 must change z-1/z-2 fills");
+
     e.undo().unwrap();
     assert!(e.stale_zones().unwrap().is_empty());
-    let snap_after_undo = e.s().unwrap().snapshot();
-    let eff_after_undo = zones::effective_board(&snap_after_undo);
-    assert_eq!(snapshot_fills(&eff_after_undo), before_fills);
+    assert_eq!(e.drc_warning().unwrap(), None);
+    let snap_after_undo1 = e.s().unwrap().snapshot();
+    assert_eq!(snapshot_fills(&snap_after_undo1.board), fills_1, "one undo must restore edit 1 fill");
+
+    e.undo().unwrap();
+    assert!(e.stale_zones().unwrap().is_empty());
+    let snap_after_undo2 = e.s().unwrap().snapshot();
+    assert_eq!(snapshot_fills(&snap_after_undo2.board), before_fills, "second undo must restore initial fill");
 }
 
 #[test]
@@ -132,9 +149,66 @@ fn auto_refill_equals_full_refill() {
     full_e.fill_zones().unwrap();
 
     let auto_snap = auto_e.s().unwrap().snapshot();
-    let auto_board = zones::effective_board(&auto_snap);
     let full_board = full_e.board().unwrap();
-    assert_eq!(snapshot_fills(&auto_board), snapshot_fills(full_board));
+    assert_eq!(snapshot_fills(&auto_snap.board), snapshot_fills(full_board));
+}
+
+#[test]
+fn auto_refill_reaches_drc_save_fab_and_persists_setting() {
+    let (mut auto_e, d_auto) = open_board("consumers-auto", true);
+    let (mut full_e, d_full) = open_board("consumers-full", true);
+    auto_e.fill_zones().unwrap();
+    full_e.fill_zones().unwrap();
+
+    auto_e.setup_set("zones.auto_refill", "true").unwrap();
+
+    let (a, b) = (Point::new(4_000_000, 10_000_000), Point::new(10_000_000, 10_000_000));
+    add_track(&mut auto_e, a, b);
+    add_track(&mut full_e, a, b);
+    full_e.fill_zones().unwrap();
+
+    // DRC / stale_zones / fill_stale_zones are consistent with the snapshot copper.
+    assert!(auto_e.stale_zones().unwrap().is_empty());
+    assert_eq!(auto_e.drc_warning().unwrap(), None);
+    assert_eq!(auto_e.fill_stale_zones().unwrap(), "no zone fill is out of date");
+
+    // Fab export without `refill` writes the auto-refilled copper and emits no stale warning.
+    let fab_auto = d_auto.0.join("fab-auto");
+    let fab_full = d_full.0.join("fab-full");
+    let fab_reply = auto_e.fab_export_with(&fab_auto, false).unwrap();
+    assert!(!fab_reply.contains("out of date"), "unexpected stale warning: {fab_reply}");
+    full_e.fab_export_with(&fab_full, false).unwrap();
+    let read_fcu = |dir: &std::path::Path| -> String {
+        let entry = fs::read_dir(dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .find(|e| e.file_name().to_string_lossy().ends_with("-F_Cu.gbr"))
+            .expect("F.Cu gerber written");
+        fs::read_to_string(entry.path()).unwrap()
+    };
+    assert_eq!(read_fcu(&fab_auto), read_fcu(&fab_full), "Gerber output must match full refill");
+
+    // Save writes the auto-refilled fills to .kicad_pcb and persists zones.auto_refill.
+    auto_e.save(None).unwrap();
+    let mut reloaded = Engine::new();
+    reloaded.open(&d_auto.0.join("board.kicad_pcb")).unwrap();
+    assert_eq!(reloaded.setup_get("zones.auto_refill").unwrap(), "true");
+    assert_eq!(
+        snapshot_fills(reloaded.board().unwrap()),
+        snapshot_fills(full_e.board().unwrap()),
+        "saved board must contain auto-refilled polygons"
+    );
+
+    // Turning auto_refill off after an un-committed auto-refill re-marks affected zones stale.
+    let (mut off_e, _d_off) = open_board("toggle-off", true);
+    off_e.fill_zones().unwrap();
+    off_e.setup_set("zones.auto_refill", "true").unwrap();
+    add_track(&mut off_e, a, b);
+    assert!(off_e.stale_zones().unwrap().is_empty());
+    off_e.setup_set("zones.auto_refill", "false").unwrap();
+    let expected_stale: BTreeSet<String> = ["z-1", "z-2"].into_iter().map(str::to_owned).collect();
+    assert_eq!(off_e.stale_zones().unwrap(), expected_stale);
+    assert!(off_e.drc_warning().unwrap().is_some());
 }
 
 #[test]

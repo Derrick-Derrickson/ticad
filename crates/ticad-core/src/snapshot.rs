@@ -36,6 +36,9 @@ pub enum Part {
     Violations(Arc<Vec<Violation>>),
     /// The result of a pipeline stage (see `pipeline`), stored under the stage's key.
     Stage(&'static str, Arc<dyn Any + Send + Sync>),
+    /// A pipeline stage result together with an updated board (such as auto-refilled zones)
+    /// for the same revision.
+    StageWithBoard(&'static str, Arc<dyn Any + Send + Sync>, Arc<Board>),
 }
 
 /// One revision of the board, as readers see it. Never changes after it is built.
@@ -87,6 +90,12 @@ impl Snapshot {
             Part::Violations(v) => s.violations = Some(Tagged { rev, value: v }),
             Part::Stage(key, v) => {
                 s.stages.insert(key.to_owned(), Tagged { rev, value: v });
+            }
+            Part::StageWithBoard(key, v, b) => {
+                s.stages.insert(key.to_owned(), Tagged { rev, value: v });
+                if rev == self.rev {
+                    s.board = b;
+                }
             }
         }
         s

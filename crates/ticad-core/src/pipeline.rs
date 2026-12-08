@@ -29,6 +29,11 @@ pub trait Stage: Send + Sync {
     fn key(&self) -> StageKey;
     /// Stages whose results this stage reads (they are attached to the snapshot first).
     fn after(&self) -> &[StageKey];
+    /// Optional dependencies: attached before this stage if present in the pipeline, ignored if
+    /// not registered.
+    fn after_if_present(&self) -> &[StageKey] {
+        &[]
+    }
     /// Job class used when scheduling this stage. Defaults to [`JobClass::Pipeline`], so stages
     /// that synchronous queries wait on (`index`, `conn`) run ahead of background work; heavy
     /// stages that nothing waits on synchronously (such as online DRC) override this to
@@ -138,6 +143,13 @@ impl Pipeline {
                             s.key()
                         )));
                     }
+                }
+            }
+            for a in s.after_if_present() {
+                if let Some(&j) = by_key.get(a)
+                    && !d.contains(&j)
+                {
+                    d.push(j);
                 }
             }
             raw_deps.push(d);
