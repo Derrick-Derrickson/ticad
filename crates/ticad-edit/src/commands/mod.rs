@@ -35,6 +35,7 @@ pub mod group;
 pub mod layer_content;
 pub mod layers;
 pub mod lock;
+pub mod markers;
 pub mod paste;
 pub mod pattern;
 pub mod plane;
@@ -155,6 +156,7 @@ pub(crate) fn build_registry_with_macro(
     check::register(&mut reg).expect("check command family");
     check_config::register(&mut reg).expect("check config command family");
     waiver::register(&mut reg).expect("waiver command family");
+    markers::register(&mut reg).expect("markers command family");
     route::register(&mut reg).expect("route command family");
     route_drag::register(&mut reg).expect("route drag command");
     route_optimise::register(&mut reg).expect("route optimise command");

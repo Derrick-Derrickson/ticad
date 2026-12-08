@@ -198,6 +198,15 @@ const CASES: &[Case] = &[
         ],
         line: Some("check.waive_rule clearance accepted"),
     },
+    Case {
+        id: "check.clear_markers",
+        pre: &[
+            "object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={NP}\"",
+            "object.add track \"Start=10mm 10.30mm End=15mm 10.30mm Width=0.25mm Layer=F.Cu\"",
+            "check.waive 0 accepted",
+        ],
+        line: Some("check.clear_markers remove_waivers"),
+    },
 ];
 
 /// Commands the sweep does not run, each with the reason. A command is either swept or listed here.

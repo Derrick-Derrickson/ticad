@@ -102,14 +102,38 @@ impl DrcOut {
 }
 
 /// State shared by the stage and the foreground check: the cache of the newest foreground check
-/// (what an incremental check starts from), and the rules epoch.
+/// (what an incremental check starts from), the rules epoch, and the derived marker store.
 #[derive(Default)]
 pub(crate) struct DrcShared {
     epoch: AtomicU64,
     last: Mutex<Option<Arc<DrcOut>>>,
+    markers: Mutex<crate::markers::MarkerStore>,
 }
 
 impl DrcShared {
+    /// Update the marker store for a DRC run and return the new snapshot-ready store.
+    pub(crate) fn update_markers(
+        &self,
+        region: Option<Rect>,
+        covered_checks: Option<&[&'static str]>,
+        new_markers: Vec<crate::markers::Marker>,
+    ) -> Arc<crate::markers::MarkerStore> {
+        let mut store = self.markers.lock().unwrap();
+        store.replace_run(region, covered_checks, new_markers);
+        Arc::new(store.clone())
+    }
+
+    /// Clear all markers in the store and return the empty snapshot-ready store.
+    pub(crate) fn clear_markers(&self) -> Arc<crate::markers::MarkerStore> {
+        let mut store = self.markers.lock().unwrap();
+        store.clear();
+        Arc::new(store.clone())
+    }
+
+    /// Return a clone of the current marker store.
+    pub(crate) fn markers(&self) -> Arc<crate::markers::MarkerStore> {
+        Arc::new(self.markers.lock().unwrap().clone())
+    }
     /// The rules changed: forget the cached result, and let runs that started before this call
     /// know they are stale (their results carry the old epoch and are never reused).
     pub(crate) fn invalidate(&self) {
