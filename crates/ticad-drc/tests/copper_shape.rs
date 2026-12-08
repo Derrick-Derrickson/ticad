@@ -315,6 +315,8 @@ fn board_setup_min_connection_and_min_sliver_work_without_custom_rules() {
         .filter(|v| v.kind == "connection_width")
         .collect();
     assert_eq!(conn_hits.len(), 1, "expected min_connection from .kicad_pro to flag neck, got: {conn_hits:?}");
+    let actual = conn_hits[0].actual.expect("measured actual width");
+    assert!((actual - 150_000).abs() <= 5_000, "expected measured neck ~150_000 nm, got {actual}");
 
     std::sync::Arc::make_mut(&mut b.rules).min_sliver = 200_000;
     let sliver_hits: Vec<Violation> = run_drc(&b)
@@ -327,4 +329,47 @@ fn board_setup_min_connection_and_min_sliver_work_without_custom_rules() {
     );
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn track_pad_overlap_and_exact_min_neck_not_flagged() {
+    // 1) A 0.1mm track ending 0.025mm inside a pad (chord ~0.0866mm) must not be flagged under
+    //    connection_width (min_connection = 0.0969mm), matching KiCad's zone-neck semantics.
+    // 2) A zone neck at the exact minimum width (0.300mm) must not be flagged due to tessellation.
+    let src = r#"(kicad_pcb (version 20241229) (generator "pcbnew")
+  (general (thickness 1.6))
+  (layers
+    (0 "F.Cu" signal)
+    (31 "B.Cu" signal)
+    (44 "Edge.Cuts" user)
+  )
+  (setup (pad_to_mask_clearance 0))
+  (net 0 "")
+  (net 1 "SIG")
+  (net 2 "PWR")
+  (gr_rect (start -10 -10) (end 20 20) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts") (uuid "00000000-0000-0000-0000-000000000099"))
+
+  (footprint "R_0402" (layer "F.Cu") (at 10.295 5)
+    (pad "1" smd roundrect (at 0 0) (size 0.59 0.64) (roundrect_rratio 0.25) (layers "F.Cu") (net 1 "SIG") (uuid "00000000-0000-0000-0000-000000000601"))
+  )
+  (segment (start 9.0 5.0) (end 9.975 5.0) (width 0.1) (layer "F.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000602"))
+
+  (zone (net 2) (net_name "PWR") (layer "F.Cu") (uuid "00000000-0000-0000-0000-000000000603")
+    (min_thickness 0.05)
+    (fill yes (thermal_gap 0.2) (thermal_bridge_width 0.3))
+    (polygon (pts (xy 0 0) (xy 5 0) (xy 5 2) (xy 0 2)))
+    (filled_polygon (layer "F.Cu") (pts
+      (xy 0 0) (xy 2 0) (xy 2 0.85) (xy 3 0.85) (xy 3 0)
+      (xy 5 0) (xy 5 2) (xy 3 2) (xy 3 1.15) (xy 2 1.15) (xy 2 2) (xy 0 2)
+    ))
+  )
+)
+"#;
+    let mut b = board_from_sexpr(src);
+    std::sync::Arc::make_mut(&mut b.rules).min_connection = 300_000;
+    let hits: Vec<Violation> = run_drc(&b)
+        .into_iter()
+        .filter(|v| v.kind == "connection_width")
+        .collect();
+    assert!(hits.is_empty(), "expected no connection_width false positives, got: {hits:?}");
 }

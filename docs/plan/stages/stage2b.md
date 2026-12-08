@@ -1658,9 +1658,17 @@ MCP) gives three identical boards with 0 DRC errors.
 - Review focus: per-net work fans out deterministically; the measured time on the reference scale
   board is stated in the review.
 - Note: `connection_width` reads `rules.min_connection` from `.kicad_pro` into `b.rules.min_connection`
-  (and also accepts `.kicad_dru` `connection_width` rules). `copper_sliver` is not a KiCad `.kicad_dru`
-  constraint keyword (KiCad's `DRCE_COPPER_SLIVER` is an internal DRC provider without a `.kicad_dru`
-  keyword); in ticad it is configured via `b.rules.min_sliver` or a `copper_sliver` custom rule.
+  (and also accepts `.kicad_dru` `connection_width` rules). It checks `(net, layer)` copper containing
+  zone fills and flags necks narrower than `min_w - DRC_EPSILON`, reporting the measured width.
+  Recorded gaps: (1) interior plane necks between vias/holes that merge holes without splitting the
+  outer island (such as `vme-wren` via pairs and `multichannel_mixer` `B.Cu` plane necks) are not yet
+  detected; (2) `copper_sliver` is not a KiCad `.kicad_dru` constraint keyword (KiCad's
+  `DRCE_COPPER_SLIVER` is an internal DRC provider without a `.kicad_dru` keyword), and
+  `b.rules.min_sliver` is an internal `Rules` field (default `0`, not yet read from `.kicad_pro` or
+  persisted), so `copper_sliver` runs only with a `copper_sliver` custom rule or when
+  `b.rules.min_sliver` is set programmatically. Reference scale board (`jetson-agx-thor-baseboard`)
+  release timing: total DRC `929 ms` with `min_connection` active (~`0.7 s` `connection_width`,
+  `1.7 s` `copper_sliver` at `0.1 mm`).
 
 #### T2.506 Track angle, segment length and off-centre via entry [S]
 - Requirements: REQ_RUL_060, REQ_RUL_061, REQ_RUL_062

@@ -134,7 +134,8 @@ fn run_net_copper_shape(ctx: &Ctx<'_>, mode: ShapeCheckKind) -> Result<Vec<Viola
                 continue;
             }
             if matches!(mode, ShapeCheckKind::ConnectionWidth)
-                && layer_is_isolated_convex_items(ctx.index, &layer_idxs)
+                && (!layer_idxs.iter().any(|&i| ctx.index.items[i].fill.is_some())
+                    || layer_is_isolated_convex_items(ctx.index, &layer_idxs))
             {
                 continue;
             }
@@ -398,7 +399,11 @@ fn check_connection_width(
             let (pa, pb) = closest_pair_between(&inside[0].0, &inside[1..]);
             let pos = Point::new(((pa.x + pb.x) / 2.0).round() as i64, ((pa.y + pb.y) / 2.0).round() as i64);
             let d_edge = min_dist_to_island(P::from(pos), orig);
-            let actual = ((2.0 * d_edge).round() as Nm).min(min_w - 1).max(0);
+            let actual_f = 2.0 * d_edge;
+            if actual_f >= min_w as f64 - DRC_EPSILON {
+                continue;
+            }
+            let actual = (actual_f.round() as Nm).max(0);
             let items = items_near_point(index, layer_idxs, pos);
             out.push(
                 Violation::new(
