@@ -38,7 +38,12 @@ fn test_board() -> Board {
     ticad_model::read::from_sexpr(&sx).expect("from_sexpr")
 }
 
-fn run_gerber(board: &Board, name: &str, x2: Option<bool>, net_attrs: Option<bool>) -> BTreeMap<String, String> {
+fn run_gerber(
+    board: &Board,
+    name: &str,
+    x2: Option<bool>,
+    net_attrs: Option<bool>,
+) -> BTreeMap<String, String> {
     let reg = Registry::with_defaults();
     let snap = Snapshot::new(Arc::new(board.clone()), name.to_string());
     let mut settings = Settings::new();
@@ -67,7 +72,10 @@ fn req_out_002_gerber_written_with_and_without_x2_file_and_aperture_attributes()
 
     let default_files = run_gerber(&board, "board", None, None);
     let x2_on_files = run_gerber(&board, "board", Some(true), Some(false));
-    assert_eq!(default_files, x2_on_files, "default must equal x2=true, net_attributes=false");
+    assert_eq!(
+        default_files, x2_on_files,
+        "default must equal x2=true, net_attributes=false"
+    );
 
     let x2_off_files = run_gerber(&board, "board", Some(false), Some(false));
     assert_eq!(
@@ -76,10 +84,22 @@ fn req_out_002_gerber_written_with_and_without_x2_file_and_aperture_attributes()
     );
 
     for (name, content) in &x2_on_files {
-        assert!(content.contains("%TF.GenerationSoftware,ticad,ticad,"), "{name}: missing %TF.GenerationSoftware");
-        assert!(content.contains("%TF.FileFunction,"), "{name}: missing %TF.FileFunction");
-        assert!(content.contains("%TF.FilePolarity,"), "{name}: missing %TF.FilePolarity");
-        assert!(content.contains("%TF.ProjectId,board,"), "{name}: missing %TF.ProjectId");
+        assert!(
+            content.contains("%TF.GenerationSoftware,ticad,ticad,"),
+            "{name}: missing %TF.GenerationSoftware"
+        );
+        assert!(
+            content.contains("%TF.FileFunction,"),
+            "{name}: missing %TF.FileFunction"
+        );
+        assert!(
+            content.contains("%TF.FilePolarity,"),
+            "{name}: missing %TF.FilePolarity"
+        );
+        assert!(
+            content.contains("%TF.ProjectId,board,"),
+            "{name}: missing %TF.ProjectId"
+        );
     }
     assert!(
         x2_on_files["board-F_Cu.gbr"].contains("%TA.AperFunction,TestPad*%"),
@@ -91,16 +111,40 @@ fn req_out_002_gerber_written_with_and_without_x2_file_and_aperture_attributes()
     );
 
     for (name, content) in &x2_off_files {
-        assert!(!content.contains("%TF"), "{name}: x2=false must not contain %TF");
-        assert!(!content.contains("%TA"), "{name}: x2=false must not contain %TA");
-        assert!(!content.contains("%TD"), "{name}: x2=false must not contain %TD");
-        assert!(!content.contains("%TO"), "{name}: x2=false, net_attributes=false must not contain %TO");
+        assert!(
+            !content.contains("%TF"),
+            "{name}: x2=false must not contain %TF"
+        );
+        assert!(
+            !content.contains("%TA"),
+            "{name}: x2=false must not contain %TA"
+        );
+        assert!(
+            !content.contains("%TD"),
+            "{name}: x2=false must not contain %TD"
+        );
+        assert!(
+            !content.contains("%TO"),
+            "{name}: x2=false, net_attributes=false must not contain %TO"
+        );
         assert!(content.contains("%FSLAX46Y46*%"), "{name}: missing format");
         assert!(content.contains("%MOMM*%"), "{name}: missing units");
-        assert!(content.contains("G04 TF.GenerationSoftware,ticad,ticad,"), "{name}: missing G04 TF.GenerationSoftware comment");
-        assert!(content.contains("G04 TF.FileFunction,"), "{name}: missing G04 TF.FileFunction comment");
-        assert!(content.contains("G04 TF.FilePolarity,"), "{name}: missing G04 TF.FilePolarity comment");
-        assert!(content.contains("G04 TF.ProjectId,board,"), "{name}: missing G04 TF.ProjectId comment");
+        assert!(
+            content.contains("G04 TF.GenerationSoftware,ticad,ticad,"),
+            "{name}: missing G04 TF.GenerationSoftware comment"
+        );
+        assert!(
+            content.contains("G04 TF.FileFunction,"),
+            "{name}: missing G04 TF.FileFunction comment"
+        );
+        assert!(
+            content.contains("G04 TF.FilePolarity,"),
+            "{name}: missing G04 TF.FilePolarity comment"
+        );
+        assert!(
+            content.contains("G04 TF.ProjectId,board,"),
+            "{name}: missing G04 TF.ProjectId comment"
+        );
     }
     assert!(
         x2_off_files["board-F_Cu.gbr"].contains("G04 TA.AperFunction,TestPad*"),
@@ -123,9 +167,18 @@ fn req_out_003_copper_layers_with_and_without_net_pin_and_component_attributes()
 
     let without = run_gerber(&board, "board", Some(true), Some(false));
     for (name, content) in &without {
-        assert!(!content.contains("%TO.N,"), "{name}: net_attributes=false must not emit %TO.N");
-        assert!(!content.contains("%TO.C,"), "{name}: net_attributes=false must not emit %TO.C");
-        assert!(!content.contains("%TO.P,"), "{name}: net_attributes=false must not emit %TO.P");
+        assert!(
+            !content.contains("%TO.N,"),
+            "{name}: net_attributes=false must not emit %TO.N"
+        );
+        assert!(
+            !content.contains("%TO.C,"),
+            "{name}: net_attributes=false must not emit %TO.C"
+        );
+        assert!(
+            !content.contains("%TO.P,"),
+            "{name}: net_attributes=false must not emit %TO.P"
+        );
     }
 
     let with = run_gerber(&board, "board", Some(true), Some(true));
@@ -133,7 +186,10 @@ fn req_out_003_copper_layers_with_and_without_net_pin_and_component_attributes()
     let b_cu = &with["board-B_Cu.gbr"];
 
     // Net, component, and pin attributes on F_Cu.
-    assert!(f_cu.contains("%TO.N,SIG_A*%"), "F_Cu missing net SIG_A: {f_cu}");
+    assert!(
+        f_cu.contains("%TO.N,SIG_A*%"),
+        "F_Cu missing net SIG_A: {f_cu}"
+    );
     assert!(
         f_cu.contains("%TO.N,VCC\\u002C3V3\\u002A1\\u0025\\u005C2*%"),
         "F_Cu missing escaped net name: {f_cu}"
@@ -146,26 +202,87 @@ fn req_out_003_copper_layers_with_and_without_net_pin_and_component_attributes()
     assert!(f_cu.contains("%TD.P*%"), "F_Cu missing %TD.P*%");
 
     // Zone on B_Cu carries net attribute.
-    assert!(b_cu.contains("%TO.N,SIG_A*%"), "B_Cu zone missing net SIG_A");
+    assert!(
+        b_cu.contains("%TO.N,SIG_A*%"),
+        "B_Cu zone missing net SIG_A"
+    );
 
     // Non-copper layers must not emit net/pin/component attributes.
     for stem in ["F_Mask", "F_Silkscreen", "Edge_Cuts"] {
         let content = &with[&format!("board-{stem}.gbr")];
-        assert!(!content.contains("%TO.N,"), "{stem}: non-copper must not emit %TO.N");
-        assert!(!content.contains("%TO.C,"), "{stem}: non-copper must not emit %TO.C");
-        assert!(!content.contains("%TO.P,"), "{stem}: non-copper must not emit %TO.P");
+        assert!(
+            !content.contains("%TO.N,"),
+            "{stem}: non-copper must not emit %TO.N"
+        );
+        assert!(
+            !content.contains("%TO.C,"),
+            "{stem}: non-copper must not emit %TO.C"
+        );
+        assert!(
+            !content.contains("%TO.P,"),
+            "{stem}: non-copper must not emit %TO.P"
+        );
+    }
+
+    // With x2=false and net_attributes=true, copper layers emit G04 comments instead of %TO/%TD.
+    let comments_only = run_gerber(&board, "board", Some(false), Some(true));
+    for (name, content) in &comments_only {
+        assert!(
+            !content.contains("%TO"),
+            "{name}: x2=false must not emit %TO"
+        );
+        assert!(
+            !content.contains("%TD"),
+            "{name}: x2=false must not emit %TD"
+        );
+    }
+    let f_cu_c = &comments_only["board-F_Cu.gbr"];
+    let b_cu_c = &comments_only["board-B_Cu.gbr"];
+    assert!(
+        f_cu_c.contains("G04 TO.N,SIG_A*"),
+        "F_Cu missing G04 net SIG_A"
+    );
+    assert!(
+        f_cu_c.contains("G04 TO.N,VCC\\u002C3V3\\u002A1\\u0025\\u005C2*"),
+        "F_Cu missing escaped G04 net name"
+    );
+    assert!(
+        f_cu_c.contains("G04 TO.C,R1*"),
+        "F_Cu missing G04 component R1"
+    );
+    assert!(
+        f_cu_c.contains("G04 TO.P,R1,1,IN*"),
+        "F_Cu missing G04 pin R1,1,IN"
+    );
+    assert!(
+        f_cu_c.contains("G04 TO.P,R1,2*"),
+        "F_Cu missing G04 pin R1,2"
+    );
+    assert!(
+        b_cu_c.contains("G04 TO.N,SIG_A*"),
+        "B_Cu zone missing G04 net SIG_A"
+    );
+    for stem in ["F_Mask", "F_Silkscreen", "Edge_Cuts"] {
+        let content = &comments_only[&format!("board-{stem}.gbr")];
+        assert!(
+            !content.contains("G04 TO.N,"),
+            "{stem}: non-copper must not emit G04 TO.N"
+        );
+        assert!(
+            !content.contains("G04 TO.C,"),
+            "{stem}: non-copper must not emit G04 TO.C"
+        );
+        assert!(
+            !content.contains("G04 TO.P,"),
+            "{stem}: non-copper must not emit G04 TO.P"
+        );
     }
 }
 
 #[test]
 fn image_identical_in_all_four_combinations() {
     let board = test_board();
-    let combos = [
-        (true, false),
-        (true, true),
-        (false, false),
-        (false, true),
-    ];
+    let combos = [(true, false), (true, true), (false, false), (false, true)];
     let outputs: Vec<BTreeMap<String, String>> = combos
         .iter()
         .map(|&(x2, net)| run_gerber(&board, "board", Some(x2), Some(net)))

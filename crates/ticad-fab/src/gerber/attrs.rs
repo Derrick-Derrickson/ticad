@@ -96,13 +96,14 @@ pub(crate) fn write_aper_function_end(out: &mut String, x2: bool) {
     }
 }
 
-/// Write `%TO` object attributes before drawing an item.
-pub(crate) fn write_object_attrs_start(out: &mut String, attrs: &ObjectAttrs) {
+/// Write `%TO` object attributes before drawing an item, or `G04 TO.*` comments when `x2` is false.
+pub(crate) fn write_object_attrs_start(out: &mut String, x2: bool, attrs: &ObjectAttrs) {
+    let (prefix, suffix) = if x2 { ("%TO", "*%") } else { ("G04 TO", "*") };
     if let Some(net) = &attrs.net {
-        let _ = writeln!(out, "%TO.N,{}*%", escape_attr_value(net));
+        let _ = writeln!(out, "{prefix}.N,{}{suffix}", escape_attr_value(net));
     }
     if let Some(comp) = &attrs.component {
-        let _ = writeln!(out, "%TO.C,{}*%", escape_attr_value(comp));
+        let _ = writeln!(out, "{prefix}.C,{}{suffix}", escape_attr_value(comp));
     }
     if let Some(pin) = &attrs.pin {
         let refdes = escape_attr_value(&pin.refdes);
@@ -110,17 +111,20 @@ pub(crate) fn write_object_attrs_start(out: &mut String, attrs: &ObjectAttrs) {
         if let Some(func) = &pin.function {
             let _ = writeln!(
                 out,
-                "%TO.P,{refdes},{number},{}*%",
+                "{prefix}.P,{refdes},{number},{}{suffix}",
                 escape_attr_value(func)
             );
         } else {
-            let _ = writeln!(out, "%TO.P,{refdes},{number}*%");
+            let _ = writeln!(out, "{prefix}.P,{refdes},{number}{suffix}");
         }
     }
 }
 
-/// Clear `%TO` object attributes after drawing an item.
-pub(crate) fn write_object_attrs_end(out: &mut String, attrs: &ObjectAttrs) {
+/// Clear `%TO` object attributes after drawing an item when `x2` is enabled.
+pub(crate) fn write_object_attrs_end(out: &mut String, x2: bool, attrs: &ObjectAttrs) {
+    if !x2 {
+        return;
+    }
     if attrs.net.is_some() {
         out.push_str("%TD.N*%\n");
     }

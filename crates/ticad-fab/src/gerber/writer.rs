@@ -79,11 +79,11 @@ fn emit(
             return;
         }
         Op::ObjectAttrsStart(attrs) => {
-            write_object_attrs_start(s, attrs);
+            write_object_attrs_start(s, x2, attrs);
             return;
         }
         Op::ObjectAttrsEnd(attrs) => {
-            write_object_attrs_end(s, attrs);
+            write_object_attrs_end(s, x2, attrs);
             return;
         }
         _ => {}
@@ -627,7 +627,6 @@ pub(crate) fn layers_gerber(b: &Board, work: &[Work], layers: &[LayerId], name: 
 }
 
 /// [`layers_gerber`] using a precomputed [`ticad_conn::Connectivity`] and default settings.
-#[allow(dead_code)]
 pub(crate) fn layers_gerber_with_conn(
     b: &Board,
     work: &[Work],
