@@ -15,6 +15,7 @@ pub mod fence;
 pub mod finish;
 pub mod layer_change;
 pub mod limits_net;
+pub mod limits_region;
 pub mod line;
 pub mod loops;
 pub mod microvia;

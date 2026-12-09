@@ -17,6 +17,14 @@ fn base_board() -> Board {
             function: None,
         });
     }
+    for id in [LayerId::F_MASK, LayerId::B_MASK, LayerId::F_PASTE, LayerId::B_PASTE] {
+        b.layers.push(LayerDef {
+            id,
+            kind: "user".into(),
+            user_name: None,
+            function: None,
+        });
+    }
     b.layers.push(LayerDef {
         id: LayerId::EDGE_CUTS,
         kind: "user".into(),
@@ -59,7 +67,12 @@ fn make_smd_pad(num: &str, pos: Point, net: NetId, dia_nm: Nm) -> Pad {
         angle: 0.0,
         size: (dia_nm, dia_nm),
         drill: None,
-        layers: LayerSet::single(LayerId::F_CU),
+        layers: {
+            let mut s = LayerSet::single(LayerId::F_CU);
+            s.insert(LayerId::F_MASK);
+            s.insert(LayerId::F_PASTE);
+            s
+        },
         net,
         clearance: None,
         mask_margin: None,
