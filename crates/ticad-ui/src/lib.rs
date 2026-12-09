@@ -7,6 +7,7 @@ pub mod app;
 pub mod canvas;
 pub mod i18n;
 pub mod icons;
+pub mod input;
 pub mod latency;
 mod live;
 pub use live::Live;
