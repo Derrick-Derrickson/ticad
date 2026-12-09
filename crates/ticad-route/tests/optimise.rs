@@ -43,6 +43,18 @@ fn via(pos: Point, net: NetId, uuid: &str) -> Via {
     }
 }
 
+fn smd_layers(cu: LayerId) -> LayerSet {
+    let mut s = LayerSet::single(cu);
+    if cu == LayerId::F_CU {
+        s.insert(LayerId::F_MASK);
+        s.insert(LayerId::F_PASTE);
+    } else if cu == LayerId::B_CU {
+        s.insert(LayerId::B_MASK);
+        s.insert(LayerId::B_PASTE);
+    }
+    s
+}
+
 fn smd_pad(number: &str, pos: Point, net: NetId, layer: LayerId, uuid: &str) -> Pad {
     Pad {
         number: number.to_string(),
@@ -52,7 +64,7 @@ fn smd_pad(number: &str, pos: Point, net: NetId, layer: LayerId, uuid: &str) -> 
         angle: 0.0,
         size: (800_000, 800_000),
         drill: None,
-        layers: LayerSet::single(layer),
+        layers: smd_layers(layer),
         net,
         clearance: None,
         mask_margin: None,
@@ -108,6 +120,10 @@ fn base_board() -> Board {
     b.layers = vec![
         LayerDef { id: LayerId::F_CU, kind: "signal".into(), user_name: None, function: None },
         LayerDef { id: LayerId::B_CU, kind: "signal".into(), user_name: None, function: None },
+        LayerDef { id: LayerId::F_MASK, kind: "user".into(), user_name: None, function: None },
+        LayerDef { id: LayerId::B_MASK, kind: "user".into(), user_name: None, function: None },
+        LayerDef { id: LayerId::F_PASTE, kind: "user".into(), user_name: None, function: None },
+        LayerDef { id: LayerId::B_PASTE, kind: "user".into(), user_name: None, function: None },
         LayerDef { id: LayerId::EDGE_CUTS, kind: "user".into(), user_name: None, function: None },
     ];
     b.nets = Arc::new(vec![

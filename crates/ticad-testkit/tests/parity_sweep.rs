@@ -98,6 +98,8 @@ const CASES: &[Case] = &[
     Case { id: "text.show", pre: &["text.hide U1 reference"], line: Some("text.show U1 reference") },
     Case { id: "text.hide", pre: &[], line: Some("text.hide U1 value") },
     Case { id: "text.reset", pre: &["text.move U1 reference +2,-3"], line: Some("text.reset U1 reference") },
+    Case { id: "via.stitch_edit", pre: &["via.stitch board GND 2.5mm"], line: Some("via.stitch_edit stitch_GND_1 pitch=3.0mm") },
+    Case { id: "via.stitch_remove", pre: &["via.stitch board GND 2.5mm"], line: Some("via.stitch_remove stitch_GND_1") },
     Case { id: "text.assembly", pre: &[], line: Some("text.assembly U1") },
     Case { id: "route.auto", pre: &["route.begin {P0} layer=F.Cu width=0.25"], line: Some("route.auto {P1}") },
     Case { id: "route.commit", pre: &["route.begin {P0} layer=F.Cu width=0.25", "route.auto {P1}"], line: None },
@@ -209,6 +211,16 @@ const CASES: &[Case] = &[
             "check.waive 0 accepted",
         ],
         line: Some("check.clear_markers remove_waivers"),
+    },
+    Case {
+        id: "check.export_findings",
+        pre: &[],
+        line: Some("check.export_findings {DIR}/findings.json"),
+    },
+    Case {
+        id: "check.import_findings",
+        pre: &["check.export_findings {DIR}/findings.json"],
+        line: Some("check.import_findings {DIR}/findings.json"),
     },
 ];
 

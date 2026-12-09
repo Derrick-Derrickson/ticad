@@ -16,7 +16,9 @@ impl Drop for TempBoard {
 }
 
 fn make_board() -> TempBoard {
-    let dir = std::env::temp_dir().join(format!("ticad_route_mode_{}", std::process::id()));
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("ticad_route_mode_{}_{seq}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let p = dir.join("board.kicad_pcb");
@@ -108,4 +110,88 @@ fn route_mode_and_next_mode_cycle_and_keep_pending_segments() {
     assert!(p_mode.contains("stop"), "{p_mode}");
     let p_next = ticad_testkit::parity_reply(&board_path, "route.next_mode", Params::new());
     assert!(p_next.contains("stop"), "{p_next}");
+}
+
+#[test]
+fn route_toggle_posture_switches_active_route_and_parity() {
+    let dir = make_board();
+    let board_path = dir.0.join("board.kicad_pcb");
+    let reg: Registry = registry();
+    let mut eng = Engine::new();
+    eng.open(&board_path).unwrap();
+
+    let spec = reg.get("route.toggle_posture").expect("route.toggle_posture registered");
+    assert!(!spec.bindings.is_empty(), "route.toggle_posture must have a shortcut binding");
+    let _ = KeySequence::parse(&spec.bindings[0]).expect("valid shortcut sequence");
+
+    eng.set_dispatch(Arc::new(reg));
+
+    // Without an active route, toggling is a no-op that preserves Auto inference.
+    let rep_idle = eng.invoke("route.toggle_posture", Params::new());
+    assert!(!rep_idle.is_error, "{}", rep_idle.text);
+    assert!(rep_idle.text.contains("auto"), "{}", rep_idle.text);
+    assert_eq!(eng.route_settings.posture, ticad_engine::Posture::Auto);
+
+    let r = eng.invoke("route.begin", Params::new().text("from", "U1.1"));
+    assert!(!r.is_error, "{}", r.text);
+
+    // Default effective posture is diagonal-first; toggling switches to straight-first.
+    let rep1 = eng.invoke("route.toggle_posture", Params::new());
+    assert!(!rep1.is_error, "{}", rep1.text);
+    assert!(rep1.text.contains("straight_first"), "{}", rep1.text);
+    assert_eq!(
+        eng.route.as_ref().unwrap().effective_posture(),
+        ticad_engine::Posture::StraightFirst
+    );
+
+    // Toggling again switches back to diagonal-first.
+    let rep2 = eng.invoke("route.toggle_posture", Params::new());
+    assert!(!rep2.is_error, "{}", rep2.text);
+    assert!(rep2.text.contains("diagonal_first"), "{}", rep2.text);
+    assert_eq!(
+        eng.route.as_ref().unwrap().effective_posture(),
+        ticad_engine::Posture::DiagonalFirst
+    );
+
+    // Parity across registry, tl, and MCP (no active route: reports current posture without mutating).
+    let p = ticad_testkit::parity_reply(&board_path, "route.toggle_posture", Params::new());
+    assert!(p.contains("auto"), "{p}");
+}
+
+#[test]
+fn route_toggle_posture_clears_after_route_to() {
+    let dir = make_board();
+    let board_path = dir.0.join("board.kicad_pcb");
+    let reg: Registry = registry();
+    let mut eng = Engine::new();
+    eng.open(&board_path).unwrap();
+    eng.set_dispatch(Arc::new(reg));
+
+    let r = eng.invoke("route.begin", Params::new().text("from", "U1.1"));
+    assert!(!r.is_error, "{}", r.text);
+
+    let rep = eng.invoke("route.toggle_posture", Params::new());
+    assert!(!rep.is_error, "{}", rep.text);
+    assert!(eng.route.as_ref().unwrap().has_manual_posture());
+    assert_eq!(
+        eng.route.as_ref().unwrap().effective_posture(),
+        ticad_engine::Posture::StraightFirst
+    );
+
+    let r_to = eng.invoke(
+        "route.to",
+        Params::new()
+            .with("x", Value::Length(0))
+            .with("y", Value::Length(3_000_000)),
+    );
+    assert!(!r_to.is_error, "{}", r_to.text);
+
+    let route = eng.route.as_mut().unwrap();
+    assert!(!route.has_manual_posture(), "manual posture toggle must clear after route.to fixed point");
+    assert_eq!(route.effective_posture(), ticad_engine::Posture::DiagonalFirst);
+
+    // Confirm Auto inference is active from the new fixed point.
+    route.record_cursor(ticad_model::Point::new(2_000_000, 3_000_000));
+    route.record_cursor(ticad_model::Point::new(5_000_000, 3_000_000));
+    assert_eq!(route.effective_posture(), ticad_engine::Posture::StraightFirst);
 }

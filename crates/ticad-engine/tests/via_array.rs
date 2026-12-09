@@ -77,7 +77,12 @@ fn add_pad_footprint(e: &mut Engine, reference: &str, pos: Point, net_name: &str
         size: (mm_f64(2.0), mm_f64(2.0)),
         shape: PadShape::Rect,
         drill: None,
-        layers: LayerSet::single(LayerId::F_CU),
+        layers: {
+            let mut s = LayerSet::single(LayerId::F_CU);
+            s.insert(LayerId::F_MASK);
+            s.insert(LayerId::F_PASTE);
+            s
+        },
         net: NetId::NONE,
         clearance: None,
         mask_margin: None,

@@ -330,10 +330,7 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
             let i = b.tracks.by_uuid(&uuid).ok_or_else(|| OpError(format!("no track {uuid}")))?;
             let group = detach_membership(b, &uuid);
             let t = b.tracks.remove(i).expect("indexed track is live");
-            Ok(match group {
-                None => Op::AddTrack(t),
-                Some(gs) => Op::Insert { item: Item::Track(t), parent: None, after: None, skip_unnamed: 0, slot: Some(i.0), group: Some(gs) },
-            })
+            Ok(Op::Insert { item: Item::Track(t), parent: None, after: None, skip_unnamed: 0, slot: Some(i.0), group })
         }
         Op::AddVia(mut v) => {
             if v.uuid.is_empty() {
@@ -347,10 +344,7 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
             let i = b.vias.by_uuid(&uuid).ok_or_else(|| OpError(format!("no via {uuid}")))?;
             let group = detach_membership(b, &uuid);
             let v = b.vias.remove(i).expect("indexed via is live");
-            Ok(match group {
-                None => Op::AddVia(v),
-                Some(gs) => Op::Insert { item: Item::Via(v), parent: None, after: None, skip_unnamed: 0, slot: Some(i.0), group: Some(gs) },
-            })
+            Ok(Op::Insert { item: Item::Via(v), parent: None, after: None, skip_unnamed: 0, slot: Some(i.0), group })
         }
         Op::FlipFootprint { reference, axis } => {
             let id = b.footprints.by_key(&reference).ok_or_else(|| OpError(format!("no footprint {reference}")))?;

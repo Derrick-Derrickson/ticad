@@ -13,6 +13,8 @@ board.save_template
 check.clear_markers
 check.drc
 check.enable
+check.export_findings
+check.import_findings
 check.integrity
 check.severity
 check.waive
@@ -90,6 +92,7 @@ route.options
 route.pick
 route.shove
 route.to
+route.toggle_posture
 route.undo
 route.use_pair
 route.variants
@@ -335,6 +338,9 @@ array.polar
 via.array
 via.fence
 via.place
+via.stitch
+via.stitch_edit
+via.stitch_remove
 plane.split
 thieving.add
 file.revert

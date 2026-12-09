@@ -17,6 +17,18 @@ fn pt(x_mm: f64, y_mm: f64) -> Point {
     Point::new((x_mm * 1_000_000.0).round() as i64, (y_mm * 1_000_000.0).round() as i64)
 }
 
+fn smd_layers(cu: LayerId) -> LayerSet {
+    let mut s = LayerSet::single(cu);
+    if cu == LayerId::F_CU {
+        s.insert(LayerId::F_MASK);
+        s.insert(LayerId::F_PASTE);
+    } else if cu == LayerId::B_CU {
+        s.insert(LayerId::B_MASK);
+        s.insert(LayerId::B_PASTE);
+    }
+    s
+}
+
 fn make_pad(num: &str, pos: Point, size: (Nm, Nm), angle: f64, net: NetId, shape: PadShape) -> Pad {
     Pad {
         number: num.to_string(),
@@ -26,7 +38,7 @@ fn make_pad(num: &str, pos: Point, size: (Nm, Nm), angle: f64, net: NetId, shape
         angle,
         size,
         drill: None,
-        layers: LayerSet::single(LayerId::F_CU),
+        layers: smd_layers(LayerId::F_CU),
         net,
         clearance: None,
         mask_margin: None,
@@ -49,6 +61,9 @@ fn make_board_with_pads(pads: Vec<(Pad, &str)>) -> Board {
     let mut b = Board::new();
     for id in [LayerId::F_CU, LayerId::B_CU] {
         b.layers.push(LayerDef { id, kind: "signal".into(), user_name: None, function: None });
+    }
+    for id in [LayerId::F_MASK, LayerId::B_MASK, LayerId::F_PASTE, LayerId::B_PASTE] {
+        b.layers.push(LayerDef { id, kind: "user".into(), user_name: None, function: None });
     }
     b.nets = Arc::new(vec![String::new(), "SIG1".to_string(), "SIG2".to_string()]);
     {
@@ -313,7 +328,7 @@ fn pad_entry_fix_route_preserves_via_and_layers_and_supports_route_undo() {
     let net = NetId(1);
     let pad_start = make_pad("1", pt(0.0, 0.0), (1_000_000, 1_000_000), 0.0, net, PadShape::Rect);
     let mut pad_end = make_pad("2", pt(10.0, 4.0), (1_000_000, 1_000_000), 0.0, net, PadShape::Rect);
-    pad_end.layers = LayerSet::single(LayerId::B_CU);
+    pad_end.layers = smd_layers(LayerId::B_CU);
 
     let b = make_board_with_pads(vec![(pad_start, "U1"), (pad_end, "U2")]);
     let snap = make_snapshot(b);

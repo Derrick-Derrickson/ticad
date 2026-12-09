@@ -408,3 +408,50 @@ fn branch_from_old_path_keeps_needed_segment() {
         "at least one of old-1 / old-2 should be removed to break the loop"
     );
 }
+
+#[test]
+fn two_layer_parallel_route_between_vias_leaves_no_dangling_tracks() {
+    let mut b = base_board();
+    let net_clk = b.intern_net("CLK");
+    let p0 = Point::mm(15.0, 3.0);
+    let p1 = Point::mm(15.0, 8.0);
+    add_via(&mut b, "v0", p0, net_clk, false);
+    add_via(&mut b, "v1", p1, net_clk, false);
+    add_track(&mut b, "old-f", p0, p1, LayerId::F_CU, net_clk, false);
+    add_track(&mut b, "old-b", p0, p1, LayerId::B_CU, net_clk, false);
+
+    let snap = snap_of(b);
+    let mut sess = Session::from_snapshot(&snap, None);
+    let mut r = Route::begin_on(
+        snap,
+        Start::Point {
+            at: p0,
+            layer: LayerId::F_CU,
+            net: Some("CLK"),
+        },
+        None,
+        None,
+        settings_default(),
+    )
+    .unwrap();
+    assert!(matches!(r.step(Point::mm(15.5, 5.5)), Outcome::Accepted { .. }));
+    assert!(matches!(r.step(p1), Outcome::Accepted { .. }));
+    sess.apply(r.commit_ops()).unwrap();
+
+    let after = &sess.board;
+    let idx = CopperIndex::build(after);
+    let drc = ticad_drc::run(after, &idx, &ticad_drc::DrcOptions::default());
+    let dangling: Vec<_> = drc
+        .iter()
+        .filter(|v| v.kind == "track_dangling" || v.kind == "via_dangling")
+        .map(|v| (&v.kind, &v.rule))
+        .collect();
+    assert!(dangling.is_empty(), "expected no dangling violations after commit, got {dangling:?}");
+
+    let conn = ticad_conn::compute(after, &idx);
+    let net_rats: Vec<_> = conn.ratsnest.iter().filter(|e| e.net == net_clk).collect();
+    assert!(net_rats.is_empty(), "expected net CLK to remain fully connected, got {net_rats:?}");
+    assert!(after.vias.iter().any(|v| v.uuid == "v0") && after.vias.iter().any(|v| v.uuid == "v1"), "vias must be kept");
+    assert!(after.tracks.iter().any(|t| t.uuid == "old-b"), "B.Cu track must be kept");
+    assert!(!after.tracks.iter().any(|t| t.uuid == "old-f"), "redundant F.Cu track should be removed");
+}
