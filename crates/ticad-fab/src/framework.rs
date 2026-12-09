@@ -571,8 +571,12 @@ pub fn run_outputs_ctx<C: ticad_model::par::TaskCtx>(
         })
         .collect::<Result<Vec<_>, String>>()?;
 
+    let (post, primary): (Vec<_>, Vec<_>) = resolved
+        .into_iter()
+        .partition(|(g, _)| g.id() == "gerber_job");
+
     let done = AtomicUsize::new(0);
-    let sinks: Vec<Result<OutputSink, String>> = par_items(&resolved, ctx, |_, (generator, settings), _| {
+    let sinks: Vec<Result<OutputSink, String>> = par_items(&primary, ctx, |_, (generator, settings), _| {
         let mut sink = OutputSink::new();
         let res = generator.generate(snapshot, settings, &mut sink).map(|()| sink);
         let n = done.fetch_add(1, Ordering::Relaxed) + 1;
@@ -591,6 +595,25 @@ pub fn run_outputs_ctx<C: ticad_model::par::TaskCtx>(
                 return Err(format!("duplicate fabrication file name {}", f.name));
             }
             out.push(f);
+        }
+    }
+
+    for (generator, settings) in post {
+        let mut job_sink = OutputSink::new();
+        for f in &out {
+            job_sink.push_bytes(f.name.clone(), f.bytes.clone());
+        }
+        let base_len = out.len();
+        generator.generate(snapshot, settings, &mut job_sink)?;
+        for f in job_sink.into_files().into_iter().skip(base_len) {
+            if !seen.insert(f.name.clone()) {
+                return Err(format!("duplicate fabrication file name {}", f.name));
+            }
+            out.push(f);
+        }
+        let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+        if let Some(cb) = progress {
+            cb(n, total);
         }
     }
     Ok(out)

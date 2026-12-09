@@ -6,7 +6,7 @@
 pub use crate::bom::BomGenerator;
 pub use crate::drill::excellon::ExcellonGenerator;
 pub use crate::drill::DrillReportGenerator;
-pub use crate::gerber::{GerberGenerator, GerberX3Generator};
+pub use crate::gerber::{GerberGenerator, GerberJobGenerator, GerberX3Generator};
 pub use crate::placement::{PlacementGenerator, PositionGenerator};
 use crate::framework::{OutputSink, Registry, Schema, SettingKind, Settings, Snapshot};
 use crate::outputs::{render_output_with_settings, OutputSpec};
@@ -17,6 +17,7 @@ use serde::Deserialize;
 pub fn register_defaults(registry: &mut Registry) {
     registry.register(GerberGenerator);
     registry.register(GerberX3Generator);
+    registry.register(GerberJobGenerator);
     registry.register(ExcellonGenerator);
     registry.register(DrillReportGenerator);
     registry.register(PositionGenerator);

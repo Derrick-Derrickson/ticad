@@ -1,10 +1,12 @@
 //! Extended Gerber (RS-274X / X2) fabrication output generator (ARCH_OUT_002).
 
 pub mod attrs;
+pub mod job;
 pub mod settings;
 pub mod writer;
 pub mod x3;
 
+pub use job::{gerber_job_json, push_gerber_job, GerberJobGenerator};
 pub use settings::{gerber_schema, GerberNaming, GerberSettings, GerberUnits};
 pub use writer::{gerber_layer, gerber_layers};
 pub use x3::{gerber_x3_side, GerberX3Generator};
