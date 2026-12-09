@@ -4,7 +4,7 @@
 //! bottom) in the 4.6 millimetre format, following the Ucamco Gerber Layer Format Specification
 //! for component layers:
 //! - `%TF.FileFunction,Component,L1,Top*%` / `%TF.FileFunction,Component,L<N>,Bot*%`
-//! - `%TA.AperFunction,ComponentMain*%`, `ComponentOutline,Body`, and `ComponentPin`
+//! - `%TA.AperFunction,ComponentMain*%` and `ComponentPin`
 //! - `%TO.C`, `%TO.CRot`, `%TO.CMfr`, `%TO.CMPN`, `%TO.CFtp`, `%TO.CVal`, `%TO.CMnt`
 //! - `%TO.P,<ref>,<pin>[,<function>]*%` and `%TO.N,<net>*%` on each pin flash
 
@@ -158,10 +158,8 @@ fn render_side(
     // Standard X3 component apertures
     out.push_str("%TA.AperFunction,ComponentMain*%\n");
     out.push_str("%ADD10C,0.300000*%\n");
-    out.push_str("%TA.AperFunction,ComponentOutline,Body*%\n");
-    out.push_str("%ADD11C,0.100000*%\n");
     out.push_str("%TA.AperFunction,ComponentPin*%\n");
-    out.push_str("%ADD12C,0.150000*%\n");
+    out.push_str("%ADD11C,0.150000*%\n");
     out.push_str("%TD.AperFunction*%\n");
 
     for comp in components {
@@ -190,6 +188,8 @@ fn write_component(
         .unwrap_or(&f.value);
 
     let _ = writeln!(out, "%TO.C,{refdes}*%");
+    // Per Ucamco Gerber X3 spec, .CRot is always CCW viewed from the top of the board
+    // (including for bottom-side components), matching the stored footprint angle.
     let _ = writeln!(out, "%TO.CRot,{}*%", format_angle(f.angle));
     if let Some(mfr) = lookup_field(comp, mfr_field, DEFAULT_MFR_FIELDS) {
         let _ = writeln!(out, "%TO.CMfr,{}*%", escape_attr(mfr));
@@ -207,7 +207,7 @@ fn write_component(
 
     // Flash each pin with pin number, optional pin function, and net
     if !f.pads.is_empty() {
-        out.push_str("D12*\n");
+        out.push_str("D11*\n");
         for pad in &f.pads {
             let pin_num = escape_attr(&pad.number);
             match pad.pin_function.as_deref().filter(|s| !s.is_empty()) {
@@ -286,11 +286,28 @@ fn format_angle(angle: f64) -> String {
 }
 
 fn escape_attr(s: &str) -> String {
-    s.chars()
-        .filter(|c| !matches!(c, '\r' | '\n'))
-        .map(|c| match c {
-            '*' | '%' | ',' | '\\' => '_',
-            other => other,
-        })
-        .collect()
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\r' | '\n' => {}
+            '*' | '%' | ',' | '\\' => {
+                let _ = write!(out, "\\u{:04X}", c as u32);
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::escape_attr;
+
+    #[test]
+    fn escape_attr_escapes_reserved_gerber_chars_as_unicode() {
+        assert_eq!(
+            escape_attr("10k 1%,a*b\\c\r\n"),
+            r"10k 1\u0025\u002Ca\u002Ab\u005Cc"
+        );
+    }
 }

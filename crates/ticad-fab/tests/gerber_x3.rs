@@ -18,9 +18,9 @@ const BOARD_SRC: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
   (net 3 "SIG")
   (footprint "Lib:R_0603" (layer "F.Cu") (uuid "11111111-1111-1111-1111-111111111111") (at 10 20 90)
     (property "Reference" "R1" (at 0 -1.5) (layer "F.SilkS") (uuid "11111111-1111-1111-1111-111111111112"))
-    (property "Value" "10k" (at 0 1.5) (layer "F.Fab") (uuid "11111111-1111-1111-1111-111111111113"))
+    (property "Value" "10k 1%" (at 0 1.5) (layer "F.Fab") (uuid "11111111-1111-1111-1111-111111111113"))
     (property "Manufacturer" "Yageo" (at 0 0) (layer "F.Fab") (hide yes) (uuid "11111111-1111-1111-1111-111111111114"))
-    (property "MPN" "RC0603FR-0710KL" (at 0 0) (layer "F.Fab") (hide yes) (uuid "11111111-1111-1111-1111-111111111115"))
+    (property "MPN" "RC0603,10KL" (at 0 0) (layer "F.Fab") (hide yes) (uuid "11111111-1111-1111-1111-111111111115"))
     (attr smd)
     (pad "1" smd rect (at 0 -0.8) (size 0.8 0.8) (layers "F.Cu" "F.Paste" "F.Mask") (net 1 "VCC"))
     (pad "2" smd rect (at 0 0.8) (size 0.8 0.8) (layers "F.Cu" "F.Paste" "F.Mask") (net 3 "SIG"))
@@ -76,6 +76,7 @@ fn req_out_004_x3_component_file_per_side_with_reference_location_rotation_footp
     assert!(top.contains("%FSLAX46Y46*%"), "{top}");
     assert!(top.contains("%MOMM*%"), "{top}");
     assert!(top.contains("%TA.AperFunction,ComponentMain*%"), "{top}");
+    assert!(!top.contains("ComponentOutline,Body"), "{top}");
     assert!(top.contains("%TA.AperFunction,ComponentPin*%"), "{top}");
     assert!(top.ends_with("M02*\n"), "{top}");
 
@@ -88,9 +89,9 @@ fn req_out_004_x3_component_file_per_side_with_reference_location_rotation_footp
     assert!(!top.contains("%TO.C,C1*%"), "{top}");
     assert!(top.contains("%TO.CRot,90*%"), "{top}");
     assert!(top.contains("%TO.CFtp,R_0603*%"), "{top}");
-    assert!(top.contains("%TO.CVal,10k*%"), "{top}");
+    assert!(top.contains("%TO.CVal,10k 1\\u0025*%"), "{top}");
     assert!(top.contains("%TO.CMfr,Yageo*%"), "{top}");
-    assert!(top.contains("%TO.CMPN,RC0603FR-0710KL*%"), "{top}");
+    assert!(top.contains("%TO.CMPN,RC0603\\u002C10KL*%"), "{top}");
     // R1 at (10 mm, 20 mm) -> Gerber Y-up (10000000, -20000000)
     assert!(top.contains("X10000000Y-20000000D03*"), "{top}");
     // Pins of R1 with pin numbers, nets, and positions
@@ -113,6 +114,11 @@ fn req_out_004_x3_component_file_per_side_with_reference_location_rotation_footp
     assert!(bot.contains("%TO.P,C1,1*%"), "{bot}");
     assert!(bot.contains("%TO.P,C1,2*%"), "{bot}");
     assert!(bot.contains("%TO.N,GND*%"), "{bot}");
+    // C1 at (30, 15) rotated 45 deg CCW viewed from top:
+    // pad 1 (-0.8, 0) -> (29.434315, -15.565685) in Gerber Y-up
+    // pad 2 (+0.8, 0) -> (30.565685, -14.434315) in Gerber Y-up
+    assert!(bot.contains("X29434315Y-15565685D03*"), "{bot}");
+    assert!(bot.contains("X30565685Y-14434315D03*"), "{bot}");
 
     // User-mapped part data columns (with no supplier named)
     let mut mapped = Settings::new();
