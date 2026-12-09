@@ -174,6 +174,8 @@ impl ChangeSet {
             }
             Op::SetSetting { path, .. } => {
                 self.settings.insert(path.clone());
+                // A board rule edit can change the Default net class too (its inverse says so).
+                inverse_settings(inv, &mut self.settings);
             }
             Op::SetNetGroups(_) => {
                 self.settings.insert("net_groups".to_owned());
@@ -183,6 +185,8 @@ impl ChangeSet {
             }
             Op::SetNetclasses { .. } => {
                 self.settings.insert("netclasses".to_owned());
+                // A Default class edit can change the board rules too (its inverse says so).
+                inverse_settings(inv, &mut self.settings);
             }
             Op::SetBoardPart(part) => {
                 self.settings.insert(part.name().to_owned());
@@ -432,5 +436,20 @@ fn via_layers(b: &Board, v: &Via, out: &mut LayerSet) {
             out.insert(top);
             out.insert(bottom);
         }
+    }
+}
+
+/// The settings an inverse op restores: an edit that changes more than it names (a board rule
+/// and the Default net class, which hold the same values) touches those as well.
+fn inverse_settings(inv: &Op, out: &mut BTreeSet<String>) {
+    match inv {
+        Op::SetSetting { path, .. } => {
+            out.insert(path.clone());
+        }
+        Op::SetNetclasses { .. } => {
+            out.insert("netclasses".to_owned());
+        }
+        Op::Group(ops) => ops.iter().for_each(|o| inverse_settings(o, out)),
+        _ => {}
     }
 }

@@ -181,3 +181,59 @@ fn board_rule_edits_keep_the_default_class_and_undo_exactly() {
     assert!(s.redo());
     assert_eq!((state(&s).2, state(&s).3), (333_000, Some(333_000)));
 }
+
+fn default_class_board() -> Board {
+    let mut b = Board::new();
+    let r = Arc::make_mut(&mut b.rules);
+    let (clearance, track, via, drill) = (r.clearance, r.track_width, r.via_size, r.via_drill);
+    r.netclasses_mut().push(NetClass { name: "Default".into(), clearance: Some(clearance), track_width: Some(track), via_diameter: Some(via), via_drill: Some(drill), diff_pair_gap: None, microvia_diameter: None, microvia_drill: None, diff_pair_width: None, diff_pair_via_gap: None, priority: Some(i32::MAX as i64), patterns: Vec::new() });
+    b
+}
+
+#[test]
+fn per_user_undo_sees_a_default_class_edit_as_a_clash_with_a_board_rule_edit() {
+    // A board rule and the Default class hold the same value: user 2 changing it through the
+    // class has changed what user 1's rule edit set.
+    let mut s = Session::from_board(default_class_board());
+    s.set_user(1);
+    s.apply(vec![Op::SetSetting { path: "rules.clearance".into(), value: Value::Length(311_000) }]).unwrap();
+    s.set_user(2);
+    let mut classes = s.board.rules.netclasses().to_vec();
+    classes[0].clearance = Some(277_000);
+    let map = s.board.rules.net_to_class().clone();
+    s.set_netclasses(classes, map).unwrap();
+    let err = s.undo_for(1).expect_err("user 2 changed the clearance since");
+    assert!(err.0.contains("rules.clearance"), "{}", err.0);
+    assert_eq!(s.board.rules.clearance, 277_000);
+
+    // And the other way round.
+    let mut s = Session::from_board(default_class_board());
+    s.set_user(1);
+    let mut classes = s.board.rules.netclasses().to_vec();
+    classes[0].clearance = Some(277_000);
+    let map = s.board.rules.net_to_class().clone();
+    s.set_netclasses(classes, map).unwrap();
+    s.set_user(2);
+    s.apply(vec![Op::SetSetting { path: "rules.clearance".into(), value: Value::Length(311_000) }]).unwrap();
+    assert!(s.undo_for(1).is_err());
+    assert_eq!(s.board.rules.clearance, 311_000);
+}
+
+#[test]
+fn per_user_undo_of_a_rule_edit_that_set_the_class_clashes_with_a_class_added_since() {
+    // The Default class had no clearance: user 1's rule edit gave it one, and its undo puts
+    // the class list back as it was, which would drop a class user 2 added since.
+    let mut b = default_class_board();
+    Arc::make_mut(&mut b.rules).netclasses_mut()[0].clearance = None;
+    let mut s = Session::from_board(b);
+    s.set_user(1);
+    s.apply(vec![Op::SetSetting { path: "rules.clearance".into(), value: Value::Length(311_000) }]).unwrap();
+    s.set_user(2);
+    let mut classes = s.board.rules.netclasses().to_vec();
+    classes.push(NetClass { name: "X".into(), clearance: Some(400_000), priority: None, ..classes[0].clone() });
+    let map = s.board.rules.net_to_class().clone();
+    s.set_netclasses(classes, map).unwrap();
+    let err = s.undo_for(1).expect_err("user 2 changed the classes since");
+    assert!(err.0.contains("netclasses"), "{}", err.0);
+    assert!(s.board.rules.netclasses().iter().any(|c| c.name == "X"));
+}

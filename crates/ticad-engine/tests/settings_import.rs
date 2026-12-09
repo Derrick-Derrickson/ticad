@@ -111,6 +111,8 @@ fn req_brd_081_only_selected_categories_imported() {
 
     let stack_before = e.board().unwrap().stack.clone();
     let rules_clearance_before = e.board().unwrap().rules.clearance;
+    let min_clearance_before = e.board().unwrap().rules.min_clearance;
+    assert_ne!(min_clearance_before, 200_000);
     let layers_before = e.board().unwrap().layers.clone();
     let defaults_before = e.board().unwrap().text_graphic_defaults.clone();
 
@@ -122,9 +124,17 @@ fn req_brd_081_only_selected_categories_imported() {
     assert_eq!(names, vec!["Default", "Power"]);
     assert_eq!(b.rules.netclasses()[1].track_width, Some(800_000));
 
+    // As in KiCad, net classes are the whole net settings: the source's Default class brings
+    // its clearance, track width and via size, which are the board's (KiCad's net classes
+    // panel copies the net settings, panel_setup_netclasses.cpp ImportSettingsFrom).
+    assert_ne!(rules_clearance_before, 250_000);
+    assert_eq!(b.rules.clearance, 250_000);
+    assert_eq!((b.rules.track_width, b.rules.via_size, b.rules.via_drill), (350_000, 650_000, 350_000));
+    // The board minimums are the rules category's.
+    assert_eq!(b.rules.min_clearance, min_clearance_before);
+
     // Other categories must remain completely untouched.
     assert_eq!(b.stack, stack_before);
-    assert_eq!(b.rules.clearance, rules_clearance_before);
     assert_eq!(b.layers, layers_before);
     assert_eq!(b.text_graphic_defaults, defaults_before);
 
@@ -135,8 +145,23 @@ fn req_brd_081_only_selected_categories_imported() {
     assert_eq!(b.text_graphic_defaults.silk.line_width, 180_000);
     assert_eq!(b.text_graphic_defaults.board_outline_line_width, 150_000);
     assert_eq!(b.stack, stack_before);
-    assert_eq!(b.rules.clearance, rules_clearance_before);
+    assert_eq!(b.rules.clearance, 250_000);
     assert_eq!(b.layers, layers_before);
+}
+
+// req: REQ_BRD_081
+#[test]
+fn rules_import_keeps_the_board_clearance_and_default_class() {
+    // KiCad's constraints import copies the board minimums only, never the Default class
+    // values (panel_setup_constraints.cpp ImportSettingsFrom).
+    let (_dir, _dst, src, mut e) = setup_boards("rules_only");
+    let before = e.board().unwrap().rules.clone();
+    assert_ne!(before.clearance, 250_000);
+    e.setup_import(&src, Some("rules")).unwrap();
+    let b = e.board().unwrap();
+    assert_eq!(b.rules.min_clearance, 200_000);
+    assert_eq!((b.rules.clearance, b.rules.track_width, b.rules.via_size, b.rules.via_drill), (before.clearance, before.track_width, before.via_size, before.via_drill));
+    assert_eq!(b.rules.netclasses(), before.netclasses());
 }
 
 #[test]

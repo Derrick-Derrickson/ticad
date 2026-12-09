@@ -459,6 +459,12 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
             let old_map = std::mem::replace(rules.net_to_class_mut(), net_to_class);
             // The Default class and the board rules hold the same four values (KiCad keeps the
             // board's in the Default class): a Default class value set here becomes the board's.
+            //
+            // Invariant: each value the Default class sets equals the board rule. Files are
+            // read that way and every edit keeps it, and the inverses here and in
+            // `set_setting` are exact only while it holds: an inverse `SetNetclasses` sets the
+            // rules from the old Default class, so it restores them only if they matched. A
+            // board built in memory with the two apart gets an undo that brings them together.
             let mut restore = Vec::new();
             if let Some(d) = rules.netclasses().iter().find(|c| c.name == "Default").cloned() {
                 for (path, v) in default_class_values(&d) {
@@ -928,6 +934,15 @@ fn default_class_slot<'a>(c: &'a mut NetClass, path: &str) -> &'a mut Option<Nm>
     }
 }
 
+fn default_class_value(c: &NetClass, path: &str) -> Option<Nm> {
+    match path {
+        "rules.clearance" => c.clearance,
+        "rules.track_width" => c.track_width,
+        "rules.via_size" => c.via_diameter,
+        _ => c.via_drill,
+    }
+}
+
 fn default_class_values(c: &NetClass) -> [(&'static str, Option<Nm>); 4] {
     let [p0, p1, p2, p3] = BOARD_DEFAULT_PATHS;
     [(p0, c.clearance), (p1, c.track_width), (p2, c.via_diameter), (p3, c.via_drill)]
@@ -946,20 +961,22 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
             let Value::Length(n) = value else { return Err(bad("expected a length")) };
             let rules = std::sync::Arc::make_mut(&mut b.rules);
             let old = std::mem::replace(board_default_slot(rules, path), n);
-            // Keep the Default class, which carries these in the project file, the same.
-            let Some(d) = rules.netclasses_mut().iter_mut().find(|c| c.name == "Default") else {
+            // Keep the Default class, which carries these in the project file, the same. The
+            // class list is only touched (which drops the per-net class table) when it changes.
+            let Some(i) = rules.netclasses().iter().position(|c| c.name == "Default") else {
                 return Ok(Op::SetSetting { path: path.into(), value: Value::Length(old) });
             };
-            let slot = default_class_slot(d, path);
-            if *slot == Some(old) {
-                *slot = Some(n);
+            if default_class_value(&rules.netclasses()[i], path) == Some(old) {
+                // The invariant holds (see `SetNetclasses`): this inverse sets both back.
+                if old != n {
+                    *default_class_slot(&mut rules.netclasses_mut()[i], path) = Some(n);
+                }
                 return Ok(Op::SetSetting { path: path.into(), value: Value::Length(old) });
             }
             // The class did not hold the board value: undo restores the classes as they were.
             let classes = rules.netclasses().to_vec();
             let net_to_class = rules.net_to_class().clone();
-            let d = rules.netclasses_mut().iter_mut().find(|c| c.name == "Default").expect("found above");
-            *default_class_slot(d, path) = Some(n);
+            *default_class_slot(&mut rules.netclasses_mut()[i], path) = Some(n);
             return Ok(Op::Group(vec![Op::SetSetting { path: path.into(), value: Value::Length(old) }, Op::SetNetclasses { classes, net_to_class }]));
         }
         "rules.min_track_width" => length!(std::sync::Arc::make_mut(&mut b.rules).min_track_width),
