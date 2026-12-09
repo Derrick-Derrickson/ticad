@@ -5,16 +5,16 @@ use ticad_edit::commands::registry;
 use ticad_edit::grid::Grid;
 use ticad_edit::prefs::PrefValue;
 use ticad_edit::state::EditorState;
-use ticad_engine::command::{Params, Value};
 use ticad_engine::Engine;
+use ticad_engine::command::{Params, Value};
 use ticad_model::board::{Board, LayerDef, Track, TrackGeom, UnusedLayers};
 use ticad_model::footprint::{Attrs, Footprint, FootprintOverrides, Heights};
 use ticad_model::pad::{FabProperty, MaskPaste, Pad};
 use ticad_model::padstack::Padstack;
 use ticad_model::units::Point;
 use ticad_model::{LayerId, LayerSet, PadKind, PadShape};
-use ticad_render::overlay::{OverlayList, OverlayPrimitive};
 use ticad_render::View;
+use ticad_render::overlay::{OverlayList, OverlayPrimitive};
 use ticad_ui::overlays::readout::{
     CursorReadoutHandle, CursorReadoutProvider, CursorReadoutSettings, PREF_CURSOR_READOUT,
 };
@@ -169,11 +169,15 @@ fn req_ui_075_cursor_readout_toggle_and_content() {
     // When off, no primitives are emitted.
     let mut list = OverlayList::new();
     provider.build(&snap, &editor, &view, &mut list);
-    assert!(list.is_empty(), "disabled cursor readout should emit no primitives");
+    assert!(
+        list.is_empty(),
+        "disabled cursor readout should emit no primitives"
+    );
 
     // Toggle on via `view.cursor_readout on`.
     let mut p_on = Params::new();
-    p_on.0.insert("state".to_owned(), Value::Text("on".to_owned()));
+    p_on.0
+        .insert("state".to_owned(), Value::Text("on".to_owned()));
     let reply = reg.invoke(&mut eng, "view.cursor_readout", p_on);
     assert!(
         !reply.is_error && reply.text.contains("on"),
@@ -185,7 +189,10 @@ fn req_ui_075_cursor_readout_toggle_and_content() {
 
     list.clear();
     provider.build(&snap, &editor, &view, &mut list);
-    assert!(!list.is_empty(), "enabled cursor readout should emit primitives");
+    assert!(
+        !list.is_empty(),
+        "enabled cursor readout should emit primitives"
+    );
 
     let texts = collect_label_texts(&list);
     let joined = texts.join("\n");
@@ -252,7 +259,9 @@ fn req_ui_075_cursor_readout_toggle_and_content() {
 
     // Toggle off via `view.cursor_readout off`.
     let mut p_off = Params::new();
-    p_off.0.insert("state".to_owned(), Value::Text("off".to_owned()));
+    p_off
+        .0
+        .insert("state".to_owned(), Value::Text("off".to_owned()));
     let reply_off = reg.invoke(&mut eng, "view.cursor_readout", p_off);
     assert!(
         !reply_off.is_error && reply_off.text.contains("off"),
@@ -264,7 +273,10 @@ fn req_ui_075_cursor_readout_toggle_and_content() {
 
     list.clear();
     provider.build(&snap, &editor, &view, &mut list);
-    assert!(list.is_empty(), "toggled-off cursor readout should emit no primitives");
+    assert!(
+        list.is_empty(),
+        "toggled-off cursor readout should emit no primitives"
+    );
 
     // Also verify OverlayRegistry::with_defaults includes the cursor_readout provider.
     let default_reg = OverlayRegistry::with_defaults();
@@ -272,4 +284,97 @@ fn req_ui_075_cursor_readout_toggle_and_content() {
         default_reg.provider_names().contains(&"cursor_readout"),
         "default OverlayRegistry should register cursor_readout"
     );
+}
+
+// req: REQ_UI_075
+#[test]
+fn req_ui_075_flipped_long_net_and_hidpi_scale_clear_cursor() {
+    let mut board = make_board_with_track_and_pad();
+    let long_net_name = "/CPU/DDR4_CHANNEL_A/DQ_BYTE_0/BIT_07_LONG_HIERARCHICAL_NET_NAME";
+    let long_net = board.intern_net(long_net_name);
+    board.tracks.push(Track {
+        net: long_net,
+        layer: LayerId::F_CU,
+        width: 250_000,
+        geom: TrackGeom::Segment {
+            a: Point::mm(70.0, 74.0),
+            b: Point::mm(74.9, 74.0),
+        },
+        locked: false,
+        uuid: "trk-long-net".to_owned(),
+    });
+    let snap = Snapshot::new(1, Arc::new(board));
+    let editor = EditorState::new();
+
+    // 800x800 logical-pt viewport at 2x canvas scale -> 1600x1600 target pixels.
+    let canvas_scale = 2.0_f32;
+    let view = test_view((25.0, 25.0), (100.0, 100.0), (1600, 1600));
+    let handle = CursorReadoutHandle::new(CursorReadoutSettings {
+        enabled: true,
+        cursor: Some(Point::mm(74.0, 74.0)),
+        appearance: Appearance::default(),
+        canvas_scale,
+        ..CursorReadoutSettings::default()
+    });
+    let provider = CursorReadoutProvider::with_handle(handle);
+
+    let mut list = OverlayList::new();
+    provider.build(&snap, &editor, &view, &mut list);
+    assert!(!list.is_empty());
+
+    let texts = collect_label_texts(&list);
+    assert!(
+        texts.iter().any(|t| t.contains(long_net_name)),
+        "readout should include the long hierarchical net name, got:\n{}",
+        texts.join("\n")
+    );
+
+    // Measure actual egui 12pt monospace galley sizes and verify every painted box
+    // (including the 2pt background expand) keeps strictly clear of the cursor at (0, 0)
+    // and that stacked lines do not overlap vertically.
+    let ctx = egui::Context::default();
+    let mut line_rects: Vec<egui::Rect> = Vec::new();
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let painter = ui.painter();
+        for prim in &list.primitives {
+            if let OverlayPrimitive::TextLabel {
+                offset_px,
+                text,
+                scale,
+                ..
+            } = prim
+            {
+                let font_pt = ((*scale.max(&1) as f32) * 8.0).max(12.0);
+                let galley = painter.layout_no_wrap(
+                    text.clone(),
+                    egui::FontId::monospace(font_pt),
+                    egui::Color32::WHITE,
+                );
+                let min_pt = egui::pos2(
+                    offset_px.0 as f32 / canvas_scale,
+                    offset_px.1 as f32 / canvas_scale,
+                );
+                let bg_rect = egui::Rect::from_min_size(min_pt, galley.size()).expand(2.0);
+                line_rects.push(bg_rect);
+            }
+        }
+    });
+    out.textures_delta.clear();
+
+    assert_eq!(line_rects.len(), 4);
+    for (idx, r) in line_rects.iter().enumerate() {
+        assert!(
+            r.max.x < 0.0 && r.max.y < 0.0,
+            "flipped readout line {idx} ({:?}) must stay strictly left/above cursor (0, 0) at scale {canvas_scale}",
+            r
+        );
+    }
+    for pair in line_rects.windows(2) {
+        assert!(
+            pair[0].max.y <= pair[1].min.y,
+            "stacked readout lines must not overlap vertically at scale {canvas_scale}: {:?} vs {:?}",
+            pair[0],
+            pair[1]
+        );
+    }
 }

@@ -11,22 +11,26 @@ use ticad_core::Snapshot;
 use ticad_edit::appearance::Appearance;
 pub use ticad_edit::commands::view::PREF_CURSOR_READOUT;
 use ticad_edit::origin::{
-    display_coords, PREF_READOUT_ORIGIN, PREF_Y_AXIS_DIRECTION, ReadoutOrigin, YAxisDirection,
+    PREF_READOUT_ORIGIN, PREF_Y_AXIS_DIRECTION, ReadoutOrigin, YAxisDirection, display_coords,
 };
-use ticad_edit::pick::{pick, Candidate, Filter};
+use ticad_edit::pick::{Candidate, Filter, pick};
 use ticad_edit::prefs::PrefsHandle;
 use ticad_edit::state::EditorState;
 use ticad_model::item::{Item, ItemId, ItemKind};
-use ticad_model::numeric::{format_length, LengthUnit};
+use ticad_model::numeric::{LengthUnit, format_length};
 use ticad_model::units::{Nm, Point};
-use ticad_model::{to_mm, Board};
-use ticad_render::overlay::{OverlayColor, OverlayList, OverlayToken};
+use ticad_model::{Board, to_mm};
 use ticad_render::View;
+use ticad_render::overlay::{OverlayColor, OverlayList, OverlayToken};
 
-/// Line spacing in logical pixels for stacked readout lines.
-const LINE_HEIGHT_PX: i64 = 14;
-/// Minimum screen offset from the cursor so the readout never covers the cursor (UIG-054).
-const CURSOR_OFFSET_PX: i64 = 16;
+/// Line spacing in logical points for stacked 12 pt monospace readout lines (including bg pad).
+const LINE_HEIGHT_PT: f64 = 18.0;
+/// Minimum screen gap in logical points from the cursor so the readout never covers it (UIG-054).
+const CURSOR_GAP_PT: f64 = 16.0;
+/// Background padding in logical points matching `paint_overlay_list`'s `.expand(2.0)`.
+const BG_PAD_PT: f64 = 2.0;
+/// Conservative character advance in logical points for 12 pt monospace text.
+const CHAR_WIDTH_PT: f64 = 7.8;
 
 /// Live settings and per-frame pointer inputs for [`CursorReadoutProvider`].
 #[derive(Clone, Debug, PartialEq)]
@@ -37,6 +41,7 @@ pub struct CursorReadoutSettings {
     pub appearance: Appearance,
     pub y_axis: YAxisDirection,
     pub readout_origin: ReadoutOrigin,
+    pub canvas_scale: f32,
 }
 
 impl Default for CursorReadoutSettings {
@@ -48,6 +53,7 @@ impl Default for CursorReadoutSettings {
             appearance: Appearance::default(),
             y_axis: YAxisDirection::Down,
             readout_origin: ReadoutOrigin::Page,
+            canvas_scale: 1.0,
         }
     }
 }
@@ -102,6 +108,13 @@ impl CursorReadoutHandle {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).appearance = appearance;
     }
 
+    pub fn set_canvas_scale(&self, canvas_scale: f32) {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .canvas_scale = canvas_scale.max(crate::scale::MIN_SCALE_FACTOR);
+    }
+
     /// Synchronise preference-backed fields from `prefs`; returns `true` if anything changed.
     pub fn sync_from_prefs(&self, prefs: &PrefsHandle) -> bool {
         let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -148,7 +161,7 @@ impl OverlayProvider for CursorReadoutProvider {
             return;
         }
 
-        let (ox, oy) = compute_offset_px(view, cursor, &lines);
+        let (ox, oy, line_step_px) = compute_layout_px(view, cursor, &lines, settings.canvas_scale);
         let at_mm = (to_mm(cursor.x), to_mm(cursor.y));
         let fg = OverlayColor::Token(OverlayToken::Info);
         let bg = Some(OverlayColor::Rgba([24, 26, 30, 220]));
@@ -156,7 +169,7 @@ impl OverlayProvider for CursorReadoutProvider {
         for (idx, line) in lines.into_iter().enumerate() {
             out.text_label(
                 at_mm,
-                (ox, oy + (idx as i64) * LINE_HEIGHT_PX),
+                (ox, oy + (idx as i64) * line_step_px),
                 line,
                 fg,
                 bg,
@@ -369,24 +382,37 @@ fn describe_candidate(
     }
 }
 
-fn compute_offset_px(view: &View, cursor: Point, lines: &[String]) -> (i64, i64) {
+fn compute_layout_px(
+    view: &View,
+    cursor: Point,
+    lines: &[String],
+    canvas_scale: f32,
+) -> (i64, i64, i64) {
+    let scale = (canvas_scale.max(crate::scale::MIN_SCALE_FACTOR)) as f64;
     let max_chars = lines.iter().map(|s| s.chars().count()).max().unwrap_or(16);
-    let est_w = ((max_chars as f64) * 7.5).clamp(120.0, 340.0).round() as i64;
-    let est_h = (lines.len() as i64) * LINE_HEIGHT_PX + 6;
+    let est_text_w_pt = (max_chars as f64) * CHAR_WIDTH_PT;
+    let est_box_w_pt = est_text_w_pt + 2.0 * BG_PAD_PT;
+    let est_box_h_pt = (lines.len() as f64) * LINE_HEIGHT_PT + 2.0 * BG_PAD_PT;
 
     let (cx_px, cy_px) = view.mm_to_px(to_mm(cursor.x), to_mm(cursor.y));
-    let vw = view.px.0 as f64;
-    let vh = view.px.1 as f64;
+    let cx_pt = cx_px / scale;
+    let cy_pt = cy_px / scale;
+    let vw_pt = (view.px.0 as f64) / scale;
+    let vh_pt = (view.px.1 as f64) / scale;
 
-    let ox = if vw > 0.0 && cx_px + (CURSOR_OFFSET_PX + est_w) as f64 > vw {
-        -(CURSOR_OFFSET_PX + est_w)
+    let ox_pt = if vw_pt > 0.0 && cx_pt + CURSOR_GAP_PT + est_box_w_pt > vw_pt {
+        -(CURSOR_GAP_PT + BG_PAD_PT + est_text_w_pt)
     } else {
-        CURSOR_OFFSET_PX
+        CURSOR_GAP_PT + BG_PAD_PT
     };
-    let oy = if vh > 0.0 && cy_px + (CURSOR_OFFSET_PX + est_h) as f64 > vh {
-        -(CURSOR_OFFSET_PX + est_h)
+    let oy_pt = if vh_pt > 0.0 && cy_pt + CURSOR_GAP_PT + est_box_h_pt > vh_pt {
+        -(CURSOR_GAP_PT + est_box_h_pt - BG_PAD_PT)
     } else {
-        CURSOR_OFFSET_PX
+        CURSOR_GAP_PT + BG_PAD_PT
     };
-    (ox, oy)
+
+    let ox = (ox_pt * scale).round() as i64;
+    let oy = (oy_pt * scale).round() as i64;
+    let line_step_px = (LINE_HEIGHT_PT * scale).round() as i64;
+    (ox, oy, line_step_px)
 }

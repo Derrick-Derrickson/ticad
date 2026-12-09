@@ -361,7 +361,6 @@ layers-class-drc-marker = DRC Markers
 layers-class-image = Images
 readout-pos = X: { $x }  Y: { $y }
 readout-delta = ΔX: { $dx }  ΔY: { $dy }  D: { $dist }
-readout-delta-none = Δ: —
 readout-layer-grid = Layer: { $layer }  Grid: { $grid }
 readout-layer-grid-off = Layer: { $layer }  Grid: Off
 readout-obj-track = Track { $layer } { $width }
