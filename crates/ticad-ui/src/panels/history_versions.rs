@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use ticad_engine::command::Params;
 use ticad_model::Board;
@@ -94,7 +94,8 @@ pub struct VersionsPanel {
     selection: HashSet<RowId>,
     show_diff: bool,
     last_board_path: Option<PathBuf>,
-    last_entries_stamp: Option<(Option<SystemTime>, usize)>,
+    last_entries_stamp: Option<SystemTime>,
+    last_stamp_check: Option<Instant>,
     last_log_len: usize,
     has_loaded_once: bool,
     model_version: Arc<AtomicU64>,
@@ -137,6 +138,7 @@ impl VersionsPanel {
             show_diff: false,
             last_board_path: None,
             last_entries_stamp: None,
+            last_stamp_check: None,
             last_log_len: 0,
             has_loaded_once: false,
             model_version: Arc::new(AtomicU64::new(0)),
@@ -263,10 +265,8 @@ impl Panel for VersionsPanel {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState) {
-        let entries_stamp = state
-            .board_path
-            .as_deref()
-            .and_then(history_entries_stamp);
+        const STAMP_POLL_INTERVAL: Duration = Duration::from_millis(200);
+
         let log_len = state.log.len();
         let log_changed_history = log_len > self.last_log_len
             && state.log[self.last_log_len..].iter().any(|line| {
@@ -278,15 +278,33 @@ impl Panel for VersionsPanel {
             });
         self.last_log_len = log_len;
 
-        let needs_reload = !self.has_loaded_once
-            || self.last_board_path != state.board_path
-            || self.last_entries_stamp != entries_stamp
-            || log_changed_history;
+        let path_changed = self.last_board_path != state.board_path;
+        let should_poll_stamp = !self.has_loaded_once
+            || path_changed
+            || log_changed_history
+            || self
+                .last_stamp_check
+                .is_none_or(|t| t.elapsed() >= STAMP_POLL_INTERVAL);
+
+        let mut stamp_changed = false;
+        if should_poll_stamp {
+            let entries_stamp = state
+                .board_path
+                .as_deref()
+                .and_then(history_entries_stamp);
+            self.last_stamp_check = Some(Instant::now());
+            if self.last_entries_stamp != entries_stamp {
+                self.last_entries_stamp = entries_stamp;
+                stamp_changed = true;
+            }
+        }
+
+        let needs_reload =
+            !self.has_loaded_once || path_changed || stamp_changed || log_changed_history;
 
         if needs_reload {
             self.has_loaded_once = true;
             self.last_board_path = state.board_path.clone();
-            self.last_entries_stamp = entries_stamp;
             self.trigger_reload(state.board_path.clone(), ui.ctx());
         }
 
@@ -505,15 +523,9 @@ fn build_table_model(rows: &[VersionRow], has_board: bool, version: u64) -> Tabl
     }
 }
 
-fn history_entries_stamp(board_path: &Path) -> Option<(Option<SystemTime>, usize)> {
+fn history_entries_stamp(board_path: &Path) -> Option<SystemTime> {
     let entries_dir = History::dir_for_board(board_path).join("entries");
-    let meta = std::fs::metadata(&entries_dir).ok()?;
-    let mtime = meta.modified().ok();
-    let count = std::fs::read_dir(&entries_dir)
-        .ok()
-        .map(|it| it.count())
-        .unwrap_or(0);
-    Some((mtime, count))
+    std::fs::metadata(&entries_dir).ok()?.modified().ok()
 }
 
 fn load_history_rows(

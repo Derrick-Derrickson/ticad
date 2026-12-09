@@ -320,7 +320,7 @@ fn restore_button_invokes_command() {
             .state
             .log
             .iter()
-            .any(|line| line.contains(&oldest_id) || line.contains("restored")),
+            .any(|line| line.contains(&oldest_id) && line.contains("restored")),
         "shell log should record restore of selected version {oldest_id}; log={:?}",
         kit.shell().state.log
     );
