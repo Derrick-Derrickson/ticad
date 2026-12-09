@@ -475,10 +475,7 @@ fn item_uuid(b: &Board, item: ItemRef) -> Option<&str> {
     }
 }
 
-fn item_in_matching_group(b: &Board, item: ItemRef, pat: &str) -> bool {
-    let Some(mut cur_uuid) = item_uuid(b, item) else {
-        return false;
-    };
+fn uuid_in_matching_group<'a>(b: &'a Board, mut cur_uuid: &'a str, pat: &str) -> bool {
     for _ in 0..b.groups.len() {
         let Some(gi) = b.group_of_uuid(cur_uuid) else {
             return false;
@@ -490,6 +487,18 @@ fn item_in_matching_group(b: &Board, item: ItemRef, pat: &str) -> bool {
         cur_uuid = g.uuid.as_str();
     }
     false
+}
+
+fn item_in_matching_group(b: &Board, item: ItemRef, pat: &str) -> bool {
+    if item_uuid(b, item).is_some_and(|u| uuid_in_matching_group(b, u, pat)) {
+        return true;
+    }
+    match item {
+        ItemRef::Pad { fp, .. } | ItemRef::FpGraphic { fp, .. } | ItemRef::FpBarcode { fp, .. } => {
+            b.footprints.nth(fp as usize).is_some_and(|f| uuid_in_matching_group(b, &f.uuid, pat))
+        }
+        _ => false,
+    }
 }
 
 /// Does the condition target the net group `group`? True when it names the group with
@@ -1125,5 +1134,91 @@ mod tests {
         let sub2 = Subject { item: ItemRef::Via(1), net: NetId::NONE, prims: &[] };
         let ctx2 = Ctx { b: &b, a: sub2, bb: None, layer: Some(LayerId::F_CU), cache: None, maybe: None };
         assert!(!ctx2.matches(&expr_wild), "ungrouped via should not match");
+    }
+
+    #[test]
+    fn member_of_group_matches_pad_and_graphic_in_grouped_footprint() {
+        use ticad_model::board::{Attrs, Footprint, Graphic, GraphicGeom, Pad, PadKind, PadShape};
+        use ticad_model::layer::LayerSet;
+        use ticad_model::UnusedLayers;
+        let mut b = Board::default();
+        let pad = Pad {
+            mask_paste: Default::default(),
+            number: "1".into(),
+            kind: PadKind::Smd,
+            shape: PadShape::Rect,
+            pos: Point { x: 0, y: 0 },
+            angle: 0.0,
+            size: (800_000, 600_000),
+            drill: None,
+            layers: LayerSet::single(LayerId::F_CU),
+            net: NetId::NONE,
+            clearance: None,
+            mask_margin: None,
+            unused: UnusedLayers::default(),
+            padstack: Default::default(),
+            zone_connect: None,
+            thermal_gap: None,
+            thermal_bridge_width: None,
+            thermal_bridge_angle: None,
+            pin_function: None,
+            pin_type: None,
+            pad_to_die: None,
+            fab_property: Default::default(),
+            uuid: "pad-1".into(),
+        };
+        let gfx = Graphic {
+            geom: GraphicGeom::Poly(vec![Point { x: 0, y: 0 }, Point { x: 1_000_000, y: 0 }]),
+            layer: LayerId::F_SILKS,
+            width: 120_000,
+            filled: false,
+            net: NetId::NONE,
+            uuid: "gfx-1".into(),
+        };
+        let fp = Footprint {
+            barcodes: Vec::new(),
+            overrides: Default::default(),
+            mask_paste: Default::default(),
+            zones: Vec::new(),
+            heights: Default::default(),
+            embed_orientation: None,
+            sheet_path: String::new(),
+            symbol_path: String::new(),
+            lib_id: "Resistor_SMD:R_0603".into(),
+            reference: "U1".into(),
+            value: "10k".into(),
+            pos: Point { x: 0, y: 0 },
+            angle: 0.0,
+            layer: LayerId::F_CU,
+            locked: false,
+            pads: vec![pad],
+            graphics: vec![gfx],
+            private_layers: Vec::new(),
+            net_tie_groups: vec![],
+            jumper_groups: vec![],
+            attrs: Attrs::default(),
+            description: String::new(),
+            keywords: String::new(),
+            datasheet: String::new(),
+            fields: vec![],
+            uuid: "fp-1".into(),
+            component_class: vec![],
+        };
+        b.footprints.push(fp);
+
+        b.groups.push(ticad_model::group::Group {
+            name: "fp_group".into(),
+            uuid: "grp-fp".into(),
+            members: vec!["fp-1".into()],
+        });
+
+        let expr = Expr::parse("A.memberOfGroup('fp_group')").unwrap();
+        let pad_sub = Subject { item: ItemRef::Pad { fp: 0, pad: 0 }, net: NetId::NONE, prims: &[] };
+        let pad_ctx = Ctx { b: &b, a: pad_sub, bb: None, layer: Some(LayerId::F_CU), cache: None, maybe: None };
+        assert!(pad_ctx.matches(&expr), "pad inside grouped footprint should match footprint's group");
+
+        let gfx_sub = Subject { item: ItemRef::FpGraphic { fp: 0, idx: 0 }, net: NetId::NONE, prims: &[] };
+        let gfx_ctx = Ctx { b: &b, a: gfx_sub, bb: None, layer: Some(LayerId::F_CU), cache: None, maybe: None };
+        assert!(gfx_ctx.matches(&expr), "graphic inside grouped footprint should match footprint's group");
     }
 }

@@ -106,7 +106,7 @@ pub fn regenerate_stitch(
 ) -> Result<StitchResult, RouteError> {
     let b = &snap.board;
     let gen_obj = find_stitch_generated(b, group_or_uuid)?;
-    let (group_uuid, mut target, mut opts) = decode_stitch_params(gen_obj)?;
+    let (group_uuid, target, mut opts) = decode_stitch_params(gen_obj)?;
 
     if let Some(p) = edit.pitch {
         opts.pitch = p;
@@ -185,7 +185,6 @@ pub fn regenerate_stitch(
         }
     }
     res.ops = ops;
-    let _ = &mut target;
     Ok(res)
 }
 
