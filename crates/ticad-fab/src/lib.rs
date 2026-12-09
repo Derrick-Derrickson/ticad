@@ -322,7 +322,7 @@ mod barcode_plot_tests {
     fn plotted(b: &Board) -> Vec<Vec<(i64, i64)>> {
         let mut ops = Vec::new();
         for w in &work_items(b) {
-            work_ops(w, b, None, LayerId::F_CU, &[], &mut ops);
+            work_ops(w, b, None, LayerId::F_CU, &[], false, &mut ops);
         }
         let mut rings: Vec<Vec<(i64, i64)>> = ops
             .iter()

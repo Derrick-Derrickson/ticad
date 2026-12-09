@@ -111,6 +111,12 @@ impl GerberSettings {
         if let Some(doc) = settings.get_bool("documentation") {
             out.documentation = doc;
         }
+        if let Some(x2) = settings.get_bool("x2") {
+            out.x2 = x2;
+        }
+        if let Some(net_attrs) = settings.get_bool("net_attributes") {
+            out.net_attributes = net_attrs;
+        }
         Ok(out)
     }
 }
@@ -135,4 +141,14 @@ pub fn gerber_schema() -> Schema {
             "Include documentation layers (F.Fab, B.Fab, F.CrtYd, B.CrtYd, Dwgs.User)",
         )
         .field("name", SettingKind::Text, "Optional output label")
+        .field(
+            "x2",
+            SettingKind::Bool,
+            "Write Gerber X2 file and aperture attributes (false writes plain RS-274X with comments)",
+        )
+        .field(
+            "net_attributes",
+            SettingKind::Bool,
+            "Write net, pin, and component object attributes on copper layers",
+        )
 }
