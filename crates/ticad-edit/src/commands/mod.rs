@@ -26,6 +26,7 @@ pub mod defaults;
 pub mod draw;
 pub mod duplicate;
 pub mod edit;
+pub mod fab_preset;
 pub mod fence;
 pub mod file_history;
 pub mod find_text;
@@ -161,6 +162,7 @@ pub(crate) fn build_registry_with_macro(
     variant::register(&mut reg).expect("variant command family");
     vertex::register(&mut reg).expect("vertex command family");
     check::register(&mut reg).expect("check command family");
+    fab_preset::register(&mut reg).expect("fab preset command family");
     check_config::register(&mut reg).expect("check config command family");
     waiver::register(&mut reg).expect("waiver command family");
     markers::register(&mut reg).expect("markers command family");

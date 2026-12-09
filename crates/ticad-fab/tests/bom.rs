@@ -255,7 +255,7 @@ fn existing_template_outputs_byte_identical() {
     let reg = Registry::with_defaults();
     let snap = Snapshot::new(Arc::new(board.clone()), "pic".to_string());
 
-    for file_name in ["bom-basic.toml", "jlcpcb.toml"] {
+    for file_name in ["bom-basic.toml", "assembly-bom-cpl.toml"] {
         let path = examples.join(file_name);
         let cfg = load(&path).unwrap();
         let defs = ticad_fab::framework::load_outputs(&path, &reg).unwrap();

@@ -211,7 +211,7 @@ fn registry_has_position_and_placement_and_ticad_toml_outputs_match() {
 
     let board = corpus_board("pic_programmer/pic_programmer.kicad_pcb");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/outputs");
-    for f in ["bom-basic.toml", "jlcpcb.toml"] {
+    for f in ["bom-basic.toml", "assembly-bom-cpl.toml"] {
         let cfg = load(&root.join(f)).unwrap();
         let defs = ticad_fab::framework::load_outputs(&root.join(f), &reg).unwrap();
         let snap = Snapshot::new(Arc::new(board.clone()), "pic".to_string());

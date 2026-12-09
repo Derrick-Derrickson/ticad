@@ -32,6 +32,9 @@ edit.repeat
 edit.rip_net
 edit.undo
 fab.export
+fab.preset_list
+fab.preset_load
+fab.preset_save
 group.add
 group.create
 group.dissolve

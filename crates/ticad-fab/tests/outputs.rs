@@ -15,7 +15,7 @@ fn spec(toml_src: &str) -> OutputSpec {
 #[test]
 fn example_configs_load() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/outputs");
-    for f in ["bom-basic.toml", "jlcpcb.toml"] {
+    for f in ["bom-basic.toml", "assembly-bom-cpl.toml"] {
         let c = load(&root.join(f)).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(c.outputs.len(), 2, "{f}");
         let b = board();

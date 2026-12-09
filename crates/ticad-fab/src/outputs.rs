@@ -53,7 +53,7 @@ pub struct Config {
 }
 
 /// Which netlist component fields are copied onto footprints.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Fields {
     #[serde(default = "all")]
