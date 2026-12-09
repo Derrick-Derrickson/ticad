@@ -5,6 +5,7 @@
 //! [`OverlayProvider`] in its own submodule. Both the interactive canvas and offscreen views call
 //! [`OverlayRegistry::assemble`] so people and agents see the same overlays.
 
+pub mod backdrill;
 pub mod clearance;
 pub mod cursor;
 pub mod labels;
@@ -13,6 +14,7 @@ pub mod route_hud;
 pub mod state_marks;
 pub mod tool_preview;
 
+pub use backdrill::BackdrillProvider;
 pub use clearance::{
     ClearanceOutlineMode, ClearanceProvider, ClearanceSettings, ClearanceSettingsHandle,
 };
@@ -120,6 +122,7 @@ impl OverlayRegistry {
             Box::new(ClearanceProvider::with_handle(clearance_settings)),
         );
         reg.register("labels", Box::new(LabelsProvider::with_handle(label_settings)));
+        reg.register("backdrill", Box::new(BackdrillProvider::new()));
         reg.register("state_marks", Box::new(StateMarksProvider::new()));
         reg.register("cursor", Box::new(CursorProvider::with_handle(cursor_settings)));
         reg
