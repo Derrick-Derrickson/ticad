@@ -81,6 +81,30 @@ impl Marker {
         }
     }
 
+    pub(crate) fn from_external(f: &ticad_drc::findings::ValidatedFinding) -> Self {
+        let mut items = vec![f.source.clone()];
+        if !f.description.is_empty() {
+            items.push(f.description.clone());
+        }
+        Self {
+            key: ViolationKey {
+                check: "external",
+                item_uuids: vec![f.id.clone()],
+                layer: f.layer,
+            },
+            kind: "external",
+            rule: f.title.clone(),
+            pos: f.pos,
+            layer: f.layer,
+            required: None,
+            actual: None,
+            severity: f.severity,
+            state: ViolationState::Open,
+            items,
+            boxes: f.boxes.clone(),
+        }
+    }
+
     /// True when this marker falls inside or touches `region`.
     pub fn in_region(&self, region: &Rect) -> bool {
         region.contains(self.pos) || self.boxes.iter().any(|b| region.intersects(b))
@@ -131,6 +155,10 @@ impl MarkerStore {
     ///   removed before inserting `new_markers`; markers outside `r` are preserved.
     pub fn replace_run(&mut self, region: Option<Rect>, covered_checks: Option<&[&'static str]>, new_markers: Vec<Marker>) {
         self.markers.retain(|_, m| {
+            // Imported external findings stay until explicitly replaced or cleared.
+            if m.kind == "external" && covered_checks.is_none_or(|checks| !checks.contains(&"external")) {
+                return true;
+            }
             let check_covered = covered_checks.is_none_or(|checks| checks.contains(&m.kind));
             let region_covered = region.is_none_or(|r| m.in_region(&r));
             !(check_covered && region_covered)

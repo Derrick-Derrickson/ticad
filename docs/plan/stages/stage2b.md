@@ -1181,6 +1181,9 @@ MCP) gives three identical boards with 0 DRC errors.
   req_rte_011_posture_inferred_from_cursor_trail_without_toggling; inference_stable_under_jitter.
 - Review focus: a manual toggle holds until the next fixed point; inference is a pure function of
   the trail.
+- Note: Nothing outside tests calls `Route::record_cursor` yet, so no product path feeds Auto
+  posture inference; the later interactive GUI route tool should wire cursor moves to
+  `Route::record_cursor`.
 
 #### T2.472 Orthogonal and any-angle corner styles [S]
 - Requirements: REQ_RTE_012, REQ_RTE_013

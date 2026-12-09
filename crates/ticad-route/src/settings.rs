@@ -151,6 +151,17 @@ impl Posture {
             Self::StraightFirst => "straight_first",
         }
     }
+
+    /// Return the opposite explicit two-segment posture.
+    ///
+    /// `Auto` defaults to diagonal-first when static, so flipping `Auto` yields
+    /// `StraightFirst`.
+    pub fn flipped(self) -> Self {
+        match self {
+            Self::Auto | Self::DiagonalFirst => Self::StraightFirst,
+            Self::StraightFirst => Self::DiagonalFirst,
+        }
+    }
 }
 
 impl fmt::Display for Posture {
