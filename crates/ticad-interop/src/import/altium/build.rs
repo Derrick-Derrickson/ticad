@@ -458,9 +458,22 @@ pub fn build_board(
         );
     }
 
-    // What the board defaults were on import, so the writer can tell which ones changed.
+    // What the board defaults were on import, so the writer can tell which ones changed. Kinds
+    // the source has a board-wide rule of are not recorded: that rule goes back while it is
+    // there, and without it (deleted in ticad) the writer compares with ticad's defaults.
+    let board_wide: BTreeSet<&str> = doc
+        .rules
+        .iter()
+        .filter(|r| {
+            let all = |k: &str| r.get(k).unwrap_or("All").trim().eq_ignore_ascii_case("All");
+            all("SCOPE1EXPRESSION") && all("SCOPE2EXPRESSION")
+        })
+        .filter_map(|r| r.get("RULEKIND").map(str::trim))
+        .collect();
     for (kind, value) in super::board_default_values(&board) {
-        board.vars.user.insert(format!("{}{kind}", super::ALTIUM_BOARD_DEFAULT_PREFIX), value);
+        if !board_wide.contains(kind) {
+            board.vars.user.insert(format!("{}{kind}", super::ALTIUM_BOARD_DEFAULT_PREFIX), value);
+        }
     }
     Ok((board, report))
 }

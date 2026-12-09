@@ -37,6 +37,17 @@ pub const ALTIUM_LAYER_PREFIX: &str = "altium:layer.";
 /// board-wide default rule of a kind the source did not have only when the setting changed.
 pub const ALTIUM_BOARD_DEFAULT_PREFIX: &str = "altium:board_default.";
 
+/// A fixed name for each pad connection style, for [`board_default_values`].
+fn connection_name(c: ticad_model::board::ZoneConnection) -> &'static str {
+    use ticad_model::board::ZoneConnection;
+    match c {
+        ZoneConnection::Full => "full",
+        ZoneConnection::None => "none",
+        ZoneConnection::Thermal => "thermal",
+        ZoneConnection::ThtThermal => "tht_thermal",
+    }
+}
+
 /// The board settings behind each board-wide default rule the Altium writer can add, as text
 /// that compares equal while the settings are unchanged.
 pub fn board_default_values(board: &ticad_model::Board) -> Vec<(&'static str, String)> {
@@ -52,7 +63,7 @@ pub fn board_default_values(board: &ticad_model::Board) -> Vec<(&'static str, St
         ),
         (
             "PolygonConnect",
-            format!("{:?} {} {} {spokes}", z.pad_connection, z.thermal_gap, z.thermal_bridge_width),
+            format!("{} {} {} {spokes}", connection_name(z.pad_connection), z.thermal_gap, z.thermal_bridge_width),
         ),
         ("PlaneConnect", format!("{} {} {spokes}", z.thermal_gap, z.thermal_bridge_width)),
         ("SolderMaskExpansion", format!("{}", r.pad_to_mask)),
@@ -72,5 +83,30 @@ pub fn read_pcbdoc_bytes(data: &[u8]) -> Result<AltiumBoardDoc, AltiumError> {
         binary::decode_pcbdoc_binary(data)
     } else {
         ascii::decode_pcbdoc_ascii(data)
+    }
+}
+
+#[cfg(test)]
+mod board_default_tests {
+    use super::*;
+
+    /// The recorded values are stored in boards: their text must not follow `Debug` output.
+    #[test]
+    fn board_default_values_name_connection_styles() {
+        use ticad_model::board::ZoneConnection;
+        let mut b = ticad_model::Board::new();
+        let polygon = |b: &ticad_model::Board| {
+            board_default_values(b).into_iter().find(|(k, _)| *k == "PolygonConnect").unwrap().1
+        };
+        for (c, name) in [
+            (ZoneConnection::Thermal, "thermal"),
+            (ZoneConnection::Full, "full"),
+            (ZoneConnection::None, "none"),
+            (ZoneConnection::ThtThermal, "tht_thermal"),
+        ] {
+            b.zone_defaults.pad_connection = c;
+            let v = polygon(&b);
+            assert_eq!(v.split(' ').next(), Some(name), "{v}");
+        }
     }
 }

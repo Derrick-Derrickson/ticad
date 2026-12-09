@@ -339,3 +339,84 @@ fn set_or_drop(ns: &mut Map<String, Value>, key: &str, list: Vec<Value>) {
         ns.insert(key.into(), Value::Array(list));
     }
 }
+
+/// The board rules a project file holds outside the named net classes: the Default class's
+/// clearance, track width and via size, and the design-rule minimums.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BoardRuleState {
+    /// `(clearance, track_width, via_size, via_drill)`, KiCad's Default class.
+    pub defaults: (Nm, Nm, Nm, Nm),
+    /// `board.design_settings.rules` minimums, in the order of [`MINIMUM_KEYS`].
+    pub minimums: [Nm; 10],
+    pub resolved_spokes: u32,
+}
+
+/// The `board.design_settings.rules` keys of [`BoardRuleState::minimums`].
+pub const MINIMUM_KEYS: [&str; 10] = [
+    "min_clearance",
+    "min_track_width",
+    "min_via_diameter",
+    "min_through_hole_diameter",
+    "min_hole_clearance",
+    "min_copper_edge_clearance",
+    "min_hole_to_hole",
+    "min_via_annular_width",
+    "min_silk_clearance",
+    "min_connection",
+];
+
+impl BoardRuleState {
+    pub fn of(r: &ticad_model::board::Rules) -> BoardRuleState {
+        BoardRuleState {
+            defaults: (r.clearance, r.track_width, r.via_size, r.via_drill),
+            minimums: [
+                r.min_clearance,
+                r.min_track_width,
+                r.min_via_diameter,
+                r.min_through_hole,
+                r.min_hole_clearance,
+                r.min_copper_edge_clearance,
+                r.min_hole_to_hole,
+                r.min_annular_ring,
+                r.min_silk_clearance,
+                r.min_connection,
+            ],
+            resolved_spokes: r.min_resolved_spokes,
+        }
+    }
+}
+
+/// `doc` with the Default net class carrying `defaults` (`(clearance, track_width, via_size,
+/// via_drill)`): the entry is added at the front when missing, its other keys are kept.
+pub fn with_default_class(mut doc: Value, defaults: (Nm, Nm, Nm, Nm)) -> Result<Value, String> {
+    let root = doc.as_object_mut().ok_or("not a JSON object")?;
+    let ns = root.entry("net_settings").or_insert_with(|| json!({ "meta": { "version": 4 } }));
+    let ns = ns.as_object_mut().ok_or("net_settings is not an object")?;
+    let classes = ns.entry("classes").or_insert_with(|| json!([]));
+    let classes = classes.as_array_mut().ok_or("classes is not an array")?;
+    let i = match classes.iter().position(|c| c.get("name").and_then(Value::as_str) == Some("Default")) {
+        Some(i) => i,
+        None => {
+            classes.insert(0, json!({ "name": "Default", "priority": i32::MAX }));
+            0
+        }
+    };
+    let c = classes[i].as_object_mut().ok_or("a class is not an object")?;
+    let (clearance, track, via, drill) = defaults;
+    for (k, v) in [("clearance", clearance), ("track_width", track), ("via_diameter", via), ("via_drill", drill)] {
+        c.insert(k.into(), mm_json(v));
+    }
+    Ok(doc)
+}
+
+/// `doc` with the design-rule minimums of `state` in `board.design_settings.rules`.
+pub fn with_rule_minimums(mut doc: Value, state: &BoardRuleState) -> Result<Value, String> {
+    let ds = design_settings_mut(&mut doc)?;
+    let rules = ds.entry("rules").or_insert_with(|| json!({}));
+    let r = rules.as_object_mut().ok_or("rules is not an object")?;
+    for (k, v) in MINIMUM_KEYS.iter().zip(state.minimums) {
+        r.insert((*k).into(), mm_json(v));
+    }
+    r.insert("min_resolved_spokes".into(), json!(state.resolved_spokes));
+    Ok(doc)
+}

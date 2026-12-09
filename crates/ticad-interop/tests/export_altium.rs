@@ -2594,4 +2594,10 @@ fn altium_export_no_duplicate_board_wide_rules() {
     // A changed thermal setting is a changed plane connection too.
     board.zone_defaults.thermal_gap += 100_000;
     assert_eq!(rules(&board, "PlaneConnect"), ["PlaneConnect"]);
+
+    // Without its board-wide rule (deleted in ticad), the board clearance needs a default rule.
+    let mut rs = ticad_rules::RuleSet::parse(&board.custom_rules);
+    rs.0.retain(|r| r.name != "MyClearance");
+    board.custom_rules = ticad_rules::write_rules(&rs);
+    assert_eq!(rules(&board, "Clearance"), ["Clearance"]);
 }

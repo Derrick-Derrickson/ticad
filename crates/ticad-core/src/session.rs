@@ -56,6 +56,8 @@ pub struct Session {
     saved_rule_severities: std::collections::BTreeMap<String, String>,
     saved_waivers: String,
     saved_auto_refill: bool,
+    /// The Default class values and rule minimums last written to the project file.
+    saved_board_rules: netfile::BoardRuleState,
     /// The rule file text (`custom_rules`) the `.kicad_dru` file was last written with (or read
     /// from): a save writes the rule file when the board's rule text differs from it, so a rule
     /// edit reaches the file the user edits.
@@ -265,6 +267,7 @@ impl Session {
         let saved_rule_severities = board.rules.rule_severities.clone();
         let saved_waivers = board.waivers.clone();
         let saved_auto_refill = board.auto_refill;
+        let saved_board_rules = netfile::BoardRuleState::of(&board.rules);
         let saved_rules = board.custom_rules.clone();
         Ok(Session {
             orig_board,
@@ -277,6 +280,7 @@ impl Session {
             saved_rule_severities,
             saved_waivers,
             saved_auto_refill,
+            saved_board_rules,
             saved_rules,
             board,
             tree,
@@ -314,16 +318,19 @@ impl Session {
         ]);
         let latest = Arc::new(Latest::new(Arc::new(Snapshot::new(0, Arc::new(board.clone())))));
         let net_mark = board.nets.len();
-        let saved_netclasses = netclass_state(&board);
-        let saved_pairs = board.rules.clearance_pairs.clone();
-        let saved_sizes = board.sizes.clone();
-        let saved_tg_defaults = board.text_graphic_defaults.clone();
-        let saved_dim_defaults = board.dim_defaults.clone();
-        let saved_mask_rules = (board.rules.min_mask_web, board.rules.mask_to_copper_clearance);
-        let saved_rule_severities = board.rules.rule_severities.clone();
-        let saved_waivers = board.waivers.clone();
-        let saved_auto_refill = board.auto_refill;
-        let saved_rules = board.custom_rules.clone();
+        // Nothing of the board is in a project or rule file yet: what was saved is a new
+        // board's, so the first save writes every project setting and rule that differs.
+        let saved_netclasses = netclass_state(&orig_board);
+        let saved_pairs = orig_board.rules.clearance_pairs.clone();
+        let saved_sizes = orig_board.sizes.clone();
+        let saved_tg_defaults = orig_board.text_graphic_defaults.clone();
+        let saved_dim_defaults = orig_board.dim_defaults.clone();
+        let saved_mask_rules = (orig_board.rules.min_mask_web, orig_board.rules.mask_to_copper_clearance);
+        let saved_rule_severities = orig_board.rules.rule_severities.clone();
+        let saved_waivers = orig_board.waivers.clone();
+        let saved_auto_refill = orig_board.auto_refill;
+        let saved_board_rules = netfile::BoardRuleState::of(&orig_board.rules);
+        let saved_rules = orig_board.custom_rules.clone();
         Session {
             orig_board,
             saved_netclasses,
@@ -335,6 +342,7 @@ impl Session {
             saved_rule_severities,
             saved_waivers,
             saved_auto_refill,
+            saved_board_rules,
             saved_rules,
             board,
             tree,
@@ -396,6 +404,7 @@ impl Session {
             saved_rule_severities: self.saved_rule_severities.clone(),
             saved_waivers: self.saved_waivers.clone(),
             saved_auto_refill: self.saved_auto_refill,
+            saved_board_rules: self.saved_board_rules.clone(),
             saved_rules: self.saved_rules.clone(),
             scope_depth: 0,
             scope: Vec::new(),
@@ -436,6 +445,7 @@ impl Session {
             saved_rule_severities: board.rules.rule_severities.clone(),
             saved_waivers: board.waivers.clone(),
             saved_auto_refill: board.auto_refill,
+            saved_board_rules: netfile::BoardRuleState::of(&board.rules),
             saved_rules: board.custom_rules.clone(),
             net_mark: board.nets.len(),
             board,
@@ -590,6 +600,7 @@ impl Session {
         self.saved_pairs = self.board.rules.clearance_pairs.clone();
         self.saved_rule_severities = self.board.rules.rule_severities.clone();
         self.saved_rules = self.board.custom_rules.clone();
+        self.saved_board_rules = netfile::BoardRuleState::of(&self.board.rules);
         self.touch_whole_board();
         Ok(())
     }
@@ -1267,6 +1278,10 @@ impl Session {
         let sev_now = self.board.rules.rule_severities.clone();
         let waivers_now = self.board.waivers.clone();
         let auto_refill_now = self.board.auto_refill;
+        let board_rules_now = netfile::BoardRuleState::of(&self.board.rules);
+        let defaults_changed = board_rules_now.defaults != self.saved_board_rules.defaults;
+        let minimums_changed = board_rules_now.minimums != self.saved_board_rules.minimums
+            || board_rules_now.resolved_spokes != self.saved_board_rules.resolved_spokes;
         let (classes_changed, pairs_changed, sizes_changed, tg_changed, dim_changed, mask_changed, sev_changed, waivers_changed, auto_refill_changed) = (
             now != self.saved_netclasses,
             pairs_now != self.saved_pairs,
@@ -1279,7 +1294,7 @@ impl Session {
             auto_refill_now != self.saved_auto_refill,
         );
         let (sp, dp) = (self.path.as_ref().map(|s| s.with_extension("kicad_pro")), p.with_extension("kicad_pro"));
-        if classes_changed || pairs_changed || sizes_changed || tg_changed || dim_changed || mask_changed || sev_changed || waivers_changed || auto_refill_changed {
+        if classes_changed || pairs_changed || sizes_changed || tg_changed || dim_changed || mask_changed || sev_changed || waivers_changed || auto_refill_changed || defaults_changed || minimums_changed {
             let base = match sp.as_ref().filter(|s| s.exists()).or(Some(&dp).filter(|d| d.exists())) {
                 Some(src) => {
                     let text = std::fs::read_to_string(src).map_err(|e| SessionError(format!("read {}: {e}", src.display())))?;
@@ -1290,6 +1305,15 @@ impl Session {
             let mut doc = base;
             if classes_changed {
                 doc = netfile::with_netclasses(doc, &now.0, &now.1).map_err(|e| SessionError(format!("{}: {e}", dp.display())))?;
+            }
+            // KiCad keeps the board's clearance, track width and via size in the Default class.
+            // A board whose classes have none (one imported, or set up in ticad) gets one, so
+            // that rewriting the classes does not drop it.
+            if defaults_changed || (classes_changed && !now.0.iter().any(|c| c.name == "Default")) {
+                doc = netfile::with_default_class(doc, board_rules_now.defaults).map_err(|e| SessionError(format!("{}: {e}", dp.display())))?;
+            }
+            if minimums_changed {
+                doc = netfile::with_rule_minimums(doc, &board_rules_now).map_err(|e| SessionError(format!("{}: {e}", dp.display())))?;
             }
             if pairs_changed {
                 doc = netfile::with_clearance_pairs(doc, &pairs_now).map_err(|e| SessionError(format!("{}: {e}", dp.display())))?;
@@ -1351,6 +1375,7 @@ impl Session {
                 if auto_refill_changed {
                     self.saved_auto_refill = auto_refill_now;
                 }
+                self.saved_board_rules = board_rules_now;
             }
         } else if let Some(sp) = sp.filter(|sp| *sp != dp && sp.exists() && !dp.exists()) {
             let _ = std::fs::copy(sp, dp);
