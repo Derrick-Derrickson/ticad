@@ -15,7 +15,9 @@ pub use tool_preview::ToolPreviewProvider;
 
 use ticad_core::Snapshot;
 use ticad_edit::state::EditorState;
-use ticad_render::overlay::{GlyphKind, OverlayColor, OverlayList, OverlayPalette, draw_overlays};
+use ticad_render::overlay::{
+    GlyphKind, LabelAnchor, OverlayColor, OverlayList, OverlayPalette, draw_overlays,
+};
 use ticad_render::{Gpu, GpuScene, Image, View};
 
 /// Default per-provider primitive cap so no single overlay can blow the frame budget.
@@ -198,11 +200,36 @@ pub fn push_label_px(
     color: OverlayColor,
     bg_color: Option<OverlayColor>,
 ) -> bool {
+    push_label_px_anchored(
+        out,
+        at_mm,
+        offset_px,
+        font_px,
+        text,
+        color,
+        bg_color,
+        LabelAnchor::TopLeft,
+    )
+}
+
+/// Push a screen-sized text label anchored at `anchor` if `font_px` is at least
+/// [`MIN_LABEL_HEIGHT_PX`] (8 px). Returns `true` if the label was added.
+#[allow(clippy::too_many_arguments)]
+pub fn push_label_px_anchored(
+    out: &mut OverlayList,
+    at_mm: (f64, f64),
+    offset_px: (i64, i64),
+    font_px: f64,
+    text: impl Into<String>,
+    color: OverlayColor,
+    bg_color: Option<OverlayColor>,
+    anchor: LabelAnchor,
+) -> bool {
     if !font_px.is_finite() || font_px < MIN_LABEL_HEIGHT_PX {
         return false;
     }
     let scale = (font_px / 8.0).floor().max(1.0) as i64;
-    out.text_label(at_mm, offset_px, text.into(), color, bg_color, scale);
+    out.text_label_anchored(at_mm, offset_px, text.into(), color, bg_color, scale, anchor);
     true
 }
 

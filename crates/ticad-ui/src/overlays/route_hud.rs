@@ -4,13 +4,13 @@
 //! covering the head itself. Uses fixed-precision unit formatting (UIG-124, UIG-126) and
 //! tabular digits (UIG-034).
 
-use super::{OverlayProvider, push_label_px};
+use super::{OverlayProvider, push_label_px_anchored};
 use crate::widgets::fields::format_length_readout;
 use ticad_core::Snapshot;
 use ticad_edit::state::EditorState;
 use ticad_model::to_mm;
 use ticad_render::View;
-use ticad_render::overlay::{OverlayColor, OverlayList, OverlayToken};
+use ticad_render::overlay::{LabelAnchor, OverlayColor, OverlayList, OverlayToken};
 
 const HUD_FONT_PX: f64 = 12.0;
 const HUD_LINE_STEP_PX: i64 = 12;
@@ -100,19 +100,27 @@ impl OverlayProvider for RouteHudProvider {
         let box_w_px = max_chars * 8 + 4;
         let box_h_px = (lines.len() as i64) * HUD_LINE_STEP_PX;
 
-        let offset_x = if head_px_x + (HUD_HEAD_OFFSET_PX + box_w_px) as f64 <= view.px.0 as f64 {
-            HUD_HEAD_OFFSET_PX
+        let flip_x = head_px_x + (HUD_HEAD_OFFSET_PX + box_w_px) as f64 > view.px.0 as f64;
+        let flip_y = head_px_y + (HUD_HEAD_OFFSET_PX + box_h_px) as f64 > view.px.1 as f64;
+        let offset_x = if flip_x {
+            -HUD_HEAD_OFFSET_PX
         } else {
-            -(HUD_HEAD_OFFSET_PX + box_w_px)
+            HUD_HEAD_OFFSET_PX
         };
-        let offset_y = if head_px_y + (HUD_HEAD_OFFSET_PX + box_h_px) as f64 <= view.px.1 as f64 {
-            HUD_HEAD_OFFSET_PX
+        let offset_y = if flip_y {
+            -HUD_HEAD_OFFSET_PX
         } else {
-            -(HUD_HEAD_OFFSET_PX + box_h_px)
+            HUD_HEAD_OFFSET_PX
+        };
+        let anchor = match (flip_x, flip_y) {
+            (false, false) => LabelAnchor::TopLeft,
+            (true, false) => LabelAnchor::TopRight,
+            (false, true) => LabelAnchor::BottomLeft,
+            (true, true) => LabelAnchor::BottomRight,
         };
 
         let text = lines.join("\n");
-        push_label_px(
+        push_label_px_anchored(
             out,
             head_mm,
             (offset_x, offset_y),
@@ -120,6 +128,7 @@ impl OverlayProvider for RouteHudProvider {
             text,
             OverlayToken::Selection.into(),
             Some(HUD_BG_COLOR),
+            anchor,
         );
     }
 }

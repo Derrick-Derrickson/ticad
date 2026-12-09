@@ -4,7 +4,9 @@ use ticad_edit::units::{DisplayUnits, UnitsHandle};
 use ticad_engine::handle::EngineHandle;
 use ticad_model::numeric::LengthUnit;
 use ticad_model::units::Point;
-use ticad_render::overlay::{OverlayList, OverlayPalette, OverlayPrimitive, OverlayTheme};
+use ticad_render::overlay::{
+    LabelAnchor, OverlayList, OverlayPalette, OverlayPrimitive, OverlayTheme,
+};
 use ticad_render::{Image, View};
 use ticad_ui::overlays::{OverlayRegistry, draw_offscreen_overlays};
 
@@ -52,6 +54,7 @@ fn assert_readout_never_covers_head(list: &OverlayList, view: &View, head: Point
             offset_px,
             text,
             scale,
+            anchor,
             ..
         } = p
         {
@@ -60,15 +63,28 @@ fn assert_readout_never_covers_head(list: &OverlayList, view: &View, head: Point
             let s = (*scale).max(1) as f64;
             let lines: Vec<&str> = text.split('\n').collect();
             let max_chars = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) as f64;
+            let width_px = max_chars * 8.0 * s;
             let height_px = if lines.is_empty() {
                 0.0
             } else {
                 (lines.len() as f64 - 1.0) * 12.0 * s + 8.0 * s
             };
-            let x0 = ax + offset_px.0 as f64 - 1.0;
-            let y0 = ay + offset_px.1 as f64 - 1.0;
-            let x1 = x0 + max_chars * 8.0 * s + 2.0;
-            let y1 = y0 + height_px + 2.0;
+            let base_x = match anchor {
+                LabelAnchor::TopLeft | LabelAnchor::BottomLeft => ax + offset_px.0 as f64,
+                LabelAnchor::TopRight | LabelAnchor::BottomRight => {
+                    ax + offset_px.0 as f64 - width_px
+                }
+            };
+            let base_y = match anchor {
+                LabelAnchor::TopLeft | LabelAnchor::TopRight => ay + offset_px.1 as f64,
+                LabelAnchor::BottomLeft | LabelAnchor::BottomRight => {
+                    ay + offset_px.1 as f64 - height_px
+                }
+            };
+            let x0 = base_x - 1.0;
+            let y0 = base_y - 1.0;
+            let x1 = base_x + width_px + 1.0;
+            let y1 = base_y + height_px + 1.0;
             let covers_head = hx >= x0 && hx <= x1 && hy >= y0 && hy <= y1;
             assert!(
                 !covers_head,
@@ -173,6 +189,17 @@ fn req_rte_043_routing_readout_shows_net_layer_width_via_mode_length() {
     assert!(joined2.contains("18.7500 mm"), "missing updated routed length in: {joined2}");
     assert!(!joined2.contains("25.0000 mm"), "stale target length in: {joined2}");
     assert_readout_never_covers_head(&list2, &view, head2);
+
+    // Offscreen render near bottom-right corner also leaves the head pixel untouched.
+    let mut img2 = blank_image(800, 800, [20, 20, 24]);
+    draw_offscreen_overlays(&mut img2, &snapshot, &editor, &view, &registry, &palette);
+    let (hx2, hy2) = view.mm_to_px(49.0, 49.0);
+    let idx2 = ((hy2.round() as usize) * 800 + (hx2.round() as usize)) * 4;
+    assert_eq!(
+        &img2.rgba[idx2..idx2 + 4],
+        &[20, 20, 24, 255],
+        "bottom-right head pixel itself must not be covered by the HUD"
+    );
 
     // Display unit change (mil: 2 decimals per UIG-126, space before unit per UIG-124).
     let units = UnitsHandle::default();
