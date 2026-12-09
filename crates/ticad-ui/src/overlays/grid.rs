@@ -573,20 +573,42 @@ fn emit_polar_grid(
             }
         }
         GridStyle::Dots | GridStyle::Crosses => {
-            // Bound total markers strictly by decimating rings/rays if needed.
-            let ring_count = (k_max.saturating_sub(k_min) / step_r) + 1;
+            if k_max < k_min {
+                return;
+            }
+            // Bound total markers strictly by decimating rings/rays before the loops,
+            // so rings are never truncated partway through and prior overlays never starve polar.
+            let ring_count = ((k_max - k_min) / step_r) + 1;
             let ray_count = total_rays.div_ceil(step_a);
             let total_pts = ring_count.saturating_mul(ray_count);
-            let extra_step = total_pts.div_ceil(MAX_POLAR_MARKERS / 2).max(1);
-            let eff_step_r = step_r.saturating_mul(extra_step);
+            let mut extra_r = 1usize;
+            let mut extra_a = 1usize;
+            if total_pts > MAX_POLAR_MARKERS {
+                extra_r = total_pts.div_ceil(MAX_POLAR_MARKERS).max(1);
+                let eff_r = step_r.saturating_mul(extra_r);
+                let eff_rings = ((k_max - k_min) / eff_r) + 1;
+                if eff_rings.saturating_mul(ray_count) > MAX_POLAR_MARKERS {
+                    extra_a = eff_rings
+                        .saturating_mul(ray_count)
+                        .div_ceil(MAX_POLAR_MARKERS)
+                        .max(1);
+                    while eff_rings.saturating_mul(ray_count.div_ceil(extra_a)) > MAX_POLAR_MARKERS
+                    {
+                        extra_a += 1;
+                    }
+                }
+            }
+            let eff_step_r = step_r.saturating_mul(extra_r);
+            let eff_step_a = step_a.saturating_mul(extra_a);
 
             let arm_mm = 3.0 * mm_per_px;
             let dot_r_mm = (f64::from(settings.thickness_px) * 0.5 * mm_per_px).max(0.01);
+            let mut markers = 0usize;
 
             for k in (k_min..=k_max).step_by(eff_step_r) {
                 let r = k as f64 * radial_mm;
-                for a_idx in (0..total_rays).step_by(step_a) {
-                    if out.len() >= MAX_POLAR_MARKERS {
+                for a_idx in (0..total_rays).step_by(eff_step_a) {
+                    if markers >= MAX_POLAR_MARKERS {
                         return;
                     }
                     let theta = (a_idx as f64 * ang_deg).to_radians();
@@ -595,6 +617,7 @@ fn emit_polar_grid(
                     if !clip.contains(px, py) {
                         continue;
                     }
+                    markers += 1;
                     if settings.style == GridStyle::Dots {
                         out.push(OverlayPrimitive::Circle {
                             center_mm: (px, py),

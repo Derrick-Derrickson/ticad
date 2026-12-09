@@ -64,7 +64,6 @@ pub struct CursorState {
 }
 
 /// Headless editor state: view, selection, active tool stack, and rule mode.
-#[derive(Default)]
 pub struct EditorState {
     pub view: ViewState,
     pub selection: Selection,
@@ -84,6 +83,31 @@ pub struct EditorState {
     sheet_visible: bool,
     grid_visible: bool,
     regional_grids: RegionalGridList,
+}
+
+impl Default for EditorState {
+    fn default() -> Self {
+        Self {
+            view: ViewState::default(),
+            selection: Selection::default(),
+            select_slots: SelectionSlots::default(),
+            tools: ToolStack::default(),
+            snapper: Snapper::default(),
+            online_drc: OnlineDrcHandle::default(),
+            macro_rec: MacroHandle::default(),
+            relative_origin: RelativeOriginHandle::default(),
+            ratsnest: RatsnestViewHandle::default(),
+            select_filter: SelectFilterHandle::default(),
+            shared_selection: None,
+            last_command: None,
+            route_status: None,
+            cursor: None,
+            units: UnitsHandle::default(),
+            sheet_visible: false,
+            grid_visible: crate::view_zoom::DEFAULT_GRID_VISIBLE,
+            regional_grids: RegionalGridList::default(),
+        }
+    }
 }
 
 impl EditorState {

@@ -653,7 +653,22 @@ fn paint_overlay_list(
     palette: &OverlayPalette,
 ) {
     let scale_factor = canvas_scale.max(crate::scale::MIN_SCALE_FACTOR);
+    let mut dots_mesh = egui::epaint::Mesh::default();
+    let flush_dots = |painter: &egui::Painter, mesh: &mut egui::epaint::Mesh| {
+        if !mesh.is_empty() {
+            painter.add(egui::Shape::mesh(std::mem::take(mesh)));
+        }
+    };
     for prim in &list.primitives {
+        if !matches!(
+            prim,
+            RenderOverlayPrimitive::Line {
+                pattern: ticad_render::overlay::StrokePattern::Dotted { .. },
+                ..
+            }
+        ) {
+            flush_dots(painter, &mut dots_mesh);
+        }
         match prim {
             RenderOverlayPrimitive::Line {
                 a_mm,
@@ -685,14 +700,21 @@ fn paint_overlay_list(
                         let delta = pb - pa;
                         let len = delta.length();
                         let r = (stroke_w * 0.5).max(0.75);
+                        let dot_size = egui::vec2(r * 2.0, r * 2.0);
                         if len <= 0.0 {
-                            painter.circle_filled(pa, r, c);
+                            dots_mesh.add_colored_rect(
+                                egui::Rect::from_center_size(pa, dot_size),
+                                c,
+                            );
                         } else {
                             let dir = delta / len;
                             let count = ((len / step_pt).floor() as usize).min(4096);
                             for i in 0..=count {
                                 let pos = pa + dir * (i as f32 * step_pt);
-                                painter.circle_filled(pos, r, c);
+                                dots_mesh.add_colored_rect(
+                                    egui::Rect::from_center_size(pos, dot_size),
+                                    c,
+                                );
                             }
                         }
                     }
@@ -890,6 +912,7 @@ fn paint_overlay_list(
             }
         }
     }
+    flush_dots(painter, &mut dots_mesh);
 }
 
 #[cfg(test)]
@@ -1217,5 +1240,109 @@ mod tests {
 
         drop(handle);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dotted_grid_paints_bounded_shapes_on_large_view() {
+        use crate::overlays::OverlayProvider;
+        use crate::overlays::grid::{GridProvider, GridSettings, GridSettingsHandle, GridStyle};
+
+        let settings = GridSettingsHandle::new(GridSettings {
+            style: GridStyle::Dots,
+            min_spacing_px: 8.0,
+            ..GridSettings::default()
+        });
+        let provider = GridProvider::with_handle(settings);
+
+        let mut board = ticad_model::Board::default();
+        board.grids.grids = vec![ticad_model::grid::Grid {
+            name: "1mm".into(),
+            spacing_x: 1_000_000,
+            spacing_y: 1_000_000,
+            origin: Point::ZERO,
+            kind: ticad_model::grid::GridKind::Cartesian,
+        }];
+        board.grids.active = 0;
+        let snap = ticad_core::Snapshot::new(1, std::sync::Arc::new(board));
+        let editor = EditorState::new();
+        let viewport = ViewportSize::new(2560.0, 1440.0);
+        // 1 mm = 8 px (125_000 nm/px) -> 2560x1440 covers 320x180 mm (160x180+ dots at 8 px spacing).
+        let view_state = ViewState {
+            nm_per_px: 125_000.0,
+            ..ViewState::default()
+        };
+        let view = View {
+            center_mm: (0.0, 0.0),
+            size_mm: (320.0, 180.0),
+            px: (2560, 1440),
+            layers: Vec::new(),
+            background: [0.1, 0.1, 0.12],
+            nets: Default::default(),
+            classes: Default::default(),
+            antialiasing: Default::default(),
+        };
+
+        let mut list = OverlayList::default();
+        provider.build(&snap, &editor, &view, &mut list);
+        assert!(
+            !list.primitives.is_empty(),
+            "dotted grid must emit primitives"
+        );
+
+        let palette = OverlayPalette::for_theme(OverlayTheme::Dark);
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(2560.0, 1440.0));
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput {
+            screen_rect: Some(rect),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| {
+                    let painter = ui.painter().with_clip_rect(rect);
+                    paint_overlay_list(
+                        &painter,
+                        rect,
+                        &view_state,
+                        viewport,
+                        1.0,
+                        1.0,
+                        &list,
+                        &palette,
+                    );
+                });
+        });
+
+        let mesh_shapes: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::epaint::Shape::Mesh(m) => Some(m),
+                _ => None,
+            })
+            .collect();
+        let circle_shapes = output
+            .shapes
+            .iter()
+            .filter(|s| matches!(&s.shape, egui::epaint::Shape::Circle(_)))
+            .count();
+
+        assert_eq!(
+            circle_shapes, 0,
+            "dotted grid must not emit one Shape::Circle per dot"
+        );
+        assert_eq!(
+            mesh_shapes.len(),
+            1,
+            "all dotted grid lines must batch into a single Shape::Mesh, got {} total shapes",
+            output.shapes.len()
+        );
+        assert!(
+            mesh_shapes[0].vertices.len() >= 10_000,
+            "expected thousands of dot vertices on a 2560x1440 view, got {}",
+            mesh_shapes[0].vertices.len()
+        );
+        output.textures_delta.clear();
     }
 }

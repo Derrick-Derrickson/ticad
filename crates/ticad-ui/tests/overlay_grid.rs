@@ -389,3 +389,132 @@ fn req_ui_052_grid_toggle() {
         "bare view.grid should toggle grid back on"
     );
 }
+
+#[test]
+fn active_cartesian_plus_regional_polar_dots_and_crosses() {
+    use ticad_ui::overlays::grid::GridSettings;
+
+    let mut board = ticad_model::Board::default();
+    board.grids.grids = vec![Grid {
+        name: "1mm".into(),
+        spacing_x: 1_000_000,
+        spacing_y: 1_000_000,
+        origin: Point::ZERO,
+        kind: GridKind::Cartesian,
+    }];
+    board.grids.active = 0;
+    let snapshot = std::sync::Arc::new(ticad_core::Snapshot::new(1, std::sync::Arc::new(board)));
+
+    let mut editor = EditorState::new();
+    assert!(
+        editor.grid_visible(),
+        "EditorState should share default grid visibility = true"
+    );
+
+    let polar = PolarGrid::from_degrees(Point::ZERO, 1_000_000, 30.0).expect("valid polar grid");
+    let mut regional = RegionalGridList::new();
+    regional
+        .add(
+            RegionalGrid::new_polar(
+                "polar_reg",
+                Rect::from_points(Point::mm(-10.0, -10.0), Point::mm(10.0, 10.0)),
+                1,
+                polar,
+            )
+            .expect("valid regional polar grid"),
+        )
+        .expect("add regional polar grid");
+    editor.set_regional_grids(regional);
+
+    // Large enough view so the active Cartesian grid emits 512 Crosses lines (256 per axis at 8 px/mm).
+    let view = test_view((0.0, 0.0), (255.0, 255.0), (2040, 2040));
+
+    // 1. Dots style: active Cartesian emits Dotted lines; regional polar must emit Circle dots.
+    let settings = GridSettingsHandle::new(GridSettings {
+        style: GridStyle::Dots,
+        min_spacing_px: 8.0,
+        ..GridSettings::default()
+    });
+    let provider = GridProvider::with_handle(settings.clone());
+
+    let mut dots_list = OverlayList::new();
+    provider.build(&snapshot, &editor, &view, &mut dots_list);
+    let cart_dots_lines = dots_list
+        .primitives
+        .iter()
+        .filter(|p| {
+            matches!(
+                p,
+                OverlayPrimitive::Line {
+                    pattern: StrokePattern::Dotted { .. },
+                    ..
+                }
+            )
+        })
+        .count();
+    let polar_dots = dots_list
+        .primitives
+        .iter()
+        .filter(|p| {
+            matches!(
+                p,
+                OverlayPrimitive::Circle {
+                    fill: Some(_),
+                    stroke: None,
+                    ..
+                }
+            )
+        })
+        .count();
+    assert!(
+        cart_dots_lines > 100,
+        "expected active Cartesian grid to emit many Dotted lines, got {cart_dots_lines}"
+    );
+    assert!(
+        polar_dots > 0 && polar_dots <= 512,
+        "regional polar grid in Dots style must not be starved by active Cartesian grid (got {polar_dots})"
+    );
+
+    // 2. Crosses style: active Cartesian emits up to 512 Dashed lines; regional polar must still emit Solid cross lines.
+    settings.set(GridSettings {
+        style: GridStyle::Crosses,
+        min_spacing_px: 8.0,
+        ..GridSettings::default()
+    });
+    let mut crosses_list = OverlayList::new();
+    provider.build(&snapshot, &editor, &view, &mut crosses_list);
+    let cart_cross_lines = crosses_list
+        .primitives
+        .iter()
+        .filter(|p| {
+            matches!(
+                p,
+                OverlayPrimitive::Line {
+                    pattern: StrokePattern::Dashed { .. },
+                    ..
+                }
+            )
+        })
+        .count();
+    let polar_cross_lines = crosses_list
+        .primitives
+        .iter()
+        .filter(|p| {
+            matches!(
+                p,
+                OverlayPrimitive::Line {
+                    pattern: StrokePattern::Solid,
+                    ..
+                }
+            )
+        })
+        .count();
+    assert!(
+        cart_cross_lines >= 250,
+        "expected active Cartesian grid in Crosses style to emit >= 250 Dashed lines, got {cart_cross_lines}"
+    );
+    assert!(
+        polar_cross_lines > 0 && polar_cross_lines % 2 == 0 && polar_cross_lines <= 1024,
+        "regional polar grid in Crosses style must emit pairs of Solid cross lines and not be starved (got {polar_cross_lines})"
+    );
+}

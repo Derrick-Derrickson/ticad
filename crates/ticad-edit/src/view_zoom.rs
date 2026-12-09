@@ -84,6 +84,9 @@ impl ZoomSettings {
     }
 }
 
+/// Default grid visibility shared between [`crate::EditorState`] and [`ViewHandle`].
+pub const DEFAULT_GRID_VISIBLE: bool = true;
+
 #[derive(Clone, Debug)]
 pub(crate) struct ViewShared {
     pub(crate) state: ViewState,
@@ -116,7 +119,7 @@ impl Default for ViewShared {
             scrollbars: false,
             rulers: false,
             sheet: false,
-            grid: true,
+            grid: DEFAULT_GRID_VISIBLE,
         }
     }
 }
