@@ -196,10 +196,18 @@ fn object_class_label(cls: ObjectClass) -> String {
     }
 }
 
+struct ColorEditState {
+    layer_id: LayerId,
+    canonical: String,
+    hex_draft: String,
+    pending_commit: bool,
+}
+
 /// Dockable Layers panel (REQ_UI_079, REQ_UI_092, REQ_UI_093).
 pub struct LayersPanel {
     title: String,
-    editing_color: Option<(LayerId, String, String)>,
+    editing_color: Option<ColorEditState>,
+    has_focus: bool,
 }
 
 impl Default for LayersPanel {
@@ -214,6 +222,7 @@ impl LayersPanel {
         Self {
             title: tr!("panel-layers-title", context: "Title of the Layers dockable panel"),
             editing_color: None,
+            has_focus: false,
         }
     }
 
@@ -269,7 +278,7 @@ impl LayersPanel {
         tokens: &Tokens,
         theme_name: &str,
         state: &mut ShellState,
-    ) {
+    ) -> bool {
         let row_h = tokens.row;
         let total_w = COL_ACTIVE_W + COL_VISIBLE_W + COL_COLOR_W + name_w + COL_TYPE_W + COL_SIDE_W;
         let (rect, row_resp) = ui.allocate_exact_size(egui::vec2(total_w, row_h), egui::Sense::click());
@@ -332,6 +341,7 @@ impl LayersPanel {
             ui.painter().circle_filled(radio_center, 3.0, tokens.accent);
         }
         if active_resp.clicked() {
+            active_resp.request_focus();
             state.send_command("layer.set", Params::new().text("name", &row.canonical_name));
         }
         x += COL_ACTIVE_W;
@@ -392,10 +402,19 @@ impl LayersPanel {
             egui::StrokeKind::Inside,
         );
         if col_resp.clicked() {
-            if self.editing_color.as_ref().is_some_and(|(id, _, _)| *id == row.id) {
+            if self
+                .editing_color
+                .as_ref()
+                .is_some_and(|e| e.layer_id == row.id)
+            {
                 self.editing_color = None;
             } else {
-                self.editing_color = Some((row.id, row.canonical_name.clone(), row.color.to_hex()));
+                self.editing_color = Some(ColorEditState {
+                    layer_id: row.id,
+                    canonical: row.canonical_name.clone(),
+                    hex_draft: row.color.to_hex(),
+                    pending_commit: false,
+                });
             }
         }
         x += COL_COLOR_W;
@@ -434,12 +453,18 @@ impl LayersPanel {
 
         // Clicking anywhere else on the row selects it as the active layer.
         if row_resp.clicked() && !active_resp.clicked() && !vis_resp.clicked() && !col_resp.clicked() {
+            row_resp.request_focus();
             state.send_command("layer.set", Params::new().text("name", &row.canonical_name));
         }
 
+        let mut row_has_focus = row_resp.has_focus()
+            || active_resp.has_focus()
+            || vis_resp.has_focus()
+            || col_resp.has_focus();
+
         // Theme colour editor popup for this layer when active.
-        if let Some((edit_id, canonical, hex_draft)) = &mut self.editing_color
-            && *edit_id == row.id
+        if let Some(edit) = &mut self.editing_color
+            && edit.layer_id == row.id
         {
             let mut close = false;
             let mut apply_hex: Option<String> = None;
@@ -449,7 +474,7 @@ impl LayersPanel {
                 .fixed_pos(popup_pos)
                 .show(ui.ctx(), |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        let mut picker_c32 = Color::from_hex(hex_draft)
+                        let mut picker_c32 = Color::from_hex(&edit.hex_draft)
                             .map(|c| user_colour([c.r, c.g, c.b, c.a]))
                             .unwrap_or(c32);
                         if egui::color_picker::color_picker_color32(
@@ -459,19 +484,28 @@ impl LayersPanel {
                         ) {
                             let [r, g, b, a] = picker_c32.to_srgba_unmultiplied();
                             let c = Color::rgba(r, g, b, a);
-                            *hex_draft = c.to_hex();
-                            apply_hex = Some(hex_draft.clone());
+                            edit.hex_draft = c.to_hex();
+                            edit.pending_commit = true;
+                        }
+                        // Defer theme.set until pointer drag ends so dragging doesn't rewrite the
+                        // theme file every frame.
+                        if edit.pending_commit && !ui.ctx().input(|i| i.pointer.any_down()) {
+                            apply_hex = Some(edit.hex_draft.clone());
+                            edit.pending_commit = false;
                         }
                         let hex_label = tr!(
                             "layers-a11y-color-hex",
                             context: "Accessible label for theme colour hex input",
-                            layer = canonical.clone()
+                            layer = edit.canonical.clone()
                         );
                         let te_resp = ui.add(
-                            egui::TextEdit::singleline(hex_draft)
+                            egui::TextEdit::singleline(&mut edit.hex_draft)
                                 .desired_width(96.0)
                                 .font(tokens.text_mono.clone()),
                         );
+                        if te_resp.has_focus() {
+                            row_has_focus = true;
+                        }
                         te_resp.widget_info(|| {
                             egui::WidgetInfo::labeled(
                                 egui::Role::TextInput,
@@ -480,11 +514,13 @@ impl LayersPanel {
                             )
                         });
                         if te_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                            if let Ok(parsed) = Color::from_hex(hex_draft.trim()) {
+                            if let Ok(parsed) = Color::from_hex(edit.hex_draft.trim()) {
                                 apply_hex = Some(parsed.to_hex());
+                                edit.pending_commit = false;
                                 close = true;
                             }
                         } else if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                            edit.pending_commit = false;
                             close = true;
                         }
                     });
@@ -502,6 +538,7 @@ impl LayersPanel {
                 self.editing_color = None;
             }
         }
+        row_has_focus
     }
 
     fn draw_object_classes(
@@ -587,7 +624,7 @@ impl Panel for LayersPanel {
 
         let theme_name = appearance.theme_name().to_owned();
         let rows = layer_rows_from_board(&snap, &appearance, &theme);
-        let has_focus = ui.memory(|m| m.focused().is_some());
+        let has_focus = self.has_focus;
 
         let avail_w = ui.available_width();
         let fixed_w = COL_ACTIVE_W + COL_VISIBLE_W + COL_COLOR_W + COL_TYPE_W + COL_SIDE_W;
@@ -596,6 +633,7 @@ impl Panel for LayersPanel {
         self.draw_header(ui, &tokens, name_w);
         ui.separator();
 
+        let mut any_focused = false;
         let layers_max_h = (ui.available_height() * 0.65).max(tokens.row * 4.0);
         egui::ScrollArea::vertical()
             .id_salt("layers_table_scroll")
@@ -603,7 +641,7 @@ impl Panel for LayersPanel {
             .show_rows(ui, tokens.row, rows.len(), |ui, range| {
                 for idx in range {
                     let row = &rows[idx];
-                    self.draw_layer_row(
+                    if self.draw_layer_row(
                         ui,
                         row,
                         idx,
@@ -612,9 +650,16 @@ impl Panel for LayersPanel {
                         &tokens,
                         &theme_name,
                         state,
-                    );
+                    ) {
+                        any_focused = true;
+                    }
                 }
             });
+
+        if any_focused != self.has_focus {
+            self.has_focus = any_focused;
+            ui.ctx().request_repaint();
+        }
 
         ui.separator();
         egui::ScrollArea::vertical()

@@ -5,7 +5,7 @@ use ticad_edit::canvas_theme::CanvasTheme;
 use ticad_edit::registry::Registry;
 use ticad_engine::command::Params;
 use ticad_model::LayerId;
-use ticad_ui::panels::layers::{layer_rows_from_board, LayersPanel, PANEL_ID};
+use ticad_ui::panels::layers::{layer_rows_from_board, PANEL_ID};
 
 fn appearance(kit: &ticad_ui::testkit::UiTestKit) -> ticad_edit::appearance::Appearance {
     kit.shell()
@@ -176,49 +176,76 @@ fn req_ui_079_layer_panel_visibility_colour_active() {
         "toggling Tracks object class should invoke view.show"
     );
 
-    // Smooth scrolling with 50 layers: build a synthetic 50-layer list and verify panel renders
-    // cleanly across scroll steps.
-    let mut board_50 = (*kit
-        .shell()
-        .state
-        .snapshot
-        .as_ref()
-        .unwrap()
-        .board)
-        .clone();
-    board_50.layers.clear();
-    board_50.layers.push(ticad_model::LayerDef {
-        id: LayerId::F_CU,
-        kind: "signal".into(),
-        user_name: None,
-        function: None,
-    });
+    // Smooth scrolling with 50 layers: open a 50-layer board, verify the 50th layer is initially
+    // off-screen, scroll the layers ScrollArea, and verify the last layer becomes visible.
+    struct TempDirGuard(std::path::PathBuf);
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let temp_dir = TempDirGuard(
+        std::env::temp_dir().join(format!("ticad-layers-50-{}", std::process::id())),
+    );
+    let _ = std::fs::remove_dir_all(&temp_dir.0);
+    std::fs::create_dir_all(&temp_dir.0).expect("create temp dir");
+    let pcb_path = temp_dir.0.join("layers_50.kicad_pcb");
+
+    let mut pcb = String::from("(kicad_pcb (version 20240108) (generator \"ticad-test\")\n  (layers\n");
+    pcb.push_str("    (0 \"F.Cu\" signal)\n");
     for i in 1..=30u8 {
-        board_50.layers.push(ticad_model::LayerDef {
-            id: LayerId::inner(i),
-            kind: "signal".into(),
-            user_name: None,
-            function: None,
-        });
+        pcb.push_str(&format!("    ({} \"In{i}.Cu\" signal)\n", 2 + 2 * i));
     }
-    board_50.layers.push(ticad_model::LayerDef {
-        id: LayerId::B_CU,
-        kind: "signal".into(),
-        user_name: None,
-        function: None,
-    });
+    pcb.push_str("    (2 \"B.Cu\" signal)\n");
     for i in 1..=18u8 {
-        board_50.layers.push(ticad_model::LayerDef {
-            id: LayerId::user(i),
-            kind: "user".into(),
-            user_name: None,
-            function: None,
-        });
+        pcb.push_str(&format!("    ({} \"User.{i}\" user)\n", 37 + 2 * i));
     }
-    assert_eq!(board_50.layers.len(), 50);
-    let rows_50 = layer_rows_from_board(&board_50, &appearance(&kit), &current_theme(&kit));
+    pcb.push_str("  )\n)\n");
+    std::fs::write(&pcb_path, pcb).expect("write 50-layer kicad_pcb");
+
+    let mut kit_50 =
+        common::UiTestKit::new(Some(&pcb_path), [1280, 800]).expect("open 50-layer board");
+    open_layers_panel(&mut kit_50);
+    let snap_50 = kit_50.shell().state.snapshot.as_ref().expect("snapshot");
+    assert_eq!(snap_50.board.layers.len(), 50);
+    let rows_50 = layer_rows_from_board(&snap_50.board, &appearance(&kit_50), &current_theme(&kit_50));
     assert_eq!(rows_50.len(), 50);
-    let _panel = LayersPanel::new();
+
+    let first_row = kit_50
+        .find_by_name("F.Cu | Signal | Front")
+        .expect("first layer F.Cu should be visible before scrolling");
+    let hover_pos = first_row
+        .bounds
+        .expect("first layer row bounds")
+        .center();
+    assert!(
+        kit_50
+            .widget_tree()
+            .iter()
+            .all(|n| !n.name.as_deref().is_some_and(|s| s.contains("User.18"))),
+        "50th layer User.18 should be off-screen before scrolling"
+    );
+
+    kit_50.feed_event(egui::Event::PointerMoved(hover_pos));
+    for _ in 0..8 {
+        kit_50.feed_event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -300.0),
+            modifiers: egui::Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+        });
+        kit_50.step_frame();
+    }
+    kit_50.settle();
+
+    assert!(
+        kit_50
+            .widget_tree()
+            .iter()
+            .any(|n| n.name.as_deref().is_some_and(|s| s.contains("User.18"))),
+        "50th layer User.18 should appear in widget tree after scrolling"
+    );
 }
 
 // req: REQ_UI_092
