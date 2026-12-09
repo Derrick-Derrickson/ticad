@@ -408,20 +408,43 @@ fn unchecked_row_is_excluded() {
         .handle
         .invoke_wait("netlist.log", Params::new());
     assert!(!eco_log.is_error, "netlist.log failed: {}", eco_log.text);
+
     assert!(
-        eco_log.text.contains(&expected_excluded_id),
-        "expected excluded ID {expected_excluded_id} in netlist.log: {}",
+        eco.changes.iter().all(|c| c.included),
+        "all planned changes should start included"
+    );
+    let mut expected_eco = (*eco).clone();
+    expected_eco.exclude(&[expected_excluded_id.as_str()]);
+
+    let mut logged_statuses = std::collections::BTreeMap::new();
+    for line in eco_log.text.lines() {
+        let mut parts = line.split_whitespace();
+        if let (Some(status @ ("APPLIED" | "EXCLUDED")), Some(id)) = (parts.next(), parts.next()) {
+            logged_statuses.insert(id.to_string(), status);
+        }
+    }
+    assert_eq!(
+        logged_statuses.len(),
+        expected_eco.changes.len(),
+        "expected one APPLIED/EXCLUDED log line per planned change in netlist.log: {}",
         eco_log.text
     );
-    for (idx, c) in eco.changes.iter().enumerate() {
-        if idx != add_idx {
-            assert!(
-                !eco_log.text.contains(&format!("excluded {}", c.id.0)),
-                "unexpectedly excluded {} in netlist.log: {}",
-                c.id.0,
-                eco_log.text
-            );
-        }
+    assert_eq!(
+        logged_statuses.get(&expected_excluded_id).copied(),
+        Some("EXCLUDED"),
+        "expected excluded ID {expected_excluded_id} on an EXCLUDED line in netlist.log: {}",
+        eco_log.text
+    );
+    for c in &expected_eco.changes {
+        let expected_tag = if c.included { "APPLIED" } else { "EXCLUDED" };
+        assert_eq!(
+            logged_statuses.get(&c.id.0).copied(),
+            Some(expected_tag),
+            "unexpected status for {} ({}) in netlist.log: {}",
+            c.id.0,
+            c.describe(),
+            eco_log.text
+        );
     }
 }
 
