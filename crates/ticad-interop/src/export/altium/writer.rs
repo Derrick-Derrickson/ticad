@@ -950,8 +950,10 @@ fn write_board_records(
     let (mut main_outline, cutouts) = extract_board_outlines(board, report);
     // Altium stores the board outline as a closed vertex list: the last entry repeats the
     // first. Without it Altium drops the last real vertex (a rectangle loads as a triangle).
+    // The repeat is a plain vertex: given the first vertex's arc data, Altium draws that arc
+    // edge twice.
     if let Some(first) = main_outline.first().cloned() {
-        main_outline.push(first);
+        main_outline.push(OutlineVertex { arc: None, ..first });
     }
     for (i, v) in main_outline.iter().enumerate() {
         let (vx, vy) = from_board_pt_offset(v.pt, offset);

@@ -1450,7 +1450,7 @@ fn import_track(
             a,
             b,
             width,
-            restrictions: keepout_restrictions(&trk.properties, None),
+            restrictions: keepout_restrictions_or_all(&trk.properties, TRACK_RESTRICTIONS_OFFSET, "track", report, source),
         };
         let fp = trk.common.component_index.and_then(|ci| usize::try_from(ci).ok());
         import_keepout_prim(prim, layer, fp, board, footprints, report, uuids, source);
@@ -1500,22 +1500,44 @@ fn import_track(
 /// (priority 0): Altium pours clear primitives, so the pours must not overlap static copper.
 const STATIC_COPPER_PRIORITY: u32 = 1;
 
-/// Byte offset of the keep-out restrictions in a binary Arcs6 record (header included).
+/// Byte offsets of the keep-out restrictions in binary Arcs6 and Tracks6 records, from the
+/// start of the record body (after the type byte and length). Older, shorter records stop
+/// before it.
 const ARC_RESTRICTIONS_OFFSET: usize = 56;
+const TRACK_RESTRICTIONS_OFFSET: usize = 45;
 
-/// A keep-out primitive's KEEPOUTRESTRICTIONS: the ASCII property, else the byte in a binary
-/// record where its offset is known. Altium's default (everything) when absent or empty.
-fn keepout_restrictions(props: &PropertyList, binary_offset: Option<usize>) -> u8 {
+/// A keep-out primitive's KEEPOUTRESTRICTIONS: the ASCII property, else the byte in the binary
+/// record. `None` when the record has neither; the caller then uses Altium's default
+/// (everything). A value with no known restriction bit is read as everything too.
+fn keepout_restrictions(props: &PropertyList, binary_offset: usize) -> Option<u8> {
     let ascii = get_prop(props, "KEEPOUTRESTRICTIONS").and_then(|v| v.trim().parse::<u8>().ok());
     let binary = || {
         let hex = get_prop(props, "RAW_BINARY_RECORD")?;
-        let i = binary_offset? * 2;
+        let i = binary_offset * 2;
         u8::from_str_radix(hex.get(i..i + 2)?, 16).ok()
     };
-    match ascii.or_else(binary) {
-        Some(r) if r & RESTRICT_ALL != 0 => r & RESTRICT_ALL,
-        _ => RESTRICT_ALL,
-    }
+    ascii.or_else(binary).map(|r| match r & RESTRICT_ALL {
+        0 => RESTRICT_ALL,
+        r => r,
+    })
+}
+
+/// [`keepout_restrictions`], reporting the fallback to "everything" when the record has none.
+fn keepout_restrictions_or_all(
+    props: &PropertyList,
+    binary_offset: usize,
+    item: &str,
+    report: &mut ImportReport,
+    source: Option<&str>,
+) -> u8 {
+    keepout_restrictions(props, binary_offset).unwrap_or_else(|| {
+        report.approx_object(
+            item.to_owned(),
+            loc(source, item),
+            "keep-out record has no restrictions; imported as keeping out everything",
+        );
+        RESTRICT_ALL
+    })
 }
 
 /// An Altium keep-out track or arc on copper becomes a keep-out area of its stroked shape, on
@@ -1622,7 +1644,7 @@ fn import_arc(
             start_deg: arc.start_angle_deg,
             end_deg: arc.end_angle_deg,
             width,
-            restrictions: keepout_restrictions(&arc.properties, Some(ARC_RESTRICTIONS_OFFSET)),
+            restrictions: keepout_restrictions_or_all(&arc.properties, ARC_RESTRICTIONS_OFFSET, "arc", report, source),
         };
         let fp = arc.common.component_index.and_then(|ci| usize::try_from(ci).ok());
         import_keepout_prim(prim, layer, fp, board, footprints, report, uuids, source);
@@ -2998,5 +3020,37 @@ fn import_rules(
     if !custom_rules.is_empty() {
         let rs = RuleSet(custom_rules, Default::default());
         board.custom_rules = ticad_rules::file::write_rules(&rs);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn raw(len: usize, at: usize, byte: u8) -> PropertyList {
+        let mut data = vec![0u8; len];
+        if at < len {
+            data[at] = byte;
+        }
+        let hex: String = data.iter().map(|b| format!("{b:02X}")).collect();
+        vec![("RAW_BINARY_RECORD".to_owned(), hex)]
+    }
+
+    #[test]
+    fn keepout_restrictions_from_binary_tracks_and_arcs() {
+        // Tracks6 body: restrictions after V7 layer at 41..45 (KiCad's ATRACK6 layout).
+        assert_eq!(keepout_restrictions(&raw(46, TRACK_RESTRICTIONS_OFFSET, 0x06), TRACK_RESTRICTIONS_OFFSET), Some(6));
+        assert_eq!(keepout_restrictions(&raw(60, ARC_RESTRICTIONS_OFFSET, 0x1e), ARC_RESTRICTIONS_OFFSET), Some(30));
+        // A short (older) record has no restrictions byte.
+        assert_eq!(keepout_restrictions(&raw(45, 99, 0), TRACK_RESTRICTIONS_OFFSET), None);
+        // The ASCII property wins; no known bit means everything.
+        let mut p = raw(46, TRACK_RESTRICTIONS_OFFSET, 0x06);
+        p.push(("KEEPOUTRESTRICTIONS".to_owned(), "3".to_owned()));
+        assert_eq!(keepout_restrictions(&p, TRACK_RESTRICTIONS_OFFSET), Some(3));
+        assert_eq!(keepout_restrictions(&raw(46, TRACK_RESTRICTIONS_OFFSET, 0x20), TRACK_RESTRICTIONS_OFFSET), Some(RESTRICT_ALL));
+
+        let mut report = ImportReport::default();
+        assert_eq!(keepout_restrictions_or_all(&raw(45, 99, 0), TRACK_RESTRICTIONS_OFFSET, "track", &mut report, None), RESTRICT_ALL);
+        assert_eq!(report.losses.entries().len(), 1);
     }
 }

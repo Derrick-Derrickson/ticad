@@ -411,13 +411,17 @@ impl RuleAlloc {
         start_rule_record(idx, kind, &name, scope1, scope2, prio, enabled)
     }
 
-    fn start_board_default(&mut self, kind: &str, default_name: &str) -> Option<RecordBuilder> {
+    /// `changed`: the board's setting differs from ticad's stock default.
+    fn start_board_default(&mut self, kind: &str, default_name: &str, changed: bool) -> Option<RecordBuilder> {
         // A board imported from Altium only gets the board-wide rules it came with: those
         // folded into board settings are written back under their own names, and no default
-        // is added for a kind the source left alone or covered with its own rules.
+        // is added for a kind the source left alone or covered with its own rules, unless the
+        // setting was changed in ticad since (a kind covered by verbatim rules stays theirs).
         let imported_name = self.board_rule_names.get(kind).cloned();
         let default_name = imported_name.as_deref().unwrap_or(default_name);
-        if imported_name.is_none() && (self.from_altium || self.verbatim_kinds.contains(kind)) {
+        if imported_name.is_none()
+            && ((self.from_altium && !changed) || self.verbatim_kinds.contains(kind))
+        {
             return None;
         }
         if self.is_name_used(default_name) {
@@ -811,19 +815,25 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
 
     // 4. Board-level default rules.
     let br = &board.rules;
-    if let Some(mut rec) = alloc.start_board_default("Clearance", "Clearance") {
+    let stock = Board::new();
+    let (sr, sz, bz) = (&stock.rules, &stock.zone_defaults, &board.zone_defaults);
+    let zone_connect_changed = bz.pad_connection != sz.pad_connection
+        || bz.thermal_gap != sz.thermal_gap
+        || bz.thermal_bridge_width != sz.thermal_bridge_width
+        || br.min_resolved_spokes != sr.min_resolved_spokes;
+    if let Some(mut rec) = alloc.start_board_default("Clearance", "Clearance", br.clearance != sr.clearance) {
         rec.mil("GAP", br.clearance);
         rec.finish(out);
         report.exported_objects += 1;
     }
-    if let Some(mut rec) = alloc.start_board_default("Width", "Width") {
+    if let Some(mut rec) = alloc.start_board_default("Width", "Width", (br.track_width, br.min_track_width) != (sr.track_width, sr.min_track_width)) {
         rec.mil("MINLIMIT", br.min_track_width);
         rec.mil("PREFEREDWIDTH", br.track_width);
         rec.mil("MAXLIMIT", br.track_width.max(25_400_000));
         rec.finish(out);
         report.exported_objects += 1;
     }
-    if let Some(mut rec) = alloc.start_board_default("RoutingVias", "RoutingVias") {
+    if let Some(mut rec) = alloc.start_board_default("RoutingVias", "RoutingVias", (br.via_size, br.via_drill, br.min_via_diameter, br.min_through_hole) != (sr.via_size, sr.via_drill, sr.min_via_diameter, sr.min_through_hole)) {
         rec.kv("VIASTYLE", "Through Hole");
         rec.mil("MINHOLEWIDTH", br.min_through_hole);
         rec.mil("HOLEWIDTH", br.via_drill);
@@ -834,7 +844,7 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
         rec.finish(out);
         report.exported_objects += 1;
     }
-    if let Some(mut rec) = alloc.start_board_default("PolygonConnect", "PolygonConnect") {
+    if let Some(mut rec) = alloc.start_board_default("PolygonConnect", "PolygonConnect", zone_connect_changed) {
         let default_style = match board.zone_defaults.pad_connection {
             ZoneConnection::Full => "Direct",
             ZoneConnection::None => "NoConnect",
@@ -857,7 +867,7 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
         rec.finish(out);
         report.exported_objects += 1;
     }
-    if let Some(mut rec) = alloc.start_board_default("PlaneConnect", "PlaneConnect") {
+    if let Some(mut rec) = alloc.start_board_default("PlaneConnect", "PlaneConnect", zone_connect_changed) {
         rec.kv("PLANECONNECTSTYLE", "Relief");
         rec.mil("RELIEFAIRGAP", board.zone_defaults.thermal_gap);
         rec.mil("RELIEFCONDUCTORWIDTH", board.zone_defaults.thermal_bridge_width);
@@ -865,19 +875,19 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
         rec.finish(out);
         report.exported_objects += 1;
     }
-    if let Some(mut rec) = alloc.start_board_default("SolderMaskExpansion", "SolderMaskExpansion") {
+    if let Some(mut rec) = alloc.start_board_default("SolderMaskExpansion", "SolderMaskExpansion", br.pad_to_mask != sr.pad_to_mask) {
         rec.mil("EXPANSION", br.pad_to_mask);
         rec.finish(out);
         report.exported_objects += 1;
     }
-    if let Some(mut rec) = alloc.start_board_default("PasteMaskExpansion", "PasteMaskExpansion") {
+    if let Some(mut rec) = alloc.start_board_default("PasteMaskExpansion", "PasteMaskExpansion", br.pad_to_paste != sr.pad_to_paste) {
         rec.mil("EXPANSION", br.pad_to_paste);
         rec.finish(out);
         report.exported_objects += 1;
     }
     if br.min_mask_web > 0
         && let Some(mut rec) =
-            alloc.start_board_default("MinimumSolderMaskSliver", "MinimumSolderMaskSliver")
+            alloc.start_board_default("MinimumSolderMaskSliver", "MinimumSolderMaskSliver", br.min_mask_web != sr.min_mask_web)
     {
         rec.mil("MINSOLDERMASKWIDTH", br.min_mask_web);
         rec.finish(out);
@@ -885,7 +895,7 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
     }
     if br.min_copper_edge_clearance > 0
         && let Some(mut rec) =
-            alloc.start_board_default("BoardOutlineClearance", "BoardOutlineClearance")
+            alloc.start_board_default("BoardOutlineClearance", "BoardOutlineClearance", br.min_copper_edge_clearance != sr.min_copper_edge_clearance)
     {
         rec.mil("GAP", br.min_copper_edge_clearance);
         rec.mil("GENERICCLEARANCE", br.min_copper_edge_clearance);
@@ -894,7 +904,7 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
     }
     if br.min_silk_clearance > 0
         && let Some(mut rec) =
-            alloc.start_board_default("SilkToSilkClearance", "SilkToSilkClearance")
+            alloc.start_board_default("SilkToSilkClearance", "SilkToSilkClearance", br.min_silk_clearance != sr.min_silk_clearance)
     {
         rec.mil("GAP", br.min_silk_clearance);
         rec.finish(out);
@@ -902,7 +912,7 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
     }
     if br.min_hole_to_hole > 0
         && let Some(mut rec) =
-            alloc.start_board_default("HoleToHoleClearance", "HoleToHoleClearance")
+            alloc.start_board_default("HoleToHoleClearance", "HoleToHoleClearance", br.min_hole_to_hole != sr.min_hole_to_hole)
     {
         rec.mil("GAP", br.min_hole_to_hole);
         rec.finish(out);

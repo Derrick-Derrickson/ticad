@@ -69,8 +69,10 @@ pub(super) fn is_static_copper_zone(board: &Board, zone: &Zone) -> bool {
 /// The zone was imported from an Altium copper Fill and is still a rectangle,
 /// so it is written back as a Fill record rather than a Region.
 pub(super) fn is_fill_zone(board: &Board, zone: &Zone) -> bool {
+    // A Fill is on one layer: a zone on several goes back as a Region per layer.
     zone.keepout.is_none()
         && zone.outline.len() == 1
+        && copper_layers_in_set(board, &zone.layers).len() == 1
         && board
             .vars
             .user
@@ -268,20 +270,28 @@ fn write_polygon_record(
 /// cuts) back into outlines with holes. Altium's board-outline clearance check fails on the
 /// cuts' touching vertices, so pour fragments are written with real holes. `cut` is taken out
 /// of the fill first.
-fn unfracture(ring: &[Point], cut: &ticad_geom::poly::Polys) -> Vec<(Vec<Point>, Vec<Vec<Point>>)> {
-    use ticad_geom::poly::{difference, islands, union_all, Polys, Rule};
+/// A pour fragment: its outline and holes.
+type Fragment = (Vec<Point>, Vec<Vec<Point>>);
+
+/// Also returns the copper area (nm squared) that `cut` removed.
+fn unfracture(ring: &[Point], cut: &ticad_geom::poly::Polys) -> (Vec<Fragment>, f64) {
+    use ticad_geom::poly::{difference, intersection, islands, ring_area, union_all, Polys, Rule};
     use ticad_geom::P;
     let to_p = |r: &[Point]| r.iter().map(|q| P::new(q.x as f64, q.y as f64)).collect::<Vec<P>>();
     let to_pt = |r: Vec<P>| r.into_iter().map(|q| Point::new(q.x.round() as Nm, q.y.round() as Nm)).collect::<Vec<_>>();
     let mut fill = union_all(Polys::from(vec![to_p(ring)]));
+    let mut removed = 0.0;
     if !cut.is_empty() {
+        let lost = intersection(fill.clone(), cut.clone(), Rule::NonZero);
+        removed = lost.rings().iter().map(|r| ring_area(r)).sum::<f64>().abs();
         fill = difference(fill, cut.clone(), Rule::NonZero);
     }
-    islands(&fill)
+    let parts = islands(&fill)
         .into_iter()
         .filter(|(outer, _)| outer.len() >= 3)
         .map(|(outer, holes)| (to_pt(outer), holes.into_iter().map(to_pt).collect()))
-        .collect()
+        .collect();
+    (parts, removed)
 }
 
 /// The areas a pour on `layer` must stay clear of in Altium: copper-pour keep-outs on the
@@ -595,9 +605,12 @@ pub(super) fn write_zones_and_cutouts(
                 let other = Subject { item: ItemRef::ZoneFill { zone: zone_idx as u32, fill: 0 }, net: NetId(0), prims: &[] };
                 res.clearance(board, pour, other, Some(lid)).max(zone.clearance).max(board.rules.clearance)
             });
+            let mut removed = 0.0;
             for (fill_layer, fill_pts) in zone.fills.iter() {
                 if *fill_layer == lid && fill_pts.len() >= 3 {
-                    for (pts, holes) in unfracture(fill_pts, &cut) {
+                    let (parts, lost) = unfracture(fill_pts, &cut);
+                    removed += lost;
+                    for (pts, holes) in parts {
                         poured_regions.push(PouredRegion {
                             poly_idx: current_poly,
                             layer_name: lname.to_owned(),
@@ -609,6 +622,16 @@ pub(super) fn write_zones_and_cutouts(
                         subpoly_idx += 1;
                     }
                 }
+            }
+            // Ignore slivers below 1 um^2 (polygon round-off).
+            if removed > 1e6 {
+                report.approx_object(
+                    format!("zone:{}", zone.uuid),
+                    format!(
+                        "pour on {lname} cut back {:.4} mm^2 to clear keep-outs, as Altium does",
+                        removed / 1e12
+                    ),
+                );
             }
         }
     }

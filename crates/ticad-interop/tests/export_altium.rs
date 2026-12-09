@@ -2233,7 +2233,8 @@ fn altium_export_pour_fragments_have_real_holes() {
         uuid: "zone-gnd".to_owned(),
     });
 
-    let (bytes, _) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+    let (bytes, report) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+    assert!(report.losses.iter().all(|l| !l.item.starts_with("zone:")), "{:?}", report.losses);
     let doc = read_pcbdoc_bytes(&bytes).unwrap();
     let frags: Vec<_> = drawn_regions(&doc)
         .into_iter()
@@ -2351,7 +2352,12 @@ fn altium_export_pour_fragments_clear_keepouts() {
     let ko = Keepout { tracks: true, vias: true, pads: true, copperpour: true, ..Default::default() };
     b.zones.push(zone("ko", sq(9 * mm, 6 * mm, 11 * mm, 8 * mm), Some(ko), Vec::new()));
 
-    let (bytes, _) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+    let (bytes, report) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+    assert!(
+        report.losses.iter().any(|l| l.item == "zone:pour" && l.reason.contains("keep-outs")),
+        "the cut is reported: {:?}",
+        report.losses
+    );
     let doc = read_pcbdoc_bytes(&bytes).unwrap();
     let frags: Vec<_> = drawn_regions(&doc)
         .into_iter()
@@ -2401,4 +2407,148 @@ fn altium_export_pour_fragments_clear_keepouts() {
     let ox = r.outline.iter().map(|v| v.x_nm).min().unwrap();
     let hx0 = (0..n).map(|i| parse_ascii_coord_to_nm(get(&format!("H0VX{i}")).unwrap()).unwrap()).min().unwrap() - ox;
     assert!((8_490_000..8_500_000).contains(&hx0), "hole from x {hx0}");
+}
+
+fn layer_def(id: LayerId, kind: &str) -> LayerDef {
+    LayerDef { id, kind: kind.into(), user_name: None, function: None }
+}
+
+/// Copper layers In18.Cu..In30.Cu have ids past ticad's user-layer start; they are still Mid
+/// layers, and do not take mechanical layer numbers from the user layers.
+#[test]
+fn altium_export_deep_inner_layers_stay_mid_layers() {
+    let mm = 1_000_000i64;
+    let mut b = Board::new();
+    b.layers.push(layer_def(LayerId::F_CU, "signal"));
+    for n in 1..=20 {
+        b.layers.push(layer_def(LayerId::inner(n), "signal"));
+    }
+    b.layers.push(layer_def(LayerId::B_CU, "signal"));
+    b.layers.push(layer_def(LayerId::user(1), "user"));
+    for (i, layer) in [LayerId::inner(18), LayerId::inner(20)].into_iter().enumerate() {
+        b.tracks.push(Track {
+            geom: TrackGeom::Segment { a: Point::new(0, i as i64 * mm), b: Point::new(5 * mm, i as i64 * mm) },
+            width: 200_000,
+            layer,
+            net: NetId(0),
+            locked: false,
+            uuid: format!("deep-{i}"),
+        });
+    }
+    b.graphics.push(Graphic {
+        geom: GraphicGeom::Simple(Shape::Segment { a: Point::new(0, 5 * mm), b: Point::new(5 * mm, 5 * mm) }),
+        layer: LayerId::user(1),
+        width: 100_000,
+        filled: false,
+        net: NetId(0),
+        uuid: "user-line".into(),
+    });
+    let (bytes, _) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+    let doc = read_pcbdoc_bytes(&bytes).unwrap();
+    let mut layers: Vec<&str> = doc.tracks.iter().map(|t| t.common.layer.as_str()).collect();
+    layers.sort_unstable();
+    assert_eq!(layers, ["MECHANICAL8", "MID18", "MID20"]);
+}
+
+/// The closing vertex of the board outline repeats the first vertex's position only: with the
+/// first vertex's arc data, Altium draws that arc edge twice.
+#[test]
+fn altium_export_outline_closing_vertex_is_plain() {
+    let mm = 1_000_000i64;
+    let mut b = Board::new();
+    b.layers.push(layer_def(LayerId::EDGE_CUTS, "user"));
+    // A circle drawn as two half arcs: every edge is an arc, so the first vertex is one.
+    for (uuid, start, mid, end) in [
+        ("upper", Point::new(10 * mm, 0), Point::new(0, -10 * mm), Point::new(-10 * mm, 0)),
+        ("lower", Point::new(-10 * mm, 0), Point::new(0, 10 * mm), Point::new(10 * mm, 0)),
+    ] {
+        b.graphics.push(Graphic {
+            geom: GraphicGeom::Simple(Shape::Arc { start, mid, end }),
+            layer: LayerId::EDGE_CUTS,
+            width: 100_000,
+            filled: false,
+            net: NetId(0),
+            uuid: uuid.into(),
+        });
+    }
+    let (bytes, _) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+    let props = first_board_line_props(&bytes);
+    let get = |k: &str| props.iter().find(|(key, _)| key == k).map(|(_, v)| v.as_str());
+    let kinds: Vec<&str> = (0..).map_while(|i| get(&format!("KIND{i}"))).collect();
+    assert_eq!(kinds, ["1", "1", "0"], "two arc edges, then the closing vertex");
+    let r2 = get("R2").map(|v| ticad_interop::import::altium::records::parse_ascii_coord_to_nm(v).unwrap());
+    assert_eq!(r2, Some(0), "no arc data on the closing vertex");
+    assert_eq!((get("VX2"), get("VY2")), (get("VX0"), get("VY0")));
+}
+
+/// A zone imported from an Altium Fill goes back as a Fill only while it is on one copper
+/// layer; on several it is a Region per layer, not a Fill on the first.
+#[test]
+fn altium_export_fill_zone_on_two_layers_is_regions() {
+    use ticad_interop::import::altium::ALTIUM_FILL_ZONE_MARK;
+    use ticad_model::board::{Zone, ZoneConnection};
+    let mm = 1_000_000i64;
+    let mut b = Board::new();
+    b.layers.push(layer_def(LayerId::F_CU, "signal"));
+    b.layers.push(layer_def(LayerId::B_CU, "signal"));
+    let outline = vec![Point::new(0, 0), Point::new(4 * mm, 0), Point::new(4 * mm, 2 * mm), Point::new(0, 2 * mm)];
+    b.zones.push(Zone {
+        net: NetId(0),
+        layers: LayerSet::single(LayerId::F_CU),
+        name: String::new(),
+        priority: 1,
+        outline: vec![outline],
+        fills: Arc::new(Vec::new()),
+        clearance: 200_000,
+        min_thickness: 200_000,
+        thermal_gap: 400_000,
+        thermal_bridge_width: 350_000,
+        keepout: None,
+        pad_connection: ZoneConnection::Thermal,
+        island_removal: 0,
+        min_island_area: 0.0,
+        filled: true,
+        teardrop: false,
+        smoothing: None,
+        uuid: "fill-zone".into(),
+    });
+    b.vars.user.insert(format!("{ALTIUM_REGION_ZONE_PREFIX}fill-zone"), ALTIUM_FILL_ZONE_MARK.into());
+    let (bytes, _) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+    let doc = read_pcbdoc_bytes(&bytes).unwrap();
+    assert_eq!(doc.fills.iter().map(|f| f.common.layer.as_str()).collect::<Vec<_>>(), ["TOP"]);
+
+    b.zones[0].layers.insert(LayerId::B_CU);
+    let (bytes, _) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+    let doc = read_pcbdoc_bytes(&bytes).unwrap();
+    assert!(doc.fills.is_empty());
+    let mut layers: Vec<&str> = drawn_regions(&doc).iter().map(|r| r.common.layer.as_str()).collect();
+    layers.sort_unstable();
+    assert_eq!(layers, ["BOTTOM", "TOP"]);
+}
+
+/// A board from Altium gets no default rule of a kind it did not have, unless the setting was
+/// changed in ticad.
+#[test]
+fn altium_export_changed_board_default_is_written() {
+    use ticad_interop::import::altium::records::parse_ascii_coord_to_nm;
+    let name = "openrex";
+    let src = altium_corpus_dir().join(name).join(format!("{name}.altium-ascii.PcbDoc"));
+    let copy = TempFile::new("changed_default_in.PcbDoc");
+    std::fs::copy(&src, copy.path()).unwrap();
+    let (mut board, _) = AltiumImporter.import(copy.path(), &ImportOptions::default()).unwrap();
+    let outline_rules = |board: &Board| {
+        let (bytes, _) = write_pcbdoc_ascii(board, &ExportOptions::default()).unwrap();
+        read_pcbdoc_bytes(&bytes)
+            .unwrap()
+            .rules
+            .iter()
+            .filter(|r| r.get("RULEKIND") == Some("BoardOutlineClearance"))
+            .map(|r| parse_ascii_coord_to_nm(r.get("GAP").unwrap()).unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert!(outline_rules(&board).is_empty(), "openrex has no BoardOutlineClearance rule");
+    Arc::make_mut(&mut board.rules).min_copper_edge_clearance = 400_000;
+    let gaps = outline_rules(&board);
+    assert_eq!(gaps.len(), 1);
+    assert!((gaps[0] - 400_000).abs() <= 100, "{gaps:?}");
 }

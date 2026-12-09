@@ -211,14 +211,14 @@ pub fn board_layer_to_altium_name(board: &Board, layer: LayerId) -> Option<&'sta
             _ => {}
         }
     }
-    if layer.0 < LayerId::RESCUE.0 {
+    if layer.is_copper() || layer.0 < LayerId::RESCUE.0 {
         return layer_to_altium_name(layer);
     }
     let mut user: Vec<LayerId> = board
         .layers
         .iter()
         .map(|l| l.id)
-        .filter(|id| id.0 >= LayerId::RESCUE.0)
+        .filter(|id| id.0 >= LayerId::RESCUE.0 && !id.is_copper())
         .collect();
     user.sort_unstable();
     user.dedup();
