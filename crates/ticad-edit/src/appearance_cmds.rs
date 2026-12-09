@@ -10,7 +10,7 @@ use ticad_engine::{Engine, Reply};
 const CLASS_NAMES_DOC: &str = "Object class: track, via, pad_front, pad_back, pad_thru, zone, \
     graphic, text, reference, value, footprint_front, footprint_back, ratsnest, drc_marker, or image.";
 
-fn parse_object_class(s: &str) -> Result<ObjectClass, String> {
+pub(crate) fn parse_object_class(s: &str) -> Result<ObjectClass, String> {
     let norm = s.trim().to_ascii_lowercase().replace('-', "_");
     match norm.as_str() {
         "track" => Ok(ObjectClass::Track),
@@ -32,7 +32,7 @@ fn parse_object_class(s: &str) -> Result<ObjectClass, String> {
     }
 }
 
-fn class_name(c: ObjectClass) -> &'static str {
+pub(crate) fn class_name(c: ObjectClass) -> &'static str {
     match c {
         ObjectClass::Track => "track",
         ObjectClass::Via => "via",

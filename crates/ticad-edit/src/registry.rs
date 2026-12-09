@@ -14,6 +14,7 @@ use crate::params::{bind, ParamSpec};
 use crate::prefs::PrefsHandle;
 use crate::prefs_profiles::ProfileStoreHandle;
 use crate::query::QueryFilterHandle;
+use crate::ratsnest_view::RatsnestViewHandle;
 use crate::select_connected::SelectConnectedHandle;
 use crate::select_filter::SelectFilterHandle;
 use crate::select_slots::SelectionSlotsHandle;
@@ -146,6 +147,7 @@ pub struct Registry {
     macro_rec: MacroHandle,
     relative_origin: RelativeOriginHandle,
     find_state: FindStateHandle,
+    ratsnest: RatsnestViewHandle,
 }
 
 impl Default for Registry {
@@ -180,6 +182,7 @@ impl Default for Registry {
             macro_rec: MacroHandle::default(),
             relative_origin: RelativeOriginHandle::default(),
             find_state: FindStateHandle::default(),
+            ratsnest: RatsnestViewHandle::default(),
         }
     }
 }
@@ -312,6 +315,11 @@ impl Registry {
     /// The per-session online DRC mode handle; clone into handlers or UI status readers.
     pub fn online_drc(&self) -> OnlineDrcHandle {
         self.online_drc.clone()
+    }
+
+    /// The per-view ratsnest display settings handle (visibility, line mode, thickness, net/class filters).
+    pub fn ratsnest(&self) -> RatsnestViewHandle {
+        self.ratsnest.clone()
     }
 
     /// The tool step-back handle; clone into `tool.back` or attach an active tool stack.

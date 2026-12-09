@@ -74,6 +74,13 @@ impl Snapshot {
         current(&self.connectivity, self.rev)
     }
 
+    /// The connectivity from either `Part::Connectivity` or the `"conn"` pipeline stage.
+    pub fn resolved_connectivity(&self) -> Option<&Connectivity> {
+        self.connectivity()
+            .map(Arc::as_ref)
+            .or_else(|| self.stage("conn").and_then(|v| v.downcast_ref::<Connectivity>()))
+    }
+
     /// The violations, if they were computed for this revision.
     pub fn violations(&self) -> Option<&Arc<Vec<Violation>>> {
         current(&self.violations, self.rev)

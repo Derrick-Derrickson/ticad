@@ -668,6 +668,16 @@ impl AppearanceHandle {
         self.0.lock().unwrap().set_class_fill_mode(class, mode)
     }
 
+    /// Set opacity of a layer; returns `true` if changed.
+    pub fn set_layer_opacity(&self, layer: LayerId, opacity: f32) -> bool {
+        self.0.lock().unwrap().set_layer_opacity(layer, opacity)
+    }
+
+    /// Set opacity of an object class; returns `true` if changed.
+    pub fn set_class_opacity(&self, class: ObjectClass, opacity: f32) -> bool {
+        self.0.lock().unwrap().set_class_opacity(class, opacity)
+    }
+
     /// Set zone display mode; returns `true` if changed.
     pub fn set_zone_display(&self, mode: ZoneDisplayMode) -> bool {
         self.0.lock().unwrap().set_zone_display(mode)

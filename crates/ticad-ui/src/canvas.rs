@@ -2,13 +2,16 @@
 //! dispatch, wheel zoom, middle-drag pan, and UIG-041 focus frame (ARCH_UI_001, ARCH_UI_005,
 //! ARCH_REND_002).
 
+pub mod appearance_map;
+
 use crate::app::{CanvasOverlaySlot, ShellState};
 use ticad_edit::tool::{MouseButton, Overlay, OverlayColor, OverlayPrimitive};
 use ticad_edit::view::{ScreenPoint, ViewState, ViewportSize};
 use ticad_model::to_mm;
 use ticad_model::units::Point;
 use ticad_render::overlay::{
-    GlyphKind, OverlayList, OverlayPalette, OverlayPrimitive as RenderOverlayPrimitive,
+    GlyphKind, LabelAnchor, OverlayList, OverlayPalette,
+    OverlayPrimitive as RenderOverlayPrimitive,
     OverlayTheme,
 };
 use ticad_render::{
@@ -19,6 +22,8 @@ use ticad_render::{
 pub(crate) struct CanvasFrameOutput {
     pub want_px: Option<(u32, u32)>,
     pub view: Option<View>,
+    pub composite: Option<CompositeParams>,
+    pub appearance_rev: u64,
     pub view_changed: bool,
     pub rect: egui::Rect,
     pub response: egui::Response,
@@ -27,21 +32,29 @@ pub(crate) struct CanvasFrameOutput {
 #[derive(Clone, PartialEq)]
 struct ViewKey {
     rev: u64,
+    appearance_rev: u64,
     center_mm: (f64, f64),
     size_mm: (f64, f64),
     px: (u32, u32),
     layers: Vec<(ticad_render::SceneLayer, [f32; 4])>,
+    classes: ticad_render::ClassTable,
+    composite_layers: Vec<ticad_render::CompositeLayerParam>,
+    background: [f32; 3],
     antialiasing: ticad_render::Antialiasing,
 }
 
 impl ViewKey {
-    fn new(rev: u64, view: &View) -> Self {
+    fn new(rev: u64, appearance_rev: u64, view: &View, params: &CompositeParams) -> Self {
         Self {
             rev,
+            appearance_rev,
             center_mm: view.center_mm,
             size_mm: view.size_mm,
             px: view.px,
             layers: view.layers.clone(),
+            classes: view.classes.clone(),
+            composite_layers: params.layers.clone(),
+            background: params.background,
             antialiasing: view.antialiasing,
         }
     }
@@ -87,6 +100,8 @@ impl CanvasRenderer {
         egui_renderer: &mut egui_wgpu::Renderer,
         scene: Option<&GpuScene>,
         view: Option<&View>,
+        composite: Option<&CompositeParams>,
+        appearance_rev: u64,
         snap_rev: Option<u64>,
         px: Option<(u32, u32)>,
         view_changed: bool,
@@ -128,9 +143,11 @@ impl CanvasRenderer {
 
         let mut v = view.clone();
         v.px = target.size;
-        let key = ViewKey::new(snap_rev.unwrap_or(0), &v);
+        let params = composite
+            .cloned()
+            .unwrap_or_else(|| CompositeParams::from_view(&v));
+        let key = ViewKey::new(snap_rev.unwrap_or(0), appearance_rev, &v, &params);
         let state_changed = self.last_view.as_ref() != Some(&key);
-        let params = CompositeParams::from_view(&v);
 
         if self.layer_cache.cached_layer_count() == 0 {
             self.last_stats = self.layer_cache.draw(gpu, scene, &v, &params, target);
@@ -261,6 +278,9 @@ pub(crate) fn canvas_ui(
         view_changed = true;
     }
 
+    let (appearance, canvas_theme) = state.appearance_and_theme();
+    let appearance_rev = appearance.revision();
+    let mut composite_for_draw = None;
     let view = state.snapshot.as_ref().map(|snap| {
         let req = ViewRequest {
             center_mm: Some((
@@ -274,14 +294,21 @@ pub(crate) fn canvas_ui(
             tokens: None,
             px: Some(px),
             layers: state.filter.clone(),
-            active: None,
+            active: Some(appearance.active_layer()),
             highlight_net: None,
             grid: false,
             heat: false,
             labels: false,
         };
         let mut view = req.resolve(&snap.board, &state.tokens);
+        let mapped = state
+            .appearance_mapper
+            .sync(&appearance, &canvas_theme, &snap.board, snap.rev);
+        view.classes = mapped.classes.clone();
+        view.layers = mapped.layers.clone();
+        view.background = mapped.composite.background;
         view.antialiasing = state.antialiasing;
+        composite_for_draw = Some(mapped.composite.clone());
         view
     });
 
@@ -352,6 +379,8 @@ pub(crate) fn canvas_ui(
     CanvasFrameOutput {
         want_px: Some(px),
         view,
+        composite: composite_for_draw,
+        appearance_rev,
         view_changed,
         rect,
         response,
@@ -633,6 +662,7 @@ fn paint_overlay_list(
                 color,
                 bg_color,
                 scale,
+                anchor,
             } => {
                 let p = to_egui_pos(Point::mm(at_mm.0, at_mm.1), view, viewport, rect)
                     + egui::vec2(
@@ -643,12 +673,23 @@ fn paint_overlay_list(
                 let fg = crate::tokens::overlay_colour(color.resolve(palette));
                 let galley =
                     painter.layout_no_wrap(text.clone(), egui::FontId::monospace(px_h), fg);
+                let sz = galley.size();
+                let min_pos = egui::pos2(
+                    match anchor {
+                        LabelAnchor::TopLeft | LabelAnchor::BottomLeft => p.x,
+                        LabelAnchor::TopRight | LabelAnchor::BottomRight => p.x - sz.x,
+                    },
+                    match anchor {
+                        LabelAnchor::TopLeft | LabelAnchor::TopRight => p.y,
+                        LabelAnchor::BottomLeft | LabelAnchor::BottomRight => p.y - sz.y,
+                    },
+                );
                 if let Some(bg) = bg_color {
                     let bg_c = crate::tokens::overlay_colour(bg.resolve(palette));
-                    let bg_rect = egui::Rect::from_min_size(p, galley.size()).expand(2.0);
+                    let bg_rect = egui::Rect::from_min_size(min_pos, sz).expand(2.0);
                     painter.rect_filled(bg_rect, 0.0, bg_c);
                 }
-                painter.galley(p, galley, fg);
+                painter.galley(min_pos, galley, fg);
             }
             RenderOverlayPrimitive::GlyphMarker {
                 at_mm,
@@ -995,6 +1036,148 @@ mod tests {
             None,
             "readout cursor must clear on PointerGone"
         );
+
+        drop(handle);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn route_hud_lines_do_not_overlap_on_canvas_at_scale_1_and_2() {
+        use ticad_edit::route_status::{RouteStatus, RouteViaStatus};
+        use ticad_edit::state::EditorState;
+        use ticad_model::units::Point;
+        use ticad_render::overlay::{OverlayList, OverlayPalette, OverlayTheme};
+
+        let dir = std::env::temp_dir().join(format!(
+            "ticad-canvas-route-hud-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pcb = dir.join("board.kicad_pcb");
+        let mut engine = ticad_dsl::front_end_engine();
+        engine.new_board(&pcb, 2, &[], None).expect("new board");
+        let handle = ticad_engine::handle::EngineHandle::spawn(engine);
+        let snapshot = handle.latest().expect("snapshot");
+
+        let mut editor = EditorState::new();
+        editor.view.center = Point::mm(20.0, 20.0);
+        editor.view.nm_per_px = 50_000.0;
+
+        let viewport = ViewportSize {
+            width: 800.0,
+            height: 800.0,
+        };
+        let palette = OverlayPalette::for_theme(OverlayTheme::Dark);
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 800.0));
+
+        for (label, head) in [
+            ("centered", Point::mm(20.0, 20.0)),
+            ("bottom-right", Point::mm(39.0, 39.0)),
+        ] {
+            editor.set_route_status(RouteStatus {
+                head,
+                net: "USB_DP".to_string(),
+                layer: "F.Cu".to_string(),
+                width_nm: 250_000,
+                via: Some(RouteViaStatus {
+                    kind: "Thru".to_string(),
+                    diameter_nm: 600_000,
+                    drill_nm: 300_000,
+                }),
+                mode: "Shove".to_string(),
+                routed_length_nm: 12_345_000,
+                target_length_nm: Some(25_000_000),
+            });
+
+            let head_pos = to_egui_pos(head, &editor.view, viewport, rect);
+
+            for scale_factor in [1.0f32, 2.0f32] {
+                let view = ticad_render::View {
+                    center_mm: (20.0, 20.0),
+                    size_mm: (40.0, 40.0),
+                    px: (
+                        (800.0 * scale_factor).round() as u32,
+                        (800.0 * scale_factor).round() as u32,
+                    ),
+                    layers: Vec::new(),
+                    background: [0.1, 0.1, 0.12],
+                    nets: Default::default(),
+                    classes: Default::default(),
+                    antialiasing: Default::default(),
+                };
+                let mut list = OverlayList::default();
+                use crate::overlays::OverlayProvider;
+                crate::overlays::RouteHudProvider.build(&snapshot, &editor, &view, &mut list);
+
+                let ctx = egui::Context::default();
+                let raw = egui::RawInput {
+                    screen_rect: Some(rect),
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(raw, |ui| {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::NONE)
+                        .show(ui, |ui| {
+                            let painter = ui.painter().with_clip_rect(rect);
+                            paint_overlay_list(
+                                &painter,
+                                rect,
+                                &editor.view,
+                                viewport,
+                                scale_factor,
+                                scale_factor,
+                                &list,
+                                &palette,
+                            );
+                        });
+                });
+
+                let mut row_rects: Vec<egui::Rect> = Vec::new();
+                let mut bg_rects: Vec<egui::Rect> = Vec::new();
+                for clipped in &output.shapes {
+                    match &clipped.shape {
+                        egui::epaint::Shape::Text(t) => {
+                            for row in &t.galley.rows {
+                                row_rects.push(row.rect().translate(t.pos.to_vec2()));
+                            }
+                        }
+                        egui::epaint::Shape::Rect(r) if r.fill.a() > 0 => {
+                            bg_rects.push(r.rect);
+                        }
+                        _ => {}
+                    }
+                }
+                output.textures_delta.clear();
+
+                assert_eq!(
+                    row_rects.len(),
+                    6,
+                    "expected 6 HUD lines ({label}) at scale {scale_factor}, got {}",
+                    row_rects.len()
+                );
+                for pair in row_rects.windows(2) {
+                    assert!(
+                        pair[0].max.y <= pair[1].min.y + 1e-3,
+                        "HUD line rects must not overlap ({label}) at scale {scale_factor}: {:?} vs {:?}",
+                        pair[0],
+                        pair[1]
+                    );
+                }
+                assert_eq!(
+                    bg_rects.len(),
+                    1,
+                    "expected 1 HUD background rect ({label}) at scale {scale_factor}, got {}",
+                    bg_rects.len()
+                );
+                assert!(
+                    !bg_rects[0].contains(head_pos),
+                    "HUD background rect {:?} must not cover head {:?} ({label}) at scale {scale_factor}",
+                    bg_rects[0],
+                    head_pos
+                );
+            }
+        }
 
         drop(handle);
         let _ = std::fs::remove_dir_all(&dir);

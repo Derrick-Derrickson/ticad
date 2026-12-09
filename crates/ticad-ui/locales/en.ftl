@@ -373,3 +373,12 @@ readout-obj-footprint = Footprint { $reference } ({ $value })
 readout-obj-zone-net = Zone { $layer } [{ $net }]
 readout-obj-generic = { $kind } { $layer }
 readout-obj-locked = { $summary } (locked)
+
+route-hud-net = Net: { $net }
+route-hud-layer = Layer: { $layer }
+route-hud-width = Width: { $width }
+route-hud-via = Via: { $via }
+route-hud-via-auto = Auto
+route-hud-mode = Mode: { $mode }
+route-hud-length = Length: { $routed }
+route-hud-length-target = Length: { $routed } / { $target }

@@ -108,6 +108,8 @@ pub struct ShellState {
     pub input: crate::input::InputRouter,
     pub scale: DisplayScale,
     pub antialiasing: Antialiasing,
+    pub(crate) appearance_mapper: crate::canvas::appearance_map::AppearanceMapper,
+    last_appearance_rev: u64,
     pub journal_size: Option<u64>,
     last_autosave_check_ms: Option<u64>,
     pending_autosave: Option<Receiver<Result<bool, String>>>,
@@ -214,6 +216,9 @@ impl ShellState {
         let selection_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.selection()));
+        let ratsnest_handle = handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.ratsnest()));
         let antialiasing = Self::read_antialiasing(prefs_handle.as_ref());
         if let Some(th) = &theme_handle {
             theme_resolver.set_preference(th.get());
@@ -245,6 +250,12 @@ impl ShellState {
         }
         if let Some(sel) = selection_handle {
             editor.attach_selection(sel);
+        }
+        if let Some(uh) = &units_handle {
+            editor.attach_units(uh.clone());
+        }
+        if let Some(rn) = ratsnest_handle {
+            editor.attach_ratsnest(rn);
         }
         status.journal_bytes = journal_size;
         status.rule_mode = editor.rule_mode();
@@ -287,6 +298,8 @@ impl ShellState {
             input: crate::input::InputRouter::new(),
             scale,
             antialiasing,
+            appearance_mapper: crate::canvas::appearance_map::AppearanceMapper::new(),
+            last_appearance_rev: 0,
             journal_size,
             last_autosave_check_ms: None,
             pending_autosave: None,
@@ -453,6 +466,49 @@ impl ShellState {
             .and_then(|p| p.get(PREF_ANTIALIASING))
             .and_then(|v| v.as_str().and_then(Antialiasing::parse))
             .unwrap_or_default()
+    }
+
+    pub(crate) fn appearance_and_theme(
+        &self,
+    ) -> (
+        ticad_edit::appearance::Appearance,
+        ticad_edit::canvas_theme::CanvasTheme,
+    ) {
+        let Some(disp) = self.handle.dispatcher() else {
+            return (
+                ticad_edit::appearance::Appearance::default(),
+                ticad_edit::canvas_theme::CanvasTheme::standard_dark(),
+            );
+        };
+        let Some(reg) = disp.as_any().downcast_ref::<Registry>() else {
+            return (
+                ticad_edit::appearance::Appearance::default(),
+                ticad_edit::canvas_theme::CanvasTheme::standard_dark(),
+            );
+        };
+        let appearance = reg.appearance().get();
+        let theme = reg
+            .theme_store()
+            .resolve(appearance.theme_name())
+            .unwrap_or_else(ticad_edit::canvas_theme::CanvasTheme::standard_dark);
+        (appearance, theme)
+    }
+
+    pub(crate) fn sync_appearance(&mut self) -> bool {
+        let rev = self
+            .handle
+            .dispatcher()
+            .and_then(|d| {
+                d.as_any()
+                    .downcast_ref::<Registry>()
+                    .map(|r| r.appearance().revision())
+            })
+            .unwrap_or(0);
+        if rev != self.last_appearance_rev {
+            self.last_appearance_rev = rev;
+            return true;
+        }
+        false
     }
 
     pub(crate) fn sync_antialiasing(&mut self) -> bool {
@@ -921,6 +977,9 @@ impl ShellState {
         if self.sync_antialiasing() {
             changed = true;
         }
+        if self.sync_appearance() {
+            changed = true;
+        }
         if self.sync_label_settings() {
             changed = true;
         }
@@ -1108,7 +1167,7 @@ impl Shell {
         &mut self,
         root: &mut egui::Ui,
         canvas_tex: Option<(egui::TextureId, (u32, u32))>,
-    ) -> (Option<(u32, u32)>, Option<View>, bool) {
+    ) -> (Option<(u32, u32)>, Option<CanvasDrawState>, bool) {
         self.workspace.poll_requests();
         if std::mem::take(&mut self.state.pending_eco_became_some) {
             self.workspace
@@ -1550,13 +1609,15 @@ fn draw_panel_actions_menu(
     }
 }
 
+type CanvasDrawState = (View, ticad_render::CompositeParams, u64);
+
 struct DockBehavior<'a> {
     state: &'a mut ShellState,
     panels: &'a mut HashMap<String, Box<dyn Panel>>,
     menus: &'a mut crate::menus::MenuChrome,
     canvas_tex: Option<(egui::TextureId, (u32, u32))>,
     want_canvas: &'a mut Option<(u32, u32)>,
-    view_for_draw: &'a mut Option<View>,
+    view_for_draw: &'a mut Option<CanvasDrawState>,
     view_changed: &'a mut bool,
     canvas_rect: &'a mut Option<egui::Rect>,
     overlay_slot: &'a mut Option<CanvasOverlaySlot>,
@@ -1629,7 +1690,12 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                 self.frame_regions.canvas_rect = Some(out.rect);
                 *self.canvas_rect = Some(out.rect);
                 *self.want_canvas = out.want_px;
-                *self.view_for_draw = out.view;
+                *self.view_for_draw = out.view.map(|v| {
+                    let comp = out
+                        .composite
+                        .unwrap_or_else(|| ticad_render::CompositeParams::from_view(&v));
+                    (v, comp, out.appearance_rev)
+                });
                 *self.view_changed = out.view_changed;
 
                 let text_focused = text_input_focused(ui.ctx());
@@ -1947,7 +2013,7 @@ impl Core {
         }
         let canvas_tex = self.canvas.texture();
         let mut want_canvas: Option<(u32, u32)> = None;
-        let mut view_for_draw: Option<View> = None;
+        let mut view_for_draw: Option<(View, ticad_render::CompositeParams, u64)> = None;
         let mut view_changed = false;
 
         let mut host_storage = winit_host.map(|args| WinitViewportHost {
@@ -2005,11 +2071,17 @@ impl Core {
 
         let scene = shell.state.scene_for_draw(&self.gpu);
         let snap_rev = shell.state.snapshot.as_ref().map(|s| s.rev);
+        let (view_ref, comp_ref, app_rev) = match view_for_draw.as_ref() {
+            Some((v, c, rev)) => (Some(v), Some(c), *rev),
+            None => (None, None, 0),
+        };
         self.canvas_dirty = self.canvas.render(
             &self.gpu,
             &mut self.egui_renderer,
             scene.as_deref(),
-            view_for_draw.as_ref(),
+            view_ref,
+            comp_ref,
+            app_rev,
             snap_rev,
             want_canvas,
             view_changed,

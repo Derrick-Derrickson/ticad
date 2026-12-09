@@ -375,3 +375,12 @@ readout-obj-footprint = [Ƒǿǿŧƥřīƞŧ { $reference } ({ $value }) ····
 readout-obj-zone-net = [Ẑǿƞḗ { $layer } [{ $net }] ······]
 readout-obj-generic = [{ $kind } { $layer } ····]
 readout-obj-locked = [{ $summary } (ŀǿƈķḗƌ) ····]
+
+route-hud-net = [Ƞḗŧ: { $net } ·]
+route-hud-layer = [Ŀȧẏḗř: { $layer } ·]
+route-hud-width = [Ẇīƌŧħ: { $width } ·]
+route-hud-via = [Ṽīȧ: { $via } ·]
+route-hud-via-auto = [Ȧŭŧǿ ·]
+route-hud-mode = [Mǿƌḗ: { $mode } ·]
+route-hud-length = [Ŀḗƞɠŧħ: { $routed } ·]
+route-hud-length-target = [Ŀḗƞɠŧħ: { $routed } / { $target } ·]
