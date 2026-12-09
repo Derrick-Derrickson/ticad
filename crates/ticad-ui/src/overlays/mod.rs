@@ -5,8 +5,10 @@
 //! [`OverlayProvider`] in its own submodule. Both the interactive canvas and offscreen views call
 //! [`OverlayRegistry::assemble`] so people and agents see the same overlays.
 
+pub mod labels;
 pub mod tool_preview;
 
+pub use labels::{LabelSettings, LabelSettingsHandle, LabelsProvider};
 pub use tool_preview::ToolPreviewProvider;
 
 use ticad_core::Snapshot;
