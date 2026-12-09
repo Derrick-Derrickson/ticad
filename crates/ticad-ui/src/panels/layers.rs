@@ -1,0 +1,671 @@
+//! Layers panel: per-layer visibility, theme colour swatch, user-defined name, type/side
+//! indicators, active-layer selector, and object-class visibility toggles
+//! (T2.084, REQ_UI_079, REQ_UI_092, REQ_UI_093, ARCH_UI_010, ARCH_REND_003).
+
+use ticad_edit::appearance::{Appearance, Color, ObjectClass};
+use ticad_edit::canvas_theme::CanvasTheme;
+use ticad_edit::registry::Registry;
+use ticad_engine::command::{Params, Value};
+use ticad_model::{Board, LayerDef, LayerId};
+
+use crate::app::{Shell, ShellState};
+use crate::panels::{DefaultPlacement, DockEdge, Panel};
+use crate::tokens::{user_colour, Tokens};
+use crate::tr;
+
+/// Stable panel identifier used in saved layouts and `panel.show layers` (UIG-021).
+pub const PANEL_ID: &str = "layers";
+
+const SELECTION_BAR_WIDTH: f32 = 3.0;
+const COL_ACTIVE_W: f32 = 28.0;
+const COL_VISIBLE_W: f32 = 28.0;
+const COL_COLOR_W: f32 = 28.0;
+const COL_SIDE_W: f32 = 36.0;
+const COL_TYPE_W: f32 = 88.0;
+
+/// Board side of a layer, indicated explicitly in text (REQ_UI_093, UIG-133).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayerSide {
+    Front,
+    Back,
+    Inner,
+    Shared,
+}
+
+impl LayerSide {
+    /// Classify a [`LayerId`] into its board side.
+    pub fn from_layer_id(id: LayerId) -> Self {
+        if id.is_front() {
+            Self::Front
+        } else if id.is_back() {
+            Self::Back
+        } else if id.is_copper() {
+            Self::Inner
+        } else {
+            Self::Shared
+        }
+    }
+
+    /// Short column marker (`F`, `B`, `In`, `—`).
+    pub fn short_label(self) -> String {
+        match self {
+            Self::Front => tr!("layers-side-front-short", context: "Short side marker for front layer"),
+            Self::Back => tr!("layers-side-back-short", context: "Short side marker for back layer"),
+            Self::Inner => tr!("layers-side-inner-short", context: "Short side marker for inner layer"),
+            Self::Shared => tr!("layers-side-shared-short", context: "Short side marker for shared/non-sided layer"),
+        }
+    }
+
+    /// Full side name for tooltips and accessibility labels.
+    pub fn full_label(self) -> String {
+        match self {
+            Self::Front => tr!("layers-side-front", context: "Full side name for front layer"),
+            Self::Back => tr!("layers-side-back", context: "Full side name for back layer"),
+            Self::Inner => tr!("layers-side-inner", context: "Full side name for inner layer"),
+            Self::Shared => tr!("layers-side-shared", context: "Full side name for shared/non-sided layer"),
+        }
+    }
+}
+
+/// Human-readable layer type label derived from `LayerDef` (REQ_UI_093, UIG-133).
+pub fn layer_type_label(def: &LayerDef) -> String {
+    if def.id.is_copper() {
+        return match def.kind.trim().to_ascii_lowercase().as_str() {
+            "signal" => tr!("layers-type-signal", context: "Copper layer type: signal"),
+            "power" => tr!("layers-type-power", context: "Copper layer type: power"),
+            "mixed" => tr!("layers-type-mixed", context: "Copper layer type: mixed"),
+            "jumper" => tr!("layers-type-jumper", context: "Copper layer type: jumper"),
+            _ => tr!("layers-type-copper", context: "Copper layer type: generic"),
+        };
+    }
+    match def.id {
+        LayerId::F_MASK | LayerId::B_MASK => {
+            tr!("layers-type-mask", context: "Layer type: solder mask")
+        }
+        LayerId::F_SILKS | LayerId::B_SILKS => {
+            tr!("layers-type-silk", context: "Layer type: silkscreen")
+        }
+        LayerId::F_PASTE | LayerId::B_PASTE => {
+            tr!("layers-type-paste", context: "Layer type: solder paste")
+        }
+        LayerId::F_ADHES | LayerId::B_ADHES => {
+            tr!("layers-type-adhes", context: "Layer type: adhesive")
+        }
+        LayerId::F_CRTYD | LayerId::B_CRTYD => {
+            tr!("layers-type-courtyard", context: "Layer type: courtyard")
+        }
+        LayerId::F_FAB | LayerId::B_FAB => {
+            tr!("layers-type-fab", context: "Layer type: fabrication")
+        }
+        LayerId::EDGE_CUTS => {
+            tr!("layers-type-edge", context: "Layer type: board outline")
+        }
+        LayerId::MARGIN => {
+            tr!("layers-type-margin", context: "Layer type: margin")
+        }
+        _ => def
+            .function
+            .as_deref()
+            .filter(|f| !f.trim().is_empty())
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| tr!("layers-type-user", context: "Layer type: user")),
+    }
+}
+
+/// View-model row for one board layer in the Layers panel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LayerRow {
+    pub id: LayerId,
+    pub canonical_name: String,
+    pub display_name: String,
+    pub type_label: String,
+    pub side_short: String,
+    pub side_full: String,
+    pub visible: bool,
+    pub active: bool,
+    pub color: Color,
+}
+
+/// Build the ordered list of [`LayerRow`] entries for `board` under `appearance` and `theme`.
+pub fn layer_rows_from_board(
+    board: &Board,
+    appearance: &Appearance,
+    theme: &CanvasTheme,
+) -> Vec<LayerRow> {
+    let active = appearance.active_layer();
+    board
+        .layers
+        .iter()
+        .map(|def| {
+            let side = LayerSide::from_layer_id(def.id);
+            let color = appearance
+                .layer_color_override(def.id)
+                .unwrap_or_else(|| theme.layer_color(def.id));
+            LayerRow {
+                id: def.id,
+                canonical_name: def.id.name(),
+                display_name: def.name(),
+                type_label: layer_type_label(def),
+                side_short: side.short_label(),
+                side_full: side.full_label(),
+                visible: appearance.is_layer_visible(def.id),
+                active: def.id == active,
+                color,
+            }
+        })
+        .collect()
+}
+
+fn object_class_id(cls: ObjectClass) -> &'static str {
+    match cls {
+        ObjectClass::Track => "track",
+        ObjectClass::Via => "via",
+        ObjectClass::PadFront => "pad_front",
+        ObjectClass::PadBack => "pad_back",
+        ObjectClass::PadThru => "pad_thru",
+        ObjectClass::Zone => "zone",
+        ObjectClass::Graphic => "graphic",
+        ObjectClass::Text => "text",
+        ObjectClass::Reference => "reference",
+        ObjectClass::Value => "value",
+        ObjectClass::FootprintFront => "footprint_front",
+        ObjectClass::FootprintBack => "footprint_back",
+        ObjectClass::Ratsnest => "ratsnest",
+        ObjectClass::DrcMarker => "drc_marker",
+        ObjectClass::Image => "image",
+    }
+}
+
+fn object_class_label(cls: ObjectClass) -> String {
+    match cls {
+        ObjectClass::Track => tr!("layers-class-track", context: "Object class: tracks"),
+        ObjectClass::Via => tr!("layers-class-via", context: "Object class: vias"),
+        ObjectClass::PadFront => tr!("layers-class-pad-front", context: "Object class: front pads"),
+        ObjectClass::PadBack => tr!("layers-class-pad-back", context: "Object class: back pads"),
+        ObjectClass::PadThru => tr!("layers-class-pad-thru", context: "Object class: through-hole pads"),
+        ObjectClass::Zone => tr!("layers-class-zone", context: "Object class: zones"),
+        ObjectClass::Graphic => tr!("layers-class-graphic", context: "Object class: graphics"),
+        ObjectClass::Text => tr!("layers-class-text", context: "Object class: text"),
+        ObjectClass::Reference => tr!("layers-class-reference", context: "Object class: references"),
+        ObjectClass::Value => tr!("layers-class-value", context: "Object class: values"),
+        ObjectClass::FootprintFront => tr!("layers-class-footprint-front", context: "Object class: front footprints"),
+        ObjectClass::FootprintBack => tr!("layers-class-footprint-back", context: "Object class: back footprints"),
+        ObjectClass::Ratsnest => tr!("layers-class-ratsnest", context: "Object class: ratsnest"),
+        ObjectClass::DrcMarker => tr!("layers-class-drc-marker", context: "Object class: DRC markers"),
+        ObjectClass::Image => tr!("layers-class-image", context: "Object class: images"),
+    }
+}
+
+struct ColorEditState {
+    layer_id: LayerId,
+    canonical: String,
+    hex_draft: String,
+    pending_commit: bool,
+}
+
+/// Dockable Layers panel (REQ_UI_079, REQ_UI_092, REQ_UI_093).
+pub struct LayersPanel {
+    title: String,
+    editing_color: Option<ColorEditState>,
+    has_focus: bool,
+}
+
+impl Default for LayersPanel {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LayersPanel {
+    /// Create a new Layers panel.
+    pub fn new() -> Self {
+        Self {
+            title: tr!("panel-layers-title", context: "Title of the Layers dockable panel"),
+            editing_color: None,
+            has_focus: false,
+        }
+    }
+
+    /// Default placement: hidden on the trailing edge until opened via `panel.show layers`
+    /// or `View > Panels > Layers`.
+    pub fn default_placement() -> DefaultPlacement {
+        DefaultPlacement::hidden(DockEdge::Trailing)
+    }
+
+    /// Register the Layers panel on `shell` with its default placement.
+    pub fn register(shell: &mut Shell) {
+        shell.add_panel_with_default(Box::new(Self::new()), Self::default_placement());
+    }
+
+    fn draw_header(&self, ui: &mut egui::Ui, tokens: &Tokens, name_w: f32) {
+        let total_w = COL_ACTIVE_W + COL_VISIBLE_W + COL_COLOR_W + name_w + COL_TYPE_W + COL_SIDE_W;
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(total_w, tokens.row), egui::Sense::hover());
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::ZERO, tokens.bg_window_alt);
+        let mut x = rect.left();
+        let headers = [
+            (tr!("layers-col-active", context: "Layers table header: active"), COL_ACTIVE_W),
+            (tr!("layers-col-visible", context: "Layers table header: visibility"), COL_VISIBLE_W),
+            (tr!("layers-col-color", context: "Layers table header: colour"), COL_COLOR_W),
+            (tr!("layers-col-name", context: "Layers table header: layer name"), name_w),
+            (tr!("layers-col-type", context: "Layers table header: layer type"), COL_TYPE_W),
+            (tr!("layers-col-side", context: "Layers table header: layer side"), COL_SIDE_W),
+        ];
+        for (label, w) in headers {
+            let cell = egui::Rect::from_min_size(
+                egui::pos2(x, rect.top()),
+                egui::vec2(w, tokens.row),
+            );
+            ui.painter().text(
+                egui::pos2(cell.left() + tokens.space_s * 0.5, cell.center().y),
+                egui::Align2::LEFT_CENTER,
+                label,
+                tokens.text_small.clone(),
+                tokens.fg_inactive,
+            );
+            x += w;
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_layer_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        row: &LayerRow,
+        row_idx: usize,
+        name_w: f32,
+        has_focus: bool,
+        tokens: &Tokens,
+        theme_name: &str,
+        state: &mut ShellState,
+    ) -> bool {
+        let row_h = tokens.row;
+        let total_w = COL_ACTIVE_W + COL_VISIBLE_W + COL_COLOR_W + name_w + COL_TYPE_W + COL_SIDE_W;
+        let (rect, row_resp) = ui.allocate_exact_size(egui::vec2(total_w, row_h), egui::Sense::click());
+
+        row_resp.widget_info(|| {
+            let summary = format!("{} | {} | {}", row.display_name, row.type_label, row.side_full);
+            egui::WidgetInfo::labeled(egui::Role::Button, true, summary)
+        });
+
+        let bg = if row.active {
+            if has_focus {
+                tokens.sel_bg
+            } else {
+                tokens.bg_window_alt
+            }
+        } else if row_idx % 2 == 1 {
+            tokens.bg_view_alt
+        } else {
+            tokens.bg_view
+        };
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::ZERO, bg);
+
+        if row.active {
+            let bar = egui::Rect::from_min_size(rect.min, egui::vec2(SELECTION_BAR_WIDTH, row_h));
+            ui.painter()
+                .rect_filled(bar, egui::CornerRadius::ZERO, tokens.accent);
+        }
+
+        let text_color = if row.active && has_focus {
+            tokens.sel_fg
+        } else {
+            tokens.fg_text
+        };
+
+        let mut x = rect.left();
+
+        // 1. Active-layer selector.
+        let active_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(COL_ACTIVE_W, row_h));
+        let active_resp = ui.interact(
+            active_rect,
+            ui.make_persistent_id(("layer_active", row.id.0)),
+            egui::Sense::click(),
+        );
+        let active_a11y = tr!(
+            "layers-a11y-active",
+            context: "Accessible label for active-layer radio button",
+            layer = row.canonical_name.clone()
+        );
+        active_resp.widget_info(|| {
+            egui::WidgetInfo::selected(egui::Role::RadioButton, true, row.active, active_a11y.clone())
+        });
+        let radio_center = active_rect.center();
+        ui.painter().circle_stroke(
+            radio_center,
+            5.5,
+            egui::Stroke::new(1.2, if row.active { tokens.accent } else { tokens.border_control }),
+        );
+        if row.active {
+            ui.painter().circle_filled(radio_center, 3.0, tokens.accent);
+        }
+        if active_resp.clicked() {
+            active_resp.request_focus();
+            state.send_command("layer.set", Params::new().text("name", &row.canonical_name));
+        }
+        x += COL_ACTIVE_W;
+
+        // 2. Visibility toggle.
+        let vis_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(COL_VISIBLE_W, row_h));
+        let vis_resp = ui.interact(
+            vis_rect,
+            ui.make_persistent_id(("layer_visible", row.id.0)),
+            egui::Sense::click(),
+        );
+        let vis_a11y = tr!(
+            "layers-a11y-visible",
+            context: "Accessible label for layer visibility checkbox",
+            layer = row.canonical_name.clone()
+        );
+        vis_resp.widget_info(|| {
+            egui::WidgetInfo::selected(egui::Role::CheckBox, true, row.visible, vis_a11y.clone())
+        });
+        let box_rect = egui::Rect::from_center_size(vis_rect.center(), egui::vec2(12.0, 12.0));
+        ui.painter().rect_stroke(
+            box_rect,
+            tokens.radius,
+            egui::Stroke::new(1.0, tokens.border_control),
+            egui::StrokeKind::Inside,
+        );
+        if row.visible {
+            ui.painter()
+                .rect_filled(box_rect.shrink(2.5), tokens.radius * 0.5, tokens.accent);
+        }
+        if vis_resp.clicked() {
+            let mut params = Params::new().text("name", &row.canonical_name);
+            params.0.insert("visible".into(), Value::Bool(!row.visible));
+            state.send_command("layer.show", params);
+        }
+        x += COL_VISIBLE_W;
+
+        // 3. Colour swatch (opens theme colour picker for this layer).
+        let col_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(COL_COLOR_W, row_h));
+        let col_resp = ui.interact(
+            col_rect,
+            ui.make_persistent_id(("layer_color", row.id.0)),
+            egui::Sense::click(),
+        );
+        let col_a11y = tr!(
+            "layers-a11y-color",
+            context: "Accessible label for layer colour swatch",
+            layer = row.canonical_name.clone()
+        );
+        col_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, col_a11y.clone()));
+        let swatch = egui::Rect::from_center_size(col_rect.center(), egui::vec2(14.0, 14.0));
+        let c32 = user_colour([row.color.r, row.color.g, row.color.b, row.color.a]);
+        ui.painter().rect_filled(swatch, tokens.radius, c32);
+        ui.painter().rect_stroke(
+            swatch,
+            tokens.radius,
+            egui::Stroke::new(1.0, tokens.border_control),
+            egui::StrokeKind::Inside,
+        );
+        if col_resp.clicked() {
+            if self
+                .editing_color
+                .as_ref()
+                .is_some_and(|e| e.layer_id == row.id)
+            {
+                self.editing_color = None;
+            } else {
+                self.editing_color = Some(ColorEditState {
+                    layer_id: row.id,
+                    canonical: row.canonical_name.clone(),
+                    hex_draft: row.color.to_hex(),
+                    pending_commit: false,
+                });
+            }
+        }
+        x += COL_COLOR_W;
+
+        // 4. User-defined (or canonical) layer name.
+        let name_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(name_w, row_h));
+        ui.painter().with_clip_rect(name_rect).text(
+            egui::pos2(name_rect.left() + tokens.space_s * 0.5, name_rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            &row.display_name,
+            tokens.text_body.clone(),
+            text_color,
+        );
+        x += name_w;
+
+        // 5. Layer type text (UIG-133).
+        let type_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(COL_TYPE_W, row_h));
+        ui.painter().with_clip_rect(type_rect).text(
+            egui::pos2(type_rect.left() + tokens.space_s * 0.5, type_rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            &row.type_label,
+            tokens.text_small.clone(),
+            tokens.fg_inactive,
+        );
+        x += COL_TYPE_W;
+
+        // 6. Layer side marker (UIG-133).
+        let side_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(COL_SIDE_W, row_h));
+        ui.painter().text(
+            egui::pos2(side_rect.left() + tokens.space_s * 0.5, side_rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            &row.side_short,
+            tokens.text_small.clone(),
+            text_color,
+        );
+
+        // Clicking anywhere else on the row selects it as the active layer.
+        if row_resp.clicked() && !active_resp.clicked() && !vis_resp.clicked() && !col_resp.clicked() {
+            row_resp.request_focus();
+            state.send_command("layer.set", Params::new().text("name", &row.canonical_name));
+        }
+
+        let mut row_has_focus = row_resp.has_focus()
+            || active_resp.has_focus()
+            || vis_resp.has_focus()
+            || col_resp.has_focus();
+
+        // Theme colour editor popup for this layer when active.
+        if let Some(edit) = &mut self.editing_color
+            && edit.layer_id == row.id
+        {
+            let mut close = false;
+            let mut apply_hex: Option<String> = None;
+            let popup_pos = egui::pos2(swatch.left(), swatch.bottom() + 4.0);
+            egui::Area::new(ui.make_persistent_id(("layer_color_popup", row.id.0)))
+                .order(egui::Order::Foreground)
+                .fixed_pos(popup_pos)
+                .show(ui.ctx(), |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        let mut picker_c32 = Color::from_hex(&edit.hex_draft)
+                            .map(|c| user_colour([c.r, c.g, c.b, c.a]))
+                            .unwrap_or(c32);
+                        if egui::color_picker::color_picker_color32(
+                            ui,
+                            &mut picker_c32,
+                            egui::color_picker::Alpha::OnlyBlend,
+                        ) {
+                            let [r, g, b, a] = picker_c32.to_srgba_unmultiplied();
+                            let c = Color::rgba(r, g, b, a);
+                            edit.hex_draft = c.to_hex();
+                            edit.pending_commit = true;
+                        }
+                        // Defer theme.set until pointer drag ends so dragging doesn't rewrite the
+                        // theme file every frame.
+                        if edit.pending_commit && !ui.ctx().input(|i| i.pointer.any_down()) {
+                            apply_hex = Some(edit.hex_draft.clone());
+                            edit.pending_commit = false;
+                        }
+                        let hex_label = tr!(
+                            "layers-a11y-color-hex",
+                            context: "Accessible label for theme colour hex input",
+                            layer = edit.canonical.clone()
+                        );
+                        let te_resp = ui.add(
+                            egui::TextEdit::singleline(&mut edit.hex_draft)
+                                .desired_width(96.0)
+                                .font(tokens.text_mono.clone()),
+                        );
+                        if te_resp.has_focus() {
+                            row_has_focus = true;
+                        }
+                        te_resp.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::Role::TextInput,
+                                true,
+                                hex_label.clone(),
+                            )
+                        });
+                        if te_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                            if let Ok(parsed) = Color::from_hex(edit.hex_draft.trim()) {
+                                apply_hex = Some(parsed.to_hex());
+                                edit.pending_commit = false;
+                                close = true;
+                            }
+                        } else if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                            edit.pending_commit = false;
+                            close = true;
+                        }
+                    });
+                });
+            if let Some(hex) = apply_hex {
+                state.send_command(
+                    "theme.set",
+                    Params::new()
+                        .text("name", theme_name)
+                        .text("item", &row.canonical_name)
+                        .text("colour", &hex),
+                );
+            }
+            if close {
+                self.editing_color = None;
+            }
+        }
+        row_has_focus
+    }
+
+    fn draw_object_classes(
+        &self,
+        ui: &mut egui::Ui,
+        appearance: &Appearance,
+        state: &mut ShellState,
+    ) {
+        egui::CollapsingHeader::new(tr!(
+            "layers-section-objects",
+            context: "Section heading for object class visibility"
+        ))
+        .default_open(true)
+        .show(ui, |ui| {
+            for &cls in ObjectClass::ALL {
+                let mut visible = appearance.is_class_visible(cls);
+                let label = object_class_label(cls);
+                let resp = ui.checkbox(&mut visible, &label);
+                if resp.changed() {
+                    let mut params = Params::new().text("class", object_class_id(cls));
+                    params.0.insert("visible".into(), Value::Bool(visible));
+                    state.send_command("view.show", params);
+                }
+            }
+        });
+    }
+    fn draw_empty_placeholder(ui: &mut egui::Ui, tokens: &Tokens) {
+        let msg = tr!(
+            "panel-layers-empty",
+            context: "Placeholder when no board is open in the Layers panel"
+        );
+        ui.add_space(tokens.space_m);
+        let (rect, resp) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width().max(120.0), tokens.row * 2.0),
+            egui::Sense::hover(),
+        );
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Status, true, msg.clone()));
+        ui.painter().with_clip_rect(rect).text(
+            egui::pos2(rect.left() + tokens.space_s, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            &msg,
+            tokens.text_body.clone(),
+            tokens.fg_inactive,
+        );
+    }
+}
+
+impl Panel for LayersPanel {
+    fn id(&self) -> &str {
+        PANEL_ID
+    }
+
+    fn title(&self) -> &str {
+        &self.title
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState) {
+        let tokens = state.ui_tokens.clone();
+        let Some(snap) = state.snapshot.as_ref().map(|s| s.board.clone()) else {
+            Self::draw_empty_placeholder(ui, &tokens);
+            return;
+        };
+
+        if snap.layers.is_empty() {
+            Self::draw_empty_placeholder(ui, &tokens);
+            return;
+        }
+
+        let (appearance, theme) = state
+            .handle
+            .dispatcher()
+            .and_then(|d| {
+                d.as_any().downcast_ref::<Registry>().map(|r| {
+                    let app = r.appearance().get();
+                    let theme = r
+                        .theme_store()
+                        .resolve(app.theme_name())
+                        .unwrap_or_else(CanvasTheme::standard_dark);
+                    (app, theme)
+                })
+            })
+            .unwrap_or_else(|| (Appearance::default(), CanvasTheme::standard_dark()));
+
+        let theme_name = appearance.theme_name().to_owned();
+        let rows = layer_rows_from_board(&snap, &appearance, &theme);
+        let has_focus = self.has_focus;
+
+        let avail_w = ui.available_width();
+        let fixed_w = COL_ACTIVE_W + COL_VISIBLE_W + COL_COLOR_W + COL_TYPE_W + COL_SIDE_W;
+        let name_w = (avail_w - fixed_w).max(90.0);
+
+        self.draw_header(ui, &tokens, name_w);
+        ui.separator();
+
+        let mut any_focused = false;
+        let layers_max_h = (ui.available_height() * 0.65).max(tokens.row * 4.0);
+        egui::ScrollArea::vertical()
+            .id_salt("layers_table_scroll")
+            .max_height(layers_max_h)
+            .show_rows(ui, tokens.row, rows.len(), |ui, range| {
+                for idx in range {
+                    let row = &rows[idx];
+                    if self.draw_layer_row(
+                        ui,
+                        row,
+                        idx,
+                        name_w,
+                        has_focus,
+                        &tokens,
+                        &theme_name,
+                        state,
+                    ) {
+                        any_focused = true;
+                    }
+                }
+            });
+
+        if any_focused != self.has_focus {
+            self.has_focus = any_focused;
+            ui.ctx().request_repaint();
+        }
+
+        ui.separator();
+        egui::ScrollArea::vertical()
+            .id_salt("layers_objects_scroll")
+            .show(ui, |ui| {
+                self.draw_object_classes(ui, &appearance, state);
+            });
+    }
+}

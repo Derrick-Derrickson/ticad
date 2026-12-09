@@ -155,13 +155,20 @@ impl Workspace {
     /// Register a panel with an explicit [`DefaultPlacement`] for `workspace.reset`.
     pub fn add_panel_with_default(&mut self, panel: Box<dyn Panel>, default: DefaultPlacement) {
         let id = panel.id().to_owned();
-        if !self.panels.contains_key(&id) {
+        let replacing = self.panels.contains_key(&id);
+        if !replacing {
             self.panel_order.push(id.clone());
         }
         self.panels.insert(id.clone(), panel);
         self.defaults.insert(id.clone(), default);
-        self.apply_default_placement(&id, default);
-        self.sync_handle_panels();
+        if replacing {
+            // Rebuild from `panel_order` so replacing an existing panel ID in place keeps both
+            // the live layout and `workspace.reset` consistent with the original registration order.
+            self.reset();
+        } else {
+            self.apply_default_placement(&id, default);
+            self.sync_handle_panels();
+        }
     }
 
     fn apply_default_placement(&mut self, id: &str, default: DefaultPlacement) {

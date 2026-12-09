@@ -353,3 +353,4 @@ file.revert
 file.history_list
 file.history_restore
 pads.unused_layers
+layer.show

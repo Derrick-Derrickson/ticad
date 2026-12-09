@@ -1012,6 +1012,7 @@ impl Shell {
             last_canvas_id: None,
         };
         crate::panels::history_versions::VersionsPanel::register(&mut shell);
+        crate::panels::layers::LayersPanel::register(&mut shell);
         crate::panels::overview::OverviewPanel::register(&mut shell);
         shell
     }
