@@ -2,6 +2,8 @@
 //! dispatch, wheel zoom, middle-drag pan, and UIG-041 focus frame (ARCH_UI_001, ARCH_UI_005,
 //! ARCH_REND_002).
 
+pub mod appearance_map;
+
 use crate::app::{CanvasOverlaySlot, ShellState};
 use ticad_edit::tool::{MouseButton, Overlay, OverlayColor, OverlayPrimitive};
 use ticad_edit::view::{ScreenPoint, ViewState, ViewportSize};
@@ -19,6 +21,8 @@ use ticad_render::{
 pub(crate) struct CanvasFrameOutput {
     pub want_px: Option<(u32, u32)>,
     pub view: Option<View>,
+    pub composite: Option<CompositeParams>,
+    pub appearance_rev: u64,
     pub view_changed: bool,
     pub rect: egui::Rect,
     pub response: egui::Response,
@@ -27,21 +31,29 @@ pub(crate) struct CanvasFrameOutput {
 #[derive(Clone, PartialEq)]
 struct ViewKey {
     rev: u64,
+    appearance_rev: u64,
     center_mm: (f64, f64),
     size_mm: (f64, f64),
     px: (u32, u32),
     layers: Vec<(ticad_render::SceneLayer, [f32; 4])>,
+    classes: ticad_render::ClassTable,
+    composite_layers: Vec<ticad_render::CompositeLayerParam>,
+    background: [f32; 3],
     antialiasing: ticad_render::Antialiasing,
 }
 
 impl ViewKey {
-    fn new(rev: u64, view: &View) -> Self {
+    fn new(rev: u64, appearance_rev: u64, view: &View, params: &CompositeParams) -> Self {
         Self {
             rev,
+            appearance_rev,
             center_mm: view.center_mm,
             size_mm: view.size_mm,
             px: view.px,
             layers: view.layers.clone(),
+            classes: view.classes.clone(),
+            composite_layers: params.layers.clone(),
+            background: params.background,
             antialiasing: view.antialiasing,
         }
     }
@@ -87,6 +99,8 @@ impl CanvasRenderer {
         egui_renderer: &mut egui_wgpu::Renderer,
         scene: Option<&GpuScene>,
         view: Option<&View>,
+        composite: Option<&CompositeParams>,
+        appearance_rev: u64,
         snap_rev: Option<u64>,
         px: Option<(u32, u32)>,
         view_changed: bool,
@@ -128,9 +142,11 @@ impl CanvasRenderer {
 
         let mut v = view.clone();
         v.px = target.size;
-        let key = ViewKey::new(snap_rev.unwrap_or(0), &v);
+        let params = composite
+            .cloned()
+            .unwrap_or_else(|| CompositeParams::from_view(&v));
+        let key = ViewKey::new(snap_rev.unwrap_or(0), appearance_rev, &v, &params);
         let state_changed = self.last_view.as_ref() != Some(&key);
-        let params = CompositeParams::from_view(&v);
 
         if self.layer_cache.cached_layer_count() == 0 {
             self.last_stats = self.layer_cache.draw(gpu, scene, &v, &params, target);
@@ -261,6 +277,9 @@ pub(crate) fn canvas_ui(
         view_changed = true;
     }
 
+    let (appearance, canvas_theme) = state.appearance_and_theme();
+    let appearance_rev = appearance.revision();
+    let mut composite_for_draw = None;
     let view = state.snapshot.as_ref().map(|snap| {
         let req = ViewRequest {
             center_mm: Some((
@@ -274,14 +293,21 @@ pub(crate) fn canvas_ui(
             tokens: None,
             px: Some(px),
             layers: state.filter.clone(),
-            active: None,
+            active: Some(appearance.active_layer()),
             highlight_net: None,
             grid: false,
             heat: false,
             labels: false,
         };
         let mut view = req.resolve(&snap.board, &state.tokens);
+        let mapped = state
+            .appearance_mapper
+            .sync(&appearance, &canvas_theme, &snap.board, snap.rev);
+        view.classes = mapped.classes.clone();
+        view.layers = mapped.layers.clone();
+        view.background = mapped.composite.background;
         view.antialiasing = state.antialiasing;
+        composite_for_draw = Some(mapped.composite.clone());
         view
     });
 
@@ -342,6 +368,8 @@ pub(crate) fn canvas_ui(
     CanvasFrameOutput {
         want_px: Some(px),
         view,
+        composite: composite_for_draw,
+        appearance_rev,
         view_changed,
         rect,
         response,

@@ -3,6 +3,7 @@
 pub mod angle;
 pub mod appearance;
 pub mod appearance_cmds;
+pub mod appearance_opacity;
 pub mod canvas_theme;
 pub mod canvas_theme_edit;
 pub mod commands;
