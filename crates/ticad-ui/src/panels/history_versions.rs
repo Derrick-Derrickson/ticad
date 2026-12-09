@@ -94,7 +94,7 @@ pub struct VersionsPanel {
     selection: HashSet<RowId>,
     show_diff: bool,
     last_board_path: Option<PathBuf>,
-    last_entries_stamp: Option<SystemTime>,
+    last_entries_stamp: Option<(SystemTime, usize)>,
     last_stamp_check: Option<Instant>,
     last_log_len: usize,
     has_loaded_once: bool,
@@ -301,6 +301,9 @@ impl Panel for VersionsPanel {
 
         let needs_reload =
             !self.has_loaded_once || path_changed || stamp_changed || log_changed_history;
+        // Keep polling while the panel is shown, so entries written by other processes or by
+        // autosave appear without user input.
+        ui.ctx().request_repaint_after(STAMP_POLL_INTERVAL);
 
         if needs_reload {
             self.has_loaded_once = true;
@@ -523,9 +526,14 @@ fn build_table_model(rows: &[VersionRow], has_board: bool, version: u64) -> Tabl
     }
 }
 
-fn history_entries_stamp(board_path: &Path) -> Option<SystemTime> {
+/// Change stamp of the history entries directory: its modification time plus the number of
+/// entries. The count catches an entry added within the same coarse file-system clock tick as
+/// the previous check, when the directory's modification time does not change.
+fn history_entries_stamp(board_path: &Path) -> Option<(SystemTime, usize)> {
     let entries_dir = History::dir_for_board(board_path).join("entries");
-    std::fs::metadata(&entries_dir).ok()?.modified().ok()
+    let modified = std::fs::metadata(&entries_dir).ok()?.modified().ok()?;
+    let count = std::fs::read_dir(&entries_dir).ok()?.count();
+    Some((modified, count))
 }
 
 fn load_history_rows(
