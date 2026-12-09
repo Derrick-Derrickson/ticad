@@ -2,12 +2,14 @@
 
 pub mod attrs;
 pub mod format;
+pub mod job;
 pub mod naming;
 pub mod settings;
 pub mod writer;
 pub mod x3;
 
 pub use format::GerberFormat;
+pub use job::{gerber_job_json, push_gerber_job, GerberJobGenerator};
 pub use naming::{protel_extension, resolve_layer_filenames};
 pub use settings::{gerber_schema, GerberNaming, GerberSettings, GerberUnits};
 pub use writer::{gerber_layer, gerber_layers, try_gerber_layer, try_gerber_layers};

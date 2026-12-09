@@ -3812,6 +3812,7 @@ dependencies = [
  "png 0.18.1",
  "rayon",
  "serde",
+ "serde_json",
  "ticad-conn",
  "ticad-geom",
  "ticad-model",
