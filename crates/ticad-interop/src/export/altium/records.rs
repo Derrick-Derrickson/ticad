@@ -3,10 +3,20 @@
 use std::fmt::Write;
 use ticad_model::{LayerId, Nm, PadShape, Point};
 
+/// Convert a ticad board coordinate (Y-down) into Altium `(x_nm, y_nm)` (Y-up)
+/// with an optional workspace translation `(dx, dy)` in Altium Y-up space.
+#[inline]
+pub fn from_board_pt_offset(pt: Point, offset: (Nm, Nm)) -> (Nm, Nm) {
+    (
+        pt.x.saturating_add(offset.0),
+        pt.y.saturating_neg().saturating_add(offset.1),
+    )
+}
+
 /// Convert a ticad board coordinate (Y-down) into Altium `(x_nm, y_nm)` (Y-up).
 #[inline]
 pub fn from_board_pt(pt: Point) -> (Nm, Nm) {
-    (pt.x, pt.y.saturating_neg())
+    from_board_pt_offset(pt, (0, 0))
 }
 
 /// Format an integer nanometre length as an Altium `mil` string (`1 mil = 25,400 nm`).
@@ -196,6 +206,77 @@ pub fn layer_to_v7_id(layer: LayerId) -> Option<u32> {
     }
 }
 
+/// Map a ticad stack layer name (e.g. `"F.Cu"`) to Altium's display name (e.g. `"Top Layer"`).
+pub fn altium_stack_display_name(name: &str) -> String {
+    match name {
+        "F.Cu" | "TOP" => "Top Layer".to_owned(),
+        "B.Cu" | "BOTTOM" => "Bottom Layer".to_owned(),
+        "F.SilkS" | "F.Silkscreen" | "TOPOVERLAY" => "Top Overlay".to_owned(),
+        "B.SilkS" | "B.Silkscreen" | "BOTTOMOVERLAY" => "Bottom Overlay".to_owned(),
+        "F.Mask" | "TOPSOLDER" => "Top Solder".to_owned(),
+        "B.Mask" | "BOTTOMSOLDER" => "Bottom Solder".to_owned(),
+        "F.Paste" | "TOPPASTE" => "Top Paste".to_owned(),
+        "B.Paste" | "BOTTOMPASTE" => "Bottom Paste".to_owned(),
+        other => {
+            if let Some(rest) = other.strip_prefix("In").and_then(|s| s.strip_suffix(".Cu"))
+                && let Ok(n) = rest.parse::<u8>()
+            {
+                return format!("Mid-Layer {n}");
+            }
+            if let Some(rest) = other.strip_prefix("MID")
+                && let Ok(n) = rest.parse::<u8>()
+            {
+                return format!("Mid-Layer {n}");
+            }
+            other.to_owned()
+        }
+    }
+}
+
+/// Map a ticad [`LayerId`] to Altium's legacy 1-based layer number for `LAYERnNAME` Board records.
+pub fn layer_to_legacy_number(layer: LayerId) -> Option<u8> {
+    if layer == LayerId::F_CU {
+        Some(1)
+    } else if layer == LayerId::B_CU {
+        Some(32)
+    } else if let Some(idx) = inner_copper_index(layer)
+        && (1..=30).contains(&idx)
+    {
+        Some(idx + 1)
+    } else if layer == LayerId::F_SILKS {
+        Some(33)
+    } else if layer == LayerId::B_SILKS {
+        Some(34)
+    } else if layer == LayerId::F_PASTE {
+        Some(35)
+    } else if layer == LayerId::B_PASTE {
+        Some(36)
+    } else if layer == LayerId::F_MASK {
+        Some(37)
+    } else if layer == LayerId::B_MASK {
+        Some(38)
+    } else {
+        None
+    }
+}
+
+/// Generate a deterministic `{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}` GUID from `seed`.
+pub fn deterministic_guid(seed: &str) -> String {
+    let mut h1: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut h2: u64 = 0x8422_2325_cbf2_9ce4;
+    for &b in seed.as_bytes() {
+        h1 ^= b as u64;
+        h1 = h1.wrapping_mul(0x1000_0000_01b3);
+        h2 = h2.wrapping_mul(0x1000_0000_01b3) ^ (b as u64);
+    }
+    let a = (h1 >> 32) as u32;
+    let b = ((h1 >> 16) & 0xffff) as u16;
+    let c = ((h1 & 0x0fff) as u16) | 0x4000;
+    let d = (((h2 >> 48) & 0x3fff) as u16) | 0x8000;
+    let e = h2 & 0xffff_ffff_ffff;
+    format!("{{{a:08X}-{b:04X}-{c:04X}-{d:04X}-{e:012X}}}")
+}
+
 /// Map a ticad [`PadShape`] to an Altium ASCII pad shape string.
 /// Returns `(shape_name, is_approximated)`.
 pub fn pad_shape_to_altium(shape: &PadShape) -> (&'static str, bool) {
@@ -248,9 +329,9 @@ impl RecordBuilder {
         let _ = write!(self.buf, "|{key}={}", format_altium_angle(deg));
     }
 
-    /// Finish the record line with `\r\n` and append it to `out`.
+    /// Finish the record line with `\r` (CR only, Altium ASCII format) and append it to `out`.
     pub fn finish(mut self, out: &mut Vec<u8>) {
-        self.buf.push_str("\r\n");
+        self.buf.push('\r');
         out.extend_from_slice(self.buf.as_bytes());
     }
 }

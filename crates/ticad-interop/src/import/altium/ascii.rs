@@ -147,7 +147,7 @@ pub fn decode_pcbdoc_ascii(data: &[u8]) -> Result<AltiumBoardDoc, AltiumError> {
     let mut doc = AltiumBoardDoc::new(AltiumFileFormat::Ascii);
     let text: String = data.iter().map(|&b| b as char).collect();
 
-    for (line_idx, raw_line) in text.lines().enumerate() {
+    for (line_idx, raw_line) in text.split(['\r', '\n']).enumerate() {
         let line = raw_line.trim();
         if line.is_empty() {
             continue;
