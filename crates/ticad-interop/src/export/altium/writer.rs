@@ -1,0 +1,1640 @@
+//! Altium Designer ASCII `.PcbDoc` writer (`REQ_LIB_190`, `ARCH_IO_008`).
+
+use super::records::{
+    altium_stack_display_name, deterministic_guid, from_board_pt_offset, layer_to_altium_name,
+    layer_to_legacy_number, layer_to_v7_id, pad_shape_to_altium, RecordBuilder,
+};
+use crate::export::{ExportError, ExportOptions, ExportReport, Exporter};
+use std::collections::HashMap;
+use std::path::Path;
+use ticad_model::pad::resolve_mask_paste;
+use ticad_model::stack::StackKind;
+use ticad_model::{
+    Board, Footprint, Graphic, GraphicGeom, LayerId, NetId, Nm, Pad, PadKind, Point, Shape,
+    TrackGeom,
+};
+
+/// Exporter for Altium Designer ASCII `.PcbDoc` files (`REQ_LIB_190`).
+pub struct AltiumExporter;
+
+impl Exporter for AltiumExporter {
+    fn id(&self) -> &'static str {
+        "altium"
+    }
+
+    fn name(&self) -> &'static str {
+        "Altium Designer ASCII PcbDoc"
+    }
+
+    fn export(
+        &self,
+        board: &Board,
+        path: &Path,
+        options: &ExportOptions,
+    ) -> Result<ExportReport, ExportError> {
+        let (bytes, mut report) = write_pcbdoc_ascii(board, options)?;
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| ExportError(format!("{}: {e}", parent.display())))?;
+        }
+        std::fs::write(path, &bytes).map_err(|e| ExportError(format!("{}: {e}", path.display())))?;
+        report = report.with_target(path.display().to_string());
+        Ok(report)
+    }
+}
+
+struct ArcItem {
+    comp: Option<usize>,
+    net: NetId,
+    layer: LayerId,
+    locked: bool,
+    width: Nm,
+    center: Point,
+    radius: Nm,
+    start_deg: f64,
+    end_deg: f64,
+}
+
+struct TrackItem {
+    comp: Option<usize>,
+    net: NetId,
+    layer: LayerId,
+    locked: bool,
+    width: Nm,
+    a: Point,
+    b: Point,
+}
+
+struct FillItem {
+    comp: Option<usize>,
+    net: NetId,
+    layer: LayerId,
+    p1: Point,
+    p2: Point,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TextRole {
+    Normal,
+    Designator,
+    Comment,
+}
+
+struct TextData {
+    comp: Option<usize>,
+    role: TextRole,
+    uuid: String,
+    text: String,
+    at: Point,
+    angle: f64,
+    layer: LayerId,
+    size: (Nm, Nm),
+    thickness: Nm,
+    mirrored: bool,
+    bold: bool,
+    italic: bool,
+}
+
+/// 1,000 mil margin (exact integer multiple of 1 mil = 25,400 nm) for shifting
+/// negative-coordinate native boards into Altium's positive workspace.
+const ALTIUM_WORKSPACE_MARGIN_NM: Nm = 25_400_000;
+const MIL_NM: Nm = 25_400;
+
+fn observe_pt(min_x: &mut Nm, min_y_up: &mut Nm, pt: Point) {
+    if pt.x < *min_x {
+        *min_x = pt.x;
+    }
+    let y_up = pt.y.saturating_neg();
+    if y_up < *min_y_up {
+        *min_y_up = y_up;
+    }
+}
+
+fn observe_geom(min_x: &mut Nm, min_y_up: &mut Nm, geom: &GraphicGeom) {
+    match geom {
+        GraphicGeom::Simple(Shape::Segment { a, b } | Shape::Rect { a, b }) => {
+            observe_pt(min_x, min_y_up, *a);
+            observe_pt(min_x, min_y_up, *b);
+        }
+        GraphicGeom::Simple(Shape::Arc { start, mid, end }) => {
+            observe_pt(min_x, min_y_up, *start);
+            observe_pt(min_x, min_y_up, *mid);
+            observe_pt(min_x, min_y_up, *end);
+        }
+        GraphicGeom::Simple(Shape::Circle { center, radius }) => {
+            observe_pt(min_x, min_y_up, Point::new(center.x - *radius, center.y - *radius));
+            observe_pt(min_x, min_y_up, Point::new(center.x + *radius, center.y + *radius));
+        }
+        GraphicGeom::Poly(pts) => {
+            for p in pts {
+                observe_pt(min_x, min_y_up, *p);
+            }
+        }
+        GraphicGeom::Text { item, .. } => observe_pt(min_x, min_y_up, item.at),
+    }
+}
+
+/// Compute the deterministic `(dx, dy)` translation in Altium Y-up nanometres
+/// that places every coordinate of `board` inside Altium's positive workspace.
+pub fn compute_workspace_offset(board: &Board) -> (Nm, Nm) {
+    let mut min_x = board.origins.aux.x;
+    let mut min_y_up = board.origins.aux.y.saturating_neg();
+
+    for g in &board.graphics {
+        observe_geom(&mut min_x, &mut min_y_up, &g.geom);
+    }
+    for t in &board.tracks {
+        match t.geom {
+            TrackGeom::Segment { a, b } => {
+                observe_pt(&mut min_x, &mut min_y_up, a);
+                observe_pt(&mut min_x, &mut min_y_up, b);
+            }
+            TrackGeom::Arc { start, mid, end } => {
+                observe_pt(&mut min_x, &mut min_y_up, start);
+                observe_pt(&mut min_x, &mut min_y_up, mid);
+                observe_pt(&mut min_x, &mut min_y_up, end);
+            }
+        }
+    }
+    for v in &board.vias {
+        observe_pt(&mut min_x, &mut min_y_up, v.pos);
+    }
+    for txt in &board.texts {
+        observe_pt(&mut min_x, &mut min_y_up, txt.at);
+    }
+    for fp in &board.footprints {
+        observe_pt(&mut min_x, &mut min_y_up, fp.pos);
+        for p in &fp.pads {
+            observe_pt(&mut min_x, &mut min_y_up, p.pos);
+        }
+        for (_, g) in fp.board_graphics() {
+            observe_geom(&mut min_x, &mut min_y_up, &g.geom);
+        }
+        for f in &fp.fields {
+            if f.name == "Reference" || f.name == "Value" {
+                observe_pt(
+                    &mut min_x,
+                    &mut min_y_up,
+                    fp.pos + f.position.rotated(fp.angle),
+                );
+            }
+        }
+    }
+
+    let round_up_mil = |delta: Nm| -> Nm {
+        if delta <= 0 {
+            0
+        } else {
+            ((delta + MIL_NM - 1) / MIL_NM) * MIL_NM
+        }
+    };
+
+    let dx = if min_x < 0 {
+        round_up_mil(ALTIUM_WORKSPACE_MARGIN_NM - min_x)
+    } else {
+        0
+    };
+    let dy = if min_y_up < 0 {
+        round_up_mil(ALTIUM_WORKSPACE_MARGIN_NM - min_y_up)
+    } else {
+        0
+    };
+    (dx, dy)
+}
+
+/// Serialize `board` into Altium Designer ASCII `.PcbDoc` bytes and an [`ExportReport`].
+pub fn write_pcbdoc_ascii(
+    board: &Board,
+    _options: &ExportOptions,
+) -> Result<(Vec<u8>, ExportReport), ExportError> {
+    let mut out = Vec::with_capacity(16 * 1024);
+    let mut report = ExportReport::new("altium");
+    let offset = compute_workspace_offset(board);
+
+    // 1. Board records (header + origin + outline, V9 stack, legacy layer names) + cutouts.
+    let cutout_regions = write_board_records(board, offset, &mut out, &mut report);
+
+    // 2. Net records (skip NetId(0) which is "").
+    let mut net_map: HashMap<NetId, usize> = HashMap::new();
+    let mut net_idx = 0usize;
+    for (i, name) in board.nets.iter().enumerate() {
+        if i == 0 || name.is_empty() {
+            continue;
+        }
+        let nid = NetId(i as u32);
+        net_map.insert(nid, net_idx);
+        let mut rec = RecordBuilder::new("Net");
+        rec.int("ID", net_idx);
+        rec.int("INDEXFORSAVE", net_idx);
+        rec.bool("SELECTION", false);
+        rec.kv("LAYER", "TOP");
+        rec.bool("LOCKED", false);
+        rec.bool("POLYGONOUTLINE", false);
+        rec.bool("USERROUTED", true);
+        rec.int("UNIONINDEX", 0);
+        rec.bool("PRIMITIVELOCK", false);
+        rec.kv("NAME", name);
+        rec.bool("VISIBLE", true);
+        rec.int("COLOR", 7_709_086);
+        rec.bool("LOOPREMOVAL", true);
+        rec.bool("OVERRIDECOLORFORDRAW", false);
+        rec.finish(&mut out);
+        net_idx += 1;
+        report.exported_objects += 1;
+    }
+
+    // 3. Component records (in deterministic board.footprints order).
+    let mut fp_to_comp_idx: Vec<Option<usize>> = Vec::with_capacity(board.footprints.len());
+    let mut comp_idx = 0usize;
+    for fp in board.footprints.iter() {
+        if fp.lib_id == "altium:free_pads" {
+            fp_to_comp_idx.push(None);
+            continue;
+        }
+        fp_to_comp_idx.push(Some(comp_idx));
+        write_component_record(fp, comp_idx, offset, &mut out);
+        comp_idx += 1;
+        report.exported_objects += 1;
+    }
+
+    // Collect primitives in Altium's canonical record order:
+    // Arc -> Pad -> Via -> Track -> Text -> Fill -> Region (cutouts).
+    let mut arcs: Vec<ArcItem> = Vec::new();
+    let mut tracks: Vec<TrackItem> = Vec::new();
+    let mut fills: Vec<FillItem> = Vec::new();
+    let mut texts: Vec<TextData> = Vec::new();
+
+    // Footprint graphics (excluding private layers) & component Designator/Comment texts.
+    for (fp_idx, fp) in board.footprints.iter().enumerate() {
+        let comp = fp_to_comp_idx[fp_idx];
+        let mut found_designator = false;
+        let mut found_comment = false;
+        for (_, g) in fp.board_graphics() {
+            collect_graphic(
+                g,
+                comp,
+                fp,
+                &mut found_designator,
+                &mut found_comment,
+                &mut arcs,
+                &mut tracks,
+                &mut fills,
+                &mut texts,
+                &mut report,
+            );
+        }
+        if let Some(ci) = comp {
+            let is_altium_imported = fp.lib_id.starts_with("altium:");
+            if !found_designator && !fp.reference.is_empty() && !is_altium_imported {
+                texts.push(field_to_text_data(
+                    fp,
+                    ci,
+                    "Reference",
+                    &fp.reference,
+                    TextRole::Designator,
+                    if fp.layer == LayerId::B_CU {
+                        LayerId::B_SILKS
+                    } else {
+                        LayerId::F_SILKS
+                    },
+                ));
+            }
+            if !found_comment && !fp.value.is_empty() && !is_altium_imported {
+                texts.push(field_to_text_data(
+                    fp,
+                    ci,
+                    "Value",
+                    &fp.value,
+                    TextRole::Comment,
+                    if fp.layer == LayerId::B_CU {
+                        LayerId::B_FAB
+                    } else {
+                        LayerId::F_FAB
+                    },
+                ));
+            }
+        }
+        for b in &fp.barcodes {
+            report.drop_object(
+                format!("barcode:{}", b.content),
+                "barcodes are not supported in Altium ASCII export",
+            );
+        }
+        for z in &fp.zones {
+            report.drop_object(
+                format!("footprint_zone:{}", z.uuid),
+                "footprint zones/polygons are not written by this exporter",
+            );
+        }
+    }
+
+    // Board-level tracks & arcs.
+    for t in &board.tracks {
+        match t.geom {
+            TrackGeom::Segment { a, b } => {
+                tracks.push(TrackItem {
+                    comp: None,
+                    net: t.net,
+                    layer: t.layer,
+                    locked: t.locked,
+                    width: t.width,
+                    a,
+                    b,
+                });
+            }
+            TrackGeom::Arc { start, mid, end } => {
+                if let Some((center, radius, sa, ea)) = arc_from_three_points(start, mid, end) {
+                    arcs.push(ArcItem {
+                        comp: None,
+                        net: t.net,
+                        layer: t.layer,
+                        locked: t.locked,
+                        width: t.width,
+                        center,
+                        radius,
+                        start_deg: sa,
+                        end_deg: ea,
+                    });
+                } else {
+                    tracks.push(TrackItem {
+                        comp: None,
+                        net: t.net,
+                        layer: t.layer,
+                        locked: t.locked,
+                        width: t.width,
+                        a: start,
+                        b: end,
+                    });
+                    report.approx_object(
+                        format!("track_arc:{}", t.uuid),
+                        "collinear arc exported as straight track",
+                    );
+                }
+            }
+        }
+    }
+
+    // Board-level graphics (Edge.Cuts already handled in write_board_records).
+    for g in &board.graphics {
+        if g.layer == LayerId::EDGE_CUTS {
+            continue;
+        }
+        collect_board_graphic(
+            g,
+            &mut arcs,
+            &mut tracks,
+            &mut fills,
+            &mut texts,
+            &mut report,
+        );
+    }
+
+    // Board-level texts.
+    for txt in board.texts.iter() {
+        texts.push(TextData {
+            comp: None,
+            role: TextRole::Normal,
+            uuid: txt.uuid.clone(),
+            text: txt.text.clone(),
+            at: txt.at,
+            angle: txt.angle,
+            layer: txt.layer,
+            size: txt.size,
+            thickness: txt.thickness,
+            mirrored: txt.style.mirrored,
+            bold: txt.style.bold,
+            italic: txt.style.italic,
+        });
+    }
+
+    // Report board-level object types not yet mapped in this task.
+    for z in board.zones.iter() {
+        report.drop_object(
+            format!("zone:{}", z.uuid),
+            "copper/keepout zones are not written by this exporter",
+        );
+    }
+    for d in board.dimensions.iter() {
+        report.drop_object(
+            format!("dimension:{}", d.uuid),
+            "dimensions are not written by this exporter",
+        );
+    }
+    for l in board.leaders.iter() {
+        report.drop_object(
+            format!("leader:{}", l.uuid),
+            "leaders are not written by this exporter",
+        );
+    }
+    for t in board.tables.iter() {
+        report.drop_object(
+            format!("table:{}", t.uuid),
+            "tables are not written by this exporter",
+        );
+    }
+    for b in board.barcodes.iter() {
+        report.drop_object(
+            format!("barcode:{}", b.content),
+            "barcodes are not written by this exporter",
+        );
+    }
+
+    // 4. Arcs
+    for (idx, item) in arcs.into_iter().enumerate() {
+        let Some(lname) = layer_to_altium_name(item.layer) else {
+            report.drop_object(
+                format!("arc:{idx}"),
+                format!("unmapped layer {}", item.layer.name()),
+            );
+            continue;
+        };
+        let (cx, cy) = from_board_pt_offset(item.center, offset);
+        let mut rec = RecordBuilder::new("Arc");
+        if let Some(ci) = item.comp {
+            rec.int("COMPONENT", ci);
+        }
+        if let Some(&ni) = net_map.get(&item.net) {
+            rec.int("NET", ni);
+        }
+        rec.int("INDEXFORSAVE", idx);
+        rec.bool("SELECTION", false);
+        rec.kv("LAYER", lname);
+        rec.bool("LOCKED", item.locked);
+        rec.bool("POLYGONOUTLINE", false);
+        rec.bool("USERROUTED", true);
+        rec.int("UNIONINDEX", 0);
+        rec.kv("SOLDERMASKEXPANSIONMODE", "None");
+        rec.kv("PASTEMASKEXPANSIONMODE", "None");
+        rec.mil("LOCATION.X", cx);
+        rec.mil("LOCATION.Y", cy);
+        rec.mil("RADIUS", item.radius);
+        rec.angle("STARTANGLE", item.start_deg);
+        rec.angle("ENDANGLE", item.end_deg);
+        rec.mil("WIDTH", item.width);
+        rec.int("SUBPOLYINDEX", 0);
+        rec.finish(&mut out);
+        report.exported_objects += 1;
+    }
+
+    // 5. Pads
+    let mut pad_idx = 0usize;
+    for (fp_idx, fp) in board.footprints.iter().enumerate() {
+        let comp = fp_to_comp_idx[fp_idx];
+        for pad in &fp.pads {
+            write_pad_record(
+                board,
+                fp,
+                pad,
+                comp,
+                pad_idx,
+                offset,
+                &net_map,
+                &mut out,
+                &mut report,
+            );
+            pad_idx += 1;
+            report.exported_objects += 1;
+        }
+    }
+
+    // 6. Vias
+    for (idx, via) in board.vias.iter().enumerate() {
+        let start_name = match layer_to_altium_name(via.layers.0) {
+            Some(n) => n,
+            None => {
+                report.approx_object(
+                    format!("via:{}", via.uuid),
+                    format!(
+                        "unmapped via start layer {}, defaulted to TOP",
+                        via.layers.0.name()
+                    ),
+                );
+                "TOP"
+            }
+        };
+        let end_name = match layer_to_altium_name(via.layers.1) {
+            Some(n) => n,
+            None => {
+                report.approx_object(
+                    format!("via:{}", via.uuid),
+                    format!(
+                        "unmapped via end layer {}, defaulted to BOTTOM",
+                        via.layers.1.name()
+                    ),
+                );
+                "BOTTOM"
+            }
+        };
+        let (vx, vy) = from_board_pt_offset(via.pos, offset);
+        let mut rec = RecordBuilder::new("Via");
+        if let Some(&ni) = net_map.get(&via.net) {
+            rec.int("NET", ni);
+        }
+        rec.int("INDEXFORSAVE", idx);
+        rec.bool("SELECTION", false);
+        rec.kv("LAYER", "MULTILAYER");
+        rec.bool("LOCKED", via.locked);
+        rec.bool("POLYGONOUTLINE", false);
+        rec.bool("USERROUTED", true);
+        rec.int("UNIONINDEX", 0);
+        rec.kv("SOLDERMASKEXPANSIONMODE", "Rule");
+        rec.kv("PASTEMASKEXPANSIONMODE", "None");
+        rec.mil("X", vx);
+        rec.mil("Y", vy);
+        rec.mil("DIAMETER", via.size);
+        rec.mil("HOLESIZE", via.drill);
+        rec.kv("STARTLAYER", start_name);
+        rec.kv("ENDLAYER", end_name);
+        rec.finish(&mut out);
+        report.exported_objects += 1;
+    }
+
+    // 7. Tracks
+    for (idx, item) in tracks.into_iter().enumerate() {
+        let Some(lname) = layer_to_altium_name(item.layer) else {
+            report.drop_object(
+                format!("track:{idx}"),
+                format!("unmapped layer {}", item.layer.name()),
+            );
+            continue;
+        };
+        let (x1, y1) = from_board_pt_offset(item.a, offset);
+        let (x2, y2) = from_board_pt_offset(item.b, offset);
+        let mut rec = RecordBuilder::new("Track");
+        if let Some(ci) = item.comp {
+            rec.int("COMPONENT", ci);
+        }
+        if let Some(&ni) = net_map.get(&item.net) {
+            rec.int("NET", ni);
+        }
+        rec.int("INDEXFORSAVE", idx);
+        rec.bool("SELECTION", false);
+        rec.kv("LAYER", lname);
+        rec.bool("LOCKED", item.locked);
+        rec.bool("POLYGONOUTLINE", false);
+        rec.bool("USERROUTED", true);
+        rec.int("UNIONINDEX", 0);
+        rec.kv("SOLDERMASKEXPANSIONMODE", "None");
+        rec.kv("PASTEMASKEXPANSIONMODE", "None");
+        rec.mil("X1", x1);
+        rec.mil("Y1", y1);
+        rec.mil("X2", x2);
+        rec.mil("Y2", y2);
+        rec.mil("WIDTH", item.width);
+        rec.int("SUBPOLYINDEX", 0);
+        rec.finish(&mut out);
+        report.exported_objects += 1;
+    }
+
+    // 8. Texts
+    for (idx, txt) in texts.into_iter().enumerate() {
+        let Some(lname) = layer_to_altium_name(txt.layer) else {
+            report.drop_object(
+                format!("text:{}", txt.uuid),
+                format!("unmapped layer {}", txt.layer.name()),
+            );
+            continue;
+        };
+        let (tx, ty) = from_board_pt_offset(txt.at, offset);
+        let height = txt.size.1.max(txt.size.0).max(100_000);
+        let char_count = txt.text.chars().count().max(1) as i64;
+        let est_w = char_count.saturating_mul(height).saturating_mul(6) / 10;
+        let (x1, y1, x2, y2) = (tx, ty, tx.saturating_add(est_w), ty.saturating_add(height));
+
+        let mut rec = RecordBuilder::new("Text");
+        if let Some(ci) = txt.comp {
+            rec.int("COMPONENT", ci);
+        }
+        rec.int("INDEXFORSAVE", idx);
+        rec.bool("SELECTION", false);
+        rec.kv("LAYER", lname);
+        rec.bool("LOCKED", false);
+        rec.bool("POLYGONOUTLINE", false);
+        rec.bool("USERROUTED", true);
+        rec.int("UNIONINDEX", 0);
+        rec.mil("X1", x1);
+        rec.mil("Y1", y1);
+        rec.mil("X2", x2);
+        rec.mil("Y2", y2);
+        rec.angle("ROTATION", txt.angle);
+        rec.mil("X", tx);
+        rec.mil("Y", ty);
+        rec.mil("HEIGHT", height);
+        rec.kv("FONT", "DEFAULT");
+        rec.bool("MIRROR", txt.mirrored);
+        rec.kv("TEXT", &txt.text);
+        rec.mil("WIDTH", txt.thickness.max(50_000));
+        rec.bool("USETTFONTS", false);
+        rec.bool("BOLD", txt.bold);
+        rec.bool("ITALIC", txt.italic);
+        rec.bool("INVERTED", false);
+        rec.kv("FONTNAME", "Arial");
+        rec.mil("TEXTBORDERMARGIN", 0);
+        rec.mil("INVERTEDTTTEXTBORDER", 0);
+        rec.bool("USEINVERTEDRECTANGLE", false);
+        rec.int("TEXTKIND", 0);
+        rec.bool("ADVANCESNAPPING", false);
+        match txt.role {
+            TextRole::Designator => rec.kv("DESIGNATOR", "True"),
+            TextRole::Comment => rec.kv("COMMENT", "True"),
+            TextRole::Normal => {}
+        }
+        rec.finish(&mut out);
+        report.exported_objects += 1;
+    }
+
+    // 9. Fills
+    for (idx, item) in fills.into_iter().enumerate() {
+        let Some(lname) = layer_to_altium_name(item.layer) else {
+            report.drop_object(
+                format!("fill:{idx}"),
+                format!("unmapped layer {}", item.layer.name()),
+            );
+            continue;
+        };
+        let (x1, y1) = from_board_pt_offset(item.p1, offset);
+        let (x2, y2) = from_board_pt_offset(item.p2, offset);
+        let mut rec = RecordBuilder::new("Fill");
+        if let Some(ci) = item.comp {
+            rec.int("COMPONENT", ci);
+        }
+        if let Some(&ni) = net_map.get(&item.net) {
+            rec.int("NET", ni);
+        }
+        rec.int("INDEXFORSAVE", idx);
+        rec.bool("SELECTION", false);
+        rec.kv("LAYER", lname);
+        rec.bool("LOCKED", false);
+        rec.bool("POLYGONOUTLINE", false);
+        rec.bool("USERROUTED", true);
+        rec.int("UNIONINDEX", 0);
+        rec.kv("SOLDERMASKEXPANSIONMODE", "None");
+        rec.kv("PASTEMASKEXPANSIONMODE", "None");
+        rec.mil("X1", x1.min(x2));
+        rec.mil("Y1", y1.min(y2));
+        rec.mil("X2", x1.max(x2));
+        rec.mil("Y2", y1.max(y2));
+        rec.angle("ROTATION", 0.0);
+        rec.finish(&mut out);
+        report.exported_objects += 1;
+    }
+
+    // 10. Board cutout Regions
+    for (idx, cutout) in cutout_regions.into_iter().enumerate() {
+        let mut rec = RecordBuilder::new("Region");
+        rec.int("INDEXFORSAVE", idx);
+        rec.bool("SELECTION", false);
+        rec.kv("LAYER", "MULTILAYER");
+        rec.bool("LOCKED", false);
+        rec.bool("POLYGONOUTLINE", false);
+        rec.bool("USERROUTED", true);
+        rec.int("UNIONINDEX", 0);
+        rec.int("KIND", 0);
+        rec.bool("ISBOARDCUTOUT", true);
+        rec.int("MAINCONTOURVERTEXCOUNT", cutout.len());
+        for (vi, pt) in cutout.iter().enumerate() {
+            let (vx, vy) = from_board_pt_offset(*pt, offset);
+            rec.mil(&format!("VX{vi}"), vx);
+            rec.mil(&format!("VY{vi}"), vy);
+        }
+        rec.finish(&mut out);
+        report.exported_objects += 1;
+    }
+
+    Ok((out, report))
+}
+
+#[derive(Clone)]
+struct OutlineVertex {
+    pt: Point,
+    /// `(center, radius, start_deg, end_deg)` when this edge is an arc (`KIND=1`).
+    arc: Option<(Point, Nm, f64, f64)>,
+}
+
+fn write_board_records(
+    board: &Board,
+    offset: (Nm, Nm),
+    out: &mut Vec<u8>,
+    report: &mut ExportReport,
+) -> Vec<Vec<Point>> {
+    // Board record 0: header, origin, and main board outline (with KIND=0 lines and KIND=1 arcs).
+    let mut rec = RecordBuilder::new("Board");
+    rec.bool("SELECTION", false);
+    rec.kv("LAYER", "UNKNOWN");
+    rec.bool("LOCKED", false);
+    rec.bool("POLYGONOUTLINE", false);
+    rec.bool("USERROUTED", true);
+    rec.int("UNIONINDEX", 0);
+    rec.kv("KIND", "Protel_Advanced_PCB");
+    rec.kv("VERSION", "5.01");
+
+    let (ox, oy) = from_board_pt_offset(board.origins.aux, offset);
+    rec.mil("ORIGINX", ox);
+    rec.mil("ORIGINY", oy);
+
+    let (main_outline, cutouts) = extract_board_outlines(board, report);
+    for (i, v) in main_outline.iter().enumerate() {
+        let (vx, vy) = from_board_pt_offset(v.pt, offset);
+        if let Some((center, radius, sa, ea)) = v.arc {
+            // Note: `arc_from_three_points` normalises `(sa, ea)` to a CCW (Y-up) sweep,
+            // whereas the edge chainer sets `v.pt` (`VX`/`VY`) to whichever endpoint the
+            // traversal entered from (which may be the `ea` point when traversed CW).
+            // Altium `KIND=1` stores CCW `(SA, EA)` alongside the chained `(VX, VY)` vertex.
+            let (cx, cy) = from_board_pt_offset(center, offset);
+            rec.int(&format!("KIND{i}"), 1);
+            rec.mil(&format!("VX{i}"), vx);
+            rec.mil(&format!("VY{i}"), vy);
+            rec.mil(&format!("CX{i}"), cx);
+            rec.mil(&format!("CY{i}"), cy);
+            rec.angle(&format!("SA{i}"), sa);
+            rec.angle(&format!("EA{i}"), ea);
+            rec.mil(&format!("R{i}"), radius);
+        } else {
+            rec.int(&format!("KIND{i}"), 0);
+            rec.mil(&format!("VX{i}"), vx);
+            rec.mil(&format!("VY{i}"), vy);
+            rec.mil(&format!("CX{i}"), 0);
+            rec.mil(&format!("CY{i}"), 0);
+            rec.angle(&format!("SA{i}"), 0.0);
+            rec.angle(&format!("EA{i}"), 0.0);
+            rec.mil(&format!("R{i}"), 0);
+        }
+    }
+    rec.finish(out);
+    report.exported_objects += 1;
+
+    // Board record 1: V9 layer stack with deterministic GUIDs and Altium display names.
+    let mut stack_rec = RecordBuilder::new("Board");
+    let master_id = deterministic_guid("masterstack");
+    let sub_id = deterministic_guid("substack0");
+    stack_rec.int("V9_MASTERSTACK_STYLE", 0);
+    stack_rec.kv("V9_MASTERSTACK_ID", &master_id);
+    stack_rec.kv("V9_MASTERSTACK_NAME", "Master layer stack");
+    stack_rec.kv("V9_SUBSTACK0_ID", &sub_id);
+    stack_rec.kv("V9_SUBSTACK0_NAME", "Board Layer Stack");
+
+    if !board.stack.layers.is_empty() {
+        for (i, sl) in board.stack.layers.iter().enumerate() {
+            let prefix = format!("V9_STACK_LAYER{i}");
+            let disp_name = altium_stack_display_name(&sl.name);
+            let layer_guid = deterministic_guid(&format!("v9_layer_{i}_{disp_name}"));
+            stack_rec.kv(&format!("{prefix}_ID"), &layer_guid);
+            stack_rec.kv(&format!("{prefix}_NAME"), &disp_name);
+            if let Some(lid) = stack_layer_v7_id(board, &sl.name, sl.kind) {
+                stack_rec.int(&format!("{prefix}_LAYERID"), lid);
+            }
+            stack_rec.bool(&format!("{prefix}_USEDBYPRIMS"), true);
+            match sl.kind {
+                StackKind::Copper => {
+                    stack_rec.mil(&format!("{prefix}_COPTHICK"), sl.slab.thickness);
+                }
+                StackKind::Dielectric | StackKind::SolderMask | StackKind::Coverlay => {
+                    let diel_type = if sl.kind == StackKind::SolderMask {
+                        3
+                    } else if sl.sub_type.eq_ignore_ascii_case("core") {
+                        1
+                    } else {
+                        2
+                    };
+                    stack_rec.int(&format!("{prefix}_DIELTYPE"), diel_type);
+                    stack_rec.kv(
+                        &format!("{prefix}_DIELCONST"),
+                        &format!("{:.3}", sl.slab.epsilon_r.unwrap_or(4.5)),
+                    );
+                    stack_rec.mil(&format!("{prefix}_DIELHEIGHT"), sl.slab.thickness);
+                    let mat = if sl.slab.material.is_empty() {
+                        if sl.kind == StackKind::SolderMask {
+                            "Solder Resist"
+                        } else {
+                            "FR-4"
+                        }
+                    } else {
+                        sl.slab.material.as_str()
+                    };
+                    stack_rec.kv(&format!("{prefix}_DIELMATERIAL"), mat);
+                }
+                _ => {}
+            }
+        }
+    } else {
+        let mut idx = 0usize;
+        for l in &board.layers {
+            if let Some(lid) = layer_to_v7_id(l.id) {
+                let prefix = format!("V9_STACK_LAYER{idx}");
+                let disp_name = altium_stack_display_name(&l.id.name());
+                let layer_guid = deterministic_guid(&format!("v9_layer_{idx}_{disp_name}"));
+                stack_rec.kv(&format!("{prefix}_ID"), &layer_guid);
+                stack_rec.kv(&format!("{prefix}_NAME"), &disp_name);
+                stack_rec.int(&format!("{prefix}_LAYERID"), lid);
+                stack_rec.bool(&format!("{prefix}_USEDBYPRIMS"), true);
+                if l.id.is_copper() {
+                    stack_rec.mil(&format!("{prefix}_COPTHICK"), 35_000);
+                }
+                idx += 1;
+            }
+        }
+    }
+    stack_rec.finish(out);
+
+    // Board record 2: legacy LAYERnNAME definitions.
+    let mut legacy_rec = RecordBuilder::new("Board");
+    let mut wrote_legacy = false;
+    for l in &board.layers {
+        if let Some(num) = layer_to_legacy_number(l.id) {
+            let disp_name = altium_stack_display_name(&l.id.name());
+            legacy_rec.kv(&format!("LAYER{num}NAME"), &disp_name);
+            legacy_rec.bool(&format!("LAYER{num}MECHENABLED"), false);
+            if l.id.is_copper() {
+                legacy_rec.mil(&format!("LAYER{num}COPTHICK"), 35_000);
+            }
+            wrote_legacy = true;
+        }
+    }
+    if !wrote_legacy {
+        legacy_rec.kv("LAYER1NAME", "Top Layer");
+        legacy_rec.bool("LAYER1MECHENABLED", false);
+        legacy_rec.mil("LAYER1COPTHICK", 35_000);
+        legacy_rec.kv("LAYER32NAME", "Bottom Layer");
+        legacy_rec.bool("LAYER32MECHENABLED", false);
+        legacy_rec.mil("LAYER32COPTHICK", 35_000);
+    }
+    legacy_rec.finish(out);
+
+    cutouts
+}
+
+fn stack_layer_v7_id(board: &Board, name: &str, kind: StackKind) -> Option<u32> {
+    if let Some(ld) = board.layers.iter().find(|l| l.id.name() == name)
+        && let Some(id) = layer_to_v7_id(ld.id)
+    {
+        return Some(id);
+    }
+    match kind {
+        StackKind::Copper => {
+            if name.eq_ignore_ascii_case("F.Cu") {
+                Some(0x0100_0001)
+            } else if name.eq_ignore_ascii_case("B.Cu") {
+                Some(0x0100_FFFF)
+            } else {
+                None
+            }
+        }
+        StackKind::SolderMask => {
+            if name.starts_with("F.") || name.to_ascii_lowercase().contains("top") {
+                Some(0x0103_000A)
+            } else {
+                Some(0x0103_000B)
+            }
+        }
+        StackKind::Paste => {
+            if name.starts_with("F.") || name.to_ascii_lowercase().contains("top") {
+                Some(0x0103_0008)
+            } else {
+                Some(0x0103_0009)
+            }
+        }
+        StackKind::Silkscreen => {
+            if name.starts_with("F.") || name.to_ascii_lowercase().contains("top") {
+                Some(0x0103_0006)
+            } else {
+                Some(0x0103_0007)
+            }
+        }
+        _ => None,
+    }
+}
+
+fn points_close(a: Point, b: Point, tol: Nm) -> bool {
+    (a.x - b.x).abs() <= tol && (a.y - b.y).abs() <= tol
+}
+
+fn loop_bbox_area(verts: &[OutlineVertex]) -> i128 {
+    if verts.is_empty() {
+        return 0;
+    }
+    let mut min_x = i64::MAX;
+    let mut max_x = i64::MIN;
+    let mut min_y = i64::MAX;
+    let mut max_y = i64::MIN;
+    for v in verts {
+        min_x = min_x.min(v.pt.x);
+        max_x = max_x.max(v.pt.x);
+        min_y = min_y.min(v.pt.y);
+        max_y = max_y.max(v.pt.y);
+        if let Some((c, r, _, _)) = v.arc {
+            min_x = min_x.min(c.x.saturating_sub(r));
+            max_x = max_x.max(c.x.saturating_add(r));
+            min_y = min_y.min(c.y.saturating_sub(r));
+            max_y = max_y.max(c.y.saturating_add(r));
+        }
+    }
+    (max_x as i128 - min_x as i128).saturating_mul(max_y as i128 - min_y as i128)
+}
+
+fn linearize_loop_for_cutout(
+    verts: &[OutlineVertex],
+    report: &mut ExportReport,
+    idx: usize,
+) -> Vec<Point> {
+    let mut pts = Vec::with_capacity(verts.len());
+    let mut had_arc = false;
+    for v in verts {
+        pts.push(v.pt);
+        if let Some((center, radius, sa_deg, ea_deg)) = v.arc {
+            had_arc = true;
+            let sa_rad = sa_deg.to_radians();
+            let ea_rad = ea_deg.to_radians();
+            let sa_x = center.x as f64 + radius as f64 * sa_rad.cos();
+            let sa_y = center.y as f64 - radius as f64 * sa_rad.sin();
+            let ea_x = center.x as f64 + radius as f64 * ea_rad.cos();
+            let ea_y = center.y as f64 - radius as f64 * ea_rad.sin();
+            let d_sa = (v.pt.x as f64 - sa_x).hypot(v.pt.y as f64 - sa_y);
+            let d_ea = (v.pt.x as f64 - ea_x).hypot(v.pt.y as f64 - ea_y);
+            let reverse = d_ea < d_sa;
+
+            let sweep = (ea_deg - sa_deg).rem_euclid(360.0);
+            let sweep = if sweep < 1e-6 { 360.0 } else { sweep };
+            let steps = 16usize;
+            for s in 1..steps {
+                let frac = (s as f64) / (steps as f64);
+                let deg = if reverse {
+                    ea_deg - sweep * frac
+                } else {
+                    sa_deg + sweep * frac
+                };
+                let ang = deg.to_radians();
+                let ax = center.x + (radius as f64 * ang.cos()).round() as Nm;
+                let ay = center.y - (radius as f64 * ang.sin()).round() as Nm;
+                pts.push(Point::new(ax, ay));
+            }
+        }
+    }
+    if had_arc {
+        report.approx_object(
+            format!("edge_cuts_cutout:{idx}"),
+            "arc in Edge.Cuts cutout linearized into polygon vertices",
+        );
+    }
+    pts
+}
+
+fn extract_board_outlines(
+    board: &Board,
+    report: &mut ExportReport,
+) -> (Vec<OutlineVertex>, Vec<Vec<Point>>) {
+    struct EdgeCandidate {
+        gfx_idx: usize,
+        a: Point,
+        b: Point,
+        arc: Option<(Point, Nm, f64, f64)>,
+    }
+
+    let mut consumed = vec![false; board.graphics.len()];
+    let mut loops: Vec<Vec<OutlineVertex>> = Vec::new();
+    let mut edges: Vec<EdgeCandidate> = Vec::new();
+
+    for (gfx_idx, g) in board.graphics.iter().enumerate() {
+        if g.layer != LayerId::EDGE_CUTS {
+            continue;
+        }
+        match &g.geom {
+            GraphicGeom::Simple(Shape::Segment { a, b }) => {
+                edges.push(EdgeCandidate {
+                    gfx_idx,
+                    a: *a,
+                    b: *b,
+                    arc: None,
+                });
+            }
+            GraphicGeom::Simple(Shape::Arc { start, mid, end }) => {
+                if let Some((center, radius, sa, ea)) = arc_from_three_points(*start, *mid, *end) {
+                    edges.push(EdgeCandidate {
+                        gfx_idx,
+                        a: *start,
+                        b: *end,
+                        arc: Some((center, radius, sa, ea)),
+                    });
+                } else {
+                    edges.push(EdgeCandidate {
+                        gfx_idx,
+                        a: *start,
+                        b: *end,
+                        arc: None,
+                    });
+                    report.approx_object(
+                        format!("edge_cuts_arc:{}", g.uuid),
+                        "collinear Edge.Cuts arc exported as straight segment",
+                    );
+                }
+            }
+            GraphicGeom::Simple(Shape::Rect { a, b }) => {
+                consumed[gfx_idx] = true;
+                loops.push(vec![
+                    OutlineVertex { pt: *a, arc: None },
+                    OutlineVertex {
+                        pt: Point::new(b.x, a.y),
+                        arc: None,
+                    },
+                    OutlineVertex { pt: *b, arc: None },
+                    OutlineVertex {
+                        pt: Point::new(a.x, b.y),
+                        arc: None,
+                    },
+                ]);
+            }
+            GraphicGeom::Poly(pts) if pts.len() >= 3 => {
+                consumed[gfx_idx] = true;
+                let mut end = pts.len();
+                if pts.first() == pts.last() {
+                    end -= 1;
+                }
+                if end >= 3 {
+                    loops.push(
+                        pts[..end]
+                            .iter()
+                            .map(|&pt| OutlineVertex { pt, arc: None })
+                            .collect(),
+                    );
+                }
+            }
+            GraphicGeom::Simple(Shape::Circle { center, radius }) if *radius > 0 => {
+                consumed[gfx_idx] = true;
+                let p_right = Point::new(center.x.saturating_add(*radius), center.y);
+                let p_left = Point::new(center.x.saturating_sub(*radius), center.y);
+                loops.push(vec![
+                    OutlineVertex {
+                        pt: p_right,
+                        arc: Some((*center, *radius, 0.0, 180.0)),
+                    },
+                    OutlineVertex {
+                        pt: p_left,
+                        arc: Some((*center, *radius, 180.0, 360.0)),
+                    },
+                ]);
+            }
+            _ => {}
+        }
+    }
+
+    // Chain segment/arc edges into as many closed loops as possible.
+    let mut edge_used = vec![false; edges.len()];
+    for start_idx in 0..edges.len() {
+        if edge_used[start_idx] {
+            continue;
+        }
+        let mut chain_indices = vec![start_idx];
+        let mut chain_verts = vec![OutlineVertex {
+            pt: edges[start_idx].a,
+            arc: edges[start_idx].arc,
+        }];
+        let start_pt = edges[start_idx].a;
+        let mut cur = edges[start_idx].b;
+        edge_used[start_idx] = true;
+
+        let mut closed = false;
+        loop {
+            if points_close(cur, start_pt, 1_000) && chain_verts.len() >= 2 {
+                closed = true;
+                break;
+            }
+            // Prefer exact match first, then 1 um tolerance.
+            let mut found = None;
+            for tol in [0, 1_000] {
+                for (i, e) in edges.iter().enumerate() {
+                    if edge_used[i] {
+                        continue;
+                    }
+                    if points_close(e.a, cur, tol) {
+                        found = Some((i, e.a, e.b, e.arc));
+                        break;
+                    } else if points_close(e.b, cur, tol) {
+                        found = Some((i, e.b, e.a, e.arc));
+                        break;
+                    }
+                }
+                if found.is_some() {
+                    break;
+                }
+            }
+            match found {
+                Some((i, pt_start, pt_next, arc)) => {
+                    edge_used[i] = true;
+                    chain_indices.push(i);
+                    chain_verts.push(OutlineVertex { pt: pt_start, arc });
+                    cur = pt_next;
+                }
+                None => break,
+            }
+        }
+
+        if closed {
+            for ei in chain_indices {
+                consumed[edges[ei].gfx_idx] = true;
+            }
+            loops.push(chain_verts);
+        } else {
+            // Release edges so they are not falsely marked used, and leave consumed=false to report.
+            for ei in chain_indices {
+                edge_used[ei] = false;
+            }
+        }
+    }
+
+    // Report every Edge.Cuts graphic that was not written as part of an outline or cutout.
+    for (gfx_idx, g) in board.graphics.iter().enumerate() {
+        if g.layer == LayerId::EDGE_CUTS && !consumed[gfx_idx] {
+            report.drop_object(
+                format!("edge_cuts:{}", g.uuid),
+                "Edge.Cuts graphic is not part of a closed outline or cutout",
+            );
+        }
+    }
+
+    if loops.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+
+    // Largest bounding-box area loop is the main board outline; others are cutouts.
+    let main_idx = loops
+        .iter()
+        .enumerate()
+        .max_by_key(|(_, l)| loop_bbox_area(l))
+        .map(|(i, _)| i)
+        .unwrap_or(0);
+
+    let main_outline = loops.swap_remove(main_idx);
+    let cutouts = loops
+        .iter()
+        .enumerate()
+        .map(|(i, l)| linearize_loop_for_cutout(l, report, i))
+        .filter(|pts| pts.len() >= 3)
+        .collect();
+
+    (main_outline, cutouts)
+}
+
+fn write_component_record(
+    fp: &Footprint,
+    comp_idx: usize,
+    offset: (Nm, Nm),
+    out: &mut Vec<u8>,
+) {
+    let (x, y) = from_board_pt_offset(fp.pos, offset);
+    let layer_name = if fp.layer == LayerId::B_CU {
+        "BOTTOM"
+    } else {
+        "TOP"
+    };
+    let pattern = fp.lib_id.strip_prefix("altium:").unwrap_or(&fp.lib_id);
+    let name_on = fp.field("Reference").is_none_or(|f| f.visible);
+    let comment_on = fp.field("Value").is_some_and(|f| f.visible);
+    let height_nm = fp.heights.footprint.as_ref().map(|h| h.max).unwrap_or(0);
+
+    let mut rec = RecordBuilder::new("Component");
+    rec.int("ID", comp_idx);
+    rec.int("INDEXFORSAVE", comp_idx);
+    rec.bool("SELECTION", false);
+    rec.kv("LAYER", layer_name);
+    rec.bool("LOCKED", fp.locked);
+    rec.bool("POLYGONOUTLINE", false);
+    rec.bool("USERROUTED", true);
+    rec.bool("PRIMITIVELOCK", true);
+    rec.mil("X", x);
+    rec.mil("Y", y);
+    rec.kv("PATTERN", pattern);
+    rec.bool("NAMEON", name_on);
+    rec.bool("COMMENTON", comment_on);
+    rec.int("GROUPNUM", 0);
+    rec.int("COUNT", 0);
+    rec.angle("ROTATION", fp.angle);
+    rec.mil("HEIGHT", height_nm);
+    rec.kv("SOURCEDESIGNATOR", &fp.reference);
+    if !fp.value.is_empty() {
+        rec.kv("COMMENT", &fp.value);
+    }
+    rec.finish(out);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_pad_record(
+    board: &Board,
+    fp: &Footprint,
+    pad: &Pad,
+    comp_idx: Option<usize>,
+    pad_idx: usize,
+    offset: (Nm, Nm),
+    net_map: &HashMap<NetId, usize>,
+    out: &mut Vec<u8>,
+    report: &mut ExportReport,
+) {
+    let (px, py) = from_board_pt_offset(pad.pos, offset);
+    let is_thru = matches!(pad.kind, PadKind::ThruHole | PadKind::NpThruHole)
+        || pad.drill.is_some();
+    let layer_name = if is_thru {
+        "MULTILAYER"
+    } else if pad.layers.contains(LayerId::B_CU) && !pad.layers.contains(LayerId::F_CU) {
+        "BOTTOM"
+    } else {
+        "TOP"
+    };
+
+    let (shape_str, shape_approx) = pad_shape_to_altium(&pad.shape);
+    if shape_approx {
+        report.approx_object(
+            format!("pad:{}.{}", fp.reference, pad.number),
+            "custom/chamfered/trapezoid pad shape approximated as RECTANGLE",
+        );
+    }
+
+    let mp = resolve_mask_paste(board, fp, pad);
+    let mask_manual = pad.mask_margin.is_some();
+    let paste_manual = pad.mask_paste.paste_margin.is_some();
+
+    let (hole_size, hole_width, is_slot, hole_rotation) = match &pad.drill {
+        Some(d) if d.size.0 != d.size.1 => {
+            let rot = if d.size.1 > d.size.0 { 90.0 } else { 0.0 };
+            (d.size.0.min(d.size.1), d.size.0.max(d.size.1), true, rot)
+        }
+        Some(d) => (d.size.0, 0, false, 0.0),
+        None => (0, 0, false, 0.0),
+    };
+
+    let mut rec = RecordBuilder::new("Pad");
+    if let Some(ci) = comp_idx {
+        rec.int("COMPONENT", ci);
+    }
+    if let Some(&ni) = net_map.get(&pad.net) {
+        rec.int("NET", ni);
+    }
+    rec.int("INDEXFORSAVE", pad_idx);
+    rec.bool("SELECTION", false);
+    rec.kv("LAYER", layer_name);
+    rec.bool("LOCKED", false);
+    rec.bool("POLYGONOUTLINE", false);
+    rec.bool("USERROUTED", true);
+    rec.int("UNIONINDEX", 0);
+
+    if mask_manual {
+        rec.kv("SOLDERMASKEXPANSIONMODE", "Manual");
+        rec.mil("SOLDERMASKEXPANSION_MANUAL", mp.mask_margin);
+    } else {
+        rec.kv("SOLDERMASKEXPANSIONMODE", "Rule");
+    }
+    if paste_manual {
+        rec.kv("PASTEMASKEXPANSIONMODE", "Manual");
+        rec.mil("PASTEMASKEXPANSION_MANUAL", mp.paste_margin);
+    } else {
+        rec.kv("PASTEMASKEXPANSIONMODE", "Rule");
+    }
+
+    rec.kv("NAME", &pad.number);
+    rec.mil("X", px);
+    rec.mil("Y", py);
+    rec.mil("XSIZE", pad.size.0);
+    rec.mil("YSIZE", pad.size.1);
+    rec.kv("SHAPE", shape_str);
+    rec.mil("HOLESIZE", hole_size);
+    rec.angle("ROTATION", pad.angle);
+    rec.bool("PLATED", pad.kind != PadKind::NpThruHole);
+
+    // Per-layer padstack sizes/shapes if non-empty.
+    if let Some((_, mid)) = pad
+        .padstack
+        .layers
+        .iter()
+        .find(|(lid, _)| lid.0 >= 4 && lid.0 <= 62 && lid.0.is_multiple_of(2))
+    {
+        let (ms, _) = pad_shape_to_altium(&mid.shape);
+        rec.mil("XMIDSIZE", mid.size.0);
+        rec.mil("YMIDSIZE", mid.size.1);
+        rec.kv("MIDSHAPE", ms);
+    }
+    if let Some((_, bot)) = pad
+        .padstack
+        .layers
+        .iter()
+        .find(|(lid, _)| *lid == LayerId::B_CU)
+    {
+        let (bs, _) = pad_shape_to_altium(&bot.shape);
+        rec.mil("XBOTSIZE", bot.size.0);
+        rec.mil("YBOTSIZE", bot.size.1);
+        rec.kv("BOTSHAPE", bs);
+    }
+
+    rec.int("PADMODE", 0);
+    rec.int("DRILLTYPE", 0);
+    rec.int("HOLETYPE", if is_slot { 2 } else { 0 });
+    rec.mil("HOLEWIDTH", hole_width);
+    rec.angle("HOLEROTATION", hole_rotation);
+    rec.finish(out);
+}
+
+fn field_to_text_data(
+    fp: &Footprint,
+    comp_idx: usize,
+    field_name: &str,
+    fallback_text: &str,
+    role: TextRole,
+    default_layer: LayerId,
+) -> TextData {
+    if let Some(f) = fp.field(field_name) {
+        TextData {
+            comp: Some(comp_idx),
+            role,
+            uuid: format!("{}:{field_name}", fp.uuid),
+            text: if f.text.is_empty() {
+                fallback_text.to_owned()
+            } else {
+                f.text.clone()
+            },
+            at: fp.pos + f.position.rotated(fp.angle),
+            angle: f.style.angle,
+            layer: f.layer,
+            size: f.size,
+            thickness: f.style.thickness,
+            mirrored: f.style.mirror,
+            bold: f.style.bold,
+            italic: f.style.italic,
+        }
+    } else {
+        TextData {
+            comp: Some(comp_idx),
+            role,
+            uuid: format!("{}:{field_name}", fp.uuid),
+            text: fallback_text.to_owned(),
+            at: fp.pos,
+            angle: fp.angle,
+            layer: default_layer,
+            size: (1_000_000, 1_000_000),
+            thickness: 150_000,
+            mirrored: fp.layer == LayerId::B_CU,
+            bold: false,
+            italic: false,
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_graphic(
+    g: &Graphic,
+    comp: Option<usize>,
+    fp: &Footprint,
+    found_designator: &mut bool,
+    found_comment: &mut bool,
+    arcs: &mut Vec<ArcItem>,
+    tracks: &mut Vec<TrackItem>,
+    fills: &mut Vec<FillItem>,
+    texts: &mut Vec<TextData>,
+    report: &mut ExportReport,
+) {
+    if let GraphicGeom::Text { item, .. } = &g.geom {
+        let role = if !*found_designator && !fp.reference.is_empty() && item.text == fp.reference {
+            *found_designator = true;
+            TextRole::Designator
+        } else if !*found_comment && !fp.value.is_empty() && item.text == fp.value {
+            *found_comment = true;
+            TextRole::Comment
+        } else {
+            TextRole::Normal
+        };
+        texts.push(TextData {
+            comp,
+            role,
+            uuid: item.uuid.clone(),
+            text: item.text.clone(),
+            at: item.at,
+            angle: item.angle,
+            layer: item.layer,
+            size: item.size,
+            thickness: item.thickness,
+            mirrored: item.style.mirrored,
+            bold: item.style.bold,
+            italic: item.style.italic,
+        });
+        return;
+    }
+    collect_non_text_graphic(g, comp, arcs, tracks, fills, report);
+}
+
+fn collect_board_graphic(
+    g: &Graphic,
+    arcs: &mut Vec<ArcItem>,
+    tracks: &mut Vec<TrackItem>,
+    fills: &mut Vec<FillItem>,
+    texts: &mut Vec<TextData>,
+    report: &mut ExportReport,
+) {
+    if let GraphicGeom::Text { item, .. } = &g.geom {
+        texts.push(TextData {
+            comp: None,
+            role: TextRole::Normal,
+            uuid: item.uuid.clone(),
+            text: item.text.clone(),
+            at: item.at,
+            angle: item.angle,
+            layer: item.layer,
+            size: item.size,
+            thickness: item.thickness,
+            mirrored: item.style.mirrored,
+            bold: item.style.bold,
+            italic: item.style.italic,
+        });
+        return;
+    }
+    collect_non_text_graphic(g, None, arcs, tracks, fills, report);
+}
+
+fn collect_non_text_graphic(
+    g: &Graphic,
+    comp: Option<usize>,
+    arcs: &mut Vec<ArcItem>,
+    tracks: &mut Vec<TrackItem>,
+    fills: &mut Vec<FillItem>,
+    report: &mut ExportReport,
+) {
+    match &g.geom {
+        GraphicGeom::Simple(Shape::Segment { a, b }) => {
+            tracks.push(TrackItem {
+                comp,
+                net: g.net,
+                layer: g.layer,
+                locked: false,
+                width: g.width,
+                a: *a,
+                b: *b,
+            });
+        }
+        GraphicGeom::Simple(Shape::Arc { start, mid, end }) => {
+            if let Some((center, radius, sa, ea)) = arc_from_three_points(*start, *mid, *end) {
+                arcs.push(ArcItem {
+                    comp,
+                    net: g.net,
+                    layer: g.layer,
+                    locked: false,
+                    width: g.width,
+                    center,
+                    radius,
+                    start_deg: sa,
+                    end_deg: ea,
+                });
+            } else {
+                tracks.push(TrackItem {
+                    comp,
+                    net: g.net,
+                    layer: g.layer,
+                    locked: false,
+                    width: g.width,
+                    a: *start,
+                    b: *end,
+                });
+                report.approx_object(
+                    format!("arc:{}", g.uuid),
+                    "collinear arc exported as straight track",
+                );
+            }
+        }
+        GraphicGeom::Simple(Shape::Circle { center, radius }) => {
+            arcs.push(ArcItem {
+                comp,
+                net: g.net,
+                layer: g.layer,
+                locked: false,
+                width: g.width,
+                center: *center,
+                radius: *radius,
+                start_deg: 0.0,
+                end_deg: 360.0,
+            });
+        }
+        GraphicGeom::Simple(Shape::Rect { a, b }) => {
+            if g.filled {
+                fills.push(FillItem {
+                    comp,
+                    net: g.net,
+                    layer: g.layer,
+                    p1: *a,
+                    p2: *b,
+                });
+            } else {
+                let p1 = *a;
+                let p2 = Point::new(b.x, a.y);
+                let p3 = *b;
+                let p4 = Point::new(a.x, b.y);
+                for (u, v) in [(p1, p2), (p2, p3), (p3, p4), (p4, p1)] {
+                    tracks.push(TrackItem {
+                        comp,
+                        net: g.net,
+                        layer: g.layer,
+                        locked: false,
+                        width: g.width,
+                        a: u,
+                        b: v,
+                    });
+                }
+            }
+        }
+        GraphicGeom::Poly(pts) => {
+            if g.filled {
+                if let Some((p1, p2)) = axis_aligned_rect_bounds(pts) {
+                    fills.push(FillItem {
+                        comp,
+                        net: g.net,
+                        layer: g.layer,
+                        p1,
+                        p2,
+                    });
+                } else {
+                    report.drop_object(
+                        format!("poly:{}", g.uuid),
+                        "non-rectangular filled polygon is not supported in Fill export",
+                    );
+                }
+            } else if pts.len() >= 2 {
+                for w in pts.windows(2) {
+                    tracks.push(TrackItem {
+                        comp,
+                        net: g.net,
+                        layer: g.layer,
+                        locked: false,
+                        width: g.width,
+                        a: w[0],
+                        b: w[1],
+                    });
+                }
+                if pts.len() >= 3 && pts.first() != pts.last() {
+                    tracks.push(TrackItem {
+                        comp,
+                        net: g.net,
+                        layer: g.layer,
+                        locked: false,
+                        width: g.width,
+                        a: pts[pts.len() - 1],
+                        b: pts[0],
+                    });
+                }
+            }
+        }
+        GraphicGeom::Text { .. } => {}
+    }
+}
+
+fn axis_aligned_rect_bounds(pts: &[Point]) -> Option<(Point, Point)> {
+    if pts.len() != 4 {
+        return None;
+    }
+    let min_x = pts.iter().map(|p| p.x).min()?;
+    let max_x = pts.iter().map(|p| p.x).max()?;
+    let min_y = pts.iter().map(|p| p.y).min()?;
+    let max_y = pts.iter().map(|p| p.y).max()?;
+    let all_corners = pts
+        .iter()
+        .all(|p| (p.x == min_x || p.x == max_x) && (p.y == min_y || p.y == max_y));
+    all_corners.then_some((Point::new(min_x, min_y), Point::new(max_x, max_y)))
+}
+
+/// Recover `(center_board, radius, start_angle_deg, end_angle_deg)` in Altium Y-up angles
+/// from a ticad 3-point arc (board Y-down coordinates).
+fn arc_from_three_points(
+    start: Point,
+    mid: Point,
+    end: Point,
+) -> Option<(Point, Nm, f64, f64)> {
+    // Convert to Y-up floating point for circumcenter and CCW angles.
+    let (ax, ay) = (start.x as f64, -(start.y as f64));
+    let (bx, by) = (mid.x as f64, -(mid.y as f64));
+    let (cx, cy) = (end.x as f64, -(end.y as f64));
+
+    let d = 2.0 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
+    if d.abs() < 1e-3 {
+        return None;
+    }
+    let a2 = ax * ax + ay * ay;
+    let b2 = bx * bx + by * by;
+    let c2 = cx * cx + cy * cy;
+    let ux = (a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / d;
+    let uy = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / d;
+
+    let r = ((ax - ux).hypot(ay - uy)).round() as Nm;
+    let center = Point::new(ux.round() as Nm, (-uy).round() as Nm);
+
+    let a_start = (ay - uy).atan2(ax - ux).to_degrees().rem_euclid(360.0);
+    let a_mid = (by - uy).atan2(bx - ux).to_degrees().rem_euclid(360.0);
+    let a_end = (cy - uy).atan2(cx - ux).to_degrees().rem_euclid(360.0);
+
+    // Check if mid lies on the CCW sweep from start to end.
+    let sweep_se = (a_end - a_start).rem_euclid(360.0);
+    let sweep_sm = (a_mid - a_start).rem_euclid(360.0);
+    if sweep_sm <= sweep_se {
+        Some((center, r, a_start, a_end))
+    } else {
+        Some((center, r, a_end, a_start))
+    }
+}
+
+impl Default for AltiumExporter {
+    fn default() -> Self {
+        Self
+    }
+}

@@ -1,0 +1,1090 @@
+//! Integration tests for the Altium ASCII PcbDoc writer (T4.220, REQ_LIB_190).
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use ticad_interop::export::altium::writer::compute_workspace_offset;
+use ticad_interop::export::altium::{write_pcbdoc_ascii, AltiumExporter};
+use ticad_interop::export::{ExportOptions, Exporter, ExporterRegistry};
+use ticad_interop::import::altium::{read_pcbdoc_bytes, AltiumImporter};
+use ticad_interop::import::{ImportOptions, Importer};
+use ticad_model::annot::{HAlign, TextItem, TextStyle, VAlign};
+use ticad_model::footprint::{Field, FieldStyle};
+use ticad_model::{
+    Board, Drill, Footprint, Graphic, GraphicGeom, LayerDef, LayerId, LayerSet, NetId, Pad,
+    PadKind, PadShape, Point, Shape, Track, TrackGeom, Via,
+};
+
+fn altium_corpus_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/import/altium")
+}
+
+fn kicad_corpus_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards")
+}
+
+struct TempFile(PathBuf);
+
+impl TempFile {
+    fn new(name: &str) -> Self {
+        let p = std::env::temp_dir().join(format!(
+            "ticad_export_altium_test_{}_{name}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&p);
+        Self(p)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn parse_check_json(path: &Path) -> HashMap<String, String> {
+    let raw = std::fs::read_to_string(path).expect("read altium-check-ascii.json");
+    serde_json::from_str(&raw).expect("parse altium-check-ascii.json")
+}
+
+fn json_count(map: &HashMap<String, String>, key: &str) -> usize {
+    map.get(key)
+        .unwrap_or_else(|| panic!("missing key {key} in altium-check-ascii.json"))
+        .parse()
+        .unwrap_or_else(|e| panic!("invalid integer for {key}: {e}"))
+}
+
+const BOARDS: &[&str] = &["openrex", "issue24847", "issue13750", "edp_adapter"];
+
+// req: REQ_LIB_190
+#[test]
+fn req_lib_190_altium_ascii_export_counts() {
+    let base = altium_corpus_dir();
+    let importer = AltiumImporter;
+    let reg = ExporterRegistry::with_builtins();
+    let imp_opts = ImportOptions::default();
+    let exp_opts = ExportOptions::default();
+
+    for &name in BOARDS {
+        let src = base.join(name).join(format!("{name}.altium-ascii.PcbDoc"));
+        let copy = TempFile::new(&format!("{name}_in.PcbDoc"));
+        std::fs::copy(&src, copy.path()).expect("copy corpus file to temp");
+
+        let (board, _) = importer
+            .import(copy.path(), &imp_opts)
+            .unwrap_or_else(|e| panic!("import {name} failed: {e}"));
+
+        let out = TempFile::new(&format!("{name}_out.PcbDoc"));
+        let report = reg
+            .export_file(&board, out.path(), Some("altium"), &exp_opts)
+            .unwrap_or_else(|e| panic!("export {name} failed: {e}"));
+        assert_eq!(report.format, "altium");
+
+        let bytes = std::fs::read(out.path()).expect("read exported PcbDoc");
+        let doc = read_pcbdoc_bytes(&bytes)
+            .unwrap_or_else(|e| panic!("read_pcbdoc_bytes {name} failed: {e}"));
+
+        let check = parse_check_json(&base.join(name).join("altium-check-ascii.json"));
+        assert_eq!(
+            doc.components.len(),
+            json_count(&check, "count.components"),
+            "{name} components vs altium-check-ascii.json"
+        );
+        assert_eq!(
+            doc.nets.len(),
+            json_count(&check, "count.nets"),
+            "{name} nets vs altium-check-ascii.json"
+        );
+        assert_eq!(
+            doc.pads.len(),
+            json_count(&check, "count.pads"),
+            "{name} pads vs altium-check-ascii.json"
+        );
+        assert_eq!(
+            doc.vias.len(),
+            json_count(&check, "count.vias"),
+            "{name} vias vs altium-check-ascii.json"
+        );
+        let expected_tracks = if json_count(&check, "count.dimensions") > 0 {
+            // Dimension-owned tracks are imported as Board::dimensions and reported in losses.
+            assert!(
+                report.losses.len() >= json_count(&check, "count.dimensions"),
+                "{name}: dimensions must be reported in losses"
+            );
+            json_count(&check, "free.tracks")
+        } else {
+            json_count(&check, "count.tracks")
+        };
+        assert_eq!(
+            doc.tracks.len(),
+            expected_tracks,
+            "{name} tracks vs altium-check-ascii.json"
+        );
+        assert_eq!(
+            doc.arcs.len(),
+            json_count(&check, "count.arcs"),
+            "{name} arcs vs altium-check-ascii.json"
+        );
+        let expected_texts = if json_count(&check, "count.dimensions") > 0 {
+            json_count(&check, "free.texts")
+        } else {
+            json_count(&check, "count.texts")
+        };
+        assert_eq!(
+            doc.texts.len(),
+            expected_texts,
+            "{name} texts vs altium-check-ascii.json"
+        );
+    }
+
+    // Native KiCad corpus board: verify export, positive workspace coords, and no silent drops.
+    let kicad_src = kicad_corpus_dir().join("ecc83/ecc83-pp_v2.kicad_pcb");
+    let kicad_copy = TempFile::new("ecc83_in.kicad_pcb");
+    std::fs::copy(&kicad_src, kicad_copy.path()).expect("copy kicad corpus board to temp");
+    let (kicad_board, _) = ticad_model::read::load(kicad_copy.path()).expect("load kicad board");
+
+    let kicad_out = TempFile::new("ecc83_out.PcbDoc");
+    let kicad_report = reg
+        .export_file(&kicad_board, kicad_out.path(), Some("altium"), &exp_opts)
+        .expect("export kicad board");
+    let kicad_bytes = std::fs::read(kicad_out.path()).expect("read exported kicad PcbDoc");
+    let kicad_doc = read_pcbdoc_bytes(&kicad_bytes).expect("read back kicad PcbDoc");
+
+    assert_eq!(kicad_doc.components.len(), kicad_board.footprints.len());
+    let expected_pads: usize = kicad_board.footprints.iter().map(|fp| fp.pads.len()).sum();
+    assert_eq!(kicad_doc.pads.len(), expected_pads);
+    assert_eq!(kicad_doc.vias.len(), kicad_board.vias.len());
+    assert!(
+        kicad_report.exported_objects > 0,
+        "expected exported objects on native board"
+    );
+
+    // Every unexported zone/dimension/leader/table/barcode must be listed in report.losses.
+    let dropped_count = kicad_report
+        .losses
+        .iter()
+        .filter(|l| l.kind.is_dropped())
+        .count();
+    let expected_unmapped_top_level = kicad_board.zones.len()
+        + kicad_board.dimensions.len()
+        + kicad_board.leaders.len()
+        + kicad_board.tables.len()
+        + kicad_board.barcodes.len();
+    assert!(
+        dropped_count >= expected_unmapped_top_level,
+        "dropped_count={dropped_count} < expected_unmapped_top_level={expected_unmapped_top_level}"
+    );
+
+    // (a) Exact accounting for tracks + arcs (board.tracks + non-Edge.Cuts board.graphics
+    //     + footprint non-private graphics, after poly/rect expansion, minus any layer-dropped items).
+    let mut expected_tracks_plus_arcs = kicad_board.tracks.len();
+    let mut expected_fills = 0usize;
+    let mut expected_board_texts = kicad_board.texts.len();
+    let mut expected_dropped_polys = 0usize;
+
+    let count_graphic = |g: &Graphic,
+                         tracks_arcs: &mut usize,
+                         fills: &mut usize,
+                         texts: &mut usize,
+                         dropped_polys: &mut usize| {
+        match &g.geom {
+            GraphicGeom::Simple(Shape::Segment { .. })
+            | GraphicGeom::Simple(Shape::Arc { .. })
+            | GraphicGeom::Simple(Shape::Circle { .. }) => *tracks_arcs += 1,
+            GraphicGeom::Simple(Shape::Rect { .. }) => {
+                if g.filled {
+                    *fills += 1;
+                } else {
+                    *tracks_arcs += 4;
+                }
+            }
+            GraphicGeom::Poly(pts) => {
+                if g.filled {
+                    let is_rect = pts.len() == 4
+                        && pts.iter().all(|p| {
+                            let min_x = pts.iter().map(|q| q.x).min().unwrap();
+                            let max_x = pts.iter().map(|q| q.x).max().unwrap();
+                            let min_y = pts.iter().map(|q| q.y).min().unwrap();
+                            let max_y = pts.iter().map(|q| q.y).max().unwrap();
+                            (p.x == min_x || p.x == max_x) && (p.y == min_y || p.y == max_y)
+                        });
+                    if is_rect {
+                        *fills += 1;
+                    } else {
+                        *dropped_polys += 1;
+                    }
+                } else if pts.len() >= 2 {
+                    *tracks_arcs += pts.len() - 1;
+                    if pts.len() >= 3 && pts.first() != pts.last() {
+                        *tracks_arcs += 1;
+                    }
+                }
+            }
+            GraphicGeom::Text { .. } => *texts += 1,
+        }
+    };
+
+    for g in &kicad_board.graphics {
+        if g.layer == LayerId::EDGE_CUTS {
+            continue;
+        }
+        count_graphic(
+            g,
+            &mut expected_tracks_plus_arcs,
+            &mut expected_fills,
+            &mut expected_board_texts,
+            &mut expected_dropped_polys,
+        );
+    }
+
+    let mut expected_fp_texts = 0usize;
+    let mut expected_fp_dropped = 0usize;
+    for fp in &kicad_board.footprints {
+        let mut has_ref_text = false;
+        let mut has_val_text = false;
+        for (_, g) in fp.board_graphics() {
+            if let GraphicGeom::Text { item, .. } = &g.geom {
+                if !has_ref_text && !fp.reference.is_empty() && item.text == fp.reference {
+                    has_ref_text = true;
+                } else if !has_val_text && !fp.value.is_empty() && item.text == fp.value {
+                    has_val_text = true;
+                }
+            }
+            count_graphic(
+                g,
+                &mut expected_tracks_plus_arcs,
+                &mut expected_fills,
+                &mut expected_fp_texts,
+                &mut expected_dropped_polys,
+            );
+        }
+        if !has_ref_text && !fp.reference.is_empty() {
+            expected_fp_texts += 1;
+        }
+        if !has_val_text && !fp.value.is_empty() {
+            expected_fp_texts += 1;
+        }
+        expected_fp_dropped += fp.barcodes.len() + fp.zones.len();
+    }
+
+    let dropped_tracks_arcs = kicad_report
+        .losses
+        .iter()
+        .filter(|l| l.kind.is_dropped() && (l.item.starts_with("track:") || l.item.starts_with("arc:")))
+        .count();
+    let dropped_fills = kicad_report
+        .losses
+        .iter()
+        .filter(|l| l.kind.is_dropped() && l.item.starts_with("fill:"))
+        .count();
+    let dropped_texts = kicad_report
+        .losses
+        .iter()
+        .filter(|l| l.kind.is_dropped() && l.item.starts_with("text:"))
+        .count();
+
+    assert_eq!(
+        kicad_doc.tracks.len() + kicad_doc.arcs.len(),
+        expected_tracks_plus_arcs - dropped_tracks_arcs,
+        "ecc83 tracks + arcs mismatch"
+    );
+    assert_eq!(
+        kicad_doc.fills.len(),
+        expected_fills - dropped_fills,
+        "ecc83 fills mismatch"
+    );
+    assert_eq!(
+        kicad_doc.texts.len(),
+        expected_board_texts + expected_fp_texts - dropped_texts,
+        "ecc83 texts mismatch"
+    );
+
+    // (b) Every Edge.Cuts graphic is either part of the Board outline or a cutout Region,
+    //     or has a dropped loss entry with its uuid.
+    let parse_mil_to_nm = |s: &str| -> Option<i64> {
+        let trimmed = s.strip_suffix("mil")?;
+        let mils: f64 = trimmed.parse().ok()?;
+        Some((mils * 25_400.0).round() as i64)
+    };
+    let comp0_props = &kicad_doc.components[0].properties;
+    let comp0_x = comp0_props
+        .iter()
+        .find(|(k, _)| k == "X")
+        .and_then(|(_, v)| parse_mil_to_nm(v))
+        .expect("Component 0 X");
+    let comp0_y = comp0_props
+        .iter()
+        .find(|(k, _)| k == "Y")
+        .and_then(|(_, v)| parse_mil_to_nm(v))
+        .expect("Component 0 Y");
+    let offset_x = comp0_x - kicad_board.footprints[0].pos.x;
+    let offset_y = comp0_y + kicad_board.footprints[0].pos.y;
+    let mut outline_vertices: Vec<(i64, i64)> = Vec::new();
+    let board_props = &kicad_doc.board[0].properties;
+    let mut vi = 0usize;
+    while let (Some((_, vx_s)), Some((_, vy_s))) = (
+        board_props.iter().find(|(k, _)| k == &format!("VX{vi}")),
+        board_props.iter().find(|(k, _)| k == &format!("VY{vi}")),
+    ) {
+        let vx = parse_mil_to_nm(vx_s).expect("valid VX mil");
+        let vy = parse_mil_to_nm(vy_s).expect("valid VY mil");
+        outline_vertices.push((vx, vy));
+        vi += 1;
+    }
+    for r in &kicad_doc.regions {
+        assert!(r.is_board_cutout);
+        for v in &r.outline {
+            outline_vertices.push((v.x_nm, v.y_nm));
+        }
+    }
+    let has_outline_vertex = |pt: Point| -> bool {
+        let tx = pt.x + offset_x;
+        let ty = -pt.y + offset_y;
+        outline_vertices
+            .iter()
+            .any(|&(ox, oy)| (ox - tx).abs() <= 2_000 && (oy - ty).abs() <= 2_000)
+    };
+    let mut dropped_edge_cuts = 0usize;
+    for g in kicad_board
+        .graphics
+        .iter()
+        .filter(|g| g.layer == LayerId::EDGE_CUTS)
+    {
+        let in_losses = kicad_report
+            .losses
+            .iter()
+            .any(|l| l.kind.is_dropped() && l.item.contains(&g.uuid));
+        if in_losses {
+            dropped_edge_cuts += 1;
+            continue;
+        }
+        let present = match &g.geom {
+            GraphicGeom::Simple(Shape::Segment { a, b }) => {
+                has_outline_vertex(*a) && has_outline_vertex(*b)
+            }
+            GraphicGeom::Simple(Shape::Arc { start, end, .. }) => {
+                has_outline_vertex(*start) && has_outline_vertex(*end)
+            }
+            GraphicGeom::Simple(Shape::Rect { a, b }) => {
+                has_outline_vertex(*a)
+                    && has_outline_vertex(Point::new(b.x, a.y))
+                    && has_outline_vertex(*b)
+                    && has_outline_vertex(Point::new(a.x, b.y))
+            }
+            GraphicGeom::Poly(pts) => pts.iter().all(|&p| has_outline_vertex(p)),
+            GraphicGeom::Simple(Shape::Circle { center, radius }) => {
+                has_outline_vertex(Point::new(center.x + radius, center.y))
+                    && has_outline_vertex(Point::new(center.x - radius, center.y))
+            }
+            GraphicGeom::Text { .. } => false,
+        };
+        assert!(
+            present,
+            "Edge.Cuts graphic {} was neither in Board/Region outline nor in report.losses",
+            g.uuid
+        );
+    }
+    assert_eq!(
+        dropped_count,
+        expected_unmapped_top_level
+            + expected_fp_dropped
+            + expected_dropped_polys
+            + dropped_tracks_arcs
+            + dropped_fills
+            + dropped_texts
+            + dropped_edge_cuts,
+        "every dropped loss entry on ecc83 must be accounted for"
+    );
+
+    // Every coordinate in the native board export must be in the positive workspace.
+    for v in &kicad_doc.vias {
+        assert!(v.x_nm >= 0 && v.y_nm >= 0, "via outside positive workspace: {:?}", (v.x_nm, v.y_nm));
+    }
+    for p in &kicad_doc.pads {
+        assert!(p.x_nm >= 0 && p.y_nm >= 0, "pad outside positive workspace: {:?}", (p.x_nm, p.y_nm));
+    }
+}
+
+fn native_board_for_format_and_geometry() -> Board {
+    let mut b = Board::new();
+    b.layers = vec![
+        LayerDef {
+            id: LayerId::F_CU,
+            kind: "signal".into(),
+            user_name: None,
+            function: None,
+        },
+        LayerDef {
+            id: LayerId::B_CU,
+            kind: "signal".into(),
+            user_name: None,
+            function: None,
+        },
+        LayerDef {
+            id: LayerId::F_SILKS,
+            kind: "user".into(),
+            user_name: None,
+            function: None,
+        },
+        LayerDef {
+            id: LayerId::F_FAB,
+            kind: "user".into(),
+            user_name: None,
+            function: None,
+        },
+        LayerDef {
+            id: LayerId::EDGE_CUTS,
+            kind: "user".into(),
+            user_name: None,
+            function: None,
+        },
+    ];
+    b.nets = Arc::new(vec![String::new(), "GND".into(), "VCC".into()]);
+    let mut ni = HashMap::new();
+    ni.insert(String::new(), NetId(0));
+    ni.insert("GND".into(), NetId(1));
+    ni.insert("VCC".into(), NetId(2));
+    b.net_index = Arc::new(ni);
+    b.origins.aux = Point::new(1_000_000, 2_000_000);
+
+    // Native Y-down outline in [0, 20mm] x [0, 10mm] with a rounded corner arc.
+    for (a, b_pt) in [
+        (Point::new(0, 0), Point::new(18_000_000, 0)),
+        (Point::new(20_000_000, 2_000_000), Point::new(20_000_000, 10_000_000)),
+        (Point::new(20_000_000, 10_000_000), Point::new(0, 10_000_000)),
+        (Point::new(0, 10_000_000), Point::new(0, 0)),
+    ] {
+        b.graphics.push(Graphic {
+            geom: GraphicGeom::Simple(Shape::Segment { a, b: b_pt }),
+            layer: LayerId::EDGE_CUTS,
+            width: 100_000,
+            filled: false,
+            net: NetId(0),
+            uuid: format!("edge_{}_{}", a.x, a.y),
+        });
+    }
+    b.graphics.push(Graphic {
+        geom: GraphicGeom::Simple(Shape::Arc {
+            start: Point::new(18_000_000, 0),
+            mid: Point::new(19_414_214, 585_786),
+            end: Point::new(20_000_000, 2_000_000),
+        }),
+        layer: LayerId::EDGE_CUTS,
+        width: 100_000,
+        filled: false,
+        net: NetId(0),
+        uuid: "edge_arc_corner".into(),
+    });
+
+    // Internal Edge.Cuts rectangular cutout.
+    b.graphics.push(Graphic {
+        geom: GraphicGeom::Simple(Shape::Rect {
+            a: Point::new(12_000_000, 3_000_000),
+            b: Point::new(15_000_000, 6_000_000),
+        }),
+        layer: LayerId::EDGE_CUTS,
+        width: 100_000,
+        filled: false,
+        net: NetId(0),
+        uuid: "edge_cutout_rect".into(),
+    });
+
+    // Stray unclosed Edge.Cuts segment (must be reported in report.losses, never dropped silently).
+    b.graphics.push(Graphic {
+        geom: GraphicGeom::Simple(Shape::Segment {
+            a: Point::new(2_000_000, 2_000_000),
+            b: Point::new(3_000_000, 2_000_000),
+        }),
+        layer: LayerId::EDGE_CUTS,
+        width: 100_000,
+        filled: false,
+        net: NetId(0),
+        uuid: "edge_stray".into(),
+    });
+
+    // Filled rect -> Fill record, unfilled Poly -> closed polyline (3 tracks), Arc -> Arc record, Text -> Text record.
+    b.graphics.push(Graphic {
+        geom: GraphicGeom::Simple(Shape::Rect {
+            a: Point::new(1_000_000, 1_000_000),
+            b: Point::new(3_000_000, 2_000_000),
+        }),
+        layer: LayerId::F_CU,
+        width: 0,
+        filled: true,
+        net: NetId(1),
+        uuid: "fill-1".into(),
+    });
+    b.graphics.push(Graphic {
+        geom: GraphicGeom::Poly(vec![
+            Point::new(1_000_000, 7_000_000),
+            Point::new(2_000_000, 7_000_000),
+            Point::new(1_500_000, 8_000_000),
+        ]),
+        layer: LayerId::F_SILKS,
+        width: 120_000,
+        filled: false,
+        net: NetId(0),
+        uuid: "poly-tri".into(),
+    });
+    b.graphics.push(Graphic {
+        geom: GraphicGeom::Simple(Shape::Circle {
+            center: Point::new(10_000_000, 5_000_000),
+            radius: 500_000,
+        }),
+        layer: LayerId::F_SILKS,
+        width: 120_000,
+        filled: false,
+        net: NetId(0),
+        uuid: "circle-1".into(),
+    });
+    b.texts.push(TextItem {
+        uuid: "txt-board".into(),
+        text: "REV A".into(),
+        at: Point::new(2_000_000, 9_000_000),
+        angle: 0.0,
+        layer: LayerId::F_SILKS,
+        size: (1_000_000, 1_000_000),
+        thickness: 150_000,
+        h: HAlign::Left,
+        v: VAlign::Bottom,
+        style: TextStyle::default(),
+        frame: None,
+        font: None,
+        outline: None,
+    });
+
+    let mut smd_layers = LayerSet::EMPTY;
+    smd_layers.insert(LayerId::F_CU);
+    smd_layers.insert(LayerId::F_MASK);
+    smd_layers.insert(LayerId::F_PASTE);
+
+    let mut thru_layers = LayerSet::EMPTY;
+    thru_layers.insert(LayerId::F_CU);
+    thru_layers.insert(LayerId::B_CU);
+    thru_layers.insert(LayerId::F_MASK);
+    thru_layers.insert(LayerId::B_MASK);
+
+    let mut fp = Footprint {
+        lib_id: "SOIC-8".into(),
+        reference: "U1".into(),
+        value: "IC".into(),
+        pos: Point::new(5_000_000, 5_000_000),
+        angle: 90.0,
+        layer: LayerId::F_CU,
+        locked: true,
+        pads: Vec::new(),
+        graphics: Vec::new(),
+        barcodes: Vec::new(),
+        mask_paste: Default::default(),
+        zones: Vec::new(),
+        private_layers: vec![LayerId::ECO1_USER],
+        net_tie_groups: Vec::new(),
+        jumper_groups: Vec::new(),
+        attrs: Default::default(),
+        description: String::new(),
+        keywords: String::new(),
+        datasheet: String::new(),
+        fields: vec![
+            Field {
+                name: "Reference".into(),
+                text: "U1".into(),
+                layer: LayerId::F_SILKS,
+                position: Point::new(0, -1_500_000),
+                size: (1_000_000, 1_000_000),
+                style: FieldStyle::default(),
+                visible: true,
+            },
+            Field {
+                name: "Value".into(),
+                text: "IC".into(),
+                layer: LayerId::F_FAB,
+                position: Point::new(0, 1_500_000),
+                size: (800_000, 800_000),
+                style: FieldStyle::default(),
+                visible: false,
+            },
+        ],
+        component_class: Vec::new(),
+        heights: Default::default(),
+        embed_orientation: None,
+        overrides: Default::default(),
+        sheet_path: String::new(),
+        symbol_path: String::new(),
+        uuid: "fp-u1".into(),
+    };
+    // Private-layer graphic that must NOT be exported (fp.board_graphics()).
+    fp.graphics.push(Graphic {
+        geom: GraphicGeom::Simple(Shape::Segment {
+            a: Point::new(4_000_000, 4_000_000),
+            b: Point::new(6_000_000, 4_000_000),
+        }),
+        layer: LayerId::ECO1_USER,
+        width: 100_000,
+        filled: false,
+        net: NetId(0),
+        uuid: "fp-private".into(),
+    });
+    fp.pads.push(Pad {
+        number: "1".into(),
+        kind: PadKind::Connect,
+        shape: PadShape::Rect,
+        pos: Point::new(4_000_000, 5_000_000),
+        angle: 90.0,
+        size: (600_000, 1_200_000),
+        drill: None,
+        layers: smd_layers,
+        net: NetId(1),
+        clearance: None,
+        mask_margin: Some(100_000),
+        mask_paste: Default::default(),
+        unused: Default::default(),
+        padstack: Default::default(),
+        zone_connect: None,
+        thermal_gap: None,
+        thermal_bridge_width: None,
+        thermal_bridge_angle: None,
+        pin_function: None,
+        pin_type: None,
+        pad_to_die: None,
+        fab_property: Default::default(),
+        uuid: "pad-1".into(),
+    });
+    fp.pads.push(Pad {
+        number: "2".into(),
+        kind: PadKind::ThruHole,
+        shape: PadShape::Oval,
+        pos: Point::new(6_000_000, 5_000_000),
+        angle: 0.0,
+        size: (1_500_000, 2_000_000),
+        drill: Some(Drill {
+            size: (600_000, 1_200_000), // vertical slot: y > x -> HOLEROTATION=90
+            offset: Point::ZERO,
+            info: Default::default(),
+        }),
+        layers: thru_layers,
+        net: NetId(2),
+        clearance: None,
+        mask_margin: None,
+        mask_paste: Default::default(),
+        unused: Default::default(),
+        padstack: Default::default(),
+        zone_connect: None,
+        thermal_gap: None,
+        thermal_bridge_width: None,
+        thermal_bridge_angle: None,
+        pin_function: None,
+        pin_type: None,
+        pad_to_die: None,
+        fab_property: Default::default(),
+        uuid: "pad-2".into(),
+    });
+    b.footprints.push(fp);
+
+    b.tracks.push(Track {
+        geom: TrackGeom::Segment {
+            a: Point::new(4_000_000, 5_000_000),
+            b: Point::new(8_000_000, 5_000_000),
+        },
+        width: 250_000,
+        layer: LayerId::F_CU,
+        net: NetId(1),
+        locked: false,
+        uuid: "trk-1".into(),
+    });
+
+    b.vias.push(Via {
+        pos: Point::new(8_000_000, 5_000_000),
+        size: 600_000,
+        drill: 300_000,
+        layers: (LayerId::F_CU, LayerId::B_CU),
+        net: NetId(1),
+        locked: false,
+        unused: Default::default(),
+        padstack: Default::default(),
+        uuid: "via-1".into(),
+        drill_info: Default::default(),
+    });
+
+    b
+}
+
+fn assert_subsequence_order(
+    exported_props: &[(String, String)],
+    sample_props: &[(String, String)],
+    ignore_prefixes: &[&str],
+    kind: &str,
+) {
+    let sample_keys: Vec<String> = sample_props
+        .iter()
+        .map(|(k, _)| k.to_ascii_uppercase())
+        .collect();
+    let mut cursor = 0usize;
+    for (k, _) in exported_props {
+        let ku = k.to_ascii_uppercase();
+        if ignore_prefixes.iter().any(|p| ku.starts_with(p)) {
+            continue;
+        }
+        if let Some(rel) = sample_keys[cursor..].iter().position(|sk| sk == &ku) {
+            cursor += rel + 1;
+        } else if sample_keys.contains(&ku) {
+            panic!("{kind}: property {ku} is out of order relative to Altium sample");
+        }
+    }
+}
+
+fn assert_value_formats(props: &[(String, String)], kind: &str) {
+    for (k, v) in props {
+        if matches!(
+            k.as_str(),
+            "X" | "Y"
+                | "X1"
+                | "Y1"
+                | "X2"
+                | "Y2"
+                | "LOCATION.X"
+                | "LOCATION.Y"
+                | "RADIUS"
+                | "WIDTH"
+                | "HEIGHT"
+                | "DIAMETER"
+                | "HOLESIZE"
+                | "HOLEWIDTH"
+                | "XSIZE"
+                | "YSIZE"
+                | "ORIGINX"
+                | "ORIGINY"
+        ) {
+            assert!(v.ends_with("mil"), "{kind}: {k}={v} must end with mil");
+        }
+        if matches!(k.as_str(), "ROTATION" | "STARTANGLE" | "ENDANGLE" | "HOLEROTATION") {
+            assert!(
+                v.contains("E+") || v.contains("E-"),
+                "{kind}: {k}={v} must use Delphi scientific notation"
+            );
+        }
+        if matches!(
+            k.as_str(),
+            "SELECTION" | "LOCKED" | "POLYGONOUTLINE" | "USERROUTED" | "PLATED" | "MIRROR"
+        ) {
+            assert!(
+                v == "TRUE" || v == "FALSE",
+                "{kind}: {k}={v} must be TRUE or FALSE"
+            );
+        }
+    }
+}
+
+#[test]
+fn altium_ascii_export_matches_altium_format() {
+    // 1. Load Altium's own edp_adapter sample (via temp copy) using T4.082 reader.
+    let sample_src = altium_corpus_dir().join("edp_adapter/edp_adapter.altium-ascii.PcbDoc");
+    let sample_copy = TempFile::new("edp_sample_ref.PcbDoc");
+    std::fs::copy(&sample_src, sample_copy.path()).expect("copy sample to temp");
+    let sample_bytes = std::fs::read(sample_copy.path()).expect("read sample bytes");
+    let sample_doc = read_pcbdoc_bytes(&sample_bytes).expect("parse sample with T4.082 reader");
+
+    // 2. Export our native board and verify CR-only line endings.
+    let board = native_board_for_format_and_geometry();
+    let offset = compute_workspace_offset(&board);
+    assert!(offset.1 > 0, "native Y-down board must be shifted into positive Y");
+
+    let (bytes, report) = write_pcbdoc_ascii(&board, &ExportOptions::default()).unwrap();
+    assert!(bytes.contains(&b'\r'), "expected CR in Altium ASCII output");
+    assert!(!bytes.contains(&b'\n'), "Altium ASCII output must be CR-only (no LF)");
+
+    let raw_records: Vec<&[u8]> = bytes
+        .split(|&b| b == b'\r')
+        .filter(|s| !s.is_empty())
+        .collect();
+    assert!(!raw_records.is_empty());
+    for rec in &raw_records {
+        assert!(rec.starts_with(b"|RECORD="), "bad record line");
+    }
+
+    // 3. Parse exported bytes with T4.082 reader and compare every record kind against sample.
+    let doc = read_pcbdoc_bytes(&bytes).expect("read back exported CR-only bytes");
+
+    assert!(doc.board.len() >= 3, "expected separate Board, V9 stack, and legacy layer records");
+    assert_subsequence_order(
+        &doc.board[0].properties,
+        &sample_doc.board[0].properties,
+        &["KIND", "VX", "VY", "CX", "CY", "SA", "EA", "R"],
+        "Board[0]",
+    );
+    assert_value_formats(&doc.board[0].properties, "Board[0]");
+
+    // V9 stack record uses Altium display names ("Top Layer", "Top Overlay"), not ticad names ("F.Cu").
+    let v9_names: Vec<&str> = doc.board[1]
+        .properties
+        .iter()
+        .filter(|(k, _)| k.starts_with("V9_STACK_LAYER") && k.ends_with("_NAME"))
+        .map(|(_, v)| v.as_str())
+        .collect();
+    assert!(v9_names.contains(&"Top Layer"), "expected Top Layer in {v9_names:?}");
+    assert!(!v9_names.contains(&"F.Cu"), "ticad layer name F.Cu must be mapped: {v9_names:?}");
+    assert!(
+        doc.board[2]
+            .properties
+            .iter()
+            .any(|(k, _)| k.starts_with("LAYER") && k.ends_with("NAME")),
+        "expected legacy LAYERnNAME in Board[2]"
+    );
+
+    assert_subsequence_order(&doc.nets[0].properties, &sample_doc.nets[0].properties, &[], "Net");
+    assert_subsequence_order(
+        &doc.components[0].properties,
+        &sample_doc.components[0].properties,
+        &[],
+        "Component",
+    );
+    assert_subsequence_order(&doc.arcs[0].properties, &sample_doc.arcs[0].properties, &[], "Arc");
+    assert_subsequence_order(&doc.pads[0].properties, &sample_doc.pads[0].properties, &[], "Pad");
+    assert_subsequence_order(&doc.vias[0].properties, &sample_doc.vias[0].properties, &[], "Via");
+    assert_subsequence_order(
+        &doc.tracks[0].properties,
+        &sample_doc.tracks[0].properties,
+        &[],
+        "Track",
+    );
+    assert_subsequence_order(&doc.texts[0].properties, &sample_doc.texts[0].properties, &[], "Text");
+    assert_subsequence_order(&doc.fills[0].properties, &sample_doc.fills[0].properties, &[], "Fill");
+
+    for (kind, props) in [
+        ("Net", &doc.nets[0].properties),
+        ("Component", &doc.components[0].properties),
+        ("Arc", &doc.arcs[0].properties),
+        ("Pad", &doc.pads[0].properties),
+        ("Via", &doc.vias[0].properties),
+        ("Track", &doc.tracks[0].properties),
+        ("Text", &doc.texts[0].properties),
+        ("Fill", &doc.fills[0].properties),
+    ] {
+        assert_value_formats(props, kind);
+    }
+
+    // 4. Verify Edge.Cuts arc vertices (KIND=1), cutout Region, and stray Edge.Cuts loss reporting.
+    assert!(
+        doc.board[0]
+            .properties
+            .iter()
+            .any(|(k, v)| k.starts_with("KIND") && k != "KIND" && v == "1"),
+        "expected KIND=1 arc vertex in Board outline"
+    );
+    assert_eq!(doc.regions.len(), 1, "expected 1 board cutout Region");
+    assert!(doc.regions[0].is_board_cutout);
+    assert!(
+        report.losses.iter().any(|l| l.item.contains("edge_stray")),
+        "unclosed Edge.Cuts segment must be reported in report.losses"
+    );
+
+    // 5. Verify Component Designator & Comment Text records + private layer exclusion.
+    assert!(
+        doc.texts.iter().any(|t| {
+            t.common.component_index == Some(0)
+                && t.text == "U1"
+                && t.properties.iter().any(|(k, v)| k == "DESIGNATOR" && v == "True")
+        }),
+        "expected Designator Text record for U1"
+    );
+    assert!(
+        doc.texts.iter().any(|t| {
+            t.common.component_index == Some(0)
+                && t.text == "IC"
+                && t.properties.iter().any(|(k, v)| k == "COMMENT" && v == "True")
+        }),
+        "expected Comment Text record for U1"
+    );
+    // Tracks: 1 board track + 3 from closed unfilled triangle Poly = 4 (private-layer segment excluded!).
+    assert_eq!(doc.tracks.len(), 4, "expected 4 tracks (3 closed poly + 1 board track, 0 private)");
+
+    // 6. Verify PadKind::Connect is TOP (not MULTILAYER) and vertical slot has HOLEROTATION=90.
+    assert_eq!(doc.pads[0].common.layer, "TOP");
+    let slot_rot = doc.pads[1]
+        .properties
+        .iter()
+        .find(|(k, _)| k == "HOLEROTATION")
+        .map(|(_, v)| v.as_str())
+        .unwrap();
+    assert!(slot_rot.contains("9.00000000000000E+0001"), "expected HOLEROTATION=90 for vertical slot, got {slot_rot}");
+
+    // 7. Exact round-trip positions on native board after removing workspace offset.
+    assert!((doc.vias[0].x_nm - (8_000_000 + offset.0)).abs() <= 5);
+    assert!((doc.vias[0].y_nm - (-5_000_000 + offset.1)).abs() <= 5);
+
+    let tmp = TempFile::new("format_roundtrip.PcbDoc");
+    AltiumExporter
+        .export(&board, tmp.path(), &ExportOptions::default())
+        .unwrap();
+    let (reimported, _) = AltiumImporter
+        .import(tmp.path(), &ImportOptions::default())
+        .unwrap();
+    assert_eq!(reimported.footprints.len(), 1);
+    assert_eq!(reimported.vias.len(), 1);
+    let via_back = reimported.vias[0].pos;
+    assert!((via_back.x - offset.0 - 8_000_000).abs() <= 5);
+    assert!((via_back.y + offset.1 - 5_000_000).abs() <= 5);
+}
+
+#[test]
+fn altium_export_is_deterministic() {
+    let board = native_board_for_format_and_geometry();
+    let opts = ExportOptions::default();
+    let (first, _) = write_pcbdoc_ascii(&board, &opts).unwrap();
+    for _ in 0..4 {
+        let (again, _) = write_pcbdoc_ascii(&board, &opts).unwrap();
+        assert_eq!(first, again, "Altium ASCII export must be byte-deterministic");
+    }
+}
+
+fn segments_intersect_strict(
+    a1: (i64, i64),
+    a2: (i64, i64),
+    b1: (i64, i64),
+    b2: (i64, i64),
+) -> bool {
+    let orient = |p: (i64, i64), q: (i64, i64), r: (i64, i64)| -> i128 {
+        (q.0 as i128 - p.0 as i128) * (r.1 as i128 - p.1 as i128)
+            - (q.1 as i128 - p.1 as i128) * (r.0 as i128 - p.0 as i128)
+    };
+    let on_seg = |p: (i64, i64), q: (i64, i64), r: (i64, i64)| -> bool {
+        q.0.min(p.0) <= r.0 && r.0 <= q.0.max(p.0) && q.1.min(p.1) <= r.1 && r.1 <= q.1.max(p.1)
+    };
+    let o1 = orient(a1, a2, b1);
+    let o2 = orient(a1, a2, b2);
+    let o3 = orient(b1, b2, a1);
+    let o4 = orient(b1, b2, a2);
+    if ((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0))
+        && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0))
+    {
+        return true;
+    }
+    (o1 == 0 && on_seg(a1, a2, b1))
+        || (o2 == 0 && on_seg(a1, a2, b2))
+        || (o3 == 0 && on_seg(b1, b2, a1))
+        || (o4 == 0 && on_seg(b1, b2, a2))
+}
+
+#[test]
+fn altium_export_arc_cutout_is_simple() {
+    let mm = 1_000_000i64;
+    let mut b = Board::new();
+    b.layers.push(LayerDef {
+        id: LayerId::EDGE_CUTS,
+        kind: "user".into(),
+        user_name: None,
+        function: None,
+    });
+    // Outer board outline: (-20, -20) to (40, 30) mm.
+    b.graphics.push(Graphic {
+        uuid: "outer_rect".into(),
+        layer: LayerId::EDGE_CUTS,
+        geom: GraphicGeom::Simple(Shape::Rect {
+            a: Point::new(-20 * mm, -20 * mm),
+            b: Point::new(40 * mm, 30 * mm),
+        }),
+        width: 100_000,
+        filled: false,
+        net: NetId(0),
+    });
+    // Obround slot cutout: segments (0,0)->(10,0) and (10,10)->(0,10) with
+    // arcs (10,0)-(15,5)-(10,10) and (0,10)-(-5,5)-(0,0) in board Y-down mm.
+    // The first arc is traversed against its CCW SA(270)->EA(90) direction.
+    b.graphics.push(Graphic {
+        uuid: "slot_top".into(),
+        layer: LayerId::EDGE_CUTS,
+        geom: GraphicGeom::Simple(Shape::Segment {
+            a: Point::new(0, 0),
+            b: Point::new(10 * mm, 0),
+        }),
+        width: 100_000,
+        filled: false,
+        net: NetId(0),
+    });
+    b.graphics.push(Graphic {
+        uuid: "slot_right_arc".into(),
+        layer: LayerId::EDGE_CUTS,
+        geom: GraphicGeom::Simple(Shape::Arc {
+            start: Point::new(10 * mm, 0),
+            mid: Point::new(15 * mm, 5 * mm),
+            end: Point::new(10 * mm, 10 * mm),
+        }),
+        width: 100_000,
+        filled: false,
+        net: NetId(0),
+    });
+    b.graphics.push(Graphic {
+        uuid: "slot_bottom".into(),
+        layer: LayerId::EDGE_CUTS,
+        geom: GraphicGeom::Simple(Shape::Segment {
+            a: Point::new(10 * mm, 10 * mm),
+            b: Point::new(0, 10 * mm),
+        }),
+        width: 100_000,
+        filled: false,
+        net: NetId(0),
+    });
+    b.graphics.push(Graphic {
+        uuid: "slot_left_arc".into(),
+        layer: LayerId::EDGE_CUTS,
+        geom: GraphicGeom::Simple(Shape::Arc {
+            start: Point::new(0, 10 * mm),
+            mid: Point::new(-5 * mm, 5 * mm),
+            end: Point::new(0, 0),
+        }),
+        width: 100_000,
+        filled: false,
+        net: NetId(0),
+    });
+
+    let (bytes, _) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+    let doc = read_pcbdoc_bytes(&bytes).unwrap();
+    assert_eq!(doc.regions.len(), 1);
+    assert!(doc.regions[0].is_board_cutout);
+
+    let pts: Vec<(i64, i64)> = doc.regions[0]
+        .outline
+        .iter()
+        .map(|v| (v.x_nm, v.y_nm))
+        .collect();
+    assert_eq!(pts.len(), 34, "expected 2 straight + 2x16 arc vertices");
+
+    // Consecutive vertices must be adjacent (no 10 mm zigzag jump across an arc).
+    for i in 0..pts.len() {
+        let p = pts[i];
+        let q = pts[(i + 1) % pts.len()];
+        let len_nm = ((q.0 - p.0) as f64).hypot((q.1 - p.1) as f64);
+        assert!(
+            len_nm > 100_000.0 && len_nm <= (10 * mm) as f64 + 5_000.0,
+            "unexpected edge length {len_nm} nm at edge {i}: {p:?} -> {q:?}"
+        );
+        // Any edge shorter than 9 mm is an arc step (~0.98 mm); a zigzag would be ~10 mm.
+        if i != 0 && i != 17 {
+            assert!(
+                len_nm < 1_500_000.0,
+                "arc step {i} too long ({len_nm} nm): {p:?} -> {q:?}"
+            );
+        }
+    }
+
+    // Polygon must be simple (no non-adjacent edge intersections).
+    let n = pts.len();
+    for i in 0..n {
+        let a1 = pts[i];
+        let a2 = pts[(i + 1) % n];
+        for j in (i + 2)..n {
+            if i == 0 && j == n - 1 {
+                continue;
+            }
+            let b1 = pts[j];
+            let b2 = pts[(j + 1) % n];
+            assert!(
+                !segments_intersect_strict(a1, a2, b1, b2),
+                "cutout polygon self-intersects at edges {i} and {j}: {a1:?}->{a2:?} vs {b1:?}->{b2:?}"
+            );
+        }
+    }
+}

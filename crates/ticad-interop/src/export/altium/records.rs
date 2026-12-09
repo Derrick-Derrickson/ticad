@@ -1,0 +1,337 @@
+//! Formatting helpers for Altium Designer ASCII `.PcbDoc` records.
+
+use std::fmt::Write;
+use ticad_model::{LayerId, Nm, PadShape, Point};
+
+/// Convert a ticad board coordinate (Y-down) into Altium `(x_nm, y_nm)` (Y-up)
+/// with an optional workspace translation `(dx, dy)` in Altium Y-up space.
+#[inline]
+pub fn from_board_pt_offset(pt: Point, offset: (Nm, Nm)) -> (Nm, Nm) {
+    (
+        pt.x.saturating_add(offset.0),
+        pt.y.saturating_neg().saturating_add(offset.1),
+    )
+}
+
+/// Convert a ticad board coordinate (Y-down) into Altium `(x_nm, y_nm)` (Y-up).
+#[inline]
+pub fn from_board_pt(pt: Point) -> (Nm, Nm) {
+    from_board_pt_offset(pt, (0, 0))
+}
+
+/// Format an integer nanometre length as an Altium `mil` string (`1 mil = 25,400 nm`).
+pub fn nm_to_altium_mil(nm: Nm) -> String {
+    // Round to 0.0001 mil (1 Altium internal unit = 2.54 nm).
+    let num = (nm as i128).saturating_mul(50);
+    let units = if num >= 0 {
+        num.saturating_add(63) / 127
+    } else {
+        num.saturating_sub(63) / 127
+    };
+    if units == 0 {
+        return "0mil".to_owned();
+    }
+    let sign = if units < 0 { "-" } else { "" };
+    let mag = units.unsigned_abs();
+    let whole = mag / 10_000;
+    let frac = mag % 10_000;
+    if frac == 0 {
+        format!("{sign}{whole}mil")
+    } else {
+        let mut frac_str = format!("{frac:04}");
+        while frac_str.ends_with('0') {
+            frac_str.pop();
+        }
+        format!("{sign}{whole}.{frac_str}mil")
+    }
+}
+
+/// Format a boolean in Altium ASCII style (`TRUE` / `FALSE`).
+#[inline]
+pub fn format_altium_bool(v: bool) -> &'static str {
+    if v {
+        "TRUE"
+    } else {
+        "FALSE"
+    }
+}
+
+/// Format an angle in degrees in Altium's Delphi scientific notation
+/// (e.g. ` 0.00000000000000E+0000`, ` 9.00000000000000E+0001`).
+pub fn format_altium_angle(deg: f64) -> String {
+    let v = if !deg.is_finite() { 0.0 } else { deg };
+    let v = if v.abs() < 1e-12 { 0.0 } else { v };
+    if v == 0.0 {
+        return " 0.00000000000000E+0000".to_owned();
+    }
+    let sign = if v < 0.0 { '-' } else { ' ' };
+    let mag = v.abs();
+    let exp = mag.log10().floor() as i32;
+    let mant = mag / 10f64.powi(exp);
+    let exp_sign = if exp < 0 { '-' } else { '+' };
+    format!("{sign}{mant:.14}E{exp_sign}{:04}", exp.unsigned_abs())
+}
+
+/// Sanitize a string value so it cannot break `|`-delimited single-line records.
+pub fn sanitize_altium_value(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            '|' | '\r' | '\n' => ' ',
+            other => other,
+        })
+        .collect()
+}
+
+fn inner_copper_index(layer: LayerId) -> Option<u8> {
+    if layer.0 >= 4 && layer.0 <= 62 && layer.0.is_multiple_of(2) {
+        Some(layer.0 / 2 - 1)
+    } else {
+        None
+    }
+}
+
+/// Map a ticad [`LayerId`] to its canonical Altium ASCII layer name.
+pub fn layer_to_altium_name(layer: LayerId) -> Option<&'static str> {
+    if layer == LayerId::F_CU {
+        return Some("TOP");
+    }
+    if layer == LayerId::B_CU {
+        return Some("BOTTOM");
+    }
+    if let Some(idx) = inner_copper_index(layer) {
+        return Some(match idx {
+            1 => "MID1",
+            2 => "MID2",
+            3 => "MID3",
+            4 => "MID4",
+            5 => "MID5",
+            6 => "MID6",
+            7 => "MID7",
+            8 => "MID8",
+            9 => "MID9",
+            10 => "MID10",
+            11 => "MID11",
+            12 => "MID12",
+            13 => "MID13",
+            14 => "MID14",
+            15 => "MID15",
+            16 => "MID16",
+            17 => "MID17",
+            18 => "MID18",
+            19 => "MID19",
+            20 => "MID20",
+            21 => "MID21",
+            22 => "MID22",
+            23 => "MID23",
+            24 => "MID24",
+            25 => "MID25",
+            26 => "MID26",
+            27 => "MID27",
+            28 => "MID28",
+            29 => "MID29",
+            30 => "MID30",
+            _ => return None,
+        });
+    }
+    if layer == LayerId::F_SILKS {
+        Some("TOPOVERLAY")
+    } else if layer == LayerId::B_SILKS {
+        Some("BOTTOMOVERLAY")
+    } else if layer == LayerId::F_MASK {
+        Some("TOPSOLDER")
+    } else if layer == LayerId::B_MASK {
+        Some("BOTTOMSOLDER")
+    } else if layer == LayerId::F_PASTE {
+        Some("TOPPASTE")
+    } else if layer == LayerId::B_PASTE {
+        Some("BOTTOMPASTE")
+    } else if layer == LayerId::EDGE_CUTS {
+        Some("MECHANICAL1")
+    } else if layer == LayerId::DWGS_USER {
+        Some("MECHANICAL2")
+    } else if layer == LayerId::CMTS_USER {
+        Some("MECHANICAL3")
+    } else if layer == LayerId::ECO1_USER {
+        Some("MECHANICAL4")
+    } else if layer == LayerId::ECO2_USER {
+        Some("MECHANICAL5")
+    } else if layer == LayerId::F_ADHES {
+        Some("MECHANICAL6")
+    } else if layer == LayerId::B_ADHES {
+        Some("MECHANICAL7")
+    } else if layer == LayerId::F_FAB {
+        Some("MECHANICAL13")
+    } else if layer == LayerId::B_FAB {
+        Some("MECHANICAL14")
+    } else if layer == LayerId::F_CRTYD {
+        Some("MECHANICAL15")
+    } else if layer == LayerId::B_CRTYD {
+        Some("MECHANICAL16")
+    } else if layer == LayerId::MARGIN {
+        Some("KEEPOUT")
+    } else if layer.0 >= 37 {
+        Some("MECHANICAL8")
+    } else {
+        None
+    }
+}
+
+/// Map a ticad [`LayerId`] to Altium's V7/V9 32-bit layer ID for stackup records.
+pub fn layer_to_v7_id(layer: LayerId) -> Option<u32> {
+    if layer == LayerId::F_CU {
+        return Some(0x0100_0001);
+    }
+    if layer == LayerId::B_CU {
+        return Some(0x0100_FFFF);
+    }
+    if let Some(idx) = inner_copper_index(layer)
+        && (1..=30).contains(&idx)
+    {
+        return Some(0x0100_0000 + (idx as u32) + 1);
+    }
+    if layer == LayerId::F_SILKS {
+        Some(0x0103_0006)
+    } else if layer == LayerId::B_SILKS {
+        Some(0x0103_0007)
+    } else if layer == LayerId::F_PASTE {
+        Some(0x0103_0008)
+    } else if layer == LayerId::B_PASTE {
+        Some(0x0103_0009)
+    } else if layer == LayerId::F_MASK {
+        Some(0x0103_000A)
+    } else if layer == LayerId::B_MASK {
+        Some(0x0103_000B)
+    } else {
+        None
+    }
+}
+
+/// Map a ticad stack layer name (e.g. `"F.Cu"`) to Altium's display name (e.g. `"Top Layer"`).
+pub fn altium_stack_display_name(name: &str) -> String {
+    match name {
+        "F.Cu" | "TOP" => "Top Layer".to_owned(),
+        "B.Cu" | "BOTTOM" => "Bottom Layer".to_owned(),
+        "F.SilkS" | "F.Silkscreen" | "TOPOVERLAY" => "Top Overlay".to_owned(),
+        "B.SilkS" | "B.Silkscreen" | "BOTTOMOVERLAY" => "Bottom Overlay".to_owned(),
+        "F.Mask" | "TOPSOLDER" => "Top Solder".to_owned(),
+        "B.Mask" | "BOTTOMSOLDER" => "Bottom Solder".to_owned(),
+        "F.Paste" | "TOPPASTE" => "Top Paste".to_owned(),
+        "B.Paste" | "BOTTOMPASTE" => "Bottom Paste".to_owned(),
+        other => {
+            if let Some(rest) = other.strip_prefix("In").and_then(|s| s.strip_suffix(".Cu"))
+                && let Ok(n) = rest.parse::<u8>()
+            {
+                return format!("Mid-Layer {n}");
+            }
+            if let Some(rest) = other.strip_prefix("MID")
+                && let Ok(n) = rest.parse::<u8>()
+            {
+                return format!("Mid-Layer {n}");
+            }
+            other.to_owned()
+        }
+    }
+}
+
+/// Map a ticad [`LayerId`] to Altium's legacy 1-based layer number for `LAYERnNAME` Board records.
+pub fn layer_to_legacy_number(layer: LayerId) -> Option<u8> {
+    if layer == LayerId::F_CU {
+        Some(1)
+    } else if layer == LayerId::B_CU {
+        Some(32)
+    } else if let Some(idx) = inner_copper_index(layer)
+        && (1..=30).contains(&idx)
+    {
+        Some(idx + 1)
+    } else if layer == LayerId::F_SILKS {
+        Some(33)
+    } else if layer == LayerId::B_SILKS {
+        Some(34)
+    } else if layer == LayerId::F_PASTE {
+        Some(35)
+    } else if layer == LayerId::B_PASTE {
+        Some(36)
+    } else if layer == LayerId::F_MASK {
+        Some(37)
+    } else if layer == LayerId::B_MASK {
+        Some(38)
+    } else {
+        None
+    }
+}
+
+/// Generate a deterministic `{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}` GUID from `seed`.
+pub fn deterministic_guid(seed: &str) -> String {
+    let mut h1: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut h2: u64 = 0x8422_2325_cbf2_9ce4;
+    for &b in seed.as_bytes() {
+        h1 ^= b as u64;
+        h1 = h1.wrapping_mul(0x1000_0000_01b3);
+        h2 = h2.wrapping_mul(0x1000_0000_01b3) ^ (b as u64);
+    }
+    let a = (h1 >> 32) as u32;
+    let b = ((h1 >> 16) & 0xffff) as u16;
+    let c = ((h1 & 0x0fff) as u16) | 0x4000;
+    let d = (((h2 >> 48) & 0x3fff) as u16) | 0x8000;
+    let e = h2 & 0xffff_ffff_ffff;
+    format!("{{{a:08X}-{b:04X}-{c:04X}-{d:04X}-{e:012X}}}")
+}
+
+/// Map a ticad [`PadShape`] to an Altium ASCII pad shape string.
+/// Returns `(shape_name, is_approximated)`.
+pub fn pad_shape_to_altium(shape: &PadShape) -> (&'static str, bool) {
+    match shape {
+        PadShape::Circle | PadShape::Oval => ("ROUND", false),
+        PadShape::Rect => ("RECTANGLE", false),
+        PadShape::RoundRect { .. } | PadShape::RoundRectAbs { .. } => ("ROUNDEDRECTANGLE", false),
+        PadShape::ChamferedRect { .. } | PadShape::Trapezoid { .. } | PadShape::Custom { .. } => {
+            ("RECTANGLE", true)
+        }
+    }
+}
+
+/// Builder for a single `|KEY=VALUE|...` Altium ASCII record line.
+pub struct RecordBuilder {
+    buf: String,
+}
+
+impl RecordBuilder {
+    /// Start a new record with `RECORD=<kind>`.
+    pub fn new(kind: &str) -> Self {
+        let mut buf = String::with_capacity(256);
+        let _ = write!(buf, "|RECORD={kind}");
+        Self { buf }
+    }
+
+    /// Append a raw key/value pair.
+    pub fn kv(&mut self, key: &str, val: &str) {
+        let clean = sanitize_altium_value(val);
+        let _ = write!(self.buf, "|{key}={clean}");
+    }
+
+    /// Append a `mil` coordinate key/value pair.
+    pub fn mil(&mut self, key: &str, nm: Nm) {
+        let _ = write!(self.buf, "|{key}={}", nm_to_altium_mil(nm));
+    }
+
+    /// Append a boolean key/value pair (`TRUE`/`FALSE`).
+    pub fn bool(&mut self, key: &str, v: bool) {
+        let _ = write!(self.buf, "|{key}={}", format_altium_bool(v));
+    }
+
+    /// Append an integer key/value pair.
+    pub fn int(&mut self, key: &str, v: impl std::fmt::Display) {
+        let _ = write!(self.buf, "|{key}={v}");
+    }
+
+    /// Append an angle key/value pair in Altium scientific notation.
+    pub fn angle(&mut self, key: &str, deg: f64) {
+        let _ = write!(self.buf, "|{key}={}", format_altium_angle(deg));
+    }
+
+    /// Finish the record line with `\r` (CR only, Altium ASCII format) and append it to `out`.
+    pub fn finish(mut self, out: &mut Vec<u8>) {
+        self.buf.push('\r');
+        out.extend_from_slice(self.buf.as_bytes());
+    }
+}
