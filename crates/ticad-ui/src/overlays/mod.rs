@@ -9,6 +9,7 @@ pub mod cursor;
 pub mod labels;
 pub mod ratsnest;
 pub mod route_hud;
+pub mod sheet;
 pub mod state_marks;
 pub mod tool_preview;
 
@@ -16,6 +17,7 @@ pub use cursor::{CrosshairStyle, CursorProvider, CursorSettings, CursorSettingsH
 pub use labels::{LabelSettings, LabelSettingsHandle, LabelsProvider};
 pub use ratsnest::RatsnestProvider;
 pub use route_hud::RouteHudProvider;
+pub use sheet::SheetProvider;
 pub use state_marks::StateMarksProvider;
 pub use tool_preview::ToolPreviewProvider;
 
@@ -93,6 +95,7 @@ impl OverlayRegistry {
         cursor_settings: CursorSettingsHandle,
     ) -> Self {
         let mut reg = Self::new();
+        reg.register("sheet", Box::new(SheetProvider));
         reg.register("tool_preview", Box::new(ToolPreviewProvider));
         reg.register("route_hud", Box::new(RouteHudProvider));
         reg.register("ratsnest", Box::new(RatsnestProvider::new()));
