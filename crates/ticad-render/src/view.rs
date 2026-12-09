@@ -3,6 +3,7 @@
 
 use crate::aa::Antialiasing;
 use crate::classes::ClassTable;
+use crate::nets::NetTable;
 use crate::scene::SceneLayer;
 use ticad_model::{Board, LayerId};
 
@@ -48,9 +49,7 @@ pub struct View {
     /// Draw order, bottom first, with RGBA colour.
     pub layers: Vec<(SceneLayer, [f32; 4])>,
     pub background: [f32; 3],
-    pub highlight_net: u32,
-    pub highlight_color: [f32; 4],
-    pub dim_others: f32,
+    pub nets: NetTable,
     pub classes: ClassTable,
     pub antialiasing: Antialiasing,
 }
@@ -220,15 +219,19 @@ impl ViewRequest {
                 layers.push((SceneLayer::Board(l), rgba(c, 1.0)));
             }
         }
+        let mut nets = NetTable::new();
+        if let Some(id) = self.highlight_net.filter(|&id| id != 0) {
+            nets.set_highlighted(id, true);
+            nets.set_highlight_color([1.0, 1.0, 1.0, 1.0]);
+            nets.set_dim_intensity(0.4);
+        }
         View {
             center_mm: center,
             size_mm: size,
             px,
             layers,
             background: bg,
-            highlight_net: self.highlight_net.unwrap_or(0),
-            highlight_color: [1.0, 1.0, 1.0, 1.0],
-            dim_others: 0.6,
+            nets,
             classes: ClassTable::default(),
             antialiasing: Antialiasing::default(),
         }

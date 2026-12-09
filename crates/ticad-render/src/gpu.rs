@@ -1,6 +1,7 @@
 //! wgpu renderer: uploads a [`Scene`] once, renders any [`View`] offscreen.
 
 use crate::classes::ClassUniform;
+use crate::nets::GpuNetTable;
 use crate::scene::{Capsule, Scene, SceneLayer};
 use crate::view::{Image, View};
 use std::sync::{Arc, OnceLock};
@@ -20,8 +21,8 @@ pub(crate) struct LayerU {
     pub(crate) color: [f32; 4],
     pub(crate) hl_color: [f32; 4],
     pub(crate) px_mm: f32,
-    pub(crate) hl_net: u32,
-    pub(crate) dim_others: f32,
+    pub(crate) has_highlight: u32,
+    pub(crate) dim_intensity: f32,
     pub(crate) aa_mode: u32,
     pub(crate) classes: [ClassUniform; 16],
 }
@@ -105,6 +106,11 @@ pub struct GpuScene {
 }
 
 impl GpuScene {
+    /// Monotonic generation counter, incremented whenever layers are uploaded or modified.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
     /// An empty GPU scene ready to be populated incrementally.
     pub fn empty() -> Self {
         Self { generation: NEXT_SCENE_GEN.fetch_add(1, Ordering::Relaxed), last_rev: None, layers: Vec::new() }
@@ -347,15 +353,19 @@ impl Gpu {
         let aa_mode = view.antialiasing.shader_mode();
         let mut udata = vec![0u8; (order.len().max(1) as u64 * U_STRIDE) as usize];
         let class_uniforms = view.classes.to_uniforms();
+        let hl_color = view.nets.highlight_color();
+        let has_highlight = u32::from(view.nets.has_highlight());
+        let dim_intensity = view.nets.dim_intensity();
+        let gpu_nets = GpuNetTable::from_table(self, &view.nets);
         for (slot, (_, color)) in order.iter().enumerate() {
             let lu = LayerU {
                 origin,
                 scale,
                 color: *color,
-                hl_color: view.highlight_color,
+                hl_color,
                 px_mm,
-                hl_net: view.highlight_net,
-                dim_others: view.dim_others,
+                has_highlight,
+                dim_intensity,
                 aa_mode,
                 classes: class_uniforms,
             };
@@ -370,14 +380,20 @@ impl Gpu {
         let bg = d.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &self.inner.bgl,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                    buffer: &ubuf,
-                    offset: 0,
-                    size: wgpu::BufferSize::new(std::mem::size_of::<LayerU>() as u64),
-                }),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &ubuf,
+                        offset: 0,
+                        size: wgpu::BufferSize::new(std::mem::size_of::<LayerU>() as u64),
+                    }),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(gpu_nets.view()),
+                },
+            ],
         });
         let cull_params = cull.then(|| (crate::cull::view_bounds_mm(view.center_mm, view.size_mm, px_mm), px_mm));
         let mut stats = crate::cull::DrawStats::default();
@@ -505,12 +521,14 @@ impl Gpu {
         read_texture(self, &t.resolve, t.size.0, t.size.1)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn encode_layer_pass(
         &self,
         enc: &mut wgpu::CommandEncoder,
         scene: &GpuScene,
         layer_idx: usize,
         lu: &LayerU,
+        net_table_view: &wgpu::TextureView,
         msaa: Option<(&wgpu::TextureView, u32)>,
         resolve_view: &wgpu::TextureView,
     ) {
@@ -523,14 +541,20 @@ impl Gpu {
         let bg = d.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &self.inner.bgl,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                    buffer: &ubuf,
-                    offset: 0,
-                    size: wgpu::BufferSize::new(std::mem::size_of::<LayerU>() as u64),
-                }),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &ubuf,
+                        offset: 0,
+                        size: wgpu::BufferSize::new(std::mem::size_of::<LayerU>() as u64),
+                    }),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(net_table_view),
+                },
+            ],
         });
         let (att_view, resolve_target, store, sample_count) = match msaa {
             Some((view, count)) if count > 1 => (view, Some(resolve_view), wgpu::StoreOp::Discard, count),
@@ -784,16 +808,28 @@ impl Pipelines {
         });
         let bgl = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("layer"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: true,
-                    min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<LayerU>() as u64),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: true,
+                        min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<LayerU>() as u64),
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+            ],
         });
         let layout = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: None,

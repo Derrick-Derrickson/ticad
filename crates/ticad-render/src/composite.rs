@@ -3,6 +3,7 @@
 use crate::aa::Antialiasing;
 use crate::classes::ClassTable;
 use crate::gpu::{CompU, Gpu, GpuScene, LayerU, Target, FORMAT};
+use crate::nets::{GpuNetTable, NetTable};
 use crate::scene::SceneLayer;
 use crate::view::{Image, View};
 use std::collections::HashMap;
@@ -80,9 +81,7 @@ struct CachedLayer {
     px: (u32, u32),
     center_mm: (f64, f64),
     size_mm: (f64, f64),
-    highlight_net: u32,
-    highlight_color: [f32; 4],
-    dim_others: f32,
+    nets: NetTable,
     antialiasing: Antialiasing,
     baked_color: Option<[f32; 4]>,
     classes: ClassTable,
@@ -94,6 +93,7 @@ struct CachedLayer {
 pub struct LayerCache {
     entries: HashMap<SceneLayer, CachedLayer>,
     msaa: Option<MsaaScratch>,
+    net_table: Option<GpuNetTable>,
     memory_budget_bytes: usize,
     total_bytes: usize,
     use_clock: u64,
@@ -116,6 +116,7 @@ impl LayerCache {
         Self {
             entries: HashMap::new(),
             msaa: None,
+            net_table: None,
             memory_budget_bytes: memory_budget_bytes.max(4096),
             total_bytes: 0,
             use_clock: 0,
@@ -195,13 +196,19 @@ impl LayerCache {
                 (view.center_mm.1 - cache_size_mm.1 / 2.0) as f32,
             ];
             let scale = [(2.0 / cache_size_mm.0) as f32, (-2.0 / cache_size_mm.1) as f32];
+            let has_net_styles = !view.nets.is_empty();
+            let hl_color = view.nets.highlight_color();
+            let has_highlight = u32::from(view.nets.has_highlight());
+            let dim_intensity = view.nets.dim_intensity();
+            let net_table = self.net_table.get_or_insert_with(|| GpuNetTable::new(gpu));
+            net_table.update(gpu, &view.nets);
 
             for (param, idx) in dirty {
-                // When highlight is off, cache layers in opaque white and tint during compositing
-                // so colour/opacity changes avoid re-rendering geometry. Note: if a layer colour
-                // has alpha < 1, overlapping shapes within that layer will not accumulate alpha
-                // the way the direct render path does.
-                let (color, baked_color) = if view.highlight_net != 0 {
+                // When no net-table styles are active, cache layers in opaque white and tint
+                // during compositing so colour/opacity changes avoid re-rendering geometry. Note:
+                // if a layer colour has alpha < 1, overlapping shapes within that layer will not
+                // accumulate alpha the way the direct render path does.
+                let (color, baked_color) = if has_net_styles {
                     (param.color, Some(param.color))
                 } else {
                     ([1.0, 1.0, 1.0, 1.0], None)
@@ -210,15 +217,15 @@ impl LayerCache {
                     origin,
                     scale,
                     color,
-                    hl_color: view.highlight_color,
+                    hl_color,
                     px_mm,
-                    hl_net: view.highlight_net,
-                    dim_others: view.dim_others,
+                    has_highlight,
+                    dim_intensity,
                     aa_mode,
                     classes: view.classes.to_uniforms(),
                 };
                 let entry = create_cached_layer(gpu, scene.layer_generation(idx), cache_px, view, cache_size_mm, baked_color, clock);
-                gpu.encode_layer_pass(&mut enc, scene, idx, &lu, msaa, &entry.view);
+                gpu.encode_layer_pass(&mut enc, scene, idx, &lu, net_table.view(), msaa, &entry.view);
                 stats.geometry_passes += 1;
                 if let Some(old) = self.entries.insert(param.layer, entry) {
                     self.total_bytes = self.total_bytes.saturating_sub(old.bytes);
@@ -345,9 +352,7 @@ fn create_cached_layer(
         px,
         center_mm: view.center_mm,
         size_mm,
-        highlight_net: view.highlight_net,
-        highlight_color: view.highlight_color,
-        dim_others: view.dim_others,
+        nets: view.nets.clone(),
         antialiasing: view.antialiasing,
         baked_color,
         classes: view.classes.clone(),
@@ -400,18 +405,14 @@ pub(crate) fn plan_cache_region(view: &View, active_layers: usize, budget_bytes:
 }
 
 fn is_entry_valid(entry: &CachedLayer, layer_gen: u64, view: &View, planned_px_mm: f64, color: [f32; 4], classes_present: u32) -> bool {
-    if entry.layer_gen != layer_gen || entry.highlight_net != view.highlight_net || entry.antialiasing != view.antialiasing {
+    if entry.layer_gen != layer_gen || entry.nets != view.nets || entry.antialiasing != view.antialiasing {
         return false;
     }
     let changed_mask = entry.classes.diff_mask(&view.classes);
     if (classes_present & changed_mask) != 0 {
         return false;
     }
-    if view.highlight_net != 0
-        && (entry.highlight_color != view.highlight_color
-            || entry.dim_others != view.dim_others
-            || entry.baked_color != Some(color))
-    {
+    if !view.nets.is_empty() && entry.baked_color != Some(color) {
         return false;
     }
 
@@ -484,9 +485,7 @@ mod tests {
             px: (3840, 2160),
             layers: vec![],
             background: [0.0; 3],
-            highlight_net: 0,
-            highlight_color: [1.0; 4],
-            dim_others: 0.6,
+            nets: NetTable::default(),
             classes: ClassTable::default(),
             antialiasing: Antialiasing::default(),
         };
@@ -505,9 +504,7 @@ mod tests {
             px: (1920, 1080),
             layers: vec![],
             background: [0.0; 3],
-            highlight_net: 0,
-            highlight_color: [1.0; 4],
-            dim_others: 0.6,
+            nets: NetTable::default(),
             classes: ClassTable::default(),
             antialiasing: Antialiasing::default(),
         };

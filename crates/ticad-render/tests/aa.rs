@@ -38,9 +38,7 @@ fn test_view(aa: Antialiasing) -> View {
         px: (100, 100),
         layers: vec![(SceneLayer::Board(LayerId::F_CU), [1.0, 1.0, 1.0, 1.0])],
         background: [0.0, 0.0, 0.0],
-        highlight_net: 0,
-        highlight_color: [1.0, 1.0, 1.0, 1.0],
-        dim_others: 0.6,
+        nets: Default::default(),
         antialiasing: aa,
         classes: Default::default(),
     }
