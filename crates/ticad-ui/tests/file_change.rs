@@ -353,3 +353,76 @@ fn dismissing_file_change_bar_still_guards_save() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn open_second_board_and_save_does_not_show_overwrite_warning() {
+    let dir = temp_board_dir("open-second-save");
+    let pcb_a = create_saved_board(&dir, "board_a.kicad_pcb");
+    let pcb_b = dir.join("board_b.kicad_pcb");
+    {
+        let mut engine_b = ticad_dsl::front_end_engine();
+        engine_b.new_board(&pcb_b, 2, &[], None).unwrap();
+        let handle_b = ticad_engine::handle::EngineHandle::spawn(engine_b);
+        let r = ticad_dsl::exec_line(&mut &handle_b, "outline 0,0 30,30").unwrap();
+        assert!(!r.reply.is_error, "board_b outline failed: {}", r.reply.text);
+        let save_r = handle_b.invoke_wait("board.save", Params::default());
+        assert!(!save_r.is_error, "board_b save failed: {}", save_r.text);
+    }
+
+    let mut shell = HeadlessShell::new_with_live(
+        Some(pcb_a.clone()),
+        [1280, 720],
+        Live {
+            watch: true,
+            ..Default::default()
+        },
+    )
+    .expect("headless shell starts");
+    shell.render_initial();
+    let mut t_ms = 100u64;
+
+    // Edit and save board A so last_saved_hash is populated for board A.
+    let r = ticad_dsl::exec_line(&mut &shell.shell.state.handle, "outline 0,0 15,15").unwrap();
+    assert!(!r.reply.is_error, "board_a outline failed: {}", r.reply.text);
+    shell.shell.state.send_command("board.save", Params::default());
+    pump_for(&mut shell, Duration::from_millis(500), &mut t_ms);
+
+    // Open board B via board.open.
+    shell.shell.state.send_command(
+        "board.open",
+        Params::new().text("path", &pcb_b.to_string_lossy()),
+    );
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        pump_for(&mut shell, Duration::from_millis(50), &mut t_ms);
+        if shell.shell.state.board_path.as_deref() == Some(pcb_b.as_path()) {
+            break;
+        }
+    }
+    assert_eq!(
+        shell.shell.state.board_path.as_deref(),
+        Some(pcb_b.as_path()),
+        "board_b should be the active board after board.open"
+    );
+
+    // Edit and save board B: must not trigger a false Overwrite warning.
+    let r2 = ticad_dsl::exec_line(&mut &shell.shell.state.handle, "outline 0,0 45,45").unwrap();
+    assert!(!r2.reply.is_error, "board_b edit failed: {}", r2.reply.text);
+    shell.shell.state.send_command("board.save", Params::default());
+    pump_for(&mut shell, Duration::from_millis(700), &mut t_ms);
+
+    let texts = shell.visible_strings().join("\n");
+    assert!(
+        shell.shell.state.messages.is_empty(),
+        "saving second board must not trigger overwrite/change warning, messages: {:?}, texts: {texts}",
+        shell.shell.state.messages.messages()
+    );
+    assert!(!texts.contains("Overwrite"), "false Overwrite warning appeared: {texts}");
+    let disk_b = wait_until_disk_contains(&pcb_b, "45", Duration::from_secs(2));
+    assert!(
+        disk_b.contains("45"),
+        "board_b should have been saved to disk: {disk_b}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

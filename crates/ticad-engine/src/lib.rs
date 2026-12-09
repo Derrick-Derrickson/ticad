@@ -261,7 +261,7 @@ pub struct Engine {
     zone_task_wrap: Option<DrcTaskWrap>,
     /// Optional hook called after each zone finishes in `ZoneStage` (used in tests).
     zone_stage_hook: pipeline::zones::ZoneHookSlot,
-    /// SHA-256 hash of the board bytes last written by [`Engine::save`] (or reverted to).
+    /// SHA-256 hash of the board bytes last opened, written by [`Engine::save`], or reverted to.
     last_saved_hash: Option<[u8; 32]>,
 }
 
@@ -615,6 +615,7 @@ impl Engine {
             }
         }
         self.install(s)?;
+        self.last_saved_hash = Some(hash);
         // Snapshot existing violations (skipped on very large boards, where it is slow).
         let ix = self.item_index()?;
         if ix.copper().items.len() <= 20_000 {
@@ -665,7 +666,7 @@ impl Engine {
         Ok(if notes.is_empty() { info } else { format!("{}\n{info}", notes.join("\n")) })
     }
 
-    /// SHA-256 hash of the board bytes last written by [`Engine::save`] (or reverted to).
+    /// SHA-256 hash of the board bytes last opened, written by [`Engine::save`], or reverted to.
     pub fn last_saved_hash(&self) -> Option<[u8; 32]> {
         self.last_saved_hash
     }
