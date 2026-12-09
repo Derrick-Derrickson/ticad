@@ -640,7 +640,8 @@ pass, and the end-to-end scenarios in the Gate section pass.
   crates/ticad-interop/src/export/altium/mod.rs, writer.rs, records.rs (new);
   crates/ticad-interop/tests/export_altium.rs (new)
 - Do: Write the board as an Altium ASCII PcbDoc, following the files Altium Designer 20 itself
-  writes (samples in corpus/import/altium/, `*.ascii.PcbDoc`): the record order, the property names
+  writes (samples in corpus/import/altium/<board>/, `*.altium-ascii.PcbDoc`; Altium's own object
+  counts for them in `altium-check-*.json`, see PROVENANCE.md): the record order, the property names
   and their formats (units as Altium writes them, booleans, layer names, indices linking primitives
   to nets and components). Records: board (outline, origin, layer stack with copper, dielectric,
   mask, paste, silk and mechanical layers), nets, components (designator, footprint pattern,
