@@ -375,3 +375,7 @@ snap-target-grid = [Ɠřīƌ ·]
 snap-target-hotspot = [Ħǿŧşƥǿŧ ·]
 snap-target-align = [Ȧŀīɠƞ ·]
 snap-target-guide = [Ɠŭīƌḗ ·]
+
+## Back-drill overlay
+backdrill-label-top = [Ŧǿƥ ƁƊ: { $depth } (şŧŭƀ { $stub }) ·]
+backdrill-label-bottom = [Ɓǿŧŧǿm ƁƊ: { $depth } (şŧŭƀ { $stub }) ·]

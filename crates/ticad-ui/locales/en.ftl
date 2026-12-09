@@ -373,3 +373,7 @@ snap-target-grid = Grid
 snap-target-hotspot = Hotspot
 snap-target-align = Align
 snap-target-guide = Guide
+
+## Back-drill overlay
+backdrill-label-top = Top BD: { $depth } (stub { $stub })
+backdrill-label-bottom = Bottom BD: { $depth } (stub { $stub })
