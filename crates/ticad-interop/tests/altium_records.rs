@@ -1,0 +1,837 @@
+//! Integration tests for the Altium PcbDoc binary and ASCII reader (T4.082).
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use ticad_interop::import::altium::records::{get_prop, AltiumPropertyRecord, AltiumRegion};
+use ticad_interop::import::altium::{read_pcbdoc_bytes, AltiumBoardDoc, AltiumError};
+
+fn corpus_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/import/altium")
+}
+
+fn load_check_json(board_dir: &Path, filename: &str) -> BTreeMap<String, String> {
+    let text =
+        std::fs::read_to_string(board_dir.join(filename)).expect("read altium-check json");
+    serde_json::from_str(&text).expect("parse altium-check json")
+}
+
+fn check_count(map: &BTreeMap<String, String>, key: &str) -> usize {
+    map.get(key)
+        .unwrap_or_else(|| panic!("missing key {key} in altium-check json"))
+        .parse()
+        .unwrap_or_else(|e| panic!("invalid integer for {key}: {e}"))
+}
+
+const BOARDS: &[&str] = &["openrex", "issue24847", "issue13750", "edp_adapter"];
+
+fn split_plane_count(polygons: &[AltiumPropertyRecord]) -> usize {
+    polygons
+        .iter()
+        .filter(|p| {
+            p.get("POLYGONTYPE")
+                .is_some_and(|t| t.eq_ignore_ascii_case("Split Plane"))
+        })
+        .count()
+}
+
+fn non_split_polygon_count(polygons: &[AltiumPropertyRecord]) -> usize {
+    polygons.len() - split_plane_count(polygons)
+}
+
+fn angles_match_deg(a: f64, b: f64) -> bool {
+    let d = (a - b).rem_euclid(360.0);
+    d < 1e-6 || (360.0 - d) < 1e-6
+}
+
+#[test]
+fn altium_reader_decodes_all_streams_of_sample_boards() {
+    let base = corpus_dir();
+    for &board in BOARDS {
+        let dir = base.join(board);
+        let bin_path = dir.join(format!("{board}.PcbDoc"));
+        let bytes = std::fs::read(&bin_path).expect("read binary PcbDoc");
+        let doc = read_pcbdoc_bytes(&bytes).unwrap_or_else(|e| {
+            panic!("failed to decode binary {board}: {e}");
+        });
+
+        let expected = load_check_json(&dir, "altium-check-binary.json");
+
+        assert_eq!(doc.arcs.len(), check_count(&expected, "count.arcs"), "{board} arcs");
+        assert_eq!(doc.pads.len(), check_count(&expected, "count.pads"), "{board} pads");
+        assert_eq!(doc.vias.len(), check_count(&expected, "count.vias"), "{board} vias");
+
+        // issue13750 has 4 Tracks6 + 16 embedded tracks (8 per dimension) and 0 Texts6 + 2
+        // embedded texts (1 per dimension) inside its 2 Dimensions6 records.
+        let dim_count = check_count(&expected, "count.dimensions");
+        assert_eq!(doc.dimensions.len(), dim_count, "{board} dimensions");
+        if board != "issue13750" {
+            assert_eq!(doc.tracks.len(), check_count(&expected, "count.tracks"), "{board} tracks");
+            assert_eq!(doc.texts.len(), check_count(&expected, "count.texts"), "{board} texts");
+        } else {
+            assert_eq!(
+                doc.tracks.len() + dim_count * 8,
+                check_count(&expected, "count.tracks"),
+                "{board} tracks + dimension tracks"
+            );
+            assert_eq!(
+                doc.texts.len() + dim_count,
+                check_count(&expected, "count.texts"),
+                "{board} texts + dimension texts"
+            );
+        }
+        assert_eq!(doc.fills.len(), check_count(&expected, "count.fills"), "{board} fills");
+
+        // openrex is a reduced QA fixture with 1 orphaned Component and 2 orphaned ComponentBodies6
+        // records that Altium's own object counter omits when components are stripped.
+        if board != "openrex" {
+            assert_eq!(
+                doc.component_bodies.len(),
+                check_count(&expected, "count.bodies"),
+                "{board} component_bodies"
+            );
+            assert_eq!(
+                doc.components.len(),
+                check_count(&expected, "count.components"),
+                "{board} components"
+            );
+        } else {
+            assert_eq!(check_count(&expected, "count.bodies"), 0, "openrex check bodies");
+            assert_eq!(check_count(&expected, "count.components"), 0, "openrex check components");
+        }
+
+        assert_eq!(doc.nets.len(), check_count(&expected, "count.nets"), "{board} nets");
+
+        // Polygons6 contains both Polygon and Split Plane records; Altium's count.polygons counts
+        // non-split-plane polygons, while Split Planes are counted in count.regions.
+        assert_eq!(
+            non_split_polygon_count(&doc.polygons),
+            check_count(&expected, "count.polygons"),
+            "{board} polygons"
+        );
+
+        // Regions6 and ShapeBasedRegions6 are parallel representations of the same copper regions
+        // and must not be double-counted. Altium's count.regions = Regions6 + BoardRegions + Split Planes.
+        assert_eq!(
+            doc.regions.len(),
+            doc.shape_based_regions.len(),
+            "{board} Regions6 vs ShapeBasedRegions6 must match 1:1"
+        );
+        let unique_regions =
+            doc.regions.len() + doc.board_regions.len() + split_plane_count(&doc.polygons);
+        if board == "openrex" {
+            // Stripped QA fixture has no BoardRegions stream; Altium synthesizes 1 on open.
+            assert_eq!(unique_regions + 1, check_count(&expected, "count.regions"), "{board} regions");
+        } else {
+            assert_eq!(unique_regions, check_count(&expected, "count.regions"), "{board} regions");
+        }
+
+        // Classes6 omits Altium's synthesized built-in class(es): openrex has 0 stored classes
+        // and Altium synthesizes 15 built-in classes on open; other boards omit 1 built-in class.
+        let expected_classes = check_count(&expected, "count.classes");
+        if board == "openrex" {
+            assert_eq!(doc.classes.len() + 15, expected_classes, "{board} classes");
+        } else {
+            assert_eq!(doc.classes.len() + 1, expected_classes, "{board} classes");
+        }
+
+        // edp_adapter.PcbDoc has 1 fewer rule in Rules6 than Altium's count.rules (Altium adds
+        // 1 default rule on open).
+        let expected_rules = check_count(&expected, "count.rules");
+        if board == "edp_adapter" {
+            assert_eq!(doc.rules.len() + 1, expected_rules, "{board} rules");
+        } else if board != "openrex" {
+            assert_eq!(doc.rules.len(), expected_rules, "{board} rules");
+        }
+
+        assert_eq!(
+            doc.violations.len(),
+            check_count(&expected, "count.violations"),
+            "{board} violations"
+        );
+        assert!(
+            doc.unknown_records.is_empty(),
+            "{board} had unexpected unknown records: {:?}",
+            doc.unknown_records
+        );
+        assert!(!doc.board.is_empty(), "{board} should have Board6 records");
+
+        // Binary primitive streams must preserve raw record properties (zero dropped bytes).
+        for (i, t) in doc.tracks.iter().enumerate() {
+            assert!(!t.properties.is_empty(), "{board} track[{i}] missing properties");
+            assert!(
+                get_prop(&t.properties, "RAW_BINARY_RECORD").is_some(),
+                "{board} track[{i}] missing RAW_BINARY_RECORD"
+            );
+        }
+        for (i, p) in doc.pads.iter().enumerate() {
+            assert!(!p.properties.is_empty(), "{board} pad[{i}] missing properties");
+            assert!(
+                get_prop(&p.properties, "RAW_BINARY_RECORD").is_some(),
+                "{board} pad[{i}] missing RAW_BINARY_RECORD"
+            );
+        }
+        for (i, a) in doc.arcs.iter().enumerate() {
+            assert!(
+                get_prop(&a.properties, "RAW_BINARY_RECORD").is_some(),
+                "{board} arc[{i}] missing RAW_BINARY_RECORD"
+            );
+        }
+        for (i, v) in doc.vias.iter().enumerate() {
+            assert!(
+                get_prop(&v.properties, "RAW_BINARY_RECORD").is_some(),
+                "{board} via[{i}] missing RAW_BINARY_RECORD"
+            );
+        }
+        for (i, f) in doc.fills.iter().enumerate() {
+            assert!(
+                get_prop(&f.properties, "RAW_BINARY_RECORD").is_some(),
+                "{board} fill[{i}] missing RAW_BINARY_RECORD"
+            );
+        }
+        for (i, txt) in doc.texts.iter().enumerate() {
+            assert!(
+                get_prop(&txt.properties, "RAW_BINARY_RECORD").is_some(),
+                "{board} text[{i}] missing RAW_BINARY_RECORD"
+            );
+        }
+        for (i, r) in doc.regions.iter().enumerate() {
+            assert!(
+                get_prop(&r.properties, "RAW_BINARY_RECORD").is_some(),
+                "{board} region[{i}] missing RAW_BINARY_RECORD"
+            );
+        }
+        for (i, r) in doc.shape_based_regions.iter().enumerate() {
+            assert!(
+                get_prop(&r.properties, "RAW_BINARY_RECORD").is_some(),
+                "{board} shape_based_region[{i}] missing RAW_BINARY_RECORD"
+            );
+        }
+        for (i, r) in doc.board_regions.iter().enumerate() {
+            assert!(
+                get_prop(&r.properties, "RAW_BINARY_RECORD").is_some(),
+                "{board} board_region[{i}] missing RAW_BINARY_RECORD"
+            );
+        }
+    }
+}
+
+fn sort_key_for_props(rec: &AltiumPropertyRecord) -> (String, String, String, String, String, String) {
+    (
+        rec.get("NAME").unwrap_or("").to_owned(),
+        rec.get("RULEKIND").unwrap_or("").to_owned(),
+        rec.get("SOURCEUNIQUEID").unwrap_or("").to_owned(),
+        rec.get("LAYER").unwrap_or("").to_owned(),
+        rec.get("POLYGONTYPE").unwrap_or("").to_owned(),
+        rec.get("NET").unwrap_or("").to_owned(),
+    )
+}
+
+/// Keys that Altium itself adds on ASCII save across property-text streams.
+const ASCII_SAVE_ADDED_KEYS: &[&str] = &["ID", "INDEXFORSAVE", "JUMPERSVISIBLE", "RECORD", "UNIQUEID"];
+
+/// Keys that Altium drops or rewrites when saving Polygons6 to ASCII.
+const POLYGON_EXCLUDED_KEYS: &[&str] = &[
+    "ID",
+    "INDEXFORSAVE",
+    "KEEPOUT",
+    "OBEYPOLYGONCUTOUT",
+    "OPTIMALVOIDROTATION",
+    "RECORD",
+    "RESTORELAYER",
+];
+
+/// Keys that Altium drops or adds when saving Components6 to ASCII.
+const COMPONENT_EXCLUDED_KEYS: &[&str] = &[
+    "FLIPPED",
+    "FLIPPINGCHANGED",
+    "ID",
+    "INDEXFORSAVE",
+    "JUMPERSVISIBLE",
+    "KEEPOUT",
+    "RECORD",
+    "UNICODE",
+    "UNICODE__FOOTPRINTDESCRIPTION",
+    "UNICODE__SOURCEDESCRIPTION",
+    "UNIQUEID",
+];
+
+/// Returns true if `key` (already uppercased) is a Rules6 property that Altium
+/// adds, drops, or rewrites when converting binary rules to ASCII format.
+fn is_rule_excluded_key(key: &str) -> bool {
+    const EXACT: &[&str] = &[
+        "AIRGAPWIDTH",
+        "ALLOWSIDEBOTTOM",
+        "ALLOWSIDETOP",
+        "ALLOWSTACKEDMICROVIAS",
+        "AMPLITUDE",
+        "BGADIR",
+        "BGAVIAMODE",
+        "CHECKDIFFPAIRVSDIFFPAIR",
+        "CHECKNETSINDIFFPAIR",
+        "CHECKOTHERS",
+        "CHECKXSIGNALS",
+        "CLEARANCETOEXPOSEDCOPPER",
+        "COMMENT",
+        "COMMENTLENGTH",
+        "DEFINEDBYLOGICALDOCUMENT",
+        "ENABLED",
+        "FANOUTDIRECTION",
+        "FANOUTSTYLE",
+        "FAVIMP",
+        "FORMATCOPY",
+        "GAP",
+        "GENERICCLEARANCE",
+        "GRIDTOLERANCE",
+        "IGNOREPADTOPADCLEARANCEINFOOTPRINT",
+        "INDEXFORSAVE",
+        "ISTENTINGTOP",
+        "KEEPOUT",
+        "LAYER",
+        "LOCKCOMPONENTS",
+        "MAXHEIGHT",
+        "MAXHOLESIZE",
+        "MAXIMP",
+        "MAXLIMIT",
+        "MAXSIZE",
+        "MAXUNCOUPLEDLENGTH",
+        "MINHEIGHT",
+        "MINHOLESIZE",
+        "MINIMP",
+        "MINLIMIT",
+        "MINSILKSCREENTOMASKGAP",
+        "MINSIZE",
+        "MINSOLDERMASKWIDTH",
+        "MOSTFREQGAP",
+        "NETANTENNAETOLERANCE",
+        "OBJECTCLEARANCES",
+        "PREFEREDHOLESIZE",
+        "PREFEREDSIZE",
+        "PREFHEIGHT",
+        "PRIORITY",
+        "RECORD",
+        "ROUTINGPRIORITY",
+        "SCOPE1COUNT",
+        "SCOPE1EXPRESSION",
+        "SCOPE2COUNT",
+        "SCOPE2EXPRESSION",
+        "SHOWDISTANCES",
+        "SILKTOSILKCLEARANCE",
+        "STYLE",
+        "TESTPOINTGRID",
+        "TESTPOINTUNDERCOMPONENT",
+        "UNIONINDEX",
+        "UNIQUEID",
+        "USEGRID",
+        "VERTICALGAP",
+        "VIAGRID",
+    ];
+    if EXACT.contains(&key) {
+        return true;
+    }
+    // Binary rules store `SCOPE1EXPRESSION` / `SCOPE2EXPRESSION`; ASCII splits them into `SCOPE{1,2}_*`.
+    if key.starts_with("SCOPE1_") || key.starts_with("SCOPE2_") {
+        return true;
+    }
+    // Binary rules store `*_V5` and `*LAYER*_MINWIDTH/MAXWIDTH/PREFWIDTH/MINGAP/MAXGAP/PREFGAP`;
+    // ASCII stores bare layer names.
+    if key.ends_with("_V5")
+        || key.ends_with("_MINWIDTH")
+        || key.ends_with("_MAXWIDTH")
+        || key.ends_with("_PREFWIDTH")
+        || key.ends_with("_MINGAP")
+        || key.ends_with("_MAXGAP")
+        || key.ends_with("_PREFGAP")
+        || matches!(key, "TOP LAYER" | "BOTTOM LAYER")
+        || key.starts_with("MID LAYER ")
+    {
+        return true;
+    }
+    // Binary rules store `VIATEMPLATEGUID#*` / `VIATEMPLATENAME#*`.
+    if key.starts_with("VIATEMPLATEGUID#") || key.starts_with("VIATEMPLATENAME#") {
+        return true;
+    }
+    // Binary RoomDefinition rules store polygon vertices (`VX0`, `VY0`, `CX0`, `CY0`, `R0`, `SA0`, `EA0`, `KIND0`, ...);
+    // ASCII stores bounding box (`REGION_X1`, `REGION_X2`, `REGION_Y1`, `REGION_Y2`).
+    if matches!(
+        key,
+        "REGION_X1" | "REGION_X2" | "REGION_Y1" | "REGION_Y2"
+    ) {
+        return true;
+    }
+    for prefix in ["CX", "CY", "EA", "KIND", "R", "SA", "VX", "VY"] {
+        if let Some(rest) = key.strip_prefix(prefix)
+            && !rest.is_empty()
+            && rest.bytes().all(|b| b.is_ascii_digit())
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn assert_record_props_equal(
+    b: &AltiumPropertyRecord,
+    a: &AltiumPropertyRecord,
+    board: &str,
+    kind: &str,
+    idx: usize,
+    is_excluded: impl Fn(&str) -> bool,
+) {
+    let b_map: std::collections::BTreeMap<String, &str> = b
+        .properties
+        .iter()
+        .map(|(k, v)| (k.to_ascii_uppercase(), v.as_str()))
+        .collect();
+    let a_map: std::collections::BTreeMap<String, &str> = a
+        .properties
+        .iter()
+        .map(|(k, v)| (k.to_ascii_uppercase(), v.as_str()))
+        .collect();
+
+    for (k, &bv) in &b_map {
+        if is_excluded(k) {
+            continue;
+        }
+        let Some(&av) = a_map.get(k) else {
+            panic!("{board} {kind}[{idx}] key {k} present in binary but missing in ASCII");
+        };
+        assert_eq!(bv, av, "{board} {kind}[{idx}] key {k}");
+    }
+    for k in a_map.keys() {
+        if is_excluded(k) {
+            continue;
+        }
+        assert!(
+            b_map.contains_key(k),
+            "{board} {kind}[{idx}] key {k} present in ASCII but missing in binary"
+        );
+    }
+}
+
+fn assert_shared_props_equal(
+    bin_recs: &[AltiumPropertyRecord],
+    asc_recs: &[AltiumPropertyRecord],
+    board: &str,
+    kind: &str,
+    is_excluded: impl Fn(&str) -> bool,
+) {
+    assert_eq!(bin_recs.len(), asc_recs.len(), "{board} {kind} len");
+    let mut bin_sorted: Vec<&AltiumPropertyRecord> = bin_recs.iter().collect();
+    let mut asc_sorted: Vec<&AltiumPropertyRecord> = asc_recs.iter().collect();
+    bin_sorted.sort_by_key(|r| sort_key_for_props(r));
+    asc_sorted.sort_by_key(|r| sort_key_for_props(r));
+    for (i, (b, a)) in bin_sorted.iter().zip(&asc_sorted).enumerate() {
+        assert_record_props_equal(b, a, board, kind, i, &is_excluded);
+    }
+}
+
+fn find_matching_bin_region<'a>(
+    asc_r: &AltiumRegion,
+    bin_doc: &'a AltiumBoardDoc,
+) -> Option<&'a AltiumRegion> {
+    let is_board_region = get_prop(&asc_r.properties, "OBJECTKIND")
+        .is_some_and(|k| k.eq_ignore_ascii_case("BoardRegion"));
+    if is_board_region {
+        return bin_doc.board_regions.iter().find(|br| {
+            br.common.layer == asc_r.common.layer
+                && br.subpoly_index == asc_r.subpoly_index
+                && br.is_board_cutout == asc_r.is_board_cutout
+                && br.is_keepout == asc_r.is_keepout
+                && br.name == asc_r.name
+        });
+    }
+    let candidates = bin_doc
+        .shape_based_regions
+        .iter()
+        .chain(bin_doc.regions.iter());
+    candidates.into_iter().find(|br| {
+        br.common.layer == asc_r.common.layer
+            && br.subpoly_index == asc_r.subpoly_index
+            && br.is_board_cutout == asc_r.is_board_cutout
+            && br.is_keepout == asc_r.is_keepout
+            && br.outline == asc_r.outline
+    })
+}
+
+#[test]
+fn altium_binary_and_ascii_forms_decode_alike() {
+    let base = corpus_dir();
+    for &board in BOARDS {
+        let dir = base.join(board);
+        let bin_bytes = std::fs::read(dir.join(format!("{board}.PcbDoc"))).expect("read binary");
+        let asc_bytes =
+            std::fs::read(dir.join(format!("{board}.altium-ascii.PcbDoc"))).expect("read ascii");
+
+        let bin_doc: AltiumBoardDoc = read_pcbdoc_bytes(&bin_bytes).expect("decode binary");
+        let asc_doc: AltiumBoardDoc = read_pcbdoc_bytes(&asc_bytes).expect("decode ascii");
+
+        // Known PROVENANCE.md difference: violations stored in binary are not saved in ASCII.
+        assert!(
+            asc_doc.violations.is_empty(),
+            "{board} ASCII should not contain saved violations"
+        );
+
+        // Arcs (exact field-for-field equality).
+        assert_eq!(bin_doc.arcs.len(), asc_doc.arcs.len(), "{board} arcs len");
+        for (i, (b, a)) in bin_doc.arcs.iter().zip(&asc_doc.arcs).enumerate() {
+            assert_eq!(b.common, a.common, "{board} arc[{i}] common");
+            assert_eq!(b.center_x_nm, a.center_x_nm, "{board} arc[{i}] center_x");
+            assert_eq!(b.center_y_nm, a.center_y_nm, "{board} arc[{i}] center_y");
+            assert_eq!(b.radius_nm, a.radius_nm, "{board} arc[{i}] radius");
+            assert!((b.start_angle_deg - a.start_angle_deg).abs() < 1e-6, "{board} arc[{i}] start_angle");
+            assert!((b.end_angle_deg - a.end_angle_deg).abs() < 1e-6, "{board} arc[{i}] end_angle");
+            assert_eq!(b.width_nm, a.width_nm, "{board} arc[{i}] width");
+            assert_eq!(b.subpoly_index, a.subpoly_index, "{board} arc[{i}] subpoly_index");
+        }
+
+        // Tracks (exact field-for-field equality).
+        assert_eq!(bin_doc.tracks.len(), asc_doc.tracks.len(), "{board} tracks len");
+        for (i, (b, a)) in bin_doc.tracks.iter().zip(&asc_doc.tracks).enumerate() {
+            assert_eq!(b.common, a.common, "{board} track[{i}] common");
+            assert_eq!(b.x1_nm, a.x1_nm, "{board} track[{i}] x1");
+            assert_eq!(b.y1_nm, a.y1_nm, "{board} track[{i}] y1");
+            assert_eq!(b.x2_nm, a.x2_nm, "{board} track[{i}] x2");
+            assert_eq!(b.y2_nm, a.y2_nm, "{board} track[{i}] y2");
+            assert_eq!(b.width_nm, a.width_nm, "{board} track[{i}] width");
+            assert_eq!(b.subpoly_index, a.subpoly_index, "{board} track[{i}] subpoly_index");
+        }
+
+        // Pads (exact field-for-field equality including shapes, sizes, layers, flags, plated).
+        assert_eq!(bin_doc.pads.len(), asc_doc.pads.len(), "{board} pads len");
+        for (i, (b, a)) in bin_doc.pads.iter().zip(&asc_doc.pads).enumerate() {
+            assert_eq!(b.common, a.common, "{board} pad[{i}] common");
+            assert_eq!(b.name, a.name, "{board} pad[{i}] name");
+            assert_eq!(b.x_nm, a.x_nm, "{board} pad[{i}] x");
+            assert_eq!(b.y_nm, a.y_nm, "{board} pad[{i}] y");
+            assert_eq!(b.x_size_top_nm, a.x_size_top_nm, "{board} pad[{i}] x_size_top");
+            assert_eq!(b.y_size_top_nm, a.y_size_top_nm, "{board} pad[{i}] y_size_top");
+            assert_eq!(b.x_size_mid_nm, a.x_size_mid_nm, "{board} pad[{i}] x_size_mid");
+            assert_eq!(b.y_size_mid_nm, a.y_size_mid_nm, "{board} pad[{i}] y_size_mid");
+            assert_eq!(b.x_size_bot_nm, a.x_size_bot_nm, "{board} pad[{i}] x_size_bot");
+            assert_eq!(b.y_size_bot_nm, a.y_size_bot_nm, "{board} pad[{i}] y_size_bot");
+            assert_eq!(b.hole_size_nm, a.hole_size_nm, "{board} pad[{i}] hole_size");
+            assert_eq!(b.shape_top, a.shape_top, "{board} pad[{i}] shape_top");
+            assert_eq!(b.shape_mid, a.shape_mid, "{board} pad[{i}] shape_mid");
+            assert_eq!(b.shape_bot, a.shape_bot, "{board} pad[{i}] shape_bot");
+            assert!((b.rotation_deg - a.rotation_deg).abs() < 1e-6, "{board} pad[{i}] rotation");
+            assert_eq!(b.plated, a.plated, "{board} pad[{i}] plated");
+        }
+
+        // Vias (exact field-for-field equality).
+        assert_eq!(bin_doc.vias.len(), asc_doc.vias.len(), "{board} vias len");
+        for (i, (b, a)) in bin_doc.vias.iter().zip(&asc_doc.vias).enumerate() {
+            assert_eq!(b.common, a.common, "{board} via[{i}] common");
+            assert_eq!(b.x_nm, a.x_nm, "{board} via[{i}] x");
+            assert_eq!(b.y_nm, a.y_nm, "{board} via[{i}] y");
+            assert_eq!(b.diameter_nm, a.diameter_nm, "{board} via[{i}] diameter");
+            assert_eq!(b.hole_size_nm, a.hole_size_nm, "{board} via[{i}] hole_size");
+            assert_eq!(b.start_layer, a.start_layer, "{board} via[{i}] start_layer");
+            assert_eq!(b.end_layer, a.end_layer, "{board} via[{i}] end_layer");
+        }
+
+        // Fills (Altium adjusts rotated Fill corner coordinates by up to ~10 nm on ASCII save).
+        assert_eq!(bin_doc.fills.len(), asc_doc.fills.len(), "{board} fills len");
+        for (i, (b, a)) in bin_doc.fills.iter().zip(&asc_doc.fills).enumerate() {
+            assert_eq!(b.common, a.common, "{board} fill[{i}] common");
+            assert!((b.x1_nm - a.x1_nm).abs() <= 15, "{board} fill[{i}] x1: {} vs {}", b.x1_nm, a.x1_nm);
+            assert!((b.y1_nm - a.y1_nm).abs() <= 15, "{board} fill[{i}] y1: {} vs {}", b.y1_nm, a.y1_nm);
+            assert!((b.x2_nm - a.x2_nm).abs() <= 15, "{board} fill[{i}] x2: {} vs {}", b.x2_nm, a.x2_nm);
+            assert!((b.y2_nm - a.y2_nm).abs() <= 15, "{board} fill[{i}] y2: {} vs {}", b.y2_nm, a.y2_nm);
+            assert!((b.rotation_deg - a.rotation_deg).abs() < 1e-6, "{board} fill[{i}] rotation");
+        }
+
+        // Texts (sorted because binary Texts6 and ASCII Text order can differ).
+        let mut bin_texts: Vec<_> = bin_doc.texts.iter().collect();
+        let mut asc_texts: Vec<_> = asc_doc.texts.iter().collect();
+        bin_texts.sort_by(|a, b| {
+            (&a.text, a.x_nm, a.y_nm, &a.common.layer).cmp(&(&b.text, b.x_nm, b.y_nm, &b.common.layer))
+        });
+        asc_texts.sort_by(|a, b| {
+            (&a.text, a.x_nm, a.y_nm, &a.common.layer).cmp(&(&b.text, b.x_nm, b.y_nm, &b.common.layer))
+        });
+        assert_eq!(bin_texts.len(), asc_texts.len(), "{board} texts len");
+        for (i, (b, a)) in bin_texts.iter().zip(&asc_texts).enumerate() {
+            assert_eq!(b.common, a.common, "{board} text[{i}] common");
+            assert_eq!(b.text, a.text, "{board} text[{i}] text");
+            assert_eq!(b.x_nm, a.x_nm, "{board} text[{i}] x");
+            assert_eq!(b.y_nm, a.y_nm, "{board} text[{i}] y");
+            assert_eq!(b.height_nm, a.height_nm, "{board} text[{i}] height");
+            assert_eq!(b.stroke_width_nm, a.stroke_width_nm, "{board} text[{i}] stroke_width");
+            assert!(
+                angles_match_deg(b.rotation_deg, a.rotation_deg),
+                "{board} text[{i}] rotation: {} vs {}",
+                b.rotation_deg,
+                a.rotation_deg
+            );
+            assert_eq!(b.is_mirrored, a.is_mirrored, "{board} text[{i}] is_mirrored");
+        }
+
+        // Regions (normalised: openrex binary has no BoardRegions stream so Altium adds 1 on save).
+        if board == "openrex" {
+            assert_eq!(bin_doc.regions.len(), 0);
+            assert_eq!(bin_doc.board_regions.len(), 0);
+            assert_eq!(asc_doc.regions.len(), 1);
+        } else {
+            assert_eq!(
+                bin_doc.regions.len() + bin_doc.board_regions.len(),
+                asc_doc.regions.len(),
+                "{board} regions len"
+            );
+            for (i, asc_r) in asc_doc.regions.iter().enumerate() {
+                let bin_r = find_matching_bin_region(asc_r, &bin_doc).unwrap_or_else(|| {
+                    panic!(
+                        "{board} asc region[{i}] (layer={}, subpoly={}, verts={}) had no exact match in binary",
+                        asc_r.common.layer,
+                        asc_r.subpoly_index,
+                        asc_r.outline.len()
+                    )
+                });
+                assert_eq!(bin_r.common, asc_r.common, "{board} region[{i}] common");
+                assert_eq!(bin_r.name, asc_r.name, "{board} region[{i}] name");
+                assert_eq!(bin_r.kind, asc_r.kind, "{board} region[{i}] kind");
+                if !asc_r.outline.is_empty() {
+                    assert_eq!(bin_r.outline, asc_r.outline, "{board} region[{i}] outline");
+                }
+            }
+        }
+
+        // Nets, Polygons, DifferentialPairs (full property set comparison after documented exclusions).
+        assert_shared_props_equal(&bin_doc.nets, &asc_doc.nets, board, "nets", |k| {
+            ASCII_SAVE_ADDED_KEYS.contains(&k)
+        });
+        assert_shared_props_equal(&bin_doc.polygons, &asc_doc.polygons, board, "polygons", |k| {
+            POLYGON_EXCLUDED_KEYS.contains(&k)
+        });
+        assert_shared_props_equal(
+            &bin_doc.differential_pairs,
+            &asc_doc.differential_pairs,
+            board,
+            "differential_pairs",
+            |k| ASCII_SAVE_ADDED_KEYS.contains(&k),
+        );
+
+        // openrex is a stripped QA fixture where binary has 1 orphaned component, 2 orphaned
+        // bodies, and 0 rules; Altium strips the orphans and adds 35 default rules on save.
+        if board != "openrex" {
+            assert_eq!(
+                bin_doc.component_bodies.len(),
+                asc_doc.component_bodies.len(),
+                "{board} component_bodies len"
+            );
+            for (i, (b, a)) in bin_doc
+                .component_bodies
+                .iter()
+                .zip(&asc_doc.component_bodies)
+                .enumerate()
+            {
+                assert_eq!(b.common, a.common, "{board} body[{i}] common");
+                assert_eq!(b.name, a.name, "{board} body[{i}] name");
+                assert_eq!(
+                    b.standoff_height_nm, a.standoff_height_nm,
+                    "{board} body[{i}] standoff"
+                );
+                assert_eq!(
+                    b.overall_height_nm, a.overall_height_nm,
+                    "{board} body[{i}] overall"
+                );
+                assert_eq!(b.outline, a.outline, "{board} body[{i}] outline");
+            }
+
+            assert_shared_props_equal(
+                &bin_doc.components,
+                &asc_doc.components,
+                board,
+                "components",
+                |k| COMPONENT_EXCLUDED_KEYS.contains(&k),
+            );
+
+            // edp_adapter binary has 39 rules; Altium adds 1 default rule when saving ASCII.
+            if board == "edp_adapter" {
+                assert_eq!(bin_doc.rules.len() + 1, asc_doc.rules.len(), "{board} rules len");
+                for (i, b) in bin_doc.rules.iter().enumerate() {
+                    let b_name = b.get("NAME").unwrap_or("");
+                    let b_kind = b.get("RULEKIND").unwrap_or("");
+                    let a = asc_doc
+                        .rules
+                        .iter()
+                        .find(|r| r.get("NAME") == Some(b_name) && r.get("RULEKIND") == Some(b_kind))
+                        .unwrap_or_else(|| panic!("{board} rule[{i}] ({b_name}, {b_kind}) missing in ASCII"));
+                    assert_record_props_equal(b, a, board, "rules", i, is_rule_excluded_key);
+                }
+            } else {
+                assert_shared_props_equal(
+                    &bin_doc.rules,
+                    &asc_doc.rules,
+                    board,
+                    "rules",
+                    is_rule_excluded_key,
+                );
+            }
+        }
+    }
+}
+
+/// Build a minimal valid CFB v3 container with `Arcs6` (containing an unknown record type `0x7F`)
+/// and `Vias6` (optional mismatched header count to verify per-stream header-count checking).
+fn build_minimal_cfb_with_unknown_arc(vias_header_count: Option<u32>) -> Vec<u8> {
+    const SEC: usize = 512;
+    let num_sectors = if vias_header_count.is_some() { 6 } else { 4 };
+    let mut buf = vec![0u8; SEC * (1 + num_sectors)];
+
+    // CFB v3 header
+    buf[..8].copy_from_slice(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]);
+    buf[0x18..0x1A].copy_from_slice(&0x003Eu16.to_le_bytes()); // minor version
+    buf[0x1A..0x1C].copy_from_slice(&0x0003u16.to_le_bytes()); // major version 3
+    buf[0x1C..0x1E].copy_from_slice(&0xFFFEu16.to_le_bytes()); // little-endian
+    buf[0x1E..0x20].copy_from_slice(&9u16.to_le_bytes()); // sector shift (512)
+    buf[0x20..0x22].copy_from_slice(&6u16.to_le_bytes()); // mini sector shift (64)
+    buf[0x2C..0x30].copy_from_slice(&1u32.to_le_bytes()); // num FAT sectors
+    buf[0x30..0x34].copy_from_slice(&1u32.to_le_bytes()); // first dir sector = 1
+    buf[0x38..0x3C].copy_from_slice(&0u32.to_le_bytes()); // mini_stream_cutoff = 0
+    buf[0x3C..0x40].copy_from_slice(&0xFFFF_FFFEu32.to_le_bytes()); // no mini FAT
+    buf[0x44..0x48].copy_from_slice(&0xFFFF_FFFEu32.to_le_bytes()); // no extra DIFAT
+    // DIFAT[0] = sector 0; rest = FREESECT (0xFFFF_FFFF)
+    buf[0x4C..0x50].copy_from_slice(&0u32.to_le_bytes());
+    for i in 1..109 {
+        let off = 0x4C + i * 4;
+        buf[off..off + 4].copy_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+    }
+
+    // Sector 0: FAT
+    let fat_off = SEC;
+    let fat_entries: &[u32] = if vias_header_count.is_some() {
+        &[
+            0xFFFF_FFFD, // 0: FATSECT
+            0xFFFF_FFFE, // 1: dir (single sector, 6 entries -> wait: 1 dir sector holds 4 entries; use 2 dir sectors if >4!)
+            0xFFFF_FFFE, // 2: Arcs6/Header
+            0xFFFF_FFFE, // 3: Arcs6/Data
+            0xFFFF_FFFE, // 4: Vias6/Header
+            0xFFFF_FFFE, // 5: Vias6/Data
+        ]
+    } else {
+        &[
+            0xFFFF_FFFD, // 0: FATSECT
+            0xFFFF_FFFE, // 1: dir
+            0xFFFF_FFFE, // 2: Arcs6/Header
+            0xFFFF_FFFE, // 3: Arcs6/Data
+        ]
+    };
+    for (i, &val) in fat_entries.iter().enumerate() {
+        let off = fat_off + i * 4;
+        buf[off..off + 4].copy_from_slice(&val.to_le_bytes());
+    }
+    for i in fat_entries.len()..128 {
+        let off = fat_off + i * 4;
+        buf[off..off + 4].copy_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+    }
+    // If vias_header_count is Some, chain dir sector 1 -> sector 6? Simpler: chain 1 -> 6 in FAT.
+    if vias_header_count.is_some() {
+        buf.resize(SEC * (1 + 7), 0);
+        // sector 1 -> 6, sector 6 -> ENDOFCHAIN
+        buf[fat_off + 4..fat_off + 8].copy_from_slice(&6u32.to_le_bytes());
+        buf[fat_off + 6 * 4..fat_off + 6 * 4 + 4].copy_from_slice(&0xFFFF_FFFEu32.to_le_bytes());
+    }
+
+    let write_dir_entry = |buf: &mut [u8],
+                           idx: usize,
+                           name: &str,
+                           etype: u8,
+                           left: u32,
+                           right: u32,
+                           child: u32,
+                           start: u32,
+                           size: u64| {
+        let sector = if idx < 4 { 1 } else { 6 };
+        let slot = idx % 4;
+        let off = SEC * (1 + sector) + slot * 128;
+        let utf16: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        for (j, u) in utf16.iter().enumerate() {
+            buf[off + j * 2..off + j * 2 + 2].copy_from_slice(&u.to_le_bytes());
+        }
+        let name_bytes = (utf16.len() * 2) as u16;
+        buf[off + 0x40..off + 0x42].copy_from_slice(&name_bytes.to_le_bytes());
+        buf[off + 0x42] = etype;
+        buf[off + 0x43] = 1; // black node
+        buf[off + 0x44..off + 0x48].copy_from_slice(&left.to_le_bytes());
+        buf[off + 0x48..off + 0x4C].copy_from_slice(&right.to_le_bytes());
+        buf[off + 0x4C..off + 0x50].copy_from_slice(&child.to_le_bytes());
+        buf[off + 0x74..off + 0x78].copy_from_slice(&start.to_le_bytes());
+        buf[off + 0x78..off + 0x80].copy_from_slice(&size.to_le_bytes());
+    };
+
+    const NO: u32 = 0xFFFF_FFFF;
+    let root_right_sibling_for_arcs = if vias_header_count.is_some() { 4 } else { NO };
+    write_dir_entry(&mut buf, 0, "Root Entry", 5, NO, NO, 1, 0, 0);
+    write_dir_entry(&mut buf, 1, "Arcs6", 1, NO, root_right_sibling_for_arcs, 2, 0, 0);
+    write_dir_entry(&mut buf, 2, "Header", 2, NO, 3, NO, 2, 4);
+    write_dir_entry(&mut buf, 3, "Data", 2, NO, NO, NO, 3, 9);
+
+    // Sector 2: Arcs6/Header = 1
+    buf[SEC * 3..SEC * 3 + 4].copy_from_slice(&1u32.to_le_bytes());
+    // Sector 3: Arcs6/Data = 1 record of unknown type 0x7F, len=4, body=[1,2,3,4]
+    let arcs_data = SEC * 4;
+    buf[arcs_data] = 0x7F;
+    buf[arcs_data + 1..arcs_data + 5].copy_from_slice(&4u32.to_le_bytes());
+    buf[arcs_data + 5..arcs_data + 9].copy_from_slice(&[1, 2, 3, 4]);
+
+    if let Some(vh) = vias_header_count {
+        write_dir_entry(&mut buf, 4, "Vias6", 1, NO, NO, 5, 0, 0);
+        write_dir_entry(&mut buf, 5, "Header", 2, NO, 6, NO, 4, 4);
+        write_dir_entry(&mut buf, 6, "Data", 2, NO, NO, NO, 5, 0);
+        buf[SEC * 5..SEC * 5 + 4].copy_from_slice(&vh.to_le_bytes());
+    }
+
+    buf
+}
+
+#[test]
+fn altium_reader_reports_unknown_record_types() {
+    // ASCII unknown record
+    let ascii = b"|RECORD=Board|LAYER=UNKNOWN|\n|RECORD=AlienWidget|FOO=bar|BAZ=42|\n";
+    let doc = read_pcbdoc_bytes(ascii).expect("unknown record should be reported, not fatal");
+    assert_eq!(doc.unknown_records.len(), 1);
+    assert_eq!(doc.unknown_records[0].record_type, "AlienWidget");
+    assert_eq!(doc.other_property_records.len(), 1);
+    assert_eq!(doc.other_property_records[0].get("FOO"), Some("bar"));
+
+    // Binary unknown record in Arcs6
+    let bin = build_minimal_cfb_with_unknown_arc(None);
+    let bin_doc = read_pcbdoc_bytes(&bin).expect("binary unknown record should be reported");
+    assert_eq!(bin_doc.unknown_records.len(), 1);
+    assert_eq!(bin_doc.unknown_records[0].source, "Arcs6");
+    assert_eq!(bin_doc.unknown_records[0].record_type, "0x7f");
+    assert!(bin_doc.arcs.is_empty());
+
+    // Header count check on later stream (Vias6) must still trigger even after Arcs6 had an unknown record.
+    let bin_mismatch = build_minimal_cfb_with_unknown_arc(Some(5));
+    let err = read_pcbdoc_bytes(&bin_mismatch).expect_err("Vias6 header count mismatch must fail");
+    assert!(
+        matches!(
+            err,
+            AltiumError::RecordCountMismatch {
+                ref stream,
+                header: 5,
+                decoded: 0
+            } if stream == "Vias6"
+        ),
+        "unexpected error: {err:?}"
+    );
+}
+
+#[test]
+fn altium_reader_never_panics_on_truncated_file() {
+    let base = corpus_dir();
+    let bin_bytes =
+        std::fs::read(base.join("openrex/openrex.PcbDoc")).expect("read openrex binary PcbDoc");
+    for len in 0..bin_bytes.len() {
+        let res: Result<AltiumBoardDoc, AltiumError> = read_pcbdoc_bytes(&bin_bytes[..len]);
+        // Must return Ok or Err cleanly without panicking.
+        let _ = res;
+    }
+
+    let asc_bytes = std::fs::read(base.join("openrex/openrex.altium-ascii.PcbDoc"))
+        .expect("read openrex ascii PcbDoc");
+    for len in 0..asc_bytes.len().min(4096) {
+        let _ = read_pcbdoc_bytes(&asc_bytes[..len]);
+    }
+}

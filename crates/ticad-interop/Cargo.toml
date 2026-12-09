@@ -11,3 +11,4 @@ ticad-sexpr = { path = "../ticad-sexpr" }
 ticad-rules = { path = "../ticad-rules" }
 
 [dev-dependencies]
+serde_json = "1"
