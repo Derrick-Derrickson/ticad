@@ -30,14 +30,32 @@ live-attach-updated = { $count ->
    *[other] [[ȧŧŧȧċħḗƌ :{ $port }] ƀǿȧřƌ ŭƥƌȧŧḗƌ ({ $count } ŭƞřǿŭŧḗƌ ƞḗŧş) ··············]
 }
 
-# Warning when reloading modified board file fails
-live-reload-failed = [řḗŀǿȧƌ ǿƒ { $path } ƒȧīŀḗƌ (řḗŧřẏīƞɠ): { $error } ·············]
+# Warning when reloading the externally modified board file fails
+live-reload-failed = [Řḗŀǿȧƌ ǿƒ { $file } ƒȧīŀḗƌ: { $error } ·············]
 
-# Status when reloading board file changed on disk
-live-reloading = [řḗŀǿȧƌīƞɠ { $path } (ċħȧƞɠḗƌ ǿƞ ƌīşķ) ·············]
+# Message bar prompt when the open board file changes on disk (clean)
+live-file-changed = [{ $file } ċħȧƞɠḗƌ ǿƞ ƌīşķ. ········]
 
-# Warning when external file change is skipped due to unsaved local edits
-live-unsaved-skip = [{ $path } ċħȧƞɠḗƌ ǿƞ ƌīşķ; ƞǿŧ řḗŀǿȧƌḗƌ ƀḗċȧŭşḗ ẏǿŭ ħȧṽḗ ŭƞşȧṽḗƌ ḗƌīŧş ħḗřḗ (şȧṽḗ ŧħḗḿ, ǿř řḗǿƥḗƞ ŧħḗ ƀǿȧřƌ, ŧǿ ƒǿŀŀǿẇ ŧħḗ ƒīŀḗ ȧɠȧīƞ) ············································]
+# Message bar warning when the open board file changes on disk with unsaved local edits
+live-file-changed-unsaved = [{ $file } ċħȧƞɠḗƌ ǿƞ ƌīşķ. Řḗŀǿȧƌīƞɠ ẇīŀŀ ƌīşċȧřƌ ẏǿŭř ŭƞşȧṽḗƌ ḗƌīŧş. ·······················]
+
+# Action button on external file change message bar to reload from disk
+live-action-reload = [Řḗŀǿȧƌ ··]
+
+# Action button on external file change message bar to keep local in-memory edits
+live-action-keep = [Ƙḗḗƥ Ḿẏ Ṽḗřşīǿƞ ·····]
+
+# Message bar warning when saving after keeping local edits over an external disk change
+live-save-overwrite-warning = [{ $file } ẇȧş ċħȧƞɠḗƌ ǿƞ ƌīşķ şīƞċḗ ẏǿŭ ǿƥḗƞḗƌ īŧ. Ǿṽḗřẇřīŧḗ ŧħḗ ƒīŀḗ ǿƞ ƌīşķ ẇīŧħ ẏǿŭř ṽḗřşīǿƞ? ······························]
+
+# Action button to confirm overwriting the externally modified file
+live-action-overwrite = [Ǿṽḗřẇřīŧḗ ···]
+
+# Action button to cancel overwriting the externally modified file
+live-action-cancel = [Ƈȧƞċḗŀ ··]
+
+# Permanent status bar indicator when watching the open board file (UIG-024)
+status-live-watching = [Ẇȧŧċħīƞɠ { $file } ·····]
 
 ## Registry command titles and descriptions
 

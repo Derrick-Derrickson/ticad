@@ -261,6 +261,8 @@ pub struct Engine {
     zone_task_wrap: Option<DrcTaskWrap>,
     /// Optional hook called after each zone finishes in `ZoneStage` (used in tests).
     zone_stage_hook: pipeline::zones::ZoneHookSlot,
+    /// SHA-256 hash of the board bytes last opened, written by [`Engine::save`], or reverted to.
+    last_saved_hash: Option<[u8; 32]>,
 }
 
 type DrcTaskWrap = Arc<
@@ -370,7 +372,7 @@ pub fn resolve_layer(b: &Board, s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), recovery_status: None, undo_depth: usize::MAX, drc_task_wrap: None, zone_task_wrap: None, zone_stage_hook: Default::default() }
+        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), recovery_status: None, undo_depth: usize::MAX, drc_task_wrap: None, zone_task_wrap: None, zone_stage_hook: Default::default(), last_saved_hash: None }
     }
 
     /// Wrap the `JobTasks` passed to `check.drc` foreground jobs (for deterministic test gating).
@@ -613,6 +615,7 @@ impl Engine {
             }
         }
         self.install(s)?;
+        self.last_saved_hash = Some(hash);
         // Snapshot existing violations (skipped on very large boards, where it is slow).
         let ix = self.item_index()?;
         if ix.copper().items.len() <= 20_000 {
@@ -663,6 +666,11 @@ impl Engine {
         Ok(if notes.is_empty() { info } else { format!("{}\n{info}", notes.join("\n")) })
     }
 
+    /// SHA-256 hash of the board bytes last opened, written by [`Engine::save`], or reverted to.
+    pub fn last_saved_hash(&self) -> Option<[u8; 32]> {
+        self.last_saved_hash
+    }
+
     /// Save the open board to `path` (or its current path when `None`) and record a timestamped
     /// `Save` entry in the local history store beside the saved file (REQ_UI_182).
     ///
@@ -686,6 +694,7 @@ impl Engine {
         let saved_to_new_path = old_path.as_deref() != Some(p.as_path());
         if let Ok(disk_bytes) = std::fs::read(&p) {
             let hash = ticad_project::board_hash(&disk_bytes);
+            self.last_saved_hash = Some(hash);
             if saved_to_new_path {
                 if let Some(jw) = self.journal.take() {
                     let _ = jw.clean_close();
@@ -782,6 +791,7 @@ impl Engine {
         })
         .map_err(|e| EngineError(format!("read {}: {e}", path.display())))?;
         self.apply_whole_board_replacement("Revert to saved", board, true)?;
+        self.last_saved_hash = std::fs::read(&path).ok().map(|b| ticad_project::board_hash(&b));
         Ok(format!("reverted to {}", path.display()))
     }
 
