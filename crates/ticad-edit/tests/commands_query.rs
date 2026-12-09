@@ -473,6 +473,10 @@ fn commands_query_make_no_commit() {
             "view.fill",
             Params::new().text("class", "track").text("mode", "outline"),
         ),
+        (
+            "view.zones",
+            Params::new().text("mode", "outline").text("hatch", "edge"),
+        ),
         ("view.flip", Params::new()),
         ("view.goto", Params::new().text("target", "0,0")),
         ("view.preset", Params::new().text("name", "copper")),
@@ -613,6 +617,10 @@ fn commands_query_make_no_commit() {
         (
             "view.opacity",
             Params::new().text("target", "F.Cu").text("value", "50%"),
+        ),
+        (
+            "layer.show",
+            Params::new().text("name", "F.Cu").text("visible", "off"),
         ),
         ("layer.next", Params::new()),
         ("layer.prev", Params::new()),

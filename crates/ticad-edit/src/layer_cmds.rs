@@ -335,16 +335,51 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     pair_cmd.example = Some("layer.toggle_pair".into());
     pair_cmd.read_only = true;
 
+    let app_pair = appearance.clone();
     r.register(
         pair_cmd,
         Box::new(move |e: &mut Engine, _| {
-            let current = appearance.active_layer();
+            let current = app_pair.active_layer();
             let partner = if let Ok(board) = e.board() {
                 board.layer_pairs.partner(current)
             } else {
                 LayerPairs::default().partner(current)
             };
-            set_and_notify(e, &appearance, &layer_change, partner)
+            set_and_notify(e, &app_pair, &layer_change, partner)
+        }),
+    )?;
+
+    let mut show_cmd = CommandSpec::new("layer.show", "Show or hide layer");
+    show_cmd.description = "Show or hide the named board layer.".into();
+    show_cmd.keywords = vec![
+        "layer".into(),
+        "show".into(),
+        "hide".into(),
+        "visibility".into(),
+        "visible".into(),
+    ];
+    show_cmd.menu = Some("View/Layers".into());
+    show_cmd.example = Some("layer.show F.Cu off".into());
+    show_cmd.read_only = true;
+    show_cmd.params = vec![
+        ParamSpec::required("name", ParamType::Text)
+            .doc("Layer name (for example F.Cu, In1.Cu, or B.Cu)."),
+        ParamSpec::required("visible", ParamType::Bool)
+            .doc("Whether the layer is visible (on/off, true/false)."),
+    ];
+
+    r.register(
+        show_cmd,
+        Box::new(move |e: &mut Engine, p| {
+            let name = p.str("name").unwrap_or_default();
+            let id = match resolve_layer_name(e, name) {
+                Ok(id) => id,
+                Err(err) => return Reply::error(format!("layer.show: {err}")),
+            };
+            let visible = p.bool("visible").unwrap_or(true);
+            appearance.set_layer_visible(id, visible);
+            let state = if visible { "on" } else { "off" };
+            Reply::text(format!("{} {state}", display_layer_name(e, id)))
         }),
     )?;
 

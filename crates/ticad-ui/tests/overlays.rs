@@ -92,7 +92,7 @@ fn overlay_assembly_is_bounded() {
     }
     .resolve(&snapshot.board, &TokenModel::default());
 
-    let mut registry = OverlayRegistry::with_defaults();
+    let mut registry = OverlayRegistry::new();
     // Register providers that attempt to emit far more than the per-provider and total budgets.
     registry.register("flood_a", Box::new(FloodingProvider { count: 25_000 }));
     registry.register_with_budget("flood_b", 512, Box::new(FloodingProvider { count: 10_000 }));

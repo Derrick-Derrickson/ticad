@@ -180,6 +180,7 @@ view.zoom_out
 view.zoom_preset_next
 view.zoom_preset_prev
 view.zoom_rect
+view.zones
 zone.add
 zone.cutout
 zone.duplicate
@@ -354,3 +355,4 @@ file.revert
 file.history_list
 file.history_restore
 pads.unused_layers
+layer.show
