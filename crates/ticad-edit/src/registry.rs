@@ -458,7 +458,7 @@ impl Registry {
             if !e.spec.id.starts_with("macro.") {
                 self.macro_rec.record_line(&line);
             }
-            if matches!(e.spec.id.as_str(), "board.open" | "board.new") {
+            if matches!(e.spec.id.as_str(), "board.open" | "board.new" | "import.board") {
                 self.repeat.clear();
                 self.select_connected.clear();
                 self.select_slots.clear();

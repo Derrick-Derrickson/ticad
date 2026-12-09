@@ -7,10 +7,9 @@
 //!   continuing the entry onto the next line.
 //! - `$END`: terminates the netlist.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use crate::structure::{NetComp, Netlist};
-use crate::{EngineError, R};
+use super::{NetComp, Netlist, NetlistError, R};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Section {
@@ -33,7 +32,7 @@ fn strip_quotes(s: &str) -> &str {
 
 fn parse_package_record(record: &str, line_no: usize, comps: &mut Vec<NetComp>) -> R<()> {
     let Some((lhs, rhs)) = record.split_once(';') else {
-        return Err(EngineError(format!(
+        return Err(NetlistError(format!(
             "line {line_no}: expected ';' in $PACKAGES entry"
         )));
     };
@@ -43,13 +42,13 @@ fn parse_package_record(record: &str, line_no: usize, comps: &mut Vec<NetComp>) 
         [fp, val] => (*fp, "", *val),
         [fp, pt, val] => (*fp, *pt, *val),
         _ => {
-            return Err(EngineError(format!(
+            return Err(NetlistError(format!(
                 "line {line_no}: too many '!' fields in $PACKAGES entry"
             )));
         }
     };
     if footprint.is_empty() {
-        return Err(EngineError(format!(
+        return Err(NetlistError(format!(
             "line {line_no}: empty footprint in $PACKAGES entry"
         )));
     }
@@ -58,7 +57,7 @@ fn parse_package_record(record: &str, line_no: usize, comps: &mut Vec<NetComp>) 
         .filter(|s| !s.is_empty())
         .collect();
     if refs.is_empty() {
-        return Err(EngineError(format!(
+        return Err(NetlistError(format!(
             "line {line_no}: expected at least one component reference after ';'"
         )));
     }
@@ -83,13 +82,13 @@ fn parse_net_record(
     pins: &mut BTreeMap<(String, String), String>,
 ) -> R<()> {
     let Some((lhs, rhs)) = record.split_once(';') else {
-        return Err(EngineError(format!(
+        return Err(NetlistError(format!(
             "line {line_no}: expected ';' in $NETS entry"
         )));
     };
     let net_name = strip_quotes(lhs.trim());
     if net_name.is_empty() {
-        return Err(EngineError(format!(
+        return Err(NetlistError(format!(
             "line {line_no}: empty net name in $NETS entry"
         )));
     }
@@ -98,12 +97,12 @@ fn parse_net_record(
         .filter(|s| !s.is_empty())
     {
         let Some((comp_ref, pin)) = tok.split_once('.') else {
-            return Err(EngineError(format!(
+            return Err(NetlistError(format!(
                 "line {line_no}: invalid pin node '{tok}', expected <ref>.<pin>"
             )));
         };
         if comp_ref.is_empty() || pin.is_empty() || pin.contains('.') {
-            return Err(EngineError(format!(
+            return Err(NetlistError(format!(
                 "line {line_no}: invalid pin node '{tok}', expected <ref>.<pin>"
             )));
         }
@@ -150,14 +149,14 @@ pub fn parse_telesis(src: &str) -> R<Netlist> {
         }
 
         if section == Section::Ended {
-            return Err(EngineError(format!(
+            return Err(NetlistError(format!(
                 "line {line_no}: unexpected content after $END"
             )));
         }
 
         if line.starts_with('$') {
             if !pending.is_empty() {
-                return Err(EngineError(format!(
+                return Err(NetlistError(format!(
                     "line {line_no}: unexpected section '{line}' while continuing entry from line {pending_start_line}"
                 )));
             }
@@ -170,7 +169,7 @@ pub fn parse_telesis(src: &str) -> R<Netlist> {
             } else if line.eq_ignore_ascii_case("$END") {
                 section = Section::Ended;
             } else {
-                return Err(EngineError(format!(
+                return Err(NetlistError(format!(
                     "line {line_no}: unknown Telesis section '{line}'"
                 )));
             }
@@ -178,7 +177,7 @@ pub fn parse_telesis(src: &str) -> R<Netlist> {
         }
 
         if section == Section::Before {
-            return Err(EngineError(format!(
+            return Err(NetlistError(format!(
                 "line {line_no}: unexpected content outside $PACKAGES or $NETS"
             )));
         }
@@ -199,15 +198,15 @@ pub fn parse_telesis(src: &str) -> R<Netlist> {
     }
 
     if !pending.is_empty() {
-        return Err(EngineError(format!(
+        return Err(NetlistError(format!(
             "line {last_line}: unexpected end of file after continuation ','"
         )));
     }
     if !saw_section {
-        return Err(EngineError("line 1: empty Telesis netlist".into()));
+        return Err(NetlistError("line 1: empty Telesis netlist".into()));
     }
     if section != Section::Ended {
-        return Err(EngineError(format!(
+        return Err(NetlistError(format!(
             "line {last_line}: missing $END in Telesis netlist"
         )));
     }
@@ -215,11 +214,6 @@ pub fn parse_telesis(src: &str) -> R<Netlist> {
     Ok(Netlist {
         comps,
         pins,
-        no_connect: BTreeMap::<(String, String), BTreeSet<String>>::new(),
-        pin_info: BTreeMap::new(),
-        net_classes: BTreeMap::new(),
-        design_blocks: BTreeMap::new(),
         source_text: src.to_owned(),
-        rules: crate::eco::rules::NetlistRules::default(),
     })
 }
