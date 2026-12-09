@@ -379,3 +379,40 @@ fn req_ui_236_cli_new_outline_netlist_keep_their_output_and_exit_codes() {
     assert!(String::from_utf8_lossy(&out.stderr).starts_with("ticad netlist:"), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(!netout.exists(), "a failed netlist import must not write OUT");
 }
+
+// req: REQ_UI_181
+#[test]
+fn req_ui_181_cli_info_recovers_journal_and_respects_no_recover() {
+    let dir = TempDir::new("cli-recovery");
+    let rec_board = board_copy(&dir, "recover-cli.kicad_pcb");
+    {
+        let mut engine = ticad_dsl::front_end_engine();
+        engine.open(&rec_board).unwrap();
+        let r = engine.invoke(
+            "board.outline",
+            ticad_engine::command::Params::new()
+                .text("rect", "0,0,123,45")
+                .text("radius", "2"),
+        );
+        assert!(!r.is_error, "board.outline failed: {}", r.text);
+        engine.flush_journal();
+        std::mem::forget(engine);
+    }
+
+    let no_rec = run_ticad(&["info", rec_board.to_str().unwrap(), "--no-recover"]);
+    assert!(no_rec.status.success(), "info --no-recover failed: {}", String::from_utf8_lossy(&no_rec.stderr));
+    let no_rec_err = String::from_utf8_lossy(&no_rec.stderr);
+    assert!(
+        no_rec_err.contains("Skipped recovery journal") || no_rec_err.contains("--no-recover"),
+        "expected --no-recover note: {no_rec_err}"
+    );
+    let no_rec_out = stdout(&no_rec);
+    assert!(!no_rec_out.contains("123"), "unrecovered info must not reflect journal outline: {no_rec_out}");
+
+    let with_rec = run_ticad(&["info", rec_board.to_str().unwrap()]);
+    assert!(with_rec.status.success(), "info with recovery failed: {}", String::from_utf8_lossy(&with_rec.stderr));
+    let with_rec_err = String::from_utf8_lossy(&with_rec.stderr);
+    assert!(with_rec_err.contains("Recovered 1"), "expected recovery report in stderr: {with_rec_err}");
+    let with_rec_out = stdout(&with_rec);
+    assert!(with_rec_out.contains("123"), "recovered info output must reflect journal outline: {with_rec_out}");
+}
