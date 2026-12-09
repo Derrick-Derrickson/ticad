@@ -615,6 +615,10 @@ fn commands_query_make_no_commit() {
         ("inspect.report_copy", Params::new().text("item", &obj_a)),
         ("layer.set", Params::new().text("name", "F.Cu")),
         (
+            "view.opacity",
+            Params::new().text("target", "F.Cu").text("value", "50%"),
+        ),
+        (
             "layer.show",
             Params::new().text("name", "F.Cu").text("visible", "off"),
         ),
