@@ -167,6 +167,7 @@ view.pan_up
 view.render
 view.restore
 view.save
+view.scrollbars
 view.show
 view.theme
 view.toggle_units

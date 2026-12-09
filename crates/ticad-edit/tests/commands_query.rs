@@ -478,6 +478,7 @@ fn commands_query_make_no_commit() {
             Params::new().text("mode", "outline").text("hatch", "edge"),
         ),
         ("view.flip", Params::new()),
+        ("view.scrollbars", Params::new().text("state", "on")),
         ("view.goto", Params::new().text("target", "0,0")),
         ("view.preset", Params::new().text("name", "copper")),
         ("view.preset_save", Params::new().text("name", "query_test_preset")),
