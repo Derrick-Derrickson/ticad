@@ -90,6 +90,7 @@ pub struct ShellState {
     pub editor: EditorState,
     pub overlays: crate::overlays::OverlayRegistry,
     pub(crate) label_settings: crate::overlays::LabelSettingsHandle,
+    pub(crate) cursor_settings: crate::overlays::CursorSettingsHandle,
     pub fitted: bool,
     pub scrollbars: bool,
     pub filter: LayerFilter,
@@ -231,11 +232,14 @@ impl ShellState {
         let recovery_status = handle.recovery_status();
         let mut scale = DisplayScale::default();
         let label_settings = crate::overlays::LabelSettingsHandle::default();
+        let cursor_settings = crate::overlays::CursorSettingsHandle::default();
         if let Some(ph) = &prefs_handle {
             let _ = ph.register_schema(register_scale_prefs);
             let _ = ph.register_schema(crate::overlays::labels::register_label_prefs);
+            let _ = ph.register_schema(crate::overlays::cursor::register_cursor_prefs);
             scale.sync_from_prefs(ph);
             label_settings.sync_from_prefs(ph);
+            cursor_settings.sync_from_prefs(ph);
         }
         let ui_tokens =
             Tokens::for_theme(theme_resolver.resolve()).with_font_scale(scale.effective_font_scale());
@@ -273,8 +277,12 @@ impl ShellState {
             remote,
             scene_cache: None,
             editor,
-            overlays: crate::overlays::OverlayRegistry::with_label_settings(label_settings.clone()),
+            overlays: crate::overlays::OverlayRegistry::with_settings(
+                label_settings.clone(),
+                cursor_settings.clone(),
+            ),
             label_settings,
+            cursor_settings,
             fitted: false,
             scrollbars: view_handle.as_ref().is_some_and(ViewHandle::scrollbars),
             filter: LayerFilter::Default,
@@ -519,6 +527,12 @@ impl ShellState {
         self.prefs_handle
             .as_ref()
             .is_some_and(|ph| self.label_settings.sync_from_prefs(ph))
+    }
+
+    pub(crate) fn sync_cursor_settings(&mut self) -> bool {
+        self.prefs_handle
+            .as_ref()
+            .is_some_and(|ph| self.cursor_settings.sync_from_prefs(ph))
     }
 
     pub(crate) fn read_autosave_prefs(prefs: Option<&PrefsHandle>) -> (bool, u64) {
@@ -965,6 +979,9 @@ impl ShellState {
             changed = true;
         }
         if self.sync_label_settings() {
+            changed = true;
+        }
+        if self.sync_cursor_settings() {
             changed = true;
         }
         if let Some(vh) = &self.view_handle {
@@ -1986,6 +2003,7 @@ impl Core {
         shell.state.sync_scale(self.egui_ctx.pixels_per_point());
         shell.state.sync_antialiasing();
         shell.state.sync_label_settings();
+        shell.state.sync_cursor_settings();
         if std::mem::take(&mut shell.state.theme_dirty) {
             shell.state.ui_tokens.apply(&self.egui_ctx);
         }
