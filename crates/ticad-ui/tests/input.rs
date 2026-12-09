@@ -248,8 +248,8 @@ fn click_lands_on_state_at_press_time() {
     let canvas_rect = shell.regions().canvas.expect("canvas region");
     let click = canvas_rect.center();
 
-    // Stamp the pointer press against the current state (rev1) and view.
-    shell.stamp_canvas_event(&egui::Event::PointerButton {
+    // Queue the pointer press through the raw-input path against the current state (rev1) and view.
+    shell.queue_input(egui::Event::PointerButton {
         pos: click,
         button: egui::PointerButton::Primary,
         pressed: true,
@@ -416,4 +416,98 @@ fn req_ui_071_single_hotkey_switches_unit_system() {
     );
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn pre_stamped_and_frame_events_merge_in_order() {
+    let mut shell = HeadlessShell::new(None, [800, 600]).expect("headless shell starts");
+    let (dir, pcb) = make_temp_board("merge-order");
+    setup_board(&mut shell, &pcb);
+
+    let recorded = Arc::new(Mutex::new(Vec::new()));
+    let snap1 = shell.shell.state.snapshot.clone().expect("snapshot");
+    let rev1 = snap1.rev;
+    shell.shell.state.editor.activate_tool(
+        Box::new(RecordingTool {
+            events: recorded.clone(),
+        }),
+        &snap1,
+    );
+    shell.render_initial();
+
+    let canvas_rect = shell.regions().canvas.expect("canvas region");
+    let click = canvas_rect.center();
+
+    // Queue a press at rev1 before a commit lands.
+    shell.queue_input(egui::Event::PointerButton {
+        pos: click,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+
+    // Commit advances snapshot to rev2.
+    let r = ticad_dsl::exec_line(&mut &shell.shell.state.handle, "outline 0,0 50,40")
+        .expect("commit arrives");
+    assert!(!r.reply.is_error, "commit failed: {}", r.reply.text);
+    let mut rev2 = rev1;
+    for _ in 0..50 {
+        shell.shell.state.poll_changes();
+        rev2 = shell.shell.state.snapshot.as_ref().unwrap().rev;
+        if rev2 > rev1 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(rev2 > rev1);
+
+    // Now deliver a frame release event in the same frame that dispatches the queued press.
+    shell.step_input(
+        egui::Event::PointerButton {
+            pos: click,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(32),
+    );
+
+    let events = recorded.lock().unwrap();
+    let down_idx = events
+        .iter()
+        .position(|(inp, _)| matches!(inp, Input::PointerDown { .. }))
+        .expect("pre-stamped PointerDown must not be dropped");
+    let up_idx = events
+        .iter()
+        .position(|(inp, _)| matches!(inp, Input::PointerUp { .. }))
+        .expect("frame PointerUp must not be dropped when pre-stamped events exist");
+    assert!(
+        down_idx < up_idx,
+        "pre-stamped press ({down_idx}) must precede frame release ({up_idx})"
+    );
+    assert_eq!(events[down_idx].1, rev1);
+    assert_eq!(events[up_idx].1, rev2);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn default_bindings_are_presets_not_user_overrides() {
+    let shell = HeadlessShell::new(None, [800, 600]).expect("headless shell starts");
+    let km_handle = shell
+        .shell
+        .state
+        .keymap_handle()
+        .expect("keymap handle");
+    let km = km_handle.lock();
+    assert_eq!(
+        km.override_bindings().count(),
+        0,
+        "seeded defaults must not be recorded as user overrides"
+    );
+    assert!(
+        km.get_effective(Context::Canvas, KeySequence::parse("Q").unwrap())
+            .is_some(),
+        "default binding Q must still be active in effective keymap"
+    );
 }

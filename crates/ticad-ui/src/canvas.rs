@@ -159,7 +159,6 @@ pub(crate) fn canvas_ui(
     state: &mut ShellState,
     canvas_tex: Option<(egui::TextureId, (u32, u32))>,
     overlay_slot: &mut Option<CanvasOverlaySlot>,
-    _suppress_tool_keys: bool,
 ) -> CanvasFrameOutput {
     let rect = ui.available_rect_before_wrap();
     let ppp = ui.ctx().pixels_per_point();

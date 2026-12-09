@@ -19,6 +19,7 @@ pub struct AimedState {
     pub snapshot: Option<Arc<Snapshot>>,
     pub view: ViewState,
     pub canvas_rect: Option<egui::Rect>,
+    pub pre_stamped: bool,
 }
 
 /// Pointer or wheel event stamped with the board state and view it was aimed at.
@@ -42,6 +43,53 @@ pub enum StampedCanvasEvent {
         hover_pos: Option<egui::Pos2>,
         aimed: AimedState,
     },
+}
+
+impl StampedCanvasEvent {
+    /// True if this stamped event corresponds to `ev` from egui's raw input queue.
+    fn matches_egui(&self, ev: &egui::Event) -> bool {
+        match (self, ev) {
+            (Self::PointerMoved { pos, .. }, egui::Event::PointerMoved(p)) => *pos == *p,
+            (
+                Self::PointerButton {
+                    pos,
+                    button,
+                    pressed,
+                    modifiers,
+                    ..
+                },
+                egui::Event::PointerButton {
+                    pos: p,
+                    button: b,
+                    pressed: pr,
+                    modifiers: m,
+                },
+            ) => *pos == *p && *button == *b && *pressed == *pr && *modifiers == *m,
+            (
+                Self::MouseWheel {
+                    unit,
+                    delta,
+                    modifiers,
+                    ..
+                },
+                egui::Event::MouseWheel {
+                    unit: u,
+                    delta: d,
+                    modifiers: m,
+                    ..
+                },
+            ) => *unit == *u && *delta == *d && *modifiers == *m,
+            _ => false,
+        }
+    }
+
+    fn aimed(&self) -> &AimedState {
+        match self {
+            Self::PointerMoved { aimed, .. }
+            | Self::PointerButton { aimed, .. }
+            | Self::MouseWheel { aimed, .. } => aimed,
+        }
+    }
 }
 
 /// Queue of press-time stamped canvas events for the next frame.
@@ -69,6 +117,7 @@ impl InputRouter {
             snapshot,
             view,
             canvas_rect,
+            pre_stamped: true,
         };
         match event {
             egui::Event::PointerMoved(pos) => {
@@ -122,14 +171,14 @@ impl InputRouter {
 }
 
 /// Seed `CommandSpec::bindings` from `reg` into `reg.keymap()` under `Context::Canvas`
-/// when a sequence is not already bound.
+/// as default (preset) bindings without creating user overrides.
 pub fn seed_default_bindings(reg: &Registry) {
     let km_handle = reg.keymap();
     let mut km = km_handle.lock();
     for spec in reg.iter() {
         for binding in &spec.bindings {
             if let Ok(seq) = ticad_edit::keymap::KeySequence::parse(binding) {
-                let _ = km.bind(Context::Canvas, seq, &spec.id);
+                km.bind_default(Context::Canvas, seq, &spec.id);
             }
         }
     }
@@ -370,16 +419,40 @@ pub fn dispatch_key_events(
         let action = if let Some(km_handle) = state.keymap_handle.clone() {
             let was_pending = state.status.pending_keys.is_some();
             let mut km = km_handle.lock();
-            match km.resolve(key_event, ctx_kind) {
-                Resolve::Command(cmd) => {
+            enum Resolved {
+                Cmd(String),
+                Pending(String),
+                Nothing,
+            }
+            let resolve_one = |km: &mut ticad_edit::keymap::Keymap, c: Context| match km.resolve(key_event, c) {
+                Resolve::Command(cmd) => Resolved::Cmd(cmd.to_owned()),
+                Resolve::Pending(p) => Resolved::Pending(format_pending(&p)),
+                Resolve::Nothing => Resolved::Nothing,
+            };
+            let resolve_ctx = if ctx_kind == Context::Panel
+                && km.pending_context() == Some(Context::Canvas)
+            {
+                Context::Canvas
+            } else {
+                ctx_kind
+            };
+            let mut resolved = resolve_one(&mut km, resolve_ctx);
+            if matches!(resolved, Resolved::Nothing)
+                && resolve_ctx == Context::Panel
+                && !(was_pending && *key == egui::Key::Escape && modifiers.is_none())
+            {
+                resolved = resolve_one(&mut km, Context::Canvas);
+            }
+            match resolved {
+                Resolved::Cmd(cmd) => {
                     state.status.pending_keys = None;
-                    Action::Command(cmd.to_owned())
+                    Action::Command(cmd)
                 }
-                Resolve::Pending(pending) => {
-                    state.status.pending_keys = Some(format_pending(&pending));
+                Resolved::Pending(pending) => {
+                    state.status.pending_keys = Some(pending);
                     Action::Consumed
                 }
-                Resolve::Nothing => {
+                Resolved::Nothing => {
                     state.status.pending_keys = None;
                     if was_pending && *key == egui::Key::Escape && modifiers.is_none() {
                         Action::Consumed
@@ -453,60 +526,68 @@ pub fn dispatch_canvas_pointer_and_wheel(
     let mut view_changed = false;
     let mut commands = Vec::new();
 
-    let mut stamped = state.input.take_stamped_events();
-    let used_pre_stamped = !stamped.is_empty();
-    if !used_pre_stamped {
-        let aimed = AimedState {
-            snapshot: state.snapshot.clone(),
-            view: state.editor.view.clone(),
-            canvas_rect: Some(rect),
-        };
-        for ev in events {
-            match ev {
-                egui::Event::PointerMoved(pos) => {
-                    stamped.push(StampedCanvasEvent::PointerMoved {
-                        pos: *pos,
-                        aimed: aimed.clone(),
-                    });
-                }
-                egui::Event::PointerButton {
-                    pos,
-                    button,
-                    pressed,
-                    modifiers,
-                } => {
-                    stamped.push(StampedCanvasEvent::PointerButton {
-                        pos: *pos,
-                        button: *button,
-                        pressed: *pressed,
-                        modifiers: *modifiers,
-                        aimed: aimed.clone(),
-                    });
-                }
-                egui::Event::MouseWheel {
-                    unit,
-                    delta,
-                    modifiers,
-                    ..
-                } => {
-                    stamped.push(StampedCanvasEvent::MouseWheel {
-                        unit: *unit,
-                        delta: *delta,
-                        modifiers: *modifiers,
-                        hover_pos,
-                        aimed: aimed.clone(),
-                    });
-                }
-                _ => {}
+    let pre_stamped = state.input.take_stamped_events();
+    let mut pre_iter = pre_stamped.into_iter().peekable();
+    let mut stamped = Vec::with_capacity(events.len());
+    let frame_aimed = AimedState {
+        snapshot: state.snapshot.clone(),
+        view: state.editor.view.clone(),
+        canvas_rect: Some(rect),
+        pre_stamped: false,
+    };
+    for ev in events {
+        if let Some(next_pre) = pre_iter.peek()
+            && next_pre.matches_egui(ev)
+        {
+            stamped.push(pre_iter.next().unwrap());
+            continue;
+        }
+        match ev {
+            egui::Event::PointerMoved(pos) => {
+                stamped.push(StampedCanvasEvent::PointerMoved {
+                    pos: *pos,
+                    aimed: frame_aimed.clone(),
+                });
             }
+            egui::Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers,
+            } => {
+                stamped.push(StampedCanvasEvent::PointerButton {
+                    pos: *pos,
+                    button: *button,
+                    pressed: *pressed,
+                    modifiers: *modifiers,
+                    aimed: frame_aimed.clone(),
+                });
+            }
+            egui::Event::MouseWheel {
+                unit,
+                delta,
+                modifiers,
+                ..
+            } => {
+                stamped.push(StampedCanvasEvent::MouseWheel {
+                    unit: *unit,
+                    delta: *delta,
+                    modifiers: *modifiers,
+                    hover_pos,
+                    aimed: frame_aimed.clone(),
+                });
+            }
+            _ => {}
         }
     }
+    stamped.extend(pre_iter);
 
     let mut zoom_scroll_y = 0.0f32;
     let mut zoom_anchor: Option<(egui::Pos2, egui::Rect)> = None;
     let mut pan_wheel_events: Vec<(f64, ToolModifiers)> = Vec::new();
 
     for ev in &stamped {
+        let is_pre_stamped = ev.aimed().pre_stamped;
         match ev {
             StampedCanvasEvent::MouseWheel {
                 unit,
@@ -516,7 +597,9 @@ pub fn dispatch_canvas_pointer_and_wheel(
                 aimed,
             } => {
                 let target_rect = aimed.canvas_rect.unwrap_or(rect);
-                if used_pre_stamped || pointer_on_canvas {
+                let pre_on_target =
+                    is_pre_stamped && ev_hover.is_none_or(|p| target_rect.contains(p));
+                if pre_on_target || pointer_on_canvas {
                     let scale = match unit {
                         egui::MouseWheelUnit::Point => 1.0,
                         egui::MouseWheelUnit::Line => 24.0,
@@ -547,7 +630,7 @@ pub fn dispatch_canvas_pointer_and_wheel(
                     target_rect.width() as f64,
                     target_rect.height() as f64,
                 );
-                let on_target = target_rect.contains(*pos) && (used_pre_stamped || pointer_on_canvas);
+                let on_target = target_rect.contains(*pos) && (is_pre_stamped || pointer_on_canvas);
                 if on_target {
                     let point = aimed
                         .view
@@ -578,7 +661,7 @@ pub fn dispatch_canvas_pointer_and_wheel(
                     target_rect.width() as f64,
                     target_rect.height() as f64,
                 );
-                if target_rect.contains(*pos) && (used_pre_stamped || pointer_on_canvas) {
+                if target_rect.contains(*pos) && (is_pre_stamped || pointer_on_canvas) {
                     if *pressed {
                         response.request_focus();
                     }

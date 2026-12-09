@@ -1555,7 +1555,6 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                     self.state,
                     self.canvas_tex,
                     self.overlay_slot,
-                    self.menus.is_context_menu_open(),
                 );
                 if out.response.clicked() {
                     out.response.request_focus();
@@ -2463,7 +2462,18 @@ impl ApplicationHandler for App {
             return;
         }
 
+        let prev_len = g.egui_state.egui_input().events.len();
         let resp = g.egui_state.on_window_event(&g.window, &event);
+        let hover_pos = g.egui_state.egui_ctx().pointer_hover_pos();
+        for ev in &g.egui_state.egui_input().events[prev_len..] {
+            self.shell.state.input.stamp_event(
+                ev,
+                self.shell.state.snapshot.clone(),
+                self.shell.state.editor.view.clone(),
+                self.shell.regions.canvas,
+                hover_pos,
+            );
+        }
         let is_input = matches!(
             event,
             WindowEvent::KeyboardInput { .. }
@@ -2568,6 +2578,7 @@ pub struct HeadlessShell {
     view: wgpu::TextureView,
     size: [u32; 2],
     scale_factor: f32,
+    pending_events: Vec<egui::Event>,
 }
 
 impl HeadlessShell {
@@ -2697,6 +2708,7 @@ impl HeadlessShell {
             view,
             size,
             scale_factor: 1.0,
+            pending_events: Vec::new(),
         })
     }
 
@@ -2851,18 +2863,19 @@ impl HeadlessShell {
         true
     }
 
-    /// Stamp a canvas pointer or wheel event with the current snapshot and view
-    /// before a subsequent commit or frame runs (UIG-140).
-    pub fn stamp_canvas_event(&mut self, event: &egui::Event) -> bool {
+    /// Queue a raw egui input event before the next frame, stamping canvas pointer/wheel
+    /// events with the current snapshot and view at arrival time (UIG-140).
+    pub fn queue_input(&mut self, event: egui::Event) {
         self.shell.latency.on_input();
         self.redraw.mark_input();
         self.shell.state.input.stamp_event(
-            event,
+            &event,
             self.shell.state.snapshot.clone(),
             self.shell.state.editor.view.clone(),
             self.shell.regions.canvas,
             None,
-        )
+        );
+        self.pending_events.push(event);
     }
 
     #[cfg(feature = "testkit")]
@@ -2896,6 +2909,8 @@ impl HeadlessShell {
     }
 
     fn draw_frame(&mut self, events: Vec<egui::Event>, time: Duration) {
+        let mut all_events = std::mem::take(&mut self.pending_events);
+        all_events.extend(events);
         let ppp = self.scale_factor;
         let mut raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
@@ -2903,7 +2918,7 @@ impl HeadlessShell {
                 egui::vec2(self.size[0] as f32 / ppp, self.size[1] as f32 / ppp),
             )),
             time: Some(time.as_secs_f64()),
-            events,
+            events: all_events,
             ..Default::default()
         };
         raw.viewports
