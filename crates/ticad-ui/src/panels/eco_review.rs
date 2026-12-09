@@ -410,7 +410,7 @@ pub struct EcoReviewPanel {
     table_state: ItemTableState,
     selected_rows: HashSet<RowId>,
     excluded_ids: HashSet<String>,
-    last_eco_ptr: Option<usize>,
+    last_eco_gen: u64,
     model_version: u64,
     cached_model: TableModel,
     options: UiPlanOptions,
@@ -435,19 +435,18 @@ impl EcoReviewPanel {
             table_state: ItemTableState::new(egui::Id::unique("eco_review_table")),
             selected_rows: HashSet::new(),
             excluded_ids: HashSet::new(),
-            last_eco_ptr: None,
+            last_eco_gen: 0,
             model_version: 1,
             cached_model: empty_model,
             options: UiPlanOptions::default(),
         }
     }
 
-    fn sync_model(&mut self, eco: Option<&Arc<Eco>>) {
-        let ptr = eco.map(|e| Arc::as_ptr(e) as usize);
-        if ptr == self.last_eco_ptr {
+    fn sync_model(&mut self, eco: Option<&Arc<Eco>>, eco_gen: u64) {
+        if eco_gen == self.last_eco_gen && !(eco.is_some() && self.last_eco_gen == 0) {
             return;
         }
-        self.last_eco_ptr = ptr;
+        self.last_eco_gen = eco_gen;
         self.selected_rows.clear();
         self.excluded_ids.clear();
         self.model_version += 1;
@@ -539,8 +538,9 @@ impl Panel for EcoReviewPanel {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState) {
+        let eco_gen = state.handle.pending_eco_gen();
         let eco = state.handle.pending_eco();
-        self.sync_model(eco.as_ref());
+        self.sync_model(eco.as_ref(), eco_gen);
 
         let space_s = state.ui_tokens.space_s;
         let footer_height = state.ui_tokens.control + state.ui_tokens.space_m * 2.0;

@@ -113,7 +113,9 @@ pub struct ShellState {
     pub selection_count: usize,
     tool_back_installed: bool,
     pending_tool_back: Arc<AtomicBool>,
-    last_pending_eco_ptr: Option<usize>,
+    last_pending_eco_gen: u64,
+    last_has_pending_eco: bool,
+    pub(crate) pending_eco_became_some: bool,
 }
 
 impl ShellState {
@@ -251,7 +253,9 @@ impl ShellState {
             selection_count: 0,
             tool_back_installed: false,
             pending_tool_back: Arc::new(AtomicBool::new(false)),
-            last_pending_eco_ptr: None,
+            last_pending_eco_gen: 0,
+            last_has_pending_eco: false,
+            pending_eco_became_some: false,
         }
     }
 
@@ -561,9 +565,14 @@ impl ShellState {
         }
 
         let latest = self.handle.latest();
-        let eco_ptr = self.handle.pending_eco().map(|e| Arc::as_ptr(&e) as usize);
-        if eco_ptr != self.last_pending_eco_ptr {
-            self.last_pending_eco_ptr = eco_ptr;
+        let eco_gen = self.handle.pending_eco_gen();
+        let has_eco = self.handle.pending_eco().is_some();
+        if eco_gen != self.last_pending_eco_gen || has_eco != self.last_has_pending_eco {
+            self.last_pending_eco_gen = eco_gen;
+            if has_eco && !self.last_has_pending_eco {
+                self.pending_eco_became_some = true;
+            }
+            self.last_has_pending_eco = has_eco;
             changed = true;
         }
         let prev_rev = self.snapshot.as_ref().map(|s| s.rev);
@@ -720,6 +729,14 @@ impl Shell {
         self.workspace.add_panel(panel, side.into());
     }
 
+    /// Register the built-in application panels with their default placements.
+    pub fn register_default_panels(&mut self) {
+        self.add_panel_with_default(
+            Box::new(crate::panels::eco_review::EcoReviewPanel::new()),
+            crate::panels::DefaultPlacement::hidden(crate::panels::DockEdge::Trailing),
+        );
+    }
+
     pub fn set_menubar(&mut self, slot: RegionSlot) {
         self.menubar_slot = Some(slot);
     }
@@ -759,6 +776,10 @@ impl Shell {
         canvas_tex: Option<(egui::TextureId, (u32, u32))>,
     ) -> (Option<(u32, u32)>, Option<View>, bool) {
         self.workspace.poll_requests();
+        if std::mem::take(&mut self.state.pending_eco_became_some) {
+            self.workspace
+                .show_panel(crate::panels::eco_review::ECO_REVIEW_PANEL_ID);
+        }
         self.frame_regions = FrameRegions::default();
         let chrome_fill = self.state.ui_tokens.bg_window;
         let bar_alt = self.state.ui_tokens.bg_window_alt;
@@ -1974,10 +1995,7 @@ impl App {
             ),
             redraw: RedrawTracker::default(),
         };
-        app.shell.add_panel_with_default(
-            Box::new(crate::panels::eco_review::EcoReviewPanel::new()),
-            crate::panels::DefaultPlacement::hidden(crate::panels::DockEdge::Trailing),
-        );
+        app.shell.register_default_panels();
         app
     }
 

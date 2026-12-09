@@ -182,7 +182,7 @@ status-drc-ignore = DRC: Ignore
 ## Netlist changes review panel (T2.552)
 
 eco-panel-title = Netlist Changes
-eco-no-plan = No netlist changes. Run netlist.plan to review updates.
+eco-no-plan = No netlist changes. Use File > Plan netlist update to review updates.
 eco-empty-plan = No changes found. The board matches the netlist.
 eco-col-include = Include
 eco-col-kind = Kind

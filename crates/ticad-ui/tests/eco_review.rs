@@ -266,19 +266,22 @@ fn req_lib_154_proposed_changes_listed_by_kind_for_review_before_apply() {
     assert_eq!(kit.shell().state.handle.latest().unwrap().rev, rev_before);
 
     // Selecting a row in the table selects that component on the canvas.
-    let opt_bounds = kit
-        .find_by_name("Apply design block layouts")
-        .and_then(|n| n.bounds)
-        .expect("option checkbox bounds");
-    // Click on row 0 inside the table body (below filter bar + header).
-    kit.click_pos(egui::pos2(opt_bounds.min.x + 80.0, opt_bounds.max.y + 80.0));
-    // Move focus through rows with ArrowDown to hit a row with a board footprint UUID.
-    for _ in 0..model.rows.len() {
-        press_key(&mut kit, egui::Key::ArrowDown);
-        if !kit.shell().state.editor.selection.is_empty() {
-            break;
-        }
-    }
+    let target_idx = model
+        .rows
+        .iter()
+        .position(|r| r.cells[2].display_str() == "R1")
+        .expect("R1 row present");
+    let row_cbs = table_include_checkbox_bounds(&kit);
+    assert!(
+        target_idx < row_cbs.len(),
+        "target row {target_idx} must be visible in {} rendered rows",
+        row_cbs.len()
+    );
+    // Click the Kind cell immediately to the right of the Include checkbox on target_idx.
+    kit.click_pos(egui::pos2(
+        row_cbs[target_idx].max.x + 24.0,
+        row_cbs[target_idx].center().y,
+    ));
     assert!(
         !kit.shell().state.editor.selection.is_empty(),
         "selecting an ECO row must select the component on the canvas"
@@ -293,6 +296,11 @@ fn req_rul_205_changes_presented_and_applied_only_on_accept() {
     let mut kit = new_kit_with_panel(&fx.board);
 
     let initial_bytes = std::fs::read(&fx.board).unwrap();
+    let initial_kicad = kit
+        .shell()
+        .state
+        .handle
+        .read(|e| e.s().unwrap().to_kicad_string());
     let initial_rev = kit.shell().state.handle.latest().unwrap().rev;
 
     // Plan netlist changes: board remains unchanged while presented for review.
@@ -304,6 +312,12 @@ fn req_rul_205_changes_presented_and_applied_only_on_accept() {
     wait_for_pending_eco(&mut kit, false);
     assert_eq!(kit.shell().state.handle.latest().unwrap().rev, initial_rev);
     assert!(kit.shell().state.handle.pending_eco().is_none());
+    let after_discard_kicad = kit
+        .shell()
+        .state
+        .handle
+        .read(|e| e.s().unwrap().to_kicad_string());
+    assert_eq!(after_discard_kicad, initial_kicad);
     assert_eq!(std::fs::read(&fx.board).unwrap(), initial_bytes);
 
     // Plan again and accept via Apply Changes: board is updated in one commit.
@@ -327,22 +341,27 @@ fn req_rul_205_changes_presented_and_applied_only_on_accept() {
     assert_eq!(r1.value, "22k");
 }
 
-fn press_key(kit: &mut UiTestKit, key: egui::Key) {
-    kit.feed_event(egui::Event::Key {
-        key,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: egui::Modifiers::NONE,
-    });
-    kit.feed_event(egui::Event::Key {
-        key,
-        physical_key: None,
-        pressed: false,
-        repeat: false,
-        modifiers: egui::Modifiers::NONE,
-    });
-    kit.settle();
+fn table_include_checkbox_bounds(kit: &UiTestKit) -> Vec<egui::Rect> {
+    let opt_bounds = kit
+        .find_by_name("Apply design block layouts")
+        .and_then(|n| n.bounds)
+        .expect("option checkbox bounds");
+    let apply_bounds = kit
+        .find_by_name("Apply Changes")
+        .and_then(|n| n.bounds)
+        .expect("Apply Changes button bounds");
+    let mut boxes: Vec<egui::Rect> = kit
+        .widget_tree()
+        .into_iter()
+        .filter(|n| {
+            n.role == egui::accesskit::Role::CheckBox
+                && n.name.as_deref().unwrap_or("").is_empty()
+        })
+        .filter_map(|n| n.bounds)
+        .filter(|b| b.min.y >= opt_bounds.max.y && b.max.y <= apply_bounds.min.y)
+        .collect();
+    boxes.sort_by(|a, b| a.min.y.total_cmp(&b.min.y));
+    boxes
 }
 
 #[test]
@@ -360,21 +379,12 @@ fn unchecked_row_is_excluded() {
         .iter()
         .position(|r| r.cells[1].display_str() == "Add Footprint")
         .expect("Add Footprint row present");
+    let expected_excluded_id = eco.changes[add_idx].id.0.clone();
 
-    // Click on row 0 in column 0 (Include checkbox) below the filter bar and header row.
-    let opt_bounds = kit
-        .find_by_name("Apply design block layouts")
-        .and_then(|n| n.bounds)
-        .expect("option checkbox bounds");
-    kit.click_pos(egui::pos2(opt_bounds.min.x + 20.0, opt_bounds.max.y + 95.0));
-
-    if add_idx > 0 {
-        press_key(&mut kit, egui::Key::Home);
-        for _ in 0..add_idx {
-            press_key(&mut kit, egui::Key::ArrowDown);
-        }
-        press_key(&mut kit, egui::Key::Space);
-    }
+    let row_cbs = table_include_checkbox_bounds(&kit);
+    assert_eq!(row_cbs.len(), model.rows.len(), "one Include checkbox per row");
+    kit.click_pos(row_cbs[add_idx].center());
+    kit.settle();
 
     kit.click_by_name("Apply Changes")
         .expect("click Apply Changes");
@@ -392,4 +402,90 @@ fn unchecked_row_is_excluded() {
         .find(|f| f.reference == "R1")
         .unwrap();
     assert_eq!(r1.value, "22k", "checked Change Value row must still apply");
+    let eco_log = kit
+        .shell()
+        .state
+        .handle
+        .invoke_wait("netlist.log", Params::new());
+    assert!(!eco_log.is_error, "netlist.log failed: {}", eco_log.text);
+    assert!(
+        eco_log.text.contains(&expected_excluded_id),
+        "expected excluded ID {expected_excluded_id} in netlist.log: {}",
+        eco_log.text
+    );
+    for (idx, c) in eco.changes.iter().enumerate() {
+        if idx != add_idx {
+            assert!(
+                !eco_log.text.contains(&format!("excluded {}", c.id.0)),
+                "unexpectedly excluded {} in netlist.log: {}",
+                c.id.0,
+                eco_log.text
+            );
+        }
+    }
+}
+
+#[test]
+fn unrelated_command_preserves_unchecked_row() {
+    let d = Scratch::new("unrel_cmd");
+    let fx = write_fixtures(&d.0);
+    let mut kit = new_kit_with_panel(&fx.board);
+
+    run_plan(&mut kit, &fx.net_two, &fx.libs, false);
+    let eco = kit.shell().state.handle.pending_eco().unwrap();
+    let model = build_eco_table_model(&eco);
+    let add_idx = model
+        .rows
+        .iter()
+        .position(|r| r.cells[1].display_str() == "Add Footprint")
+        .expect("Add Footprint row present");
+
+    let row_cbs = table_include_checkbox_bounds(&kit);
+    assert_eq!(row_cbs.len(), model.rows.len());
+    kit.click_pos(row_cbs[add_idx].center());
+    kit.settle();
+
+    // Run an unrelated read-only command through the handle while the plan is pending.
+    let reply = kit.shell().state.handle.invoke_wait("board.info", Params::new());
+    assert!(!reply.is_error, "board.info failed: {}", reply.text);
+    kit.settle();
+
+    kit.click_by_name("Apply Changes")
+        .expect("click Apply Changes");
+    wait_for_pending_eco(&mut kit, false);
+
+    let after_snap = kit.shell().state.handle.latest().unwrap();
+    assert!(
+        !after_snap.board.footprints.iter().any(|f| f.reference == "R_NEW"),
+        "unchecked row must stay excluded after unrelated handle command"
+    );
+    let r1 = after_snap
+        .board
+        .footprints
+        .iter()
+        .find(|f| f.reference == "R1")
+        .unwrap();
+    assert_eq!(r1.value, "22k", "checked Change Value row must still apply");
+}
+
+#[test]
+fn panel_auto_shows_when_plan_becomes_pending() {
+    let d = Scratch::new("auto_show");
+    let fx = write_fixtures(&d.0);
+    let mut kit = UiTestKit::new(Some(&fx.board), [1440, 900]).expect("headless shell starts");
+    kit.shell_mut().register_default_panels();
+    kit.render_initial();
+
+    assert!(
+        !kit.shell().is_panel_visible(ECO_REVIEW_PANEL_ID),
+        "Netlist Changes panel should start hidden"
+    );
+
+    run_plan(&mut kit, &fx.net_two, &fx.libs, false);
+
+    assert!(
+        kit.shell().is_panel_visible(ECO_REVIEW_PANEL_ID),
+        "Netlist Changes panel must auto-show when pending_eco becomes Some"
+    );
+    assert!(kit.find_by_name("Apply Changes").is_some());
 }
