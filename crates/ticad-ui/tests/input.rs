@@ -511,3 +511,159 @@ fn default_bindings_are_presets_not_user_overrides() {
         "default binding Q must still be active in effective keymap"
     );
 }
+
+#[test]
+fn overlay_blocks_pre_stamped_canvas_clicks_and_wheel() {
+    let mut shell = HeadlessShell::new(None, [800, 600]).expect("headless shell starts");
+    let (dir, pcb) = make_temp_board("overlay-blocks");
+    setup_board(&mut shell, &pcb);
+
+    let recorded = Arc::new(Mutex::new(Vec::new()));
+    let snap = shell.shell.state.snapshot.clone().expect("snapshot");
+    shell.shell.state.editor.activate_tool(
+        Box::new(RecordingTool {
+            events: recorded.clone(),
+        }),
+        &snap,
+    );
+    shell.render_initial();
+
+    let canvas_rect = shell.regions().canvas.expect("canvas region");
+    let menu_pos = canvas_rect.center();
+    shell
+        .shell
+        .menus
+        .open_canvas_context_menu(menu_pos, canvas_rect, &shell.shell.state);
+    // Two frames so egui completes the Area's initial sizing pass and marks it interactable.
+    shell.render_frame(Duration::from_millis(16));
+    shell.render_frame(Duration::from_millis(24));
+
+    let menu_rect = shell
+        .shell
+        .menus
+        .context_menu_rect()
+        .expect("context menu must have a rect");
+    assert!(
+        canvas_rect.intersects(menu_rect),
+        "context menu {menu_rect:?} must lie over canvas {canvas_rect:?}"
+    );
+    let click_pos = menu_rect.center();
+
+    // Pre-stamped click over the popup must NOT reach the canvas tool.
+    shell.queue_input(egui::Event::PointerMoved(click_pos));
+    shell.queue_input(egui::Event::PointerButton {
+        pos: click_pos,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    shell.step_input(
+        egui::Event::PointerButton {
+            pos: click_pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(32),
+    );
+
+    {
+        let events = recorded.lock().unwrap();
+        assert!(
+            !events.iter().any(|(inp, _)| matches!(
+                inp,
+                Input::PointerDown { .. } | Input::PointerUp { .. }
+            )),
+            "click on popup over canvas must not reach canvas tool: {events:?}"
+        );
+    }
+
+    // Re-open the context menu and verify wheel over the popup does not zoom/pan canvas.
+    shell
+        .shell
+        .menus
+        .open_canvas_context_menu(menu_pos, canvas_rect, &shell.shell.state);
+    shell.render_frame(Duration::from_millis(48));
+    shell.render_frame(Duration::from_millis(56));
+    let menu_rect = shell
+        .shell
+        .menus
+        .context_menu_rect()
+        .expect("context menu rect");
+    let wheel_pos = menu_rect.center();
+    let view_before = shell.shell.state.editor.view.clone();
+
+    shell.queue_input(egui::Event::PointerMoved(wheel_pos));
+    shell.step_input(
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: egui::vec2(0.0, 5.0),
+            modifiers: egui::Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+        },
+        Duration::from_millis(64),
+    );
+    assert_eq!(
+        shell.shell.state.editor.view, view_before,
+        "mouse wheel over popup must not zoom or pan the canvas"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn unmatched_pre_stamped_events_are_dropped() {
+    let mut shell = HeadlessShell::new(None, [800, 600]).expect("headless shell starts");
+    let (dir, pcb) = make_temp_board("drop-unmatched");
+    setup_board(&mut shell, &pcb);
+
+    let recorded = Arc::new(Mutex::new(Vec::new()));
+    let snap = shell.shell.state.snapshot.clone().expect("snapshot");
+    shell.shell.state.editor.activate_tool(
+        Box::new(RecordingTool {
+            events: recorded.clone(),
+        }),
+        &snap,
+    );
+    shell.render_initial();
+
+    let canvas_rect = shell.regions().canvas.expect("canvas region");
+    let click = canvas_rect.center();
+
+    // Stamp an event directly into InputRouter without a matching egui::Event in the next frame.
+    let stale = egui::Event::PointerButton {
+        pos: click,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    };
+    shell.shell.state.input.stamp_event(
+        &stale,
+        shell.shell.state.snapshot.clone(),
+        shell.shell.state.editor.view.clone(),
+        Some(canvas_rect),
+        None,
+    );
+    assert!(shell.shell.state.input.has_stamped_events());
+
+    // Next frame delivers only PointerMoved; the unmatched stale click must be dropped.
+    shell.step_input(
+        egui::Event::PointerMoved(click),
+        Duration::from_millis(32),
+    );
+
+    assert!(
+        !shell.shell.state.input.has_stamped_events(),
+        "InputRouter must be empty after frame"
+    );
+    let events = recorded.lock().unwrap();
+    assert!(
+        !events
+            .iter()
+            .any(|(inp, _)| matches!(inp, Input::PointerDown { .. })),
+        "unmatched pre-stamped click must not be replayed: {events:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

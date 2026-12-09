@@ -2298,6 +2298,7 @@ impl App {
             wgpu::CurrentSurfaceTexture::Success(f)
             | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
             _ => {
+                self.shell.state.input.clear();
                 g.surface.configure(&g.core.gpu.device, &g.config);
                 return;
             }
@@ -2317,6 +2318,7 @@ impl App {
                 window_to_viewport: &mut g.window_to_viewport,
             }),
         );
+        self.shell.state.input.clear();
         g.egui_state.handle_platform_output(&g.window, out);
         g.child_viewports.retain(|vp_id, child| {
             let keep = g.core.last_viewport_outputs.contains_key(vp_id);
@@ -2929,6 +2931,7 @@ impl HeadlessShell {
         let (_out, egui_next_repaint) =
             self.core
                 .run(&mut self.shell, raw, &self.view, self.size);
+        self.shell.state.input.clear();
         self.shell.latency.on_presented();
         self.redraw
             .record_presented(self.core.canvas_dirty, egui_next_repaint, state_changed);
