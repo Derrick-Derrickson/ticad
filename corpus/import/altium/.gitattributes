@@ -1,0 +1,3 @@
+*.PcbDoc binary
+*.SchDoc binary
+*.PrjPcb -text
