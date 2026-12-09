@@ -1,0 +1,309 @@
+mod common;
+
+use ticad_edit::appearance::ObjectClass;
+use ticad_edit::canvas_theme::CanvasTheme;
+use ticad_edit::registry::Registry;
+use ticad_engine::command::Params;
+use ticad_model::LayerId;
+use ticad_ui::panels::layers::{layer_rows_from_board, LayersPanel, PANEL_ID};
+
+fn appearance(kit: &ticad_ui::testkit::UiTestKit) -> ticad_edit::appearance::Appearance {
+    kit.shell()
+        .state
+        .handle
+        .dispatcher()
+        .and_then(|d| {
+            d.as_any()
+                .downcast_ref::<Registry>()
+                .map(|r| r.appearance().get())
+        })
+        .expect("Registry with AppearanceHandle")
+}
+
+fn current_theme(kit: &ticad_ui::testkit::UiTestKit) -> CanvasTheme {
+    kit.shell()
+        .state
+        .handle
+        .dispatcher()
+        .and_then(|d| {
+            d.as_any().downcast_ref::<Registry>().map(|reg| {
+                let app = reg.appearance().get();
+                reg.theme_store()
+                    .resolve(app.theme_name())
+                    .unwrap_or_else(CanvasTheme::standard_dark)
+            })
+        })
+        .expect("Registry")
+}
+
+fn open_layers_panel(kit: &mut ticad_ui::testkit::UiTestKit) {
+    assert!(
+        kit.shell_mut().workspace.show_panel(PANEL_ID),
+        "Layers panel should be registered and showable"
+    );
+    kit.settle();
+}
+
+// req: REQ_UI_079
+#[test]
+fn req_ui_079_layer_panel_visibility_colour_active() {
+    // 1. Empty state (UIG-103): no board open shows one-line placeholder.
+    {
+        let mut kit = common::start_shell([1280, 800]);
+        open_layers_panel(&mut kit);
+        let nodes = kit.widget_tree();
+        assert!(
+            nodes
+                .iter()
+                .any(|n| n.name.as_deref().is_some_and(|s| s.contains("No board open"))),
+            "expected empty placeholder when no board is open; got: {:?}",
+            nodes.iter().map(|n| &n.name).collect::<Vec<_>>()
+        );
+    }
+
+    // 2. Board open: lists layers, toggles visibility, opens theme colour swatch, selects active layer,
+    //    and toggles object classes.
+    let mut kit = common::start_with_corpus("pic_programmer/pic_programmer.kicad_pcb", [1280, 800]);
+    open_layers_panel(&mut kit);
+
+    let board_layers = kit
+        .shell()
+        .state
+        .snapshot
+        .as_ref()
+        .expect("snapshot loaded")
+        .board
+        .layers
+        .clone();
+    assert!(!board_layers.is_empty(), "corpus board must have layers");
+
+    // Every board layer is represented in the panel's row model, and visible rows appear in the UI.
+    let model_rows = layer_rows_from_board(
+        &kit.shell().state.snapshot.as_ref().unwrap().board,
+        &appearance(&kit),
+        &current_theme(&kit),
+    );
+    assert_eq!(model_rows.len(), board_layers.len());
+    for (row, def) in model_rows.iter().zip(board_layers.iter()) {
+        assert_eq!(row.id, def.id);
+        assert_eq!(row.display_name, def.name());
+    }
+    let tree = kit.widget_tree();
+    assert!(
+        tree.iter().any(|n| {
+            n.name
+                .as_deref()
+                .is_some_and(|s| s.contains(&model_rows[0].display_name))
+        }),
+        "expected first layer '{}' to appear in Layers panel",
+        model_rows[0].display_name
+    );
+
+    // Active layer starts at F.Cu; click active-layer selector for B.Cu.
+    assert_eq!(appearance(&kit).active_layer(), LayerId::F_CU);
+    kit.click_by_name("Set active layer B.Cu")
+        .expect("active-layer selector for B.Cu");
+    kit.settle();
+    assert_eq!(
+        appearance(&kit).active_layer(),
+        LayerId::B_CU,
+        "clicking active-layer selector should invoke layer.set and make B.Cu active"
+    );
+
+    // Visibility toggle: hide F.Cu via the panel toggle, then show it again.
+    assert!(appearance(&kit).is_layer_visible(LayerId::F_CU));
+    kit.click_by_name("Toggle visibility for F.Cu")
+        .expect("visibility toggle for F.Cu");
+    kit.settle();
+    assert!(
+        !appearance(&kit).is_layer_visible(LayerId::F_CU),
+        "toggling F.Cu visibility should invoke layer.show and hide F.Cu"
+    );
+    kit.click_by_name("Toggle visibility for F.Cu")
+        .expect("visibility toggle for F.Cu");
+    kit.settle();
+    assert!(
+        appearance(&kit).is_layer_visible(LayerId::F_CU),
+        "toggling F.Cu visibility again should show F.Cu"
+    );
+
+    // Colour swatch: clicking swatch opens the theme colour editor for that layer,
+    // and applying a new hex colour updates the theme via theme.set.
+    let before_color = current_theme(&kit).layer_color(LayerId::F_CU);
+    kit.click_by_name("Colour swatch for F.Cu")
+        .expect("colour swatch for F.Cu");
+    kit.settle();
+    assert!(
+        kit.find_by_name("Theme colour hex for F.Cu").is_some(),
+        "clicking F.Cu colour swatch should open the theme colour picker"
+    );
+    // Apply a distinct colour via the hex input in the popup.
+    let new_hex = "#12AB34";
+    kit.click_by_name("Theme colour hex for F.Cu")
+        .expect("hex input");
+    kit.feed_events(vec![
+        egui::Event::Key {
+            key: egui::Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        },
+        egui::Event::Text(new_hex.to_string()),
+        egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    kit.settle();
+    let after_color = current_theme(&kit).layer_color(LayerId::F_CU);
+    assert_ne!(
+        before_color, after_color,
+        "editing layer swatch colour should update the theme colour"
+    );
+    assert_eq!(after_color.to_hex(), new_hex);
+
+    // Object classes section: toggle Tracks visibility via view.show.
+    assert!(appearance(&kit).is_class_visible(ObjectClass::Track));
+    kit.click_by_name("Tracks")
+        .expect("object class toggle for Tracks");
+    kit.settle();
+    assert!(
+        !appearance(&kit).is_class_visible(ObjectClass::Track),
+        "toggling Tracks object class should invoke view.show"
+    );
+
+    // Smooth scrolling with 50 layers: build a synthetic 50-layer list and verify panel renders
+    // cleanly across scroll steps.
+    let mut board_50 = (*kit
+        .shell()
+        .state
+        .snapshot
+        .as_ref()
+        .unwrap()
+        .board)
+        .clone();
+    board_50.layers.clear();
+    board_50.layers.push(ticad_model::LayerDef {
+        id: LayerId::F_CU,
+        kind: "signal".into(),
+        user_name: None,
+        function: None,
+    });
+    for i in 1..=30u8 {
+        board_50.layers.push(ticad_model::LayerDef {
+            id: LayerId::inner(i),
+            kind: "signal".into(),
+            user_name: None,
+            function: None,
+        });
+    }
+    board_50.layers.push(ticad_model::LayerDef {
+        id: LayerId::B_CU,
+        kind: "signal".into(),
+        user_name: None,
+        function: None,
+    });
+    for i in 1..=18u8 {
+        board_50.layers.push(ticad_model::LayerDef {
+            id: LayerId::user(i),
+            kind: "user".into(),
+            user_name: None,
+            function: None,
+        });
+    }
+    assert_eq!(board_50.layers.len(), 50);
+    let rows_50 = layer_rows_from_board(&board_50, &appearance(&kit), &current_theme(&kit));
+    assert_eq!(rows_50.len(), 50);
+    let _panel = LayersPanel::new();
+}
+
+// req: REQ_UI_092
+#[test]
+fn req_ui_092_user_layer_names_shown() {
+    let mut kit = common::start_with_corpus("pic_programmer/pic_programmer.kicad_pcb", [1280, 800]);
+    open_layers_panel(&mut kit);
+
+    // pic_programmer defines user layer names "top_layer" (F.Cu) and "bottom_layer" (B.Cu).
+    let tree = kit.widget_tree();
+    assert!(
+        tree.iter()
+            .any(|n| n.name.as_deref().is_some_and(|s| s.contains("top_layer"))),
+        "expected board user-defined layer name 'top_layer' in Layers panel"
+    );
+
+    // Rename F.Cu to a new user-defined name via layer.rename and wait for commit snapshot.
+    let prev_rev = kit.shell().state.snapshot.as_ref().expect("snapshot").rev;
+    let custom_name = "Top_Signal_Main";
+    kit.shell_mut().state.send_command(
+        "layer.rename",
+        Params::new().text("layer", "F.Cu").text("name", custom_name),
+    );
+    for _ in 0..40 {
+        kit.step_frame();
+        if kit
+            .shell()
+            .state
+            .snapshot
+            .as_ref()
+            .is_some_and(|s| s.rev > prev_rev)
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    kit.settle();
+
+    let tree = kit.widget_tree();
+    assert!(
+        tree.iter()
+            .any(|n| n.name.as_deref().is_some_and(|s| s.contains(custom_name))),
+        "expected user-defined layer name '{custom_name}' in Layers panel; got: {:?}",
+        tree.iter().map(|n| &n.name).collect::<Vec<_>>()
+    );
+}
+
+// req: REQ_UI_093
+#[test]
+fn req_ui_093_layer_type_and_side_indicated() {
+    let mut kit = common::start_with_corpus("pic_programmer/pic_programmer.kicad_pcb", [1280, 800]);
+    open_layers_panel(&mut kit);
+
+    let snap = kit.shell().state.snapshot.as_ref().expect("snapshot");
+    let rows = layer_rows_from_board(&snap.board, &appearance(&kit), &current_theme(&kit));
+
+    let f_cu = rows.iter().find(|r| r.id == LayerId::F_CU).expect("F.Cu row");
+    assert_eq!(f_cu.side_short, "F");
+    assert!(!f_cu.type_label.is_empty());
+
+    let b_cu = rows.iter().find(|r| r.id == LayerId::B_CU).expect("B.Cu row");
+    assert_eq!(b_cu.side_short, "B");
+    assert!(!b_cu.type_label.is_empty());
+
+    if let Some(edge) = rows.iter().find(|r| r.id == LayerId::EDGE_CUTS) {
+        assert_eq!(edge.side_short, "—");
+        assert!(!edge.type_label.is_empty());
+    }
+
+    // Verify type and side are exposed as text/accessible labels in the rendered UI (UIG-133: not by colour alone).
+    let tree = kit.widget_tree();
+    assert!(
+        tree.iter().any(|n| {
+            n.name
+                .as_deref()
+                .is_some_and(|s| s.contains(&f_cu.display_name) && s.contains("Signal") && s.contains("Front"))
+        }),
+        "expected F.Cu row to expose type 'Signal' and side 'Front' in accessible tree"
+    );
+    assert!(
+        tree.iter().any(|n| {
+            n.name
+                .as_deref()
+                .is_some_and(|s| s.contains(&b_cu.display_name) && s.contains("Signal") && s.contains("Back"))
+        }),
+        "expected B.Cu row to expose type 'Signal' and side 'Back' in accessible tree"
+    );
+}

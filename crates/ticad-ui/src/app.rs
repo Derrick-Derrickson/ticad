@@ -945,6 +945,7 @@ impl Shell {
             menubar_restored_once: false,
         };
         crate::panels::history_versions::VersionsPanel::register(&mut shell);
+        crate::panels::layers::LayersPanel::register(&mut shell);
         crate::panels::overview::OverviewPanel::register(&mut shell);
         shell
     }
