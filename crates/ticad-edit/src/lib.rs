@@ -24,6 +24,7 @@ pub mod measure_objects;
 pub mod menu;
 pub mod online_drc;
 pub mod origin;
+pub mod overlays;
 pub mod palette;
 pub mod params;
 pub mod prefs;

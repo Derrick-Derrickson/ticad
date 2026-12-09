@@ -230,10 +230,25 @@ impl Selection {
         true
     }
 
-    /// Keep only UUIDs that still exist in `snapshot.board`, preserving deterministic order.
-    /// Returns `true` if any deleted objects were removed from the selection.
+    /// Keep only UUIDs that still exist in `snapshot.board` (or active DRC markers in `snapshot`),
+    /// preserving deterministic order. Returns `true` if any deleted objects were removed.
     pub fn reconcile(&mut self, snapshot: &Snapshot) -> bool {
-        self.retain_board(&snapshot.board)
+        if self.items.is_empty() {
+            return false;
+        }
+        let markers = ticad_engine::markers::from_snapshot(snapshot);
+        self.retain_with(|id| {
+            if let Some(key_str) = crate::overlays::markers::parse_marker_selection_id(id) {
+                if let Some(store) = &markers {
+                    return store.iter().any(|m| m.key.to_string() == key_str);
+                }
+                if let Some(violations) = snapshot.violations() {
+                    return violations.iter().any(|v| v.key().to_string() == key_str);
+                }
+                return false;
+            }
+            board_contains_uuid(&snapshot.board, id)
+        })
     }
 
     /// Keep only UUIDs that still exist on `board`, preserving deterministic order.
