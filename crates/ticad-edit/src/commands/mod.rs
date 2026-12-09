@@ -223,6 +223,7 @@ pub(crate) fn build_registry_with_macro(
     crate::select_all::register(&mut reg).expect("bulk selection command family");
     crate::select_connected::register(&mut reg).expect("select connected command");
     crate::select_net::register(&mut reg).expect("select net command family");
+    crate::select_similar::register(&mut reg).expect("select similar command");
     crate::select_structure::register(&mut reg).expect("select structure command family");
     crate::angle::register(&mut reg).expect("angle command family");
     crate::online_drc::register(&mut reg).expect("online DRC command family");

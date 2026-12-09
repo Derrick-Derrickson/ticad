@@ -591,6 +591,12 @@ fn commands_query_make_no_commit() {
         ("select.net", Params::new().text("net", &net)),
         ("select.net_copper", Params::new().text("net", &net)),
         ("select.net_remove", Params::new().text("net", &net)),
+        (
+            "select.similar",
+            Params::new()
+                .text("reference", "U1")
+                .text("attributes", "Layer=same"),
+        ),
         ("select.footprint_items", Params::new().text("footprint", "U1")),
         ("select.group", Params::new().text("group", "query_group")),
         ("select.block", Params::new().text("name", "/")),
