@@ -1,10 +1,12 @@
 //! Extended Gerber (RS-274X / X2) fabrication output generator (ARCH_OUT_002).
 
 pub mod attrs;
+pub mod format;
 pub mod settings;
 pub mod writer;
 pub mod x3;
 
+pub use format::GerberFormat;
 pub use settings::{gerber_schema, GerberNaming, GerberSettings, GerberUnits};
 pub use writer::{gerber_layer, gerber_layers};
 pub use x3::{gerber_x3_side, GerberX3Generator};
@@ -66,10 +68,12 @@ impl Generator for GerberGenerator {
         let conn = need_conn.then(|| fab_conn(b)).flatten();
         let rendered: Vec<(String, String)> = par_items(&comp, &NoCtx, |_, f, _| {
             let file = format!("{name}-{}.gbr", f.stem);
-            let text = layers_gerber_with_settings(b, &work, &f.layers, name, conn.as_ref(), &parsed);
-            (file, text)
+            let text = layers_gerber_with_settings(b, &work, &f.layers, name, conn.as_ref(), &parsed)?;
+            Ok::<_, String>((file, text))
         })
-        .expect("no cancellation");
+        .expect("no cancellation")
+        .into_iter()
+        .collect::<Result<Vec<_>, String>>()?;
 
         for (file, text) in rendered {
             sink.push_text(file, text);

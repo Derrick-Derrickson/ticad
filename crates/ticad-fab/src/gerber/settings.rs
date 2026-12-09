@@ -3,6 +3,7 @@
 //! Holds one field per Gerber option so later tasks (X2/net attributes, units/precision,
 //! aperture macros, file naming, mask/legend/via/hole options) plug directly into this struct.
 
+use super::format::GerberFormat;
 use crate::compose::parse_layer;
 use crate::framework::{Schema, SettingKind, Settings};
 use ticad_model::LayerId;
@@ -117,6 +118,25 @@ impl GerberSettings {
         if let Some(net_attrs) = settings.get_bool("net_attributes") {
             out.net_attributes = net_attrs;
         }
+        if let Some(u) = settings.get_str("units") {
+            out.units = match u.to_ascii_lowercase().as_str() {
+                "mm" | "millimetre" | "millimeter" | "metric" => GerberUnits::Mm,
+                "inch" | "in" | "imperial" => GerberUnits::Inch,
+                _ => return Err(format!("unknown Gerber units `{u}` (expected mm or inch)")),
+            };
+        }
+        if let Some(i) = settings.get_int("integer_digits") {
+            out.integer_digits = u8::try_from(i)
+                .map_err(|_| format!("invalid Gerber integer_digits `{i}` (expected 1..=6)"))?;
+        }
+        if let Some(d) = settings.get_int("decimal_digits") {
+            out.decimal_digits = u8::try_from(d)
+                .map_err(|_| format!("invalid Gerber decimal_digits `{d}` (expected 1..=6)"))?;
+        }
+        if let Some(macros) = settings.get_bool("aperture_macros") {
+            out.aperture_macros = macros;
+        }
+        GerberFormat::from_settings(&out)?;
         Ok(out)
     }
 }
@@ -150,5 +170,21 @@ pub fn gerber_schema() -> Schema {
             "net_attributes",
             SettingKind::Bool,
             "Write net, pin, and component object attributes on copper layers",
+        )
+        .field("units", SettingKind::Text, "Coordinate units: mm (default) or inch")
+        .field(
+            "integer_digits",
+            SettingKind::Int,
+            "Integer digits in Gerber coordinate format (1..=6, default 4)",
+        )
+        .field(
+            "decimal_digits",
+            SettingKind::Int,
+            "Decimal digits in Gerber coordinate format (1..=6, default 6)",
+        )
+        .field(
+            "aperture_macros",
+            SettingKind::Bool,
+            "Use aperture macros for rounded, rotated, and custom pads (default true)",
         )
 }

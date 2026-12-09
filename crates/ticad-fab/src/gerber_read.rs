@@ -3,11 +3,19 @@
 
 use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
+enum MacroPrim {
+    Circle { dia: f64, cx: f64, cy: f64 },
+    Outline { pts: Vec<(f64, f64)> },
+    VectorLine { width: f64, x1: f64, y1: f64, x2: f64, y2: f64 },
+}
+
+#[derive(Clone, Debug)]
 enum Ap {
     Circle(f64),
     Rect(f64, f64),
     Obround(f64, f64),
+    Macro(Vec<MacroPrim>),
 }
 
 /// Rasterise a Gerber into a coverage bitmap of `w`x`h` pixels over the board region
@@ -19,6 +27,9 @@ pub fn rasterise(src: &str, x0: f64, y0: f64, span_mm: f64, w: u32, h: u32) -> V
     let tf = Transform::from_row(s as f32, 0.0, 0.0, -(s as f32), (-x0 * s) as f32, (h as f64 + y0 * s) as f32);
     let mut paint = Paint { anti_alias: false, ..Default::default() };
     let mut dx = 6u32;
+    let mut unit_to_mm = 1.0f64;
+    let mut macros: std::collections::HashMap<String, Vec<MacroPrim>> = Default::default();
+    let mut in_macro: Option<(String, Vec<MacroPrim>)> = None;
     let mut aps: std::collections::HashMap<u32, Ap> = Default::default();
     let mut cur_ap: Option<Ap> = None;
     let (mut x, mut y) = (0f64, 0f64);
@@ -32,10 +43,84 @@ pub fn rasterise(src: &str, x0: f64, y0: f64, span_mm: f64, w: u32, h: u32) -> V
         let end = rest.find(|c: char| !(c.is_ascii_digit() || c == '-' || c == '+')).unwrap_or(rest.len());
         rest[..end].parse::<i64>().ok().map(|v| v as f64)
     };
-    for t in toks {
-        let t = t.trim_start_matches('%').trim_end_matches('%');
+    for raw_t in toks {
+        if let Some((mname, mut mprims)) = in_macro.take() {
+            let trimmed = raw_t.trim();
+            if trimmed == "%" {
+                macros.insert(mname, mprims);
+                continue;
+            }
+            let body = trimmed.trim_end_matches('%');
+            let vals: Vec<f64> = body.split(',').filter_map(|v| v.trim().parse().ok()).collect();
+            if let Some(&code) = vals.first() {
+                match code as i32 {
+                    1 if vals.len() >= 5 => mprims.push(MacroPrim::Circle {
+                        dia: vals[2],
+                        cx: vals[3],
+                        cy: vals[4],
+                    }),
+                    4 if vals.len() >= 5 => {
+                        let n = vals[2] as usize;
+                        let mut pts = Vec::with_capacity(n);
+                        for i in 0..=n {
+                            let idx = 3 + i * 2;
+                            if idx + 1 < vals.len() {
+                                pts.push((vals[idx], vals[idx + 1]));
+                            }
+                        }
+                        if pts.len() >= 3 {
+                            mprims.push(MacroPrim::Outline { pts });
+                        }
+                    }
+                    20 if vals.len() >= 7 => mprims.push(MacroPrim::VectorLine {
+                        width: vals[2],
+                        x1: vals[3],
+                        y1: vals[4],
+                        x2: vals[5],
+                        y2: vals[6],
+                    }),
+                    21 if vals.len() >= 6 => {
+                        let (w, h, cx, cy) = (vals[2], vals[3], vals[4], vals[5]);
+                        let (hw, hh) = (w / 2.0, h / 2.0);
+                        mprims.push(MacroPrim::Outline {
+                            pts: vec![
+                                (cx - hw, cy - hh),
+                                (cx + hw, cy - hh),
+                                (cx + hw, cy + hh),
+                                (cx - hw, cy + hh),
+                            ],
+                        });
+                    }
+                    _ => {}
+                }
+            }
+            if trimmed.ends_with('%') {
+                macros.insert(mname, mprims);
+            } else {
+                in_macro = Some((mname, mprims));
+            }
+            continue;
+        }
+        if let Some(rest) = raw_t.strip_prefix("%AM") {
+            let name = rest.trim_end_matches('%').trim().to_string();
+            if raw_t.ends_with('%') {
+                macros.insert(name, Vec::new());
+            } else {
+                in_macro = Some((name, Vec::new()));
+            }
+            continue;
+        }
+        let t = raw_t.trim_start_matches('%').trim_end_matches('%');
         if let Some(r) = t.strip_prefix("FSLAX") {
             dx = r[1..2].parse().unwrap_or(6);
+            continue;
+        }
+        if t == "MOMM" {
+            unit_to_mm = 1.0;
+            continue;
+        }
+        if t == "MOIN" {
+            unit_to_mm = 25.4;
             continue;
         }
         if t == "LPD" {
@@ -53,10 +138,16 @@ pub fn rasterise(src: &str, x0: f64, y0: f64, span_mm: f64, w: u32, h: u32) -> V
             let (kind, params) = rest.split_once(',').unwrap_or((rest, ""));
             let p: Vec<f64> = params.split('X').filter_map(|v| v.parse().ok()).collect();
             let ap = match kind {
-                "C" => Ap::Circle(*p.first().unwrap_or(&0.0)),
-                "R" => Ap::Rect(*p.first().unwrap_or(&0.0), *p.get(1).unwrap_or(&0.0)),
-                "O" => Ap::Obround(*p.first().unwrap_or(&0.0), *p.get(1).unwrap_or(&0.0)),
-                _ => Ap::Circle(0.0),
+                "C" => Ap::Circle(*p.first().unwrap_or(&0.0) * unit_to_mm),
+                "R" => Ap::Rect(
+                    *p.first().unwrap_or(&0.0) * unit_to_mm,
+                    *p.get(1).unwrap_or(&0.0) * unit_to_mm,
+                ),
+                "O" => Ap::Obround(
+                    *p.first().unwrap_or(&0.0) * unit_to_mm,
+                    *p.get(1).unwrap_or(&0.0) * unit_to_mm,
+                ),
+                other => Ap::Macro(macros.get(other).cloned().unwrap_or_default()),
             };
             aps.insert(code, ap);
             continue;
@@ -84,7 +175,7 @@ pub fn rasterise(src: &str, x0: f64, y0: f64, span_mm: f64, w: u32, h: u32) -> V
         if t.starts_with('D') && !t.contains('X') && !t.contains('Y') {
             if let Ok(code) = t[1..].parse::<u32>()
                 && code >= 10 {
-                    cur_ap = aps.get(&code).copied();
+                    cur_ap = aps.get(&code).cloned();
                 }
             continue;
         }
@@ -92,9 +183,12 @@ pub fn rasterise(src: &str, x0: f64, y0: f64, span_mm: f64, w: u32, h: u32) -> V
             continue;
         }
         let sc = 10f64.powi(dx as i32);
-        let nx = num(t, 'X').map(|v| v / sc).unwrap_or(x);
-        let ny = num(t, 'Y').map(|v| v / sc).unwrap_or(y);
-        let (ci, cj) = (num(t, 'I').unwrap_or(0.0) / sc, num(t, 'J').unwrap_or(0.0) / sc);
+        let nx = num(t, 'X').map(|v| (v / sc) * unit_to_mm).unwrap_or(x);
+        let ny = num(t, 'Y').map(|v| (v / sc) * unit_to_mm).unwrap_or(y);
+        let (ci, cj) = (
+            num(t, 'I').unwrap_or(0.0) / sc * unit_to_mm,
+            num(t, 'J').unwrap_or(0.0) / sc * unit_to_mm,
+        );
         paint.set_color_rgba8(255, 255, 255, 255);
         paint.blend_mode = if dark { tiny_skia::BlendMode::SourceOver } else { tiny_skia::BlendMode::Clear };
         if t.contains("D02") {
@@ -124,22 +218,69 @@ pub fn rasterise(src: &str, x0: f64, y0: f64, span_mm: f64, w: u32, h: u32) -> V
                 }
             }
         } else if t.contains("D03") {
-            let path = match cur_ap {
-                Some(Ap::Circle(d)) => PathBuilder::from_circle(nx as f32, ny as f32, (d / 2.0).max(1e-4) as f32),
-                Some(Ap::Rect(w, h)) => tiny_skia::Rect::from_xywh((nx - w / 2.0) as f32, (ny - h / 2.0) as f32, w as f32, h as f32).map(PathBuilder::from_rect),
+            match &cur_ap {
+                Some(Ap::Circle(d)) => {
+                    if let Some(p) = PathBuilder::from_circle(nx as f32, ny as f32, (d / 2.0).max(1e-4) as f32) {
+                        pm.fill_path(&p, &paint, FillRule::Winding, tf, None);
+                    }
+                }
+                Some(Ap::Rect(w, h)) => {
+                    if let Some(p) = tiny_skia::Rect::from_xywh((nx - w / 2.0) as f32, (ny - h / 2.0) as f32, *w as f32, *h as f32).map(PathBuilder::from_rect) {
+                        pm.fill_path(&p, &paint, FillRule::Winding, tf, None);
+                    }
+                }
                 Some(Ap::Obround(w, h)) => {
-                    let r = w.min(h) / 2.0;
+                    let r = w.min(*h) / 2.0;
                     let mut pb = PathBuilder::new();
                     pb.push_rect(tiny_skia::Rect::from_xywh((nx - w / 2.0 + if w > h { r } else { 0.0 }) as f32, (ny - h / 2.0 + if h > w { r } else { 0.0 }) as f32, (w - if w > h { 2.0 * r } else { 0.0 }) as f32, (h - if h > w { 2.0 * r } else { 0.0 }) as f32).unwrap());
-                    let off = if w > h { ((w / 2.0 - r), 0.0) } else { (0.0, (h / 2.0 - r)) };
+                    let off = if w > h { (w / 2.0 - r, 0.0) } else { (0.0, h / 2.0 - r) };
                     pb.push_circle((nx - off.0) as f32, (ny - off.1) as f32, r as f32);
                     pb.push_circle((nx + off.0) as f32, (ny + off.1) as f32, r as f32);
-                    pb.finish()
+                    if let Some(p) = pb.finish() {
+                        pm.fill_path(&p, &paint, FillRule::Winding, tf, None);
+                    }
                 }
-                None => None,
-            };
-            if let Some(p) = path {
-                pm.fill_path(&p, &paint, FillRule::Winding, tf, None);
+                Some(Ap::Macro(prims)) => {
+                    for prim in prims {
+                        match prim {
+                            MacroPrim::Circle { dia, cx, cy } => {
+                                let px = nx + cx * unit_to_mm;
+                                let py = ny + cy * unit_to_mm;
+                                let r = (dia * unit_to_mm / 2.0).max(1e-4);
+                                if let Some(p) = PathBuilder::from_circle(px as f32, py as f32, r as f32) {
+                                    pm.fill_path(&p, &paint, FillRule::Winding, tf, None);
+                                }
+                            }
+                            MacroPrim::Outline { pts } => {
+                                let mut pb = PathBuilder::new();
+                                if let Some(&(x0, y0)) = pts.first() {
+                                    pb.move_to((nx + x0 * unit_to_mm) as f32, (ny + y0 * unit_to_mm) as f32);
+                                    for &(px, py) in &pts[1..] {
+                                        pb.line_to((nx + px * unit_to_mm) as f32, (ny + py * unit_to_mm) as f32);
+                                    }
+                                    pb.close();
+                                }
+                                if let Some(p) = pb.finish() {
+                                    pm.fill_path(&p, &paint, FillRule::EvenOdd, tf, None);
+                                }
+                            }
+                            MacroPrim::VectorLine { width, x1, y1, x2, y2 } => {
+                                let mut pb = PathBuilder::new();
+                                pb.move_to((nx + x1 * unit_to_mm) as f32, (ny + y1 * unit_to_mm) as f32);
+                                pb.line_to((nx + x2 * unit_to_mm) as f32, (ny + y2 * unit_to_mm) as f32);
+                                if let Some(p) = pb.finish() {
+                                    let st = Stroke {
+                                        width: (width * unit_to_mm).max(1e-4) as f32,
+                                        line_cap: tiny_skia::LineCap::Butt,
+                                        ..Default::default()
+                                    };
+                                    pm.stroke_path(&p, &paint, &st, tf, None);
+                                }
+                            }
+                        }
+                    }
+                }
+                None => {}
             }
         }
         x = nx;
