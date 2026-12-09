@@ -5,7 +5,7 @@
 
 use crate::params::{ParamSpec, ParamType};
 use crate::props;
-use crate::query::Query;
+use crate::query::{kind_type_name, Query};
 use crate::registry::{CommandSpec, Registry};
 use crate::selection::SelectionHandle;
 use std::collections::HashSet;
@@ -83,31 +83,6 @@ const QUERY_PROPS: &[&str] = &[
     "Area",
     "Resolved_Clearance",
 ];
-
-fn item_type_name(kind: ItemKind) -> &'static str {
-    match kind {
-        ItemKind::Track => "Track",
-        ItemKind::Via => "Via",
-        ItemKind::Pad => "Pad",
-        ItemKind::Footprint => "Footprint",
-        ItemKind::Zone => "Zone",
-        ItemKind::Graphic => "Graphic",
-        ItemKind::Text => "Text",
-        ItemKind::Barcode => "Barcode",
-        ItemKind::Stackup => "Stackup",
-        ItemKind::Padstack => "Padstack",
-        ItemKind::PadShape => "PadShape",
-        ItemKind::Area => "Area",
-        ItemKind::Variant => "Variant",
-        ItemKind::Group => "Group",
-        ItemKind::Generated => "Generated",
-        ItemKind::FabNote => "FabNote",
-        ItemKind::Region => "Region",
-        ItemKind::Dimension => "Dimension",
-        ItemKind::Table => "Table",
-        ItemKind::Leader => "Leader",
-    }
-}
 
 fn kind_has_uuid(board: &Board, kind: ItemKind, uuid: &str) -> bool {
     match kind {
@@ -213,9 +188,17 @@ fn format_mm_literal(nm: Nm) -> String {
     format!("{num}mm")
 }
 
-fn quote_str(s: &str) -> String {
-    let escaped = s.replace('\\', "\\\\").replace('\'', "\\'");
-    format!("'{escaped}'")
+fn quote_str(s: &str) -> Result<String, String> {
+    if s.contains('\'') && s.contains('"') {
+        return Err(format!(
+            "cannot quote string literal containing both single and double quotes: {s}"
+        ));
+    }
+    if s.contains('\'') {
+        Ok(format!("\"{s}\""))
+    } else {
+        Ok(format!("'{s}'"))
+    }
 }
 
 fn value_literal(board: &Board, prop: &str, v: Value) -> Result<String, String> {
@@ -225,12 +208,12 @@ fn value_literal(board: &Board, prop: &str, v: Value) -> Result<String, String> 
         Value::Float(f) | Value::Angle(f) => Ok(f.to_string()),
         Value::OptFloat(Some(f)) | Value::OptAngle(Some(f)) => Ok(f.to_string()),
         Value::Length(nm) | Value::OptLength(Some(nm)) => Ok(format_mm_literal(nm)),
-        Value::Str(s) => Ok(quote_str(&s)),
-        Value::Net(id) => Ok(quote_str(board.net_name(id))),
-        Value::Layer(l) => Ok(quote_str(&l.name())),
+        Value::Str(s) => quote_str(&s),
+        Value::Net(id) => quote_str(board.net_name(id)),
+        Value::Layer(l) => quote_str(&l.name()),
         Value::Layers(set) => {
             let names: Vec<String> = set.iter().map(|l| l.name()).collect();
-            Ok(quote_str(&names.join(",")))
+            quote_str(&names.join(","))
         }
         Value::OptLength(None)
         | Value::OptAngle(None)
@@ -245,7 +228,7 @@ fn value_literal(board: &Board, prop: &str, v: Value) -> Result<String, String> 
 fn reference_literal(snapshot: &Snapshot, id: ItemId, prop: &str) -> Result<String, String> {
     let board = &snapshot.board;
     if prop == "Type" {
-        return Ok(quote_str(item_type_name(id.kind)));
+        return quote_str(kind_type_name(id.kind));
     }
     if prop == "NetName" {
         let v = props::get(snapshot, id, "Net")
@@ -282,10 +265,7 @@ pub fn build_similar_query(
         .any(|(attr, _)| attr.trim().eq_ignore_ascii_case("Type"));
 
     if !has_explicit_type {
-        clauses.push(format!(
-            "Type == {}",
-            quote_str(item_type_name(reference.kind))
-        ));
+        clauses.push(format!("Type == {}", quote_str(kind_type_name(reference.kind))?));
     }
 
     for (attr, mode) in rules {
