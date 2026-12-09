@@ -17,9 +17,9 @@ use ticad_rules::model::{LayerSel, LayerValues, MinOptMax, Rule, RuleKind, RuleS
 use ticad_rules::scope::Expr;
 
 use super::records::{
-    altium_units_to_nm, get_prop, layer_id_to_name, parse_ascii_coord_to_nm, AltiumArc,
-    AltiumBoardDoc, AltiumFill, AltiumPad, AltiumPropertyRecord, AltiumRegion, AltiumText,
-    AltiumTrack, AltiumVia, PropertyList, RegionVertex,
+    get_prop, layer_id_to_name, parse_ascii_coord_to_nm, AltiumArc, AltiumBoardDoc, AltiumFill,
+    AltiumPad, AltiumPropertyRecord, AltiumRegion, AltiumText, AltiumTrack, AltiumVia,
+    PropertyList, RegionVertex,
 };
 use super::{read_pcbdoc_bytes, CFB_MAGIC};
 use crate::import::layermap::{auto_map, ForeignLayer, LayerFunction, LayerMap};
@@ -81,12 +81,6 @@ impl UuidGen {
 #[inline]
 fn to_board_pt(x_nm: i64, y_nm: i64) -> Point {
     Point::new(x_nm, y_nm.saturating_neg())
-}
-
-/// Transform a board-space point into a footprint's local frame (`p_board = p_local.rotated(fp.angle) + fp.pos`).
-#[inline]
-fn to_local_pt(board_pt: Point, fp_pos: Point, fp_angle: f64) -> Point {
-    (board_pt - fp_pos).rotated(-fp_angle)
 }
 
 fn loc(source: Option<&str>, item_path: &str) -> SourceLocation {
@@ -196,7 +190,11 @@ pub fn build_board(
 
     // 5. Classes -> NetClasses and ComponentClasses.
     let mut comp_classes: HashMap<String, Vec<String>> = HashMap::new();
-    import_classes(doc, &mut board, &mut comp_classes);
+    import_classes(doc, &mut board, &mut comp_classes, &mut report, source);
+
+    // 5b. Rules -> Board::rules + Board::custom_rules + ImportReport + verbatim untranslated rules.
+    // Run before pads/fills/polygons/regions so board.rules defaults (e.g. clearance) are populated.
+    import_rules(doc, &mut board, &mut report, source);
 
     // 6. Components -> Footprints (with hidden altium:UNIQUEID and altium:SOURCE* fields).
     let mut footprints: Vec<Footprint> = Vec::with_capacity(doc.components.len());
@@ -206,19 +204,17 @@ pub fn build_board(
         report.imported_objects += 1;
     }
 
-    // 7. Pads -> attach to owning Footprint (or synthetic free-pad footprint).
+    // 7. Pads -> attach to owning Footprint (or synthetic free-pad footprint) in absolute board coords.
+    let board_copper = all_copper_layers(&board);
     let mut free_pads: Vec<Pad> = Vec::new();
     for (idx, pad) in doc.pads.iter().enumerate() {
         let net = resolve_net_idx(pad.common.net_index);
-        let built = build_pad(pad, net, &layer_map, &mut uuids);
+        let built = build_pad(pad, net, board_copper, &layer_map, &mut report, &mut uuids, source);
         if let Some(ci) = pad.common.component_index
             && ci >= 0
             && (ci as usize) < footprints.len()
         {
-            let fp = &mut footprints[ci as usize];
-            let mut local_pad = built;
-            local_pad.pos = to_local_pt(local_pad.pos, fp.pos, fp.angle);
-            fp.pads.push(local_pad);
+            footprints[ci as usize].pads.push(built);
         } else {
             free_pads.push(built);
         }
@@ -382,10 +378,7 @@ pub fn build_board(
     // Commit footprints to board.
     board.footprints = footprints.into_iter().collect();
 
-    // 17. Rules -> Board::rules + Board::custom_rules + ImportReport + verbatim untranslated rules.
-    import_rules(doc, &mut board, &mut report, source);
-
-    // 18. Ensure every LayerId referenced on the board exists in board.layers.
+    // 17. Ensure every LayerId referenced on the board exists in board.layers.
     ensure_referenced_layers(&mut board);
 
     // 19. Report any unknown records from the parser.
@@ -528,12 +521,11 @@ fn build_layers_and_stack(
 
     // Add copper/mask/overlay/paste layers declared in the V9 stack to seen_names.
     for entry in v9_layers.values() {
-        if let Some(lid) = entry.layer_id {
-            let low = (lid & 0xFF) as u8;
-            let cname = layer_id_to_name(low);
-            if cname != "UNKNOWN" && cname != "MULTILAYER" {
-                seen_names.insert(cname.to_owned());
-            }
+        if let Some(lid) = entry.layer_id
+            && let Some(cname) = v7_layer_id_to_canonical_name(lid)
+            && cname != "MULTILAYER"
+        {
+            seen_names.insert(cname);
         }
     }
 
@@ -591,9 +583,12 @@ fn build_layers_and_stack(
     let mut stack_layers = Vec::new();
     let mut layer_summary_parts = Vec::new();
     for entry in v9_layers.values() {
-        let low = entry.layer_id.map(|id| (id & 0xFF) as u8).unwrap_or(0);
-        let cname = layer_id_to_name(low);
-        if cname != "UNKNOWN" {
+        let cname_owned = entry
+            .layer_id
+            .and_then(v7_layer_id_to_canonical_name)
+            .unwrap_or_default();
+        let cname = cname_owned.as_str();
+        if !cname.is_empty() {
             let mapped = resolved
                 .resolve(cname)
                 .map(|id| id.name())
@@ -696,6 +691,37 @@ struct V9StackEntry {
     diel_type: Option<u8>,
 }
 
+fn v7_layer_id_to_canonical_name(lid: u32) -> Option<String> {
+    if lid < 256 {
+        let name = layer_id_to_name(lid as u8);
+        return (name != "UNKNOWN").then(|| name.to_owned());
+    }
+    let cat = lid >> 16;
+    let sub = lid & 0xFFFF;
+    match cat {
+        0x0100 => match sub {
+            1 => Some("TOP".to_owned()),
+            0xFFFF => Some("BOTTOM".to_owned()),
+            n @ 2..=31 => Some(format!("MID{}", n - 1)),
+            _ => None,
+        },
+        0x0101 => match sub {
+            n @ 1..=16 => Some(format!("INTERNALPLANE{n}")),
+            _ => None,
+        },
+        0x0103 => match sub {
+            6 => Some("TOPOVERLAY".to_owned()),
+            7 => Some("BOTTOMOVERLAY".to_owned()),
+            8 => Some("TOPPASTE".to_owned()),
+            9 => Some("BOTTOMPASTE".to_owned()),
+            10 => Some("TOPSOLDER".to_owned()),
+            11 => Some("BOTTOMSOLDER".to_owned()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 fn resolve_layer(map: &LayerMap, name: &str) -> Option<LayerId> {
     let up = name.trim().to_ascii_uppercase();
     map.resolve(&up).or_else(|| map.resolve(name.trim()))
@@ -730,11 +756,6 @@ fn ensure_referenced_layers(board: &mut Board) {
         for g in &fp.graphics {
             needed.insert(g.layer);
         }
-        for p in &fp.pads {
-            for l in p.layers.iter() {
-                needed.insert(l);
-            }
-        }
     }
     for id in needed {
         if existing.insert(id) {
@@ -754,7 +775,7 @@ fn import_board_regions(
     board: &mut Board,
     report: &mut ImportReport,
     uuids: &mut UuidGen,
-    _source: Option<&str>,
+    source: Option<&str>,
 ) {
     let mut board_regions: Vec<&AltiumRegion> = doc.board_regions.iter().collect();
     if board_regions.is_empty() {
@@ -767,9 +788,17 @@ fn import_board_regions(
         }
     }
 
+    let mut added_outline = false;
     for region in board_regions {
         if region.outline.len() < 3 {
             continue;
+        }
+        if has_arc_vertices(&region.properties) {
+            report.approx_object(
+                "board_outline",
+                loc(source, "board_region"),
+                "board region outline arc vertices (KIND!=0) reduced to straight segments",
+            );
         }
         let pts: Vec<Point> = region
             .outline
@@ -791,14 +820,71 @@ fn import_board_regions(
                 uuid: uuids.next(),
             });
         }
+        added_outline = true;
         report.imported_objects += 1;
     }
+
+    if !added_outline && let Some(brd) = doc.board.first() {
+        let mut verts: BTreeMap<usize, (Option<i64>, Option<i64>)> = BTreeMap::new();
+        for (k, v) in &brd.properties {
+            if let Some(rest) = k.strip_prefix("VX")
+                && let Ok(vi) = rest.parse::<usize>()
+                && let Ok(nm) = parse_ascii_coord_to_nm(v)
+            {
+                verts.entry(vi).or_default().0 = Some(nm);
+            } else if let Some(rest) = k.strip_prefix("VY")
+                && let Ok(vi) = rest.parse::<usize>()
+                && let Ok(nm) = parse_ascii_coord_to_nm(v)
+            {
+                verts.entry(vi).or_default().1 = Some(nm);
+            }
+        }
+        let pts: Vec<Point> = verts
+            .into_values()
+            .filter_map(|(x, y)| Some(to_board_pt(x?, y?)))
+            .collect();
+        if pts.len() >= 3 {
+            if has_arc_vertices(&brd.properties) {
+                report.approx_object(
+                    "board_outline",
+                    loc(source, "board"),
+                    "board-record outline arc vertices (KIND!=0) reduced to straight segments",
+                );
+            }
+            for i in 0..pts.len() {
+                let a = pts[i];
+                let b = pts[(i + 1) % pts.len()];
+                if a == b {
+                    continue;
+                }
+                board.graphics.push(Graphic {
+                    geom: GraphicGeom::Simple(Shape::Segment { a, b }),
+                    layer: LayerId::EDGE_CUTS,
+                    width: 100_000,
+                    filled: false,
+                    net: NetId(0),
+                    uuid: uuids.next(),
+                });
+            }
+            report.imported_objects += 1;
+        }
+    }
+}
+
+fn has_arc_vertices(props: &PropertyList) -> bool {
+    props.iter().any(|(k, v)| {
+        k.strip_prefix("KIND")
+            .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
+            && v.trim() != "0"
+    })
 }
 
 fn import_classes(
     doc: &AltiumBoardDoc,
     board: &mut Board,
     comp_classes: &mut HashMap<String, Vec<String>>,
+    report: &mut ImportReport,
+    source: Option<&str>,
 ) {
     let rules = Arc::make_mut(&mut board.rules);
     for cls in &doc.classes {
@@ -840,6 +926,12 @@ fn import_classes(
             for m in members {
                 comp_classes.entry(m).or_default().push(name.clone());
             }
+        } else {
+            report.drop_object(
+                format!("class:{kind}:{name}"),
+                loc(source, &format!("class/{name}")),
+                format!("unsupported Altium class kind '{kind}' for '{name}'"),
+            );
         }
     }
 }
@@ -1021,7 +1113,15 @@ fn map_pad_shape(shape_code: u8, sx: Nm, sy: Nm) -> PadShape {
     }
 }
 
-fn build_pad(pad: &AltiumPad, net: NetId, layer_map: &LayerMap, uuids: &mut UuidGen) -> Pad {
+fn build_pad(
+    pad: &AltiumPad,
+    net: NetId,
+    board_copper: LayerSet,
+    layer_map: &LayerMap,
+    report: &mut ImportReport,
+    uuids: &mut UuidGen,
+    source: Option<&str>,
+) -> Pad {
     let pos = to_board_pt(pad.x_nm, pad.y_nm);
     let is_multilayer = pad.common.layer.eq_ignore_ascii_case("MULTILAYER");
 
@@ -1031,12 +1131,7 @@ fn build_pad(pad: &AltiumPad, net: NetId, layer_map: &LayerMap, uuids: &mut Uuid
         } else {
             PadKind::NpThruHole
         };
-        let mut ls = LayerSet::EMPTY;
-        ls.insert(LayerId::F_CU);
-        ls.insert(LayerId::B_CU);
-        for n in 1..=30 {
-            ls.insert(LayerId::inner(n));
-        }
+        let mut ls = board_copper;
         ls.insert(LayerId::F_MASK);
         ls.insert(LayerId::B_MASK);
         let d = if pad.hole_size_nm > 0 {
@@ -1070,6 +1165,65 @@ fn build_pad(pad: &AltiumPad, net: NetId, layer_map: &LayerMap, uuids: &mut Uuid
     };
     let size = (sx.max(1), sy.max(1));
     let shape = map_pad_shape(shape_code, size.0, size.1);
+
+    if shape_code == 9 {
+        report.approx_object(
+            format!("pad:{}", pad.name),
+            loc(source, &format!("pad/{}", pad.name)),
+            "rounded-rectangle pad corner radius approximated as 0.25",
+        );
+    }
+    if pad.hole_size_nm > 0 {
+        if let Some(ht) = get_prop(&pad.properties, "HOLETYPE").filter(|v| {
+            let t = v.trim();
+            !t.is_empty() && t != "0" && !t.eq_ignore_ascii_case("Round")
+        }) {
+            report.approx_object(
+                format!("pad:{}", pad.name),
+                loc(source, &format!("pad/{}", pad.name)),
+                format!("non-round pad hole shape '{ht}' approximated as round"),
+            );
+        }
+        if get_prop(&pad.properties, "HOLEWIDTH")
+            .and_then(|s| parse_ascii_coord_to_nm(s).ok())
+            .is_some_and(|w| w > 0)
+        {
+            report.approx_object(
+                format!("pad:{}", pad.name),
+                loc(source, &format!("pad/{}", pad.name)),
+                "pad slot hole width (HOLEWIDTH) ignored",
+            );
+        }
+    }
+    if ["PADXOFFSET0", "PADYOFFSET0"].iter().any(|k| {
+        get_prop(&pad.properties, k)
+            .and_then(|s| parse_ascii_coord_to_nm(s).ok())
+            .is_some_and(|v| v != 0)
+    }) {
+        report.approx_object(
+            format!("pad:{}", pad.name),
+            loc(source, &format!("pad/{}", pad.name)),
+            "per-layer pad hole offset (PADXOFFSET/PADYOFFSET) ignored",
+        );
+    }
+    if get_prop(&pad.properties, "SOLDERMASKEXPANSIONMODE")
+        .is_some_and(|m| m.eq_ignore_ascii_case("Manual"))
+    {
+        report.approx_object(
+            format!("pad:{}", pad.name),
+            loc(source, &format!("pad/{}", pad.name)),
+            "per-pad manual solder mask expansion ignored",
+        );
+    }
+    if get_prop(&pad.properties, "PASTEMASKEXPANSIONMODE")
+        .is_some_and(|m| m.eq_ignore_ascii_case("Manual"))
+    {
+        report.approx_object(
+            format!("pad:{}", pad.name),
+            loc(source, &format!("pad/{}", pad.name)),
+            "per-pad manual paste mask expansion ignored",
+        );
+    }
 
     let mut padstack = Padstack {
         uuid: uuids.next(),
@@ -1190,10 +1344,8 @@ fn import_track(
         && (ci as usize) < footprints.len()
     {
         let fp = &mut footprints[ci as usize];
-        let la = to_local_pt(a, fp.pos, fp.angle);
-        let lb = to_local_pt(b, fp.pos, fp.angle);
         fp.graphics.push(Graphic {
-            geom: GraphicGeom::Simple(Shape::Segment { a: la, b: lb }),
+            geom: GraphicGeom::Simple(Shape::Segment { a, b }),
             layer,
             width,
             filled: false,
@@ -1263,20 +1415,12 @@ fn import_arc(
         && (ci as usize) < footprints.len()
     {
         let fp = &mut footprints[ci as usize];
-        let lc = to_local_pt(center, fp.pos, fp.angle);
         let shape = if is_full_circle {
-            Shape::Circle {
-                center: lc,
-                radius: r,
-            }
+            Shape::Circle { center, radius: r }
         } else {
-            let start = to_local_pt(arc_point(center, r, arc.start_angle_deg), fp.pos, fp.angle);
-            let mid = to_local_pt(
-                arc_point(center, r, arc.start_angle_deg + sweep * 0.5),
-                fp.pos,
-                fp.angle,
-            );
-            let end = to_local_pt(arc_point(center, r, arc.end_angle_deg), fp.pos, fp.angle);
+            let start = arc_point(center, r, arc.start_angle_deg);
+            let mid = arc_point(center, r, arc.start_angle_deg + sweep * 0.5);
+            let end = arc_point(center, r, arc.end_angle_deg);
             Shape::Arc { start, mid, end }
         };
         fp.graphics.push(Graphic {
@@ -1388,12 +1532,8 @@ fn import_fill(
         && (ci as usize) < footprints.len()
     {
         let fp = &mut footprints[ci as usize];
-        let local: Vec<Point> = corners
-            .into_iter()
-            .map(|p| to_local_pt(p, fp.pos, fp.angle))
-            .collect();
         fp.graphics.push(Graphic {
-            geom: GraphicGeom::Poly(local),
+            geom: GraphicGeom::Poly(corners),
             layer,
             width: 0,
             filled: true,
@@ -1493,22 +1633,46 @@ fn import_polygon(
     let mut ls = LayerSet::EMPTY;
     ls.insert(layer);
 
+    let min_thickness = poly
+        .get("NECKWIDTHTHRESHOLD")
+        .or_else(|| poly.get("MINPRIMLENGTH"))
+        .or_else(|| poly.get("TRACKWIDTH"))
+        .and_then(|s| parse_ascii_coord_to_nm(s).ok())
+        .filter(|&w| w > 0)
+        .unwrap_or(100_000);
+    let remove_dead = poly
+        .get("REMOVEDEAD")
+        .is_some_and(|v| v.eq_ignore_ascii_case("TRUE"))
+        || poly
+            .get("REMOVEISLANDSBYAREA")
+            .is_some_and(|v| v.eq_ignore_ascii_case("TRUE"));
+    if let Some(hatch) = poly.get("HATCHSTYLE").filter(|h| {
+        let t = h.trim();
+        !t.is_empty() && !t.eq_ignore_ascii_case("Solid") && !t.eq_ignore_ascii_case("None")
+    }) {
+        report.approx_object(
+            format!("polygon:{idx}"),
+            loc(source, &format!("polygon/{idx}")),
+            format!("polygon hatch style '{hatch}' approximated as solid fill"),
+        );
+    }
+
     board.zones.push(Zone {
         net,
         layers: ls,
         name,
         priority: 0,
-        outline: vec![pts.clone()],
-        fills: Arc::new(vec![(layer, pts)]),
+        outline: vec![pts],
+        fills: Arc::new(Vec::new()),
         clearance: board.rules.clearance,
-        min_thickness: 100_000,
+        min_thickness,
         thermal_gap: 250_000,
         thermal_bridge_width: 250_000,
         keepout: None,
         pad_connection: ZoneConnection::Thermal,
-        island_removal: 0,
+        island_removal: if remove_dead { 1 } else { 0 },
         min_island_area: 0.0,
-        filled: true,
+        filled: false,
         teardrop: false,
         smoothing: None,
         uuid: uuids.next(),
@@ -1536,6 +1700,21 @@ fn import_region(
 ) {
     if region.outline.len() < 3 {
         return;
+    }
+    if region.common.polygon_index.is_some_and(|pi| pi >= 0) {
+        // Polygon-owned pour region: the owning Polygon is imported as an unfilled Zone to refill.
+        report.imported_objects += 1;
+        return;
+    }
+    if get_prop(&region.properties, "HOLECOUNT")
+        .and_then(|s| s.trim().parse::<usize>().ok())
+        .is_some_and(|n| n > 0)
+    {
+        report.approx_object(
+            "region",
+            loc(source, "region"),
+            "region interior holes (HOLECOUNT>0) ignored",
+        );
     }
     let pts = vertices_to_points(&region.outline);
 
@@ -1578,12 +1757,8 @@ fn import_region(
         && (ci as usize) < footprints.len()
     {
         let fp = &mut footprints[ci as usize];
-        let local: Vec<Point> = pts
-            .into_iter()
-            .map(|p| to_local_pt(p, fp.pos, fp.angle))
-            .collect();
         fp.graphics.push(Graphic {
-            geom: GraphicGeom::Poly(local),
+            geom: GraphicGeom::Poly(pts),
             layer,
             width: 0,
             filled: true,
@@ -1692,14 +1867,13 @@ fn import_text(
         && (ci as usize) < footprints.len()
     {
         let fp = &mut footprints[ci as usize];
-        let local_pos = to_local_pt(pos, fp.pos, fp.angle);
         fp.graphics.push(Graphic {
             geom: GraphicGeom::Text {
                 item: TextItem {
                     uuid: uuids.next(),
                     text: txt.text.clone(),
-                    at: local_pos,
-                    angle: txt.rotation_deg - fp.angle,
+                    at: pos,
+                    angle: txt.rotation_deg,
                     layer,
                     size: (height, height),
                     thickness,
@@ -1818,31 +1992,31 @@ fn format_verbatim_record(props: &PropertyList) -> String {
     out
 }
 
-fn translate_altium_scope(scope: &str) -> Result<Option<Expr>, String> {
+fn translate_altium_scope(scope: &str, target: char) -> Result<Option<Expr>, String> {
     let s = scope.trim();
     if s.is_empty() || s.eq_ignore_ascii_case("All") {
         return Ok(None);
     }
     if let Some(inner) = strip_call(s, "InNet") {
-        return Expr::parse(&format!("A.NetName == '{inner}'")).map(Some);
+        return Expr::parse(&format!("{target}.NetName == '{inner}'")).map(Some);
     }
     if let Some(inner) = strip_call(s, "InNetClass") {
-        return Expr::parse(&format!("A.NetClass == '{inner}'")).map(Some);
+        return Expr::parse(&format!("{target}.NetClass == '{inner}'")).map(Some);
     }
     if let Some(inner) = strip_call(s, "InComponentClass") {
-        return Expr::parse(&format!("A.ComponentClass == '{inner}'")).map(Some);
+        return Expr::parse(&format!("{target}.ComponentClass == '{inner}'")).map(Some);
     }
     if s.eq_ignore_ascii_case("IsVia") {
-        return Expr::parse("A.Type == 'Via'").map(Some);
+        return Expr::parse(&format!("{target}.Type == 'Via'")).map(Some);
     }
     if s.eq_ignore_ascii_case("IsPad") {
-        return Expr::parse("A.Type == 'Pad'").map(Some);
+        return Expr::parse(&format!("{target}.Type == 'Pad'")).map(Some);
     }
     if s.eq_ignore_ascii_case("IsTrack") {
-        return Expr::parse("A.Type == 'Track'").map(Some);
+        return Expr::parse(&format!("{target}.Type == 'Track'")).map(Some);
     }
     if s.eq_ignore_ascii_case("InPoly") || s.eq_ignore_ascii_case("IsPolygon") {
-        return Expr::parse("A.Type == 'Zone'").map(Some);
+        return Expr::parse(&format!("{target}.Type == 'Zone'")).map(Some);
     }
     Err(s.to_owned())
 }
@@ -1861,14 +2035,38 @@ fn strip_call<'a>(s: &'a str, fn_name: &str) -> Option<&'a str> {
     }
 }
 
-fn combine_scopes(s1: &str, s2: &str) -> Result<Option<Expr>, String> {
-    let e1 = translate_altium_scope(s1)?;
-    let e2 = translate_altium_scope(s2)?;
+fn and_expr(a: Expr, b: Expr) -> Expr {
+    Expr::Bin(Box::new(a), "&&".to_owned(), Box::new(b))
+}
+
+fn or_expr(a: Expr, b: Expr) -> Expr {
+    Expr::Bin(Box::new(a), "||".to_owned(), Box::new(b))
+}
+
+fn combine_unary_scopes(s1: &str, s2: &str) -> Result<Option<Expr>, String> {
+    let e1 = translate_altium_scope(s1, 'A')?;
+    let e2 = translate_altium_scope(s2, 'A')?;
     match (e1, e2) {
         (None, None) => Ok(None),
         (Some(a), None) => Ok(Some(a)),
         (None, Some(b)) => Ok(Some(b)),
-        (Some(a), Some(b)) => Ok(Some(Expr::Bin(Box::new(a), "&&".to_owned(), Box::new(b)))),
+        (Some(a), Some(b)) => Ok(Some(and_expr(a, b))),
+    }
+}
+
+fn combine_binary_scopes(s1: &str, s2: &str) -> Result<Option<Expr>, String> {
+    let a1 = translate_altium_scope(s1, 'A')?;
+    let a2 = translate_altium_scope(s2, 'A')?;
+    let b1 = translate_altium_scope(s1, 'B')?;
+    let b2 = translate_altium_scope(s2, 'B')?;
+    match (a1, b1, a2, b2) {
+        (None, None, None, None) => Ok(None),
+        (Some(a1), Some(b1), None, None) => Ok(Some(or_expr(a1, b1))),
+        (None, None, Some(a2), Some(b2)) => Ok(Some(or_expr(a2, b2))),
+        (Some(a1), Some(b1), Some(a2), Some(b2)) => {
+            Ok(Some(or_expr(and_expr(a1, b2), and_expr(a2, b1))))
+        }
+        _ => unreachable!(),
     }
 }
 
@@ -1906,27 +2104,54 @@ fn import_rules(
     let mut untranslated_idx = 0usize;
     let board_rules = Arc::make_mut(&mut board.rules);
 
-    for (idx, rule) in doc.rules.iter().enumerate() {
-        let enabled = rule
-            .get("ENABLED")
-            .is_none_or(|v| !v.eq_ignore_ascii_case("FALSE"));
-        if !enabled {
-            continue;
-        }
+    let mut ordered_rules: Vec<(usize, usize, &AltiumPropertyRecord)> = doc
+        .rules
+        .iter()
+        .enumerate()
+        .map(|(idx, rule)| {
+            let prio = rule
+                .get("PRIORITY")
+                .and_then(|s| s.trim().parse::<usize>().ok())
+                .unwrap_or(usize::MAX);
+            (prio, idx, rule)
+        })
+        .collect();
+    // Altium PRIORITY=1 is highest priority; ticad custom_rules & board defaults are later-wins.
+    // Sort descending by Altium priority so PRIORITY=1 is processed last and wins.
+    ordered_rules.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+
+    for (priority, _idx, rule) in ordered_rules {
         let kind = rule.get("RULEKIND").unwrap_or("").trim();
         let name = rule
             .get("NAME")
             .filter(|s| !s.is_empty())
             .unwrap_or(kind)
             .to_owned();
+        let enabled = rule
+            .get("ENABLED")
+            .is_none_or(|v| !v.eq_ignore_ascii_case("FALSE"));
+        if !enabled {
+            record_untranslated_rule(
+                &mut board.vars,
+                report,
+                &mut untranslated_idx,
+                source,
+                rule,
+                &name,
+                kind,
+                "disabled rule (ENABLED=FALSE)".to_owned(),
+            );
+            continue;
+        }
         let s1 = rule.get("SCOPE1EXPRESSION").unwrap_or("All");
         let s2 = rule.get("SCOPE2EXPRESSION").unwrap_or("All");
-        let priority = rule
-            .get("PRIORITY")
-            .and_then(|s| s.parse::<usize>().ok())
-            .unwrap_or(idx);
 
-        let condition = match combine_scopes(s1, s2) {
+        let condition = if kind == "Clearance" {
+            combine_binary_scopes(s1, s2)
+        } else {
+            combine_unary_scopes(s1, s2)
+        };
+        let condition = match condition {
             Ok(c) => c,
             Err(bad_scope) => {
                 record_untranslated_rule(
@@ -2237,10 +2462,19 @@ fn import_rules(
                 }
             }
             "HoleToHoleClearance" => {
-                if let Some(gap) = parse_opt_nm("GAP") {
-                    if is_board_wide {
-                        board_rules.min_hole_to_hole = gap;
-                    }
+                if !is_board_wide {
+                    record_untranslated_rule(
+                        &mut board.vars,
+                        report,
+                        &mut untranslated_idx,
+                        source,
+                        rule,
+                        &name,
+                        kind,
+                        "scoped HoleToHoleClearance rule is not supported".to_owned(),
+                    );
+                } else if let Some(gap) = parse_opt_nm("GAP") {
+                    board_rules.min_hole_to_hole = gap;
                     report.imported_rules += 1;
                 } else {
                     record_untranslated_rule(
@@ -2256,10 +2490,19 @@ fn import_rules(
                 }
             }
             "MinimumSolderMaskSliver" => {
-                if let Some(w) = parse_opt_nm("MINSOLDERMASKWIDTH") {
-                    if is_board_wide {
-                        board_rules.min_mask_web = w;
-                    }
+                if !is_board_wide {
+                    record_untranslated_rule(
+                        &mut board.vars,
+                        report,
+                        &mut untranslated_idx,
+                        source,
+                        rule,
+                        &name,
+                        kind,
+                        "scoped MinimumSolderMaskSliver rule is not supported".to_owned(),
+                    );
+                } else if let Some(w) = parse_opt_nm("MINSOLDERMASKWIDTH") {
+                    board_rules.min_mask_web = w;
                     report.imported_rules += 1;
                 } else {
                     record_untranslated_rule(
@@ -2275,10 +2518,19 @@ fn import_rules(
                 }
             }
             "SilkToSilkClearance" => {
-                if let Some(gap) = parse_opt_nm("GAP") {
-                    if is_board_wide {
-                        board_rules.min_silk_clearance = gap;
-                    }
+                if !is_board_wide {
+                    record_untranslated_rule(
+                        &mut board.vars,
+                        report,
+                        &mut untranslated_idx,
+                        source,
+                        rule,
+                        &name,
+                        kind,
+                        "scoped SilkToSilkClearance rule is not supported".to_owned(),
+                    );
+                } else if let Some(gap) = parse_opt_nm("GAP") {
+                    board_rules.min_silk_clearance = gap;
                     report.imported_rules += 1;
                 } else {
                     record_untranslated_rule(
@@ -2294,10 +2546,19 @@ fn import_rules(
                 }
             }
             "BoardOutlineClearance" => {
-                if let Some(gap) = parse_opt_nm("GAP") {
-                    if is_board_wide {
-                        board_rules.min_copper_edge_clearance = gap;
-                    }
+                if !is_board_wide {
+                    record_untranslated_rule(
+                        &mut board.vars,
+                        report,
+                        &mut untranslated_idx,
+                        source,
+                        rule,
+                        &name,
+                        kind,
+                        "scoped BoardOutlineClearance rule is not supported".to_owned(),
+                    );
+                } else if let Some(gap) = parse_opt_nm("GAP") {
+                    board_rules.min_copper_edge_clearance = gap;
                     report.imported_rules += 1;
                 } else {
                     record_untranslated_rule(
@@ -2331,9 +2592,4 @@ fn import_rules(
         let rs = RuleSet(custom_rules, Default::default());
         board.custom_rules = ticad_rules::file::write_rules(&rs);
     }
-}
-
-#[allow(dead_code)]
-fn _unused_altium_units_check(u: i64) -> Nm {
-    altium_units_to_nm(u)
 }
