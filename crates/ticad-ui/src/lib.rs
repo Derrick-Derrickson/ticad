@@ -13,6 +13,7 @@ pub use live::Live;
 pub mod menus;
 pub mod overlays;
 pub mod palette;
+pub mod palette_goto;
 pub mod panels;
 pub mod present;
 pub mod recovery;

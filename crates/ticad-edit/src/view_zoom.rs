@@ -89,6 +89,7 @@ pub(crate) struct ViewShared {
     pub(crate) state: ViewState,
     pub(crate) viewport: ViewportSize,
     pub(crate) cursor: Option<ScreenPoint>,
+    pub(crate) board_cursor: Option<ticad_model::units::Point>,
     pub(crate) rev: u64,
     pub(crate) history: ViewHistory,
     pub(crate) named_views: NamedViews,
@@ -102,6 +103,7 @@ impl Default for ViewShared {
             state: ViewState::default(),
             viewport: ViewportSize::new(1280.0, 720.0),
             cursor: None,
+            board_cursor: None,
             rev: 0,
             history: ViewHistory::default(),
             named_views: NamedViews::default(),
@@ -163,6 +165,23 @@ impl ViewHandle {
     pub fn context(&self) -> (ViewportSize, Option<ScreenPoint>) {
         let guard = self.0.lock().unwrap();
         (guard.viewport, guard.cursor)
+    }
+
+    /// Last board-space cursor position set by a go-to command, if any.
+    pub fn board_cursor(&self) -> Option<ticad_model::units::Point> {
+        self.0.lock().unwrap().board_cursor
+    }
+
+    /// Take and clear the last board-space cursor position set by a go-to command.
+    pub fn take_board_cursor(&self) -> Option<ticad_model::units::Point> {
+        self.0.lock().unwrap().board_cursor.take()
+    }
+
+    /// Set the board-space cursor position and corresponding screen cursor position.
+    pub fn set_board_cursor(&self, cursor: Option<ticad_model::units::Point>) {
+        let mut guard = self.0.lock().unwrap();
+        guard.board_cursor = cursor;
+        guard.cursor = cursor.map(|pt| guard.state.board_to_screen(pt, guard.viewport));
     }
 
     /// Apply a pure transform to the stored [`ViewState`] using the current viewport and cursor,
