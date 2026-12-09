@@ -110,9 +110,9 @@ fn req_lib_190_altium_ascii_export_counts() {
             "{name} vias vs altium-check-ascii.json"
         );
         let expected_tracks = if json_count(&check, "count.dimensions") > 0 {
-            // Dimension-owned tracks are imported as Board::dimensions and reported in losses.
+            // Dimension-owned tracks imported as Board::dimensions are reported in losses.
             assert!(
-                report.losses.len() >= json_count(&check, "count.dimensions"),
+                report.losses.len() >= board.dimensions.len(),
                 "{name}: dimensions must be reported in losses"
             );
             json_count(&check, "free.tracks")
@@ -163,14 +163,14 @@ fn req_lib_190_altium_ascii_export_counts() {
         "expected exported objects on native board"
     );
 
-    // Every unexported zone/dimension/leader/table/barcode must be listed in report.losses.
+    // Every unexported dimension/leader/table/barcode must be listed in report.losses
+    // (zones are exported in T4.221).
     let dropped_count = kicad_report
         .losses
         .iter()
         .filter(|l| l.kind.is_dropped())
         .count();
-    let expected_unmapped_top_level = kicad_board.zones.len()
-        + kicad_board.dimensions.len()
+    let expected_unmapped_top_level = kicad_board.dimensions.len()
         + kicad_board.leaders.len()
         + kicad_board.tables.len()
         + kicad_board.barcodes.len();
@@ -335,8 +335,7 @@ fn req_lib_190_altium_ascii_export_counts() {
         outline_vertices.push((vx, vy));
         vi += 1;
     }
-    for r in &kicad_doc.regions {
-        assert!(r.is_board_cutout);
+    for r in kicad_doc.regions.iter().filter(|r| r.is_board_cutout) {
         for v in &r.outline {
             outline_vertices.push((v.x_nm, v.y_nm));
         }
@@ -1087,4 +1086,592 @@ fn altium_export_arc_cutout_is_simple() {
             );
         }
     }
+}
+
+fn make_test_fp(lib_id: &str, reference: &str, value: &str, uuid: &str) -> Footprint {
+    Footprint {
+        lib_id: lib_id.to_owned(),
+        reference: reference.to_owned(),
+        value: value.to_owned(),
+        pos: Point::ZERO,
+        angle: 0.0,
+        layer: LayerId::F_CU,
+        locked: false,
+        pads: Vec::new(),
+        graphics: Vec::new(),
+        barcodes: Vec::new(),
+        mask_paste: Default::default(),
+        zones: Vec::new(),
+        private_layers: Vec::new(),
+        net_tie_groups: Vec::new(),
+        jumper_groups: Vec::new(),
+        attrs: Default::default(),
+        description: String::new(),
+        keywords: String::new(),
+        datasheet: String::new(),
+        fields: Vec::new(),
+        component_class: Vec::new(),
+        heights: Default::default(),
+        embed_orientation: None,
+        overrides: Default::default(),
+        sheet_path: String::new(),
+        symbol_path: String::new(),
+        uuid: uuid.to_owned(),
+    }
+}
+
+// req: REQ_LIB_190
+#[test]
+fn req_lib_190_altium_export_polygons_rules_and_classes() {
+    use ticad_model::board::{Keepout, NetClass, Zone, ZoneConnection};
+    let mm = 1_000_000i64;
+    let mut b = Board::default();
+    Arc::make_mut(&mut b.nets).push("GND".to_owned());
+    Arc::make_mut(&mut b.nets).push("VCC".to_owned());
+
+    let mut fp = make_test_fp("MyLib:SOIC8", "U1", "IC", "fp-u1-uuid");
+    fp.component_class = vec!["PowerParts".to_owned()];
+    b.footprints.push(fp);
+
+    // Copper zone with pour settings, thermal reliefs, and pre-poured fill.
+    let mut f_cu = LayerSet::EMPTY;
+    f_cu.insert(LayerId::F_CU);
+    let outline = vec![
+        Point::new(0, 0),
+        Point::new(20 * mm, 0),
+        Point::new(20 * mm, 15 * mm),
+        Point::new(0, 15 * mm),
+    ];
+    let fill = vec![
+        Point::new(mm, mm),
+        Point::new(19 * mm, mm),
+        Point::new(19 * mm, 14 * mm),
+        Point::new(mm, 14 * mm),
+    ];
+    b.zones.push(Zone {
+        net: NetId(1),
+        layers: f_cu,
+        name: "GND_POUR".to_owned(),
+        priority: 3,
+        outline: vec![outline],
+        fills: Arc::new(vec![(LayerId::F_CU, fill)]),
+        clearance: 300_000,
+        min_thickness: 200_000,
+        thermal_gap: 400_000,
+        thermal_bridge_width: 350_000,
+        keepout: None,
+        pad_connection: ZoneConnection::Thermal,
+        island_removal: 2,
+        min_island_area: 1.5,
+        filled: true,
+        teardrop: false,
+        smoothing: None,
+        uuid: "zone-gnd-1".to_owned(),
+    });
+
+    // Keep-out rule area.
+    b.zones.push(Zone {
+        net: NetId(0),
+        layers: f_cu,
+        name: "NO_ROUTE".to_owned(),
+        priority: 0,
+        outline: vec![vec![
+            Point::new(5 * mm, 5 * mm),
+            Point::new(10 * mm, 5 * mm),
+            Point::new(10 * mm, 10 * mm),
+            Point::new(5 * mm, 10 * mm),
+        ]],
+        fills: Arc::new(Vec::new()),
+        clearance: 0,
+        min_thickness: 0,
+        thermal_gap: 0,
+        thermal_bridge_width: 0,
+        keepout: Some(Keepout {
+            tracks: true,
+            vias: true,
+            pads: true,
+            copperpour: true,
+            footprints: false,
+            keep_in: None,
+            height: None,
+        }),
+        pad_connection: ZoneConnection::None,
+        island_removal: 0,
+        min_island_area: 0.0,
+        filled: false,
+        teardrop: false,
+        smoothing: None,
+        uuid: "zone-ko-1".to_owned(),
+    });
+
+    // Board outline + cutout.
+    b.graphics.push(Graphic {
+        uuid: "edge-outer".into(),
+        layer: LayerId::EDGE_CUTS,
+        geom: GraphicGeom::Simple(Shape::Rect {
+            a: Point::new(0, 0),
+            b: Point::new(40 * mm, 30 * mm),
+        }),
+        width: 100_000,
+        filled: false,
+        net: NetId(0),
+    });
+    b.graphics.push(Graphic {
+        uuid: "edge-cutout".into(),
+        layer: LayerId::EDGE_CUTS,
+        geom: GraphicGeom::Simple(Shape::Rect {
+            a: Point::new(30 * mm, 5 * mm),
+            b: Point::new(35 * mm, 10 * mm),
+        }),
+        width: 100_000,
+        filled: false,
+        net: NetId(0),
+    });
+
+    // Net class + board rules + custom rules (including one unsupported rule).
+    {
+        let rules = Arc::make_mut(&mut b.rules);
+        rules.clearance = 200_000;
+        rules.track_width = 250_000;
+        rules.min_track_width = 150_000;
+        rules.via_size = 600_000;
+        rules.via_drill = 300_000;
+        rules.pad_to_mask = 50_000;
+        rules.pad_to_paste = -20_000;
+        rules.netclasses_mut().push(NetClass {
+            name: "Power".to_owned(),
+            clearance: Some(400_000),
+            track_width: Some(500_000),
+            via_diameter: Some(800_000),
+            via_drill: Some(400_000),
+            diff_pair_gap: None,
+            microvia_diameter: None,
+            microvia_drill: None,
+            diff_pair_width: None,
+            diff_pair_via_gap: None,
+            priority: None,
+            patterns: Vec::new(),
+        });
+        rules
+            .net_to_class_mut()
+            .insert("GND".to_owned(), vec![0]);
+    }
+
+    b.custom_rules = r#"
+(version 1)
+(rule "GND_Clearance"
+  (condition "A.NetName == 'GND'")
+  (constraint clearance (min 0.35mm)))
+(rule "Power_Width"
+  (condition "A.NetClass == 'Power'")
+  (constraint track_width (min 0.4mm) (opt 0.5mm) (max 1.0mm)))
+(rule "Unsupported_Annular"
+  (constraint annular_width (min 0.15mm)))
+"#
+    .to_owned();
+
+    let (bytes, report) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+    let doc = read_pcbdoc_bytes(&bytes).unwrap();
+
+    // Polygon exported with net, layer, pour settings, and outline.
+    assert_eq!(doc.polygons.len(), 1);
+    let poly = &doc.polygons[0];
+    assert_eq!(poly.get("LAYER"), Some("TOP"));
+    assert_eq!(poly.get("NAME"), Some("GND_POUR"));
+    assert_eq!(poly.get("POURINDEX"), Some("0"));
+    assert_eq!(poly.get("REMOVEISLANDSBYAREA"), Some("TRUE"));
+    let area_thresh: f64 = poly
+        .get("AREATHRESHOLD")
+        .expect("AREATHRESHOLD must be set")
+        .parse()
+        .expect("AREATHRESHOLD must be numeric");
+    assert!(
+        (2.3e11..2.35e11).contains(&area_thresh),
+        "1.5 mm² must convert to ~2.325e11 internal units², got {area_thresh}"
+    );
+    assert!(poly.get("NET").is_some(), "polygon should reference GND net");
+
+    // Regions: 1 poured polygon fill + 1 keepout + 1 board cutout.
+    let poured: Vec<_> = doc
+        .regions
+        .iter()
+        .filter(|r| !r.is_board_cutout && !r.is_keepout && r.common.polygon_index == Some(0))
+        .collect();
+    let keepouts: Vec<_> = doc.regions.iter().filter(|r| r.is_keepout).collect();
+    let cutouts: Vec<_> = doc.regions.iter().filter(|r| r.is_board_cutout).collect();
+    assert_eq!(poured.len(), 1, "expected 1 poured region linked to polygon 0");
+    assert_eq!(keepouts.len(), 1, "expected 1 keepout region");
+    assert_eq!(cutouts.len(), 1, "expected 1 board cutout region");
+
+    // Classes: NetClass Power (KIND=0) and ComponentClass PowerParts (KIND=1).
+    let net_cls = doc
+        .classes
+        .iter()
+        .find(|c| c.get("KIND") == Some("0") && c.get("NAME") == Some("Power"))
+        .expect("Power net class exported");
+    assert_eq!(net_cls.get("M0"), Some("GND"));
+    let comp_cls = doc
+        .classes
+        .iter()
+        .find(|c| c.get("KIND") == Some("1") && c.get("NAME") == Some("PowerParts"))
+        .expect("PowerParts component class exported");
+    assert_eq!(comp_cls.get("M0"), Some("U1"));
+
+    // Rules: Clearance, Width, RoutingVias, PlaneConnect, SolderMaskExpansion, PasteMaskExpansion.
+    let has_rule_kind = |k: &str| doc.rules.iter().any(|r| r.get("RULEKIND") == Some(k));
+    assert!(has_rule_kind("Clearance"));
+    assert!(has_rule_kind("Width"));
+    assert!(has_rule_kind("RoutingVias"));
+    assert!(has_rule_kind("PolygonConnect"));
+    assert!(has_rule_kind("PlaneConnect"));
+    assert!(has_rule_kind("SolderMaskExpansion"));
+    assert!(has_rule_kind("PasteMaskExpansion"));
+
+    let zone_clr = doc
+        .rules
+        .iter()
+        .find(|r| r.get("NAME") == Some("Clearance_Polygon_GND_POUR"))
+        .expect("per-zone Clearance rule exported");
+    assert_eq!(zone_clr.get("RULEKIND"), Some("Clearance"));
+    assert_eq!(
+        zone_clr.get("SCOPE1EXPRESSION"),
+        Some("InNamedPolygon('GND_POUR')")
+    );
+
+    let zone_conn = doc
+        .rules
+        .iter()
+        .find(|r| r.get("NAME") == Some("PolygonConnect_GND_POUR"))
+        .expect("per-zone PolygonConnect rule exported");
+    assert_eq!(zone_conn.get("RULEKIND"), Some("PolygonConnect"));
+    assert_eq!(
+        zone_conn.get("SCOPE1EXPRESSION"),
+        Some("InNamedPolygon('GND_POUR')")
+    );
+
+    let gnd_rule = doc
+        .rules
+        .iter()
+        .find(|r| r.get("NAME") == Some("GND_Clearance"))
+        .expect("GND_Clearance rule exported");
+    assert_eq!(gnd_rule.get("SCOPE1EXPRESSION"), Some("InNet('GND')"));
+    assert_eq!(gnd_rule.get("SCOPE2EXPRESSION"), Some("All"));
+
+    let pwr_rule = doc
+        .rules
+        .iter()
+        .find(|r| r.get("NAME") == Some("Power_Width"))
+        .expect("Power_Width rule exported");
+    assert_eq!(pwr_rule.get("SCOPE1EXPRESSION"), Some("InNetClass('Power')"));
+
+    // Unsupported rule must be reported in losses.
+    assert!(
+        report
+            .losses
+            .iter()
+            .any(|l| l.kind.is_dropped() && l.item.contains("Unsupported_Annular")),
+        "unsupported rule must be reported in losses: {:?}",
+        report.losses
+    );
+
+    // Also verify corpus Altium boards with polygons/rules/classes round-trip cleanly.
+    let edp_src = altium_corpus_dir().join("edp_adapter/edp_adapter.altium-ascii.PcbDoc");
+    let edp_copy = TempFile::new("edp_poly_in.PcbDoc");
+    std::fs::copy(&edp_src, edp_copy.path()).unwrap();
+    let (edp_board, _) = AltiumImporter
+        .import(edp_copy.path(), &ImportOptions::default())
+        .unwrap();
+    let (edp_bytes, _) = write_pcbdoc_ascii(&edp_board, &ExportOptions::default()).unwrap();
+    let edp_doc = read_pcbdoc_bytes(&edp_bytes).unwrap();
+    assert_eq!(
+        edp_doc.polygons.len(),
+        edp_board.zones.iter().filter(|z| z.keepout.is_none()).count(),
+        "every copper zone in edp_adapter must export as a Polygon"
+    );
+
+    // Every exported rule in edp_adapter round-trip must have a unique NAME
+    // and no duplicate PRIORITY within the same RULEKIND.
+    let mut seen_names = std::collections::HashSet::new();
+    let mut seen_kind_prio = std::collections::HashSet::new();
+    for r in &edp_doc.rules {
+        let name = r.get("NAME").expect("rule must have NAME");
+        assert!(
+            seen_names.insert(name.to_ascii_lowercase()),
+            "duplicate rule NAME in edp_adapter export: {name}"
+        );
+        if let (Some(kind), Some(prio)) = (r.get("RULEKIND"), r.get("PRIORITY")) {
+            assert!(
+                seen_kind_prio.insert((kind.to_owned(), prio.to_owned())),
+                "duplicate PRIORITY={prio} for RULEKIND={kind} (rule {name})"
+            );
+        }
+    }
+}
+
+#[test]
+fn altium_export_pour_settings_priority_hatch_and_rule_uniqueness() {
+    use ticad_model::board::{Keepout, Zone, ZoneConnection};
+    use ticad_model::defaults::{ZoneFillMode, ZoneFillStyle};
+    let mm = 1_000_000i64;
+    let mut b = Board::default();
+    Arc::make_mut(&mut b.nets).push("GND".to_owned());
+
+    let mut f_cu = LayerSet::EMPTY;
+    f_cu.insert(LayerId::F_CU);
+    let rect = vec![
+        Point::new(0, 0),
+        Point::new(10 * mm, 0),
+        Point::new(10 * mm, 10 * mm),
+        Point::new(0, 10 * mm),
+    ];
+
+    // Low-priority unnamed zone (priority 0) with ThtThermal.
+    b.zones.push(Zone {
+        net: NetId(1),
+        layers: f_cu,
+        name: String::new(),
+        priority: 0,
+        outline: vec![rect.clone()],
+        fills: Arc::new(Vec::new()),
+        clearance: 300_000,
+        min_thickness: 200_000,
+        thermal_gap: 250_000,
+        thermal_bridge_width: 300_000,
+        keepout: None,
+        pad_connection: ZoneConnection::ThtThermal,
+        island_removal: 0,
+        min_island_area: 0.0,
+        filled: false,
+        teardrop: false,
+        smoothing: None,
+        uuid: "unnamed-low-prio".to_owned(),
+    });
+
+    // High-priority named hatched zone (priority 3).
+    b.zones.push(Zone {
+        net: NetId(1),
+        layers: f_cu,
+        name: "HI_HATCH".to_owned(),
+        priority: 3,
+        outline: vec![rect.clone()],
+        fills: Arc::new(Vec::new()),
+        clearance: 400_000,
+        min_thickness: 200_000,
+        thermal_gap: 250_000,
+        thermal_bridge_width: 300_000,
+        keepout: None,
+        pad_connection: ZoneConnection::Thermal,
+        island_removal: 0,
+        min_island_area: 0.0,
+        filled: false,
+        teardrop: false,
+        smoothing: None,
+        uuid: "named-hi-prio".to_owned(),
+    });
+    b.zone_fill_styles.insert(
+        "named-hi-prio".to_owned(),
+        ZoneFillStyle {
+            fill_mode: ZoneFillMode::Hatch,
+            hatch_width: 200_000,
+            hatch_gap: 300_000,
+            hatch_orientation: 45_000_000,
+            ..Default::default()
+        },
+    );
+
+    // Empty keep-out (all flags false) -> must be reported in losses.
+    b.zones.push(Zone {
+        net: NetId(0),
+        layers: f_cu,
+        name: "EMPTY_KO".to_owned(),
+        priority: 0,
+        outline: vec![rect],
+        fills: Arc::new(Vec::new()),
+        clearance: 0,
+        min_thickness: 0,
+        thermal_gap: 0,
+        thermal_bridge_width: 0,
+        keepout: Some(Keepout::default()),
+        pad_connection: ZoneConnection::None,
+        island_removal: 0,
+        min_island_area: 0.0,
+        filled: false,
+        teardrop: false,
+        smoothing: None,
+        uuid: "zone-empty-ko".to_owned(),
+    });
+
+    // Verbatim rule occupying Clearance PRIORITY=1.
+    b.vars.user.insert(
+        "altium:untranslated_rule.0".to_owned(),
+        "|RECORD=Rule|RULEKIND=Clearance|NAME=VerbatimClr|PRIORITY=1|ENABLED=TRUE|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|GAP=10mil".to_owned(),
+    );
+
+    let (bytes, report) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+    let doc = read_pcbdoc_bytes(&bytes).unwrap();
+
+    // High-priority zone pours first (POURINDEX=0), low-priority unnamed zone pours second (POURINDEX=1).
+    assert_eq!(doc.polygons.len(), 2);
+    let hi_poly = doc
+        .polygons
+        .iter()
+        .find(|p| p.get("NAME") == Some("HI_HATCH"))
+        .expect("HI_HATCH polygon");
+    let lo_poly = doc
+        .polygons
+        .iter()
+        .find(|p| p.get("NAME") != Some("HI_HATCH"))
+        .expect("unnamed polygon");
+    assert_eq!(hi_poly.get("POURINDEX"), Some("0"));
+    assert_eq!(lo_poly.get("POURINDEX"), Some("1"));
+
+    // Unnamed zone got a generated NAME and matching Clearance + PolygonConnect rules.
+    let gen_name = lo_poly.get("NAME").expect("unnamed polygon must get generated NAME");
+    assert!(!gen_name.is_empty());
+    let expected_scope = format!("InNamedPolygon('{gen_name}')");
+    assert!(
+        doc.rules
+            .iter()
+            .any(|r| r.get("RULEKIND") == Some("Clearance")
+                && r.get("SCOPE1EXPRESSION") == Some(expected_scope.as_str())),
+        "unnamed zone must get a polygon-scoped Clearance rule"
+    );
+    assert!(
+        doc.rules
+            .iter()
+            .any(|r| r.get("RULEKIND") == Some("PolygonConnect")
+                && r.get("SCOPE1EXPRESSION") == Some(expected_scope.as_str())),
+        "unnamed zone must get a polygon-scoped PolygonConnect rule"
+    );
+
+    // Hatched GRIDSIZE = hatch_gap + hatch_width = 500,000 nm (19.685mil), not 300,000 nm.
+    let grid = hi_poly.get("GRIDSIZE").expect("GRIDSIZE");
+    assert_ne!(grid, "11.811mil", "GRIDSIZE must be pitch (gap+width), not gap alone");
+    assert_eq!(grid, "19.685mil");
+
+    // ThtThermal approx and empty keep-out drop are reported.
+    assert!(
+        report
+            .losses
+            .iter()
+            .any(|l| !l.kind.is_dropped() && l.item.contains("unnamed-low-prio")),
+        "ThtThermal must be reported as approx: {:?}",
+        report.losses
+    );
+    assert!(
+        report
+            .losses
+            .iter()
+            .any(|l| l.kind.is_dropped() && l.item.contains("zone-empty-ko")),
+        "empty keep-out must be reported as dropped: {:?}",
+        report.losses
+    );
+
+    // Generated Clearance rules must skip PRIORITY=1 (taken by VerbatimClr) and start at 2.
+    let clr_prios: Vec<usize> = doc
+        .rules
+        .iter()
+        .filter(|r| r.get("RULEKIND") == Some("Clearance"))
+        .filter_map(|r| r.get("PRIORITY").and_then(|p| p.parse::<usize>().ok()))
+        .collect();
+    let unique_clr_prios: std::collections::HashSet<usize> = clr_prios.iter().copied().collect();
+    assert_eq!(clr_prios.len(), unique_clr_prios.len(), "Clearance priorities must not clash: {clr_prios:?}");
+}
+
+// req: REQ_LIB_191
+#[test]
+fn req_lib_191_altium_identities_written_back() {
+    let base = altium_corpus_dir();
+    let src = base.join("edp_adapter/edp_adapter.altium-ascii.PcbDoc");
+    let copy = TempFile::new("edp_ident_in.PcbDoc");
+    std::fs::copy(&src, copy.path()).expect("copy edp_adapter");
+
+    let (mut board, _) = AltiumImporter
+        .import(copy.path(), &ImportOptions::default())
+        .expect("import edp_adapter");
+
+    // Add a synthetic imported component WITHOUT UNIQUEID to verify we never invent one.
+    let no_id_fp = make_test_fp("altium:RESC1005N", "R999", "", "imported-no-uid");
+    board.footprints.push(no_id_fp);
+
+    let (bytes, _) = write_pcbdoc_ascii(&board, &ExportOptions::default()).unwrap();
+    let doc = read_pcbdoc_bytes(&bytes).unwrap();
+
+    // Every imported component keeps its UNIQUEID and SOURCE* fields unchanged.
+    for (fp, comp) in board.footprints.iter().zip(doc.components.iter()) {
+        let expected_uid = fp
+            .fields
+            .iter()
+            .find(|f| f.name == "altium:UNIQUEID")
+            .map(|f| f.text.as_str());
+        assert_eq!(
+            comp.get("UNIQUEID"),
+            expected_uid,
+            "component {} UNIQUEID mismatch (must never be invented for imported component)",
+            fp.reference
+        );
+        for f in &fp.fields {
+            if let Some(key) = f.name.strip_prefix("altium:")
+                && (key == "UNIQUEID" || key.starts_with("SOURCE"))
+            {
+                assert_eq!(
+                    comp.get(key),
+                    Some(f.text.as_str()),
+                    "component {} missing or altered {key}",
+                    fp.reference
+                );
+            }
+        }
+    }
+
+    // Untranslated rule records in board.vars.user are written back verbatim.
+    let expected_untranslated = board
+        .vars
+        .user
+        .keys()
+        .filter(|k| k.starts_with("altium:untranslated_rule."))
+        .count();
+    assert!(
+        expected_untranslated > 0,
+        "edp_adapter should have untranslated rules to verify verbatim write-back"
+    );
+    for (k, v) in &board.vars.user {
+        if k.starts_with("altium:untranslated_rule.") {
+            let name = v
+                .split('|')
+                .find_map(|part| part.strip_prefix("NAME="))
+                .expect("untranslated rule has NAME");
+            assert!(
+                doc.rules.iter().any(|r| r.get("NAME") == Some(name)),
+                "untranslated rule {name} not written back"
+            );
+        }
+    }
+}
+
+#[test]
+fn altium_export_without_identities_uses_stable_ids() {
+    let mut b = Board::default();
+    let fp1 = make_test_fp("Resistor_SMD:R_0603", "R1", "10k", "native-uuid-r1");
+    b.footprints.push(fp1);
+
+    let (bytes1, _) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+    let (bytes2, _) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+    assert_eq!(bytes1, bytes2, "two exports of native board must be identical");
+
+    let doc1 = read_pcbdoc_bytes(&bytes1).unwrap();
+    let uid1 = doc1.components[0]
+        .get("UNIQUEID")
+        .expect("native component should get a generated UNIQUEID")
+        .to_owned();
+    assert!(!uid1.is_empty());
+
+    // Changing ticad UUID changes the generated stable UNIQUEID.
+    b.footprints[0].uuid = "native-uuid-r1-different".to_owned();
+    let (bytes3, _) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+    let doc3 = read_pcbdoc_bytes(&bytes3).unwrap();
+    let uid3 = doc3.components[0]
+        .get("UNIQUEID")
+        .expect("native component should get a generated UNIQUEID");
+    assert_ne!(uid1.as_str(), uid3);
 }
