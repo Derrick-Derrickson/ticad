@@ -308,9 +308,12 @@ fn req_ui_094_system_item_colours() {
         px: (100, 100),
         layers: Vec::new(),
         background: bg_f,
-        highlight_net: 0,
-        highlight_color: theme.to_highlight_rgba(),
-        dim_others: 0.3,
+        nets: {
+            let mut n = ticad_render::NetTable::default();
+            n.set_highlight_color(Some(theme.to_highlight_rgba()));
+            n.set_dim_intensity(0.7);
+            n
+        },
         classes: ClassTable::default(),
         antialiasing: Antialiasing::Fast,
     };

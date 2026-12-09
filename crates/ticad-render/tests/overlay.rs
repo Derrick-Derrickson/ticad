@@ -14,9 +14,7 @@ fn test_view() -> View {
         px: (200, 200),
         layers: Vec::new(),
         background: [0.1, 0.1, 0.12],
-        highlight_net: 0,
-        highlight_color: [1.0, 1.0, 1.0, 1.0],
-        dim_others: 0.6,
+        nets: Default::default(),
         classes: Default::default(),
         antialiasing: Default::default(),
     }

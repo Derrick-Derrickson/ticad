@@ -106,7 +106,8 @@ fn composite_equals_direct_render() {
 
     // Highlighted net must also match direct render.
     let mut hl_view = view.clone();
-    hl_view.highlight_net = 1;
+    hl_view.nets.set_highlighted(1, true);
+    hl_view.nets.set_dim_intensity(0.4);
     let direct_hl = gpu.render(&gs, &hl_view);
     let params_hl = CompositeParams::from_view(&hl_view);
     let composited_hl = cache.render(&gpu, &gs, &hl_view, &params_hl);

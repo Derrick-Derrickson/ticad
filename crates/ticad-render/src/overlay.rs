@@ -929,9 +929,7 @@ mod tests {
             px: (64, 64),
             layers: Vec::new(),
             background: [0.0, 0.0, 0.0],
-            highlight_net: 0,
-            highlight_color: [1.0, 1.0, 1.0, 1.0],
-            dim_others: 0.6,
+            nets: Default::default(),
             classes: Default::default(),
             antialiasing: crate::aa::Antialiasing::default(),
         };

@@ -48,9 +48,7 @@ fn test_view(center_mm: (f64, f64), size_mm: (f64, f64), px: (u32, u32)) -> View
         px,
         layers: Vec::new(),
         background: [0.1, 0.1, 0.12],
-        highlight_net: 0,
-        highlight_color: [1.0, 1.0, 1.0, 1.0],
-        dim_others: 0.6,
+        nets: Default::default(),
         classes: Default::default(),
         antialiasing: Default::default(),
     }
