@@ -54,6 +54,18 @@ pub fn with_clearance_pairs(mut doc: Value, pairs: &[(String, String, Nm)]) -> R
     Ok(doc)
 }
 
+/// `doc` with `board.design_settings.auto_refill` (REQ_RTE_143) set when `auto_refill` is true.
+/// When false, removes the key; every other key is kept.
+pub fn with_auto_refill(mut doc: Value, auto_refill: bool) -> Result<Value, String> {
+    let ds = design_settings_mut(&mut doc)?;
+    if auto_refill {
+        ds.insert("auto_refill".into(), json!(true));
+    } else {
+        ds.remove("auto_refill");
+    }
+    Ok(doc)
+}
+
 /// `doc` with `board.design_settings.rule_severities` (REQ_RUL_014) set to `severities`.
 /// An empty map removes the key; every other key is kept.
 pub fn with_rule_severities(mut doc: Value, severities: &BTreeMap<String, String>) -> Result<Value, String> {

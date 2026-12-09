@@ -406,6 +406,10 @@ pub struct Rules {
     pub tent_vias_back: bool,
     /// Minimum silkscreen clearance (`min_silk_clearance` in the project rules).
     pub min_silk_clearance: Nm,
+    /// Minimum copper connection width (`min_connection` in the project rules, REQ_RUL_058).
+    pub min_connection: Nm,
+    /// Minimum copper sliver / acute-angle feature width (fabrication setting, REQ_RUL_059).
+    pub min_sliver: Nm,
     /// Violation kinds the project sets to "ignore" (`rule_severities`): never reported.
     pub ignored: Vec<String>,
     /// Explicit rule severities from `.kicad_pro` (`board.design_settings.rule_severities`).
@@ -496,6 +500,8 @@ impl Default for Rules {
             tent_vias_front: true,
             tent_vias_back: true,
             min_silk_clearance: 0,
+            min_connection: 0,
+            min_sliver: 0,
             ignored: Vec::new(),
             rule_severities: std::collections::BTreeMap::new(),
             min_resolved_spokes: 2,
@@ -591,6 +597,8 @@ pub struct Board {
     pub text_graphic_defaults: crate::defaults::TextGraphicDefaults,
     /// Default properties applied to every new copper zone (REQ_BRD_079).
     pub zone_defaults: crate::defaults::ZoneDefaults,
+    /// Automatic refill of affected zones after edits (REQ_RTE_143); off by default.
+    pub auto_refill: bool,
     /// Per-zone fill mode and hatch parameters (REQ_BRD_079), keyed by zone uuid.
     pub zone_fill_styles: std::collections::BTreeMap<String, crate::defaults::ZoneFillStyle>,
     /// Per-zone degassing parameters (REQ_RTE_149), keyed by zone uuid.

@@ -104,6 +104,34 @@ fn req_lib_006_anti_pad_overrides_plane_clearance() {
     assert!(filled_at(&fills, LayerId::B_CU, (6.0, 5.0)), "the anti-pad is on one layer only");
 }
 
+// req: REQ_LIB_006
+#[test]
+fn req_lib_006_pad_anti_pad_enlarges_plane_void() {
+    // A GND plane on F.Cu and B.Cu with an other-net thru-hole pad at (5, 5) mm. Without an
+    // anti-pad the plane is cut by the rule clearance around the 0.6 mm pad, leaving (6.0, 5.0)
+    // filled.
+    let mut b = board_from_text(
+        r#"(footprint "F" (layer "F.Cu") (at 5 5) (uuid "f2")
+  (pad "1" thru_hole circle (at 0 0) (size 0.6 0.6) (drill 0.3) (layers "*.Cu") (net 2 "A") (uuid "p2")))"#,
+    );
+    outline(&mut b);
+    let gnd = b.intern_net("GND");
+    let both = LayerSet::single(LayerId::F_CU).union(LayerSet::single(LayerId::B_CU));
+    b.zones.push(zone(gnd, both, "plane", ZoneConnection::Full));
+    assert!(filled_at(&fill_on(&b), LayerId::F_CU, (6.0, 5.0)), "no anti-pad: the rule clearance is the cut-out");
+
+    // A 3 x 3 mm square anti-pad on F.Cu only enlarges the void around the pad.
+    b.footprints[0].pads[0].padstack = Padstack {
+        extra: vec![(LayerId::F_CU, LayerExtra { anti_pad: Some(square_shape(3)), ..Default::default() })],
+        ..Default::default()
+    };
+    let fills = fill_on(&b);
+    assert!(!filled_at(&fills, LayerId::F_CU, (6.0, 5.0)), "the pad anti-pad replaces the rule cut-out on F.Cu");
+    assert!(!filled_at(&fills, LayerId::F_CU, (6.4, 5.0)), "the whole square is cut");
+    assert!(filled_at(&fills, LayerId::F_CU, (6.8, 5.0)), "the plane outside the square stays filled");
+    assert!(filled_at(&fills, LayerId::B_CU, (6.0, 5.0)), "the anti-pad is on one layer only");
+}
+
 // req: REQ_LIB_007
 #[test]
 fn req_lib_007_thermal_shape_overrides_rule_relief() {

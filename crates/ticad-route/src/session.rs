@@ -178,7 +178,6 @@ impl Route {
             let idx = snap.index().expect("index attached above");
             Self::begin_inner(b, idx, snap.connectivity().map(|c| c.as_ref()), start, layer, width, &settings)?
         };
-        r.settings = settings;
         r.snapshot = Some(snap);
         Ok(r)
     }
@@ -282,13 +281,25 @@ impl Route {
         if !b.copper_layers().contains(lyr) {
             return Err(RouteError(format!("{lyr} is not a copper layer of this board")));
         }
+        {
+            let res = ticad_rules::Resolver::new(b);
+            let start_prim = Prim::cap(pos, pos, 1);
+            if let Some(blocker) = crate::limits_region::check_permitted_layer(b, &res, net, lyr, pos, &start_prim) {
+                return Err(RouteError(blocker.what));
+            }
+        }
         let resolved = crate::sizes::resolve_sizes(b, net, lyr, pos);
         let chosen_width = width.or(match settings.width_choice {
             WidthChoice::Rule => None,
             WidthChoice::Fixed(w) => Some(w),
         });
+        let mut settings = settings.clone();
         let width = match chosen_width {
-            Some(w) => crate::sizes::validate_track_width(b, resolved.track_width_limits, w).map_err(RouteError)?,
+            Some(w) => {
+                let w = crate::sizes::validate_track_width(b, resolved.track_width_limits, w).map_err(RouteError)?;
+                settings.width_choice = WidthChoice::Fixed(w);
+                w
+            }
             None => resolved.track_width,
         };
         let (via_size, via_drill) = match settings.via_choice {
@@ -323,7 +334,7 @@ impl Route {
             step_shoves: Vec::new(),
             shove_cache: ShoveCache::default(),
             opts: RouteOptions::default(),
-            settings: settings.clone(),
+            settings,
             snapshot: None,
             edges: ticad_drc::edge_prims(b),
             bodies: board_bodies(b),
@@ -434,6 +445,18 @@ impl Route {
     /// [`Route::check`] for a track (`is_via` false) or a via: a rule area forbids each
     /// separately ("no tracks" still lets a via through, as in KiCad).
     pub fn check_item(&self, b: &Board, idx: &CopperIndex, prim: &Prim, layers: &[LayerId], is_via: bool) -> Option<Blocker> {
+        self.check_item_with_rule_prim(b, idx, prim, prim, layers, is_via)
+    }
+
+    pub(crate) fn check_item_with_rule_prim(
+        &self,
+        b: &Board,
+        idx: &CopperIndex,
+        prim: &Prim,
+        rule_prim: &Prim,
+        layers: &[LayerId],
+        is_via: bool,
+    ) -> Option<Blocker> {
         let mut res = ticad_rules::Resolver::new(b);
         let max_clear = res.max_clearance(b) + 1_000_000;
         let bb = prim.bbox();
@@ -451,7 +474,7 @@ impl Route {
                 if it.fill.is_some() && !self.opts.zones_are_obstacles {
                     continue;
                 }
-                let mut req = self.clearance_for(b, &res, me_item, prim, it, l);
+                let mut req = self.clearance_for(b, &res, me_item, rule_prim, it, l);
                 let mut note = None;
                 if !is_via
                     && let Some((par_req, par_note)) = crate::limits_net::parallel_clearance_for(
@@ -706,23 +729,35 @@ impl Route {
     }
 
     pub(crate) fn check_segment_with_width(&self, b: &Board, idx: &CopperIndex, from: Point, to: Point, width: Nm) -> Result<(), (Blocker, Point)> {
+        self.check_segment_with_rule_prim(b, idx, from, to, width, &Prim::cap(from, to, width / 2))
+    }
+
+    pub(crate) fn check_segment_with_rule_prim(
+        &self,
+        b: &Board,
+        idx: &CopperIndex,
+        from: Point,
+        to: Point,
+        width: Nm,
+        rule_prim: &Prim,
+    ) -> Result<(), (Blocker, Point)> {
         let seg = |t: f64| {
             let p = Point::new(from.x + ((to.x - from.x) as f64 * t) as i64, from.y + ((to.y - from.y) as f64 * t) as i64);
             (p, Prim::cap(from, p, width / 2))
         };
         let (_, full) = seg(1.0);
-        if let Some(full_blocker) = self.check(b, idx, &full, &[self.layer]) {
+        if let Some(full_blocker) = self.check_item_with_rule_prim(b, idx, &full, rule_prim, &[self.layer], false) {
             let (mut lo, mut hi) = (0.0, 1.0);
             for _ in 0..24 {
                 let mid = (lo + hi) / 2.0;
-                if self.check(b, idx, &seg(mid).1, &[self.layer]).is_none() {
+                if self.check_item_with_rule_prim(b, idx, &seg(mid).1, rule_prim, &[self.layer], false).is_none() {
                     lo = mid;
                 } else {
                     hi = mid;
                 }
             }
             let furthest = seg(lo).0;
-            let blocker = self.check(b, idx, &seg(hi).1, &[self.layer]).unwrap_or(full_blocker);
+            let blocker = self.check_item_with_rule_prim(b, idx, &seg(hi).1, rule_prim, &[self.layer], false).unwrap_or(full_blocker);
             let furthest = Point::new((furthest.x / 1000) * 1000, (furthest.y / 1000) * 1000);
             return Err((blocker, furthest));
         }
@@ -873,6 +908,13 @@ impl Route {
             Some(arc) => (&arc.0, &arc.1),
             None => (b, idx),
         };
+        {
+            let res = ticad_rules::Resolver::new(b);
+            let step_prim = Prim::cap(self.head, to, (self.width / 2).max(1));
+            if let Some(blocker) = crate::limits_region::check_permitted_layer(b, &res, self.net, self.layer, self.head, &step_prim) {
+                return Err((blocker, self.head));
+            }
+        }
         if self.settings.conflict_mode == ConflictMode::Walkaround {
             let walked = self.walk_to(b, idx, to, eff.is_none());
             return if walked.reached {
@@ -1091,6 +1133,13 @@ impl Route {
             Some(arc) => (&arc.0, &arc.1),
             None => (b, idx),
         };
+        {
+            let res = ticad_rules::Resolver::new(b);
+            let step_prim = Prim::cap(self.head, to, (self.width / 2).max(1));
+            if let Some(blocker) = crate::limits_region::check_permitted_layer(b, &res, self.net, self.layer, self.head, &step_prim) {
+                return Outcome::Rejected { blocker, furthest: self.head };
+            }
+        }
         if self.settings.conflict_mode == ConflictMode::Walkaround {
             let walked = self.walk_to(b, idx, to, eff.is_none());
             return if walked.reached {
@@ -1422,6 +1471,13 @@ impl Route {
             Some(arc) => (&arc.0, &arc.1),
             None => (b, idx),
         };
+        {
+            let res = ticad_rules::Resolver::new(b);
+            let step_prim = Prim::cap(self.head, to, (self.width / 2).max(1));
+            if let Some(blocker) = crate::limits_region::check_permitted_layer(b, &res, self.net, self.layer, self.head, &step_prim) {
+                return Outcome::Rejected { blocker, furthest: self.head };
+            }
+        }
         if self.settings.conflict_mode == ConflictMode::Ignore {
             let prim = Prim::cap(self.head, to, self.width / 2);
             let vios = crate::modes::check_all_violations(self, b, idx, &prim, &[self.layer], false);
@@ -1528,6 +1584,7 @@ impl Route {
             self.steps.push((false, self.head, self.layer));
             self.head = seg.b;
         }
+        self.refresh_sizes(b);
         Outcome::Accepted { head: to, reached_pad: self.pad_at(b, to) }
     }
 
@@ -1539,6 +1596,13 @@ impl Route {
             Some(arc) => (&arc.0, &arc.1),
             None => (b, idx),
         };
+        {
+            let res = ticad_rules::Resolver::new(b);
+            let via_prim = Prim::cap(self.head, self.head, 1);
+            if let Some(blocker) = crate::limits_region::check_permitted_layer(b, &res, self.net, layer, self.head, &via_prim) {
+                return Outcome::Rejected { blocker, furthest: self.head };
+            }
+        }
         if let Some(style) = crate::microvia::needs_microvia_chain_with_kind(
             b,
             self.layer,
@@ -1904,19 +1968,48 @@ impl Route {
         crate::endpoints::head_ratsnest(self, b, idx)
     }
 
-    /// Ops that commit the pending route (including any start track split).
+    /// Ops that commit the pending route (including any start track split and automatic loop removal).
     pub fn commit_ops(&self) -> Vec<Op> {
         let mut ops = self.coalesced_shove_ops();
+        let loop_removals = if let Some(snap) = &self.snapshot {
+            let eff = self.effective_board_and_index(&snap.board);
+            let b: &Board = match &eff {
+                Some(arc) => &arc.0,
+                None => &snap.board,
+            };
+            crate::loops::redundant_ops(b, self, self.start_split.as_ref())
+        } else {
+            Vec::new()
+        };
+        let removed_uuids: Vec<&str> = loop_removals
+            .iter()
+            .filter_map(|op| match op {
+                Op::RemoveTrack { uuid } => Some(uuid.as_str()),
+                _ => None,
+            })
+            .collect();
+
         if (!self.tracks.is_empty() || !self.vias.is_empty())
             && let Some(split) = &self.start_split
         {
             ops.push(Op::RemoveTrack { uuid: split.remove_uuid.clone() });
-            ops.push(Op::AddTrack(split.parts[0].clone()));
-            ops.push(Op::AddTrack(split.parts[1].clone()));
+            for part in &split.parts {
+                if !removed_uuids.contains(&part.uuid.as_str()) {
+                    ops.push(Op::AddTrack(part.clone()));
+                }
+            }
         }
         ops.extend(self.tracks.iter().cloned().map(Op::AddTrack));
         ops.extend(self.vias.iter().cloned().map(Op::AddVia));
         ops.extend(self.groups.iter().cloned().map(|g| Op::Add(ticad_model::item::Item::Group(g))));
+        if let Some(split) = &self.start_split {
+            let split_uuids = [split.parts[0].uuid.as_str(), split.parts[1].uuid.as_str()];
+            ops.extend(loop_removals.into_iter().filter(|op| {
+                !matches!(op, Op::RemoveTrack { uuid } if split_uuids.contains(&uuid.as_str()))
+            }));
+        } else {
+            ops.extend(loop_removals);
+        }
         ops
     }
 

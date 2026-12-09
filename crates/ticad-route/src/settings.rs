@@ -239,6 +239,10 @@ pub struct RouteSettings {
     pub arc_radius: Option<Nm>,
     pub shove_vias: bool,
     pub loop_removal: bool,
+    /// Per-net-class overrides for automatic loop removal (REQ_RTE_028).
+    /// Keys are net class names; when a net belongs to multiple classes, the highest-priority
+    /// class with an entry wins, falling back to `loop_removal`.
+    pub net_class_loop_removal: std::collections::BTreeMap<String, bool>,
     pub neck_down: bool,
     pub optimiser_effort: OptimiserEffort,
     /// Board predefined track widths, via sizes, and differential-pair dimensions (REQ_BRD_072).
@@ -259,6 +263,7 @@ impl Default for RouteSettings {
             arc_radius: None,
             shove_vias: true,
             loop_removal: true,
+            net_class_loop_removal: std::collections::BTreeMap::new(),
             neck_down: true,
             optimiser_effort: OptimiserEffort::default(),
             predefined_sizes: ticad_model::defaults::PredefinedSizes::default(),
@@ -288,5 +293,21 @@ impl RouteSettings {
             .ok_or_else(|| format!("no predefined via size at index {index}"))?;
         self.via_choice = ViaChoice::Fixed { size: v.diameter, drill: v.drill };
         Ok((v.diameter, v.drill))
+    }
+
+    /// Resolve whether automatic loop removal is enabled for `net` on `board`, checking
+    /// `net_class_loop_removal` overrides in net-class priority order before falling back to
+    /// `self.loop_removal`.
+    pub fn loop_removal_for(&self, board: &ticad_model::Board, net: ticad_model::NetId) -> bool {
+        if !self.net_class_loop_removal.is_empty() && !net.is_none() {
+            for idx in ticad_model::netclass::classes_of_net(board, net) {
+                if let Some(cls) = board.rules.netclasses().get(idx)
+                    && let Some(&enabled) = self.net_class_loop_removal.get(&cls.name)
+                {
+                    return enabled;
+                }
+            }
+        }
+        self.loop_removal
     }
 }

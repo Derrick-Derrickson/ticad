@@ -1141,6 +1141,7 @@ fn read_zone(ctx: &mut Ctx, e: &Sexpr) -> Zone {
 /// Apply netclasses and design-rule minimums from the typed project settings (read through
 /// `ticad-project`, which owns the project files).
 pub fn apply_settings(b: &mut Board, s: &ticad_project::Settings) {
+    b.auto_refill = s.auto_refill;
     let mm = crate::units::mm_f64;
     let rules = std::sync::Arc::make_mut(&mut b.rules);
     rules.ignored = s.ignored_checks.to_vec();
@@ -1160,6 +1161,7 @@ pub fn apply_settings(b: &mut Board, s: &ticad_project::Settings) {
     set(&mut std::sync::Arc::make_mut(&mut b.rules).min_hole_to_hole, m.hole_to_hole);
     set(&mut std::sync::Arc::make_mut(&mut b.rules).min_annular_ring, m.annular_ring);
     set(&mut std::sync::Arc::make_mut(&mut b.rules).min_silk_clearance, m.silk_clearance);
+    set(&mut std::sync::Arc::make_mut(&mut b.rules).min_connection, m.min_connection);
     if b.rules.min_mask_web == 0 {
         set(&mut std::sync::Arc::make_mut(&mut b.rules).min_mask_web, m.solder_mask_min_width);
     }

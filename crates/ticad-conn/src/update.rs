@@ -60,6 +60,7 @@ fn item_key(b: &Board, it: ItemRef) -> u64 {
             let f = b.footprints.nth(fp as usize);
             (9u8, f.map(|f| f.uuid.as_str()), f.and_then(|f| f.barcodes.get(idx as usize)).map(|c| c.uuid.as_str())).hash(&mut h)
         }
+        ItemRef::Footprint(fp) => (10u8, b.footprints.nth(fp as usize).map(|f| f.uuid.as_str())).hash(&mut h),
     }
     h.finish()
 }

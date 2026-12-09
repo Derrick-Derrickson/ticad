@@ -56,8 +56,9 @@ pub(crate) struct NeckSegment {
     pub width: Nm,
 }
 
-/// Plan segments from `from` to `to`: uses `route.width` when it passes, or
-/// narrows to the rule minimum for the blocked stretch only when `route.settings.neck_down` is on.
+/// Plan segments from `from` to `to`: splits at rule-area boundaries so each part uses its
+/// side's width and clearance, and narrows to the rule minimum for a blocked stretch when
+/// `route.settings.neck_down` is on.
 pub(crate) fn plan_segment(
     route: &Route,
     b: &Board,
@@ -65,12 +66,39 @@ pub(crate) fn plan_segment(
     from: Point,
     to: Point,
 ) -> Result<Vec<NeckSegment>, (Blocker, Point)> {
-    let seg = |a, b, width| NeckSegment { a, b, width };
     if from == to {
         return Ok(Vec::new());
     }
-    let w_pref = route.width;
-    let err = match route.check_segment_with_width(b, idx, from, to, w_pref) {
+    let regions = crate::limits_region::resolve_region_segments(
+        b,
+        route.net,
+        route.layer,
+        route.settings.width_choice,
+        from,
+        to,
+    );
+    let head_resolved = crate::sizes::resolve_sizes(b, route.net, route.layer, route.head);
+    let mut out = Vec::with_capacity(regions.len());
+    for mut rseg in regions {
+        if rseg.width == head_resolved.track_width {
+            rseg.width = route.width;
+        }
+        let mut sub = plan_region_segment(route, b, idx, rseg)?;
+        out.append(&mut sub);
+    }
+    Ok(out)
+}
+
+fn plan_region_segment(
+    route: &Route,
+    b: &Board,
+    idx: &CopperIndex,
+    rseg: crate::limits_region::RegionSegment,
+) -> Result<Vec<NeckSegment>, (Blocker, Point)> {
+    let seg = |a, b, width| NeckSegment { a, b, width };
+    let (from, to, w_pref) = (rseg.a, rseg.b, rseg.width);
+    let rule_prim = crate::limits_region::region_probe(rseg.mid);
+    let err = match route.check_segment_with_rule_prim(b, idx, from, to, w_pref, &rule_prim) {
         Ok(()) => return Ok(vec![seg(from, to, w_pref)]),
         Err(e) => e,
     };
@@ -83,7 +111,7 @@ pub(crate) fn plan_segment(
         return Err(err);
     }
     if route
-        .check_segment_with_width(b, idx, from, to, limits.min_width)
+        .check_segment_with_rule_prim(b, idx, from, to, limits.min_width, &rule_prim)
         .is_err()
     {
         return Err(err);
@@ -105,7 +133,7 @@ pub(crate) fn plan_segment(
         }
     }
 
-    route.check_segment_with_width(b, idx, p_enter, p_exit, limits.min_width)?;
+    route.check_segment_with_rule_prim(b, idx, p_enter, p_exit, limits.min_width, &rule_prim)?;
 
     if let Some(max_len) = limits.max_length {
         let new_len = seg_len_nm(p_enter, p_exit);

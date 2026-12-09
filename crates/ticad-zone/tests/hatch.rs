@@ -15,7 +15,7 @@ const MM: i64 = 1_000_000;
 
 const HEAD: &str = r#"(kicad_pcb (version 20240108) (generator "test")
   (general (thickness 1.6))
-  (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (44 "Edge.Cuts" user))
+  (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (37 "F.Mask" user) (39 "F.Paste" user) (44 "Edge.Cuts" user))
   (net 0 "") (net 1 "GND") (net 2 "SIG")
 "#;
 
@@ -244,13 +244,13 @@ fn hatched_zone_still_connects_its_pads() {
         r#"
   (gr_rect (start 0 0) (end 20 20) (stroke (width 0.1)) (layer "Edge.Cuts"))
   (footprint "R" (layer "F.Cu") (at 6 6)
-    (pad "1" smd rect (at 0 0) (size 1.0 1.0) (layers "F.Cu") (net 1 "GND") (zone_connect 2))
+    (pad "1" smd rect (at 0 0) (size 1.0 1.0) (layers "F.Cu" "F.Mask" "F.Paste") (net 1 "GND") (zone_connect 2))
   )
   (footprint "R" (layer "F.Cu") (at 14 14)
-    (pad "1" smd rect (at 0 0) (size 1.2 1.2) (layers "F.Cu") (net 1 "GND") (zone_connect 1))
+    (pad "1" smd rect (at 0 0) (size 1.2 1.2) (layers "F.Cu" "F.Mask" "F.Paste") (net 1 "GND") (zone_connect 1))
   )
   (footprint "R" (layer "F.Cu") (at 14 6)
-    (pad "1" smd rect (at 0 0) (size 1.0 1.0) (layers "F.Cu") (net 2 "SIG"))
+    (pad "1" smd rect (at 0 0) (size 1.0 1.0) (layers "F.Cu" "F.Mask" "F.Paste") (net 2 "SIG"))
   )
   (via (at 10.5 10.5) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1 "GND"))
 "#,
@@ -336,10 +336,10 @@ fn hatch_identical_at_1_and_8_threads() {
         r#"
   (gr_rect (start 0 0) (end 24 24) (stroke (width 0.1)) (layer "Edge.Cuts"))
   (footprint "R" (layer "F.Cu") (at 6 6)
-    (pad "1" smd rect (at 0 0) (size 1.0 1.0) (layers "F.Cu") (net 1 "GND") (zone_connect 2))
+    (pad "1" smd rect (at 0 0) (size 1.0 1.0) (layers "F.Cu" "F.Mask" "F.Paste") (net 1 "GND") (zone_connect 2))
   )
   (footprint "R" (layer "F.Cu") (at 14 14)
-    (pad "1" smd rect (at 0 0) (size 1.2 1.2) (layers "F.Cu") (net 1 "GND") (zone_connect 1))
+    (pad "1" smd rect (at 0 0) (size 1.2 1.2) (layers "F.Cu" "F.Mask" "F.Paste") (net 1 "GND") (zone_connect 1))
   )
 "#,
     );

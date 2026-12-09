@@ -5,6 +5,7 @@
 //! gaps + spokes, then island removal and min-width opening; results are fractured into
 //! single outlines (KiCad's `filled_polygon` form).
 
+pub mod antipad;
 pub mod cleanup;
 pub mod exclude;
 pub mod hatch;
@@ -92,21 +93,6 @@ pub(crate) fn shape_prims(s: &LayerShape, pos: Point, angle: f64) -> Vec<Prim> {
     }
 }
 
-/// The anti-pad of the pad or via `item` on `l`, as copper prims, when the padstack sets one.
-fn anti_pad_prims(b: &Board, item: ItemRef, l: LayerId) -> Option<Vec<Prim>> {
-    match item {
-        ItemRef::Pad { fp, pad } => {
-            let p = &b.footprints[fp as usize].pads[pad as usize];
-            p.padstack.anti_pad_on(l).map(|s| shape_prims(s, p.pos, p.angle))
-        }
-        ItemRef::Via(i) => {
-            let v = &b.vias[i as usize];
-            v.padstack.anti_pad_on(l).map(|s| shape_prims(s, v.pos, 0.0))
-        }
-        _ => None,
-    }
-}
-
 /// Outward margin on knockouts (KiCad: polygonisation error is placed outside clearances).
 fn knock_margin() -> f64 {
     std::env::var("TICAD_KNOCK_MARGIN").ok().and_then(|v| v.parse().ok()).unwrap_or(MAX_ERR)
@@ -158,6 +144,8 @@ pub struct FillStats {
     /// Remaining spoke count for each thermal-connected `(zone_idx, layer, fp, pad)` after
     /// dropping spokes that would end in clearance.
     pub spoke_counts: std::collections::BTreeMap<(usize, LayerId, u32, u32), u32>,
+    /// Non-fatal warnings emitted during fill (e.g. undersized anti-pad ignored).
+    pub warnings: Vec<String>,
 }
 
 impl FillStats {
@@ -251,6 +239,7 @@ pub(crate) fn fill_selected_core(orig: &Board, selected: Option<&std::collection
     }
     let filled_start = done.len();
     let mut spoke_counts: std::collections::BTreeMap<(usize, LayerId, u32, u32), u32> = std::collections::BTreeMap::new();
+    let mut warnings: Vec<String> = Vec::new();
     let mut k = 0;
     while k < order.len() {
         let pri = b.zones[order[k]].priority;
@@ -263,10 +252,11 @@ pub(crate) fn fill_selected_core(orig: &Board, selected: Option<&std::collection
         // Temporaries (Clipper paths, point vectors) use the global allocator, not the worker's
         // `Scratch`: that holds integer points and bytes only (see T1.052 in the stage plan).
         let results = fill_wave(b, &idx, &res, conn.as_ref(), &units, board_inset.as_ref(), &done, span, ctx)?;
-        for ((p, counts), &(zi, l)) in results.into_iter().zip(&units) {
+        for ((p, counts, unit_warnings), &(zi, l)) in results.into_iter().zip(&units) {
             for ((fp, pad), cnt) in counts {
                 spoke_counts.insert((zi, l, fp, pad), cnt);
             }
+            warnings.extend(unit_warnings);
             done.push((zi, l, p));
         }
     }
@@ -294,7 +284,7 @@ pub(crate) fn fill_selected_core(orig: &Board, selected: Option<&std::collection
     let total_zones = b.zones.len();
     one_task(ctx, move || {
         let mut out: Vec<Vec<(LayerId, Vec<Point>)>> = vec![Vec::new(); total_zones];
-        let mut stats = FillStats { spoke_counts, ..Default::default() };
+        let mut stats = FillStats { spoke_counts, warnings, ..Default::default() };
         for ((zi, l, _), outlines) in done[filled_start..].iter().zip(fractured) {
             stats.zones += 1;
             for outline in outlines {
@@ -347,6 +337,7 @@ struct Unit {
     fill: Polys,
     open: Option<cleanup::OpenStrips>,
     open_pieces: Vec<(Rect, Polys)>,
+    warnings: Vec<String>,
 }
 
 impl Unit {
@@ -400,7 +391,7 @@ fn stage(units: Vec<Unit>, ctx: &dyn TaskCtx, f: impl Fn(Unit) -> Unit + Sync) -
 /// small ones: the knockout build, a knockout strip, a union, the difference, an opening strip.
 /// The strip pieces are joined in strip order, so the result does not depend on task timing.
 #[allow(clippy::too_many_arguments)]
-fn fill_wave(b: &Board, idx: &CopperIndex, res: &Resolver, conn: Option<&ticad_conn::Connectivity>, pairs: &[(usize, LayerId)], board: Option<&Polys>, done: &[(usize, LayerId, Polys)], span: i64, ctx: &dyn TaskCtx) -> Result<Vec<(Polys, thermal::SpokeCounts)>, Cancelled> {
+fn fill_wave(b: &Board, idx: &CopperIndex, res: &Resolver, conn: Option<&ticad_conn::Connectivity>, pairs: &[(usize, LayerId)], board: Option<&Polys>, done: &[(usize, LayerId, Polys)], span: i64, ctx: &dyn TaskCtx) -> Result<Vec<(Polys, thermal::SpokeCounts, Vec<String>)>, Cancelled> {
     // 1. The knockouts, gaps and spokes of each unit (the strips of a tall zone are cut here).
     let units: Vec<Unit> = par_items(pairs, ctx, |_, &(zi, l), _| prepare_unit(b, idx, res, conn, zi, l, board, done, span))?;
     // 2. Knockout strips of the tall zones, chunked so no single clip task takes thousands of rings.
@@ -597,7 +588,7 @@ fn fill_wave(b: &Board, idx: &CopperIndex, res: &Resolver, conn: Option<&ticad_c
         }
         u
     })?;
-    Ok(units.into_iter().map(|u| (u.fill, u.spoke_counts)).collect())
+    Ok(units.into_iter().map(|u| (u.fill, u.spoke_counts, u.warnings)).collect())
 }
 
 /// The first stage of a unit's fill: the outline region and the knockouts, gaps and spokes.
@@ -622,6 +613,7 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, conn: Option<&tica
         fill: Polys::new(),
         open: None,
         open_pieces: Vec::new(),
+        warnings: Vec::new(),
     };
     if unit.skip {
         return unit;
@@ -638,6 +630,8 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, conn: Option<&tica
         }
     }
     let max_clear = res.max_clearance(b).max(5_000_000);
+    let via_pairs = antipad::via_pairs(b);
+    let mut emitted_pairs = std::collections::BTreeSet::new();
     let mut knock = KnockSet::default();
     // Thermal-gap rings: removed from the fill but *not* from the spokes that cross them.
     let mut gaps = Polys::new();
@@ -735,9 +729,23 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, conn: Option<&tica
                     _ => {}
                 }
             }
-            let hc = res.hole_clearance(b, zs, false, them, true, Some(l)).max(z.clearance) as f64;
-            for p in &it.prims {
-                knock.add_prim(p, hc);
+            if let ItemRef::Via(vi) = it.item {
+                let ap_ctx = antipad::ZoneLayerCtx { b, idx, res, conn, zs, z, l };
+                antipad::add_via_knockout(
+                    &ap_ctx,
+                    vi,
+                    true,
+                    &it.prims,
+                    &via_pairs,
+                    &mut emitted_pairs,
+                    &mut knock,
+                    &mut unit.warnings,
+                );
+            } else {
+                let hc = res.hole_clearance(b, zs, false, them, true, Some(l)).max(z.clearance) as f64;
+                for p in &it.prims {
+                    knock.add_prim(p, hc);
+                }
             }
             continue;
         }
@@ -785,12 +793,28 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, conn: Option<&tica
             continue;
         }
         let c = res.clearance(b, zs, them, Some(l)).max(z.clearance) as f64;
-        // An anti-pad replaces the copper inflated by the rule clearance.
-        if let Some(ap) = anti_pad_prims(b, it.item, l) {
-            for pr in &ap {
-                knock.add_prim(pr, 0.0);
-            }
+        if let ItemRef::Via(vi) = it.item {
+            let ap_ctx = antipad::ZoneLayerCtx { b, idx, res, conn, zs, z, l };
+            antipad::add_via_knockout(
+                &ap_ctx,
+                vi,
+                false,
+                &it.prims,
+                &via_pairs,
+                &mut emitted_pairs,
+                &mut knock,
+                &mut unit.warnings,
+            );
             continue;
+        }
+        if let ItemRef::Pad { fp, pad } = it.item {
+            let p = &b.footprints[fp as usize].pads[pad as usize];
+            if let Some(s) = p.padstack.anti_pad_on(l) {
+                for pr in shape_prims(s, p.pos, p.angle) {
+                    knock.add_prim(&pr, 0.0);
+                }
+                continue;
+            }
         }
         // KiCad knocks text out of zones as its bounding box (+ clearance), not glyph by glyph.
         let text_box = match it.item {

@@ -36,6 +36,9 @@ pub enum Part {
     Violations(Arc<Vec<Violation>>),
     /// The result of a pipeline stage (see `pipeline`), stored under the stage's key.
     Stage(&'static str, Arc<dyn Any + Send + Sync>),
+    /// A pipeline stage result together with an updated board (such as auto-refilled zones)
+    /// for the same revision.
+    StageWithBoard(&'static str, Arc<dyn Any + Send + Sync>, Arc<Board>),
 }
 
 /// One revision of the board, as readers see it. Never changes after it is built.
@@ -43,6 +46,7 @@ pub enum Part {
 pub struct Snapshot {
     pub rev: u64,
     pub board: Arc<Board>,
+    has_stage_board: bool,
     index: Option<Tagged<Arc<CopperIndex>>>,
     connectivity: Option<Tagged<Arc<Connectivity>>>,
     violations: Option<Tagged<Arc<Vec<Violation>>>>,
@@ -52,7 +56,12 @@ pub struct Snapshot {
 impl Snapshot {
     /// A snapshot of revision `rev` with no derived parts yet.
     pub fn new(rev: u64, board: Arc<Board>) -> Snapshot {
-        Snapshot { rev, board, index: None, connectivity: None, violations: None, stages: BTreeMap::new() }
+        Snapshot { rev, board, has_stage_board: false, index: None, connectivity: None, violations: None, stages: BTreeMap::new() }
+    }
+
+    /// The stage-updated board if a pipeline stage replaced `board` for this revision.
+    pub fn stage_board(&self) -> Option<&Arc<Board>> {
+        self.has_stage_board.then_some(&self.board)
     }
 
     /// The copper index, if it was computed for this revision.
@@ -87,6 +96,13 @@ impl Snapshot {
             Part::Violations(v) => s.violations = Some(Tagged { rev, value: v }),
             Part::Stage(key, v) => {
                 s.stages.insert(key.to_owned(), Tagged { rev, value: v });
+            }
+            Part::StageWithBoard(key, v, b) => {
+                s.stages.insert(key.to_owned(), Tagged { rev, value: v });
+                if rev == self.rev {
+                    s.board = b;
+                    s.has_stage_board = true;
+                }
             }
         }
         s
