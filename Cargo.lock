@@ -3847,6 +3847,7 @@ dependencies = [
 name = "ticad-interop"
 version = "0.2.0"
 dependencies = [
+ "serde_json",
  "ticad-geom",
  "ticad-model",
  "ticad-rules",

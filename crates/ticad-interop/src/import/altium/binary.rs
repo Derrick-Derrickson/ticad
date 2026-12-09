@@ -1,0 +1,696 @@
+//! Binary Altium `.PcbDoc` (CFB/OLE2) stream and primitive decoders.
+//!
+//! Primitive decoders (`decode_arc`, `decode_track`, `decode_fill`, `decode_via`,
+//! `decode_pad_record`, `decode_text_record`, `decode_region`, `decode_component_body`)
+//! are public so the PcbLib reader can reuse them.
+
+use super::records::{
+    altium_f64_to_nm, altium_units_to_nm, get_prop, layer_id_to_name, parse_ascii_coord_to_nm,
+    parse_property_list, AltiumArc, AltiumBoardDoc, AltiumComponentBody, AltiumError,
+    AltiumFileFormat, AltiumFill, AltiumPad, AltiumPropertyRecord, AltiumRegion, AltiumText,
+    AltiumTrack, AltiumVia, PrimitiveCommon, PropertyList, PropertyRecordKind, RegionVertex,
+    UnknownRecord,
+};
+use crate::cfb::CfbFile;
+
+const COMMON_HEADER_LEN: usize = 13;
+
+struct Reader<'a> {
+    stream: &'a str,
+    buf: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn new(stream: &'a str, buf: &'a [u8]) -> Self {
+        Self {
+            stream,
+            buf,
+            pos: 0,
+        }
+    }
+
+    fn remaining(&self) -> usize {
+        self.buf.len().saturating_sub(self.pos)
+    }
+
+    fn read_bytes(&mut self, len: usize) -> Result<&'a [u8], AltiumError> {
+        let end = self.pos.checked_add(len).ok_or_else(|| AltiumError::TruncatedStream {
+            stream: self.stream.to_owned(),
+            offset: self.pos,
+        })?;
+        let slice = self.buf.get(self.pos..end).ok_or_else(|| AltiumError::TruncatedStream {
+            stream: self.stream.to_owned(),
+            offset: self.pos,
+        })?;
+        self.pos = end;
+        Ok(slice)
+    }
+
+    fn read_u8(&mut self) -> Result<u8, AltiumError> {
+        Ok(self.read_bytes(1)?[0])
+    }
+
+    fn read_u16(&mut self) -> Result<u16, AltiumError> {
+        let b = self.read_bytes(2)?;
+        Ok(u16::from_le_bytes([b[0], b[1]]))
+    }
+
+    fn read_i16(&mut self) -> Result<i16, AltiumError> {
+        let b = self.read_bytes(2)?;
+        Ok(i16::from_le_bytes([b[0], b[1]]))
+    }
+
+    fn read_u32(&mut self) -> Result<u32, AltiumError> {
+        let b = self.read_bytes(4)?;
+        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    }
+
+    fn read_i32(&mut self) -> Result<i32, AltiumError> {
+        let b = self.read_bytes(4)?;
+        Ok(i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    }
+
+    fn read_f64(&mut self) -> Result<f64, AltiumError> {
+        let b = self.read_bytes(8)?;
+        Ok(f64::from_le_bytes([
+            b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+        ]))
+    }
+}
+
+fn opt_index(v: i16) -> Option<i16> {
+    if v < 0 {
+        None
+    } else {
+        Some(v)
+    }
+}
+
+fn decode_latin1(bytes: &[u8]) -> String {
+    let trimmed = match bytes.iter().position(|&b| b == 0) {
+        Some(idx) => &bytes[..idx],
+        None => bytes,
+    };
+    trimmed.iter().map(|&b| b as char).collect()
+}
+
+fn decode_pascal_short_string(bytes: &[u8]) -> String {
+    if bytes.is_empty() {
+        return String::new();
+    }
+    let len = (bytes[0] as usize).min(bytes.len() - 1);
+    decode_latin1(&bytes[1..1 + len])
+}
+
+/// Decode the 13-byte common primitive header.
+pub fn decode_common(data: &[u8], stream: &str) -> Result<(PrimitiveCommon, usize), AltiumError> {
+    let mut r = Reader::new(stream, data);
+    let layer_id = r.read_u8()?;
+    let flags = r.read_u16()?;
+    let net_idx = r.read_i16()?;
+    let poly_idx = r.read_i16()?;
+    let comp_idx = r.read_i16()?;
+    let _unk1 = r.read_i16()?;
+    let _unk2 = r.read_i16()?;
+    Ok((
+        PrimitiveCommon {
+            layer: layer_id_to_name(layer_id).to_owned(),
+            flags,
+            net_index: opt_index(net_idx),
+            polygon_index: opt_index(poly_idx),
+            component_index: opt_index(comp_idx),
+        },
+        COMMON_HEADER_LEN,
+    ))
+}
+
+/// Decode an Arc primitive body (after the type byte and `u32` length).
+pub fn decode_arc(data: &[u8]) -> Result<AltiumArc, AltiumError> {
+    let (common, off) = decode_common(data, "Arcs6")?;
+    let mut r = Reader::new("Arcs6", &data[off..]);
+    let center_x_nm = altium_units_to_nm(r.read_i32()? as i64);
+    let center_y_nm = altium_units_to_nm(r.read_i32()? as i64);
+    let radius_nm = altium_units_to_nm(r.read_i32()? as i64);
+    let start_angle_deg = r.read_f64()?;
+    let end_angle_deg = r.read_f64()?;
+    let width_nm = altium_units_to_nm(r.read_i32()? as i64);
+    let subpoly_index = if r.remaining() >= 2 {
+        r.read_i16()?
+    } else {
+        0
+    };
+    Ok(AltiumArc {
+        common,
+        center_x_nm,
+        center_y_nm,
+        radius_nm,
+        start_angle_deg,
+        end_angle_deg,
+        width_nm,
+        subpoly_index,
+        properties: Vec::new(),
+    })
+}
+
+/// Decode a Track primitive body (after the type byte and `u32` length).
+pub fn decode_track(data: &[u8]) -> Result<AltiumTrack, AltiumError> {
+    let (common, off) = decode_common(data, "Tracks6")?;
+    let mut r = Reader::new("Tracks6", &data[off..]);
+    let x1_nm = altium_units_to_nm(r.read_i32()? as i64);
+    let y1_nm = altium_units_to_nm(r.read_i32()? as i64);
+    let x2_nm = altium_units_to_nm(r.read_i32()? as i64);
+    let y2_nm = altium_units_to_nm(r.read_i32()? as i64);
+    let width_nm = altium_units_to_nm(r.read_i32()? as i64);
+    let subpoly_index = if r.remaining() >= 2 {
+        r.read_i16()?
+    } else {
+        0
+    };
+    Ok(AltiumTrack {
+        common,
+        x1_nm,
+        y1_nm,
+        x2_nm,
+        y2_nm,
+        width_nm,
+        subpoly_index,
+        properties: Vec::new(),
+    })
+}
+
+/// Decode a Fill primitive body (after the type byte and `u32` length).
+pub fn decode_fill(data: &[u8]) -> Result<AltiumFill, AltiumError> {
+    let (common, off) = decode_common(data, "Fills6")?;
+    let mut r = Reader::new("Fills6", &data[off..]);
+    let x1_nm = altium_units_to_nm(r.read_i32()? as i64);
+    let y1_nm = altium_units_to_nm(r.read_i32()? as i64);
+    let x2_nm = altium_units_to_nm(r.read_i32()? as i64);
+    let y2_nm = altium_units_to_nm(r.read_i32()? as i64);
+    let rotation_deg = r.read_f64()?;
+    Ok(AltiumFill {
+        common,
+        x1_nm,
+        y1_nm,
+        x2_nm,
+        y2_nm,
+        rotation_deg,
+        properties: Vec::new(),
+    })
+}
+
+/// Decode a Via primitive body (after the type byte and `u32` length).
+pub fn decode_via(data: &[u8]) -> Result<AltiumVia, AltiumError> {
+    let (common, off) = decode_common(data, "Vias6")?;
+    let mut r = Reader::new("Vias6", &data[off..]);
+    let x_nm = altium_units_to_nm(r.read_i32()? as i64);
+    let y_nm = altium_units_to_nm(r.read_i32()? as i64);
+    let diameter_nm = altium_units_to_nm(r.read_i32()? as i64);
+    let hole_size_nm = altium_units_to_nm(r.read_i32()? as i64);
+    let start_layer_id = r.read_u8()?;
+    let end_layer_id = r.read_u8()?;
+    Ok(AltiumVia {
+        common,
+        x_nm,
+        y_nm,
+        diameter_nm,
+        hole_size_nm,
+        start_layer: layer_id_to_name(start_layer_id).to_owned(),
+        end_layer: layer_id_to_name(end_layer_id).to_owned(),
+        properties: Vec::new(),
+    })
+}
+
+/// Decode a single Pad record starting at `record_type` (`0x02`), returning `(AltiumPad, bytes_consumed)`.
+pub fn decode_pad_record(data: &[u8]) -> Result<(AltiumPad, usize), AltiumError> {
+    let mut r = Reader::new("Pads6", data);
+    let rtype = r.read_u8()?;
+    if rtype != 0x02 {
+        return Err(AltiumError::InvalidRecordType {
+            stream: "Pads6".to_owned(),
+            found: rtype,
+        });
+    }
+
+    let mut subs: [&[u8]; 6] = [&[]; 6];
+    for slot in &mut subs {
+        let len = r.read_u32()? as usize;
+        *slot = r.read_bytes(len)?;
+    }
+
+    let name = decode_pascal_short_string(subs[0]);
+    let body = subs[4];
+    let (common, off) = decode_common(body, "Pads6")?;
+    let mut br = Reader::new("Pads6", &body[off..]);
+    let x_nm = altium_units_to_nm(br.read_i32()? as i64);
+    let y_nm = altium_units_to_nm(br.read_i32()? as i64);
+    let x_size_top_nm = altium_units_to_nm(br.read_i32()? as i64);
+    let y_size_top_nm = altium_units_to_nm(br.read_i32()? as i64);
+    let x_size_mid_nm = altium_units_to_nm(br.read_i32()? as i64);
+    let y_size_mid_nm = altium_units_to_nm(br.read_i32()? as i64);
+    let x_size_bot_nm = altium_units_to_nm(br.read_i32()? as i64);
+    let y_size_bot_nm = altium_units_to_nm(br.read_i32()? as i64);
+    let hole_size_nm = altium_units_to_nm(br.read_i32()? as i64);
+    let shape_top = br.read_u8()?;
+    let shape_mid = br.read_u8()?;
+    let shape_bot = br.read_u8()?;
+    let rotation_deg = br.read_f64()?;
+    let plated = br.read_u8()? != 0;
+
+    Ok((
+        AltiumPad {
+            common,
+            name,
+            x_nm,
+            y_nm,
+            x_size_top_nm,
+            y_size_top_nm,
+            x_size_mid_nm,
+            y_size_mid_nm,
+            x_size_bot_nm,
+            y_size_bot_nm,
+            hole_size_nm,
+            shape_top,
+            shape_mid,
+            shape_bot,
+            rotation_deg,
+            plated,
+            properties: Vec::new(),
+        },
+        r.pos,
+    ))
+}
+
+/// Decode a single Text record starting at `record_type` (`0x05`), returning `(AltiumText, bytes_consumed)`.
+pub fn decode_text_record(
+    data: &[u8],
+    wide_strings: &[String],
+) -> Result<(AltiumText, usize), AltiumError> {
+    let mut r = Reader::new("Texts6", data);
+    let rtype = r.read_u8()?;
+    if rtype != 0x05 {
+        return Err(AltiumError::InvalidRecordType {
+            stream: "Texts6".to_owned(),
+            found: rtype,
+        });
+    }
+    let body_len = r.read_u32()? as usize;
+    let body = r.read_bytes(body_len)?;
+    let str_len = r.read_u32()? as usize;
+    let str_bytes = r.read_bytes(str_len)?;
+
+    let (common, off) = decode_common(body, "Texts6")?;
+    let mut br = Reader::new("Texts6", &body[off..]);
+    let x_nm = altium_units_to_nm(br.read_i32()? as i64);
+    let y_nm = altium_units_to_nm(br.read_i32()? as i64);
+    let height_nm = altium_units_to_nm(br.read_i32()? as i64);
+    let _font_kind = br.read_u16()?;
+    let rotation_deg = br.read_f64()?;
+    let is_mirrored = br.read_u8()? != 0;
+    let stroke_width_nm = altium_units_to_nm(br.read_i32()? as i64);
+
+    // Check optional WideStrings index near the end of the body if present,
+    // otherwise fall back to the inline Pascal string.
+    let mut text = decode_pascal_short_string(str_bytes);
+    if body.len() >= 119 {
+        let idx = i32::from_le_bytes([body[115], body[116], body[117], body[118]]);
+        if idx >= 0
+            && let Some(wide) = wide_strings.get(idx as usize)
+        {
+            text = wide.clone();
+        }
+    }
+
+    Ok((
+        AltiumText {
+            common,
+            x_nm,
+            y_nm,
+            height_nm,
+            stroke_width_nm,
+            rotation_deg,
+            is_mirrored,
+            text,
+            properties: Vec::new(),
+        },
+        r.pos,
+    ))
+}
+
+/// Decode a Region / BoardRegion / ShapeBasedRegion body (after `0x0B` + `u32` len).
+pub fn decode_region(data: &[u8], stream: &str, shape_based: bool) -> Result<AltiumRegion, AltiumError> {
+    let (mut common, _) = decode_common(data, stream)?;
+    let mut r = Reader::new(stream, data);
+    let _hdr = r.read_bytes(18)?;
+    let prop_len = r.read_u32()? as usize;
+    let prop_bytes = r.read_bytes(prop_len)?;
+    let properties = parse_property_list(&decode_latin1(prop_bytes));
+
+    if let Some(layer) = get_prop(&properties, "V7_LAYER") {
+        common.layer = layer.to_owned();
+    } else if let Some(layer) = get_prop(&properties, "LAYER") {
+        common.layer = layer.to_owned();
+    }
+
+    let name = get_prop(&properties, "NAME").unwrap_or("").to_owned();
+    let kind = get_prop(&properties, "KIND")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    let subpoly_index = get_prop(&properties, "SUBPOLYINDEX")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(-1);
+    let is_board_cutout = get_prop(&properties, "ISBOARDCUTOUT")
+        .is_some_and(|s| s.eq_ignore_ascii_case("TRUE"));
+    let is_keepout = get_prop(&properties, "KEEPOUT")
+        .is_some_and(|s| s.eq_ignore_ascii_case("TRUE"));
+
+    let vcount = r.read_u32()? as usize;
+    let mut outline = Vec::new();
+    if shape_based {
+        // ShapeBasedRegions6 stores 37-byte segments (kind: u8, x: i32, y: i32, cx: i32, cy: i32, radius: i32, sa: f64, ea: f64).
+        let max_verts = r.remaining() / 37;
+        let count = vcount.min(max_verts);
+        outline.reserve(count);
+        for _ in 0..count {
+            let _kind = r.read_u8()?;
+            let x_nm = altium_units_to_nm(r.read_i32()? as i64);
+            let y_nm = altium_units_to_nm(r.read_i32()? as i64);
+            let _rest = r.read_bytes(28)?;
+            outline.push(RegionVertex { x_nm, y_nm });
+        }
+    } else {
+        let max_verts = r.remaining() / 16;
+        if vcount > max_verts {
+            return Err(AltiumError::TruncatedStream {
+                stream: stream.to_owned(),
+                offset: r.pos,
+            });
+        }
+        outline.reserve(vcount);
+        for _ in 0..vcount {
+            let x_nm = altium_f64_to_nm(r.read_f64()?);
+            let y_nm = altium_f64_to_nm(r.read_f64()?);
+            outline.push(RegionVertex { x_nm, y_nm });
+        }
+    }
+
+    Ok(AltiumRegion {
+        common,
+        name,
+        kind,
+        subpoly_index,
+        is_board_cutout,
+        is_keepout,
+        outline,
+        properties,
+    })
+}
+
+/// Decode a ComponentBody body (after `0x0C` + `u32` len).
+pub fn decode_component_body(data: &[u8]) -> Result<AltiumComponentBody, AltiumError> {
+    let (mut common, _) = decode_common(data, "ComponentBodies6")?;
+    let mut r = Reader::new("ComponentBodies6", data);
+    let _hdr = r.read_bytes(18)?;
+    let prop_len = r.read_u32()? as usize;
+    let prop_bytes = r.read_bytes(prop_len)?;
+    let properties = parse_property_list(&decode_latin1(prop_bytes));
+
+    if let Some(layer) = get_prop(&properties, "V7_LAYER") {
+        common.layer = layer.to_owned();
+    } else if let Some(layer) = get_prop(&properties, "LAYER") {
+        common.layer = layer.to_owned();
+    }
+
+    let name = get_prop(&properties, "NAME").unwrap_or("").to_owned();
+    let standoff_height_nm = get_prop(&properties, "STANDOFFHEIGHT")
+        .and_then(|s| parse_ascii_coord_to_nm(s).ok())
+        .unwrap_or(0);
+    let overall_height_nm = get_prop(&properties, "OVERALLHEIGHT")
+        .and_then(|s| parse_ascii_coord_to_nm(s).ok())
+        .unwrap_or(0);
+
+    let vcount = r.read_u32()? as usize;
+    let max_verts = r.remaining() / 16;
+    if vcount > max_verts {
+        return Err(AltiumError::TruncatedStream {
+            stream: "ComponentBodies6".to_owned(),
+            offset: r.pos,
+        });
+    }
+    let mut outline = Vec::with_capacity(vcount);
+    for _ in 0..vcount {
+        let x_nm = altium_f64_to_nm(r.read_f64()?);
+        let y_nm = altium_f64_to_nm(r.read_f64()?);
+        outline.push(RegionVertex { x_nm, y_nm });
+    }
+
+    Ok(AltiumComponentBody {
+        common,
+        name,
+        standoff_height_nm,
+        overall_height_nm,
+        outline,
+        properties,
+    })
+}
+
+fn read_header_count(cfb: &CfbFile<'_>, storage: &str) -> Result<Option<usize>, AltiumError> {
+    let path = format!("{storage}/Header");
+    if !cfb.stream_exists(&path) {
+        return Ok(None);
+    }
+    let hdr = cfb.read_stream(&path)?;
+    if hdr.len() < 4 {
+        return Err(AltiumError::TruncatedStream {
+            stream: path,
+            offset: 0,
+        });
+    }
+    Ok(Some(u32::from_le_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]) as usize))
+}
+
+fn read_wide_strings(cfb: &CfbFile<'_>) -> Result<Vec<String>, AltiumError> {
+    if !cfb.stream_exists("WideStrings6/Data") {
+        return Ok(Vec::new());
+    }
+    let data = cfb.read_stream("WideStrings6/Data")?;
+    let mut r = Reader::new("WideStrings6", &data);
+    let mut out = Vec::new();
+    while r.remaining() > 0 {
+        let idx = r.read_u32()? as usize;
+        let byte_len = r.read_u32()? as usize;
+        let s = if byte_len <= 2 {
+            if r.remaining() >= 2 && r.buf[r.pos] == 0 && r.buf[r.pos + 1] == 0 {
+                let _ = r.read_bytes(2)?;
+            }
+            String::new()
+        } else {
+            let raw = r.read_bytes(byte_len)?;
+            let units: Vec<u16> = raw
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_le_bytes(*c))
+                .take_while(|&u| u != 0)
+                .collect();
+            String::from_utf16_lossy(&units)
+        };
+        if idx >= out.len() {
+            out.resize(idx + 1, String::new());
+        }
+        out[idx] = s;
+    }
+    Ok(out)
+}
+
+fn decode_property_stream(
+    cfb: &CfbFile<'_>,
+    storage: &str,
+    kind: PropertyRecordKind,
+    has_u16_prefix: bool,
+) -> Result<Vec<AltiumPropertyRecord>, AltiumError> {
+    let data_path = format!("{storage}/Data");
+    if !cfb.stream_exists(&data_path) {
+        return Ok(Vec::new());
+    }
+    let data = cfb.read_stream(&data_path)?;
+    let mut r = Reader::new(storage, &data);
+    let mut out = Vec::new();
+    while r.remaining() > 0 {
+        if has_u16_prefix {
+            let _prefix = r.read_u16()?;
+        }
+        let len = r.read_u32()? as usize;
+        let raw = r.read_bytes(len)?;
+        let props: PropertyList = parse_property_list(&decode_latin1(raw));
+        out.push(AltiumPropertyRecord {
+            kind: kind.clone(),
+            properties: props,
+        });
+    }
+    if let Some(expected) = read_header_count(cfb, storage)?
+        && expected != out.len()
+    {
+        return Err(AltiumError::RecordCountMismatch {
+            stream: storage.to_owned(),
+            header: expected,
+            decoded: out.len(),
+        });
+    }
+    Ok(out)
+}
+
+fn decode_typed_stream<T>(
+    cfb: &CfbFile<'_>,
+    storage: &str,
+    expected_type: u8,
+    unknown_records: &mut Vec<UnknownRecord>,
+    mut decode_fn: impl FnMut(&[u8]) -> Result<T, AltiumError>,
+) -> Result<Vec<T>, AltiumError> {
+    let data_path = format!("{storage}/Data");
+    if !cfb.stream_exists(&data_path) {
+        return Ok(Vec::new());
+    }
+    let data = cfb.read_stream(&data_path)?;
+    let mut r = Reader::new(storage, &data);
+    let mut out = Vec::new();
+    while r.remaining() > 0 {
+        let rtype = r.read_u8()?;
+        let len = r.read_u32()? as usize;
+        let body = r.read_bytes(len)?;
+        if rtype != expected_type {
+            unknown_records.push(UnknownRecord {
+                source: storage.to_owned(),
+                record_type: format!("0x{rtype:02x}"),
+            });
+            continue;
+        }
+        out.push(decode_fn(body)?);
+    }
+    if let Some(expected) = read_header_count(cfb, storage)?
+        && expected != out.len()
+        && unknown_records.is_empty()
+    {
+        return Err(AltiumError::RecordCountMismatch {
+            stream: storage.to_owned(),
+            header: expected,
+            decoded: out.len(),
+        });
+    }
+    Ok(out)
+}
+
+/// Decode a binary Altium `.PcbDoc` container into an [`AltiumBoardDoc`].
+pub fn decode_pcbdoc_binary(data: &[u8]) -> Result<AltiumBoardDoc, AltiumError> {
+    let cfb = CfbFile::parse(data)?;
+    let mut doc = AltiumBoardDoc::new(AltiumFileFormat::Binary);
+    let wide_strings = read_wide_strings(&cfb)?;
+
+    // Property-text streams
+    doc.board = decode_property_stream(&cfb, "Board6", PropertyRecordKind::Board, false)?;
+    doc.classes = decode_property_stream(&cfb, "Classes6", PropertyRecordKind::Class, false)?;
+    doc.nets = decode_property_stream(&cfb, "Nets6", PropertyRecordKind::Net, false)?;
+    doc.components =
+        decode_property_stream(&cfb, "Components6", PropertyRecordKind::Component, false)?;
+    doc.polygons = decode_property_stream(&cfb, "Polygons6", PropertyRecordKind::Polygon, false)?;
+    doc.rules = decode_property_stream(&cfb, "Rules6", PropertyRecordKind::Rule, true)?;
+    doc.dimensions =
+        decode_property_stream(&cfb, "Dimensions6", PropertyRecordKind::Dimension, true)?;
+    doc.differential_pairs = decode_property_stream(
+        &cfb,
+        "DifferentialPairs6",
+        PropertyRecordKind::DifferentialPair,
+        false,
+    )?;
+    for storage in cfb.storages() {
+        if storage.contains("Violation") && storage != "WaivedViolations" {
+            let mut recs =
+                decode_property_stream(&cfb, storage, PropertyRecordKind::Violation, false)?;
+            doc.violations.append(&mut recs);
+        }
+    }
+
+    for opt_storage in [
+        "Advanced Placer Options6",
+        "Design Rule Checker Options6",
+        "Pin Swap Options6",
+    ] {
+        let mut recs =
+            decode_property_stream(&cfb, opt_storage, PropertyRecordKind::Options, false)?;
+        doc.options.append(&mut recs);
+    }
+
+    // Binary primitive streams
+    doc.arcs = decode_typed_stream(&cfb, "Arcs6", 0x01, &mut doc.unknown_records, decode_arc)?;
+    doc.vias = decode_typed_stream(&cfb, "Vias6", 0x03, &mut doc.unknown_records, decode_via)?;
+    doc.tracks =
+        decode_typed_stream(&cfb, "Tracks6", 0x04, &mut doc.unknown_records, decode_track)?;
+    doc.fills = decode_typed_stream(&cfb, "Fills6", 0x06, &mut doc.unknown_records, decode_fill)?;
+    doc.regions =
+        decode_typed_stream(&cfb, "Regions6", 0x0B, &mut doc.unknown_records, |b| {
+            decode_region(b, "Regions6", false)
+        })?;
+    doc.shape_based_regions = decode_typed_stream(
+        &cfb,
+        "ShapeBasedRegions6",
+        0x0B,
+        &mut doc.unknown_records,
+        |b| decode_region(b, "ShapeBasedRegions6", true),
+    )?;
+    doc.board_regions = decode_typed_stream(
+        &cfb,
+        "BoardRegions",
+        0x0B,
+        &mut doc.unknown_records,
+        |b| decode_region(b, "BoardRegions", false),
+    )?;
+    doc.component_bodies = decode_typed_stream(
+        &cfb,
+        "ComponentBodies6",
+        0x0C,
+        &mut doc.unknown_records,
+        decode_component_body,
+    )?;
+
+    // Pads6 (multi-subrecord format)
+    if cfb.stream_exists("Pads6/Data") {
+        let pads_data = cfb.read_stream("Pads6/Data")?;
+        let mut off = 0usize;
+        while off < pads_data.len() {
+            let (pad, used) = decode_pad_record(&pads_data[off..])?;
+            doc.pads.push(pad);
+            off += used;
+        }
+        if let Some(expected) = read_header_count(&cfb, "Pads6")?
+            && expected != doc.pads.len()
+        {
+            return Err(AltiumError::RecordCountMismatch {
+                stream: "Pads6".to_owned(),
+                header: expected,
+                decoded: doc.pads.len(),
+            });
+        }
+    }
+
+    // Texts6 (body + string format)
+    if cfb.stream_exists("Texts6/Data") {
+        let texts_data = cfb.read_stream("Texts6/Data")?;
+        let mut off = 0usize;
+        while off < texts_data.len() {
+            let (text, used) = decode_text_record(&texts_data[off..], &wide_strings)?;
+            doc.texts.push(text);
+            off += used;
+        }
+        if let Some(expected) = read_header_count(&cfb, "Texts6")?
+            && expected != doc.texts.len()
+        {
+            return Err(AltiumError::RecordCountMismatch {
+                stream: "Texts6".to_owned(),
+                header: expected,
+                decoded: doc.texts.len(),
+            });
+        }
+    }
+
+    Ok(doc)
+}
