@@ -2,7 +2,9 @@ use std::sync::Arc;
 use ticad_core::Snapshot;
 use ticad_core::lock::set_locked;
 use ticad_edit::state::EditorState;
-use ticad_model::board::{Board, DrillInfo, Track, TrackGeom, UnusedLayers, Via, Zone, ZoneConnection};
+use ticad_model::board::{
+    Board, DrillInfo, Track, TrackGeom, UnusedLayers, Via, Zone, ZoneConnection,
+};
 use ticad_model::footprint::{Attrs, Footprint, FootprintOverrides, Heights};
 use ticad_model::pad::{FabProperty, MaskPaste, Pad};
 use ticad_model::padstack::Padstack;
@@ -16,6 +18,7 @@ use ticad_render::overlay::{
     GlyphKind, OverlayList, OverlayPalette, OverlayPrimitive, OverlayTheme, StrokePattern,
     draw_overlays,
 };
+use ticad_render::scene::SceneLayer;
 use ticad_render::{Image, View};
 use ticad_ui::overlays::state_marks::StateMarksProvider;
 use ticad_ui::overlays::{OverlayProvider, OverlayRegistry};
@@ -136,8 +139,12 @@ fn count_non_bg_pixels_in_rect(
 #[test]
 fn req_ui_019_locked_objects_drawn_differently() {
     let mut board = Board::default();
-    board.footprints.push(make_footprint("U_LOCKED", (15.0, 20.0), true));
-    board.footprints.push(make_footprint("U_FREE", (45.0, 20.0), false));
+    board
+        .footprints
+        .push(make_footprint("U_LOCKED", (15.0, 20.0), true));
+    board
+        .footprints
+        .push(make_footprint("U_FREE", (45.0, 20.0), false));
 
     let snap = Arc::new(Snapshot::new(1, Arc::new(board)));
     let editor = EditorState::new();
@@ -205,7 +212,9 @@ fn req_ui_019_locked_objects_drawn_differently() {
 #[test]
 fn req_brd_109_lock_state_shown() {
     let mut board = Board::default();
-    board.footprints.push(make_footprint("U1", (15.0, 20.0), true));
+    board
+        .footprints
+        .push(make_footprint("U1", (15.0, 20.0), true));
     board.tracks.push(Track {
         geom: TrackGeom::Segment {
             a: Point::new(mm(25.0), mm(15.0)),
@@ -406,4 +415,175 @@ fn req_brd_196_not_fitted_components_distinguished() {
     let u2_px_b = count_non_bg_pixels_in_rect(&img_b, [20, 20, 24], 350, 100, 550, 300);
     assert_eq!(u1_px_b, 0, "U1 is fitted in VarB and should have no marks");
     assert!(u2_px_b > 20, "U2 should be marked not-fitted in VarB");
+}
+
+#[test]
+fn many_unmarked_footprints_empty_and_max_marks_cap_respected() {
+    let mut board = Board::default();
+    for i in 0..2_000 {
+        let x = 5.0 + (i % 50) as f64;
+        let y = 5.0 + (i / 50) as f64;
+        board
+            .footprints
+            .push(make_footprint(&format!("R{i}"), (x, y), false));
+    }
+
+    let snap_unmarked = Arc::new(Snapshot::new(1, Arc::new(board)));
+    let editor = EditorState::new();
+    let view = test_view((30.0, 25.0), (60.0, 50.0), (600, 500));
+    let provider = StateMarksProvider::new();
+
+    let mut out = OverlayList::new();
+    provider.build(&snap_unmarked, &editor, &view, &mut out);
+    assert!(
+        out.is_empty(),
+        "2000 unlocked, fitted footprints must emit no state marks"
+    );
+
+    let mut capped_board = Board::default();
+    for i in 0..30 {
+        let x = 10.0 + (i % 6) as f64 * 8.0;
+        let y = 10.0 + (i / 6) as f64 * 6.0;
+        capped_board
+            .footprints
+            .push(make_footprint(&format!("L{i}"), (x, y), true));
+    }
+    let snap_capped = Arc::new(Snapshot::new(2, Arc::new(capped_board)));
+    let capped_provider = StateMarksProvider::new().with_max_marks(5);
+    let mut capped_out = OverlayList::new();
+    capped_provider.build(&snap_capped, &editor, &view, &mut capped_out);
+
+    let lock_glyphs = capped_out
+        .primitives
+        .iter()
+        .filter(|p| {
+            matches!(
+                p,
+                OverlayPrimitive::GlyphMarker {
+                    kind: GlyphKind::Lock,
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(lock_glyphs, 5, "with_max_marks(5) must cap emitted marks");
+}
+
+#[test]
+fn footprint_via_and_zone_marks_respect_layer_visibility() {
+    let mut board = Board::default();
+
+    let mut fp_back = make_footprint("U_BACK", (15.0, 20.0), true);
+    fp_back.layer = LayerId::B_CU;
+    board.footprints.push(fp_back);
+
+    board.vias.push(Via {
+        pos: Point::new(mm(30.0), mm(20.0)),
+        size: mm(1.6),
+        drill: mm(0.8),
+        layers: (LayerId::F_CU, LayerId::B_CU),
+        net: NetId::NONE,
+        locked: true,
+        unused: UnusedLayers::default(),
+        padstack: Padstack::default(),
+        uuid: "via-layer-vis".to_owned(),
+        drill_info: DrillInfo::default(),
+    });
+
+    board.zones.push(Zone {
+        net: NetId::NONE,
+        layers: LayerSet::single(LayerId::B_CU),
+        name: String::new(),
+        priority: 0,
+        outline: vec![vec![
+            Point::new(mm(40.0), mm(15.0)),
+            Point::new(mm(50.0), mm(15.0)),
+            Point::new(mm(50.0), mm(25.0)),
+            Point::new(mm(40.0), mm(25.0)),
+        ]],
+        fills: Arc::new(Vec::new()),
+        clearance: mm(0.2),
+        min_thickness: mm(0.2),
+        thermal_gap: mm(0.3),
+        thermal_bridge_width: mm(0.3),
+        keepout: None,
+        pad_connection: ZoneConnection::Thermal,
+        island_removal: 0,
+        min_island_area: 0.0,
+        filled: false,
+        teardrop: false,
+        smoothing: None,
+        uuid: "zone-layer-vis".to_owned(),
+    });
+    set_locked(&mut board, "zone-layer-vis", true).unwrap();
+
+    let snap = Arc::new(Snapshot::new(1, Arc::new(board)));
+    let editor = EditorState::new();
+    let provider = StateMarksProvider::new();
+
+    let count_locks = |view: &View| {
+        let mut out = OverlayList::new();
+        provider.build(&snap, &editor, view, &mut out);
+        out.primitives
+            .iter()
+            .filter(|p| {
+                matches!(
+                    p,
+                    OverlayPrimitive::GlyphMarker {
+                        kind: GlyphKind::Lock,
+                        ..
+                    }
+                )
+            })
+            .count()
+    };
+
+    // Hide all layers (both F.Cu and B.Cu alpha = 0): nothing should be marked.
+    let mut view_all_hidden = test_view((30.0, 20.0), (60.0, 40.0), (600, 400));
+    view_all_hidden.layers = vec![
+        (SceneLayer::Board(LayerId::F_CU), [1.0, 0.0, 0.0, 0.0]),
+        (SceneLayer::Board(LayerId::B_CU), [0.0, 0.0, 1.0, 0.0]),
+    ];
+    assert_eq!(
+        count_locks(&view_all_hidden),
+        0,
+        "hidden layers should suppress footprint, via, and zone marks"
+    );
+
+    // Only F.Cu visible, every B.* layer hidden: only the through via (F.Cu..B.Cu) is marked.
+    let mut view_front_only = test_view((30.0, 20.0), (60.0, 40.0), (600, 400));
+    view_front_only.layers = vec![
+        (SceneLayer::Board(LayerId::F_CU), [1.0, 0.0, 0.0, 1.0]),
+        (SceneLayer::Board(LayerId::B_CU), [0.0, 0.0, 1.0, 0.0]),
+    ];
+    assert_eq!(
+        count_locks(&view_front_only),
+        1,
+        "bottom-side footprint and B.Cu zone must be suppressed when every B.* layer is hidden"
+    );
+
+    // B.SilkS visible (even with B.Cu hidden): bottom-side footprint becomes visible (via + fp = 2).
+    let mut view_back_silk = test_view((30.0, 20.0), (60.0, 40.0), (600, 400));
+    view_back_silk.layers = vec![
+        (SceneLayer::Board(LayerId::F_CU), [1.0, 0.0, 0.0, 1.0]),
+        (SceneLayer::Board(LayerId::B_CU), [0.0, 0.0, 1.0, 0.0]),
+        (SceneLayer::Board(LayerId::B_SILKS), [0.0, 1.0, 1.0, 1.0]),
+    ];
+    assert_eq!(
+        count_locks(&view_back_silk),
+        2,
+        "bottom-side footprint should be marked when a B.* layer (B.SilkS) is visible"
+    );
+
+    // B.Cu visible: footprint, via, and B.Cu zone are all marked (3).
+    let mut view_back_cu = test_view((30.0, 20.0), (60.0, 40.0), (600, 400));
+    view_back_cu.layers = vec![
+        (SceneLayer::Board(LayerId::F_CU), [1.0, 0.0, 0.0, 0.0]),
+        (SceneLayer::Board(LayerId::B_CU), [0.0, 0.0, 1.0, 1.0]),
+    ];
+    assert_eq!(
+        count_locks(&view_back_cu),
+        3,
+        "footprint, via, and zone should all be marked when B.Cu is visible"
+    );
 }

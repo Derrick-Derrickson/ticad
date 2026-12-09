@@ -9,15 +9,12 @@
 
 use super::{DEFAULT_GLYPH_SIZE_PX, OverlayProvider, push_constant_glyph};
 use ticad_core::Snapshot;
-use ticad_core::lock::is_locked;
 use ticad_edit::state::EditorState;
 use ticad_model::board::TrackGeom;
 use ticad_model::geom::{graphic_bbox, pad_bbox, track_bbox};
-use ticad_model::{Footprint, LayerId, Rect, to_mm};
+use ticad_model::{Footprint, LayerId, LayerSet, Rect, to_mm};
 use ticad_render::View;
-use ticad_render::overlay::{
-    GlyphKind, OverlayColor, OverlayList, OverlayToken, StrokePattern,
-};
+use ticad_render::overlay::{GlyphKind, OverlayColor, OverlayList, OverlayToken, StrokePattern};
 use ticad_render::scene::SceneLayer;
 
 /// Default per-frame cap on emitted state-mark items so large boards stay within budget.
@@ -81,7 +78,8 @@ impl OverlayProvider for StateMarksProvider {
         }
 
         let board = &snapshot.board;
-        let active_variant_id = board.active_variant().map(|v| v.uuid.as_str());
+        let active_variant = board.active_variant();
+        let copper = board.copper_stack();
         let lock_color: OverlayColor = OverlayToken::Warning.into();
         let nf_stroke: OverlayColor = OverlayToken::Error.into();
         let nf_fill: OverlayColor = NOT_FITTED_DIM_FILL.into();
@@ -92,16 +90,22 @@ impl OverlayProvider for StateMarksProvider {
             if marked >= self.max_marks {
                 return;
             }
+            let fitted = active_variant
+                .and_then(|v| v.overlay.get(&fp.uuid))
+                .and_then(|o| o.fitted)
+                .unwrap_or(!fp.has_attr("dnp"));
+            let locked = fp.locked || board.locks.contains(&fp.uuid);
+            if fitted && !locked {
+                continue;
+            }
+            if !footprint_visible(view, fp) {
+                continue;
+            }
             let bbox = footprint_bbox_mm(fp);
             if !in_view_and_large_enough(bbox, bounds, mm_per_px) {
                 continue;
             }
 
-            let fitted = board
-                .resolved(&fp.uuid, active_variant_id)
-                .map_or(!fp.has_attr("dnp"), |r| r.fitted);
-
-            let mut did_mark = false;
             if !fitted {
                 let min_mm = (bbox.0, bbox.1);
                 let max_mm = (bbox.2, bbox.3);
@@ -127,10 +131,9 @@ impl OverlayProvider for StateMarksProvider {
                     1.5,
                     NOT_FITTED_CROSS_PATTERN,
                 );
-                did_mark = true;
             }
 
-            if is_locked(board, &fp.uuid) {
+            if locked {
                 out.rect(
                     (bbox.0, bbox.1),
                     (bbox.2, bbox.3),
@@ -148,19 +151,16 @@ impl OverlayProvider for StateMarksProvider {
                     DEFAULT_GLYPH_SIZE_PX,
                     None,
                 );
-                did_mark = true;
             }
 
-            if did_mark {
-                marked += 1;
-            }
+            marked += 1;
         }
 
         for trk in board.tracks.iter() {
             if marked >= self.max_marks {
                 return;
             }
-            if !is_locked(board, &trk.uuid) || !layer_visible(view, trk.layer) {
+            if !(trk.locked || board.locks.contains(&trk.uuid)) || !layer_visible(view, trk.layer) {
                 continue;
             }
             let bbox = rect_to_mm_tuple(track_bbox(trk));
@@ -208,7 +208,9 @@ impl OverlayProvider for StateMarksProvider {
             if marked >= self.max_marks {
                 return;
             }
-            if !is_locked(board, &via.uuid) {
+            if !(via.locked || board.locks.contains(&via.uuid))
+                || !via_visible(view, &copper, via.layers)
+            {
                 continue;
             }
             let r_mm = (to_mm(via.size) * 0.5).max(0.05);
@@ -243,7 +245,10 @@ impl OverlayProvider for StateMarksProvider {
             let Some(outer) = zone.outline.first() else {
                 continue;
             };
-            if !is_locked(board, &zone.uuid) || outer.is_empty() {
+            if !board.locks.contains(&zone.uuid)
+                || outer.is_empty()
+                || !any_zone_layer_visible(view, zone.layers)
+            {
                 continue;
             }
             let mut r = Rect::EMPTY;
@@ -273,7 +278,7 @@ impl OverlayProvider for StateMarksProvider {
             if marked >= self.max_marks {
                 return;
             }
-            if !is_locked(board, &g.uuid) || !layer_visible(view, g.layer) {
+            if !board.locks.contains(&g.uuid) || !layer_visible(view, g.layer) {
                 continue;
             }
             let bbox = rect_to_mm_tuple(graphic_bbox(g));
@@ -373,4 +378,48 @@ fn layer_visible(view: &View, layer: LayerId) -> bool {
     view.layers
         .iter()
         .any(|(sl, rgba)| *sl == SceneLayer::Board(layer) && rgba[3] > 0.0)
+}
+
+fn footprint_visible(view: &View, fp: &Footprint) -> bool {
+    if view.layers.is_empty() {
+        return true;
+    }
+    if fp.layer.is_front() {
+        return view.layers.iter().any(|(sl, rgba)| match sl {
+            SceneLayer::Board(id) => rgba[3] > 0.0 && id.is_front(),
+            _ => false,
+        });
+    }
+    if fp.layer.is_back() {
+        return view.layers.iter().any(|(sl, rgba)| match sl {
+            SceneLayer::Board(id) => rgba[3] > 0.0 && id.is_back(),
+            _ => false,
+        });
+    }
+    layer_visible(view, fp.layer)
+}
+
+fn via_visible(view: &View, copper: &[LayerId], layers: (LayerId, LayerId)) -> bool {
+    if view.layers.is_empty() {
+        return true;
+    }
+    let (top, bot) = layers;
+    if let (Some(ti), Some(bi)) = (
+        copper.iter().position(|l| *l == top),
+        copper.iter().position(|l| *l == bot),
+    ) {
+        let (lo, hi) = (ti.min(bi), ti.max(bi));
+        return copper[lo..=hi].iter().any(|l| layer_visible(view, *l));
+    }
+    layer_visible(view, top) || layer_visible(view, bot)
+}
+
+fn any_zone_layer_visible(view: &View, layers: LayerSet) -> bool {
+    if view.layers.is_empty() {
+        return true;
+    }
+    view.layers.iter().any(|(sl, rgba)| match sl {
+        SceneLayer::Board(id) | SceneLayer::ZoneFill(id) => rgba[3] > 0.0 && layers.contains(*id),
+        _ => false,
+    })
 }
