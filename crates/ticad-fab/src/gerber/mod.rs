@@ -2,9 +2,11 @@
 
 pub mod settings;
 pub mod writer;
+pub mod x3;
 
 pub use settings::{gerber_schema, GerberNaming, GerberSettings, GerberUnits};
 pub use writer::{gerber_layer, gerber_layers};
+pub use x3::{gerber_x3_side, GerberX3Generator};
 
 use crate::compose::{FileLayers, LayerComposition};
 use crate::framework::{Generator, OutputSink, Schema, Settings, Snapshot};
