@@ -406,13 +406,24 @@ fn req_ui_181_cli_info_recovers_journal_and_respects_no_recover() {
         no_rec_err.contains("Skipped recovery journal") || no_rec_err.contains("--no-recover"),
         "expected --no-recover note: {no_rec_err}"
     );
+    fn outline_line(s: &str) -> &str {
+        s.lines()
+            .find(|l| l.starts_with("outline:"))
+            .unwrap_or_else(|| panic!("expected outline line in info output: {s}"))
+    }
     let no_rec_out = stdout(&no_rec);
-    assert!(!no_rec_out.contains("123"), "unrecovered info must not reflect journal outline: {no_rec_out}");
+    assert!(
+        !outline_line(&no_rec_out).contains("123"),
+        "unrecovered info must not reflect journal outline: {no_rec_out}"
+    );
 
     let with_rec = run_ticad(&["info", rec_board.to_str().unwrap()]);
     assert!(with_rec.status.success(), "info with recovery failed: {}", String::from_utf8_lossy(&with_rec.stderr));
     let with_rec_err = String::from_utf8_lossy(&with_rec.stderr);
     assert!(with_rec_err.contains("Recovered 1"), "expected recovery report in stderr: {with_rec_err}");
     let with_rec_out = stdout(&with_rec);
-    assert!(with_rec_out.contains("123"), "recovered info output must reflect journal outline: {with_rec_out}");
+    assert!(
+        outline_line(&with_rec_out).contains("123"),
+        "recovered info output must reflect journal outline: {with_rec_out}"
+    );
 }
