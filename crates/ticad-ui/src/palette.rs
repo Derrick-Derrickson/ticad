@@ -1,6 +1,7 @@
 //! Command palette overlay and parameter stepping (T2.033, REQ_UI_198, UIG-076..079, UIG-081).
 
 use crate::app::{RegionRects, ShellState};
+use crate::palette_goto::{draw_goto_row, GotoRow, PaletteGotoState};
 use crate::tokens::Tokens;
 use ticad_edit::params::bind;
 use ticad_edit::tl::usage;
@@ -103,6 +104,7 @@ pub struct CommandPalette {
     last_can_step_back: Option<bool>,
     just_opened: bool,
     stepping: Option<ParamStepping>,
+    goto: PaletteGotoState,
     recent: Vec<String>,
     last_rect: Option<egui::Rect>,
 }
@@ -125,6 +127,7 @@ impl CommandPalette {
             last_can_step_back: None,
             just_opened: false,
             stepping: None,
+            goto: PaletteGotoState::new(),
             recent: Vec::new(),
             last_rect: None,
         }
@@ -141,12 +144,14 @@ impl CommandPalette {
         self.last_query = None;
         self.just_opened = true;
         self.stepping = None;
+        self.goto.clear();
     }
 
     pub fn close(&mut self) {
         self.open = false;
         self.just_opened = false;
         self.stepping = None;
+        self.goto.clear();
     }
 
     pub fn toggle(&mut self) {
@@ -169,6 +174,14 @@ impl CommandPalette {
 
     pub fn matches(&self) -> &[PaletteRow] {
         &self.matches
+    }
+
+    pub fn is_goto_mode(&self) -> bool {
+        PaletteGotoState::is_goto_query(&self.query)
+    }
+
+    pub fn goto_matches(&self) -> &[GotoRow] {
+        self.goto.matches()
     }
 
     pub fn selected_index(&self) -> usize {
@@ -195,6 +208,25 @@ impl CommandPalette {
 
     /// Recompute `matches` from the registry and latest snapshot on the calling thread.
     pub fn refresh_matches(&mut self, state: &ShellState) {
+        self.refresh_matches_with_ctx(state, None);
+    }
+
+    fn refresh_matches_with_ctx(&mut self, state: &ShellState, ctx: Option<&egui::Context>) {
+        if PaletteGotoState::is_goto_query(&self.query) {
+            self.goto.refresh(state, &self.query, ctx);
+            self.matches.clear();
+            self.last_query = Some(self.query.clone());
+            self.last_snap_rev = state.snapshot.as_ref().map(|s| s.rev);
+            self.last_can_step_back = Some(palette_can_step_back(state));
+            let len = self.goto.matches().len();
+            if len == 0 {
+                self.selected = 0;
+            } else if self.selected >= len {
+                self.selected = len - 1;
+            }
+            return;
+        }
+        self.goto.clear();
         let query = &self.query;
         let recent = &self.recent;
         let rows = state.handle.read(|engine| {
@@ -270,6 +302,14 @@ impl CommandPalette {
         }
 
         state.sync_tool_back_handler();
+        if self.goto.poll() {
+            let len = self.goto.matches().len();
+            if len == 0 {
+                self.selected = 0;
+            } else if self.selected >= len {
+                self.selected = len - 1;
+            }
+        }
         let snap_rev = state.snapshot.as_ref().map(|s| s.rev);
         let can_step_back = palette_can_step_back(state);
         if self.stepping.is_none()
@@ -277,7 +317,7 @@ impl CommandPalette {
                 || self.last_snap_rev != snap_rev
                 || self.last_can_step_back != Some(can_step_back))
         {
-            self.refresh_matches(state);
+            self.refresh_matches_with_ctx(state, Some(ctx));
         }
 
         let tokens = &state.ui_tokens;
@@ -385,7 +425,12 @@ impl CommandPalette {
         }
         if edit_resp.changed() {
             self.selected = 0;
-            self.refresh_matches(state);
+            self.refresh_matches_with_ctx(state, Some(ui.ctx()));
+        }
+
+        if self.is_goto_mode() {
+            self.draw_goto_results(ui, state, up, down, enter, invoke_cmd);
+            return;
         }
 
         if !self.matches.is_empty() {
@@ -450,6 +495,87 @@ impl CommandPalette {
 
         if let Some(cmd_id) = clicked_id {
             self.activate_row(state, &cmd_id, invoke_cmd, enter_step_for);
+        }
+    }
+
+    fn draw_goto_results(
+        &mut self,
+        ui: &mut egui::Ui,
+        state: &ShellState,
+        up: bool,
+        down: bool,
+        enter: bool,
+        invoke_cmd: &mut Option<(String, Params)>,
+    ) {
+        let tokens = &state.ui_tokens;
+        let len = self.goto.matches().len();
+        if len > 0 {
+            if down {
+                self.selected = (self.selected + 1) % len;
+            }
+            if up {
+                self.selected = if self.selected == 0 {
+                    len - 1
+                } else {
+                    self.selected - 1
+                };
+            }
+        }
+
+        if enter && let Some(row) = self.goto.matches().get(self.selected) {
+            *invoke_cmd = Some((
+                "view.goto".to_string(),
+                Params::new().text("target", &row.target),
+            ));
+            return;
+        }
+
+        ui.add_space(tokens.space_s);
+        ui.separator();
+        ui.add_space(tokens.space_s);
+
+        if len == 0 {
+            let msg = if self.goto.is_searching() {
+                crate::tr!(
+                    "palette-goto-searching",
+                    context: "Loading indicator in palette go-to mode for large boards"
+                )
+            } else {
+                crate::tr!(
+                    "palette-goto-no-matches",
+                    context: "Empty state in palette go-to mode when no targets match"
+                )
+            };
+            ui.label(
+                egui::RichText::new(msg)
+                    .font(tokens.text_small.clone())
+                    .color(tokens.fg_inactive),
+            );
+            return;
+        }
+
+        let row_h = tokens.row * 1.4;
+        let mut clicked_target: Option<String> = None;
+
+        egui::ScrollArea::vertical()
+            .max_height(MAX_LIST_HEIGHT)
+            .auto_shrink([false, true])
+            .show_rows(ui, row_h, len, |ui, range| {
+                for idx in range {
+                    let row = &self.goto.matches()[idx];
+                    let is_selected = idx == self.selected;
+                    if draw_goto_row(ui, tokens, row, is_selected, row_h) {
+                        self.selected = idx;
+                        clicked_target = Some(row.target.clone());
+                    }
+                }
+            });
+
+        if let Some(target) = clicked_target {
+            *invoke_cmd = Some((
+                "view.goto".to_string(),
+                Params::new().text("target", &target),
+            ));
         }
     }
 

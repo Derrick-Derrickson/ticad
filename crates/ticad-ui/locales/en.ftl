@@ -150,6 +150,13 @@ palette-param-header = { $name } ({ $ty }, { $req })
 palette-param-header-unit = { $name } ({ $ty }, { $unit }, { $req })
 palette-step-help = Tab / Shift+Tab: step parameters · Enter: run · Esc: cancel
 palette-disabled-reason = Disabled: { $reason }
+palette-goto-no-matches = No matching targets
+palette-goto-searching = Searching…
+palette-goto-kind-coord = Coord
+palette-goto-kind-ref = Ref
+palette-goto-kind-net = Net
+palette-goto-kind-pad = Pad
+palette-goto-kind-marker = Marker
 
 ## Menus, toolbars, and context menus (T2.032)
 

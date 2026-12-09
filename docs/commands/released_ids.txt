@@ -158,6 +158,7 @@ view.delete
 view.fill
 view.flip
 view.forward
+view.goto
 view.pan_down
 view.pan_left
 view.pan_right

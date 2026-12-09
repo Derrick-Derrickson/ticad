@@ -294,5 +294,63 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
+    // view.goto
+    let mut goto_cmd = CommandSpec::new("view.goto", "Go to coordinate, ref, net, pad or marker");
+    goto_cmd.description =
+        "Frame a coordinate, reference designator, net, pad or marker ID and place the cursor on it."
+            .into();
+    goto_cmd.keywords = vec![
+        "goto".into(),
+        "jump".into(),
+        "find".into(),
+        "coordinate".into(),
+        "reference".into(),
+        "net".into(),
+        "pad".into(),
+        "marker".into(),
+    ];
+    goto_cmd.menu = Some("View/Go To…".into());
+    goto_cmd.example = Some("view.goto 10,20".into());
+    goto_cmd.read_only = true;
+    let mut target_param = ParamSpec::required("target", ParamType::Text);
+    target_param.doc = "Coordinate (X,Y), reference designator, net name, pad (REF.PAD), or marker ID.".into();
+    goto_cmd.params = vec![target_param];
+
+    let v_goto = r.view();
+    let u_goto = r.units();
+    let pr_goto = r.prefs();
+    r.register(
+        goto_cmd,
+        Box::new(move |e: &mut Engine, p| {
+            let target_str = p.str("target").unwrap_or_default().trim();
+            let Ok(snap) = e.snapshot() else {
+                let msg = "view.goto: no board is open".to_string();
+                v_goto.set_status_message(&msg);
+                return Reply::error(msg);
+            };
+            let units = u_goto.get();
+            match crate::goto::resolve_goto_target(&snap, target_str, units) {
+                Ok(target) => {
+                    let margin = fit_margin_from_prefs(&pr_goto);
+                    v_goto.update(|state, viewport, _| {
+                        crate::goto::frame_goto_target(state, &target, viewport, margin)
+                    });
+                    v_goto.set_board_cursor(Some(target.pos));
+                    let msg = format!(
+                        "Went to {} ({})",
+                        target.label,
+                        units.format_xy(target.pos.x, target.pos.y)
+                    );
+                    v_goto.set_status_message(&msg);
+                    Reply::text(msg)
+                }
+                Err(err) => {
+                    v_goto.set_status_message(&err);
+                    Reply::error(err)
+                }
+            }
+        }),
+    )?;
+
     Ok(())
 }

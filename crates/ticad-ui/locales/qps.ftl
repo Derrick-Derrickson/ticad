@@ -152,6 +152,13 @@ palette-param-header = [{ $name } ({ $ty }, { $req }) ·······]
 palette-param-header-unit = [{ $name } ({ $ty }, { $unit }, { $req }) ·········]
 palette-step-help = [Ŧȧƀ / Şħīƒŧ+Ŧȧƀ: şŧḗƥ ƥȧřȧḿḗŧḗřş · Ḗƞŧḗř: řŭƞ · Ḗşċ: ċȧƞċḗŀ ······························]
 palette-disabled-reason = [Ḓīşȧƀŀḗƌ: { $reason } ·········]
+palette-goto-no-matches = [Ńǿ ḿȧŧċħīƞɠ ŧȧřɠḗŧş ··········]
+palette-goto-searching = [Şḗȧřċħīƞɠ… ·····]
+palette-goto-kind-coord = [Ƈǿǿřƌ ···]
+palette-goto-kind-ref = [Řḗƒ ·]
+palette-goto-kind-net = [Ńḗŧ ·]
+palette-goto-kind-pad = [Ƥȧƌ ·]
+palette-goto-kind-marker = [Ḿȧřķḗř ···]
 
 ## Menus, toolbars, and context menus (T2.032)
 

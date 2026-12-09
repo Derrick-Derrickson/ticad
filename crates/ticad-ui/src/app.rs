@@ -538,8 +538,18 @@ impl ShellState {
             self.editor.view = vh.state();
             self.last_view_rev = rev;
             self.status.zoom_pct = Some(zoom_percent(&self.editor.view));
+            if let Some(bc) = vh.board_cursor() {
+                self.status.cursor = Some(bc);
+            }
+            if let Some(msg) = vh.take_status_message() {
+                self.status.set_transient(msg);
+            }
             true
         } else {
+            if let Some(msg) = vh.take_status_message() {
+                self.status.set_transient(msg);
+                return true;
+            }
             false
         }
     }
@@ -703,6 +713,9 @@ impl ShellState {
         if self.is_ui_thread_view_command(id) {
             let reply = self.handle.invoke_read(id, params);
             if !reply.text.is_empty() {
+                if reply.is_error {
+                    self.status.set_transient(reply.text.clone());
+                }
                 self.log.push(reply.text);
             }
             self.sync_view_from_handle();
