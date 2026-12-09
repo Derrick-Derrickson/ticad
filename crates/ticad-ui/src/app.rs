@@ -239,6 +239,9 @@ impl ShellState {
         if let Some(sel) = selection_handle {
             editor.attach_selection(sel);
         }
+        if let Some(uh) = &units_handle {
+            editor.attach_units(uh.clone());
+        }
         status.journal_bytes = journal_size;
         status.rule_mode = editor.rule_mode();
         let last_units = units_handle

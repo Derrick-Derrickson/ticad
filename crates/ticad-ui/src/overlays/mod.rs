@@ -5,8 +5,10 @@
 //! [`OverlayProvider`] in its own submodule. Both the interactive canvas and offscreen views call
 //! [`OverlayRegistry::assemble`] so people and agents see the same overlays.
 
+pub mod route_hud;
 pub mod tool_preview;
 
+pub use route_hud::RouteHudProvider;
 pub use tool_preview::ToolPreviewProvider;
 
 use ticad_core::Snapshot;
@@ -69,6 +71,7 @@ impl OverlayRegistry {
     pub fn with_defaults() -> Self {
         let mut reg = Self::new();
         reg.register("tool_preview", Box::new(ToolPreviewProvider));
+        reg.register("route_hud", Box::new(RouteHudProvider));
         reg
     }
 

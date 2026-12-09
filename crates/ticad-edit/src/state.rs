@@ -4,12 +4,15 @@
 pub use crate::macro_rec::MacroHandle;
 pub use crate::online_drc::OnlineDrcHandle;
 pub use crate::origin::RelativeOriginHandle;
+pub use crate::route_status::{RouteStatus, RouteViaStatus};
 pub use crate::select_slots::SelectionSlots;
 pub use crate::selection::{Selection, SelectionHandle};
 use crate::snap::{SnapContext, SnapResult, Snapper};
 use crate::tool::{Input, MouseButton, Overlay, Tool, ToolCommand, ToolStack, ToolStep};
+pub use crate::units::UnitsHandle;
 pub use crate::view::ViewState;
 use ticad_core::Snapshot;
+use ticad_model::numeric::LengthUnit;
 
 /// Interactive rule-enforcement mode during routing, moving, and placement (REQ_RUL_172).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -56,6 +59,8 @@ pub struct EditorState {
     relative_origin: RelativeOriginHandle,
     shared_selection: Option<SelectionHandle>,
     last_command: Option<ToolCommand>,
+    route_status: Option<RouteStatus>,
+    units: UnitsHandle,
 }
 
 impl EditorState {
@@ -234,6 +239,31 @@ impl EditorState {
     /// Shared handle for the relative coordinate origin.
     pub fn relative_origin(&self) -> RelativeOriginHandle {
         self.relative_origin.clone()
+    }
+
+    /// Current routing heads-up status, if a route is active (REQ_RTE_043).
+    pub fn route_status(&self) -> Option<&RouteStatus> {
+        self.route_status.as_ref()
+    }
+
+    /// Set or update the routing heads-up status (REQ_RTE_043).
+    pub fn set_route_status(&mut self, status: RouteStatus) {
+        self.route_status = Some(status);
+    }
+
+    /// Clear the routing heads-up status when routing ends or is cancelled.
+    pub fn clear_route_status(&mut self) {
+        self.route_status = None;
+    }
+
+    /// Attach a shared [`UnitsHandle`] so readouts follow display unit changes.
+    pub fn attach_units(&mut self, handle: UnitsHandle) {
+        self.units = handle;
+    }
+
+    /// Active display unit for readouts.
+    pub fn display_unit(&self) -> LengthUnit {
+        self.units.get().unit
     }
 
     /// Snap a raw board point through the editor's [`Snapper`] (ARCH_UI_007).
