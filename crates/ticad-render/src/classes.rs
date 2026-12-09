@@ -1,5 +1,7 @@
 //! Per-object-class rendering state: visibility, opacity, and filled vs. outline mode.
 
+use crate::zone_display::{ZoneDisplay, ZoneDisplayMode, ZoneHatchStyle};
+
 /// Object classes rendered in the board scene and overlays.
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -110,19 +112,21 @@ pub struct ClassUniform {
     pub visible: u32,
     pub outline: u32,
     pub opacity: f32,
-    pub _pad: f32,
+    pub extra: u32,
 }
 
 /// Fixed-size table of rendering styles indexed by [`ObjectClass`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClassTable {
     entries: [ClassStyle; ObjectClass::COUNT],
+    zone_display: ZoneDisplay,
 }
 
 impl Default for ClassTable {
     fn default() -> Self {
         Self {
             entries: [ClassStyle::default(); ObjectClass::COUNT],
+            zone_display: ZoneDisplay::default(),
         }
     }
 }
@@ -165,6 +169,36 @@ impl ClassTable {
         self.entries[class as usize].fill = fill;
     }
 
+    /// Zone display mode and outline hatch style.
+    pub fn zone_display(&self) -> ZoneDisplay {
+        self.zone_display
+    }
+
+    /// Set zone display mode and outline hatch style.
+    pub fn set_zone_display(&mut self, zone_display: ZoneDisplay) {
+        self.zone_display = zone_display;
+    }
+
+    /// Zone display mode.
+    pub fn zone_display_mode(&self) -> ZoneDisplayMode {
+        self.zone_display.mode
+    }
+
+    /// Set zone display mode, keeping the current hatch style.
+    pub fn set_zone_display_mode(&mut self, mode: ZoneDisplayMode) {
+        self.zone_display.mode = mode;
+    }
+
+    /// Zone outline hatch style.
+    pub fn zone_hatch_style(&self) -> ZoneHatchStyle {
+        self.zone_display.hatch
+    }
+
+    /// Set zone outline hatch style.
+    pub fn set_zone_hatch_style(&mut self, hatch: ZoneHatchStyle) {
+        self.zone_display.hatch = hatch;
+    }
+
     /// Bitmask of classes whose style differs between `self` and `other`.
     pub fn diff_mask(&self, other: &Self) -> u32 {
         let mut mask = 0u32;
@@ -172,6 +206,9 @@ impl ClassTable {
             if self.entries[cls as usize] != other.entries[cls as usize] {
                 mask |= cls.bit();
             }
+        }
+        if self.zone_display != other.zone_display {
+            mask |= ObjectClass::Zone.bit();
         }
         mask
     }
@@ -181,7 +218,15 @@ impl ClassTable {
         let mut mask = 0u32;
         for &cls in ObjectClass::ALL {
             let s = self.entries[cls as usize];
-            if s.visible && s.opacity > 0.0 && s.fill == FillMode::Outline {
+            let (vis, outline) = if cls == ObjectClass::Zone {
+                (
+                    s.visible && self.zone_display.mode != ZoneDisplayMode::Hidden,
+                    s.fill == FillMode::Outline || self.zone_display.mode == ZoneDisplayMode::Outline,
+                )
+            } else {
+                (s.visible, s.fill == FillMode::Outline)
+            };
+            if vis && s.opacity > 0.0 && outline {
                 mask |= cls.bit();
             }
         }
@@ -194,14 +239,30 @@ impl ClassTable {
             visible: 1,
             outline: 0,
             opacity: 1.0,
-            _pad: 0.0,
+            extra: 0,
         }; 16];
         for (i, entry) in self.entries.iter().enumerate() {
+            let (visible, outline, extra) = if i == ObjectClass::Zone as usize {
+                (
+                    u32::from(entry.visible && self.zone_display.mode != ZoneDisplayMode::Hidden),
+                    u32::from(
+                        entry.fill == FillMode::Outline
+                            || self.zone_display.mode == ZoneDisplayMode::Outline,
+                    ),
+                    self.zone_display.pack_uniform_extra(),
+                )
+            } else {
+                (
+                    u32::from(entry.visible),
+                    u32::from(entry.fill == FillMode::Outline),
+                    0,
+                )
+            };
             out[i] = ClassUniform {
-                visible: u32::from(entry.visible),
-                outline: u32::from(entry.fill == FillMode::Outline),
+                visible,
+                outline,
                 opacity: entry.opacity,
-                _pad: 0.0,
+                extra,
             };
         }
         out

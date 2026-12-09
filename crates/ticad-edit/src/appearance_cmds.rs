@@ -1,7 +1,8 @@
-//! Appearance commands: `view.show` and `view.fill` control per-object-class visibility and
-//! filled/outline display mode. Changes editor appearance state only and makes no commit.
+//! Appearance commands: `view.show`, `view.fill`, and `view.zones` control per-object-class
+//! visibility, filled/outline display mode, and zone display/hatch modes. Changes editor
+//! appearance state only and makes no commit.
 
-use crate::appearance::{FillMode, ObjectClass};
+use crate::appearance::{FillMode, ObjectClass, ZoneDisplayMode, ZoneHatchStyle};
 use crate::params::{ParamSpec, ParamType};
 use crate::registry::{CommandSpec, Registry};
 use ticad_engine::{Engine, Reply};
@@ -106,6 +107,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         ParamSpec::required("mode", ParamType::Text).doc("Display mode: filled or outline."),
     ];
 
+    let app_fill = appearance.clone();
     r.register(
         fill,
         Box::new(move |_: &mut Engine, p| {
@@ -124,8 +126,71 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                     ))
                 }
             };
-            appearance.set_class_fill_mode(cls, mode);
+            app_fill.set_class_fill_mode(cls, mode);
             Reply::text(format!("{} {mode_raw}", class_name(cls)))
+        }),
+    )?;
+
+    let mut zones = CommandSpec::new("view.zones", "Set zone display mode");
+    zones.description = "Switch copper zone display between filled, outline, and hidden modes, with optional outline hatch style (none, edge, full).".into();
+    zones.keywords = vec![
+        "zone".into(),
+        "zones".into(),
+        "fill".into(),
+        "outline".into(),
+        "hatch".into(),
+        "hidden".into(),
+    ];
+    zones.menu = Some("View/Objects".into());
+    zones.example = Some("view.zones outline edge".into());
+    zones.read_only = true;
+    zones.params = vec![
+        ParamSpec::required("mode", ParamType::Text)
+            .doc("Zone display mode: filled, outline, or hidden."),
+        ParamSpec::optional_keep("hatch", ParamType::Text)
+            .doc("Outline hatch style: none, edge, or full."),
+    ];
+
+    r.register(
+        zones,
+        Box::new(move |_: &mut Engine, p| {
+            let mode_raw = p.str("mode").unwrap_or_default();
+            let mode = match mode_raw.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+                "filled" | "fill" => ZoneDisplayMode::Filled,
+                "outline" | "outline_only" | "outlines" => ZoneDisplayMode::Outline,
+                "hidden" | "hide" | "off" => ZoneDisplayMode::Hidden,
+                _ => {
+                    return Reply::error(format!(
+                        "view.zones: unknown mode '{mode_raw}' (expected filled, outline, or hidden)"
+                    ))
+                }
+            };
+            if let Some(hatch_raw) = p.str("hatch").filter(|s| !s.trim().is_empty()) {
+                let hatch = match hatch_raw.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+                    "none" | "off" => ZoneHatchStyle::None,
+                    "edge" | "edge_hatch" => ZoneHatchStyle::Edge,
+                    "full" | "full_hatch" => ZoneHatchStyle::Full,
+                    _ => {
+                        return Reply::error(format!(
+                            "view.zones: unknown hatch '{hatch_raw}' (expected none, edge, or full)"
+                        ))
+                    }
+                };
+                appearance.set_zone_hatch(hatch);
+            }
+            appearance.set_zone_display(mode);
+            let cur = appearance.get();
+            let m_str = match cur.zone_display() {
+                ZoneDisplayMode::Filled => "filled",
+                ZoneDisplayMode::Outline => "outline",
+                ZoneDisplayMode::Hidden => "hidden",
+            };
+            let h_str = match cur.zone_hatch() {
+                ZoneHatchStyle::None => "none",
+                ZoneHatchStyle::Edge => "edge",
+                ZoneHatchStyle::Full => "full",
+            };
+            Reply::text(format!("zones {m_str} {h_str}"))
         }),
     )?;
 
@@ -176,5 +241,28 @@ mod tests {
 
         assert!(call(&reg, &mut eng, "view.show", &[("class", "nope"), ("visible", "off")]).is_error);
         assert!(call(&reg, &mut eng, "view.fill", &[("class", "track"), ("mode", "bogus")]).is_error);
+
+        let out = call(&reg, &mut eng, "view.zones", &[("mode", "outline"), ("hatch", "edge")]);
+        assert!(!out.is_error, "{}", out.text);
+        assert_eq!(out.text, "zones outline edge");
+        let app = reg.appearance().get();
+        assert_eq!(app.zone_display(), ZoneDisplayMode::Outline);
+        assert_eq!(app.zone_hatch(), ZoneHatchStyle::Edge);
+        assert_eq!(
+            app.to_class_table().zone_display(),
+            ticad_render::ZoneDisplay::new(
+                ticad_render::ZoneDisplayMode::Outline,
+                ticad_render::ZoneHatchStyle::Edge
+            )
+        );
+
+        let out = call(&reg, &mut eng, "view.zones", &[("mode", "hidden")]);
+        assert!(!out.is_error, "{}", out.text);
+        assert_eq!(out.text, "zones hidden edge");
+        assert_eq!(reg.appearance().get().zone_display(), ZoneDisplayMode::Hidden);
+        assert_eq!(reg.appearance().get().zone_hatch(), ZoneHatchStyle::Edge);
+
+        assert!(call(&reg, &mut eng, "view.zones", &[("mode", "bogus")]).is_error);
+        assert!(call(&reg, &mut eng, "view.zones", &[("mode", "outline"), ("hatch", "bogus")]).is_error);
     }
 }

@@ -82,6 +82,18 @@ pub enum ZoneDisplayMode {
     Hidden,
 }
 
+/// Zone outline hatch style in [`ZoneDisplayMode::Outline`] mode.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ZoneHatchStyle {
+    #[default]
+    None,
+    Edge,
+    Full,
+}
+
 /// 8-bit sRGBA colour value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Color {
@@ -221,6 +233,8 @@ pub struct Appearance {
     emphasis_dim_factor: f32,
     #[serde(default)]
     zone_display: ZoneDisplayMode,
+    #[serde(default)]
+    zone_hatch: ZoneHatchStyle,
     #[serde(default = "default_theme_name")]
     theme_name: String,
     #[serde(default)]
@@ -245,6 +259,7 @@ impl Default for Appearance {
             emphasis_mode: EmphasisMode::Normal,
             emphasis_dim_factor: default_emphasis_dim_factor(),
             zone_display: ZoneDisplayMode::Filled,
+            zone_hatch: ZoneHatchStyle::None,
             theme_name: default_theme_name(),
             layer_colors: BTreeMap::new(),
             net_colors: BTreeMap::new(),
@@ -433,6 +448,20 @@ impl Appearance {
         self.bump_if(changed)
     }
 
+    /// Zone outline hatch style.
+    pub fn zone_hatch(&self) -> ZoneHatchStyle {
+        self.zone_hatch
+    }
+
+    /// Set zone outline hatch style. Returns `true` if changed.
+    pub fn set_zone_hatch(&mut self, hatch: ZoneHatchStyle) -> bool {
+        let changed = self.zone_hatch != hatch;
+        if changed {
+            self.zone_hatch = hatch;
+        }
+        self.bump_if(changed)
+    }
+
     /// Name of the selected canvas colour theme.
     pub fn theme_name(&self) -> &str {
         &self.theme_name
@@ -549,6 +578,17 @@ impl Appearance {
             };
             table.set_fill_mode(rcls, rfill);
         }
+        let rmode = match self.zone_display {
+            ZoneDisplayMode::Filled => ticad_render::ZoneDisplayMode::Filled,
+            ZoneDisplayMode::Outline => ticad_render::ZoneDisplayMode::Outline,
+            ZoneDisplayMode::Hidden => ticad_render::ZoneDisplayMode::Hidden,
+        };
+        let rhatch = match self.zone_hatch {
+            ZoneHatchStyle::None => ticad_render::ZoneHatchStyle::None,
+            ZoneHatchStyle::Edge => ticad_render::ZoneHatchStyle::Edge,
+            ZoneHatchStyle::Full => ticad_render::ZoneHatchStyle::Full,
+        };
+        table.set_zone_display(ticad_render::ZoneDisplay::new(rmode, rhatch));
         table
     }
 }
@@ -626,6 +666,16 @@ impl AppearanceHandle {
     /// Set fill mode of an object class; returns `true` if changed.
     pub fn set_class_fill_mode(&self, class: ObjectClass, mode: FillMode) -> bool {
         self.0.lock().unwrap().set_class_fill_mode(class, mode)
+    }
+
+    /// Set zone display mode; returns `true` if changed.
+    pub fn set_zone_display(&self, mode: ZoneDisplayMode) -> bool {
+        self.0.lock().unwrap().set_zone_display(mode)
+    }
+
+    /// Set zone outline hatch style; returns `true` if changed.
+    pub fn set_zone_hatch(&self, hatch: ZoneHatchStyle) -> bool {
+        self.0.lock().unwrap().set_zone_hatch(hatch)
     }
 }
 

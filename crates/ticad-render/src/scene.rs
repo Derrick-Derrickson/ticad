@@ -18,6 +18,8 @@ use ticad_model::store::ItemId;
 use ticad_model::{Board, Graphic, GraphicGeom, LayerId, NetId, PadKind, PadShape, Point, Shape, TrackGeom};
 
 pub const OUTLINE_ONLY_FLAG: u32 = 0x100;
+pub const ZONE_BOUNDARY_FLAG: u32 = 0x200;
+pub const ZONE_OUTLINE_TRI_FLAG: u32 = 0x100;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -109,6 +111,7 @@ enum DrawItem {
     Text(ItemId),
     Table(ItemId),
     ZoneFill(ItemId, usize),
+    ZoneOutline(ItemId),
 }
 
 fn tile_of(p: Point) -> (i64, i64) {
@@ -232,6 +235,14 @@ pub fn build_layers(
     for (id, z) in b.zones.iter_ids() {
         if z.keepout.is_some() {
             continue;
+        }
+        for l in z.layers.iter() {
+            let sl = SceneLayer::ZoneFill(l);
+            if want(sl)
+                && let Some(anchor) = z.outline.first().and_then(|r| r.first()).copied()
+            {
+                push(sl, anchor, DrawItem::ZoneOutline(id));
+            }
         }
         for (fill_idx, (l, pts)) in z.fills.iter().enumerate() {
             let sl = SceneLayer::ZoneFill(*l);
@@ -373,7 +384,51 @@ fn tessellate_item(b: &Board, fonts: &ticad_model::font::FontDb, item: DrawItem,
         DrawItem::ZoneFill(idx, fill_idx) => {
             let z = b.zones.get(idx).expect("valid zone index");
             let (_, pts) = &z.fills[fill_idx];
-            fill_poly(g, &[pts.as_slice()], z.net, ObjectClass::Zone);
+            if z.outline.is_empty() {
+                fill_poly(g, &[pts.as_slice()], z.net, ObjectClass::Zone);
+            } else {
+                g.classes_present |= ObjectClass::Zone.bit();
+                tessellate_rings(g, &[pts.as_slice()], z.net, ObjectClass::Zone as u32);
+            }
+        }
+        DrawItem::ZoneOutline(idx) => {
+            let z = b.zones.get(idx).expect("valid zone index");
+            if z.outline.is_empty() {
+                return;
+            }
+            g.classes_present |= ObjectClass::Zone.bit();
+            g.outline_classes_present |= ObjectClass::Zone.bit();
+            let mut normalized: Vec<Vec<Point>> = Vec::with_capacity(z.outline.len());
+            for (ri, ring) in z.outline.iter().enumerate() {
+                if ring.len() < 3 {
+                    continue;
+                }
+                let mut r = ring.clone();
+                let area = signed_area_2(&r);
+                let want_pos = ri == 0;
+                if (want_pos && area < 0.0) || (!want_pos && area > 0.0) {
+                    r.reverse();
+                }
+                for i in 0..r.len() {
+                    g.outline_caps.push(Capsule {
+                        a: mm(r[i]),
+                        b: mm(r[(i + 1) % r.len()]),
+                        radius: 0.0,
+                        net: z.net.0,
+                        class_flags: (ObjectClass::Zone as u32)
+                            | OUTLINE_ONLY_FLAG
+                            | ZONE_BOUNDARY_FLAG,
+                    });
+                }
+                normalized.push(r);
+            }
+            let refs: Vec<&[Point]> = normalized.iter().map(|r| r.as_slice()).collect();
+            tessellate_rings(
+                g,
+                &refs,
+                z.net,
+                (ObjectClass::Zone as u32) | ZONE_OUTLINE_TRI_FLAG,
+            );
         }
     }
 }
@@ -489,15 +544,34 @@ fn circle(c: Point, r: i64) -> Vec<Point> {
         .collect()
 }
 
+fn signed_area_2(ring: &[Point]) -> f64 {
+    let mut sum = 0.0f64;
+    for i in 0..ring.len() {
+        let a = ring[i];
+        let b = ring[(i + 1) % ring.len()];
+        sum += (a.x as f64) * (b.y as f64) - (b.x as f64) * (a.y as f64);
+    }
+    sum
+}
+
 pub(crate) fn fill_poly(g: &mut LayerGeom, rings: &[&[Point]], net: NetId, class: ObjectClass) {
     g.classes_present |= class.bit();
-    let mut pb = Path::builder();
     for ring in rings {
         if ring.len() < 3 {
             continue;
         }
         for i in 0..ring.len() {
             g.push_outline_cap(ring[i], ring[(i + 1) % ring.len()], net, class);
+        }
+    }
+    tessellate_rings(g, rings, net, class as u32);
+}
+
+fn tessellate_rings(g: &mut LayerGeom, rings: &[&[Point]], net: NetId, tri_class: u32) {
+    let mut pb = Path::builder();
+    for ring in rings {
+        if ring.len() < 3 {
+            continue;
         }
         let p0 = mm(ring[0]);
         pb.begin(point(p0[0], p0[1]));
@@ -520,6 +594,6 @@ pub(crate) fn fill_poly(g: &mut LayerGeom, rings: &[&[Point]], net: NetId, class
     for i in buf.indices {
         g.tris.push(buf.vertices[i as usize]);
         g.tri_nets.push(net.0);
-        g.tri_classes.push(class as u32);
+        g.tri_classes.push(tri_class);
     }
 }
