@@ -12,6 +12,7 @@ pub mod grid_polar;
 pub mod grid_region;
 pub mod grid_switch;
 pub mod grid_types;
+pub mod goto;
 pub mod group_scope;
 pub mod inspect_report;
 pub mod keymap;

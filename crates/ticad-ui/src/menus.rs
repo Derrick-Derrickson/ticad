@@ -129,6 +129,14 @@ pub fn live_binding(registry: &Registry, id: &str) -> Option<String> {
     let km_handle = registry.keymap();
     let km = km_handle.lock();
     for ctx in [KeyContext::Canvas, KeyContext::Panel, KeyContext::TextField] {
+        if let Some((_, seq, _)) = km
+            .override_bindings()
+            .find(|(c, _, cmd)| *c == ctx && *cmd == id)
+        {
+            return Some(seq.to_string());
+        }
+    }
+    for ctx in [KeyContext::Canvas, KeyContext::Panel, KeyContext::TextField] {
         let seqs = km.bindings_for(ctx, id);
         if let Some(first) = seqs.first() {
             return Some(first.to_string());
