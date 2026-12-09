@@ -179,6 +179,227 @@ fn req_lib_190_altium_ascii_export_counts() {
         "dropped_count={dropped_count} < expected_unmapped_top_level={expected_unmapped_top_level}"
     );
 
+    // (a) Exact accounting for tracks + arcs (board.tracks + non-Edge.Cuts board.graphics
+    //     + footprint non-private graphics, after poly/rect expansion, minus any layer-dropped items).
+    let mut expected_tracks_plus_arcs = kicad_board.tracks.len();
+    let mut expected_fills = 0usize;
+    let mut expected_board_texts = kicad_board.texts.len();
+    let mut expected_dropped_polys = 0usize;
+
+    let count_graphic = |g: &Graphic,
+                         tracks_arcs: &mut usize,
+                         fills: &mut usize,
+                         texts: &mut usize,
+                         dropped_polys: &mut usize| {
+        match &g.geom {
+            GraphicGeom::Simple(Shape::Segment { .. })
+            | GraphicGeom::Simple(Shape::Arc { .. })
+            | GraphicGeom::Simple(Shape::Circle { .. }) => *tracks_arcs += 1,
+            GraphicGeom::Simple(Shape::Rect { .. }) => {
+                if g.filled {
+                    *fills += 1;
+                } else {
+                    *tracks_arcs += 4;
+                }
+            }
+            GraphicGeom::Poly(pts) => {
+                if g.filled {
+                    let is_rect = pts.len() == 4
+                        && pts.iter().all(|p| {
+                            let min_x = pts.iter().map(|q| q.x).min().unwrap();
+                            let max_x = pts.iter().map(|q| q.x).max().unwrap();
+                            let min_y = pts.iter().map(|q| q.y).min().unwrap();
+                            let max_y = pts.iter().map(|q| q.y).max().unwrap();
+                            (p.x == min_x || p.x == max_x) && (p.y == min_y || p.y == max_y)
+                        });
+                    if is_rect {
+                        *fills += 1;
+                    } else {
+                        *dropped_polys += 1;
+                    }
+                } else if pts.len() >= 2 {
+                    *tracks_arcs += pts.len() - 1;
+                    if pts.len() >= 3 && pts.first() != pts.last() {
+                        *tracks_arcs += 1;
+                    }
+                }
+            }
+            GraphicGeom::Text { .. } => *texts += 1,
+        }
+    };
+
+    for g in &kicad_board.graphics {
+        if g.layer == LayerId::EDGE_CUTS {
+            continue;
+        }
+        count_graphic(
+            g,
+            &mut expected_tracks_plus_arcs,
+            &mut expected_fills,
+            &mut expected_board_texts,
+            &mut expected_dropped_polys,
+        );
+    }
+
+    let mut expected_fp_texts = 0usize;
+    let mut expected_fp_dropped = 0usize;
+    for fp in &kicad_board.footprints {
+        let mut has_ref_text = false;
+        let mut has_val_text = false;
+        for (_, g) in fp.board_graphics() {
+            if let GraphicGeom::Text { item, .. } = &g.geom {
+                if !has_ref_text && !fp.reference.is_empty() && item.text == fp.reference {
+                    has_ref_text = true;
+                } else if !has_val_text && !fp.value.is_empty() && item.text == fp.value {
+                    has_val_text = true;
+                }
+            }
+            count_graphic(
+                g,
+                &mut expected_tracks_plus_arcs,
+                &mut expected_fills,
+                &mut expected_fp_texts,
+                &mut expected_dropped_polys,
+            );
+        }
+        if !has_ref_text && !fp.reference.is_empty() {
+            expected_fp_texts += 1;
+        }
+        if !has_val_text && !fp.value.is_empty() {
+            expected_fp_texts += 1;
+        }
+        expected_fp_dropped += fp.barcodes.len() + fp.zones.len();
+    }
+
+    let dropped_tracks_arcs = kicad_report
+        .losses
+        .iter()
+        .filter(|l| l.kind.is_dropped() && (l.item.starts_with("track:") || l.item.starts_with("arc:")))
+        .count();
+    let dropped_fills = kicad_report
+        .losses
+        .iter()
+        .filter(|l| l.kind.is_dropped() && l.item.starts_with("fill:"))
+        .count();
+    let dropped_texts = kicad_report
+        .losses
+        .iter()
+        .filter(|l| l.kind.is_dropped() && l.item.starts_with("text:"))
+        .count();
+
+    assert_eq!(
+        kicad_doc.tracks.len() + kicad_doc.arcs.len(),
+        expected_tracks_plus_arcs - dropped_tracks_arcs,
+        "ecc83 tracks + arcs mismatch"
+    );
+    assert_eq!(
+        kicad_doc.fills.len(),
+        expected_fills - dropped_fills,
+        "ecc83 fills mismatch"
+    );
+    assert_eq!(
+        kicad_doc.texts.len(),
+        expected_board_texts + expected_fp_texts - dropped_texts,
+        "ecc83 texts mismatch"
+    );
+
+    // (b) Every Edge.Cuts graphic is either part of the Board outline or a cutout Region,
+    //     or has a dropped loss entry with its uuid.
+    let parse_mil_to_nm = |s: &str| -> Option<i64> {
+        let trimmed = s.strip_suffix("mil")?;
+        let mils: f64 = trimmed.parse().ok()?;
+        Some((mils * 25_400.0).round() as i64)
+    };
+    let comp0_props = &kicad_doc.components[0].properties;
+    let comp0_x = comp0_props
+        .iter()
+        .find(|(k, _)| k == "X")
+        .and_then(|(_, v)| parse_mil_to_nm(v))
+        .expect("Component 0 X");
+    let comp0_y = comp0_props
+        .iter()
+        .find(|(k, _)| k == "Y")
+        .and_then(|(_, v)| parse_mil_to_nm(v))
+        .expect("Component 0 Y");
+    let offset_x = comp0_x - kicad_board.footprints[0].pos.x;
+    let offset_y = comp0_y + kicad_board.footprints[0].pos.y;
+    let mut outline_vertices: Vec<(i64, i64)> = Vec::new();
+    let board_props = &kicad_doc.board[0].properties;
+    let mut vi = 0usize;
+    while let (Some((_, vx_s)), Some((_, vy_s))) = (
+        board_props.iter().find(|(k, _)| k == &format!("VX{vi}")),
+        board_props.iter().find(|(k, _)| k == &format!("VY{vi}")),
+    ) {
+        let vx = parse_mil_to_nm(vx_s).expect("valid VX mil");
+        let vy = parse_mil_to_nm(vy_s).expect("valid VY mil");
+        outline_vertices.push((vx, vy));
+        vi += 1;
+    }
+    for r in &kicad_doc.regions {
+        assert!(r.is_board_cutout);
+        for v in &r.outline {
+            outline_vertices.push((v.x_nm, v.y_nm));
+        }
+    }
+    let has_outline_vertex = |pt: Point| -> bool {
+        let tx = pt.x + offset_x;
+        let ty = -pt.y + offset_y;
+        outline_vertices
+            .iter()
+            .any(|&(ox, oy)| (ox - tx).abs() <= 2_000 && (oy - ty).abs() <= 2_000)
+    };
+    let mut dropped_edge_cuts = 0usize;
+    for g in kicad_board
+        .graphics
+        .iter()
+        .filter(|g| g.layer == LayerId::EDGE_CUTS)
+    {
+        let in_losses = kicad_report
+            .losses
+            .iter()
+            .any(|l| l.kind.is_dropped() && l.item.contains(&g.uuid));
+        if in_losses {
+            dropped_edge_cuts += 1;
+            continue;
+        }
+        let present = match &g.geom {
+            GraphicGeom::Simple(Shape::Segment { a, b }) => {
+                has_outline_vertex(*a) && has_outline_vertex(*b)
+            }
+            GraphicGeom::Simple(Shape::Arc { start, end, .. }) => {
+                has_outline_vertex(*start) && has_outline_vertex(*end)
+            }
+            GraphicGeom::Simple(Shape::Rect { a, b }) => {
+                has_outline_vertex(*a)
+                    && has_outline_vertex(Point::new(b.x, a.y))
+                    && has_outline_vertex(*b)
+                    && has_outline_vertex(Point::new(a.x, b.y))
+            }
+            GraphicGeom::Poly(pts) => pts.iter().all(|&p| has_outline_vertex(p)),
+            GraphicGeom::Simple(Shape::Circle { center, radius }) => {
+                has_outline_vertex(Point::new(center.x + radius, center.y))
+                    && has_outline_vertex(Point::new(center.x - radius, center.y))
+            }
+            GraphicGeom::Text { .. } => false,
+        };
+        assert!(
+            present,
+            "Edge.Cuts graphic {} was neither in Board/Region outline nor in report.losses",
+            g.uuid
+        );
+    }
+    assert_eq!(
+        dropped_count,
+        expected_unmapped_top_level
+            + expected_fp_dropped
+            + expected_dropped_polys
+            + dropped_tracks_arcs
+            + dropped_fills
+            + dropped_texts
+            + dropped_edge_cuts,
+        "every dropped loss entry on ecc83 must be accounted for"
+    );
+
     // Every coordinate in the native board export must be in the positive workspace.
     for v in &kicad_doc.vias {
         assert!(v.x_nm >= 0 && v.y_nm >= 0, "via outside positive workspace: {:?}", (v.x_nm, v.y_nm));
@@ -716,5 +937,154 @@ fn altium_export_is_deterministic() {
     for _ in 0..4 {
         let (again, _) = write_pcbdoc_ascii(&board, &opts).unwrap();
         assert_eq!(first, again, "Altium ASCII export must be byte-deterministic");
+    }
+}
+
+fn segments_intersect_strict(
+    a1: (i64, i64),
+    a2: (i64, i64),
+    b1: (i64, i64),
+    b2: (i64, i64),
+) -> bool {
+    let orient = |p: (i64, i64), q: (i64, i64), r: (i64, i64)| -> i128 {
+        (q.0 as i128 - p.0 as i128) * (r.1 as i128 - p.1 as i128)
+            - (q.1 as i128 - p.1 as i128) * (r.0 as i128 - p.0 as i128)
+    };
+    let on_seg = |p: (i64, i64), q: (i64, i64), r: (i64, i64)| -> bool {
+        q.0.min(p.0) <= r.0 && r.0 <= q.0.max(p.0) && q.1.min(p.1) <= r.1 && r.1 <= q.1.max(p.1)
+    };
+    let o1 = orient(a1, a2, b1);
+    let o2 = orient(a1, a2, b2);
+    let o3 = orient(b1, b2, a1);
+    let o4 = orient(b1, b2, a2);
+    if ((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0))
+        && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0))
+    {
+        return true;
+    }
+    (o1 == 0 && on_seg(a1, a2, b1))
+        || (o2 == 0 && on_seg(a1, a2, b2))
+        || (o3 == 0 && on_seg(b1, b2, a1))
+        || (o4 == 0 && on_seg(b1, b2, a2))
+}
+
+#[test]
+fn altium_export_arc_cutout_is_simple() {
+    let mm = 1_000_000i64;
+    let mut b = Board::new();
+    b.layers.push(LayerDef {
+        id: LayerId::EDGE_CUTS,
+        kind: "user".into(),
+        user_name: None,
+        function: None,
+    });
+    // Outer board outline: (-20, -20) to (40, 30) mm.
+    b.graphics.push(Graphic {
+        uuid: "outer_rect".into(),
+        layer: LayerId::EDGE_CUTS,
+        geom: GraphicGeom::Simple(Shape::Rect {
+            a: Point::new(-20 * mm, -20 * mm),
+            b: Point::new(40 * mm, 30 * mm),
+        }),
+        width: 100_000,
+        filled: false,
+        net: NetId(0),
+    });
+    // Obround slot cutout: segments (0,0)->(10,0) and (10,10)->(0,10) with
+    // arcs (10,0)-(15,5)-(10,10) and (0,10)-(-5,5)-(0,0) in board Y-down mm.
+    // The first arc is traversed against its CCW SA(270)->EA(90) direction.
+    b.graphics.push(Graphic {
+        uuid: "slot_top".into(),
+        layer: LayerId::EDGE_CUTS,
+        geom: GraphicGeom::Simple(Shape::Segment {
+            a: Point::new(0, 0),
+            b: Point::new(10 * mm, 0),
+        }),
+        width: 100_000,
+        filled: false,
+        net: NetId(0),
+    });
+    b.graphics.push(Graphic {
+        uuid: "slot_right_arc".into(),
+        layer: LayerId::EDGE_CUTS,
+        geom: GraphicGeom::Simple(Shape::Arc {
+            start: Point::new(10 * mm, 0),
+            mid: Point::new(15 * mm, 5 * mm),
+            end: Point::new(10 * mm, 10 * mm),
+        }),
+        width: 100_000,
+        filled: false,
+        net: NetId(0),
+    });
+    b.graphics.push(Graphic {
+        uuid: "slot_bottom".into(),
+        layer: LayerId::EDGE_CUTS,
+        geom: GraphicGeom::Simple(Shape::Segment {
+            a: Point::new(10 * mm, 10 * mm),
+            b: Point::new(0, 10 * mm),
+        }),
+        width: 100_000,
+        filled: false,
+        net: NetId(0),
+    });
+    b.graphics.push(Graphic {
+        uuid: "slot_left_arc".into(),
+        layer: LayerId::EDGE_CUTS,
+        geom: GraphicGeom::Simple(Shape::Arc {
+            start: Point::new(0, 10 * mm),
+            mid: Point::new(-5 * mm, 5 * mm),
+            end: Point::new(0, 0),
+        }),
+        width: 100_000,
+        filled: false,
+        net: NetId(0),
+    });
+
+    let (bytes, _) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+    let doc = read_pcbdoc_bytes(&bytes).unwrap();
+    assert_eq!(doc.regions.len(), 1);
+    assert!(doc.regions[0].is_board_cutout);
+
+    let pts: Vec<(i64, i64)> = doc.regions[0]
+        .outline
+        .iter()
+        .map(|v| (v.x_nm, v.y_nm))
+        .collect();
+    assert_eq!(pts.len(), 34, "expected 2 straight + 2x16 arc vertices");
+
+    // Consecutive vertices must be adjacent (no 10 mm zigzag jump across an arc).
+    for i in 0..pts.len() {
+        let p = pts[i];
+        let q = pts[(i + 1) % pts.len()];
+        let len_nm = ((q.0 - p.0) as f64).hypot((q.1 - p.1) as f64);
+        assert!(
+            len_nm > 100_000.0 && len_nm <= (10 * mm) as f64 + 5_000.0,
+            "unexpected edge length {len_nm} nm at edge {i}: {p:?} -> {q:?}"
+        );
+        // Any edge shorter than 9 mm is an arc step (~0.98 mm); a zigzag would be ~10 mm.
+        if i != 0 && i != 17 {
+            assert!(
+                len_nm < 1_500_000.0,
+                "arc step {i} too long ({len_nm} nm): {p:?} -> {q:?}"
+            );
+        }
+    }
+
+    // Polygon must be simple (no non-adjacent edge intersections).
+    let n = pts.len();
+    for i in 0..n {
+        let a1 = pts[i];
+        let a2 = pts[(i + 1) % n];
+        for j in (i + 2)..n {
+            if i == 0 && j == n - 1 {
+                continue;
+            }
+            let b1 = pts[j];
+            let b2 = pts[(j + 1) % n];
+            assert!(
+                !segments_intersect_strict(a1, a2, b1, b2),
+                "cutout polygon self-intersects at edges {i} and {j}: {a1:?}->{a2:?} vs {b1:?}->{b2:?}"
+            );
+        }
     }
 }

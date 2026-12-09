@@ -738,6 +738,10 @@ fn write_board_records(
     for (i, v) in main_outline.iter().enumerate() {
         let (vx, vy) = from_board_pt_offset(v.pt, offset);
         if let Some((center, radius, sa, ea)) = v.arc {
+            // Note: `arc_from_three_points` normalises `(sa, ea)` to a CCW (Y-up) sweep,
+            // whereas the edge chainer sets `v.pt` (`VX`/`VY`) to whichever endpoint the
+            // traversal entered from (which may be the `ea` point when traversed CW).
+            // Altium `KIND=1` stores CCW `(SA, EA)` alongside the chained `(VX, VY)` vertex.
             let (cx, cy) = from_board_pt_offset(center, offset);
             rec.int(&format!("KIND{i}"), 1);
             rec.mil(&format!("VX{i}"), vx);
@@ -940,11 +944,27 @@ fn linearize_loop_for_cutout(
         pts.push(v.pt);
         if let Some((center, radius, sa_deg, ea_deg)) = v.arc {
             had_arc = true;
+            let sa_rad = sa_deg.to_radians();
+            let ea_rad = ea_deg.to_radians();
+            let sa_x = center.x as f64 + radius as f64 * sa_rad.cos();
+            let sa_y = center.y as f64 - radius as f64 * sa_rad.sin();
+            let ea_x = center.x as f64 + radius as f64 * ea_rad.cos();
+            let ea_y = center.y as f64 - radius as f64 * ea_rad.sin();
+            let d_sa = (v.pt.x as f64 - sa_x).hypot(v.pt.y as f64 - sa_y);
+            let d_ea = (v.pt.x as f64 - ea_x).hypot(v.pt.y as f64 - ea_y);
+            let reverse = d_ea < d_sa;
+
             let sweep = (ea_deg - sa_deg).rem_euclid(360.0);
             let sweep = if sweep < 1e-6 { 360.0 } else { sweep };
             let steps = 16usize;
             for s in 1..steps {
-                let ang = (sa_deg + sweep * (s as f64) / (steps as f64)).to_radians();
+                let frac = (s as f64) / (steps as f64);
+                let deg = if reverse {
+                    ea_deg - sweep * frac
+                } else {
+                    sa_deg + sweep * frac
+                };
+                let ang = deg.to_radians();
                 let ax = center.x + (radius as f64 * ang.cos()).round() as Nm;
                 let ay = center.y - (radius as f64 * ang.sin()).round() as Nm;
                 pts.push(Point::new(ax, ay));
