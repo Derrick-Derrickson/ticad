@@ -231,6 +231,15 @@ fn view_options(e: &mut Engine, r: &Registry, net: &str) {
             ..d.clone()
         },
     );
+    same(
+        e,
+        r,
+        Params::new().text("tokens", "48").text("labels", "false"),
+        ViewRequest {
+            labels: false,
+            ..d.clone()
+        },
+    );
     // explicit centre and size in mm, height defaulting to width
     same(
         e,

@@ -297,12 +297,14 @@ impl OverviewPanel {
 
         let ov = overview_view_for_board(&snap.board, &state.tokens);
         let mut params = Params::new();
-        params.0.insert(
-            "tokens".into(),
-            Value::Int(i64::from(OVERVIEW_TOKENS)),
-        );
+        params
+            .0
+            .insert("tokens".into(), Value::Int(i64::from(OVERVIEW_TOKENS)));
         params.0.insert("grid".into(), Value::Bool(false));
-        params.0.insert("layers".into(), Value::Text("default".into()));
+        params.0.insert("labels".into(), Value::Bool(false));
+        params
+            .0
+            .insert("layers".into(), Value::Text("default".into()));
 
         let reply_rx = state.handle.invoke("view.render", params);
         let (img_tx, img_rx) = mpsc::channel();
@@ -310,16 +312,13 @@ impl OverviewPanel {
         std::thread::Builder::new()
             .name("ticad-overview-decode".into())
             .spawn(move || {
-                let decoded = reply_rx
-                    .recv()
-                    .ok()
-                    .and_then(|reply| {
-                        if reply.is_error {
-                            None
-                        } else {
-                            reply.png.as_deref().and_then(decode_png_to_color_image)
-                        }
-                    });
+                let decoded = reply_rx.recv().ok().and_then(|reply| {
+                    if reply.is_error {
+                        None
+                    } else {
+                        reply.png.as_deref().and_then(decode_png_to_color_image)
+                    }
+                });
                 let _ = img_tx.send(decoded);
                 wakeup_ctx.request_repaint();
             })
@@ -420,8 +419,10 @@ impl Panel for OverviewPanel {
             view_rect.right_bottom(),
             view_rect.left_bottom(),
         ] {
-            let handle_rect =
-                egui::Rect::from_center_size(corner, egui::vec2(HANDLE_DRAW_HALF * 2.0, HANDLE_DRAW_HALF * 2.0));
+            let handle_rect = egui::Rect::from_center_size(
+                corner,
+                egui::vec2(HANDLE_DRAW_HALF * 2.0, HANDLE_DRAW_HALF * 2.0),
+            );
             clipped.rect_filled(handle_rect, 0.0, tokens.accent);
             clipped.rect_stroke(
                 handle_rect,
@@ -477,11 +478,8 @@ impl Panel for OverviewPanel {
                     start_pointer_board,
                 } => {
                     let cur_board = overview_to_board(pos, &ov, img_rect);
-                    let next_center = pan_center_from_drag(
-                        start_center,
-                        start_pointer_board,
-                        cur_board,
-                    );
+                    let next_center =
+                        pan_center_from_drag(start_center, start_pointer_board, cur_board);
                     state.editor.view = state.editor.view.center_on(next_center);
                     state.record_view_gesture();
                     ui.ctx().request_repaint();
@@ -735,8 +733,14 @@ mod tests {
         let pt = Point::new(mm_f64(35.0), mm_f64(60.0));
         let pos = board_to_overview(pt, &ov, img_rect);
         let back = overview_to_board(pos, &ov, img_rect);
-        assert!((back.x - pt.x).abs() <= 1_000, "x mismatch: {back:?} vs {pt:?}");
-        assert!((back.y - pt.y).abs() <= 1_000, "y mismatch: {back:?} vs {pt:?}");
+        assert!(
+            (back.x - pt.x).abs() <= 1_000,
+            "x mismatch: {back:?} vs {pt:?}"
+        );
+        assert!(
+            (back.y - pt.y).abs() <= 1_000,
+            "y mismatch: {back:?} vs {pt:?}"
+        );
     }
 
     #[test]
@@ -775,11 +779,21 @@ mod tests {
         let viewport = ViewportSize::new(800.0, 600.0);
         let anchor = Point::new(mm_f64(20.0), mm_f64(10.0));
         let smaller = Point::new(mm_f64(40.0), mm_f64(25.0));
-        let (_, scale_in) =
-            resize_view_from_drag(ResizeHandle::BottomRight, anchor, smaller, viewport, 50_000.0);
+        let (_, scale_in) = resize_view_from_drag(
+            ResizeHandle::BottomRight,
+            anchor,
+            smaller,
+            viewport,
+            50_000.0,
+        );
         let larger = Point::new(mm_f64(80.0), mm_f64(55.0));
-        let (_, scale_out) =
-            resize_view_from_drag(ResizeHandle::BottomRight, anchor, larger, viewport, 50_000.0);
+        let (_, scale_out) = resize_view_from_drag(
+            ResizeHandle::BottomRight,
+            anchor,
+            larger,
+            viewport,
+            50_000.0,
+        );
         assert!(scale_in < scale_out);
     }
 }
