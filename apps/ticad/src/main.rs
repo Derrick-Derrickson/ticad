@@ -87,8 +87,9 @@ fn save_or_exit(e: &mut Engine, out: Option<&str>) -> String {
     }
 }
 
-fn open(path: &str) -> Engine {
+fn open_with(path: &str, online_drc: bool) -> Engine {
     let mut e = ticad_dsl::front_end_engine();
+    e.set_online_drc(online_drc);
     if let Err(err) = e.open(&PathBuf::from(path)) {
         eprintln!("ticad: {err}");
         std::process::exit(1);
@@ -97,6 +98,10 @@ fn open(path: &str) -> Engine {
         eprintln!("ticad: {n}");
     }
     e
+}
+
+fn open(path: &str) -> Engine {
+    open_with(path, true)
 }
 
 fn main() {
@@ -146,7 +151,7 @@ fn main() {
         }
         // Test hook, not in USAGE: the worker-thread count of the pool (`--threads N`).
         Some("debug") if args.get(1).map(String::as_str) == Some("threads") => sayln!("{}", ticad_engine::run_in_pool(rayon::current_num_threads)),
-        Some("drc") if args.len() >= 2 => say!("{}", open(&args[1]).drc(None, 1000).unwrap()),
+        Some("drc") if args.len() >= 2 => say!("{}", open_with(&args[1], false).drc(None, 1000).unwrap()),
         Some("view") if args.len() >= 3 => {
             let mut e = open(&args[1]);
             let tokens = args.get(3).and_then(|t| t.parse().ok());
