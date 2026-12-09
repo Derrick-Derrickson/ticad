@@ -99,8 +99,11 @@ fn req_out_005_job_file_lists_every_generated_file_with_function_and_polarity_an
     let job: serde_json::Value =
         serde_json::from_slice(&job_file.bytes).expect("parse gbrjob JSON");
 
-    // Header uses stored board date, not wall-clock.
-    assert_eq!(job["Header"]["CreationDate"].as_str(), Some("2025-02-14"));
+    // Header uses stored board date normalised to ISO 8601 date-time, not wall-clock.
+    assert_eq!(
+        job["Header"]["CreationDate"].as_str(),
+        Some("2025-02-14T00:00:00+00:00")
+    );
 
     // FilesAttributes lists every generated file with function and polarity.
     let files_attr = job["FilesAttributes"]
@@ -191,6 +194,7 @@ fn req_out_005_job_file_lists_every_generated_file_with_function_and_polarity_an
     let rules = job["DesignRules"].as_array().expect("DesignRules array");
     assert!(!rules.is_empty());
     let r0 = &rules[0];
+    assert_eq!(r0["Layers"].as_str(), Some("All"));
     assert!(approx_eq(r0["MinLineWidth"].as_f64().unwrap(), 0.127));
     assert!(approx_eq(r0["TrackToTrack"].as_f64().unwrap(), 0.15));
     assert!(approx_eq(r0["PadToPad"].as_f64().unwrap(), 0.15));
@@ -265,4 +269,104 @@ fn job_file_is_valid_json_and_deterministic() {
     let parsed: serde_json::Value = serde_json::from_slice(&j1.bytes).expect("valid JSON");
     assert!(parsed.is_object());
     assert_eq!(j1.bytes, j2.bytes, "job file must be deterministic");
+}
+
+#[test]
+fn job_file_excludes_non_gerber_and_non_drill_files() {
+    let board = parse_board_with_rules();
+    let snap = Snapshot::new(Arc::new(board), "mixedboard".to_string());
+    let reg = Registry::with_defaults();
+    let defs = vec![
+        OutputDef {
+            generator: "gerber".to_string(),
+            settings: Settings::new(),
+            name: None,
+        },
+        OutputDef {
+            generator: "excellon".to_string(),
+            settings: Settings::new(),
+            name: None,
+        },
+        OutputDef {
+            generator: "position".to_string(),
+            settings: Settings::new(),
+            name: None,
+        },
+        OutputDef {
+            generator: "gerber_job".to_string(),
+            settings: Settings::new(),
+            name: None,
+        },
+    ];
+
+    let files = run_outputs(&snap, &reg, &defs, None).expect("run_outputs");
+    assert!(
+        files.iter().any(|f| f.name.ends_with(".csv")),
+        "bom/position should emit CSV files in the run"
+    );
+
+    let job_file = files
+        .iter()
+        .find(|f| f.name == "mixedboard-job.gbrjob")
+        .expect("gbrjob file emitted");
+    let job: serde_json::Value =
+        serde_json::from_slice(&job_file.bytes).expect("parse gbrjob JSON");
+    let attrs = job["FilesAttributes"]
+        .as_array()
+        .expect("FilesAttributes array");
+
+    assert!(!attrs.is_empty());
+    for entry in attrs {
+        let path = entry["Path"].as_str().unwrap_or_default();
+        assert!(
+            !path.ends_with(".csv") && !path.ends_with(".gbrjob"),
+            "non-image file {path} must not appear in FilesAttributes"
+        );
+    }
+    assert!(attrs
+        .iter()
+        .any(|e| e["Path"] == "mixedboard-F_Cu.gbr"));
+    assert!(attrs
+        .iter()
+        .any(|e| e["Path"] == "mixedboard-PTH.drl"));
+}
+
+#[test]
+fn job_file_normalises_creation_date() {
+    let reg = Registry::with_defaults();
+    let defs = vec![
+        OutputDef {
+            generator: "gerber".to_string(),
+            settings: Settings::new(),
+            name: None,
+        },
+        OutputDef {
+            generator: "gerber_job".to_string(),
+            settings: Settings::new(),
+            name: None,
+        },
+    ];
+
+    for (input_date, expected) in [
+        ("2025-02-14", "2025-02-14T00:00:00+00:00"),
+        ("2025-02-14T12:30:00+02:00", "2025-02-14T12:30:00+02:00"),
+        ("14 Feb 2025", "1970-01-01T00:00:00+00:00"),
+        ("", "1970-01-01T00:00:00+00:00"),
+    ] {
+        let mut board = parse_board_with_rules();
+        board.vars.date = input_date.to_string();
+        let snap = Snapshot::new(Arc::new(board), "dateboard".to_string());
+        let files = run_outputs(&snap, &reg, &defs, None).expect("run_outputs");
+        let job_file = files
+            .iter()
+            .find(|f| f.name == "dateboard-job.gbrjob")
+            .expect("gbrjob file emitted");
+        let job: serde_json::Value =
+            serde_json::from_slice(&job_file.bytes).expect("parse gbrjob JSON");
+        assert_eq!(
+            job["Header"]["CreationDate"].as_str(),
+            Some(expected),
+            "unexpected CreationDate for input {input_date:?}"
+        );
+    }
 }

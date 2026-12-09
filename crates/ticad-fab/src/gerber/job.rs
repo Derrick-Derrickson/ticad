@@ -5,7 +5,7 @@
 //! surface finish, layer stack, and design rule summary. Uses the stored board date (`board.vars.date`)
 //! rather than the wall clock so output is reproducible.
 
-use crate::framework::{Generator, OutputFile, OutputSink, Schema, SettingKind, Settings, Snapshot};
+use crate::framework::{Generator, OutputFile, OutputSink, Schema, Settings, Snapshot};
 use serde::Serialize;
 use ticad_model::fab::{surface_finish, EdgeConnector};
 use ticad_model::stack::StackKind;
@@ -24,7 +24,7 @@ impl Generator for GerberJobGenerator {
     }
 
     fn settings(&self) -> Schema {
-        Schema::new().field("name", SettingKind::Text, "Optional output label")
+        Schema::new()
     }
 
     fn generate(
@@ -180,12 +180,91 @@ fn non_empty(s: &str) -> Option<String> {
     (!s.is_empty()).then(|| s.to_string())
 }
 
-fn build_job(board: &Board, name: &str, files: &[OutputFile]) -> GerberJob {
-    let creation_date = if board.vars.date.is_empty() {
-        FALLBACK_DATE.to_string()
-    } else {
-        board.vars.date.clone()
+fn parse_2_digits(s: &str) -> Option<u32> {
+    (s.len() == 2 && s.bytes().all(|b| b.is_ascii_digit())).then(|| s.parse().ok())?
+}
+
+fn parse_4_digits(s: &str) -> Option<u32> {
+    (s.len() == 4 && s.bytes().all(|b| b.is_ascii_digit())).then(|| s.parse().ok())?
+}
+
+fn days_in_month(year: u32, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400) {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
+}
+
+fn is_valid_ymd(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+        return false;
+    }
+    let Some(year) = parse_4_digits(&s[0..4]) else {
+        return false;
     };
+    let Some(month) = parse_2_digits(&s[5..7]) else {
+        return false;
+    };
+    let Some(day) = parse_2_digits(&s[8..10]) else {
+        return false;
+    };
+    (1..=12).contains(&month) && (1..=days_in_month(year, month)).contains(&day)
+}
+
+fn is_valid_iso8601_datetime(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() < 20 || b[10] != b'T' || b[13] != b':' || b[16] != b':' {
+        return false;
+    }
+    if !is_valid_ymd(&s[..10]) {
+        return false;
+    }
+    let (Some(hh), Some(mm), Some(ss)) = (
+        parse_2_digits(&s[11..13]),
+        parse_2_digits(&s[14..16]),
+        parse_2_digits(&s[17..19]),
+    ) else {
+        return false;
+    };
+    if hh > 23 || mm > 59 || ss > 59 {
+        return false;
+    }
+    let tz = &s[19..];
+    if tz == "Z" {
+        return true;
+    }
+    let tb = tz.as_bytes();
+    if tb.len() != 6 || (tb[0] != b'+' && tb[0] != b'-') || tb[3] != b':' {
+        return false;
+    }
+    matches!(
+        (parse_2_digits(&tz[1..3]), parse_2_digits(&tz[4..6])),
+        (Some(th), Some(tm)) if th <= 23 && tm <= 59
+    )
+}
+
+fn normalize_creation_date(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if is_valid_ymd(trimmed) {
+        return format!("{trimmed}T00:00:00+00:00");
+    }
+    if is_valid_iso8601_datetime(trimmed) {
+        return trimmed.to_string();
+    }
+    FALLBACK_DATE.to_string()
+}
+
+fn build_job(board: &Board, name: &str, files: &[OutputFile]) -> GerberJob {
+    let creation_date = normalize_creation_date(&board.vars.date);
     let revision = if board.vars.revision.is_empty() {
         "1".to_string()
     } else {
@@ -224,7 +303,7 @@ fn build_job(board: &Board, name: &str, files: &[OutputFile]) -> GerberJob {
     let files_attributes = files
         .iter()
         .filter(|f| !f.name.ends_with(".gbrjob"))
-        .map(extract_file_attribute)
+        .filter_map(extract_file_attribute)
         .collect();
 
     let material_stackup = board
@@ -274,7 +353,7 @@ fn build_job(board: &Board, name: &str, files: &[OutputFile]) -> GerberJob {
             press_fit: board.fab.press_fit,
         },
         design_rules: vec![DesignRule {
-            layers: "Outer",
+            layers: "All",
             pad_to_pad: nm_to_mm(clearance),
             pad_to_track: nm_to_mm(clearance),
             track_to_track: nm_to_mm(clearance),
@@ -303,7 +382,7 @@ fn stack_kind_str(kind: StackKind) -> &'static str {
     }
 }
 
-fn extract_file_attribute(file: &OutputFile) -> FileAttribute {
+fn extract_file_attribute(file: &OutputFile) -> Option<FileAttribute> {
     let mut function = None;
     let mut polarity = None;
 
@@ -321,11 +400,12 @@ fn extract_file_attribute(file: &OutputFile) -> FileAttribute {
         }
     }
 
-    FileAttribute {
+    let file_function = function?;
+    Some(FileAttribute {
         path: file.name.clone(),
-        file_function: function.unwrap_or_else(|| "Other,User".to_string()),
+        file_function,
         file_polarity: polarity.unwrap_or_else(|| "Positive".to_string()),
-    }
+    })
 }
 
 fn parse_tf_attr(line: &str, key: &str) -> Option<String> {
