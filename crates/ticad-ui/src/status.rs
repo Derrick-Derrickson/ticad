@@ -67,6 +67,7 @@ pub struct StatusBarState {
     pub layer: Option<String>,
     pub units: LengthUnit,
     pub mode: Option<String>,
+    pub tool_hint: Option<String>,
     pub rule_mode: RuleMode,
     pub pending_keys: Option<String>,
     pub unrouted_count: Option<usize>,
@@ -88,6 +89,7 @@ impl Default for StatusBarState {
             layer: None,
             units: LengthUnit::Mm,
             mode: None,
+            tool_hint: None,
             rule_mode: RuleMode::default(),
             pending_keys: None,
             unrouted_count: None,
@@ -122,6 +124,7 @@ impl StatusBarState {
         self.layer = layer.map(str::to_owned);
         self.units = units;
         self.mode = editor.active_tool().map(|t| t.title().to_owned());
+        self.tool_hint = editor.status_hint();
         self.rule_mode = editor.rule_mode();
     }
 
@@ -278,7 +281,7 @@ impl StatusBarState {
                 );
             }
 
-            // Transient message (UIG-113 level 2)
+            // Transient message (UIG-113 level 2) or active tool hint line (UIG-058)
             if let Some(msg) = &self.transient {
                 let remaining = msg.expires_at.saturating_duration_since(now);
                 if !remaining.is_zero() {
@@ -289,6 +292,15 @@ impl StatusBarState {
                         .font(tokens.text_small.clone())
                         .color(tokens.fg_text),
                 );
+            } else if let Some(hint) = &self.tool_hint
+                && !hint.is_empty()
+            {
+                let resp = ui.label(
+                    RichText::new(hint)
+                        .font(tokens.text_small.clone())
+                        .color(tokens.fg_text),
+                );
+                crate::a11y::label_response(&resp, egui::accesskit::Role::Label, hint);
             }
 
             // Menubar restore hint (UIG-010: shown while menubar is hidden until restored once)
@@ -407,7 +419,7 @@ fn fixed_cell(ui: &mut Ui, width: f32, text: &str, tokens: &Tokens, muted: bool)
         |ui| {
             ui.set_min_width(width);
             ui.set_max_width(width);
-            ui.add(
+            let resp = ui.add(
                 egui::Label::new(
                     RichText::new(text)
                         .font(tokens.text_mono.clone())
@@ -415,6 +427,7 @@ fn fixed_cell(ui: &mut Ui, width: f32, text: &str, tokens: &Tokens, muted: bool)
                 )
                 .truncate(),
             );
+            crate::a11y::label_response(&resp, egui::accesskit::Role::Label, text);
         },
     );
 }

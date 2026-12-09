@@ -484,11 +484,7 @@ impl MenuChrome {
 
     /// Draw the vertical toolbox on the leading edge of the canvas (UIG-011).
     pub fn draw_toolbox(&mut self, ui: &mut egui::Ui, state: &mut ShellState) {
-        let active_id = state
-            .editor
-            .active_tool_id()
-            .map(str::to_owned)
-            .unwrap_or_else(|| state.active_tool.to_ascii_lowercase());
+        let editor_active_id = state.editor.active_tool_id().map(str::to_owned);
         let tools = self.tools.clone();
         let mut activate: Option<ToolEntry> = None;
 
@@ -502,8 +498,13 @@ impl MenuChrome {
                 }
                 prev_stage = Some(entry.stage);
 
-                let is_active =
-                    active_id == entry.id.to_ascii_lowercase() || state.active_tool == entry.title;
+                let is_active = match &editor_active_id {
+                    Some(id) => id.eq_ignore_ascii_case(&entry.id),
+                    None => {
+                        state.active_tool.eq_ignore_ascii_case(&entry.id)
+                            || state.active_tool == entry.title
+                    }
+                };
                 let glyph_color = if is_active {
                     IconColorRole::Accent
                 } else {
@@ -520,7 +521,18 @@ impl MenuChrome {
                     &entry.title,
                     &entry.id,
                 );
-                crate::a11y::label_response(&resp, egui::accesskit::Role::Button, &entry.title);
+                crate::a11y::label_response_with(
+                    &resp,
+                    egui::accesskit::Role::Button,
+                    &entry.title,
+                    |node| {
+                        node.set_toggled(if is_active {
+                            egui::accesskit::Toggled::True
+                        } else {
+                            egui::accesskit::Toggled::False
+                        });
+                    },
+                );
 
                 let tip = Tooltip {
                     title: entry.title.clone(),

@@ -222,6 +222,7 @@ pub struct AccessibleNode {
     pub role: Role,
     pub bounds: Option<egui::Rect>,
     pub disabled: bool,
+    pub toggled: Option<bool>,
 }
 
 /// Incremental AccessKit tree state maintained across frames.
@@ -269,6 +270,7 @@ impl AccessKitTree {
                 role: node.role(),
                 bounds,
                 disabled: node.is_disabled(),
+                toggled: node.toggled().map(|t| t == egui::accesskit::Toggled::True),
             });
             for &child in node.children() {
                 if visited.insert(child) {
