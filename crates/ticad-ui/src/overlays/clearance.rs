@@ -11,19 +11,23 @@ use std::collections::HashSet;
 use std::f64::consts::PI;
 use std::sync::{Arc, Mutex};
 use ticad_core::Snapshot;
+use ticad_edit::prefs::{PrefType, PrefValue, PrefsHandle, Schema, SettingDef};
 use ticad_edit::state::EditorState;
 use ticad_edit::tool::OverlayPrimitive as ToolPrimitive;
 use ticad_geom::{CopperIndex, ItemRef};
 use ticad_model::board::{Board, Track, TrackGeom, Via};
-use ticad_model::geom::{pad_bbox, track_bbox};
+use ticad_model::geom::arc_center;
 use ticad_model::units::Point;
-use ticad_model::{Footprint, LayerId, LayerSet, NetId, Nm, Pad, PadShape, Rect, to_mm};
+use ticad_model::{Footprint, LayerId, NetId, Nm, Pad, PadShape, Rect, to_mm};
 use ticad_render::View;
 use ticad_render::overlay::{OverlayColor, OverlayList, OverlayToken, StrokePattern};
 use ticad_render::scene::SceneLayer;
 use ticad_rules::Resolver;
 use ticad_rules::resolver::copper_subject;
 use ticad_rules::scope::Subject;
+
+/// Preference path selecting when copper clearance outlines are drawn (`REQ_UI_015`).
+pub const PREF_CLEARANCE_OUTLINE_MODE: &str = "display.clearance_outlines";
 
 /// Default per-frame cap on board-wide clearance outlines.
 pub const DEFAULT_MAX_CLEARANCE_ITEMS: usize = 512;
@@ -74,13 +78,34 @@ impl ClearanceOutlineMode {
     }
 
     /// Canonical lowercase identifier for this mode.
-    pub fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Never => "never",
             Self::WhileRouting => "while_routing",
             Self::WhileRoutingAndEditing => "while_routing_and_editing",
             Self::Always => "always",
         }
+    }
+}
+
+/// Register clearance outline display preferences into `schema`.
+pub fn register_clearance_prefs(schema: &mut Schema) {
+    if schema.get(PREF_CLEARANCE_OUTLINE_MODE).is_none() {
+        let _ = schema.register(
+            SettingDef::new(
+                PREF_CLEARANCE_OUTLINE_MODE,
+                "Display",
+                "Clearance outlines",
+                "When to draw copper clearance outlines: never, while_routing, while_routing_and_editing, or always.",
+                PrefValue::String(ClearanceOutlineMode::default().as_str().into()),
+            )
+            .with_type(PrefType::Enum(vec![
+                "never".into(),
+                "while_routing".into(),
+                "while_routing_and_editing".into(),
+                "always".into(),
+            ])),
+        );
     }
 }
 
@@ -100,6 +125,21 @@ impl Default for ClearanceSettings {
             max_items: DEFAULT_MAX_CLEARANCE_ITEMS,
             max_obstacles: DEFAULT_MAX_OBSTACLES,
             head_radius_mm: DEFAULT_HEAD_RADIUS_MM,
+        }
+    }
+}
+
+impl ClearanceSettings {
+    /// Read clearance outline settings from `prefs`, falling back to defaults for missing or
+    /// invalid keys.
+    pub fn from_prefs(prefs: &PrefsHandle) -> Self {
+        let mode = prefs
+            .get(PREF_CLEARANCE_OUTLINE_MODE)
+            .and_then(|v| v.as_str().and_then(|s| ClearanceOutlineMode::parse(s).ok()))
+            .unwrap_or_default();
+        Self {
+            mode,
+            ..Self::default()
         }
     }
 }
@@ -144,6 +184,18 @@ impl ClearanceSettingsHandle {
     /// Set the active display mode.
     pub fn set_mode(&self, mode: ClearanceOutlineMode) {
         self.inner.lock().unwrap_or_else(|e| e.into_inner()).mode = mode;
+    }
+
+    /// Synchronise mode from `prefs`; returns `true` if the mode changed.
+    pub fn sync_from_prefs(&self, prefs: &PrefsHandle) -> bool {
+        let next_mode = ClearanceSettings::from_prefs(prefs).mode;
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.mode != next_mode {
+            guard.mode = next_mode;
+            true
+        } else {
+            false
+        }
     }
 }
 
@@ -345,42 +397,35 @@ fn emit_routing_envelopes(
         Point::new(head.x + radius_nm, head.y + radius_nm),
     );
 
+    let Some(idx) = index else {
+        // Without a spatial index (e.g. between a commit and index attachment), skip the
+        // board-wide obstacle scan to keep per-frame work strictly bounded; the route envelope
+        // above is still drawn.
+        return;
+    };
+
     let mut count = 0usize;
-    if let Some(idx) = index {
-        let layers = target_copper_layers(board, view, route_layer);
-        for layer in layers {
-            for item_id in idx.query_items(layer, &query_rect) {
-                if count >= settings.max_obstacles {
-                    return;
-                }
-                let it = &idx.items[item_id as usize];
-                if !route_net.is_none() && it.has_net(route_net) {
-                    continue;
-                }
-                let Some(key) = item_key(it.item) else {
-                    continue;
-                };
-                if !emitted.insert(key) {
-                    continue;
-                }
-                let clr = resolver.clearance(board, route_subject, copper_subject(it), Some(layer));
-                if emit_item_ref_outline(board, it.item, clr, obstacle_color, out) {
-                    count += 1;
-                }
+    let layers = target_copper_layers(board, view, route_layer);
+    for layer in layers {
+        for item_id in idx.query_items(layer, &query_rect) {
+            if count >= settings.max_obstacles {
+                return;
+            }
+            let it = &idx.items[item_id as usize];
+            if !route_net.is_none() && it.has_net(route_net) {
+                continue;
+            }
+            let Some(key) = item_key(it.item) else {
+                continue;
+            };
+            if !emitted.insert(key) {
+                continue;
+            }
+            let clr = resolver.clearance(board, route_subject, copper_subject(it), Some(layer));
+            if emit_item_ref_outline(board, it.item, clr, obstacle_color, out) {
+                count += 1;
             }
         }
-    } else {
-        emit_fallback_region(
-            board,
-            view,
-            &query_rect,
-            resolver,
-            Some((route_subject, route_layer)),
-            settings.max_obstacles,
-            obstacle_color,
-            emitted,
-            out,
-        );
     }
 }
 
@@ -396,160 +441,27 @@ fn emit_board_outlines(
     emitted: &mut HashSet<ItemKey>,
     out: &mut OverlayList,
 ) {
+    let Some(idx) = index else {
+        return;
+    };
     let view_rect = mm_bounds_to_rect(bounds_mm);
-    if let Some(idx) = index {
-        let mut count = 0usize;
-        for layer in target_copper_layers(board, view, None) {
-            for item_id in idx.query_items(layer, &view_rect) {
-                if count >= max_items {
-                    return;
-                }
-                let it = &idx.items[item_id as usize];
-                let Some(key) = item_key(it.item) else {
-                    continue;
-                };
-                if !emitted.insert(key) {
-                    continue;
-                }
-                let clr = resolver.clearance_bound(board, copper_subject(it));
-                if emit_item_ref_outline(board, it.item, clr, color, out) {
-                    count += 1;
-                }
-            }
-        }
-    } else {
-        emit_fallback_region(
-            board,
-            view,
-            &view_rect,
-            resolver,
-            None,
-            max_items,
-            color,
-            emitted,
-            out,
-        );
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn emit_fallback_region(
-    board: &Board,
-    view: &View,
-    region: &Rect,
-    resolver: &Resolver,
-    route_ctx: Option<(Subject<'_>, Option<LayerId>)>,
-    max_items: usize,
-    color: OverlayColor,
-    emitted: &mut HashSet<ItemKey>,
-    out: &mut OverlayList,
-) {
     let mut count = 0usize;
-    let copper = board.copper_stack();
-
-    for (ti, trk) in board.tracks.iter().enumerate() {
-        if count >= max_items {
-            return;
-        }
-        if !layer_visible(view, trk.layer) || !track_bbox(trk).intersects(region) {
-            continue;
-        }
-        let item_ref = ItemRef::Track(ti as u32);
-        let key = ItemKey::Track(ti as u32);
-        if !emitted.insert(key) {
-            continue;
-        }
-        let sub = Subject {
-            item: item_ref,
-            net: trk.net,
-            prims: &[],
-        };
-        if let Some((route_sub, _)) = route_ctx
-            && !route_sub.net.is_none()
-            && route_sub.net == trk.net
-        {
-            continue;
-        }
-        let clr = match route_ctx {
-            Some((route_sub, layer)) => resolver.clearance(board, route_sub, sub, layer),
-            None => resolver.clearance_bound(board, sub),
-        };
-        emit_track_outline(trk, clr, color, out);
-        count += 1;
-    }
-
-    for (vi, via) in board.vias.iter().enumerate() {
-        if count >= max_items {
-            return;
-        }
-        if !via_visible(view, &copper, via.layers) {
-            continue;
-        }
-        let r = via.size / 2;
-        let bbox = Rect::from_points(
-            Point::new(via.pos.x - r, via.pos.y - r),
-            Point::new(via.pos.x + r, via.pos.y + r),
-        );
-        if !bbox.intersects(region) {
-            continue;
-        }
-        let item_ref = ItemRef::Via(vi as u32);
-        let key = ItemKey::Via(vi as u32);
-        if !emitted.insert(key) {
-            continue;
-        }
-        let sub = Subject {
-            item: item_ref,
-            net: via.net,
-            prims: &[],
-        };
-        if let Some((route_sub, _)) = route_ctx
-            && !route_sub.net.is_none()
-            && route_sub.net == via.net
-        {
-            continue;
-        }
-        let clr = match route_ctx {
-            Some((route_sub, layer)) => resolver.clearance(board, route_sub, sub, layer),
-            None => resolver.clearance_bound(board, sub),
-        };
-        emit_via_outline(via, clr, color, out);
-        count += 1;
-    }
-
-    for (fi, fp) in board.footprints.iter().enumerate() {
-        for (pi, pad) in fp.pads.iter().enumerate() {
+    for layer in target_copper_layers(board, view, None) {
+        for item_id in idx.query_items(layer, &view_rect) {
             if count >= max_items {
                 return;
             }
-            if !any_layer_visible(view, pad.layers) || !pad_bbox(pad).intersects(region) {
+            let it = &idx.items[item_id as usize];
+            let Some(key) = item_key(it.item) else {
                 continue;
-            }
-            let item_ref = ItemRef::Pad {
-                fp: fi as u32,
-                pad: pi as u32,
             };
-            let key = ItemKey::Pad(fi as u32, pi as u32);
             if !emitted.insert(key) {
                 continue;
             }
-            let sub = Subject {
-                item: item_ref,
-                net: pad.net,
-                prims: &[],
-            };
-            if let Some((route_sub, _)) = route_ctx
-                && !route_sub.net.is_none()
-                && route_sub.net == pad.net
-            {
-                continue;
+            let clr = resolver.clearance_bound(board, copper_subject(it));
+            if emit_item_ref_outline(board, it.item, clr, color, out) {
+                count += 1;
             }
-            let clr = match route_ctx {
-                Some((route_sub, layer)) => resolver.clearance(board, route_sub, sub, layer),
-                None => resolver.clearance_bound(board, sub),
-            };
-            emit_pad_outline(fp, pad, clr, color, out);
-            count += 1;
         }
     }
 }
@@ -633,21 +545,7 @@ fn emit_track_outline(trk: &Track, clearance_nm: Nm, color: OverlayColor, out: &
             );
         }
         TrackGeom::Arc { start, mid, end } => {
-            let pts = [
-                (to_mm(start.x), to_mm(start.y)),
-                (to_mm(mid.x), to_mm(mid.y)),
-                (to_mm(end.x), to_mm(end.y)),
-            ];
-            for pair in pts.windows(2) {
-                emit_capsule(
-                    out,
-                    pair[0],
-                    pair[1],
-                    offset_mm,
-                    color,
-                    CLEARANCE_OUTLINE_PATTERN,
-                );
-            }
+            emit_arc_outline(start, mid, end, offset_mm, color, out);
         }
     }
 }
@@ -884,33 +782,89 @@ fn mm_bounds_to_rect(bounds_mm: (f64, f64, f64, f64)) -> Rect {
     )
 }
 
-fn layer_visible(view: &View, layer: LayerId) -> bool {
-    if view.layers.is_empty() {
-        return true;
-    }
-    view.layers
-        .iter()
-        .any(|(sl, rgba)| *sl == SceneLayer::Board(layer) && rgba[3] > 0.0)
-}
+fn emit_arc_outline(
+    start: Point,
+    mid: Point,
+    end: Point,
+    offset_mm: f64,
+    color: OverlayColor,
+    out: &mut OverlayList,
+) {
+    let Some((cx_nm, cy_nm, r_nm)) = arc_center(start, mid, end) else {
+        emit_capsule(
+            out,
+            (to_mm(start.x), to_mm(start.y)),
+            (to_mm(end.x), to_mm(end.y)),
+            offset_mm,
+            color,
+            CLEARANCE_OUTLINE_PATTERN,
+        );
+        return;
+    };
 
-fn any_layer_visible(view: &View, layers: LayerSet) -> bool {
-    if view.layers.is_empty() {
-        return true;
-    }
-    layers.iter().any(|l| layer_visible(view, l))
-}
+    let cx = cx_nm / 1_000_000.0;
+    let cy = cy_nm / 1_000_000.0;
+    let r = r_nm / 1_000_000.0;
+    let ang = |p: Point| (to_mm(p.y) - cy).atan2(to_mm(p.x) - cx);
+    let (a0, am, a1) = (ang(start), ang(mid), ang(end));
+    let norm = |x: f64| x.rem_euclid(std::f64::consts::TAU);
+    let ccw_to_end = norm(a1 - a0);
+    let ccw_to_mid = norm(am - a0);
+    let sweep = if ccw_to_mid <= ccw_to_end {
+        ccw_to_end
+    } else {
+        ccw_to_end - std::f64::consts::TAU
+    };
 
-fn via_visible(view: &View, copper: &[LayerId], layers: (LayerId, LayerId)) -> bool {
-    if view.layers.is_empty() {
-        return true;
-    }
-    let a = copper.iter().position(|&l| l == layers.0);
-    let b = copper.iter().position(|&l| l == layers.1);
-    match (a, b) {
-        (Some(ia), Some(ib)) => {
-            let (lo, hi) = if ia <= ib { (ia, ib) } else { (ib, ia) };
-            copper[lo..=hi].iter().any(|&l| layer_visible(view, l))
+    if r > offset_mm {
+        let mut pts = Vec::with_capacity((ARC_STEPS + 1) * 4);
+        let r_out = r + offset_mm;
+        let r_in = r - offset_mm;
+        for i in 0..=ARC_STEPS {
+            let theta = a0 + sweep * (i as f64 / ARC_STEPS as f64);
+            pts.push((cx + r_out * theta.cos(), cy + r_out * theta.sin()));
         }
-        _ => layer_visible(view, layers.0) || layer_visible(view, layers.1),
+        let sign = if sweep >= 0.0 { 1.0 } else { -1.0 };
+        let a_end = a0 + sweep;
+        let ex = cx + r * a_end.cos();
+        let ey = cy + r * a_end.sin();
+        for i in 1..ARC_STEPS {
+            let theta = a_end + sign * PI * (i as f64 / ARC_STEPS as f64);
+            pts.push((ex + offset_mm * theta.cos(), ey + offset_mm * theta.sin()));
+        }
+        for i in (0..=ARC_STEPS).rev() {
+            let theta = a0 + sweep * (i as f64 / ARC_STEPS as f64);
+            pts.push((cx + r_in * theta.cos(), cy + r_in * theta.sin()));
+        }
+        let sx = cx + r * a0.cos();
+        let sy = cy + r * a0.sin();
+        for i in 1..ARC_STEPS {
+            let theta = a0 + sign * PI + sign * PI * (i as f64 / ARC_STEPS as f64);
+            pts.push((sx + offset_mm * theta.cos(), sy + offset_mm * theta.sin()));
+        }
+        out.polyline(
+            pts,
+            true,
+            color,
+            OUTLINE_STROKE_WIDTH_PX,
+            CLEARANCE_OUTLINE_PATTERN,
+        );
+    } else {
+        let pts: Vec<(f64, f64)> = (0..=ARC_STEPS)
+            .map(|i| {
+                let theta = a0 + sweep * (i as f64 / ARC_STEPS as f64);
+                (cx + r * theta.cos(), cy + r * theta.sin())
+            })
+            .collect();
+        for pair in pts.windows(2) {
+            emit_capsule(
+                out,
+                pair[0],
+                pair[1],
+                offset_mm,
+                color,
+                CLEARANCE_OUTLINE_PATTERN,
+            );
+        }
     }
 }

@@ -1,11 +1,12 @@
 use std::sync::Arc;
 use ticad_core::Snapshot;
 use ticad_core::snapshot::Part;
+use ticad_edit::prefs::{PrefValue, Prefs, PrefsHandle, Schema};
 use ticad_edit::route_status::RouteStatus;
 use ticad_edit::state::EditorState;
 use ticad_edit::tool::{Input, Overlay as ToolOverlay, OverlayColor as ToolColor, OverlayPrimitive as ToolPrimitive, Tool, ToolStep};
 use ticad_geom::CopperIndex;
-use ticad_model::board::{Board, DrillInfo, LayerDef, Track, TrackGeom, UnusedLayers, Via};
+use ticad_model::board::{Board, DrillInfo, LayerDef, NetClass, Track, TrackGeom, UnusedLayers, Via};
 use ticad_model::footprint::{Attrs, Footprint, FootprintOverrides, Heights};
 use ticad_model::pad::{FabProperty, MaskPaste, Pad};
 use ticad_model::padstack::Padstack;
@@ -14,7 +15,8 @@ use ticad_model::{LayerId, LayerSet, NetId, Nm, PadKind, PadShape, to_mm};
 use ticad_render::overlay::{OverlayList, OverlayPalette, OverlayPrimitive, OverlayTheme, StrokePattern, draw_overlays};
 use ticad_render::{Image, View};
 use ticad_ui::overlays::clearance::{
-    ClearanceOutlineMode, ClearanceProvider, ClearanceSettingsHandle,
+    ClearanceOutlineMode, ClearanceProvider, ClearanceSettingsHandle, PREF_CLEARANCE_OUTLINE_MODE,
+    register_clearance_prefs,
 };
 use ticad_ui::overlays::{OverlayProvider, OverlayRegistry};
 
@@ -302,9 +304,25 @@ fn req_ui_015_clearance_outline_modes() {
 #[test]
 fn req_rte_042_clearance_envelope_while_routing() {
     let (mut board, _net_a, _net_b) = make_board_with_pad_track_via();
-    // Set a distinct rule clearance of 0.5 mm so we can verify the exact envelope offset.
+    // Leave board.rules.clearance at its 0.2 mm default and set a 0.5 mm net-class clearance
+    // on SIG_A so the test proves the envelope comes from the rules engine, not the board default.
     let expected_clearance_nm = mm(0.5);
-    Arc::make_mut(&mut board.rules).clearance = expected_clearance_nm;
+    let rules = Arc::make_mut(&mut board.rules);
+    rules.clearance = mm(0.2);
+    rules.netclasses_mut().push(NetClass {
+        name: "HV".to_owned(),
+        clearance: Some(expected_clearance_nm),
+        track_width: None,
+        via_diameter: None,
+        via_drill: None,
+        diff_pair_gap: None,
+        microvia_diameter: None,
+        microvia_drill: None,
+        diff_pair_width: None,
+        diff_pair_via_gap: None,
+        priority: Some(1),
+        patterns: vec!["SIG_A".to_owned()],
+    });
     let snapshot = snapshot_with_index(board);
     let view = test_view((55.0, 55.0), (100.0, 100.0), (400, 400));
 
@@ -402,5 +420,127 @@ fn req_rte_042_clearance_envelope_while_routing() {
     assert!(
         !found_far_via,
         "far-away via at (90, 90) must not be drawn in bounded WhileRouting query"
+    );
+}
+
+#[test]
+fn registry_shared_clearance_handle_and_prefs_sync_control_assemble() {
+    let (board, _net_a, _net_b) = make_board_with_pad_track_via();
+    let snapshot = snapshot_with_index(board);
+    let view = test_view((60.0, 60.0), (100.0, 100.0), (400, 400));
+    let idle_editor = EditorState::with_default_tool(Box::new(StubTool {
+        id: "select",
+        in_progress: false,
+        preview: ToolOverlay::new(),
+    }));
+
+    let handle = ClearanceSettingsHandle::new();
+    let reg = OverlayRegistry::with_clearance_settings(handle.clone());
+
+    // Default mode is WhileRouting, so idle editor emits no clearance outlines.
+    assert!(
+        !has_non_solid_outline(&reg.assemble(&snapshot, &idle_editor, &view)),
+        "default WhileRouting mode should not emit clearance outlines when idle"
+    );
+
+    // Syncing from prefs to Always changes what the shared registry emits.
+    let mut schema = Schema::new();
+    register_clearance_prefs(&mut schema);
+    let prefs = PrefsHandle::new(Prefs::new(schema));
+    prefs
+        .set(PREF_CLEARANCE_OUTLINE_MODE, PrefValue::String("always".into()))
+        .unwrap();
+    assert!(handle.sync_from_prefs(&prefs));
+    assert_eq!(handle.mode(), ClearanceOutlineMode::Always);
+    assert!(
+        has_non_solid_outline(&reg.assemble(&snapshot, &idle_editor, &view)),
+        "shared handle updated to Always must cause registry.assemble to emit clearance outlines"
+    );
+
+    // Switching back to Never via prefs suppresses them again.
+    prefs
+        .set(PREF_CLEARANCE_OUTLINE_MODE, PrefValue::String("never".into()))
+        .unwrap();
+    assert!(handle.sync_from_prefs(&prefs));
+    assert!(
+        !has_non_solid_outline(&reg.assemble(&snapshot, &idle_editor, &view)),
+        "shared handle updated to Never must suppress clearance outlines"
+    );
+}
+
+#[test]
+fn wide_angle_arc_track_clearance_outline_tracks_true_radius_without_sagitta_drift() {
+    let mut board = Board::new();
+    board.layers.push(LayerDef {
+        id: LayerId::F_CU,
+        kind: "signal".to_owned(),
+        user_name: None,
+        function: None,
+    });
+    Arc::make_mut(&mut board.rules).clearance = mm(0.5);
+    // 180-degree arc centered at (50, 50) with radius 10 mm, width 1 mm (half_width 0.5 mm).
+    // Outer clearance radius must be 10 + 0.5 + 0.5 = 11.0 mm, inner 10 - 1.0 = 9.0 mm.
+    board.tracks.push(Track {
+        uuid: "arc-1".to_owned(),
+        net: NetId::NONE,
+        layer: LayerId::F_CU,
+        width: mm(1.0),
+        locked: false,
+        geom: TrackGeom::Arc {
+            start: Point::new(mm(40.0), mm(50.0)),
+            mid: Point::new(mm(50.0), mm(60.0)),
+            end: Point::new(mm(60.0), mm(50.0)),
+        },
+    });
+    let snapshot = snapshot_with_index(board);
+    let view = test_view((50.0, 55.0), (40.0, 40.0), (400, 400));
+    let editor = EditorState::with_default_tool(Box::new(StubTool {
+        id: "select",
+        in_progress: false,
+        preview: ToolOverlay::new(),
+    }));
+    let settings = ClearanceSettingsHandle::with_mode(ClearanceOutlineMode::Always);
+    let provider = ClearanceProvider::with_handle(settings);
+    let mut out = OverlayList::new();
+    provider.build(&snapshot, &editor, &view, &mut out);
+
+    // Check that the convex-side vertex near angle 67.5 deg (between start and mid) lies on r = 11.0 mm.
+    let polylines: Vec<&Vec<(f64, f64)>> = out
+        .primitives
+        .iter()
+        .filter_map(|p| match p {
+            OverlayPrimitive::Polyline { points_mm, closed, .. } if *closed => Some(points_mm),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(polylines.len(), 1, "expected a single closed arc clearance polyline");
+    let has_outer_mid_arc_vertex = polylines[0].iter().any(|&(x, y)| {
+        let r = ((x - 50.0).powi(2) + (y - 50.0).powi(2)).sqrt();
+        // Between start (40,50) and mid (50,60), so x < 49.5 and y > 50.5.
+        x < 49.5 && y > 50.5 && (r - 11.0).abs() < 1e-3
+    });
+    assert!(
+        has_outer_mid_arc_vertex,
+        "tessellated arc clearance must follow true outer radius 11.0 mm along the arc"
+    );
+}
+
+#[test]
+fn missing_spatial_index_skips_board_scan() {
+    let (board, _net_a, _net_b) = make_board_with_pad_track_via();
+    let snapshot = Snapshot::new(1, Arc::new(board));
+    let view = test_view((60.0, 60.0), (100.0, 100.0), (400, 400));
+    let editor = EditorState::with_default_tool(Box::new(StubTool {
+        id: "select",
+        in_progress: false,
+        preview: ToolOverlay::new(),
+    }));
+    let settings = ClearanceSettingsHandle::with_mode(ClearanceOutlineMode::Always);
+    let provider = ClearanceProvider::with_handle(settings);
+    let mut out = OverlayList::new();
+    provider.build(&snapshot, &editor, &view, &mut out);
+    assert!(
+        out.is_empty(),
+        "without a spatial index, board-wide scan must be skipped"
     );
 }
