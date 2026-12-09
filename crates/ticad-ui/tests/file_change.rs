@@ -1,0 +1,282 @@
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+use ticad_engine::command::Params;
+use ticad_ui::app::HeadlessShell;
+use ticad_ui::Live;
+
+fn temp_board_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("ticad-file-change-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn create_saved_board(dir: &std::path::Path, filename: &str) -> PathBuf {
+    let pcb = dir.join(filename);
+    let mut engine = ticad_dsl::front_end_engine();
+    engine.new_board(&pcb, 2, &[], None).unwrap();
+    engine.save(None).unwrap();
+    pcb
+}
+
+fn click_at(shell: &mut HeadlessShell, pos: egui::Pos2, t_ms: &mut u64) {
+    *t_ms += 20;
+    shell.step_input(egui::Event::PointerMoved(pos), Duration::from_millis(*t_ms));
+    *t_ms += 16;
+    shell.step_input(
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(*t_ms),
+    );
+    *t_ms += 16;
+    shell.step_input(
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(*t_ms),
+    );
+}
+
+fn wait_for_text(shell: &mut HeadlessShell, needle: &str, timeout: Duration, t_ms: &mut u64) -> String {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        shell.shell.state.poll_changes();
+        *t_ms += 50;
+        shell.step_input(
+            egui::Event::PointerMoved(egui::pos2(10.0, 10.0)),
+            Duration::from_millis(*t_ms),
+        );
+        let texts = shell.visible_strings().join("\n");
+        if texts.contains(needle) {
+            return texts;
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    shell.visible_strings().join("\n")
+}
+
+fn pump_for(shell: &mut HeadlessShell, duration: Duration, t_ms: &mut u64) {
+    let deadline = Instant::now() + duration;
+    while Instant::now() < deadline {
+        shell.shell.state.poll_changes();
+        *t_ms += 50;
+        shell.step_input(
+            egui::Event::PointerMoved(egui::pos2(10.0, 10.0)),
+            Duration::from_millis(*t_ms),
+        );
+        std::thread::sleep(Duration::from_millis(40));
+    }
+}
+
+fn wait_until_disk_contains(path: &std::path::Path, needle: &str, timeout: Duration) -> String {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if let Ok(text) = std::fs::read_to_string(path)
+            && text.contains(needle)
+        {
+            return text;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    std::fs::read_to_string(path).unwrap_or_default()
+}
+
+// req: REQ_UI_213
+#[test]
+fn req_ui_213_reload_offered_when_board_file_changes_on_disk() {
+    let dir = temp_board_dir("reload-offered");
+    let pcb = create_saved_board(&dir, "demo.kicad_pcb");
+
+    let mut shell = HeadlessShell::new_with_live(
+        Some(pcb.clone()),
+        [1280, 720],
+        Live {
+            watch: true,
+            ..Default::default()
+        },
+    )
+    .expect("headless shell starts");
+    shell.render_initial();
+    let mut t_ms = 100u64;
+
+    // Watch-mode status bar indicator (UIG-024) names the mode and file.
+    let initial_texts = shell.visible_strings().join("\n");
+    assert!(
+        initial_texts.contains("Watching") && initial_texts.contains("demo.kicad_pcb"),
+        "watch-mode indicator missing from status bar: {initial_texts}"
+    );
+
+    // 1. Clean board: external change on disk offers Reload and Keep My Version.
+    let ext_pcb = dir.join("ext.kicad_pcb");
+    let mut ext_engine = ticad_dsl::front_end_engine();
+    ext_engine.new_board(&ext_pcb, 2, &[], None).unwrap();
+    let ext_handle = ticad_engine::handle::EngineHandle::spawn(ext_engine);
+    let r = ticad_dsl::exec_line(&mut &ext_handle, "outline 0,0 40,40").unwrap();
+    assert!(!r.reply.is_error, "ext outline failed: {}", r.reply.text);
+    let external_text = ext_handle
+        .query(|e| e.session.as_ref().unwrap().to_kicad_string())
+        .unwrap();
+    std::fs::write(&pcb, &external_text).unwrap();
+
+    let texts = wait_for_text(&mut shell, "Keep My Version", Duration::from_secs(3), &mut t_ms);
+    assert!(texts.contains("Reload"), "Reload button missing: {texts}");
+    assert!(texts.contains("Keep My Version"), "Keep My Version button missing: {texts}");
+
+    // Clicking Reload goes through file.revert and can be undone.
+    let reload_rect = shell.find_text_rect("Reload").expect("Reload button rect");
+    click_at(&mut shell, reload_rect.center(), &mut t_ms);
+    pump_for(&mut shell, Duration::from_millis(300), &mut t_ms);
+
+    assert!(
+        shell.shell.state.messages.is_empty(),
+        "message bar should dismiss after Reload"
+    );
+    let board_after_reload = shell
+        .shell
+        .state
+        .handle
+        .query(|e| e.session.as_ref().map(|s| s.to_kicad_string()).unwrap_or_default())
+        .unwrap_or_default();
+    assert!(
+        board_after_reload.contains("40"),
+        "board should have reloaded external outline: {board_after_reload}"
+    );
+
+    // Undo restores the previous board state because reload used file.revert.
+    let undo_reply = shell.shell.state.handle.invoke_wait("edit.undo", Params::default());
+    assert!(!undo_reply.is_error, "undo failed: {}", undo_reply.text);
+    let board_after_undo = shell
+        .shell
+        .state
+        .handle
+        .query(|e| e.session.as_ref().map(|s| s.to_kicad_string()).unwrap_or_default())
+        .unwrap_or_default();
+    assert!(
+        !board_after_undo.contains("40"),
+        "undo should restore pre-reload board: {board_after_undo}"
+    );
+
+    // 2. Unsaved local edits: external change warns that reloading discards unsaved edits.
+    let r = ticad_dsl::exec_line(&mut &shell.shell.state.handle, "outline 0,0 20,20").unwrap();
+    assert!(!r.reply.is_error, "outline failed: {}", r.reply.text);
+
+    let r2 = ticad_dsl::exec_line(&mut &ext_handle, "outline 0,0 60,60").unwrap();
+    assert!(!r2.reply.is_error, "ext outline 2 failed: {}", r2.reply.text);
+    let external_text_2 = ext_handle
+        .query(|e| e.session.as_ref().unwrap().to_kicad_string())
+        .unwrap();
+    std::fs::write(&pcb, &external_text_2).unwrap();
+
+    let texts_dirty = wait_for_text(&mut shell, "Keep My Version", Duration::from_secs(3), &mut t_ms);
+    assert!(texts_dirty.contains("Reload"), "Reload button missing: {texts_dirty}");
+    assert!(
+        texts_dirty.to_lowercase().contains("discard") && texts_dirty.to_lowercase().contains("unsaved"),
+        "unsaved edits discard warning missing: {texts_dirty}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn own_save_does_not_trigger_offer() {
+    let dir = temp_board_dir("own-save");
+    let pcb = create_saved_board(&dir, "own.kicad_pcb");
+
+    let mut shell = HeadlessShell::new_with_live(
+        Some(pcb.clone()),
+        [1280, 720],
+        Live {
+            watch: true,
+            ..Default::default()
+        },
+    )
+    .expect("headless shell starts");
+    shell.render_initial();
+    let mut t_ms = 100u64;
+
+    // Make a local edit and save it via ticad's own board.save command.
+    let r = ticad_dsl::exec_line(&mut &shell.shell.state.handle, "outline 0,0 15,15").unwrap();
+    assert!(!r.reply.is_error, "outline failed: {}", r.reply.text);
+
+    shell.shell.state.send_command("board.save", Params::default());
+    pump_for(&mut shell, Duration::from_millis(700), &mut t_ms);
+
+    let texts = shell.visible_strings().join("\n");
+    assert!(
+        shell.shell.state.messages.is_empty(),
+        "own save must not trigger reload offer, messages: {:?}, texts: {texts}",
+        shell.shell.state.messages.messages()
+    );
+    assert!(!texts.contains("Keep My Version"), "own save triggered offer: {texts}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn keep_my_version_then_save_warns_before_overwriting() {
+    let dir = temp_board_dir("keep-save");
+    let pcb = create_saved_board(&dir, "keep.kicad_pcb");
+
+    let mut shell = HeadlessShell::new_with_live(
+        Some(pcb.clone()),
+        [1280, 720],
+        Live {
+            watch: true,
+            ..Default::default()
+        },
+    )
+    .expect("headless shell starts");
+    shell.render_initial();
+    let mut t_ms = 100u64;
+
+    // Make a local edit.
+    let r = ticad_dsl::exec_line(&mut &shell.shell.state.handle, "outline 0,0 25,25").unwrap();
+    assert!(!r.reply.is_error, "outline failed: {}", r.reply.text);
+
+    // External change on disk.
+    let orig_text = std::fs::read_to_string(&pcb).unwrap();
+    let external_text = orig_text.replacen("(kicad_pcb", "(kicad_pcb\n  (title_block (title \"EXTERNAL_KEEP\"))", 1);
+    std::fs::write(&pcb, &external_text).unwrap();
+
+    wait_for_text(&mut shell, "Keep My Version", Duration::from_secs(3), &mut t_ms);
+    let keep_rect = shell.find_text_rect("Keep My Version").expect("Keep My Version rect");
+    click_at(&mut shell, keep_rect.center(), &mut t_ms);
+    pump_for(&mut shell, Duration::from_millis(150), &mut t_ms);
+    assert!(
+        shell.shell.state.messages.is_empty(),
+        "Keep My Version should dismiss the offer"
+    );
+
+    // Attempting to save now must warn before overwriting the external file.
+    shell.shell.state.send_command("board.save", Params::default());
+    let warn_texts = wait_for_text(&mut shell, "Overwrite", Duration::from_secs(2), &mut t_ms);
+    assert!(warn_texts.contains("Overwrite"), "Overwrite button missing: {warn_texts}");
+    assert!(
+        std::fs::read_to_string(&pcb).unwrap().contains("EXTERNAL_KEEP"),
+        "disk file must not be overwritten before user confirms"
+    );
+
+    // Confirming Overwrite writes our local version to disk.
+    let overwrite_rect = shell.find_text_rect("Overwrite").expect("Overwrite button rect");
+    click_at(&mut shell, overwrite_rect.center(), &mut t_ms);
+    pump_for(&mut shell, Duration::from_millis(300), &mut t_ms);
+
+    let disk_after = wait_until_disk_contains(&pcb, "25", Duration::from_secs(2));
+    assert!(
+        !disk_after.contains("EXTERNAL_KEEP"),
+        "disk file should be overwritten after confirming: {disk_after}"
+    );
+    assert!(
+        shell.shell.state.messages.is_empty(),
+        "overwrite warning should dismiss after confirming"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

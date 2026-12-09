@@ -39,6 +39,30 @@ live-reloading = reloading { $path } (changed on disk)
 # Warning when external file change is skipped due to unsaved local edits
 live-unsaved-skip = { $path } changed on disk; not reloaded because you have unsaved edits here (save them, or reopen the board, to follow the file again)
 
+# Message bar prompt when the open board file changes on disk (clean)
+live-file-changed = { $file } changed on disk.
+
+# Message bar warning when the open board file changes on disk with unsaved local edits
+live-file-changed-unsaved = { $file } changed on disk. Reloading will discard your unsaved edits.
+
+# Action button on external file change message bar to reload from disk
+live-action-reload = Reload
+
+# Action button on external file change message bar to keep local in-memory edits
+live-action-keep = Keep My Version
+
+# Message bar warning when saving after keeping local edits over an external disk change
+live-save-overwrite-warning = { $file } was changed on disk since you opened it. Overwrite the file on disk with your version?
+
+# Action button to confirm overwriting the externally modified file
+live-action-overwrite = Overwrite
+
+# Action button to cancel overwriting the externally modified file
+live-action-cancel = Cancel
+
+# Permanent status bar indicator when watching the open board file (UIG-024)
+status-live-watching = Watching { $file }
+
 ## Registry command titles and descriptions
 
 cmd-ui-theme-title = Set UI theme
