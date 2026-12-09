@@ -16,7 +16,7 @@ pub fn new_project_doc(filename: &str) -> Value {
     json!({ "meta": { "filename": filename, "version": 3 }, "net_settings": { "classes": [], "meta": { "version": 4 } } })
 }
 
-/// A length in KiCad's JSON form: millimetres, rounded to the micrometre.
+/// A length in KiCad's JSON form: millimetres, rounded to the nanometre (1e-6 mm).
 fn mm_json(n: Nm) -> Value {
     json!((to_mm(n) * 1e6).round() / 1e6)
 }
@@ -285,6 +285,13 @@ pub fn with_netclasses(mut doc: Value, classes: &[NetClass], net_to_class: &Hash
             }
         }
         out_classes.push(Value::Object(o));
+    }
+    // A project's Default class stays when the board has none in memory: it carries KiCad
+    // settings ticad does not model (wire and bus widths, colours) besides the board rules.
+    if !classes.iter().any(|c| c.name == "Default")
+        && let Some(d) = old_classes.iter().find(|x| x.get("name").and_then(Value::as_str) == Some("Default"))
+    {
+        out_classes.insert(0, d.clone());
     }
     ns.insert("classes".into(), Value::Array(out_classes));
 

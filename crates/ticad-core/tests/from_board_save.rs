@@ -90,3 +90,94 @@ fn unchanged_save_of_an_opened_board_leaves_project_files() {
     assert_eq!(std::fs::read_to_string(&pro).unwrap(), pro_text);
     assert_eq!(std::fs::read_to_string(&dru).unwrap(), dru_text);
 }
+
+fn project(path: &std::path::Path) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(path.with_extension("kicad_pro")).unwrap()).unwrap()
+}
+
+#[test]
+fn first_save_of_an_imported_board_writes_rules_equal_to_the_defaults() {
+    // An import whose values equal a new board's still has them written: KiCad's own defaults
+    // for a project without them are not ticad's.
+    let dir = TempDir::new("stock");
+    let path = dir.0.join("stock.kicad_pcb");
+    let b = Board::new();
+    Session::from_board(b.clone()).save(Some(&path)).unwrap();
+    let doc = project(&path);
+    let classes = doc["net_settings"]["classes"].as_array().expect("classes");
+    let d = classes.iter().find(|c| c["name"] == "Default").expect("Default class written");
+    assert_eq!(d["clearance"].as_f64(), Some(to_mm(b.rules.clearance)));
+    assert_eq!(d["track_width"].as_f64(), Some(to_mm(b.rules.track_width)));
+    let rules = &doc["board"]["design_settings"]["rules"];
+    assert_eq!(rules["min_clearance"].as_f64(), Some(to_mm(b.rules.min_clearance)));
+    assert_eq!(rules["min_hole_to_hole"].as_f64(), Some(to_mm(b.rules.min_hole_to_hole)));
+}
+
+#[test]
+fn class_edit_keeps_the_projects_default_class_entry() {
+    // The board in memory has no Default class, the project file has one with KiCad keys
+    // ticad does not model: rewriting the classes keeps it.
+    let dir = TempDir::new("keep_default");
+    let path = dir.0.join("keep.kicad_pcb");
+    let mut s = Session::from_board(imported_board());
+    s.save(Some(&path)).unwrap();
+    let mut doc = project(&path);
+    let classes = doc["net_settings"]["classes"].as_array_mut().unwrap();
+    let d = classes.iter_mut().find(|c| c["name"] == "Default").expect("Default class written");
+    d["wire_width"] = serde_json::json!(6);
+    d["schematic_color"] = serde_json::json!("rgba(0, 0, 0, 0.000)");
+    std::fs::write(path.with_extension("kicad_pro"), serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+
+    let mut classes = s.board.rules.netclasses().to_vec();
+    assert!(!classes.iter().any(|c| c.name == "Default"));
+    classes.push(NetClass { name: "SLOW".into(), clearance: Some(500_000), ..classes[0].clone() });
+    let map = s.board.rules.net_to_class().clone();
+    s.set_netclasses(classes.clone(), map.clone()).unwrap();
+    s.save(Some(&path)).unwrap();
+    let d = project(&path)["net_settings"]["classes"].as_array().unwrap().iter().find(|c| c["name"] == "Default").cloned().expect("Default kept");
+    assert_eq!(d["wire_width"], serde_json::json!(6));
+    assert_eq!(d["clearance"].as_f64(), Some(0.127));
+
+    // The class writer alone keeps it too.
+    let mut doc = project(&path);
+    doc = netfile::with_netclasses(doc, &classes, &map).unwrap();
+    let d = doc["net_settings"]["classes"].as_array().unwrap().iter().find(|c| c["name"] == "Default").cloned().expect("Default kept");
+    assert_eq!(d["wire_width"], serde_json::json!(6));
+}
+
+#[test]
+fn board_rule_edits_keep_the_default_class_and_undo_exactly() {
+    let mut b = Board::new();
+    let r = Arc::make_mut(&mut b.rules);
+    let clearance = r.clearance;
+    let template = NetClass { name: "Default".into(), clearance: None, track_width: Some(r.track_width), via_diameter: None, via_drill: None, diff_pair_gap: None, microvia_diameter: None, microvia_drill: None, diff_pair_width: None, diff_pair_via_gap: None, priority: Some(i32::MAX as i64), patterns: Vec::new() };
+    r.netclasses_mut().push(template);
+    let mut s = Session::from_board(b);
+    let state = |s: &Session| {
+        let d = s.board.rules.netclasses()[0].clone();
+        (s.board.rules.clearance, d.clearance, s.board.rules.track_width, d.track_width)
+    };
+    let start = state(&s);
+
+    // A board rule sets the class's value, one the class left unset included.
+    s.apply(vec![Op::SetSetting { path: "rules.clearance".into(), value: Value::Length(311_000) }]).unwrap();
+    assert_eq!((state(&s).0, state(&s).1), (311_000, Some(311_000)));
+    assert!(s.undo());
+    assert_eq!(state(&s), start);
+    assert!(s.redo());
+    assert_eq!((state(&s).0, state(&s).1), (311_000, Some(311_000)));
+    assert!(s.undo());
+    assert_eq!(state(&s), start);
+    assert_eq!(start.0, clearance);
+
+    // A Default class value sets the board rule.
+    let mut classes = s.board.rules.netclasses().to_vec();
+    classes[0].track_width = Some(333_000);
+    let map = s.board.rules.net_to_class().clone();
+    s.set_netclasses(classes, map).unwrap();
+    assert_eq!((state(&s).2, state(&s).3), (333_000, Some(333_000)));
+    assert!(s.undo());
+    assert_eq!(state(&s), start);
+    assert!(s.redo());
+    assert_eq!((state(&s).2, state(&s).3), (333_000, Some(333_000)));
+}

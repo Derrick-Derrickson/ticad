@@ -335,10 +335,19 @@ impl Engine {
                     push_rules_ops(&src, &mut ops).map_err(EngineError)?;
                 }
                 Category::Netclasses => {
-                    ops.push(Op::SetNetclasses {
-                        classes: src.rules.netclasses().to_vec(),
-                        net_to_class: src.rules.net_to_class().clone(),
-                    });
+                    let mut classes = src.rules.netclasses().to_vec();
+                    // The Default class carries the board's clearance, track width and via
+                    // size, which are the rules category: without it they stay the board's.
+                    if !cats.contains(&Category::Rules)
+                        && let Some(d) = classes.iter_mut().find(|c| c.name == "Default")
+                    {
+                        let r = &dst.rules;
+                        d.clearance = Some(r.clearance);
+                        d.track_width = Some(r.track_width);
+                        d.via_diameter = Some(r.via_size);
+                        d.via_drill = Some(r.via_drill);
+                    }
+                    ops.push(Op::SetNetclasses { classes, net_to_class: src.rules.net_to_class().clone() });
                 }
                 Category::Defaults => {
                     push_defaults_ops(&src, &mut ops);

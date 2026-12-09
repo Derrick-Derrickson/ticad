@@ -461,21 +461,27 @@ pub fn build_board(
     // What the board defaults were on import, so the writer can tell which ones changed. Kinds
     // the source has a board-wide rule of are not recorded: that rule goes back while it is
     // there, and without it (deleted in ticad) the writer compares with ticad's defaults.
-    let board_wide: BTreeSet<&str> = doc
-        .rules
-        .iter()
-        .filter(|r| {
-            let all = |k: &str| r.get(k).unwrap_or("All").trim().eq_ignore_ascii_case("All");
-            all("SCOPE1EXPRESSION") && all("SCOPE2EXPRESSION")
-        })
-        .filter_map(|r| r.get("RULEKIND").map(str::trim))
-        .collect();
+    let board_wide = board_wide_rule_kinds(&doc.rules);
     for (kind, value) in super::board_default_values(&board) {
         if !board_wide.contains(kind) {
             board.vars.user.insert(format!("{}{kind}", super::ALTIUM_BOARD_DEFAULT_PREFIX), value);
         }
     }
     Ok((board, report))
+}
+
+/// The kinds of the enabled rules that apply to the whole board (both scopes `All`). A
+/// disabled rule is not imported, so it does not stand in for the board's setting.
+fn board_wide_rule_kinds(rules: &[AltiumPropertyRecord]) -> BTreeSet<&str> {
+    rules
+        .iter()
+        .filter(|r| r.get("ENABLED").is_none_or(|v| !v.trim().eq_ignore_ascii_case("FALSE")))
+        .filter(|r| {
+            let all = |k: &str| r.get(k).unwrap_or("All").trim().eq_ignore_ascii_case("All");
+            all("SCOPE1EXPRESSION") && all("SCOPE2EXPRESSION")
+        })
+        .filter_map(|r| r.get("RULEKIND").map(str::trim))
+        .collect()
 }
 
 fn canonical_altium_layer_function(name: &str, plane_idx: &mut u8) -> Option<LayerFunction> {
@@ -3051,6 +3057,22 @@ mod tests {
         }
         let hex: String = data.iter().map(|b| format!("{b:02X}")).collect();
         vec![("RAW_BINARY_RECORD".to_owned(), hex)]
+    }
+
+    #[test]
+    fn board_wide_rule_kinds_skip_disabled_and_scoped_rules() {
+        let rule = |props: &[(&str, &str)]| AltiumPropertyRecord {
+            kind: crate::import::altium::records::PropertyRecordKind::Rule,
+            properties: props.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect(),
+        };
+        let rules = [
+            rule(&[("RULEKIND", "Clearance"), ("ENABLED", "FALSE")]),
+            rule(&[("RULEKIND", "Width"), ("ENABLED", "TRUE"), ("SCOPE1EXPRESSION", "All")]),
+            rule(&[("RULEKIND", "PlaneConnect")]),
+            rule(&[("RULEKIND", "RoutingVias"), ("SCOPE1EXPRESSION", "InNet('GND')")]),
+        ];
+        let kinds: Vec<&str> = board_wide_rule_kinds(&rules).into_iter().collect();
+        assert_eq!(kinds, ["PlaneConnect", "Width"]);
     }
 
     #[test]
