@@ -686,6 +686,27 @@ fn paint_overlay_list(
                         let r = egui::Rect::from_center_size(p, egui::vec2(half * 2.0, half * 2.0));
                         painter.rect_stroke(r, 0.0, stroke, egui::StrokeKind::Middle);
                     }
+                    GlyphKind::Lock => {
+                        let body = egui::Rect::from_min_max(
+                            p + egui::vec2(-half * 0.65, -half * 0.05),
+                            p + egui::vec2(half * 0.65, half * 0.85),
+                        );
+                        painter.rect_stroke(body, 0.0, stroke, egui::StrokeKind::Middle);
+                        let shackle = vec![
+                            p + egui::vec2(-half * 0.4, -half * 0.05),
+                            p + egui::vec2(-half * 0.4, -half * 0.65),
+                            p + egui::vec2(half * 0.4, -half * 0.65),
+                            p + egui::vec2(half * 0.4, -half * 0.05),
+                        ];
+                        painter.add(egui::Shape::line(shackle, stroke));
+                        painter.line_segment(
+                            [
+                                p + egui::vec2(0.0, half * 0.25),
+                                p + egui::vec2(0.0, half * 0.55),
+                            ],
+                            stroke,
+                        );
+                    }
                 }
                 if let Some(txt) = label {
                     painter.text(
