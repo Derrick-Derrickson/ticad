@@ -620,6 +620,7 @@ fn commands_query_make_no_commit() {
         ("route.via_type", Params::new().text("value", "auto")),
         ("route.mode", Params::new().text("mode", "ignore")),
         ("route.next_mode", Params::new()),
+        ("route.toggle_posture", Params::new()),
         ("file.history_list", Params::new()),
     ];
     // every read-only command and every query.* / view.* command is in the list above

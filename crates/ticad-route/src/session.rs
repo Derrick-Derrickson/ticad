@@ -7,7 +7,7 @@ use ticad_geom::prim::{gap, ArcC, P};
 use ticad_geom::{CopperIndex, ItemRef, Prim};
 use ticad_model::*;
 
-use crate::settings::{ConflictMode, CornerStyle, RouteOptions, RouteSettings, ViaChoice, WidthChoice};
+use crate::settings::{ConflictMode, CornerStyle, Posture, RouteOptions, RouteSettings, ViaChoice, WidthChoice};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Blocker {
@@ -69,6 +69,10 @@ pub struct Route {
     pub(crate) bodies: Vec<Body>,
     start_split: Option<crate::endpoints::TrackSplit>,
     net_endpoints: Option<crate::endpoints::NetEndpoints>,
+    /// Cursor trail since the last fixed point, used for `Posture::Auto` inference.
+    trail: Vec<Point>,
+    /// Manual posture override set by `toggle_posture`, held until the next fixed point.
+    manual_posture: Option<Posture>,
 }
 
 impl std::fmt::Debug for Route {
@@ -336,6 +340,8 @@ impl Route {
             bodies: board_bodies(b),
             start_split,
             net_endpoints,
+            trail: vec![pos],
+            manual_posture: None,
         })
     }
 
@@ -592,10 +598,61 @@ impl Route {
         Some(out)
     }
 
+    /// Return the effective two-segment posture for the current preview/step.
+    ///
+    /// A manual toggle (`toggle_posture`) holds until the next fixed point; otherwise
+    /// `Posture::Auto` infers the posture from the cursor trail since the last fixed point.
+    pub fn effective_posture(&self) -> Posture {
+        if let Some(p) = self.manual_posture {
+            return p;
+        }
+        match self.settings.posture {
+            Posture::Auto => crate::posture::infer_posture(&self.trail),
+            p => p,
+        }
+    }
+
+    /// Toggle the active route's two-segment corner posture between diagonal-first and
+    /// straight-first. The manual toggle holds until the next fixed point.
+    pub fn toggle_posture(&mut self) -> Posture {
+        let next = self.effective_posture().flipped();
+        self.manual_posture = Some(next);
+        next
+    }
+
+    /// Set the route's configured posture and clear any temporary manual toggle.
+    pub fn set_posture(&mut self, posture: Posture) {
+        self.settings.posture = posture;
+        self.manual_posture = None;
+    }
+
+    /// Record a cursor position since the last fixed point for posture inference.
+    pub fn record_cursor(&mut self, pt: Point) {
+        if self.trail.last() != Some(&pt) {
+            self.trail.push(pt);
+        }
+    }
+
+    /// Cursor positions recorded since the last fixed point.
+    pub fn trail(&self) -> &[Point] {
+        &self.trail
+    }
+
+    /// Returns `true` if a manual posture toggle is currently holding until the next fixed point.
+    pub fn has_manual_posture(&self) -> bool {
+        self.manual_posture.is_some()
+    }
+
+    fn on_fixed_point(&mut self) {
+        self.manual_posture = None;
+        self.trail.clear();
+        self.trail.push(self.head);
+    }
+
     /// Plan waypoints from `self.head` to `to` according to [`RouteSettings::corner_style`]
-    /// and [`RouteSettings::posture`].
+    /// and [`Route::effective_posture`].
     pub fn plan_to(&self, to: Point) -> Vec<Point> {
-        plan_waypoints(self.head, to, self.settings.corner_style, self.settings.posture)
+        plan_waypoints(self.head, to, self.settings.corner_style, self.effective_posture())
     }
 
     /// Plan track geometries from `self.head` to `to` according to [`RouteSettings::corner_style`],
@@ -736,6 +793,19 @@ impl Route {
         }
     }
 
+    fn walk_to(&self, b: &Board, idx: &CopperIndex, to: Point, use_snapshot: bool) -> crate::walk::Walked {
+        let mut walk_settings = self.settings.clone();
+        walk_settings.posture = self.effective_posture();
+        let pending = crate::walk::Pending::from_route(self);
+        if use_snapshot
+            && let Some(snap) = &self.snapshot
+        {
+            crate::walk::around(snap, &pending, self.head, to, &walk_settings)
+        } else {
+            crate::walk::around_board(b, idx, &pending, self.head, to, &walk_settings)
+        }
+    }
+
     fn shove_options(&self) -> crate::shove::ShoveOptions {
         crate::shove::ShoveOptions {
             max_lines: 12,
@@ -831,7 +901,6 @@ impl Route {
         ops.extend(added_vias.into_iter().map(Op::AddVia));
         ops
     }
-
     /// Rule-checked preview of the planned segments from `self.head` to `to`, without mutating `self`.
     pub fn preview_to(&self, b: &Board, idx: &CopperIndex, to: Point) -> Result<Vec<Track>, (Blocker, Point)> {
         let eff = self.effective_board_and_index(b);
@@ -847,14 +916,7 @@ impl Route {
             }
         }
         if self.settings.conflict_mode == ConflictMode::Walkaround {
-            let pending = crate::walk::Pending::from_route(self);
-            let walked = if eff.is_none()
-                && let Some(snap) = &self.snapshot
-            {
-                crate::walk::around(snap, &pending, self.head, to, &self.settings)
-            } else {
-                crate::walk::around_board(b, idx, &pending, self.head, to, &self.settings)
-            };
+            let walked = self.walk_to(b, idx, to, eff.is_none());
             return if walked.reached {
                 Ok(walked.tracks)
             } else {
@@ -1079,16 +1141,7 @@ impl Route {
             }
         }
         if self.settings.conflict_mode == ConflictMode::Walkaround {
-            let walked = {
-                let pending = crate::walk::Pending::from_route(self);
-                if eff.is_none()
-                    && let Some(snap) = &self.snapshot
-                {
-                    crate::walk::around(snap, &pending, self.head, to, &self.settings)
-                } else {
-                    crate::walk::around_board(b, idx, &pending, self.head, to, &self.settings)
-                }
-            };
+            let walked = self.walk_to(b, idx, to, eff.is_none());
             return if walked.reached {
                 for tr in walked.tracks {
                     let next_head = match tr.geom {
@@ -1099,6 +1152,7 @@ impl Route {
                     self.steps.push((false, self.head, self.layer));
                     self.head = next_head;
                 }
+                self.on_fixed_point();
                 Outcome::Accepted {
                     head: self.head,
                     reached_pad: self.pad_at(b, self.head),
@@ -1145,6 +1199,7 @@ impl Route {
                 self.head = next_head;
             }
             self.refresh_sizes(b);
+            self.on_fixed_point();
             return Outcome::Accepted { head: self.head, reached_pad: self.pad_at(b, self.head) };
         }
         if self.settings.conflict_mode == ConflictMode::Shove {
@@ -1228,6 +1283,7 @@ impl Route {
             }
             let final_b = work_board.as_ref().map(|(wb, _)| wb).unwrap_or(b);
             self.refresh_sizes(final_b);
+            self.on_fixed_point();
             return Outcome::Accepted { head: self.head, reached_pad: self.pad_at(final_b, self.head) };
         }
         if self.settings.conflict_mode == ConflictMode::Stop {
@@ -1309,6 +1365,7 @@ impl Route {
                 return Outcome::Rejected { blocker, furthest };
             }
             self.refresh_sizes(b);
+            self.on_fixed_point();
             return Outcome::Accepted { head: self.head, reached_pad: self.pad_at(b, self.head) };
         }
         let mark = self.pending_len();
@@ -1354,6 +1411,7 @@ impl Route {
             }
         }
         self.refresh_sizes(b);
+        self.on_fixed_point();
         Outcome::Accepted { head: self.head, reached_pad: self.pad_at(b, self.head) }
     }
 
@@ -1439,6 +1497,7 @@ impl Route {
             });
             self.steps.push((false, self.head, self.layer));
             self.head = to;
+            self.on_fixed_point();
             return Outcome::Accepted { head: to, reached_pad: self.pad_at(b, to) };
         }
         if self.settings.conflict_mode == ConflictMode::Stop {
@@ -1454,6 +1513,7 @@ impl Route {
                     });
                     self.steps.push((false, self.head, self.layer));
                     self.head = pt;
+                    self.on_fixed_point();
                     Outcome::Accepted { head: pt, reached_pad: self.pad_at(b, pt) }
                 }
                 Err((blocker, furthest)) => {
@@ -1468,6 +1528,7 @@ impl Route {
                         });
                         self.steps.push((false, self.head, self.layer));
                         self.head = furthest;
+                        self.on_fixed_point();
                         Outcome::Accepted { head: furthest, reached_pad: self.pad_at(b, furthest) }
                     } else {
                         Outcome::Rejected { blocker, furthest }
@@ -1483,6 +1544,7 @@ impl Route {
                         self.steps.push((false, self.head, self.layer));
                         self.head = seg.b;
                     }
+                    self.on_fixed_point();
                     Outcome::Accepted { head: to, reached_pad: self.pad_at(b, to) }
                 }
                 Err((blocker, furthest)) => {
@@ -1508,6 +1570,7 @@ impl Route {
                             self.tracks.push(seg);
                             self.steps.push((false, self.head, self.layer));
                             self.head = to;
+                            self.on_fixed_point();
                             Outcome::Accepted { head: to, reached_pad: reached }
                         }
                         Err(why) => Outcome::Rejected {
@@ -1528,6 +1591,7 @@ impl Route {
             self.head = seg.b;
         }
         self.refresh_sizes(b);
+        self.on_fixed_point();
         Outcome::Accepted { head: to, reached_pad: self.pad_at(b, to) }
     }
 
@@ -1595,6 +1659,7 @@ impl Route {
         self.steps.push((true, self.head, self.layer));
         self.layer = layer;
         self.refresh_sizes(b);
+        self.on_fixed_point();
         Outcome::Accepted { head: self.head, reached_pad: self.pad_at(b, self.head) }
     }
 
@@ -1800,6 +1865,7 @@ impl Route {
         self.head = chain.end_pos;
         self.layer = layer;
         self.refresh_sizes(b);
+        self.on_fixed_point();
         Outcome::Accepted { head: self.head, reached_pad: self.pad_at(b, self.head) }
     }
 
@@ -1832,6 +1898,9 @@ impl Route {
         }
         let keep = self.steps.len();
         self.step_violations.retain(|(idx, _)| *idx < keep);
+        if k > 0 {
+            self.on_fixed_point();
+        }
         let prev_shoves = self.step_shoves.len();
         self.step_shoves.retain(|(idx, _)| *idx < keep);
         if self.step_shoves.len() != prev_shoves {
