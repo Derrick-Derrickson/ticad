@@ -165,7 +165,7 @@ fn req_rte_010_toggle_switches_preview_between_diagonal_first_and_straight_first
         conflict_mode: ConflictMode::Walkaround,
         ..Default::default()
     };
-    let mut walk_route = Route::begin_on(snap, Start::Pad("U1.1"), None, None, walk_settings).unwrap();
+    let mut walk_route = Route::begin_on(snap.clone(), Start::Pad("U1.1"), None, None, walk_settings).unwrap();
     let wp1 = walk_route.preview(target).unwrap();
     assert_eq!(wp1.len(), 2);
     assert!(seg_is_diagonal(&wp1[0]), "walkaround default should be diagonal-first, got {:?}", wp1[0].geom);
@@ -176,6 +176,19 @@ fn req_rte_010_toggle_switches_preview_between_diagonal_first_and_straight_first
     assert_eq!(wp2.len(), 2);
     assert!(seg_is_straight(&wp2[0]), "walkaround preview should switch to straight-first after toggle, got {:?}", wp2[0].geom);
     assert!(seg_is_diagonal(&wp2[1]));
+
+    // Shove mode also clears manual posture at a fixed point.
+    let shove_settings = RouteSettings {
+        corner_style: CornerStyle::Deg45,
+        conflict_mode: ConflictMode::Shove,
+        ..Default::default()
+    };
+    let mut shove_route = Route::begin_on(snap, Start::Pad("U1.1"), None, None, shove_settings).unwrap();
+    assert_eq!(shove_route.toggle_posture(), Posture::StraightFirst);
+    assert!(shove_route.has_manual_posture());
+    let shove_out = shove_route.step(fixed);
+    assert!(matches!(shove_out, Outcome::Accepted { .. }), "{shove_out:?}");
+    assert!(!shove_route.has_manual_posture());
 }
 
 // req: REQ_RTE_011

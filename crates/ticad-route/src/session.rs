@@ -1283,6 +1283,7 @@ impl Route {
             }
             let final_b = work_board.as_ref().map(|(wb, _)| wb).unwrap_or(b);
             self.refresh_sizes(final_b);
+            self.on_fixed_point();
             return Outcome::Accepted { head: self.head, reached_pad: self.pad_at(final_b, self.head) };
         }
         if self.settings.conflict_mode == ConflictMode::Stop {
@@ -1496,6 +1497,7 @@ impl Route {
             });
             self.steps.push((false, self.head, self.layer));
             self.head = to;
+            self.on_fixed_point();
             return Outcome::Accepted { head: to, reached_pad: self.pad_at(b, to) };
         }
         if self.settings.conflict_mode == ConflictMode::Stop {
@@ -1511,6 +1513,7 @@ impl Route {
                     });
                     self.steps.push((false, self.head, self.layer));
                     self.head = pt;
+                    self.on_fixed_point();
                     Outcome::Accepted { head: pt, reached_pad: self.pad_at(b, pt) }
                 }
                 Err((blocker, furthest)) => {
@@ -1525,6 +1528,7 @@ impl Route {
                         });
                         self.steps.push((false, self.head, self.layer));
                         self.head = furthest;
+                        self.on_fixed_point();
                         Outcome::Accepted { head: furthest, reached_pad: self.pad_at(b, furthest) }
                     } else {
                         Outcome::Rejected { blocker, furthest }
@@ -1540,6 +1544,7 @@ impl Route {
                         self.steps.push((false, self.head, self.layer));
                         self.head = seg.b;
                     }
+                    self.on_fixed_point();
                     Outcome::Accepted { head: to, reached_pad: self.pad_at(b, to) }
                 }
                 Err((blocker, furthest)) => {
@@ -1565,6 +1570,7 @@ impl Route {
                             self.tracks.push(seg);
                             self.steps.push((false, self.head, self.layer));
                             self.head = to;
+                            self.on_fixed_point();
                             Outcome::Accepted { head: to, reached_pad: reached }
                         }
                         Err(why) => Outcome::Rejected {
@@ -1585,6 +1591,7 @@ impl Route {
             self.head = seg.b;
         }
         self.refresh_sizes(b);
+        self.on_fixed_point();
         Outcome::Accepted { head: to, reached_pad: self.pad_at(b, to) }
     }
 

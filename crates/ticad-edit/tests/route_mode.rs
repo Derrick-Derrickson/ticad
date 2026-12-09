@@ -157,3 +157,41 @@ fn route_toggle_posture_switches_active_route_and_parity() {
     let p = ticad_testkit::parity_reply(&board_path, "route.toggle_posture", Params::new());
     assert!(p.contains("auto"), "{p}");
 }
+
+#[test]
+fn route_toggle_posture_clears_after_route_to() {
+    let dir = make_board();
+    let board_path = dir.0.join("board.kicad_pcb");
+    let reg: Registry = registry();
+    let mut eng = Engine::new();
+    eng.open(&board_path).unwrap();
+    eng.set_dispatch(Arc::new(reg));
+
+    let r = eng.invoke("route.begin", Params::new().text("from", "U1.1"));
+    assert!(!r.is_error, "{}", r.text);
+
+    let rep = eng.invoke("route.toggle_posture", Params::new());
+    assert!(!rep.is_error, "{}", rep.text);
+    assert!(eng.route.as_ref().unwrap().has_manual_posture());
+    assert_eq!(
+        eng.route.as_ref().unwrap().effective_posture(),
+        ticad_engine::Posture::StraightFirst
+    );
+
+    let r_to = eng.invoke(
+        "route.to",
+        Params::new()
+            .with("x", Value::Length(0))
+            .with("y", Value::Length(3_000_000)),
+    );
+    assert!(!r_to.is_error, "{}", r_to.text);
+
+    let route = eng.route.as_mut().unwrap();
+    assert!(!route.has_manual_posture(), "manual posture toggle must clear after route.to fixed point");
+    assert_eq!(route.effective_posture(), ticad_engine::Posture::DiagonalFirst);
+
+    // Confirm Auto inference is active from the new fixed point.
+    route.record_cursor(ticad_model::Point::new(2_000_000, 3_000_000));
+    route.record_cursor(ticad_model::Point::new(5_000_000, 3_000_000));
+    assert_eq!(route.effective_posture(), ticad_engine::Posture::StraightFirst);
+}
