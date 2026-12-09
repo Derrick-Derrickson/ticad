@@ -70,6 +70,7 @@ pub struct StatusBarState {
     pub mode: Option<String>,
     pub tool_hint: Option<String>,
     pub rule_mode: RuleMode,
+    pub selection_filter: Option<String>,
     pub pending_keys: Option<String>,
     pub unrouted_count: Option<usize>,
     pub live_indicator: Option<String>,
@@ -93,6 +94,7 @@ impl Default for StatusBarState {
             mode: None,
             tool_hint: None,
             rule_mode: RuleMode::default(),
+            selection_filter: None,
             pending_keys: None,
             unrouted_count: None,
             live_indicator: None,
@@ -128,6 +130,8 @@ impl StatusBarState {
         self.mode = editor.active_tool().map(|t| t.title().to_owned());
         self.tool_hint = editor.status_hint();
         self.rule_mode = editor.rule_mode();
+        self.selection_filter =
+            crate::panels::select_filter::summarize_filter(&editor.select_filter().get());
     }
 
     /// Replace the displayed background jobs from `ticad_core::jobs::Jobs::list`.
@@ -264,6 +268,16 @@ impl StatusBarState {
                 ),
             };
             fixed_cell(ui, W_DRC_MODE, &drc_text, tokens, false);
+
+            // Active selection filter summary when non-default (REQ_UI_114)
+            if let Some(summary) = &self.selection_filter {
+                let resp = ui.label(
+                    RichText::new(summary)
+                        .font(tokens.text_small.clone())
+                        .color(tokens.accent),
+                );
+                crate::a11y::label_response(&resp, egui::accesskit::Role::Label, summary);
+            }
 
             // 8. Pending key sequence (UIG-015)
             if let Some(keys) = &self.pending_keys {
