@@ -1,13 +1,14 @@
 //! Altium Designer ASCII `.PcbDoc` writer (`REQ_LIB_190`, `ARCH_IO_008`).
 
-use super::pour::write_zones_and_cutouts;
+use super::pour::{copper_layers_in_set, is_fill_zone, write_zones_and_cutouts, GraphicRegion};
 use super::records::{
     altium_stack_display_name, deterministic_altium_unique_id, deterministic_guid,
-    from_board_pt_offset, layer_to_altium_name, layer_to_legacy_number, layer_to_v7_id,
+    from_board_pt_offset, board_layer_to_altium_name, layer_to_legacy_number, layer_to_v7_id,
     pad_shape_to_altium, RecordBuilder,
 };
 use super::rules::write_classes_and_rules;
 use crate::export::{ExportError, ExportOptions, ExportReport, Exporter};
+use crate::import::altium::ALTIUM_REGION_GRAPHIC_PREFIX;
 use std::collections::HashMap;
 use std::path::Path;
 use ticad_model::pad::resolve_mask_paste;
@@ -74,8 +75,53 @@ struct FillItem {
     comp: Option<usize>,
     net: NetId,
     layer: LayerId,
-    p1: Point,
-    p2: Point,
+    shape: FillShape,
+    /// The graphic's UUID, to find Altium import marks.
+    uuid: String,
+}
+
+/// A filled graphic is either an Altium Fill (a rectangle, possibly rotated)
+/// or, for any other outline, a free Region.
+enum FillShape {
+    /// Unrotated corners in board coordinates and the rotation about their centre, plus
+    /// the original outline for when the rectangle must be written as a Region.
+    Rect {
+        p1: Point,
+        p2: Point,
+        rotation: f64,
+        outline: Vec<Point>,
+    },
+    Region(Vec<Point>),
+    Circle { center: Point, radius: Nm },
+}
+
+/// The pieces of an Altium Fill record: the unrotated corners (board coordinates) and the
+/// rotation about their centre, or `None` when `pts` is not a rectangle.
+pub(super) fn fill_geometry(pts: &[Point]) -> Option<(Point, Point, f64)> {
+    if let Some((p1, p2)) = axis_aligned_rect_bounds(pts) {
+        return Some((p1, p2, 0.0));
+    }
+    let [c0, c1, c2, c3] = <[Point; 4]>::try_from(pts).ok()?;
+    let (e1x, e1y) = ((c1.x - c0.x) as f64, (c1.y - c0.y) as f64);
+    let (e2x, e2y) = ((c2.x - c1.x) as f64, (c2.y - c1.y) as f64);
+    let (l1, l2) = (e1x.hypot(e1y), e2x.hypot(e2y));
+    if l1 < 1.0 || l2 < 1.0 || ((e1x * e2x + e1y * e2y) / (l1 * l2)).abs() > 1e-4 {
+        return None;
+    }
+    // The fourth corner must close the rectangle (allow a few nm of rounding).
+    let (ex, ey) = ((c0.x + c2.x - c1.x - c3.x) as f64, (c0.y + c2.y - c1.y - c3.y) as f64);
+    if ex.hypot(ey) > 10.0 {
+        return None;
+    }
+    let center = Point::new((c0.x + c2.x) / 2, (c0.y + c2.y) / 2);
+    let (hx, hy) = ((l1 / 2.0).round() as Nm, (l2 / 2.0).round() as Nm);
+    // Point::rotated is counter-clockwise on screen, so undo its Y-down sign.
+    let rotation = (-e1y).atan2(e1x).to_degrees().rem_euclid(360.0);
+    Some((
+        Point::new(center.x - hx, center.y - hy),
+        Point::new(center.x + hx, center.y + hy),
+        rotation,
+    ))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -444,7 +490,7 @@ pub fn write_pcbdoc_ascii(
 
     // 4. Arcs
     for (idx, item) in arcs.into_iter().enumerate() {
-        let Some(lname) = layer_to_altium_name(item.layer) else {
+        let Some(lname) = board_layer_to_altium_name(board, item.layer) else {
             report.drop_object(
                 format!("arc:{idx}"),
                 format!("unmapped layer {}", item.layer.name()),
@@ -502,7 +548,7 @@ pub fn write_pcbdoc_ascii(
 
     // 6. Vias
     for (idx, via) in board.vias.iter().enumerate() {
-        let start_name = match layer_to_altium_name(via.layers.0) {
+        let start_name = match board_layer_to_altium_name(board, via.layers.0) {
             Some(n) => n,
             None => {
                 report.approx_object(
@@ -515,7 +561,7 @@ pub fn write_pcbdoc_ascii(
                 "TOP"
             }
         };
-        let end_name = match layer_to_altium_name(via.layers.1) {
+        let end_name = match board_layer_to_altium_name(board, via.layers.1) {
             Some(n) => n,
             None => {
                 report.approx_object(
@@ -554,7 +600,7 @@ pub fn write_pcbdoc_ascii(
 
     // 7. Tracks
     for (idx, item) in tracks.into_iter().enumerate() {
-        let Some(lname) = layer_to_altium_name(item.layer) else {
+        let Some(lname) = board_layer_to_altium_name(board, item.layer) else {
             report.drop_object(
                 format!("track:{idx}"),
                 format!("unmapped layer {}", item.layer.name()),
@@ -591,7 +637,7 @@ pub fn write_pcbdoc_ascii(
 
     // 8. Texts
     for (idx, txt) in texts.into_iter().enumerate() {
-        let Some(lname) = layer_to_altium_name(txt.layer) else {
+        let Some(lname) = board_layer_to_altium_name(board, txt.layer) else {
             report.drop_object(
                 format!("text:{}", txt.uuid),
                 format!("unmapped layer {}", txt.layer.name()),
@@ -646,25 +692,79 @@ pub fn write_pcbdoc_ascii(
         report.exported_objects += 1;
     }
 
-    // 9. Fills
-    for (idx, item) in fills.into_iter().enumerate() {
-        let Some(lname) = layer_to_altium_name(item.layer) else {
+    // 9. Fills. Copper zones imported from Altium Fills go back as Fills too.
+    for zone in &board.zones {
+        if is_fill_zone(board, zone)
+            && let Some(lid) = copper_layers_in_set(board, &zone.layers).first().copied()
+            && let Some(outline) = zone.outline.first()
+            && let Some((p1, p2, rotation)) = fill_geometry(outline)
+        {
+            fills.push(FillItem {
+                comp: None,
+                net: zone.net,
+                layer: lid,
+                shape: FillShape::Rect {
+                    p1,
+                    p2,
+                    rotation,
+                    outline: outline.clone(),
+                },
+                uuid: zone.uuid.clone(),
+            });
+        }
+    }
+    let mut graphic_regions: Vec<GraphicRegion> = Vec::new();
+    let mut fill_idx = 0usize;
+    for item in fills {
+        let Some(lname) = board_layer_to_altium_name(board, item.layer) else {
             report.drop_object(
-                format!("fill:{idx}"),
+                format!("fill:{fill_idx}"),
                 format!("unmapped layer {}", item.layer.name()),
             );
             continue;
         };
-        let (x1, y1) = from_board_pt_offset(item.p1, offset);
-        let (x2, y2) = from_board_pt_offset(item.p2, offset);
+        let net_idx = net_map.get(&item.net).copied();
+        // A graphic imported from an Altium Region goes back as a Region even when it is a
+        // rectangle.
+        let from_region = board
+            .vars
+            .user
+            .contains_key(&format!("{ALTIUM_REGION_GRAPHIC_PREFIX}{}", item.uuid));
+        let (p1, p2, rotation) = match item.shape {
+            FillShape::Rect {
+                p1, p2, rotation, ..
+            } if !from_region => (p1, p2, rotation),
+            FillShape::Rect { outline: pts, .. } | FillShape::Region(pts) => {
+                graphic_regions.push(GraphicRegion {
+                    comp: item.comp,
+                    net_idx,
+                    layer_name: lname.to_owned(),
+                    pts,
+                    circle: None,
+                });
+                continue;
+            }
+            FillShape::Circle { center, radius } => {
+                graphic_regions.push(GraphicRegion {
+                    comp: item.comp,
+                    net_idx,
+                    layer_name: lname.to_owned(),
+                    pts: Vec::new(),
+                    circle: Some((center, radius)),
+                });
+                continue;
+            }
+        };
+        let (x1, y1) = from_board_pt_offset(p1, offset);
+        let (x2, y2) = from_board_pt_offset(p2, offset);
         let mut rec = RecordBuilder::new("Fill");
         if let Some(ci) = item.comp {
             rec.int("COMPONENT", ci);
         }
-        if let Some(&ni) = net_map.get(&item.net) {
+        if let Some(ni) = net_idx {
             rec.int("NET", ni);
         }
-        rec.int("INDEXFORSAVE", idx);
+        rec.int("INDEXFORSAVE", fill_idx);
         rec.bool("SELECTION", false);
         rec.kv("LAYER", lname);
         rec.bool("LOCKED", false);
@@ -677,13 +777,22 @@ pub fn write_pcbdoc_ascii(
         rec.mil("Y1", y1.min(y2));
         rec.mil("X2", x1.max(x2));
         rec.mil("Y2", y1.max(y2));
-        rec.angle("ROTATION", 0.0);
+        rec.angle("ROTATION", rotation);
         rec.finish(&mut out);
         report.exported_objects += 1;
+        fill_idx += 1;
     }
 
     // 10. Polygons, poured Regions, keep-out Regions, and board cutout Regions.
-    write_zones_and_cutouts(board, offset, &net_map, cutout_regions, &mut out, &mut report);
+    write_zones_and_cutouts(
+        board,
+        offset,
+        &net_map,
+        graphic_regions,
+        cutout_regions,
+        &mut out,
+        &mut report,
+    );
 
     Ok((out, report))
 }
@@ -766,7 +875,12 @@ fn write_board_records(
         rec.kv("UNIQUEID", &uid);
     }
 
-    let (main_outline, cutouts) = extract_board_outlines(board, report);
+    let (mut main_outline, cutouts) = extract_board_outlines(board, report);
+    // Altium stores the board outline as a closed vertex list: the last entry repeats the
+    // first. Without it Altium drops the last real vertex (a rectangle loads as a triangle).
+    if let Some(first) = main_outline.first().cloned() {
+        main_outline.push(first);
+    }
     for (i, v) in main_outline.iter().enumerate() {
         let (vx, vy) = from_board_pt_offset(v.pt, offset);
         if let Some((center, radius, sa, ea)) = v.arc {
@@ -794,148 +908,349 @@ fn write_board_records(
             rec.mil(&format!("R{i}"), 0);
         }
     }
-    rec.finish(out);
+    rec.finish_continued(out);
     report.exported_objects += 1;
 
-    // Board record 1: V9 layer stack with deterministic GUIDs and Altium display names.
-    let mut stack_rec = RecordBuilder::new("Board");
-    let master_id = deterministic_guid("masterstack");
-    let sub_id = deterministic_guid("substack0");
-    stack_rec.int("V9_MASTERSTACK_STYLE", 0);
-    stack_rec.kv("V9_MASTERSTACK_ID", &master_id);
-    stack_rec.kv("V9_MASTERSTACK_NAME", "Master layer stack");
-    stack_rec.kv("V9_SUBSTACK0_ID", &sub_id);
-    stack_rec.kv("V9_SUBSTACK0_NAME", "Board Layer Stack");
-
-    if !board.stack.layers.is_empty() {
-        for (i, sl) in board.stack.layers.iter().enumerate() {
-            let prefix = format!("V9_STACK_LAYER{i}");
-            let disp_name = altium_stack_display_name(&sl.name);
-            let layer_guid = deterministic_guid(&format!("v9_layer_{i}_{disp_name}"));
-            stack_rec.kv(&format!("{prefix}_ID"), &layer_guid);
-            stack_rec.kv(&format!("{prefix}_NAME"), &disp_name);
-            if let Some(lid) = stack_layer_v7_id(board, &sl.name, sl.kind) {
-                stack_rec.int(&format!("{prefix}_LAYERID"), lid);
-            }
-            stack_rec.bool(&format!("{prefix}_USEDBYPRIMS"), true);
-            match sl.kind {
-                StackKind::Copper => {
-                    stack_rec.mil(&format!("{prefix}_COPTHICK"), sl.slab.thickness);
-                }
-                StackKind::Dielectric | StackKind::SolderMask | StackKind::Coverlay => {
-                    let diel_type = if sl.kind == StackKind::SolderMask {
-                        3
-                    } else if sl.sub_type.eq_ignore_ascii_case("core") {
-                        1
-                    } else {
-                        2
-                    };
-                    stack_rec.int(&format!("{prefix}_DIELTYPE"), diel_type);
-                    stack_rec.kv(
-                        &format!("{prefix}_DIELCONST"),
-                        &format!("{:.3}", sl.slab.epsilon_r.unwrap_or(4.5)),
-                    );
-                    stack_rec.mil(&format!("{prefix}_DIELHEIGHT"), sl.slab.thickness);
-                    let mat = if sl.slab.material.is_empty() {
-                        if sl.kind == StackKind::SolderMask {
-                            "Solder Resist"
-                        } else {
-                            "FR-4"
-                        }
-                    } else {
-                        sl.slab.material.as_str()
-                    };
-                    stack_rec.kv(&format!("{prefix}_DIELMATERIAL"), mat);
-                }
-                _ => {}
-            }
-        }
-    } else {
-        let mut idx = 0usize;
-        for l in &board.layers {
-            if let Some(lid) = layer_to_v7_id(l.id) {
-                let prefix = format!("V9_STACK_LAYER{idx}");
-                let disp_name = altium_stack_display_name(&l.id.name());
-                let layer_guid = deterministic_guid(&format!("v9_layer_{idx}_{disp_name}"));
-                stack_rec.kv(&format!("{prefix}_ID"), &layer_guid);
-                stack_rec.kv(&format!("{prefix}_NAME"), &disp_name);
-                stack_rec.int(&format!("{prefix}_LAYERID"), lid);
-                stack_rec.bool(&format!("{prefix}_USEDBYPRIMS"), true);
-                if l.id.is_copper() {
-                    stack_rec.mil(&format!("{prefix}_COPTHICK"), 35_000);
-                }
-                idx += 1;
-            }
-        }
-    }
-    stack_rec.finish(out);
-
-    // Board record 2: legacy LAYERnNAME definitions.
-    let mut legacy_rec = RecordBuilder::new("Board");
-    let mut wrote_legacy = false;
-    for l in &board.layers {
-        if let Some(num) = layer_to_legacy_number(l.id) {
-            let disp_name = altium_stack_display_name(&l.id.name());
-            legacy_rec.kv(&format!("LAYER{num}NAME"), &disp_name);
-            legacy_rec.bool(&format!("LAYER{num}MECHENABLED"), false);
-            if l.id.is_copper() {
-                legacy_rec.mil(&format!("LAYER{num}COPTHICK"), 35_000);
-            }
-            wrote_legacy = true;
-        }
-    }
-    if !wrote_legacy {
-        legacy_rec.kv("LAYER1NAME", "Top Layer");
-        legacy_rec.bool("LAYER1MECHENABLED", false);
-        legacy_rec.mil("LAYER1COPTHICK", 35_000);
-        legacy_rec.kv("LAYER32NAME", "Bottom Layer");
-        legacy_rec.bool("LAYER32MECHENABLED", false);
-        legacy_rec.mil("LAYER32COPTHICK", 35_000);
-    }
-    legacy_rec.finish(out);
+    // Board record parts 1 and 2: the V9 layer stack and the legacy LAYERn definitions.
+    let stack = altium_stack_entries(board);
+    write_v9_stack(&stack, out);
+    write_legacy_layers(board, &stack, out);
 
     cutouts
 }
 
-fn stack_layer_v7_id(board: &Board, name: &str, kind: StackKind) -> Option<u32> {
-    if let Some(ld) = board.layers.iter().find(|l| l.id.name() == name)
-        && let Some(id) = layer_to_v7_id(ld.id)
-    {
-        return Some(id);
+/// One layer of the board stack as Altium describes it, top to bottom.
+struct AltiumStackEntry {
+    name: String,
+    kind: StackKind,
+    /// The ticad layer for copper, mask, overlay and paste entries.
+    layer: Option<LayerId>,
+    /// Altium V7/V9 layer ID (`V9_STACK_LAYERn_LAYERID`).
+    v7_id: Option<u32>,
+    thickness: Nm,
+    /// 1 core, 2 prepreg, 3 solder mask.
+    diel_type: u8,
+    diel_const: f64,
+    material: String,
+}
+
+/// Altium's V7 layer ID for the `n`-th dielectric layer of the stack (1-based).
+const ALTIUM_DIELECTRIC_ID_BASE: u32 = 0x0104_0000;
+
+/// Altium display name of a layer: the user's name when the board has one (an Altium import
+/// keeps names such as `Top` or `Signal Layer 1`), else Altium's default name.
+fn altium_layer_display_name(board: &Board, layer: LayerId) -> String {
+    board
+        .layers
+        .iter()
+        .find(|l| l.id == layer)
+        .and_then(|l| l.user_name.clone())
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| altium_stack_display_name(&layer.name()))
+}
+
+/// Build the layer stack, top to bottom, from the board's physical stack, or for a board
+/// without one, from its copper layers with dielectrics between them.
+fn altium_stack_entries(board: &Board) -> Vec<AltiumStackEntry> {
+    let mut entries = Vec::new();
+    let mut diel_n = 0u32;
+    let mut push_diel = |entries: &mut Vec<AltiumStackEntry>,
+                         name: String,
+                         thickness: Nm,
+                         core: bool,
+                         er: Option<f64>,
+                         material: &str| {
+        diel_n += 1;
+        entries.push(AltiumStackEntry {
+            name,
+            kind: StackKind::Dielectric,
+            layer: None,
+            v7_id: Some(ALTIUM_DIELECTRIC_ID_BASE + diel_n),
+            thickness,
+            diel_type: if core { 1 } else { 2 },
+            diel_const: er.unwrap_or(4.2),
+            material: material.to_owned(),
+        });
+    };
+    let side_layer = |name: &str, kind: StackKind| -> Option<LayerId> {
+        let top = name.starts_with("F.") || name.to_ascii_lowercase().contains("top");
+        match kind {
+            StackKind::SolderMask => Some(if top { LayerId::F_MASK } else { LayerId::B_MASK }),
+            StackKind::Paste => Some(if top { LayerId::F_PASTE } else { LayerId::B_PASTE }),
+            StackKind::Silkscreen => Some(if top { LayerId::F_SILKS } else { LayerId::B_SILKS }),
+            _ => None,
+        }
+    };
+
+    if board.stack.layers.iter().any(|l| l.kind == StackKind::Copper) {
+        for sl in &board.stack.layers {
+            match sl.kind {
+                StackKind::Copper => {
+                    let layer = LayerId::from_name(&sl.name)
+                        .or_else(|| board.layers.iter().find(|l| l.id.name() == sl.name).map(|l| l.id))
+                        .filter(|l| l.is_copper());
+                    let Some(layer) = layer else { continue };
+                    entries.push(AltiumStackEntry {
+                        name: altium_layer_display_name(board, layer),
+                        kind: StackKind::Copper,
+                        layer: Some(layer),
+                        v7_id: layer_to_v7_id(layer),
+                        thickness: sl.slab.thickness,
+                        diel_type: 0,
+                        diel_const: 0.0,
+                        material: String::new(),
+                    });
+                }
+                StackKind::Dielectric => {
+                    push_diel(
+                        &mut entries,
+                        sl.name.clone(),
+                        sl.slab.thickness,
+                        sl.sub_type.eq_ignore_ascii_case("core"),
+                        sl.slab.epsilon_r,
+                        &sl.slab.material,
+                    );
+                }
+                StackKind::SolderMask | StackKind::Paste | StackKind::Silkscreen => {
+                    let Some(layer) = side_layer(&sl.name, sl.kind) else { continue };
+                    let mask = sl.kind == StackKind::SolderMask;
+                    entries.push(AltiumStackEntry {
+                        name: altium_layer_display_name(board, layer),
+                        kind: sl.kind,
+                        layer: Some(layer),
+                        v7_id: layer_to_v7_id(layer),
+                        thickness: if mask { sl.slab.thickness } else { 0 },
+                        diel_type: if mask { 3 } else { 0 },
+                        diel_const: if mask { sl.slab.epsilon_r.unwrap_or(3.5) } else { 0.0 },
+                        material: if !mask {
+                            String::new()
+                        } else if sl.slab.material.is_empty() {
+                            "Solder Resist".to_owned()
+                        } else {
+                            sl.slab.material.clone()
+                        },
+                    });
+                }
+                _ => {}
+            }
+        }
+        // Altium always lists paste and overlay layers; add any the ticad stack leaves out.
+        for (layer, kind, top) in [
+            (LayerId::F_PASTE, StackKind::Paste, true),
+            (LayerId::F_SILKS, StackKind::Silkscreen, true),
+            (LayerId::B_SILKS, StackKind::Silkscreen, false),
+            (LayerId::B_PASTE, StackKind::Paste, false),
+        ] {
+            if entries.iter().any(|e| e.layer == Some(layer)) {
+                continue;
+            }
+            let entry = AltiumStackEntry {
+                name: altium_layer_display_name(board, layer),
+                kind,
+                layer: Some(layer),
+                v7_id: layer_to_v7_id(layer),
+                thickness: 0,
+                diel_type: 0,
+                diel_const: 0.0,
+                material: String::new(),
+            };
+            if top {
+                let at = usize::from(layer == LayerId::F_SILKS && entries.first().is_some_and(|e| e.layer == Some(LayerId::F_PASTE)));
+                entries.insert(at, entry);
+            } else if layer == LayerId::B_SILKS
+                && let Some(at) = entries.iter().position(|e| e.layer == Some(LayerId::B_PASTE))
+            {
+                entries.insert(at, entry);
+            } else {
+                entries.push(entry);
+            }
+        }
+        return entries;
     }
-    match kind {
-        StackKind::Copper => {
-            if name.eq_ignore_ascii_case("F.Cu") {
-                Some(0x0100_0001)
-            } else if name.eq_ignore_ascii_case("B.Cu") {
-                Some(0x0100_FFFF)
-            } else {
-                None
-            }
+
+    // No physical stack: copper layers in order with 10 mil FR-4 dielectrics between them.
+    let mut copper: Vec<LayerId> = board
+        .layers
+        .iter()
+        .map(|l| l.id)
+        .filter(|l| l.is_copper())
+        .collect();
+    for must in [LayerId::F_CU, LayerId::B_CU] {
+        if !copper.contains(&must) {
+            copper.push(must);
         }
-        StackKind::SolderMask => {
-            if name.starts_with("F.") || name.to_ascii_lowercase().contains("top") {
-                Some(0x0103_000A)
-            } else {
-                Some(0x0103_000B)
-            }
-        }
-        StackKind::Paste => {
-            if name.starts_with("F.") || name.to_ascii_lowercase().contains("top") {
-                Some(0x0103_0008)
-            } else {
-                Some(0x0103_0009)
-            }
-        }
-        StackKind::Silkscreen => {
-            if name.starts_with("F.") || name.to_ascii_lowercase().contains("top") {
-                Some(0x0103_0006)
-            } else {
-                Some(0x0103_0007)
-            }
-        }
-        _ => None,
     }
+    copper.sort_by_key(|l| match *l {
+        LayerId::F_CU => 0,
+        LayerId::B_CU => u32::MAX,
+        other => u32::from(other.0),
+    });
+    let fixed = |layer: LayerId, kind: StackKind| AltiumStackEntry {
+        name: altium_layer_display_name(board, layer),
+        kind,
+        layer: Some(layer),
+        v7_id: layer_to_v7_id(layer),
+        thickness: if kind == StackKind::SolderMask { 10_160 } else { 0 },
+        diel_type: if kind == StackKind::SolderMask { 3 } else { 0 },
+        diel_const: if kind == StackKind::SolderMask { 3.5 } else { 0.0 },
+        material: if kind == StackKind::SolderMask {
+            "Solder Resist".to_owned()
+        } else {
+            String::new()
+        },
+    };
+    entries.push(fixed(LayerId::F_PASTE, StackKind::Paste));
+    entries.push(fixed(LayerId::F_SILKS, StackKind::Silkscreen));
+    entries.push(fixed(LayerId::F_MASK, StackKind::SolderMask));
+    for (i, &layer) in copper.iter().enumerate() {
+        if i > 0 {
+            push_diel(&mut entries, format!("Dielectric {i}"), 254_000, i % 2 == 1, Some(4.8), "FR-4");
+        }
+        entries.push(AltiumStackEntry {
+            name: altium_layer_display_name(board, layer),
+            kind: StackKind::Copper,
+            layer: Some(layer),
+            v7_id: layer_to_v7_id(layer),
+            thickness: 35_560,
+            diel_type: 0,
+            diel_const: 0.0,
+            material: String::new(),
+        });
+    }
+    entries.push(fixed(LayerId::B_MASK, StackKind::SolderMask));
+    entries.push(fixed(LayerId::B_SILKS, StackKind::Silkscreen));
+    entries.push(fixed(LayerId::B_PASTE, StackKind::Paste));
+    entries
+}
+
+/// Write the V9 layer stack Board part, with the keys Altium Designer 20 itself writes. Altium
+/// ignores a stack whose layers lack the per-sub-stack `CONTEXT` keys or whose dielectrics have
+/// no `LAYERID`, and falls back to a single "Top Layer".
+fn write_v9_stack(stack: &[AltiumStackEntry], out: &mut Vec<u8>) {
+    let mut rec = RecordBuilder::new("Board");
+    let master_id = deterministic_guid("masterstack");
+    let sub_id = deterministic_guid("substack0");
+    rec.int("V9_MASTERSTACK_STYLE", 0);
+    rec.kv("V9_MASTERSTACK_ID", &master_id);
+    rec.kv("V9_MASTERSTACK_NAME", "Master layer stack");
+    rec.bool("V9_MASTERSTACK_SHOWTOPDIELECTRIC", false);
+    rec.bool("V9_MASTERSTACK_SHOWBOTTOMDIELECTRIC", false);
+    rec.bool("V9_MASTERSTACK_ISFLEX", false);
+    rec.kv("V9_SUBSTACK0_ID", &sub_id);
+    rec.kv("V9_SUBSTACK0_NAME", "Board Layer Stack");
+    rec.bool("V9_SUBSTACK0_SHOWTOPDIELECTRIC", false);
+    rec.bool("V9_SUBSTACK0_SHOWBOTTOMDIELECTRIC", false);
+    rec.bool("V9_SUBSTACK0_ISFLEX", false);
+    rec.bool("V9_SUBSTACK0_SERVICE", false);
+    rec.bool("V9_SUBSTACK0_USEDBYPRIMS", false);
+    rec.int("V9_SUBSTACK0_TYPE", 1);
+    let last_copper = stack.iter().rposition(|e| e.kind == StackKind::Copper);
+    let first_copper = stack.iter().position(|e| e.kind == StackKind::Copper);
+    for (i, e) in stack.iter().enumerate() {
+        let p = format!("V9_STACK_LAYER{i}");
+        rec.int(&format!("{p}_{sub_id}CONTEXT"), 0);
+        rec.bool(&format!("{p}_{sub_id}USEDBYPRIMS"), false);
+        rec.kv(
+            &format!("{p}_ID"),
+            &deterministic_guid(&format!("v9_layer_{i}_{}", e.name)),
+        );
+        rec.kv(&format!("{p}_NAME"), &e.name);
+        if let Some(id) = e.v7_id {
+            rec.int(&format!("{p}_LAYERID"), id);
+        }
+        rec.bool(&format!("{p}_USEDBYPRIMS"), e.kind == StackKind::Copper);
+        match e.kind {
+            StackKind::Copper => {
+                rec.mil(&format!("{p}_COPTHICK"), e.thickness);
+                let placement = if Some(i) == first_copper {
+                    1
+                } else if Some(i) == last_copper {
+                    2
+                } else {
+                    0
+                };
+                rec.int(&format!("{p}_COMPONENTPLACEMENT"), placement);
+            }
+            StackKind::Dielectric | StackKind::SolderMask => {
+                rec.int(&format!("{p}_DIELTYPE"), e.diel_type);
+                rec.kv(&format!("{p}_DIELCONST"), &format!("{:.3}", e.diel_const));
+                rec.mil(&format!("{p}_DIELHEIGHT"), e.thickness);
+                rec.kv(&format!("{p}_DIELMATERIAL"), &e.material);
+                if e.kind == StackKind::SolderMask {
+                    rec.mil(&format!("{p}_COVERLAY_EXPANSION"), 0);
+                }
+            }
+            _ => {}
+        }
+    }
+    rec.finish_continued(out);
+}
+
+/// Write the legacy (pre-V9) `LAYERn*` Board part: the copper chain with `PREV`/`NEXT` links
+/// and the dielectric below each copper layer, plus the names of mask, overlay and paste layers.
+fn write_legacy_layers(board: &Board, stack: &[AltiumStackEntry], out: &mut Vec<u8>) {
+    let mut rec = RecordBuilder::new("Board");
+    let copper: Vec<(usize, LayerId)> = stack
+        .iter()
+        .enumerate()
+        .filter_map(|(i, e)| (e.kind == StackKind::Copper).then_some((i, e.layer?)))
+        .filter(|(_, l)| layer_to_legacy_number(*l).is_some())
+        .collect();
+    for (ci, &(si, layer)) in copper.iter().enumerate() {
+        let Some(num) = layer_to_legacy_number(layer) else { continue };
+        let prev = ci
+            .checked_sub(1)
+            .and_then(|p| layer_to_legacy_number(copper[p].1))
+            .unwrap_or(0);
+        let next = copper
+            .get(ci + 1)
+            .and_then(|n| layer_to_legacy_number(n.1))
+            .unwrap_or(0);
+        let e = &stack[si];
+        rec.kv(&format!("LAYER{num}NAME"), &e.name);
+        rec.int(&format!("LAYER{num}PREV"), prev);
+        rec.int(&format!("LAYER{num}NEXT"), next);
+        rec.bool(&format!("LAYER{num}MECHENABLED"), false);
+        rec.mil(&format!("LAYER{num}COPTHICK"), e.thickness);
+        // The dielectric below this copper layer (none below the bottom layer).
+        let below = copper.get(ci + 1).and_then(|&(next_si, _)| {
+            stack[si + 1..next_si]
+                .iter()
+                .find(|d| d.kind == StackKind::Dielectric)
+        });
+        if let Some(d) = below {
+            rec.int(&format!("LAYER{num}DIELTYPE"), d.diel_type);
+            rec.kv(&format!("LAYER{num}DIELCONST"), &format!("{:.3}", d.diel_const));
+            rec.mil(&format!("LAYER{num}DIELHEIGHT"), d.thickness);
+            rec.kv(&format!("LAYER{num}DIELMATERIAL"), &d.material);
+        }
+    }
+    for layer in [
+        LayerId::F_SILKS,
+        LayerId::B_SILKS,
+        LayerId::F_PASTE,
+        LayerId::B_PASTE,
+        LayerId::F_MASK,
+        LayerId::B_MASK,
+    ] {
+        let Some(num) = layer_to_legacy_number(layer) else { continue };
+        let name = stack
+            .iter()
+            .find(|e| e.layer == Some(layer))
+            .map(|e| e.name.clone())
+            .unwrap_or_else(|| altium_layer_display_name(board, layer));
+        rec.kv(&format!("LAYER{num}NAME"), &name);
+        rec.bool(&format!("LAYER{num}MECHENABLED"), false);
+    }
+    for (layer, key) in [(LayerId::F_MASK, "TOP"), (LayerId::B_MASK, "BOTTOM")] {
+        if let Some(m) = stack.iter().find(|e| e.layer == Some(layer)) {
+            rec.int(&format!("{key}TYPE"), 3);
+            rec.kv(&format!("{key}CONST"), &format!("{:.3}", m.diel_const));
+            rec.mil(&format!("{key}HEIGHT"), m.thickness);
+            rec.kv(&format!("{key}MATERIAL"), &m.material);
+        }
+    }
+    rec.finish(out);
 }
 
 fn points_close(a: Point, b: Point, tol: Nm) -> bool {
@@ -1557,6 +1872,18 @@ fn collect_non_text_graphic(
                 );
             }
         }
+        GraphicGeom::Simple(Shape::Circle { center, radius }) if g.filled => {
+            fills.push(FillItem {
+                comp,
+                net: g.net,
+                layer: g.layer,
+                shape: FillShape::Circle {
+                    center: *center,
+                    radius: *radius,
+                },
+                uuid: g.uuid.clone(),
+            });
+        }
         GraphicGeom::Simple(Shape::Circle { center, radius }) => {
             arcs.push(ArcItem {
                 comp,
@@ -1576,8 +1903,13 @@ fn collect_non_text_graphic(
                     comp,
                     net: g.net,
                     layer: g.layer,
-                    p1: *a,
-                    p2: *b,
+                    shape: FillShape::Rect {
+                        p1: *a,
+                        p2: *b,
+                        rotation: 0.0,
+                        outline: vec![*a, Point::new(b.x, a.y), *b, Point::new(a.x, b.y)],
+                    },
+                    uuid: g.uuid.clone(),
                 });
             } else {
                 let p1 = *a;
@@ -1599,20 +1931,29 @@ fn collect_non_text_graphic(
         }
         GraphicGeom::Poly(pts) => {
             if g.filled {
-                if let Some((p1, p2)) = axis_aligned_rect_bounds(pts) {
-                    fills.push(FillItem {
-                        comp,
-                        net: g.net,
-                        layer: g.layer,
+                let shape = match fill_geometry(pts) {
+                    Some((p1, p2, rotation)) => FillShape::Rect {
                         p1,
                         p2,
-                    });
-                } else {
-                    report.drop_object(
-                        format!("poly:{}", g.uuid),
-                        "non-rectangular filled polygon is not supported in Fill export",
-                    );
-                }
+                        rotation,
+                        outline: pts.clone(),
+                    },
+                    None if pts.len() >= 3 => FillShape::Region(pts.clone()),
+                    None => {
+                        report.drop_object(
+                            format!("poly:{}", g.uuid),
+                            "filled polygon has fewer than 3 vertices",
+                        );
+                        return;
+                    }
+                };
+                fills.push(FillItem {
+                    comp,
+                    net: g.net,
+                    layer: g.layer,
+                    shape,
+                    uuid: g.uuid.clone(),
+                });
             } else if pts.len() >= 2 {
                 for w in pts.windows(2) {
                     tracks.push(TrackItem {

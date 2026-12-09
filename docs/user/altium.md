@@ -34,3 +34,29 @@ ticad can import an Altium Designer `.PcbDoc` (binary or ASCII), let you lay out
    - Open the exported `.PcbDoc` in Altium Designer 20 or later.
    - Run **Project > Component Links** to confirm that components remain linked to their schematic counterparts by `UNIQUEID` and `SOURCE*` properties without re-linking by designator.
    - If you run **Design > Update PCB Document** or **Update Schematics**, Altium matches parts by their preserved identities.
+
+## What Comes Back and What Does Not
+
+Most of an Altium board comes back as it was:
+
+- **Outline and origin.** The board shape and origin are written back exactly as drawn in Altium.
+- **Layers.** The copper layers keep their Altium names. Primitives stay on the mechanical or drill layer they came from.
+- **Copper.** Tracks, arcs, vias and pads come back one for one.
+- **Fills and regions.**
+  - Altium Fills come back as Fills, rotation included.
+  - Free and component Regions come back as Regions, arc edges included.
+- **Polygons.** Polygons come back with their pour settings.
+- **Texts.** Designator and comment texts come back. A component's comment becomes the footprint value in ticad.
+- **Rules.** Design rules come back under their Altium names, including rules ticad cannot translate (written back verbatim). ticad adds no default rules to a board that came from Altium.
+
+Some things are lost or changed. The export report lists each of them:
+
+- **Internal planes.** ticad has no negative-plane model.
+  - Internal planes are imported as signal copper and exported as Mid layers.
+  - The plane net and the plane's split lines and voids are not kept.
+- **3D bodies.** Only component heights are kept, so Altium shows no 3D bodies.
+- **Dimensions.** Dimensions are not exported.
+- **Component classes.** Component classes are stored on footprints. A class whose members are not on the board, such as a class made by the schematic, is dropped.
+- **Polygon pours.** ticad pours polygons with its own fill engine, so the poured regions differ from Altium's. Run **Repour All** in Altium if you need its exact fill.
+  - Run `zone.fill_all` before `export.altium` so that the polygons are exported filled.
+- **UnpouredPolygon rule.** Altium adds this rule itself when it loads the board.

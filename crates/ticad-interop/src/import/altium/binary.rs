@@ -8,7 +8,7 @@ use super::records::{
     altium_f64_to_nm, altium_units_to_nm, get_prop, layer_id_to_name, parse_ascii_coord_to_nm,
     parse_property_list, AltiumArc, AltiumBoardDoc, AltiumComponentBody, AltiumError,
     AltiumFileFormat, AltiumFill, AltiumPad, AltiumPropertyRecord, AltiumRegion, AltiumText,
-    AltiumTrack, AltiumVia, PrimitiveCommon, PropertyList, PropertyRecordKind, RegionVertex,
+    AltiumTrack, AltiumVia, PrimitiveCommon, PropertyList, PropertyRecordKind, RegionArc, RegionVertex,
     UnknownRecord,
 };
 use crate::cfb::CfbFile;
@@ -391,6 +391,9 @@ pub fn decode_text_record(
     let rotation_deg = br.read_f64()?;
     let is_mirrored = br.read_u8()? != 0;
     let stroke_width_nm = altium_units_to_nm(br.read_i32()? as i64);
+    // Two flag bytes follow the stroke width: IsComment, then IsDesignator.
+    let is_comment = br.read_u8().is_ok_and(|b| b != 0);
+    let is_designator = br.read_u8().is_ok_and(|b| b != 0);
 
     // Check optional WideStrings index near the end of the body if present,
     // otherwise fall back to the inline Pascal string.
@@ -414,6 +417,8 @@ pub fn decode_text_record(
             stroke_width_nm,
             rotation_deg,
             is_mirrored,
+            is_comment,
+            is_designator,
             text,
             properties,
         },
@@ -451,6 +456,7 @@ pub fn decode_region(data: &[u8], stream: &str, shape_based: bool) -> Result<Alt
 
     let vcount = r.read_u32()? as usize;
     let mut outline = Vec::new();
+    let mut arcs = Vec::new();
     if shape_based {
         // ShapeBasedRegions6 stores 37-byte segments (kind: u8, x: i32, y: i32, cx: i32, cy: i32, radius: i32, sa: f64, ea: f64).
         let max_verts = r.remaining() / 37;
@@ -461,12 +467,24 @@ pub fn decode_region(data: &[u8], stream: &str, shape_based: bool) -> Result<Alt
             });
         }
         outline.reserve(vcount);
+        arcs.reserve(vcount);
         for _ in 0..vcount {
-            let _kind = r.read_u8()?;
+            let kind = r.read_u8()?;
             let x_nm = altium_units_to_nm(r.read_i32()? as i64);
             let y_nm = altium_units_to_nm(r.read_i32()? as i64);
-            let _rest = r.read_bytes(28)?;
+            let cx_nm = altium_units_to_nm(r.read_i32()? as i64);
+            let cy_nm = altium_units_to_nm(r.read_i32()? as i64);
+            let radius_nm = altium_units_to_nm(r.read_i32()? as i64);
+            let start_deg = r.read_f64()?;
+            let end_deg = r.read_f64()?;
             outline.push(RegionVertex { x_nm, y_nm });
+            arcs.push((kind == 1).then_some(RegionArc {
+                cx_nm,
+                cy_nm,
+                radius_nm,
+                start_deg,
+                end_deg,
+            }));
         }
     } else {
         let max_verts = r.remaining() / 16;
@@ -492,6 +510,7 @@ pub fn decode_region(data: &[u8], stream: &str, shape_based: bool) -> Result<Alt
         is_board_cutout,
         is_keepout,
         outline,
+        arcs,
         properties,
     })
 }

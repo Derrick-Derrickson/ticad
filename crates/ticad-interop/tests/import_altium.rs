@@ -641,3 +641,112 @@ fn altium_binary_and_ascii_pad_approximations_match() {
         }
     }
 }
+
+/// Pins the importer fixes found by loading ticad's Altium export in Altium Designer.
+#[test]
+fn altium_import_reads_what_altium_loads() {
+    use ticad_interop::import::altium::read_pcbdoc_bytes;
+    use ticad_model::board::ZoneConnection;
+    let opts = ImportOptions::default();
+
+    // ASCII rules come from the DXPRule records (what Altium loads), so binary and ASCII
+    // imports translate to the same rules.
+    for board in ["issue13750", "issue24847"] {
+        let dir = corpus_dir().join(board);
+        let (bin, _) = with_temp_copy(&dir.join(format!("{board}.PcbDoc")), |p| {
+            AltiumImporter.import(p, &opts).unwrap()
+        });
+        let (asc, _) = with_temp_copy(&dir.join(format!("{board}.altium-ascii.PcbDoc")), |p| {
+            AltiumImporter.import(p, &opts).unwrap()
+        });
+        assert_eq!(bin.custom_rules, asc.custom_rules, "{board} custom rules, binary vs ASCII");
+        assert_eq!(bin.rules, asc.rules, "{board} board rules, binary vs ASCII");
+    }
+
+    // issue13750's "Master" component class lists only BOM1, which is not on the board.
+    // ticad keeps component classes on footprints, so the class is lost; it must be reported.
+    let src13750 = corpus_dir().join("issue13750/issue13750.altium-ascii.PcbDoc");
+    let (_, rep) = with_temp_copy(&src13750, |p| AltiumImporter.import(p, &opts).unwrap());
+    assert!(
+        rep.losses.entries().iter().any(|l| l.item == "class:1:Master" && l.kind.is_dropped()),
+        "class without on-board members must be reported: {:?}",
+        rep.losses
+    );
+
+    let dir = corpus_dir().join("edp_adapter");
+    let src = dir.join("edp_adapter.altium-ascii.PcbDoc");
+    let doc = with_temp_copy(&src, |p| read_pcbdoc_bytes(&std::fs::read(p).unwrap()).unwrap());
+    let (board, report) = with_temp_copy(&src, |p| AltiumImporter.import(p, &opts).unwrap());
+
+    // A footprint's value is its COMMENT=True text, which Altium keeps as the comment.
+    let mut designators = BTreeMap::new();
+    let mut comments = BTreeMap::new();
+    for t in &doc.texts {
+        let Some(c) = t.common.component_index else { continue };
+        if t.is_designator {
+            designators.insert(c, t.text.clone());
+        }
+        if t.is_comment {
+            comments.insert(c, t.text.clone());
+        }
+    }
+    assert!(!comments.is_empty());
+    for (c, comment) in &comments {
+        let reference = &designators[c];
+        let fp = board
+            .footprints
+            .iter()
+            .find(|f| &f.reference == reference)
+            .unwrap_or_else(|| panic!("footprint {reference}"));
+        assert_eq!(&fp.value, comment, "{reference} value is its comment text");
+    }
+
+    // REMOVEDEAD=TRUE removes every island (ticad island_removal 0).
+    let mut checked = 0;
+    for poly in &doc.polygons {
+        let Some(name) = poly.get("NAME") else { continue };
+        let Some(zone) = board.zones.iter().find(|z| z.name == name) else { continue };
+        let by_area = poly.get("REMOVEISLANDSBYAREA").is_some_and(|v| v.eq_ignore_ascii_case("TRUE"));
+        let dead = poly.get("REMOVEDEAD").is_some_and(|v| v.eq_ignore_ascii_case("TRUE"));
+        let want = if by_area { 2 } else if dead { 0 } else { 1 };
+        assert_eq!(zone.island_removal, want, "{name} island removal");
+        checked += 1;
+    }
+    assert!(checked > 0, "no edp_adapter polygon matched a zone");
+
+    // The board-wide PolygonConnect rule sets the zone defaults.
+    let pc = doc
+        .rules
+        .iter()
+        .find(|r| {
+            r.get("RULEKIND") == Some("PolygonConnect")
+                && r.get("SCOPE1EXPRESSION") == Some("All")
+                && r.get("SCOPE2EXPRESSION") == Some("All")
+        })
+        .expect("edp_adapter board-wide PolygonConnect rule");
+    let mil = |v: &str| (v.trim_end_matches("mil").parse::<f64>().unwrap() * 25_400.0).round() as i64;
+    assert_eq!(board.zone_defaults.thermal_gap, mil(pc.get("AIRGAPWIDTH").unwrap()));
+    assert_eq!(
+        board.zone_defaults.thermal_bridge_width,
+        mil(pc.get("RELIEFCONDUCTORWIDTH").unwrap())
+    );
+    let want_conn = match pc.get("CONNECTSTYLE") {
+        Some("Direct") => ZoneConnection::Full,
+        Some("NoConnect") => ZoneConnection::None,
+        _ => ZoneConnection::Thermal,
+    };
+    assert_eq!(board.zone_defaults.pad_connection, want_conn);
+
+    // 3D bodies keep only a height, and the import says so.
+    assert!(
+        report.losses.entries().iter().any(|l| l.item.starts_with("body:") && !l.kind.is_dropped()),
+        "3D bodies must be reported as approximated"
+    );
+
+    // Internal planes become signal copper, and the import says so.
+    assert!(
+        report.losses.entries().iter().any(|l| l.reason.contains("internal plane imported as signal copper")),
+        "internal planes must be reported: {:?}",
+        report.losses
+    );
+}

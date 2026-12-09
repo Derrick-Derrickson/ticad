@@ -6,7 +6,7 @@ use std::sync::Arc;
 use ticad_interop::export::altium::writer::compute_workspace_offset;
 use ticad_interop::export::altium::{write_pcbdoc_ascii, AltiumExporter};
 use ticad_interop::export::{ExportOptions, Exporter, ExporterRegistry};
-use ticad_interop::import::altium::{read_pcbdoc_bytes, AltiumImporter};
+use ticad_interop::import::altium::{read_pcbdoc_bytes, AltiumImporter, ALTIUM_REGION_ZONE_PREFIX};
 use ticad_interop::import::{ImportOptions, Importer};
 use ticad_model::annot::{HAlign, TextItem, TextStyle, VAlign};
 use ticad_model::footprint::{Field, FieldStyle};
@@ -44,6 +44,20 @@ impl Drop for TempFile {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
     }
+}
+
+/// True for the BoardRegion record (Altium's layer-stack region), which every export writes.
+fn is_board_region(r: &ticad_interop::import::altium::records::AltiumRegion) -> bool {
+    r.properties
+        .iter()
+        .any(|(k, v)| k == "OBJECTKIND" && v.eq_ignore_ascii_case("BoardRegion"))
+}
+
+/// The drawn regions of a document: everything except the BoardRegion record.
+fn drawn_regions(
+    doc: &ticad_interop::import::altium::records::AltiumBoardDoc,
+) -> Vec<&ticad_interop::import::altium::records::AltiumRegion> {
+    doc.regions.iter().filter(|r| !is_board_region(r)).collect()
 }
 
 fn parse_check_json(path: &Path) -> HashMap<String, String> {
@@ -138,6 +152,130 @@ fn req_lib_190_altium_ascii_export_counts() {
             doc.texts.len(),
             expected_texts,
             "{name} texts vs altium-check-ascii.json"
+        );
+        assert_eq!(
+            doc.fills.len(),
+            json_count(&check, "count.fills"),
+            "{name} fills vs altium-check-ascii.json"
+        );
+
+        // The rest is compared with the Altium file itself.
+        let reference = read_pcbdoc_bytes(&std::fs::read(copy.path()).unwrap()).unwrap();
+
+        // Polygons: Altium's count leaves out split-plane polygons, which ticad has no plane
+        // model for and writes as ordinary polygons on signal layers.
+        let split_planes = reference
+            .polygons
+            .iter()
+            .filter(|p| p.get("POLYGONTYPE").is_some_and(|t| t.eq_ignore_ascii_case("Split Plane")))
+            .count();
+        assert_eq!(
+            doc.polygons.len(),
+            json_count(&check, "count.polygons") + split_planes,
+            "{name} polygons vs altium-check-ascii.json (+{split_planes} split planes)"
+        );
+
+        // Regions not owned by a polygon pour (free and component regions, keepouts,
+        // cutouts) go back one for one; poured regions depend on ticad's own fill.
+        let unpoured = |d: &ticad_interop::import::altium::AltiumBoardDoc| {
+            drawn_regions(d)
+                .iter()
+                .filter(|r| r.common.polygon_index.is_none())
+                .count()
+        };
+        assert_eq!(unpoured(&doc), unpoured(&reference), "{name} unpoured regions");
+
+        // Board outline: the Board record vertices come back exactly, origin included.
+        let outline = |d: &ticad_interop::import::altium::AltiumBoardDoc| -> Vec<(i64, i64)> {
+            let props = &d.board[0].properties;
+            let get = |k: String| props.iter().find(|(pk, _)| *pk == k).map(|(_, v)| v.clone());
+            let mil = |v: String| -> i64 {
+                let f: f64 = v.trim().trim_end_matches("mil").parse().unwrap();
+                (f * 25_400.0).round() as i64
+            };
+            (0..)
+                .map_while(|i| Some((get(format!("VX{i}"))?, get(format!("VY{i}"))?)))
+                .map(|(x, y)| (mil(x), mil(y)))
+                .collect()
+        };
+        let (got, want) = (outline(&doc), outline(&reference));
+        assert_eq!(got.len(), want.len(), "{name} outline vertex count");
+        for (g, w) in got.iter().zip(&want) {
+            assert!(
+                (g.0 - w.0).abs() <= 3 && (g.1 - w.1).abs() <= 3,
+                "{name} outline vertex {g:?} vs Altium {w:?}"
+            );
+        }
+        for key in ["ORIGINX", "ORIGINY"] {
+            let val = |d: &ticad_interop::import::altium::AltiumBoardDoc| {
+                d.board[0].properties.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
+            };
+            assert_eq!(val(&doc), val(&reference), "{name} {key}");
+        }
+
+        // Layer stack: the V9 stack names the same copper layers as Altium's (internal
+        // planes aside, which ticad writes as signal layers).
+        let copper_layers = |d: &ticad_interop::import::altium::AltiumBoardDoc| -> Vec<String> {
+            let props = &d.board[0].properties;
+            (0..)
+                .map_while(|i| {
+                    let name = props
+                        .iter()
+                        .find(|(k, _)| *k == format!("V9_STACK_LAYER{i}_NAME"))?
+                        .1
+                        .clone();
+                    let id = props
+                        .iter()
+                        .find(|(k, _)| *k == format!("V9_STACK_LAYER{i}_LAYERID"))
+                        .map(|(_, v)| v.parse::<u32>().unwrap_or(0))
+                        .unwrap_or(0);
+                    Some((name, id))
+                })
+                // Altium V9 layer ids 0x0100_0001..=0x0101_FFFF are signal and plane layers.
+                .filter(|(_, id)| (0x0100_0001..=0x0101_FFFF).contains(id))
+                .map(|(n, _)| n)
+                .collect()
+        };
+        assert_eq!(
+            copper_layers(&doc).len(),
+            json_count(&check, "layerstack.count"),
+            "{name} copper layer count"
+        );
+        if !check.get("layerstack.layers").is_some_and(|l| l.contains("Plane")) {
+            assert_eq!(
+                copper_layers(&doc).join(";"),
+                check["layerstack.layers"],
+                "{name} copper layer names"
+            );
+        }
+
+        // Primitives stay on their Altium layers; mechanical layers keep their numbers.
+        // Internal planes come back as MID layers (no negative-plane model in ticad).
+        let layers = |d: &ticad_interop::import::altium::AltiumBoardDoc| -> std::collections::BTreeSet<String> {
+            d.tracks
+                .iter()
+                .map(|t| &t.common.layer)
+                .chain(d.arcs.iter().map(|a| &a.common.layer))
+                .chain(d.texts.iter().map(|t| &t.common.layer))
+                .chain(d.fills.iter().map(|f| &f.common.layer))
+                .filter(|l| !l.contains("PLANE") && !l.starts_with("MID"))
+                .cloned()
+                .collect()
+        };
+        assert_eq!(layers(&doc), layers(&reference), "{name} primitive layers");
+
+        // Rules: the same names as in the Altium file, except UnpouredPolygon, which Altium
+        // adds to every design on load.
+        let names = |d: &ticad_interop::import::altium::AltiumBoardDoc| -> std::collections::BTreeSet<String> {
+            d.rules.iter().filter_map(|r| r.get("NAME")).map(str::to_owned).collect()
+        };
+        let (ours, theirs) = (names(&doc), names(&reference));
+        let extra: Vec<_> = ours.difference(&theirs).collect();
+        let missing: Vec<_> = theirs.difference(&ours).filter(|n| *n != "UnpouredPolygon").collect();
+        assert!(extra.is_empty() && missing.is_empty(), "{name} rules: extra {extra:?}, missing {missing:?}");
+        assert!(
+            !bytes.windows(13).any(|w| w == b"|RECORD=Rule|"),
+            "{name}: rules must be written as DXPRule records, which Altium loads"
         );
     }
 
@@ -799,26 +937,49 @@ fn altium_ascii_export_matches_altium_format() {
     let sample_bytes = std::fs::read(sample_copy.path()).expect("read sample bytes");
     let sample_doc = read_pcbdoc_bytes(&sample_bytes).expect("parse sample with T4.082 reader");
 
-    // 2. Export our native board and verify CR-only line endings.
+    // 2. Export our native board and verify Altium's record framing: every record ends with
+    // CRLF, except that the parts of the Board record are separated by a bare CR (as in
+    // Altium's own sample).
     let board = native_board_for_format_and_geometry();
     let offset = compute_workspace_offset(&board);
     assert!(offset.1 > 0, "native Y-down board must be shifted into positive Y");
 
     let (bytes, report) = write_pcbdoc_ascii(&board, &ExportOptions::default()).unwrap();
-    assert!(bytes.contains(&b'\r'), "expected CR in Altium ASCII output");
-    assert!(!bytes.contains(&b'\n'), "Altium ASCII output must be CR-only (no LF)");
+    assert!(bytes.ends_with(b"\r\n"), "Altium ASCII output must end with CRLF");
+    let bare_lf = bytes
+        .iter()
+        .enumerate()
+        .filter(|&(i, &b)| b == b'\n' && (i == 0 || bytes[i - 1] != b'\r'))
+        .count();
+    assert_eq!(bare_lf, 0, "every LF must be part of a CRLF");
+    let crlf = bytes.windows(2).filter(|w| w == b"\r\n").count();
+    let bare_cr = bytes.iter().filter(|&&b| b == b'\r').count() - crlf;
+    let sample_crlf = sample_bytes.windows(2).filter(|w| w == b"\r\n").count();
+    let sample_bare_cr = sample_bytes.iter().filter(|&&b| b == b'\r').count() - sample_crlf;
+    assert!(sample_bare_cr > 0, "Altium's sample separates Board parts with bare CR");
+    assert!(bare_cr > 0, "Board parts must be separated by bare CR like Altium's sample");
 
     let raw_records: Vec<&[u8]> = bytes
         .split(|&b| b == b'\r')
+        .map(|s| s.strip_prefix(b"\n").unwrap_or(s))
         .filter(|s| !s.is_empty())
         .collect();
     assert!(!raw_records.is_empty());
     for rec in &raw_records {
         assert!(rec.starts_with(b"|RECORD="), "bad record line");
     }
+    // Bare CRs only ever precede a Board continuation part.
+    for (i, w) in bytes.windows(2).enumerate() {
+        if w[0] == b'\r' && w[1] != b'\n' {
+            assert!(
+                bytes[i + 1..].starts_with(b"|RECORD=Board|"),
+                "bare CR must only separate Board parts"
+            );
+        }
+    }
 
     // 3. Parse exported bytes with T4.082 reader and compare every record kind against sample.
-    let doc = read_pcbdoc_bytes(&bytes).expect("read back exported CR-only bytes");
+    let doc = read_pcbdoc_bytes(&bytes).expect("read back exported bytes");
 
     // Like Altium, the Board record is written over several `|RECORD=Board|` lines (outline,
     // V9 stack, legacy layers); the reader joins them into one logical record.
@@ -892,8 +1053,16 @@ fn altium_ascii_export_matches_altium_format() {
             .any(|(k, v)| k.starts_with("KIND") && k != "KIND" && v == "1"),
         "expected KIND=1 arc vertex in Board outline"
     );
-    assert_eq!(doc.regions.len(), 1, "expected 1 board cutout Region");
-    assert!(doc.regions[0].is_board_cutout);
+    let board_regions: Vec<_> = doc.regions.iter().filter(|r| is_board_region(r)).collect();
+    assert_eq!(board_regions.len(), 1, "expected exactly one BoardRegion record");
+    assert!(board_regions[0].outline.is_empty(), "BoardRegion has no vertices");
+    assert!(board_regions[0]
+        .properties
+        .iter()
+        .any(|(k, v)| k == "LAYERSTACKID" && !v.is_empty()));
+    let regions = drawn_regions(&doc);
+    assert_eq!(regions.len(), 1, "expected 1 board cutout Region");
+    assert!(regions[0].is_board_cutout);
     assert!(
         report.losses.iter().any(|l| l.item.contains("edge_stray")),
         "unclosed Edge.Cuts segment must be reported in report.losses"
@@ -1060,10 +1229,11 @@ fn altium_export_arc_cutout_is_simple() {
 
     let (bytes, _) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
     let doc = read_pcbdoc_bytes(&bytes).unwrap();
-    assert_eq!(doc.regions.len(), 1);
-    assert!(doc.regions[0].is_board_cutout);
+    let regions = drawn_regions(&doc);
+    assert_eq!(regions.len(), 1);
+    assert!(regions[0].is_board_cutout);
 
-    let pts: Vec<(i64, i64)> = doc.regions[0]
+    let pts: Vec<(i64, i64)> = regions[0]
         .outline
         .iter()
         .map(|v| (v.x_nm, v.y_nm))
@@ -1311,13 +1481,13 @@ fn req_lib_190_altium_export_polygons_rules_and_classes() {
     assert!(poly.get("NET").is_some(), "polygon should reference GND net");
 
     // Regions: 1 poured polygon fill + 1 keepout + 1 board cutout.
-    let poured: Vec<_> = doc
-        .regions
+    let regions = drawn_regions(&doc);
+    let poured: Vec<_> = regions
         .iter()
         .filter(|r| !r.is_board_cutout && !r.is_keepout && r.common.polygon_index == Some(0))
         .collect();
-    let keepouts: Vec<_> = doc.regions.iter().filter(|r| r.is_keepout).collect();
-    let cutouts: Vec<_> = doc.regions.iter().filter(|r| r.is_board_cutout).collect();
+    let keepouts: Vec<_> = regions.iter().filter(|r| r.is_keepout).collect();
+    let cutouts: Vec<_> = regions.iter().filter(|r| r.is_board_cutout).collect();
     assert_eq!(poured.len(), 1, "expected 1 poured region linked to polygon 0");
     assert_eq!(keepouts.len(), 1, "expected 1 keepout region");
     assert_eq!(cutouts.len(), 1, "expected 1 board cutout region");
@@ -1402,10 +1572,68 @@ fn req_lib_190_altium_export_polygons_rules_and_classes() {
         .unwrap();
     let (edp_bytes, _) = write_pcbdoc_ascii(&edp_board, &ExportOptions::default()).unwrap();
     let edp_doc = read_pcbdoc_bytes(&edp_bytes).unwrap();
+    // Zones imported from Altium copper Regions and Fills are static copper, not pours: they
+    // go back as Region and Fill records. Every other copper zone is a Polygon.
+    let is_static = |z: &ticad_model::board::Zone| {
+        edp_board
+            .vars
+            .user
+            .contains_key(&format!("{ALTIUM_REGION_ZONE_PREFIX}{}", z.uuid))
+    };
     assert_eq!(
         edp_doc.polygons.len(),
-        edp_board.zones.iter().filter(|z| z.keepout.is_none()).count(),
-        "every copper zone in edp_adapter must export as a Polygon"
+        edp_board
+            .zones
+            .iter()
+            .filter(|z| z.keepout.is_none() && !is_static(z))
+            .count(),
+        "every poured copper zone in edp_adapter must export as a Polygon"
+    );
+    let edp_ref = read_pcbdoc_bytes(&std::fs::read(edp_copy.path()).unwrap()).unwrap();
+    assert_eq!(
+        edp_doc.fills.len(),
+        edp_ref.fills.len(),
+        "Altium Fills must go back as Fill records"
+    );
+    // Each Altium Fill comes back with the same shape: same corners after rotation about
+    // its centre, on the same layer and component. Internal planes are imported as signal
+    // copper (ticad has no negative-plane model), so their fills come back on a MID layer.
+    let corners = |f: &ticad_interop::import::altium::AltiumFill| -> Vec<(i64, i64)> {
+        let (cx, cy) = ((f.x1_nm + f.x2_nm) as f64 / 2.0, (f.y1_nm + f.y2_nm) as f64 / 2.0);
+        let (s, c) = f.rotation_deg.to_radians().sin_cos();
+        let mut pts: Vec<(i64, i64)> = [(f.x1_nm, f.y1_nm), (f.x2_nm, f.y1_nm), (f.x2_nm, f.y2_nm), (f.x1_nm, f.y2_nm)]
+            .iter()
+            .map(|&(x, y)| {
+                let (dx, dy) = (x as f64 - cx, y as f64 - cy);
+                ((cx + dx * c - dy * s).round() as i64, (cy + dx * s + dy * c).round() as i64)
+            })
+            .collect();
+        pts.sort_unstable();
+        pts
+    };
+    for (i, want) in edp_ref.fills.iter().enumerate() {
+        let want_pts = corners(want);
+        let found = edp_doc.fills.iter().any(|got| {
+            (got.common.layer == want.common.layer
+                || (want.common.layer.contains("PLANE") && got.common.layer.starts_with("MID")))
+                && got.common.component_index.is_some() == want.common.component_index.is_some()
+                && corners(got)
+                    .iter()
+                    .zip(&want_pts)
+                    .all(|(g, w)| (g.0 - w.0).abs() <= 20 && (g.1 - w.1).abs() <= 20)
+        });
+        assert!(found, "edp_adapter fill[{i}] ({want_pts:?}) not written back");
+    }
+    assert_eq!(
+        drawn_regions(&edp_doc)
+            .iter()
+            .filter(|r| r.common.polygon_index.is_none() && !r.is_keepout && !r.is_board_cutout)
+            .count(),
+        drawn_regions(&edp_ref)
+            .iter()
+            .filter(|r| r.common.polygon_index.is_none() && !r.is_keepout && !r.is_board_cutout)
+            .count(),
+        "free Altium Regions must go back as Region records"
     );
 
     // Every exported rule in edp_adapter round-trip must have a unique NAME
@@ -1693,4 +1921,97 @@ fn altium_export_without_identities_uses_stable_ids() {
         .get("UNIQUEID")
         .expect("native component should get a generated UNIQUEID");
     assert_ne!(uid1.as_str(), uid3);
+}
+
+/// Filled graphics go out as the Altium primitive that keeps their shape: a rotated
+/// rectangle as a Fill with ROTATION, a circle as a Region of four arc edges, any other
+/// polygon as a Region. Via size and hole rules with one scope merge into one RoutingVias.
+#[test]
+fn altium_export_filled_shapes_and_merged_rules() {
+    let mut b = Board::default();
+    let filled = |geom: GraphicGeom, uuid: &str| Graphic {
+        geom,
+        layer: LayerId::F_SILKS,
+        width: 0,
+        filled: true,
+        net: NetId(0),
+        uuid: uuid.to_owned(),
+    };
+    // A 4 mm x 2 mm rectangle rotated 30 degrees about (10, 10) mm.
+    let (s, c) = 30f64.to_radians().sin_cos();
+    let rot = |x: f64, y: f64| {
+        // Board Y is down; Altium rotation is counter-clockwise with Y up.
+        Point::new(
+            (10e6 + x * c + y * s).round() as i64,
+            (10e6 - x * s + y * c).round() as i64,
+        )
+    };
+    let rect: Vec<Point> = [(-2e6, -1e6), (2e6, -1e6), (2e6, 1e6), (-2e6, 1e6)]
+        .iter()
+        .map(|&(x, y)| rot(x, y))
+        .collect();
+    b.graphics.push(filled(GraphicGeom::Poly(rect), "rot_rect"));
+    b.graphics.push(filled(
+        GraphicGeom::Simple(Shape::Circle { center: Point::new(20_000_000, 10_000_000), radius: 1_500_000 }),
+        "disc",
+    ));
+    b.graphics.push(filled(
+        GraphicGeom::Poly(vec![
+            Point::new(30_000_000, 10_000_000),
+            Point::new(33_000_000, 10_000_000),
+            Point::new(31_000_000, 12_000_000),
+        ]),
+        "tri",
+    ));
+    b.custom_rules = r#"
+(version 1)
+(rule "PowerVias"
+  (condition "A.NetClass == 'Power'")
+  (constraint via_diameter (min 0.6mm) (opt 0.8mm) (max 1.0mm))
+  (constraint hole_size (min 0.3mm) (opt 0.4mm) (max 0.5mm)))
+"#
+    .to_owned();
+
+    let (bytes, _) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+    let doc = read_pcbdoc_bytes(&bytes).unwrap();
+
+    // Rotated rectangle: one Fill, 4 mm x 2 mm unrotated, ROTATION 30 (or the equivalent 210).
+    assert_eq!(doc.fills.len(), 1, "rotated rectangle must be one Fill");
+    let f = &doc.fills[0];
+    let (w, h) = ((f.x2_nm - f.x1_nm).abs(), (f.y2_nm - f.y1_nm).abs());
+    let rot = f.rotation_deg.rem_euclid(180.0);
+    assert!(
+        ((w - 4_000_000).abs() <= 10 && (h - 2_000_000).abs() <= 10 && (rot - 30.0).abs() < 1e-4)
+            || ((w - 2_000_000).abs() <= 10 && (h - 4_000_000).abs() <= 10 && (rot - 120.0).abs() < 1e-4),
+        "fill {w}x{h} rotated {}",
+        f.rotation_deg
+    );
+
+    // Circle: a Region of four quarter arcs on the circle.
+    let regions = drawn_regions(&doc);
+    assert_eq!(regions.len(), 2, "circle and triangle regions");
+    let disc = regions
+        .iter()
+        .find(|r| r.arcs.iter().any(Option::is_some))
+        .expect("circle region with arc edges");
+    assert_eq!(disc.outline.len(), 4);
+    assert!(disc.arcs.iter().all(|a| a.is_some_and(|a| a.radius_nm == 1_500_000)));
+    let sweep: f64 = disc
+        .arcs
+        .iter()
+        .flatten()
+        .map(|a| (a.end_deg - a.start_deg).rem_euclid(360.0))
+        .sum();
+    assert!((sweep - 360.0).abs() < 1e-6, "arcs must cover the circle, got {sweep}");
+    let tri = regions.iter().find(|r| r.arcs.iter().all(Option::is_none)).expect("triangle");
+    assert_eq!(tri.outline.len(), 3);
+
+    // Via diameter + hole size with one condition: a single RoutingVias rule.
+    let vias: Vec<_> = doc.rules.iter().filter(|r| r.get("NAME") == Some("PowerVias")).collect();
+    assert_eq!(vias.len(), 1, "one merged rule");
+    assert_eq!(vias[0].get("RULEKIND"), Some("RoutingVias"));
+    assert_eq!(vias[0].get("SCOPE1EXPRESSION"), Some("InNetClass('Power')"));
+    for key in ["MINWIDTH", "WIDTH", "MAXWIDTH", "MINHOLEWIDTH", "HOLEWIDTH", "MAXHOLEWIDTH"] {
+        assert!(vias[0].get(key).is_some(), "RoutingVias {key}");
+    }
 }

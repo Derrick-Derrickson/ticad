@@ -255,118 +255,23 @@ const COMPONENT_EXCLUDED_KEYS: &[&str] = &[
     "UNIQUEID",
 ];
 
-/// Returns true if `key` (already uppercased) is a Rules6 property that Altium
-/// adds, drops, or rewrites when converting binary rules to ASCII format.
+/// Returns true if `key` (already uppercased) is a Rules6 property that differs between a
+/// binary rule and the DXPRule record Altium writes for it in ASCII. The ASCII reader takes
+/// rules from the DXPRule records, which carry the same scope queries and values as the
+/// binary; only save bookkeeping and a few keys Altium 20 adds or drops on save differ.
 fn is_rule_excluded_key(key: &str) -> bool {
-    const EXACT: &[&str] = &[
-        "AIRGAPWIDTH",
-        "ALLOWSIDEBOTTOM",
-        "ALLOWSIDETOP",
-        "ALLOWSTACKEDMICROVIAS",
-        "AMPLITUDE",
-        "BGADIR",
-        "BGAVIAMODE",
-        "CHECKDIFFPAIRVSDIFFPAIR",
-        "CHECKNETSINDIFFPAIR",
-        "CHECKOTHERS",
-        "CHECKXSIGNALS",
-        "CLEARANCETOEXPOSEDCOPPER",
-        "COMMENT",
-        "COMMENTLENGTH",
-        "DEFINEDBYLOGICALDOCUMENT",
-        "ENABLED",
-        "FANOUTDIRECTION",
-        "FANOUTSTYLE",
-        "FAVIMP",
-        "FORMATCOPY",
-        "GAP",
-        "GENERICCLEARANCE",
-        "GRIDTOLERANCE",
-        "IGNOREPADTOPADCLEARANCEINFOOTPRINT",
-        "INDEXFORSAVE",
-        "ISTENTINGTOP",
-        "KEEPOUT",
-        "LAYER",
-        "LOCKCOMPONENTS",
-        "MAXHEIGHT",
-        "MAXHOLESIZE",
-        "MAXIMP",
-        "MAXLIMIT",
-        "MAXSIZE",
-        "MAXUNCOUPLEDLENGTH",
-        "MINHEIGHT",
-        "MINHOLESIZE",
-        "MINIMP",
-        "MINLIMIT",
-        "MINSILKSCREENTOMASKGAP",
-        "MINSIZE",
-        "MINSOLDERMASKWIDTH",
-        "MOSTFREQGAP",
-        "NETANTENNAETOLERANCE",
-        "OBJECTCLEARANCES",
-        "PREFEREDHOLESIZE",
-        "PREFEREDSIZE",
-        "PREFHEIGHT",
-        "PRIORITY",
-        "RECORD",
-        "ROUTINGPRIORITY",
-        "SCOPE1COUNT",
-        "SCOPE1EXPRESSION",
-        "SCOPE2COUNT",
-        "SCOPE2EXPRESSION",
-        "SHOWDISTANCES",
-        "SILKTOSILKCLEARANCE",
-        "STYLE",
-        "TESTPOINTGRID",
-        "TESTPOINTUNDERCOMPONENT",
-        "UNIONINDEX",
-        "UNIQUEID",
-        "USEGRID",
-        "VERTICALGAP",
-        "VIAGRID",
-    ];
-    if EXACT.contains(&key) {
-        return true;
-    }
-    // Binary rules store `SCOPE1EXPRESSION` / `SCOPE2EXPRESSION`; ASCII splits them into `SCOPE{1,2}_*`.
-    if key.starts_with("SCOPE1_") || key.starts_with("SCOPE2_") {
-        return true;
-    }
-    // Binary rules store `*_V5` and `*LAYER*_MINWIDTH/MAXWIDTH/PREFWIDTH/MINGAP/MAXGAP/PREFGAP`;
-    // ASCII stores bare layer names.
-    if key.ends_with("_V5")
-        || key.ends_with("_MINWIDTH")
-        || key.ends_with("_MAXWIDTH")
-        || key.ends_with("_PREFWIDTH")
-        || key.ends_with("_MINGAP")
-        || key.ends_with("_MAXGAP")
-        || key.ends_with("_PREFGAP")
-        || matches!(key, "TOP LAYER" | "BOTTOM LAYER")
-        || key.starts_with("MID LAYER ")
-    {
-        return true;
-    }
-    // Binary rules store `VIATEMPLATEGUID#*` / `VIATEMPLATENAME#*`.
-    if key.starts_with("VIATEMPLATEGUID#") || key.starts_with("VIATEMPLATENAME#") {
-        return true;
-    }
-    // Binary RoomDefinition rules store polygon vertices (`VX0`, `VY0`, `CX0`, `CY0`, `R0`, `SA0`, `EA0`, `KIND0`, ...);
-    // ASCII stores bounding box (`REGION_X1`, `REGION_X2`, `REGION_Y1`, `REGION_Y2`).
-    if matches!(
+    matches!(
         key,
-        "REGION_X1" | "REGION_X2" | "REGION_Y1" | "REGION_Y2"
-    ) {
-        return true;
-    }
-    for prefix in ["CX", "CY", "EA", "KIND", "R", "SA", "VX", "VY"] {
-        if let Some(rest) = key.strip_prefix(prefix)
-            && !rest.is_empty()
-            && rest.bytes().all(|b| b.is_ascii_digit())
-        {
-            return true;
-        }
-    }
-    false
+        // Save bookkeeping.
+        "RECORD" | "INDEXFORSAVE"
+        // Binary stores LAYER=UNKNOWN for rules; the DXPRule says TOP.
+        | "LAYER"
+        // Binary-only flags that the ASCII save drops.
+        | "KEEPOUT" | "ISTENTINGTOP"
+        // Keys newer Altium versions add when saving older designs.
+        | "USEDELAYUNITS" | "GENERICCLEARANCE" | "IGNOREPADTOPADCLEARANCEINFOOTPRINT"
+        | "OBJECTCLEARANCES"
+    )
 }
 
 fn assert_record_props_equal(
@@ -564,6 +469,8 @@ fn altium_binary_and_ascii_forms_decode_alike() {
                 a.rotation_deg
             );
             assert_eq!(b.is_mirrored, a.is_mirrored, "{board} text[{i}] is_mirrored");
+            assert_eq!(b.is_comment, a.is_comment, "{board} text[{i}] is_comment");
+            assert_eq!(b.is_designator, a.is_designator, "{board} text[{i}] is_designator");
         }
 
         // Regions (normalised: openrex binary has no BoardRegions stream so Altium adds 1 on save).
@@ -591,6 +498,31 @@ fn altium_binary_and_ascii_forms_decode_alike() {
                 assert_eq!(bin_r.kind, asc_r.kind, "{board} region[{i}] kind");
                 if !asc_r.outline.is_empty() {
                     assert_eq!(bin_r.outline, asc_r.outline, "{board} region[{i}] outline");
+                }
+                // Arc edges come from the shape-based copy of the same region.
+                if asc_r.arcs.iter().any(Option::is_some) {
+                    let shaped = bin_doc
+                        .shape_based_regions
+                        .iter()
+                        .find(|r| r.outline == asc_r.outline && r.common == asc_r.common)
+                        .unwrap_or_else(|| panic!("{board} region[{i}] has no shape-based copy"));
+                    assert_eq!(shaped.arcs.len(), asc_r.arcs.len(), "{board} region[{i}] arcs");
+                    for (j, (b, a)) in shaped.arcs.iter().zip(&asc_r.arcs).enumerate() {
+                        let (Some(b), Some(a)) = (b, a) else {
+                            assert_eq!(b.is_some(), a.is_some(), "{board} region[{i}] arc[{j}] kind");
+                            continue;
+                        };
+                        assert_eq!(
+                            (b.cx_nm, b.cy_nm, b.radius_nm),
+                            (a.cx_nm, a.cy_nm, a.radius_nm),
+                            "{board} region[{i}] arc[{j}] centre/radius"
+                        );
+                        assert!(
+                            angles_match_deg(b.start_deg, a.start_deg)
+                                && angles_match_deg(b.end_deg, a.end_deg),
+                            "{board} region[{i}] arc[{j}] angles"
+                        );
+                    }
                 }
             }
         }

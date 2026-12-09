@@ -7,7 +7,7 @@ use super::records::{
     get_prop, parse_ascii_coord_to_nm, parse_property_list, AltiumArc, AltiumBoardDoc,
     AltiumComponentBody, AltiumError, AltiumFileFormat, AltiumFill, AltiumPad,
     AltiumPropertyRecord, AltiumRegion, AltiumText, AltiumTrack, AltiumVia, PrimitiveCommon,
-    PropertyList, PropertyRecordKind, RegionVertex, UnknownRecord,
+    PropertyList, PropertyRecordKind, RegionArc, RegionVertex, UnknownRecord,
 };
 
 fn parse_flags(props: &PropertyList) -> u16 {
@@ -142,9 +142,36 @@ fn decode_ascii_outline(props: &PropertyList) -> Result<Vec<RegionVertex>, Altiu
     Ok(outline)
 }
 
+/// Arc edges of an ASCII Region outline (`KINDn=1` with `CXn`/`CYn`/`Rn`/`SAn`/`EAn`).
+fn decode_ascii_outline_arcs(
+    props: &PropertyList,
+    count: usize,
+) -> Result<Vec<Option<RegionArc>>, AltiumError> {
+    if get_prop(props, "KIND0").is_none() {
+        return Ok(Vec::new());
+    }
+    let mut arcs = Vec::with_capacity(count);
+    for i in 0..count {
+        let is_arc = get_prop(props, &format!("KIND{i}")).is_some_and(|k| k.trim() == "1");
+        arcs.push(if is_arc {
+            Some(RegionArc {
+                cx_nm: required_coord(props, &format!("CX{i}"))?,
+                cy_nm: required_coord(props, &format!("CY{i}"))?,
+                radius_nm: required_coord(props, &format!("R{i}"))?,
+                start_deg: angle(props, &format!("SA{i}")),
+                end_deg: angle(props, &format!("EA{i}")),
+            })
+        } else {
+            None
+        });
+    }
+    Ok(arcs)
+}
+
 /// Decode an ASCII Altium `.PcbDoc` byte slice into an [`AltiumBoardDoc`].
 pub fn decode_pcbdoc_ascii(data: &[u8]) -> Result<AltiumBoardDoc, AltiumError> {
     let mut doc = AltiumBoardDoc::new(AltiumFileFormat::Ascii);
+    let mut dxp_rules: Vec<AltiumPropertyRecord> = Vec::new();
     let text: String = data.iter().map(|&b| b as char).collect();
 
     for (line_idx, raw_line) in text.split(['\r', '\n']).enumerate() {
@@ -205,13 +232,14 @@ pub fn decode_pcbdoc_ascii(data: &[u8]) -> Result<AltiumBoardDoc, AltiumError> {
                 kind: PropertyRecordKind::Embedded,
                 properties: props,
             }),
-            "DXPRule" => {
-                // Altium ASCII writes a parallel DXPRule alongside each Rule.
-                doc.other_property_records.push(AltiumPropertyRecord {
-                    kind: PropertyRecordKind::Options,
-                    properties: props,
-                });
-            }
+            // Altium ASCII writes each rule twice: a DXPRule with the real scope queries,
+            // and a legacy Protel 99 `Rule` whose scopes are reduced to SCOPEn_m_KIND lists
+            // (and which is disabled when a query cannot be expressed that way). Altium loads
+            // the DXPRule, so it is the rule; see the swap after the loop.
+            "DXPRule" => dxp_rules.push(AltiumPropertyRecord {
+                kind: PropertyRecordKind::Rule,
+                properties: props,
+            }),
             "EngineeringChangeOrderOptions"
             | "OutputOptions"
             | "PrinterOptions"
@@ -311,11 +339,16 @@ pub fn decode_pcbdoc_ascii(data: &[u8]) -> Result<AltiumBoardDoc, AltiumError> {
                 rotation_deg: angle(&props, "ROTATION"),
                 is_mirrored: get_prop(&props, "MIRROR")
                     .is_some_and(|s| s.eq_ignore_ascii_case("TRUE")),
+                is_comment: get_prop(&props, "COMMENT")
+                    .is_some_and(|s| s.eq_ignore_ascii_case("TRUE")),
+                is_designator: get_prop(&props, "DESIGNATOR")
+                    .is_some_and(|s| s.eq_ignore_ascii_case("TRUE")),
                 text: get_prop(&props, "TEXT").unwrap_or("").to_owned(),
                 properties: props,
             }),
             "Region" => {
                 let outline = decode_ascii_outline(&props)?;
+                let arcs = decode_ascii_outline_arcs(&props, outline.len())?;
                 doc.regions.push(AltiumRegion {
                     common: parse_common(&props),
                     name: get_prop(&props, "NAME").unwrap_or("").to_owned(),
@@ -330,6 +363,7 @@ pub fn decode_pcbdoc_ascii(data: &[u8]) -> Result<AltiumBoardDoc, AltiumError> {
                     is_keepout: get_prop(&props, "KEEPOUT")
                         .is_some_and(|s| s.eq_ignore_ascii_case("TRUE")),
                     outline,
+                    arcs,
                     properties: props,
                 });
             }
@@ -357,6 +391,12 @@ pub fn decode_pcbdoc_ascii(data: &[u8]) -> Result<AltiumBoardDoc, AltiumError> {
         }
     }
 
+    // DXPRule records are the rules Altium loads; the legacy `Rule` copies are kept only
+    // when a file has no DXPRule at all.
+    if !dxp_rules.is_empty() {
+        let legacy = std::mem::replace(&mut doc.rules, dxp_rules);
+        doc.other_property_records.extend(legacy);
+    }
     Ok(doc)
 }
 

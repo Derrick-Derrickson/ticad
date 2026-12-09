@@ -4,6 +4,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 
+use super::{
+    ALTIUM_BOARD_RULE_PREFIX, ALTIUM_FILL_ZONE_MARK, ALTIUM_LAYER_PREFIX, ALTIUM_REGION_GRAPHIC_PREFIX,
+    ALTIUM_REGION_ZONE_PREFIX,
+};
+
 use ticad_model::annot::{DimKind, Dimension, HAlign, TextItem, TextStyle, VAlign};
 use ticad_model::footprint::{Field, Footprint, Height, Heights};
 use ticad_model::pad::{MaskPaste, Pad};
@@ -19,7 +24,7 @@ use ticad_rules::scope::Expr;
 use super::records::{
     get_prop, layer_id_to_name, parse_ascii_coord_to_nm, AltiumArc, AltiumBoardDoc, AltiumFill,
     AltiumPad, AltiumPropertyRecord, AltiumRegion, AltiumText, AltiumTrack, AltiumVia,
-    PropertyList, RegionVertex,
+    PropertyList,
 };
 use super::{read_pcbdoc_bytes, CFB_MAGIC};
 use crate::import::layermap::{auto_map, ForeignLayer, LayerFunction, LayerMap};
@@ -144,6 +149,13 @@ pub fn build_board(
         if let Some(title) = brd.get("TITLE").filter(|s| !s.is_empty()) {
             board.vars.title = title.to_owned();
         }
+        // Altium's board origin (the user origin all coordinates are shown relative to) maps to
+        // the auxiliary origin, which the Altium writer saves back as `ORIGINX`/`ORIGINY`.
+        if let (Some(ox), Some(oy)) = (brd.get("ORIGINX"), brd.get("ORIGINY"))
+            && let (Ok(ox), Ok(oy)) = (parse_ascii_coord_to_nm(ox), parse_ascii_coord_to_nm(oy))
+        {
+            board.origins.aux = to_board_pt(ox, oy);
+        }
     }
 
     // 3. Populate nets (index 0 is always "").
@@ -197,11 +209,51 @@ pub fn build_board(
     import_rules(doc, &mut board, &mut report, source);
 
     // 6. Components -> Footprints (with hidden altium:UNIQUEID and altium:SOURCE* fields).
+    // Altium keeps a component's comment in its COMMENT=True text, not on the
+    // Component record, so look it up to fill in the footprint value.
+    let mut comment_texts: HashMap<usize, &str> = HashMap::new();
+    for txt in doc.texts.iter().filter(|t| t.is_comment) {
+        if let Some(ci) = txt.common.component_index
+            && ci >= 0
+        {
+            comment_texts.entry(ci as usize).or_insert(txt.text.as_str());
+        }
+    }
     let mut footprints: Vec<Footprint> = Vec::with_capacity(doc.components.len());
     for (idx, comp) in doc.components.iter().enumerate() {
-        let fp = build_footprint(comp, idx, &layer_map, &comp_classes, &mut uuids);
+        let fp = build_footprint(
+            comp,
+            idx,
+            comment_texts.get(&idx).copied(),
+            &layer_map,
+            &comp_classes,
+            &mut uuids,
+        );
         footprints.push(fp);
         report.imported_objects += 1;
+    }
+    // ticad keeps component classes on footprints only, so a class with no member on the
+    // board (an empty class, or one listing schematic-only parts) cannot be kept.
+    let classes_on_board: BTreeSet<&str> = footprints
+        .iter()
+        .filter_map(|fp| comp_classes.get(&fp.reference))
+        .flatten()
+        .map(String::as_str)
+        .collect();
+    for cls in &doc.classes {
+        let name = cls.get("NAME").unwrap_or("").trim();
+        if cls.get("KIND").unwrap_or("0").trim() == "1"
+            && !cls.get("SUPERCLASS").is_some_and(|v| v.eq_ignore_ascii_case("TRUE"))
+            && !name.is_empty()
+            && !classes_on_board.contains(name)
+        {
+            report.drop_object(
+                format!("class:1:{name}"),
+                loc(source, &format!("class/{name}")),
+                "component class has no member on the board; ticad stores component classes \
+                 on footprints only",
+            );
+        }
     }
 
     // 7. Pads -> attach to owning Footprint (or synthetic free-pad footprint) in absolute board coords.
@@ -320,8 +372,15 @@ pub fn build_board(
         );
     }
 
-    // 13. Regions & ShapeBasedRegions (excluding BoardRegion).
-    for region in doc.regions.iter().chain(doc.shape_based_regions.iter()) {
+    // 13. Regions (excluding BoardRegion). A binary PcbDoc stores every region twice, in
+    // `Regions6` and again in `ShapeBasedRegions6`; import one copy, preferring the shape-based
+    // stream when it has records.
+    let regions = if doc.shape_based_regions.is_empty() {
+        &doc.regions
+    } else {
+        &doc.shape_based_regions
+    };
+    for region in regions {
         if get_prop(&region.properties, "OBJECTKIND")
             .is_some_and(|k| k.eq_ignore_ascii_case("BoardRegion"))
         {
@@ -373,6 +432,11 @@ pub fn build_board(
                 max: cur_max.max(h),
             });
         }
+        report.approx_object(
+            format!("body:{}", body.name),
+            loc(source, "component_bodies"),
+            "3D body imported as a footprint height only; its shape and model are not kept",
+        );
         report.imported_objects += 1;
     }
 
@@ -561,6 +625,29 @@ fn build_layers_and_stack(
     defined.insert(LayerId::EDGE_CUTS);
     for name in &seen_names {
         if let Some(id) = resolved.resolve(name) {
+            if name.starts_with("INTERNALPLANE") {
+                report.approx_object(
+                    format!("layer:{name}"),
+                    loc(source, &format!("layer/{name}")),
+                    format!(
+                        "internal plane imported as signal copper {}: the plane net and negative \
+                         plane primitives (split lines, voids) are not modelled",
+                        id.name()
+                    ),
+                );
+            }
+            // Remember where layers without a fixed ticad counterpart came from, so the
+            // writer puts them back (first source layer wins if several share one).
+            if (name.starts_with("MECHANICAL") && id.0 >= LayerId::RESCUE.0)
+                || name == "DRILLDRAWING"
+                || name == "DRILLGUIDE"
+            {
+                board
+                    .vars
+                    .user
+                    .entry(format!("{ALTIUM_LAYER_PREFIX}{}", id.name()))
+                    .or_insert_with(|| name.clone());
+            }
             defined.insert(id);
         } else if resolved.is_dropped(name) {
             report.drop_object(
@@ -603,6 +690,14 @@ fn build_layers_and_stack(
             || cname.starts_with("MID")
             || cname.starts_with("INTERNALPLANE")
         {
+            // Keep the Altium copper layer name ("Top", "Signal Layer 1") as the user name,
+            // so the layer can be told apart and an Altium export writes the same name back.
+            if let Some(id) = resolved.resolve(cname)
+                && !entry.name.trim().is_empty()
+                && let Some(def) = board.layers.iter_mut().find(|l| l.id == id)
+            {
+                def.user_name = Some(entry.name.trim().to_owned());
+            }
             let kname = resolved
                 .resolve(cname)
                 .map(|id| id.name())
@@ -778,54 +873,10 @@ fn import_board_regions(
     uuids: &mut UuidGen,
     source: Option<&str>,
 ) {
-    let mut board_regions: Vec<&AltiumRegion> = doc.board_regions.iter().collect();
-    if board_regions.is_empty() {
-        for r in doc.regions.iter().chain(doc.shape_based_regions.iter()) {
-            if get_prop(&r.properties, "OBJECTKIND")
-                .is_some_and(|k| k.eq_ignore_ascii_case("BoardRegion"))
-            {
-                board_regions.push(r);
-            }
-        }
-    }
-
+    // The Board record holds the board shape exactly as drawn; the BoardRegion copies are
+    // derived by Altium and can be a few internal units off, so they are only a fallback.
     let mut added_outline = false;
-    for region in board_regions {
-        if region.outline.len() < 3 {
-            continue;
-        }
-        if has_arc_vertices(&region.properties) {
-            report.approx_object(
-                "board_outline",
-                loc(source, "board_region"),
-                "board region outline arc vertices (KIND!=0) reduced to straight segments",
-            );
-        }
-        let pts: Vec<Point> = region
-            .outline
-            .iter()
-            .map(|v| to_board_pt(v.x_nm, v.y_nm))
-            .collect();
-        for i in 0..pts.len() {
-            let a = pts[i];
-            let b = pts[(i + 1) % pts.len()];
-            if a == b {
-                continue;
-            }
-            board.graphics.push(Graphic {
-                geom: GraphicGeom::Simple(Shape::Segment { a, b }),
-                layer: LayerId::EDGE_CUTS,
-                width: 100_000,
-                filled: false,
-                net: NetId(0),
-                uuid: uuids.next(),
-            });
-        }
-        added_outline = true;
-        report.imported_objects += 1;
-    }
-
-    if !added_outline && let Some(brd) = doc.board.first() {
+    if let Some(brd) = doc.board.first() {
         let mut verts: BTreeMap<usize, (Option<i64>, Option<i64>)> = BTreeMap::new();
         for (k, v) in &brd.properties {
             if let Some(rest) = k.strip_prefix("VX")
@@ -867,9 +918,59 @@ fn import_board_regions(
                     uuid: uuids.next(),
                 });
             }
+            added_outline = true;
             report.imported_objects += 1;
         }
     }
+
+    if added_outline {
+        return;
+    }
+    let mut board_regions: Vec<&AltiumRegion> = doc.board_regions.iter().collect();
+    if board_regions.is_empty() {
+        for r in doc.regions.iter().chain(doc.shape_based_regions.iter()) {
+            if get_prop(&r.properties, "OBJECTKIND")
+                .is_some_and(|k| k.eq_ignore_ascii_case("BoardRegion"))
+            {
+                board_regions.push(r);
+            }
+        }
+    }
+
+    for region in board_regions {
+        if region.outline.len() < 3 {
+            continue;
+        }
+        if has_arc_vertices(&region.properties) {
+            report.approx_object(
+                "board_outline",
+                loc(source, "board_region"),
+                "board region outline arc vertices (KIND!=0) reduced to straight segments",
+            );
+        }
+        let pts: Vec<Point> = region
+            .outline
+            .iter()
+            .map(|v| to_board_pt(v.x_nm, v.y_nm))
+            .collect();
+        for i in 0..pts.len() {
+            let a = pts[i];
+            let b = pts[(i + 1) % pts.len()];
+            if a == b {
+                continue;
+            }
+            board.graphics.push(Graphic {
+                geom: GraphicGeom::Simple(Shape::Segment { a, b }),
+                layer: LayerId::EDGE_CUTS,
+                width: 100_000,
+                filled: false,
+                net: NetId(0),
+                uuid: uuids.next(),
+            });
+        }
+        report.imported_objects += 1;
+    }
+
 }
 
 fn has_arc_vertices(props: &PropertyList) -> bool {
@@ -955,6 +1056,7 @@ fn collect_indexed_members(props: &PropertyList) -> Vec<String> {
 fn build_footprint(
     comp: &AltiumPropertyRecord,
     idx: usize,
+    comment_text: Option<&str>,
     layer_map: &LayerMap,
     comp_classes: &HashMap<String, Vec<String>>,
     uuids: &mut UuidGen,
@@ -987,8 +1089,8 @@ fn build_footprint(
         .unwrap_or_else(|| format!("U{}", idx + 1));
 
     let pattern = comp.get("PATTERN").unwrap_or("").trim().to_owned();
-    let value = comp
-        .get("COMMENT")
+    let value = comment_text
+        .or_else(|| comp.get("COMMENT"))
         .filter(|s| !s.trim().is_empty())
         .map(|s| s.trim().to_owned())
         .unwrap_or_else(|| pattern.clone());
@@ -1548,6 +1650,12 @@ fn import_fill(
     if layer.is_copper() {
         let mut ls = LayerSet::EMPTY;
         ls.insert(layer);
+        let uuid = uuids.next();
+        // Static copper like a Region; the mark tells the Altium writer to save a Fill again.
+        board.vars.user.insert(
+            format!("{ALTIUM_REGION_ZONE_PREFIX}{uuid}"),
+            ALTIUM_FILL_ZONE_MARK.to_owned(),
+        );
         board.zones.push(Zone {
             net,
             layers: ls,
@@ -1566,7 +1674,7 @@ fn import_fill(
             filled: true,
             teardrop: false,
             smoothing: None,
-            uuid: uuids.next(),
+            uuid,
         });
     } else {
         board.graphics.push(Graphic {
@@ -1652,12 +1760,20 @@ fn import_polygon(
         .and_then(|s| parse_ascii_coord_to_nm(s).ok())
         .filter(|&w| w > 0)
         .unwrap_or(100_000);
-    let remove_dead = poly
-        .get("REMOVEDEAD")
-        .is_some_and(|v| v.eq_ignore_ascii_case("TRUE"))
-        || poly
-            .get("REMOVEISLANDSBYAREA")
-            .is_some_and(|v| v.eq_ignore_ascii_case("TRUE"));
+    // Zone island removal: 0 removes every island, 1 keeps them, 2 removes small ones.
+    let is_true = |key: &str| poly.get(key).is_some_and(|v| v.eq_ignore_ascii_case("TRUE"));
+    let (island_removal, min_island_area) = if is_true("REMOVEISLANDSBYAREA") {
+        // AREATHRESHOLD is in Altium internal units squared (1 unit = 2.54 nm).
+        let area = poly
+            .get("AREATHRESHOLD")
+            .and_then(|s| s.trim().parse::<f64>().ok())
+            .map_or(0.0, |a| a * (2.54e-6 * 2.54e-6));
+        (2, area)
+    } else if is_true("REMOVEDEAD") {
+        (0, 0.0)
+    } else {
+        (1, 0.0)
+    };
     if let Some(hatch) = poly.get("HATCHSTYLE").filter(|h| {
         let t = h.trim();
         !t.is_empty() && !t.eq_ignore_ascii_case("Solid") && !t.eq_ignore_ascii_case("None")
@@ -1678,12 +1794,12 @@ fn import_polygon(
         fills: Arc::new(Vec::new()),
         clearance: board.rules.clearance,
         min_thickness,
-        thermal_gap: 250_000,
-        thermal_bridge_width: 250_000,
+        thermal_gap: board.zone_defaults.thermal_gap,
+        thermal_bridge_width: board.zone_defaults.thermal_bridge_width,
         keepout: None,
-        pad_connection: ZoneConnection::Thermal,
-        island_removal: if remove_dead { 1 } else { 0 },
-        min_island_area: 0.0,
+        pad_connection: board.zone_defaults.pad_connection,
+        island_removal,
+        min_island_area,
         filled: false,
         teardrop: false,
         smoothing: None,
@@ -1692,11 +1808,69 @@ fn import_polygon(
     report.imported_objects += 1;
 }
 
-fn vertices_to_points(verts: &[RegionVertex]) -> Vec<Point> {
-    verts
-        .iter()
-        .map(|v| to_board_pt(v.x_nm, v.y_nm))
-        .collect()
+/// Largest angle step when an arc edge of a region outline is turned into straight segments.
+const REGION_ARC_STEP_DEG: f64 = 10.0;
+
+/// A region outline whose edges are all arcs of one circle, as `(centre, radius)`.
+fn region_circle(region: &AltiumRegion) -> Option<(Point, Nm)> {
+    let first = region.arcs.first().copied().flatten()?;
+    if region.arcs.len() != region.outline.len() || first.radius_nm <= 0 {
+        return None;
+    }
+    let mut span = 0.0;
+    for arc in &region.arcs {
+        let arc = (*arc)?;
+        if (arc.cx_nm, arc.cy_nm, arc.radius_nm) != (first.cx_nm, first.cy_nm, first.radius_nm) {
+            return None;
+        }
+        span += (arc.end_deg - arc.start_deg).rem_euclid(360.0);
+    }
+    ((span - 360.0).abs() < 0.01).then(|| (to_board_pt(first.cx_nm, first.cy_nm), first.radius_nm))
+}
+
+/// Region outline in board coordinates, with arc edges turned into short straight segments.
+fn region_points(region: &AltiumRegion) -> Vec<Point> {
+    let n = region.outline.len();
+    let mut pts = Vec::with_capacity(n);
+    for (i, v) in region.outline.iter().enumerate() {
+        pts.push(to_board_pt(v.x_nm, v.y_nm));
+        let Some(arc) = region.arcs.get(i).copied().flatten() else {
+            continue;
+        };
+        let next = region.outline[(i + 1) % n];
+        let angle_of = |x: i64, y: i64| {
+            ((y - arc.cy_nm) as f64).atan2((x - arc.cx_nm) as f64).to_degrees()
+        };
+        let a0 = angle_of(v.x_nm, v.y_nm);
+        let a1 = angle_of(next.x_nm, next.y_nm);
+        // The arc runs counter-clockwise from SA to EA; this edge may run either way.
+        let span = (arc.end_deg - arc.start_deg).rem_euclid(360.0);
+        let span = if span < 1e-9 { 360.0 } else { span };
+        let ccw = (a1 - a0).rem_euclid(360.0);
+        let sweep = if (ccw - span).abs() <= (360.0 - ccw - span).abs() {
+            ccw
+        } else {
+            ccw - 360.0
+        };
+        let steps = (sweep.abs() / REGION_ARC_STEP_DEG).ceil() as usize;
+        for k in 1..steps {
+            let a = (a0 + sweep * k as f64 / steps as f64).to_radians();
+            let r = arc.radius_nm as f64;
+            pts.push(to_board_pt(
+                arc.cx_nm + (r * a.cos()).round() as i64,
+                arc.cy_nm + (r * a.sin()).round() as i64,
+            ));
+        }
+    }
+    pts
+}
+
+/// Mark a filled graphic that came from an Altium Region, so the writer saves a Region again.
+fn mark_region_graphic(board: &mut Board, uuid: &str) {
+    board
+        .vars
+        .user
+        .insert(format!("{ALTIUM_REGION_GRAPHIC_PREFIX}{uuid}"), "1".to_owned());
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1728,7 +1902,7 @@ fn import_region(
             "region interior holes (HOLECOUNT>0) ignored",
         );
     }
-    let pts = vertices_to_points(&region.outline);
+    let pts = region_points(region);
 
     if region.is_board_cutout {
         for i in 0..pts.len() {
@@ -1764,18 +1938,23 @@ fn import_region(
         return;
     };
 
+    let filled_geom = |pts: Vec<Point>| match region_circle(region) {
+        Some((center, radius)) => GraphicGeom::Simple(Shape::Circle { center, radius }),
+        None => GraphicGeom::Poly(pts),
+    };
     if let Some(ci) = region.common.component_index
         && ci >= 0
         && (ci as usize) < footprints.len()
     {
-        let fp = &mut footprints[ci as usize];
-        fp.graphics.push(Graphic {
-            geom: GraphicGeom::Poly(pts),
+        let uuid = uuids.next();
+        mark_region_graphic(board, &uuid);
+        footprints[ci as usize].graphics.push(Graphic {
+            geom: filled_geom(pts),
             layer,
             width: 0,
             filled: true,
             net,
-            uuid: uuids.next(),
+            uuid,
         });
         report.imported_objects += 1;
         return;
@@ -1820,6 +1999,13 @@ fn import_region(
     } else if layer.is_copper() {
         let mut ls = LayerSet::EMPTY;
         ls.insert(layer);
+        let uuid = uuids.next();
+        // A copper Region is static copper, not a pour: mark the zone so the Altium writer
+        // saves it back as a Region rather than as a Polygon that Altium would repour.
+        board
+            .vars
+            .user
+            .insert(format!("{ALTIUM_REGION_ZONE_PREFIX}{uuid}"), "1".to_owned());
         board.zones.push(Zone {
             net,
             layers: ls,
@@ -1838,16 +2024,18 @@ fn import_region(
             filled: true,
             teardrop: false,
             smoothing: None,
-            uuid: uuids.next(),
+            uuid,
         });
     } else {
+        let uuid = uuids.next();
+        mark_region_graphic(board, &uuid);
         board.graphics.push(Graphic {
-            geom: GraphicGeom::Poly(pts),
+            geom: filled_geom(pts),
             layer,
             width: 0,
             filled: true,
             net,
-            uuid: uuids.next(),
+            uuid,
         });
     }
     report.imported_objects += 1;
@@ -2104,6 +2292,13 @@ fn record_untranslated_rule(
         loc(source, &format!("rule/{name}")),
         format!("{reason}; source: {verbatim}"),
     );
+}
+
+/// Remember the name of a board-wide Altium rule that was folded into a board setting, so
+/// the Altium writer saves that setting under the same name.
+fn record_board_rule_name(vars: &mut ticad_model::annot::vars::BoardVars, kind: &str, name: &str) {
+    vars.user
+        .insert(format!("{ALTIUM_BOARD_RULE_PREFIX}{kind}"), name.to_owned());
 }
 
 fn import_rules(
@@ -2487,6 +2682,7 @@ fn import_rules(
                     );
                 } else if let Some(gap) = parse_opt_nm("GAP") {
                     board_rules.min_hole_to_hole = gap;
+                    record_board_rule_name(&mut board.vars, kind, &name);
                     report.imported_rules += 1;
                 } else {
                     record_untranslated_rule(
@@ -2500,6 +2696,23 @@ fn import_rules(
                         "missing GAP value".to_owned(),
                     );
                 }
+            }
+            "PolygonConnect" if is_board_wide => {
+                // The board-wide polygon connect style is ticad's zone default.
+                let zd = &mut board.zone_defaults;
+                zd.pad_connection = match rule.get("CONNECTSTYLE").map(str::trim) {
+                    Some(s) if s.eq_ignore_ascii_case("Direct") => ZoneConnection::Full,
+                    Some(s) if s.eq_ignore_ascii_case("NoConnect") => ZoneConnection::None,
+                    _ => ZoneConnection::Thermal,
+                };
+                if let Some(gap) = parse_opt_nm("AIRGAPWIDTH") {
+                    zd.thermal_gap = gap;
+                }
+                if let Some(w) = parse_opt_nm("RELIEFCONDUCTORWIDTH") {
+                    zd.thermal_bridge_width = w;
+                }
+                record_board_rule_name(&mut board.vars, kind, &name);
+                report.imported_rules += 1;
             }
             "MinimumSolderMaskSliver" => {
                 if !is_board_wide {
@@ -2515,6 +2728,7 @@ fn import_rules(
                     );
                 } else if let Some(w) = parse_opt_nm("MINSOLDERMASKWIDTH") {
                     board_rules.min_mask_web = w;
+                    record_board_rule_name(&mut board.vars, kind, &name);
                     report.imported_rules += 1;
                 } else {
                     record_untranslated_rule(
@@ -2543,6 +2757,7 @@ fn import_rules(
                     );
                 } else if let Some(gap) = parse_opt_nm("GAP") {
                     board_rules.min_silk_clearance = gap;
+                    record_board_rule_name(&mut board.vars, kind, &name);
                     report.imported_rules += 1;
                 } else {
                     record_untranslated_rule(
@@ -2571,6 +2786,7 @@ fn import_rules(
                     );
                 } else if let Some(gap) = parse_opt_nm("GAP") {
                     board_rules.min_copper_edge_clearance = gap;
+                    record_board_rule_name(&mut board.vars, kind, &name);
                     report.imported_rules += 1;
                 } else {
                     record_untranslated_rule(

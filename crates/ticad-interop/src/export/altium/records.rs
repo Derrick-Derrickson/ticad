@@ -1,7 +1,9 @@
 //! Formatting helpers for Altium Designer ASCII `.PcbDoc` records.
 
 use std::fmt::Write;
-use ticad_model::{LayerId, Nm, PadShape, Point};
+use ticad_model::{Board, LayerId, Nm, PadShape, Point};
+
+use crate::import::altium::ALTIUM_LAYER_PREFIX;
 
 /// Convert a ticad board coordinate (Y-down) into Altium `(x_nm, y_nm)` (Y-up)
 /// with an optional workspace translation `(dx, dy)` in Altium Y-up space.
@@ -176,6 +178,67 @@ pub fn layer_to_altium_name(layer: LayerId) -> Option<&'static str> {
     }
 }
 
+const MECHANICAL_NAMES: [&str; 32] = [
+    "MECHANICAL1", "MECHANICAL2", "MECHANICAL3", "MECHANICAL4", "MECHANICAL5", "MECHANICAL6",
+    "MECHANICAL7", "MECHANICAL8", "MECHANICAL9", "MECHANICAL10", "MECHANICAL11", "MECHANICAL12",
+    "MECHANICAL13", "MECHANICAL14", "MECHANICAL15", "MECHANICAL16", "MECHANICAL17",
+    "MECHANICAL18", "MECHANICAL19", "MECHANICAL20", "MECHANICAL21", "MECHANICAL22",
+    "MECHANICAL23", "MECHANICAL24", "MECHANICAL25", "MECHANICAL26", "MECHANICAL27",
+    "MECHANICAL28", "MECHANICAL29", "MECHANICAL30", "MECHANICAL31", "MECHANICAL32",
+];
+
+/// Mechanical layer numbers [`layer_to_altium_name`] gives ticad's named non-copper layers.
+const FIXED_MECHANICAL: [usize; 11] = [1, 2, 3, 4, 5, 6, 7, 13, 14, 15, 16];
+
+/// The Altium mechanical layer a user layer was imported from, if recorded.
+fn imported_mechanical(board: &Board, layer: LayerId) -> Option<usize> {
+    let v = board.vars.user.get(&format!("{ALTIUM_LAYER_PREFIX}{}", layer.name()))?;
+    let n = v.strip_prefix("MECHANICAL")?.parse::<usize>().ok()?;
+    (1..=32).contains(&n).then_some(n)
+}
+
+/// Map a ticad [`LayerId`] to its Altium ASCII layer name on `board`. Layers imported from
+/// Altium mechanical or drill layers go back there; other user layers get distinct free
+/// mechanical layers in layer order (MECHANICAL8 first).
+pub fn board_layer_to_altium_name(board: &Board, layer: LayerId) -> Option<&'static str> {
+    if let Some(n) = imported_mechanical(board, layer) {
+        return Some(MECHANICAL_NAMES[n - 1]);
+    }
+    if !layer.is_copper() {
+        match board.vars.user.get(&format!("{ALTIUM_LAYER_PREFIX}{}", layer.name())).map(String::as_str) {
+            Some("DRILLDRAWING") => return Some("DRILLDRAWING"),
+            Some("DRILLGUIDE") => return Some("DRILLGUIDE"),
+            _ => {}
+        }
+    }
+    if layer.0 < LayerId::RESCUE.0 {
+        return layer_to_altium_name(layer);
+    }
+    let mut user: Vec<LayerId> = board
+        .layers
+        .iter()
+        .map(|l| l.id)
+        .filter(|id| id.0 >= LayerId::RESCUE.0)
+        .collect();
+    user.sort_unstable();
+    user.dedup();
+    let claimed: Vec<usize> = user.iter().filter_map(|&id| imported_mechanical(board, id)).collect();
+    let unnamed: Vec<LayerId> = user
+        .into_iter()
+        .filter(|&id| imported_mechanical(board, id).is_none())
+        .collect();
+    let pos = unnamed
+        .iter()
+        .position(|&id| id == layer)
+        .unwrap_or_else(|| unnamed.len() + usize::from((layer.0 - LayerId::RESCUE.0) / 2));
+    (8..=32)
+        .chain(1..8)
+        .filter(|n| !FIXED_MECHANICAL.contains(n) && !claimed.contains(n))
+        .nth(pos)
+        .map(|n| MECHANICAL_NAMES[n - 1])
+        .or(Some("MECHANICAL8"))
+}
+
 /// Map a ticad [`LayerId`] to Altium's V7/V9 32-bit layer ID for stackup records.
 pub fn layer_to_v7_id(layer: LayerId) -> Option<u32> {
     if layer == LayerId::F_CU {
@@ -345,8 +408,21 @@ impl RecordBuilder {
         let _ = write!(self.buf, "|{key}={}", format_altium_angle(deg));
     }
 
-    /// Finish the record line with `\r` (CR only, Altium ASCII format) and append it to `out`.
+    /// Finish the record with `\r\n` and append it to `out`.
+    ///
+    /// Altium Designer separates ASCII records with CRLF. A bare CR inside a record only
+    /// continues it (see [`RecordBuilder::finish_continued`]); a file whose records end in a
+    /// bare CR is read by Altium as one long Board record and loses every primitive.
     pub fn finish(mut self, out: &mut Vec<u8>) {
+        self.buf.push_str("\r\n");
+        out.extend_from_slice(self.buf.as_bytes());
+    }
+
+    /// Finish one part of a record that continues on the next line, ending it with a bare CR.
+    ///
+    /// Altium splits the long Board record into parts, each starting `|RECORD=Board|` and ending
+    /// in a bare CR; only the last part ends in CRLF.
+    pub fn finish_continued(mut self, out: &mut Vec<u8>) {
         self.buf.push('\r');
         out.extend_from_slice(self.buf.as_bytes());
     }

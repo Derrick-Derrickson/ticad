@@ -1,15 +1,16 @@
 //! Altium Designer ASCII `.PcbDoc` polygon, poured region, keep-out, and cutout writer.
 
 use super::records::{
-    deterministic_altium_unique_id, from_board_pt_offset, layer_to_altium_name, RecordBuilder,
+    deterministic_altium_unique_id, deterministic_guid, from_board_pt_offset, board_layer_to_altium_name, RecordBuilder,
 };
 use crate::export::ExportReport;
+use crate::import::altium::{ALTIUM_FILL_ZONE_MARK, ALTIUM_REGION_ZONE_PREFIX};
 use std::collections::HashMap;
 use ticad_model::defaults::ZoneFillMode;
 use ticad_model::{Board, LayerId, LayerSet, NetId, Nm, Point, Zone};
 
 /// Collect copper layers present in `layers` in deterministic board/canonical order.
-fn copper_layers_in_set(board: &Board, layers: &LayerSet) -> Vec<LayerId> {
+pub(super) fn copper_layers_in_set(board: &Board, layers: &LayerSet) -> Vec<LayerId> {
     let mut out = Vec::new();
     for l in &board.layers {
         if l.id.is_copper() && layers.contains(l.id) {
@@ -42,10 +43,44 @@ fn all_board_copper_in_set(board: &Board, layers: &LayerSet) -> bool {
     copper.len() >= 2 && copper.iter().all(|id| layers.contains(*id))
 }
 
+/// A filled graphic that is not a rectangle, written as a free Region.
+pub(super) struct GraphicRegion {
+    pub comp: Option<usize>,
+    pub net_idx: Option<usize>,
+    pub layer_name: String,
+    pub pts: Vec<Point>,
+    /// A filled circle `(centre, radius)`, written as four arc edges; `pts` is then unused.
+    pub circle: Option<(Point, Nm)>,
+}
+
+/// The zone was imported from an Altium copper Region or Fill: static copper that is
+/// written as a Region or Fill record, not as a Polygon.
+pub(super) fn is_static_copper_zone(board: &Board, zone: &Zone) -> bool {
+    zone.keepout.is_none()
+        && board
+            .vars
+            .user
+            .contains_key(&format!("{ALTIUM_REGION_ZONE_PREFIX}{}", zone.uuid))
+}
+
+/// The zone was imported from an Altium copper Fill and is still a rectangle,
+/// so it is written back as a Fill record rather than a Region.
+pub(super) fn is_fill_zone(board: &Board, zone: &Zone) -> bool {
+    zone.keepout.is_none()
+        && zone.outline.len() == 1
+        && board
+            .vars
+            .user
+            .get(&format!("{ALTIUM_REGION_ZONE_PREFIX}{}", zone.uuid))
+            .is_some_and(|v| v == ALTIUM_FILL_ZONE_MARK)
+        && super::writer::fill_geometry(&zone.outline[0]).is_some()
+}
+
 /// Write a single `|RECORD=Region|...` record.
 #[allow(clippy::too_many_arguments)]
 fn write_region_record(
     idx: usize,
+    comp: Option<usize>,
     layer_name: &str,
     net_idx: Option<usize>,
     polygon_idx: Option<usize>,
@@ -54,11 +89,15 @@ fn write_region_record(
     is_board_cutout: bool,
     is_keepout: bool,
     pts: &[Point],
+    circle: Option<(Point, Nm)>,
     offset: (Nm, Nm),
     out: &mut Vec<u8>,
     report: &mut ExportReport,
 ) {
     let mut rec = RecordBuilder::new("Region");
+    if let Some(ci) = comp {
+        rec.int("COMPONENT", ci);
+    }
     if let Some(ni) = net_idx {
         rec.int("NET", ni);
     }
@@ -85,11 +124,35 @@ fn write_region_record(
     if is_keepout {
         rec.bool("KEEPOUT", true);
     }
-    rec.int("MAINCONTOURVERTEXCOUNT", pts.len());
-    for (vi, pt) in pts.iter().enumerate() {
-        let (vx, vy) = from_board_pt_offset(*pt, offset);
-        rec.mil(&format!("VX{vi}"), vx);
-        rec.mil(&format!("VY{vi}"), vy);
+    if let Some((center, radius)) = circle {
+        // Altium's own disc: four quarter arcs, each edge running clockwise from its vertex.
+        let (cx, cy) = from_board_pt_offset(center, offset);
+        rec.int("MAINCONTOURVERTEXCOUNT", 4);
+        for (vi, (vx, vy, sa)) in [
+            (cx, cy - radius, 180.0),
+            (cx - radius, cy, 90.0),
+            (cx, cy + radius, 0.0),
+            (cx + radius, cy, 270.0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            rec.int(&format!("KIND{vi}"), 1);
+            rec.mil(&format!("VX{vi}"), vx);
+            rec.mil(&format!("VY{vi}"), vy);
+            rec.mil(&format!("CX{vi}"), cx);
+            rec.mil(&format!("CY{vi}"), cy);
+            rec.angle(&format!("SA{vi}"), sa);
+            rec.angle(&format!("EA{vi}"), sa + 90.0);
+            rec.mil(&format!("R{vi}"), radius);
+        }
+    } else {
+        rec.int("MAINCONTOURVERTEXCOUNT", pts.len());
+        for (vi, pt) in pts.iter().enumerate() {
+            let (vx, vy) = from_board_pt_offset(*pt, offset);
+            rec.mil(&format!("VX{vi}"), vx);
+            rec.mil(&format!("VY{vi}"), vy);
+        }
     }
     rec.finish(out);
     report.exported_objects += 1;
@@ -182,7 +245,9 @@ fn write_polygon_record(
     rec.int("POURINDEX", pour_index);
     rec.bool("IGNOREVIOLATIONS", false);
     rec.kv("NAME", poly_name);
-    for (vi, pt) in pts.iter().enumerate() {
+    // Altium stores a polygon outline closed: the last vertex repeats the first.
+    let closed = pts.first().filter(|first| pts.last() != Some(first));
+    for (vi, pt) in pts.iter().chain(closed).enumerate() {
         let (vx, vy) = from_board_pt_offset(*pt, offset);
         rec.int(&format!("KIND{vi}"), 0);
         rec.mil(&format!("VX{vi}"), vx);
@@ -207,10 +272,11 @@ struct PouredRegion {
 
 /// Write all board zones (copper polygons + poured regions, keep-outs, rule areas)
 /// and board cutout regions.
-pub fn write_zones_and_cutouts(
+pub(super) fn write_zones_and_cutouts(
     board: &Board,
     offset: (Nm, Nm),
     net_map: &HashMap<NetId, usize>,
+    graphic_regions: Vec<GraphicRegion>,
     cutout_regions: Vec<Vec<Point>>,
     out: &mut Vec<u8>,
     report: &mut ExportReport,
@@ -219,6 +285,7 @@ pub fn write_zones_and_cutouts(
     let mut region_idx = 0usize;
     let mut poured_regions: Vec<PouredRegion> = Vec::new();
     let mut keepout_regions: Vec<(String, String, Vec<Point>)> = Vec::new();
+    let mut copper_regions: Vec<(String, Option<usize>, String, Vec<Point>)> = Vec::new();
 
     // Rank copper zones by descending ticad priority (higher fills first) -> ascending Altium POURINDEX.
     let mut copper_order: Vec<(usize, u32)> = board
@@ -282,7 +349,7 @@ pub fn write_zones_and_cutouts(
                 keepout_regions.push(("MULTILAYER".to_owned(), zone.name.clone(), outline.clone()));
             } else {
                 for lid in copper_layers_in_set(board, &zone.layers) {
-                    if let Some(lname) = layer_to_altium_name(lid) {
+                    if let Some(lname) = board_layer_to_altium_name(board, lid) {
                         keepout_regions.push((
                             lname.to_owned(),
                             zone.name.clone(),
@@ -295,6 +362,38 @@ pub fn write_zones_and_cutouts(
                         );
                     }
                 }
+            }
+            continue;
+        }
+
+        // Zone imported from an Altium copper Fill -> written with the Fills.
+        if is_fill_zone(board, zone) {
+            continue;
+        }
+
+        // Zone imported from an Altium copper Region -> a plain Region per layer again.
+        if board
+            .vars
+            .user
+            .contains_key(&format!("{ALTIUM_REGION_ZONE_PREFIX}{}", zone.uuid))
+        {
+            let net_idx = net_map.get(&zone.net).copied();
+            for lid in copper_layers_in_set(board, &zone.layers) {
+                match board_layer_to_altium_name(board, lid) {
+                    Some(lname) => {
+                        copper_regions.push((lname.to_owned(), net_idx, zone.name.clone(), outline.clone()))
+                    }
+                    None => report.drop_object(
+                        format!("zone:{}", zone.uuid),
+                        format!("unmapped copper region layer {}", lid.name()),
+                    ),
+                }
+            }
+            if zone.outline.len() > 1 {
+                report.approx_object(
+                    format!("zone:{}", zone.uuid),
+                    "copper region interior holes omitted",
+                );
             }
             continue;
         }
@@ -318,7 +417,7 @@ pub fn write_zones_and_cutouts(
         let pour_index = pour_index_by_zone.get(&zone_idx).copied().unwrap_or(0);
         let poly_name = polygon_export_name(zone, zone_idx);
         for lid in layers {
-            let Some(lname) = layer_to_altium_name(lid) else {
+            let Some(lname) = board_layer_to_altium_name(board, lid) else {
                 report.drop_object(
                     format!("zone:{}", zone.uuid),
                     format!("unmapped copper zone layer {}", lid.name()),
@@ -357,10 +456,30 @@ pub fn write_zones_and_cutouts(
         }
     }
 
-    // Write Regions: poured polygon fills, then keep-outs, then board cutouts.
+    // Write Regions: the board region, poured polygon fills, copper regions, filled
+    // graphics, keep-outs, then board cutouts.
+    // Altium ties the board shape to the layer stack through one BoardRegion; without it
+    // Altium adds "Layer Stack Region 1" itself on load.
+    let mut rec = RecordBuilder::new("Region");
+    rec.int("INDEXFORSAVE", region_idx);
+    rec.kv("V7_LAYER", "MULTILAYER");
+    rec.kv("NAME", "Layer Stack Region 1");
+    rec.kv("LAYER", "KEEPOUT");
+    rec.bool("KEEPOUT", true);
+    rec.bool("ISBOARDCUTOUT", true);
+    rec.int("KIND", 0);
+    rec.int("SUBPOLYINDEX", -1);
+    rec.int("UNIONINDEX", 0);
+    rec.kv("OBJECTKIND", "BoardRegion");
+    // Same id as V9_SUBSTACK0_ID in the Board record.
+    rec.kv("LAYERSTACKID", &deterministic_guid("substack0"));
+    rec.finish(out);
+    region_idx += 1;
+
     for pr in poured_regions {
         write_region_record(
             region_idx,
+            None,
             &pr.layer_name,
             pr.net_idx,
             Some(pr.poly_idx),
@@ -369,6 +488,35 @@ pub fn write_zones_and_cutouts(
             false,
             false,
             &pr.pts,
+            None,
+            offset,
+            out,
+            report,
+        );
+        region_idx += 1;
+    }
+
+    for (lname, net_idx, name, pts) in copper_regions {
+        write_region_record(
+            region_idx, None, &lname, net_idx, None, None, &name, false, false, &pts, None, offset,
+            out, report,
+        );
+        region_idx += 1;
+    }
+
+    for gr in graphic_regions {
+        write_region_record(
+            region_idx,
+            gr.comp,
+            &gr.layer_name,
+            gr.net_idx,
+            None,
+            None,
+            "",
+            false,
+            false,
+            &gr.pts,
+            gr.circle,
             offset,
             out,
             report,
@@ -379,6 +527,7 @@ pub fn write_zones_and_cutouts(
     for (lname, name, pts) in keepout_regions {
         write_region_record(
             region_idx,
+            None,
             &lname,
             None,
             None,
@@ -387,6 +536,7 @@ pub fn write_zones_and_cutouts(
             false,
             true,
             &pts,
+            None,
             offset,
             out,
             report,
@@ -397,6 +547,7 @@ pub fn write_zones_and_cutouts(
     for cutout in cutout_regions {
         write_region_record(
             region_idx,
+            None,
             "MULTILAYER",
             None,
             None,
@@ -405,6 +556,7 @@ pub fn write_zones_and_cutouts(
             true,
             false,
             &cutout,
+            None,
             offset,
             out,
             report,
