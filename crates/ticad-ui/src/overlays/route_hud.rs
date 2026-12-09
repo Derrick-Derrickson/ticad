@@ -111,16 +111,15 @@ impl OverlayProvider for RouteHudProvider {
             -(HUD_HEAD_OFFSET_PX + box_h_px)
         };
 
-        for (idx, line) in lines.into_iter().enumerate() {
-            push_label_px(
-                out,
-                head_mm,
-                (offset_x, offset_y + (idx as i64) * HUD_LINE_STEP_PX),
-                HUD_FONT_PX,
-                line,
-                OverlayToken::Selection.into(),
-                Some(HUD_BG_COLOR),
-            );
-        }
+        let text = lines.join("\n");
+        push_label_px(
+            out,
+            head_mm,
+            (offset_x, offset_y),
+            HUD_FONT_PX,
+            text,
+            OverlayToken::Selection.into(),
+            Some(HUD_BG_COLOR),
+        );
     }
 }

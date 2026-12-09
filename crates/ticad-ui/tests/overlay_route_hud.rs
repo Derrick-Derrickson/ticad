@@ -58,10 +58,17 @@ fn assert_readout_never_covers_head(list: &OverlayList, view: &View, head: Point
             found_label = true;
             let (ax, ay) = view.mm_to_px(at_mm.0, at_mm.1);
             let s = (*scale).max(1) as f64;
+            let lines: Vec<&str> = text.split('\n').collect();
+            let max_chars = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) as f64;
+            let height_px = if lines.is_empty() {
+                0.0
+            } else {
+                (lines.len() as f64 - 1.0) * 12.0 * s + 8.0 * s
+            };
             let x0 = ax + offset_px.0 as f64 - 1.0;
             let y0 = ay + offset_px.1 as f64 - 1.0;
-            let x1 = x0 + (text.chars().count() as f64) * 8.0 * s + 2.0;
-            let y1 = y0 + 8.0 * s + 2.0;
+            let x1 = x0 + max_chars * 8.0 * s + 2.0;
+            let y1 = y0 + height_px + 2.0;
             let covers_head = hx >= x0 && hx <= x1 && hy >= y0 && hy <= y1;
             assert!(
                 !covers_head,

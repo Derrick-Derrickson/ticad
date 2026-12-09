@@ -767,11 +767,19 @@ fn draw_label_rgba(
     s: i64,
 ) {
     use font8x8::UnicodeFonts;
+    let lines: Vec<&str> = text.split('\n').collect();
+    let line_step = 12 * s;
+    let max_chars = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) as i64;
     if let Some(bgc) = bg {
-        let w = text.chars().count() as i64 * 8 * s;
+        let w = max_chars * 8 * s;
+        let h = if lines.is_empty() {
+            0
+        } else {
+            (lines.len() as i64 - 1) * line_step + 8 * s
+        };
         let bg_rgb = [bgc[0], bgc[1], bgc[2]];
         let bg_a = bgc[3] as f32 / 255.0;
-        for yy in y - 1..y + 8 * s + 1 {
+        for yy in y - 1..y + h + 1 {
             for xx in x - 1..x + w + 1 {
                 img.put(xx, yy, bg_rgb, bg_a);
             }
@@ -779,19 +787,22 @@ fn draw_label_rgba(
     }
     let fg_rgb = [fg[0], fg[1], fg[2]];
     let fg_a = fg[3] as f32 / 255.0;
-    for (ci, ch) in text.chars().enumerate() {
-        let Some(g) = font8x8::BASIC_FONTS.get(ch) else { continue };
-        for (row, bits) in g.iter().enumerate() {
-            for col in 0..8 {
-                if bits & (1 << col) != 0 {
-                    for dy in 0..s {
-                        for dx in 0..s {
-                            img.put(
-                                x + ci as i64 * 8 * s + col * s + dx,
-                                y + row as i64 * s + dy,
-                                fg_rgb,
-                                fg_a,
-                            );
+    for (li, line) in lines.iter().enumerate() {
+        let ly = y + (li as i64) * line_step;
+        for (ci, ch) in line.chars().enumerate() {
+            let Some(g) = font8x8::BASIC_FONTS.get(ch) else { continue };
+            for (row, bits) in g.iter().enumerate() {
+                for col in 0..8 {
+                    if bits & (1 << col) != 0 {
+                        for dy in 0..s {
+                            for dx in 0..s {
+                                img.put(
+                                    x + ci as i64 * 8 * s + col * s + dx,
+                                    ly + row as i64 * s + dy,
+                                    fg_rgb,
+                                    fg_a,
+                                );
+                            }
                         }
                     }
                 }

@@ -885,4 +885,128 @@ mod tests {
         assert!((overlay_label_font_pt(1) - 12.0).abs() < 1e-6);
         assert!((overlay_label_font_pt(2) - 16.0).abs() < 1e-6);
     }
+
+    #[test]
+    fn route_hud_lines_do_not_overlap_on_canvas_at_scale_1_and_2() {
+        use ticad_edit::route_status::{RouteStatus, RouteViaStatus};
+        use ticad_edit::state::EditorState;
+        use ticad_model::units::Point;
+        use ticad_render::overlay::{OverlayList, OverlayPalette, OverlayTheme};
+
+        let dir = std::env::temp_dir().join(format!(
+            "ticad-canvas-route-hud-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pcb = dir.join("board.kicad_pcb");
+        let mut engine = ticad_dsl::front_end_engine();
+        engine.new_board(&pcb, 2, &[], None).expect("new board");
+        let handle = ticad_engine::handle::EngineHandle::spawn(engine);
+        let snapshot = handle.latest().expect("snapshot");
+
+        let mut editor = EditorState::new();
+        editor.set_route_status(RouteStatus {
+            head: Point::mm(10.0, 10.0),
+            net: "USB_DP".to_string(),
+            layer: "F.Cu".to_string(),
+            width_nm: 250_000,
+            via: Some(RouteViaStatus {
+                kind: "Thru".to_string(),
+                diameter_nm: 600_000,
+                drill_nm: 300_000,
+            }),
+            mode: "Shove".to_string(),
+            routed_length_nm: 12_345_000,
+            target_length_nm: Some(25_000_000),
+        });
+
+        let viewport = ViewportSize {
+            width: 800.0,
+            height: 800.0,
+        };
+        let view = ticad_render::View {
+            center_mm: (10.0, 10.0),
+            size_mm: (40.0, 40.0),
+            px: (800, 800),
+            layers: Vec::new(),
+            background: [0.1, 0.1, 0.12],
+            nets: Default::default(),
+            classes: Default::default(),
+            antialiasing: Default::default(),
+        };
+        let mut list = OverlayList::default();
+        use crate::overlays::OverlayProvider;
+        crate::overlays::RouteHudProvider.build(&snapshot, &editor, &view, &mut list);
+        let palette = OverlayPalette::for_theme(OverlayTheme::Dark);
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 800.0));
+
+        for scale_factor in [1.0f32, 2.0f32] {
+            let ctx = egui::Context::default();
+            let raw = egui::RawInput {
+                screen_rect: Some(rect),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(raw, |ui| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ui, |ui| {
+                        let painter = ui.painter().with_clip_rect(rect);
+                        paint_overlay_list(
+                            &painter,
+                            rect,
+                            &editor.view,
+                            viewport,
+                            scale_factor,
+                            scale_factor,
+                            &list,
+                            &palette,
+                        );
+                    });
+            });
+
+            let mut row_rects: Vec<egui::Rect> = Vec::new();
+            let mut bg_rects: Vec<egui::Rect> = Vec::new();
+            for clipped in &output.shapes {
+                match &clipped.shape {
+                    egui::epaint::Shape::Text(t) => {
+                        for row in &t.galley.rows {
+                            row_rects.push(row.rect().translate(t.pos.to_vec2()));
+                        }
+                    }
+                    egui::epaint::Shape::Rect(r) if r.fill.a() > 0 => {
+                        bg_rects.push(r.rect);
+                    }
+                    _ => {}
+                }
+            }
+            output.textures_delta.clear();
+
+            assert_eq!(
+                row_rects.len(),
+                6,
+                "expected 6 HUD lines at scale {scale_factor}, got {}",
+                row_rects.len()
+            );
+            for pair in row_rects.windows(2) {
+                assert!(
+                    pair[0].max.y <= pair[1].min.y + 1e-3,
+                    "HUD line rects must not overlap at scale {scale_factor}: {:?} vs {:?}",
+                    pair[0],
+                    pair[1]
+                );
+            }
+            for pair in bg_rects.windows(2) {
+                assert!(
+                    pair[0].max.y <= pair[1].min.y + 1e-3,
+                    "HUD background rects must not overlap at scale {scale_factor}: {:?} vs {:?}",
+                    pair[0],
+                    pair[1]
+                );
+            }
+        }
+
+        drop(handle);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
