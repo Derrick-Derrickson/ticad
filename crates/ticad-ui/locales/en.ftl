@@ -178,3 +178,34 @@ panel-actions-label = { $panel } actions
 status-drc-block = DRC: Block
 status-drc-highlight = DRC: Highlight
 status-drc-ignore = DRC: Ignore
+
+## Versions panel (T2.554)
+
+panel-versions-title = Versions
+versions-col-time = Time
+versions-col-kind = Kind
+versions-col-size = Size
+versions-col-summary = Changes
+versions-kind-save = Save
+versions-kind-autosave = Autosave
+versions-summary-initial = Initial version
+versions-summary-none = No changes
+versions-summary-unavailable = Summary unavailable
+versions-empty-no-board = No board open. Open or save a board to record local history.
+versions-empty-no-history = No local history versions yet. Save the board to record a version.
+versions-btn-restore = Restore Version
+versions-btn-diff = Show Differences
+versions-btn-hide-diff = Hide Differences
+versions-btn-refresh = Refresh
+versions-diff-heading = Differences for { $time }
+versions-diff-none = No item differences from the previous version.
+versions-diff-initial = Initial version — no previous version to compare.
+versions-diff-added = Added
+versions-diff-modified = Modified
+versions-diff-removed = Removed
+versions-diff-item-footprint = Footprint { $name }
+versions-diff-item-track = Track ({ $net })
+versions-diff-item-via = Via ({ $net })
+versions-diff-item-zone = Zone ({ $net })
+versions-diff-item-graphic = Graphic ({ $kind })
+versions-diff-item-text = Text ({ $text })

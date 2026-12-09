@@ -261,6 +261,64 @@ pub fn set_dir_write_protected(dir: &std::path::Path, protected: bool) -> std::i
     }
 }
 
+/// Formats a Unix-epoch timestamp (milliseconds) in the user's locale and local timezone.
+///
+/// Uses `LC_TIME` from the environment (leaving `LC_NUMERIC` untouched) and falls back to
+/// UTC `YYYY-MM-DD HH:MM:SS` if platform formatting fails.
+pub fn format_local_timestamp(timestamp_ms: u64) -> String {
+    let secs = timestamp_ms / 1000;
+    #[cfg(unix)]
+    {
+        static INIT_LC_TIME: std::sync::Once = std::sync::Once::new();
+        INIT_LC_TIME.call_once(|| {
+            // SAFETY: c"" is a valid static NUL-terminated string; only LC_TIME is touched.
+            unsafe {
+                libc::setlocale(libc::LC_TIME, c"".as_ptr());
+            }
+        });
+        if let Ok(t) = libc::time_t::try_from(secs) {
+            // SAFETY: `tm` is zeroed before `localtime_r`; `buf` is NUL-terminated by `strftime`
+            // when it returns a non-zero length within `buf.len()`.
+            unsafe {
+                let mut tm: libc::tm = std::mem::zeroed();
+                if !libc::localtime_r(&t, &mut tm).is_null() {
+                    let mut buf = [0_u8; 128];
+                    let written = libc::strftime(
+                        buf.as_mut_ptr().cast::<libc::c_char>(),
+                        buf.len(),
+                        c"%x %X".as_ptr(),
+                        &tm,
+                    );
+                    if written > 0 && written < buf.len() {
+                        return String::from_utf8_lossy(&buf[..written]).into_owned();
+                    }
+                }
+            }
+        }
+    }
+    format_utc_fallback(secs)
+}
+
+fn format_utc_fallback(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let hour = rem / 3_600;
+    let min = (rem % 3_600) / 60;
+    let sec = rem % 60;
+    // Howard Hinnant's civil-from-days algorithm (UTC).
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = mp + if mp < 10 { 3 } else { -9 };
+    let y = y + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02} {hour:02}:{min:02}:{sec:02}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -273,5 +331,13 @@ mod tests {
         assert_eq!(parse_cpu_max("50000 100000"), Some(1));
         assert_eq!(parse_cpu_max("100000 0"), None);
         assert_eq!(parse_cpu_max(""), None);
+    }
+
+    #[test]
+    fn local_timestamp_is_non_empty_and_utc_fallback_formats_epoch() {
+        assert_eq!(format_utc_fallback(0), "1970-01-01 00:00:00");
+        assert_eq!(format_utc_fallback(1_768_046_400), "2026-01-10 12:00:00");
+        let s = format_local_timestamp(1_768_046_400_000);
+        assert!(!s.is_empty());
     }
 }
