@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use ticad_fab::framework::{run_outputs, OutputDef, Registry, Settings, Snapshot};
+use ticad_fab::framework::{run_outputs, write_outputs, OutputDef, Registry, Settings, Snapshot};
 use ticad_model::Board;
 
 fn four_layer_board() -> Board {
@@ -229,4 +229,77 @@ fn protel_naming_with_add_to_all_keeps_primary_extension() {
     assert!(set.contains("demo.GTL"));
     assert!(set.contains("demo.GBL"));
     assert!(set.contains("demo.GKO"));
+}
+
+#[test]
+fn pattern_ext_placeholder_uses_protel_or_gbr() {
+    let board = four_layer_board();
+    let mut settings = Settings::new();
+    settings.set("naming", toml::Value::String("pattern".to_string()));
+    settings.set(
+        "pattern",
+        toml::Value::String("{board}-{layer}.{ext}".to_string()),
+    );
+    settings.set("documentation", toml::Value::Boolean(true));
+
+    let names = run_gerber_names(&board, "demo", settings).expect("pattern with {ext}");
+    let set: BTreeSet<String> = names.into_iter().collect();
+    assert!(set.contains("demo-F_Cu.GTL"));
+    assert!(set.contains("demo-B_Cu.GBL"));
+    assert!(set.contains("demo-Edge_Cuts.GKO"));
+    assert!(set.contains("demo-F_Fab.gbr"));
+}
+
+#[test]
+fn unsafe_pattern_paths_are_rejected() {
+    let board = four_layer_board();
+    for bad_pat in [
+        "/tmp/{layer}.gbr",
+        "\\tmp\\{layer}.gbr",
+        "C:\\tmp\\{layer}.gbr",
+        "../{layer}.gbr",
+        "out/../../{layer}.gbr",
+        "out\\..\\{layer}.gbr",
+        "out/{layer}/",
+    ] {
+        let mut settings = Settings::new();
+        settings.set("naming", toml::Value::String("pattern".to_string()));
+        settings.set("pattern", toml::Value::String(bad_pat.to_string()));
+        assert!(
+            run_gerber_names(&board, "demo", settings).is_err(),
+            "expected pattern `{bad_pat}` to be rejected"
+        );
+    }
+}
+
+#[test]
+fn write_outputs_creates_subdirectories_for_pattern_in_temp_dir() {
+    let board = four_layer_board();
+    let reg = Registry::with_defaults();
+    let snap = Snapshot::new(Arc::new(board), "demo".to_string());
+
+    let mut settings = Settings::new();
+    settings.set("naming", toml::Value::String("pattern".to_string()));
+    settings.set(
+        "pattern",
+        toml::Value::String("out/{board}_{layer}.{ext}".to_string()),
+    );
+    let defs = vec![OutputDef {
+        generator: "gerber".to_string(),
+        settings,
+        name: None,
+    }];
+
+    let dir = std::env::temp_dir().join(format!(
+        "ticad-gerber-naming-write-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let written = write_outputs(&snap, &dir, &reg, &defs, None).expect("write_outputs");
+    assert!(written.iter().any(|p| p == &dir.join("out/demo_F_Cu.GTL")));
+    assert!(dir.join("out/demo_F_Cu.GTL").is_file());
+    assert!(dir.join("out/demo_Edge_Cuts.GKO").is_file());
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

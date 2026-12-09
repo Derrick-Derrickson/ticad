@@ -179,7 +179,7 @@ pub fn gerber_schema() -> Schema {
         .field(
             "pattern",
             SettingKind::Text,
-            "Custom filename pattern with {board} and {layer} placeholders",
+            "Custom filename pattern with {board}, {layer}, and {ext} placeholders",
         )
         .field("name", SettingKind::Text, "Optional output label")
 }

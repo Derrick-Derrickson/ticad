@@ -47,9 +47,7 @@ pub fn resolve_layer_filenames(
 
     let mut seen = HashSet::with_capacity(resolved.len());
     for name in &resolved {
-        if name.trim().is_empty() {
-            return Err("gerber naming produced an empty filename".to_string());
-        }
+        crate::framework::validate_output_filename(name)?;
         if !seen.insert(name.as_str()) {
             return Err(format!(
                 "gerber naming produced duplicate filename `{name}`"
