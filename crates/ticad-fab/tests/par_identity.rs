@@ -59,28 +59,31 @@ fn fnv(bytes: &[u8], mut h: u64) -> u64 {
 /// inner-layer flashes on `vme-wren`. Re-recorded for T2.535 review fixes: Excellon drill files
 /// now emit `DrillTool::number` from `DrillTable` globally across PTH/NPTH and without merging
 /// distinct tools by `tool_size` (`ARCH_OUT_003`), changing tool numbers on boards with NPTH holes
-/// or multiple tools of equal size.
+/// or multiple tools of equal size. Re-recorded for T2.562 review fixes: aperture macros
+/// (`%AM`) are now enabled by default for rounded-rectangle, rotated-rectangle, trapezoid,
+/// chamfered-rectangle, and custom pads (`REQ_OUT_009`); the 5 boards without those pad shapes
+/// (`ecc83-pp`, `ecc83-pp_v2`, `interf_u`, `microwave`, `sonde xilinx`) are byte-identical.
 const PREVIOUS_OUTPUT: &[(&str, &str)] = &[
-    ("CM5_MINIMA_3", "83ed8fee083ee2ea"),
-    ("RoyalBlue54L-NFC-Antenna", "e064c22c01711662"),
-    ("RoyalBlue54L-Feather", "e8dc330f1bf87a9b"),
-    ("StickHub", "5dfa275becacfd54"),
-    ("complex_hierarchy", "696fe5ed0947db2d"),
+    ("CM5_MINIMA_3", "2fb73d01cf46c4f7"),
+    ("RoyalBlue54L-NFC-Antenna", "31311a511c40cef3"),
+    ("RoyalBlue54L-Feather", "b8fd00e1ee2e22ca"),
+    ("StickHub", "5c2e263e051158c7"),
+    ("complex_hierarchy", "3679cd8df5bfb6bc"),
     ("ecc83-pp", "b7498db76585da4c"),
     ("ecc83-pp_v2", "84bc87c4f8154213"),
     ("interf_u", "3565e97387de362b"),
     // T1.091: the footprint text "${REFERENCE}" on F.Fab is plotted as the designator now.
-    ("jetson-agx-thor-baseboard", "bd5e798d23d2350a"),
-    ("kit-dev-coldfire-xilinx_5213", "c75f379ed69393b1"),
+    ("jetson-agx-thor-baseboard", "008e7ac3f38732b9"),
+    ("kit-dev-coldfire-xilinx_5213", "2df065d76aae7f84"),
     ("microwave", "3f36a2d8571be08e"),
-    ("multichannel_mixer-unrouted", "2199d7a1a0ab354a"),
-    ("multichannel_mixer", "7804e9859630c3f0"),
-    ("One-Air-Max", "f7d99eba9d4121fd"),
-    ("pic_programmer", "ad2d0e9c8be9975c"),
+    ("multichannel_mixer-unrouted", "f83ef5df3017c480"),
+    ("multichannel_mixer", "95157382551d0fdc"),
+    ("One-Air-Max", "71ad3dc2fd03af03"),
+    ("pic_programmer", "41c0943608aacf1f"),
     ("sonde xilinx", "d280d1d911a2cb7d"),
-    ("tinytapeout-demo", "8383315371bec9b4"),
-    ("video", "75421ffcff182448"),
-    ("vme-wren", "287e6f3e7c276f18"),
+    ("tinytapeout-demo", "846a4e712868a742"),
+    ("video", "b681c02a7af3c9c5"),
+    ("vme-wren", "07895a87504ff12f"),
 ];
 
 // req: REQ_UI_293
