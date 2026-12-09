@@ -22,6 +22,12 @@ pub struct Live {
     pub latency_report: Option<std::path::PathBuf>,
     /// Show the input-to-present latency histogram debug overlay (`--latency-overlay`).
     pub latency_overlay: bool,
+    /// Skip recovery journal replay on open (`--no-recover`).
+    pub no_recover: bool,
+    /// Reopen boards that had recovery journals after an abnormal exit when started with no board.
+    pub reopen_recovered: bool,
+    /// Optional override for the active-session state directory (used in tests).
+    pub state_dir: Option<PathBuf>,
 }
 
 pub(crate) enum Remote {

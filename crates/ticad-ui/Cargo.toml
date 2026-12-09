@@ -15,6 +15,8 @@ ticad-dsl = { path = "../ticad-dsl" }
 ticad-edit = { path = "../ticad-edit" }
 ticad-agent = { path = "../ticad-agent" }
 ticad-core = { path = "../ticad-core" }
+ticad-project = { path = "../ticad-project" }
+ticad-platform = { path = "../ticad-platform" }
 wgpu = "30"
 winit = "0.30"
 egui = { version = "0.37", features = ["default_fonts"] }

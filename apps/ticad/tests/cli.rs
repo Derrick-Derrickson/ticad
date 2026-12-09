@@ -378,4 +378,29 @@ fn req_ui_236_cli_new_outline_netlist_keep_their_output_and_exit_codes() {
     assert_eq!(out.status.code(), Some(1), "netlist of a missing file must exit 1");
     assert!(String::from_utf8_lossy(&out.stderr).starts_with("ticad netlist:"), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(!netout.exists(), "a failed netlist import must not write OUT");
+
+    // Headless open reports recovery journal replay and respects `--no-recover` (T2.553).
+    let rec_board = board_copy(&dir, "recover-cli.kicad_pcb");
+    {
+        let mut engine = ticad_dsl::front_end_engine();
+        engine.open(&rec_board).unwrap();
+        let r = engine.invoke(
+            "board.outline",
+            ticad_engine::command::Params::new()
+                .text("rect", "0,0,50,40")
+                .text("radius", "2"),
+        );
+        assert!(!r.is_error, "board.outline failed: {}", r.text);
+        engine.flush_journal();
+        std::mem::forget(engine);
+    }
+    let no_rec = run_ticad(&["info", rec_board.to_str().unwrap(), "--no-recover"]);
+    assert!(no_rec.status.success(), "info --no-recover failed: {}", String::from_utf8_lossy(&no_rec.stderr));
+    let no_rec_err = String::from_utf8_lossy(&no_rec.stderr);
+    assert!(no_rec_err.contains("Skipped recovery journal") || no_rec_err.contains("--no-recover"), "expected --no-recover note: {no_rec_err}");
+
+    let with_rec = run_ticad(&["info", rec_board.to_str().unwrap()]);
+    assert!(with_rec.status.success(), "info with recovery failed: {}", String::from_utf8_lossy(&with_rec.stderr));
+    let with_rec_err = String::from_utf8_lossy(&with_rec.stderr);
+    assert!(with_rec_err.contains("Recovered 1"), "expected recovery report in stderr: {with_rec_err}");
 }

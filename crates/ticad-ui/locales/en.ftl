@@ -178,3 +178,14 @@ panel-actions-label = { $panel } actions
 status-drc-block = DRC: Block
 status-drc-highlight = DRC: Highlight
 status-drc-ignore = DRC: Ignore
+
+## Crash recovery message bar
+
+recovery-restored-msg = Restored { $count } uncommitted change(s) from recovery journal (up to { $time }).
+recovery-restored-msg-notime = Restored { $count } uncommitted change(s) from recovery journal.
+recovery-action-compare = Compare With Saved Board
+recovery-action-discard = Discard Recovered Changes
+recovery-failed-msg = Recovery journal at { $path } could not be applied ({ $reason }) and was kept untouched.
+recovery-compare-msg = Changes vs saved board: { $diff }
+recovery-compare-failed = Could not compare with saved board: { $reason }
+recovery-discard-failed = Could not discard recovered changes: { $reason }

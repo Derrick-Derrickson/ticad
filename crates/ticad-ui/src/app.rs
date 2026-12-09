@@ -84,7 +84,7 @@ pub struct ShellState {
     pending_replies: Vec<Receiver<Reply>>,
     pub log: Vec<String>,
     pub(crate) remote: Vec<Remote>,
-    scene_cache: Option<(u64, Arc<ticad_model::Board>, Arc<GpuScene>)>,
+    pub(crate) scene_cache: Option<(u64, Arc<ticad_model::Board>, Arc<GpuScene>)>,
     pub editor: EditorState,
     pub overlays: crate::overlays::OverlayRegistry,
     pub fitted: bool,
@@ -113,6 +113,7 @@ pub struct ShellState {
     pub selection_count: usize,
     tool_back_installed: bool,
     pending_tool_back: Arc<AtomicBool>,
+    recovery_state_dir: Option<PathBuf>,
 }
 
 impl ShellState {
@@ -192,9 +193,12 @@ impl ShellState {
             crate::i18n::set_locale(&lh.get());
         }
         let journal_size = handle.journal_size();
+        let recovery_state_dir = live.state_dir.clone();
+        let recovery_status = handle.recovery_status();
         let mut scale = DisplayScale::default();
         if let Some(ph) = &prefs_handle {
             let _ = ph.register_schema(register_scale_prefs);
+            let _ = ph.register_schema(crate::recovery::register_recovery_prefs);
             scale.sync_from_prefs(ph);
         }
         let ui_tokens =
@@ -213,7 +217,7 @@ impl ShellState {
         status.journal_bytes = journal_size;
         status.rule_mode = editor.rule_mode();
         status.grid = snapshot.as_ref().and_then(|s| s.board.grids.active_grid()).map(|g| g.spacing_x);
-        Self {
+        let mut state = Self {
             handle,
             snapshot,
             board_path,
@@ -250,7 +254,15 @@ impl ShellState {
             selection_count: 0,
             tool_back_installed: false,
             pending_tool_back: Arc::new(AtomicBool::new(false)),
+            recovery_state_dir,
+        };
+        if let Some(p) = &state.board_path {
+            crate::recovery::record_open_board(state.recovery_state_dir.as_deref(), p);
         }
+        if let Some(status) = recovery_status {
+            crate::recovery::post_recovery_message(&mut state, &status);
+        }
+        state
     }
 
     /// Post a non-modal inline message bar (ARCH_UI_013).
@@ -1011,6 +1023,9 @@ impl Shell {
             .show(root, |ui| {
                 if !self.state.messages.is_empty() {
                     let events = self.state.messages.show(ui, &self.state.ui_tokens);
+                    for ev in &events {
+                        crate::recovery::handle_message_event(&mut self.state, ev);
+                    }
                     self.state.message_events.extend(events);
                 }
                 self.regions.dock_area = Some(ui.available_rect_before_wrap());
@@ -1950,8 +1965,17 @@ impl App {
     ) -> App {
         std::thread::spawn(|| ticad_model::font::FontDb::system().prepare());
         let mut engine = ticad_dsl::front_end_engine();
-        if let Some(p) = board
-            && let Err(e) = engine.open(&p)
+        let effective_board = board.or_else(|| {
+            if !live.no_recover {
+                crate::recovery::boards_to_reopen(live.state_dir.as_deref())
+                    .into_iter()
+                    .next()
+            } else {
+                None
+            }
+        });
+        if let Some(p) = effective_board
+            && let Err(e) = engine.open_with_recovery(&p, !live.no_recover)
         {
             eprintln!("ticad-ui: open failed: {e}");
         }
@@ -2016,6 +2040,9 @@ impl App {
 impl ApplicationHandler for App {
     fn exiting(&mut self, _el: &ActiveEventLoop) {
         let _ = self.shell.state.handle.close_clean();
+        if let Some(p) = &self.shell.state.board_path {
+            crate::recovery::clear_open_board(self.shell.state.recovery_state_dir.as_deref(), p);
+        }
         if let Err(e) = self.shell.latency.flush_report() {
             eprintln!("ticad gui: latency report: {e}");
         }
@@ -2318,8 +2345,17 @@ impl HeadlessShell {
         if let Some(jobs) = private_jobs {
             engine.set_jobs(jobs);
         }
-        if let Some(p) = board {
-            engine.open(&p)?;
+        let effective_board = board.or_else(|| {
+            if live.reopen_recovered && !live.no_recover {
+                crate::recovery::boards_to_reopen(live.state_dir.as_deref())
+                    .into_iter()
+                    .next()
+            } else {
+                None
+            }
+        });
+        if let Some(p) = effective_board {
+            engine.open_with_recovery(&p, !live.no_recover)?;
         }
         let handle = EngineHandle::spawn(engine);
         let fmt = wgpu::TextureFormat::Rgba8Unorm;
@@ -2579,6 +2615,10 @@ impl HeadlessShell {
 
 impl Drop for HeadlessShell {
     fn drop(&mut self) {
+        let _ = self.shell.state.handle.close_clean();
+        if let Some(p) = &self.shell.state.board_path {
+            crate::recovery::clear_open_board(self.shell.state.recovery_state_dir.as_deref(), p);
+        }
         HEADLESS_VIEWPORT_OUTER_RECTS.with(|cell| cell.borrow_mut().clear());
     }
 }

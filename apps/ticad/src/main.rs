@@ -87,9 +87,9 @@ fn save_or_exit(e: &mut Engine, out: Option<&str>) -> String {
     }
 }
 
-fn open(path: &str) -> Engine {
+fn open(path: &str, recover: bool) -> Engine {
     let mut e = ticad_dsl::front_end_engine();
-    if let Err(err) = e.open(&PathBuf::from(path)) {
+    if let Err(err) = e.open_with_recovery(&PathBuf::from(path), recover) {
         eprintln!("ticad: {err}");
         std::process::exit(1);
     }
@@ -105,6 +105,12 @@ fn main() {
         // Before any work: the engine's jobs are built after this, with the same limit.
         ticad_engine::set_default_threads(n);
     }
+    let no_recover = {
+        let before = args.len();
+        args.retain(|a| a != "--no-recover");
+        args.len() != before
+    };
+    let recover = !no_recover;
     if let Some(verbose) = parse_version_args(&args) {
         print_version(verbose);
         return;
@@ -122,7 +128,7 @@ fn main() {
             };
             let mut e = ticad_dsl::front_end_engine();
             if let Some(p) = args.get(1)
-                && let Err(err) = e.open(&PathBuf::from(p)) {
+                && let Err(err) = e.open_with_recovery(&PathBuf::from(p), recover) {
                     eprintln!("ticad: {err}");
                     std::process::exit(1);
                 }
@@ -137,7 +143,8 @@ fn main() {
             }
         }
         Some("info") if args.len() >= 2 => {
-            let r = open(&args[1]).invoke("board.info", Params::new());
+            let mut e = open(&args[1], recover);
+            let r = e.invoke("board.info", Params::new());
             if r.is_error {
                 eprintln!("ticad: {}", r.text);
                 std::process::exit(1);
@@ -146,9 +153,9 @@ fn main() {
         }
         // Test hook, not in USAGE: the worker-thread count of the pool (`--threads N`).
         Some("debug") if args.get(1).map(String::as_str) == Some("threads") => sayln!("{}", ticad_engine::run_in_pool(rayon::current_num_threads)),
-        Some("drc") if args.len() >= 2 => say!("{}", open(&args[1]).drc(None, 1000).unwrap()),
+        Some("drc") if args.len() >= 2 => say!("{}", open(&args[1], recover).drc(None, 1000).unwrap()),
         Some("view") if args.len() >= 3 => {
-            let mut e = open(&args[1]);
+            let mut e = open(&args[1], recover);
             let tokens = args.get(3).and_then(|t| t.parse().ok());
             let f: Vec<f64> = args.iter().skip(4).filter_map(|s| s.parse().ok()).collect();
             let (c, s) = if f.len() == 4 { (Some((f[0], f[1])), Some((f[2], f[3]))) } else { (None, None) };
@@ -164,7 +171,7 @@ fn main() {
             }
         }
         Some("exec") if args.len() >= 3 => {
-            let mut e = open(&args[1]);
+            let mut e = open(&args[1], recover);
             let script = if args[2] == "-" {
                 let mut s = String::new();
                 std::io::Read::read_to_string(&mut std::io::stdin(), &mut s).unwrap();
@@ -187,9 +194,9 @@ fn main() {
                 sayln!("{m}");
             }
         }
-        Some("run") if args.len() >= 3 => run_command(&args),
+        Some("run") if args.len() >= 3 => run_command(&args, recover),
         Some("agent") if args.len() >= 2 => {
-            let mut e = open(&args[1]);
+            let mut e = open(&args[1], recover);
             let goal = flag(&args, "--goal").unwrap_or_else(|| "Route all unrouted connections without design-rule violations.".into());
             let mut cfg = ticad_agent::AgentConfig::default();
             if let Some(m) = flag(&args, "--model") {
@@ -218,7 +225,7 @@ fn main() {
         Some("send") if args.len() >= 2 => send(&args[1]),
         Some("netlist") if args.len() >= 3 => {
             // ticad netlist BOARD NET [OUT] [--lib DIR]...: without OUT the board is updated in place.
-            let mut e = open(&args[1]);
+            let mut e = open(&args[1], recover);
             e.config_path = flag(&args, "--config").map(PathBuf::from);
             let libs: Vec<String> = args.windows(2).filter(|w| w[0] == "--lib").map(|w| w[1].clone()).collect();
             let rest: Vec<&String> = args.iter().enumerate().filter(|(i, a)| !a.starts_with("--") && !(*i > 0 && (args[i - 1] == "--lib" || args[i - 1] == "--config"))).map(|(_, a)| a).collect();
@@ -265,7 +272,7 @@ fn main() {
             sayln!("{}", r.text);
         }
         Some("place") if args.len() >= 3 => {
-            let mut e = open(&args[1]);
+            let mut e = open(&args[1], recover);
             let r = e.invoke("place.table", Params::new().text("path", &args[2]));
             if r.is_error {
                 eprintln!("ticad place: {}", r.text);
@@ -276,7 +283,7 @@ fn main() {
         }
         Some("outline") if args.len() >= 4 => {
             // ticad outline BOARD X0,Y0 X1,Y1 [rR] [OUT]   |   ticad outline BOARD poly X,Y ... [--out OUT]
-            let mut e = open(&args[1]);
+            let mut e = open(&args[1], recover);
             let out = flag(&args, "--out").or_else(|| args.last().filter(|a| a.ends_with(".kicad_pcb") && *a != &args[1]).cloned());
             let spec: Vec<&str> = args[2..].iter().filter(|a| !a.ends_with(".kicad_pcb") && *a != "--out").map(String::as_str).collect();
             let o = ticad_dsl::parse_outline(&spec).unwrap_or_else(|m| {
@@ -298,7 +305,7 @@ fn main() {
         }
         Some("fab") if args.len() >= 3 => {
             // ticad fab BOARD DIR [--config ticad.toml]
-            let mut e = open(&args[1]);
+            let mut e = open(&args[1], recover);
             e.config_path = flag(&args, "--config").map(PathBuf::from);
             let r = e.invoke("fab.export", Params::new().text("path", &args[2]));
             if r.is_error {
@@ -317,9 +324,9 @@ fn main() {
             }
         }
         Some("gui") => {
-            // ticad gui [BOARD] [--serve PORT] [--attach PORT] [--no-watch] [--latency-report FILE] [--latency-overlay]
+            // ticad gui [BOARD] [--serve PORT] [--attach PORT] [--no-watch] [--no-recover] [--latency-report FILE] [--latency-overlay]
             let board = args.iter().enumerate().skip(1).find(|(i, a)| !a.starts_with("--") && !matches!(args[i - 1].as_str(), "--serve" | "--attach" | "--latency-report")).map(|(_, a)| PathBuf::from(a));
-            let live = ticad_ui::Live { serve: flag(&args, "--serve"), attach: flag(&args, "--attach"), watch: !args.iter().any(|a| a == "--no-watch"), latency_report: flag(&args, "--latency-report").map(PathBuf::from), latency_overlay: args.iter().any(|a| a == "--latency-overlay") };
+            let live = ticad_ui::Live { serve: flag(&args, "--serve"), attach: flag(&args, "--attach"), watch: !args.iter().any(|a| a == "--no-watch"), latency_report: flag(&args, "--latency-report").map(PathBuf::from), latency_overlay: args.iter().any(|a| a == "--latency-overlay"), no_recover, reopen_recovered: true, state_dir: None };
             if live.attach.is_none() && board.is_none() && live.serve.is_some() {
                 eprintln!("ticad gui --serve needs a BOARD");
                 std::process::exit(1);
@@ -351,7 +358,7 @@ fn take_threads(args: &mut Vec<String>) -> Option<usize> {
 
 /// ticad run BOARD COMMAND_ID [name=value ...] [--save] (REQ_UI_235): any registry command, by ID
 /// or alias, without a window. The board is saved only when the command succeeds.
-fn run_command(args: &[String]) {
+fn run_command(args: &[String], recover: bool) {
     let save = args.iter().skip(3).any(|a| a == "--save");
     let mut params = Params::new();
     for a in args.iter().skip(3).map(String::as_str).filter(|a| *a != "--save") {
@@ -363,7 +370,7 @@ fn run_command(args: &[String]) {
             }
         }
     }
-    let mut e = open(&args[1]);
+    let mut e = open(&args[1], recover);
     let r = e.invoke(&args[2], params);
     if r.is_error {
         eprintln!("ticad run: {}", r.text);
@@ -793,7 +800,7 @@ fn exittest(args: &[String]) {
 /// the first line needing attention, like the streaming harness. Views are written to PNG files.
 fn serve(port: &str, board: &str) {
     // The board lives on its commit thread; each request is answered through the handle.
-    let h = std::sync::Arc::new(ticad_engine::handle::EngineHandle::spawn(open(board)));
+    let h = std::sync::Arc::new(ticad_engine::handle::EngineHandle::spawn(open(board, true)));
     let st = std::sync::Arc::new(ticad_dsl::serve::ServeState::new(port));
     eprintln!("ticad serve: {board} on 127.0.0.1:{port}  (watch it live: ticad gui --attach {port})");
     if let Err(err) = ticad_dsl::serve::listen(port, move |text| {

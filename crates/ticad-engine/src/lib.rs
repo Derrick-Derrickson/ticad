@@ -103,6 +103,23 @@ pub use structure::Outline;
 
 #[derive(Debug, Clone)]
 pub struct EngineError(pub String);
+
+/// Outcome of checking/replaying the recovery journal when opening a board (REQ_UI_181).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecoveryStatus {
+    /// Commits (and/or in-progress tool state) were replayed onto the saved board.
+    Recovered {
+        journal_path: std::path::PathBuf,
+        commits_replayed: usize,
+        last_record_ms: Option<u64>,
+        last_tool_state: Option<(String, Vec<u8>)>,
+    },
+    /// A recovery journal existed beside the board but could not be applied; kept untouched.
+    Failed {
+        journal_path: std::path::PathBuf,
+        reason: String,
+    },
+}
 impl std::fmt::Display for EngineError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
@@ -236,6 +253,8 @@ pub struct Engine {
     journal_fs: Arc<dyn ticad_project::JournalFs>,
     /// Periodic autosave-to-history policy (REQ_UI_183).
     autosave_policy: ticad_project::AutosaveHistoryPolicy,
+    /// Recovery status from the most recent `open` call, if a journal was present.
+    recovery_status: Option<RecoveryStatus>,
     /// Optional wrapper around `JobTasks` for `check.drc` jobs (used in tests to gate mid-run).
     drc_task_wrap: Option<DrcTaskWrap>,
     /// Optional wrapper around `JobTasks` for `zone.fill*` jobs (used in tests to gate mid-run).
@@ -351,7 +370,7 @@ pub fn resolve_layer(b: &Board, s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), undo_depth: usize::MAX, drc_task_wrap: None, zone_task_wrap: None, zone_stage_hook: Default::default() }
+        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), recovery_status: None, undo_depth: usize::MAX, drc_task_wrap: None, zone_task_wrap: None, zone_stage_hook: Default::default() }
     }
 
     /// Wrap the `JobTasks` passed to `check.drc` foreground jobs (for deterministic test gating).
@@ -459,11 +478,15 @@ impl Engine {
 
     // ------------------------------------------------------------------ board
     pub fn open(&mut self, path: &Path) -> R<String> {
+        self.open_with_recovery(path, true)
+    }
+
+    /// Open a board, optionally replaying any recovery journal beside it (`recover = false` for
+    /// `--no-recover`).
+    pub fn open_with_recovery(&mut self, path: &Path, recover: bool) -> R<String> {
         // Reloading the same path discards in-memory edits, and switching away from a clean
         // board has nothing unsaved to recover: clean-close the old writer in both cases so no
         // empty journal stays beside the old board (or blocks a fresh journal on reload).
-        // TODO(T2.553, T2.455): when restore/revert lands, handle stale/mismatched journals via
-        // restore/discard rather than running the session unjournaled.
         let same_path = self.board_path().as_deref() == Some(path);
         let clean = same_path || !self.session.as_ref().is_some_and(Session::unsaved);
         if let Some(jw) = self.journal.take()
@@ -471,6 +494,7 @@ impl Engine {
         {
             let _ = jw.clean_close();
         }
+        self.recovery_status = None;
         let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
         let board_bytes = std::fs::read(path).map_err(|e| EngineError(format!("read {}: {e}", path.display())))?;
         let hash = ticad_project::board_hash(&board_bytes);
@@ -478,17 +502,115 @@ impl Engine {
         s.set_depth(self.undo_depth);
         let rev = s.rev();
         let mut journal_note: Option<String> = None;
-        match journal_writer::JournalWriter::start_with_session(
-            path.to_path_buf(),
-            hash,
-            rev,
-            &mut s,
-            self.journal_fs.clone(),
-            Arc::new(journal_writer::system_clock_ms),
-            journal_writer::DEFAULT_BATCH_WINDOW_MS,
-        ) {
-            Ok(jw) => self.journal = Some(jw),
-            Err(e) => journal_note = Some(format!("WARNING: {e}")),
+        let journal_path = ticad_project::Journal::path_for_board(path);
+        let has_records = ticad_project::Journal::has_recoverable_records(path);
+
+        if recover && has_records {
+            let j_board_path = path.to_path_buf();
+            let j_bytes = board_bytes.clone();
+            let j_fs = self.journal_fs.clone();
+            let replay_handle = jobs.spawn(
+                ticad_core::jobs::JobClass::Foreground,
+                "journal.recover",
+                move |ctx| {
+                    let res = journal_writer::replay_journal_on_session(
+                        &j_board_path,
+                        &j_bytes,
+                        &mut s,
+                        j_fs.as_ref(),
+                        |done, total| {
+                            ctx.progress(done, total);
+                        },
+                    );
+                    (s, res)
+                },
+            );
+            let (replayed_session, replay_res) = match replay_handle.recv() {
+                Some(Ok(pair)) => pair,
+                Some(Err(_)) | None => return err("recovery journal replay job failed"),
+            };
+            s = replayed_session;
+            match replay_res {
+                Ok(Some(replay))
+                    if replay.commits_replayed > 0 || replay.last_tool_state.is_some() =>
+                {
+                    match journal_writer::JournalWriter::start_recovered_with_session(
+                        path.to_path_buf(),
+                        hash,
+                        rev,
+                        replay.valid_end_offset,
+                        &mut s,
+                        self.journal_fs.clone(),
+                        Arc::new(journal_writer::system_clock_ms),
+                        journal_writer::DEFAULT_BATCH_WINDOW_MS,
+                    ) {
+                        Ok(jw) => self.journal = Some(jw),
+                        Err(e) => {
+                            journal_note = Some(format!(
+                                "WARNING: recovered journal at {} could not be reopened for append: {e}",
+                                journal_path.display()
+                            ));
+                        }
+                    }
+                    let note = format!(
+                        "Recovered {} change(s) from recovery journal {}",
+                        replay.commits_replayed,
+                        journal_path.display()
+                    );
+                    journal_note.get_or_insert(note);
+                    self.recovery_status = Some(RecoveryStatus::Recovered {
+                        journal_path,
+                        commits_replayed: replay.commits_replayed,
+                        last_record_ms: replay.last_timestamp_ms,
+                        last_tool_state: replay.last_tool_state,
+                    });
+                }
+                Ok(_) => {
+                    // Only a torn trailing record after header: remove and start fresh.
+                    let _ = ticad_project::Journal::remove_with_fs(path, self.journal_fs.as_ref());
+                    match journal_writer::JournalWriter::start_with_session(
+                        path.to_path_buf(),
+                        hash,
+                        rev,
+                        &mut s,
+                        self.journal_fs.clone(),
+                        Arc::new(journal_writer::system_clock_ms),
+                        journal_writer::DEFAULT_BATCH_WINDOW_MS,
+                    ) {
+                        Ok(jw) => self.journal = Some(jw),
+                        Err(e) => journal_note = Some(format!("WARNING: {e}")),
+                    }
+                }
+                Err(e) => {
+                    let reason = e.to_string();
+                    journal_note = Some(format!(
+                        "WARNING: recovery journal {} could not be applied ({reason}); kept untouched on disk",
+                        journal_path.display()
+                    ));
+                    self.recovery_status = Some(RecoveryStatus::Failed {
+                        journal_path,
+                        reason,
+                    });
+                }
+            }
+        } else if !recover && has_records {
+            journal_note = Some(format!(
+                "Skipped recovery journal {} (--no-recover); kept untouched on disk",
+                journal_path.display()
+            ));
+        } else {
+            match journal_writer::JournalWriter::start_with_session(
+                path.to_path_buf(),
+                hash,
+                rev,
+                &mut s,
+                self.journal_fs.clone(),
+                Arc::new(journal_writer::system_clock_ms),
+                journal_writer::DEFAULT_BATCH_WINDOW_MS,
+            ) {
+                Ok(jw) => self.journal = Some(jw),
+                Err(e) => journal_note = Some(format!("WARNING: {e}")),
+            }
         }
         self.install(s)?;
         // Snapshot existing violations (skipped on very large boards, where it is slow).
@@ -594,6 +716,10 @@ impl Engine {
         {
             out.push_str(&format!("\nWARNING: local history not recorded: {e}"));
         }
+        if let Err(e) = ticad_project::Journal::remove_discarded_for_board(&p) {
+            out.push_str(&format!("\nWARNING: discarded journal cleanup failed: {e}"));
+        }
+        self.recovery_status = None;
         Ok(out)
     }
 
@@ -761,6 +887,43 @@ impl Engine {
         self.journal
             .as_ref()
             .map(journal_writer::JournalWriter::size_bytes_atomic)
+    }
+
+    /// Outcome of checking/replaying the recovery journal on the last `open` call.
+    pub fn recovery_status(&self) -> Option<&RecoveryStatus> {
+        self.recovery_status.as_ref()
+    }
+
+    /// Discard recovered changes: archive the active journal as a dated file beside the board
+    /// (kept until the next clean save) and reopen the saved board from disk (REQ_UI_181).
+    pub fn discard_recovered_changes(&mut self) -> R<String> {
+        let path = self
+            .board_path()
+            .ok_or_else(|| EngineError("no board file path".into()))?;
+        if let Some(jw) = self.journal.take() {
+            jw.flush();
+            drop(jw);
+        }
+        let archived = ticad_project::Journal::archive_discarded(
+            &path,
+            journal_writer::system_clock_ms(),
+        )
+        .map_err(|e| EngineError(format!("archive recovery journal: {e}")))?;
+        self.recovery_status = None;
+        let msg = self.open_with_recovery(&path, false)?;
+        if let Some(dest) = archived {
+            Ok(format!("Discarded recovered changes (journal kept at {}); {msg}", dest.display()))
+        } else {
+            Ok(format!("Discarded recovered changes; {msg}"))
+        }
+    }
+
+    /// Compare the current (recovered) board against the saved board on disk (REQ_UI_181).
+    pub fn compare_with_saved(&self) -> R<String> {
+        let jobs = self.jobs.clone().unwrap_or_else(shared_jobs);
+        let now_unrouted = self.connectivity()?.ratsnest.len();
+        let s = self.s()?;
+        Ok(Self::format_board_diff("saved board", s.orig_board(), &s.board, now_unrouted, &jobs))
     }
 
     /// Cleanly close the current board: if nothing is unsaved, remove the recovery journal.
@@ -3043,13 +3206,31 @@ impl Engine {
         let now_unrouted = self.connectivity()?.ratsnest.len();
         let s = self.s()?;
         let a = s.checkpoint_board(name).ok_or_else(|| EngineError(format!("no checkpoint '{name}'")))?;
-        let b = &s.board;
-        let set = |v: &ticad_model::store::Store<Track>| v.iter().map(|t| t.uuid.clone()).collect::<std::collections::HashSet<_>>();
+        Ok(Self::format_board_diff(&format!("'{name}'"), a, &s.board, now_unrouted, &jobs))
+    }
+
+    fn format_board_diff(
+        label: &str,
+        a: &Board,
+        b: &Board,
+        now_unrouted: usize,
+        jobs: &Arc<ticad_core::jobs::Jobs>,
+    ) -> String {
+        let set = |v: &ticad_model::store::Store<Track>| {
+            v.iter()
+                .map(|t| t.uuid.clone())
+                .collect::<std::collections::HashSet<_>>()
+        };
         let (ta, tb) = (set(&a.tracks), set(&b.tracks));
-        let moved = a.footprints.iter().zip(&b.footprints).filter(|(x, y)| x.pos != y.pos || x.angle != y.angle).count();
-        let before_unrouted = install_carrying_uuids(&jobs, || ticad_conn::ratsnest(a).len());
-        Ok(format!(
-            "vs '{name}': tracks +{} -{}, vias {} -> {}, footprints moved {}, unrouted {} -> {}",
+        let moved = a
+            .footprints
+            .iter()
+            .zip(&b.footprints)
+            .filter(|(x, y)| x.pos != y.pos || x.angle != y.angle)
+            .count();
+        let before_unrouted = install_carrying_uuids(jobs, || ticad_conn::ratsnest(a).len());
+        format!(
+            "vs {label}: tracks +{} -{}, vias {} -> {}, footprints moved {}, unrouted {} -> {}",
             tb.difference(&ta).count(),
             ta.difference(&tb).count(),
             a.vias.len(),
@@ -3057,7 +3238,7 @@ impl Engine {
             moved,
             before_unrouted,
             now_unrouted
-        ))
+        )
     }
 
     // ------------------------------------------------------------------ DRC

@@ -86,6 +86,39 @@ impl JournalWriter {
             board_path,
             initial_hash,
             start_rev,
+            None,
+            change_rx,
+            ctrl_tx,
+            ctrl_rx,
+            fs,
+            clock,
+            batch_window_ms,
+        )
+    }
+
+    /// Start the journal writer service thread after a journal recovery, opening the existing
+    /// journal for append (truncating any torn tail beyond `valid_end_offset`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_recovered_with_session(
+        board_path: PathBuf,
+        initial_hash: [u8; 32],
+        start_rev: u64,
+        valid_end_offset: usize,
+        session: &mut ticad_core::Session,
+        fs: Arc<dyn JournalFs>,
+        clock: Arc<dyn Fn() -> u64 + Send + Sync>,
+        batch_window_ms: u64,
+    ) -> Result<Self, JournalError> {
+        let (ctrl_tx, ctrl_rx) = mpsc::channel();
+        let wake_tx = ctrl_tx.clone();
+        let change_rx = session.subscribe_wake(Arc::new(move || {
+            let _ = wake_tx.send(CtrlMsg::Wake);
+        }));
+        Self::start_inner(
+            board_path,
+            initial_hash,
+            start_rev,
+            Some(valid_end_offset),
             change_rx,
             ctrl_tx,
             ctrl_rx,
@@ -111,6 +144,7 @@ impl JournalWriter {
             board_path,
             initial_hash,
             start_rev,
+            None,
             change_rx,
             ctrl_tx,
             ctrl_rx,
@@ -125,6 +159,7 @@ impl JournalWriter {
         board_path: PathBuf,
         initial_hash: [u8; 32],
         start_rev: u64,
+        recovered_valid_end: Option<usize>,
         change_rx: Receiver<Arc<ChangeSet>>,
         ctrl_tx: Sender<CtrlMsg>,
         ctrl_rx: Receiver<CtrlMsg>,
@@ -141,17 +176,39 @@ impl JournalWriter {
         let thread = thread::Builder::new()
             .name("ticad-journal".into())
             .spawn(move || {
-                if let Err(e) = Journal::check_existing_with_fs(&board_path, initial_hash, fs.as_ref())
-                {
-                    let _ = init_tx.send(Err(e));
-                    return;
-                }
+                let initial_journal = if let Some(valid_end) = recovered_valid_end {
+                    match Journal::open_recovered_for_append_with_fs(
+                        &board_path,
+                        initial_hash,
+                        start_rev,
+                        valid_end,
+                        fs.clone(),
+                    ) {
+                        Ok(j) => {
+                            size_shared.store(j.size_bytes(), Ordering::Relaxed);
+                            Some(j)
+                        }
+                        Err(e) => {
+                            let _ = init_tx.send(Err(e));
+                            return;
+                        }
+                    }
+                } else {
+                    if let Err(e) =
+                        Journal::check_existing_with_fs(&board_path, initial_hash, fs.as_ref())
+                    {
+                        let _ = init_tx.send(Err(e));
+                        return;
+                    }
+                    None
+                };
                 let _ = init_tx.send(Ok(()));
 
                 run_writer_loop(
                     &board_path,
                     initial_hash,
                     start_rev,
+                    initial_journal,
                     &fs,
                     &change_rx,
                     &ctrl_rx,
@@ -402,6 +459,7 @@ fn run_writer_loop(
     board_path: &Path,
     mut current_hash: [u8; 32],
     mut current_rev: u64,
+    initial_journal: Option<Journal>,
     fs: &Arc<dyn JournalFs>,
     change_rx: &Receiver<Arc<ChangeSet>>,
     ctrl_rx: &Receiver<CtrlMsg>,
@@ -413,7 +471,7 @@ fn run_writer_loop(
     let mut state = WriterState {
         board_path,
         fs,
-        journal: None,
+        journal: initial_journal,
         failed: false,
         pending_since: None,
         size_shared,
@@ -613,11 +671,22 @@ pub struct ReplayResult {
     pub last_tool_state: Option<(String, Vec<u8>)>,
 }
 
+/// Result of replaying a recovery journal onto an open [`ticad_core::Session`], preserving
+/// undo history (REQ_UI_181).
+#[derive(Clone, Debug)]
+pub struct SessionReplayResult {
+    pub commits_replayed: usize,
+    pub last_timestamp_ms: Option<u64>,
+    pub last_tool_state: Option<(String, Vec<u8>)>,
+    pub valid_end_offset: usize,
+}
+
 #[derive(Debug)]
 pub enum JournalReplayError {
     Journal(JournalError),
     Codec(ops_codec::CodecError),
     Op(ops::OpError),
+    Session(ticad_core::SessionError),
 }
 
 impl fmt::Display for JournalReplayError {
@@ -626,11 +695,112 @@ impl fmt::Display for JournalReplayError {
             JournalReplayError::Journal(e) => e.fmt(f),
             JournalReplayError::Codec(e) => e.fmt(f),
             JournalReplayError::Op(e) => e.fmt(f),
+            JournalReplayError::Session(e) => e.fmt(f),
         }
     }
 }
 
 impl std::error::Error for JournalReplayError {}
+
+/// Replay all valid commits from the journal beside `board_path` onto `session`, preserving
+/// undo history and reporting progress `(done, total)`.
+pub fn replay_journal_on_session(
+    board_path: &Path,
+    saved_board_bytes: &[u8],
+    session: &mut ticad_core::Session,
+    fs: &dyn JournalFs,
+    mut on_progress: impl FnMut(usize, usize),
+) -> Result<Option<SessionReplayResult>, JournalReplayError> {
+    let expected_hash = board_hash(saved_board_bytes);
+    let Some((header, records, valid_end_offset)) =
+        Journal::read_records_with_fs_and_end(board_path, expected_hash, fs)
+            .map_err(JournalReplayError::Journal)?
+    else {
+        return Ok(None);
+    };
+
+    let mut expected_rev = header.start_rev.checked_add(1).ok_or_else(|| {
+        JournalReplayError::Journal(JournalError::Replay("journal start_rev overflow".into()))
+    })?;
+    for rec in &records {
+        let rev = match rec {
+            RecordPayload::Commit { rev, .. } | RecordPayload::WholeBoard { rev, .. } => *rev,
+            RecordPayload::ToolState { .. } => continue,
+        };
+        if rev != expected_rev {
+            return Err(JournalReplayError::Journal(JournalError::Replay(format!(
+                "non-consecutive journal revision: expected {expected_rev}, got {rev}"
+            ))));
+        }
+        expected_rev = expected_rev.checked_add(1).ok_or_else(|| {
+            JournalReplayError::Journal(JournalError::Replay(
+                "journal revision overflow".into(),
+            ))
+        })?;
+    }
+
+    let total = records.len();
+    on_progress(0, total);
+    let mut commits_replayed = 0usize;
+    let mut last_timestamp_ms = None;
+    let mut last_tool_state = None;
+
+    for (idx, rec) in records.into_iter().enumerate() {
+        match rec {
+            RecordPayload::Commit {
+                timestamp_ms,
+                author,
+                title,
+                ops,
+                ..
+            } => {
+                let decoded = ops_codec::decode_commit(&ops).map_err(JournalReplayError::Codec)?;
+                session
+                    .replay_journal_commit(
+                        &title,
+                        author,
+                        &decoded.added_nets,
+                        decoded.ops,
+                        decoded.removed_nets,
+                    )
+                    .map_err(JournalReplayError::Session)?;
+                commits_replayed += 1;
+                last_timestamp_ms = Some(timestamp_ms);
+            }
+            RecordPayload::WholeBoard {
+                timestamp_ms,
+                board_kicad,
+                ..
+            } => {
+                let tree = ticad_sexpr::parse(&board_kicad).map_err(|e| {
+                    JournalReplayError::Journal(JournalError::Replay(e.to_string()))
+                })?;
+                let board = ticad_model::read::board_from_tree(&tree, Some(board_path)).map_err(
+                    |e| JournalReplayError::Journal(JournalError::Replay(e.to_string())),
+                )?;
+                session.replace_board_undoable("Recovered board", board);
+                commits_replayed += 1;
+                last_timestamp_ms = Some(timestamp_ms);
+            }
+            RecordPayload::ToolState {
+                timestamp_ms,
+                tool,
+                steps,
+            } => {
+                last_tool_state = Some((tool, steps));
+                last_timestamp_ms = Some(timestamp_ms);
+            }
+        }
+        on_progress(idx + 1, total);
+    }
+
+    Ok(Some(SessionReplayResult {
+        commits_replayed,
+        last_timestamp_ms,
+        last_tool_state,
+        valid_end_offset,
+    }))
+}
 
 /// Replay all valid commits from the journal beside `board_path` onto `saved_board`, stopping
 /// cleanly at any torn or corrupt trailing record.

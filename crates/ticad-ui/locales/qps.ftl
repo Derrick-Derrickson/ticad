@@ -180,3 +180,14 @@ panel-actions-label = [{ $panel } ȧƈŧīǿƞş ·······]
 status-drc-block = [ḒŘƇ: Ɓŀǿƈķ ·····]
 status-drc-highlight = [ḒŘƇ: Ħīɠħŀīɠħŧ ·······]
 status-drc-ignore = [ḒŘƇ: Īɠƞǿřḗ ······]
+
+## Crash recovery message bar
+
+recovery-restored-msg = [Řḗşŧǿřḗƌ { $count } ŭƞƈǿḿḿīŧŧḗƌ ƈħȧƞɠḗ(ş) ƒřǿḿ řḗƈǿṽḗřẏ ĵǿŭřƞȧŀ (ŭƥ ŧǿ { $time }). ······················]
+recovery-restored-msg-notime = [Řḗşŧǿřḗƌ { $count } ŭƞƈǿḿḿīŧŧḗƌ ƈħȧƞɠḗ(ş) ƒřǿḿ řḗƈǿṽḗřẏ ĵǿŭřƞȧŀ. ·················]
+recovery-action-compare = [Ƈǿḿƥȧřḗ Ẇīŧħ Şȧṽḗƌ Ɓǿȧřƌ ········]
+recovery-action-discard = [Ḓīşƈȧřƌ Řḗƈǿṽḗřḗƌ Ƈħȧƞɠḗş ·········]
+recovery-failed-msg = [Řḗƈǿṽḗřẏ ĵǿŭřƞȧŀ ȧŧ { $path } ƈǿŭŀƌ ƞǿŧ ƀḗ ȧƥƥŀīḗƌ ({ $reason }) ȧƞƌ ẇȧş ķḗƥŧ ŭƞŧǿŭƈħḗƌ. ···························]
+recovery-compare-msg = [Ƈħȧƞɠḗş ṽş şȧṽḗƌ ƀǿȧřƌ: { $diff } ··········]
+recovery-compare-failed = [Ƈǿŭŀƌ ƞǿŧ ƈǿḿƥȧřḗ ẇīŧħ şȧṽḗƌ ƀǿȧřƌ: { $reason } ···········]
+recovery-discard-failed = [Ƈǿŭŀƌ ƞǿŧ ƌīşƈȧřƌ řḗƈǿṽḗřḗƌ ƈħȧƞɠḗş: { $reason } ···········]

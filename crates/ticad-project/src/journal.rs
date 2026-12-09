@@ -448,6 +448,17 @@ impl Journal {
         expected_board_hash: [u8; 32],
         fs: &dyn JournalFs,
     ) -> Result<Option<(JournalHeader, Vec<RecordPayload>)>, JournalError> {
+        Ok(Self::read_records_with_fs_and_end(board_path, expected_board_hash, fs)?
+            .map(|(h, r, _)| (h, r)))
+    }
+
+    /// Read all valid records using a custom [`JournalFs`], also returning the byte offset where
+    /// the last valid record ended (so any torn trailing bytes beyond it can be truncated).
+    pub fn read_records_with_fs_and_end(
+        board_path: impl AsRef<Path>,
+        expected_board_hash: [u8; 32],
+        fs: &dyn JournalFs,
+    ) -> Result<Option<(JournalHeader, Vec<RecordPayload>, usize)>, JournalError> {
         let path = Self::path_for_board(board_path);
         if !fs.exists(&path) {
             return Ok(None);
@@ -473,7 +484,121 @@ impl Journal {
             records.push(rec);
             pos = next_pos;
         }
-        Ok(Some((header, records)))
+        Ok(Some((header, records, pos)))
+    }
+
+    /// Return `true` if a journal file exists beside `board_path` with bytes beyond the header.
+    pub fn has_recoverable_records(board_path: impl AsRef<Path>) -> bool {
+        let path = Self::path_for_board(board_path);
+        std::fs::metadata(path).is_ok_and(|m| m.len() > HEADER_LEN as u64)
+    }
+
+    /// Open an already-replayed journal for append, truncating any torn trailing bytes beyond
+    /// `valid_end_pos` so new commits append cleanly.
+    pub fn open_recovered_for_append_with_fs(
+        board_path: impl AsRef<Path>,
+        board_hash: [u8; 32],
+        start_rev: u64,
+        valid_end_pos: usize,
+        fs: Arc<dyn JournalFs>,
+    ) -> Result<Self, JournalError> {
+        let path = Self::path_for_board(&board_path);
+        if !fs.exists(&path) {
+            return Self::create_with_fs(board_path, board_hash, start_rev, fs);
+        }
+        let bytes = fs
+            .read_all(&path)
+            .map_err(|e| JournalError::Io(path.clone(), e))?;
+        let header = decode_header(&bytes)?;
+        if header.board_hash != board_hash {
+            return Err(JournalError::BoardMismatch {
+                path,
+                expected: board_hash,
+                actual: header.board_hash,
+            });
+        }
+        let keep_len = valid_end_pos.clamp(HEADER_LEN, bytes.len());
+        if keep_len < bytes.len() {
+            let tmp_path = path.with_extension("ticad-journal.tmp");
+            if fs.exists(&tmp_path) {
+                let _ = fs.remove_file(&tmp_path);
+            }
+            let mut tmp = fs
+                .create_new(&tmp_path)
+                .map_err(|e| JournalError::Io(tmp_path.clone(), e))?;
+            tmp.write_all(&bytes[..keep_len])
+                .map_err(|e| JournalError::Io(tmp_path.clone(), e))?;
+            tmp.flush()
+                .map_err(|e| JournalError::Io(tmp_path.clone(), e))?;
+            tmp.sync()
+                .map_err(|e| JournalError::Io(tmp_path.clone(), e))?;
+            drop(tmp);
+            fs.rename_and_sync(&tmp_path, &path)
+                .map_err(|e| JournalError::Io(path.clone(), e))?;
+            if let Some(parent) = path.parent() {
+                fs.sync_dir(parent)
+                    .map_err(|e| JournalError::Io(parent.to_path_buf(), e))?;
+            }
+        }
+        let file = fs
+            .open_append(&path)
+            .map_err(|e| JournalError::Io(path.clone(), e))?;
+        Ok(Self {
+            path,
+            fs,
+            file,
+            bytes_written: keep_len as u64,
+        })
+    }
+
+    /// Move the active journal beside `board_path` to a dated `.discarded-<ts>` file so it is
+    /// kept until the next clean save (REQ_UI_181).
+    pub fn archive_discarded(
+        board_path: impl AsRef<Path>,
+        timestamp_ms: u64,
+    ) -> Result<Option<PathBuf>, JournalError> {
+        let path = Self::path_for_board(board_path);
+        if !path.exists() {
+            return Ok(None);
+        }
+        let file_name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or(".board.ticad-journal");
+        let stamp = format_utc_stamp(timestamp_ms);
+        let parent = path.parent().unwrap_or_else(|| Path::new("."));
+        let mut dest = parent.join(format!("{file_name}.discarded-{stamp}"));
+        if dest.exists() {
+            dest = parent.join(format!("{file_name}.discarded-{stamp}-{timestamp_ms}"));
+        }
+        std::fs::rename(&path, &dest).map_err(|e| JournalError::Io(dest.clone(), e))?;
+        ticad_platform::sync_dir(parent)
+            .map_err(|e| JournalError::Io(parent.to_path_buf(), e))?;
+        Ok(Some(dest))
+    }
+
+    /// Remove any dated discarded journal files beside `board_path` (called on clean save).
+    pub fn remove_discarded_for_board(board_path: impl AsRef<Path>) -> Result<(), JournalError> {
+        let path = Self::path_for_board(board_path);
+        let parent = path.parent().unwrap_or_else(|| Path::new("."));
+        let prefix = format!(
+            "{}.discarded-",
+            path.file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or(".board.ticad-journal")
+        );
+        let entries = match std::fs::read_dir(parent) {
+            Ok(e) => e,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(JournalError::Io(parent.to_path_buf(), e)),
+        };
+        for entry in entries.flatten() {
+            if entry.file_name().to_string_lossy().starts_with(&prefix) {
+                let p = entry.path();
+                std::fs::remove_file(&p).map_err(|e| JournalError::Io(p, e))?;
+            }
+        }
+        Ok(())
     }
 
     /// Replay all valid records from the journal beside `board_path` into `state` via `apply`.
@@ -742,4 +867,26 @@ fn crc32(data: &[u8]) -> u32 {
         }
     }
     !crc
+}
+
+/// Format Unix epoch milliseconds as `YYYYMMDD-HHMMSS` (UTC) for dated discarded journals.
+fn format_utc_stamp(timestamp_ms: u64) -> String {
+    let secs = (timestamp_ms / 1000) as i64;
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let hour = rem / 3600;
+    let min = (rem % 3600) / 60;
+    let sec = rem % 60;
+    // Howard Hinnant's civil_from_days algorithm (UTC).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{y:04}{m:02}{d:02}-{hour:02}{min:02}{sec:02}")
 }
