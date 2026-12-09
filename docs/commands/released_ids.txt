@@ -171,6 +171,7 @@ view.ratsnest_style
 view.ratsnest_toggle
 view.render
 view.restore
+view.rulers
 view.save
 view.scrollbars
 view.show

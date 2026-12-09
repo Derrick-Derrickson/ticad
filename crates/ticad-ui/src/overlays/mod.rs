@@ -11,6 +11,7 @@ pub mod cursor;
 pub mod labels;
 pub mod ratsnest;
 pub mod route_hud;
+pub mod rulers;
 pub mod state_marks;
 pub mod tool_preview;
 
