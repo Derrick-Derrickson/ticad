@@ -2311,6 +2311,179 @@ impl Engine {
         )
     }
 
+    /// Fill an area or zone with a grid of stitching vias as one generated group (T2.491, REQ_RTE_118).
+    pub fn via_stitch_reply(
+        &mut self,
+        area_spec: &str,
+        net: &str,
+        pitch: Nm,
+        via_size: Option<Nm>,
+        via_drill: Option<Nm>,
+        layers: Option<&str>,
+    ) -> Reply {
+        if self.route.is_some() {
+            return Reply::error("a route is active: commit (.) or abort (x) it first");
+        }
+        let net_trimmed = net.trim();
+        if net_trimmed.is_empty() {
+            return Reply::error("via.stitch: net name must not be empty");
+        }
+        let snap = match self.snapshot() {
+            Ok(s) => s,
+            Err(e) => return Reply::error(e.0),
+        };
+        let rev = snap.rev;
+        let area_trimmed = area_spec.trim();
+        let target = if let Some(z) = snap.board.zones.iter().find(|z| {
+            (!z.name.is_empty() && z.name.eq_ignore_ascii_case(area_trimmed))
+                || z.uuid == area_trimmed
+                || (!area_trimmed.is_empty() && z.uuid.starts_with(area_trimmed))
+        }) {
+            ticad_route::stitch::StitchTarget::Zone(z.uuid.clone())
+        } else {
+            match parse_thieving_area(&snap.board, area_trimmed) {
+                Ok(rings) => ticad_route::stitch::StitchTarget::Area(rings),
+                Err(err) => return Reply::error(err.0),
+            }
+        };
+        let parsed_layers = match layers.map(str::trim).filter(|s| !s.is_empty()) {
+            None => None,
+            Some(raw) => {
+                let Some((a, b)) = raw.split_once(',') else {
+                    return Reply::error(format!(
+                        "via.stitch: invalid layers '{raw}': expected FROM,TO (e.g. F.Cu,B.Cu)"
+                    ));
+                };
+                let Some(from) = snap.board.layer_by_name(a.trim()) else {
+                    return Reply::error(format!("via.stitch: unknown layer '{}'", a.trim()));
+                };
+                let Some(to) = snap.board.layer_by_name(b.trim()) else {
+                    return Reply::error(format!("via.stitch: unknown layer '{}'", b.trim()));
+                };
+                Some((from, to))
+            }
+        };
+        let opts = ticad_route::stitch::StitchOptions {
+            net: net_trimmed.to_owned(),
+            pitch,
+            via_size,
+            via_drill,
+            layers: parsed_layers,
+        };
+        let caller = ticad_core::uuid_sequence();
+        self.run_or_defer(
+            move || {
+                route_job_uuids(caller, rev, || {
+                    ticad_route::stitch::stitch(&snap, &target, &opts)
+                })
+            },
+            move |e, res| {
+                let same_board = e.s().is_ok_and(|s| s.rev() == rev) && e.route.is_none();
+                if !same_board {
+                    return Reply::error("the board changed while via.stitch ran, so nothing was changed: run via.stitch again");
+                }
+                let res = match res {
+                    Ok(r) => r,
+                    Err(err) => return Reply::error(err.0),
+                };
+                if res.ops.is_empty() {
+                    return Reply::text(format!("placed 0 stitching vias ({} skipped)", res.skipped));
+                }
+                let placed = res.placed;
+                let skipped = res.skipped;
+                let group_name = res.group.name;
+                match e.apply(res.ops) {
+                    Ok(()) => Reply::text(format!(
+                        "placed {placed} stitching via(s) in group '{group_name}' ({skipped} skipped)"
+                    )),
+                    Err(err) => Reply::error(err.0),
+                }
+            },
+        )
+    }
+
+    /// Edit pitch, via size, via drill, or net of a stitching group and regenerate it in one commit.
+    pub fn via_stitch_edit_reply(
+        &mut self,
+        group: &str,
+        pitch: Option<Nm>,
+        via_size: Option<Nm>,
+        via_drill: Option<Nm>,
+        net: Option<&str>,
+    ) -> Reply {
+        if self.route.is_some() {
+            return Reply::error("a route is active: commit (.) or abort (x) it first");
+        }
+        let group_trimmed = group.trim();
+        if group_trimmed.is_empty() {
+            return Reply::error("via.stitch_edit: group name or UUID must not be empty");
+        }
+        let snap = match self.snapshot() {
+            Ok(s) => s,
+            Err(e) => return Reply::error(e.0),
+        };
+        let rev = snap.rev;
+        let group_owned = group_trimmed.to_owned();
+        let edit = ticad_route::stitch::StitchEdit {
+            pitch,
+            via_size,
+            via_drill,
+            net: net.map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned),
+        };
+        let caller = ticad_core::uuid_sequence();
+        self.run_or_defer(
+            move || {
+                route_job_uuids(caller, rev, || {
+                    ticad_route::stitch::regenerate_stitch(&snap, &group_owned, &edit)
+                })
+            },
+            move |e, res| {
+                let same_board = e.s().is_ok_and(|s| s.rev() == rev) && e.route.is_none();
+                if !same_board {
+                    return Reply::error("the board changed while via.stitch_edit ran, so nothing was changed");
+                }
+                let res = match res {
+                    Ok(r) => r,
+                    Err(err) => return Reply::error(err.0),
+                };
+                let placed = res.placed;
+                let skipped = res.skipped;
+                let group_name = res.group.name;
+                match e.apply(res.ops) {
+                    Ok(()) => Reply::text(format!(
+                        "regenerated stitching group '{group_name}' with {placed} via(s) ({skipped} skipped)"
+                    )),
+                    Err(err) => Reply::error(err.0),
+                }
+            },
+        )
+    }
+
+    /// Remove a stitching group and all of its vias in one commit.
+    pub fn via_stitch_remove_reply(&mut self, group: &str) -> Reply {
+        if self.route.is_some() {
+            return Reply::error("a route is active: commit (.) or abort (x) it first");
+        }
+        let group_trimmed = group.trim();
+        if group_trimmed.is_empty() {
+            return Reply::error("via.stitch_remove: group name or UUID must not be empty");
+        }
+        let ops = {
+            let b = match self.board() {
+                Ok(b) => b,
+                Err(e) => return Reply::error(e.0),
+            };
+            match ticad_route::stitch::remove_stitch(b, group_trimmed) {
+                Ok(ops) => ops,
+                Err(err) => return Reply::error(err.0),
+            }
+        };
+        match self.apply(ops) {
+            Ok(()) => Reply::text(format!("removed stitching group '{group_trimmed}'")),
+            Err(err) => Reply::error(err.0),
+        }
+    }
+
     fn collect_optimise_lines(
         board: &Board,
         items: Option<&str>,

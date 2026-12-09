@@ -29,6 +29,7 @@ pub mod session;
 pub mod settings;
 pub mod shove;
 pub mod sizes;
+pub mod stitch;
 pub mod via;
 pub mod via_in_pad;
 pub mod walk;

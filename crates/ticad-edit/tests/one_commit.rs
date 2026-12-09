@@ -617,6 +617,74 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
                 .with("offset", EValue::Length(1_500_000))
                 .with("pitch", EValue::Length(2_500_000))
         }
+        "via.stitch" => {
+            let ground = e
+                .board()
+                .unwrap()
+                .nets
+                .iter()
+                .find(|n| !n.is_empty())
+                .cloned()
+                .unwrap_or_default();
+            Params::new()
+                .text("area", "board")
+                .text("net", &ground)
+                .with("pitch", EValue::Length(2_500_000))
+        }
+        "via.stitch_edit" => {
+            let ground = e
+                .board()
+                .unwrap()
+                .nets
+                .iter()
+                .find(|n| !n.is_empty())
+                .cloned()
+                .unwrap_or_default();
+            let _ = e.invoke(
+                "via.stitch",
+                Params::new()
+                    .text("area", "board")
+                    .text("net", &ground)
+                    .with("pitch", EValue::Length(2_500_000)),
+            );
+            let gname = e
+                .board()
+                .unwrap()
+                .generated
+                .iter()
+                .find(|g| g.kind == "via_stitch")
+                .map(|g| g.name.clone())
+                .unwrap_or_default();
+            Params::new()
+                .text("group", &gname)
+                .with("pitch", EValue::Length(3_000_000))
+        }
+        "via.stitch_remove" => {
+            let ground = e
+                .board()
+                .unwrap()
+                .nets
+                .iter()
+                .find(|n| !n.is_empty())
+                .cloned()
+                .unwrap_or_default();
+            let _ = e.invoke(
+                "via.stitch",
+                Params::new()
+                    .text("area", "board")
+                    .text("net", &ground)
+                    .with("pitch", EValue::Length(2_500_000)),
+            );
+            let gname = e
+                .board()
+                .unwrap()
+                .generated
+                .iter()
+                .find(|g| g.kind == "via_stitch")
+                .map(|g| g.name.clone())
+                .unwrap_or_default();
+            Params::new().text("group", &gname)
+        }
         "plane.split" => {
             let (mid_x, min_y, max_y) = {
                 let b = e.board().unwrap();

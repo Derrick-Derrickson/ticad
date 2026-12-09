@@ -338,6 +338,9 @@ array.polar
 via.array
 via.fence
 via.place
+via.stitch
+via.stitch_edit
+via.stitch_remove
 plane.split
 thieving.add
 file.revert
