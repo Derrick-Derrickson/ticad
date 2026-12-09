@@ -127,6 +127,11 @@ fn req_out_009_gerber_with_and_without_aperture_macros() {
         fcu_on.contains("%AM"),
         "macros-on Gerber must define %AM aperture macros for roundrect/rotated/custom pads:\n{fcu_on}"
     );
+    // Roundrect pad 2 at (13, 10) mm is flashed with D03 when macros are on.
+    assert!(
+        fcu_on.contains("X13000000Y-10000000D03*"),
+        "macros-on Gerber must flash roundrect pad at (13, 10) with D03:\n{fcu_on}"
+    );
 
     let mut off_settings = Settings::new();
     off_settings.set("aperture_macros", toml::Value::Boolean(false));
@@ -135,6 +140,10 @@ fn req_out_009_gerber_with_and_without_aperture_macros() {
     assert!(
         !fcu_off.contains("%AM"),
         "macros-off Gerber must not emit %AM aperture macros:\n{fcu_off}"
+    );
+    assert!(
+        !fcu_off.contains("X13000000Y-10000000D03*"),
+        "macros-off Gerber must not flash roundrect pad at (13, 10) with D03:\n{fcu_off}"
     );
     assert!(
         fcu_off.contains("G36*\n") && fcu_off.contains("G37*\n"),
@@ -196,4 +205,21 @@ fn same_image_in_every_setting() {
             "{label}: rasterised F_Cu diverged from default (IoU = {iou:.4})"
         );
     }
+}
+
+#[test]
+fn try_gerber_layer_and_layers_return_err_on_10m_overflow() {
+    let src = r#"(kicad_pcb (version 20240108) (generator ticad)
+  (layers (0 "F.Cu" signal))
+  (net 0 "")
+  (segment (start 0 0) (end 10000 0) (width 0.25) (layer "F.Cu") (net 0))
+)"#;
+    let sx = ticad_sexpr::parse(src).expect("parse sexpr");
+    let board = ticad_model::read::from_sexpr(&sx).expect("from_sexpr");
+    let err_one = ticad_fab::try_gerber_layer(&board, ticad_model::LayerId::F_CU, "huge")
+        .expect_err("10 m coordinate must return Err from try_gerber_layer");
+    assert!(err_one.contains("overflow"), "unexpected error: {err_one}");
+    let err_many = ticad_fab::try_gerber_layers(&board, &[ticad_model::LayerId::F_CU], "huge")
+        .expect_err("10 m coordinate must return Err from try_gerber_layers");
+    assert!(err_many.contains("overflow"), "unexpected error: {err_many}");
 }

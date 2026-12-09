@@ -22,7 +22,7 @@ pub mod presets;
 pub mod variant;
 
 pub use drill::excellon::{excellon, excellon_with_allowance, excellon_with_origin};
-pub use gerber::{gerber_layer, gerber_layers};
+pub use gerber::{gerber_layer, gerber_layers, try_gerber_layer, try_gerber_layers};
 pub use placement::{position_csv, position_csv_with_origin};
 
 use gerber::writer::{layer_gerber, work_items};

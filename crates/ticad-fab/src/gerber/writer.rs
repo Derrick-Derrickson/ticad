@@ -846,30 +846,39 @@ pub(crate) fn fab_conn(b: &Board) -> Option<ticad_conn::Connectivity> {
     })
 }
 
+/// Fallible [`layers_gerber`] using default settings.
+pub(crate) fn try_layers_gerber(
+    b: &Board,
+    work: &[Work],
+    layers: &[LayerId],
+    name: &str,
+) -> Result<String, String> {
+    let conn = layers
+        .iter()
+        .any(|l| l.is_copper())
+        .then(|| fab_conn(b))
+        .flatten();
+    try_layers_gerber_with_conn(b, work, layers, name, conn.as_ref())
+}
+
 /// Gerber combining an ordered list of board layers into one file.
 ///
 /// Layers are drawn in slice order; within each layer, items are drawn in `work` order.
 /// When `layers` has one element, header attributes and output bytes match [`layer_gerber`]
 /// identically.
 pub(crate) fn layers_gerber(b: &Board, work: &[Work], layers: &[LayerId], name: &str) -> String {
-    let conn = layers
-        .iter()
-        .any(|l| l.is_copper())
-        .then(|| fab_conn(b))
-        .flatten();
-    layers_gerber_with_conn(b, work, layers, name, conn.as_ref())
+    try_layers_gerber(b, work, layers, name).unwrap_or_else(|e| panic!("{e}"))
 }
 
-/// [`layers_gerber`] using a precomputed [`ticad_conn::Connectivity`] and default settings.
-pub(crate) fn layers_gerber_with_conn(
+/// Fallible [`layers_gerber`] using a precomputed [`ticad_conn::Connectivity`] and default settings.
+pub(crate) fn try_layers_gerber_with_conn(
     b: &Board,
     work: &[Work],
     layers: &[LayerId],
     name: &str,
     conn: Option<&ticad_conn::Connectivity>,
-) -> String {
+) -> Result<String, String> {
     layers_gerber_with_settings(b, work, layers, name, conn, &GerberSettings::default())
-        .expect("default 4.6 mm format")
 }
 
 /// [`layers_gerber`] using a precomputed [`ticad_conn::Connectivity`] and [`GerberSettings`].
@@ -1021,12 +1030,31 @@ pub(crate) fn layers_gerber_with_settings(
     Ok(s)
 }
 
+/// Gerber for one board layer, returning an error if any coordinate overflows the default 4.6 mm format.
+pub fn try_gerber_layer(b: &Board, l: LayerId, name: &str) -> Result<String, String> {
+    try_layers_gerber(b, &work_items(b), &[l], name)
+}
+
+/// Gerber combining an ordered list of board layers into one file (REQ_OUT_010), returning an
+/// error if any coordinate overflows the default 4.6 mm format.
+pub fn try_gerber_layers(b: &Board, layers: &[LayerId], name: &str) -> Result<String, String> {
+    try_layers_gerber(b, &work_items(b), layers, name)
+}
+
 /// Gerber for one board layer.
+///
+/// # Panics
+/// Panics if any coordinate overflows the default 4.6 mm format (>= 10 m). Use [`try_gerber_layer`]
+/// to handle overflow as an error.
 pub fn gerber_layer(b: &Board, l: LayerId, name: &str) -> String {
     layer_gerber(b, &work_items(b), l, name)
 }
 
 /// Gerber combining an ordered list of board layers into one file (REQ_OUT_010).
+///
+/// # Panics
+/// Panics if any coordinate overflows the default 4.6 mm format (>= 10 m). Use [`try_gerber_layers`]
+/// to handle overflow as an error.
 pub fn gerber_layers(b: &Board, layers: &[LayerId], name: &str) -> String {
     layers_gerber(b, &work_items(b), layers, name)
 }

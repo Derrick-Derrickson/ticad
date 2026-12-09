@@ -8,7 +8,7 @@ pub mod x3;
 
 pub use format::GerberFormat;
 pub use settings::{gerber_schema, GerberNaming, GerberSettings, GerberUnits};
-pub use writer::{gerber_layer, gerber_layers};
+pub use writer::{gerber_layer, gerber_layers, try_gerber_layer, try_gerber_layers};
 pub use x3::{gerber_x3_side, GerberX3Generator};
 
 use crate::compose::{FileLayers, LayerComposition};
