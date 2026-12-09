@@ -2,7 +2,7 @@ struct ClassU {
     visible: u32,
     outline: u32,
     opacity: f32,
-    _pad: f32,
+    extra: u32,
 };
 
 struct LayerU {
@@ -26,6 +26,14 @@ const NET_FLAG_COLOR: u32 = 1u;
 const NET_FLAG_HIGHLIGHTED: u32 = 2u;
 const NET_FLAG_DIMMED: u32 = 4u;
 const NET_FLAG_MASKED: u32 = 8u;
+const HATCH_PERIOD_PX: f32 = 8.0;
+const EDGE_HATCH_BAND_PX: f32 = 8.0;
+
+fn hatch_coverage(pos_xy: vec2<f32>) -> f32 {
+    let phase = fract((pos_xy.x + pos_xy.y) / HATCH_PERIOD_PX) * HATCH_PERIOD_PX;
+    let d = min(phase, HATCH_PERIOD_PX - phase);
+    return clamp(1.0 - d, 0.0, 1.0);
+}
 
 struct NetShade {
     color: vec4<f32>,
@@ -95,8 +103,13 @@ fn vs_cap(@builtin(vertex_index) vi: u32,
         return o;
     }
     // Expand an oriented quad around the capsule; Off needs only a small margin for binary coverage.
+    let is_zone_edge = (class_flags & 0x200u) != 0u;
+    let zone_hatch = (cs.extra >> 2u) & 0x3u;
     let aa_pad = select(1.5, 0.5, u.aa_mode == 0u);
-    let pad = r + aa_pad * u.px_mm;
+    var pad = r + aa_pad * u.px_mm;
+    if (is_zone_edge && zone_hatch == 1u) {
+        pad = max(pad, (EDGE_HATCH_BAND_PX + aa_pad) * u.px_mm);
+    }
     var dir = b - a;
     let len = length(dir);
     if (len < 1e-9) { dir = vec2<f32>(1.0, 0.0); } else { dir = dir / len; }
@@ -130,7 +143,23 @@ fn fs_cap(i: CapOut) -> @location(0) vec4<f32> {
     var cov = 1.0;
     if (cs.outline != 0u) {
         if (outline_only) {
-            cov = clamp(1.0 - dist_center / px, 0.0, 1.0);
+            let line_cov = clamp(1.0 - dist_center / px, 0.0, 1.0);
+            let is_zone_edge = (i.class_flags & 0x200u) != 0u;
+            let zone_hatch = (cs.extra >> 2u) & 0x3u;
+            if (is_zone_edge && zone_hatch == 1u && l2 > 0.0) {
+                let len = sqrt(l2);
+                let dir = ab / len;
+                let rel = i.p - i.a;
+                let inward = (dir.x * rel.y - dir.y * rel.x) / px;
+                let proj = dot(rel, dir);
+                if (inward > 0.0 && inward <= EDGE_HATCH_BAND_PX && proj >= 0.0 && proj <= len) {
+                    cov = max(line_cov, hatch_coverage(i.pos.xy));
+                } else {
+                    cov = line_cov;
+                }
+            } else {
+                cov = line_cov;
+            }
         } else {
             let d = dist_center - i.r;
             cov = clamp(1.0 - abs(d) / px, 0.0, 1.0);
@@ -179,12 +208,23 @@ fn vs_tri(@location(0) p: vec2<f32>, @location(1) net: u32, @location(2) class_i
 
 @fragment
 fn fs_tri(i: TriOut) -> @location(0) vec4<f32> {
-    let cs = u.classes[min(i.class_id, 15u)];
-    if (cs.visible == 0u || cs.opacity <= 0.0 || cs.outline != 0u) { discard; }
+    let cls = min(i.class_id & 0xffu, 15u);
+    let is_zone_outline_tri = (i.class_id & 0x100u) != 0u;
+    let cs = u.classes[cls];
+    if (cs.visible == 0u || cs.opacity <= 0.0) { discard; }
+    var cov = 1.0;
+    if (is_zone_outline_tri) {
+        let zone_hatch = (cs.extra >> 2u) & 0x3u;
+        if (cs.outline == 0u || zone_hatch != 2u) { discard; }
+        cov = hatch_coverage(i.pos.xy);
+        if (cov <= 0.0) { discard; }
+    } else if (cs.outline != 0u) {
+        discard;
+    }
     let ns = shade_net(i.net);
     if (ns.masked) { discard; }
     let c = ns.color;
-    return vec4<f32>(c.rgb, c.a * cs.opacity);
+    return vec4<f32>(c.rgb, c.a * cs.opacity * cov);
 }
 
 // ---------------- layer compositing ----------------

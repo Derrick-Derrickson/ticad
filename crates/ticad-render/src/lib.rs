@@ -12,6 +12,7 @@ pub mod scene;
 pub mod text;
 pub mod update;
 pub mod view;
+pub mod zone_display;
 
 pub use aa::{Antialiasing, PREF_ANTIALIASING};
 pub use classes::{ClassStyle, ClassTable, FillMode, ObjectClass};
@@ -21,3 +22,4 @@ pub use gpu::{Gpu, GpuError, GpuScene, Target};
 pub use nets::{GpuNetTable, NetStyle, NetTable};
 pub use scene::{Scene, SceneLayer};
 pub use view::{Image, LayerFilter, TokenModel, View, ViewRequest};
+pub use zone_display::{ZoneDisplay, ZoneDisplayMode, ZoneHatchStyle};
