@@ -677,6 +677,54 @@ fn altium_import_reads_what_altium_loads() {
             v
         };
         assert_eq!(dims(&bin), dims(&asc), "{board} dimensions, binary vs ASCII");
+        // Keep-out tracks and arcs on copper forbid copper rather than being copper: they
+        // become keep-out areas of their stroked shape, in their footprint.
+        let keepouts = |b: &ticad_model::board::Board| {
+            let mut v: Vec<_> = b
+                .footprints
+                .iter()
+                .flat_map(|f| f.zones.iter().map(move |z| (f.reference.clone(), z)))
+                .chain(b.zones.iter().map(|z| (String::new(), z)))
+                .filter(|(_, z)| z.keepout.is_some())
+                .filter_map(|(r, z)| {
+                    let prim = b.vars.user.get(&format!("altium:keepout.{}", z.uuid))?;
+                    Some((r, z.layers.0, prim.clone(), format!("{:?}", z.keepout), z.outline.clone()))
+                })
+                .collect();
+            v.sort();
+            v
+        };
+        let ko = keepouts(&asc);
+        assert_eq!(keepouts(&bin), ko, "{board} keep-out tracks and arcs, binary vs ASCII");
+        if board == "issue24847" {
+            let refs: Vec<&str> = ko.iter().map(|k| k.0.as_str()).collect();
+            assert_eq!(refs, ["Z1", "Z2"], "issue24847's keep-out rings in Z1 and Z2");
+            for (_, layers, prim, keepout, outline) in &ko {
+                assert_eq!(*layers, ticad_model::LayerSet::single(LayerId::F_CU).0);
+                assert!(prim.starts_with("arc ") && prim.ends_with(" 31"), "{prim}");
+                assert!(keepout.contains("tracks: true, vias: true, pads: true, copperpour: true"));
+                assert_eq!(outline.len(), 2, "a full-circle keep-out is a ring");
+            }
+            // Footprint zones are in the footprint frame: each ring sits on its footprint's pad.
+            for f in asc.footprints.iter().filter(|f| !f.zones.is_empty()) {
+                let ring = &f.zone_on_board(&f.zones[0]).outline[0];
+                let n = ring.len() as i64;
+                let c = (ring.iter().map(|p| p.x).sum::<i64>() / n, ring.iter().map(|p| p.y).sum::<i64>() / n);
+                let pad = f.pads[0].pos;
+                assert!(
+                    (pad.x - c.0).abs() < 20_000 && (pad.y - c.1).abs() < 20_000,
+                    "{}: ring centre {c:?} is off its pad {pad:?}",
+                    f.reference
+                );
+            }
+            for f in asc.footprints.iter().filter(|f| f.reference.starts_with('Z')) {
+                assert!(
+                    f.graphics.iter().all(|g| !g.layer.is_copper()),
+                    "{}: keep-out arcs must not become copper",
+                    f.reference
+                );
+            }
+        }
         let check = load_check_json(&dir, "altium-check-ascii.json");
         assert_eq!(asc.dimensions.len(), check_count(&check, "count.dimensions"), "{board} dimensions");
     }
@@ -695,6 +743,16 @@ fn altium_import_reads_what_altium_loads() {
     let src = dir.join("edp_adapter.altium-ascii.PcbDoc");
     let doc = with_temp_copy(&src, |p| read_pcbdoc_bytes(&std::fs::read(p).unwrap()).unwrap());
     let (board, report) = with_temp_copy(&src, |p| AltiumImporter.import(p, &opts).unwrap());
+
+    // Altium pours clear Fills and copper Regions: static copper outranks every pour, so
+    // ticad's filler keeps the pours off it.
+    let is_static = |z: &ticad_model::Zone| {
+        board.vars.user.contains_key(&format!("{}{}", ticad_interop::import::altium::ALTIUM_REGION_ZONE_PREFIX, z.uuid))
+    };
+    let pours = board.zones.iter().filter(|z| z.keepout.is_none() && !is_static(z));
+    let top_pour = pours.map(|z| z.priority).max().expect("edp_adapter has pours");
+    let statics: Vec<u32> = board.zones.iter().filter(|z| is_static(z)).map(|z| z.priority).collect();
+    assert!(!statics.is_empty() && statics.iter().all(|&p| p > top_pour), "{statics:?} vs {top_pour}");
 
     // A footprint's value is its COMMENT=True text, which Altium keeps as the comment.
     let mut designators = BTreeMap::new();

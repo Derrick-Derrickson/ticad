@@ -3,6 +3,7 @@
 pub mod ascii;
 pub mod binary;
 pub mod build;
+pub mod keepout;
 pub mod records;
 
 pub use build::{build_board, AltiumImporter};

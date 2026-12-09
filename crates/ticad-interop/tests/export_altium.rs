@@ -118,6 +118,21 @@ fn req_lib_190_altium_ascii_export_counts() {
             json_count(&check, "count.pads"),
             "{name} pads vs altium-check-ascii.json"
         );
+        // Pads stay on their layer: Altium boards draw artwork with pads on the overlays,
+        // which must not become copper.
+        let original = read_pcbdoc_bytes(&std::fs::read(copy.path()).unwrap()).unwrap();
+        let pad_layers = |d: &ticad_interop::import::altium::AltiumBoardDoc| {
+            let mut v: Vec<String> = d.pads.iter().map(|p| p.common.layer.to_ascii_uppercase()).collect();
+            v.sort();
+            v
+        };
+        assert!(pad_layers(&doc) == pad_layers(&original), "{name} pad layers vs the original");
+        // Keep-out tracks and arcs (on copper or on the keep-out layer) stay keep-outs.
+        let keepouts = |d: &ticad_interop::import::altium::AltiumBoardDoc| {
+            let ko = |p: &[(String, String)]| p.iter().any(|(k, v)| k == "KEEPOUT" && v == "TRUE");
+            d.tracks.iter().filter(|t| ko(&t.properties)).count() + d.arcs.iter().filter(|a| ko(&a.properties)).count()
+        };
+        assert_eq!(keepouts(&doc), keepouts(&original), "{name} keep-out tracks and arcs");
         assert_eq!(
             doc.vias.len(),
             json_count(&check, "count.vias"),
@@ -2238,4 +2253,152 @@ fn altium_export_pour_fragments_have_real_holes() {
     let ox = r.outline.iter().map(|v| v.x_nm).min().unwrap();
     let (hx0, hx1) = (*xs.iter().min().unwrap() - ox, *xs.iter().max().unwrap() - ox);
     assert!((hx0 - 8 * mm).abs() <= 3 && (hx1 - 12 * mm).abs() <= 3, "hole x {hx0}..{hx1}");
+}
+
+/// Altium keep-out arcs on copper come back as keep-out arcs, not copper and not Regions.
+#[test]
+fn altium_export_keepout_arcs_round_trip() {
+    let name = "issue24847";
+    let src = altium_corpus_dir().join(name).join(format!("{name}.altium-ascii.PcbDoc"));
+    let original = read_pcbdoc_bytes(&std::fs::read(&src).unwrap()).unwrap();
+    let keepout_arcs = |doc: &ticad_interop::import::altium::AltiumBoardDoc| {
+        doc.arcs
+            .iter()
+            .filter(|a| a.common.flags & 0x0200 != 0)
+            .map(|a| {
+                let r = a.properties.iter().find(|(k, _)| k == "KEEPOUTRESTRICTIONS");
+                (
+                    a.common.layer.clone(),
+                    a.common.component_index,
+                    a.radius_nm,
+                    a.width_nm,
+                    r.map(|(_, v)| v.clone()),
+                )
+            })
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let want = keepout_arcs(&original);
+    assert_eq!(want.len(), 2, "issue24847 has two keep-out rings");
+
+    let copy = TempFile::new("keepout_arcs_in.PcbDoc");
+    std::fs::copy(&src, copy.path()).unwrap();
+    let (mut board, _) = AltiumImporter.import(copy.path(), &ImportOptions::default()).unwrap();
+    let (bytes, report) = write_pcbdoc_ascii(&board, &ExportOptions::default()).unwrap();
+    let doc = read_pcbdoc_bytes(&bytes).unwrap();
+    assert_eq!(keepout_arcs(&doc), want);
+    assert_eq!(doc.arcs.len(), original.arcs.len());
+    assert!(
+        !doc.regions.iter().any(|r| r.is_keepout && r.common.layer == "TOP"),
+        "keep-out arcs must not also be written as keep-out Regions"
+    );
+    assert!(
+        report.losses.iter().all(|l| !l.item.starts_with("footprint_zone:")),
+        "{:?}",
+        report.losses
+    );
+
+    // Changed keep-out flags change the restrictions; a changed shape can no longer be the arc.
+    let fp = board.footprints.iter_mut().find(|f| f.reference == "Z1").unwrap();
+    fp.zones[0].keepout.as_mut().unwrap().vias = false;
+    let (bytes, _) = write_pcbdoc_ascii(&board, &ExportOptions::default()).unwrap();
+    let r: Vec<_> = keepout_arcs(&read_pcbdoc_bytes(&bytes).unwrap()).into_iter().map(|k| k.4).collect();
+    assert!(r.contains(&Some("30".to_owned())) && r.contains(&Some("31".to_owned())), "{r:?}");
+    let fp = board.footprints.iter_mut().find(|f| f.reference == "Z1").unwrap();
+    for p in &mut fp.zones[0].outline[0] {
+        p.x += 100_000;
+    }
+    let (bytes, report) = write_pcbdoc_ascii(&board, &ExportOptions::default()).unwrap();
+    assert_eq!(keepout_arcs(&read_pcbdoc_bytes(&bytes).unwrap()).len(), 1);
+    assert!(report.losses.iter().any(|l| l.item.starts_with("footprint_zone:")));
+}
+
+/// Altium keeps pours a clearance away from keep-outs; ticad fills up to them. The exported
+/// pour fragment is cut back so Altium's DRC finds no pour-to-keep-out collision.
+#[test]
+fn altium_export_pour_fragments_clear_keepouts() {
+    use ticad_interop::import::altium::records::parse_ascii_coord_to_nm;
+    use ticad_model::board::{Keepout, Zone, ZoneConnection};
+    let mm = 1_000_000i64;
+    let mut b = Board::default();
+    Arc::make_mut(&mut b.nets).push("GND".to_owned());
+    Arc::make_mut(&mut b.rules).clearance = 200_000;
+    let sq = |x0: i64, y0: i64, x1: i64, y1: i64| {
+        vec![Point::new(x0, y0), Point::new(x1, y0), Point::new(x1, y1), Point::new(x0, y1)]
+    };
+    let zone = |uuid: &str, outline: Vec<Point>, keepout: Option<Keepout>, fills: Vec<(LayerId, Vec<Point>)>| Zone {
+        net: if keepout.is_some() { NetId(0) } else { NetId(1) },
+        layers: LayerSet::single(LayerId::F_CU),
+        name: String::new(),
+        priority: 0,
+        outline: vec![outline],
+        fills: Arc::new(fills),
+        clearance: 300_000,
+        min_thickness: 200_000,
+        thermal_gap: 400_000,
+        thermal_bridge_width: 350_000,
+        keepout,
+        pad_connection: ZoneConnection::Thermal,
+        island_removal: 0,
+        min_island_area: 0.0,
+        filled: true,
+        teardrop: false,
+        smoothing: None,
+        uuid: uuid.to_owned(),
+    };
+    // The fill runs right up to a 2 x 2 mm keep-out (ticad's rule-area semantics).
+    let fill = vec![(LayerId::F_CU, sq(0, 0, 20 * mm, 15 * mm))];
+    b.zones.push(zone("pour", sq(0, 0, 20 * mm, 15 * mm), None, fill));
+    let ko = Keepout { tracks: true, vias: true, pads: true, copperpour: true, ..Default::default() };
+    b.zones.push(zone("ko", sq(9 * mm, 6 * mm, 11 * mm, 8 * mm), Some(ko), Vec::new()));
+
+    let (bytes, _) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+    let doc = read_pcbdoc_bytes(&bytes).unwrap();
+    let frags: Vec<_> = drawn_regions(&doc)
+        .into_iter()
+        .filter(|r| r.properties.iter().any(|(k, _)| k == "POLYGON"))
+        .collect();
+    assert_eq!(frags.len(), 1);
+    let r = frags[0];
+    let get = |k: &str| r.properties.iter().find(|(key, _)| key == k).map(|(_, v)| v.as_str());
+    assert_eq!(get("HOLECOUNT"), Some("1"));
+    let n: usize = get("HOLE0VERTEXCOUNT").unwrap().parse().unwrap();
+    let xs: Vec<i64> =
+        (0..n).map(|i| parse_ascii_coord_to_nm(get(&format!("H0VX{i}")).unwrap()).unwrap()).collect();
+    let ox = r.outline.iter().map(|v| v.x_nm).min().unwrap();
+    let (hx0, hx1) = (*xs.iter().min().unwrap() - ox, *xs.iter().max().unwrap() - ox);
+    // The keep-out spans 9..11 mm; the pour stays the zone clearance (0.3 mm) away, plus a
+    // few micrometres so that chords of the rounded corners are not closer.
+    assert!(
+        (8_690_000..8_700_000).contains(&hx0) && (11_300_001..11_310_000).contains(&hx1),
+        "hole x {hx0}..{hx1}"
+    );
+
+    // A track on Altium's keep-out layer (ticad's Margin) is a keep-out too: across the pour,
+    // it splits the pour in two.
+    b.graphics.push(Graphic {
+        geom: GraphicGeom::Simple(Shape::Segment { a: Point::new(-mm, 12 * mm), b: Point::new(21 * mm, 12 * mm) }),
+        layer: LayerId::MARGIN,
+        width: 200_000,
+        filled: false,
+        net: NetId(0),
+        uuid: "edge-keepout".into(),
+    });
+    let (bytes, _) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+    let doc = read_pcbdoc_bytes(&bytes).unwrap();
+    let frags = drawn_regions(&doc).into_iter().filter(|r| r.properties.iter().any(|(k, _)| k == "POLYGON")).count();
+    assert_eq!(frags, 2, "the keep-out-layer track splits the pour");
+    let track = doc.tracks.iter().find(|t| t.common.layer == "KEEPOUT").expect("keep-out layer track");
+    assert!(track.properties.iter().any(|(k, v)| k == "KEEPOUT" && v == "TRUE"));
+
+    // The clearance is what the rules give the pour, like Altium's InPoly clearance rules.
+    b.graphics.clear();
+    b.custom_rules = "(version 1)\n(rule \"poly\" (condition \"A.Type == 'Zone'\") (constraint clearance (min 0.5mm)))".into();
+    let (bytes, _) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+    let doc = read_pcbdoc_bytes(&bytes).unwrap();
+    let r = drawn_regions(&doc).into_iter().find(|r| r.properties.iter().any(|(k, _)| k == "POLYGON")).unwrap();
+    let get = |k: &str| r.properties.iter().find(|(key, _)| key == k).map(|(_, v)| v.as_str());
+    let n: usize = get("HOLE0VERTEXCOUNT").unwrap().parse().unwrap();
+    let ox = r.outline.iter().map(|v| v.x_nm).min().unwrap();
+    let hx0 = (0..n).map(|i| parse_ascii_coord_to_nm(get(&format!("H0VX{i}")).unwrap()).unwrap()).min().unwrap() - ox;
+    assert!((8_490_000..8_500_000).contains(&hx0), "hole from x {hx0}");
 }

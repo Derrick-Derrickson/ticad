@@ -4,10 +4,13 @@ use super::records::{
     deterministic_altium_unique_id, deterministic_guid, from_board_pt_offset, board_layer_to_altium_name, RecordBuilder,
 };
 use crate::export::ExportReport;
+use crate::import::altium::keepout::{keepout_prim_for_zone, KeepoutPrim, RESTRICT_ALL};
 use crate::import::altium::{ALTIUM_FILL_ZONE_MARK, ALTIUM_REGION_ZONE_PREFIX};
 use std::collections::HashMap;
+use ticad_geom::ItemRef;
+use ticad_rules::Subject;
 use ticad_model::defaults::ZoneFillMode;
-use ticad_model::{Board, LayerId, LayerSet, NetId, Nm, Point, Zone};
+use ticad_model::{Board, Graphic, GraphicGeom, LayerId, LayerSet, NetId, Nm, Point, Shape, Zone};
 
 /// Collect copper layers present in `layers` in deterministic board/canonical order.
 pub(super) fn copper_layers_in_set(board: &Board, layers: &LayerSet) -> Vec<LayerId> {
@@ -263,17 +266,91 @@ fn write_polygon_record(
 
 /// Split a fill ring in KiCad's fractured form (holes joined to the outline by zero-width
 /// cuts) back into outlines with holes. Altium's board-outline clearance check fails on the
-/// cuts' touching vertices, so pour fragments are written with real holes.
-fn unfracture(ring: &[Point]) -> Vec<(Vec<Point>, Vec<Vec<Point>>)> {
-    use ticad_geom::poly::{islands, union_all, Polys};
+/// cuts' touching vertices, so pour fragments are written with real holes. `cut` is taken out
+/// of the fill first.
+fn unfracture(ring: &[Point], cut: &ticad_geom::poly::Polys) -> Vec<(Vec<Point>, Vec<Vec<Point>>)> {
+    use ticad_geom::poly::{difference, islands, union_all, Polys, Rule};
     use ticad_geom::P;
     let to_p = |r: &[Point]| r.iter().map(|q| P::new(q.x as f64, q.y as f64)).collect::<Vec<P>>();
     let to_pt = |r: Vec<P>| r.into_iter().map(|q| Point::new(q.x.round() as Nm, q.y.round() as Nm)).collect::<Vec<_>>();
-    islands(&union_all(Polys::from(vec![to_p(ring)])))
+    let mut fill = union_all(Polys::from(vec![to_p(ring)]));
+    if !cut.is_empty() {
+        fill = difference(fill, cut.clone(), Rule::NonZero);
+    }
+    islands(&fill)
         .into_iter()
         .filter(|(outer, _)| outer.len() >= 3)
         .map(|(outer, holes)| (to_pt(outer), holes.into_iter().map(to_pt).collect()))
         .collect()
+}
+
+/// The areas a pour on `layer` must stay clear of in Altium: copper-pour keep-outs on the
+/// layer, grown by the clearance `clearance` gives. Altium keeps pours a clearance away from
+/// keep-outs, where ticad (like KiCad) fills up to the keep-out itself; Altium's DRC flags that
+/// as a violation.
+fn keepout_clearance(board: &Board, layer: LayerId, clearance: impl FnOnce() -> Nm) -> ticad_geom::poly::Polys {
+    use ticad_geom::poly::{offset, union, Join, Polys, Rule};
+    use ticad_geom::P;
+    let on_board = board.footprints.iter().flat_map(|fp| fp.zones.iter().map(|z| fp.zone_on_board(z)));
+    let mut area = Polys::new();
+    for z in board.zones.iter().cloned().chain(on_board) {
+        if !(z.keepout.as_ref().is_some_and(|k| k.copperpour && k.keep_in.is_none()) && z.layers.contains(layer)) {
+            continue;
+        }
+        let rings: Vec<Vec<P>> = z
+            .outline
+            .iter()
+            .filter(|r| r.len() >= 3)
+            .map(|r| r.iter().map(|q| P::new(q.x as f64, q.y as f64)).collect())
+            .collect();
+        if !rings.is_empty() {
+            // Outline and holes of one zone, then merged with the other zones.
+            let zone_area = union(Polys::from(rings), Polys::new(), Rule::EvenOdd);
+            area = union(area, zone_area, Rule::NonZero);
+        }
+    }
+    // Tracks and arcs on Altium's keep-out layer (ticad's Margin) keep pours away on every
+    // copper layer.
+    if layer.is_copper() {
+        let fp_graphics = board.footprints.iter().flat_map(|fp| fp.board_graphics().map(|(_, g)| g));
+        for g in board.graphics.iter().chain(fp_graphics).filter(|g| g.layer == LayerId::MARGIN) {
+            if let Some(prim) = margin_keepout_prim(g) {
+                let rings: Vec<Vec<P>> = prim
+                    .outline()
+                    .iter()
+                    .map(|r| r.iter().map(|q| P::new(q.x as f64, q.y as f64)).collect())
+                    .collect();
+                if !rings.is_empty() {
+                    area = union(area, union(Polys::from(rings), Polys::new(), Rule::EvenOdd), Rule::NonZero);
+                }
+            }
+        }
+    }
+    if area.is_empty() {
+        return area;
+    }
+    // Round corners become chords, which sit inside the true clearance: add a little, or
+    // Altium reports "0.254mm < 0.254mm".
+    const MARGIN: Nm = 5_000;
+    offset(area, (clearance() + MARGIN) as f64, Join::Round)
+}
+
+/// A track or arc graphic on the Margin layer as the Altium keep-out primitive it is written
+/// as.
+pub(super) fn margin_keepout_prim(g: &Graphic) -> Option<KeepoutPrim> {
+    let restrictions = RESTRICT_ALL;
+    let width = g.width;
+    match g.geom {
+        GraphicGeom::Simple(Shape::Segment { a, b }) => Some(KeepoutPrim::Track { a, b, width, restrictions }),
+        GraphicGeom::Simple(Shape::Arc { start, mid, end }) => {
+            let (center, radius, start_deg, end_deg) = super::writer::arc_from_three_points(start, mid, end)?;
+            Some(KeepoutPrim::Arc { center, radius, start_deg, end_deg, width, restrictions })
+        }
+        GraphicGeom::Simple(Shape::Circle { center, radius }) => {
+            Some(KeepoutPrim::Arc { center, radius, start_deg: 0.0, end_deg: 360.0, width, restrictions })
+        }
+        _ => None,
+    }
 }
 
 /// Altium internal units (1e-4 mil = 2.54 nm), as pour fragments store their contours.
@@ -350,12 +427,13 @@ pub(super) fn write_zones_and_cutouts(
     let mut keepout_regions: Vec<(String, String, Vec<Point>)> = Vec::new();
     let mut copper_regions: Vec<(String, Option<usize>, String, Vec<Point>)> = Vec::new();
 
-    // Rank copper zones by descending ticad priority (higher fills first) -> ascending Altium POURINDEX.
+    // Rank copper pours by descending ticad priority (higher fills first) -> ascending Altium
+    // POURINDEX. Static copper (Fills and Regions) is not poured.
     let mut copper_order: Vec<(usize, u32)> = board
         .zones
         .iter()
         .enumerate()
-        .filter(|(_, z)| z.keepout.is_none())
+        .filter(|(_, z)| z.keepout.is_none() && !is_static_copper_zone(board, z))
         .map(|(i, z)| (i, z.priority))
         .collect();
     copper_order.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
@@ -364,7 +442,12 @@ pub(super) fn write_zones_and_cutouts(
         pour_index_by_zone.insert(*zone_idx, rank);
     }
 
+    let mut resolver: Option<ticad_rules::Resolver> = None;
     for (zone_idx, zone) in board.zones.iter().enumerate() {
+        if keepout_prim_for_zone(board, zone).is_some() {
+            // Written back as the Altium keep-out track or arc it came from.
+            continue;
+        }
         let Some(outline) = zone.outline.first().filter(|pts| pts.len() >= 3) else {
             report.drop_object(
                 format!("zone:{}", zone.uuid),
@@ -504,9 +587,17 @@ pub(super) fn write_zones_and_cutouts(
             poly_idx += 1;
 
             let mut subpoly_idx = 0usize;
+            // The clearance the rules give the pour against a keep-out (no net), as Altium
+            // applies its clearance rules, at least the zone's own and the board's.
+            let cut = keepout_clearance(board, lid, || {
+                let res = resolver.get_or_insert_with(|| ticad_rules::Resolver::new(board));
+                let pour = Subject { item: ItemRef::ZoneFill { zone: zone_idx as u32, fill: 0 }, net: zone.net, prims: &[] };
+                let other = Subject { item: ItemRef::ZoneFill { zone: zone_idx as u32, fill: 0 }, net: NetId(0), prims: &[] };
+                res.clearance(board, pour, other, Some(lid)).max(zone.clearance).max(board.rules.clearance)
+            });
             for (fill_layer, fill_pts) in zone.fills.iter() {
                 if *fill_layer == lid && fill_pts.len() >= 3 {
-                    for (pts, holes) in unfracture(fill_pts) {
+                    for (pts, holes) in unfracture(fill_pts, &cut) {
                         poured_regions.push(PouredRegion {
                             poly_idx: current_poly,
                             layer_name: lname.to_owned(),

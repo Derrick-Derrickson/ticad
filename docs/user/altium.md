@@ -41,11 +41,14 @@ Most of an Altium board comes back as it was:
 
 - **Outline and origin.** The board shape and origin are written back exactly as drawn in Altium.
 - **Layers.** The copper layers keep their Altium names. Primitives stay on the mechanical or drill layer they came from.
-- **Copper.** Tracks, arcs, vias and pads come back one for one.
+- **Copper.** Tracks, arcs, vias and pads come back one for one. Pads drawn on an overlay or other non-copper layer stay on that layer.
 - **Fills and regions.**
   - Altium Fills come back as Fills, rotation included.
   - Free and component Regions come back as Regions, arc edges included.
 - **Polygons.** Polygons come back with their pour settings.
+- **Keep-outs.**
+  - A keep-out track or arc on a copper layer is imported as a keep-out area of the same shape, with the same restrictions, and comes back as the same track or arc.
+  - Tracks and arcs on the Keep-Out layer are imported on the Margin layer and come back as keep-outs on the Keep-Out layer.
 - **Texts.** Designator and comment texts come back. A component's comment becomes the footprint value in ticad.
 - **Dimensions.** Linear dimensions come back. Altium redraws their lines, arrows and text itself.
 - **Rules.** Design rules come back under their Altium names, including rules ticad cannot translate (written back verbatim). ticad adds no default rules to a board that came from Altium.
@@ -54,7 +57,8 @@ Some things are lost or changed. The export report lists each of them:
 
 - **Internal planes.** ticad has no negative-plane model.
   - Internal planes are imported as signal copper and exported as Mid layers.
-  - The plane net and the plane's split lines and voids are not kept.
+  - The plane net is not kept.
+  - Split lines and voids drawn on a plane become copper on the Mid layer, and split-plane polygons are poured as ordinary polygons that can overlap. Altium's DRC reports both. Delete them, or rebuild the planes in Altium.
 - **3D bodies.** Only component heights are kept, so Altium shows no 3D bodies.
 - **Dimensions.** Altium needs each end of a dimension to sit on the end of a track or line.
   - A dimension whose ends are not on a track or line end is dropped.
@@ -62,4 +66,10 @@ Some things are lost or changed. The export report lists each of them:
 - **Component classes.** Component classes are stored on footprints. A class whose members are not on the board, such as a class made by the schematic, is dropped.
 - **Polygon pours.** ticad pours polygons with its own fill engine, so the poured regions differ from Altium's. Run **Repour All** in Altium if you need its exact fill.
   - Run `zone.fill_all` before `export.altium` so that the polygons are exported filled.
+  - Altium keeps pours a clearance away from keep-outs, where ticad fills up to them. The exported pours are cut back by the clearance that the rules give the polygon.
+  - Altium Fills and copper Regions are static copper that the pours keep clear of.
+- **Text on copper.** ticad draws Altium texts in its own font. The pour's knock-out around a copper text can be slightly smaller than the text Altium draws, and Altium's DRC then reports a clearance violation.
+- **Changed keep-outs.** A keep-out area from an Altium keep-out track or arc whose shape you change in ticad is no longer that track or arc.
+  - On the board, it is written as a keep-out Region.
+  - In a footprint, it is dropped.
 - **UnpouredPolygon rule.** Altium adds this rule itself when it loads the board.

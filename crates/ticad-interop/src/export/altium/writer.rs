@@ -8,6 +8,7 @@ use super::records::{
 };
 use super::rules::write_classes_and_rules;
 use crate::export::{ExportError, ExportOptions, ExportReport, Exporter};
+use crate::import::altium::keepout::{keepout_prim_for_zone, KeepoutPrim, RESTRICT_ALL};
 use crate::import::altium::ALTIUM_REGION_GRAPHIC_PREFIX;
 use std::collections::HashMap;
 use std::path::Path;
@@ -59,6 +60,8 @@ struct ArcItem {
     radius: Nm,
     start_deg: f64,
     end_deg: f64,
+    /// KEEPOUTRESTRICTIONS of a keep-out arc.
+    keepout: Option<u8>,
 }
 
 struct TrackItem {
@@ -69,6 +72,43 @@ struct TrackItem {
     width: Nm,
     a: Point,
     b: Point,
+    /// KEEPOUTRESTRICTIONS of a keep-out track.
+    keepout: Option<u8>,
+}
+
+fn push_keepout_prim(
+    prim: KeepoutPrim,
+    layer: LayerId,
+    comp: Option<usize>,
+    tracks: &mut Vec<TrackItem>,
+    arcs: &mut Vec<ArcItem>,
+) {
+    match prim {
+        KeepoutPrim::Track { a, b, width, restrictions } => tracks.push(TrackItem {
+            comp,
+            net: NetId(0),
+            layer,
+            locked: false,
+            width,
+            a,
+            b,
+            keepout: Some(restrictions),
+        }),
+        KeepoutPrim::Arc { center, radius, start_deg, end_deg, width, restrictions } => {
+            arcs.push(ArcItem {
+                comp,
+                net: NetId(0),
+                layer,
+                locked: false,
+                width,
+                center,
+                radius,
+                start_deg,
+                end_deg,
+                keepout: Some(restrictions),
+            })
+        }
+    }
 }
 
 struct FillItem {
@@ -377,10 +417,21 @@ pub fn write_pcbdoc_ascii(
             );
         }
         for z in &fp.zones {
+            if let Some((prim, layer)) = keepout_prim_for_zone(board, &fp.zone_on_board(z)) {
+                push_keepout_prim(prim, layer, comp, &mut tracks, &mut arcs);
+                continue;
+            }
             report.drop_object(
                 format!("footprint_zone:{}", z.uuid),
                 "footprint zones/polygons are not written by this exporter",
             );
+        }
+    }
+
+    // Keep-out areas imported from Altium keep-out tracks and arcs go back as those primitives.
+    for z in &board.zones {
+        if let Some((prim, layer)) = keepout_prim_for_zone(board, z) {
+            push_keepout_prim(prim, layer, None, &mut tracks, &mut arcs);
         }
     }
 
@@ -389,6 +440,7 @@ pub fn write_pcbdoc_ascii(
         match t.geom {
             TrackGeom::Segment { a, b } => {
                 tracks.push(TrackItem {
+                    keepout: None,
                     comp: None,
                     net: t.net,
                     layer: t.layer,
@@ -401,6 +453,7 @@ pub fn write_pcbdoc_ascii(
             TrackGeom::Arc { start, mid, end } => {
                 if let Some((center, radius, sa, ea)) = arc_from_three_points(start, mid, end) {
                     arcs.push(ArcItem {
+                        keepout: None,
                         comp: None,
                         net: t.net,
                         layer: t.layer,
@@ -413,6 +466,7 @@ pub fn write_pcbdoc_ascii(
                     });
                 } else {
                     tracks.push(TrackItem {
+                        keepout: None,
                         comp: None,
                         net: t.net,
                         layer: t.layer,
@@ -506,9 +560,17 @@ pub fn write_pcbdoc_ascii(
         rec.bool("LOCKED", item.locked);
         rec.bool("POLYGONOUTLINE", false);
         rec.bool("USERROUTED", true);
+        // Altium saves everything on its keep-out layer as a keep-out.
+        let keepout = item.keepout.or_else(|| (lname == "KEEPOUT").then_some(RESTRICT_ALL));
+        if keepout.is_some() {
+            rec.bool("KEEPOUT", true);
+        }
         rec.int("UNIONINDEX", 0);
         rec.kv("SOLDERMASKEXPANSIONMODE", "None");
         rec.kv("PASTEMASKEXPANSIONMODE", "None");
+        if let Some(r) = keepout {
+            rec.int("KEEPOUTRESTRICTIONS", r as usize);
+        }
         rec.mil("LOCATION.X", cx);
         rec.mil("LOCATION.Y", cy);
         rec.mil("RADIUS", item.radius);
@@ -619,9 +681,17 @@ pub fn write_pcbdoc_ascii(
         rec.bool("LOCKED", item.locked);
         rec.bool("POLYGONOUTLINE", false);
         rec.bool("USERROUTED", true);
+        // Altium saves everything on its keep-out layer as a keep-out.
+        let keepout = item.keepout.or_else(|| (lname == "KEEPOUT").then_some(RESTRICT_ALL));
+        if keepout.is_some() {
+            rec.bool("KEEPOUT", true);
+        }
         rec.int("UNIONINDEX", 0);
         rec.kv("SOLDERMASKEXPANSIONMODE", "None");
         rec.kv("PASTEMASKEXPANSIONMODE", "None");
+        if let Some(r) = keepout {
+            rec.int("KEEPOUTRESTRICTIONS", r as usize);
+        }
         rec.mil("X1", x1);
         rec.mil("Y1", y1);
         rec.mil("X2", x2);
@@ -1596,6 +1666,27 @@ fn write_component_record(
     rec.finish(out);
 }
 
+/// The Altium layer of a pad without a hole: its copper layer, top first; otherwise the
+/// non-mask, non-paste layer it is on, such as an overlay (Altium pads drawn on silkscreen).
+fn pad_layer_name(board: &Board, fp: &Footprint, pad: &Pad, report: &mut ExportReport) -> &'static str {
+    let mask_or_paste = [LayerId::F_MASK, LayerId::B_MASK, LayerId::F_PASTE, LayerId::B_PASTE];
+    let layer = [LayerId::F_CU, LayerId::B_CU]
+        .into_iter()
+        .find(|&l| pad.layers.contains(l))
+        .or_else(|| pad.layers.iter().find(|l| l.is_copper()))
+        .or_else(|| pad.layers.iter().find(|l| !mask_or_paste.contains(l)));
+    match layer {
+        Some(l) => board_layer_to_altium_name(board, l).unwrap_or_else(|| {
+            report.approx_object(
+                format!("pad:{}.{}", fp.reference, pad.number),
+                format!("pad on unmapped layer {}, written on TOP", l.name()),
+            );
+            "TOP"
+        }),
+        None => "TOP",
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn write_pad_record(
     board: &Board,
@@ -1613,10 +1704,8 @@ fn write_pad_record(
         || pad.drill.is_some();
     let layer_name = if is_thru {
         "MULTILAYER"
-    } else if pad.layers.contains(LayerId::B_CU) && !pad.layers.contains(LayerId::F_CU) {
-        "BOTTOM"
     } else {
-        "TOP"
+        pad_layer_name(board, fp, pad, report)
     };
 
     let (shape_str, shape_approx) = pad_shape_to_altium(&pad.shape);
@@ -1836,6 +1925,7 @@ fn collect_non_text_graphic(
     match &g.geom {
         GraphicGeom::Simple(Shape::Segment { a, b }) => {
             tracks.push(TrackItem {
+                keepout: None,
                 comp,
                 net: g.net,
                 layer: g.layer,
@@ -1848,6 +1938,7 @@ fn collect_non_text_graphic(
         GraphicGeom::Simple(Shape::Arc { start, mid, end }) => {
             if let Some((center, radius, sa, ea)) = arc_from_three_points(*start, *mid, *end) {
                 arcs.push(ArcItem {
+                    keepout: None,
                     comp,
                     net: g.net,
                     layer: g.layer,
@@ -1860,6 +1951,7 @@ fn collect_non_text_graphic(
                 });
             } else {
                 tracks.push(TrackItem {
+                    keepout: None,
                     comp,
                     net: g.net,
                     layer: g.layer,
@@ -1888,6 +1980,7 @@ fn collect_non_text_graphic(
         }
         GraphicGeom::Simple(Shape::Circle { center, radius }) => {
             arcs.push(ArcItem {
+                keepout: None,
                 comp,
                 net: g.net,
                 layer: g.layer,
@@ -1920,6 +2013,7 @@ fn collect_non_text_graphic(
                 let p4 = Point::new(a.x, b.y);
                 for (u, v) in [(p1, p2), (p2, p3), (p3, p4), (p4, p1)] {
                     tracks.push(TrackItem {
+                        keepout: None,
                         comp,
                         net: g.net,
                         layer: g.layer,
@@ -1959,6 +2053,7 @@ fn collect_non_text_graphic(
             } else if pts.len() >= 2 {
                 for w in pts.windows(2) {
                     tracks.push(TrackItem {
+                        keepout: None,
                         comp,
                         net: g.net,
                         layer: g.layer,
@@ -1970,6 +2065,7 @@ fn collect_non_text_graphic(
                 }
                 if pts.len() >= 3 && pts.first() != pts.last() {
                     tracks.push(TrackItem {
+                        keepout: None,
                         comp,
                         net: g.net,
                         layer: g.layer,
@@ -2001,7 +2097,7 @@ fn axis_aligned_rect_bounds(pts: &[Point]) -> Option<(Point, Point)> {
 
 /// Recover `(center_board, radius, start_angle_deg, end_angle_deg)` in Altium Y-up angles
 /// from a ticad 3-point arc (board Y-down coordinates).
-fn arc_from_three_points(
+pub(super) fn arc_from_three_points(
     start: Point,
     mid: Point,
     end: Point,

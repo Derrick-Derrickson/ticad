@@ -26,6 +26,9 @@ use super::records::{
     AltiumPad, AltiumPropertyRecord, AltiumRegion, AltiumText, AltiumTrack, AltiumVia,
     PropertyList,
 };
+use super::keepout::{
+    keepout_from_restrictions, KeepoutPrim, ALTIUM_KEEPOUT_PRIM_PREFIX, KEEPOUT_FLAG, RESTRICT_ALL,
+};
 use super::{read_pcbdoc_bytes, CFB_MAGIC};
 use crate::import::layermap::{auto_map, ForeignLayer, LayerFunction, LayerMap};
 use crate::import::report::ImportReport;
@@ -1442,6 +1445,18 @@ fn import_track(
     let b = to_board_pt(trk.x2_nm, trk.y2_nm);
     let width = trk.width_nm.max(0);
 
+    if trk.common.flags & KEEPOUT_FLAG != 0 && layer.is_copper() {
+        let prim = KeepoutPrim::Track {
+            a,
+            b,
+            width,
+            restrictions: keepout_restrictions(&trk.properties, None),
+        };
+        let fp = trk.common.component_index.and_then(|ci| usize::try_from(ci).ok());
+        import_keepout_prim(prim, layer, fp, board, footprints, report, uuids, source);
+        return;
+    }
+
     if let Some(ci) = trk.common.component_index
         && ci >= 0
         && (ci as usize) < footprints.len()
@@ -1481,6 +1496,93 @@ fn import_track(
     report.imported_objects += 1;
 }
 
+/// Zone priority of static copper (Altium Fills and copper Regions), above every Polygon
+/// (priority 0): Altium pours clear primitives, so the pours must not overlap static copper.
+const STATIC_COPPER_PRIORITY: u32 = 1;
+
+/// Byte offset of the keep-out restrictions in a binary Arcs6 record (header included).
+const ARC_RESTRICTIONS_OFFSET: usize = 56;
+
+/// A keep-out primitive's KEEPOUTRESTRICTIONS: the ASCII property, else the byte in a binary
+/// record where its offset is known. Altium's default (everything) when absent or empty.
+fn keepout_restrictions(props: &PropertyList, binary_offset: Option<usize>) -> u8 {
+    let ascii = get_prop(props, "KEEPOUTRESTRICTIONS").and_then(|v| v.trim().parse::<u8>().ok());
+    let binary = || {
+        let hex = get_prop(props, "RAW_BINARY_RECORD")?;
+        let i = binary_offset? * 2;
+        u8::from_str_radix(hex.get(i..i + 2)?, 16).ok()
+    };
+    match ascii.or_else(binary) {
+        Some(r) if r & RESTRICT_ALL != 0 => r & RESTRICT_ALL,
+        _ => RESTRICT_ALL,
+    }
+}
+
+/// An Altium keep-out track or arc on copper becomes a keep-out area of its stroked shape, on
+/// the board or in its footprint, with the primitive kept in a board var for the export.
+#[allow(clippy::too_many_arguments)]
+fn import_keepout_prim(
+    prim: KeepoutPrim,
+    layer: LayerId,
+    footprint: Option<usize>,
+    board: &mut Board,
+    footprints: &mut [Footprint],
+    report: &mut ImportReport,
+    uuids: &mut UuidGen,
+    source: Option<&str>,
+) {
+    let outline = prim.outline();
+    if outline.is_empty() {
+        report.drop_object(
+            "keepout:zero-width",
+            loc(source, "keepout"),
+            "keep-out track or arc with no width covers no area",
+        );
+        return;
+    }
+    let mut layers = LayerSet::EMPTY;
+    layers.insert(layer);
+    let uuid = uuids.next();
+    board.vars.user.insert(format!("{ALTIUM_KEEPOUT_PRIM_PREFIX}{uuid}"), prim.encode());
+    let zone = Zone {
+        net: NetId(0),
+        layers,
+        name: String::new(),
+        priority: 0,
+        outline,
+        fills: Arc::new(Vec::new()),
+        clearance: 0,
+        min_thickness: 0,
+        thermal_gap: 0,
+        thermal_bridge_width: 0,
+        keepout: Some(keepout_from_restrictions(prim.restrictions())),
+        pad_connection: ZoneConnection::None,
+        island_removal: 0,
+        min_island_area: 0.0,
+        filled: false,
+        teardrop: false,
+        smoothing: None,
+        uuid,
+    };
+    match footprint.and_then(|ci| footprints.get_mut(ci)) {
+        Some(fp) => {
+            // Footprint zones are in the footprint's own frame.
+            let mut zone = zone;
+            let (pos, angle) = (fp.pos, fp.angle);
+            for ring in &mut zone.outline {
+                for p in ring.iter_mut() {
+                    *p = Point::new(p.x - pos.x, p.y - pos.y).rotated(-angle);
+                }
+            }
+            fp.zones.push(zone);
+        }
+        None => {
+            board.zones.push(zone);
+        }
+    }
+    report.imported_objects += 1;
+}
+
 fn arc_point(center: Point, radius: Nm, angle_deg: f64) -> Point {
     let rad = angle_deg.to_radians();
     let dx = (radius as f64 * rad.cos()).round() as Nm;
@@ -1512,6 +1614,20 @@ fn import_arc(
     let width = arc.width_nm.max(0);
     let sweep = (arc.end_angle_deg - arc.start_angle_deg).rem_euclid(360.0);
     let is_full_circle = sweep < 1e-4 || (360.0 - sweep) < 1e-4;
+
+    if arc.common.flags & KEEPOUT_FLAG != 0 && layer.is_copper() {
+        let prim = KeepoutPrim::Arc {
+            center,
+            radius: r,
+            start_deg: arc.start_angle_deg,
+            end_deg: arc.end_angle_deg,
+            width,
+            restrictions: keepout_restrictions(&arc.properties, Some(ARC_RESTRICTIONS_OFFSET)),
+        };
+        let fp = arc.common.component_index.and_then(|ci| usize::try_from(ci).ok());
+        import_keepout_prim(prim, layer, fp, board, footprints, report, uuids, source);
+        return;
+    }
 
     if let Some(ci) = arc.common.component_index
         && ci >= 0
@@ -1660,7 +1776,7 @@ fn import_fill(
             net,
             layers: ls,
             name: String::new(),
-            priority: 0,
+            priority: STATIC_COPPER_PRIORITY,
             outline: vec![corners.clone()],
             fills: Arc::new(vec![(layer, corners)]),
             clearance: board.rules.clearance,
@@ -2010,7 +2126,7 @@ fn import_region(
             net,
             layers: ls,
             name: region.name.clone(),
-            priority: 0,
+            priority: STATIC_COPPER_PRIORITY,
             outline: vec![pts.clone()],
             fills: Arc::new(vec![(layer, pts)]),
             clearance: board.rules.clearance,
