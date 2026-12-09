@@ -7,7 +7,8 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::SystemTime;
 
 use ticad_engine::command::Params;
 use ticad_model::Board;
@@ -58,6 +59,31 @@ pub struct VersionRow {
     pub diff: VersionDiff,
 }
 
+/// Stable `RowId` derived from a [`HistoryEntry::id`] so selection survives reloads and pruning.
+pub fn row_id_for_entry(entry_id: &str) -> RowId {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in entry_id.as_bytes() {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash | 1
+}
+
+struct ReloadRequest {
+    load_gen: u64,
+    board_path: Option<PathBuf>,
+    ctx: egui::Context,
+}
+
+#[derive(Default)]
+struct WorkerQueue {
+    pending: Option<ReloadRequest>,
+    shutdown: bool,
+}
+
+type BoardCache = HashMap<String, Option<Board>>;
+type DiffCache = HashMap<(String, String), (String, VersionDiff)>;
+
 /// Dockable Versions panel browsing local history (REQ_UI_184, UIG-021, UIG-100 to UIG-103).
 pub struct VersionsPanel {
     title: String,
@@ -68,16 +94,29 @@ pub struct VersionsPanel {
     selection: HashSet<RowId>,
     show_diff: bool,
     last_board_path: Option<PathBuf>,
-    last_snapshot_rev: Option<u64>,
+    last_entries_stamp: Option<(Option<SystemTime>, usize)>,
     last_log_len: usize,
     has_loaded_once: bool,
     model_version: Arc<AtomicU64>,
     active_load_gen: Arc<AtomicU64>,
+    worker_state: Arc<(Mutex<WorkerQueue>, Condvar)>,
+    worker_started: bool,
 }
 
 impl Default for VersionsPanel {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl Drop for VersionsPanel {
+    fn drop(&mut self) {
+        let (lock, cvar) = &*self.worker_state;
+        if let Ok(mut queue) = lock.lock() {
+            queue.shutdown = true;
+            queue.pending = None;
+            cvar.notify_all();
+        }
     }
 }
 
@@ -97,11 +136,13 @@ impl VersionsPanel {
             selection: HashSet::new(),
             show_diff: false,
             last_board_path: None,
-            last_snapshot_rev: None,
+            last_entries_stamp: None,
             last_log_len: 0,
             has_loaded_once: false,
             model_version: Arc::new(AtomicU64::new(0)),
             active_load_gen: Arc::new(AtomicU64::new(0)),
+            worker_state: Arc::new((Mutex::new(WorkerQueue::default()), Condvar::new())),
+            worker_started: false,
         }
     }
 
@@ -130,35 +171,85 @@ impl VersionsPanel {
         Arc::clone(&self.visible_rows)
     }
 
-    fn trigger_reload(&mut self, board_path: Option<PathBuf>, ctx: &egui::Context) {
-        let load_gen = self.active_load_gen.fetch_add(1, Ordering::Relaxed) + 1;
+    fn ensure_worker_started(&mut self) {
+        if self.worker_started {
+            return;
+        }
+        self.worker_started = true;
+        let worker_state = Arc::clone(&self.worker_state);
         let active_gen = Arc::clone(&self.active_load_gen);
         let model_ver = Arc::clone(&self.model_version);
         let slot = self.slot.clone();
         let rows_out = Arc::clone(&self.rows);
-        let ctx = ctx.clone();
 
         std::thread::spawn(move || {
-            let has_board = board_path.is_some();
-            let loaded_rows = match board_path {
-                Some(path) => load_history_rows(&path),
-                None => Vec::new(),
-            };
-            if active_gen.load(Ordering::Relaxed) != load_gen {
-                return;
+            let mut board_cache: BoardCache = HashMap::new();
+            let mut diff_cache: DiffCache = HashMap::new();
+            let (lock, cvar) = &*worker_state;
+
+            loop {
+                let req = {
+                    let mut queue = lock.lock().unwrap();
+                    while queue.pending.is_none() && !queue.shutdown {
+                        queue = cvar.wait(queue).unwrap();
+                    }
+                    if queue.shutdown {
+                        return;
+                    }
+                    queue.pending.take()
+                };
+
+                let Some(req) = req else {
+                    continue;
+                };
+                if active_gen.load(Ordering::Relaxed) != req.load_gen {
+                    continue;
+                }
+
+                let has_board = req.board_path.is_some();
+                let loaded_rows = match req.board_path {
+                    Some(path) => load_history_rows(
+                        &path,
+                        req.load_gen,
+                        &active_gen,
+                        &mut board_cache,
+                        &mut diff_cache,
+                    ),
+                    None => Some(Vec::new()),
+                };
+
+                let Some(loaded_rows) = loaded_rows else {
+                    continue;
+                };
+                if active_gen.load(Ordering::Relaxed) != req.load_gen {
+                    continue;
+                }
+
+                let ver = model_ver.fetch_add(1, Ordering::Relaxed) + 1;
+                let model = build_table_model(&loaded_rows, has_board, ver);
+                slot.swap(model);
+                req.ctx.request_repaint();
+                *rows_out.lock().unwrap() = loaded_rows;
             }
-            let ver = model_ver.fetch_add(1, Ordering::Relaxed) + 1;
-            let model = build_table_model(&loaded_rows, has_board, ver);
-            *rows_out.lock().unwrap() = loaded_rows;
-            slot.swap(model);
-            ctx.request_repaint();
         });
+    }
+
+    fn trigger_reload(&mut self, board_path: Option<PathBuf>, ctx: &egui::Context) {
+        self.ensure_worker_started();
+        let load_gen = self.active_load_gen.fetch_add(1, Ordering::Relaxed) + 1;
+        let (lock, cvar) = &*self.worker_state;
+        let mut queue = lock.lock().unwrap();
+        queue.pending = Some(ReloadRequest {
+            load_gen,
+            board_path,
+            ctx: ctx.clone(),
+        });
+        cvar.notify_one();
     }
 
     fn selected_row<'a>(&self, rows: &'a [VersionRow]) -> Option<&'a VersionRow> {
         let id = self.selection.iter().copied().next()?;
-        let idx = usize::try_from(id.saturating_sub(1)).ok()?;
-        rows.get(idx)
+        rows.iter().find(|row| row_id_for_entry(&row.id) == id)
     }
 }
 
@@ -172,18 +263,30 @@ impl Panel for VersionsPanel {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState) {
-        let snap_rev = state.snapshot.as_ref().map(|s| s.rev);
+        let entries_stamp = state
+            .board_path
+            .as_deref()
+            .and_then(history_entries_stamp);
         let log_len = state.log.len();
+        let log_changed_history = log_len > self.last_log_len
+            && state.log[self.last_log_len..].iter().any(|line| {
+                let lower = line.to_ascii_lowercase();
+                lower.contains("board.save")
+                    || lower.contains("file.")
+                    || lower.contains("autosave")
+                    || lower.contains("history")
+            });
+        self.last_log_len = log_len;
+
         let needs_reload = !self.has_loaded_once
             || self.last_board_path != state.board_path
-            || self.last_snapshot_rev != snap_rev
-            || self.last_log_len != log_len;
+            || self.last_entries_stamp != entries_stamp
+            || log_changed_history;
 
         if needs_reload {
             self.has_loaded_once = true;
             self.last_board_path = state.board_path.clone();
-            self.last_snapshot_rev = snap_rev;
-            self.last_log_len = log_len;
+            self.last_entries_stamp = entries_stamp;
             self.trigger_reload(state.board_path.clone(), ui.ctx());
         }
 
@@ -367,8 +470,7 @@ fn build_table_model(rows: &[VersionRow], has_board: bool, version: u64) -> Tabl
 
     let table_rows = rows
         .iter()
-        .enumerate()
-        .map(|(i, row)| {
+        .map(|row| {
             let kind_label = match row.kind {
                 HistoryKind::Save => tr!("versions-kind-save", context: "History entry kind: manual save"),
                 HistoryKind::Autosave => {
@@ -376,7 +478,7 @@ fn build_table_model(rows: &[VersionRow], has_board: bool, version: u64) -> Tabl
                 }
             };
             TableRow {
-                id: (i + 1) as RowId,
+                id: row_id_for_entry(&row.id),
                 cells: vec![
                     // Use numeric value for sorting by stored timestamp while displaying locale text.
                     CellValue::Number {
@@ -403,18 +505,44 @@ fn build_table_model(rows: &[VersionRow], has_board: bool, version: u64) -> Tabl
     }
 }
 
-fn load_history_rows(board_path: &Path) -> Vec<VersionRow> {
+fn history_entries_stamp(board_path: &Path) -> Option<(Option<SystemTime>, usize)> {
+    let entries_dir = History::dir_for_board(board_path).join("entries");
+    let meta = std::fs::metadata(&entries_dir).ok()?;
+    let mtime = meta.modified().ok();
+    let count = std::fs::read_dir(&entries_dir)
+        .ok()
+        .map(|it| it.count())
+        .unwrap_or(0);
+    Some((mtime, count))
+}
+
+fn load_history_rows(
+    board_path: &Path,
+    load_gen: u64,
+    active_gen: &AtomicU64,
+    board_cache: &mut BoardCache,
+    diff_cache: &mut DiffCache,
+) -> Option<Vec<VersionRow>> {
     let Ok(history) = History::open(board_path) else {
-        return Vec::new();
+        return Some(Vec::new());
     };
     let Ok(entries) = history.list() else {
-        return Vec::new();
+        return Some(Vec::new());
     };
 
-    let mut board_cache: HashMap<String, Option<Board>> = HashMap::new();
+    if board_cache.len() > 256 {
+        board_cache.clear();
+    }
+    if diff_cache.len() > 512 {
+        diff_cache.clear();
+    }
+
     let mut out = Vec::with_capacity(entries.len());
 
     for (i, entry) in entries.iter().enumerate() {
+        if active_gen.load(Ordering::Relaxed) != load_gen {
+            return None;
+        }
         let formatted_time = ticad_platform::format_local_timestamp(entry.timestamp_ms);
         let (summary, diff) = if i + 1 >= entries.len() {
             (
@@ -426,7 +554,16 @@ fn load_history_rows(board_path: &Path) -> Vec<VersionRow> {
             )
         } else {
             let prev = &entries[i + 1];
-            summarize_pair(&history, board_path, prev, entry, &mut board_cache)
+            summarize_pair(
+                &history,
+                board_path,
+                prev,
+                entry,
+                load_gen,
+                active_gen,
+                board_cache,
+                diff_cache,
+            )?
         };
 
         out.push(VersionRow {
@@ -440,29 +577,45 @@ fn load_history_rows(board_path: &Path) -> Vec<VersionRow> {
         });
     }
 
-    out
+    Some(out)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn summarize_pair(
     history: &History,
     board_path: &Path,
     older: &HistoryEntry,
     newer: &HistoryEntry,
-    cache: &mut HashMap<String, Option<Board>>,
-) -> (String, VersionDiff) {
+    load_gen: u64,
+    active_gen: &AtomicU64,
+    board_cache: &mut BoardCache,
+    diff_cache: &mut DiffCache,
+) -> Option<(String, VersionDiff)> {
     if older.blob == newer.blob {
-        return (
+        return Some((
             tr!(
                 "versions-summary-none",
                 context: "Summary when a version has no changes from the previous version"
             ),
             VersionDiff::Items(Vec::new()),
-        );
+        ));
     }
 
-    let older_board = load_cached_board(history, board_path, older, cache);
-    let newer_board = load_cached_board(history, board_path, newer, cache);
-    match (older_board, newer_board) {
+    let cache_key = (older.blob.clone(), newer.blob.clone());
+    if let Some(cached) = diff_cache.get(&cache_key) {
+        return Some(cached.clone());
+    }
+
+    if active_gen.load(Ordering::Relaxed) != load_gen {
+        return None;
+    }
+    let older_board = load_cached_board(history, board_path, older, board_cache);
+    if active_gen.load(Ordering::Relaxed) != load_gen {
+        return None;
+    }
+    let newer_board = load_cached_board(history, board_path, newer, board_cache);
+
+    let result = match (older_board, newer_board) {
         (Some(old_b), Some(new_b)) => {
             let items = diff_boards(&old_b, &new_b);
             let summary = if items.is_empty() {
@@ -482,7 +635,9 @@ fn summarize_pair(
             ),
             VersionDiff::Items(Vec::new()),
         ),
-    }
+    };
+    diff_cache.insert(cache_key, result.clone());
+    Some(result)
 }
 
 fn load_cached_board(
@@ -619,6 +774,16 @@ fn diff_boards(older: &Board, newer: &Board) -> Vec<DiffEntry> {
         &mut diffs,
     );
 
+    diffs.sort_by(|a, b| {
+        let rank = |k: ChangeKind| match k {
+            ChangeKind::Added => 0_u8,
+            ChangeKind::Modified => 1_u8,
+            ChangeKind::Removed => 2_u8,
+        };
+        rank(a.kind)
+            .cmp(&rank(b.kind))
+            .then_with(|| a.description.cmp(&b.description))
+    });
     diffs
 }
 
@@ -629,10 +794,16 @@ fn diff_store<'a, T: PartialEq + 'a>(
     label_of: impl Fn(&T) -> String,
     out: &mut Vec<DiffEntry>,
 ) {
-    let old_map: HashMap<&str, &T> = old_iter.map(|item| (uuid_of(item), item)).collect();
-    let new_map: HashMap<&str, &T> = new_iter.map(|item| (uuid_of(item), item)).collect();
+    let mut old_items: Vec<&T> = old_iter.collect();
+    let mut new_items: Vec<&T> = new_iter.collect();
+    old_items.sort_by(|a, b| uuid_of(a).cmp(uuid_of(b)));
+    new_items.sort_by(|a, b| uuid_of(a).cmp(uuid_of(b)));
 
-    for (id, &new_item) in &new_map {
+    let old_map: HashMap<&str, &T> = old_items.iter().map(|&item| (uuid_of(item), item)).collect();
+    let new_map: HashMap<&str, &T> = new_items.iter().map(|&item| (uuid_of(item), item)).collect();
+
+    for &new_item in &new_items {
+        let id = uuid_of(new_item);
         match old_map.get(id) {
             None => out.push(DiffEntry {
                 kind: ChangeKind::Added,
@@ -645,7 +816,8 @@ fn diff_store<'a, T: PartialEq + 'a>(
             Some(_) => {}
         }
     }
-    for (id, &old_item) in &old_map {
+    for &old_item in &old_items {
+        let id = uuid_of(old_item);
         if !new_map.contains_key(id) {
             out.push(DiffEntry {
                 kind: ChangeKind::Removed,

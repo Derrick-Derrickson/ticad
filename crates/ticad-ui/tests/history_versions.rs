@@ -39,7 +39,7 @@ fn wait_for_rows(kit: &mut UiTestKit, rows_handle: &Arc<Mutex<Vec<VersionRow>>>,
     for _ in 0..50 {
         kit.step_frames(2);
         if rows_handle.lock().unwrap().len() == expected {
-            kit.step_frames(2);
+            kit.settle();
             return;
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -69,6 +69,22 @@ fn find_filter_input_pos(kit: &UiTestKit) -> egui::Pos2 {
         .and_then(|n| n.bounds)
         .map(|b| b.center())
         .expect("table filter TextInput should exist")
+}
+
+fn find_row_pos(kit: &UiTestKit, needle: &str) -> egui::Pos2 {
+    let tree = kit.widget_tree();
+    tree.iter()
+        .find(|n| {
+            n.name
+                .as_deref()
+                .is_some_and(|name| name.contains(needle) && name.contains(" | "))
+        })
+        .and_then(|n| n.bounds)
+        .map(|b| egui::pos2(b.left() + 24.0, b.center().y))
+        .unwrap_or_else(|| {
+            let names: Vec<_> = tree.iter().filter_map(|n| n.name.as_deref()).collect();
+            panic!("table row containing {needle:?} should exist in widget tree; names={names:?}")
+        })
 }
 
 // req: REQ_UI_184
@@ -236,9 +252,10 @@ fn restore_button_invokes_command() {
     kit.render_initial();
     wait_for_rows(&mut kit, &shared_rows, 2);
 
-    // Click row 0 (newest, which moved U3) and click Show Differences to verify changed items.
-    let filter_pos = find_filter_input_pos(&kit);
-    kit.click_pos(egui::pos2(filter_pos.x, filter_pos.y + 64.0));
+    // Click row 0 (newest, which moved U3) via widget tree and click Show Differences.
+    let rows_snapshot = shared_rows.lock().unwrap().clone();
+    let newest_pos = find_row_pos(&kit, &rows_snapshot[0].formatted_time);
+    kit.click_pos(newest_pos);
     kit.settle();
     let diff_btn = kit
         .find_by_name("Show Differences")
@@ -257,13 +274,15 @@ fn restore_button_invokes_command() {
     assert!(
         labels.iter().any(|s| s.contains("Footprint U3")),
         "Show Differences should list changed footprint U3; rows={:?}; labels={labels:?}",
-        shared_rows.lock().unwrap()[0]
+        rows_snapshot[0]
     );
     kit.click_by_name("Hide Differences")
         .expect("Hide Differences button should be clickable");
 
-    // Click row 1 (oldest) in the table body below row 0.
-    kit.click_pos(egui::pos2(filter_pos.x, filter_pos.y + 92.0));
+    // Click row 1 (oldest) via widget tree.
+    let oldest_id = rows_snapshot[1].id.clone();
+    let oldest_pos = find_row_pos(&kit, &rows_snapshot[1].formatted_time);
+    kit.click_pos(oldest_pos);
     kit.settle();
 
     let restore_btn = kit
@@ -294,7 +313,136 @@ fn restore_button_invokes_command() {
     }
     assert!(
         restored,
-        "Restore Version should invoke file.history_restore and restore U3"
+        "Restore Version should invoke file.history_restore for {oldest_id} and restore U3"
+    );
+    assert!(
+        kit.shell()
+            .state
+            .log
+            .iter()
+            .any(|line| line.contains(&oldest_id) || line.contains("restored")),
+        "shell log should record restore of selected version {oldest_id}; log={:?}",
+        kit.shell().state.log
+    );
+}
+
+#[test]
+fn selection_preserved_when_new_entry_recorded() {
+    let mut kit =
+        UiTestKit::with_corpus_board(&corpus_board(), [1400, 900]).expect("headless ui starts");
+    let board_path = kit
+        .shell()
+        .state
+        .board_path
+        .clone()
+        .expect("board path set");
+    let orig_x = kit
+        .shell()
+        .state
+        .snapshot
+        .as_ref()
+        .unwrap()
+        .board
+        .footprint("U3")
+        .unwrap()
+        .pos
+        .x;
+    let board_text_orig = std::fs::read_to_string(&board_path).expect("read orig");
+    let board_text_mid = board_text_with_u3_at(&board_path, "140", "60");
+    let board_text_new = board_text_with_u3_at(&board_path, "150", "70");
+
+    let ts_old = 1_768_046_400_000_u64;
+    let ts_mid = 1_771_156_800_000_u64;
+    let ts_new = 1_774_008_000_000_u64;
+    let clock_ms = Arc::new(AtomicU64::new(ts_old));
+    let clock_ref = Arc::clone(&clock_ms);
+    let history = History::open_with_clock(&board_path, move || {
+        clock_ref.load(Ordering::Relaxed)
+    })
+    .expect("open history");
+    history
+        .record(&board_text_orig, HistoryKind::Save)
+        .expect("record orig");
+    clock_ms.store(ts_mid, Ordering::Relaxed);
+    history
+        .record(&board_text_mid, HistoryKind::Save)
+        .expect("record mid");
+
+    // Move U3 on the live board away from orig_x.
+    kit.shell_mut().state.send_command(
+        "place.move",
+        Params::new()
+            .text("reference", "U3")
+            .text("x", "150")
+            .text("y", "70"),
+    );
+    for _ in 0..30 {
+        kit.step_frame();
+        if kit
+            .shell()
+            .state
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .board
+            .footprint("U3")
+            .unwrap()
+            .pos
+            .x
+            == 150_000_000
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+
+    let panel = VersionsPanel::new();
+    let shared_rows = panel.rows_handle();
+    kit.shell_mut().add_panel_with_default(
+        Box::new(panel),
+        DefaultPlacement::docked(DockEdge::Trailing),
+    );
+    kit.render_initial();
+    wait_for_rows(&mut kit, &shared_rows, 2);
+
+    // Select the older (orig) version at row 1.
+    let rows_before = shared_rows.lock().unwrap().clone();
+    assert_eq!(rows_before[1].timestamp_ms, ts_old);
+    let orig_pos = find_row_pos(&kit, &rows_before[1].formatted_time);
+    kit.click_pos(orig_pos);
+    kit.settle();
+
+    // Record a new entry so every index shifts down by 1 (orig moves from index 1 to index 2).
+    clock_ms.store(ts_new, Ordering::Relaxed);
+    history
+        .record(&board_text_new, HistoryKind::Save)
+        .expect("record newest");
+    kit.feed_event(egui::Event::PointerMoved(orig_pos));
+    wait_for_rows(&mut kit, &shared_rows, 3);
+
+    // Clicking Restore Version without re-selecting must still restore orig (ts_old), not mid.
+    kit.click_by_name("Restore Version")
+        .expect("Restore Version button should be clickable");
+
+    let mut restored_orig = false;
+    for _ in 0..40 {
+        kit.step_frames(2);
+        if kit
+            .shell()
+            .state
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.board.footprint("U3"))
+            .is_some_and(|fp| fp.pos.x == orig_x)
+        {
+            restored_orig = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(
+        restored_orig,
+        "selection must stay bound to the chosen version (ts_old) after a new entry shifts indices"
     );
 }
 

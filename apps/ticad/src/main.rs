@@ -100,6 +100,7 @@ fn open(path: &str) -> Engine {
 }
 
 fn main() {
+    ticad_platform::init_locale_time();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(n) = take_threads(&mut args) {
         // Before any work: the engine's jobs are built after this, with the same limit.

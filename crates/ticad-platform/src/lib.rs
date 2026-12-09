@@ -261,21 +261,28 @@ pub fn set_dir_write_protected(dir: &std::path::Path, protected: bool) -> std::i
     }
 }
 
+/// Initializes `LC_TIME` from the process environment so [`format_local_timestamp`]
+/// formats dates and times in the user's locale.
+///
+/// Must be called once on the main thread during startup before worker threads
+/// are spawned, because `setlocale` is not thread-safe under POSIX.
+pub fn init_locale_time() {
+    #[cfg(unix)]
+    {
+        // SAFETY: c"" is a valid static NUL-terminated string; only LC_TIME is touched.
+        unsafe {
+            libc::setlocale(libc::LC_TIME, c"".as_ptr());
+        }
+    }
+}
+
 /// Formats a Unix-epoch timestamp (milliseconds) in the user's locale and local timezone.
 ///
-/// Uses `LC_TIME` from the environment (leaving `LC_NUMERIC` untouched) and falls back to
-/// UTC `YYYY-MM-DD HH:MM:SS` if platform formatting fails.
+/// Falls back to UTC `YYYY-MM-DD HH:MM:SS` if platform formatting fails.
 pub fn format_local_timestamp(timestamp_ms: u64) -> String {
     let secs = timestamp_ms / 1000;
     #[cfg(unix)]
     {
-        static INIT_LC_TIME: std::sync::Once = std::sync::Once::new();
-        INIT_LC_TIME.call_once(|| {
-            // SAFETY: c"" is a valid static NUL-terminated string; only LC_TIME is touched.
-            unsafe {
-                libc::setlocale(libc::LC_TIME, c"".as_ptr());
-            }
-        });
         if let Ok(t) = libc::time_t::try_from(secs) {
             // SAFETY: `tm` is zeroed before `localtime_r`; `buf` is NUL-terminated by `strftime`
             // when it returns a non-zero length within `buf.len()`.

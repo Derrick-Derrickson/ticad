@@ -3662,6 +3662,7 @@ dependencies = [
  "ticad-engine",
  "ticad-mcp",
  "ticad-model",
+ "ticad-platform",
  "ticad-render",
  "ticad-ui",
  "tokio",
