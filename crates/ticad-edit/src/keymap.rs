@@ -641,7 +641,7 @@ impl Keymap {
     /// Bind `(ctx, seq)` to `cmd` as a preset/base default binding (not a user override).
     ///
     /// Does nothing if `(ctx, seq)` is already bound or prefix-conflicts in `effective`.
-    pub(crate) fn bind_default(&mut self, ctx: Context, seq: KeySequence, cmd: impl Into<String>) {
+    pub fn bind_default(&mut self, ctx: Context, seq: KeySequence, cmd: impl Into<String>) {
         let cmd = cmd.into();
         if self.validate_binding(ctx, seq, &cmd, false).is_err() {
             return;
@@ -733,6 +733,15 @@ impl Keymap {
     /// Look up the command bound to `(ctx, seq)` in the effective map.
     pub fn get_effective(&self, ctx: Context, seq: KeySequence) -> Option<&str> {
         self.effective.get(&(ctx, seq)).map(String::as_str)
+    }
+
+    /// Context of the active pending multi-key sequence, if any.
+    pub fn pending_context(&self) -> Option<Context> {
+        if self.pending.is_empty() {
+            None
+        } else {
+            self.pending_context
+        }
     }
 
     /// Resolve a key event in `context` at the current time. Allocation-free.

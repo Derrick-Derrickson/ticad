@@ -13,7 +13,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ticad_core::{ChangeSet, Snapshot};
 use ticad_edit::commands::board::{PREF_AUTOSAVE_HISTORY, PREF_AUTOSAVE_SECS};
+use ticad_edit::keymap::KeymapHandle;
 use ticad_edit::prefs::PrefsHandle;
+use ticad_edit::units::UnitsHandle;
 use ticad_edit::view_pan::MousePanMap;
 use ticad_edit::view_zoom::{ZoomSettings, zoom_percent};
 use ticad_edit::{EditorState, LanguageHandle, Registry, ThemeHandle, ThemePreference, ViewHandle};
@@ -96,8 +98,12 @@ pub struct ShellState {
     theme_dirty: bool,
     language_handle: Option<LanguageHandle>,
     prefs_handle: Option<PrefsHandle>,
+    pub(crate) keymap_handle: Option<KeymapHandle>,
+    pub(crate) units_handle: Option<UnitsHandle>,
+    last_units: ticad_model::numeric::LengthUnit,
     pub(crate) view_handle: Option<ViewHandle>,
     pub(crate) last_view_rev: u64,
+    pub input: crate::input::InputRouter,
     pub scale: DisplayScale,
     pub antialiasing: Antialiasing,
     pub journal_size: Option<u64>,
@@ -185,6 +191,15 @@ impl ShellState {
         let prefs_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.prefs()));
+        let keymap_handle = handle.dispatcher().and_then(|d| {
+            d.as_any().downcast_ref::<Registry>().map(|r| {
+                crate::input::seed_default_bindings(r);
+                r.keymap()
+            })
+        });
+        let units_handle = handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.units()));
         let view_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.view()));
@@ -226,6 +241,11 @@ impl ShellState {
         }
         status.journal_bytes = journal_size;
         status.rule_mode = editor.rule_mode();
+        let last_units = units_handle
+            .as_ref()
+            .map(|uh| uh.get().unit)
+            .unwrap_or(status.units);
+        status.units = last_units;
         status.grid = snapshot.as_ref().and_then(|s| s.board.grids.active_grid()).map(|g| g.spacing_x);
         let mut state = Self {
             handle,
@@ -247,8 +267,12 @@ impl ShellState {
             theme_dirty: true,
             language_handle,
             prefs_handle,
+            keymap_handle,
+            units_handle,
+            last_units,
             view_handle,
             last_view_rev: 0,
+            input: crate::input::InputRouter::new(),
             scale,
             antialiasing,
             journal_size,
@@ -513,6 +537,25 @@ impl ShellState {
         self.view_handle.as_ref()
     }
 
+    /// Shared keymap handle for shortcut resolution and binding management.
+    pub fn keymap_handle(&self) -> Option<KeymapHandle> {
+        self.keymap_handle.clone()
+    }
+
+    fn sync_units_from_handle(&mut self) -> bool {
+        let Some(uh) = &self.units_handle else {
+            return false;
+        };
+        let u = uh.get().unit;
+        if u != self.last_units {
+            self.last_units = u;
+            self.status.units = u;
+            true
+        } else {
+            false
+        }
+    }
+
     /// Push local `editor.view` changes to the shared [`ViewHandle`] and update status zoom.
     pub(crate) fn push_view_to_handle(&mut self) {
         if let Some(vh) = &self.view_handle {
@@ -724,6 +767,7 @@ impl ShellState {
                 self.log.push(reply.text);
             }
             self.sync_view_from_handle();
+            self.sync_units_from_handle();
             return;
         }
         let rx = self.handle.invoke(id, params);
@@ -848,6 +892,9 @@ impl ShellState {
         if self.sync_view_from_handle() {
             changed = true;
         }
+        if self.sync_units_from_handle() {
+            changed = true;
+        }
         if self.pending_tool_back.swap(false, Ordering::AcqRel) {
             let _ = self.editor.step_back();
             changed = true;
@@ -905,6 +952,7 @@ pub struct Shell {
     pub menubar_visible: bool,
     prev_menubar_visible: bool,
     menubar_restored_once: bool,
+    last_canvas_id: Option<egui::Id>,
 }
 
 impl std::ops::Deref for Shell {
@@ -961,6 +1009,7 @@ impl Shell {
             menubar_visible: true,
             prev_menubar_visible: true,
             menubar_restored_once: false,
+            last_canvas_id: None,
         };
         crate::panels::history_versions::VersionsPanel::register(&mut shell);
         crate::panels::overview::OverviewPanel::register(&mut shell);
@@ -1024,6 +1073,13 @@ impl Shell {
                 .show_panel(crate::panels::eco_review::ECO_REVIEW_PANEL_ID);
         }
         self.frame_regions = FrameRegions::default();
+        let suppress_keys = self.palette.is_open() || self.menus.is_context_menu_open();
+        crate::input::dispatch_key_events(
+            root.ctx(),
+            &mut self.state,
+            self.last_canvas_id,
+            suppress_keys,
+        );
         let chrome_fill = self.state.ui_tokens.bg_window;
         let bar_alt = self.state.ui_tokens.bg_window_alt;
         let view_fill = self.state.ui_tokens.bg_view;
@@ -1320,6 +1376,9 @@ impl Shell {
             crate::tr!("region-dock-area", context: "Accessible name for the central workspace"),
         );
         self.regions.canvas = canvas_rect;
+        if self.frame_regions.canvas.is_some() {
+            self.last_canvas_id = self.frame_regions.canvas;
+        }
 
         self.workspace
             .draw_floating_viewports(root.ctx(), &mut self.state);
@@ -1515,7 +1574,6 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                     self.state,
                     self.canvas_tex,
                     self.overlay_slot,
-                    self.menus.is_context_menu_open(),
                 );
                 if out.response.clicked() {
                     out.response.request_focus();
@@ -2259,6 +2317,7 @@ impl App {
             wgpu::CurrentSurfaceTexture::Success(f)
             | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
             _ => {
+                self.shell.state.input.clear();
                 g.surface.configure(&g.core.gpu.device, &g.config);
                 return;
             }
@@ -2278,6 +2337,7 @@ impl App {
                 window_to_viewport: &mut g.window_to_viewport,
             }),
         );
+        self.shell.state.input.clear();
         g.egui_state.handle_platform_output(&g.window, out);
         g.child_viewports.retain(|vp_id, child| {
             let keep = g.core.last_viewport_outputs.contains_key(vp_id);
@@ -2423,7 +2483,18 @@ impl ApplicationHandler for App {
             return;
         }
 
+        let prev_len = g.egui_state.egui_input().events.len();
         let resp = g.egui_state.on_window_event(&g.window, &event);
+        let hover_pos = g.egui_state.egui_ctx().pointer_hover_pos();
+        for ev in &g.egui_state.egui_input().events[prev_len..] {
+            self.shell.state.input.stamp_event(
+                ev,
+                self.shell.state.snapshot.clone(),
+                self.shell.state.editor.view.clone(),
+                self.shell.regions.canvas,
+                hover_pos,
+            );
+        }
         let is_input = matches!(
             event,
             WindowEvent::KeyboardInput { .. }
@@ -2528,6 +2599,7 @@ pub struct HeadlessShell {
     view: wgpu::TextureView,
     size: [u32; 2],
     scale_factor: f32,
+    pending_events: Vec<egui::Event>,
 }
 
 impl HeadlessShell {
@@ -2657,6 +2729,7 @@ impl HeadlessShell {
             view,
             size,
             scale_factor: 1.0,
+            pending_events: Vec::new(),
         })
     }
 
@@ -2811,6 +2884,21 @@ impl HeadlessShell {
         true
     }
 
+    /// Queue a raw egui input event before the next frame, stamping canvas pointer/wheel
+    /// events with the current snapshot and view at arrival time (UIG-140).
+    pub fn queue_input(&mut self, event: egui::Event) {
+        self.shell.latency.on_input();
+        self.redraw.mark_input();
+        self.shell.state.input.stamp_event(
+            &event,
+            self.shell.state.snapshot.clone(),
+            self.shell.state.editor.view.clone(),
+            self.shell.regions.canvas,
+            None,
+        );
+        self.pending_events.push(event);
+    }
+
     #[cfg(feature = "testkit")]
     pub(crate) fn take_accesskit_update(&mut self) -> Option<egui::accesskit::TreeUpdate> {
         self.core.last_accesskit_update.take()
@@ -2842,6 +2930,8 @@ impl HeadlessShell {
     }
 
     fn draw_frame(&mut self, events: Vec<egui::Event>, time: Duration) {
+        let mut all_events = std::mem::take(&mut self.pending_events);
+        all_events.extend(events);
         let ppp = self.scale_factor;
         let mut raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
@@ -2849,7 +2939,7 @@ impl HeadlessShell {
                 egui::vec2(self.size[0] as f32 / ppp, self.size[1] as f32 / ppp),
             )),
             time: Some(time.as_secs_f64()),
-            events,
+            events: all_events,
             ..Default::default()
         };
         raw.viewports
@@ -2860,6 +2950,7 @@ impl HeadlessShell {
         let (_out, egui_next_repaint) =
             self.core
                 .run(&mut self.shell, raw, &self.view, self.size);
+        self.shell.state.input.clear();
         self.shell.latency.on_presented();
         self.redraw
             .record_presented(self.core.canvas_dirty, egui_next_repaint, state_changed);

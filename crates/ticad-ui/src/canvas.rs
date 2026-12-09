@@ -3,9 +3,7 @@
 //! ARCH_REND_002).
 
 use crate::app::{CanvasOverlaySlot, ShellState};
-use ticad_edit::tool::{
-    Input, Key, Modifiers, MouseButton, Overlay, OverlayColor, OverlayPrimitive,
-};
+use ticad_edit::tool::{MouseButton, Overlay, OverlayColor, OverlayPrimitive};
 use ticad_edit::view::{ScreenPoint, ViewState, ViewportSize};
 use ticad_model::to_mm;
 use ticad_model::units::Point;
@@ -161,7 +159,6 @@ pub(crate) fn canvas_ui(
     state: &mut ShellState,
     canvas_tex: Option<(egui::TextureId, (u32, u32))>,
     overlay_slot: &mut Option<CanvasOverlaySlot>,
-    suppress_tool_keys: bool,
 ) -> CanvasFrameOutput {
     let rect = ui.available_rect_before_wrap();
     let ppp = ui.ctx().pixels_per_point();
@@ -205,76 +202,8 @@ pub(crate) fn canvas_ui(
         view_changed = true;
     }
 
-    let pointer_on_canvas = ui.rect_contains_pointer(rect);
-
     let pan_map = state.mouse_pan_map();
-
-    // Mouse wheel zoom about the cursor or modified-wheel pan (UIG-085, REQ_UI_029).
-    let (zoom_scroll_y, pan_wheel_events, hover_pos, events) = ui.input(|i| {
-        let mut sy = 0.0f32;
-        let mut pan_events: Vec<(f64, Modifiers)> = Vec::new();
-        for ev in &i.events {
-            if let egui::Event::MouseWheel {
-                unit,
-                delta,
-                modifiers,
-                ..
-            } = ev
-            {
-                let scale = match unit {
-                    egui::MouseWheelUnit::Point => 1.0,
-                    egui::MouseWheelUnit::Line => 24.0,
-                    egui::MouseWheelUnit::Page => rect.height(),
-                };
-                let mods = map_modifiers(*modifiers);
-                match pan_map.resolve_wheel_action(mods) {
-                    Some(ticad_edit::view_pan::WheelAction::Zoom) => {
-                        sy += delta.y * scale;
-                    }
-                    Some(ticad_edit::view_pan::WheelAction::Pan(_)) => {
-                        let d = if delta.y != 0.0 { delta.y } else { delta.x };
-                        if d != 0.0 {
-                            pan_events.push(((d * scale) as f64, mods));
-                        }
-                    }
-                    None => {}
-                }
-            }
-        }
-        (sy, pan_events, i.pointer.hover_pos(), i.events.clone())
-    });
-
-    if let Some(vh) = &state.view_handle {
-        let cursor = if pointer_on_canvas {
-            hover_pos.map(|p| to_screen_point(p, rect))
-        } else {
-            None
-        };
-        vh.set_context(viewport, cursor);
-    }
-
-    let mut gesture_changed = false;
-    if zoom_scroll_y != 0.0 && pointer_on_canvas {
-        let anchor_pos = hover_pos.unwrap_or_else(|| rect.center());
-        let anchor = to_screen_point(anchor_pos, rect);
-        let zoom_settings = state.zoom_settings();
-        state.editor.view = ticad_edit::view_zoom::wheel_zoom(
-            &state.editor.view,
-            zoom_scroll_y as f64,
-            anchor,
-            viewport,
-            zoom_settings,
-        );
-        gesture_changed = true;
-    }
-    if pointer_on_canvas {
-        for (delta_px, mods) in pan_wheel_events {
-            if let Some(next) = pan_map.wheel_pan(&state.editor.view, delta_px, mods) {
-                state.editor.view = next;
-                gesture_changed = true;
-            }
-        }
-    }
+    let (hover_pos, events) = ui.input(|i| (i.pointer.hover_pos(), i.events.clone()));
 
     // Mouse-drag pan using the configured pan button (UIG-084, REQ_UI_027).
     let pan_button = match pan_map.drag_button {
@@ -289,6 +218,23 @@ pub(crate) fn canvas_ui(
         }
         ticad_edit::view_pan::PanDragButton::None => None,
     };
+    let pan_drag_active = pan_button.is_some_and(|(egui_btn, _)| {
+        response.dragged_by(egui_btn) || response.drag_stopped_by(egui_btn)
+    });
+
+    // Dispatch pointer and wheel events through input router with press-time state (UIG-140).
+    let mut gesture_changed = crate::input::dispatch_canvas_pointer_and_wheel(
+        ui,
+        &response,
+        rect,
+        viewport,
+        &events,
+        hover_pos,
+        state,
+        &pan_map,
+        pan_drag_active,
+    );
+
     if let Some((egui_btn, tool_btn)) = pan_button {
         if response.dragged_by(egui_btn) {
             let delta = response.drag_delta();
@@ -314,23 +260,6 @@ pub(crate) fn canvas_ui(
         state.record_view_gesture();
         view_changed = true;
     }
-
-    let pan_drag_active = pan_button.is_some_and(|(egui_btn, _)| {
-        response.dragged_by(egui_btn) || response.drag_stopped_by(egui_btn)
-    });
-
-    // Dispatch pointer and keyboard events through the view transform to the active tool.
-    dispatch_tool_events(
-        ui,
-        &response,
-        rect,
-        viewport,
-        &events,
-        state,
-        suppress_tool_keys,
-        &pan_map,
-        pan_drag_active,
-    );
 
     let view = state.snapshot.as_ref().map(|snap| {
         let req = ViewRequest {
@@ -419,10 +348,6 @@ pub(crate) fn canvas_ui(
     }
 }
 
-fn to_screen_point(pos: egui::Pos2, rect: egui::Rect) -> ScreenPoint {
-    ScreenPoint::new((pos.x - rect.min.x) as f64, (pos.y - rect.min.y) as f64)
-}
-
 fn to_egui_pos(
     pt: Point,
     view: &ViewState,
@@ -431,140 +356,6 @@ fn to_egui_pos(
 ) -> egui::Pos2 {
     let sp = view.board_to_screen(pt, viewport);
     egui::pos2(rect.min.x + sp.x as f32, rect.min.y + sp.y as f32)
-}
-
-fn map_modifiers(m: egui::Modifiers) -> Modifiers {
-    Modifiers {
-        shift: m.shift,
-        ctrl: m.ctrl || m.command,
-        alt: m.alt,
-    }
-}
-
-fn map_button(b: egui::PointerButton) -> Option<MouseButton> {
-    match b {
-        egui::PointerButton::Primary => Some(MouseButton::Left),
-        egui::PointerButton::Secondary => Some(MouseButton::Right),
-        egui::PointerButton::Middle => None,
-        _ => None,
-    }
-}
-
-fn map_key(k: egui::Key) -> Option<Key> {
-    match k {
-        egui::Key::Escape => Some(Key::Escape),
-        egui::Key::Enter => Some(Key::Enter),
-        egui::Key::Backspace => Some(Key::Backspace),
-        egui::Key::Delete => Some(Key::Delete),
-        egui::Key::Tab => Some(Key::Tab),
-        egui::Key::ArrowUp => Some(Key::Up),
-        egui::Key::ArrowDown => Some(Key::Down),
-        egui::Key::ArrowLeft => Some(Key::Left),
-        egui::Key::ArrowRight => Some(Key::Right),
-        _ => None,
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn dispatch_tool_events(
-    ui: &egui::Ui,
-    response: &egui::Response,
-    rect: egui::Rect,
-    viewport: ViewportSize,
-    events: &[egui::Event],
-    state: &mut ShellState,
-    suppress_tool_keys: bool,
-    pan_map: &ticad_edit::view_pan::MousePanMap,
-    pan_drag_active: bool,
-) {
-    let modifiers = map_modifiers(ui.input(|i| i.modifiers));
-    let pointer_on_canvas = ui.rect_contains_pointer(rect);
-    let mut commands = Vec::new();
-
-    for ev in events {
-        match ev {
-            egui::Event::PointerMoved(pos) => {
-                if !pan_drag_active
-                    && ((rect.contains(*pos) && pointer_on_canvas) || response.dragged())
-                {
-                    let point = state
-                        .editor
-                        .view
-                        .screen_to_board(to_screen_point(*pos, rect), viewport);
-                    if let Some(snap) = &state.snapshot {
-                        let step = state
-                            .editor
-                            .on_input(&Input::PointerMove { point, modifiers }, snap);
-                        commands.extend(step.commands);
-                    }
-                }
-            }
-            egui::Event::PointerButton {
-                pos,
-                button,
-                pressed,
-                modifiers: ev_mods,
-            } => {
-                if rect.contains(*pos) && pointer_on_canvas {
-                    if *pressed {
-                        response.request_focus();
-                    }
-                    if let Some(mb) = map_button(*button)
-                        && !pan_map.is_pan_drag_button(mb)
-                    {
-                        let point = state
-                            .editor
-                            .view
-                            .screen_to_board(to_screen_point(*pos, rect), viewport);
-                        let mods = map_modifiers(*ev_mods);
-                        let input = if *pressed {
-                            Input::PointerDown {
-                                point,
-                                button: mb,
-                                modifiers: mods,
-                            }
-                        } else {
-                            Input::PointerUp {
-                                point,
-                                button: mb,
-                                modifiers: mods,
-                            }
-                        };
-                        if let Some(snap) = &state.snapshot {
-                            let step = state.editor.on_input(&input, snap);
-                            state.sync_tool_back_handler();
-                            commands.extend(step.commands);
-                        }
-                    }
-                }
-            }
-            egui::Event::Key {
-                key,
-                pressed: true,
-                modifiers: ev_mods,
-                ..
-            } if response.has_focus() && !suppress_tool_keys => {
-                if let Some(mapped) = map_key(*key)
-                    && let Some(snap) = &state.snapshot
-                {
-                    let step = state.editor.on_input(
-                        &Input::Key {
-                            key: mapped,
-                            modifiers: map_modifiers(*ev_mods),
-                        },
-                        snap,
-                    );
-                    state.sync_tool_back_handler();
-                    commands.extend(step.commands);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    for cmd in commands {
-        state.send_command(&cmd.id, cmd.params);
-    }
 }
 
 fn overlay_color(c: OverlayColor) -> egui::Color32 {
