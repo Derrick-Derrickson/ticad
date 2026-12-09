@@ -1,11 +1,12 @@
 //! Altium Designer ASCII `.PcbDoc` class and design-rule writer.
 
+use super::pour::polygon_export_name;
 use super::records::{
     altium_stack_display_name, deterministic_altium_unique_id, layer_to_altium_name,
     RecordBuilder,
 };
 use crate::export::ExportReport;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use ticad_model::board::ZoneConnection;
 use ticad_model::{Board, LayerId};
 use ticad_rules::model::{LayerSel, MinOptMax, Rule, RuleKind, RuleSet};
@@ -258,10 +259,138 @@ fn translate_rule_scopes(rule: &Rule) -> Result<(String, String), String> {
     Ok((s1, "All".to_owned()))
 }
 
+struct RuleAlloc {
+    rule_idx: usize,
+    used_names: BTreeSet<String>,
+    next_prio_by_kind: HashMap<String, usize>,
+    verbatim_prios_by_kind: HashMap<String, BTreeSet<usize>>,
+    board_wide_kinds: BTreeSet<String>,
+}
+
+impl RuleAlloc {
+    fn new(verbatim_rules: &[(usize, &str)]) -> Self {
+        let mut used_names = BTreeSet::new();
+        let mut verbatim_prios_by_kind: HashMap<String, BTreeSet<usize>> = HashMap::new();
+        let mut board_wide_kinds = BTreeSet::new();
+
+        for (_, raw) in verbatim_rules {
+            let mut name: Option<&str> = None;
+            let mut kind: Option<&str> = None;
+            let mut prio: Option<usize> = None;
+            let mut s1 = "All";
+            let mut s2 = "All";
+            for part in raw.trim_end_matches(['\r', '\n']).split('|') {
+                if let Some(v) = part.strip_prefix("NAME=") {
+                    name = Some(v);
+                } else if let Some(v) = part.strip_prefix("RULEKIND=") {
+                    kind = Some(v);
+                } else if let Some(v) = part.strip_prefix("PRIORITY=") {
+                    prio = v.parse::<usize>().ok();
+                } else if let Some(v) = part.strip_prefix("SCOPE1EXPRESSION=") {
+                    s1 = v;
+                } else if let Some(v) = part.strip_prefix("SCOPE2EXPRESSION=") {
+                    s2 = v;
+                }
+            }
+            if let Some(n) = name.filter(|s| !s.is_empty()) {
+                used_names.insert(n.to_ascii_lowercase());
+            }
+            if let Some(k) = kind.filter(|s| !s.is_empty()) {
+                if let Some(p) = prio {
+                    verbatim_prios_by_kind
+                        .entry(k.to_owned())
+                        .or_default()
+                        .insert(p);
+                }
+                if s1 == "All" && s2 == "All" {
+                    board_wide_kinds.insert(k.to_owned());
+                }
+            }
+        }
+
+        Self {
+            rule_idx: 0,
+            used_names,
+            next_prio_by_kind: HashMap::new(),
+            verbatim_prios_by_kind,
+            board_wide_kinds,
+        }
+    }
+
+    fn is_name_used(&self, name: &str) -> bool {
+        self.used_names.contains(&name.to_ascii_lowercase())
+    }
+
+    fn alloc_unique_name(&mut self, base: &str) -> String {
+        if !self.is_name_used(base) {
+            self.used_names.insert(base.to_ascii_lowercase());
+            return base.to_owned();
+        }
+        let mut suffix = 2usize;
+        loop {
+            let candidate = format!("{base}_{suffix}");
+            if !self.is_name_used(&candidate) {
+                self.used_names.insert(candidate.to_ascii_lowercase());
+                return candidate;
+            }
+            suffix += 1;
+        }
+    }
+
+    fn alloc_priority(&mut self, kind: &str) -> usize {
+        let entry = self.next_prio_by_kind.entry(kind.to_owned()).or_insert(1);
+        let taken = self.verbatim_prios_by_kind.get(kind);
+        while taken.is_some_and(|set| set.contains(entry)) {
+            *entry += 1;
+        }
+        let p = *entry;
+        *entry += 1;
+        p
+    }
+
+    fn next_idx(&mut self) -> usize {
+        let idx = self.rule_idx;
+        self.rule_idx += 1;
+        idx
+    }
+
+    fn start_rule(
+        &mut self,
+        kind: &str,
+        base_name: &str,
+        scope1: &str,
+        scope2: &str,
+        enabled: bool,
+    ) -> RecordBuilder {
+        let idx = self.next_idx();
+        let name = self.alloc_unique_name(base_name);
+        let prio = self.alloc_priority(kind);
+        if scope1 == "All" && scope2 == "All" {
+            self.board_wide_kinds.insert(kind.to_owned());
+        }
+        start_rule_record(idx, kind, &name, scope1, scope2, prio, enabled)
+    }
+
+    fn start_board_default(&mut self, kind: &str, default_name: &str) -> Option<RecordBuilder> {
+        if self.is_name_used(default_name) {
+            if self.board_wide_kinds.contains(kind) {
+                return None;
+            }
+            return Some(self.start_rule(
+                kind,
+                &format!("{default_name}_Default"),
+                "All",
+                "All",
+                true,
+            ));
+        }
+        Some(self.start_rule(kind, default_name, "All", "All", true))
+    }
+}
+
 fn write_custom_rule(
     rule: &Rule,
-    rule_idx: &mut usize,
-    priority: usize,
+    alloc: &mut RuleAlloc,
     out: &mut Vec<u8>,
     report: &mut ExportReport,
 ) {
@@ -294,18 +423,9 @@ fn write_custom_rule(
                 report.drop_object(format!("rule:{}", rule.name), "Clearance rule has no value");
                 return;
             };
-            let mut rec = start_rule_record(
-                *rule_idx,
-                "Clearance",
-                &rule.name,
-                &s1,
-                &s2,
-                priority,
-                rule.enabled,
-            );
+            let mut rec = alloc.start_rule("Clearance", &rule.name, &s1, &s2, rule.enabled);
             rec.mil("GAP", gap);
             rec.finish(out);
-            *rule_idx += 1;
             report.exported_objects += 1;
         }
         RuleKind::HoleClearance => {
@@ -313,80 +433,45 @@ fn write_custom_rule(
                 report.drop_object(format!("rule:{}", rule.name), "HoleClearance rule has no value");
                 return;
             };
-            let mut rec = start_rule_record(
-                *rule_idx,
-                "HoleToHoleClearance",
-                &rule.name,
-                &s1,
-                &s2,
-                priority,
-                rule.enabled,
-            );
+            let mut rec =
+                alloc.start_rule("HoleToHoleClearance", &rule.name, &s1, &s2, rule.enabled);
             rec.mil("GAP", gap);
             rec.finish(out);
-            *rule_idx += 1;
             report.exported_objects += 1;
         }
         RuleKind::TrackWidth => {
             let min_w = mom.min.or(mom.opt).unwrap_or(150_000);
             let pref_w = mom.opt.or(mom.min).unwrap_or(min_w);
             let max_w = mom.max.unwrap_or(pref_w.max(25_400_000));
-            let mut rec = start_rule_record(
-                *rule_idx,
-                "Width",
-                &rule.name,
-                &s1,
-                &s2,
-                priority,
-                rule.enabled,
-            );
+            let mut rec = alloc.start_rule("Width", &rule.name, &s1, &s2, rule.enabled);
             rec.mil("MINLIMIT", min_w);
             rec.mil("PREFEREDWIDTH", pref_w);
             rec.mil("MAXLIMIT", max_w);
             rec.finish(out);
-            *rule_idx += 1;
             report.exported_objects += 1;
         }
         RuleKind::ViaDiameter => {
             let min_w = mom.min.or(mom.opt).unwrap_or(400_000);
             let pref_w = mom.opt.or(mom.min).unwrap_or(min_w);
             let max_w = mom.max.unwrap_or(pref_w.max(2_540_000));
-            let mut rec = start_rule_record(
-                *rule_idx,
-                "RoutingVias",
-                &rule.name,
-                &s1,
-                &s2,
-                priority,
-                rule.enabled,
-            );
+            let mut rec = alloc.start_rule("RoutingVias", &rule.name, &s1, &s2, rule.enabled);
             rec.kv("VIASTYLE", "Through Hole");
             rec.mil("MINWIDTH", min_w);
             rec.mil("WIDTH", pref_w);
             rec.mil("MAXWIDTH", max_w);
             rec.finish(out);
-            *rule_idx += 1;
             report.exported_objects += 1;
         }
         RuleKind::HoleSize => {
             let min_h = mom.min.or(mom.opt).unwrap_or(200_000);
             let pref_h = mom.opt.or(mom.min).unwrap_or(min_h);
             let max_h = mom.max.unwrap_or(pref_h.max(1_270_000));
-            let mut rec = start_rule_record(
-                *rule_idx,
-                "RoutingVias",
-                &rule.name,
-                &s1,
-                &s2,
-                priority,
-                rule.enabled,
-            );
+            let mut rec = alloc.start_rule("RoutingVias", &rule.name, &s1, &s2, rule.enabled);
             rec.kv("VIASTYLE", "Through Hole");
             rec.mil("MINHOLEWIDTH", min_h);
             rec.mil("HOLEWIDTH", pref_h);
             rec.mil("MAXHOLEWIDTH", max_h);
             rec.finish(out);
-            *rule_idx += 1;
             report.exported_objects += 1;
         }
         RuleKind::ZoneConnection => {
@@ -395,18 +480,9 @@ fn write_custom_rule(
                 Some("none") => "NoConnect",
                 _ => "Relief",
             };
-            let mut rec = start_rule_record(
-                *rule_idx,
-                "PlaneConnect",
-                &rule.name,
-                &s1,
-                &s2,
-                priority,
-                rule.enabled,
-            );
+            let mut rec = alloc.start_rule("PlaneConnect", &rule.name, &s1, &s2, rule.enabled);
             rec.kv("PLANECONNECTSTYLE", style);
             rec.finish(out);
-            *rule_idx += 1;
             report.exported_objects += 1;
         }
         RuleKind::ThermalReliefGap => {
@@ -414,19 +490,10 @@ fn write_custom_rule(
                 report.drop_object(format!("rule:{}", rule.name), "ThermalReliefGap has no value");
                 return;
             };
-            let mut rec = start_rule_record(
-                *rule_idx,
-                "PlaneConnect",
-                &rule.name,
-                &s1,
-                &s2,
-                priority,
-                rule.enabled,
-            );
+            let mut rec = alloc.start_rule("PlaneConnect", &rule.name, &s1, &s2, rule.enabled);
             rec.kv("PLANECONNECTSTYLE", "Relief");
             rec.mil("RELIEFAIRGAP", gap);
             rec.finish(out);
-            *rule_idx += 1;
             report.exported_objects += 1;
         }
         RuleKind::ThermalSpokeWidth => {
@@ -434,19 +501,10 @@ fn write_custom_rule(
                 report.drop_object(format!("rule:{}", rule.name), "ThermalSpokeWidth has no value");
                 return;
             };
-            let mut rec = start_rule_record(
-                *rule_idx,
-                "PlaneConnect",
-                &rule.name,
-                &s1,
-                &s2,
-                priority,
-                rule.enabled,
-            );
+            let mut rec = alloc.start_rule("PlaneConnect", &rule.name, &s1, &s2, rule.enabled);
             rec.kv("PLANECONNECTSTYLE", "Relief");
             rec.mil("RELIEFCONDUCTORWIDTH", w);
             rec.finish(out);
-            *rule_idx += 1;
             report.exported_objects += 1;
         }
         RuleKind::SolderMaskExpansion => {
@@ -454,18 +512,10 @@ fn write_custom_rule(
                 report.drop_object(format!("rule:{}", rule.name), "SolderMaskExpansion has no value");
                 return;
             };
-            let mut rec = start_rule_record(
-                *rule_idx,
-                "SolderMaskExpansion",
-                &rule.name,
-                &s1,
-                &s2,
-                priority,
-                rule.enabled,
-            );
+            let mut rec =
+                alloc.start_rule("SolderMaskExpansion", &rule.name, &s1, &s2, rule.enabled);
             rec.mil("EXPANSION", exp);
             rec.finish(out);
-            *rule_idx += 1;
             report.exported_objects += 1;
         }
         RuleKind::SolderPasteAbsMargin => {
@@ -473,31 +523,15 @@ fn write_custom_rule(
                 report.drop_object(format!("rule:{}", rule.name), "SolderPasteAbsMargin has no value");
                 return;
             };
-            let mut rec = start_rule_record(
-                *rule_idx,
-                "PasteMaskExpansion",
-                &rule.name,
-                &s1,
-                &s2,
-                priority,
-                rule.enabled,
-            );
+            let mut rec =
+                alloc.start_rule("PasteMaskExpansion", &rule.name, &s1, &s2, rule.enabled);
             rec.mil("EXPANSION", exp);
             rec.finish(out);
-            *rule_idx += 1;
             report.exported_objects += 1;
         }
         RuleKind::DiffPairWidth | RuleKind::DiffPairGap => {
             let val = mom.opt.or(mom.min).or(mom.max).unwrap_or(200_000);
-            let mut rec = start_rule_record(
-                *rule_idx,
-                "DiffPairsRouting",
-                &rule.name,
-                &s1,
-                &s2,
-                priority,
-                rule.enabled,
-            );
+            let mut rec = alloc.start_rule("DiffPairsRouting", &rule.name, &s1, &s2, rule.enabled);
             if rule.kind == RuleKind::DiffPairGap {
                 rec.mil("MINGAP", mom.min.unwrap_or(val));
                 rec.mil("PREFGAP", val);
@@ -508,25 +542,15 @@ fn write_custom_rule(
                 rec.mil("MAXWIDTH", mom.max.unwrap_or(val));
             }
             rec.finish(out);
-            *rule_idx += 1;
             report.exported_objects += 1;
         }
         RuleKind::Height => {
             let max_h = mom.max.or(mom.opt).unwrap_or(10_000_000);
-            let mut rec = start_rule_record(
-                *rule_idx,
-                "Height",
-                &rule.name,
-                &s1,
-                &s2,
-                priority,
-                rule.enabled,
-            );
+            let mut rec = alloc.start_rule("Height", &rule.name, &s1, &s2, rule.enabled);
             rec.mil("MINHEIGHT", mom.min.unwrap_or(0));
             rec.mil("PREFHEIGHT", max_h);
             rec.mil("MAXHEIGHT", max_h);
             rec.finish(out);
-            *rule_idx += 1;
             report.exported_objects += 1;
         }
         other => {
@@ -546,181 +570,6 @@ fn write_custom_rule(
 pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut ExportReport) {
     write_classes(board, out, report);
 
-    let mut rule_idx = 0usize;
-    let mut prio = 1usize;
-
-    // 1. Custom rules (higher priority in Altium: processed first -> lowest PRIORITY numbers).
-    if !board.custom_rules.trim().is_empty() {
-        let ruleset = RuleSet::parse(&board.custom_rules);
-        // ticad custom_rules are later-wins; Altium PRIORITY=1 is highest priority, so iterate in reverse.
-        for rule in ruleset.0.iter().rev() {
-            write_custom_rule(rule, &mut rule_idx, prio, out, report);
-            prio += 1;
-        }
-    }
-
-    // 2. NetClass-level constraints.
-    for nc in board.rules.netclasses() {
-        let scope = format!("InNetClass({})", quote_query(&nc.name));
-        if let Some(clr) = nc.clearance {
-            let mut rec = start_rule_record(
-                rule_idx,
-                "Clearance",
-                &format!("Clearance_{}", nc.name),
-                &scope,
-                "All",
-                prio,
-                true,
-            );
-            rec.mil("GAP", clr);
-            rec.finish(out);
-            rule_idx += 1;
-            prio += 1;
-            report.exported_objects += 1;
-        }
-        if let Some(w) = nc.track_width {
-            let mut rec = start_rule_record(
-                rule_idx,
-                "Width",
-                &format!("Width_{}", nc.name),
-                &scope,
-                "All",
-                prio,
-                true,
-            );
-            rec.mil("MINLIMIT", w);
-            rec.mil("PREFEREDWIDTH", w);
-            rec.mil("MAXLIMIT", w.max(25_400_000));
-            rec.finish(out);
-            rule_idx += 1;
-            prio += 1;
-            report.exported_objects += 1;
-        }
-        if nc.via_diameter.is_some() || nc.via_drill.is_some() {
-            let dia = nc.via_diameter.unwrap_or(board.rules.via_size);
-            let drill = nc.via_drill.unwrap_or(board.rules.via_drill);
-            let mut rec = start_rule_record(
-                rule_idx,
-                "RoutingVias",
-                &format!("RoutingVias_{}", nc.name),
-                &scope,
-                "All",
-                prio,
-                true,
-            );
-            rec.kv("VIASTYLE", "Through Hole");
-            rec.mil("MINHOLEWIDTH", drill);
-            rec.mil("HOLEWIDTH", drill);
-            rec.mil("MAXHOLEWIDTH", drill.max(1_270_000));
-            rec.mil("MINWIDTH", dia);
-            rec.mil("WIDTH", dia);
-            rec.mil("MAXWIDTH", dia.max(2_540_000));
-            rec.finish(out);
-            rule_idx += 1;
-            prio += 1;
-            report.exported_objects += 1;
-        }
-    }
-
-    // 3. Per-zone thermal relief / polygon connect rules for named copper zones.
-    for zone in board.zones.iter() {
-        if zone.keepout.is_some() || zone.name.is_empty() {
-            continue;
-        }
-        let scope = format!("InNamedPolygon({})", quote_query(&zone.name));
-        let style = match zone.pad_connection {
-            ZoneConnection::Full => "Direct",
-            ZoneConnection::None => "NoConnect",
-            ZoneConnection::Thermal | ZoneConnection::ThtThermal => "Relief",
-        };
-        let mut rec = start_rule_record(
-            rule_idx,
-            "PolygonConnect",
-            &format!("PolygonConnect_{}", zone.name),
-            &scope,
-            "All",
-            prio,
-            true,
-        );
-        rec.kv("CONNECTSTYLE", style);
-        rec.mil("RELIEFAIRGAP", zone.thermal_gap.max(25_400));
-        rec.mil("RELIEFCONDUCTORWIDTH", zone.thermal_bridge_width.max(25_400));
-        rec.int("RELIEFENTRIES", board.rules.min_resolved_spokes.max(2));
-        rec.finish(out);
-        rule_idx += 1;
-        prio += 1;
-        report.exported_objects += 1;
-    }
-
-    // 4. Board-level default rules.
-    let br = &board.rules;
-    {
-        let mut rec = start_rule_record(rule_idx, "Clearance", "Clearance", "All", "All", prio, true);
-        rec.mil("GAP", br.clearance);
-        rec.finish(out);
-        rule_idx += 1;
-        prio += 1;
-        report.exported_objects += 1;
-    }
-    {
-        let mut rec = start_rule_record(rule_idx, "Width", "Width", "All", "All", prio, true);
-        rec.mil("MINLIMIT", br.min_track_width);
-        rec.mil("PREFEREDWIDTH", br.track_width);
-        rec.mil("MAXLIMIT", br.track_width.max(25_400_000));
-        rec.finish(out);
-        rule_idx += 1;
-        prio += 1;
-        report.exported_objects += 1;
-    }
-    {
-        let mut rec = start_rule_record(rule_idx, "RoutingVias", "RoutingVias", "All", "All", prio, true);
-        rec.kv("VIASTYLE", "Through Hole");
-        rec.mil("MINHOLEWIDTH", br.min_through_hole);
-        rec.mil("HOLEWIDTH", br.via_drill);
-        rec.mil("MAXHOLEWIDTH", br.via_drill.max(1_270_000));
-        rec.mil("MINWIDTH", br.min_via_diameter);
-        rec.mil("WIDTH", br.via_size);
-        rec.mil("MAXWIDTH", br.via_size.max(2_540_000));
-        rec.finish(out);
-        rule_idx += 1;
-        prio += 1;
-        report.exported_objects += 1;
-    }
-    {
-        let mut rec = start_rule_record(rule_idx, "PlaneConnect", "PlaneConnect", "All", "All", prio, true);
-        rec.kv("PLANECONNECTSTYLE", "Relief");
-        rec.mil("RELIEFAIRGAP", board.zone_defaults.thermal_gap);
-        rec.mil("RELIEFCONDUCTORWIDTH", board.zone_defaults.thermal_bridge_width);
-        rec.int("RELIEFENTRIES", br.min_resolved_spokes.max(2));
-        rec.finish(out);
-        rule_idx += 1;
-        prio += 1;
-        report.exported_objects += 1;
-    }
-    {
-        let mut rec = start_rule_record(rule_idx, "SolderMaskExpansion", "SolderMaskExpansion", "All", "All", prio, true);
-        rec.mil("EXPANSION", br.pad_to_mask);
-        rec.finish(out);
-        rule_idx += 1;
-        prio += 1;
-        report.exported_objects += 1;
-    }
-    {
-        let mut rec = start_rule_record(rule_idx, "PasteMaskExpansion", "PasteMaskExpansion", "All", "All", prio, true);
-        rec.mil("EXPANSION", br.pad_to_paste);
-        rec.finish(out);
-        rule_idx += 1;
-        prio += 1;
-        report.exported_objects += 1;
-    }
-    if br.min_hole_to_hole > 0 {
-        let mut rec = start_rule_record(rule_idx, "HoleToHoleClearance", "HoleToHoleClearance", "All", "All", prio, true);
-        rec.mil("GAP", br.min_hole_to_hole);
-        rec.finish(out);
-        report.exported_objects += 1;
-    }
-
-    // 5. Verbatim untranslated rules preserved from Altium import (REQ_LIB_191).
     let mut verbatim_rules: Vec<(usize, &str)> = board
         .vars
         .user
@@ -734,6 +583,193 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
         })
         .collect();
     verbatim_rules.sort_by_key(|(idx, _)| *idx);
+
+    let mut alloc = RuleAlloc::new(&verbatim_rules);
+
+    // 1. Custom rules (higher priority in Altium: processed first -> lowest PRIORITY numbers).
+    if !board.custom_rules.trim().is_empty() {
+        let ruleset = RuleSet::parse(&board.custom_rules);
+        // ticad custom_rules are later-wins; Altium PRIORITY=1 is highest priority, so iterate in reverse.
+        for rule in ruleset.0.iter().rev() {
+            write_custom_rule(rule, &mut alloc, out, report);
+        }
+    }
+
+    // 2. NetClass-level constraints.
+    for nc in board.rules.netclasses() {
+        let scope = format!("InNetClass({})", quote_query(&nc.name));
+        if let Some(clr) = nc.clearance {
+            let mut rec = alloc.start_rule(
+                "Clearance",
+                &format!("Clearance_{}", nc.name),
+                &scope,
+                "All",
+                true,
+            );
+            rec.mil("GAP", clr);
+            rec.finish(out);
+            report.exported_objects += 1;
+        }
+        if let Some(w) = nc.track_width {
+            let mut rec = alloc.start_rule(
+                "Width",
+                &format!("Width_{}", nc.name),
+                &scope,
+                "All",
+                true,
+            );
+            rec.mil("MINLIMIT", w);
+            rec.mil("PREFEREDWIDTH", w);
+            rec.mil("MAXLIMIT", w.max(25_400_000));
+            rec.finish(out);
+            report.exported_objects += 1;
+        }
+        if nc.via_diameter.is_some() || nc.via_drill.is_some() {
+            let dia = nc.via_diameter.unwrap_or(board.rules.via_size);
+            let drill = nc.via_drill.unwrap_or(board.rules.via_drill);
+            let mut rec = alloc.start_rule(
+                "RoutingVias",
+                &format!("RoutingVias_{}", nc.name),
+                &scope,
+                "All",
+                true,
+            );
+            rec.kv("VIASTYLE", "Through Hole");
+            rec.mil("MINHOLEWIDTH", drill);
+            rec.mil("HOLEWIDTH", drill);
+            rec.mil("MAXHOLEWIDTH", drill.max(1_270_000));
+            rec.mil("MINWIDTH", dia);
+            rec.mil("WIDTH", dia);
+            rec.mil("MAXWIDTH", dia.max(2_540_000));
+            rec.finish(out);
+            report.exported_objects += 1;
+        }
+    }
+
+    // 3. Per-zone clearance and thermal relief / polygon connect rules for all copper zones.
+    for (zone_idx, zone) in board.zones.iter().enumerate() {
+        if zone.keepout.is_some() {
+            continue;
+        }
+        let poly_name = polygon_export_name(zone, zone_idx);
+        let scope = format!("InNamedPolygon({})", quote_query(&poly_name));
+
+        if zone.clearance > 0 {
+            let mut rec = alloc.start_rule(
+                "Clearance",
+                &format!("Clearance_Polygon_{poly_name}"),
+                &scope,
+                "All",
+                true,
+            );
+            rec.mil("GAP", zone.clearance);
+            rec.finish(out);
+            report.exported_objects += 1;
+        }
+
+        let style = match zone.pad_connection {
+            ZoneConnection::Full => "Direct",
+            ZoneConnection::None => "NoConnect",
+            ZoneConnection::Thermal => "Relief",
+            ZoneConnection::ThtThermal => {
+                report.approx_object(
+                    format!("zone:{}", zone.uuid),
+                    "ThtThermal pad connection exported as Relief (Altium PolygonConnect applies to all pads)",
+                );
+                "Relief"
+            }
+        };
+        let mut rec = alloc.start_rule(
+            "PolygonConnect",
+            &format!("PolygonConnect_{poly_name}"),
+            &scope,
+            "All",
+            true,
+        );
+        rec.kv("CONNECTSTYLE", style);
+        rec.mil("RELIEFAIRGAP", zone.thermal_gap.max(25_400));
+        rec.mil("RELIEFCONDUCTORWIDTH", zone.thermal_bridge_width.max(25_400));
+        rec.int("RELIEFENTRIES", board.rules.min_resolved_spokes.max(2));
+        rec.finish(out);
+        report.exported_objects += 1;
+    }
+
+    // 4. Board-level default rules.
+    let br = &board.rules;
+    if let Some(mut rec) = alloc.start_board_default("Clearance", "Clearance") {
+        rec.mil("GAP", br.clearance);
+        rec.finish(out);
+        report.exported_objects += 1;
+    }
+    if let Some(mut rec) = alloc.start_board_default("Width", "Width") {
+        rec.mil("MINLIMIT", br.min_track_width);
+        rec.mil("PREFEREDWIDTH", br.track_width);
+        rec.mil("MAXLIMIT", br.track_width.max(25_400_000));
+        rec.finish(out);
+        report.exported_objects += 1;
+    }
+    if let Some(mut rec) = alloc.start_board_default("RoutingVias", "RoutingVias") {
+        rec.kv("VIASTYLE", "Through Hole");
+        rec.mil("MINHOLEWIDTH", br.min_through_hole);
+        rec.mil("HOLEWIDTH", br.via_drill);
+        rec.mil("MAXHOLEWIDTH", br.via_drill.max(1_270_000));
+        rec.mil("MINWIDTH", br.min_via_diameter);
+        rec.mil("WIDTH", br.via_size);
+        rec.mil("MAXWIDTH", br.via_size.max(2_540_000));
+        rec.finish(out);
+        report.exported_objects += 1;
+    }
+    if let Some(mut rec) = alloc.start_board_default("PolygonConnect", "PolygonConnect") {
+        let default_style = match board.zone_defaults.pad_connection {
+            ZoneConnection::Full => "Direct",
+            ZoneConnection::None => "NoConnect",
+            ZoneConnection::Thermal => "Relief",
+            ZoneConnection::ThtThermal => {
+                report.approx_object(
+                    "board:zone_defaults",
+                    "ThtThermal default pad connection exported as Relief",
+                );
+                "Relief"
+            }
+        };
+        rec.kv("CONNECTSTYLE", default_style);
+        rec.mil("RELIEFAIRGAP", board.zone_defaults.thermal_gap.max(25_400));
+        rec.mil(
+            "RELIEFCONDUCTORWIDTH",
+            board.zone_defaults.thermal_bridge_width.max(25_400),
+        );
+        rec.int("RELIEFENTRIES", br.min_resolved_spokes.max(2));
+        rec.finish(out);
+        report.exported_objects += 1;
+    }
+    if let Some(mut rec) = alloc.start_board_default("PlaneConnect", "PlaneConnect") {
+        rec.kv("PLANECONNECTSTYLE", "Relief");
+        rec.mil("RELIEFAIRGAP", board.zone_defaults.thermal_gap);
+        rec.mil("RELIEFCONDUCTORWIDTH", board.zone_defaults.thermal_bridge_width);
+        rec.int("RELIEFENTRIES", br.min_resolved_spokes.max(2));
+        rec.finish(out);
+        report.exported_objects += 1;
+    }
+    if let Some(mut rec) = alloc.start_board_default("SolderMaskExpansion", "SolderMaskExpansion") {
+        rec.mil("EXPANSION", br.pad_to_mask);
+        rec.finish(out);
+        report.exported_objects += 1;
+    }
+    if let Some(mut rec) = alloc.start_board_default("PasteMaskExpansion", "PasteMaskExpansion") {
+        rec.mil("EXPANSION", br.pad_to_paste);
+        rec.finish(out);
+        report.exported_objects += 1;
+    }
+    if br.min_hole_to_hole > 0
+        && let Some(mut rec) =
+            alloc.start_board_default("HoleToHoleClearance", "HoleToHoleClearance")
+    {
+        rec.mil("GAP", br.min_hole_to_hole);
+        rec.finish(out);
+        report.exported_objects += 1;
+    }
+
+    // 5. Verbatim untranslated rules preserved from Altium import (REQ_LIB_191).
     for (_, raw) in verbatim_rules {
         let trimmed = raw.trim_end_matches(['\r', '\n']);
         if !trimmed.contains("RECORD=") {

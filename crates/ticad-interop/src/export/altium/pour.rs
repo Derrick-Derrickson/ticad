@@ -1,6 +1,8 @@
 //! Altium Designer ASCII `.PcbDoc` polygon, poured region, keep-out, and cutout writer.
 
-use super::records::{from_board_pt_offset, layer_to_altium_name, RecordBuilder};
+use super::records::{
+    deterministic_altium_unique_id, from_board_pt_offset, layer_to_altium_name, RecordBuilder,
+};
 use crate::export::ExportReport;
 use std::collections::HashMap;
 use ticad_model::defaults::ZoneFillMode;
@@ -93,10 +95,29 @@ fn write_region_record(
     report.exported_objects += 1;
 }
 
+/// Altium internal units squared per mm² (`1 internal unit = 1e-4 mil = 2.54 nm`).
+const INTERNAL_UNITS_SQ_PER_MM2: f64 = (1_000_000.0 / 2.54) * (1_000_000.0 / 2.54);
+
+/// Return the exported Altium polygon `NAME` for `zone`, generating a stable
+/// deterministic name when `zone.name` is empty so rules can scope it via `InNamedPolygon`.
+pub(super) fn polygon_export_name(zone: &Zone, zone_idx: usize) -> String {
+    if !zone.name.is_empty() {
+        return zone.name.clone();
+    }
+    let key = if zone.uuid.is_empty() {
+        format!("zone:{zone_idx}")
+    } else {
+        format!("zone:{}", zone.uuid)
+    };
+    format!("Zone_{}", deterministic_altium_unique_id(&key))
+}
+
 /// Write a single `|RECORD=Polygon|...` record for a copper zone on `layer`.
 #[allow(clippy::too_many_arguments)]
 fn write_polygon_record(
     poly_idx: usize,
+    pour_index: usize,
+    poly_name: &str,
     zone: &Zone,
     layer_name: &str,
     net_idx: Option<usize>,
@@ -114,7 +135,10 @@ fn write_polygon_record(
             } else {
                 "90Degree"
             };
-            (hatch, s.hatch_gap.max(25_400), s.hatch_width.max(25_400))
+            let width = s.hatch_width.max(25_400);
+            // Altium GRIDSIZE is the center-to-center line pitch (gap + track width).
+            let pitch = s.hatch_gap.saturating_add(width).max(25_400);
+            (hatch, pitch, width)
         }
         _ => (
             "Solid",
@@ -145,7 +169,8 @@ fn write_polygon_record(
     rec.bool("REMOVEDEAD", remove_dead);
     rec.bool("REMOVEISLANDSBYAREA", remove_by_area);
     if remove_by_area {
-        rec.kv("AREATHRESHOLD", &format!("{:.6}", zone.min_island_area));
+        let area_internal_sq = zone.min_island_area.max(0.0) * INTERNAL_UNITS_SQ_PER_MM2;
+        rec.kv("AREATHRESHOLD", &format!("{area_internal_sq:.6}"));
     }
     rec.bool("REMOVENECKS", true);
     rec.mil("NECKWIDTHTHRESHOLD", zone.min_thickness.max(25_400));
@@ -154,11 +179,9 @@ fn write_polygon_record(
     rec.kv("HATCHSTYLE", hatch_style);
     rec.bool("USEOCTAGONS", false);
     rec.mil("MINPRIMLENGTH", 76_200); // 3mil
-    rec.int("POURINDEX", zone.priority);
+    rec.int("POURINDEX", pour_index);
     rec.bool("IGNOREVIOLATIONS", false);
-    if !zone.name.is_empty() {
-        rec.kv("NAME", &zone.name);
-    }
+    rec.kv("NAME", poly_name);
     for (vi, pt) in pts.iter().enumerate() {
         let (vx, vy) = from_board_pt_offset(*pt, offset);
         rec.int(&format!("KIND{vi}"), 0);
@@ -197,7 +220,21 @@ pub fn write_zones_and_cutouts(
     let mut poured_regions: Vec<PouredRegion> = Vec::new();
     let mut keepout_regions: Vec<(String, String, Vec<Point>)> = Vec::new();
 
-    for zone in board.zones.iter() {
+    // Rank copper zones by descending ticad priority (higher fills first) -> ascending Altium POURINDEX.
+    let mut copper_order: Vec<(usize, u32)> = board
+        .zones
+        .iter()
+        .enumerate()
+        .filter(|(_, z)| z.keepout.is_none())
+        .map(|(i, z)| (i, z.priority))
+        .collect();
+    copper_order.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let mut pour_index_by_zone: HashMap<usize, usize> = HashMap::new();
+    for (rank, (zone_idx, _)) in copper_order.iter().enumerate() {
+        pour_index_by_zone.insert(*zone_idx, rank);
+    }
+
+    for (zone_idx, zone) in board.zones.iter().enumerate() {
         let Some(outline) = zone.outline.first().filter(|pts| pts.len() >= 3) else {
             report.drop_object(
                 format!("zone:{}", zone.uuid),
@@ -221,6 +258,10 @@ pub fn write_zones_and_cutouts(
                 );
             }
             if !(ko.tracks || ko.vias || ko.pads || ko.copperpour || ko.footprints) {
+                report.drop_object(
+                    format!("zone:{}", zone.uuid),
+                    "rule area has no active keep-out flags",
+                );
                 continue;
             }
             if ko.footprints
@@ -274,6 +315,8 @@ pub fn write_zones_and_cutouts(
             );
             continue;
         }
+        let pour_index = pour_index_by_zone.get(&zone_idx).copied().unwrap_or(0);
+        let poly_name = polygon_export_name(zone, zone_idx);
         for lid in layers {
             let Some(lname) = layer_to_altium_name(lid) else {
                 report.drop_object(
@@ -285,6 +328,8 @@ pub fn write_zones_and_cutouts(
             let current_poly = poly_idx;
             write_polygon_record(
                 current_poly,
+                pour_index,
+                &poly_name,
                 zone,
                 lname,
                 net_idx,

@@ -1278,8 +1278,17 @@ fn req_lib_190_altium_export_polygons_rules_and_classes() {
     let poly = &doc.polygons[0];
     assert_eq!(poly.get("LAYER"), Some("TOP"));
     assert_eq!(poly.get("NAME"), Some("GND_POUR"));
-    assert_eq!(poly.get("POURINDEX"), Some("3"));
+    assert_eq!(poly.get("POURINDEX"), Some("0"));
     assert_eq!(poly.get("REMOVEISLANDSBYAREA"), Some("TRUE"));
+    let area_thresh: f64 = poly
+        .get("AREATHRESHOLD")
+        .expect("AREATHRESHOLD must be set")
+        .parse()
+        .expect("AREATHRESHOLD must be numeric");
+    assert!(
+        (2.3e11..2.35e11).contains(&area_thresh),
+        "1.5 mm² must convert to ~2.325e11 internal units², got {area_thresh}"
+    );
     assert!(poly.get("NET").is_some(), "polygon should reference GND net");
 
     // Regions: 1 poured polygon fill + 1 keepout + 1 board cutout.
@@ -1313,9 +1322,32 @@ fn req_lib_190_altium_export_polygons_rules_and_classes() {
     assert!(has_rule_kind("Clearance"));
     assert!(has_rule_kind("Width"));
     assert!(has_rule_kind("RoutingVias"));
+    assert!(has_rule_kind("PolygonConnect"));
     assert!(has_rule_kind("PlaneConnect"));
     assert!(has_rule_kind("SolderMaskExpansion"));
     assert!(has_rule_kind("PasteMaskExpansion"));
+
+    let zone_clr = doc
+        .rules
+        .iter()
+        .find(|r| r.get("NAME") == Some("Clearance_Polygon_GND_POUR"))
+        .expect("per-zone Clearance rule exported");
+    assert_eq!(zone_clr.get("RULEKIND"), Some("Clearance"));
+    assert_eq!(
+        zone_clr.get("SCOPE1EXPRESSION"),
+        Some("InNamedPolygon('GND_POUR')")
+    );
+
+    let zone_conn = doc
+        .rules
+        .iter()
+        .find(|r| r.get("NAME") == Some("PolygonConnect_GND_POUR"))
+        .expect("per-zone PolygonConnect rule exported");
+    assert_eq!(zone_conn.get("RULEKIND"), Some("PolygonConnect"));
+    assert_eq!(
+        zone_conn.get("SCOPE1EXPRESSION"),
+        Some("InNamedPolygon('GND_POUR')")
+    );
 
     let gnd_rule = doc
         .rules
@@ -1356,6 +1388,194 @@ fn req_lib_190_altium_export_polygons_rules_and_classes() {
         edp_board.zones.iter().filter(|z| z.keepout.is_none()).count(),
         "every copper zone in edp_adapter must export as a Polygon"
     );
+
+    // Every exported rule in edp_adapter round-trip must have a unique NAME
+    // and no duplicate PRIORITY within the same RULEKIND.
+    let mut seen_names = std::collections::HashSet::new();
+    let mut seen_kind_prio = std::collections::HashSet::new();
+    for r in &edp_doc.rules {
+        let name = r.get("NAME").expect("rule must have NAME");
+        assert!(
+            seen_names.insert(name.to_ascii_lowercase()),
+            "duplicate rule NAME in edp_adapter export: {name}"
+        );
+        if let (Some(kind), Some(prio)) = (r.get("RULEKIND"), r.get("PRIORITY")) {
+            assert!(
+                seen_kind_prio.insert((kind.to_owned(), prio.to_owned())),
+                "duplicate PRIORITY={prio} for RULEKIND={kind} (rule {name})"
+            );
+        }
+    }
+}
+
+#[test]
+fn altium_export_pour_settings_priority_hatch_and_rule_uniqueness() {
+    use ticad_model::board::{Keepout, Zone, ZoneConnection};
+    use ticad_model::defaults::{ZoneFillMode, ZoneFillStyle};
+    let mm = 1_000_000i64;
+    let mut b = Board::default();
+    Arc::make_mut(&mut b.nets).push("GND".to_owned());
+
+    let mut f_cu = LayerSet::EMPTY;
+    f_cu.insert(LayerId::F_CU);
+    let rect = vec![
+        Point::new(0, 0),
+        Point::new(10 * mm, 0),
+        Point::new(10 * mm, 10 * mm),
+        Point::new(0, 10 * mm),
+    ];
+
+    // Low-priority unnamed zone (priority 0) with ThtThermal.
+    b.zones.push(Zone {
+        net: NetId(1),
+        layers: f_cu,
+        name: String::new(),
+        priority: 0,
+        outline: vec![rect.clone()],
+        fills: Arc::new(Vec::new()),
+        clearance: 300_000,
+        min_thickness: 200_000,
+        thermal_gap: 250_000,
+        thermal_bridge_width: 300_000,
+        keepout: None,
+        pad_connection: ZoneConnection::ThtThermal,
+        island_removal: 0,
+        min_island_area: 0.0,
+        filled: false,
+        teardrop: false,
+        smoothing: None,
+        uuid: "unnamed-low-prio".to_owned(),
+    });
+
+    // High-priority named hatched zone (priority 3).
+    b.zones.push(Zone {
+        net: NetId(1),
+        layers: f_cu,
+        name: "HI_HATCH".to_owned(),
+        priority: 3,
+        outline: vec![rect.clone()],
+        fills: Arc::new(Vec::new()),
+        clearance: 400_000,
+        min_thickness: 200_000,
+        thermal_gap: 250_000,
+        thermal_bridge_width: 300_000,
+        keepout: None,
+        pad_connection: ZoneConnection::Thermal,
+        island_removal: 0,
+        min_island_area: 0.0,
+        filled: false,
+        teardrop: false,
+        smoothing: None,
+        uuid: "named-hi-prio".to_owned(),
+    });
+    b.zone_fill_styles.insert(
+        "named-hi-prio".to_owned(),
+        ZoneFillStyle {
+            fill_mode: ZoneFillMode::Hatch,
+            hatch_width: 200_000,
+            hatch_gap: 300_000,
+            hatch_orientation: 45_000_000,
+            ..Default::default()
+        },
+    );
+
+    // Empty keep-out (all flags false) -> must be reported in losses.
+    b.zones.push(Zone {
+        net: NetId(0),
+        layers: f_cu,
+        name: "EMPTY_KO".to_owned(),
+        priority: 0,
+        outline: vec![rect],
+        fills: Arc::new(Vec::new()),
+        clearance: 0,
+        min_thickness: 0,
+        thermal_gap: 0,
+        thermal_bridge_width: 0,
+        keepout: Some(Keepout::default()),
+        pad_connection: ZoneConnection::None,
+        island_removal: 0,
+        min_island_area: 0.0,
+        filled: false,
+        teardrop: false,
+        smoothing: None,
+        uuid: "zone-empty-ko".to_owned(),
+    });
+
+    // Verbatim rule occupying Clearance PRIORITY=1.
+    b.vars.user.insert(
+        "altium:untranslated_rule.0".to_owned(),
+        "|RECORD=Rule|RULEKIND=Clearance|NAME=VerbatimClr|PRIORITY=1|ENABLED=TRUE|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|GAP=10mil".to_owned(),
+    );
+
+    let (bytes, report) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+    let doc = read_pcbdoc_bytes(&bytes).unwrap();
+
+    // High-priority zone pours first (POURINDEX=0), low-priority unnamed zone pours second (POURINDEX=1).
+    assert_eq!(doc.polygons.len(), 2);
+    let hi_poly = doc
+        .polygons
+        .iter()
+        .find(|p| p.get("NAME") == Some("HI_HATCH"))
+        .expect("HI_HATCH polygon");
+    let lo_poly = doc
+        .polygons
+        .iter()
+        .find(|p| p.get("NAME") != Some("HI_HATCH"))
+        .expect("unnamed polygon");
+    assert_eq!(hi_poly.get("POURINDEX"), Some("0"));
+    assert_eq!(lo_poly.get("POURINDEX"), Some("1"));
+
+    // Unnamed zone got a generated NAME and matching Clearance + PolygonConnect rules.
+    let gen_name = lo_poly.get("NAME").expect("unnamed polygon must get generated NAME");
+    assert!(!gen_name.is_empty());
+    let expected_scope = format!("InNamedPolygon('{gen_name}')");
+    assert!(
+        doc.rules
+            .iter()
+            .any(|r| r.get("RULEKIND") == Some("Clearance")
+                && r.get("SCOPE1EXPRESSION") == Some(expected_scope.as_str())),
+        "unnamed zone must get a polygon-scoped Clearance rule"
+    );
+    assert!(
+        doc.rules
+            .iter()
+            .any(|r| r.get("RULEKIND") == Some("PolygonConnect")
+                && r.get("SCOPE1EXPRESSION") == Some(expected_scope.as_str())),
+        "unnamed zone must get a polygon-scoped PolygonConnect rule"
+    );
+
+    // Hatched GRIDSIZE = hatch_gap + hatch_width = 500,000 nm (19.685mil), not 300,000 nm.
+    let grid = hi_poly.get("GRIDSIZE").expect("GRIDSIZE");
+    assert_ne!(grid, "11.811mil", "GRIDSIZE must be pitch (gap+width), not gap alone");
+    assert_eq!(grid, "19.685mil");
+
+    // ThtThermal approx and empty keep-out drop are reported.
+    assert!(
+        report
+            .losses
+            .iter()
+            .any(|l| !l.kind.is_dropped() && l.item.contains("unnamed-low-prio")),
+        "ThtThermal must be reported as approx: {:?}",
+        report.losses
+    );
+    assert!(
+        report
+            .losses
+            .iter()
+            .any(|l| l.kind.is_dropped() && l.item.contains("zone-empty-ko")),
+        "empty keep-out must be reported as dropped: {:?}",
+        report.losses
+    );
+
+    // Generated Clearance rules must skip PRIORITY=1 (taken by VerbatimClr) and start at 2.
+    let clr_prios: Vec<usize> = doc
+        .rules
+        .iter()
+        .filter(|r| r.get("RULEKIND") == Some("Clearance"))
+        .filter_map(|r| r.get("PRIORITY").and_then(|p| p.parse::<usize>().ok()))
+        .collect();
+    let unique_clr_prios: std::collections::HashSet<usize> = clr_prios.iter().copied().collect();
+    assert_eq!(clr_prios.len(), unique_clr_prios.len(), "Clearance priorities must not clash: {clr_prios:?}");
 }
 
 // req: REQ_LIB_191

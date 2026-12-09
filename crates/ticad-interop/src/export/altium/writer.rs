@@ -220,6 +220,7 @@ pub fn write_pcbdoc_ascii(
     let cutout_regions = write_board_records(board, offset, &mut out, &mut report);
 
     // 2. Net records (skip NetId(0) which is "").
+    // TODO(REQ_LIB_191): preserve Net UNIQUEID once the Altium importer stores net identities.
     let mut net_map: HashMap<NetId, usize> = HashMap::new();
     let mut net_idx = 0usize;
     for (i, name) in board.nets.iter().enumerate() {
