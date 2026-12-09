@@ -6,6 +6,7 @@ pub use crate::online_drc::OnlineDrcHandle;
 pub use crate::origin::RelativeOriginHandle;
 pub use crate::ratsnest_view::RatsnestViewHandle;
 pub use crate::route_status::{RouteStatus, RouteViaStatus};
+pub use crate::select_filter::SelectFilterHandle;
 pub use crate::select_slots::SelectionSlots;
 pub use crate::selection::{Selection, SelectionHandle};
 use crate::snap::{SnapContext, SnapKind, SnapResult, Snapper};
@@ -73,6 +74,7 @@ pub struct EditorState {
     macro_rec: MacroHandle,
     relative_origin: RelativeOriginHandle,
     ratsnest: RatsnestViewHandle,
+    select_filter: SelectFilterHandle,
     shared_selection: Option<SelectionHandle>,
     last_command: Option<ToolCommand>,
     route_status: Option<RouteStatus>,
@@ -321,6 +323,17 @@ impl EditorState {
     /// Shared handle for ratsnest display settings.
     pub fn ratsnest(&self) -> RatsnestViewHandle {
         self.ratsnest.clone()
+    }
+
+    /// Attach a shared [`SelectFilterHandle`] so `select.filter*` commands, picking tools, and
+    /// the Selection Filter panel share one source of truth (ARCH_UI_008).
+    pub fn attach_select_filter(&mut self, handle: SelectFilterHandle) {
+        self.select_filter = handle;
+    }
+
+    /// Shared handle for the persistent selection filter.
+    pub fn select_filter(&self) -> SelectFilterHandle {
+        self.select_filter.clone()
     }
 
     /// Whether the drawing-sheet border overlay is shown (REQ_UI_021).
