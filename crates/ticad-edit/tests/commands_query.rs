@@ -589,6 +589,14 @@ fn commands_query_make_no_commit() {
         ("theme.delete", Params::new().text("name", "query-theme")),
         ("select.all", Params::new()),
         ("select.connected", Params::new()),
+        (
+            "select.narrow",
+            Params::new().text("types", "tracks"),
+        ),
+        (
+            "select.exclude",
+            Params::new().text("types", "tracks"),
+        ),
         ("select.net", Params::new().text("net", &net)),
         ("select.net_copper", Params::new().text("net", &net)),
         ("select.net_remove", Params::new().text("net", &net)),
