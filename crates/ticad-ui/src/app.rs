@@ -121,6 +121,9 @@ pub struct ShellState {
     track_active_board: bool,
     watch_on_open: bool,
     pending_open: Option<Receiver<Result<String, String>>>,
+    last_pending_eco_gen: u64,
+    last_has_pending_eco: bool,
+    pub(crate) pending_eco_became_some: bool,
 }
 
 impl ShellState {
@@ -269,6 +272,9 @@ impl ShellState {
             track_active_board: false,
             watch_on_open: false,
             pending_open: None,
+            last_pending_eco_gen: 0,
+            last_has_pending_eco: false,
+            pending_eco_became_some: false,
         };
         if let Some(status) = recovery_status {
             crate::recovery::post_recovery_message(&mut state, &status);
@@ -781,6 +787,16 @@ impl ShellState {
         }
 
         let latest = self.handle.latest();
+        let eco_gen = self.handle.pending_eco_gen();
+        let has_eco = self.handle.pending_eco().is_some();
+        if eco_gen != self.last_pending_eco_gen || has_eco != self.last_has_pending_eco {
+            self.last_pending_eco_gen = eco_gen;
+            if has_eco && !self.last_has_pending_eco {
+                self.pending_eco_became_some = true;
+            }
+            self.last_has_pending_eco = has_eco;
+            changed = true;
+        }
         let prev_rev = self.snapshot.as_ref().map(|s| s.rev);
         let next_rev = latest.as_ref().map(|s| s.rev);
         let board_changed = match (&self.snapshot, &latest) {
@@ -935,6 +951,14 @@ impl Shell {
         self.workspace.add_panel(panel, side.into());
     }
 
+    /// Register the built-in application panels with their default placements.
+    pub fn register_default_panels(&mut self) {
+        self.add_panel_with_default(
+            Box::new(crate::panels::eco_review::EcoReviewPanel::new()),
+            crate::panels::DefaultPlacement::hidden(crate::panels::DockEdge::Trailing),
+        );
+    }
+
     pub fn set_menubar(&mut self, slot: RegionSlot) {
         self.menubar_slot = Some(slot);
     }
@@ -974,6 +998,10 @@ impl Shell {
         canvas_tex: Option<(egui::TextureId, (u32, u32))>,
     ) -> (Option<(u32, u32)>, Option<View>, bool) {
         self.workspace.poll_requests();
+        if std::mem::take(&mut self.state.pending_eco_became_some) {
+            self.workspace
+                .show_panel(crate::panels::eco_review::ECO_REVIEW_PANEL_ID);
+        }
         self.frame_regions = FrameRegions::default();
         let chrome_fill = self.state.ui_tokens.bg_window;
         let bar_alt = self.state.ui_tokens.bg_window_alt;
@@ -2194,11 +2222,13 @@ impl App {
         state.watch_on_open = watch_on_open;
         state.pending_open = effective_board
             .map(|p| state.handle.open_with_recovery_async(p, !no_recover));
-        App {
+        let mut app = App {
             gfx: None,
             shell: Shell::with_state_and_latency(state, report_path, overlay_visible),
             redraw: RedrawTracker::default(),
-        }
+        };
+        app.shell.register_default_panels();
+        app
     }
 
     fn frame(&mut self, el: &ActiveEventLoop) {

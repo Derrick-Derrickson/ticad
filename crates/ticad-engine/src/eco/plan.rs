@@ -240,6 +240,7 @@ pub struct Eco {
     pub source_text: String,
     pub source_path: Option<PathBuf>,
     pub override_locks: bool,
+    pub options: PlanOptions,
 }
 
 impl Eco {
@@ -1413,5 +1414,6 @@ pub fn plan_update(snapshot: &Snapshot, nl: &Netlist, options: &PlanOptions) -> 
         source_text: nl.source_text.clone(),
         source_path: None,
         override_locks: options.override_locks,
+        options: options.clone(),
     })
 }

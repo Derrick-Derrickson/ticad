@@ -64,6 +64,8 @@ enum Msg {
         interval_ms: u64,
         reply: Sender<Result<bool, String>>,
     },
+    /// Drop any pending netlist ECO without modifying the board.
+    ClearPendingEco,
 }
 
 /// The caller's end of one board's commit thread. Dropping the last handle stops the thread
@@ -103,6 +105,10 @@ struct Published {
     jobs: ArcSwap<ticad_core::jobs::Jobs>,
     /// Shared atomic size in bytes of the active recovery journal (None: no active journal).
     journal_size: ArcSwapOption<AtomicU64>,
+    /// Last planned netlist ECO awaiting `netlist.apply`, if any.
+    pending_eco: ArcSwapOption<crate::eco::Eco>,
+    /// Generation counter for `pending_eco`, bumped only when it changes.
+    pending_eco_gen: AtomicU64,
 }
 
 impl EngineHandle {
@@ -114,6 +120,8 @@ impl EngineHandle {
             path: ArcSwapOption::new(engine.board_path().map(Arc::new)),
             jobs: ArcSwap::from(engine.jobs()),
             journal_size: ArcSwapOption::new(engine.journal_size_atomic()),
+            pending_eco: ArcSwapOption::new(engine.pending_eco.clone()),
+            pending_eco_gen: AtomicU64::new(engine.pending_eco_gen),
         });
         let (tx, rx) = mpsc::channel();
         let shared = published.clone();
@@ -325,6 +333,21 @@ impl EngineHandle {
             .recv()
             .map_err(|_| "commit thread stopped".to_owned())?
     }
+
+    /// Last planned netlist ECO awaiting `netlist.apply`, if any (lock-free).
+    pub fn pending_eco(&self) -> Option<Arc<crate::eco::Eco>> {
+        self.published.pending_eco.load_full()
+    }
+
+    /// Monotonic generation counter for [`Self::pending_eco`], bumped only when the plan changes.
+    pub fn pending_eco_gen(&self) -> u64 {
+        self.published.pending_eco_gen.load(Ordering::Acquire)
+    }
+
+    /// Drop any pending netlist ECO without modifying the board.
+    pub fn clear_pending_eco(&self) {
+        let _ = self.tx.send(Msg::ClearPendingEco);
+    }
 }
 
 /// The newest latest-snapshot pointer of the board, if one is open.
@@ -350,6 +373,12 @@ fn pump(engine: &mut Engine, published: &Published, subs: &mut Vec<Sub>) {
     published.path.store(engine.board_path().map(Arc::new));
     published.jobs.store(engine.jobs());
     published.journal_size.store(engine.journal_size_atomic());
+    if published.pending_eco_gen.load(Ordering::Relaxed) != engine.pending_eco_gen {
+        published.pending_eco.store(engine.pending_eco.clone());
+        published
+            .pending_eco_gen
+            .store(engine.pending_eco_gen, Ordering::Release);
+    }
     subs.retain_mut(|sub| {
         while let Ok(cs) = sub.feed.try_recv() {
             if sub.out.send(cs).is_err() {
@@ -473,6 +502,13 @@ fn run(mut engine: Engine, rx: Receiver<Msg>, published: Arc<Published>) {
                     .map(|e| e.is_some())
                     .map_err(|e| e.0);
                 let _ = reply.send(res);
+            }
+            Msg::ClearPendingEco => {
+                engine.clear_pending_eco();
+                pump(&mut engine, &published, &mut subs);
+                if let Some(w) = &wake {
+                    w();
+                }
             }
         }
     }

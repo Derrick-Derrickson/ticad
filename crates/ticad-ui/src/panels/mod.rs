@@ -4,6 +4,8 @@
 //! [`crate::workspace::Workspace`] or [`crate::app::Shell::add_panel`] without editing `app.rs`
 //! or `workspace.rs`.
 
+pub mod eco_review;
+
 use crate::app::ShellState;
 
 /// A dockable panel that later tasks register without editing `app.rs` or `workspace.rs` (ARCH_UI_002).

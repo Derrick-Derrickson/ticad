@@ -238,7 +238,9 @@ pub struct Engine {
     /// Groups entered for editing, outermost first (editor state, not part of the board).
     pub group_scope: Vec<String>,
     /// Last planned netlist ECO awaiting `netlist.apply`, if any.
-    pub pending_eco: Option<eco::Eco>,
+    pub pending_eco: Option<Arc<eco::Eco>>,
+    /// Monotonic generation bumped whenever `pending_eco` changes.
+    pub(crate) pending_eco_gen: u64,
     /// Clock used to timestamp ECO log entries (injectable in tests for determinism).
     pub(crate) eco_clock: Arc<dyn Fn() -> u64 + Send + Sync>,
     /// Clock used to timestamp DRC waivers (injectable in tests for determinism).
@@ -374,7 +376,7 @@ pub fn resolve_layer(b: &Board, s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), recovery_status: None, undo_depth: usize::MAX, drc_task_wrap: None, zone_task_wrap: None, zone_stage_hook: Default::default(), last_saved_hash: None, online_drc: true }
+        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, pending_eco_gen: 0, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), recovery_status: None, undo_depth: usize::MAX, drc_task_wrap: None, zone_task_wrap: None, zone_stage_hook: Default::default(), last_saved_hash: None, online_drc: true }
     }
 
     /// Enable or disable the background online DRC pipeline stage (enabled by default).
@@ -382,6 +384,25 @@ impl Engine {
     /// alongside report formatting or teardown.
     pub fn set_online_drc(&mut self, enabled: bool) {
         self.online_drc = enabled;
+    }
+
+    pub(crate) fn set_pending_eco(&mut self, eco: eco::Eco) {
+        self.pending_eco = Some(Arc::new(eco));
+        self.pending_eco_gen = self.pending_eco_gen.wrapping_add(1);
+    }
+
+    pub(crate) fn clear_pending_eco(&mut self) {
+        if self.pending_eco.take().is_some() {
+            self.pending_eco_gen = self.pending_eco_gen.wrapping_add(1);
+        }
+    }
+
+    pub(crate) fn take_pending_eco(&mut self) -> Option<Arc<eco::Eco>> {
+        let out = self.pending_eco.take();
+        if out.is_some() {
+            self.pending_eco_gen = self.pending_eco_gen.wrapping_add(1);
+        }
+        out
     }
 
     /// Wrap the `JobTasks` passed to `check.drc` foreground jobs (for deterministic test gating).
@@ -783,7 +804,7 @@ impl Engine {
         self.route = None;
         self.sync_route_sizes();
         self.group_scope.clear();
-        self.pending_eco = None;
+        self.clear_pending_eco();
         self.eco_undo_meta.clear();
         Ok(())
     }
@@ -958,7 +979,7 @@ impl Engine {
         self.session = None;
         self.pipeline = None;
         self.group_scope.clear();
-        self.pending_eco = None;
+        self.clear_pending_eco();
         self.eco_undo_meta.clear();
         Ok(())
     }
@@ -989,7 +1010,7 @@ impl Engine {
         }
         // The group stack holds UUIDs of the board that was open; they mean nothing here.
         self.group_scope.clear();
-        self.pending_eco = None;
+        self.clear_pending_eco();
         self.eco_undo_meta.clear();
         Ok(())
     }

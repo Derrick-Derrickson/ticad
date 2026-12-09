@@ -592,17 +592,17 @@ impl Engine {
         let mut eco = crate::eco::plan_update(&snap, &nl, &opts)?;
         eco.source_path = Some(path.to_path_buf());
         let summary = eco.summary();
-        self.pending_eco = Some(eco);
+        self.set_pending_eco(eco);
         Ok(summary)
     }
 
     /// Apply the pending netlist ECO (from `plan_netlist_with`) in one commit, optionally
     /// excluding specific change IDs.
     pub fn apply_netlist(&mut self, exclude: &[&str]) -> R<String> {
-        let mut eco = self
-            .pending_eco
-            .take()
+        let arc_eco = self
+            .take_pending_eco()
             .ok_or_else(|| EngineError("no planned netlist update; run netlist.plan first".into()))?;
+        let mut eco = std::sync::Arc::try_unwrap(arc_eco).unwrap_or_else(|a| (*a).clone());
         eco.exclude(exclude);
         eco.apply(self)
     }
