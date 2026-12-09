@@ -11,6 +11,7 @@ pub mod batch;
 pub mod check;
 pub mod checks;
 pub mod config;
+pub mod findings;
 pub mod rules;
 pub use ticad_rules::Resolver;
 pub use checks::silk;

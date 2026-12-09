@@ -210,6 +210,16 @@ const CASES: &[Case] = &[
         ],
         line: Some("check.clear_markers remove_waivers"),
     },
+    Case {
+        id: "check.export_findings",
+        pre: &[],
+        line: Some("check.export_findings {DIR}/findings.json"),
+    },
+    Case {
+        id: "check.import_findings",
+        pre: &["check.export_findings {DIR}/findings.json"],
+        line: Some("check.import_findings {DIR}/findings.json"),
+    },
 ];
 
 /// Commands the sweep does not run, each with the reason. A command is either swept or listed here.

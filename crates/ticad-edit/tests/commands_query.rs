@@ -419,6 +419,8 @@ fn commands_query_make_no_commit() {
             .text("items", &format!("{obj_a} {obj_b}")),
     );
     assert!(!grp_reply.is_error, "group.create: {}", grp_reply.text);
+    let findings_path = std::env::temp_dir().join(format!("ticad_cq_findings_{}.json", std::process::id()));
+    let findings_str = findings_path.to_string_lossy().into_owned();
     let calls: Vec<(&str, Params)> = vec![
         ("query.footprints", Params::new()),
         ("query.footprint", Params::new().text("reference", "U3")),
@@ -622,6 +624,14 @@ fn commands_query_make_no_commit() {
         ("route.next_mode", Params::new()),
         ("route.toggle_posture", Params::new()),
         ("file.history_list", Params::new()),
+        (
+            "check.export_findings",
+            Params::new().text("file", &findings_str),
+        ),
+        (
+            "check.import_findings",
+            Params::new().text("file", &findings_str),
+        ),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();
@@ -654,4 +664,5 @@ fn commands_query_make_no_commit() {
     let _ = std::fs::remove_file(
         std::env::temp_dir().join(format!("ticad_cq_macro_{}.tl", std::process::id())),
     );
+    let _ = std::fs::remove_file(&findings_path);
 }
