@@ -15,6 +15,10 @@ fn corpus_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/import/altium")
 }
 
+fn fixtures_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/altium")
+}
+
 fn load_check_json(board_dir: &Path, filename: &str) -> BTreeMap<String, String> {
     let text =
         std::fs::read_to_string(board_dir.join(filename)).expect("read altium-check json");
@@ -580,12 +584,11 @@ fn req_lib_191_altium_identities_stored_and_survive_save_and_load() {
 #[test]
 fn altium_binary_and_ascii_pad_approximations_match() {
     let opts = ImportOptions::default();
-    for (dir_name, base) in [
-        ("edp_adapter", "edp_adapter"),
-        ("issue24847", "issue24847"),
-        ("hifive1", "hifive1"),
+    for (dir, base) in [
+        (corpus_dir().join("edp_adapter"), "edp_adapter"),
+        (corpus_dir().join("issue24847"), "issue24847"),
+        (fixtures_dir().join("hifive1"), "hifive1"),
     ] {
-        let dir = corpus_dir().join(dir_name);
         let bin_path = dir.join(format!("{base}.PcbDoc"));
         let asc_path = dir.join(format!("{base}.altium-ascii.PcbDoc"));
 
