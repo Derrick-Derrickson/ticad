@@ -370,3 +370,8 @@ route-hud-via-auto = [Ȧŭŧǿ ·]
 route-hud-mode = [Mǿƌḗ: { $mode } ·]
 route-hud-length = [Ŀḗƞɠŧħ: { $routed } ·]
 route-hud-length-target = [Ŀḗƞɠŧħ: { $routed } / { $target } ·]
+
+snap-target-grid = [Ɠřīƌ ·]
+snap-target-hotspot = [Ħǿŧşƥǿŧ ·]
+snap-target-align = [Ȧŀīɠƞ ·]
+snap-target-guide = [Ɠŭīƌḗ ·]

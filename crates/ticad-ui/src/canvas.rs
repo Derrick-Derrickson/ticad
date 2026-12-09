@@ -325,6 +325,11 @@ pub(crate) fn canvas_ui(
     }
 
     // Overlay pass on top of the board image.
+    let crosshair_active = state.editor.cursor().is_some()
+        && (state.cursor_settings.get().always_visible || state.editor.operation_in_progress());
+    if crosshair_active && !pan_drag_active && ui.rect_contains_pointer(rect) {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::None);
+    }
     if let (Some(snap), Some(v)) = (state.snapshot.as_ref(), view.as_ref()) {
         let assembled = state.overlays.assemble(snap, &state.editor, v);
         if !assembled.is_empty() {

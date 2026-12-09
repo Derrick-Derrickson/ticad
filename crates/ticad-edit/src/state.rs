@@ -8,12 +8,13 @@ pub use crate::ratsnest_view::RatsnestViewHandle;
 pub use crate::route_status::{RouteStatus, RouteViaStatus};
 pub use crate::select_slots::SelectionSlots;
 pub use crate::selection::{Selection, SelectionHandle};
-use crate::snap::{SnapContext, SnapResult, Snapper};
+use crate::snap::{SnapContext, SnapKind, SnapResult, Snapper};
 use crate::tool::{Input, MouseButton, Overlay, Tool, ToolCommand, ToolStack, ToolStep};
 pub use crate::units::UnitsHandle;
 pub use crate::view::ViewState;
 use ticad_core::Snapshot;
 use ticad_model::numeric::LengthUnit;
+use ticad_model::units::Point;
 
 /// Interactive rule-enforcement mode during routing, moving, and placement (REQ_RUL_172).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -47,6 +48,19 @@ impl RuleMode {
     }
 }
 
+/// Current canvas pointer and snap state for cursor/crosshair and readout overlays.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CursorState {
+    /// Raw pointer position in board coordinates.
+    pub raw: Point,
+    /// Snapped position in board coordinates.
+    pub snapped: Point,
+    /// Snap source kind that produced `snapped`.
+    pub snap_kind: SnapKind,
+    /// Optional specific snap target name (e.g. "Pad centre", "Track end").
+    pub snap_target: Option<String>,
+}
+
 /// Headless editor state: view, selection, active tool stack, and rule mode.
 #[derive(Default)]
 pub struct EditorState {
@@ -62,6 +76,7 @@ pub struct EditorState {
     shared_selection: Option<SelectionHandle>,
     last_command: Option<ToolCommand>,
     route_status: Option<RouteStatus>,
+    cursor: Option<CursorState>,
     units: UnitsHandle,
 }
 
@@ -279,8 +294,41 @@ impl EditorState {
     }
 
     /// Snap a raw board point through the editor's [`Snapper`] (ARCH_UI_007).
-    pub fn snap(&self, raw: ticad_model::units::Point, context: &SnapContext, snapshot: &Snapshot) -> SnapResult {
+    pub fn snap(&self, raw: Point, context: &SnapContext, snapshot: &Snapshot) -> SnapResult {
         self.snapper.snap(raw, context, snapshot)
+    }
+
+    /// Current canvas pointer and snap state, if the pointer is over the canvas.
+    pub fn cursor(&self) -> Option<&CursorState> {
+        self.cursor.as_ref()
+    }
+
+    /// Set the current canvas pointer and snap state directly.
+    pub fn set_cursor(&mut self, cursor: CursorState) {
+        self.cursor = Some(cursor);
+    }
+
+    /// Clear the current canvas pointer state when the pointer leaves the canvas.
+    pub fn clear_cursor(&mut self) {
+        self.cursor = None;
+    }
+
+    /// Snap `raw` via [`Snapper::snap`], store the resulting [`CursorState`], and return it.
+    pub fn update_cursor(
+        &mut self,
+        raw: Point,
+        context: &SnapContext,
+        snapshot: &Snapshot,
+    ) -> &CursorState {
+        let res = self.snapper.snap(raw, context, snapshot);
+        let snap_target = res.guides.iter().find_map(|g| g.label.clone());
+        self.cursor = Some(CursorState {
+            raw,
+            snapped: res.point,
+            snap_kind: res.kind,
+            snap_target,
+        });
+        self.cursor.as_ref().expect("cursor just set")
     }
 
     /// Check an interactive edit step against design rules under the active mode (REQ_RUL_172).

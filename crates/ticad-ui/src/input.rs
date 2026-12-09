@@ -5,6 +5,8 @@ use std::sync::Arc;
 
 use ticad_core::Snapshot;
 use ticad_edit::keymap::{Context, Key as KmKey, KeyEvent, Modifiers as KmModifiers, Pending, Resolve};
+use ticad_edit::snap::{SnapContext, SnapKind};
+use ticad_edit::state::CursorState;
 use ticad_edit::tool::{Input, Key as ToolKey, Modifiers as ToolModifiers, MouseButton};
 use ticad_edit::view::{ScreenPoint, ViewState, ViewportSize};
 use ticad_edit::view_pan::{MousePanMap, WheelAction};
@@ -596,6 +598,7 @@ pub fn dispatch_canvas_pointer_and_wheel(
     let mut zoom_scroll_y = 0.0f32;
     let mut zoom_anchor: Option<(egui::Pos2, egui::Rect)> = None;
     let mut pan_wheel_events: Vec<(f64, ToolModifiers)> = Vec::new();
+    let mut saw_on_target_pointer = false;
 
     for ev in &stamped {
         let is_pre_stamped = ev.aimed().pre_stamped;
@@ -653,10 +656,25 @@ pub fn dispatch_canvas_pointer_and_wheel(
                     target_rect.contains(*pos) && pointer_on_canvas
                 };
                 if on_target {
+                    saw_on_target_pointer = true;
                     let point = aimed
                         .view
                         .screen_to_board(to_screen_point(*pos, target_rect), target_vp);
-                    state.status.cursor = Some(point);
+                    let snapped_point = if let Some(snap) = &aimed.snapshot {
+                        state
+                            .editor
+                            .update_cursor(point, &SnapContext::cursor(modifiers), snap)
+                            .snapped
+                    } else {
+                        state.editor.set_cursor(CursorState {
+                            raw: point,
+                            snapped: point,
+                            snap_kind: SnapKind::None,
+                            snap_target: None,
+                        });
+                        point
+                    };
+                    state.status.cursor = Some(snapped_point);
                 }
                 if !pan_drag_active && (on_target || response.dragged()) {
                     let point = aimed
@@ -688,17 +706,32 @@ pub fn dispatch_canvas_pointer_and_wheel(
                     target_rect.contains(*pos) && pointer_on_canvas
                 };
                 if on_target {
+                    saw_on_target_pointer = true;
                     if *pressed {
                         response.request_focus();
                     }
+                    let mods = map_tool_modifiers(*ev_mods);
                     if let Some(mb) = map_button(*button)
                         && !pan_map.is_pan_drag_button(mb)
                     {
                         let point = aimed
                             .view
                             .screen_to_board(to_screen_point(*pos, target_rect), target_vp);
-                        state.status.cursor = Some(point);
-                        let mods = map_tool_modifiers(*ev_mods);
+                        let snapped_point = if let Some(snap) = &aimed.snapshot {
+                            state
+                                .editor
+                                .update_cursor(point, &SnapContext::cursor(mods), snap)
+                                .snapped
+                        } else {
+                            state.editor.set_cursor(CursorState {
+                                raw: point,
+                                snapped: point,
+                                snap_kind: SnapKind::None,
+                                snap_target: None,
+                            });
+                            point
+                        };
+                        state.status.cursor = Some(snapped_point);
                         let input = if *pressed {
                             Input::PointerDown {
                                 point,
@@ -747,6 +780,10 @@ pub fn dispatch_canvas_pointer_and_wheel(
             state.editor.view = next;
             view_changed = true;
         }
+    }
+
+    if !pointer_on_canvas && !saw_on_target_pointer {
+        state.editor.clear_cursor();
     }
 
     if let Some(vh) = &state.view_handle {
