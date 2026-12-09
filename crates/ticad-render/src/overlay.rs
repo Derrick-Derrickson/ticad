@@ -187,6 +187,16 @@ pub enum GlyphKind {
     Lock,
 }
 
+/// Corner of a [`OverlayPrimitive::TextLabel`] bounding box anchored at `at_mm + offset_px`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LabelAnchor {
+    #[default]
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
 /// A single primitive in an [`OverlayList`], positioned in board millimetres.
 #[derive(Clone, Debug, PartialEq)]
 pub enum OverlayPrimitive {
@@ -227,6 +237,7 @@ pub enum OverlayPrimitive {
         color: OverlayColor,
         bg_color: Option<OverlayColor>,
         scale: i64,
+        anchor: LabelAnchor,
     },
     GlyphMarker {
         at_mm: (f64, f64),
@@ -328,7 +339,37 @@ impl OverlayList {
         bg_color: Option<OverlayColor>,
         scale: i64,
     ) {
-        self.primitives.push(OverlayPrimitive::TextLabel { at_mm, offset_px, text, color, bg_color, scale });
+        self.text_label_anchored(
+            at_mm,
+            offset_px,
+            text,
+            color,
+            bg_color,
+            scale,
+            LabelAnchor::TopLeft,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn text_label_anchored(
+        &mut self,
+        at_mm: (f64, f64),
+        offset_px: (i64, i64),
+        text: String,
+        color: OverlayColor,
+        bg_color: Option<OverlayColor>,
+        scale: i64,
+        anchor: LabelAnchor,
+    ) {
+        self.primitives.push(OverlayPrimitive::TextLabel {
+            at_mm,
+            offset_px,
+            text,
+            color,
+            bg_color,
+            scale,
+            anchor,
+        });
     }
 
     pub fn glyph_marker(
@@ -479,13 +520,13 @@ pub fn draw_overlays(
                     stroke_circle_px(img, c, r_px, sc.resolve(palette), *width_px, *pattern);
                 }
             }
-            OverlayPrimitive::TextLabel { at_mm, offset_px, text, color, bg_color, scale } => {
+            OverlayPrimitive::TextLabel { at_mm, offset_px, text, color, bg_color, scale, anchor } => {
                 let p = mm_to_px_f32(view, *at_mm);
                 let x = p.0.round() as i64 + offset_px.0;
                 let y = p.1.round() as i64 + offset_px.1;
                 let fg = color.resolve(palette);
                 let bg = bg_color.map(|c| c.resolve(palette));
-                draw_label_rgba(img, x, y, text, fg, bg, (*scale).max(1));
+                draw_label_rgba(img, x, y, text, fg, bg, (*scale).max(1), *anchor);
             }
             OverlayPrimitive::GlyphMarker { at_mm, kind, color, size_px, label } => {
                 let c = mm_to_px_f32(view, *at_mm);
@@ -495,7 +536,7 @@ pub fn draw_overlays(
                 if let Some(l) = label {
                     let x = (c.0 + sz * 0.5 + 3.0).round() as i64;
                     let y = (c.1 - 4.0).round() as i64;
-                    draw_label_rgba(img, x, y, l, rgba, Some([0, 0, 0, 180]), 1);
+                    draw_label_rgba(img, x, y, l, rgba, Some([0, 0, 0, 180]), 1, LabelAnchor::TopLeft);
                 }
             }
         }
@@ -787,6 +828,7 @@ fn draw_glyph_px(img: &mut Image, c: (f32, f32), kind: GlyphKind, rgba: [u8; 4],
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_label_rgba(
     img: &mut Image,
     x: i64,
@@ -795,33 +837,53 @@ fn draw_label_rgba(
     fg: [u8; 4],
     bg: Option<[u8; 4]>,
     s: i64,
+    anchor: LabelAnchor,
 ) {
     use font8x8::UnicodeFonts;
+    let lines: Vec<&str> = text.split('\n').collect();
+    let line_step = 12 * s;
+    let max_chars = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) as i64;
+    let w = max_chars * 8 * s;
+    let h = if lines.is_empty() {
+        0
+    } else {
+        (lines.len() as i64 - 1) * line_step + 8 * s
+    };
+    let x0 = match anchor {
+        LabelAnchor::TopLeft | LabelAnchor::BottomLeft => x,
+        LabelAnchor::TopRight | LabelAnchor::BottomRight => x - w,
+    };
+    let y0 = match anchor {
+        LabelAnchor::TopLeft | LabelAnchor::TopRight => y,
+        LabelAnchor::BottomLeft | LabelAnchor::BottomRight => y - h,
+    };
     if let Some(bgc) = bg {
-        let w = text.chars().count() as i64 * 8 * s;
         let bg_rgb = [bgc[0], bgc[1], bgc[2]];
         let bg_a = bgc[3] as f32 / 255.0;
-        for yy in y - 1..y + 8 * s + 1 {
-            for xx in x - 1..x + w + 1 {
+        for yy in y0 - 1..y0 + h + 1 {
+            for xx in x0 - 1..x0 + w + 1 {
                 img.put(xx, yy, bg_rgb, bg_a);
             }
         }
     }
     let fg_rgb = [fg[0], fg[1], fg[2]];
     let fg_a = fg[3] as f32 / 255.0;
-    for (ci, ch) in text.chars().enumerate() {
-        let Some(g) = font8x8::BASIC_FONTS.get(ch) else { continue };
-        for (row, bits) in g.iter().enumerate() {
-            for col in 0..8 {
-                if bits & (1 << col) != 0 {
-                    for dy in 0..s {
-                        for dx in 0..s {
-                            img.put(
-                                x + ci as i64 * 8 * s + col * s + dx,
-                                y + row as i64 * s + dy,
-                                fg_rgb,
-                                fg_a,
-                            );
+    for (li, line) in lines.iter().enumerate() {
+        let ly = y0 + (li as i64) * line_step;
+        for (ci, ch) in line.chars().enumerate() {
+            let Some(g) = font8x8::BASIC_FONTS.get(ch) else { continue };
+            for (row, bits) in g.iter().enumerate() {
+                for col in 0..8 {
+                    if bits & (1 << col) != 0 {
+                        for dy in 0..s {
+                            for dx in 0..s {
+                                img.put(
+                                    x0 + ci as i64 * 8 * s + col * s + dx,
+                                    ly + row as i64 * s + dy,
+                                    fg_rgb,
+                                    fg_a,
+                                );
+                            }
                         }
                     }
                 }
@@ -849,7 +911,16 @@ fn fmt_tick(v: f64, step: f64) -> String {
 
 /// Draw text with the 8x8 bitmap font, scale `s`, with a dark backing box.
 pub fn draw_label(img: &mut Image, x: i64, y: i64, text: &str, color: [u8; 3], s: i64) {
-    draw_label_rgba(img, x, y, text, [color[0], color[1], color[2], 255], Some([0, 0, 0, 179]), s);
+    draw_label_rgba(
+        img,
+        x,
+        y,
+        text,
+        [color[0], color[1], color[2], 255],
+        Some([0, 0, 0, 179]),
+        s,
+        LabelAnchor::TopLeft,
+    );
 }
 
 /// Grid lines every "nice" mm step with absolute-mm labels on the top and left edges.

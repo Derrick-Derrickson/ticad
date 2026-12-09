@@ -359,3 +359,12 @@ layers-class-footprint-back = Footprints (Back)
 layers-class-ratsnest = Ratsnest
 layers-class-drc-marker = DRC Markers
 layers-class-image = Images
+
+route-hud-net = Net: { $net }
+route-hud-layer = Layer: { $layer }
+route-hud-width = Width: { $width }
+route-hud-via = Via: { $via }
+route-hud-via-auto = Auto
+route-hud-mode = Mode: { $mode }
+route-hud-length = Length: { $routed }
+route-hud-length-target = Length: { $routed } / { $target }

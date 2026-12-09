@@ -8,7 +8,8 @@ use ticad_edit::view::{ScreenPoint, ViewState, ViewportSize};
 use ticad_model::to_mm;
 use ticad_model::units::Point;
 use ticad_render::overlay::{
-    GlyphKind, OverlayList, OverlayPalette, OverlayPrimitive as RenderOverlayPrimitive,
+    GlyphKind, LabelAnchor, OverlayList, OverlayPalette,
+    OverlayPrimitive as RenderOverlayPrimitive,
     OverlayTheme,
 };
 use ticad_render::{
@@ -623,6 +624,7 @@ fn paint_overlay_list(
                 color,
                 bg_color,
                 scale,
+                anchor,
             } => {
                 let p = to_egui_pos(Point::mm(at_mm.0, at_mm.1), view, viewport, rect)
                     + egui::vec2(
@@ -632,13 +634,24 @@ fn paint_overlay_list(
                 let px_h = overlay_label_font_pt(*scale);
                 let fg = crate::tokens::overlay_colour(color.resolve(palette));
                 let galley =
-                    painter.layout_no_wrap(text.clone(), egui::FontId::proportional(px_h), fg);
+                    painter.layout_no_wrap(text.clone(), egui::FontId::monospace(px_h), fg);
+                let sz = galley.size();
+                let min_pos = egui::pos2(
+                    match anchor {
+                        LabelAnchor::TopLeft | LabelAnchor::BottomLeft => p.x,
+                        LabelAnchor::TopRight | LabelAnchor::BottomRight => p.x - sz.x,
+                    },
+                    match anchor {
+                        LabelAnchor::TopLeft | LabelAnchor::TopRight => p.y,
+                        LabelAnchor::BottomLeft | LabelAnchor::BottomRight => p.y - sz.y,
+                    },
+                );
                 if let Some(bg) = bg_color {
                     let bg_c = crate::tokens::overlay_colour(bg.resolve(palette));
-                    let bg_rect = egui::Rect::from_min_size(p, galley.size()).expand(2.0);
+                    let bg_rect = egui::Rect::from_min_size(min_pos, sz).expand(2.0);
                     painter.rect_filled(bg_rect, 0.0, bg_c);
                 }
-                painter.galley(p, galley, fg);
+                painter.galley(min_pos, galley, fg);
             }
             RenderOverlayPrimitive::GlyphMarker {
                 at_mm,
@@ -905,5 +918,147 @@ mod tests {
         assert!((overlay_stroke_width_pt(0.5, 2.0, 2.0) - 0.5).abs() < 1e-6);
         assert!((overlay_label_font_pt(1) - 12.0).abs() < 1e-6);
         assert!((overlay_label_font_pt(2) - 16.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn route_hud_lines_do_not_overlap_on_canvas_at_scale_1_and_2() {
+        use ticad_edit::route_status::{RouteStatus, RouteViaStatus};
+        use ticad_edit::state::EditorState;
+        use ticad_model::units::Point;
+        use ticad_render::overlay::{OverlayList, OverlayPalette, OverlayTheme};
+
+        let dir = std::env::temp_dir().join(format!(
+            "ticad-canvas-route-hud-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pcb = dir.join("board.kicad_pcb");
+        let mut engine = ticad_dsl::front_end_engine();
+        engine.new_board(&pcb, 2, &[], None).expect("new board");
+        let handle = ticad_engine::handle::EngineHandle::spawn(engine);
+        let snapshot = handle.latest().expect("snapshot");
+
+        let mut editor = EditorState::new();
+        editor.view.center = Point::mm(20.0, 20.0);
+        editor.view.nm_per_px = 50_000.0;
+
+        let viewport = ViewportSize {
+            width: 800.0,
+            height: 800.0,
+        };
+        let palette = OverlayPalette::for_theme(OverlayTheme::Dark);
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 800.0));
+
+        for (label, head) in [
+            ("centered", Point::mm(20.0, 20.0)),
+            ("bottom-right", Point::mm(39.0, 39.0)),
+        ] {
+            editor.set_route_status(RouteStatus {
+                head,
+                net: "USB_DP".to_string(),
+                layer: "F.Cu".to_string(),
+                width_nm: 250_000,
+                via: Some(RouteViaStatus {
+                    kind: "Thru".to_string(),
+                    diameter_nm: 600_000,
+                    drill_nm: 300_000,
+                }),
+                mode: "Shove".to_string(),
+                routed_length_nm: 12_345_000,
+                target_length_nm: Some(25_000_000),
+            });
+
+            let head_pos = to_egui_pos(head, &editor.view, viewport, rect);
+
+            for scale_factor in [1.0f32, 2.0f32] {
+                let view = ticad_render::View {
+                    center_mm: (20.0, 20.0),
+                    size_mm: (40.0, 40.0),
+                    px: (
+                        (800.0 * scale_factor).round() as u32,
+                        (800.0 * scale_factor).round() as u32,
+                    ),
+                    layers: Vec::new(),
+                    background: [0.1, 0.1, 0.12],
+                    nets: Default::default(),
+                    classes: Default::default(),
+                    antialiasing: Default::default(),
+                };
+                let mut list = OverlayList::default();
+                use crate::overlays::OverlayProvider;
+                crate::overlays::RouteHudProvider.build(&snapshot, &editor, &view, &mut list);
+
+                let ctx = egui::Context::default();
+                let raw = egui::RawInput {
+                    screen_rect: Some(rect),
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(raw, |ui| {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::NONE)
+                        .show(ui, |ui| {
+                            let painter = ui.painter().with_clip_rect(rect);
+                            paint_overlay_list(
+                                &painter,
+                                rect,
+                                &editor.view,
+                                viewport,
+                                scale_factor,
+                                scale_factor,
+                                &list,
+                                &palette,
+                            );
+                        });
+                });
+
+                let mut row_rects: Vec<egui::Rect> = Vec::new();
+                let mut bg_rects: Vec<egui::Rect> = Vec::new();
+                for clipped in &output.shapes {
+                    match &clipped.shape {
+                        egui::epaint::Shape::Text(t) => {
+                            for row in &t.galley.rows {
+                                row_rects.push(row.rect().translate(t.pos.to_vec2()));
+                            }
+                        }
+                        egui::epaint::Shape::Rect(r) if r.fill.a() > 0 => {
+                            bg_rects.push(r.rect);
+                        }
+                        _ => {}
+                    }
+                }
+                output.textures_delta.clear();
+
+                assert_eq!(
+                    row_rects.len(),
+                    6,
+                    "expected 6 HUD lines ({label}) at scale {scale_factor}, got {}",
+                    row_rects.len()
+                );
+                for pair in row_rects.windows(2) {
+                    assert!(
+                        pair[0].max.y <= pair[1].min.y + 1e-3,
+                        "HUD line rects must not overlap ({label}) at scale {scale_factor}: {:?} vs {:?}",
+                        pair[0],
+                        pair[1]
+                    );
+                }
+                assert_eq!(
+                    bg_rects.len(),
+                    1,
+                    "expected 1 HUD background rect ({label}) at scale {scale_factor}, got {}",
+                    bg_rects.len()
+                );
+                assert!(
+                    !bg_rects[0].contains(head_pos),
+                    "HUD background rect {:?} must not cover head {:?} ({label}) at scale {scale_factor}",
+                    bg_rects[0],
+                    head_pos
+                );
+            }
+        }
+
+        drop(handle);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
