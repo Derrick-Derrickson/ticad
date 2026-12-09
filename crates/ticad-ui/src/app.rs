@@ -90,6 +90,7 @@ pub struct ShellState {
     pub editor: EditorState,
     pub overlays: crate::overlays::OverlayRegistry,
     pub(crate) label_settings: crate::overlays::LabelSettingsHandle,
+    pub(crate) cursor_readout: crate::overlays::CursorReadoutHandle,
     pub fitted: bool,
     pub filter: LayerFilter,
     pub tokens: TokenModel,
@@ -225,11 +226,13 @@ impl ShellState {
         let recovery_status = handle.recovery_status();
         let mut scale = DisplayScale::default();
         let label_settings = crate::overlays::LabelSettingsHandle::default();
+        let cursor_readout = crate::overlays::CursorReadoutHandle::default();
         if let Some(ph) = &prefs_handle {
             let _ = ph.register_schema(register_scale_prefs);
             let _ = ph.register_schema(crate::overlays::labels::register_label_prefs);
             scale.sync_from_prefs(ph);
             label_settings.sync_from_prefs(ph);
+            cursor_readout.sync_from_prefs(ph);
         }
         let ui_tokens =
             Tokens::for_theme(theme_resolver.resolve()).with_font_scale(scale.effective_font_scale());
@@ -261,8 +264,12 @@ impl ShellState {
             remote,
             scene_cache: None,
             editor,
-            overlays: crate::overlays::OverlayRegistry::with_label_settings(label_settings.clone()),
+            overlays: crate::overlays::OverlayRegistry::with_handles(
+                label_settings.clone(),
+                cursor_readout.clone(),
+            ),
             label_settings,
+            cursor_readout,
             fitted: false,
             filter: LayerFilter::Default,
             tokens: TokenModel::default(),
@@ -461,6 +468,23 @@ impl ShellState {
         self.prefs_handle
             .as_ref()
             .is_some_and(|ph| self.label_settings.sync_from_prefs(ph))
+    }
+
+    pub(crate) fn sync_cursor_readout(&mut self) -> bool {
+        let mut changed = self
+            .prefs_handle
+            .as_ref()
+            .is_some_and(|ph| self.cursor_readout.sync_from_prefs(ph));
+        if let Some(d) = self.handle.dispatcher()
+            && let Some(reg) = d.as_any().downcast_ref::<Registry>()
+        {
+            let app = reg.appearance().get();
+            if self.cursor_readout.get().appearance != app {
+                self.cursor_readout.set_appearance(app);
+                changed = true;
+            }
+        }
+        changed
     }
 
     pub(crate) fn read_autosave_prefs(prefs: Option<&PrefsHandle>) -> (bool, u64) {
@@ -898,6 +922,9 @@ impl ShellState {
             changed = true;
         }
         if self.sync_label_settings() {
+            changed = true;
+        }
+        if self.sync_cursor_readout() {
             changed = true;
         }
         if let Some(vh) = &self.view_handle {

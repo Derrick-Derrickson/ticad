@@ -34,7 +34,10 @@ where
     Reply::text(status)
 }
 
-/// Register display view settings (`display.antialiasing`) into a preference [`PrefSchema`].
+/// Preference path controlling whether the cursor heads-up readout overlay is shown (REQ_UI_075).
+pub const PREF_CURSOR_READOUT: &str = "display.cursor_readout";
+
+/// Register display view settings (`display.antialiasing`, `display.cursor_readout`) into a preference [`PrefSchema`].
 pub fn register_view_prefs(schema: &mut PrefSchema) {
     if schema.get(PREF_ANTIALIASING).is_none() {
         let _ = schema.register(
@@ -49,6 +52,15 @@ pub fn register_view_prefs(schema: &mut PrefSchema) {
                 Antialiasing::ALL.iter().map(|a| a.as_str().into()).collect(),
             )),
         );
+    }
+    if schema.get(PREF_CURSOR_READOUT).is_none() {
+        let _ = schema.register(SettingDef::new(
+            PREF_CURSOR_READOUT,
+            "Display",
+            "Cursor readout overlay",
+            "Show a heads-up readout near the cursor with position, delta, layer, grid, and hovered object details.",
+            PrefValue::Bool(false),
+        ));
     }
 }
 
@@ -349,6 +361,44 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                     Reply::error(err)
                 }
             }
+        }),
+    )?;
+
+    // view.cursor_readout
+    let mut readout_cmd = CommandSpec::new("view.cursor_readout", "Cursor readout overlay");
+    readout_cmd.description =
+        "Switch the cursor heads-up readout overlay on or off.".into();
+    readout_cmd.keywords = vec![
+        "cursor".into(),
+        "readout".into(),
+        "hud".into(),
+        "heads-up".into(),
+        "overlay".into(),
+        "hover".into(),
+    ];
+    readout_cmd.menu = Some("View/Cursor Readout".into());
+    readout_cmd.example = Some("view.cursor_readout on".into());
+    readout_cmd.read_only = true;
+    readout_cmd.params = vec![
+        ParamSpec::optional_keep("state", ParamType::Bool)
+            .doc("Show or hide the cursor readout overlay (on/off, true/false; omit to toggle)."),
+    ];
+    let pr_readout = prefs.clone();
+    let v_readout = view.clone();
+    r.register(
+        readout_cmd,
+        Box::new(move |_: &mut Engine, p| {
+            let current = pr_readout
+                .get(PREF_CURSOR_READOUT)
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let next = p.bool("state").unwrap_or(!current);
+            if let Err(err) = pr_readout.set(PREF_CURSOR_READOUT, PrefValue::Bool(next)) {
+                return Reply::error(format!("view.cursor_readout: {err}"));
+            }
+            let msg = format!("cursor readout {}", if next { "on" } else { "off" });
+            v_readout.set_status_message(&msg);
+            Reply::text(msg)
         }),
     )?;
 

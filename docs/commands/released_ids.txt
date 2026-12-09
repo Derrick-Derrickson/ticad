@@ -355,3 +355,4 @@ file.history_list
 file.history_restore
 pads.unused_layers
 layer.show
+view.cursor_readout

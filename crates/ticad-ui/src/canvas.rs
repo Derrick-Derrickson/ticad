@@ -299,6 +299,8 @@ pub(crate) fn canvas_ui(
 
     // Overlay pass on top of the board image.
     if let (Some(snap), Some(v)) = (state.snapshot.as_ref(), view.as_ref()) {
+        state.cursor_readout.set_cursor(state.status.cursor);
+        state.cursor_readout.set_units(state.status.units);
         let assembled = state.overlays.assemble(snap, &state.editor, v);
         if !assembled.is_empty() {
             let theme = match state.ui_tokens.mode {
@@ -632,7 +634,7 @@ fn paint_overlay_list(
                 let px_h = overlay_label_font_pt(*scale);
                 let fg = crate::tokens::overlay_colour(color.resolve(palette));
                 let galley =
-                    painter.layout_no_wrap(text.clone(), egui::FontId::proportional(px_h), fg);
+                    painter.layout_no_wrap(text.clone(), egui::FontId::monospace(px_h), fg);
                 if let Some(bg) = bg_color {
                     let bg_c = crate::tokens::overlay_colour(bg.resolve(palette));
                     let bg_rect = egui::Rect::from_min_size(p, galley.size()).expand(2.0);

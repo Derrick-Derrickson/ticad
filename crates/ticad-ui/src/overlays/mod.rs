@@ -6,10 +6,12 @@
 //! [`OverlayRegistry::assemble`] so people and agents see the same overlays.
 
 pub mod labels;
+pub mod readout;
 pub mod state_marks;
 pub mod tool_preview;
 
 pub use labels::{LabelSettings, LabelSettingsHandle, LabelsProvider};
+pub use readout::{CursorReadoutHandle, CursorReadoutProvider, CursorReadoutSettings};
 pub use state_marks::StateMarksProvider;
 pub use tool_preview::ToolPreviewProvider;
 
@@ -76,10 +78,19 @@ impl OverlayRegistry {
 
     /// Create a default registry whose [`LabelsProvider`] shares `label_settings`.
     pub fn with_label_settings(label_settings: LabelSettingsHandle) -> Self {
+        Self::with_handles(label_settings, CursorReadoutHandle::default())
+    }
+
+    /// Create a default registry sharing `label_settings` and `cursor_readout`.
+    pub fn with_handles(
+        label_settings: LabelSettingsHandle,
+        cursor_readout: CursorReadoutHandle,
+    ) -> Self {
         let mut reg = Self::new();
         reg.register("tool_preview", Box::new(ToolPreviewProvider));
         reg.register("labels", Box::new(LabelsProvider::with_handle(label_settings)));
         reg.register("state_marks", Box::new(StateMarksProvider::new()));
+        reg.register("cursor_readout", Box::new(CursorReadoutProvider::with_handle(cursor_readout)));
         reg
     }
 
