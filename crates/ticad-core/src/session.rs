@@ -302,6 +302,64 @@ impl Session {
         })
     }
 
+    /// Open a session directly on an in-memory [`Board`] (e.g. from a foreign board importer),
+    /// with no backing file path yet.
+    pub fn from_board(mut board: Board) -> Session {
+        ticad_model::annot::table_gen::refresh_all(&mut board);
+        let orig_board = Board::new();
+        let tree = Sexpr::List(vec![
+            Sexpr::Atom("kicad_pcb".into()),
+            Sexpr::List(vec![Sexpr::Atom("version".into()), Sexpr::Atom("20260206".into())]),
+            Sexpr::List(vec![Sexpr::Atom("generator".into()), Sexpr::Str("ticad".into())]),
+        ]);
+        let latest = Arc::new(Latest::new(Arc::new(Snapshot::new(0, Arc::new(board.clone())))));
+        let net_mark = board.nets.len();
+        let saved_netclasses = netclass_state(&board);
+        let saved_pairs = board.rules.clearance_pairs.clone();
+        let saved_sizes = board.sizes.clone();
+        let saved_tg_defaults = board.text_graphic_defaults.clone();
+        let saved_dim_defaults = board.dim_defaults.clone();
+        let saved_mask_rules = (board.rules.min_mask_web, board.rules.mask_to_copper_clearance);
+        let saved_rule_severities = board.rules.rule_severities.clone();
+        let saved_waivers = board.waivers.clone();
+        let saved_auto_refill = board.auto_refill;
+        let saved_rules = board.custom_rules.clone();
+        Session {
+            orig_board,
+            saved_netclasses,
+            saved_pairs,
+            saved_sizes,
+            saved_tg_defaults,
+            saved_dim_defaults,
+            saved_mask_rules,
+            saved_rule_severities,
+            saved_waivers,
+            saved_auto_refill,
+            saved_rules,
+            board,
+            tree,
+            path: None,
+            hist: History::new(),
+            user: 0,
+            checkpoints: BTreeMap::new(),
+            rev: 0,
+            index: None,
+            dirty: Vec::new(),
+            dirty_floor: 0,
+            notes: Vec::new(),
+            saved_rev: 0,
+            subscribers: Vec::new(),
+            latest,
+            pipeline: None,
+            net_mark,
+            scope_depth: 0,
+            scope: Vec::new(),
+            log: None,
+            ck_logs: BTreeMap::new(),
+            log_foreign: false,
+        }
+    }
+
     /// A session on a copy of this board, for a run that is not accepted yet (see
     /// [`Session::branch`] for the branch that takes the copy's changes). It has its own history,
     /// so undo reaches only the commits it made. It has no path, so it cannot save over the file.
