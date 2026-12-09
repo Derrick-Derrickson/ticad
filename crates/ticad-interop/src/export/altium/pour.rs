@@ -83,8 +83,6 @@ fn write_region_record(
     comp: Option<usize>,
     layer_name: &str,
     net_idx: Option<usize>,
-    polygon_idx: Option<usize>,
-    subpoly_idx: Option<usize>,
     name: &str,
     is_board_cutout: bool,
     is_keepout: bool,
@@ -108,13 +106,11 @@ fn write_region_record(
     rec.bool("POLYGONOUTLINE", false);
     rec.bool("USERROUTED", true);
     rec.int("UNIONINDEX", 0);
-    if let Some(pi) = polygon_idx {
-        rec.int("POLYGON", pi);
-    }
     rec.int("KIND", 0);
-    if let Some(spi) = subpoly_idx {
-        rec.int("SUBPOLYINDEX", spi);
-    }
+    // Altium saves free and component regions as shape-based with SUBPOLYINDEX=-1 (pour
+    // fragments, see `write_pour_fragment`, carry neither). Without ISSHAPEBASED Altium's
+    // board clearance check reports copper regions as touching the board edge.
+    rec.int("SUBPOLYINDEX", -1);
     if !name.is_empty() {
         rec.kv("NAME", name);
     }
@@ -124,6 +120,8 @@ fn write_region_record(
     if is_keepout {
         rec.bool("KEEPOUT", true);
     }
+    rec.kv("ARCRESOLUTION", "0.5mil");
+    rec.bool("ISSHAPEBASED", true);
     if let Some((center, radius)) = circle {
         // Altium's own disc: four quarter arcs, each edge running clockwise from its vertex.
         let (cx, cy) = from_board_pt_offset(center, offset);
@@ -154,6 +152,7 @@ fn write_region_record(
             rec.mil(&format!("VY{vi}"), vy);
         }
     }
+    rec.int("HOLECOUNT", 0);
     rec.finish(out);
     report.exported_objects += 1;
 }
@@ -262,12 +261,76 @@ fn write_polygon_record(
     report.exported_objects += 1;
 }
 
+/// Split a fill ring in KiCad's fractured form (holes joined to the outline by zero-width
+/// cuts) back into outlines with holes. Altium's board-outline clearance check fails on the
+/// cuts' touching vertices, so pour fragments are written with real holes.
+fn unfracture(ring: &[Point]) -> Vec<(Vec<Point>, Vec<Vec<Point>>)> {
+    use ticad_geom::poly::{islands, union_all, Polys};
+    use ticad_geom::P;
+    let to_p = |r: &[Point]| r.iter().map(|q| P::new(q.x as f64, q.y as f64)).collect::<Vec<P>>();
+    let to_pt = |r: Vec<P>| r.into_iter().map(|q| Point::new(q.x.round() as Nm, q.y.round() as Nm)).collect::<Vec<_>>();
+    islands(&union_all(Polys::from(vec![to_p(ring)])))
+        .into_iter()
+        .filter(|(outer, _)| outer.len() >= 3)
+        .map(|(outer, holes)| (to_pt(outer), holes.into_iter().map(to_pt).collect()))
+        .collect()
+}
+
+/// Altium internal units (1e-4 mil = 2.54 nm), as pour fragments store their contours.
+fn internal_units(nm: Nm) -> String {
+    format!("{:.6}", nm as f64 / 2.54)
+}
+
+/// Write one poured fragment of a Polygon as Altium saves it: contour and holes in internal
+/// units (`MVX`/`MVY`, `HnVX`/`HnVY`).
+fn write_pour_fragment(
+    idx: usize,
+    pr: &PouredRegion,
+    offset: (Nm, Nm),
+    out: &mut Vec<u8>,
+    report: &mut ExportReport,
+) {
+    let mut rec = RecordBuilder::new("Region");
+    if let Some(ni) = pr.net_idx {
+        rec.int("NET", ni);
+    }
+    rec.int("POLYGON", pr.poly_idx);
+    rec.int("INDEXFORSAVE", idx);
+    rec.bool("SELECTION", false);
+    rec.kv("LAYER", &pr.layer_name);
+    rec.bool("LOCKED", false);
+    rec.bool("POLYGONOUTLINE", false);
+    rec.bool("USERROUTED", true);
+    rec.int("UNIONINDEX", 0);
+    rec.int("KIND", 0);
+    rec.int("SUBPOLYINDEX", pr.subpoly_idx);
+    rec.kv("ARCRESOLUTION", "0.5mil");
+    rec.int("MAINCONTOURVERTEXCOUNT", pr.pts.len());
+    for (vi, pt) in pr.pts.iter().enumerate() {
+        let (x, y) = from_board_pt_offset(*pt, offset);
+        rec.kv(&format!("MVX{vi}"), &internal_units(x));
+        rec.kv(&format!("MVY{vi}"), &internal_units(y));
+    }
+    rec.int("HOLECOUNT", pr.holes.len());
+    for (hi, hole) in pr.holes.iter().enumerate() {
+        rec.int(&format!("HOLE{hi}VERTEXCOUNT"), hole.len());
+        for (vi, pt) in hole.iter().enumerate() {
+            let (x, y) = from_board_pt_offset(*pt, offset);
+            rec.kv(&format!("H{hi}VX{vi}"), &internal_units(x));
+            rec.kv(&format!("H{hi}VY{vi}"), &internal_units(y));
+        }
+    }
+    rec.finish(out);
+    report.exported_objects += 1;
+}
+
 struct PouredRegion {
     poly_idx: usize,
     layer_name: String,
     net_idx: Option<usize>,
     subpoly_idx: usize,
     pts: Vec<Point>,
+    holes: Vec<Vec<Point>>,
 }
 
 /// Write all board zones (copper polygons + poured regions, keep-outs, rule areas)
@@ -443,14 +506,17 @@ pub(super) fn write_zones_and_cutouts(
             let mut subpoly_idx = 0usize;
             for (fill_layer, fill_pts) in zone.fills.iter() {
                 if *fill_layer == lid && fill_pts.len() >= 3 {
-                    poured_regions.push(PouredRegion {
-                        poly_idx: current_poly,
-                        layer_name: lname.to_owned(),
-                        net_idx,
-                        subpoly_idx,
-                        pts: fill_pts.clone(),
-                    });
-                    subpoly_idx += 1;
+                    for (pts, holes) in unfracture(fill_pts) {
+                        poured_regions.push(PouredRegion {
+                            poly_idx: current_poly,
+                            layer_name: lname.to_owned(),
+                            net_idx,
+                            subpoly_idx,
+                            pts,
+                            holes,
+                        });
+                        subpoly_idx += 1;
+                    }
                 }
             }
         }
@@ -476,29 +542,14 @@ pub(super) fn write_zones_and_cutouts(
     rec.finish(out);
     region_idx += 1;
 
-    for pr in poured_regions {
-        write_region_record(
-            region_idx,
-            None,
-            &pr.layer_name,
-            pr.net_idx,
-            Some(pr.poly_idx),
-            Some(pr.subpoly_idx),
-            "",
-            false,
-            false,
-            &pr.pts,
-            None,
-            offset,
-            out,
-            report,
-        );
+    for pr in &poured_regions {
+        write_pour_fragment(region_idx, pr, offset, out, report);
         region_idx += 1;
     }
 
     for (lname, net_idx, name, pts) in copper_regions {
         write_region_record(
-            region_idx, None, &lname, net_idx, None, None, &name, false, false, &pts, None, offset,
+            region_idx, None, &lname, net_idx, &name, false, false, &pts, None, offset,
             out, report,
         );
         region_idx += 1;
@@ -510,8 +561,6 @@ pub(super) fn write_zones_and_cutouts(
             gr.comp,
             &gr.layer_name,
             gr.net_idx,
-            None,
-            None,
             "",
             false,
             false,
@@ -530,8 +579,6 @@ pub(super) fn write_zones_and_cutouts(
             None,
             &lname,
             None,
-            None,
-            None,
             &name,
             false,
             true,
@@ -549,8 +596,6 @@ pub(super) fn write_zones_and_cutouts(
             region_idx,
             None,
             "MULTILAYER",
-            None,
-            None,
             None,
             "",
             true,

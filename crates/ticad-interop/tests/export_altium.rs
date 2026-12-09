@@ -123,6 +123,24 @@ fn req_lib_190_altium_ascii_export_counts() {
             json_count(&check, "count.vias"),
             "{name} vias vs altium-check-ascii.json"
         );
+        // Free and component regions are shape-based, as Altium saves them; polygon pour
+        // fragments are not. Altium's board clearance DRC misjudges regions without it.
+        for r in drawn_regions(&doc) {
+            let get = |k: &str| r.properties.iter().find(|(key, _)| key == k).map(|(_, v)| v.as_str());
+            if get("POLYGON").is_some() {
+                assert_eq!(get("ISSHAPEBASED"), None, "{name}: polygon fragment region");
+                // Holes are real holes, not KiCad keyhole cuts: Altium's board outline
+                // clearance check fails on a contour that touches itself.
+                assert!(get("HOLECOUNT").is_some(), "{name}: pour fragment HOLECOUNT");
+                let mut seen = std::collections::HashSet::new();
+                for v in &r.outline {
+                    assert!(seen.insert((v.x_nm, v.y_nm)), "{name}: pour fragment repeats a vertex");
+                }
+            } else {
+                assert_eq!(get("ISSHAPEBASED"), Some("TRUE"), "{name}: free region {:?}", r.properties);
+                assert_eq!(get("SUBPOLYINDEX"), Some("-1"), "{name}: free region SUBPOLYINDEX");
+            }
+        }
         // Dimensions are written back as `Embedded` records. Altium draws their lines and
         // text itself, so the file holds only the free tracks.
         assert_eq!(
@@ -2150,4 +2168,74 @@ fn altium_export_dimensions_reference_their_tracks() {
     // Points that are not level keep their projection kind.
     let kinds: Vec<_> = back.dimensions.iter().skip(3).map(|d| d.kind).collect();
     assert_eq!(kinds, [DimKind::Horizontal, DimKind::Vertical]);
+}
+
+#[test]
+fn altium_export_pour_fragments_have_real_holes() {
+    use ticad_interop::import::altium::records::parse_ascii_coord_to_nm;
+    use ticad_model::board::{Zone, ZoneConnection};
+    let mm = 1_000_000i64;
+    let mut b = Board::default();
+    Arc::make_mut(&mut b.nets).push("GND".to_owned());
+    let mut f_cu = LayerSet::EMPTY;
+    f_cu.insert(LayerId::F_CU);
+    let sq = |x0: i64, y0: i64, x1: i64, y1: i64| {
+        vec![Point::new(x0, y0), Point::new(x1, y0), Point::new(x1, y1), Point::new(x0, y1)]
+    };
+    // A 20 x 15 mm fill with a 4 x 4 mm hole, in KiCad's fractured form: the hole is joined
+    // to the outline by a zero-width cut, so the cut's two ends repeat vertices.
+    let fractured = vec![
+        Point::new(0, 0),
+        Point::new(8 * mm, 0),
+        Point::new(8 * mm, 5 * mm),
+        Point::new(8 * mm, 9 * mm),
+        Point::new(12 * mm, 9 * mm),
+        Point::new(12 * mm, 5 * mm),
+        Point::new(8 * mm, 5 * mm),
+        Point::new(8 * mm, 0),
+        Point::new(20 * mm, 0),
+        Point::new(20 * mm, 15 * mm),
+        Point::new(0, 15 * mm),
+    ];
+    b.zones.push(Zone {
+        net: NetId(1),
+        layers: f_cu,
+        name: "GND_POUR".to_owned(),
+        priority: 0,
+        outline: vec![sq(0, 0, 20 * mm, 15 * mm)],
+        fills: Arc::new(vec![(LayerId::F_CU, fractured)]),
+        clearance: 300_000,
+        min_thickness: 200_000,
+        thermal_gap: 400_000,
+        thermal_bridge_width: 350_000,
+        keepout: None,
+        pad_connection: ZoneConnection::Thermal,
+        island_removal: 0,
+        min_island_area: 0.0,
+        filled: true,
+        teardrop: false,
+        smoothing: None,
+        uuid: "zone-gnd".to_owned(),
+    });
+
+    let (bytes, _) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+    let doc = read_pcbdoc_bytes(&bytes).unwrap();
+    let frags: Vec<_> = drawn_regions(&doc)
+        .into_iter()
+        .filter(|r| r.properties.iter().any(|(k, _)| k == "POLYGON"))
+        .collect();
+    assert_eq!(frags.len(), 1, "one pour fragment");
+    let r = frags[0];
+    let get = |k: &str| r.properties.iter().find(|(key, _)| key == k).map(|(_, v)| v.as_str());
+    // The cut is gone: no vertex repeats (a collinear one may remain where it met the outline).
+    let mut seen = std::collections::HashSet::new();
+    assert!(r.outline.iter().all(|v| seen.insert((v.x_nm, v.y_nm))), "outline {:?}", r.outline);
+    assert!(r.outline.len() <= 5, "outline without the cut: {:?}", r.outline);
+    assert_eq!(get("HOLECOUNT"), Some("1"));
+    assert_eq!(get("HOLE0VERTEXCOUNT"), Some("4"));
+    // The hole spans 8..12 mm from the outline's left edge (Altium internal units).
+    let xs: Vec<i64> = (0..4).map(|i| parse_ascii_coord_to_nm(get(&format!("H0VX{i}")).unwrap()).unwrap()).collect();
+    let ox = r.outline.iter().map(|v| v.x_nm).min().unwrap();
+    let (hx0, hx1) = (*xs.iter().min().unwrap() - ox, *xs.iter().max().unwrap() - ox);
+    assert!((hx0 - 8 * mm).abs() <= 3 && (hx1 - 12 * mm).abs() <= 3, "hole x {hx0}..{hx1}");
 }
