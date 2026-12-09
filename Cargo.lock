@@ -3844,6 +3844,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ticad-interop"
+version = "0.2.0"
+dependencies = [
+ "ticad-geom",
+ "ticad-model",
+ "ticad-rules",
+ "ticad-sexpr",
+]
+
+[[package]]
 name = "ticad-mcp"
 version = "0.2.0"
 dependencies = [

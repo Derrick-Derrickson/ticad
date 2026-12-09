@@ -255,10 +255,11 @@ Files ticad reads and writes other than manufacturing outputs (those are in :doc
    :id: ARCH_IO_008
    :status: new
    :crates: ticad-interop
-   :satisfies: REQ_RTE_151, REQ_RTE_152, REQ_LIB_174, REQ_LIB_175
+   :satisfies: REQ_RTE_151, REQ_RTE_152, REQ_LIB_174, REQ_LIB_175, REQ_LIB_190, REQ_LIB_191
 
    **Responsibility.** Write the board for tools that are not manufacturers: SPECCTRA DSN for
-   external autorouters and SES back in, GenCAD, P-CAD ASCII and HyperLynx.
+   external autorouters and SES back in, GenCAD, P-CAD ASCII, HyperLynx and Altium ASCII PcbDoc
+   (keeping the Altium identities an imported board carries).
 
    **Interfaces.** ``trait Exporter { fn export(&Board, &Options) -> Files }`` shared with
    the output generators (:need:`ARCH_OUT_001`), so each is also an output-job step and a

@@ -1320,6 +1320,22 @@
 - Sources: https://www.altium.com/documentation/altium-designer/design-tools-interfacing; kicad:pcbnew/exporters/export_gencad.cpp
 - Was: SRV_LIB_125
 
+### Export to Altium Designer
+- ID: REQ_LIB_190
+- Statement: ticad shall export the board as an Altium Designer ASCII PcbDoc that Altium Designer 20 or later opens as a native board, with layer stack, board outline, components, pads, tracks, arcs, vias, polygons, net classes and design rules.
+- Detail: Altium Designer saves and opens boards as binary or ASCII PcbDoc; the ASCII form holds the same property records as text, one record per line. Altium Designer 20 has no KiCad board importer, so a native PcbDoc is the route back into Altium without the import wizard. KiCad: reads PcbDoc, does not write it.
+- Found in: KiCad no; Altium yes; OrCAD X unknown; Allegro X unknown
+- Sources: kicad:pcbnew/pcb_io/altium/altium_parser_pcb.h; kicad:pcbnew/pcb_io/altium/altium_pcb.cpp
+- Was: USR_037
+
+### Source tool identities kept through layout
+- ID: REQ_LIB_191
+- Statement: ticad shall keep the component and net identities of a board imported from Altium Designer through editing and saving, and write them back on Altium export, so that the exported board stays linked to its Altium schematic.
+- Detail: Altium links PCB components to schematic parts by unique ID and source fields (UNIQUEID, SOURCEUNIQUEID, SOURCEDESIGNATOR, SOURCEHIERARCHICALPATH, SOURCELIBREFERENCE and related); a board that keeps them updates from and back-annotates to its schematic without re-linking by designator.
+- Found in: KiCad no; Altium yes; OrCAD X unknown; Allegro X unknown
+- Sources: kicad:pcbnew/pcb_io/altium/altium_parser_pcb.cpp
+- Was: USR_037
+
 ### HyperLynx export
 - ID: REQ_LIB_175
 - Statement: ticad shall export HyperLynx files for signal-integrity analysis tools.

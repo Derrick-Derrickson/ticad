@@ -1746,7 +1746,8 @@ and the end-to-end scenario of the Gate section runs clean by GUI test, tl and M
 - Requirements: REQ_LIB_082
 - Architecture: ARCH_LIB_007
 - Depends on: T3.002
-- Files: crates/ticad-interop/src/lib_altium.rs (new), crates/ticad-interop/src/cfb.rs (new);
+- Files: crates/ticad-interop/src/lib_altium.rs (new), crates/ticad-interop/src/cfb.rs (exists from
+  T4.082, which ran early for the Altium round trip: reuse it and its primitive decoders);
   crates/ticad-interop/tests/req_lib_altium.rs (new)
 - Do: A read-only `Library` over Altium `.PcbLib` (a compound file with one stream per footprint)
   and `.IntLib` (an archive containing PcbLib files): pads with shapes and holes per layer, tracks,

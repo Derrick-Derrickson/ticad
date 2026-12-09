@@ -380,6 +380,8 @@ REQ_LIB_186,3,ARCH_PLACE_003,Design block layout application
 REQ_LIB_187,3,ARCH_PLACE_003,Design block creation from selection
 REQ_LIB_188,3,ARCH_PLACE_003,Design block link propagation
 REQ_LIB_189,3,ARCH_PLACE_003,Design block placement across layer stacks
+REQ_LIB_190,4,ARCH_IO_008,Export to Altium Designer
+REQ_LIB_191,4,ARCH_IO_008,Source tool identities kept through layout
 REQ_OUT_001,2,ARCH_OUT_002,Gerber layer output
 REQ_OUT_002,2,ARCH_OUT_002,Gerber X2 file and aperture attributes
 REQ_OUT_003,2,ARCH_OUT_002,Gerber X2 netlist attributes

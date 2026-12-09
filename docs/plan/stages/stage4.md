@@ -632,6 +632,29 @@ pass, and the end-to-end scenarios in the Gate section pass.
 - Review focus: No solver or check added; units parsed by the common numeric input (ARCH_UNIT_001);
   the export half of the requirement is the signal-integrity export task.
 
+#### T4.220 Altium ASCII PcbDoc writer: board, stack, nets, components and primitives [M]
+- Requirements: REQ_LIB_190
+- Architecture: ARCH_IO_008
+- Depends on: none
+- Files: crates/ticad-interop/src/export/mod.rs (exists, empty);
+  crates/ticad-interop/src/export/altium/mod.rs, writer.rs, records.rs (new);
+  crates/ticad-interop/tests/export_altium.rs (new)
+- Do: Write the board as an Altium ASCII PcbDoc, following the files Altium Designer 20 itself
+  writes (samples in corpus/import/altium/, `*.ascii.PcbDoc`): the record order, the property names
+  and their formats (units as Altium writes them, booleans, layer names, indices linking primitives
+  to nets and components). Records: board (outline, origin, layer stack with copper, dielectric,
+  mask, paste, silk and mechanical layers), nets, components (designator, footprint pattern,
+  position, rotation, side, locked), and the primitives: pads (shapes per layer, holes, slots,
+  plating, mask and paste expansion), vias (span, diameter, hole), tracks, arcs, fills and texts,
+  each owned by its component where it belongs to a footprint. A minimal `Exporter`-style adapter if
+  the DSN task (T4.017) has not merged; the merge keeps one. Command `export.altium FILE`.
+- Tests: req_lib_190_altium_ascii_export_counts (corpus boards: component, net, pad, via, track and
+  arc counts in the file equal the board's); altium_ascii_export_matches_altium_format (record
+  kinds, property names and value formats match Altium's own ASCII samples);
+  altium_export_is_deterministic.
+- Review focus: Units and coordinates exact (Altium's origin and y direction); every board object is
+  written or reported, never dropped silently; no Altium code or library used.
+
 ### Wave 2
 
 #### T4.037 IPC-2581 writer: revisions B and C, units and precision [M]
@@ -1289,26 +1312,32 @@ pass, and the end-to-end scenarios in the Gate section pass.
 - Review focus: Files on disk only: no download, no web API, no part lookup by identifier; untrusted
   JSON and archive handling.
 
-#### T4.082 Altium board file reader [M]
+#### T4.082 Altium board file reader, binary and ASCII [M]
 - Requirements: none (infrastructure)
 - Architecture: ARCH_IO_003
-- Depends on: T4.016
-- Files: crates/ticad-interop/src/cfb.rs (exists from stage 3);
-  crates/ticad-interop/src/lib_altium.rs (exists: shared primitive records made public);
-  crates/ticad-interop/src/import/altium/records.rs (new);
-  crates/ticad-interop/tests/altium_records.rs (new); corpus/import/altium/
-- Do: Read the Altium binary .PcbDoc container with the compound-file reader stage 3 wrote for
-  PcbLib files (`ticad-interop/src/cfb.rs`) and decode its streams into typed records, reusing the
-  stage 3 decoders for the primitives a library and a board share (pads, tracks, arcs, fills,
-  regions, texts) and adding the board-only streams: board and layer stack, classes, nets,
-  components, pads, vias, tracks, arcs, fills, regions, polygons, texts, dimensions, rules and 3D
-  body references. No mapping to a board yet.
-- Tests: altium_reader_decodes_all_streams_of_sample_boards (record counts per stream equal
-  reference figures); altium_reader_reports_unknown_record_types;
-  altium_reader_never_panics_on_truncated_file.
-- Review focus: Untrusted binary input: every length checked, bounded allocation; no proprietary
-  library linked.
-
+- Depends on: none
+- Files: crates/ticad-interop/src/cfb.rs (exists, empty: fill it);
+  crates/ticad-interop/src/import/altium/mod.rs, records.rs, binary.rs, ascii.rs (new);
+  crates/ticad-interop/tests/altium_records.rs (new); corpus/import/altium/ (exists: sample files
+  and PROVENANCE.md)
+- Do: A small Compound File Binary (OLE2) reader in `cfb.rs` (header, FAT, mini FAT, directory,
+  stream by path; every length and sector index checked). Decode an Altium .PcbDoc into typed
+  records: the property-text streams (`|KEY=VALUE|...` records: Board6, Classes6, Nets6,
+  Components6, Polygons6, Rules6, Dimensions6 and the like) and the binary primitive streams (Pads6,
+  Vias6, Tracks6, Arcs6, Fills6, Regions6, ShapeBasedRegions6, Texts6, ComponentBodies6). Also read
+  the ASCII PcbDoc form, which carries the same records as text, one record per line, into the same
+  typed records, so both forms decode identically. Keep every property of a record (including ones
+  ticad does not use) in an ordered key/value list on the record, so an exporter can write them
+  back. Altium units (1/10000 mil) are converted to nm exactly once, in one place. The decoders for
+  primitives are public so the stage 3 PcbLib reader (T3.102) reuses them. No mapping to a board
+  yet.
+- Tests: altium_reader_decodes_all_streams_of_sample_boards (record counts per stream equal reference
+  figures from KiCad's importer on the same files); altium_binary_and_ascii_forms_decode_alike (each
+  sample saved by Altium as ASCII gives the same records as its binary form);
+  altium_reader_reports_unknown_record_types; altium_reader_never_panics_on_truncated_file (every
+  prefix length of a sample).
+- Review focus: Untrusted binary input: every length checked, bounded allocation, no panics; no
+  proprietary library linked; unit conversion exact and in one place.
 #### T4.083 Allegro board file reader [M]
 - Requirements: none (infrastructure)
 - Architecture: ARCH_IO_003
@@ -1857,6 +1886,26 @@ pass, and the end-to-end scenarios in the Gate section pass.
   api_slow_subscriber_does_not_block_commits.
 - Review focus: Bounded queues per client; coalescing keeps the latest state correct.
 
+#### T4.221 Altium export: polygons, regions, rules, classes and identities [M]
+- Requirements: REQ_LIB_190, REQ_LIB_191
+- Architecture: ARCH_IO_008
+- Depends on: T4.220
+- Files: crates/ticad-interop/src/export/altium/pour.rs, rules.rs (new);
+  crates/ticad-interop/src/export/altium/writer.rs; crates/ticad-interop/tests/export_altium.rs
+- Do: Add zones as Altium polygons (outline, net, layer, pour settings, thermal reliefs) with their
+  current fill as poured regions, keep-out and rule areas, board cut-outs, net classes and design
+  rules (clearance, width, via style, plane connect, mask and paste expansion, with scopes written
+  as Altium query text), and the report of what could not be expressed. Write back the Altium
+  identities that an imported board carries (`altium:` footprint fields and board properties from
+  T4.151): a component keeps its UNIQUEID and SOURCE* properties; untranslated rule records are
+  written verbatim. A footprint or board without them gets fresh, stable unique IDs derived from its
+  ticad UUID.
+- Tests: req_lib_190_altium_export_polygons_rules_and_classes;
+  req_lib_191_altium_identities_written_back (a board with `altium:` fields exports them unchanged);
+  altium_export_without_identities_uses_stable_ids (two exports give the same IDs).
+- Review focus: A zone's pour settings survive (Altium repours it the same way); rule scopes are
+  valid Altium query syntax or reported; identities are never invented for an imported component.
+
 ### Wave 3
 
 #### T4.117 IPC-2581 BOM section [S]
@@ -2350,22 +2399,28 @@ pass, and the end-to-end scenarios in the Gate section pass.
   the profile.
 
 #### T4.151 Altium board importer [M]
-- Requirements: REQ_LIB_169, REQ_LIB_172
+- Requirements: REQ_LIB_169, REQ_LIB_172, REQ_LIB_191
 - Architecture: ARCH_IO_003
-- Depends on: T4.082
+- Depends on: T4.016, T4.082
 - Files: crates/ticad-interop/src/import/altium/build.rs (new);
   crates/ticad-interop/tests/import_altium.rs (new)
-- Do: Map the decoded Altium records to a board: layer stack and layer mapping, outline from the
-  board region, components to footprints with pads (padstack shapes per layer), tracks, arcs, vias
-  with spans, polygons and regions to zones and copper shapes, texts, dimensions, classes to net
-  classes, and rules translated where ticad has an equivalent (clearance, width, via style, plane
-  connect, mask and paste expansion); the rest goes to the report.
+- Do: An `Importer` for Altium .PcbDoc (binary and ASCII) that maps the decoded records to a board:
+  layer stack and layer mapping, outline from the board region, components to footprints with pads
+  (padstack shapes per layer), tracks, arcs, vias with spans, polygons and regions to zones and
+  copper shapes, texts, dimensions, classes to net classes, and rules translated where ticad has an
+  equivalent (clearance, width, via style, plane connect, mask and paste expansion); the rest goes to
+  the report. Keep the Altium identities: on each footprint, hidden fields named `altium:<KEY>` for
+  UNIQUEID and every SOURCE* property of the component record; at board level, the Altium layer
+  names, the board record's properties and the untranslated rule records verbatim, stored in the
+  board's properties under `altium:` keys so they survive save and load in the KiCad-format file.
+  An Altium board after "Update PCB" from a schematic (components placed off-board, no copper) is
+  the main use: it imports with every net and footprint.
 - Tests: req_lib_169_altium_board_import (sample boards: counts equal KiCad's import of the same
   files; integrity check passes; DRC connectivity shows no unexpected opens);
-  req_lib_172_altium_rules_and_net_classes_translated.
+  req_lib_172_altium_rules_and_net_classes_translated;
+  req_lib_191_altium_identities_stored_and_survive_save_and_load.
 - Review focus: Rule scopes that cannot be expressed are reported with their source text; units
-  exact; nothing dropped silently.
-
+  exact; nothing dropped silently; identity fields hidden from silkscreen and fabrication output.
 #### T4.152 Allegro board importer [M]
 - Requirements: REQ_LIB_169, REQ_LIB_172
 - Architecture: ARCH_IO_003
@@ -3495,6 +3550,22 @@ pass, and the end-to-end scenarios in the Gate section pass.
 - Review focus: the maximum is reported, never a percentile; the run waited for a quiet machine or
   is recorded as not measured, and touched no other process; first-switch time (scene already built)
   is reported separately.
+
+#### T4.222 Altium round trip [S]
+- Requirements: REQ_LIB_190, REQ_LIB_191
+- Architecture: ARCH_IO_003, ARCH_IO_008
+- Depends on: T4.151, T4.221
+- Files: crates/ticad-interop/tests/altium_round_trip.rs (new); docs/user/altium.md (new)
+- Do: Test the whole flow: import an Altium sample, edit it (move a part, route a net, add a via),
+  save and reopen in ticad's format, export ASCII PcbDoc, read that back with the T4.082 reader and
+  import it again. Write a short user guide for the flow: in Altium, Update PCB into an empty
+  PcbDoc; `import.board` in ticad; lay out; `export.altium`; open the file in Altium and check the
+  component links.
+- Tests: req_lib_190_altium_round_trip_keeps_geometry (counts, positions, nets and outline equal
+  after export and re-import, within one Altium unit); req_lib_191_altium_round_trip_keeps_identities
+  (every component's UNIQUEID and SOURCE* properties equal those of the original file).
+- Review focus: The comparison is exact, not a count check alone; the guide matches the commands as
+  built.
 
 ### Gate
 

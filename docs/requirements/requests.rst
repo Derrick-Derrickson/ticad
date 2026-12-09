@@ -175,3 +175,7 @@ Decisions on the project plan (Tom, 2026-11-12):
        saved in a while, all is kept and no work is lost, like the continuous saving of word
        processors.
      - :need:`REQ_UI_180`, :need:`REQ_UI_181`
+   * - USR_037
+     - (2026-12-09) Altium round trip: a schematic drawn in Altium Designer is laid out in
+       ticad and the board is exported back to Altium.
+     - :need:`REQ_LIB_169`, :need:`REQ_LIB_172`, :need:`REQ_LIB_190`, :need:`REQ_LIB_191`
