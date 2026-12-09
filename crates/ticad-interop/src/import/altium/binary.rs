@@ -103,6 +103,24 @@ fn decode_pascal_short_string(bytes: &[u8]) -> String {
     decode_latin1(&bytes[1..1 + len])
 }
 
+fn encode_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0F) as usize] as char);
+    }
+    out
+}
+
+fn binary_primitive_properties(record_type: &str, layer: &str, raw: &[u8]) -> PropertyList {
+    vec![
+        ("RECORD".to_owned(), record_type.to_owned()),
+        ("LAYER".to_owned(), layer.to_owned()),
+        ("RAW_BINARY_RECORD".to_owned(), encode_hex(raw)),
+    ]
+}
+
 /// Decode the 13-byte common primitive header.
 pub fn decode_common(data: &[u8], stream: &str) -> Result<(PrimitiveCommon, usize), AltiumError> {
     let mut r = Reader::new(stream, data);
@@ -140,6 +158,7 @@ pub fn decode_arc(data: &[u8]) -> Result<AltiumArc, AltiumError> {
     } else {
         0
     };
+    let properties = binary_primitive_properties("Arc", &common.layer, data);
     Ok(AltiumArc {
         common,
         center_x_nm,
@@ -149,7 +168,7 @@ pub fn decode_arc(data: &[u8]) -> Result<AltiumArc, AltiumError> {
         end_angle_deg,
         width_nm,
         subpoly_index,
-        properties: Vec::new(),
+        properties,
     })
 }
 
@@ -167,6 +186,7 @@ pub fn decode_track(data: &[u8]) -> Result<AltiumTrack, AltiumError> {
     } else {
         0
     };
+    let properties = binary_primitive_properties("Track", &common.layer, data);
     Ok(AltiumTrack {
         common,
         x1_nm,
@@ -175,7 +195,7 @@ pub fn decode_track(data: &[u8]) -> Result<AltiumTrack, AltiumError> {
         y2_nm,
         width_nm,
         subpoly_index,
-        properties: Vec::new(),
+        properties,
     })
 }
 
@@ -188,6 +208,7 @@ pub fn decode_fill(data: &[u8]) -> Result<AltiumFill, AltiumError> {
     let x2_nm = altium_units_to_nm(r.read_i32()? as i64);
     let y2_nm = altium_units_to_nm(r.read_i32()? as i64);
     let rotation_deg = r.read_f64()?;
+    let properties = binary_primitive_properties("Fill", &common.layer, data);
     Ok(AltiumFill {
         common,
         x1_nm,
@@ -195,7 +216,7 @@ pub fn decode_fill(data: &[u8]) -> Result<AltiumFill, AltiumError> {
         x2_nm,
         y2_nm,
         rotation_deg,
-        properties: Vec::new(),
+        properties,
     })
 }
 
@@ -209,6 +230,7 @@ pub fn decode_via(data: &[u8]) -> Result<AltiumVia, AltiumError> {
     let hole_size_nm = altium_units_to_nm(r.read_i32()? as i64);
     let start_layer_id = r.read_u8()?;
     let end_layer_id = r.read_u8()?;
+    let properties = binary_primitive_properties("Via", &common.layer, data);
     Ok(AltiumVia {
         common,
         x_nm,
@@ -217,7 +239,7 @@ pub fn decode_via(data: &[u8]) -> Result<AltiumVia, AltiumError> {
         hole_size_nm,
         start_layer: layer_id_to_name(start_layer_id).to_owned(),
         end_layer: layer_id_to_name(end_layer_id).to_owned(),
-        properties: Vec::new(),
+        properties,
     })
 }
 
@@ -257,6 +279,7 @@ pub fn decode_pad_record(data: &[u8]) -> Result<(AltiumPad, usize), AltiumError>
     let rotation_deg = br.read_f64()?;
     let plated = br.read_u8()? != 0;
 
+    let properties = binary_primitive_properties("Pad", &common.layer, &data[..r.pos]);
     Ok((
         AltiumPad {
             common,
@@ -275,7 +298,7 @@ pub fn decode_pad_record(data: &[u8]) -> Result<(AltiumPad, usize), AltiumError>
             shape_bot,
             rotation_deg,
             plated,
-            properties: Vec::new(),
+            properties,
         },
         r.pos,
     ))
@@ -321,6 +344,7 @@ pub fn decode_text_record(
         }
     }
 
+    let properties = binary_primitive_properties("Text", &common.layer, &data[..r.pos]);
     Ok((
         AltiumText {
             common,
@@ -331,7 +355,7 @@ pub fn decode_text_record(
             rotation_deg,
             is_mirrored,
             text,
-            properties: Vec::new(),
+            properties,
         },
         r.pos,
     ))
@@ -554,6 +578,7 @@ fn decode_typed_stream<T>(
     let data = cfb.read_stream(&data_path)?;
     let mut r = Reader::new(storage, &data);
     let mut out = Vec::new();
+    let mut stream_unknown = 0usize;
     while r.remaining() > 0 {
         let rtype = r.read_u8()?;
         let len = r.read_u32()? as usize;
@@ -563,18 +588,18 @@ fn decode_typed_stream<T>(
                 source: storage.to_owned(),
                 record_type: format!("0x{rtype:02x}"),
             });
+            stream_unknown += 1;
             continue;
         }
         out.push(decode_fn(body)?);
     }
     if let Some(expected) = read_header_count(cfb, storage)?
-        && expected != out.len()
-        && unknown_records.is_empty()
+        && expected != out.len() + stream_unknown
     {
         return Err(AltiumError::RecordCountMismatch {
             stream: storage.to_owned(),
             header: expected,
-            decoded: out.len(),
+            decoded: out.len() + stream_unknown,
         });
     }
     Ok(out)

@@ -10,29 +10,92 @@ use super::records::{
     PropertyList, PropertyRecordKind, RegionVertex, UnknownRecord,
 };
 
-fn parse_common(props: &PropertyList) -> PrimitiveCommon {
+fn parse_flags(props: &PropertyList) -> u16 {
+    let mut flags: u16 = 0;
+    if get_prop(props, "SELECTION").is_some_and(|s| s.eq_ignore_ascii_case("TRUE")) {
+        flags |= 0x0001;
+    }
+    if get_prop(props, "POLYGONOUTLINE").is_some_and(|s| s.eq_ignore_ascii_case("TRUE")) {
+        flags |= 0x0002;
+    }
+    if get_prop(props, "LOCKED").is_none_or(|s| !s.eq_ignore_ascii_case("TRUE")) {
+        flags |= 0x0004;
+    }
+    if get_prop(props, "USERROUTED").is_none_or(|s| s.eq_ignore_ascii_case("TRUE")) {
+        flags |= 0x0008;
+    }
+    if get_prop(props, "TEARDROP").is_some_and(|s| s.eq_ignore_ascii_case("TRUE")) {
+        flags |= 0x0010;
+    }
+    if get_prop(props, "TENTINGTOP").is_some_and(|s| s.eq_ignore_ascii_case("TRUE")) {
+        flags |= 0x0020;
+    }
+    if get_prop(props, "TENTINGBOTTOM").is_some_and(|s| s.eq_ignore_ascii_case("TRUE")) {
+        flags |= 0x0040;
+    }
+    let is_region = get_prop(props, "RECORD")
+        .is_some_and(|r| r.eq_ignore_ascii_case("Region") || r.eq_ignore_ascii_case("ComponentBody"));
     let layer = get_prop(props, "V7_LAYER")
         .or_else(|| get_prop(props, "LAYER"))
-        .unwrap_or("UNKNOWN")
-        .to_owned();
-    let net_index = get_prop(props, "NET").and_then(|s| s.parse::<i16>().ok());
-    let polygon_index = get_prop(props, "POLYGON").and_then(|s| s.parse::<i16>().ok());
-    let component_index = get_prop(props, "COMPONENT").and_then(|s| s.parse::<i16>().ok());
+        .unwrap_or("UNKNOWN");
+    if !is_region
+        && !layer.eq_ignore_ascii_case("KEEPOUT")
+        && get_prop(props, "KEEPOUT").is_some_and(|s| s.eq_ignore_ascii_case("TRUE"))
+    {
+        flags |= 0x0200;
+    }
+    flags
+}
+
+fn canonical_ascii_layer(raw: &str) -> String {
+    if let Some(rest) = raw.strip_prefix("PLANE")
+        && let Ok(n) = rest.parse::<u8>()
+        && (1..=16).contains(&n)
+    {
+        return format!("INTERNALPLANE{n}");
+    }
+    raw.to_owned()
+}
+
+fn parse_common(props: &PropertyList) -> PrimitiveCommon {
+    let raw_layer = get_prop(props, "V7_LAYER")
+        .or_else(|| get_prop(props, "LAYER"))
+        .unwrap_or("UNKNOWN");
+    let layer = canonical_ascii_layer(raw_layer);
+    let net_index = get_prop(props, "NET")
+        .and_then(|s| s.parse::<i16>().ok())
+        .filter(|&v| v >= 0);
+    let polygon_index = get_prop(props, "POLYGON")
+        .and_then(|s| s.parse::<i16>().ok())
+        .filter(|&v| v >= 0);
+    let component_index = get_prop(props, "COMPONENT")
+        .and_then(|s| s.parse::<i16>().ok())
+        .filter(|&v| v >= 0);
 
     PrimitiveCommon {
         layer,
-        flags: 0,
+        flags: parse_flags(props),
         net_index,
         polygon_index,
         component_index,
     }
 }
 
-fn coord(props: &PropertyList, key: &str) -> Result<i64, AltiumError> {
+fn required_coord(props: &PropertyList, key: &str) -> Result<i64, AltiumError> {
+    let val = get_prop(props, key)
+        .ok_or_else(|| AltiumError::InvalidField(format!("missing coordinate key: {key}")))?;
+    parse_ascii_coord_to_nm(val)
+}
+
+fn opt_coord(props: &PropertyList, key: &str) -> Result<Option<i64>, AltiumError> {
     match get_prop(props, key) {
-        Some(v) => parse_ascii_coord_to_nm(v),
-        None => Ok(0),
+        Some(v) => Ok(Some(parse_ascii_coord_to_nm(v)?)),
+        None => Ok(None),
     }
+}
+
+fn coord_or_zero(props: &PropertyList, key: &str) -> Result<i64, AltiumError> {
+    Ok(opt_coord(props, key)?.unwrap_or(0))
 }
 
 fn angle(props: &PropertyList, key: &str) -> f64 {
@@ -41,24 +104,39 @@ fn angle(props: &PropertyList, key: &str) -> f64 {
         .unwrap_or(0.0)
 }
 
-fn pad_shape_code(s: Option<&str>) -> u8 {
-    match s.map(str::trim).unwrap_or("") {
-        "ROUND" | "Round" => 1,
-        "RECTANGULAR" | "Rectangular" => 2,
-        "OCTAGONAL" | "Octagonal" => 3,
-        "ROUNDEDRECTANGLE" | "RoundedRectangle" => 9,
+fn pad_shape_code(s: &str) -> u8 {
+    match s.trim().to_ascii_uppercase().as_str() {
+        "ROUND" => 1,
+        "RECTANGLE" | "RECTANGULAR" => 2,
+        "OCTAGON" | "OCTAGONAL" => 3,
+        "ROUNDEDRECTANGLE" | "ROUNDED RECTANGLE" => 9,
         _ => 1,
     }
 }
 
 fn decode_ascii_outline(props: &PropertyList) -> Result<Vec<RegionVertex>, AltiumError> {
-    let count = get_prop(props, "MAINCONTOURVERTEXCOUNT")
-        .and_then(|s| s.parse::<usize>().ok())
-        .unwrap_or(0);
+    let Some(count_str) = get_prop(props, "MAINCONTOURVERTEXCOUNT") else {
+        return Ok(Vec::new());
+    };
+    let count: usize = count_str.trim().parse().map_err(|_| {
+        AltiumError::InvalidField(format!("invalid MAINCONTOURVERTEXCOUNT: {count_str}"))
+    })?;
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    let (x_prefix, y_prefix) = if get_prop(props, "VX0").is_some() {
+        ("VX", "VY")
+    } else if get_prop(props, "MVX0").is_some() {
+        ("MVX", "MVY")
+    } else {
+        return Err(AltiumError::InvalidField(
+            "MAINCONTOURVERTEXCOUNT > 0 but neither VX0 nor MVX0 is present".to_owned(),
+        ));
+    };
     let mut outline = Vec::with_capacity(count);
     for i in 0..count {
-        let vx = coord(props, &format!("VX{i}"))?;
-        let vy = coord(props, &format!("VY{i}"))?;
+        let vx = required_coord(props, &format!("{x_prefix}{i}"))?;
+        let vy = required_coord(props, &format!("{y_prefix}{i}"))?;
         outline.push(RegionVertex { x_nm: vx, y_nm: vy });
     }
     Ok(outline)
@@ -140,12 +218,12 @@ pub fn decode_pcbdoc_ascii(data: &[u8]) -> Result<AltiumBoardDoc, AltiumError> {
             }),
             "Arc" => doc.arcs.push(AltiumArc {
                 common: parse_common(&props),
-                center_x_nm: coord(&props, "LOCATION.X")?,
-                center_y_nm: coord(&props, "LOCATION.Y")?,
-                radius_nm: coord(&props, "RADIUS")?,
+                center_x_nm: required_coord(&props, "LOCATION.X")?,
+                center_y_nm: required_coord(&props, "LOCATION.Y")?,
+                radius_nm: required_coord(&props, "RADIUS")?,
                 start_angle_deg: angle(&props, "STARTANGLE"),
                 end_angle_deg: angle(&props, "ENDANGLE"),
-                width_nm: coord(&props, "WIDTH")?,
+                width_nm: required_coord(&props, "WIDTH")?,
                 subpoly_index: get_prop(&props, "SUBPOLYINDEX")
                     .and_then(|s| s.parse().ok())
                     .unwrap_or(0),
@@ -153,11 +231,11 @@ pub fn decode_pcbdoc_ascii(data: &[u8]) -> Result<AltiumBoardDoc, AltiumError> {
             }),
             "Track" => doc.tracks.push(AltiumTrack {
                 common: parse_common(&props),
-                x1_nm: coord(&props, "X1")?,
-                y1_nm: coord(&props, "Y1")?,
-                x2_nm: coord(&props, "X2")?,
-                y2_nm: coord(&props, "Y2")?,
-                width_nm: coord(&props, "WIDTH")?,
+                x1_nm: required_coord(&props, "X1")?,
+                y1_nm: required_coord(&props, "Y1")?,
+                x2_nm: required_coord(&props, "X2")?,
+                y2_nm: required_coord(&props, "Y2")?,
+                width_nm: required_coord(&props, "WIDTH")?,
                 subpoly_index: get_prop(&props, "SUBPOLYINDEX")
                     .and_then(|s| s.parse().ok())
                     .unwrap_or(0),
@@ -165,49 +243,64 @@ pub fn decode_pcbdoc_ascii(data: &[u8]) -> Result<AltiumBoardDoc, AltiumError> {
             }),
             "Fill" => doc.fills.push(AltiumFill {
                 common: parse_common(&props),
-                x1_nm: coord(&props, "X1")?,
-                y1_nm: coord(&props, "Y1")?,
-                x2_nm: coord(&props, "X2")?,
-                y2_nm: coord(&props, "Y2")?,
+                x1_nm: required_coord(&props, "X1")?,
+                y1_nm: required_coord(&props, "Y1")?,
+                x2_nm: required_coord(&props, "X2")?,
+                y2_nm: required_coord(&props, "Y2")?,
                 rotation_deg: angle(&props, "ROTATION"),
                 properties: props,
             }),
             "Via" => doc.vias.push(AltiumVia {
                 common: parse_common(&props),
-                x_nm: coord(&props, "X")?,
-                y_nm: coord(&props, "Y")?,
-                diameter_nm: coord(&props, "DIAMETER")?,
-                hole_size_nm: coord(&props, "HOLESIZE")?,
+                x_nm: required_coord(&props, "X")?,
+                y_nm: required_coord(&props, "Y")?,
+                diameter_nm: required_coord(&props, "DIAMETER")?,
+                hole_size_nm: required_coord(&props, "HOLESIZE")?,
                 start_layer: get_prop(&props, "STARTLAYER").unwrap_or("TOP").to_owned(),
                 end_layer: get_prop(&props, "ENDLAYER").unwrap_or("BOTTOM").to_owned(),
                 properties: props,
             }),
-            "Pad" => doc.pads.push(AltiumPad {
-                common: parse_common(&props),
-                name: get_prop(&props, "NAME").unwrap_or("").to_owned(),
-                x_nm: coord(&props, "X")?,
-                y_nm: coord(&props, "Y")?,
-                x_size_top_nm: coord(&props, "XSIZE")?,
-                y_size_top_nm: coord(&props, "YSIZE")?,
-                x_size_mid_nm: coord(&props, "XMIDSIZE")?,
-                y_size_mid_nm: coord(&props, "YMIDSIZE")?,
-                x_size_bot_nm: coord(&props, "XBOTSIZE")?,
-                y_size_bot_nm: coord(&props, "YBOTSIZE")?,
-                hole_size_nm: coord(&props, "HOLESIZE")?,
-                shape_top: pad_shape_code(get_prop(&props, "SHAPE")),
-                shape_mid: pad_shape_code(get_prop(&props, "MIDSHAPE")),
-                shape_bot: pad_shape_code(get_prop(&props, "BOTSHAPE")),
-                rotation_deg: angle(&props, "ROTATION"),
-                plated: get_prop(&props, "PLATED")
-                    .is_none_or(|s| s.eq_ignore_ascii_case("TRUE")),
-                properties: props,
-            }),
+            "Pad" => {
+                let x_size_top_nm = required_coord(&props, "XSIZE")?;
+                let y_size_top_nm = required_coord(&props, "YSIZE")?;
+                let x_size_mid_nm = opt_coord(&props, "XMIDSIZE")?.unwrap_or(x_size_top_nm);
+                let y_size_mid_nm = opt_coord(&props, "YMIDSIZE")?.unwrap_or(y_size_top_nm);
+                let x_size_bot_nm = opt_coord(&props, "XBOTSIZE")?.unwrap_or(x_size_top_nm);
+                let y_size_bot_nm = opt_coord(&props, "YBOTSIZE")?.unwrap_or(y_size_top_nm);
+                let shape_top = get_prop(&props, "SHAPE").map(pad_shape_code).unwrap_or(1);
+                let shape_mid = get_prop(&props, "MIDSHAPE")
+                    .map(pad_shape_code)
+                    .unwrap_or(shape_top);
+                let shape_bot = get_prop(&props, "BOTSHAPE")
+                    .map(pad_shape_code)
+                    .unwrap_or(shape_top);
+                doc.pads.push(AltiumPad {
+                    common: parse_common(&props),
+                    name: get_prop(&props, "NAME").unwrap_or("").to_owned(),
+                    x_nm: required_coord(&props, "X")?,
+                    y_nm: required_coord(&props, "Y")?,
+                    x_size_top_nm,
+                    y_size_top_nm,
+                    x_size_mid_nm,
+                    y_size_mid_nm,
+                    x_size_bot_nm,
+                    y_size_bot_nm,
+                    hole_size_nm: required_coord(&props, "HOLESIZE")?,
+                    shape_top,
+                    shape_mid,
+                    shape_bot,
+                    rotation_deg: angle(&props, "ROTATION"),
+                    plated: get_prop(&props, "PLATED")
+                        .is_none_or(|s| s.eq_ignore_ascii_case("TRUE")),
+                    properties: props,
+                });
+            }
             "Text" => doc.texts.push(AltiumText {
                 common: parse_common(&props),
-                x_nm: coord(&props, "X")?,
-                y_nm: coord(&props, "Y")?,
-                height_nm: coord(&props, "HEIGHT")?,
-                stroke_width_nm: coord(&props, "WIDTH")?,
+                x_nm: required_coord(&props, "X")?,
+                y_nm: required_coord(&props, "Y")?,
+                height_nm: required_coord(&props, "HEIGHT")?,
+                stroke_width_nm: coord_or_zero(&props, "WIDTH")?,
                 rotation_deg: angle(&props, "ROTATION"),
                 is_mirrored: get_prop(&props, "MIRROR")
                     .is_some_and(|s| s.eq_ignore_ascii_case("TRUE")),
@@ -238,8 +331,8 @@ pub fn decode_pcbdoc_ascii(data: &[u8]) -> Result<AltiumBoardDoc, AltiumError> {
                 doc.component_bodies.push(AltiumComponentBody {
                     common: parse_common(&props),
                     name: get_prop(&props, "NAME").unwrap_or("").to_owned(),
-                    standoff_height_nm: coord(&props, "STANDOFFHEIGHT")?,
-                    overall_height_nm: coord(&props, "OVERALLHEIGHT")?,
+                    standoff_height_nm: coord_or_zero(&props, "STANDOFFHEIGHT")?,
+                    overall_height_nm: coord_or_zero(&props, "OVERALLHEIGHT")?,
                     outline,
                     properties: props,
                 });
@@ -258,4 +351,33 @@ pub fn decode_pcbdoc_ascii(data: &[u8]) -> Result<AltiumBoardDoc, AltiumError> {
     }
 
     Ok(doc)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ascii_region_decodes_mvx_and_errors_on_missing_vertex() {
+        let ok = b"|RECORD=Region|LAYER=TOP|MAINCONTOURVERTEXCOUNT=2|MVX0=10000|MVY0=20000|MVX1=30000|MVY1=40000|\n";
+        let doc = decode_pcbdoc_ascii(ok).unwrap();
+        assert_eq!(doc.regions.len(), 1);
+        assert_eq!(doc.regions[0].outline.len(), 2);
+        assert_eq!(doc.regions[0].outline[0], RegionVertex { x_nm: 25_400, y_nm: 50_800 });
+
+        let missing = b"|RECORD=Region|LAYER=TOP|MAINCONTOURVERTEXCOUNT=2|MVX0=10000|MVY0=20000|\n";
+        assert!(decode_pcbdoc_ascii(missing).is_err());
+    }
+
+    #[test]
+    fn ascii_pad_shape_rectangle_and_mid_bot_fallback() {
+        let pad = b"|RECORD=Pad|LAYER=TOP|X=0mil|Y=0mil|XSIZE=10mil|YSIZE=20mil|HOLESIZE=0mil|SHAPE=RECTANGLE|\n";
+        let doc = decode_pcbdoc_ascii(pad).unwrap();
+        assert_eq!(doc.pads.len(), 1);
+        assert_eq!(doc.pads[0].shape_top, 2);
+        assert_eq!(doc.pads[0].shape_mid, 2);
+        assert_eq!(doc.pads[0].shape_bot, 2);
+        assert_eq!(doc.pads[0].x_size_mid_nm, doc.pads[0].x_size_top_nm);
+        assert_eq!(doc.pads[0].y_size_bot_nm, doc.pads[0].y_size_top_nm);
+    }
 }

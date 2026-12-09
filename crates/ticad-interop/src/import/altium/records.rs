@@ -37,42 +37,103 @@ pub fn altium_f64_to_nm(units: f64) -> i64 {
     if !units.is_finite() {
         return 0;
     }
-    (units * 2.54).round() as i64
+    (units * 127.0 / 50.0).round() as i64
+}
+
+/// Parse a decimal string `s` and scale by `10^scale_digits` into a rounded `i128`
+/// (round half away from zero).
+fn parse_decimal_scaled(s: &str, scale_digits: u32) -> Result<i128, AltiumError> {
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        return Err(AltiumError::InvalidField(format!("empty coordinate: {s}")));
+    }
+    let (neg, rest) = if let Some(r) = trimmed.strip_prefix('-') {
+        (true, r)
+    } else if let Some(r) = trimmed.strip_prefix('+') {
+        (false, r)
+    } else {
+        (false, trimmed)
+    };
+    let (int_str, frac_str) = match rest.split_once('.') {
+        Some((i, f)) => (i, f),
+        None => (rest, ""),
+    };
+    if (int_str.is_empty() && frac_str.is_empty())
+        || !int_str.bytes().all(|b| b.is_ascii_digit())
+        || !frac_str.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Err(AltiumError::InvalidField(format!("invalid coordinate: {s}")));
+    }
+
+    let mut mag: i128 = 0;
+    for b in int_str.bytes() {
+        mag = mag
+            .checked_mul(10)
+            .and_then(|v| v.checked_add((b - b'0') as i128))
+            .ok_or_else(|| AltiumError::InvalidField(format!("coordinate overflow: {s}")))?;
+    }
+
+    let frac_bytes = frac_str.as_bytes();
+    for idx in 0..scale_digits as usize {
+        let digit = frac_bytes.get(idx).copied().unwrap_or(b'0') - b'0';
+        mag = mag
+            .checked_mul(10)
+            .and_then(|v| v.checked_add(digit as i128))
+            .ok_or_else(|| AltiumError::InvalidField(format!("coordinate overflow: {s}")))?;
+    }
+    if let Some(&next_digit) = frac_bytes.get(scale_digits as usize)
+        && next_digit >= b'5'
+    {
+        mag = mag
+            .checked_add(1)
+            .ok_or_else(|| AltiumError::InvalidField(format!("coordinate overflow: {s}")))?;
+    }
+
+    Ok(if neg { -mag } else { mag })
+}
+
+/// Convert fractional Altium internal units (`scaled_units / 10^scale_digits`) to nanometres.
+fn scaled_altium_units_to_nm(scaled_units: i128, scale_digits: u32) -> i64 {
+    if scale_digits == 0 {
+        return altium_units_to_nm(scaled_units.clamp(i64::MIN as i128, i64::MAX as i128) as i64);
+    }
+    let denom = 50i128.saturating_mul(10i128.pow(scale_digits));
+    let half = denom / 2;
+    let num = scaled_units.saturating_mul(127);
+    let rounded = if num >= 0 {
+        num.saturating_add(half) / denom
+    } else {
+        num.saturating_sub(half) / denom
+    };
+    rounded.clamp(i64::MIN as i128, i64::MAX as i128) as i64
 }
 
 /// Parse an Altium ASCII coordinate string (e.g. `"3708.9764mil"`, `"2.54mm"`, `"100"`)
-/// into nanometres.
+/// into nanometres using exact integer conversion.
 pub fn parse_ascii_coord_to_nm(s: &str) -> Result<i64, AltiumError> {
     let trimmed = s.trim();
     if let Some(rest) = trimmed.strip_suffix("mil") {
-        let mils: f64 = rest
-            .trim()
-            .parse()
-            .map_err(|_| AltiumError::InvalidField(format!("invalid mil value: {trimmed}")))?;
-        return Ok(altium_f64_to_nm(mils * 10_000.0));
+        let units = parse_decimal_scaled(rest, 4)?;
+        return Ok(altium_units_to_nm(
+            units.clamp(i64::MIN as i128, i64::MAX as i128) as i64,
+        ));
     }
     if let Some(rest) = trimmed.strip_suffix("mm") {
-        let mm: f64 = rest
-            .trim()
-            .parse()
-            .map_err(|_| AltiumError::InvalidField(format!("invalid mm value: {trimmed}")))?;
-        return Ok(if mm.is_finite() {
-            (mm * 1_000_000.0).round() as i64
-        } else {
-            0
-        });
+        let nm = parse_decimal_scaled(rest, 6)?;
+        return Ok(nm.clamp(i64::MIN as i128, i64::MAX as i128) as i64);
     }
     if let Some(rest) = trimmed.strip_suffix("in") {
-        let inches: f64 = rest
-            .trim()
-            .parse()
-            .map_err(|_| AltiumError::InvalidField(format!("invalid inch value: {trimmed}")))?;
-        return Ok(altium_f64_to_nm(inches * 10_000_000.0));
+        let units = parse_decimal_scaled(rest, 7)?;
+        return Ok(altium_units_to_nm(
+            units.clamp(i64::MIN as i128, i64::MAX as i128) as i64,
+        ));
     }
-    let units: f64 = trimmed
-        .parse()
-        .map_err(|_| AltiumError::InvalidField(format!("invalid coordinate: {trimmed}")))?;
-    Ok(altium_f64_to_nm(units))
+    let frac_len = trimmed
+        .split_once('.')
+        .map(|(_, f)| f.trim_end_matches('0').len().min(9) as u32)
+        .unwrap_or(0);
+    let scaled_units = parse_decimal_scaled(trimmed, frac_len)?;
+    Ok(scaled_altium_units_to_nm(scaled_units, frac_len))
 }
 
 /// Parse an `|KEY=VALUE|...` property string into an ordered [`PropertyList`].
@@ -450,5 +511,27 @@ impl AltiumBoardDoc {
             component_bodies: Vec::new(),
             unknown_records: Vec::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exact_unit_conversion_matches_integer_path() {
+        assert_eq!(altium_units_to_nm(10_000), 25_400);
+        assert_eq!(altium_units_to_nm(-10_000), -25_400);
+        assert_eq!(parse_ascii_coord_to_nm("1mil").unwrap(), 25_400);
+        assert_eq!(parse_ascii_coord_to_nm("-1.0000mil").unwrap(), -25_400);
+        assert_eq!(parse_ascii_coord_to_nm("2.54mm").unwrap(), 2_540_000);
+        assert_eq!(parse_ascii_coord_to_nm("0.1in").unwrap(), 2_540_000);
+        assert_eq!(parse_ascii_coord_to_nm("69592802.000000").unwrap(), altium_units_to_nm(69_592_802));
+        // Fractional raw units
+        assert_eq!(parse_ascii_coord_to_nm("10.5").unwrap(), 27); // 10.5 * 127/50 = 26.67 -> 27
+        // Values where f64 * 2.54 previously differed from exact 127/50
+        assert_eq!(parse_ascii_coord_to_nm("0.0025mil").unwrap(), altium_units_to_nm(25)); // 25 * 2.54 = 63.5 -> 64
+        assert!(parse_ascii_coord_to_nm("").is_err());
+        assert!(parse_ascii_coord_to_nm("abc").is_err());
     }
 }
