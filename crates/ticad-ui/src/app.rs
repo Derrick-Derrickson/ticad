@@ -94,6 +94,7 @@ pub struct ShellState {
     pub(crate) clearance_settings: crate::overlays::ClearanceSettingsHandle,
     pub fitted: bool,
     pub scrollbars: bool,
+    pub rulers: bool,
     pub filter: LayerFilter,
     pub tokens: TokenModel,
     pub ui_tokens: Tokens,
@@ -101,7 +102,7 @@ pub struct ShellState {
     theme_resolver: ThemeResolver,
     theme_dirty: bool,
     language_handle: Option<LanguageHandle>,
-    prefs_handle: Option<PrefsHandle>,
+    pub(crate) prefs_handle: Option<PrefsHandle>,
     pub(crate) keymap_handle: Option<KeymapHandle>,
     pub(crate) units_handle: Option<UnitsHandle>,
     last_units: ticad_model::numeric::LengthUnit,
@@ -295,6 +296,7 @@ impl ShellState {
             clearance_settings,
             fitted: false,
             scrollbars: view_handle.as_ref().is_some_and(ViewHandle::scrollbars),
+            rulers: view_handle.as_ref().is_some_and(ViewHandle::rulers),
             filter: LayerFilter::Default,
             tokens: TokenModel::default(),
             ui_tokens,
@@ -657,6 +659,11 @@ impl ShellState {
         }
     }
 
+    /// Shared preferences handle attached to this shell, if any.
+    pub fn prefs_handle(&self) -> Option<&PrefsHandle> {
+        self.prefs_handle.as_ref()
+    }
+
     /// Push local `editor.view` changes to the shared [`ViewHandle`] and update status zoom.
     pub(crate) fn push_view_to_handle(&mut self) {
         if let Some(vh) = &self.view_handle {
@@ -679,11 +686,13 @@ impl ShellState {
         };
         let rev = vh.rev();
         let scrollbars = vh.scrollbars();
+        let rulers = vh.rulers();
         let sheet = vh.sheet();
         if rev != self.last_view_rev {
             self.editor.view = vh.state();
             self.last_view_rev = rev;
             self.scrollbars = scrollbars;
+            self.rulers = rulers;
             self.editor.set_sheet_visible(sheet);
             self.status.zoom_pct = Some(zoom_percent(&self.editor.view));
             if let Some(bc) = vh.take_board_cursor() {
@@ -697,6 +706,10 @@ impl ShellState {
             let mut changed = false;
             if scrollbars != self.scrollbars {
                 self.scrollbars = scrollbars;
+                changed = true;
+            }
+            if rulers != self.rulers {
+                self.rulers = rulers;
                 changed = true;
             }
             if sheet != self.editor.sheet_visible() {

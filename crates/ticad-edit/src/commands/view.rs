@@ -399,6 +399,51 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
+    // view.rulers
+    let mut rulers_cmd = CommandSpec::new("view.rulers", "Toggle canvas rulers");
+    rulers_cmd.description =
+        "Show or hide the graduated rulers along the top and leading canvas edges.".into();
+    rulers_cmd.keywords = vec![
+        "rulers".into(),
+        "ruler".into(),
+        "scale".into(),
+        "ticks".into(),
+        "canvas".into(),
+        "view".into(),
+    ];
+    rulers_cmd.menu = Some("View/Rulers".into());
+    rulers_cmd.example = Some("view.rulers on".into());
+    rulers_cmd.read_only = true;
+    rulers_cmd.params = vec![
+        ParamSpec::optional_keep("state", ParamType::Text)
+            .doc("Rulers state: on or off (omit to toggle)."),
+    ];
+
+    let v_rulers = r.view();
+    r.register(
+        rulers_cmd,
+        Box::new(move |_: &mut Engine, p| {
+            let arg = p.str("state").map(str::trim).filter(|s| !s.is_empty());
+            let on = match arg {
+                Some(s) if s.eq_ignore_ascii_case("on") => v_rulers.set_rulers(true),
+                Some(s) if s.eq_ignore_ascii_case("off") => v_rulers.set_rulers(false),
+                Some(other) => {
+                    return Reply::error(format!(
+                        "view.rulers: state must be on or off, got '{other}'"
+                    ));
+                }
+                None => v_rulers.toggle_rulers(),
+            };
+            let msg = if on {
+                "view rulers on"
+            } else {
+                "view rulers off"
+            };
+            v_rulers.set_status_message(msg);
+            Reply::text(msg)
+        }),
+    )?;
+
     // view.sheet
     let mut sheet_cmd = CommandSpec::new("view.sheet", "Toggle drawing sheet");
     sheet_cmd.description =

@@ -493,6 +493,7 @@ fn commands_query_make_no_commit() {
         ),
         ("view.flip", Params::new()),
         ("view.scrollbars", Params::new().text("state", "on")),
+        ("view.rulers", Params::new().text("state", "on")),
         ("view.sheet", Params::new().text("state", "on")),
         ("view.goto", Params::new().text("target", "0,0")),
         ("view.preset", Params::new().text("name", "copper")),

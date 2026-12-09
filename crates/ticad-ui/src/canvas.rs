@@ -387,6 +387,38 @@ pub(crate) fn canvas_ui(
         .osd
         .draw(ui.painter(), rect, ui.ctx(), &state.ui_tokens);
 
+    if state.rulers {
+        let origins = state
+            .snapshot
+            .as_ref()
+            .map(|s| s.board.origins)
+            .unwrap_or_default();
+        let readout_origin = state
+            .prefs_handle
+            .as_ref()
+            .map(ticad_edit::origin::readout_origin)
+            .unwrap_or_default();
+        let y_axis = state
+            .prefs_handle
+            .as_ref()
+            .map(ticad_edit::origin::y_axis_direction)
+            .unwrap_or_default();
+        let ruler_layout = crate::overlays::rulers::compute_rulers(
+            rect,
+            &state.editor.view,
+            &origins,
+            readout_origin,
+            y_axis,
+            state.editor.display_unit(),
+            state.editor.cursor().map(|c| c.snapped).or(state.status.cursor),
+        );
+        crate::overlays::rulers::draw_rulers(
+            &ui.painter().with_clip_rect(rect),
+            &ruler_layout,
+            &state.ui_tokens,
+        );
+    }
+
     // UIG-041: 2 px focus frame inside the canvas edge while it has keyboard focus.
     if response.has_focus() {
         ui.painter().rect_stroke(

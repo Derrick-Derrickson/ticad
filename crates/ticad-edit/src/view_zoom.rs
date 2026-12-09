@@ -96,6 +96,7 @@ pub(crate) struct ViewShared {
     pub(crate) status_message: Option<String>,
     pub(crate) zoom_rect_active: bool,
     pub(crate) scrollbars: bool,
+    pub(crate) rulers: bool,
     pub(crate) sheet: bool,
 }
 
@@ -112,6 +113,7 @@ impl Default for ViewShared {
             status_message: None,
             zoom_rect_active: false,
             scrollbars: false,
+            rulers: false,
             sheet: false,
         }
     }
@@ -227,6 +229,29 @@ impl ViewHandle {
         guard.scrollbars = !guard.scrollbars;
         guard.rev = guard.rev.saturating_add(1);
         guard.scrollbars
+    }
+
+    /// Whether the canvas edge rulers are shown.
+    pub fn rulers(&self) -> bool {
+        self.0.lock().unwrap().rulers
+    }
+
+    /// Show or hide the canvas edge rulers, bumping the view revision on change.
+    pub fn set_rulers(&self, visible: bool) -> bool {
+        let mut guard = self.0.lock().unwrap();
+        if guard.rulers != visible {
+            guard.rulers = visible;
+            guard.rev = guard.rev.saturating_add(1);
+        }
+        guard.rulers
+    }
+
+    /// Toggle the canvas edge rulers and return the new visibility state.
+    pub fn toggle_rulers(&self) -> bool {
+        let mut guard = self.0.lock().unwrap();
+        guard.rulers = !guard.rulers;
+        guard.rev = guard.rev.saturating_add(1);
+        guard.rulers
     }
 
     /// Whether the drawing-sheet border overlay is shown.
