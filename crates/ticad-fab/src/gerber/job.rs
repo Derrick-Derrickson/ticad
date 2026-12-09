@@ -204,6 +204,9 @@ fn days_in_month(year: u32, month: u32) -> u32 {
 }
 
 fn is_valid_ymd(s: &str) -> bool {
+    if !s.is_ascii() {
+        return false;
+    }
     let b = s.as_bytes();
     if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
         return false;
@@ -221,6 +224,9 @@ fn is_valid_ymd(s: &str) -> bool {
 }
 
 fn is_valid_iso8601_datetime(s: &str) -> bool {
+    if !s.is_ascii() {
+        return false;
+    }
     let b = s.as_bytes();
     if b.len() < 20 || b[10] != b'T' || b[13] != b':' || b[16] != b':' {
         return false;
