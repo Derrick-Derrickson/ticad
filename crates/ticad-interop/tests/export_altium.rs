@@ -2552,3 +2552,46 @@ fn altium_export_changed_board_default_is_written() {
     assert_eq!(gaps.len(), 1);
     assert!((gaps[0] - 400_000).abs() <= 100, "{gaps:?}");
 }
+
+/// Board-wide Altium rules come back once, whatever their names: no default rule of a kind the
+/// source covered board-wide, and none of a kind it left alone (the plane connection here)
+/// unless ticad changed its setting.
+#[test]
+fn altium_export_no_duplicate_board_wide_rules() {
+    let name = "openrex";
+    let src = altium_corpus_dir().join(name).join(format!("{name}.altium-ascii.PcbDoc"));
+    let contains = |l: &[u8], s: &str| l.windows(s.len()).any(|w| w == s.as_bytes());
+    // Rename the board-wide Clearance rule and drop the PlaneConnect rule.
+    let mut edited = Vec::new();
+    for line in std::fs::read(&src).unwrap().split_inclusive(|&b| b == b'\n') {
+        if contains(line, "RULEKIND=PlaneConnect|") {
+            continue;
+        }
+        if contains(line, "RULEKIND=Clearance|") && contains(line, "|NAME=Clearance|") {
+            let text: Vec<u8> = String::from_utf8_lossy(line).replace("|NAME=Clearance|", "|NAME=MyClearance|").into();
+            edited.extend_from_slice(&text);
+        } else {
+            edited.extend_from_slice(line);
+        }
+    }
+    let copy = TempFile::new("board_wide_rules_in.PcbDoc");
+    std::fs::write(copy.path(), &edited).unwrap();
+    let (mut board, _) = AltiumImporter.import(copy.path(), &ImportOptions::default()).unwrap();
+    let rules = |board: &Board, kind: &str| {
+        let (bytes, _) = write_pcbdoc_ascii(board, &ExportOptions::default()).unwrap();
+        read_pcbdoc_bytes(&bytes)
+            .unwrap()
+            .rules
+            .iter()
+            .filter(|r| r.get("RULEKIND") == Some(kind))
+            .map(|r| r.get("NAME").unwrap_or("").to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(rules(&board, "Clearance"), ["MyClearance"]);
+    assert_eq!(rules(&board, "PolygonConnect"), ["PolygonConnect"]);
+    assert!(rules(&board, "PlaneConnect").is_empty(), "the source has no PlaneConnect rule");
+
+    // A changed thermal setting is a changed plane connection too.
+    board.zone_defaults.thermal_gap += 100_000;
+    assert_eq!(rules(&board, "PlaneConnect"), ["PlaneConnect"]);
+}

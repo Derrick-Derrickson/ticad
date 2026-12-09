@@ -6,7 +6,7 @@ use super::records::{
     RecordBuilder,
 };
 use crate::export::ExportReport;
-use crate::import::altium::ALTIUM_BOARD_RULE_PREFIX;
+use crate::import::altium::{board_default_values, ALTIUM_BOARD_DEFAULT_PREFIX, ALTIUM_BOARD_RULE_PREFIX};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use ticad_model::board::ZoneConnection;
 use ticad_model::{Board, LayerId};
@@ -411,16 +411,17 @@ impl RuleAlloc {
         start_rule_record(idx, kind, &name, scope1, scope2, prio, enabled)
     }
 
-    /// `changed`: the board's setting differs from ticad's stock default.
+    /// `changed`: the board's settings behind this kind changed since the Altium import.
     fn start_board_default(&mut self, kind: &str, default_name: &str, changed: bool) -> Option<RecordBuilder> {
         // A board imported from Altium only gets the board-wide rules it came with: those
         // folded into board settings are written back under their own names, and no default
-        // is added for a kind the source left alone or covered with its own rules, unless the
-        // setting was changed in ticad since (a kind covered by verbatim rules stays theirs).
+        // is added for a kind the source covered with its own board-wide or verbatim rules, or
+        // left alone and ticad did not change since.
         let imported_name = self.board_rule_names.get(kind).cloned();
         let default_name = imported_name.as_deref().unwrap_or(default_name);
         if imported_name.is_none()
-            && ((self.from_altium && !changed) || self.verbatim_kinds.contains(kind))
+            && (self.verbatim_kinds.contains(kind)
+                || (self.from_altium && (!changed || self.board_wide_kinds.contains(kind))))
         {
             return None;
         }
@@ -672,6 +673,7 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
         .filter_map(|(k, v)| Some((k.strip_prefix(ALTIUM_BOARD_RULE_PREFIX)?.to_owned(), v.clone())))
         .collect();
     let mut alloc = RuleAlloc::new(&verbatim_rules, board_rule_names);
+    alloc.from_altium |= board.vars.user.keys().any(|k| k.starts_with(ALTIUM_BOARD_DEFAULT_PREFIX));
 
     // 1. Custom rules (higher priority in Altium: processed first -> lowest PRIORITY numbers).
     if !board.custom_rules.trim().is_empty() {
@@ -815,25 +817,31 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
 
     // 4. Board-level default rules.
     let br = &board.rules;
-    let stock = Board::new();
-    let (sr, sz, bz) = (&stock.rules, &stock.zone_defaults, &board.zone_defaults);
-    let zone_connect_changed = bz.pad_connection != sz.pad_connection
-        || bz.thermal_gap != sz.thermal_gap
-        || bz.thermal_bridge_width != sz.thermal_bridge_width
-        || br.min_resolved_spokes != sr.min_resolved_spokes;
-    if let Some(mut rec) = alloc.start_board_default("Clearance", "Clearance", br.clearance != sr.clearance) {
+    // Which settings changed since the Altium import: compared with the values recorded on
+    // import, else (a board imported before they were recorded) with ticad's stock defaults.
+    let stock = board_default_values(&Board::new());
+    let changed: HashMap<&str, bool> = board_default_values(board)
+        .into_iter()
+        .zip(stock)
+        .map(|((kind, now), (_, stock))| {
+            let then = board.vars.user.get(&format!("{ALTIUM_BOARD_DEFAULT_PREFIX}{kind}"));
+            (kind, then.map_or(now != stock, |then| *then != now))
+        })
+        .collect();
+    let changed = |kind: &str| changed.get(kind).copied().unwrap_or(true);
+    if let Some(mut rec) = alloc.start_board_default("Clearance", "Clearance", changed("Clearance")) {
         rec.mil("GAP", br.clearance);
         rec.finish(out);
         report.exported_objects += 1;
     }
-    if let Some(mut rec) = alloc.start_board_default("Width", "Width", (br.track_width, br.min_track_width) != (sr.track_width, sr.min_track_width)) {
+    if let Some(mut rec) = alloc.start_board_default("Width", "Width", changed("Width")) {
         rec.mil("MINLIMIT", br.min_track_width);
         rec.mil("PREFEREDWIDTH", br.track_width);
         rec.mil("MAXLIMIT", br.track_width.max(25_400_000));
         rec.finish(out);
         report.exported_objects += 1;
     }
-    if let Some(mut rec) = alloc.start_board_default("RoutingVias", "RoutingVias", (br.via_size, br.via_drill, br.min_via_diameter, br.min_through_hole) != (sr.via_size, sr.via_drill, sr.min_via_diameter, sr.min_through_hole)) {
+    if let Some(mut rec) = alloc.start_board_default("RoutingVias", "RoutingVias", changed("RoutingVias")) {
         rec.kv("VIASTYLE", "Through Hole");
         rec.mil("MINHOLEWIDTH", br.min_through_hole);
         rec.mil("HOLEWIDTH", br.via_drill);
@@ -844,7 +852,7 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
         rec.finish(out);
         report.exported_objects += 1;
     }
-    if let Some(mut rec) = alloc.start_board_default("PolygonConnect", "PolygonConnect", zone_connect_changed) {
+    if let Some(mut rec) = alloc.start_board_default("PolygonConnect", "PolygonConnect", changed("PolygonConnect")) {
         let default_style = match board.zone_defaults.pad_connection {
             ZoneConnection::Full => "Direct",
             ZoneConnection::None => "NoConnect",
@@ -867,7 +875,7 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
         rec.finish(out);
         report.exported_objects += 1;
     }
-    if let Some(mut rec) = alloc.start_board_default("PlaneConnect", "PlaneConnect", zone_connect_changed) {
+    if let Some(mut rec) = alloc.start_board_default("PlaneConnect", "PlaneConnect", changed("PlaneConnect")) {
         rec.kv("PLANECONNECTSTYLE", "Relief");
         rec.mil("RELIEFAIRGAP", board.zone_defaults.thermal_gap);
         rec.mil("RELIEFCONDUCTORWIDTH", board.zone_defaults.thermal_bridge_width);
@@ -875,19 +883,19 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
         rec.finish(out);
         report.exported_objects += 1;
     }
-    if let Some(mut rec) = alloc.start_board_default("SolderMaskExpansion", "SolderMaskExpansion", br.pad_to_mask != sr.pad_to_mask) {
+    if let Some(mut rec) = alloc.start_board_default("SolderMaskExpansion", "SolderMaskExpansion", changed("SolderMaskExpansion")) {
         rec.mil("EXPANSION", br.pad_to_mask);
         rec.finish(out);
         report.exported_objects += 1;
     }
-    if let Some(mut rec) = alloc.start_board_default("PasteMaskExpansion", "PasteMaskExpansion", br.pad_to_paste != sr.pad_to_paste) {
+    if let Some(mut rec) = alloc.start_board_default("PasteMaskExpansion", "PasteMaskExpansion", changed("PasteMaskExpansion")) {
         rec.mil("EXPANSION", br.pad_to_paste);
         rec.finish(out);
         report.exported_objects += 1;
     }
     if br.min_mask_web > 0
         && let Some(mut rec) =
-            alloc.start_board_default("MinimumSolderMaskSliver", "MinimumSolderMaskSliver", br.min_mask_web != sr.min_mask_web)
+            alloc.start_board_default("MinimumSolderMaskSliver", "MinimumSolderMaskSliver", changed("MinimumSolderMaskSliver"))
     {
         rec.mil("MINSOLDERMASKWIDTH", br.min_mask_web);
         rec.finish(out);
@@ -895,7 +903,7 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
     }
     if br.min_copper_edge_clearance > 0
         && let Some(mut rec) =
-            alloc.start_board_default("BoardOutlineClearance", "BoardOutlineClearance", br.min_copper_edge_clearance != sr.min_copper_edge_clearance)
+            alloc.start_board_default("BoardOutlineClearance", "BoardOutlineClearance", changed("BoardOutlineClearance"))
     {
         rec.mil("GAP", br.min_copper_edge_clearance);
         rec.mil("GENERICCLEARANCE", br.min_copper_edge_clearance);
@@ -904,7 +912,7 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
     }
     if br.min_silk_clearance > 0
         && let Some(mut rec) =
-            alloc.start_board_default("SilkToSilkClearance", "SilkToSilkClearance", br.min_silk_clearance != sr.min_silk_clearance)
+            alloc.start_board_default("SilkToSilkClearance", "SilkToSilkClearance", changed("SilkToSilkClearance"))
     {
         rec.mil("GAP", br.min_silk_clearance);
         rec.finish(out);
@@ -912,7 +920,7 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
     }
     if br.min_hole_to_hole > 0
         && let Some(mut rec) =
-            alloc.start_board_default("HoleToHoleClearance", "HoleToHoleClearance", br.min_hole_to_hole != sr.min_hole_to_hole)
+            alloc.start_board_default("HoleToHoleClearance", "HoleToHoleClearance", changed("HoleToHoleClearance"))
     {
         rec.mil("GAP", br.min_hole_to_hole);
         rec.finish(out);

@@ -32,6 +32,38 @@ pub const ALTIUM_REGION_GRAPHIC_PREFIX: &str = "altium:region_graphic.";
 /// puts the layer back there.
 pub const ALTIUM_LAYER_PREFIX: &str = "altium:layer.";
 
+/// Board variable prefix holding a board default setting as imported (the key ends with the
+/// Altium rule kind, the value is [`board_default_values`]'s text). The Altium writer adds a
+/// board-wide default rule of a kind the source did not have only when the setting changed.
+pub const ALTIUM_BOARD_DEFAULT_PREFIX: &str = "altium:board_default.";
+
+/// The board settings behind each board-wide default rule the Altium writer can add, as text
+/// that compares equal while the settings are unchanged.
+pub fn board_default_values(board: &ticad_model::Board) -> Vec<(&'static str, String)> {
+    let r = &board.rules;
+    let z = &board.zone_defaults;
+    let spokes = r.min_resolved_spokes;
+    vec![
+        ("Clearance", format!("{}", r.clearance)),
+        ("Width", format!("{} {}", r.track_width, r.min_track_width)),
+        (
+            "RoutingVias",
+            format!("{} {} {} {}", r.via_size, r.via_drill, r.min_via_diameter, r.min_through_hole),
+        ),
+        (
+            "PolygonConnect",
+            format!("{:?} {} {} {spokes}", z.pad_connection, z.thermal_gap, z.thermal_bridge_width),
+        ),
+        ("PlaneConnect", format!("{} {} {spokes}", z.thermal_gap, z.thermal_bridge_width)),
+        ("SolderMaskExpansion", format!("{}", r.pad_to_mask)),
+        ("PasteMaskExpansion", format!("{}", r.pad_to_paste)),
+        ("MinimumSolderMaskSliver", format!("{}", r.min_mask_web)),
+        ("BoardOutlineClearance", format!("{}", r.min_copper_edge_clearance)),
+        ("SilkToSilkClearance", format!("{}", r.min_silk_clearance)),
+        ("HoleToHoleClearance", format!("{}", r.min_hole_to_hole)),
+    ]
+}
+
 const CFB_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 
 /// Detect whether `data` is a binary CFB `.PcbDoc` or an ASCII `.PcbDoc` and decode it.

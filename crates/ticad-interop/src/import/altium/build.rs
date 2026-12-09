@@ -458,6 +458,10 @@ pub fn build_board(
         );
     }
 
+    // What the board defaults were on import, so the writer can tell which ones changed.
+    for (kind, value) in super::board_default_values(&board) {
+        board.vars.user.insert(format!("{}{kind}", super::ALTIUM_BOARD_DEFAULT_PREFIX), value);
+    }
     Ok((board, report))
 }
 
@@ -3038,9 +3042,13 @@ mod tests {
 
     #[test]
     fn keepout_restrictions_from_binary_tracks_and_arcs() {
-        // Tracks6 body: restrictions after V7 layer at 41..45 (KiCad's ATRACK6 layout).
-        assert_eq!(keepout_restrictions(&raw(46, TRACK_RESTRICTIONS_OFFSET, 0x06), TRACK_RESTRICTIONS_OFFSET), Some(6));
-        assert_eq!(keepout_restrictions(&raw(60, ARC_RESTRICTIONS_OFFSET, 0x1e), ARC_RESTRICTIONS_OFFSET), Some(30));
+        // Record body layouts from KiCad's ATRACK6 and AARC6 parsers (altium_parser_pcb.cpp):
+        // layer 0, flags 1..3, net 3, polygon 5, component 7, 4 unknown bytes 9, then a track's
+        // start 13, end 21, width 29, subpolyindex 33, 1 byte 35, unionindex 36, 1 byte 40,
+        // V7 layer 41, restrictions 45; an arc's centre 13, radius 21, angles 25 and 33,
+        // width 41, subpolyindex 45, 1 byte 47, unionindex 48, V7 layer 52, restrictions 56.
+        assert_eq!(keepout_restrictions(&raw(46, 45, 0x06), TRACK_RESTRICTIONS_OFFSET), Some(6));
+        assert_eq!(keepout_restrictions(&raw(60, 56, 0x1e), ARC_RESTRICTIONS_OFFSET), Some(30));
         // A short (older) record has no restrictions byte.
         assert_eq!(keepout_restrictions(&raw(45, 99, 0), TRACK_RESTRICTIONS_OFFSET), None);
         // The ASCII property wins; no known bit means everything.
