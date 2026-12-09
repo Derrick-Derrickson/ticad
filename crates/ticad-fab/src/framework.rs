@@ -631,6 +631,57 @@ pub fn write_outputs(
     write_outputs_ctx(snapshot, dir, registry, defs, &NoCtx, progress)
 }
 
+/// Validate that a generated output filename is a non-empty relative path without parent
+/// directory traversal (`..`), drive prefixes, or leading/trailing path separators.
+pub(crate) fn validate_output_filename(name: &str) -> Result<(), String> {
+    if name.trim().is_empty() {
+        return Err("output filename cannot be empty".to_string());
+    }
+    if name.ends_with('/') || name.ends_with('\\') {
+        return Err(format!(
+            "output filename `{name}` cannot end with a path separator"
+        ));
+    }
+    if name.starts_with('/') || name.starts_with('\\') {
+        return Err(format!(
+            "output filename `{name}` cannot be an absolute path"
+        ));
+    }
+    let bytes = name.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return Err(format!(
+            "output filename `{name}` cannot contain a drive prefix"
+        ));
+    }
+    let path = Path::new(name);
+    if path.is_absolute() {
+        return Err(format!(
+            "output filename `{name}` cannot be an absolute path"
+        ));
+    }
+    for comp in path.components() {
+        match comp {
+            std::path::Component::Prefix(_) | std::path::Component::RootDir => {
+                return Err(format!(
+                    "output filename `{name}` cannot be an absolute path"
+                ));
+            }
+            std::path::Component::ParentDir => {
+                return Err(format!(
+                    "output filename `{name}` cannot contain parent directory traversal (`..`)"
+                ));
+            }
+            std::path::Component::Normal(_) | std::path::Component::CurDir => {}
+        }
+    }
+    if name.split(['/', '\\']).any(|seg| seg == "..") {
+        return Err(format!(
+            "output filename `{name}` cannot contain parent directory traversal (`..`)"
+        ));
+    }
+    Ok(())
+}
+
 /// Like [`write_outputs`], scheduling tasks through `ctx`.
 pub fn write_outputs_ctx<C: ticad_model::par::TaskCtx>(
     snapshot: &Snapshot,
@@ -641,9 +692,15 @@ pub fn write_outputs_ctx<C: ticad_model::par::TaskCtx>(
     progress: Option<&(dyn Fn(usize, usize) + Send + Sync)>,
 ) -> Result<Vec<PathBuf>, String> {
     let files = run_outputs_ctx(snapshot, registry, defs, ctx, progress)?;
+    for f in &files {
+        validate_output_filename(&f.name)?;
+    }
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let written = par_items(&files, ctx, |_, f, _| {
         let p = dir.join(&f.name);
+        if let Some(parent) = p.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
         match crate::write_if_changed(&p, &f.bytes) {
             Ok(()) => Ok(p),
             Err(e) => Err(format!("{}: {e}", p.display())),

@@ -111,6 +111,12 @@ impl GerberSettings {
         if let Some(doc) = settings.get_bool("documentation") {
             out.documentation = doc;
         }
+        let pattern = settings.get_str("pattern").map(str::to_string);
+        if let Some(naming) = settings.get_str("naming") {
+            out.naming = parse_naming(naming, pattern.as_deref())?;
+        } else if let Some(pat) = pattern {
+            out.naming = GerberNaming::Pattern(pat);
+        }
         if let Some(x2) = settings.get_bool("x2") {
             out.x2 = x2;
         }
@@ -118,6 +124,37 @@ impl GerberSettings {
             out.net_attributes = net_attrs;
         }
         Ok(out)
+    }
+}
+
+fn parse_naming(naming: &str, pattern: Option<&str>) -> Result<GerberNaming, String> {
+    let trimmed = naming.trim();
+    match trimmed.to_ascii_lowercase().as_str() {
+        "standard" => {
+            if pattern.is_some() {
+                return Err("setting `pattern` cannot be used with naming `standard`".to_string());
+            }
+            Ok(GerberNaming::Standard)
+        }
+        "protel" => {
+            if pattern.is_some() {
+                return Err("setting `pattern` cannot be used with naming `protel`".to_string());
+            }
+            Ok(GerberNaming::Protel)
+        }
+        "pattern" => match pattern {
+            Some(pat) => Ok(GerberNaming::Pattern(pat.to_string())),
+            None => Err("naming `pattern` requires setting `pattern`".to_string()),
+        },
+        _ if trimmed.contains('{') => {
+            if pattern.is_some() {
+                return Err("cannot specify both an inline naming pattern and `pattern`".to_string());
+            }
+            Ok(GerberNaming::Pattern(trimmed.to_string()))
+        }
+        _ => Err(format!(
+            "unknown gerber naming `{naming}` (expected standard, protel, or pattern)"
+        )),
     }
 }
 
@@ -139,6 +176,16 @@ pub fn gerber_schema() -> Schema {
             "documentation",
             SettingKind::Bool,
             "Include documentation layers (F.Fab, B.Fab, F.CrtYd, B.CrtYd, Dwgs.User)",
+        )
+        .field(
+            "naming",
+            SettingKind::Text,
+            "File naming convention: standard (default), protel, or pattern",
+        )
+        .field(
+            "pattern",
+            SettingKind::Text,
+            "Custom filename pattern with {board}, {layer}, and {ext} placeholders",
         )
         .field("name", SettingKind::Text, "Optional output label")
         .field(
