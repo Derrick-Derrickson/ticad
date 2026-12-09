@@ -64,6 +64,8 @@ pub fn redundant_ops(board: &Board, route: &Route, start_split: Option<&TrackSpl
     let full_adj = build_full_adjacency(&idx);
     let (baseline_comp, num_comp) = connected_components(&full_adj, &vec![false; n]);
     let old_tv_adj = build_old_tv_adjacency(&net_board.board, &idx, &kinds, &full_adj);
+    let track_end_deps = build_track_end_deps(&net_board.board, &idx, &full_adj);
+    let via_layer_deps = build_via_layer_deps(&net_board.board, &idx, &full_adj);
 
     let start_layers = start_layers_for(route);
     let end_layers = end_layers_for(route);
@@ -85,20 +87,26 @@ pub fn redundant_ops(board: &Board, route: &Route, start_split: Option<&TrackSpl
     let mut unremovable: Vec<bool> = (0..n).map(&is_locked).collect();
 
     while let Some(path) = shortest_old_path(&old_tv_adj, &start_attach, &end_attach, &removed, &unremovable) {
-        let mut removed_any = false;
+        let mut newly_removed = Vec::new();
+        let mut marked_unremovable = false;
         for &u in &path {
             if removed[u] || unremovable[u] {
                 continue;
             }
             removed[u] = true;
             if preserves_connectivity(&full_adj, &removed, &baseline_comp, num_comp) {
-                removed_any = true;
+                newly_removed.push(u);
             } else {
                 removed[u] = false;
                 unremovable[u] = true;
+                marked_unremovable = true;
             }
         }
-        if !removed_any {
+        if restore_dangling(&newly_removed, &track_end_deps, &via_layer_deps, &mut removed, &mut unremovable) {
+            marked_unremovable = true;
+        }
+        let kept_any_removal = newly_removed.iter().any(|&u| removed[u]);
+        if !kept_any_removal && !marked_unremovable {
             break;
         }
     }
@@ -476,4 +484,120 @@ fn shortest_old_path(
     }
     path.reverse();
     Some(path)
+}
+
+/// For each connected track endpoint on the net, lists the node indices of other items
+/// touching that endpoint on the track's layer.
+fn build_track_end_deps(board: &Board, idx: &CopperIndex, full_adj: &[Vec<usize>]) -> Vec<(usize, Vec<usize>)> {
+    let mut deps = Vec::new();
+    for (u, it) in idx.items.iter().enumerate() {
+        let ItemRef::Track(ti) = it.item else {
+            continue;
+        };
+        let t = &board.tracks[ti as usize];
+        let (a, b) = t.endpoints();
+        let radius = t.width / 2;
+        let pts: &[Point] = if a == b { &[a] } else { &[a, b] };
+        for &pt in pts {
+            let probe = [Prim::cap(pt, pt, radius)];
+            let touching: Vec<usize> = full_adj[u]
+                .iter()
+                .copied()
+                .filter(|&j| {
+                    idx.items[j].layers.contains(t.layer)
+                        && !idx.items[j].hole_only
+                        && idx.gap_prims_item(&probe, t.layer, j as u32, CONTACT_EPS_NM) <= CONTACT_EPS_NM
+                })
+                .collect();
+            if !touching.is_empty() {
+                deps.push((u, touching));
+            }
+        }
+    }
+    deps
+}
+
+/// For each via connected on >= 2 layers before removal, lists per-layer touching node indices.
+fn build_via_layer_deps(board: &Board, idx: &CopperIndex, full_adj: &[Vec<usize>]) -> Vec<(usize, Vec<Vec<usize>>)> {
+    let mut deps = Vec::new();
+    for (u, it) in idx.items.iter().enumerate() {
+        let ItemRef::Via(vi) = it.item else {
+            continue;
+        };
+        let v = &board.vias[vi as usize];
+        let mut layers_touching = Vec::new();
+        for l in it.layers.iter() {
+            let probe = [Prim::cap(v.pos, v.pos, v.size_on(l) / 2)];
+            let touching: Vec<usize> = full_adj[u]
+                .iter()
+                .copied()
+                .filter(|&j| {
+                    idx.items[j].layers.contains(l)
+                        && !idx.items[j].hole_only
+                        && idx.gap_prims_item(&probe, l, j as u32, CONTACT_EPS_NM) <= CONTACT_EPS_NM
+                })
+                .collect();
+            if !touching.is_empty() {
+                layers_touching.push(touching);
+            }
+        }
+        if layers_touching.len() >= 2 {
+            deps.push((u, layers_touching));
+        }
+    }
+    deps
+}
+
+/// Restore any nodes in `newly_removed` whose removal leaves a remaining track end unconnected
+/// or a remaining multi-layer via connected on fewer than 2 layers.
+fn restore_dangling(
+    newly_removed: &[usize],
+    track_end_deps: &[(usize, Vec<usize>)],
+    via_layer_deps: &[(usize, Vec<Vec<usize>>)],
+    removed: &mut [bool],
+    unremovable: &mut [bool],
+) -> bool {
+    let mut marked_any = false;
+    loop {
+        let mut changed = false;
+        for (u, touching) in track_end_deps {
+            if removed[*u] || touching.iter().any(|&j| !removed[j]) {
+                continue;
+            }
+            for &w in newly_removed {
+                if removed[w] && touching.contains(&w) {
+                    removed[w] = false;
+                    unremovable[w] = true;
+                    marked_any = true;
+                    changed = true;
+                }
+            }
+        }
+        for (u, layers) in via_layer_deps {
+            if removed[*u] {
+                continue;
+            }
+            let active = layers.iter().filter(|l| l.iter().any(|&j| !removed[j])).count();
+            if active >= 2 {
+                continue;
+            }
+            for l in layers {
+                if l.iter().any(|&j| !removed[j]) {
+                    continue;
+                }
+                for &w in newly_removed {
+                    if removed[w] && l.contains(&w) {
+                        removed[w] = false;
+                        unremovable[w] = true;
+                        marked_any = true;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    marked_any
 }

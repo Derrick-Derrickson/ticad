@@ -72,7 +72,12 @@ fn line_assembles_and_splits_back_to_same_tracks() {
         angle: 0.0,
         size: (1_000_000, 1_000_000),
         drill: None,
-        layers: LayerSet::single(layer),
+        layers: {
+            let mut s = LayerSet::single(layer);
+            s.insert(LayerId::F_MASK);
+            s.insert(LayerId::F_PASTE);
+            s
+        },
         net,
         clearance: None,
         mask_margin: None,
