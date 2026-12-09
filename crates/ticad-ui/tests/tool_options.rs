@@ -76,7 +76,11 @@ fn redraw(kit: &mut UiTestKit) {
     kit.settle();
 }
 
-fn find_in_region(kit: &UiTestKit, region: egui::Rect, name: &str) -> Option<ticad_ui::testkit::AccessibleNode> {
+fn find_in_region(
+    kit: &UiTestKit,
+    region: egui::Rect,
+    name: &str,
+) -> Option<ticad_ui::testkit::AccessibleNode> {
     kit.find_all_by_name(name)
         .into_iter()
         .find(|n| n.bounds.is_some_and(|b| region.intersects(b)))
@@ -109,13 +113,28 @@ fn tool_options_bar_follows_active_tool() {
         .tool_options
         .expect("tool_options region present when empty");
     let empty_height = empty_bar.height();
-    assert!(empty_height >= 24.0, "tool_options bar should have non-zero height when empty");
+    assert!(
+        empty_height >= 24.0,
+        "tool_options bar should have non-zero height when empty"
+    );
 
     // Push Route tool with options and a status hint.
     let route_schema = Schema::new()
-        .with(ParamSpec::optional("width", ParamType::Length, Value::Length(250_000)))
-        .with(ParamSpec::optional("vias", ParamType::Bool, Value::Bool(true)))
-        .with(ParamSpec::optional("net", ParamType::Text, Value::Text("GND".into())));
+        .with(ParamSpec::optional(
+            "width",
+            ParamType::Length,
+            Value::Length(250_000),
+        ))
+        .with(ParamSpec::optional(
+            "vias",
+            ParamType::Bool,
+            Value::Bool(true),
+        ))
+        .with(ParamSpec::optional(
+            "net",
+            ParamType::Text,
+            Value::Text("GND".into()),
+        ));
     let route_tool = StubTool::new(
         "route",
         "Route",
@@ -156,7 +175,12 @@ fn tool_options_bar_follows_active_tool() {
     // Status bar shows the active tool's hint line (UIG-058) and name (UIG-055).
     let status_bar = kit.regions().status_bar.expect("status_bar region present");
     assert!(
-        find_in_region(&kit, status_bar, "Click to add a corner · V via · Esc cancel").is_some(),
+        find_in_region(
+            &kit,
+            status_bar,
+            "Click to add a corner · V via · Esc cancel"
+        )
+        .is_some(),
         "tool status_hint missing from status bar"
     );
     assert!(
@@ -168,12 +192,23 @@ fn tool_options_bar_follows_active_tool() {
     let toolbox = kit.regions().toolbox.expect("toolbox region present");
     let route_btn = find_in_region(&kit, toolbox, "Route").expect("Route button in toolbox");
     let select_btn = find_in_region(&kit, toolbox, "Select").expect("Select button in toolbox");
-    assert_eq!(route_btn.toggled, Some(true), "Route button should be checked");
-    assert_eq!(select_btn.toggled, Some(false), "Select button should be unchecked");
+    assert_eq!(
+        route_btn.toggled,
+        Some(true),
+        "Route button should be checked"
+    );
+    assert_eq!(
+        select_btn.toggled,
+        Some(false),
+        "Select button should be unchecked"
+    );
 
     // Switch to Draw Line tool with different options.
-    let draw_schema = Schema::new()
-        .with(ParamSpec::optional("thickness", ParamType::Length, Value::Length(150_000)));
+    let draw_schema = Schema::new().with(ParamSpec::optional(
+        "thickness",
+        ParamType::Length,
+        Value::Length(150_000),
+    ));
     let draw_tool = StubTool::new(
         "draw.line",
         "Draw Line",
@@ -234,12 +269,23 @@ fn tool_option_edit_reaches_tool() {
     kit.render_initial();
 
     let schema = Schema::new()
-        .with(ParamSpec::optional("width", ParamType::Length, Value::Length(250_000)))
-        .with(ParamSpec::optional("enabled", ParamType::Bool, Value::Bool(false)));
+        .with(ParamSpec::optional(
+            "width",
+            ParamType::Length,
+            Value::Length(250_000),
+        ))
+        .with(ParamSpec::optional(
+            "enabled",
+            ParamType::Bool,
+            Value::Bool(false),
+        ));
     let tool = StubTool::new("route", "Route", None, schema);
     let received = Arc::clone(&tool.received);
     let snap = snap();
-    kit.shell_mut().state.editor.push_tool(Box::new(tool), &snap);
+    kit.shell_mut()
+        .state
+        .editor
+        .push_tool(Box::new(tool), &snap);
     redraw(&mut kit);
 
     let width_rect = kit

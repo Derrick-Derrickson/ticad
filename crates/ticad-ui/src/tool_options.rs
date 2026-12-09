@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use egui::{Rect, RichText, Ui};
 use ticad_core::Snapshot;
-use ticad_edit::params::{bind, ParamSpec, ParamType};
+use ticad_edit::params::{ParamSpec, ParamType, bind};
 use ticad_edit::tool::Input;
 use ticad_edit::units::DisplayUnits;
 use ticad_engine::command::{Params, Value};
@@ -16,8 +16,8 @@ use ticad_model::numeric::{LengthUnit, UDEG_PER_DEG};
 
 use crate::app::ShellState;
 use crate::tokens::Tokens;
-use crate::widgets::fields::{render_field, FieldKind, FieldState, FieldValue};
 use crate::widgets::FormField;
+use crate::widgets::fields::{FieldKind, FieldState, FieldValue, render_field};
 
 /// Per-frame state for the active tool's option controls in the tool options bar.
 #[derive(Clone, Debug, Default)]
@@ -72,6 +72,9 @@ impl ToolOptionsState {
         let mut edits = Vec::new();
 
         ui.horizontal(|ui| {
+            let control_h = ui.available_height().min(tokens.control).max(1.0);
+            let mut bar_tokens = tokens.clone();
+            bar_tokens.control = control_h;
             ui.spacing_mut().item_spacing.x = tokens.space_m;
             for spec in specs {
                 let default_changed = self.last_defaults.get(&spec.name) != Some(&spec.default);
@@ -85,10 +88,7 @@ impl ToolOptionsState {
                     }
                 }
 
-                let current = self
-                    .values
-                    .get(&spec.name)
-                    .or(spec.default.as_ref());
+                let current = self.values.get(&spec.name).or(spec.default.as_ref());
                 let (kind, value) = field_from_spec(spec, current, unit);
 
                 let label_resp = ui.label(
@@ -106,8 +106,8 @@ impl ToolOptionsState {
                 let field_state = self.fields.entry(spec.name.clone()).or_default();
 
                 let committed = ui
-                    .allocate_ui(egui::vec2(field_w, tokens.control), |ui| {
-                        render_field(ui, tool_id, &form_field, field_state, tokens)
+                    .allocate_ui(egui::vec2(field_w, control_h), |ui| {
+                        render_field(ui, tool_id, &form_field, field_state, &bar_tokens)
                     })
                     .inner;
 
@@ -153,13 +153,12 @@ pub fn show(ui: &mut Ui, state: &mut ShellState) {
         .render_schema(ui, &tool_id, &schema.options, unit, &tokens);
 
     if !edits.is_empty() {
-        let snap = state.snapshot.clone().unwrap_or_else(|| {
-            Arc::new(Snapshot::new(0, Arc::new(ticad_model::Board::new())))
-        });
+        let snap = state
+            .snapshot
+            .clone()
+            .unwrap_or_else(|| Arc::new(Snapshot::new(0, Arc::new(ticad_model::Board::new()))));
         for (name, value) in edits {
-            let step = state
-                .editor
-                .on_input(&Input::Value { name, value }, &snap);
+            let step = state.editor.on_input(&Input::Value { name, value }, &snap);
             state.sync_tool_back_handler();
             for cmd in step.commands {
                 state.send_command(&cmd.id, cmd.params);
@@ -230,10 +229,7 @@ fn field_from_spec(
                 FieldValue::Angle(udeg),
             )
         }
-        ParamType::Text
-        | ParamType::TextList
-        | ParamType::NumList
-        | ParamType::PointList => {
+        ParamType::Text | ParamType::TextList | ParamType::NumList | ParamType::PointList => {
             let s = match current {
                 Some(Value::Text(t)) => t.clone(),
                 _ => String::new(),

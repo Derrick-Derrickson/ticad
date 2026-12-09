@@ -1244,8 +1244,7 @@ impl Shell {
 
         let menubar_h = (24.0_f32).max(self.state.ui_tokens.text_body.size + 8.0);
         let toolbar_h = (28.0_f32).max(self.state.ui_tokens.text_body.size + 12.0);
-        let tool_options_h =
-            (self.state.ui_tokens.control + 4.0).max(self.state.ui_tokens.text_body.size + 10.0);
+        let tool_options_h = (26.0_f32).max(self.state.ui_tokens.text_body.size + 10.0);
         let status_bar_h = (22.0_f32).max(self.state.ui_tokens.text_body.size + 8.0);
         let command_line_h = (24.0_f32).max(self.state.ui_tokens.text_mono.size + 8.0);
 
