@@ -2,8 +2,8 @@
 //! for `REQ_LIB_158`.
 
 use std::path::{Path, PathBuf};
-use ticad_engine::eco::read_ascii::parse_ascii;
-use ticad_engine::eco::read_telesis::parse_telesis;
+use ticad_interop::import::netlist::read_ascii::parse_ascii;
+use ticad_interop::import::netlist::read_telesis::parse_telesis;
 use ticad_engine::eco::PlanOptions;
 use ticad_engine::structure::parse_netlist;
 use ticad_engine::Engine;

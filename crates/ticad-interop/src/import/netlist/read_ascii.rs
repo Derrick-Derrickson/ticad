@@ -10,10 +10,9 @@
 //!   tokens. Optional `END_NETS` closes the section.
 //! - Optional `*END*` or `END` terminates the netlist.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use crate::structure::{NetComp, Netlist};
-use crate::{EngineError, R};
+use super::{NetComp, Netlist, NetlistError, R};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Section {
@@ -34,12 +33,12 @@ fn strip_quotes(s: &str) -> &str {
 
 fn parse_pin_token(tok: &str, line_no: usize) -> R<(String, String)> {
     let Some((comp_ref, pin)) = tok.split_once('.') else {
-        return Err(EngineError(format!(
+        return Err(NetlistError(format!(
             "line {line_no}: invalid pin node '{tok}', expected <ref>.<pin>"
         )));
     };
     if comp_ref.is_empty() || pin.is_empty() || pin.contains('.') {
-        return Err(EngineError(format!(
+        return Err(NetlistError(format!(
             "line {line_no}: invalid pin node '{tok}', expected <ref>.<pin>"
         )));
     }
@@ -49,10 +48,10 @@ fn parse_pin_token(tok: &str, line_no: usize) -> R<(String, String)> {
 fn parse_part_line(line: &str, line_no: usize) -> R<NetComp> {
     let mut tokens = line.split_whitespace();
     let Some(reference) = tokens.next() else {
-        return Err(EngineError(format!("line {line_no}: empty part entry")));
+        return Err(NetlistError(format!("line {line_no}: empty part entry")));
     };
     let Some(footprint) = tokens.next() else {
-        return Err(EngineError(format!(
+        return Err(NetlistError(format!(
             "line {line_no}: expected '<ref> <footprint> [<value>]' in parts section"
         )));
     };
@@ -89,14 +88,14 @@ pub fn parse_ascii(src: &str) -> R<Netlist> {
         }
 
         if section == Section::Ended {
-            return Err(EngineError(format!(
+            return Err(NetlistError(format!(
                 "line {line_no}: unexpected content after end marker"
             )));
         }
 
         if line.eq_ignore_ascii_case("*PADS-PCB*") {
             if section != Section::Header {
-                return Err(EngineError(format!(
+                return Err(NetlistError(format!(
                     "line {line_no}: unexpected header '*PADS-PCB*' inside section"
                 )));
             }
@@ -110,7 +109,7 @@ pub fn parse_ascii(src: &str) -> R<Netlist> {
         }
         if line.eq_ignore_ascii_case("END_PARTS") {
             if section != Section::Parts {
-                return Err(EngineError(format!(
+                return Err(NetlistError(format!(
                     "line {line_no}: unexpected 'END_PARTS' outside parts section"
                 )));
             }
@@ -125,7 +124,7 @@ pub fn parse_ascii(src: &str) -> R<Netlist> {
         }
         if line.eq_ignore_ascii_case("END_NETS") {
             if section != Section::Nets {
-                return Err(EngineError(format!(
+                return Err(NetlistError(format!(
                     "line {line_no}: unexpected 'END_NETS' outside nets section"
                 )));
             }
@@ -141,7 +140,7 @@ pub fn parse_ascii(src: &str) -> R<Netlist> {
 
         match section {
             Section::Header => {
-                return Err(EngineError(format!(
+                return Err(NetlistError(format!(
                     "line {line_no}: unexpected content outside parts or nets section"
                 )));
             }
@@ -156,13 +155,13 @@ pub fn parse_ascii(src: &str) -> R<Netlist> {
                     || first.eq_ignore_ascii_case("NET")
                 {
                     let Some(net_tok) = toks.next() else {
-                        return Err(EngineError(format!(
+                        return Err(NetlistError(format!(
                             "line {line_no}: expected net name after '{first}'"
                         )));
                     };
                     let net_name = strip_quotes(net_tok);
                     if net_name.is_empty() {
-                        return Err(EngineError(format!(
+                        return Err(NetlistError(format!(
                             "line {line_no}: empty net name after '{first}'"
                         )));
                     }
@@ -173,7 +172,7 @@ pub fn parse_ascii(src: &str) -> R<Netlist> {
                     }
                 } else {
                     let Some(ref net_name) = current_net else {
-                        return Err(EngineError(format!(
+                        return Err(NetlistError(format!(
                             "line {line_no}: pin node outside of a net definition"
                         )));
                     };
@@ -188,7 +187,7 @@ pub fn parse_ascii(src: &str) -> R<Netlist> {
     }
 
     if !saw_parts && !saw_nets {
-        return Err(EngineError(
+        return Err(NetlistError(
             "line 1: missing parts or nets section in ASCII netlist".into(),
         ));
     }
@@ -196,11 +195,6 @@ pub fn parse_ascii(src: &str) -> R<Netlist> {
     Ok(Netlist {
         comps,
         pins,
-        no_connect: BTreeMap::<(String, String), BTreeSet<String>>::new(),
-        pin_info: BTreeMap::new(),
-        net_classes: BTreeMap::new(),
-        design_blocks: BTreeMap::new(),
         source_text: src.to_owned(),
-        rules: crate::eco::rules::NetlistRules::default(),
     })
 }

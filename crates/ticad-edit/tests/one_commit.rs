@@ -773,7 +773,7 @@ fn req_ui_176_each_operation_is_one_undo_step() {
     let mut failures = Vec::new();
     for spec in ticad_edit::commands::registry().iter() {
         let id = spec.id.as_str();
-        if spec.read_only || is_history_command(id) || id.starts_with("board.") || id.starts_with("fab.") {
+        if spec.read_only || is_history_command(id) || id.starts_with("board.") || id.starts_with("fab.") || id == "import.board" {
             continue;
         }
         let (dir, mut e) = engine_with(ticad_edit::commands::registry(), &id.replace('.', "_"));

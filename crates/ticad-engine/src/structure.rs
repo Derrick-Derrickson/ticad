@@ -87,6 +87,35 @@ pub struct Netlist {
     pub rules: crate::eco::rules::NetlistRules,
 }
 
+impl From<ticad_interop::import::netlist::Netlist> for Netlist {
+    fn from(nl: ticad_interop::import::netlist::Netlist) -> Self {
+        let comps = nl
+            .comps
+            .into_iter()
+            .map(|c| NetComp {
+                reference: c.reference,
+                value: c.value,
+                footprint: c.footprint,
+                props: c.props,
+                lib: c.lib,
+                part: c.part,
+                symbol_path: c.symbol_path,
+                group: c.group,
+            })
+            .collect();
+        Netlist {
+            comps,
+            pins: nl.pins,
+            no_connect: BTreeMap::new(),
+            pin_info: BTreeMap::new(),
+            net_classes: BTreeMap::new(),
+            design_blocks: BTreeMap::new(),
+            source_text: nl.source_text,
+            rules: crate::eco::rules::NetlistRules::default(),
+        }
+    }
+}
+
 fn comp_symbol_path(comp: &Sexpr) -> String {
     if let Some(p) = comp.child_str("path").filter(|s| !s.is_empty()) {
         return p.to_owned();
@@ -124,7 +153,9 @@ pub fn parse_netlist(src: &str) -> R<Netlist> {
     }
     let first_line = trimmed.lines().next().unwrap_or("").trim();
     if first_line.starts_with('$') {
-        return crate::eco::read_telesis::parse_telesis(src);
+        return ticad_interop::import::netlist::read_telesis::parse_telesis(src)
+            .map(Netlist::from)
+            .map_err(|e| EngineError(e.0));
     }
     if first_line.eq_ignore_ascii_case("*PADS-PCB*")
         || first_line.eq_ignore_ascii_case("*PART*")
@@ -132,7 +163,9 @@ pub fn parse_netlist(src: &str) -> R<Netlist> {
         || first_line.eq_ignore_ascii_case("PARTS")
         || first_line.eq_ignore_ascii_case("NETS")
     {
-        return crate::eco::read_ascii::parse_ascii(src);
+        return ticad_interop::import::netlist::read_ascii::parse_ascii(src)
+            .map(Netlist::from)
+            .map_err(|e| EngineError(e.0));
     }
     Err(EngineError(
         "line 1: unrecognized netlist format (expected '(', Telesis '$PACKAGES'/'$NETS', or ASCII '*PART*'/'PARTS')".into(),

@@ -34,6 +34,7 @@ pub mod findings;
 pub mod flip;
 mod global_edit;
 pub mod group;
+pub mod import;
 pub mod layer_content;
 pub mod layers;
 pub mod lock;
@@ -197,6 +198,7 @@ pub(crate) fn build_registry_with_macro(
     crate::layer_cmds::register(&mut reg).expect("active layer command family");
     setup::register(&mut reg).expect("setup command family");
     setup_import::register(&mut reg).expect("setup import command");
+    import::register(&mut reg).expect("import command family");
     defaults::register(&mut reg).expect("defaults command family");
     shape::register(&mut reg).expect("shape boolean command family");
     lock::register(&mut reg).expect("lock command family");

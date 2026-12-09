@@ -698,6 +698,45 @@ impl Engine {
         Ok(if notes.is_empty() { info } else { format!("{}\n{info}", notes.join("\n")) })
     }
 
+    /// Import a foreign board file (`ARCH_IO_003`, `REQ_LIB_170`) and open it as a new board.
+    ///
+    /// `format`: optional importer ID; when `None`, the file is probed by content.
+    /// `map`: optional layer mapping overrides (`FOREIGN=NATIVE,...`).
+    pub fn import_board(&mut self, path: &Path, format: Option<&str>, map: Option<&str>) -> R<String> {
+        let mut options = ticad_interop::import::ImportOptions::default();
+        if let Some(spec) = map.filter(|s| !s.trim().is_empty()) {
+            options.layer_map = ticad_interop::import::LayerMap::parse_spec(spec)
+                .map_err(EngineError)?;
+        }
+        let reg = ticad_interop::import::ImporterRegistry::with_builtins();
+        let (board, report) = reg
+            .import_file(path, format, &options)
+            .map_err(|e| EngineError(e.0))?;
+        let findings = ticad_model::integrity::check_integrity(&board);
+        if !findings.is_empty() {
+            return Err(EngineError(format!(
+                "imported board failed integrity check: {} finding(s)",
+                findings.len()
+            )));
+        }
+        let clean = !self.session.as_ref().is_some_and(Session::unsaved);
+        if let Some(jw) = self.journal.take()
+            && clean
+        {
+            let _ = jw.clean_close();
+        }
+        self.recovery_status = None;
+        self.last_saved_hash = None;
+        self.drc_baseline = None;
+
+        let mut s = Session::from_board(board);
+        s.set_depth(self.undo_depth);
+        self.install(s)?;
+        let info = self.info()?;
+        let report_text = report.to_text();
+        Ok(format!("{report_text}{info}"))
+    }
+
     /// SHA-256 hash of the board bytes last opened, written by [`Engine::save`], or reverted to.
     pub fn last_saved_hash(&self) -> Option<[u8; 32]> {
         self.last_saved_hash
