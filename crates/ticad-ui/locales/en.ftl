@@ -368,3 +368,8 @@ route-hud-via-auto = Auto
 route-hud-mode = Mode: { $mode }
 route-hud-length = Length: { $routed }
 route-hud-length-target = Length: { $routed } / { $target }
+
+snap-target-grid = Grid
+snap-target-hotspot = Hotspot
+snap-target-align = Align
+snap-target-guide = Guide
