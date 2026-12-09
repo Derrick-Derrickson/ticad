@@ -5,6 +5,11 @@
 //! drawing operations in parallel, and the chunks are numbered and written in order, so the
 //! bytes do not depend on the thread count (ARCH_OUT_001, ARCH_CORE_009).
 
+use super::attrs::{
+    write_aper_function_end, write_aper_function_start, write_file_attributes,
+    write_object_attrs_end, write_object_attrs_start, ObjectAttrs, PinAttr,
+};
+use super::settings::GerberSettings;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -34,6 +39,10 @@ pub(crate) enum Op {
     /// Aperture attribute `.AperFunction` for the apertures and regions that follow: `Some(function)`
     /// sets it, `None` deletes it. Selects no aperture itself.
     Function(Option<&'static str>),
+    /// Copper-layer object attributes (`.N`, `.C`, `.P`) for the drawing operations that follow.
+    ObjectAttrsStart(ObjectAttrs),
+    /// Clear the copper-layer object attributes set by the matching `ObjectAttrsStart`.
+    ObjectAttrsEnd(ObjectAttrs),
 }
 
 impl Op {
@@ -42,7 +51,10 @@ impl Op {
         match self {
             Op::Line { w, .. } | Op::Polyline { w, .. } => Some((*w).max(1)),
             Op::Flash { dia, .. } => Some((*dia).max(1)),
-            Op::Region { .. } | Op::Function(_) => None,
+            Op::Region { .. }
+            | Op::Function(_)
+            | Op::ObjectAttrsStart(_)
+            | Op::ObjectAttrsEnd(_) => None,
         }
     }
 }
@@ -58,11 +70,23 @@ fn emit(
     codes: &BTreeMap<Aper, u32>,
     cur: &mut Option<u32>,
     func: &mut Option<&'static str>,
+    x2: bool,
     s: &mut String,
 ) {
-    if let Op::Function(f) = op {
-        *func = *f;
-        return;
+    match op {
+        Op::Function(f) => {
+            *func = *f;
+            return;
+        }
+        Op::ObjectAttrsStart(attrs) => {
+            write_object_attrs_start(s, attrs);
+            return;
+        }
+        Op::ObjectAttrsEnd(attrs) => {
+            write_object_attrs_end(s, attrs);
+            return;
+        }
+        _ => {}
     }
     if let Some(d) = op.aperture() {
         let c = codes[&(d, *func)];
@@ -86,7 +110,7 @@ fn emit(
         }
         Op::Region { pts } => {
             if let Some(f) = func {
-                let _ = writeln!(s, "%TA.AperFunction,{f}*%");
+                write_aper_function_start(s, x2, f);
             }
             let _ = writeln!(s, "G36*\n{}D02*", xy(pts[0]));
             for p in &pts[1..] {
@@ -94,25 +118,22 @@ fn emit(
             }
             let _ = writeln!(s, "{}D01*\nG37*", xy(pts[0]));
             if func.is_some() {
-                s.push_str("%TD.AperFunction*%\n");
+                write_aper_function_end(s, x2);
             }
         }
-        Op::Function(_) => {}
+        Op::Function(_) | Op::ObjectAttrsStart(_) | Op::ObjectAttrsEnd(_) => {}
     }
 }
 
-fn gerber_header(function: &str, polarity: &str, name: &str) -> String {
+fn gerber_header(function: &str, polarity: &str, name: &str, x2: bool) -> String {
     let mut header = String::new();
-    let _ = writeln!(
-        header,
-        "%TF.GenerationSoftware,ticad,ticad,{}*%",
-        env!("CARGO_PKG_VERSION")
-    );
-    let _ = writeln!(header, "%TF.FileFunction,{function}*%");
-    let _ = writeln!(header, "%TF.FilePolarity,{polarity}*%");
-    let _ = writeln!(
-        header,
-        "%TF.ProjectId,{name},00000000-0000-0000-0000-000000000000,1*%"
+    write_file_attributes(
+        &mut header,
+        x2,
+        env!("CARGO_PKG_VERSION"),
+        function,
+        polarity,
+        name,
     );
     header.push_str("%FSLAX46Y46*%\n%MOMM*%\n%LPD*%\nG01*\nG75*\n");
     header
@@ -254,7 +275,7 @@ pub(crate) struct PadOpenings {
 
 /// A board item that may be drawn on some layer, in the order the Gerber writer draws them.
 pub(crate) enum Work<'a> {
-    Zone(LayerId, &'a [Point]),
+    Zone(LayerId, NetId, &'a [Point]),
     /// Graphics and texts carry their variables resolved (`annot::vars`).
     Graphic(Cow<'a, Graphic>),
     Text(Cow<'a, ticad_model::annot::TextItem>, LayerId),
@@ -272,7 +293,7 @@ pub(crate) fn work_items(b: &Board) -> Vec<Work<'_>> {
     let mut w = Vec::new();
     for z in &b.zones {
         for (zl, pts) in z.fills.iter() {
-            w.push(Work::Zone(*zl, pts));
+            w.push(Work::Zone(*zl, z.net, pts));
         }
     }
     w.extend(
@@ -354,6 +375,21 @@ fn via_mask_openings(b: &Board, l: LayerId) -> Vec<Option<Nm>> {
         .collect()
 }
 
+fn net_attr(b: &Board, net: NetId) -> Option<String> {
+    let name = b.net_name(net);
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+fn with_object_attrs(out: &mut Vec<Op>, attrs: Option<ObjectAttrs>, f: impl FnOnce(&mut Vec<Op>)) {
+    if let Some(attrs) = attrs.filter(|a| !a.is_empty()) {
+        out.push(Op::ObjectAttrsStart(attrs.clone()));
+        f(out);
+        out.push(Op::ObjectAttrsEnd(attrs));
+    } else {
+        f(out);
+    }
+}
+
 /// Drawing operations of one work item on layer `l`. `openings` holds the mask openings of the
 /// vias of a mask layer (see `via_mask_openings`; empty on other layers).
 pub(crate) fn work_ops(
@@ -362,12 +398,19 @@ pub(crate) fn work_ops(
     conn: Option<&ticad_conn::Connectivity>,
     l: LayerId,
     openings: &[Option<Nm>],
+    net_attributes: bool,
     out: &mut Vec<Op>,
 ) {
+    let emit_net_attrs = net_attributes && l.is_copper();
     match w {
-        Work::Zone(zl, pts) => {
+        Work::Zone(zl, net, pts) => {
             if *zl == l {
-                region(out, pts.to_vec());
+                let attrs = emit_net_attrs.then(|| ObjectAttrs {
+                    net: net_attr(b, *net),
+                    component: None,
+                    pin: None,
+                });
+                with_object_attrs(out, attrs, |out| region(out, pts.to_vec()));
             }
         }
         Work::Graphic(gr) => {
@@ -420,31 +463,66 @@ pub(crate) fn work_ops(
                 } else {
                     None
                 };
-                if let Some(f) = function {
-                    out.push(Op::Function(Some(f)));
-                }
-                pad(out, &p);
-                if function.is_some() {
-                    out.push(Op::Function(None));
-                }
+                let attrs = emit_net_attrs.then(|| {
+                    let refdes = match *item {
+                        ticad_geom::ItemRef::Pad { fp, .. } => {
+                            let i = fp as usize;
+                            (i < b.footprints.len())
+                                .then(|| b.footprints[i].reference.clone())
+                                .filter(|r| !r.is_empty())
+                        }
+                        _ => None,
+                    };
+                    let pin = refdes.as_ref().map(|r| PinAttr {
+                        refdes: r.clone(),
+                        number: p.number.clone(),
+                        function: p.pin_function.clone().filter(|s| !s.is_empty()),
+                    });
+                    ObjectAttrs {
+                        net: net_attr(b, p.net),
+                        component: refdes,
+                        pin,
+                    }
+                });
+                with_object_attrs(out, attrs, |out| {
+                    if let Some(f) = function {
+                        out.push(Op::Function(Some(f)));
+                    }
+                    pad(out, &p);
+                    if function.is_some() {
+                        out.push(Op::Function(None));
+                    }
+                });
             }
         }
         Work::Track(t) => {
             if l.is_copper() && t.layer == l {
-                match t.geom {
+                let attrs = emit_net_attrs.then(|| ObjectAttrs {
+                    net: net_attr(b, t.net),
+                    component: None,
+                    pin: None,
+                });
+                with_object_attrs(out, attrs, |out| match t.geom {
                     TrackGeom::Segment { a, b: e } => out.push(Op::Line { a, b: e, w: t.width }),
                     TrackGeom::Arc { start, mid, end } => {
                         polyline(out, arc_points(start, mid, end, 1000.0), t.width)
                     }
-                }
+                });
             }
         }
         Work::Via(v, i) => {
             if l.is_copper() {
                 if ticad_conn::copper_on(b, ticad_geom::ItemRef::Via(*i as u32), l, conn) {
-                    out.push(Op::Flash {
-                        c: v.pos,
-                        dia: v.size_on(l),
+                    let attrs = emit_net_attrs.then(|| ObjectAttrs {
+                        net: net_attr(b, v.net),
+                        component: None,
+                        pin: None,
+                    });
+                    with_object_attrs(out, attrs, |out| {
+                        out.push(Op::Flash {
+                            c: v.pos,
+                            dia: v.size_on(l),
+                        });
                     });
                 }
             } else if let Some(Some(dia)) = openings.get(*i) {
@@ -548,13 +626,26 @@ pub(crate) fn layers_gerber(b: &Board, work: &[Work], layers: &[LayerId], name: 
     layers_gerber_with_conn(b, work, layers, name, conn.as_ref())
 }
 
-/// [`layers_gerber`] using a precomputed [`ticad_conn::Connectivity`].
+/// [`layers_gerber`] using a precomputed [`ticad_conn::Connectivity`] and default settings.
+#[allow(dead_code)]
 pub(crate) fn layers_gerber_with_conn(
     b: &Board,
     work: &[Work],
     layers: &[LayerId],
     name: &str,
     conn: Option<&ticad_conn::Connectivity>,
+) -> String {
+    layers_gerber_with_settings(b, work, layers, name, conn, &GerberSettings::default())
+}
+
+/// [`layers_gerber`] using a precomputed [`ticad_conn::Connectivity`] and [`GerberSettings`].
+pub(crate) fn layers_gerber_with_settings(
+    b: &Board,
+    work: &[Work],
+    layers: &[LayerId],
+    name: &str,
+    conn: Option<&ticad_conn::Connectivity>,
+    settings: &GerberSettings,
 ) -> String {
     let stack = b.copper_stack();
     let layer_fn = |l: LayerId| -> String {
@@ -610,7 +701,7 @@ pub(crate) fn layers_gerber_with_conn(
         let layer_ops: Vec<Vec<Op>> = par_items(&chunks, &NoCtx, |_, c, _| {
             let mut out = Vec::new();
             for w in c.iter() {
-                work_ops(w, b, conn, l, &openings, &mut out);
+                work_ops(w, b, conn, l, &openings, settings.net_attributes, &mut out);
             }
             out
         })
@@ -654,13 +745,13 @@ pub(crate) fn layers_gerber_with_conn(
         let (mut cur, mut func) = entry[i];
         let mut s = String::new();
         for op in &ops[i] {
-            emit(op, &codes, &mut cur, &mut func, &mut s);
+            emit(op, &codes, &mut cur, &mut func, settings.x2, &mut s);
         }
         s
     })
     .expect("no cancellation");
 
-    let mut s = gerber_header(&function, polarity, name);
+    let mut s = gerber_header(&function, polarity, name, settings.x2);
     if layers.first() == Some(&LayerId::EDGE_CUTS) {
         s.push_str(&fab_attributes(b));
     }
@@ -668,11 +759,11 @@ pub(crate) fn layers_gerber_with_conn(
     // of that definition only.
     for ((dia, f), d) in &codes {
         if let Some(f) = f {
-            let _ = writeln!(s, "%TA.AperFunction,{f}*%");
+            write_aper_function_start(&mut s, settings.x2, f);
         }
         let _ = writeln!(s, "%ADD{d}C,{}*%", fmt_mm(*dia));
         if f.is_some() {
-            s.push_str("%TD.AperFunction*%\n");
+            write_aper_function_end(&mut s, settings.x2);
         }
     }
     for body in &bodies {
