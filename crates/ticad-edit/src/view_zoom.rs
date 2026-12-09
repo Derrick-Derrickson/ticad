@@ -98,6 +98,7 @@ pub(crate) struct ViewShared {
     pub(crate) scrollbars: bool,
     pub(crate) rulers: bool,
     pub(crate) sheet: bool,
+    pub(crate) grid: bool,
 }
 
 impl Default for ViewShared {
@@ -115,6 +116,7 @@ impl Default for ViewShared {
             scrollbars: false,
             rulers: false,
             sheet: false,
+            grid: true,
         }
     }
 }
@@ -275,6 +277,29 @@ impl ViewHandle {
         guard.sheet = !guard.sheet;
         guard.rev = guard.rev.saturating_add(1);
         guard.sheet
+    }
+
+    /// Whether the canvas grid overlay is shown.
+    pub fn grid(&self) -> bool {
+        self.0.lock().unwrap().grid
+    }
+
+    /// Show or hide the canvas grid overlay, bumping the view revision on change.
+    pub fn set_grid(&self, visible: bool) -> bool {
+        let mut guard = self.0.lock().unwrap();
+        if guard.grid != visible {
+            guard.grid = visible;
+            guard.rev = guard.rev.saturating_add(1);
+        }
+        guard.grid
+    }
+
+    /// Toggle the canvas grid overlay and return the new visibility state.
+    pub fn toggle_grid(&self) -> bool {
+        let mut guard = self.0.lock().unwrap();
+        guard.grid = !guard.grid;
+        guard.rev = guard.rev.saturating_add(1);
+        guard.grid
     }
 }
 

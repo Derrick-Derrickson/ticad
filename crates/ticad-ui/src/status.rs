@@ -63,6 +63,7 @@ pub struct StatusBarState {
     pub cursor: Option<Point>,
     pub delta: Option<Point>,
     pub grid: Option<Nm>,
+    pub grid_hidden: bool,
     pub zoom_pct: Option<f64>,
     pub layer: Option<String>,
     pub units: LengthUnit,
@@ -85,6 +86,7 @@ impl Default for StatusBarState {
             cursor: None,
             delta: None,
             grid: None,
+            grid_hidden: false,
             zoom_pct: Some(100.0),
             layer: None,
             units: LengthUnit::Mm,
@@ -204,13 +206,18 @@ impl StatusBarState {
             fixed_cell(ui, W_DELTA, &delta_text, tokens, false);
 
             // 3. Active grid
-            let grid_text = match self.grid {
-                Some(g) => crate::tr!(
+            let grid_text = match (self.grid, self.grid_hidden) {
+                (Some(g), true) => crate::tr!(
+                    "status-grid-hidden",
+                    context: "Active snap grid spacing in the status bar when grid is hidden",
+                    grid = format_length(g, self.units, precision)
+                ),
+                (Some(g), false) => crate::tr!(
                     "status-grid",
                     context: "Active snap grid spacing in the status bar",
                     grid = format_length(g, self.units, precision)
                 ),
-                None => crate::tr!(
+                (None, _) => crate::tr!(
                     "status-grid-off",
                     context: "Status bar label when snap grid is disabled"
                 ),

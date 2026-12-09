@@ -353,6 +353,12 @@ pub(crate) fn canvas_ui(
         ui.ctx().set_cursor_icon(egui::CursorIcon::None);
     }
     if let (Some(snap), Some(v)) = (state.snapshot.as_ref(), view.as_ref()) {
+        state.status.grid_hidden = crate::overlays::grid::is_grid_suppressed(
+            snap,
+            &state.editor,
+            v,
+            &state.grid_settings.get(),
+        );
         let assembled = state.overlays.assemble(snap, &state.editor, v);
         if !assembled.is_empty() {
             let theme = match state.ui_tokens.mode {
@@ -654,15 +660,43 @@ fn paint_overlay_list(
                 b_mm,
                 color,
                 width_px,
-                ..
+                pattern,
             } => {
                 let pa = to_egui_pos(Point::mm(a_mm.0, a_mm.1), view, viewport, rect);
                 let pb = to_egui_pos(Point::mm(b_mm.0, b_mm.1), view, viewport, rect);
                 let c = crate::tokens::overlay_colour(color.resolve(palette));
-                painter.line_segment(
-                    [pa, pb],
-                    egui::Stroke::new(overlay_stroke_width_pt(*width_px, scale_factor, ppp), c),
-                );
+                let stroke_w = overlay_stroke_width_pt(*width_px, scale_factor, ppp);
+                match pattern {
+                    ticad_render::overlay::StrokePattern::Solid => {
+                        painter.line_segment([pa, pb], egui::Stroke::new(stroke_w, c));
+                    }
+                    ticad_render::overlay::StrokePattern::Dashed { dash_px, gap_px } => {
+                        let dash_pt = (*dash_px / ppp).max(1.0);
+                        let gap_pt = (*gap_px / ppp).max(0.5);
+                        painter.add(egui::Shape::dashed_line(
+                            &[pa, pb],
+                            egui::Stroke::new(stroke_w, c),
+                            dash_pt,
+                            gap_pt,
+                        ));
+                    }
+                    ticad_render::overlay::StrokePattern::Dotted { step_px } => {
+                        let step_pt = (*step_px / ppp).max(1.0);
+                        let delta = pb - pa;
+                        let len = delta.length();
+                        let r = (stroke_w * 0.5).max(0.75);
+                        if len <= 0.0 {
+                            painter.circle_filled(pa, r, c);
+                        } else {
+                            let dir = delta / len;
+                            let count = ((len / step_pt).floor() as usize).min(4096);
+                            for i in 0..=count {
+                                let pos = pa + dir * (i as f32 * step_pt);
+                                painter.circle_filled(pos, r, c);
+                            }
+                        }
+                    }
+                }
             }
             RenderOverlayPrimitive::Polyline {
                 points_mm,
