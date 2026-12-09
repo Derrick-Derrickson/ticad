@@ -117,6 +117,12 @@ impl GerberSettings {
         } else if let Some(pat) = pattern {
             out.naming = GerberNaming::Pattern(pat);
         }
+        if let Some(x2) = settings.get_bool("x2") {
+            out.x2 = x2;
+        }
+        if let Some(net_attrs) = settings.get_bool("net_attributes") {
+            out.net_attributes = net_attrs;
+        }
         Ok(out)
     }
 }
@@ -182,4 +188,14 @@ pub fn gerber_schema() -> Schema {
             "Custom filename pattern with {board}, {layer}, and {ext} placeholders",
         )
         .field("name", SettingKind::Text, "Optional output label")
+        .field(
+            "x2",
+            SettingKind::Bool,
+            "Write Gerber X2 file and aperture attributes (false writes plain RS-274X with comments)",
+        )
+        .field(
+            "net_attributes",
+            SettingKind::Bool,
+            "Write net, pin, and component object attributes on copper layers",
+        )
 }

@@ -1,5 +1,6 @@
 //! Extended Gerber (RS-274X / X2) fabrication output generator (ARCH_OUT_002).
 
+pub mod attrs;
 pub mod naming;
 pub mod settings;
 pub mod writer;
@@ -14,7 +15,7 @@ use crate::compose::{FileLayers, LayerComposition};
 use crate::framework::{Generator, OutputSink, Schema, Settings, Snapshot};
 use ticad_geom::par::{par_items, NoCtx};
 use ticad_model::LayerId;
-use writer::{fab_conn, layers_gerber_with_conn, work_items};
+use writer::{fab_conn, layers_gerber_with_settings, work_items};
 
 const DOC_LAYERS: [(LayerId, &str); 5] = [
     (LayerId::F_FAB, "F_Fab"),
@@ -68,7 +69,7 @@ impl Generator for GerberGenerator {
         let need_conn = comp.iter().any(|f| f.layers.iter().any(|l| l.is_copper()));
         let conn = need_conn.then(|| fab_conn(b)).flatten();
         let rendered: Vec<(String, String)> = par_items(&file_jobs, &NoCtx, |_, (f, file), _| {
-            let text = layers_gerber_with_conn(b, &work, &f.layers, name, conn.as_ref());
+            let text = layers_gerber_with_settings(b, &work, &f.layers, name, conn.as_ref(), &parsed);
             ((*file).clone(), text)
         })
         .expect("no cancellation");
