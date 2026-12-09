@@ -86,6 +86,7 @@ pub enum OverlayPrimitive {
     Line { a: Point, b: Point, width_nm: Nm, color: OverlayColor },
     Polyline { points: Vec<Point>, closed: bool, width_nm: Nm, color: OverlayColor },
     Rect { a: Point, b: Point, filled: bool, color: OverlayColor },
+    DashedRect { a: Point, b: Point, color: OverlayColor },
     Circle { center: Point, radius: Nm, filled: bool, color: OverlayColor },
     Arc { start: Point, mid: Point, end: Point, width_nm: Nm, color: OverlayColor },
     Marker { at: Point, label: Option<String>, color: OverlayColor },
