@@ -26,6 +26,7 @@ pub mod defaults;
 pub mod draw;
 pub mod duplicate;
 pub mod edit;
+pub mod export;
 pub mod fab_preset;
 pub mod fence;
 pub mod file_history;
@@ -199,6 +200,7 @@ pub(crate) fn build_registry_with_macro(
     setup::register(&mut reg).expect("setup command family");
     setup_import::register(&mut reg).expect("setup import command");
     import::register(&mut reg).expect("import command family");
+    export::register(&mut reg).expect("export command family");
     defaults::register(&mut reg).expect("defaults command family");
     shape::register(&mut reg).expect("shape boolean command family");
     lock::register(&mut reg).expect("lock command family");

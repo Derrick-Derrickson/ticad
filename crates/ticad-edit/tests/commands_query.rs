@@ -421,6 +421,8 @@ fn commands_query_make_no_commit() {
     assert!(!grp_reply.is_error, "group.create: {}", grp_reply.text);
     let findings_path = std::env::temp_dir().join(format!("ticad_cq_findings_{}.json", std::process::id()));
     let findings_str = findings_path.to_string_lossy().into_owned();
+    let altium_out_path = std::env::temp_dir().join(format!("ticad_cq_altium_{}.PcbDoc", std::process::id()));
+    let altium_out_str = altium_out_path.to_string_lossy().into_owned();
     let calls: Vec<(&str, Params)> = vec![
         ("query.footprints", Params::new()),
         ("query.footprint", Params::new().text("reference", "U3")),
@@ -633,6 +635,7 @@ fn commands_query_make_no_commit() {
             Params::new().text("file", &findings_str),
         ),
         ("fab.preset_list", Params::new()),
+        ("export.altium", Params::new().text("file", &altium_out_str)),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();
@@ -666,4 +669,5 @@ fn commands_query_make_no_commit() {
         std::env::temp_dir().join(format!("ticad_cq_macro_{}.tl", std::process::id())),
     );
     let _ = std::fs::remove_file(&findings_path);
+    let _ = std::fs::remove_file(&altium_out_path);
 }
