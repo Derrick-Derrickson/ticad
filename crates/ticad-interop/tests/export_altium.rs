@@ -735,6 +735,19 @@ fn assert_subsequence_order(
     }
 }
 
+/// Key/value pairs of the first `|RECORD=Board|` line in an Altium ASCII PcbDoc.
+fn first_board_line_props(bytes: &[u8]) -> Vec<(String, String)> {
+    let text = String::from_utf8_lossy(bytes);
+    let line = text
+        .split(['\r', '\n'])
+        .find(|l| l.starts_with("|RECORD=Board|"))
+        .expect("a Board line");
+    line.split('|')
+        .filter_map(|kv| kv.split_once('='))
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
+}
+
 fn assert_value_formats(props: &[(String, String)], kind: &str) {
     for (k, v) in props {
         if matches!(
@@ -807,17 +820,23 @@ fn altium_ascii_export_matches_altium_format() {
     // 3. Parse exported bytes with T4.082 reader and compare every record kind against sample.
     let doc = read_pcbdoc_bytes(&bytes).expect("read back exported CR-only bytes");
 
-    assert!(doc.board.len() >= 3, "expected separate Board, V9 stack, and legacy layer records");
+    // Like Altium, the Board record is written over several `|RECORD=Board|` lines (outline,
+    // V9 stack, legacy layers); the reader joins them into one logical record.
+    let board_lines = raw_records.iter().filter(|r| r.starts_with(b"|RECORD=Board|")).count();
+    assert!(board_lines >= 3, "expected Board, V9 stack, and legacy layer lines, got {board_lines}");
+    assert_eq!(doc.board.len(), 1, "Board continuation lines must read back as one record");
+    // Key order is compared on the first Board line of each file (the outline line), since
+    // ticad and Altium split the continuation lines at different points.
     assert_subsequence_order(
-        &doc.board[0].properties,
-        &sample_doc.board[0].properties,
+        &first_board_line_props(&bytes),
+        &first_board_line_props(&sample_bytes),
         &["KIND", "VX", "VY", "CX", "CY", "SA", "EA", "R"],
         "Board[0]",
     );
     assert_value_formats(&doc.board[0].properties, "Board[0]");
 
     // V9 stack record uses Altium display names ("Top Layer", "Top Overlay"), not ticad names ("F.Cu").
-    let v9_names: Vec<&str> = doc.board[1]
+    let v9_names: Vec<&str> = doc.board[0]
         .properties
         .iter()
         .filter(|(k, _)| k.starts_with("V9_STACK_LAYER") && k.ends_with("_NAME"))
@@ -826,11 +845,11 @@ fn altium_ascii_export_matches_altium_format() {
     assert!(v9_names.contains(&"Top Layer"), "expected Top Layer in {v9_names:?}");
     assert!(!v9_names.contains(&"F.Cu"), "ticad layer name F.Cu must be mapped: {v9_names:?}");
     assert!(
-        doc.board[2]
+        doc.board[0]
             .properties
             .iter()
             .any(|(k, _)| k.starts_with("LAYER") && k.ends_with("NAME")),
-        "expected legacy LAYERnNAME in Board[2]"
+        "expected legacy LAYERnNAME in the Board record"
     );
 
     assert_subsequence_order(&doc.nets[0].properties, &sample_doc.nets[0].properties, &[], "Net");

@@ -158,10 +158,17 @@ pub fn decode_pcbdoc_ascii(data: &[u8]) -> Result<AltiumBoardDoc, AltiumError> {
         };
 
         match rec_type.as_str() {
-            "Board" => doc.board.push(AltiumPropertyRecord {
-                kind: PropertyRecordKind::Board,
-                properties: props,
-            }),
+            // Altium splits the long Board record over several CR-terminated lines, each
+            // starting `|RECORD=Board|`; they are one record, as in the binary Board6 stream.
+            "Board" => match doc.board.last_mut() {
+                Some(board) => board
+                    .properties
+                    .extend(props.into_iter().filter(|(k, _)| k != "RECORD")),
+                None => doc.board.push(AltiumPropertyRecord {
+                    kind: PropertyRecordKind::Board,
+                    properties: props,
+                }),
+            },
             "Class" => doc.classes.push(AltiumPropertyRecord {
                 kind: PropertyRecordKind::Class,
                 properties: props,
@@ -356,6 +363,18 @@ pub fn decode_pcbdoc_ascii(data: &[u8]) -> Result<AltiumBoardDoc, AltiumError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn board_record_continued_over_lines_is_one_record() {
+        let data = b"|RECORD=Board|LAYER1NAME=Top|\r|RECORD=Board|LAYER2NAME=Bottom|\r|RECORD=Net|NAME=GND|\r";
+        let doc = decode_pcbdoc_ascii(data).expect("decodes");
+        assert_eq!(doc.board.len(), 1);
+        let props = &doc.board[0].properties;
+        assert!(props.iter().any(|(k, v)| k == "LAYER1NAME" && v == "Top"));
+        assert!(props.iter().any(|(k, v)| k == "LAYER2NAME" && v == "Bottom"));
+        assert_eq!(props.iter().filter(|(k, _)| k == "RECORD").count(), 1);
+        assert_eq!(doc.nets.len(), 1);
+    }
 
     #[test]
     fn ascii_region_decodes_mvx_and_errors_on_missing_vertex() {
