@@ -223,6 +223,9 @@ impl ShellState {
         let ratsnest_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.ratsnest()));
+        let select_filter_handle = handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.select_filter()));
         let antialiasing = Self::read_antialiasing(prefs_handle.as_ref());
         if let Some(th) = &theme_handle {
             theme_resolver.set_preference(th.get());
@@ -249,7 +252,23 @@ impl ShellState {
         }
         let ui_tokens =
             Tokens::for_theme(theme_resolver.resolve()).with_font_scale(scale.effective_font_scale());
-        let mut editor = EditorState::new();
+        let mut editor = if let Some(tool) = handle.dispatcher().and_then(|d| {
+            d.as_any().downcast_ref::<Registry>().map(|reg| {
+                ticad_edit::tools::select::SelectTool::new_with_filter(
+                    reg.selection().inner().clone(),
+                    reg.appearance(),
+                    reg.prefs(),
+                    reg.select_filter(),
+                )
+            })
+        }) {
+            EditorState::with_default_tool(Box::new(tool))
+        } else {
+            EditorState::new()
+        };
+        if let Some(sf) = select_filter_handle {
+            editor.attach_select_filter(sf);
+        }
         if let Some(drc) = online_drc_handle {
             editor.attach_online_drc(drc);
         }
@@ -1166,6 +1185,7 @@ impl Shell {
         crate::panels::history_versions::VersionsPanel::register(&mut shell);
         crate::panels::layers::LayersPanel::register(&mut shell);
         crate::panels::overview::OverviewPanel::register(&mut shell);
+        crate::panels::select_filter::SelectFilterPanel::register(&mut shell);
         shell
     }
 
@@ -1376,6 +1396,10 @@ impl Shell {
                             self.state.status.mode = None;
                             self.state.status.tool_hint = None;
                         }
+                        self.state.status.selection_filter =
+                            crate::panels::select_filter::summarize_filter(
+                                &self.state.editor.select_filter().get(),
+                            );
                         let events = self.state.status.show(ui, &self.state.ui_tokens);
                         self.state.handle_status_events(events);
                     }
