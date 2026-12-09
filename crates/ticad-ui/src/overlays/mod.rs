@@ -6,11 +6,13 @@
 //! [`OverlayRegistry::assemble`] so people and agents see the same overlays.
 
 pub mod labels;
+pub mod ratsnest;
 pub mod route_hud;
 pub mod state_marks;
 pub mod tool_preview;
 
 pub use labels::{LabelSettings, LabelSettingsHandle, LabelsProvider};
+pub use ratsnest::RatsnestProvider;
 pub use route_hud::RouteHudProvider;
 pub use state_marks::StateMarksProvider;
 pub use tool_preview::ToolPreviewProvider;
@@ -83,6 +85,7 @@ impl OverlayRegistry {
         let mut reg = Self::new();
         reg.register("tool_preview", Box::new(ToolPreviewProvider));
         reg.register("route_hud", Box::new(RouteHudProvider));
+        reg.register("ratsnest", Box::new(RatsnestProvider::new()));
         reg.register("labels", Box::new(LabelsProvider::with_handle(label_settings)));
         reg.register("state_marks", Box::new(StateMarksProvider::new()));
         reg

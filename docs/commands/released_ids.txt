@@ -164,6 +164,11 @@ view.pan_down
 view.pan_left
 view.pan_right
 view.pan_up
+view.ratsnest
+view.ratsnest_class
+view.ratsnest_net
+view.ratsnest_style
+view.ratsnest_toggle
 view.render
 view.restore
 view.save

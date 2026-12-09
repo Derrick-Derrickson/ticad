@@ -189,6 +189,7 @@ pub(crate) fn build_registry_with_macro(
     crate::view_history::register(&mut reg).expect("view history command family");
     crate::appearance_cmds::register(&mut reg).expect("appearance command family");
     crate::appearance_opacity::register(&mut reg).expect("appearance opacity command");
+    crate::ratsnest_view::register(&mut reg).expect("ratsnest view command family");
     crate::vis_presets::register(&mut reg).expect("visibility presets command family");
     ui::register(&mut reg).expect("ui command family");
     stack::register(&mut reg).expect("stack command family");

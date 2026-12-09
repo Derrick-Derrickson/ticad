@@ -34,6 +34,7 @@ pub mod prefs_profiles;
 pub mod pick;
 pub mod props;
 pub mod query;
+pub mod ratsnest_view;
 pub mod registry;
 pub mod repeat;
 pub mod rotation;
@@ -72,6 +73,7 @@ pub use context::{context_menu, tooltip, ContextMenu, ContextMenuItem, ContextSp
 pub use params::{ParamSpec, ParamType};
 pub use pick::{pick, Candidate, Filter, LockedFilter, SideFilter};
 pub use query::{Query, QueryError, QueryFilter, QueryFilterHandle};
+pub use ratsnest_view::{RatsnestLineMode, RatsnestViewHandle, RatsnestViewSettings};
 pub use registry::{CommandSpec, Handler, Registry};
 pub use repeat::{RecordedCommand, RepeatState};
 pub use route_status::{RouteStatus, RouteViaStatus};

@@ -477,6 +477,20 @@ fn commands_query_make_no_commit() {
             "view.zones",
             Params::new().text("mode", "outline").text("hatch", "edge"),
         ),
+        ("view.ratsnest", Params::new().text("visible", "off")),
+        ("view.ratsnest_toggle", Params::new()),
+        (
+            "view.ratsnest_style",
+            Params::new().text("mode", "curved").text("thickness", "2.0"),
+        ),
+        (
+            "view.ratsnest_net",
+            Params::new().text("net", "GND").text("visible", "off"),
+        ),
+        (
+            "view.ratsnest_class",
+            Params::new().text("class", "Default").text("visible", "off"),
+        ),
         ("view.flip", Params::new()),
         ("view.goto", Params::new().text("target", "0,0")),
         ("view.preset", Params::new().text("name", "copper")),

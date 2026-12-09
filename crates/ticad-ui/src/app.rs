@@ -215,6 +215,9 @@ impl ShellState {
         let selection_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.selection()));
+        let ratsnest_handle = handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.ratsnest()));
         let antialiasing = Self::read_antialiasing(prefs_handle.as_ref());
         if let Some(th) = &theme_handle {
             theme_resolver.set_preference(th.get());
@@ -247,6 +250,9 @@ impl ShellState {
         }
         if let Some(uh) = &units_handle {
             editor.attach_units(uh.clone());
+        }
+        if let Some(rn) = ratsnest_handle {
+            editor.attach_ratsnest(rn);
         }
         status.journal_bytes = journal_size;
         status.rule_mode = editor.rule_mode();
