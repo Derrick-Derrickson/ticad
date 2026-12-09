@@ -3,14 +3,19 @@
 pub mod assertion;
 pub mod clearance;
 pub mod connectivity;
+pub mod copper_shape;
 pub mod creepage;
 pub mod dangling;
+pub mod disallow;
 pub mod drill;
 pub mod edge;
+pub mod flex;
 pub mod footprint;
 pub mod holes;
+pub mod interlayer;
 pub mod legacy;
 pub mod library;
+pub mod mask;
 pub mod outline;
 pub mod parity;
 pub mod paste;
@@ -19,11 +24,13 @@ pub mod routing_layers;
 pub mod silk;
 pub mod smd_entry;
 pub mod spacing;
+pub mod text;
 pub mod text_vars;
 pub mod track_geometry;
 pub mod validity;
 pub mod via;
 pub mod width;
+pub mod zone_overlap;
 
 use crate::check::Registry;
 
@@ -32,14 +39,19 @@ pub fn register(reg: &mut Registry) {
     assertion::register(reg);
     clearance::register(reg);
     connectivity::register(reg);
+    copper_shape::register(reg);
     creepage::register(reg);
     dangling::register(reg);
+    disallow::register(reg);
     drill::register(reg);
     edge::register(reg);
+    flex::register(reg);
     footprint::register(reg);
     holes::register(reg);
+    interlayer::register(reg);
     legacy::register(reg);
     library::register(reg);
+    mask::register(reg);
     outline::register(reg);
     parity::register(reg);
     paste::register(reg);
@@ -48,9 +60,11 @@ pub fn register(reg: &mut Registry) {
     silk::register(reg);
     smd_entry::register(reg);
     spacing::register(reg);
+    text::register(reg);
     text_vars::register(reg);
     track_geometry::register(reg);
     validity::register(reg);
     via::register(reg);
     width::register(reg);
+    zone_overlap::register(reg);
 }

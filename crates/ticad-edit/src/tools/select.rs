@@ -566,7 +566,7 @@ fn rect_select_uuids(
                             && appearance.is_class_visible(ObjectClass::Graphic);
                         (b.uuid.clone(), citem.bbox, vis)
                     }
-                    ItemRef::FpGraphic { fp, .. } | ItemRef::FpBarcode { fp, .. } => {
+                    ItemRef::FpGraphic { fp, .. } | ItemRef::FpBarcode { fp, .. } | ItemRef::Footprint(fp) => {
                         let Some(f) = board.footprints.nth(fp as usize) else { continue };
                         let cls = if f.layer == LayerId::B_CU {
                             ObjectClass::FootprintBack

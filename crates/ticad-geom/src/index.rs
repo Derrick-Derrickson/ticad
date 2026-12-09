@@ -25,6 +25,8 @@ pub enum ItemRef {
     Barcode(u32),
     /// Barcode of a footprint (footprint index, barcode index), on a copper layer.
     FpBarcode { fp: u32, idx: u32 },
+    /// A footprint as a whole (for footprint-level rules and keep-outs).
+    Footprint(u32),
 }
 
 /// Polygon with a y-slab edge index for fast containment and nearest-edge queries.

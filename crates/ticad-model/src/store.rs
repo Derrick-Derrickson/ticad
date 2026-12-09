@@ -179,6 +179,43 @@ impl<T> Store<T> {
         *self = Self::default();
     }
 
+    /// Items whose `Arc` differs between `self` and `other` (added, removed, or modified).
+    pub fn diff_items<'a>(&'a self, other: &'a Self) -> Vec<&'a T> {
+        if Arc::ptr_eq(&self.spine, &other.spine) {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let n = self.spine.len().max(other.spine.len());
+        for ci in 0..n {
+            match (self.spine.get(ci), other.spine.get(ci)) {
+                (Some(a), Some(b)) if Arc::ptr_eq(a, b) => {}
+                (Some(a), Some(b)) => {
+                    let m = a.items.len().max(b.items.len());
+                    for si in 0..m {
+                        match (
+                            a.items.get(si).and_then(|x| x.as_ref()),
+                            b.items.get(si).and_then(|x| x.as_ref()),
+                        ) {
+                            (Some(x), Some(y)) if Arc::ptr_eq(x, y) => {}
+                            (x, y) => {
+                                if let Some(v) = x {
+                                    out.push(v.as_ref());
+                                }
+                                if let Some(v) = y {
+                                    out.push(v.as_ref());
+                                }
+                            }
+                        }
+                    }
+                }
+                (Some(a), None) => out.extend(a.items.iter().filter_map(|x| x.as_deref())),
+                (None, Some(b)) => out.extend(b.items.iter().filter_map(|x| x.as_deref())),
+                (None, None) => {}
+            }
+        }
+        out
+    }
+
     pub fn get(&self, id: ItemId) -> Option<&T> {
         let i = id.index();
         if i >= self.slots {

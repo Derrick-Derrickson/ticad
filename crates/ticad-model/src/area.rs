@@ -583,6 +583,77 @@ pub fn overlaps(outline: &[Vec<Point>], shape: &[Point]) -> bool {
     edges(&s).any(|(a, b)| rings.iter().any(|r| edges(r).any(|(c, d)| segments_touch(a, b, c, d))))
 }
 
+/// A shape overlaps the interior of the region: mere boundary touching (shared edges or
+/// vertices without entering the interior) does not count.
+pub fn interior_overlaps(outline: &[Vec<Point>], shape: &[Point]) -> bool {
+    let rings = to_rings(outline);
+    let s: Vec<P> = shape.iter().map(|&p| q(p)).collect();
+    if s.is_empty() || rings.is_empty() {
+        return false;
+    }
+    if s.len() == 1 {
+        return region_side(s[0], &rings) != Side::Outside;
+    }
+    if s.iter().any(|&p| region_side(p, &rings) == Side::Inside) {
+        return true;
+    }
+    if rings.iter().any(|r| r.iter().any(|&p| ring_side(p, &s) == Side::Inside)) {
+        return true;
+    }
+    if edges(&s).any(|(a, b)| rings.iter().any(|r| edges(r).any(|(c, d)| segments_cross(a, b, c, d)))) {
+        return true;
+    }
+    let doubled: Vec<Vec<P>> = rings.iter().map(|r| r.iter().map(|&(x, y)| (2 * x, 2 * y)).collect()).collect();
+    for (a, b) in edges(&s) {
+        let dir = (b.0 - a.0, b.1 - a.1);
+        let mut ts = vec![a, b];
+        for r in &rings {
+            ts.extend(r.iter().copied().filter(|&v| on_segment(v, a, b)));
+        }
+        ts.sort_by_key(|p| (p.0 - a.0) * dir.0 + (p.1 - a.1) * dir.1);
+        for w in ts.windows(2) {
+            if w[0] == w[1] {
+                continue;
+            }
+            let mid = (w[0].0 + w[1].0, w[0].1 + w[1].1);
+            if region_side(mid, &doubled) == Side::Inside {
+                return true;
+            }
+        }
+    }
+    if s.len() >= 3
+        && let Some(pt4) = polygon_interior_point_4x(&s)
+    {
+        let quad: Vec<Vec<P>> = rings.iter().map(|r| r.iter().map(|&(x, y)| (4 * x, 4 * y)).collect()).collect();
+        if region_side(pt4, &quad) == Side::Inside {
+            return true;
+        }
+    }
+    false
+}
+
+fn polygon_interior_point_4x(s: &[P]) -> Option<P> {
+    let mut ys: Vec<i128> = s.iter().map(|p| p.1).collect();
+    ys.sort_unstable();
+    ys.dedup();
+    for w in ys.windows(2) {
+        let y_mid2 = w[0] + w[1];
+        let mut xs = Vec::new();
+        for (a, b) in edges(s) {
+            let (ay, by) = (2 * a.1, 2 * b.1);
+            if (ay > y_mid2) != (by > y_mid2) {
+                let x2 = 2 * a.0 + (y_mid2 - ay) * (b.0 - a.0) / (b.1 - a.1);
+                xs.push(x2);
+            }
+        }
+        xs.sort_unstable();
+        if xs.len() >= 2 && xs[0] < xs[1] {
+            return Some((xs[0] + xs[1], 2 * y_mid2));
+        }
+    }
+    None
+}
+
 /// Every point of the closed chain `a` lies in the closed region bounded by `rings` (outer
 /// first, then holes). Exact: a chain leaves the region only by crossing the outline properly
 /// or by passing through the exterior between two points where it meets the outline, so each

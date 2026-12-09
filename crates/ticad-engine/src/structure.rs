@@ -112,8 +112,35 @@ pub fn read_netlist(path: &Path) -> R<Netlist> {
     parse_netlist(&src).map_err(|e| EngineError(format!("{}: {}", path.display(), e.0)))
 }
 
-/// Parse a KiCad-compatible S-expression netlist from its text.
+/// Parse a netlist from its text, choosing the native S-expression, generic keyword ASCII,
+/// or Telesis reader from the content.
 pub fn parse_netlist(src: &str) -> R<Netlist> {
+    let trimmed = src.trim_start_matches('\u{feff}').trim_start();
+    if trimmed.is_empty() {
+        return Err(EngineError("line 1: empty netlist".into()));
+    }
+    if trimmed.starts_with('(') {
+        return parse_sexpr_netlist(src);
+    }
+    let first_line = trimmed.lines().next().unwrap_or("").trim();
+    if first_line.starts_with('$') {
+        return crate::eco::read_telesis::parse_telesis(src);
+    }
+    if first_line.eq_ignore_ascii_case("*PADS-PCB*")
+        || first_line.eq_ignore_ascii_case("*PART*")
+        || first_line.eq_ignore_ascii_case("*NET*")
+        || first_line.eq_ignore_ascii_case("PARTS")
+        || first_line.eq_ignore_ascii_case("NETS")
+    {
+        return crate::eco::read_ascii::parse_ascii(src);
+    }
+    Err(EngineError(
+        "line 1: unrecognized netlist format (expected '(', Telesis '$PACKAGES'/'$NETS', or ASCII '*PART*'/'PARTS')".into(),
+    ))
+}
+
+/// Parse a KiCad-compatible S-expression netlist from its text.
+fn parse_sexpr_netlist(src: &str) -> R<Netlist> {
     let tree = ticad_sexpr::parse(src).map_err(|e| EngineError(e.to_string()))?;
     let mut comps = Vec::new();
     if let Some(c) = tree.child("components") {

@@ -20,21 +20,24 @@ use ticad_model::{Board, ItemKind};
 
 /// The stages of an engine session, in no particular order (the pipeline sorts them).
 pub fn stages() -> Vec<Arc<dyn Stage>> {
-    vec![Arc::new(index::IndexStage), Arc::new(conn::ConnStage), Arc::new(zones::ZoneStage)]
+    vec![Arc::new(index::IndexStage), Arc::new(conn::ConnStage), Arc::new(zones::ZoneStage::default())]
 }
 
 /// The stages of an engine session: [`stages`] plus the online DRC stage, which shares `drc` with
 /// the engine's foreground checks.
-pub(crate) fn engine_stages(drc: Arc<drc::DrcShared>) -> Vec<Arc<dyn Stage>> {
-    let mut v = stages();
-    v.push(Arc::new(drc::DrcStage { shared: drc }));
-    v
+pub(crate) fn engine_stages(drc: Arc<drc::DrcShared>, zone_hook: zones::ZoneHookSlot) -> Vec<Arc<dyn Stage>> {
+    vec![
+        Arc::new(index::IndexStage),
+        Arc::new(conn::ConnStage),
+        Arc::new(zones::ZoneStage::with_hook(zone_hook)),
+        Arc::new(drc::DrcStage { shared: drc }),
+    ]
 }
 
 /// The value a stage published, if it is a `T`.
 pub(crate) fn value<T: Any + Send + Sync>(p: &Part) -> Option<Arc<T>> {
     match p {
-        Part::Stage(_, v) => v.clone().downcast::<T>().ok(),
+        Part::Stage(_, v) | Part::StageWithBoard(_, v, _) => v.clone().downcast::<T>().ok(),
         _ => None,
     }
 }
@@ -99,7 +102,7 @@ impl Changed {
             ItemRef::Graphic(i) => self.graphics.contains(&i),
             ItemRef::Text(i) => self.texts.contains(&i),
             ItemRef::Barcode(i) => self.barcodes.contains(&i),
-            ItemRef::FpBarcode { fp, .. } => self.footprints.contains(&fp),
+            ItemRef::FpBarcode { fp, .. } | ItemRef::Footprint(fp) => self.footprints.contains(&fp),
         }
     }
 

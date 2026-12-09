@@ -52,8 +52,8 @@ pub fn resolve_sizes(b: &Board, net: NetId, layer: LayerId, head: Point) -> Reso
 
     let cv = res.value_extended(b, &RuleKind::Clearance, track_sub, Some(layer));
     let clearance = cv
-        .preferred()
-        .or(cv.min)
+        .min
+        .or(cv.opt)
         .unwrap_or_else(|| b.net_clearance(net).max(r.min_clearance))
         .max(r.min_clearance);
 

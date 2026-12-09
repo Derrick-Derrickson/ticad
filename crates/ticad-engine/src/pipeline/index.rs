@@ -29,9 +29,15 @@ impl Stage for IndexStage {
         &[]
     }
 
+    fn after_if_present(&self) -> &[StageKey] {
+        &[super::zones::KEY]
+    }
+
     fn run(&self, _ctx: &JobCtx, snap: &Snapshot, dirty: &ChangeSet, previous: Option<&Part>) -> Part {
-        let idx = match (previous.and_then(value::<ItemIndex>), dirty.layer_areas.as_ref()) {
-            (Some(prev), Some(layers)) => update(&prev, snap, dirty, layers),
+        let auto_changed = super::zones::last_refilled_in(snap).is_some_and(|s| !s.is_empty())
+            || dirty.settings.iter().any(|s| s == "zones.auto_refill");
+        let idx = match (previous.and_then(value::<ItemIndex>), dirty.layer_areas.as_ref(), auto_changed) {
+            (Some(prev), Some(layers), false) => update(&prev, snap, dirty, layers),
             _ => ItemIndex::build(&snap.board),
         };
         Part::Stage(KEY, Arc::new(idx))

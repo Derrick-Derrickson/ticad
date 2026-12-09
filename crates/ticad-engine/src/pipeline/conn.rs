@@ -35,8 +35,9 @@ impl Stage for ConnStage {
         let idx = current::<ItemIndex>(snap, index::KEY).expect("index stage attached before connectivity");
         let copper = idx.copper();
         let b: &Board = &snap.board;
+        let auto_toggled = dirty.settings.iter().any(|s| s == "zones.auto_refill");
         let conn = match previous.and_then(value::<Connectivity>) {
-            Some(prev) if !dirty.is_whole_board() => match touched_nets(b, dirty, copper) {
+            Some(prev) if !dirty.is_whole_board() && !auto_toggled => match touched_nets(b, snap, dirty, copper) {
                 Some(nets) => prev.update(b, copper, &nets),
                 None => ticad_conn::compute(b, copper),
             },
@@ -49,10 +50,15 @@ impl Stage for ConnStage {
 /// The nets an update must recompute: the commit's named nets, and the nets of the copper it added
 /// or modified (in the new numbering). `None` when a named net does not resolve on the board or a
 /// changed item is not mapped (the caller then computes in full).
-fn touched_nets(b: &Board, dirty: &ChangeSet, copper: &CopperIndex) -> Option<Vec<NetId>> {
+fn touched_nets(b: &Board, snap: &Snapshot, dirty: &ChangeSet, copper: &CopperIndex) -> Option<Vec<NetId>> {
     let mut out = Vec::with_capacity(dirty.nets.len());
     for name in &dirty.nets {
         out.push(b.net(name)?);
+    }
+    if let Some(refilled) = super::zones::last_refilled_in(snap) {
+        for z in b.zones.iter().filter(|z| refilled.contains(&z.uuid)) {
+            out.push(z.net);
+        }
     }
     let changed = Changed::of(b, dirty)?;
     out.extend(copper.items.iter().filter(|it| changed.copper(it.item)).map(|it| it.net));

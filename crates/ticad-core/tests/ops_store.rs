@@ -53,9 +53,10 @@ fn ops_remove_copies_one_chunk() {
     assert_eq!(before.shared_chunks(&b.tracks), before.chunk_count() - 1);
     assert_eq!(b.tracks.len(), 4999);
     assert!(b.tracks.by_uuid("t4321").is_none());
-    // Undo re-adds it, at the end like the Vec did.
+    // Undo re-adds it at its original slot, so board order (and ratsnest tie-breaking) is unchanged.
     apply(&mut b, inv).unwrap();
     assert_eq!(b.tracks.len(), 5000);
-    assert_eq!(b.tracks.iter().last().unwrap().uuid, "t4321");
+    assert_eq!(b.tracks.nth(4321).unwrap().uuid, "t4321");
+    assert!(b.tracks.iter().map(|t| t.uuid.clone()).eq(before.iter().map(|t| t.uuid.clone())));
     assert!(apply(&mut b, Op::RemoveTrack { uuid: "nope".into() }).is_err());
 }

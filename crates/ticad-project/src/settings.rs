@@ -18,6 +18,7 @@ pub struct Minimums {
     pub silk_clearance: Option<f64>,
     pub solder_mask_min_width: Option<f64>,
     pub solder_mask_to_copper_clearance: Option<f64>,
+    pub min_connection: Option<f64>,
     pub resolved_spokes: Option<u32>,
 }
 
@@ -92,6 +93,8 @@ pub struct Settings {
     pub text_graphic_defaults: ProTextGraphicDefaults,
     /// Dimension defaults (`board.design_settings.defaults.dimensions`, REQ_BRD_074).
     pub dim_defaults: ProDimDefaults,
+    /// Automatic refill of affected zones on commit (`board.design_settings.auto_refill`, REQ_RTE_143).
+    pub auto_refill: bool,
 }
 
 /// Optional per-layer-class defaults read from `.kicad_pro`.
@@ -155,7 +158,13 @@ pub struct LayerPreset {
 
 /// Parse the typed settings out of a `.kicad_pro` JSON value.
 pub fn settings_from_json(v: &Value) -> Settings {
-    let mut s = Settings::default();
+    let mut s = Settings {
+        auto_refill: v
+            .pointer("/board/design_settings/auto_refill")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        ..Settings::default()
+    };
     if let Some(sev) = v.pointer("/board/design_settings/rule_severities").and_then(Value::as_object) {
         s.ignored_checks = sev.iter().filter(|(_, v)| v.as_str() == Some("ignore")).map(|(k, _)| k.clone()).collect();
         s.rule_severities = sev
@@ -177,6 +186,7 @@ pub fn settings_from_json(v: &Value) -> Settings {
             silk_clearance: g("min_silk_clearance"),
             solder_mask_min_width: g("solder_mask_min_width"),
             solder_mask_to_copper_clearance: g("solder_mask_to_copper_clearance"),
+            min_connection: g("min_connection"),
             resolved_spokes: r.get("min_resolved_spokes").and_then(Value::as_u64).map(|n| n as u32),
         };
     }

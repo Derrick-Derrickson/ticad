@@ -184,7 +184,7 @@ pub struct Engine {
     // TODO(ARCH_UI_012): move this into the Prefs store (stage 2a) once it exists.
     pub undo_depth: usize,
     gpu: Option<Gpu>,
-    scene: Option<(u64, Arc<GpuScene>)>,
+    scene: Option<(u64, Arc<Board>, Arc<GpuScene>)>,
     pub route: Option<Route>,
     pub tokens: TokenModel,
     pub route_image: RouteImage,
@@ -240,6 +240,8 @@ pub struct Engine {
     drc_task_wrap: Option<DrcTaskWrap>,
     /// Optional wrapper around `JobTasks` for `zone.fill*` jobs (used in tests to gate mid-run).
     zone_task_wrap: Option<DrcTaskWrap>,
+    /// Optional hook called after each zone finishes in `ZoneStage` (used in tests).
+    zone_stage_hook: pipeline::zones::ZoneHookSlot,
 }
 
 type DrcTaskWrap = Arc<
@@ -349,7 +351,7 @@ pub fn resolve_layer(b: &Board, s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), undo_depth: usize::MAX, drc_task_wrap: None, zone_task_wrap: None }
+        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), undo_depth: usize::MAX, drc_task_wrap: None, zone_task_wrap: None, zone_stage_hook: Default::default() }
     }
 
     /// Wrap the `JobTasks` passed to `check.drc` foreground jobs (for deterministic test gating).
@@ -374,6 +376,12 @@ impl Engine {
             + 'static,
     ) {
         self.zone_task_wrap = Some(Arc::new(wrap));
+    }
+
+    /// Hook called after each zone finishes in `ZoneStage` (for deterministic test gating).
+    #[doc(hidden)]
+    pub fn set_zone_stage_hook(&mut self, hook: impl Fn(&str) + Send + Sync + 'static) {
+        *self.zone_stage_hook.lock().unwrap() = Some(Arc::new(hook));
     }
 
     /// Inject a clock for ECO log timestamps (milliseconds since Unix epoch).
@@ -541,6 +549,11 @@ impl Engine {
     /// failing the save.
     pub fn save(&mut self, path: Option<&Path>) -> R<String> {
         let old_path = self.board_path();
+        if let Some(pipe) = self.s()?.pipeline()
+            && self.board()?.auto_refill
+        {
+            let _ = pipe.wait_stage(ticad_zone::job::KEY, STAGE_WAIT);
+        }
         let p = self.s_mut()?.save(path).map_err(|e| EngineError(e.0))?;
         let saved_text = self.s()?.to_kicad_string();
         let rev = self.s()?.rev();
@@ -773,7 +786,7 @@ impl Engine {
         let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
         // The online DRC stage runs after the index and connectivity stages, on the same workers.
         self.drc_shared = Arc::new(pipeline::drc::DrcShared::default());
-        let stages = pipeline::engine_stages(self.drc_shared.clone());
+        let stages = pipeline::engine_stages(self.drc_shared.clone(), self.zone_stage_hook.clone());
         let p = Arc::new(ticad_core::pipeline::Pipeline::new(jobs, s.latest(), stages).map_err(|e| EngineError(e.0))?);
         s.set_pipeline(p.clone());
         self.pipeline = Some(p);
@@ -3225,10 +3238,15 @@ impl Engine {
         let same_enables = ticad_drc::DrcConfig::from_board(&snap.board).online_equals_batch();
         // The newest cached result, if it is for a revision no newer than `snap`, and the areas
         // changed since it.
+        let auto_refilled_since = |rev: u64| -> bool {
+            snap.stage(ticad_zone::job::KEY)
+                .and_then(|s| s.downcast_ref::<ticad_zone::job::Stale>())
+                .is_some_and(|st| st.filled_at.values().any(|&r| r > rev))
+        };
         let from = match self.drc_shared.last().filter(|p| {
             p.rev <= snap.rev && (p.mode == ticad_drc::DrcMode::Batch || same_enables)
         }) {
-            Some(p) if incremental => self.s()?.dirty_since(p.rev).map(|r| (p, r)),
+            Some(p) if incremental && !auto_refilled_since(p.rev) => self.s()?.dirty_since(p.rev).map(|r| (p, r)),
             _ => None,
         };
         // A GPU copper search is not reused: its note depends on the device.
@@ -3390,14 +3408,23 @@ impl Engine {
     }
 
     fn scene(&mut self) -> R<Arc<GpuScene>> {
-        let rev = self.s()?.rev();
-        if let Some((r, s)) = &self.scene
-            && *r == rev && self.route.is_none() {
-                return Ok(s.clone());
-            }
+        if let Some(pipe) = self.s()?.pipeline()
+            && self.board()?.auto_refill
+        {
+            let _ = pipe.wait_stage(ticad_zone::job::KEY, STAGE_WAIT);
+        }
+        let snap = self.s()?.snapshot();
+        let rev = snap.rev;
+        if let Some((r, b, s)) = &self.scene
+            && *r == rev
+            && Arc::ptr_eq(b, &snap.board)
+            && self.route.is_none()
+        {
+            return Ok(s.clone());
+        }
         let gpu = self.gpu()?;
         // Include the pending route so the model sees what it is drawing.
-        let mut b = self.board()?.clone();
+        let mut b = (*snap.board).clone();
         if let Some(r) = &self.route {
             r.tracks.iter().cloned().for_each(|t| {
                 b.tracks.push(t);
@@ -3408,7 +3435,7 @@ impl Engine {
         }
         let s = Arc::new(gpu.upload(&Scene::build(&b, ticad_model::font::FontDb::system())));
         if self.route.is_none() {
-            self.scene = Some((rev, s.clone()));
+            self.scene = Some((rev, snap.board.clone(), s.clone()));
         }
         Ok(s)
     }

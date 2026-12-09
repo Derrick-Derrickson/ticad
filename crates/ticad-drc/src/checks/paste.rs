@@ -126,7 +126,11 @@ fn missing_smd_opening_in(
                     }
                     let (empty, layer) = match kind {
                         OpeningKind::Mask => (res.mask_opening(b, item, side).is_empty(), mask_layer),
-                        OpeningKind::Paste => (res.paste_opening(b, item, side).is_empty(), paste_layer),
+                        OpeningKind::Paste => (
+                            res.paste_opening(b, item, side).is_empty()
+                                && res.window_pane_paste_opening(b, item, side).is_empty(),
+                            paste_layer,
+                        ),
                     };
                     if empty {
                         let mut v = Violation::new(

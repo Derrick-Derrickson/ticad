@@ -207,7 +207,9 @@ impl Stage for DrcStage {
         // A rules setting in the change set may change any check: then nothing is kept.
         // Non-DRC settings (sheet size, board extents, origins, dimension defaults, fab flags)
         // leave the DRC cache intact.
-        let rects = if dirty.settings.iter().all(|s| !drc_setting(s)) { dirty_rects(dirty) } else { None };
+        let auto_refilled = super::zones::last_refilled_in(snap).is_some_and(|s| !s.is_empty())
+            || dirty.settings.iter().any(|s| s == "zones.auto_refill");
+        let rects = if !auto_refilled && dirty.settings.iter().all(|s| !drc_setting(s)) { dirty_rects(dirty) } else { None };
         let ix = index_of(snap);
         let conn = conn_of(snap, &ix);
         let bbox = bbox_map(ix.copper());
@@ -669,7 +671,7 @@ mod tests {
 
         let started = Arc::new(AtomicBool::new(false));
         let gate = Arc::new((Mutex::new(false), Condvar::new()));
-        let stages: Vec<Arc<dyn Stage>> = crate::pipeline::engine_stages(Arc::new(DrcShared::default()))
+        let stages: Vec<Arc<dyn Stage>> = crate::pipeline::engine_stages(Arc::new(DrcShared::default()), Default::default())
             .into_iter()
             .map(|st| {
                 if st.key() == KEY {

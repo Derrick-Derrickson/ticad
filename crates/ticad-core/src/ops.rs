@@ -330,10 +330,7 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
             let i = b.tracks.by_uuid(&uuid).ok_or_else(|| OpError(format!("no track {uuid}")))?;
             let group = detach_membership(b, &uuid);
             let t = b.tracks.remove(i).expect("indexed track is live");
-            Ok(match group {
-                None => Op::AddTrack(t),
-                Some(gs) => Op::Insert { item: Item::Track(t), parent: None, after: None, skip_unnamed: 0, slot: Some(i.0), group: Some(gs) },
-            })
+            Ok(Op::Insert { item: Item::Track(t), parent: None, after: None, skip_unnamed: 0, slot: Some(i.0), group })
         }
         Op::AddVia(mut v) => {
             if v.uuid.is_empty() {
@@ -347,10 +344,7 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
             let i = b.vias.by_uuid(&uuid).ok_or_else(|| OpError(format!("no via {uuid}")))?;
             let group = detach_membership(b, &uuid);
             let v = b.vias.remove(i).expect("indexed via is live");
-            Ok(match group {
-                None => Op::AddVia(v),
-                Some(gs) => Op::Insert { item: Item::Via(v), parent: None, after: None, skip_unnamed: 0, slot: Some(i.0), group: Some(gs) },
-            })
+            Ok(Op::Insert { item: Item::Via(v), parent: None, after: None, skip_unnamed: 0, slot: Some(i.0), group })
         }
         Op::FlipFootprint { reference, axis } => {
             let id = b.footprints.by_key(&reference).ok_or_else(|| OpError(format!("no footprint {reference}")))?;
@@ -1050,6 +1044,10 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
         "dimension.ext_offset" => length!(b.dim_defaults.ext_offset),
         p if p.starts_with("defaults.zone.") => apply_zone_default(b, p, value)?,
         p if p.starts_with("defaults.") => apply_tg_default(b, p, value)?,
+        "zones.auto_refill" => {
+            let Value::Bool(v) = value else { return Err(bad("expected a boolean")) };
+            Value::Bool(std::mem::replace(&mut b.auto_refill, v))
+        }
         "sheet.size" => {
             let Value::Str(s) = value else { return Err(bad("expected text")) };
             let next = ticad_model::sheet::Sheet::parse(&s).map_err(|e| bad(&e))?;
@@ -1089,6 +1087,7 @@ pub(crate) fn is_non_copper_setting(path: &str) -> bool {
             | "rules.pad_to_paste_ratio"
             | "rules.tent_vias_front"
             | "rules.tent_vias_back"
+            | "zones.auto_refill"
     )
 }
 
