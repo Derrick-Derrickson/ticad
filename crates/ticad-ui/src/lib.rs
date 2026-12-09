@@ -22,6 +22,7 @@ pub mod recovery;
 pub mod scale;
 pub mod status;
 pub mod tokens;
+pub mod tool_options;
 pub mod widgets;
 pub mod workspace;
 #[cfg(feature = "testkit")]

@@ -123,6 +123,7 @@ pub struct ShellState {
     status_events: Vec<crate::status::StatusBarEvent>,
     message_events: Vec<crate::status::MessageBarEvent>,
     pub active_tool: String,
+    pub tool_options: crate::tool_options::ToolOptionsState,
     pub selection_count: usize,
     tool_back_installed: bool,
     pending_tool_back: Arc<AtomicBool>,
@@ -323,6 +324,7 @@ impl ShellState {
             status_events: Vec::new(),
             message_events: Vec::new(),
             active_tool: crate::tr!("tool-select", context: "Default active tool name"),
+            tool_options: crate::tool_options::ToolOptionsState::new(),
             selection_count: 0,
             tool_back_installed: false,
             pending_tool_back: Arc::new(AtomicBool::new(false)),
@@ -1242,7 +1244,8 @@ impl Shell {
 
         let menubar_h = (24.0_f32).max(self.state.ui_tokens.text_body.size + 8.0);
         let toolbar_h = (28.0_f32).max(self.state.ui_tokens.text_body.size + 12.0);
-        let tool_options_h = (26.0_f32).max(self.state.ui_tokens.text_body.size + 10.0);
+        let tool_options_h =
+            (self.state.ui_tokens.control + 4.0).max(self.state.ui_tokens.text_body.size + 10.0);
         let status_bar_h = (22.0_f32).max(self.state.ui_tokens.text_body.size + 8.0);
         let command_line_h = (24.0_f32).max(self.state.ui_tokens.text_mono.size + 8.0);
 
@@ -1326,14 +1329,16 @@ impl Shell {
         self.regions.toolbar = Some(r.response.rect);
         self.frame_regions.toolbar = Some(r.inner);
 
-        // 3. Tool options bar (UIG-007, UIG-012: present even when empty)
+        // 3. Tool options bar (UIG-007, UIG-012: present even when empty, fixed height)
         let r = egui::Panel::top("tool_options")
-            .min_size(tool_options_h)
+            .exact_size(tool_options_h)
             .frame(bar_frame(bar_alt))
             .show(root, |ui| {
                 let inner = ui.scope(|ui| {
                     if let Some(slot) = &mut self.tool_options_slot {
                         slot(ui, &mut self.state);
+                    } else {
+                        crate::tool_options::show(ui, &mut self.state);
                     }
                 });
                 crate::a11y::label_response(
@@ -1364,6 +1369,13 @@ impl Shell {
                             // Poll job progress/completion while background jobs are listed so an
                             // idle window updates and clears finished jobs without waiting for input.
                             ui.ctx().request_repaint_after(Duration::from_millis(250));
+                        }
+                        if let Some(tool) = self.state.editor.active_tool() {
+                            self.state.status.mode = Some(tool.title().to_owned());
+                            self.state.status.tool_hint = tool.status_hint();
+                        } else {
+                            self.state.status.mode = None;
+                            self.state.status.tool_hint = None;
                         }
                         let events = self.state.status.show(ui, &self.state.ui_tokens);
                         self.state.handle_status_events(events);
