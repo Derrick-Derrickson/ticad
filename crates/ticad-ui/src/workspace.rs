@@ -116,6 +116,11 @@ impl Workspace {
         self.sync_handle_panels();
     }
 
+    /// Return the attached [`WorkspaceHandle`], if any.
+    pub fn handle(&self) -> Option<&WorkspaceHandle> {
+        self.handle.as_ref()
+    }
+
     fn sync_handle_panels(&self) {
         let Some(handle) = &self.handle else { return };
         let entries = self
@@ -764,6 +769,11 @@ impl Workspace {
     }
 
     /// Apply one of the five shipped workspace presets (UIG-025).
+    ///
+    /// TODO(UIG-025): `unplaced` and `comments` panels are not implemented yet and are
+    /// skipped if unregistered; Placement toolbox ordering, Routing tool-options mode,
+    /// and Review hiding of editing toolbars will be wired when those regions support
+    /// preset overrides.
     pub fn apply_shipped_preset(&mut self, preset: &str) {
         self.reset();
         match preset {
@@ -782,13 +792,14 @@ impl Workspace {
                 self.dock_panel("violations", DockEdge::Trailing);
                 self.show_panel("violations");
                 self.dock_panel("comments", DockEdge::Trailing);
+                self.show_panel("comments");
                 self.dock_panel("overview", DockEdge::Trailing);
                 self.show_panel("overview");
             }
             "Agent" => {
                 self.dock_panel("agent", DockEdge::Trailing);
                 self.show_panel("agent");
-                self.dock_panel("console", DockEdge::Bottom);
+                self.dock_panel("console", DockEdge::Trailing);
                 self.show_panel("console");
                 self.hide_panel("properties");
             }

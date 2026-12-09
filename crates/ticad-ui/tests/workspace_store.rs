@@ -369,3 +369,85 @@ fn window_geometry_persisted_and_restored() {
     let reloaded = WorkspaceStore::load(Some(&state_dir));
     assert_eq!(reloaded.window_geometry(), Some(geom));
 }
+
+struct StubPanel(&'static str);
+
+impl ticad_ui::panels::Panel for StubPanel {
+    fn id(&self) -> &str {
+        self.0
+    }
+    fn title(&self) -> &str {
+        self.0
+    }
+    fn ui(&mut self, _ui: &mut egui::Ui, _state: &mut ticad_ui::app::ShellState) {}
+}
+
+#[test]
+fn all_shipped_presets_arrange_registered_panels() {
+    let tmp = TempDir::new("ws-all-presets");
+    let live = Live {
+        state_dir: Some(tmp.path().to_path_buf()),
+        ..Default::default()
+    };
+    let mut shell = HeadlessShell::new_with_live(None, [1500, 950], live).expect("shell starts");
+    for id in [
+        "nets",
+        "objects",
+        "unplaced",
+        "violations",
+        "comments",
+        "agent",
+        "console",
+        "properties",
+    ] {
+        shell
+            .shell
+            .add_panel(Box::new(StubPanel(id)), ticad_ui::app::DockSide::Trailing);
+    }
+    shell.render_initial();
+
+    // Placement: objects + unplaced on Trailing, nets hidden.
+    shell.shell.switch_workspace("Placement");
+    assert!(!shell.shell.is_panel_visible("nets"));
+    assert_eq!(shell.shell.panel_dock_edge("objects"), Some(DockEdge::Trailing));
+    assert_eq!(shell.shell.panel_dock_edge("unplaced"), Some(DockEdge::Trailing));
+
+    // Routing: nets on Trailing (visible), violations on Bottom (visible).
+    shell.shell.switch_workspace("Routing");
+    assert!(shell.shell.is_panel_visible("nets"));
+    assert_eq!(shell.shell.panel_dock_edge("nets"), Some(DockEdge::Trailing));
+    assert!(shell.shell.is_panel_visible("violations"));
+    assert_eq!(shell.shell.panel_dock_edge("violations"), Some(DockEdge::Bottom));
+
+    // Review: violations, comments, overview on Trailing and visible.
+    shell.shell.switch_workspace("Review");
+    for id in ["violations", "comments", "overview"] {
+        assert!(shell.shell.is_panel_visible(id), "Review must show {id}");
+        assert_eq!(
+            shell.shell.panel_dock_edge(id),
+            Some(DockEdge::Trailing),
+            "Review must dock {id} on Trailing"
+        );
+    }
+
+    // Agent: agent and console on Trailing (beside each other), properties hidden.
+    shell.shell.switch_workspace("Agent");
+    assert!(shell.shell.is_panel_visible("agent"));
+    assert_eq!(shell.shell.panel_dock_edge("agent"), Some(DockEdge::Trailing));
+    assert!(shell.shell.is_panel_visible("console"));
+    assert_eq!(shell.shell.panel_dock_edge("console"), Some(DockEdge::Trailing));
+    assert!(!shell.shell.is_panel_visible("properties"));
+
+    // Layout (default): resets back so properties and nets are visible again.
+    shell.shell.switch_workspace("Layout");
+    assert!(shell.shell.is_panel_visible("properties"));
+    assert!(shell.shell.is_panel_visible("nets"));
+}
+
+#[test]
+fn engine_without_registry_does_not_recurse_in_poll_workspace_requests() {
+    let mut shell =
+        HeadlessShell::new_with_engine(ticad_engine::Engine::new(), [800, 600])
+            .expect("headless shell starts with bare engine");
+    shell.render_initial();
+}

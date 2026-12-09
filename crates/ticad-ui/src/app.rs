@@ -1295,12 +1295,18 @@ impl Shell {
     }
 
     fn poll_workspace_requests(&mut self) {
-        let Some(handle) = self.state.handle.dispatcher().and_then(|d| {
-            d.as_any()
-                .downcast_ref::<Registry>()
-                .map(|r| r.workspace())
-        }) else {
-            self.poll_workspace_requests();
+        let Some(handle) = self
+            .state
+            .handle
+            .dispatcher()
+            .and_then(|d| {
+                d.as_any()
+                    .downcast_ref::<Registry>()
+                    .map(|r| r.workspace())
+            })
+            .or_else(|| self.workspace.handle().cloned())
+        else {
+            let _ = self.workspace.poll_requests();
             return;
         };
         let (shows, reset) = handle.take_requests();
@@ -1343,7 +1349,6 @@ impl Shell {
             maximized: window.is_maximized(),
         };
         self.workspace_store.set_window_geometry(geom);
-        self.workspace_store.save_if_dirty();
     }
 
     /// Register a dockable panel without modifying `app.rs`.
@@ -2661,6 +2666,7 @@ pub struct App {
     gfx: Option<Gfx>,
     pub shell: Shell,
     redraw: RedrawTracker,
+    geometry_save_at: Option<Instant>,
 }
 
 impl App {
@@ -2702,6 +2708,7 @@ impl App {
             gfx: None,
             shell: Shell::with_state_and_latency(state, report_path, overlay_visible),
             redraw: RedrawTracker::default(),
+            geometry_save_at: None,
         };
         if app.shell.workspace_store.path().is_none() {
             app.shell.init_workspace_store(
@@ -2921,19 +2928,26 @@ impl ApplicationHandler for App {
             self.shell.latency.on_input();
         }
         match event {
-            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::CloseRequested => {
+                self.shell.workspace_store.save_if_dirty();
+                el.exit();
+            }
             WindowEvent::Resized(s) => {
                 g.config.width = s.width.max(1);
                 g.config.height = s.height.max(1);
                 g.surface.configure(&g.core.gpu.device, &g.config);
                 let win = g.window.clone();
                 self.shell.update_window_geometry(&win);
+                self.geometry_save_at =
+                    Some(Instant::now() + std::time::Duration::from_millis(250));
                 self.redraw.mark_change();
                 g.window.request_redraw();
             }
             WindowEvent::Moved(_) => {
                 let win = g.window.clone();
                 self.shell.update_window_geometry(&win);
+                self.geometry_save_at =
+                    Some(Instant::now() + std::time::Duration::from_millis(250));
             }
             WindowEvent::ScaleFactorChanged { .. } => {
                 self.redraw.mark_change();
@@ -2963,6 +2977,10 @@ impl ApplicationHandler for App {
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         let now = Instant::now();
+        if self.geometry_save_at.is_some_and(|t| now >= t) {
+            self.geometry_save_at = None;
+            self.shell.workspace_store.save_if_dirty();
+        }
         if self.shell.state.poll_changes() {
             self.redraw.mark_change();
         }
@@ -2972,10 +2990,14 @@ impl ApplicationHandler for App {
         {
             g.window.request_redraw();
         }
-        let deadline = match (self.shell.state.next_watch_poll(), self.redraw.next_repaint()) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
+        let deadline = [
+            self.shell.state.next_watch_poll(),
+            self.redraw.next_repaint(),
+            self.geometry_save_at,
+        ]
+        .into_iter()
+        .flatten()
+        .min();
         el.set_control_flow(match deadline {
             Some(next) => ControlFlow::WaitUntil(next),
             None => ControlFlow::Wait,
