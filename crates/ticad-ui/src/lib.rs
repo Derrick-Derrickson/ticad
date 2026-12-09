@@ -25,6 +25,7 @@ pub mod tokens;
 pub mod tool_options;
 pub mod widgets;
 pub mod workspace;
+pub mod workspace_store;
 #[cfg(feature = "testkit")]
 pub mod testkit;
 

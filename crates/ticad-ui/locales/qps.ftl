@@ -189,6 +189,8 @@ latency-histogram-axis = [1ŭş .. 5ḿş .. 33ḿş (ŀǿɠ2) ········�
 ## Panel dock/float/tab actions
 
 menu-panels = [Ƥȧƞḗŀş ···]
+menu-workspaces = [Ẇǿřķşƥȧƈḗş ·····]
+workspace-reset-item = [Řḗşḗŧ Ẇǿřķşƥȧƈḗ ········]
 panel-action-float = [Ƒŀǿȧŧ ···]
 panel-action-hide = [Ħīƌḗ ···]
 panel-action-dock-leading = [Ḓǿċķ Ŀḗȧƌīƞɠ ·····]

@@ -122,5 +122,62 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
+    let workspace_save = r.workspace();
+    let mut save_spec = CommandSpec::new("workspace.save", "Save workspace layout");
+    save_spec.description = "Save the current panel layout as a named workspace.".into();
+    save_spec.keywords = vec![
+        "workspace".into(),
+        "layout".into(),
+        "save".into(),
+        "preset".into(),
+    ];
+    save_spec.menu = Some("View/Workspaces".into());
+    save_spec.example = Some("workspace.save my-layout".into());
+    save_spec.read_only = true;
+    let mut save_name = ParamSpec::required("name", ParamType::Text);
+    save_name.doc = "Name for the saved workspace.".into();
+    save_spec.params = vec![save_name];
+
+    r.register(
+        save_spec,
+        Box::new(move |_, p| {
+            let name = p.str("name").unwrap_or_default().trim();
+            match workspace_save.request_save(name) {
+                Ok(true) => Reply::text(format!("workspace save {name}")),
+                Ok(false) => Reply::text(format!("workspace save {name}: no workspace attached")),
+                Err(e) => Reply::error(e),
+            }
+        }),
+    )?;
+
+    let workspace_switch = r.workspace();
+    let mut switch_spec = CommandSpec::new("workspace.switch", "Switch workspace");
+    switch_spec.description =
+        "Switch to a workspace preset or saved workspace without changing board, selection, tool or view.".into();
+    switch_spec.keywords = vec![
+        "workspace".into(),
+        "layout".into(),
+        "switch".into(),
+        "preset".into(),
+    ];
+    switch_spec.menu = Some("View/Workspaces".into());
+    switch_spec.example = Some("workspace.switch Routing".into());
+    switch_spec.read_only = true;
+    let mut switch_name = ParamSpec::required("name", ParamType::Text);
+    switch_name.doc = "Workspace name or preset (Layout, Placement, Routing, Review, Agent).".into();
+    switch_spec.params = vec![switch_name];
+
+    r.register(
+        switch_spec,
+        Box::new(move |_, p| {
+            let name = p.str("name").unwrap_or_default().trim();
+            match workspace_switch.request_switch(name) {
+                Ok(true) => Reply::text(format!("workspace switch {name}")),
+                Ok(false) => Reply::text(format!("workspace switch {name}: no workspace attached")),
+                Err(e) => Reply::error(e),
+            }
+        }),
+    )?;
+
     Ok(())
 }

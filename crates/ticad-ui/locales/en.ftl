@@ -187,6 +187,8 @@ latency-histogram-axis = 1us .. 5ms .. 33ms (log2)
 ## Panel dock/float/tab actions
 
 menu-panels = Panels
+menu-workspaces = Workspaces
+workspace-reset-item = Reset Workspace
 panel-action-float = Float
 panel-action-hide = Hide
 panel-action-dock-leading = Dock Leading

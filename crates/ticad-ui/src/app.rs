@@ -1102,6 +1102,8 @@ impl ShellState {
 pub struct Shell {
     pub state: ShellState,
     pub workspace: Workspace,
+    pub workspace_store: crate::workspace_store::WorkspaceStore,
+    last_observed_layout: Option<crate::workspace_store::StoredLayout>,
     menubar_slot: Option<RegionSlot>,
     toolbar_slot: Option<RegionSlot>,
     tool_options_slot: Option<RegionSlot>,
@@ -1156,9 +1158,13 @@ impl Shell {
         }
         let mut latency = ShellLatency::new(DEFAULT_PROBE_CAPACITY, report_path);
         latency.set_overlay_visible(overlay_visible);
+        let workspace_store =
+            crate::workspace_store::WorkspaceStore::load(state.recovery_state_dir.as_deref());
         let mut shell = Self {
             state,
             workspace,
+            workspace_store,
+            last_observed_layout: None,
             menubar_slot: None,
             toolbar_slot: None,
             tool_options_slot: None,
@@ -1179,7 +1185,145 @@ impl Shell {
         crate::panels::history_versions::VersionsPanel::register(&mut shell);
         crate::panels::layers::LayersPanel::register(&mut shell);
         crate::panels::overview::OverviewPanel::register(&mut shell);
+        shell.restore_workspace_layout();
         shell
+    }
+
+    /// Initialize the workspace store from `dir` (used by `App` when no test `state_dir` is set).
+    pub fn init_workspace_store(&mut self, dir: Option<&std::path::Path>) {
+        self.workspace_store = crate::workspace_store::WorkspaceStore::load(dir);
+    }
+
+    /// Restore the saved panel layout (or active preset) from `workspace_store`.
+    pub fn restore_workspace_layout(&mut self) {
+        if let Some(layout) = self.workspace_store.current_layout().cloned() {
+            self.workspace.apply_stored_layout(&layout);
+        } else if let Some(preset) =
+            crate::workspace_store::shipped_preset_name(self.workspace_store.active_workspace())
+            && preset != crate::workspace_store::DEFAULT_WORKSPACE_NAME
+        {
+            self.workspace.apply_shipped_preset(preset);
+        }
+        self.workspace.sync_handle_workspaces(
+            self.workspace_store.available_workspaces(),
+            self.workspace_store.active_workspace(),
+        );
+        self.last_observed_layout = Some(self.workspace.export_layout());
+    }
+
+    /// Name of the currently active workspace (shipped preset or user-saved).
+    pub fn active_workspace_name(&self) -> &str {
+        self.workspace_store.active_workspace()
+    }
+
+    /// Save the current panel layout under `name` and persist it.
+    pub fn save_workspace(&mut self, name: &str) {
+        let layout = self.workspace.export_layout();
+        self.workspace_store.save_workspace(name, layout.clone());
+        self.last_observed_layout = Some(layout);
+        self.workspace.sync_handle_workspaces(
+            self.workspace_store.available_workspaces(),
+            self.workspace_store.active_workspace(),
+        );
+        self.workspace_store.save_if_dirty();
+    }
+
+    /// Switch to a shipped preset or user-saved workspace without touching board/selection/tool/view.
+    pub fn switch_workspace(&mut self, name: &str) {
+        if let Some((canonical, layout)) = self.workspace_store.saved_workspace(name) {
+            let canonical = canonical.to_owned();
+            let layout = layout.clone();
+            self.workspace.apply_stored_layout(&layout);
+            self.workspace_store.set_active_workspace(&canonical);
+            self.workspace_store.set_current_layout(layout);
+        } else if let Some(preset) = crate::workspace_store::shipped_preset_name(name) {
+            self.workspace.apply_shipped_preset(preset);
+            self.workspace_store.set_active_workspace(preset);
+            self.workspace_store
+                .set_current_layout(self.workspace.export_layout());
+        } else {
+            return;
+        }
+        self.last_observed_layout = Some(self.workspace.export_layout());
+        self.workspace.sync_handle_workspaces(
+            self.workspace_store.available_workspaces(),
+            self.workspace_store.active_workspace(),
+        );
+        self.workspace_store.save_if_dirty();
+    }
+
+    /// Reset the current workspace to its shipped preset state (or default `Layout`).
+    pub fn reset_workspace(&mut self) {
+        if let Some(preset) =
+            crate::workspace_store::shipped_preset_name(self.workspace_store.active_workspace())
+        {
+            self.workspace_store.remove_saved_workspace(preset);
+            self.workspace.apply_shipped_preset(preset);
+        } else {
+            self.workspace.reset();
+            self.workspace_store
+                .set_active_workspace(crate::workspace_store::DEFAULT_WORKSPACE_NAME);
+        }
+        let layout = self.workspace.export_layout();
+        self.last_observed_layout = Some(layout.clone());
+        self.workspace_store.set_current_layout(layout);
+        self.workspace.sync_handle_workspaces(
+            self.workspace_store.available_workspaces(),
+            self.workspace_store.active_workspace(),
+        );
+        self.workspace_store.save_if_dirty();
+    }
+
+    fn poll_workspace_requests(&mut self) {
+        let Some(handle) = self.state.handle.dispatcher().and_then(|d| {
+            d.as_any()
+                .downcast_ref::<Registry>()
+                .map(|r| r.workspace())
+        }) else {
+            self.poll_workspace_requests();
+            return;
+        };
+        let (shows, reset) = handle.take_requests();
+        if reset {
+            self.reset_workspace();
+        }
+        for id in shows {
+            self.workspace.show_panel(&id);
+        }
+        let (saves, switches) = handle.take_workspace_requests();
+        for name in saves {
+            self.save_workspace(&name);
+        }
+        for name in switches {
+            self.switch_workspace(&name);
+        }
+    }
+
+    fn persist_workspace_if_changed(&mut self) {
+        let current = self.workspace.export_layout();
+        if self.last_observed_layout.as_ref() != Some(&current) {
+            self.last_observed_layout = Some(current.clone());
+            self.workspace_store.set_current_layout(current);
+            self.workspace_store.save_if_dirty();
+        }
+    }
+
+    fn update_window_geometry(&mut self, window: &Window) {
+        let scale = window.scale_factor().max(1.0);
+        let size = window.inner_size().to_logical::<u32>(scale);
+        let pos = window
+            .outer_position()
+            .ok()
+            .map(|p| p.to_logical::<i32>(scale));
+        let geom = crate::workspace_store::WindowGeometry {
+            x: pos.map(|p| p.x),
+            y: pos.map(|p| p.y),
+            width: size.width.max(320),
+            height: size.height.max(240),
+            maximized: window.is_maximized(),
+        };
+        self.workspace_store.set_window_geometry(geom);
+        self.workspace_store.save_if_dirty();
     }
 
     /// Register a dockable panel without modifying `app.rs`.
@@ -1233,7 +1377,7 @@ impl Shell {
         root: &mut egui::Ui,
         canvas_tex: Option<(egui::TextureId, (u32, u32))>,
     ) -> (Option<(u32, u32)>, Option<CanvasDrawState>, bool) {
-        self.workspace.poll_requests();
+        self.poll_workspace_requests();
         if std::mem::take(&mut self.state.pending_eco_became_some) {
             self.workspace
                 .show_panel(crate::panels::eco_review::ECO_REVIEW_PANEL_ID);
@@ -1297,6 +1441,37 @@ impl Shell {
                                             crate::tr!("menu-panels", context: "View > Panels submenu"),
                                             |ui| {
                                                 self.workspace.view_panels_menu_ui(ui);
+                                            },
+                                        );
+                                        ui.menu_button(
+                                            crate::tr!("menu-workspaces", context: "View > Workspaces submenu"),
+                                            |ui| {
+                                                let active = self.workspace_store.active_workspace().to_owned();
+                                                let mut switch_to = None;
+                                                for name in self.workspace_store.available_workspaces() {
+                                                    let checked = active.eq_ignore_ascii_case(&name);
+                                                    if ui.selectable_label(checked, &name).clicked() {
+                                                        switch_to = Some(name);
+                                                        ui.close();
+                                                    }
+                                                }
+                                                ui.separator();
+                                                let mut do_reset = false;
+                                                if ui
+                                                    .button(crate::tr!(
+                                                        "workspace-reset-item",
+                                                        context: "Menu item to reset active workspace"
+                                                    ))
+                                                    .clicked()
+                                                {
+                                                    do_reset = true;
+                                                    ui.close();
+                                                }
+                                                if let Some(name) = switch_to {
+                                                    self.switch_workspace(&name);
+                                                } else if do_reset {
+                                                    self.reset_workspace();
+                                                }
                                             },
                                         );
                                     },
@@ -1557,6 +1732,7 @@ impl Shell {
 
         self.workspace
             .draw_floating_viewports(root.ctx(), &mut self.state);
+        self.persist_workspace_if_changed();
 
         (want_canvas, view_for_draw, view_changed)
     }
@@ -2497,7 +2673,13 @@ impl App {
             shell: Shell::with_state_and_latency(state, report_path, overlay_visible),
             redraw: RedrawTracker::default(),
         };
+        if app.shell.workspace_store.path().is_none() {
+            app.shell.init_workspace_store(
+                crate::workspace_store::WorkspaceStore::default_config_dir().as_deref(),
+            );
+        }
         app.shell.register_default_panels();
+        app.shell.restore_workspace_layout();
         app
     }
 
@@ -2562,14 +2744,21 @@ impl ApplicationHandler for App {
         if self.gfx.is_some() {
             return;
         }
-        let window = Arc::new(
-            el.create_window(
-                Window::default_attributes()
-                    .with_title(crate::tr!("app-title", context: "Main window title"))
-                    .with_inner_size(winit::dpi::LogicalSize::new(1500.0, 950.0)),
-            )
-            .expect("window"),
-        );
+        let mut attrs = Window::default_attributes()
+            .with_title(crate::tr!("app-title", context: "Main window title"))
+            .with_inner_size(winit::dpi::LogicalSize::new(1500.0, 950.0));
+        if let Some(geom) = self.shell.workspace_store.window_geometry() {
+            attrs = attrs
+                .with_inner_size(winit::dpi::LogicalSize::new(
+                    geom.width.max(320) as f64,
+                    geom.height.max(240) as f64,
+                ))
+                .with_maximized(geom.maximized);
+            if let (Some(x), Some(y)) = (geom.x, geom.y) {
+                attrs = attrs.with_position(winit::dpi::LogicalPosition::new(x, y));
+            }
+        }
+        let window = Arc::new(el.create_window(attrs).expect("window"));
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::PRIMARY,
             ..wgpu::InstanceDescriptor::new_without_display_handle()
@@ -2707,8 +2896,14 @@ impl ApplicationHandler for App {
                 g.config.width = s.width.max(1);
                 g.config.height = s.height.max(1);
                 g.surface.configure(&g.core.gpu.device, &g.config);
+                let win = g.window.clone();
+                self.shell.update_window_geometry(&win);
                 self.redraw.mark_change();
                 g.window.request_redraw();
+            }
+            WindowEvent::Moved(_) => {
+                let win = g.window.clone();
+                self.shell.update_window_geometry(&win);
             }
             WindowEvent::ScaleFactorChanged { .. } => {
                 self.redraw.mark_change();

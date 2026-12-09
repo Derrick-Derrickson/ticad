@@ -6,6 +6,9 @@ use ticad_edit::{PanelToggleEntry, WorkspaceHandle};
 
 use crate::app::ShellState;
 use crate::panels::{DefaultPlacement, DockEdge, Panel, PanelToggle, MAX_PANELS_PER_TAB_GROUP};
+use crate::workspace_store::{
+    StoredDockEdge, StoredFloatingPanel, StoredLayout, StoredLocation, StoredNode,
+};
 
 /// A leaf pane inside the `egui_tiles` dock tree.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -641,6 +644,168 @@ impl Workspace {
         }
     }
 
+    /// Export the full workspace layout (trees, shares, floating windows, hidden panels) for persistence.
+    pub fn export_layout(&self) -> StoredLayout {
+        let main_tree = self
+            .tree
+            .root
+            .and_then(|r| export_tree(&self.tree.tiles, r));
+        let bottom_tree = self
+            .bottom_tree
+            .as_ref()
+            .and_then(|t| t.root.and_then(|r| export_tree(&t.tiles, r)));
+        let floating = self
+            .floating
+            .values()
+            .map(|fp| StoredFloatingPanel {
+                id: fp.id.clone(),
+                position: fp.position.map(|p| [p.x, p.y]),
+                size: [fp.size.x, fp.size.y],
+            })
+            .collect();
+        let hidden = self.hidden.iter().cloned().collect();
+        let last_location = self
+            .last_location
+            .iter()
+            .map(|(k, v)| (k.clone(), to_stored_location(*v)))
+            .collect();
+        let last_floating_pos = self
+            .last_floating_pos
+            .iter()
+            .map(|(k, p)| (k.clone(), [p.x, p.y]))
+            .collect();
+        StoredLayout {
+            main_tree,
+            bottom_tree,
+            floating,
+            hidden,
+            last_location,
+            last_floating_pos,
+        }
+    }
+
+    /// Restore a previously exported [`StoredLayout`]. Unknown panel IDs are ignored gracefully,
+    /// and any newly registered panels not present in `layout` receive their default placement.
+    pub fn apply_stored_layout(&mut self, layout: &StoredLayout) {
+        let mut main_tiles = egui_tiles::Tiles::default();
+        let main_root = layout
+            .main_tree
+            .as_ref()
+            .and_then(|n| import_tree(&mut main_tiles, n, &self.panels))
+            .filter(|_| tree_has_canvas(&main_tiles))
+            .unwrap_or_else(|| {
+                main_tiles = egui_tiles::Tiles::default();
+                main_tiles.insert_pane(Pane::Canvas)
+            });
+        self.tree = egui_tiles::Tree::new(egui::Id::unique("ticad_dock"), main_root, main_tiles);
+
+        self.bottom_tree = layout.bottom_tree.as_ref().and_then(|n| {
+            let mut tiles = egui_tiles::Tiles::default();
+            let root = import_tree(&mut tiles, n, &self.panels)?;
+            Some(egui_tiles::Tree::new(
+                egui::Id::unique("ticad_bottom_dock"),
+                root,
+                tiles,
+            ))
+        });
+
+        self.floating.clear();
+        for fp in &layout.floating {
+            let Some(panel) = self.panels.get(&fp.id) else {
+                continue;
+            };
+            self.floating.insert(
+                fp.id.clone(),
+                FloatingPanel {
+                    id: fp.id.clone(),
+                    title: panel.title().to_owned(),
+                    viewport_id: egui::ViewportId::from_hash_of(("ticad_floating_panel", &fp.id)),
+                    position: fp.position.map(|[x, y]| egui::pos2(x, y)),
+                    size: egui::vec2(fp.size[0].max(160.0), fp.size[1].max(120.0)),
+                },
+            );
+        }
+
+        self.hidden = layout
+            .hidden
+            .iter()
+            .filter(|id| self.panels.contains_key(id.as_str()))
+            .cloned()
+            .collect();
+
+        self.last_location = layout
+            .last_location
+            .iter()
+            .filter(|(id, _)| self.panels.contains_key(id.as_str()))
+            .map(|(id, loc)| (id.clone(), from_stored_location(*loc)))
+            .collect();
+
+        self.last_floating_pos = layout
+            .last_floating_pos
+            .iter()
+            .filter(|(id, _)| self.panels.contains_key(id.as_str()))
+            .map(|(id, [x, y])| (id.clone(), egui::pos2(*x, *y)))
+            .collect();
+
+        self.focus_panel = None;
+        self.pending_focus = None;
+
+        // Ensure any registered panel absent from the saved layout still gets its default placement.
+        let order = self.panel_order.clone();
+        for id in order {
+            if !self.is_panel_placed(&id)
+                && !self.hidden.contains(&id)
+                && let Some(&default) = self.defaults.get(&id)
+            {
+                self.apply_default_placement(&id, default);
+            }
+        }
+        self.sync_handle_panels();
+    }
+
+    /// Apply one of the five shipped workspace presets (UIG-025).
+    pub fn apply_shipped_preset(&mut self, preset: &str) {
+        self.reset();
+        match preset {
+            "Placement" => {
+                self.hide_panel("nets");
+                self.dock_panel("objects", DockEdge::Trailing);
+                self.dock_panel("unplaced", DockEdge::Trailing);
+            }
+            "Routing" => {
+                self.dock_panel("nets", DockEdge::Trailing);
+                self.show_panel("nets");
+                self.dock_panel("violations", DockEdge::Bottom);
+                self.show_panel("violations");
+            }
+            "Review" => {
+                self.dock_panel("violations", DockEdge::Trailing);
+                self.show_panel("violations");
+                self.dock_panel("comments", DockEdge::Trailing);
+                self.dock_panel("overview", DockEdge::Trailing);
+                self.show_panel("overview");
+            }
+            "Agent" => {
+                self.dock_panel("agent", DockEdge::Trailing);
+                self.show_panel("agent");
+                self.dock_panel("console", DockEdge::Bottom);
+                self.show_panel("console");
+                self.hide_panel("properties");
+            }
+            _ => {}
+        }
+        self.focus_panel = None;
+        self.pending_focus = None;
+        self.sync_handle_panels();
+    }
+
+    /// Sync available workspace names and active workspace to the [`WorkspaceHandle`].
+    pub fn sync_handle_workspaces(&self, names: Vec<String>, active: &str) {
+        if let Some(handle) = &self.handle {
+            handle.set_workspaces(names, Some(active.to_owned()));
+        }
+    }
+
     /// Render any floating panels as egui viewports (native windows).
     pub fn draw_floating_viewports(&mut self, ctx: &egui::Context, state: &mut ShellState) {
         let ids: Vec<String> = self.floating.keys().cloned().collect();
@@ -1176,4 +1341,150 @@ fn snapshot_tree(tiles: &egui_tiles::Tiles<Pane>, id: egui_tiles::TileId) -> Opt
             })
         }
     }
+}
+
+fn to_stored_location(loc: PanelLocation) -> StoredLocation {
+    match loc {
+        PanelLocation::Floating => StoredLocation::Floating,
+        PanelLocation::Docked(edge) => StoredLocation::Docked(match edge {
+            DockEdge::Leading => StoredDockEdge::Leading,
+            DockEdge::Trailing => StoredDockEdge::Trailing,
+            DockEdge::Top => StoredDockEdge::Top,
+            DockEdge::Bottom => StoredDockEdge::Bottom,
+            DockEdge::Center => StoredDockEdge::Center,
+        }),
+    }
+}
+
+fn from_stored_location(loc: StoredLocation) -> PanelLocation {
+    match loc {
+        StoredLocation::Floating => PanelLocation::Floating,
+        StoredLocation::Docked(edge) => PanelLocation::Docked(match edge {
+            StoredDockEdge::Leading => DockEdge::Leading,
+            StoredDockEdge::Trailing => DockEdge::Trailing,
+            StoredDockEdge::Top => DockEdge::Top,
+            StoredDockEdge::Bottom => DockEdge::Bottom,
+            StoredDockEdge::Center => DockEdge::Center,
+        }),
+    }
+}
+
+fn export_tree(tiles: &egui_tiles::Tiles<Pane>, id: egui_tiles::TileId) -> Option<StoredNode> {
+    match tiles.get(id)? {
+        egui_tiles::Tile::Pane(Pane::Canvas) => Some(StoredNode::Canvas),
+        egui_tiles::Tile::Pane(Pane::Panel(p)) => Some(StoredNode::Panel(p.clone())),
+        egui_tiles::Tile::Container(egui_tiles::Container::Tabs(tabs)) => {
+            let children = tabs
+                .children
+                .iter()
+                .filter_map(|&c| export_tree(tiles, c))
+                .collect();
+            let active = tabs.active.and_then(|a| match tiles.get(a) {
+                Some(egui_tiles::Tile::Pane(Pane::Panel(p))) => Some(p.clone()),
+                _ => None,
+            });
+            Some(StoredNode::Tabs { children, active })
+        }
+        egui_tiles::Tile::Container(egui_tiles::Container::Linear(lin)) => {
+            let mut children = Vec::with_capacity(lin.children.len());
+            let mut shares = Vec::with_capacity(lin.children.len());
+            for &c in &lin.children {
+                if let Some(node) = export_tree(tiles, c) {
+                    children.push(node);
+                    shares.push(lin.shares[c]);
+                }
+            }
+            Some(StoredNode::Linear {
+                horizontal: lin.dir == egui_tiles::LinearDir::Horizontal,
+                children,
+                shares,
+            })
+        }
+        egui_tiles::Tile::Container(egui_tiles::Container::Grid(grid)) => {
+            let children: Vec<StoredNode> = grid
+                .children()
+                .filter_map(|&c| export_tree(tiles, c))
+                .collect();
+            let shares = vec![1.0; children.len()];
+            Some(StoredNode::Linear {
+                horizontal: true,
+                children,
+                shares,
+            })
+        }
+    }
+}
+
+fn import_tree(
+    tiles: &mut egui_tiles::Tiles<Pane>,
+    node: &StoredNode,
+    panels: &HashMap<String, Box<dyn Panel>>,
+) -> Option<egui_tiles::TileId> {
+    match node {
+        StoredNode::Canvas => Some(tiles.insert_pane(Pane::Canvas)),
+        StoredNode::Panel(id) => panels
+            .contains_key(id.as_str())
+            .then(|| tiles.insert_pane(Pane::Panel(id.clone()))),
+        StoredNode::Tabs { children, active } => {
+            let child_ids: Vec<egui_tiles::TileId> = children
+                .iter()
+                .filter_map(|c| import_tree(tiles, c, panels))
+                .collect();
+            if child_ids.is_empty() {
+                return None;
+            }
+            if child_ids.len() == 1 {
+                return Some(child_ids[0]);
+            }
+            let tabs_id = tiles.insert_tab_tile(child_ids.clone());
+            let active_tile = active.as_ref().and_then(|act| {
+                child_ids.iter().copied().find(|&cid| {
+                    matches!(tiles.get(cid), Some(egui_tiles::Tile::Pane(Pane::Panel(p))) if p == act)
+                })
+            });
+            if let Some(egui_tiles::Tile::Container(egui_tiles::Container::Tabs(tabs))) =
+                tiles.get_mut(tabs_id)
+                && let Some(act_id) = active_tile
+            {
+                tabs.set_active(act_id);
+            }
+            Some(tabs_id)
+        }
+        StoredNode::Linear {
+            horizontal,
+            children,
+            shares,
+        } => {
+            let mut items = Vec::with_capacity(children.len());
+            for (idx, child) in children.iter().enumerate() {
+                if let Some(cid) = import_tree(tiles, child, panels) {
+                    let share = shares.get(idx).copied().unwrap_or(1.0);
+                    items.push((cid, if share > 0.0 { share } else { 1.0 }));
+                }
+            }
+            if items.is_empty() {
+                return None;
+            }
+            if items.len() == 1 {
+                return Some(items[0].0);
+            }
+            let dir = if *horizontal {
+                egui_tiles::LinearDir::Horizontal
+            } else {
+                egui_tiles::LinearDir::Vertical
+            };
+            let ids: Vec<egui_tiles::TileId> = items.iter().map(|(id, _)| *id).collect();
+            let mut lin = egui_tiles::Linear::new(dir, ids);
+            for (id, share) in items {
+                lin.shares.set_share(id, share);
+            }
+            Some(tiles.insert_container(lin))
+        }
+    }
+}
+
+fn tree_has_canvas(tiles: &egui_tiles::Tiles<Pane>) -> bool {
+    tiles
+        .iter()
+        .any(|(_, tile)| matches!(tile, egui_tiles::Tile::Pane(Pane::Canvas)))
 }
