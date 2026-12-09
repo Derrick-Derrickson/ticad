@@ -115,6 +115,7 @@ pub struct ShellState {
     pending_tool_back: Arc<AtomicBool>,
     recovery_state_dir: Option<PathBuf>,
     track_active_board: bool,
+    watch_on_open: bool,
     pending_open: Option<Receiver<Result<String, String>>>,
 }
 
@@ -257,6 +258,7 @@ impl ShellState {
             pending_tool_back: Arc::new(AtomicBool::new(false)),
             recovery_state_dir,
             track_active_board: false,
+            watch_on_open: false,
             pending_open: None,
         };
         if let Some(status) = recovery_status {
@@ -549,7 +551,42 @@ impl ShellState {
     pub fn poll_changes(&mut self) -> bool {
         let mut changed = false;
 
-        if self.changes_rx.is_none() {
+        if let Some(rx) = self.pending_open.take() {
+            match rx.try_recv() {
+                Ok(Ok(_)) => {
+                    self.board_path = self.handle.path();
+                    if self.track_active_board
+                        && let Some(p) = &self.board_path
+                    {
+                        crate::recovery::record_open_board(self.recovery_state_dir.as_deref(), p);
+                    }
+                    if let Some(status) = self.handle.recovery_status() {
+                        crate::recovery::post_recovery_message(self, &status);
+                    }
+                    if self.watch_on_open
+                        && !self
+                            .remote
+                            .iter()
+                            .any(|r| matches!(r, crate::live::Remote::Watch { .. }))
+                    {
+                        self.remote.push(crate::live::Remote::watch());
+                    }
+                    changed = true;
+                }
+                Ok(Err(e)) => {
+                    eprintln!("ticad-ui: open failed: {e}");
+                    changed = true;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    self.pending_open = Some(rx);
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    changed = true;
+                }
+            }
+        }
+
+        if self.changes_rx.is_none() && self.pending_open.is_none() {
             self.changes_rx = self.handle.changes();
         }
         if let Some(rx) = &self.changes_rx {
@@ -572,33 +609,6 @@ impl ShellState {
             }
         }
         self.pending_replies = remaining;
-
-        if let Some(rx) = self.pending_open.take() {
-            match rx.try_recv() {
-                Ok(Ok(_)) => {
-                    self.board_path = self.handle.path();
-                    if self.track_active_board
-                        && let Some(p) = &self.board_path
-                    {
-                        crate::recovery::record_open_board(self.recovery_state_dir.as_deref(), p);
-                    }
-                    if let Some(status) = self.handle.recovery_status() {
-                        crate::recovery::post_recovery_message(self, &status);
-                    }
-                    changed = true;
-                }
-                Ok(Err(e)) => {
-                    eprintln!("ticad-ui: open failed: {e}");
-                    changed = true;
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    self.pending_open = Some(rx);
-                }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    changed = true;
-                }
-            }
-        }
 
         if crate::live::pump_remote(self) {
             changed = true;
@@ -2008,14 +2018,16 @@ impl App {
                 None
             }
         });
+        let watch_on_open = live.watch && live.attach.is_none();
+        let no_recover = live.no_recover;
         let handle = EngineHandle::spawn(engine);
-        let pending_open = effective_board
-            .map(|p| handle.open_with_recovery_async(p, !live.no_recover));
         let report_path = live.latency_report.clone();
         let overlay_visible = live.latency_overlay;
         let mut state = ShellState::new_with_wake(handle, live, wake);
         state.enable_active_board_tracking();
-        state.pending_open = pending_open;
+        state.watch_on_open = watch_on_open;
+        state.pending_open = effective_board
+            .map(|p| state.handle.open_with_recovery_async(p, !no_recover));
         App {
             gfx: None,
             shell: Shell::with_state_and_latency(state, report_path, overlay_visible),
@@ -2679,4 +2691,96 @@ pub fn snapshot(
     headless.render_initial();
     std::fs::write(out, headless.screenshot_png())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+    fn temp_test_dir(name: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!(
+            "ticad-app-test-{name}-{}-{nanos}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn minimal_pcb() -> &'static str {
+        "(kicad_pcb (version 20241229) (generator \"ticad\")\n  (general (thickness 1.6))\n  (layers\n    (0 \"F.Cu\" signal)\n    (31 \"B.Cu\" signal)\n    (44 \"Edge.Cuts\" user)\n  )\n  (net 0 \"\")\n  (net 1 \"GND\")\n)\n"
+    }
+
+    #[test]
+    fn app_with_live_async_open_installs_watch_and_recovery_after_open() {
+        let dir = temp_test_dir("watch-and-recovery");
+        let state_dir = dir.join("state");
+        std::fs::create_dir_all(&state_dir).unwrap();
+        let board_path = dir.join("board.kicad_pcb");
+        std::fs::write(&board_path, minimal_pcb()).unwrap();
+
+        // Create an unclosed recovery journal for the board.
+        {
+            let mut engine = ticad_dsl::front_end_engine();
+            engine.open(&board_path).unwrap();
+            let r = engine.invoke(
+                "via.place",
+                ticad_engine::command::Params::new()
+                    .text("at", "10,10")
+                    .text("net", "GND"),
+            );
+            assert!(!r.is_error, "via.place failed: {}", r.text);
+            engine.flush_journal();
+            std::mem::forget(engine);
+        }
+
+        let live = Live {
+            watch: true,
+            state_dir: Some(state_dir),
+            ..Default::default()
+        };
+        let mut app = App::with_live(Some(board_path.clone()), live);
+        assert!(
+            app.shell.state.pending_open.is_some(),
+            "App::with_live should queue open asynchronously"
+        );
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while app.shell.state.pending_open.is_some() && Instant::now() < deadline {
+            app.shell.state.poll_changes();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            app.shell.state.pending_open.is_none(),
+            "pending_open did not finish in time"
+        );
+        assert_eq!(
+            app.shell.state.board_path.as_deref(),
+            Some(board_path.as_path())
+        );
+        assert!(
+            app.shell
+                .state
+                .remote
+                .iter()
+                .any(|r| matches!(r, crate::live::Remote::Watch { .. })),
+            "Remote::Watch should be installed when live.watch is true"
+        );
+        assert!(
+            app.shell
+                .state
+                .messages
+                .messages()
+                .iter()
+                .any(|m| m.key.as_deref() == Some(crate::recovery::KEY_RECOVERY_RESTORED)),
+            "recovery message should be posted after async open completes"
+        );
+
+        let _ = app.shell.state.handle.close_clean();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
