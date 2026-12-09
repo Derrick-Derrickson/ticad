@@ -47,6 +47,12 @@ enum Msg {
     Finish(Finish, Sender<Reply>),
     /// Register a callback invoked after the commit thread publishes a new state.
     SetWake(Arc<dyn Fn() + Send + Sync>),
+    /// Open a board on the commit thread, optionally replaying its recovery journal.
+    OpenWithRecovery {
+        path: std::path::PathBuf,
+        recover: bool,
+        reply: Sender<Result<String, String>>,
+    },
     /// Flush and cleanly close the open board's journal if nothing is unsaved.
     CloseClean(Sender<Result<(), String>>),
     /// Discard recovered journal changes and reopen the saved board.
@@ -249,6 +255,28 @@ impl EngineHandle {
         rx.recv().map_err(|_| "commit thread stopped".to_owned())?
     }
 
+    /// Queue opening `path` on the commit thread without blocking, optionally replaying its
+    /// recovery journal.
+    pub fn open_with_recovery_async(
+        &self,
+        path: std::path::PathBuf,
+        recover: bool,
+    ) -> Receiver<Result<String, String>> {
+        let (tx, rx) = mpsc::channel();
+        if self
+            .tx
+            .send(Msg::OpenWithRecovery {
+                path,
+                recover,
+                reply: tx.clone(),
+            })
+            .is_err()
+        {
+            let _ = tx.send(Err("commit thread stopped".to_owned()));
+        }
+        rx
+    }
+
     /// Return the recovery status from the most recent `open` call, if any.
     pub fn recovery_status(&self) -> Option<RecoveryStatus> {
         self.query(|e| e.recovery_status().cloned()).flatten()
@@ -407,6 +435,18 @@ fn run(mut engine: Engine, rx: Receiver<Msg>, published: Arc<Published>) {
             }
             Msg::SetWake(w) => {
                 wake = Some(w);
+            }
+            Msg::OpenWithRecovery {
+                path,
+                recover,
+                reply,
+            } => {
+                let res = engine.open_with_recovery(&path, recover).map_err(|e| e.0);
+                pump(&mut engine, &published, &mut subs);
+                let _ = reply.send(res);
+                if let Some(w) = &wake {
+                    w();
+                }
             }
             Msg::CloseClean(reply) => {
                 let res = engine.close_clean().map_err(|e| e.0);

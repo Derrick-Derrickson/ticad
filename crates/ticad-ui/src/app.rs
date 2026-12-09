@@ -114,6 +114,8 @@ pub struct ShellState {
     tool_back_installed: bool,
     pending_tool_back: Arc<AtomicBool>,
     recovery_state_dir: Option<PathBuf>,
+    track_active_board: bool,
+    pending_open: Option<Receiver<Result<String, String>>>,
 }
 
 impl ShellState {
@@ -198,7 +200,6 @@ impl ShellState {
         let mut scale = DisplayScale::default();
         if let Some(ph) = &prefs_handle {
             let _ = ph.register_schema(register_scale_prefs);
-            let _ = ph.register_schema(crate::recovery::register_recovery_prefs);
             scale.sync_from_prefs(ph);
         }
         let ui_tokens =
@@ -255,14 +256,20 @@ impl ShellState {
             tool_back_installed: false,
             pending_tool_back: Arc::new(AtomicBool::new(false)),
             recovery_state_dir,
+            track_active_board: false,
+            pending_open: None,
         };
-        if let Some(p) = &state.board_path {
-            crate::recovery::record_open_board(state.recovery_state_dir.as_deref(), p);
-        }
         if let Some(status) = recovery_status {
             crate::recovery::post_recovery_message(&mut state, &status);
         }
         state
+    }
+
+    pub(crate) fn enable_active_board_tracking(&mut self) {
+        self.track_active_board = true;
+        if let Some(p) = &self.board_path {
+            crate::recovery::record_open_board(self.recovery_state_dir.as_deref(), p);
+        }
     }
 
     /// Post a non-modal inline message bar (ARCH_UI_013).
@@ -565,6 +572,33 @@ impl ShellState {
             }
         }
         self.pending_replies = remaining;
+
+        if let Some(rx) = self.pending_open.take() {
+            match rx.try_recv() {
+                Ok(Ok(_)) => {
+                    self.board_path = self.handle.path();
+                    if self.track_active_board
+                        && let Some(p) = &self.board_path
+                    {
+                        crate::recovery::record_open_board(self.recovery_state_dir.as_deref(), p);
+                    }
+                    if let Some(status) = self.handle.recovery_status() {
+                        crate::recovery::post_recovery_message(self, &status);
+                    }
+                    changed = true;
+                }
+                Ok(Err(e)) => {
+                    eprintln!("ticad-ui: open failed: {e}");
+                    changed = true;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    self.pending_open = Some(rx);
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    changed = true;
+                }
+            }
+        }
 
         if crate::live::pump_remote(self) {
             changed = true;
@@ -1964,7 +1998,7 @@ impl App {
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> App {
         std::thread::spawn(|| ticad_model::font::FontDb::system().prepare());
-        let mut engine = ticad_dsl::front_end_engine();
+        let engine = ticad_dsl::front_end_engine();
         let effective_board = board.or_else(|| {
             if !live.no_recover {
                 crate::recovery::boards_to_reopen(live.state_dir.as_deref())
@@ -1974,21 +2008,17 @@ impl App {
                 None
             }
         });
-        if let Some(p) = effective_board
-            && let Err(e) = engine.open_with_recovery(&p, !live.no_recover)
-        {
-            eprintln!("ticad-ui: open failed: {e}");
-        }
         let handle = EngineHandle::spawn(engine);
+        let pending_open = effective_board
+            .map(|p| handle.open_with_recovery_async(p, !live.no_recover));
         let report_path = live.latency_report.clone();
         let overlay_visible = live.latency_overlay;
+        let mut state = ShellState::new_with_wake(handle, live, wake);
+        state.enable_active_board_tracking();
+        state.pending_open = pending_open;
         App {
             gfx: None,
-            shell: Shell::with_state_and_latency(
-                ShellState::new_with_wake(handle, live, wake),
-                report_path,
-                overlay_visible,
-            ),
+            shell: Shell::with_state_and_latency(state, report_path, overlay_visible),
             redraw: RedrawTracker::default(),
         }
     }
@@ -2379,12 +2409,15 @@ impl HeadlessShell {
         let wake_flag = woken.clone();
         let report_path = live.latency_report.clone();
         let overlay_visible = live.latency_overlay;
-        let state = ShellState::new_with_wake_and_resolver(
+        let mut state = ShellState::new_with_wake_and_resolver(
             handle,
             live,
             Arc::new(move || wake_flag.store(true, Ordering::Release)),
             ThemeResolver::fixed(PortalColorScheme::PreferDark),
         );
+        if state.recovery_state_dir.is_some() {
+            state.enable_active_board_tracking();
+        }
         let shell = Shell::with_state_and_latency(state, report_path, overlay_visible);
         Ok(Self {
             core,
@@ -2616,8 +2649,11 @@ impl HeadlessShell {
 impl Drop for HeadlessShell {
     fn drop(&mut self) {
         let _ = self.shell.state.handle.close_clean();
-        if let Some(p) = &self.shell.state.board_path {
-            crate::recovery::clear_open_board(self.shell.state.recovery_state_dir.as_deref(), p);
+        if let (Some(state_dir), Some(p)) = (
+            &self.shell.state.recovery_state_dir,
+            &self.shell.state.board_path,
+        ) {
+            crate::recovery::clear_open_board(Some(state_dir.as_path()), p);
         }
         HEADLESS_VIEWPORT_OUTER_RECTS.with(|cell| cell.borrow_mut().clear());
     }

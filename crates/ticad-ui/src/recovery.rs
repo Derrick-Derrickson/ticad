@@ -2,18 +2,13 @@
 //! ARCH_IO_006, UIG-113, UIG-114).
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use ticad_edit::prefs::{PrefValue, Schema, SettingDef};
 use ticad_engine::RecoveryStatus;
 use ticad_project::Journal;
 
 use crate::app::ShellState;
 use crate::status::{Message, MessageBarEvent};
-
-/// Preference key for reopening the previous session's boards on normal startup.
-/// After an abnormal exit, boards with recovery journals are always reopened regardless of
-/// this setting (REQ_UI_181).
-pub const PREF_REOPEN_PREVIOUS_SESSION: &str = "editor.reopen_previous_session";
 
 pub const KEY_RECOVERY_RESTORED: &str = "recovery.restored";
 pub const KEY_RECOVERY_FAILED: &str = "recovery.failed";
@@ -22,18 +17,7 @@ pub const KEY_RECOVERY_COMPARE: &str = "recovery.compare";
 pub const ACTION_COMPARE_SAVED: &str = "recovery.compare_saved";
 pub const ACTION_DISCARD_RECOVERED: &str = "recovery.discard_recovered";
 
-/// Register the `reopen-previous-session` preference in the schema.
-pub fn register_recovery_prefs(schema: &mut Schema) {
-    if schema.get(PREF_REOPEN_PREVIOUS_SESSION).is_none() {
-        let _ = schema.register(SettingDef::new(
-            PREF_REOPEN_PREVIOUS_SESSION,
-            "Session",
-            "Reopen previous session",
-            "Reopen boards from the previous session on startup.",
-            PrefValue::Bool(true),
-        ));
-    }
-}
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn default_state_dir() -> Option<PathBuf> {
     ticad_platform::data_dir().map(|d| d.join("ticad"))
@@ -62,29 +46,26 @@ fn write_board_list(file: &Path, boards: &[PathBuf]) {
         let _ = std::fs::remove_file(file);
         return;
     }
-    if let Some(parent) = file.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
+    let Some(parent) = file.parent() else {
+        return;
+    };
+    let _ = std::fs::create_dir_all(parent);
     let text: String = boards
         .iter()
         .map(|p| format!("{}\n", p.display()))
         .collect();
-    let _ = std::fs::write(file, text);
+    let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp = parent.join(format!("active_boards.txt.tmp.{}.{seq}", std::process::id()));
+    if std::fs::write(&tmp, text).is_ok() && std::fs::rename(&tmp, file).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
 }
 
-/// Record `board_path` as currently open in `state_dir` (or the default platform data dir).
-/// On a clean exit [`clear_open_board_in`] removes it; after an abnormal exit it remains so
+/// Record `board_path` as currently open in `state_dir`.
+/// On a clean exit [`clear_open_board`] removes it; after an abnormal exit it remains so
 /// the next start can reopen any board that has a recovery journal.
 pub fn record_open_board_in(state_dir: &Path, board_path: &Path) {
-    let Some(file) = active_boards_file(Some(state_dir)) else {
-        return;
-    };
-    let mut list = read_board_list(&file);
-    let pb = board_path.to_path_buf();
-    if !list.contains(&pb) {
-        list.push(pb);
-        write_board_list(&file, &list);
-    }
+    record_open_board(Some(state_dir), board_path);
 }
 
 /// Record `board_path` in the active-boards list (using `state_dir` if provided, else platform
@@ -114,8 +95,8 @@ pub fn clear_open_board(state_dir: Option<&Path>, board_path: &Path) {
     }
 }
 
-/// Return all boards from the previous session that still have a recovery journal on disk,
-/// regardless of the `reopen-previous-session` setting (REQ_UI_181).
+/// Return all boards from the previous session that still have a recovery journal on disk
+/// (REQ_UI_181).
 pub fn boards_to_reopen(state_dir: Option<&Path>) -> Vec<PathBuf> {
     let Some(file) = active_boards_file(state_dir) else {
         return Vec::new();

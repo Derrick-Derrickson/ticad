@@ -11,7 +11,6 @@ use ticad_project::Journal;
 use ticad_ui::app::HeadlessShell;
 use ticad_ui::recovery::{
     ACTION_COMPARE_SAVED, ACTION_DISCARD_RECOVERED, KEY_RECOVERY_FAILED, KEY_RECOVERY_RESTORED,
-    PREF_REOPEN_PREVIOUS_SESSION,
 };
 use ticad_ui::status::MessageSeverity;
 use ticad_ui::Live;
@@ -209,17 +208,7 @@ fn req_ui_181_restored_at_start_without_open_command() {
     child.kill().expect("kill child");
     let _ = child.wait();
 
-    // Start HeadlessShell with NO board path (None), even with reopen_previous_session = false.
-    let prefs_engine = ticad_dsl::front_end_engine();
-    if let Some(d) = prefs_engine.dispatcher()
-        && let Some(reg) = d.as_any().downcast_ref::<ticad_edit::Registry>()
-    {
-        let _ = reg.prefs().set(
-            PREF_REOPEN_PREVIOUS_SESSION,
-            ticad_edit::prefs::PrefValue::Bool(false),
-        );
-    }
-
+    // Start HeadlessShell with NO board path (None).
     let live = Live {
         reopen_recovered: true,
         state_dir: Some(state_dir.clone()),
@@ -476,6 +465,25 @@ fn unapplicable_journal_is_reported_with_path_and_never_deleted() {
     );
     assert!(j_path.exists(), "journal must still exist on disk");
 
+    drop(shell);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn headless_shell_without_state_dir_does_not_touch_platform_data_dir() {
+    let dir = temp_dir("no-platform-leak");
+    let board_path = write_board(&dir, "unique-headless-board.kicad_pcb");
+
+    let shell = HeadlessShell::new(Some(board_path.clone()), [640, 480]).expect("open headless");
+    if let Some(data_dir) = ticad_platform::data_dir() {
+        let active_file = data_dir.join("ticad").join("active_boards.txt");
+        if let Ok(contents) = std::fs::read_to_string(&active_file) {
+            assert!(
+                !contents.contains(&board_path.display().to_string()),
+                "HeadlessShell::new must not record board in platform active_boards.txt"
+            );
+        }
+    }
     drop(shell);
     let _ = std::fs::remove_dir_all(&dir);
 }
