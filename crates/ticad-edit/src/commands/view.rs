@@ -7,7 +7,7 @@ use crate::registry::{CommandSpec, Registry};
 use crate::view::{ViewState, ViewportSize};
 use crate::view_config::ViewConfig;
 use crate::view_fit::{
-    fit_margin_from_prefs, register_view_fit_prefs, zoom_fit_all, zoom_fit_board,
+    fit_margin_from_prefs, register_view_fit_prefs, zoom_fit_all_with_sheet, zoom_fit_board,
     zoom_fit_selection, zoom_to_rect, FitOutcome,
 };
 use crate::view_zoom::ViewHandle;
@@ -136,7 +136,10 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 return Reply::error("view.zoom_fit_all: no board is open");
             };
             let margin = fit_margin_from_prefs(&pr);
-            apply_fit(&v, |state, viewport| zoom_fit_all(state, &snap, viewport, margin))
+            let include_sheet = v.sheet();
+            apply_fit(&v, |state, viewport| {
+                zoom_fit_all_with_sheet(state, &snap, viewport, margin, include_sheet)
+            })
         }),
     )?;
 
@@ -392,6 +395,50 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 "view scrollbars off"
             };
             v_scrollbars.set_status_message(msg);
+            Reply::text(msg)
+        }),
+    )?;
+
+    // view.sheet
+    let mut sheet_cmd = CommandSpec::new("view.sheet", "Toggle drawing sheet");
+    sheet_cmd.description =
+        "Show or hide the drawing-sheet border and title block overlay on the canvas.".into();
+    sheet_cmd.keywords = vec![
+        "sheet".into(),
+        "border".into(),
+        "title".into(),
+        "page".into(),
+        "view".into(),
+    ];
+    sheet_cmd.menu = Some("View/Drawing Sheet".into());
+    sheet_cmd.example = Some("view.sheet on".into());
+    sheet_cmd.read_only = true;
+    sheet_cmd.params = vec![
+        ParamSpec::optional_keep("state", ParamType::Text)
+            .doc("Drawing sheet state: on or off (omit to toggle)."),
+    ];
+
+    let v_sheet = r.view();
+    r.register(
+        sheet_cmd,
+        Box::new(move |_: &mut Engine, p| {
+            let arg = p.str("state").map(str::trim).filter(|s| !s.is_empty());
+            let on = match arg {
+                Some(s) if s.eq_ignore_ascii_case("on") => v_sheet.set_sheet(true),
+                Some(s) if s.eq_ignore_ascii_case("off") => v_sheet.set_sheet(false),
+                Some(other) => {
+                    return Reply::error(format!(
+                        "view.sheet: state must be on or off, got '{other}'"
+                    ));
+                }
+                None => v_sheet.toggle_sheet(),
+            };
+            let msg = if on {
+                "view sheet on"
+            } else {
+                "view sheet off"
+            };
+            v_sheet.set_status_message(msg);
             Reply::text(msg)
         }),
     )?;

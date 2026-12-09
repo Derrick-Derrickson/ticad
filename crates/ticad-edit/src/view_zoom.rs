@@ -96,6 +96,7 @@ pub(crate) struct ViewShared {
     pub(crate) status_message: Option<String>,
     pub(crate) zoom_rect_active: bool,
     pub(crate) scrollbars: bool,
+    pub(crate) sheet: bool,
 }
 
 impl Default for ViewShared {
@@ -111,6 +112,7 @@ impl Default for ViewShared {
             status_message: None,
             zoom_rect_active: false,
             scrollbars: false,
+            sheet: false,
         }
     }
 }
@@ -225,6 +227,29 @@ impl ViewHandle {
         guard.scrollbars = !guard.scrollbars;
         guard.rev = guard.rev.saturating_add(1);
         guard.scrollbars
+    }
+
+    /// Whether the drawing-sheet border overlay is shown.
+    pub fn sheet(&self) -> bool {
+        self.0.lock().unwrap().sheet
+    }
+
+    /// Show or hide the drawing-sheet border overlay, bumping the view revision on change.
+    pub fn set_sheet(&self, visible: bool) -> bool {
+        let mut guard = self.0.lock().unwrap();
+        if guard.sheet != visible {
+            guard.sheet = visible;
+            guard.rev = guard.rev.saturating_add(1);
+        }
+        guard.sheet
+    }
+
+    /// Toggle the drawing-sheet border overlay and return the new visibility state.
+    pub fn toggle_sheet(&self) -> bool {
+        let mut guard = self.0.lock().unwrap();
+        guard.sheet = !guard.sheet;
+        guard.rev = guard.rev.saturating_add(1);
+        guard.sheet
     }
 }
 

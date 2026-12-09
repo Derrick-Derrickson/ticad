@@ -78,6 +78,7 @@ pub struct EditorState {
     route_status: Option<RouteStatus>,
     cursor: Option<CursorState>,
     units: UnitsHandle,
+    sheet_visible: bool,
 }
 
 impl EditorState {
@@ -291,6 +292,16 @@ impl EditorState {
     /// Shared handle for ratsnest display settings.
     pub fn ratsnest(&self) -> RatsnestViewHandle {
         self.ratsnest.clone()
+    }
+
+    /// Whether the drawing-sheet border overlay is shown (REQ_UI_021).
+    pub fn sheet_visible(&self) -> bool {
+        self.sheet_visible
+    }
+
+    /// Show or hide the drawing-sheet border overlay (REQ_UI_021).
+    pub fn set_sheet_visible(&mut self, visible: bool) {
+        self.sheet_visible = visible;
     }
 
     /// Snap a raw board point through the editor's [`Snapper`] (ARCH_UI_007).
