@@ -159,15 +159,23 @@ pub struct Reply {
     /// A note that goes with the reply but is not part of its (frozen) text; surfaces send it
     /// as a separate item (MCP content block, a line after the result in tl).
     pub warning: Option<String>,
+    /// Brief on-screen indicator text for display-mode changes invoked by hotkey (REQ_UI_078).
+    /// Not part of the reply's frozen text.
+    pub indicator: Option<String>,
     pub is_error: bool,
 }
 
 impl Reply {
     pub fn text(s: impl Into<String>) -> Reply {
-        Reply { text: s.into(), png: None, warning: None, is_error: false }
+        Reply { text: s.into(), png: None, warning: None, indicator: None, is_error: false }
     }
     pub fn error(s: impl Into<String>) -> Reply {
-        Reply { text: s.into(), png: None, warning: None, is_error: true }
+        Reply { text: s.into(), png: None, warning: None, indicator: None, is_error: true }
+    }
+    /// Attach an on-screen display indicator label to this reply (REQ_UI_078).
+    pub fn with_indicator(mut self, indicator: impl Into<String>) -> Self {
+        self.indicator = Some(indicator.into());
+        self
     }
 }
 
@@ -4044,7 +4052,7 @@ impl Engine {
         }
         let png = img.to_png();
         self.last_view = Some(v);
-        Ok(Reply { text: t, png: Some(png), warning: None, is_error: false })
+        Ok(Reply { text: t, png: Some(png), warning: None, indicator: None, is_error: false })
     }
 
     pub fn view_simple(&mut self, center: Option<(f64, f64)>, size: Option<(f64, f64)>, tokens: Option<u32>, layers: LayerFilter, highlight: Option<&str>) -> R<Reply> {
@@ -4132,9 +4140,9 @@ impl Engine {
 
     fn route_reply(&mut self, msg: String, is_error: bool) -> R<Reply> {
         if self.route_image.terse && !is_error {
-            let Some(h) = self.route.as_ref().map(|r| r.head) else { return Ok(Reply { text: String::new(), png: None, warning: None, is_error }) };
+            let Some(h) = self.route.as_ref().map(|r| r.head) else { return Ok(Reply { text: String::new(), png: None, warning: None, indicator: None, is_error }) };
             if !self.route_image.enabled {
-                return Ok(Reply { text: String::new(), png: None, warning: None, is_error });
+                return Ok(Reply { text: String::new(), png: None, warning: None, indicator: None, is_error });
             }
             let (sz, px) = (self.route_image.size_mm, self.route_image.terse_px.max(1));
             let req = ViewRequest {
@@ -4147,10 +4155,10 @@ impl Engine {
                 ..Default::default()
             };
             let png = self.view(&req, &[])?.png;
-            return Ok(Reply { text: String::new(), png, warning: None, is_error });
+            return Ok(Reply { text: String::new(), png, warning: None, indicator: None, is_error });
         }
         if !self.route_image.enabled {
-            return Ok(Reply { text: msg, png: None, warning: None, is_error });
+            return Ok(Reply { text: msg, png: None, warning: None, indicator: None, is_error });
         }
         let head = self.route.as_ref().map(|r| r.head);
         let mut rep = match head {
@@ -4562,7 +4570,7 @@ impl Engine {
                 overlay::draw_label(&mut img, p.0 as i64 + 4, p.1 as i64 - 10, &i.to_string(), c, 2);
             }
         }
-        Ok(Reply { text: txt, png: Some(img.to_png()), warning: None, is_error: false })
+        Ok(Reply { text: txt, png: Some(img.to_png()), warning: None, indicator: None, is_error: false })
     }
 
     /// Make variant `i` the active route (review, then commit).

@@ -194,7 +194,9 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         Box::new(move |_: &mut Engine, p| {
             let visible = p.bool("visible").unwrap_or(true);
             h_vis.set_visible(visible);
-            Reply::text(format!("ratsnest {}", if visible { "on" } else { "off" }))
+            let state = if visible { "on" } else { "off" };
+            let ind = if visible { "Ratsnest: On" } else { "Ratsnest: Off" };
+            Reply::text(format!("ratsnest {state}")).with_indicator(ind)
         }),
     )?;
 
@@ -214,7 +216,9 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         toggle,
         Box::new(move |_: &mut Engine, _| {
             let visible = h_toggle.toggle_visible();
-            Reply::text(format!("ratsnest {}", if visible { "on" } else { "off" }))
+            let state = if visible { "on" } else { "off" };
+            let ind = if visible { "Ratsnest: On" } else { "Ratsnest: Off" };
+            Reply::text(format!("ratsnest {state}")).with_indicator(ind)
         }),
     )?;
 

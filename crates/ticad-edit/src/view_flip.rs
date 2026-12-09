@@ -223,9 +223,9 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         Box::new(move |_: &mut Engine, _| {
             let mirrored = toggle_flip_handles(&view, &appearance);
             if mirrored {
-                Reply::text("view flipped (bottom)")
+                Reply::text("view flipped (bottom)").with_indicator("View: Bottom (Flipped)")
             } else {
-                Reply::text("view unflipped (top)")
+                Reply::text("view unflipped (top)").with_indicator("View: Top")
             }
         }),
     )?;

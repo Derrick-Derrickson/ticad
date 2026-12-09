@@ -12,14 +12,17 @@ use ticad_engine::command::Params;
 use ticad_engine::{Engine, Reply};
 use ticad_model::grid::GridList;
 
-fn done(r: Result<String, String>) -> Reply {
+fn done(r: Result<(String, String), String>) -> Reply {
     match r {
-        Ok(s) => Reply::text(s),
+        Ok((s, ind)) => Reply::text(s).with_indicator(ind),
         Err(s) => Reply::error(s),
     }
 }
 
-fn edit_grids(e: &mut Engine, f: impl FnOnce(&mut GridList) -> Result<String, String>) -> Result<String, String> {
+fn edit_grids(
+    e: &mut Engine,
+    f: impl FnOnce(&mut GridList) -> Result<(String, String), String>,
+) -> Result<(String, String), String> {
     let current = e.board().map_err(|x| x.0)?.grids.clone();
     let mut next = current.clone();
     let msg = f(&mut next)?;
@@ -40,29 +43,41 @@ fn spec(id: &str, title: &str, description: &str, params: Vec<ParamSpec>, exampl
     s
 }
 
-fn cmd_step(forward: bool, e: &mut Engine) -> Result<String, String> {
+fn cmd_step(forward: bool, e: &mut Engine) -> Result<(String, String), String> {
     edit_grids(e, |list| {
         let grid = if forward { list.next_grid() } else { list.prev_grid() }
             .ok_or_else(|| "board has no grids".to_string())?;
-        Ok(format!("active grid set to '{}'", grid.name))
+        Ok((
+            format!("active grid set to '{}'", grid.name),
+            format!("Grid: {}", grid.name),
+        ))
     })
 }
 
-fn cmd_fast(slot: u8, e: &mut Engine, p: &Params) -> Result<String, String> {
+fn cmd_fast(slot: u8, e: &mut Engine, p: &Params) -> Result<(String, String), String> {
     let name = p.str("name").map(str::trim).filter(|s| !s.is_empty());
     edit_grids(e, |list| match name {
         Some(n) if n.eq_ignore_ascii_case("none") => {
             list.set_fast(slot, None)?;
-            Ok(format!("cleared fast grid {slot}"))
+            Ok((
+                format!("cleared fast grid {slot}"),
+                format!("Fast grid {slot}: Cleared"),
+            ))
         }
         Some(n) => {
             list.set_fast(slot, Some(n))?;
             let grid = list.activate_fast(slot)?;
-            Ok(format!("fast grid {slot} set and activated: '{}'", grid.name))
+            Ok((
+                format!("fast grid {slot} set and activated: '{}'", grid.name),
+                format!("Grid: {}", grid.name),
+            ))
         }
         None => {
             let grid = list.activate_fast(slot)?;
-            Ok(format!("active grid set to '{}'", grid.name))
+            Ok((
+                format!("active grid set to '{}'", grid.name),
+                format!("Grid: {}", grid.name),
+            ))
         }
     })
 }

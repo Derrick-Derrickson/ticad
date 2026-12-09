@@ -83,7 +83,7 @@ pub struct ShellState {
     pub snapshot: Option<Arc<Snapshot>>,
     pub board_path: Option<PathBuf>,
     changes_rx: Option<Receiver<Arc<ChangeSet>>>,
-    pending_replies: Vec<(String, Receiver<Reply>)>,
+    pending_replies: Vec<(String, bool, Receiver<Reply>)>,
     pub log: Vec<String>,
     pub(crate) remote: Vec<Remote>,
     pub(crate) scene_cache: Option<(u64, Arc<ticad_model::Board>, Arc<GpuScene>)>,
@@ -116,6 +116,7 @@ pub struct ShellState {
     pending_autosave: Option<Receiver<Result<bool, String>>>,
     pub frame_ms: f32,
     pub status: crate::status::StatusBarState,
+    pub osd: crate::osd::OsdState,
     pub messages: crate::status::MessageBar,
     synced_jobs: bool,
     status_events: Vec<crate::status::StatusBarEvent>,
@@ -308,6 +309,7 @@ impl ShellState {
             pending_autosave: None,
             frame_ms: 0.0,
             status,
+            osd: crate::osd::OsdState::default(),
             messages: crate::status::MessageBar::new(),
             synced_jobs: false,
             status_events: Vec::new(),
@@ -369,7 +371,7 @@ impl ShellState {
                         crate::live::ACTION_FILE_CHANGE_RELOAD => {
                             self.messages.dismiss(*id);
                             self.external_change_msg_id = None;
-                            self.send_command_inner("file.revert", Params::new(), true);
+                            self.send_command_inner("file.revert", Params::new(), true, false);
                         }
                         crate::live::ACTION_FILE_CHANGE_KEEP => {
                             self.messages.dismiss(*id);
@@ -380,7 +382,7 @@ impl ShellState {
                             self.messages.dismiss(*id);
                             self.disk_diverged = false;
                             let params = self.pending_save_params.take().unwrap_or_default();
-                            self.send_command_inner("board.save", params, false);
+                            self.send_command_inner("board.save", params, false, false);
                         }
                         crate::live::ACTION_SAVE_OVERWRITE_CANCEL => {
                             self.messages.dismiss(*id);
@@ -808,10 +810,22 @@ impl ShellState {
     /// Read-only view commands are answered synchronously on the UI thread so they never
     /// enter the commit queue and take effect in the same frame (ARCH_UI_005).
     pub fn send_command(&mut self, id: &str, params: Params) {
-        self.send_command_inner(id, params, true);
+        self.send_command_inner(id, params, true, false);
     }
 
-    fn send_command_inner(&mut self, id: &str, params: Params, check_overwrite: bool) {
+    /// Send a registry command invoked by a hotkey; if the reply declares an indicator,
+    /// show it on the canvas OSD (REQ_UI_078, UIG-062).
+    pub fn send_command_from_hotkey(&mut self, id: &str, params: Params) {
+        self.send_command_inner(id, params, true, true);
+    }
+
+    fn send_command_inner(
+        &mut self,
+        id: &str,
+        params: Params,
+        check_overwrite: bool,
+        from_hotkey: bool,
+    ) {
         if id == "board.save" && check_overwrite {
             let target = params.str("path").filter(|s| !s.is_empty());
             let same_file = match (target, self.board_path.as_deref()) {
@@ -853,14 +867,20 @@ impl ShellState {
                 if reply.is_error {
                     self.status.set_transient(reply.text.clone());
                 }
-                self.log.push(reply.text);
+                self.log.push(reply.text.clone());
+            }
+            if from_hotkey
+                && !reply.is_error
+                && let Some(indicator) = &reply.indicator
+            {
+                self.osd.show(indicator.clone());
             }
             self.sync_view_from_handle();
             self.sync_units_from_handle();
             return;
         }
         let rx = self.handle.invoke(id, params);
-        self.pending_replies.push((id.to_owned(), rx));
+        self.pending_replies.push((id.to_owned(), from_hotkey, rx));
     }
 
     /// Poll for commit-thread snapshot updates, command replies, and remote updates.
@@ -918,16 +938,22 @@ impl ShellState {
         }
 
         let mut remaining = Vec::with_capacity(self.pending_replies.len());
-        for (cmd, rx) in std::mem::take(&mut self.pending_replies) {
+        for (cmd, from_hotkey, rx) in std::mem::take(&mut self.pending_replies) {
             match rx.try_recv() {
                 Ok(reply) => {
                     if !reply.text.is_empty() {
                         self.log.push(reply.text.clone());
                     }
+                    if from_hotkey
+                        && !reply.is_error
+                        && let Some(indicator) = &reply.indicator
+                    {
+                        self.osd.show(indicator.clone());
+                    }
                     self.handle_command_reply(&cmd, &reply);
                     changed = true;
                 }
-                Err(std::sync::mpsc::TryRecvError::Empty) => remaining.push((cmd, rx)),
+                Err(std::sync::mpsc::TryRecvError::Empty) => remaining.push((cmd, from_hotkey, rx)),
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => changed = true,
             }
         }

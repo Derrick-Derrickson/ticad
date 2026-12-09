@@ -376,6 +376,10 @@ pub(crate) fn canvas_ui(
         slot(ui.painter(), rect, ppp, state);
     }
 
+    state
+        .osd
+        .draw(ui.painter(), rect, ui.ctx(), &state.ui_tokens);
+
     // UIG-041: 2 px focus frame inside the canvas edge while it has keyboard focus.
     if response.has_focus() {
         ui.painter().rect_stroke(

@@ -52,6 +52,26 @@ pub(crate) fn class_name(c: ObjectClass) -> &'static str {
     }
 }
 
+pub(crate) fn class_title(c: ObjectClass) -> &'static str {
+    match c {
+        ObjectClass::Track => "Tracks",
+        ObjectClass::Via => "Vias",
+        ObjectClass::PadFront => "Front Pads",
+        ObjectClass::PadBack => "Back Pads",
+        ObjectClass::PadThru => "Through Pads",
+        ObjectClass::Zone => "Zones",
+        ObjectClass::Graphic => "Graphics",
+        ObjectClass::Text => "Text",
+        ObjectClass::Reference => "References",
+        ObjectClass::Value => "Values",
+        ObjectClass::FootprintFront => "Front Footprints",
+        ObjectClass::FootprintBack => "Back Footprints",
+        ObjectClass::Ratsnest => "Ratsnest",
+        ObjectClass::DrcMarker => "DRC Markers",
+        ObjectClass::Image => "Images",
+    }
+}
+
 /// Register `view.show` and `view.fill`.
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let appearance = r.appearance();
@@ -127,7 +147,12 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 }
             };
             app_fill.set_class_fill_mode(cls, mode);
+            let mode_title = match mode {
+                FillMode::Filled => "Filled",
+                FillMode::Outline => "Outline",
+            };
             Reply::text(format!("{} {mode_raw}", class_name(cls)))
+                .with_indicator(format!("{}: {mode_title}", class_title(cls)))
         }),
     )?;
 
@@ -180,10 +205,10 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             }
             appearance.set_zone_display(mode);
             let cur = appearance.get();
-            let m_str = match cur.zone_display() {
-                ZoneDisplayMode::Filled => "filled",
-                ZoneDisplayMode::Outline => "outline",
-                ZoneDisplayMode::Hidden => "hidden",
+            let (m_str, m_title) = match cur.zone_display() {
+                ZoneDisplayMode::Filled => ("filled", "Filled"),
+                ZoneDisplayMode::Outline => ("outline", "Outline"),
+                ZoneDisplayMode::Hidden => ("hidden", "Hidden"),
             };
             let h_str = match cur.zone_hatch() {
                 ZoneHatchStyle::None => "none",
@@ -191,6 +216,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 ZoneHatchStyle::Full => "full",
             };
             Reply::text(format!("zones {m_str} {h_str}"))
+                .with_indicator(format!("Zones: {m_title}"))
         }),
     )?;
 

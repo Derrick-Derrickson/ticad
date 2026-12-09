@@ -110,7 +110,7 @@ impl TicadServer {
             (text, png, res.last().is_some_and(|r| r.reply.is_error))
         })
         .await?;
-        to_result(Ok(Reply { text, png, warning: None, is_error }))
+        to_result(Ok(Reply { text, png, warning: None, indicator: None, is_error }))
     }
 }
 

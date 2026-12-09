@@ -350,7 +350,7 @@ fn invoke_bound_command(state: &mut ShellState, bound_cmd: &str) {
         return;
     }
     if !trimmed.contains(char::is_whitespace) {
-        state.send_command(trimmed, Params::new());
+        state.send_command_from_hotkey(trimmed, Params::new());
         return;
     }
     let parsed = state
@@ -360,10 +360,10 @@ fn invoke_bound_command(state: &mut ShellState, bound_cmd: &str) {
             ticad_edit::tl::parse_line(r, trimmed).ok().flatten()
         }));
     if let Some((id, params)) = parsed {
-        state.send_command(&id, params);
+        state.send_command_from_hotkey(&id, params);
     } else {
         let id = trimmed.split_whitespace().next().unwrap_or(trimmed);
-        state.send_command(id, Params::new());
+        state.send_command_from_hotkey(id, Params::new());
     }
 }
 

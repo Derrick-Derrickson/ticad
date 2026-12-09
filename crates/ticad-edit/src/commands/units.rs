@@ -34,10 +34,11 @@ fn set_unit(units: &UnitsHandle, unit: LengthUnit, precision: Option<i64>) -> Re
         return Reply::error(format!("view.units: precision must be 0 to 9, got {}", precision.unwrap_or_default()));
     };
     units.set(DisplayUnits::new(unit, precision));
-    match precision {
+    let reply = match precision {
         p if p == current => Reply::text(format!("display unit {}", unit.suffix())),
         p => Reply::text(format!("display unit {} precision {p}", unit.suffix())),
-    }
+    };
+    reply.with_indicator(format!("Units: {}", unit.suffix()))
 }
 
 /// Register `view.units` and `view.toggle_units`.
