@@ -15,6 +15,7 @@ pub mod overlays;
 pub mod palette;
 pub mod panels;
 pub mod present;
+pub mod recovery;
 pub mod scale;
 pub mod status;
 pub mod tokens;

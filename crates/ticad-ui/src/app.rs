@@ -84,7 +84,7 @@ pub struct ShellState {
     pending_replies: Vec<Receiver<Reply>>,
     pub log: Vec<String>,
     pub(crate) remote: Vec<Remote>,
-    scene_cache: Option<(u64, Arc<ticad_model::Board>, Arc<GpuScene>)>,
+    pub(crate) scene_cache: Option<(u64, Arc<ticad_model::Board>, Arc<GpuScene>)>,
     pub editor: EditorState,
     pub overlays: crate::overlays::OverlayRegistry,
     pub fitted: bool,
@@ -115,6 +115,10 @@ pub struct ShellState {
     pending_tool_back: Arc<AtomicBool>,
     disk_diverged: bool,
     pending_save_params: Option<Params>,
+    recovery_state_dir: Option<PathBuf>,
+    track_active_board: bool,
+    watch_on_open: bool,
+    pending_open: Option<Receiver<Result<String, String>>>,
 }
 
 impl ShellState {
@@ -196,6 +200,8 @@ impl ShellState {
             crate::i18n::set_locale(&lh.get());
         }
         let journal_size = handle.journal_size();
+        let recovery_state_dir = live.state_dir.clone();
+        let recovery_status = handle.recovery_status();
         let mut scale = DisplayScale::default();
         if let Some(ph) = &prefs_handle {
             let _ = ph.register_schema(register_scale_prefs);
@@ -216,7 +222,7 @@ impl ShellState {
         status.journal_bytes = journal_size;
         status.rule_mode = editor.rule_mode();
         status.grid = snapshot.as_ref().and_then(|s| s.board.grids.active_grid()).map(|g| g.spacing_x);
-        Self {
+        let mut state = Self {
             handle,
             snapshot,
             board_path,
@@ -255,6 +261,21 @@ impl ShellState {
             pending_tool_back: Arc::new(AtomicBool::new(false)),
             disk_diverged: false,
             pending_save_params: None,
+            recovery_state_dir,
+            track_active_board: false,
+            watch_on_open: false,
+            pending_open: None,
+        };
+        if let Some(status) = recovery_status {
+            crate::recovery::post_recovery_message(&mut state, &status);
+        }
+        state
+    }
+
+    pub(crate) fn enable_active_board_tracking(&mut self) {
+        self.track_active_board = true;
+        if let Some(p) = &self.board_path {
+            crate::recovery::record_open_board(self.recovery_state_dir.as_deref(), p);
         }
     }
 
@@ -619,7 +640,42 @@ impl ShellState {
     pub fn poll_changes(&mut self) -> bool {
         let mut changed = false;
 
-        if self.changes_rx.is_none() {
+        if let Some(rx) = self.pending_open.take() {
+            match rx.try_recv() {
+                Ok(Ok(_)) => {
+                    self.board_path = self.handle.path();
+                    if self.track_active_board
+                        && let Some(p) = &self.board_path
+                    {
+                        crate::recovery::record_open_board(self.recovery_state_dir.as_deref(), p);
+                    }
+                    if let Some(status) = self.handle.recovery_status() {
+                        crate::recovery::post_recovery_message(self, &status);
+                    }
+                    if self.watch_on_open
+                        && !self
+                            .remote
+                            .iter()
+                            .any(|r| matches!(r, crate::live::Remote::Watch { .. }))
+                    {
+                        self.remote.push(crate::live::Remote::watch());
+                    }
+                    changed = true;
+                }
+                Ok(Err(e)) => {
+                    eprintln!("ticad-ui: open failed: {e}");
+                    changed = true;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    self.pending_open = Some(rx);
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    changed = true;
+                }
+            }
+        }
+
+        if self.changes_rx.is_none() && self.pending_open.is_none() {
             self.changes_rx = self.handle.changes();
         }
         if let Some(rx) = &self.changes_rx {
@@ -1100,6 +1156,9 @@ impl Shell {
             .show(root, |ui| {
                 if !self.state.messages.is_empty() {
                     let events = self.state.messages.show(ui, &self.state.ui_tokens);
+                    for ev in &events {
+                        crate::recovery::handle_message_event(&mut self.state, ev);
+                    }
                     self.state.handle_message_events(events);
                 }
                 self.regions.dock_area = Some(ui.available_rect_before_wrap());
@@ -2038,22 +2097,29 @@ impl App {
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> App {
         std::thread::spawn(|| ticad_model::font::FontDb::system().prepare());
-        let mut engine = ticad_dsl::front_end_engine();
-        if let Some(p) = board
-            && let Err(e) = engine.open(&p)
-        {
-            eprintln!("ticad-ui: open failed: {e}");
-        }
+        let engine = ticad_dsl::front_end_engine();
+        let effective_board = board.or_else(|| {
+            if !live.no_recover {
+                crate::recovery::boards_to_reopen(live.state_dir.as_deref())
+                    .into_iter()
+                    .next()
+            } else {
+                None
+            }
+        });
+        let watch_on_open = live.watch && live.attach.is_none();
+        let no_recover = live.no_recover;
         let handle = EngineHandle::spawn(engine);
         let report_path = live.latency_report.clone();
         let overlay_visible = live.latency_overlay;
+        let mut state = ShellState::new_with_wake(handle, live, wake);
+        state.enable_active_board_tracking();
+        state.watch_on_open = watch_on_open;
+        state.pending_open = effective_board
+            .map(|p| state.handle.open_with_recovery_async(p, !no_recover));
         App {
             gfx: None,
-            shell: Shell::with_state_and_latency(
-                ShellState::new_with_wake(handle, live, wake),
-                report_path,
-                overlay_visible,
-            ),
+            shell: Shell::with_state_and_latency(state, report_path, overlay_visible),
             redraw: RedrawTracker::default(),
         }
     }
@@ -2105,6 +2171,9 @@ impl App {
 impl ApplicationHandler for App {
     fn exiting(&mut self, _el: &ActiveEventLoop) {
         let _ = self.shell.state.handle.close_clean();
+        if let Some(p) = &self.shell.state.board_path {
+            crate::recovery::clear_open_board(self.shell.state.recovery_state_dir.as_deref(), p);
+        }
         if let Err(e) = self.shell.latency.flush_report() {
             eprintln!("ticad gui: latency report: {e}");
         }
@@ -2407,8 +2476,17 @@ impl HeadlessShell {
         if let Some(jobs) = private_jobs {
             engine.set_jobs(jobs);
         }
-        if let Some(p) = board {
-            engine.open(&p)?;
+        let effective_board = board.or_else(|| {
+            if live.reopen_recovered && !live.no_recover {
+                crate::recovery::boards_to_reopen(live.state_dir.as_deref())
+                    .into_iter()
+                    .next()
+            } else {
+                None
+            }
+        });
+        if let Some(p) = effective_board {
+            engine.open_with_recovery(&p, !live.no_recover)?;
         }
         let handle = EngineHandle::spawn(engine);
         let fmt = wgpu::TextureFormat::Rgba8Unorm;
@@ -2432,12 +2510,15 @@ impl HeadlessShell {
         let wake_flag = woken.clone();
         let report_path = live.latency_report.clone();
         let overlay_visible = live.latency_overlay;
-        let state = ShellState::new_with_wake_and_resolver(
+        let mut state = ShellState::new_with_wake_and_resolver(
             handle,
             live,
             Arc::new(move || wake_flag.store(true, Ordering::Release)),
             ThemeResolver::fixed(PortalColorScheme::PreferDark),
         );
+        if state.recovery_state_dir.is_some() {
+            state.enable_active_board_tracking();
+        }
         let shell = Shell::with_state_and_latency(state, report_path, overlay_visible);
         Ok(Self {
             core,
@@ -2668,6 +2749,13 @@ impl HeadlessShell {
 
 impl Drop for HeadlessShell {
     fn drop(&mut self) {
+        let _ = self.shell.state.handle.close_clean();
+        if let (Some(state_dir), Some(p)) = (
+            &self.shell.state.recovery_state_dir,
+            &self.shell.state.board_path,
+        ) {
+            crate::recovery::clear_open_board(Some(state_dir.as_path()), p);
+        }
         HEADLESS_VIEWPORT_OUTER_RECTS.with(|cell| cell.borrow_mut().clear());
     }
 }
@@ -2692,4 +2780,96 @@ pub fn snapshot(
     headless.render_initial();
     std::fs::write(out, headless.screenshot_png())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+    fn temp_test_dir(name: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!(
+            "ticad-app-test-{name}-{}-{nanos}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn minimal_pcb() -> &'static str {
+        "(kicad_pcb (version 20241229) (generator \"ticad\")\n  (general (thickness 1.6))\n  (layers\n    (0 \"F.Cu\" signal)\n    (31 \"B.Cu\" signal)\n    (44 \"Edge.Cuts\" user)\n  )\n  (net 0 \"\")\n  (net 1 \"GND\")\n)\n"
+    }
+
+    #[test]
+    fn app_with_live_async_open_installs_watch_and_recovery_after_open() {
+        let dir = temp_test_dir("watch-and-recovery");
+        let state_dir = dir.join("state");
+        std::fs::create_dir_all(&state_dir).unwrap();
+        let board_path = dir.join("board.kicad_pcb");
+        std::fs::write(&board_path, minimal_pcb()).unwrap();
+
+        // Create an unclosed recovery journal for the board.
+        {
+            let mut engine = ticad_dsl::front_end_engine();
+            engine.open(&board_path).unwrap();
+            let r = engine.invoke(
+                "via.place",
+                ticad_engine::command::Params::new()
+                    .text("at", "10,10")
+                    .text("net", "GND"),
+            );
+            assert!(!r.is_error, "via.place failed: {}", r.text);
+            engine.flush_journal();
+            std::mem::forget(engine);
+        }
+
+        let live = Live {
+            watch: true,
+            state_dir: Some(state_dir),
+            ..Default::default()
+        };
+        let mut app = App::with_live(Some(board_path.clone()), live);
+        assert!(
+            app.shell.state.pending_open.is_some(),
+            "App::with_live should queue open asynchronously"
+        );
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while app.shell.state.pending_open.is_some() && Instant::now() < deadline {
+            app.shell.state.poll_changes();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            app.shell.state.pending_open.is_none(),
+            "pending_open did not finish in time"
+        );
+        assert_eq!(
+            app.shell.state.board_path.as_deref(),
+            Some(board_path.as_path())
+        );
+        assert!(
+            app.shell
+                .state
+                .remote
+                .iter()
+                .any(|r| matches!(r, crate::live::Remote::Watch { .. })),
+            "Remote::Watch should be installed when live.watch is true"
+        );
+        assert!(
+            app.shell
+                .state
+                .messages
+                .messages()
+                .iter()
+                .any(|m| m.key.as_deref() == Some(crate::recovery::KEY_RECOVERY_RESTORED)),
+            "recovery message should be posted after async open completes"
+        );
+
+        let _ = app.shell.state.handle.close_clean();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

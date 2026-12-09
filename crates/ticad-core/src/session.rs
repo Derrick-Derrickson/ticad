@@ -557,6 +557,37 @@ impl Session {
         self.hist.depth()
     }
 
+    /// The board as originally loaded or last saved (for recovery comparison).
+    pub fn orig_board(&self) -> &Board {
+        &self.orig_board
+    }
+
+    /// Replay a commit from the recovery journal onto this session, preserving its undo history
+    /// entry and marking the session as having unsaved changes.
+    pub fn replay_journal_commit(
+        &mut self,
+        title: &str,
+        author: u32,
+        added_nets: &[String],
+        ops: Vec<Op>,
+        removed_nets: usize,
+    ) -> Result<(), SessionError> {
+        for name in added_nets {
+            self.board.intern_net(name);
+        }
+        let prev_user = self.user;
+        self.user = author;
+        let res = self.commit(Some(title), ops, true);
+        self.user = prev_user;
+        res?;
+        if removed_nets > 0 {
+            let target = self.board.nets.len().saturating_sub(removed_nets);
+            self.board.truncate_nets(target);
+            self.net_mark = self.board.nets.len();
+        }
+        Ok(())
+    }
+
     /// Apply a group of ops atomically (all or nothing); one undo step, titled by its operations.
     pub fn apply(&mut self, group: Vec<Op>) -> Result<(), SessionError> {
         self.commit(None, group, false)

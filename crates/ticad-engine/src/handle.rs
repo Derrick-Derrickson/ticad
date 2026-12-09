@@ -10,7 +10,7 @@
 //! latest-snapshot pointer, and change subscriptions move to the new session.
 
 use crate::command::{Dispatch, Params};
-use crate::{Engine, Finish, Reply};
+use crate::{Engine, Finish, RecoveryStatus, Reply};
 use arc_swap::{ArcSwap, ArcSwapOption};
 use std::any::Any;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -47,8 +47,16 @@ enum Msg {
     Finish(Finish, Sender<Reply>),
     /// Register a callback invoked after the commit thread publishes a new state.
     SetWake(Arc<dyn Fn() + Send + Sync>),
+    /// Open a board on the commit thread, optionally replaying its recovery journal.
+    OpenWithRecovery {
+        path: std::path::PathBuf,
+        recover: bool,
+        reply: Sender<Result<String, String>>,
+    },
     /// Flush and cleanly close the open board's journal if nothing is unsaved.
     CloseClean(Sender<Result<(), String>>),
+    /// Discard recovered journal changes and reopen the saved board.
+    DiscardRecovered(Sender<Result<String, String>>),
     /// Update autosave history policy and record a version if unsaved and due.
     AutosaveHistory {
         now_ms: u64,
@@ -247,6 +255,48 @@ impl EngineHandle {
         rx.recv().map_err(|_| "commit thread stopped".to_owned())?
     }
 
+    /// Queue opening `path` on the commit thread without blocking, optionally replaying its
+    /// recovery journal.
+    pub fn open_with_recovery_async(
+        &self,
+        path: std::path::PathBuf,
+        recover: bool,
+    ) -> Receiver<Result<String, String>> {
+        let (tx, rx) = mpsc::channel();
+        if self
+            .tx
+            .send(Msg::OpenWithRecovery {
+                path,
+                recover,
+                reply: tx.clone(),
+            })
+            .is_err()
+        {
+            let _ = tx.send(Err("commit thread stopped".to_owned()));
+        }
+        rx
+    }
+
+    /// Return the recovery status from the most recent `open` call, if any.
+    pub fn recovery_status(&self) -> Option<RecoveryStatus> {
+        self.query(|e| e.recovery_status().cloned()).flatten()
+    }
+
+    /// Discard recovered changes (keeping the journal as a dated file) and reopen the saved board.
+    pub fn discard_recovered(&self) -> Result<String, String> {
+        let (tx, rx) = mpsc::channel();
+        self.tx
+            .send(Msg::DiscardRecovered(tx))
+            .map_err(|_| "commit thread stopped".to_owned())?;
+        rx.recv().map_err(|_| "commit thread stopped".to_owned())?
+    }
+
+    /// Compare the current (recovered) board against the saved board on disk.
+    pub fn compare_with_saved(&self) -> Result<String, String> {
+        self.query(|e| e.compare_with_saved().map_err(|err| err.0))
+            .unwrap_or_else(|| Err("commit thread stopped".to_owned()))
+    }
+
     /// Queue an autosave-to-history check on the commit thread without blocking.
     pub fn trigger_autosave_history(
         &self,
@@ -386,10 +436,30 @@ fn run(mut engine: Engine, rx: Receiver<Msg>, published: Arc<Published>) {
             Msg::SetWake(w) => {
                 wake = Some(w);
             }
+            Msg::OpenWithRecovery {
+                path,
+                recover,
+                reply,
+            } => {
+                let res = engine.open_with_recovery(&path, recover).map_err(|e| e.0);
+                pump(&mut engine, &published, &mut subs);
+                let _ = reply.send(res);
+                if let Some(w) = &wake {
+                    w();
+                }
+            }
             Msg::CloseClean(reply) => {
                 let res = engine.close_clean().map_err(|e| e.0);
                 pump(&mut engine, &published, &mut subs);
                 let _ = reply.send(res);
+            }
+            Msg::DiscardRecovered(reply) => {
+                let res = engine.discard_recovered_changes().map_err(|e| e.0);
+                pump(&mut engine, &published, &mut subs);
+                let _ = reply.send(res);
+                if let Some(w) = &wake {
+                    w();
+                }
             }
             Msg::AutosaveHistory {
                 now_ms,
