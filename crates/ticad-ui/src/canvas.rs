@@ -3,6 +3,7 @@
 //! ARCH_REND_002).
 
 pub mod appearance_map;
+pub mod scrollbars;
 
 use crate::app::{CanvasOverlaySlot, ShellState};
 use ticad_edit::tool::{MouseButton, Overlay, OverlayColor, OverlayPrimitive};
@@ -177,7 +178,21 @@ pub(crate) fn canvas_ui(
     canvas_tex: Option<(egui::TextureId, (u32, u32))>,
     overlay_slot: &mut Option<CanvasOverlaySlot>,
 ) -> CanvasFrameOutput {
-    let rect = ui.available_rect_before_wrap();
+    let outer_rect = ui.available_rect_before_wrap();
+    let board_bbox = state
+        .snapshot
+        .as_ref()
+        .map(|s| s.board.bbox())
+        .unwrap_or(ticad_model::units::Rect {
+            min: Point::ZERO,
+            max: Point::ZERO,
+        });
+    let rect = if state.scrollbars {
+        scrollbars::ScrollbarLayout::compute(outer_rect, &state.editor.view, board_bbox)
+            .canvas_rect
+    } else {
+        outer_rect
+    };
     let ppp = ui.ctx().pixels_per_point();
     state.scale.window_scale = ppp;
     let px = state.scale.canvas_target_px(rect.size());
@@ -364,6 +379,21 @@ pub(crate) fn canvas_ui(
             egui::Stroke::new(2.0, state.ui_tokens.focus),
             egui::StrokeKind::Inside,
         );
+    }
+
+    if state.scrollbars {
+        let layout = scrollbars::ScrollbarLayout::compute(
+            outer_rect,
+            &state.editor.view,
+            board_bbox,
+        );
+        if let Some(next_view) =
+            scrollbars::draw_and_interact(ui, &layout, &state.editor.view, &state.ui_tokens)
+        {
+            state.editor.view = next_view;
+            state.record_view_gesture();
+            view_changed = true;
+        }
     }
 
     CanvasFrameOutput {

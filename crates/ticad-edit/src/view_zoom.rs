@@ -95,6 +95,7 @@ pub(crate) struct ViewShared {
     pub(crate) named_views: NamedViews,
     pub(crate) status_message: Option<String>,
     pub(crate) zoom_rect_active: bool,
+    pub(crate) scrollbars: bool,
 }
 
 impl Default for ViewShared {
@@ -109,6 +110,7 @@ impl Default for ViewShared {
             named_views: NamedViews::default(),
             status_message: None,
             zoom_rect_active: false,
+            scrollbars: false,
         }
     }
 }
@@ -200,6 +202,29 @@ impl ViewHandle {
             guard.rev = guard.rev.saturating_add(1);
         }
         next
+    }
+
+    /// Whether the optional canvas scrollbars are shown.
+    pub fn scrollbars(&self) -> bool {
+        self.0.lock().unwrap().scrollbars
+    }
+
+    /// Show or hide the optional canvas scrollbars, bumping the view revision on change.
+    pub fn set_scrollbars(&self, visible: bool) -> bool {
+        let mut guard = self.0.lock().unwrap();
+        if guard.scrollbars != visible {
+            guard.scrollbars = visible;
+            guard.rev = guard.rev.saturating_add(1);
+        }
+        guard.scrollbars
+    }
+
+    /// Toggle the optional canvas scrollbars and return the new visibility state.
+    pub fn toggle_scrollbars(&self) -> bool {
+        let mut guard = self.0.lock().unwrap();
+        guard.scrollbars = !guard.scrollbars;
+        guard.rev = guard.rev.saturating_add(1);
+        guard.scrollbars
     }
 }
 

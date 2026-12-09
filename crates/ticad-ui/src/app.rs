@@ -91,6 +91,7 @@ pub struct ShellState {
     pub overlays: crate::overlays::OverlayRegistry,
     pub(crate) label_settings: crate::overlays::LabelSettingsHandle,
     pub fitted: bool,
+    pub scrollbars: bool,
     pub filter: LayerFilter,
     pub tokens: TokenModel,
     pub ui_tokens: Tokens,
@@ -275,6 +276,7 @@ impl ShellState {
             overlays: crate::overlays::OverlayRegistry::with_label_settings(label_settings.clone()),
             label_settings,
             fitted: false,
+            scrollbars: view_handle.as_ref().is_some_and(ViewHandle::scrollbars),
             filter: LayerFilter::Default,
             tokens: TokenModel::default(),
             ui_tokens,
@@ -644,9 +646,11 @@ impl ShellState {
             return false;
         };
         let rev = vh.rev();
+        let scrollbars = vh.scrollbars();
         if rev != self.last_view_rev {
             self.editor.view = vh.state();
             self.last_view_rev = rev;
+            self.scrollbars = scrollbars;
             self.status.zoom_pct = Some(zoom_percent(&self.editor.view));
             if let Some(bc) = vh.take_board_cursor() {
                 self.status.cursor = Some(bc);
@@ -657,6 +661,10 @@ impl ShellState {
             true
         } else {
             let mut changed = false;
+            if scrollbars != self.scrollbars {
+                self.scrollbars = scrollbars;
+                changed = true;
+            }
             if let Some(bc) = vh.take_board_cursor() {
                 self.status.cursor = Some(bc);
                 changed = true;

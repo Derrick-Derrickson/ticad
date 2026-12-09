@@ -352,5 +352,49 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
+    // view.scrollbars
+    let mut scrollbars_cmd = CommandSpec::new("view.scrollbars", "Toggle canvas scrollbars");
+    scrollbars_cmd.description =
+        "Show or hide the optional horizontal and vertical canvas scrollbars.".into();
+    scrollbars_cmd.keywords = vec![
+        "scrollbars".into(),
+        "scroll".into(),
+        "pan".into(),
+        "canvas".into(),
+        "view".into(),
+    ];
+    scrollbars_cmd.menu = Some("View/Scrollbars".into());
+    scrollbars_cmd.example = Some("view.scrollbars on".into());
+    scrollbars_cmd.read_only = true;
+    scrollbars_cmd.params = vec![
+        ParamSpec::optional_keep("state", ParamType::Text)
+            .doc("Scrollbars state: on or off (omit to toggle)."),
+    ];
+
+    let v_scrollbars = r.view();
+    r.register(
+        scrollbars_cmd,
+        Box::new(move |_: &mut Engine, p| {
+            let arg = p.str("state").map(str::trim).filter(|s| !s.is_empty());
+            let on = match arg {
+                Some(s) if s.eq_ignore_ascii_case("on") => v_scrollbars.set_scrollbars(true),
+                Some(s) if s.eq_ignore_ascii_case("off") => v_scrollbars.set_scrollbars(false),
+                Some(other) => {
+                    return Reply::error(format!(
+                        "view.scrollbars: state must be on or off, got '{other}'"
+                    ));
+                }
+                None => v_scrollbars.toggle_scrollbars(),
+            };
+            let msg = if on {
+                "view scrollbars on"
+            } else {
+                "view scrollbars off"
+            };
+            v_scrollbars.set_status_message(msg);
+            Reply::text(msg)
+        }),
+    )?;
+
     Ok(())
 }
