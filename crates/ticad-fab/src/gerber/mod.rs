@@ -1,9 +1,11 @@
 //! Extended Gerber (RS-274X / X2) fabrication output generator (ARCH_OUT_002).
 
+pub mod naming;
 pub mod settings;
 pub mod writer;
 pub mod x3;
 
+pub use naming::{protel_extension, resolve_layer_filenames};
 pub use settings::{gerber_schema, GerberNaming, GerberSettings, GerberUnits};
 pub use writer::{gerber_layer, gerber_layers};
 pub use x3::{gerber_x3_side, GerberX3Generator};
@@ -59,14 +61,15 @@ impl Generator for GerberGenerator {
             }
         }
         let comp = layer_comp.compose();
+        let filenames = resolve_layer_filenames(&parsed.naming, name, &comp)?;
+        let file_jobs: Vec<(&FileLayers, &String)> = comp.iter().zip(filenames.iter()).collect();
 
         let work = work_items(b);
         let need_conn = comp.iter().any(|f| f.layers.iter().any(|l| l.is_copper()));
         let conn = need_conn.then(|| fab_conn(b)).flatten();
-        let rendered: Vec<(String, String)> = par_items(&comp, &NoCtx, |_, f, _| {
-            let file = format!("{name}-{}.gbr", f.stem);
+        let rendered: Vec<(String, String)> = par_items(&file_jobs, &NoCtx, |_, (f, file), _| {
             let text = layers_gerber_with_conn(b, &work, &f.layers, name, conn.as_ref());
-            (file, text)
+            ((*file).clone(), text)
         })
         .expect("no cancellation");
 
