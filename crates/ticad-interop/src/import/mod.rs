@@ -85,6 +85,7 @@ impl ImporterRegistry {
     pub fn with_builtins() -> Self {
         let mut reg = Self::new();
         reg.register(Box::new(tiny::TinyImporter));
+        reg.register(Box::new(altium::AltiumImporter));
         reg
     }
 

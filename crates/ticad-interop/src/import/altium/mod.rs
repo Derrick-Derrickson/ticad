@@ -2,7 +2,10 @@
 
 pub mod ascii;
 pub mod binary;
+pub mod build;
 pub mod records;
+
+pub use build::{build_board, AltiumImporter};
 
 pub use records::{
     altium_f64_to_nm, altium_units_to_nm, AltiumArc, AltiumBoardDoc, AltiumComponentBody,
