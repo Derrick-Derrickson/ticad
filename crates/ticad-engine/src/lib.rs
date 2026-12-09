@@ -263,6 +263,8 @@ pub struct Engine {
     zone_stage_hook: pipeline::zones::ZoneHookSlot,
     /// SHA-256 hash of the board bytes last opened, written by [`Engine::save`], or reverted to.
     last_saved_hash: Option<[u8; 32]>,
+    /// Whether the background online DRC stage runs in the pipeline (default `true`).
+    online_drc: bool,
 }
 
 type DrcTaskWrap = Arc<
@@ -372,7 +374,14 @@ pub fn resolve_layer(b: &Board, s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), recovery_status: None, undo_depth: usize::MAX, drc_task_wrap: None, zone_task_wrap: None, zone_stage_hook: Default::default(), last_saved_hash: None }
+        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), recovery_status: None, undo_depth: usize::MAX, drc_task_wrap: None, zone_task_wrap: None, zone_stage_hook: Default::default(), last_saved_hash: None, online_drc: true }
+    }
+
+    /// Enable or disable the background online DRC pipeline stage (enabled by default).
+    /// One-shot batch commands such as CLI `drc` disable it so no background DRC job runs
+    /// alongside report formatting or teardown.
+    pub fn set_online_drc(&mut self, enabled: bool) {
+        self.online_drc = enabled;
     }
 
     /// Wrap the `JobTasks` passed to `check.drc` foreground jobs (for deterministic test gating).
@@ -959,7 +968,7 @@ impl Engine {
         let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
         // The online DRC stage runs after the index and connectivity stages, on the same workers.
         self.drc_shared = Arc::new(pipeline::drc::DrcShared::default());
-        let stages = pipeline::engine_stages(self.drc_shared.clone(), self.zone_stage_hook.clone());
+        let stages = pipeline::engine_stages(self.drc_shared.clone(), self.zone_stage_hook.clone(), self.online_drc);
         let p = Arc::new(ticad_core::pipeline::Pipeline::new(jobs, s.latest(), stages).map_err(|e| EngineError(e.0))?);
         s.set_pipeline(p.clone());
         self.pipeline = Some(p);
@@ -998,6 +1007,7 @@ impl Engine {
         e.config_path = self.config_path.clone();
         e.dispatch = self.dispatch.clone();
         e.jobs = self.jobs.clone();
+        e.online_drc = self.online_drc;
         e.install(s)?;
         e.drc_baseline = self.drc_baseline.clone();
         e.initial_rule_severities = self.initial_rule_severities.clone();

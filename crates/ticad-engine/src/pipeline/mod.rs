@@ -23,15 +23,21 @@ pub fn stages() -> Vec<Arc<dyn Stage>> {
     vec![Arc::new(index::IndexStage), Arc::new(conn::ConnStage), Arc::new(zones::ZoneStage::default())]
 }
 
-/// The stages of an engine session: [`stages`] plus the online DRC stage, which shares `drc` with
-/// the engine's foreground checks.
-pub(crate) fn engine_stages(drc: Arc<drc::DrcShared>, zone_hook: zones::ZoneHookSlot) -> Vec<Arc<dyn Stage>> {
-    vec![
+/// The stages of an engine session: `index`, `conn`, `zones`, and optionally the online DRC stage.
+pub(crate) fn engine_stages(
+    drc: Arc<drc::DrcShared>,
+    zone_hook: zones::ZoneHookSlot,
+    online_drc: bool,
+) -> Vec<Arc<dyn Stage>> {
+    let mut v: Vec<Arc<dyn Stage>> = vec![
         Arc::new(index::IndexStage),
         Arc::new(conn::ConnStage),
         Arc::new(zones::ZoneStage::with_hook(zone_hook)),
-        Arc::new(drc::DrcStage { shared: drc }),
-    ]
+    ];
+    if online_drc {
+        v.push(Arc::new(drc::DrcStage { shared: drc }));
+    }
+    v
 }
 
 /// The value a stage published, if it is a `T`.
