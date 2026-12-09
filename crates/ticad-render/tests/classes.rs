@@ -107,9 +107,7 @@ fn test_view(classes: ClassTable) -> View {
             (SceneLayer::Holes, [0.02, 0.02, 0.03, 1.0]),
         ],
         background: [0.02, 0.02, 0.03],
-        highlight_net: 0,
-        highlight_color: [1.0, 1.0, 1.0, 1.0],
-        dim_others: 0.6,
+        nets: Default::default(),
         classes,
         antialiasing: Default::default(),
     }
@@ -294,9 +292,7 @@ fn req_rte_167_track_and_via_outline_mode() {
             (SceneLayer::Board(LayerId::F_CU), [0.86, 0.20, 0.18, 1.0]),
         ],
         background: [0.02, 0.02, 0.03],
-        highlight_net: 0,
-        highlight_color: [1.0, 1.0, 1.0, 1.0],
-        dim_others: 0.6,
+        nets: Default::default(),
         classes,
         antialiasing: Default::default(),
     };

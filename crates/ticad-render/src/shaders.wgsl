@@ -12,28 +12,62 @@ struct LayerU {
     color: vec4<f32>,
     // rgb used for highlighted net items
     hl_color: vec4<f32>,
-    px_mm: f32,      // size of one pixel in mm
-    hl_net: u32,     // 0 = no highlight
-    dim_others: f32, // 0..1 how much to fade non-highlighted items when hl_net != 0
-    aa_mode: u32,    // 0 = off, 1 = fast, 2 = high
+    px_mm: f32,         // size of one pixel in mm
+    has_highlight: u32, // bit 0 = dim non-highlighted nets, bit 1 = use hl_color override
+    dim_intensity: f32, // 0..1 brightness multiplier for dimmed nets
+    aa_mode: u32,       // 0 = off, 1 = fast, 2 = high
     classes: array<ClassU, 16>,
 };
 
 @group(0) @binding(0) var<uniform> u: LayerU;
+@group(0) @binding(1) var net_table: texture_2d<f32>;
+
+const NET_FLAG_COLOR: u32 = 1u;
+const NET_FLAG_HIGHLIGHTED: u32 = 2u;
+const NET_FLAG_DIMMED: u32 = 4u;
+const NET_FLAG_MASKED: u32 = 8u;
+
+struct NetShade {
+    color: vec4<f32>,
+    masked: bool,
+};
 
 fn to_ndc(p: vec2<f32>) -> vec4<f32> {
     let n = (p - u.origin) * u.scale + vec2<f32>(-1.0, 1.0);
     return vec4<f32>(n, 0.0, 1.0);
 }
 
-fn shade(net: u32) -> vec4<f32> {
-    if (u.hl_net != 0u) {
-        if (net == u.hl_net) {
-            return u.hl_color;
-        }
-        return vec4<f32>(u.color.rgb * (1.0 - u.dim_others), u.color.a);
+fn shade_net(net: u32) -> NetShade {
+    let dims = textureDimensions(net_table, 0);
+    let w = max(dims.x, 1u);
+    let x = net % w;
+    let y = net / w;
+    var flags = 0u;
+    var tex = vec4<f32>(0.0);
+    if (y < dims.y) {
+        tex = textureLoad(net_table, vec2<i32>(i32(x), i32(y)), 0);
+        flags = u32(tex.a * 255.0 + 0.5);
     }
-    return u.color;
+    if ((flags & NET_FLAG_MASKED) != 0u) {
+        return NetShade(vec4<f32>(0.0), true);
+    }
+    let has_global_hl = (u.has_highlight & 1u) != 0u;
+    let has_hl_color = (u.has_highlight & 2u) != 0u;
+    let is_hl = (flags & NET_FLAG_HIGHLIGHTED) != 0u;
+    let has_color = (flags & NET_FLAG_COLOR) != 0u;
+    var rgb = u.color.rgb;
+    var a = u.color.a;
+    if (has_color) {
+        rgb = tex.rgb;
+    } else if (is_hl && has_hl_color) {
+        rgb = u.hl_color.rgb;
+        a = u.hl_color.a;
+    }
+    let is_dimmed = !is_hl && (((flags & NET_FLAG_DIMMED) != 0u) || has_global_hl);
+    if (is_dimmed) {
+        rgb = rgb * u.dim_intensity;
+    }
+    return NetShade(vec4<f32>(rgb, a), false);
 }
 
 // ---------------- capsules ----------------
@@ -121,7 +155,9 @@ fn fs_cap(i: CapOut) -> @location(0) vec4<f32> {
             if (cov <= 0.0) { discard; }
         }
     }
-    let c = shade(i.net);
+    let ns = shade_net(i.net);
+    if (ns.masked) { discard; }
+    let c = ns.color;
     return vec4<f32>(c.rgb, c.a * cs.opacity * cov);
 }
 
@@ -145,7 +181,9 @@ fn vs_tri(@location(0) p: vec2<f32>, @location(1) net: u32, @location(2) class_i
 fn fs_tri(i: TriOut) -> @location(0) vec4<f32> {
     let cs = u.classes[min(i.class_id, 15u)];
     if (cs.visible == 0u || cs.opacity <= 0.0 || cs.outline != 0u) { discard; }
-    let c = shade(i.net);
+    let ns = shade_net(i.net);
+    if (ns.masked) { discard; }
+    let c = ns.color;
     return vec4<f32>(c.rgb, c.a * cs.opacity);
 }
 
