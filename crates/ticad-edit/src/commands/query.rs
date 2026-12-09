@@ -149,7 +149,7 @@ fn view(e: &mut Engine, p: &Params) -> Result<Reply, EngineError> {
         highlight_net: hl,
         grid: p.bool("grid").unwrap(),
         heat: p.bool("heat").unwrap(),
-        labels: true,
+        labels: p.bool("labels").unwrap(),
     };
     e.view(&req, &[])
 }
@@ -274,6 +274,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             text_opt("highlight_net").doc("Net to highlight; the other nets are dimmed."),
             ParamSpec::optional("grid", T::Bool, Value::Bool(true)).doc("Draw the labelled mm grid (default true)."),
             ParamSpec::optional("heat", T::Bool, Value::Bool(false)).doc("Overlay a placement density heatmap of pads and airwires per cell (default false)."),
+            ParamSpec::optional("labels", T::Bool, Value::Bool(true)).doc("Draw reference labels and route markers (default true)."),
         ]),
         Box::new(|e, p| view(e, p).unwrap_or_else(|err| Reply::error(err.0))),
     )?;
