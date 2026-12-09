@@ -14,7 +14,7 @@ pub enum MatchBy {
 }
 
 /// Options controlling how `plan_update` compares a netlist against a board snapshot.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PlanOptions {
     /// Extra footprint library folders (`.pretty` directories, or folders containing them / `.kicad_mod` files).
     pub libs: Vec<PathBuf>,

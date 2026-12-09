@@ -113,6 +113,7 @@ pub struct ShellState {
     pub selection_count: usize,
     tool_back_installed: bool,
     pending_tool_back: Arc<AtomicBool>,
+    last_pending_eco_ptr: Option<usize>,
 }
 
 impl ShellState {
@@ -250,6 +251,7 @@ impl ShellState {
             selection_count: 0,
             tool_back_installed: false,
             pending_tool_back: Arc::new(AtomicBool::new(false)),
+            last_pending_eco_ptr: None,
         }
     }
 
@@ -559,6 +561,11 @@ impl ShellState {
         }
 
         let latest = self.handle.latest();
+        let eco_ptr = self.handle.pending_eco().map(|e| Arc::as_ptr(&e) as usize);
+        if eco_ptr != self.last_pending_eco_ptr {
+            self.last_pending_eco_ptr = eco_ptr;
+            changed = true;
+        }
         let prev_rev = self.snapshot.as_ref().map(|s| s.rev);
         let next_rev = latest.as_ref().map(|s| s.rev);
         let board_changed = match (&self.snapshot, &latest) {
@@ -1958,7 +1965,7 @@ impl App {
         let handle = EngineHandle::spawn(engine);
         let report_path = live.latency_report.clone();
         let overlay_visible = live.latency_overlay;
-        App {
+        let mut app = App {
             gfx: None,
             shell: Shell::with_state_and_latency(
                 ShellState::new_with_wake(handle, live, wake),
@@ -1966,7 +1973,12 @@ impl App {
                 overlay_visible,
             ),
             redraw: RedrawTracker::default(),
-        }
+        };
+        app.shell.add_panel_with_default(
+            Box::new(crate::panels::eco_review::EcoReviewPanel::new()),
+            crate::panels::DefaultPlacement::hidden(crate::panels::DockEdge::Trailing),
+        );
+        app
     }
 
     fn frame(&mut self, el: &ActiveEventLoop) {
