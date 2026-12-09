@@ -699,6 +699,15 @@ fn draw_item_row(
     let selected = selection.contains(&row.id);
 
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(total_width, row_height), Sense::click());
+    resp.widget_info(|| {
+        let label: String = row
+            .cells
+            .iter()
+            .map(CellValue::display_str)
+            .collect::<Vec<_>>()
+            .join(" | ");
+        egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label)
+    });
     let painter = ui.painter_at(rect);
 
     // Background (UIG-040 selection vs UIG-101 alternate row backgrounds).

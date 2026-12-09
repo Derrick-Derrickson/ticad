@@ -925,7 +925,7 @@ impl Shell {
         }
         let mut latency = ShellLatency::new(DEFAULT_PROBE_CAPACITY, report_path);
         latency.set_overlay_visible(overlay_visible);
-        Self {
+        let mut shell = Self {
             state,
             workspace,
             menubar_slot: None,
@@ -943,7 +943,9 @@ impl Shell {
             menubar_visible: true,
             prev_menubar_visible: true,
             menubar_restored_once: false,
-        }
+        };
+        crate::panels::history_versions::VersionsPanel::register(&mut shell);
+        shell
     }
 
     /// Register a dockable panel without modifying `app.rs`.
