@@ -580,7 +580,11 @@ fn req_lib_191_altium_identities_stored_and_survive_save_and_load() {
 #[test]
 fn altium_binary_and_ascii_pad_approximations_match() {
     let opts = ImportOptions::default();
-    for (dir_name, base) in [("edp_adapter", "edp_adapter"), ("issue24847", "issue24847")] {
+    for (dir_name, base) in [
+        ("edp_adapter", "edp_adapter"),
+        ("issue24847", "issue24847"),
+        ("hifive1", "hifive1"),
+    ] {
         let dir = corpus_dir().join(dir_name);
         let bin_path = dir.join(format!("{base}.PcbDoc"));
         let asc_path = dir.join(format!("{base}.altium-ascii.PcbDoc"));
@@ -611,5 +615,26 @@ fn altium_binary_and_ascii_pad_approximations_match() {
             bin_pads, asc_pads,
             "{base}: binary and ASCII pad approximations should match"
         );
+        if base == "hifive1" {
+            let slot_type_count = bin_pads
+                .iter()
+                .filter(|(_, r)| r == "non-round pad hole shape '2' approximated as round")
+                .count();
+            let slot_width_count = bin_pads
+                .iter()
+                .filter(|(_, r)| r == "pad slot hole width (HOLEWIDTH) ignored")
+                .count();
+            assert_eq!(slot_type_count, 4, "hifive1 should report 4 slot pads");
+            assert_eq!(
+                slot_width_count, 4,
+                "hifive1 should report 4 slot hole widths"
+            );
+            assert!(
+                !bin_pads
+                    .iter()
+                    .any(|(_, r)| r.contains("rounded-rectangle") || r.contains("PADXOFFSET")),
+                "hifive1 has no rounded-rect or offset pads"
+            );
+        }
     }
 }

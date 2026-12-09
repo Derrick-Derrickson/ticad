@@ -295,38 +295,47 @@ pub fn decode_pad_record(data: &[u8]) -> Result<(AltiumPad, usize), AltiumError>
         }
     }
 
-    // Optional subs[5] size-and-shape block: hole shape, slot width, per-layer offsets, alt rounded-rect shape.
+    // Optional subs[5] size-and-shape block (KiCad APAD6_SIZE_AND_SHAPE, 596+ bytes):
+    //   0..116:   inner_size[29].x (i32 LE)
+    //   116..232: inner_size[29].y (i32 LE)
+    //   232..261: inner_shape[29] (u8)
+    //   261:      skip byte
+    //   262:      holeshape (u8; 0=Round, 1=Square, 2=Slot)
+    //   263..267: slotsize / HOLEWIDTH (i32 LE, Altium internal units)
+    //   267..275: slotrotation (f64 LE)
+    //   275..403: holeoffset[32].x (i32 LE)
+    //   403..531: holeoffset[32].y (i32 LE)
+    //   531:      skip byte
+    //   532..564: alt_shape[32] (u8; 9=ALTIUM_PAD_SHAPE_ALT::ROUNDRECT)
+    //   564..596: cornerradius[32] (u8)
     let s5 = subs[5];
-    if s5.len() >= 262 {
-        let hole_shape = s5[261];
+    if s5.len() >= 596 {
+        let hole_shape = s5[262];
         if hole_shape != 0 {
             properties.push(("HOLETYPE".to_owned(), hole_shape.to_string()));
         }
-    }
-    if s5.len() >= 266 {
-        let hole_width_units = i32::from_le_bytes([s5[262], s5[263], s5[264], s5[265]]);
+        let hole_width_units = i32::from_le_bytes([s5[263], s5[264], s5[265], s5[266]]);
         if hole_width_units > 0 {
-            properties.push(("HOLEWIDTH".to_owned(), hole_width_units.to_string()));
+            properties.push((
+                "HOLEWIDTH".to_owned(),
+                format_altium_units_as_mil(hole_width_units),
+            ));
         }
-    }
-    if s5.len() >= 530 {
-        let x_off0 = i32::from_le_bytes([s5[274], s5[275], s5[276], s5[277]]);
-        let y_off0 = i32::from_le_bytes([s5[402], s5[403], s5[404], s5[405]]);
+        let x_off0 = i32::from_le_bytes([s5[275], s5[276], s5[277], s5[278]]);
+        let y_off0 = i32::from_le_bytes([s5[403], s5[404], s5[405], s5[406]]);
         if x_off0 != 0 {
-            properties.push(("PADXOFFSET0".to_owned(), x_off0.to_string()));
+            properties.push(("PADXOFFSET0".to_owned(), format_altium_units_as_mil(x_off0)));
         }
         if y_off0 != 0 {
-            properties.push(("PADYOFFSET0".to_owned(), y_off0.to_string()));
+            properties.push(("PADYOFFSET0".to_owned(), format_altium_units_as_mil(y_off0)));
         }
-    }
-    if s5.len() >= 595 {
-        if s5[563] == 1 {
+        if s5[532] == 9 {
             shape_top = 9;
         }
-        if s5[564] == 1 {
+        if s5[533] == 9 {
             shape_mid = 9;
         }
-        if s5[594] == 1 {
+        if s5[563] == 9 {
             shape_bot = 9;
         }
     }
@@ -778,6 +787,20 @@ pub fn decode_pcbdoc_binary(data: &[u8]) -> Result<AltiumBoardDoc, AltiumError> 
     Ok(doc)
 }
 
+fn format_altium_units_as_mil(units: i32) -> String {
+    let sign = if units < 0 { "-" } else { "" };
+    let abs = units.unsigned_abs();
+    let whole = abs / 10_000;
+    let frac = abs % 10_000;
+    if frac == 0 {
+        format!("{sign}{whole}mil")
+    } else {
+        let frac_str = format!("{frac:04}");
+        let trimmed = frac_str.trim_end_matches('0');
+        format!("{sign}{whole}.{trimmed}mil")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -843,13 +866,15 @@ mod tests {
         body[102] = 2; // SOLDERMASKEXPANSIONMODE = Manual
         buf.extend_from_slice(&(body.len() as u32).to_le_bytes());
         buf.extend_from_slice(&body);
-        // subs[5]: 595-byte size-and-shape block
-        let mut sub5 = vec![0u8; 595];
-        sub5[261] = 2; // HOLETYPE = 2 (Slot)
-        sub5[262..266].copy_from_slice(&50_000i32.to_le_bytes()); // HOLEWIDTH
-        sub5[274..278].copy_from_slice(&10_000i32.to_le_bytes()); // PADXOFFSET0
-        sub5[402..406].copy_from_slice(&(-5_000i32).to_le_bytes()); // PADYOFFSET0
-        sub5[563] = 1; // alt_shape top = RoundedRectangle (shape 9)
+        // subs[5]: 596-byte APAD6_SIZE_AND_SHAPE block matching KiCad offsets.
+        let mut sub5 = vec![0u8; 596];
+        sub5[262] = 2; // holeshape = 2 (Slot)
+        sub5[263..267].copy_from_slice(&50_000i32.to_le_bytes()); // slotsize = 5mil
+        sub5[275..279].copy_from_slice(&10_000i32.to_le_bytes()); // holeoffset[0].x = 1mil
+        sub5[403..407].copy_from_slice(&(-5_000i32).to_le_bytes()); // holeoffset[0].y = -0.5mil
+        sub5[532] = 9; // alt_shape[0] (top) = ROUNDRECT (9)
+        sub5[533] = 1; // alt_shape[1] (mid) = CIRCLE (1), must NOT become rounded-rect
+        sub5[563] = 9; // alt_shape[31] (bottom) = ROUNDRECT (9)
         buf.extend_from_slice(&(sub5.len() as u32).to_le_bytes());
         buf.extend_from_slice(&sub5);
 
@@ -857,6 +882,8 @@ mod tests {
         assert_eq!(used, buf.len());
         assert_eq!(pad.name, "A1");
         assert_eq!(pad.shape_top, 9);
+        assert_eq!(pad.shape_mid, 0);
+        assert_eq!(pad.shape_bot, 9);
         assert_eq!(
             get_prop(&pad.properties, "PASTEMASKEXPANSIONMODE"),
             Some("Manual")
@@ -866,8 +893,8 @@ mod tests {
             Some("Manual")
         );
         assert_eq!(get_prop(&pad.properties, "HOLETYPE"), Some("2"));
-        assert_eq!(get_prop(&pad.properties, "HOLEWIDTH"), Some("50000"));
-        assert_eq!(get_prop(&pad.properties, "PADXOFFSET0"), Some("10000"));
-        assert_eq!(get_prop(&pad.properties, "PADYOFFSET0"), Some("-5000"));
+        assert_eq!(get_prop(&pad.properties, "HOLEWIDTH"), Some("5mil"));
+        assert_eq!(get_prop(&pad.properties, "PADXOFFSET0"), Some("1mil"));
+        assert_eq!(get_prop(&pad.properties, "PADYOFFSET0"), Some("-0.5mil"));
     }
 }
