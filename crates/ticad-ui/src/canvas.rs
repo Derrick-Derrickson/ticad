@@ -179,6 +179,13 @@ pub(crate) fn canvas_ui(
     overlay_slot: &mut Option<CanvasOverlaySlot>,
 ) -> CanvasFrameOutput {
     let outer_rect = ui.available_rect_before_wrap();
+    if state.editor.poll() {
+        ui.ctx().request_repaint();
+    }
+    if state.editor.has_pending_work() {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(16));
+    }
     let board_bbox = state
         .snapshot
         .as_ref()
@@ -533,6 +540,23 @@ fn paint_overlay(
                         egui::Stroke::new(1.5, c),
                         egui::StrokeKind::Middle,
                     );
+                }
+            }
+            OverlayPrimitive::DashedRect { a, b, color } => {
+                let pa = to_egui_pos(*a, view, viewport, rect);
+                let pb = to_egui_pos(*b, view, viewport, rect);
+                let r = egui::Rect::from_two_pos(pa, pb);
+                let stroke = egui::Stroke::new(1.5, overlay_color(*color));
+                let corners = [
+                    r.left_top(),
+                    r.right_top(),
+                    r.right_bottom(),
+                    r.left_bottom(),
+                ];
+                for i in 0..4 {
+                    let p0 = corners[i];
+                    let p1 = corners[(i + 1) % 4];
+                    painter.add(egui::Shape::dashed_line(&[p0, p1], stroke, 6.0, 4.0));
                 }
             }
             OverlayPrimitive::Circle {

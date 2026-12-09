@@ -174,6 +174,7 @@ view.restore
 view.rulers
 view.save
 view.scrollbars
+view.sheet
 view.show
 view.theme
 view.toggle_units

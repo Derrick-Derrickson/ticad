@@ -124,6 +124,12 @@ pub fn board_outline_bounds(snapshot: &Snapshot) -> Option<Rect> {
 /// Bounding box of all objects on the board from the spatial index (falling back to board
 /// geometry when the index is not attached). Returns `None` for an empty board.
 pub fn all_objects_bounds(snapshot: &Snapshot) -> Option<Rect> {
+    all_objects_bounds_with_sheet(snapshot, false)
+}
+
+/// Bounding box of all objects on the board, optionally including the drawing-sheet area when
+/// `include_sheet` is `true` (REQ_UI_021).
+pub fn all_objects_bounds_with_sheet(snapshot: &Snapshot, include_sheet: bool) -> Option<Rect> {
     let mut rect = Rect::EMPTY;
     if let Some(idx) = item_index(snapshot) {
         for item in &idx.copper().items {
@@ -155,6 +161,13 @@ pub fn all_objects_bounds(snapshot: &Snapshot) -> Option<Rect> {
     }
     if let Some(ext) = snapshot.board.extents.filter(|e| !e.is_empty() && rect.is_empty()) {
         rect = ext;
+    }
+    if include_sheet {
+        let (w, h) = snapshot.board.sheet.effective_size();
+        if w > 0 && h > 0 {
+            let sheet_rect = Rect::from_points(Point::ZERO, Point::new(w, h));
+            rect = rect.union(&sheet_rect);
+        }
     }
     (!rect.is_empty()).then_some(rect)
 }
@@ -279,7 +292,19 @@ pub fn zoom_fit_all(
     viewport: ViewportSize,
     margin_fraction: f64,
 ) -> FitOutcome {
-    match all_objects_bounds(snapshot) {
+    zoom_fit_all_with_sheet(view, snapshot, viewport, margin_fraction, false)
+}
+
+/// Zoom `view` to fit all objects on the board, optionally including the drawing-sheet area when
+/// `include_sheet` is `true` (REQ_UI_021).
+pub fn zoom_fit_all_with_sheet(
+    view: &ViewState,
+    snapshot: &Snapshot,
+    viewport: ViewportSize,
+    margin_fraction: f64,
+    include_sheet: bool,
+) -> FitOutcome {
+    match all_objects_bounds_with_sheet(snapshot, include_sheet) {
         Some(rect) => FitOutcome {
             view: view.fit_rect(rect, viewport, margin_fraction),
             changed: true,

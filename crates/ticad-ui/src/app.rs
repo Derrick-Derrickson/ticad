@@ -265,6 +265,8 @@ impl ShellState {
         if let Some(rn) = ratsnest_handle {
             editor.attach_ratsnest(rn);
         }
+        editor.set_sheet_visible(view_handle.as_ref().is_some_and(ViewHandle::sheet));
+        editor.attach_wake(wake.clone());
         status.journal_bytes = journal_size;
         status.rule_mode = editor.rule_mode();
         let last_units = units_handle
@@ -683,11 +685,13 @@ impl ShellState {
         let rev = vh.rev();
         let scrollbars = vh.scrollbars();
         let rulers = vh.rulers();
+        let sheet = vh.sheet();
         if rev != self.last_view_rev {
             self.editor.view = vh.state();
             self.last_view_rev = rev;
             self.scrollbars = scrollbars;
             self.rulers = rulers;
+            self.editor.set_sheet_visible(sheet);
             self.status.zoom_pct = Some(zoom_percent(&self.editor.view));
             if let Some(bc) = vh.take_board_cursor() {
                 self.status.cursor = Some(bc);
@@ -704,6 +708,10 @@ impl ShellState {
             }
             if rulers != self.rulers {
                 self.rulers = rulers;
+                changed = true;
+            }
+            if sheet != self.editor.sheet_visible() {
+                self.editor.set_sheet_visible(sheet);
                 changed = true;
             }
             if let Some(bc) = vh.take_board_cursor() {
@@ -1049,6 +1057,9 @@ impl ShellState {
         }
         if self.pending_tool_back.swap(false, Ordering::AcqRel) {
             let _ = self.editor.step_back();
+            changed = true;
+        }
+        if self.editor.poll() {
             changed = true;
         }
         self.sync_tool_back_handler();

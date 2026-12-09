@@ -1,11 +1,18 @@
 //! Interactive headless tools built on [`crate::tool::Tool`].
 
+pub mod place_mode;
 pub mod select;
+pub mod select_rect;
 pub mod steps;
 pub mod target;
 
+pub use place_mode::{PlaceModeTool, PLACE_MODE_TOOL_ID};
 pub use select::{
     register_select_prefs, LeftDragMode, SelectTool, PREF_DRAG_UNSELECTED, PREF_LEFT_DRAG_MODE,
+};
+pub use select_rect::{
+    register_select_rect_prefs, RectMode, SelectModifiers, SelectionOp,
+    DEFAULT_OFF_THREAD_THRESHOLD, PREF_MOD_ADD, PREF_MOD_REMOVE, PREF_MOD_TOGGLE,
 };
 pub use steps::{Segment, StepList, ToolBackHandle};
 pub use target::{TargetEvent, TargetPhase, TargetPickTool, Targets};
