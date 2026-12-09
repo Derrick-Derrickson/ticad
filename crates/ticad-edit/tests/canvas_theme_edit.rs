@@ -310,7 +310,7 @@ fn req_ui_094_system_item_colours() {
         background: bg_f,
         nets: {
             let mut n = ticad_render::NetTable::default();
-            n.set_highlight_color(theme.to_highlight_rgba());
+            n.set_highlight_color(Some(theme.to_highlight_rgba()));
             n.set_dim_intensity(0.7);
             n
         },

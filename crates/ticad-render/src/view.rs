@@ -222,7 +222,7 @@ impl ViewRequest {
         let mut nets = NetTable::new();
         if let Some(id) = self.highlight_net.filter(|&id| id != 0) {
             nets.set_highlighted(id, true);
-            nets.set_highlight_color([1.0, 1.0, 1.0, 1.0]);
+            nets.set_highlight_color(Some([1.0, 1.0, 1.0, 1.0]));
             nets.set_dim_intensity(0.4);
         }
         View {

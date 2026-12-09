@@ -133,6 +133,11 @@ impl LayerCache {
         self.entries.len()
     }
 
+    /// Persistent GPU net-table texture used by this cache, if allocated.
+    pub fn net_table(&self) -> Option<&GpuNetTable> {
+        self.net_table.as_ref()
+    }
+
     /// Drop all cached layer textures.
     ///
     /// Note that [`LayerCache::draw`] automatically detects newly uploaded or updated [`GpuScene`]
@@ -197,9 +202,7 @@ impl LayerCache {
             ];
             let scale = [(2.0 / cache_size_mm.0) as f32, (-2.0 / cache_size_mm.1) as f32];
             let has_net_styles = !view.nets.is_empty();
-            let hl_color = view.nets.highlight_color();
-            let has_highlight = u32::from(view.nets.has_highlight());
-            let dim_intensity = view.nets.dim_intensity();
+            let (hl_color, has_highlight, dim_intensity) = crate::nets::net_uniforms(&view.nets);
             let net_table = self.net_table.get_or_insert_with(|| GpuNetTable::new(gpu));
             net_table.update(gpu, &view.nets);
 

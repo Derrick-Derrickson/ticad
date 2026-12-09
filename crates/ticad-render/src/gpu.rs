@@ -63,6 +63,8 @@ struct Pipelines {
     cap_4x: wgpu::RenderPipeline,
     tri_4x: wgpu::RenderPipeline,
     bgl: wgpu::BindGroupLayout,
+    _empty_net_tex: wgpu::Texture,
+    empty_net_view: wgpu::TextureView,
     comp: wgpu::RenderPipeline,
     comp_bgl: wgpu::BindGroupLayout,
     comp_sampler: wgpu::Sampler,
@@ -109,6 +111,11 @@ impl GpuScene {
     /// Monotonic generation counter, incremented whenever layers are uploaded or modified.
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// Per-layer generation counters in scene order.
+    pub fn layer_generations(&self) -> Vec<u64> {
+        self.layers.iter().map(|l| l.generation).collect()
     }
 
     /// An empty GPU scene ready to be populated incrementally.
@@ -353,10 +360,14 @@ impl Gpu {
         let aa_mode = view.antialiasing.shader_mode();
         let mut udata = vec![0u8; (order.len().max(1) as u64 * U_STRIDE) as usize];
         let class_uniforms = view.classes.to_uniforms();
-        let hl_color = view.nets.highlight_color();
-        let has_highlight = u32::from(view.nets.has_highlight());
-        let dim_intensity = view.nets.dim_intensity();
-        let gpu_nets = GpuNetTable::from_table(self, &view.nets);
+        let (hl_color, has_highlight, dim_intensity) = crate::nets::net_uniforms(&view.nets);
+        let owned_nets;
+        let net_view = if view.nets.is_empty() {
+            &self.inner.empty_net_view
+        } else {
+            owned_nets = GpuNetTable::from_table(self, &view.nets);
+            owned_nets.view()
+        };
         for (slot, (_, color)) in order.iter().enumerate() {
             let lu = LayerU {
                 origin,
@@ -391,7 +402,7 @@ impl Gpu {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::TextureView(gpu_nets.view()),
+                    resource: wgpu::BindingResource::TextureView(net_view),
                 },
             ],
         });
@@ -910,6 +921,18 @@ impl Pipelines {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        Pipelines { cap_1x, tri_1x, cap_4x, tri_4x, bgl, comp, comp_bgl, comp_sampler }
+        let (empty_net_tex, empty_net_view) = crate::nets::create_net_texture(d, (1, 1));
+        Pipelines {
+            cap_1x,
+            tri_1x,
+            cap_4x,
+            tri_4x,
+            bgl,
+            _empty_net_tex: empty_net_tex,
+            empty_net_view,
+            comp,
+            comp_bgl,
+            comp_sampler,
+        }
     }
 }

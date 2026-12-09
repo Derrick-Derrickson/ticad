@@ -13,7 +13,7 @@ struct LayerU {
     // rgb used for highlighted net items
     hl_color: vec4<f32>,
     px_mm: f32,         // size of one pixel in mm
-    has_highlight: u32, // 0 = no global highlight, 1 = dim non-highlighted nets
+    has_highlight: u32, // bit 0 = dim non-highlighted nets, bit 1 = use hl_color override
     dim_intensity: f32, // 0..1 brightness multiplier for dimmed nets
     aa_mode: u32,       // 0 = off, 1 = fast, 2 = high
     classes: array<ClassU, 16>,
@@ -51,17 +51,19 @@ fn shade_net(net: u32) -> NetShade {
     if ((flags & NET_FLAG_MASKED) != 0u) {
         return NetShade(vec4<f32>(0.0), true);
     }
+    let has_global_hl = (u.has_highlight & 1u) != 0u;
+    let has_hl_color = (u.has_highlight & 2u) != 0u;
     let is_hl = (flags & NET_FLAG_HIGHLIGHTED) != 0u;
     let has_color = (flags & NET_FLAG_COLOR) != 0u;
     var rgb = u.color.rgb;
     var a = u.color.a;
     if (has_color) {
         rgb = tex.rgb;
-    } else if (is_hl) {
+    } else if (is_hl && has_hl_color) {
         rgb = u.hl_color.rgb;
         a = u.hl_color.a;
     }
-    let is_dimmed = !is_hl && (((flags & NET_FLAG_DIMMED) != 0u) || u.has_highlight != 0u);
+    let is_dimmed = !is_hl && (((flags & NET_FLAG_DIMMED) != 0u) || has_global_hl);
     if (is_dimmed) {
         rgb = rgb * u.dim_intensity;
     }
