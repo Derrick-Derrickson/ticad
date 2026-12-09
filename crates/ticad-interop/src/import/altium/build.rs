@@ -310,6 +310,7 @@ pub fn build_board(
         import_polygon(
             poly,
             idx,
+            &resolve_net_idx,
             &resolve_net_name,
             &layer_map,
             &mut board,
@@ -1584,6 +1585,7 @@ fn import_fill(
 fn import_polygon(
     poly: &AltiumPropertyRecord,
     idx: usize,
+    resolve_net_idx: &dyn Fn(Option<i16>) -> NetId,
     resolve_net_name: &dyn Fn(&str) -> NetId,
     layer_map: &LayerMap,
     board: &mut Board,
@@ -1628,7 +1630,17 @@ fn import_polygon(
         return;
     }
 
-    let net = poly.get("NET").map(resolve_net_name).unwrap_or(NetId(0));
+    let net = poly
+        .get("NET")
+        .map(|raw| {
+            let trimmed = raw.trim();
+            if let Ok(net_idx) = trimmed.parse::<i16>() {
+                resolve_net_idx(Some(net_idx))
+            } else {
+                resolve_net_name(trimmed)
+            }
+        })
+        .unwrap_or(NetId(0));
     let name = poly.get("NAME").unwrap_or("").to_owned();
     let mut ls = LayerSet::EMPTY;
     ls.insert(layer);

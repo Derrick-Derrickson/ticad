@@ -273,13 +273,64 @@ pub fn decode_pad_record(data: &[u8]) -> Result<(AltiumPad, usize), AltiumError>
     let x_size_bot_nm = altium_units_to_nm(br.read_i32()? as i64);
     let y_size_bot_nm = altium_units_to_nm(br.read_i32()? as i64);
     let hole_size_nm = altium_units_to_nm(br.read_i32()? as i64);
-    let shape_top = br.read_u8()?;
-    let shape_mid = br.read_u8()?;
-    let shape_bot = br.read_u8()?;
+    let mut shape_top = br.read_u8()?;
+    let mut shape_mid = br.read_u8()?;
+    let mut shape_bot = br.read_u8()?;
     let rotation_deg = br.read_f64()?;
     let plated = br.read_u8()? != 0;
 
-    let properties = binary_primitive_properties("Pad", &common.layer, &data[..r.pos]);
+    let mut properties = binary_primitive_properties("Pad", &common.layer, &data[..r.pos]);
+
+    // Trailing body bytes: paste/solder mask expansion modes (CPEV at 101, CSEV at 102: 1=Rule, 2=Manual).
+    if body.len() >= 103 {
+        match body[101] {
+            1 => properties.push(("PASTEMASKEXPANSIONMODE".to_owned(), "Rule".to_owned())),
+            2 => properties.push(("PASTEMASKEXPANSIONMODE".to_owned(), "Manual".to_owned())),
+            _ => {}
+        }
+        match body[102] {
+            1 => properties.push(("SOLDERMASKEXPANSIONMODE".to_owned(), "Rule".to_owned())),
+            2 => properties.push(("SOLDERMASKEXPANSIONMODE".to_owned(), "Manual".to_owned())),
+            _ => {}
+        }
+    }
+
+    // Optional subs[5] size-and-shape block: hole shape, slot width, per-layer offsets, alt rounded-rect shape.
+    let s5 = subs[5];
+    if s5.len() >= 262 {
+        let hole_shape = s5[261];
+        if hole_shape != 0 {
+            properties.push(("HOLETYPE".to_owned(), hole_shape.to_string()));
+        }
+    }
+    if s5.len() >= 266 {
+        let hole_width_units = i32::from_le_bytes([s5[262], s5[263], s5[264], s5[265]]);
+        if hole_width_units > 0 {
+            properties.push(("HOLEWIDTH".to_owned(), hole_width_units.to_string()));
+        }
+    }
+    if s5.len() >= 530 {
+        let x_off0 = i32::from_le_bytes([s5[274], s5[275], s5[276], s5[277]]);
+        let y_off0 = i32::from_le_bytes([s5[402], s5[403], s5[404], s5[405]]);
+        if x_off0 != 0 {
+            properties.push(("PADXOFFSET0".to_owned(), x_off0.to_string()));
+        }
+        if y_off0 != 0 {
+            properties.push(("PADYOFFSET0".to_owned(), y_off0.to_string()));
+        }
+    }
+    if s5.len() >= 595 {
+        if s5[563] == 1 {
+            shape_top = 9;
+        }
+        if s5[564] == 1 {
+            shape_mid = 9;
+        }
+        if s5[594] == 1 {
+            shape_bot = 9;
+        }
+    }
+
     Ok((
         AltiumPad {
             common,
@@ -771,5 +822,52 @@ mod tests {
         let raw = make_region_record(props, 5, &[0u8; 10]);
         let err = decode_region(&raw, "ShapeBasedRegions6", true).unwrap_err();
         assert!(matches!(err, AltiumError::TruncatedStream { .. }));
+    }
+
+    #[test]
+    fn decode_pad_record_decodes_trailing_modes_and_subs5() {
+        let mut buf = Vec::new();
+        buf.push(0x02);
+        // subs[0]: Pascal short string "A1"
+        let sub0 = [2u8, b'A', b'1'];
+        buf.extend_from_slice(&(sub0.len() as u32).to_le_bytes());
+        buf.extend_from_slice(&sub0);
+        // subs[1..=3]: empty
+        for _ in 0..3 {
+            buf.extend_from_slice(&0u32.to_le_bytes());
+        }
+        // subs[4]: 103-byte body (13 common + 48 core + 42 trailing including CPEV=2, CSEV=2)
+        let mut body = vec![0u8; 103];
+        body[0] = 1; // TopLayer
+        body[101] = 2; // PASTEMASKEXPANSIONMODE = Manual
+        body[102] = 2; // SOLDERMASKEXPANSIONMODE = Manual
+        buf.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        buf.extend_from_slice(&body);
+        // subs[5]: 595-byte size-and-shape block
+        let mut sub5 = vec![0u8; 595];
+        sub5[261] = 2; // HOLETYPE = 2 (Slot)
+        sub5[262..266].copy_from_slice(&50_000i32.to_le_bytes()); // HOLEWIDTH
+        sub5[274..278].copy_from_slice(&10_000i32.to_le_bytes()); // PADXOFFSET0
+        sub5[402..406].copy_from_slice(&(-5_000i32).to_le_bytes()); // PADYOFFSET0
+        sub5[563] = 1; // alt_shape top = RoundedRectangle (shape 9)
+        buf.extend_from_slice(&(sub5.len() as u32).to_le_bytes());
+        buf.extend_from_slice(&sub5);
+
+        let (pad, used) = decode_pad_record(&buf).expect("decode pad");
+        assert_eq!(used, buf.len());
+        assert_eq!(pad.name, "A1");
+        assert_eq!(pad.shape_top, 9);
+        assert_eq!(
+            get_prop(&pad.properties, "PASTEMASKEXPANSIONMODE"),
+            Some("Manual")
+        );
+        assert_eq!(
+            get_prop(&pad.properties, "SOLDERMASKEXPANSIONMODE"),
+            Some("Manual")
+        );
+        assert_eq!(get_prop(&pad.properties, "HOLETYPE"), Some("2"));
+        assert_eq!(get_prop(&pad.properties, "HOLEWIDTH"), Some("50000"));
+        assert_eq!(get_prop(&pad.properties, "PADXOFFSET0"), Some("10000"));
+        assert_eq!(get_prop(&pad.properties, "PADYOFFSET0"), Some("-5000"));
     }
 }

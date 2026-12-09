@@ -282,6 +282,20 @@ fn req_lib_169_altium_board_import() {
                     "{name}.{ext} unexpected opens: {opens:?}"
                 );
             } else {
+                // Verify polygon zones carry their resolved nets (edp_adapter has 3 GND zones and 3 split planes).
+                for (net_name, min_zones) in [("GND", 3usize), ("P3.3V", 1), ("P1.8VD", 1), ("P1.8VA", 1)] {
+                    let net_id = board
+                        .net_index
+                        .get(net_name)
+                        .copied()
+                        .unwrap_or_else(|| panic!("missing net {net_name} in {name}.{ext}"));
+                    let count = board.zones.iter().filter(|z| z.net == net_id).count();
+                    assert!(
+                        count >= min_zones,
+                        "{name}.{ext} expected at least {min_zones} zone(s) on net {net_name}, got {count}"
+                    );
+                }
+
                 // edp_adapter has 74 opens from unfilled GND polygons / internal split planes;
                 // footprint pad coordinate bugs would cause hundreds of spurious opens.
                 assert_eq!(
@@ -425,10 +439,15 @@ fn req_lib_172_altium_rules_and_net_classes_translated() {
         "expected symmetric A/B scope in custom_rules: {cond_str}"
     );
 
-    // Polygon + owned pour region: 1 unfilled Zone (not 2), using imported clearance (254_000).
+    // Polygon + owned pour region: 1 unfilled Zone (not 2), using imported clearance (254_000) and PWR_5V net.
     assert_eq!(sboard.zones.len(), 1);
     assert!(!sboard.zones[0].filled);
     assert_eq!(sboard.zones[0].clearance, 254_000);
+    assert_eq!(
+        sboard.zones[0].net,
+        sboard.net_index["PWR_5V"],
+        "synthetic polygon NET=PWR_5V should resolve via name fallback"
+    );
 
     // Untranslatable scope, rule kind, disabled rule, scoped HoleToHoleClearance, and unsupported class kind are reported.
     let report_text = sreport.to_text();
@@ -555,5 +574,42 @@ fn req_lib_191_altium_identities_stored_and_survive_save_and_load() {
             .map(|f| (&f.name, &f.text, f.visible))
             .collect();
         assert_eq!(orig_ids, rel_ids);
+    }
+}
+
+#[test]
+fn altium_binary_and_ascii_pad_approximations_match() {
+    let opts = ImportOptions::default();
+    for (dir_name, base) in [("edp_adapter", "edp_adapter"), ("issue24847", "issue24847")] {
+        let dir = corpus_dir().join(dir_name);
+        let bin_path = dir.join(format!("{base}.PcbDoc"));
+        let asc_path = dir.join(format!("{base}.altium-ascii.PcbDoc"));
+
+        let (_bin_board, bin_report) =
+            with_temp_copy(&bin_path, |tmp| AltiumImporter.import(tmp, &opts).unwrap());
+        let (_asc_board, asc_report) =
+            with_temp_copy(&asc_path, |tmp| AltiumImporter.import(tmp, &opts).unwrap());
+
+        let pad_approxs = |report: &ticad_interop::import::ImportReport| -> Vec<(String, String)> {
+            let mut items: Vec<_> = report
+                .entries()
+                .iter()
+                .filter(|e| e.item.starts_with("pad:"))
+                .map(|e| (e.item.clone(), e.reason.clone()))
+                .collect();
+            items.sort();
+            items
+        };
+
+        let bin_pads = pad_approxs(&bin_report);
+        let asc_pads = pad_approxs(&asc_report);
+        assert!(
+            !bin_pads.is_empty(),
+            "{base}: expected non-empty binary pad approximations"
+        );
+        assert_eq!(
+            bin_pads, asc_pads,
+            "{base}: binary and ASCII pad approximations should match"
+        );
     }
 }
