@@ -390,7 +390,7 @@ fn recovered_commits_can_be_undone() {
     }
 
     let mut engine = ticad_dsl::front_end_engine();
-    let reply = engine.open(&board_path).expect("open with recovery");
+    let reply = engine.open_with_recovery(&board_path, true).expect("open with recovery");
     assert!(
         reply.contains("Recovered 2"),
         "headless open reply should report recovery: {reply}"
@@ -433,7 +433,7 @@ fn unapplicable_journal_is_reported_with_path_and_never_deleted() {
     std::fs::write(&board_path, text).unwrap();
 
     let mut engine = ticad_dsl::front_end_engine();
-    let reply = engine.open(&board_path).expect("open succeeds with warning");
+    let reply = engine.open_with_recovery(&board_path, true).expect("open succeeds with warning");
     assert!(
         matches!(engine.recovery_status(), Some(RecoveryStatus::Failed { .. })),
         "expected failed recovery status"

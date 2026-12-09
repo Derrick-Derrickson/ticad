@@ -509,8 +509,10 @@ impl Engine {
     }
 
     // ------------------------------------------------------------------ board
+    /// Open a board. A recovery journal beside it is left on disk and not replayed; callers
+    /// that offer recovery (the GUI and CLI) use [`Self::open_with_recovery`] instead.
     pub fn open(&mut self, path: &Path) -> R<String> {
-        self.open_with_recovery(path, true)
+        self.open_with_recovery(path, false)
     }
 
     /// Open a board, optionally replaying any recovery journal beside it (`recover = false` for
