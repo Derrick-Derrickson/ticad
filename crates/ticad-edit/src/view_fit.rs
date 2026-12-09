@@ -523,7 +523,7 @@ fn extra_item_selected(board: &Board, kind: ItemKind, selected: &HashSet<&str>) 
     }
 }
 
-fn footprint_bbox(fp: &Footprint) -> Rect {
+pub(crate) fn footprint_bbox(fp: &Footprint) -> Rect {
     let mut r = Rect::EMPTY;
     for p in &fp.pads {
         r = r.union(&pad_bbox(p));

@@ -172,6 +172,11 @@ impl ViewHandle {
         self.0.lock().unwrap().board_cursor
     }
 
+    /// Take and clear the last board-space cursor position set by a go-to command.
+    pub fn take_board_cursor(&self) -> Option<ticad_model::units::Point> {
+        self.0.lock().unwrap().board_cursor.take()
+    }
+
     /// Set the board-space cursor position and corresponding screen cursor position.
     pub fn set_board_cursor(&self, cursor: Option<ticad_model::units::Point>) {
         let mut guard = self.0.lock().unwrap();

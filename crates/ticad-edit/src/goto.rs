@@ -2,10 +2,10 @@
 
 use crate::units::DisplayUnits;
 use crate::view::{ViewState, ViewportSize};
-use crate::view_fit::DEFAULT_FIT_MARGIN;
+use crate::view_fit::{DEFAULT_FIT_MARGIN, footprint_bbox};
 use ticad_core::Snapshot;
 use ticad_engine::markers::from_snapshot as markers_from_snapshot;
-use ticad_model::geom::{graphic_bbox, pad_bbox, track_bbox};
+use ticad_model::geom::{pad_bbox, track_bbox};
 use ticad_model::units::{Nm, Point, Rect};
 use ticad_model::{Board, Footprint, NetId};
 
@@ -59,19 +59,32 @@ pub fn parse_coordinate(raw: &str, units: DisplayUnits) -> Option<Point> {
     Some(Point::new(x, y))
 }
 
-fn footprint_bounds(fp: &Footprint) -> Rect {
-    let mut r = Rect::EMPTY;
-    for p in &fp.pads {
-        r = r.union(&pad_bbox(p));
+fn nets_with_objects(board: &Board) -> Vec<bool> {
+    let mut has_obj = vec![false; board.nets.len()];
+    let mark = |net: NetId, has_obj: &mut [bool]| {
+        if net.0 != 0
+            && let Some(slot) = has_obj.get_mut(net.0 as usize)
+        {
+            *slot = true;
+        }
+    };
+    for t in board.tracks.iter() {
+        mark(t.net, &mut has_obj);
     }
-    for (_, g) in fp.board_graphics() {
-        r = r.union(&graphic_bbox(g));
+    for v in board.vias.iter() {
+        mark(v.net, &mut has_obj);
     }
-    if r.is_empty() {
-        Rect::from_points(fp.pos, fp.pos)
-    } else {
-        r
+    for fp in board.footprints.iter() {
+        for p in &fp.pads {
+            mark(p.net, &mut has_obj);
+        }
     }
+    for z in board.zones.iter() {
+        if z.outline.iter().any(|pts| !pts.is_empty()) {
+            mark(z.net, &mut has_obj);
+        }
+    }
+    has_obj
 }
 
 fn net_bounds(board: &Board, net: NetId) -> Option<Rect> {
@@ -148,8 +161,7 @@ fn resolve_marker(snapshot: &Snapshot, target: &str) -> Option<GotoTarget> {
 
     for (idx, m) in store.iter().enumerate() {
         let key_str = m.key.to_string();
-        let matched = key_str == stripped
-            || one_based.is_some_and(|n| n == idx + 1);
+        let matched = key_str == stripped || one_based.is_some_and(|n| n == idx + 1);
         if matched {
             let mut bounds = Rect::EMPTY;
             for b in &m.boxes {
@@ -199,15 +211,11 @@ pub fn resolve_goto_target(
         && !pad_part.is_empty()
         && let Some(fp) = find_footprint(board, ref_part)
     {
-        let pad = fp
-            .pads
-            .iter()
-            .find(|p| p.number == pad_part)
-            .or_else(|| {
-                fp.pads
-                    .iter()
-                    .find(|p| p.number.eq_ignore_ascii_case(pad_part))
-            });
+        let pad = fp.pads.iter().find(|p| p.number == pad_part).or_else(|| {
+            fp.pads
+                .iter()
+                .find(|p| p.number.eq_ignore_ascii_case(pad_part))
+        });
         if let Some(p) = pad {
             return Ok(GotoTarget {
                 kind: GotoTargetKind::Pad,
@@ -224,7 +232,7 @@ pub fn resolve_goto_target(
             kind: GotoTargetKind::Reference,
             label: fp.reference.clone(),
             pos: fp.pos,
-            bounds: footprint_bounds(fp),
+            bounds: footprint_bbox(fp),
         });
     }
 
@@ -239,7 +247,9 @@ pub fn resolve_goto_target(
                 bounds,
             });
         }
-        return Err(format!("view.goto: net '{name}' has no objects on the board"));
+        return Err(format!(
+            "view.goto: net '{name}' has no objects on the board"
+        ));
     }
 
     // 5. Marker ID (ViolationKey string, "marker:<key>", or "#N").
@@ -317,6 +327,22 @@ fn is_subsequence(q: &str, s: &str) -> bool {
 /// The leading `@` (if present) is stripped before matching. Results are deterministically sorted
 /// by descending score, then kind, then display name, capped at [`MAX_GOTO_RESULTS`].
 pub fn search_goto(snapshot: &Snapshot, query: &str, units: DisplayUnits) -> Vec<GotoCandidate> {
+    search_goto_cancellable(snapshot, query, units, || false).unwrap_or_default()
+}
+
+/// Cancellable variant of [`search_goto`] for background palette searches.
+///
+/// Returns `None` early if `is_cancelled()` becomes `true` between or during search sections.
+pub fn search_goto_cancellable<F: Fn() -> bool>(
+    snapshot: &Snapshot,
+    query: &str,
+    units: DisplayUnits,
+    is_cancelled: F,
+) -> Option<Vec<GotoCandidate>> {
+    if is_cancelled() {
+        return None;
+    }
+
     let raw = query.trim().strip_prefix('@').unwrap_or(query).trim();
     let q_low = raw.to_lowercase();
     let mut out = Vec::new();
@@ -336,7 +362,10 @@ pub fn search_goto(snapshot: &Snapshot, query: &str, units: DisplayUnits) -> Vec
 
     let board = &snapshot.board;
 
-    for fp in board.footprints.iter() {
+    for (idx, fp) in board.footprints.iter().enumerate() {
+        if idx & 255 == 0 && is_cancelled() {
+            return None;
+        }
         if fp.reference.is_empty() {
             continue;
         }
@@ -374,12 +403,16 @@ pub fn search_goto(snapshot: &Snapshot, query: &str, units: DisplayUnits) -> Vec
         }
     }
 
+    if is_cancelled() {
+        return None;
+    }
+
+    let has_objects = nets_with_objects(board);
     for (idx, name) in board.nets.iter().enumerate().skip(1) {
-        if name.is_empty() {
-            continue;
+        if idx & 255 == 0 && is_cancelled() {
+            return None;
         }
-        let net_id = NetId(idx as u32);
-        if net_bounds(board, net_id).is_none() {
+        if name.is_empty() || !has_objects.get(idx).copied().unwrap_or(false) {
             continue;
         }
         let s = match_score(&q_low, name);
@@ -394,8 +427,15 @@ pub fn search_goto(snapshot: &Snapshot, query: &str, units: DisplayUnits) -> Vec
         }
     }
 
+    if is_cancelled() {
+        return None;
+    }
+
     if let Some(store) = markers_from_snapshot(snapshot) {
         for (idx, m) in store.iter().enumerate() {
+            if idx & 255 == 0 && is_cancelled() {
+                return None;
+            }
             let key_str = m.key.to_string();
             let label = format!("#{} {}", idx + 1, m.rule);
             let s = match_score(&q_low, &key_str).max(match_score(&q_low, &label));
@@ -411,6 +451,10 @@ pub fn search_goto(snapshot: &Snapshot, query: &str, units: DisplayUnits) -> Vec
         }
     }
 
+    if is_cancelled() {
+        return None;
+    }
+
     out.sort_by(|a, b| {
         b.score
             .cmp(&a.score)
@@ -419,7 +463,7 @@ pub fn search_goto(snapshot: &Snapshot, query: &str, units: DisplayUnits) -> Vec
             .then_with(|| a.target.cmp(&b.target))
     });
     out.truncate(MAX_GOTO_RESULTS);
-    out
+    Some(out)
 }
 
 #[cfg(test)]
@@ -498,11 +542,44 @@ mod tests {
         let units = DisplayUnits::default();
 
         let all = search_goto(&snap, "@", units);
-        assert!(all.iter().any(|c| c.display == "U3" && c.kind == GotoTargetKind::Reference));
-        assert!(all.iter().any(|c| c.display == "VCC" && c.kind == GotoTargetKind::Net));
-        assert!(all.iter().any(|c| c.display == "U3.7" && c.kind == GotoTargetKind::Pad));
+        assert!(
+            all.iter()
+                .any(|c| c.display == "U3" && c.kind == GotoTargetKind::Reference)
+        );
+        assert!(
+            all.iter()
+                .any(|c| c.display == "VCC" && c.kind == GotoTargetKind::Net)
+        );
+        assert!(
+            all.iter()
+                .any(|c| c.display == "U3.7" && c.kind == GotoTargetKind::Pad)
+        );
 
         let coord = search_goto(&snap, "@12.5,34", units);
         assert_eq!(coord[0].kind, GotoTargetKind::Coordinate);
+
+        assert!(search_goto_cancellable(&snap, "@", units, || true).is_none());
+    }
+
+    #[test]
+    fn search_goto_skips_empty_nets_and_keeps_nets_with_tracks() {
+        use ticad_model::board::{Track, TrackGeom};
+        let mut b = Board::new();
+        b.nets = Arc::new(vec![String::new(), "USED_TRACK".into(), "EMPTY_NET".into()]);
+        b.tracks.push(Track {
+            geom: TrackGeom::Segment {
+                a: Point::mm(0.0, 0.0),
+                b: Point::mm(10.0, 0.0),
+            },
+            width: 250_000,
+            layer: LayerId::F_CU,
+            net: NetId(1),
+            locked: false,
+            uuid: ticad_model::uuids::new_uuid(),
+        });
+        let snap = Snapshot::new(1, Arc::new(b));
+        let results = search_goto(&snap, "@", DisplayUnits::default());
+        assert!(results.iter().any(|c| c.display == "USED_TRACK"));
+        assert!(!results.iter().any(|c| c.display == "EMPTY_NET"));
     }
 }

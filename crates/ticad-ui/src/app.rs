@@ -538,7 +538,7 @@ impl ShellState {
             self.editor.view = vh.state();
             self.last_view_rev = rev;
             self.status.zoom_pct = Some(zoom_percent(&self.editor.view));
-            if let Some(bc) = vh.board_cursor() {
+            if let Some(bc) = vh.take_board_cursor() {
                 self.status.cursor = Some(bc);
             }
             if let Some(msg) = vh.take_status_message() {
@@ -546,11 +546,16 @@ impl ShellState {
             }
             true
         } else {
+            let mut changed = false;
+            if let Some(bc) = vh.take_board_cursor() {
+                self.status.cursor = Some(bc);
+                changed = true;
+            }
             if let Some(msg) = vh.take_status_message() {
                 self.status.set_transient(msg);
-                return true;
+                changed = true;
             }
-            false
+            changed
         }
     }
 

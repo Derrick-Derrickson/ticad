@@ -9,10 +9,24 @@ use crate::tokens::Tokens;
 use std::sync::mpsc;
 use std::sync::Arc;
 use ticad_core::Snapshot;
-use ticad_edit::goto::{search_goto, GotoCandidate, GotoTargetKind};
+use ticad_edit::goto::{search_goto, search_goto_cancellable, GotoCandidate, GotoTargetKind};
 
-/// Boards with more footprints + nets than this run go-to name matching off the UI thread.
+/// Boards with more total items (tracks + vias + pads + footprints + nets + zones) than this
+/// run go-to name matching off the UI thread.
 const LARGE_BOARD_THRESHOLD: usize = 500;
+
+fn exceeds_large_board_threshold(board: &ticad_model::Board) -> bool {
+    let base = board.tracks.len()
+        + board.vias.len()
+        + board.footprints.len()
+        + board.nets.len()
+        + board.zones.len();
+    if base > LARGE_BOARD_THRESHOLD {
+        return true;
+    }
+    let pad_count: usize = board.footprints.iter().map(|fp| fp.pads.len()).sum();
+    base + pad_count > LARGE_BOARD_THRESHOLD
+}
 
 /// One rendered row in palette `@` go-to mode.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -130,8 +144,7 @@ impl PaletteGotoState {
             })
             .unwrap_or_default();
 
-        let item_count = snap.board.footprints.len() + snap.board.nets.len();
-        if item_count <= LARGE_BOARD_THRESHOLD {
+        if !exceeds_large_board_threshold(&snap.board) {
             self.searching = false;
             self.rx = None;
             self.matches = search_goto(&snap, query, units)
@@ -153,13 +166,12 @@ impl PaletteGotoState {
             ticad_core::jobs::JobClass::Interactive,
             "palette.goto",
             move |cancel| {
-                if cancel.cancelled() {
+                let Some(candidates) =
+                    search_goto_cancellable(&snap_arc, &query_owned, units, || cancel.cancelled())
+                else {
                     return;
-                }
-                let rows: Vec<GotoRow> = search_goto(&snap_arc, &query_owned, units)
-                    .into_iter()
-                    .map(GotoRow::from)
-                    .collect();
+                };
+                let rows: Vec<GotoRow> = candidates.into_iter().map(GotoRow::from).collect();
                 if !cancel.cancelled() {
                     let _ = tx.send((gen_id, query_owned, rows));
                     if let Some(c) = ctx_opt {
@@ -380,5 +392,50 @@ mod tests {
         }
         assert!(!goto.is_searching());
         assert!(goto.matches().iter().any(|r| r.display == "U520"));
+    }
+
+    #[test]
+    fn many_tracks_few_footprints_board_runs_off_ui_thread() {
+        let mut b = Board::new();
+        b.nets = Arc::new(vec![String::new(), "VCC".into()]);
+        for i in 0..=LARGE_BOARD_THRESHOLD {
+            b.tracks.push(ticad_model::board::Track {
+                geom: ticad_model::board::TrackGeom::Segment {
+                    a: Point::mm(i as f64, 0.0),
+                    b: Point::mm((i + 1) as f64, 0.0),
+                },
+                width: 250_000,
+                layer: LayerId::F_CU,
+                net: NetId(1),
+                locked: false,
+                uuid: ticad_model::uuids::new_uuid(),
+            });
+        }
+        let mut engine = Engine::new();
+        engine.set_dispatch(Arc::new(registry()));
+        engine.set_jobs(Arc::new(ticad_core::jobs::Jobs::new(2)));
+        let snap = Arc::new(Snapshot::new(1, Arc::new(b)));
+        engine.session = Some(ticad_core::Session::from_snapshot(&snap, None));
+        let mut state = ShellState::new(
+            ticad_engine::handle::EngineHandle::spawn(engine),
+            crate::live::Live::default(),
+        );
+        let _ = state.poll_changes();
+
+        let mut goto = PaletteGotoState::new();
+        goto.refresh(&state, "@VCC", None);
+        assert!(
+            goto.is_searching(),
+            "board with few footprints but many tracks must dispatch search off UI thread"
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while goto.is_searching() && std::time::Instant::now() < deadline {
+            if goto.poll() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(!goto.is_searching());
+        assert!(goto.matches().iter().any(|r| r.display == "VCC"));
     }
 }

@@ -509,9 +509,11 @@ impl CommandPalette {
     ) {
         let tokens = &state.ui_tokens;
         let len = self.goto.matches().len();
+        let mut selection_moved = false;
         if len > 0 {
             if down {
                 self.selected = (self.selected + 1) % len;
+                selection_moved = true;
             }
             if up {
                 self.selected = if self.selected == 0 {
@@ -519,6 +521,7 @@ impl CommandPalette {
                 } else {
                     self.selected - 1
                 };
+                selection_moved = true;
             }
         }
 
@@ -558,9 +561,20 @@ impl CommandPalette {
         let mut clicked_target: Option<String> = None;
 
         egui::ScrollArea::vertical()
+            .id_salt("palette_goto_results")
             .max_height(MAX_LIST_HEIGHT)
             .auto_shrink([false, true])
             .show_rows(ui, row_h, len, |ui, range| {
+                if selection_moved {
+                    let row_step = row_h + ui.spacing().item_spacing.y;
+                    let row_y =
+                        ui.cursor().top() + (self.selected as f32 - range.start as f32) * row_step;
+                    let target_rect = egui::Rect::from_min_size(
+                        egui::pos2(ui.cursor().left(), row_y),
+                        egui::vec2(ui.available_width().max(1.0), row_h),
+                    );
+                    ui.scroll_to_rect(target_rect, None);
+                }
                 for idx in range {
                     let row = &self.goto.matches()[idx];
                     let is_selected = idx == self.selected;
