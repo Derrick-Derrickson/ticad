@@ -47,6 +47,7 @@ Most of an Altium board comes back as it was:
   - Free and component Regions come back as Regions, arc edges included.
 - **Polygons.** Polygons come back with their pour settings.
 - **Texts.** Designator and comment texts come back. A component's comment becomes the footprint value in ticad.
+- **Dimensions.** Linear dimensions come back. Altium redraws their lines, arrows and text itself.
 - **Rules.** Design rules come back under their Altium names, including rules ticad cannot translate (written back verbatim). ticad adds no default rules to a board that came from Altium.
 
 Some things are lost or changed. The export report lists each of them:
@@ -55,7 +56,9 @@ Some things are lost or changed. The export report lists each of them:
   - Internal planes are imported as signal copper and exported as Mid layers.
   - The plane net and the plane's split lines and voids are not kept.
 - **3D bodies.** Only component heights are kept, so Altium shows no 3D bodies.
-- **Dimensions.** Dimensions are not exported.
+- **Dimensions.** Altium needs each end of a dimension to sit on the end of a track or line.
+  - A dimension whose ends are not on a track or line end is dropped.
+  - Angular, radial, leader and centre-mark dimensions are dropped.
 - **Component classes.** Component classes are stored on footprints. A class whose members are not on the board, such as a class made by the schematic, is dropped.
 - **Polygon pours.** ticad pours polygons with its own fill engine, so the poured regions differ from Altium's. Run **Repour All** in Altium if you need its exact fill.
   - Run `zone.fill_all` before `export.altium` so that the polygons are exported filled.

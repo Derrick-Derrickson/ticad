@@ -123,12 +123,39 @@ fn req_lib_190_altium_ascii_export_counts() {
             json_count(&check, "count.vias"),
             "{name} vias vs altium-check-ascii.json"
         );
+        // Dimensions are written back as `Embedded` records. Altium draws their lines and
+        // text itself, so the file holds only the free tracks.
+        assert_eq!(
+            doc.dimensions.len(),
+            json_count(&check, "count.dimensions"),
+            "{name} dimensions vs altium-check-ascii.json"
+        );
+        assert!(
+            !report.losses.iter().any(|l| l.item.starts_with("dimension:")),
+            "{name}: no dimension may be dropped: {:?}",
+            report.losses
+        );
+        for dim in &doc.dimensions {
+            use ticad_interop::import::altium::records::parse_ascii_coord_to_nm;
+            assert_eq!(dim.get("DIMENSIONKIND"), Some("1"), "{name}: linear dimension");
+            for i in 0..2 {
+                // Each reference names the track whose end it sits on, or Altium warns.
+                let key = |k: &str| dim.get(&format!("REFERENCE{i}{k}")).unwrap();
+                assert_eq!(key("OBJECTSTRING"), "Track", "{name}: reference {i} kind");
+                let t = &doc.tracks[key("PRIM").parse::<usize>().unwrap()];
+                let end = match key("ANCHOR") {
+                    "1" => (t.x1_nm, t.y1_nm),
+                    "2" => (t.x2_nm, t.y2_nm),
+                    a => panic!("{name}: reference {i} anchor {a}"),
+                };
+                let at = (
+                    parse_ascii_coord_to_nm(key("POINTX")).unwrap(),
+                    parse_ascii_coord_to_nm(key("POINTY")).unwrap(),
+                );
+                assert_eq!(at, end, "{name}: dimension reference {i} must sit on its track end");
+            }
+        }
         let expected_tracks = if json_count(&check, "count.dimensions") > 0 {
-            // Dimension-owned tracks imported as Board::dimensions are reported in losses.
-            assert!(
-                report.losses.len() >= board.dimensions.len(),
-                "{name}: dimensions must be reported in losses"
-            );
             json_count(&check, "free.tracks")
         } else {
             json_count(&check, "count.tracks")
@@ -2014,4 +2041,113 @@ fn altium_export_filled_shapes_and_merged_rules() {
     for key in ["MINWIDTH", "WIDTH", "MAXWIDTH", "MINHOLEWIDTH", "HOLEWIDTH", "MAXHOLEWIDTH"] {
         assert!(vias[0].get(key).is_some(), "RoutingVias {key}");
     }
+}
+
+#[test]
+fn altium_export_dimensions_reference_their_tracks() {
+    use ticad_model::annot::{DimKind, Dimension};
+    let mm = |v: f64| (v * 1e6).round() as i64;
+    let pt = |x: f64, y: f64| Point::new(mm(x), mm(y));
+    let mut b = Board::default();
+    b.graphics.push(Graphic {
+        geom: GraphicGeom::Simple(Shape::Segment { a: pt(10.0, 10.0), b: pt(30.0, 10.0) }),
+        layer: LayerId::F_SILKS,
+        width: 100_000,
+        filled: false,
+        net: NetId(0),
+        uuid: "measured".into(),
+    });
+    b.graphics.push(Graphic {
+        geom: GraphicGeom::Simple(Shape::Segment { a: pt(10.0, 30.0), b: pt(30.0, 40.0) }),
+        layer: LayerId::F_SILKS,
+        width: 100_000,
+        filled: false,
+        net: NetId(0),
+        uuid: "diagonal".into(),
+    });
+    let dim = |uuid: &str, kind, last: [Point; 2], height: f64| Dimension {
+        uuid: uuid.into(),
+        kind,
+        layer: LayerId::F_SILKS,
+        last,
+        height: mm(height),
+        ..Default::default()
+    };
+    // Board Y is down: a negative height puts a horizontal dimension line above the points.
+    b.dimensions.push(dim("above", DimKind::Horizontal, [pt(10.0, 10.0), pt(30.0, 10.0)], -5.0));
+    b.dimensions.push(dim("below", DimKind::Horizontal, [pt(10.0, 10.0), pt(30.0, 10.0)], 5.0));
+    b.dimensions.push(dim("aligned", DimKind::Aligned, [pt(30.0, 10.0), pt(10.0, 10.0)], 3.0));
+    b.dimensions.push(dim("horiz", DimKind::Horizontal, [pt(10.0, 30.0), pt(30.0, 40.0)], -4.0));
+    b.dimensions.push(dim("vert", DimKind::Vertical, [pt(30.0, 40.0), pt(10.0, 30.0)], 6.0));
+    // Nothing at these points: Altium would draw the dimension wrongly, so it is dropped.
+    b.dimensions.push(dim("loose", DimKind::Aligned, [pt(10.0, 20.0), pt(30.0, 25.0)], 2.0));
+
+    let (bytes, report) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+    let doc = read_pcbdoc_bytes(&bytes).unwrap();
+    assert_eq!(doc.dimensions.len(), 5, "attached dimensions are written");
+    assert!(
+        report.losses.iter().any(|l| l.item == "dimension:loose" && l.kind.is_dropped()),
+        "an unattached dimension must be reported: {:?}",
+        report.losses
+    );
+    // Altium keeps the dimension line on the right of ANGLE (Altium Y is up).
+    let angles: Vec<f64> =
+        doc.dimensions.iter().map(|d| d.get("ANGLE").unwrap().trim().parse().unwrap()).collect();
+    assert_eq!(angles[0], 180.0, "line above the points");
+    assert_eq!(angles[1], 0.0, "line below the points");
+    for (d, prim) in doc.dimensions.iter().zip(["0", "0", "0", "1", "1"]) {
+        for i in 0..2 {
+            assert_eq!(d.get(&format!("REFERENCE{i}OBJECTSTRING")), Some("Track"));
+            assert_eq!(d.get(&format!("REFERENCE{i}PRIM")), Some(prim));
+        }
+        assert_eq!(d.get("DIMENSIONLAYER"), Some("TOPOVERLAY"));
+    }
+
+    // Reading the file back gives the same drawing. The importer re-bases coordinates, so
+    // points are compared relative to the first measured track's start.
+    let file = TempFile::new("dims.PcbDoc");
+    std::fs::write(file.path(), &bytes).unwrap();
+    let (back, _) = AltiumImporter.import(file.path(), &ImportOptions::default()).unwrap();
+    let origin = |b: &Board| {
+        b.graphics
+            .iter()
+            .find_map(|g| match g.geom {
+                GraphicGeom::Simple(Shape::Segment { a, b }) if a.y == b.y => Some(if a.x < b.x { a } else { b }),
+                _ => None,
+            })
+            .unwrap()
+    };
+    // Measured points and dimension-line ends, as ticad draws them.
+    let drawn = |d: &Dimension, o: Point| {
+        let [p, q] = d.last;
+        let (p2, q2) = match d.kind {
+            DimKind::Horizontal => (Point::new(p.x, p.y + d.height), Point::new(q.x, p.y + d.height)),
+            DimKind::Vertical => (Point::new(p.x + d.height, p.y), Point::new(p.x + d.height, q.y)),
+            _ => {
+                let (dx, dy) = ((q.x - p.x) as f64, (q.y - p.y) as f64);
+                let len = dx.hypot(dy);
+                let h = d.height as f64;
+                let off = Point::new((-dy / len * h).round() as i64, (dx / len * h).round() as i64);
+                (p + off, q + off)
+            }
+        };
+        [p, q, p2, q2].map(|v| (v.x - o.x, v.y - o.y))
+    };
+    let (o_in, o_back) = (origin(&b), origin(&back));
+    assert_eq!(back.dimensions.len(), 5);
+    for (want, got) in b.dimensions.iter().zip(back.dimensions.iter()) {
+        assert_eq!(got.layer, want.layer, "{}", want.uuid);
+        for (w, g) in drawn(want, o_in).into_iter().zip(drawn(got, o_back)) {
+            assert!(
+                (w.0 - g.0).abs() <= 2 && (w.1 - g.1).abs() <= 2,
+                "{}: {w:?} vs {g:?} ({:?} -> {:?})",
+                want.uuid,
+                want.kind,
+                got.kind
+            );
+        }
+    }
+    // Points that are not level keep their projection kind.
+    let kinds: Vec<_> = back.dimensions.iter().skip(3).map(|d| d.kind).collect();
+    assert_eq!(kinds, [DimKind::Horizontal, DimKind::Vertical]);
 }

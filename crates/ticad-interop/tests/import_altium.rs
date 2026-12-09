@@ -33,8 +33,11 @@ fn check_count(map: &BTreeMap<String, String>, key: &str) -> usize {
 }
 
 fn with_temp_copy<T>(src: &Path, f: impl FnOnce(&Path) -> T) -> T {
+    // Tests run in parallel and may copy the same file, so each copy gets its own name.
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = std::env::temp_dir().join(format!(
-        "ticad_altium_test_{}_{}",
+        "ticad_altium_test_{}_{n}_{}",
         std::process::id(),
         src.file_name().unwrap().to_string_lossy()
     ));
@@ -661,6 +664,21 @@ fn altium_import_reads_what_altium_loads() {
         });
         assert_eq!(bin.custom_rules, asc.custom_rules, "{board} custom rules, binary vs ASCII");
         assert_eq!(bin.rules, asc.rules, "{board} board rules, binary vs ASCII");
+        // ASCII dimensions are `Embedded` records holding the measured points; binary ones
+        // come from Dimensions6. Both must give the same dimensions (the files order them
+        // differently).
+        let dims = |b: &ticad_model::board::Board| {
+            let mut v: Vec<_> = b
+                .dimensions
+                .iter()
+                .map(|d| (format!("{:?}", d.kind), d.layer.0, d.last.map(|p| (p.x, p.y)), d.height))
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(dims(&bin), dims(&asc), "{board} dimensions, binary vs ASCII");
+        let check = load_check_json(&dir, "altium-check-ascii.json");
+        assert_eq!(asc.dimensions.len(), check_count(&check, "count.dimensions"), "{board} dimensions");
     }
 
     // issue13750's "Master" component class lists only BOM1, which is not on the board.

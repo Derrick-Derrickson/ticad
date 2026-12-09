@@ -228,6 +228,13 @@ pub fn decode_pcbdoc_ascii(data: &[u8]) -> Result<AltiumBoardDoc, AltiumError> {
                 kind: PropertyRecordKind::ParamItem,
                 properties: props,
             }),
+            // Altium saves dimensions in ASCII as `Embedded` records (Dimensions6 in binary).
+            "Embedded" if get_prop(&props, "DIMENSIONKIND").is_some() => {
+                doc.dimensions.push(AltiumPropertyRecord {
+                    kind: PropertyRecordKind::Dimension,
+                    properties: props,
+                })
+            }
             "Embedded" => doc.other_property_records.push(AltiumPropertyRecord {
                 kind: PropertyRecordKind::Embedded,
                 properties: props,

@@ -552,7 +552,7 @@ fn build_layers_and_stack(
         push_layer(&t.common.layer);
     }
     for d in &doc.dimensions {
-        if let Some(l) = d.get("LAYER") {
+        if let Some(l) = d.get("DIMENSIONLAYER").or_else(|| d.get("LAYER")) {
             push_layer(l);
         }
     }
@@ -2133,7 +2133,12 @@ fn import_dimension(
     uuids: &mut UuidGen,
     source: Option<&str>,
 ) {
-    let layer_str = dim.get("LAYER").unwrap_or("MECHANICAL1");
+    // An ASCII dimension (an `Embedded` record) has LAYER=MULTILAYER first; DIMENSIONLAYER
+    // is the layer it is drawn on.
+    let layer_str = dim
+        .get("DIMENSIONLAYER")
+        .or_else(|| dim.get("LAYER"))
+        .unwrap_or("MECHANICAL1");
     let Some(layer) = resolve_layer(layer_map, layer_str) else {
         report.drop_object(
             format!("dimension:{idx}"),
@@ -2142,6 +2147,64 @@ fn import_dimension(
         );
         return;
     };
+    let coord = |k: &str| dim.get(k).and_then(|s| parse_ascii_coord_to_nm(s).ok());
+    // A linear dimension (DIMENSIONKIND=1) measures between its two reference points along
+    // ANGLE; (X1, Y1) is the first reference point moved onto the dimension line.
+    if dim.get("DIMENSIONKIND").map(str::trim) == Some("1")
+        && let (Some(r0x), Some(r0y), Some(r1x), Some(r1y), Some(lx), Some(ly)) = (
+            coord("REFERENCE0POINTX"),
+            coord("REFERENCE0POINTY"),
+            coord("REFERENCE1POINTX"),
+            coord("REFERENCE1POINTY"),
+            coord("X1"),
+            coord("Y1"),
+        )
+    {
+        let (p, q, line) = (to_board_pt(r0x, r0y), to_board_pt(r1x, r1y), to_board_pt(lx, ly));
+        let angle = dim
+            .get("ANGLE")
+            .and_then(|s| s.trim().parse::<f64>().ok())
+            .unwrap_or(0.0)
+            .rem_euclid(180.0);
+        let (dx, dy) = ((q.x - p.x) as f64, (q.y - p.y) as f64);
+        let len = dx.hypot(dy);
+        // Measured along the line through the points (in any direction), or along an axis.
+        let along_points = len > 0.0 && {
+            let dir = (-dy).atan2(dx).to_degrees().rem_euclid(180.0);
+            (dir - angle).abs() < 1e-3 || (dir - angle).abs() > 180.0 - 1e-3
+        };
+        let (kind, height) = if along_points {
+            let h = ((line.x - p.x) as f64 * -dy + (line.y - p.y) as f64 * dx) / len;
+            (DimKind::Aligned, h.round() as Nm)
+        } else if angle.abs() < 1e-3 || (angle - 180.0).abs() < 1e-3 {
+            (DimKind::Horizontal, line.y - p.y)
+        } else if (angle - 90.0).abs() < 1e-3 {
+            (DimKind::Vertical, line.x - p.x)
+        } else {
+            report.approx_object(
+                format!("dimension:{idx}"),
+                loc(source, &format!("dimension/{idx}")),
+                format!("linear dimension at {angle} degrees imported as aligned"),
+            );
+            let h = if len > 0.0 {
+                ((line.x - p.x) as f64 * -dy + (line.y - p.y) as f64 * dx) / len
+            } else {
+                0.0
+            };
+            (DimKind::Aligned, h.round() as Nm)
+        };
+        board.dimensions.push(Dimension {
+            uuid: uuids.next(),
+            kind,
+            layer,
+            height,
+            last: [p, q],
+            ..Default::default()
+        });
+        report.imported_objects += 1;
+        return;
+    }
+
     let x1 = dim
         .get("X1")
         .or_else(|| dim.get("LX1"))
