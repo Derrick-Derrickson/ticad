@@ -81,7 +81,7 @@ pub struct ShellState {
     pub snapshot: Option<Arc<Snapshot>>,
     pub board_path: Option<PathBuf>,
     changes_rx: Option<Receiver<Arc<ChangeSet>>>,
-    pending_replies: Vec<Receiver<Reply>>,
+    pending_replies: Vec<(String, Receiver<Reply>)>,
     pub log: Vec<String>,
     pub(crate) remote: Vec<Remote>,
     pub(crate) scene_cache: Option<(u64, Arc<ticad_model::Board>, Arc<GpuScene>)>,
@@ -113,6 +113,10 @@ pub struct ShellState {
     pub selection_count: usize,
     tool_back_installed: bool,
     pending_tool_back: Arc<AtomicBool>,
+    pub(crate) disk_diverged: bool,
+    pending_save_params: Option<Params>,
+    pub(crate) external_change_msg_id: Option<u64>,
+    wake: Arc<dyn Fn() + Send + Sync>,
     recovery_state_dir: Option<PathBuf>,
     track_active_board: bool,
     watch_on_open: bool,
@@ -149,6 +153,7 @@ impl ShellState {
         let has_board = snapshot.is_some() || board_path.is_some();
         let mut remote = Vec::new();
         let mut log = Vec::new();
+        let mut status = crate::status::StatusBarState::new();
         if let Some(port) = &live.serve {
             remote.push(Remote::serve(port, handle.clone(), wake.clone()));
             log.push(crate::tr!(
@@ -165,7 +170,8 @@ impl ShellState {
                 port = port
             ));
         } else if live.watch && has_board {
-            remote.push(Remote::watch());
+            remote.push(Remote::watch(board_path.clone(), wake.clone()));
+            status.live_indicator = board_path.as_deref().map(crate::live::watch_indicator_text);
         }
         let theme_handle = handle
             .dispatcher()
@@ -215,7 +221,6 @@ impl ShellState {
         if let Some(sel) = selection_handle {
             editor.attach_selection(sel);
         }
-        let mut status = crate::status::StatusBarState::new();
         status.journal_bytes = journal_size;
         status.rule_mode = editor.rule_mode();
         status.grid = snapshot.as_ref().and_then(|s| s.board.grids.active_grid()).map(|g| g.spacing_x);
@@ -256,6 +261,10 @@ impl ShellState {
             selection_count: 0,
             tool_back_installed: false,
             pending_tool_back: Arc::new(AtomicBool::new(false)),
+            disk_diverged: false,
+            pending_save_params: None,
+            external_change_msg_id: None,
+            wake,
             recovery_state_dir,
             track_active_board: false,
             watch_on_open: false,
@@ -292,6 +301,45 @@ impl ShellState {
     /// Drain message bar interaction events emitted since the last call.
     pub fn drain_message_events(&mut self) -> Vec<crate::status::MessageBarEvent> {
         std::mem::take(&mut self.message_events)
+    }
+
+    fn handle_message_events(&mut self, events: Vec<crate::status::MessageBarEvent>) {
+        for event in events {
+            match &event {
+                crate::status::MessageBarEvent::Action { id, action_id } => {
+                    match action_id.as_str() {
+                        crate::live::ACTION_FILE_CHANGE_RELOAD => {
+                            self.messages.dismiss(*id);
+                            self.external_change_msg_id = None;
+                            self.send_command_inner("file.revert", Params::new(), true);
+                        }
+                        crate::live::ACTION_FILE_CHANGE_KEEP => {
+                            self.messages.dismiss(*id);
+                            self.external_change_msg_id = None;
+                            self.disk_diverged = true;
+                        }
+                        crate::live::ACTION_SAVE_OVERWRITE_CONFIRM => {
+                            self.messages.dismiss(*id);
+                            self.disk_diverged = false;
+                            let params = self.pending_save_params.take().unwrap_or_default();
+                            self.send_command_inner("board.save", params, false);
+                        }
+                        crate::live::ACTION_SAVE_OVERWRITE_CANCEL => {
+                            self.messages.dismiss(*id);
+                            self.pending_save_params = None;
+                        }
+                        _ => {}
+                    }
+                }
+                crate::status::MessageBarEvent::Dismissed { id } => {
+                    if self.external_change_msg_id == Some(*id) {
+                        self.external_change_msg_id = None;
+                        self.disk_diverged = true;
+                    }
+                }
+            }
+            self.message_events.push(event);
+        }
     }
 
     fn handle_status_events(&mut self, events: Vec<crate::status::StatusBarEvent>) {
@@ -530,10 +578,122 @@ impl ShellState {
         self.tool_back_installed = want;
     }
 
+    fn board_file_name(&self) -> String {
+        self.board_path
+            .as_deref()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                self.board_path
+                    .as_deref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default()
+            })
+    }
+
+    fn board_diverged_on_disk(&self) -> bool {
+        let Some(path) = self.board_path.as_deref() else {
+            return false;
+        };
+        let Some(expected) = self.handle.query(|e| e.last_saved_hash()).flatten() else {
+            return false;
+        };
+        let Ok(bytes) = std::fs::read(path) else {
+            return false;
+        };
+        ticad_project::board_hash(&bytes) != expected
+    }
+
+    fn handle_command_reply(&mut self, cmd: &str, reply: &Reply) {
+        match cmd {
+            "file.revert" => {
+                if reply.is_error {
+                    let file_name = self.board_file_name();
+                    let msg = crate::status::Message::warning(crate::tr!(
+                        "live-reload-failed",
+                        context: "Message bar warning when reloading the externally modified board file fails",
+                        file = file_name,
+                        error = reply.text.clone()
+                    ))
+                    .with_key(crate::live::EXTERNAL_FILE_CHANGE_KEY)
+                    .with_action(
+                        crate::live::ACTION_FILE_CHANGE_RELOAD,
+                        crate::tr!(
+                            "live-action-reload",
+                            context: "Action button on external file change message bar to reload from disk"
+                        ),
+                    )
+                    .with_action(
+                        crate::live::ACTION_FILE_CHANGE_KEEP,
+                        crate::tr!(
+                            "live-action-keep",
+                            context: "Action button on external file change message bar to keep local in-memory edits"
+                        ),
+                    );
+                    self.external_change_msg_id = Some(self.notify(msg));
+                } else {
+                    self.disk_diverged = false;
+                    self.pending_save_params = None;
+                    self.external_change_msg_id = None;
+                    self.messages.dismiss_key(crate::live::SAVE_OVERWRITE_WARNING_KEY);
+                    self.messages.dismiss_key(crate::live::EXTERNAL_FILE_CHANGE_KEY);
+                }
+            }
+            "board.open" | "board.save" if !reply.is_error => {
+                self.disk_diverged = false;
+                self.pending_save_params = None;
+                self.external_change_msg_id = None;
+                self.messages.dismiss_key(crate::live::SAVE_OVERWRITE_WARNING_KEY);
+                self.messages.dismiss_key(crate::live::EXTERNAL_FILE_CHANGE_KEY);
+            }
+            _ => {}
+        }
+    }
+
     /// Send a registry command to the commit thread without blocking the UI thread.
     /// Read-only view commands are answered synchronously on the UI thread so they never
     /// enter the commit queue and take effect in the same frame (ARCH_UI_005).
     pub fn send_command(&mut self, id: &str, params: Params) {
+        self.send_command_inner(id, params, true);
+    }
+
+    fn send_command_inner(&mut self, id: &str, params: Params, check_overwrite: bool) {
+        if id == "board.save" && check_overwrite {
+            let target = params.str("path").filter(|s| !s.is_empty());
+            let same_file = match (target, self.board_path.as_deref()) {
+                (None, _) => true,
+                (Some(p), Some(cur)) => std::path::Path::new(p) == cur,
+                (Some(_), None) => false,
+            };
+            if same_file && (self.disk_diverged || self.board_diverged_on_disk()) {
+                self.disk_diverged = true;
+                self.pending_save_params = Some(params);
+                let file_name = self.board_file_name();
+                let msg = crate::status::Message::warning(crate::tr!(
+                    "live-save-overwrite-warning",
+                    context: "Message bar warning when saving after keeping local edits over an external disk change",
+                    file = file_name
+                ))
+                .with_key(crate::live::SAVE_OVERWRITE_WARNING_KEY)
+                .with_action(
+                    crate::live::ACTION_SAVE_OVERWRITE_CONFIRM,
+                    crate::tr!(
+                        "live-action-overwrite",
+                        context: "Action button to confirm overwriting the externally modified file"
+                    ),
+                )
+                .with_action(
+                    crate::live::ACTION_SAVE_OVERWRITE_CANCEL,
+                    crate::tr!(
+                        "live-action-cancel",
+                        context: "Action button to cancel overwriting the externally modified file"
+                    ),
+                );
+                self.notify(msg);
+                return;
+            }
+        }
         if self.is_ui_thread_view_command(id) {
             let reply = self.handle.invoke_read(id, params);
             if !reply.text.is_empty() {
@@ -543,7 +703,7 @@ impl ShellState {
             return;
         }
         let rx = self.handle.invoke(id, params);
-        self.pending_replies.push(rx);
+        self.pending_replies.push((id.to_owned(), rx));
     }
 
     /// Poll for commit-thread snapshot updates, command replies, and remote updates.
@@ -569,7 +729,12 @@ impl ShellState {
                             .iter()
                             .any(|r| matches!(r, crate::live::Remote::Watch { .. }))
                     {
-                        self.remote.push(crate::live::Remote::watch());
+                        self.remote.push(crate::live::Remote::watch(
+                            self.board_path.clone(),
+                            self.wake.clone(),
+                        ));
+                        self.status.live_indicator =
+                            self.board_path.as_deref().map(crate::live::watch_indicator_text);
                     }
                     changed = true;
                 }
@@ -596,15 +761,16 @@ impl ShellState {
         }
 
         let mut remaining = Vec::with_capacity(self.pending_replies.len());
-        for rx in self.pending_replies.drain(..) {
+        for (cmd, rx) in std::mem::take(&mut self.pending_replies) {
             match rx.try_recv() {
                 Ok(reply) => {
                     if !reply.text.is_empty() {
-                        self.log.push(reply.text);
+                        self.log.push(reply.text.clone());
                     }
+                    self.handle_command_reply(&cmd, &reply);
                     changed = true;
                 }
-                Err(std::sync::mpsc::TryRecvError::Empty) => remaining.push(rx),
+                Err(std::sync::mpsc::TryRecvError::Empty) => remaining.push((cmd, rx)),
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => changed = true,
             }
         }
@@ -1070,7 +1236,7 @@ impl Shell {
                     for ev in &events {
                         crate::recovery::handle_message_event(&mut self.state, ev);
                     }
-                    self.state.message_events.extend(events);
+                    self.state.handle_message_events(events);
                 }
                 self.regions.dock_area = Some(ui.available_rect_before_wrap());
                 let mut behavior = DockBehavior {

@@ -1,13 +1,34 @@
 //! Watching layout happen: the GUI can host `ticad serve`, follow a separate one, or reload its
 //! board file when it changes on disk.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 use ticad_dsl::serve::{self, ServeState};
 use ticad_engine::handle::EngineHandle;
 use ticad_engine::Reply;
+use ticad_project::{board_watch_targets, FileChanged, FileWatcher, WatchedKind};
+
+pub(crate) const EXTERNAL_FILE_CHANGE_KEY: &str = "external-file-change";
+pub(crate) const ACTION_FILE_CHANGE_RELOAD: &str = "file_change_reload";
+pub(crate) const ACTION_FILE_CHANGE_KEEP: &str = "file_change_keep";
+pub(crate) const SAVE_OVERWRITE_WARNING_KEY: &str = "save-overwrite-warning";
+pub(crate) const ACTION_SAVE_OVERWRITE_CONFIRM: &str = "save_overwrite_confirm";
+pub(crate) const ACTION_SAVE_OVERWRITE_CANCEL: &str = "save_overwrite_cancel";
+
+pub(crate) fn watch_indicator_text(path: &Path) -> String {
+    let file = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(str::to_owned)
+        .unwrap_or_else(|| path.display().to_string());
+    crate::tr!(
+        "status-live-watching",
+        context: "Permanent status bar indicator when watching the open board file for external changes",
+        file = file
+    )
+}
 
 /// How the GUI follows other sessions.
 #[derive(Clone, Debug, Default)]
@@ -34,11 +55,9 @@ pub(crate) enum Remote {
     Serve { rx: Receiver<String> },
     Attach { port: String, rx: Receiver<Result<PathBuf, String>>, pending: Option<Receiver<Reply>> },
     Watch {
-        mtime: Option<SystemTime>,
-        rules_mtime: Option<SystemTime>,
-        next: Instant,
-        warned: bool,
-        pending: Option<(SystemTime, PathBuf, Receiver<Reply>)>,
+        watcher: FileWatcher,
+        rx: Receiver<FileChanged>,
+        watched_board: Option<PathBuf>,
     },
 }
 
@@ -82,21 +101,18 @@ impl Remote {
         Remote::Attach { port: port.to_owned(), rx, pending: None }
     }
 
-    pub(crate) fn watch() -> Remote {
+    pub(crate) fn watch(board_path: Option<PathBuf>, wake: Arc<dyn Fn() + Send + Sync>) -> Remote {
+        let targets = board_watch_targets(board_path.as_deref());
+        let (watcher, rx) = FileWatcher::start(targets, wake);
         Remote::Watch {
-            mtime: None,
-            rules_mtime: None,
-            next: Instant::now(),
-            warned: false,
-            pending: None,
+            watcher,
+            rx,
+            watched_board: board_path,
         }
     }
 
     pub(crate) fn next_poll(&self) -> Option<Instant> {
-        match self {
-            Remote::Watch { next, pending: None, .. } => Some(*next),
-            _ => None,
-        }
+        None
     }
 }
 
@@ -227,97 +243,77 @@ pub(crate) fn pump_remote(state: &mut crate::app::ShellState) -> bool {
                     changed = true;
                 }
             }
-            Remote::Watch { mtime, rules_mtime, next, warned, pending } => {
-                if let Some((m, path, reply_rx)) = pending {
-                    match reply_rx.try_recv() {
-                        Ok(reply) => {
-                            if reply.is_error {
-                                // Probably caught mid-write: keep old mtime so the next poll retries.
-                                live_note(
-                                    state,
-                                    crate::tr!(
-                                        "live-reload-failed",
-                                        context: "Warning when reloading modified board file fails",
-                                        path = path.display().to_string(),
-                                        error = reply.text
-                                    ),
-                                );
-                            } else {
-                                *mtime = Some(*m);
-                                live_note(
-                                    state,
-                                    crate::tr!(
-                                        "live-reloading",
-                                        context: "Status when reloading board file changed on disk",
-                                        path = path.display().to_string()
-                                    ),
-                                );
-                            }
-                            changed = true;
-                            *pending = None;
-                            *next = Instant::now() + Duration::from_millis(500);
-                        }
-                        Err(TryRecvError::Empty) => continue,
-                        Err(TryRecvError::Disconnected) => {
-                            *pending = None;
-                            *next = Instant::now() + Duration::from_millis(500);
-                        }
+            Remote::Watch { watcher, rx, watched_board } => {
+                if state.board_path != *watched_board {
+                    watcher.set_board_path(state.board_path.as_deref());
+                    *watched_board = state.board_path.clone();
+                    state.status.live_indicator = watched_board.as_deref().map(watch_indicator_text);
+                    changed = true;
+                }
+                let mut latest_board: Option<FileChanged> = None;
+                let mut rules_changed = false;
+                while let Ok(ev) = rx.try_recv() {
+                    match ev.kind {
+                        WatchedKind::Board => latest_board = Some(ev),
+                        WatchedKind::Rules => rules_changed = true,
+                        WatchedKind::Library => {}
                     }
                 }
-                if Instant::now() < *next {
-                    continue;
-                }
-                *next = Instant::now() + Duration::from_millis(500);
-                let Some(path) = state.board_path.clone() else { continue };
-                // Project rules (netclasses) are re-read whenever they change, edits or not.
-                let rm = std::fs::metadata(path.with_extension("kicad_pro")).and_then(|m| m.modified()).ok();
-                let dm = std::fs::metadata(path.with_extension("kicad_dru")).and_then(|m| m.modified()).ok();
-                let rmax = rm.max(dm);
-                if rules_mtime.is_none() {
-                    *rules_mtime = rmax;
-                } else if rmax != *rules_mtime {
-                    *rules_mtime = rmax;
+                if rules_changed {
                     state.send_command("rules.reload", ticad_engine::command::Params::default());
                     changed = true;
                 }
-                let Ok(m) = std::fs::metadata(&path).and_then(|m| m.modified()) else { continue };
-                if mtime.is_none() {
-                    *mtime = Some(m);
-                    continue;
-                }
-                if *mtime == Some(m) {
-                    continue;
-                }
-                let disk = std::fs::read_to_string(&path).ok();
-                let Some((edited, ours)) = state.handle.query(move |e| {
-                    let edited = e.session.as_ref().is_some_and(|s| s.unsaved());
-                    let ours = disk.as_deref().is_some_and(|d| {
-                        e.session.as_ref().is_some_and(|s| d == s.to_kicad_string())
-                    });
-                    (edited, ours)
-                }) else {
-                    continue;
-                };
-                if ours {
-                    *mtime = Some(m);
-                } else if edited {
-                    if !*warned {
-                        live_note(
-                            state,
-                            crate::tr!(
-                                "live-unsaved-skip",
-                                context: "Warning when external file change is skipped due to unsaved local edits",
-                                path = path.display().to_string()
-                            ),
-                        );
-                        *warned = true;
-                        changed = true;
+                if let Some(ev) = latest_board
+                    && let Some(disk_hash) = std::fs::read(&ev.path)
+                        .ok()
+                        .map(|b| ticad_project::board_hash(&b))
+                        .or(ev.hash)
+                    && let Some((edited, is_own_save)) = state.handle.query(move |e| {
+                        let edited = e.session.as_ref().is_some_and(|s| s.unsaved());
+                        let is_own_save = e.last_saved_hash() == Some(disk_hash)
+                            || e.session.as_ref().is_some_and(|s| {
+                                ticad_project::board_hash(s.to_kicad_string().as_bytes()) == disk_hash
+                            });
+                        (edited, is_own_save)
+                    })
+                    && !is_own_save
+                {
+                    let file_name = ev
+                        .path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| ev.path.display().to_string());
+                    let msg = if edited {
+                        crate::status::Message::warning(crate::tr!(
+                            "live-file-changed-unsaved",
+                            context: "Message bar warning when the open board file changes on disk with unsaved local edits",
+                            file = file_name
+                        ))
+                    } else {
+                        crate::status::Message::info(crate::tr!(
+                            "live-file-changed",
+                            context: "Message bar prompt when the open board file changes on disk",
+                            file = file_name
+                        ))
                     }
-                } else {
-                    *warned = false;
-                    let params = ticad_engine::command::Params::new().text("path", &path.to_string_lossy());
-                    let rx = state.handle.invoke("board.open", params);
-                    *pending = Some((m, path, rx));
+                    .with_key(EXTERNAL_FILE_CHANGE_KEY)
+                    .with_action(
+                        ACTION_FILE_CHANGE_RELOAD,
+                        crate::tr!(
+                            "live-action-reload",
+                            context: "Action button on external file change message bar to reload from disk"
+                        ),
+                    )
+                    .with_action(
+                        ACTION_FILE_CHANGE_KEEP,
+                        crate::tr!(
+                            "live-action-keep",
+                            context: "Action button on external file change message bar to keep local in-memory edits"
+                        ),
+                    );
+                    state.disk_diverged = true;
+                    state.external_change_msg_id = Some(state.notify(msg));
                     changed = true;
                 }
             }
@@ -340,19 +336,16 @@ mod tests {
         dir
     }
 
-    fn force_watch_poll(state: &mut ShellState) {
-        for r in &mut state.remote {
-            if let Remote::Watch { next, .. } = r {
-                *next = Instant::now() - Duration::from_secs(1);
+    fn wait_pump_until(state: &mut ShellState, mut pred: impl FnMut(&ShellState) -> bool) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            state.poll_changes();
+            if pred(state) {
+                return true;
             }
+            std::thread::sleep(Duration::from_millis(30));
         }
-    }
-
-    fn watch_mtime(state: &ShellState) -> Option<SystemTime> {
-        state.remote.iter().find_map(|r| match r {
-            Remote::Watch { mtime, .. } => *mtime,
-            _ => None,
-        })
+        false
     }
 
     #[test]
@@ -376,7 +369,7 @@ mod tests {
     }
 
     #[test]
-    fn watch_guards_unsaved_edits_own_save_and_retries_mid_write() {
+    fn watch_offers_reload_guards_unsaved_edits_and_ignores_own_save() {
         let dir = temp_board_dir("watch");
         let pcb = dir.join("board.kicad_pcb");
         let pro = dir.join("board.kicad_pro");
@@ -388,102 +381,52 @@ mod tests {
         let handle = EngineHandle::spawn(engine);
 
         let mut state = ShellState::new(handle, Live { watch: true, ..Default::default() });
-        // Initial poll records mtime.
-        force_watch_poll(&mut state);
-        pump_remote(&mut state);
-        let initial_mtime = watch_mtime(&state).expect("initial mtime recorded");
+        assert!(
+            state.status.live_indicator.as_deref().is_some_and(|s| s.contains("board.kicad_pcb")),
+            "watch indicator missing: {:?}",
+            state.status.live_indicator
+        );
 
-        // 1. Rules file change sends "rules.reload" (not "board.reload_rules").
-        std::thread::sleep(Duration::from_millis(20));
+        // 1. Rules file change sends "rules.reload".
+        std::thread::sleep(Duration::from_millis(30));
         std::fs::write(&pro, "{\"net_settings\": {}}").unwrap();
-        force_watch_poll(&mut state);
-        assert!(pump_remote(&mut state));
-        std::thread::sleep(Duration::from_millis(50));
-        state.poll_changes();
+        assert!(
+            wait_pump_until(&mut state, |s| !s.log.is_empty()),
+            "expected rules.reload reply in log"
+        );
         assert!(
             !state.log.iter().any(|l| l.contains("unknown command")),
             "rules reload must use registered id: {:?}",
             state.log
         );
 
-        // 2. Unsaved in-memory edit blocks external reload and warns once.
+        // 2. Unsaved in-memory edit + external change offers reload with discard warning.
         let r = ticad_dsl::exec_line(&mut &state.handle, "outline 0,0 10,10").unwrap();
         assert!(!r.reply.is_error, "outline failed: {}", r.reply.text);
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(30));
         let disk_text = std::fs::read_to_string(&pcb).unwrap();
         std::fs::write(&pcb, format!("{disk_text}\n")).unwrap();
-        force_watch_poll(&mut state);
-        pump_remote(&mut state);
-        assert_eq!(watch_mtime(&state), Some(initial_mtime), "mtime must not advance when skipped");
-        assert!(state.log.iter().any(|l| l.contains("unsaved edits")));
-        let warn_count = state.log.iter().filter(|l| l.contains("unsaved edits")).count();
-        force_watch_poll(&mut state);
-        pump_remote(&mut state);
-        assert_eq!(
-            state.log.iter().filter(|l| l.contains("unsaved edits")).count(),
-            warn_count,
-            "unsaved edits warning must only appear once"
+        assert!(
+            wait_pump_until(&mut state, |s| !s.messages.is_empty()),
+            "expected reload offer message bar"
         );
+        assert_eq!(state.messages.len(), 1);
+        assert!(state.messages.messages()[0].text.to_lowercase().contains("unsaved"));
+        state.messages.clear();
 
-        // 3. Own save (file matches to_kicad_string) updates mtime without reloading.
+        // 3. Own save does not trigger offer.
         let r = state.handle.invoke_wait("board.save", ticad_engine::command::Params::default());
         assert!(!r.is_error, "save failed: {}", r.text);
-        std::thread::sleep(Duration::from_millis(20));
-        // Touch the file with identical content to bump mtime after save.
-        let saved_text = std::fs::read_to_string(&pcb).unwrap();
-        std::fs::write(&pcb, &saved_text).unwrap();
-        let saved_mtime = std::fs::metadata(&pcb).unwrap().modified().unwrap();
-        force_watch_poll(&mut state);
-        pump_remote(&mut state);
-        assert_eq!(watch_mtime(&state), Some(saved_mtime));
-        assert!(!state.log.iter().any(|l| l.contains("reloading ")));
-
-        // 4. Mid-write / invalid file fails board.open and does NOT advance mtime, so next valid write reloads.
-        std::thread::sleep(Duration::from_millis(20));
-        std::fs::write(&pcb, "(kicad_pcb").unwrap();
-        force_watch_poll(&mut state);
-        pump_remote(&mut state);
-        for _ in 0..20 {
-            std::thread::sleep(Duration::from_millis(10));
-            pump_remote(&mut state);
-            if state.log.iter().any(|l| l.contains("failed (retrying)")) {
-                break;
-            }
-        }
-        assert!(state.log.iter().any(|l| l.contains("failed (retrying)")), "log: {:?}", state.log);
-        assert_eq!(watch_mtime(&state), Some(saved_mtime), "failed open must not advance mtime");
-
-        std::thread::sleep(Duration::from_millis(20));
-        std::fs::write(&pcb, format!("{saved_text}\n")).unwrap();
-        let final_mtime = std::fs::metadata(&pcb).unwrap().modified().unwrap();
-        force_watch_poll(&mut state);
-        pump_remote(&mut state);
-        for _ in 0..20 {
-            std::thread::sleep(Duration::from_millis(10));
-            pump_remote(&mut state);
-            if watch_mtime(&state) == Some(final_mtime) {
-                break;
-            }
-        }
-        assert_eq!(watch_mtime(&state), Some(final_mtime));
-        assert!(state.log.iter().any(|l| l.contains("reloading ")));
+        std::thread::sleep(Duration::from_millis(400));
+        state.poll_changes();
+        assert!(state.messages.is_empty(), "own save must not trigger offer: {:?}", state.messages.messages());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn watch_next_poll_is_none_while_open_pending() {
-        let (_tx, rx) = channel::<Reply>();
-        let r = Remote::Watch {
-            mtime: None,
-            rules_mtime: None,
-            next: Instant::now() - Duration::from_secs(1),
-            warned: false,
-            pending: Some((SystemTime::now(), PathBuf::from("board.kicad_pcb"), rx)),
-        };
-        assert!(r.next_poll().is_none(), "pending reload must not schedule a past-due poll");
-
-        let r_idle = Remote::watch();
-        assert!(r_idle.next_poll().is_some(), "idle watcher must schedule next poll");
+    fn watch_next_poll_is_none_because_service_thread_wakes_ui() {
+        let r_idle = Remote::watch(None, Arc::new(|| {}));
+        assert!(r_idle.next_poll().is_none(), "service-thread watcher must not poll on UI thread");
     }
 }
