@@ -293,3 +293,8 @@ versions-diff-item-via = Via ({ $net })
 versions-diff-item-zone = Zone ({ $net })
 versions-diff-item-graphic = Graphic ({ $kind })
 versions-diff-item-text = Text ({ $text })
+
+## Overview panel (T2.081)
+
+panel-overview-title = Overview
+overview-no-board = No board open.

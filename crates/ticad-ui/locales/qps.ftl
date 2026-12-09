@@ -295,3 +295,8 @@ versions-diff-item-via = [Ṽīȧ ({ $net }) ·····]
 versions-diff-item-zone = [Ẑǿƞḗ ({ $net }) ······]
 versions-diff-item-graphic = [Ɠřȧƥħīƈ ({ $kind }) ·········]
 versions-diff-item-text = [Ŧḗẋŧ ({ $text }) ·······]
+
+## Overview panel (T2.081)
+
+panel-overview-title = [Ǿṽḗřṽīḗẇ ····]
+overview-no-board = [Ƞǿ ƀǿȧřƌ ǿƥḗƞ. ·······]

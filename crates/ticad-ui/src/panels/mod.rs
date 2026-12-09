@@ -9,6 +9,7 @@ pub mod eco_review;
 use crate::app::ShellState;
 
 pub mod history_versions;
+pub mod overview;
 
 /// A dockable panel that later tasks register without editing `app.rs` or `workspace.rs` (ARCH_UI_002).
 pub trait Panel {
