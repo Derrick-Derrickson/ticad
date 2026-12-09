@@ -32,8 +32,8 @@
 
 ## Finding fields
 
-- `id` (string, required): non-empty identifier for the finding.
-- `severity` (string, required): `"error"`, `"warning"`, or `"info"` (`"ignore"` is also accepted on import).
+- `id` (string, required): non-empty, unique identifier for the finding within the file.
+- `severity` (string, required): `"error"`, `"warning"`, or `"info"` (`"ignore"` is also accepted on import). Note: `"info"` currently maps to `ticad`'s internal `Ignore` severity, so imported `"info"` findings may be styled or filtered as ignored markers.
 - `title` (string, required): short non-empty summary shown as the marker title.
 - `description` (string, optional): detailed explanation of the finding.
 - `layer` (string, optional): board layer name (for example `"F.Cu"`, `"B.Cu"`, `"Edge.Cuts"`).
@@ -43,4 +43,4 @@
 
 ## Validation
 
-- Hostile or malformed inputs (invalid JSON, unsupported `version`, empty `id`/`title`/`source`, unknown `severity` or `layer`, missing both `position` and `outline`, empty `outline`, non-finite or out-of-range coordinates beyond ±1,000,000 mm) are rejected with a descriptive error and leave existing markers unchanged.
+- Hostile or malformed inputs (invalid JSON, unsupported `version`, empty or duplicate `id`, empty `title`/`source`, unknown `severity` or `layer`, missing both `position` and `outline`, empty `outline`, non-finite or out-of-range coordinates beyond ±1,000,000 mm) are rejected with a descriptive error and leave existing markers unchanged.

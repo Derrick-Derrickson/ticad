@@ -283,30 +283,6 @@ struct NetFinal {
     ratsnest: Vec<RatsnestEdge>,
 }
 
-fn item_kind_rank(item: ItemRef) -> u8 {
-    match item {
-        ItemRef::Pad { .. } => 0,
-        ItemRef::Via(_) => 1,
-        ItemRef::Track(_) => 2,
-        ItemRef::ZoneFill { .. } => 3,
-        ItemRef::Graphic(_) => 4,
-        ItemRef::FpGraphic { .. } => 5,
-        ItemRef::Text(_) => 6,
-        ItemRef::Barcode(_) => 7,
-        ItemRef::FpBarcode { .. } => 8,
-    }
-}
-
-/// Orders each cluster's anchors and the clusters themselves by geometry so MST tie-breaking does
-/// not depend on `CopperIndex` / `Board` item ordering.
-fn canonical_clusters(owned: &mut Vec<Vec<(Point, ItemRef)>>) {
-    owned.retain(|c| !c.is_empty());
-    for c in owned.iter_mut() {
-        c.sort_by_key(|&(p, item)| (p.x, p.y, item_kind_rank(item)));
-    }
-    owned.sort_by(|a, b| a.iter().map(|&(p, _)| (p.x, p.y)).cmp(b.iter().map(|&(p, _)| (p.x, p.y))));
-}
-
 /// One net's labels, dangling items and ratsnest, after the net ties (`tie` maps a touched
 /// cluster root to its final root; `class_padded` holds the final roots whose class has a pad).
 #[allow(clippy::too_many_arguments)] // private helper joining per-net cluster state
@@ -373,9 +349,7 @@ fn net_final(b: &Board, idx: &CopperIndex, net: NetId, members: &[u32], j: &NetJ
         }
         clusters.into_values().collect()
     };
-    let mut owned = owned;
-    canonical_clusters(&mut owned);
-    let cl: Vec<&Vec<(Point, ItemRef)>> = owned.iter().collect();
+    let cl: Vec<&Vec<(Point, ItemRef)>> = owned.iter().filter(|v| !v.is_empty()).collect();
     let mut ratsnest = mst_edges(net, &cl);
     // A stable sort by length within the net equals the (net, length) sort over all nets.
     if ratsnest.len() >= PAR_NET_MIN {
@@ -442,9 +416,7 @@ fn net_final_in(b: &Board, idx: &CopperIndex, net: NetId, members: &[u32], join:
         }
         (labels, dangling, groups)
     })?;
-    let mut owned = owned;
-    canonical_clusters(&mut owned);
-    let cl: Vec<&Vec<(Point, ItemRef)>> = owned.iter().collect();
+    let cl: Vec<&Vec<(Point, ItemRef)>> = owned.iter().filter(|v| !v.is_empty()).collect();
     let mut ratsnest = mst_edges_in(net, &cl, ctx)?;
     one_task(ctx, move || {
         ratsnest.sort_by(|a, b| a.length.total_cmp(&b.length));

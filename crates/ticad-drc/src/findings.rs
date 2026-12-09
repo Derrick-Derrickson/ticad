@@ -1,6 +1,6 @@
 //! Vendor-neutral JSON format for external DFM findings import and export (T2.528, ARCH_DRC_008).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -187,10 +187,14 @@ impl FindingsReport {
             ));
         }
         let mut out = Vec::with_capacity(self.findings.len());
+        let mut seen_ids = HashSet::with_capacity(self.findings.len());
         for (idx, f) in self.findings.iter().enumerate() {
             let id = f.id.trim();
             if id.is_empty() {
                 return Err(format!("finding #{idx} has an empty 'id'"));
+            }
+            if !seen_ids.insert(id) {
+                return Err(format!("duplicate finding id '{id}'"));
             }
             let title = f.title.trim();
             if title.is_empty() {

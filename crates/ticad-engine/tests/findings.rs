@@ -254,6 +254,10 @@ fn malformed_file_rejected_with_reason() {
             "bad_layer",
             r#"{"version": 1, "findings": [{"id": "1", "severity": "error", "title": "T", "layer": "NoSuchLayer", "position": {"x_mm": 1.0, "y_mm": 2.0}, "source": "s"}]}"#,
         ),
+        (
+            "duplicate_id",
+            r#"{"version": 1, "findings": [{"id": "DUP", "severity": "error", "title": "T1", "position": {"x_mm": 1.0, "y_mm": 2.0}, "source": "s"}, {"id": "DUP", "severity": "warning", "title": "T2", "position": {"x_mm": 3.0, "y_mm": 4.0}, "source": "s"}]}"#,
+        ),
     ];
 
     for (name, body) in cases {
