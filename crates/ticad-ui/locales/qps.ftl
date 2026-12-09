@@ -30,14 +30,8 @@ live-attach-updated = { $count ->
    *[other] [[ȧŧŧȧċħḗƌ :{ $port }] ƀǿȧřƌ ŭƥƌȧŧḗƌ ({ $count } ŭƞřǿŭŧḗƌ ƞḗŧş) ··············]
 }
 
-# Warning when reloading modified board file fails
-live-reload-failed = [řḗŀǿȧƌ ǿƒ { $path } ƒȧīŀḗƌ (řḗŧřẏīƞɠ): { $error } ·············]
-
-# Status when reloading board file changed on disk
-live-reloading = [řḗŀǿȧƌīƞɠ { $path } (ċħȧƞɠḗƌ ǿƞ ƌīşķ) ·············]
-
-# Warning when external file change is skipped due to unsaved local edits
-live-unsaved-skip = [{ $path } ċħȧƞɠḗƌ ǿƞ ƌīşķ; ƞǿŧ řḗŀǿȧƌḗƌ ƀḗċȧŭşḗ ẏǿŭ ħȧṽḗ ŭƞşȧṽḗƌ ḗƌīŧş ħḗřḗ (şȧṽḗ ŧħḗḿ, ǿř řḗǿƥḗƞ ŧħḗ ƀǿȧřƌ, ŧǿ ƒǿŀŀǿẇ ŧħḗ ƒīŀḗ ȧɠȧīƞ) ············································]
+# Warning when reloading the externally modified board file fails
+live-reload-failed = [Řḗŀǿȧƌ ǿƒ { $file } ƒȧīŀḗƌ: { $error } ·············]
 
 # Message bar prompt when the open board file changes on disk (clean)
 live-file-changed = [{ $file } ċħȧƞɠḗƌ ǿƞ ƌīşķ. ········]

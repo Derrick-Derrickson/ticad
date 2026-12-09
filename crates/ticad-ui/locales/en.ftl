@@ -30,14 +30,8 @@ live-attach-updated = { $count ->
    *[other] [attached :{ $port }] board updated ({ $count } unrouted nets)
 }
 
-# Warning when reloading modified board file fails
-live-reload-failed = reload of { $path } failed (retrying): { $error }
-
-# Status when reloading board file changed on disk
-live-reloading = reloading { $path } (changed on disk)
-
-# Warning when external file change is skipped due to unsaved local edits
-live-unsaved-skip = { $path } changed on disk; not reloaded because you have unsaved edits here (save them, or reopen the board, to follow the file again)
+# Message bar warning when reloading the externally modified board file fails
+live-reload-failed = Reload of { $file } failed: { $error }
 
 # Message bar prompt when the open board file changes on disk (clean)
 live-file-changed = { $file } changed on disk.

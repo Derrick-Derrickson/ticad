@@ -280,3 +280,76 @@ fn keep_my_version_then_save_warns_before_overwriting() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn failed_reload_shows_warning_and_keeps_overwrite_guard() {
+    let dir = temp_board_dir("failed-reload");
+    let pcb = create_saved_board(&dir, "broken.kicad_pcb");
+
+    let mut shell = HeadlessShell::new_with_live(
+        Some(pcb.clone()),
+        [1280, 720],
+        Live {
+            watch: true,
+            ..Default::default()
+        },
+    )
+    .expect("headless shell starts");
+    shell.render_initial();
+    let mut t_ms = 100u64;
+
+    // External writer leaves an unparseable file on disk.
+    std::fs::write(&pcb, "(not_a_valid_kicad_pcb").unwrap();
+
+    wait_for_text(&mut shell, "Reload", Duration::from_secs(3), &mut t_ms);
+    let reload_rect = shell.find_text_rect("Reload").expect("Reload button rect");
+    click_at(&mut shell, reload_rect.center(), &mut t_ms);
+
+    let err_texts = wait_for_text(&mut shell, "failed", Duration::from_secs(3), &mut t_ms);
+    assert!(err_texts.contains("broken.kicad_pcb"), "file name missing: {err_texts}");
+    assert!(err_texts.contains("Reload"), "Reload retry button missing: {err_texts}");
+
+    // Next save must still warn before overwriting the externally changed file.
+    shell.shell.state.send_command("board.save", Params::default());
+    let warn_texts = wait_for_text(&mut shell, "Overwrite", Duration::from_secs(2), &mut t_ms);
+    assert!(warn_texts.contains("Overwrite"), "Overwrite warning missing after failed reload: {warn_texts}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn dismissing_file_change_bar_still_guards_save() {
+    let dir = temp_board_dir("dismiss-guard");
+    let pcb = create_saved_board(&dir, "dismiss.kicad_pcb");
+
+    let mut shell = HeadlessShell::new_with_live(
+        Some(pcb.clone()),
+        [1280, 720],
+        Live {
+            watch: true,
+            ..Default::default()
+        },
+    )
+    .expect("headless shell starts");
+    shell.render_initial();
+    let mut t_ms = 100u64;
+
+    let orig_text = std::fs::read_to_string(&pcb).unwrap();
+    let external_text = orig_text.replacen("(kicad_pcb", "(kicad_pcb\n  (title_block (title \"EXTERNAL_DISMISS\"))", 1);
+    std::fs::write(&pcb, &external_text).unwrap();
+
+    wait_for_text(&mut shell, "Dismiss", Duration::from_secs(3), &mut t_ms);
+    let dismiss_rect = shell.find_text_rect("Dismiss").expect("Dismiss button rect");
+    click_at(&mut shell, dismiss_rect.center(), &mut t_ms);
+    pump_for(&mut shell, Duration::from_millis(150), &mut t_ms);
+    assert!(
+        shell.shell.state.messages.is_empty(),
+        "Dismiss should close the bar"
+    );
+
+    shell.shell.state.send_command("board.save", Params::default());
+    let warn_texts = wait_for_text(&mut shell, "Overwrite", Duration::from_secs(2), &mut t_ms);
+    assert!(warn_texts.contains("Overwrite"), "Overwrite warning missing after dismiss: {warn_texts}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

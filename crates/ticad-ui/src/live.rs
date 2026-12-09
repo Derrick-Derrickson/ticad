@@ -264,7 +264,10 @@ pub(crate) fn pump_remote(state: &mut crate::app::ShellState) -> bool {
                     changed = true;
                 }
                 if let Some(ev) = latest_board
-                    && let Some(disk_hash) = ev.hash
+                    && let Some(disk_hash) = std::fs::read(&ev.path)
+                        .ok()
+                        .map(|b| ticad_project::board_hash(&b))
+                        .or(ev.hash)
                     && let Some((edited, is_own_save)) = state.handle.query(move |e| {
                         let edited = e.session.as_ref().is_some_and(|s| s.unsaved());
                         let is_own_save = e.last_saved_hash() == Some(disk_hash)
@@ -309,7 +312,8 @@ pub(crate) fn pump_remote(state: &mut crate::app::ShellState) -> bool {
                             context: "Action button on external file change message bar to keep local in-memory edits"
                         ),
                     );
-                    state.notify(msg);
+                    state.disk_diverged = true;
+                    state.external_change_msg_id = Some(state.notify(msg));
                     changed = true;
                 }
             }
@@ -386,10 +390,10 @@ mod tests {
         // 1. Rules file change sends "rules.reload".
         std::thread::sleep(Duration::from_millis(30));
         std::fs::write(&pro, "{\"net_settings\": {}}").unwrap();
-        std::thread::sleep(Duration::from_millis(400));
-        state.poll_changes();
-        std::thread::sleep(Duration::from_millis(50));
-        state.poll_changes();
+        assert!(
+            wait_pump_until(&mut state, |s| !s.log.is_empty()),
+            "expected rules.reload reply in log"
+        );
         assert!(
             !state.log.iter().any(|l| l.contains("unknown command")),
             "rules reload must use registered id: {:?}",

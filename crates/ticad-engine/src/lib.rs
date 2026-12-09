@@ -665,17 +665,17 @@ impl Engine {
         Ok(if notes.is_empty() { info } else { format!("{}\n{info}", notes.join("\n")) })
     }
 
+    /// SHA-256 hash of the board bytes last written by [`Engine::save`] (or reverted to).
+    pub fn last_saved_hash(&self) -> Option<[u8; 32]> {
+        self.last_saved_hash
+    }
+
     /// Save the open board to `path` (or its current path when `None`) and record a timestamped
     /// `Save` entry in the local history store beside the saved file (REQ_UI_182).
     ///
     /// If recording the history entry fails after the board file was written, the save still
     /// succeeds and a `WARNING:` line is appended to the returned status message rather than
     /// failing the save.
-    /// SHA-256 hash of the board bytes last written by [`Engine::save`] (or reverted to).
-    pub fn last_saved_hash(&self) -> Option<[u8; 32]> {
-        self.last_saved_hash
-    }
-
     pub fn save(&mut self, path: Option<&Path>) -> R<String> {
         let old_path = self.board_path();
         if let Some(pipe) = self.s()?.pipeline()
