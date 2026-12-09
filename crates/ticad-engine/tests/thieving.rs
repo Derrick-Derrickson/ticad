@@ -294,18 +294,27 @@ fn req_rte_147_dots_squares_and_lines_generated_within_boundary_and_clearance() 
             drc3.iter().map(|v| (&v.kind, &v.rule)).collect::<Vec<_>>()
         );
 
-        // 3) Remove the routed tracks via Op::RemoveTrack (emitted by delete_at / rip_net).
-        let remove_ops: Vec<Op> = b3
+        // 3) Rip up net CLK via Op::RemoveTrack / Op::RemoveVia (as rip_net does). Loop removal
+        // may have replaced the old F.Cu CLK track with the routed one, so removing only the
+        // routed tracks would leave the vias dangling; rip the whole net instead.
+        assert!(
+            b3.tracks.iter().any(|t| t.layer == LayerId::F_CU
+                && b3.net_name(t.net) == "CLK"
+                && !existing_clk_tracks.contains(&t.uuid)),
+            "routed CLK tracks must exist"
+        );
+        let mut remove_ops: Vec<Op> = b3
             .tracks
             .iter()
-            .filter(|t| {
-                t.layer == LayerId::F_CU
-                    && b3.net_name(t.net) == "CLK"
-                    && !existing_clk_tracks.contains(&t.uuid)
-            })
+            .filter(|t| b3.net_name(t.net) == "CLK")
             .map(|t| Op::RemoveTrack { uuid: t.uuid.clone() })
             .collect();
-        assert!(!remove_ops.is_empty(), "routed CLK tracks must exist");
+        remove_ops.extend(
+            b3.vias
+                .iter()
+                .filter(|v| b3.net_name(v.net) == "CLK")
+                .map(|v| Op::RemoveVia { uuid: v.uuid.clone() }),
+        );
         let members_before_remove = gen3.members.clone();
         e.apply(remove_ops).unwrap();
         let b4 = e.board().unwrap();
