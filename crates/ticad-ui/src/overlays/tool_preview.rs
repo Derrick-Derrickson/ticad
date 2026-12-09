@@ -84,6 +84,20 @@ impl OverlayProvider for ToolPreviewProvider {
                         StrokePattern::Solid,
                     );
                 }
+                ToolPrimitive::DashedRect { a, b, color } => {
+                    let rc = to_render_color(color);
+                    out.rect(
+                        (to_mm(a.x), to_mm(a.y)),
+                        (to_mm(b.x), to_mm(b.y)),
+                        Some(rc),
+                        None,
+                        1.5,
+                        StrokePattern::Dashed {
+                            dash_px: 6.0,
+                            gap_px: 4.0,
+                        },
+                    );
+                }
                 ToolPrimitive::Circle {
                     center,
                     radius,

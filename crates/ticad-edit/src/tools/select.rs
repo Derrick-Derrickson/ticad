@@ -4,7 +4,7 @@
 //! left-to-right, touching right-to-left) or drag-to-move according to user
 //! preferences, and Escape cancellation of in-progress drags.
 
-use crate::appearance::{Appearance, AppearanceHandle, ObjectClass, ZoneDisplayMode};
+use crate::appearance::AppearanceHandle;
 use crate::pick::{pick, Candidate, Filter};
 use crate::prefs::{PrefType, PrefValue, PrefsHandle, Schema as PrefSchema, SettingDef};
 use crate::select_filter::{filter_allows_uuid, SelectFilterHandle};
@@ -13,14 +13,19 @@ use crate::tool::{
     Input, Modifiers, MouseButton, Overlay, OverlayColor, OverlayPrimitive, Tool, ToolCommand,
     ToolStep,
 };
+use crate::tools::select_rect::{
+    apply_click_op, apply_selection_op, rect_preview, rect_select_uuids,
+    register_select_rect_prefs, snapshot_item_count, RectMode, SelectModifiers, SelectionOp,
+    DEFAULT_OFF_THREAD_THRESHOLD,
+};
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
-use ticad_core::lock::is_locked;
+use std::thread::JoinHandle;
 use ticad_core::Snapshot;
 use ticad_engine::command::{Params, Value};
-use ticad_engine::pipeline::index::KEY as INDEX_STAGE_KEY;
-use ticad_geom::{ItemIndex, ItemKind as ExtraKind, ItemRef};
-use ticad_model::{Board, Footprint, LayerId, Nm, PadKind, Point, Rect};
+use ticad_model::{Board, Footprint, Nm, Point, Rect};
 
 /// Preference path controlling whether a left-drag draws a selection rectangle or moves the
 /// object under the cursor (REQ_UI_125).
@@ -31,7 +36,6 @@ pub const PREF_DRAG_UNSELECTED: &str = "select.drag_unselected";
 
 const DEFAULT_PICK_RADIUS_NM: Nm = 500_000;
 const DEFAULT_DRAG_THRESHOLD_NM: Nm = 100_000;
-const RECT_SELECT_COLOR: OverlayColor = OverlayColor::rgba(80, 170, 255, 220);
 const MOVE_PREVIEW_COLOR: OverlayColor = OverlayColor::rgba(255, 200, 80, 220);
 
 /// What a left-drag in the Select tool does (REQ_UI_125).
@@ -85,6 +89,7 @@ pub fn register_select_prefs(schema: &mut PrefSchema) {
             PrefValue::Bool(false),
         ));
     }
+    register_select_rect_prefs(schema);
 }
 
 #[derive(Clone, Debug)]
@@ -115,6 +120,18 @@ enum SelectOp {
     },
 }
 
+struct RectQueryResult {
+    query_gen: u64,
+    start_sel_rev: u64,
+    op: crate::tools::select_rect::SelectionOp,
+    uuids: Vec<String>,
+}
+
+struct PendingRectQuery {
+    handle: JoinHandle<()>,
+    rx: Mutex<mpsc::Receiver<RectQueryResult>>,
+}
+
 /// Default headless selection tool (`"select"`).
 pub struct SelectTool {
     selection: Arc<Mutex<Selection>>,
@@ -123,7 +140,11 @@ pub struct SelectTool {
     select_filter: SelectFilterHandle,
     pick_radius: Nm,
     drag_threshold: Nm,
+    off_thread_threshold: usize,
     op: Option<SelectOp>,
+    query_generation: Arc<AtomicU64>,
+    pending_query: Option<PendingRectQuery>,
+    wake: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl Default for SelectTool {
@@ -163,8 +184,48 @@ impl SelectTool {
             select_filter,
             pick_radius: DEFAULT_PICK_RADIUS_NM,
             drag_threshold: DEFAULT_DRAG_THRESHOLD_NM,
+            off_thread_threshold: DEFAULT_OFF_THREAD_THRESHOLD,
             op: None,
+            query_generation: Arc::new(AtomicU64::new(0)),
+            pending_query: None,
+            wake: None,
         }
+    }
+
+    pub fn with_off_thread_threshold(mut self, threshold: usize) -> Self {
+        self.off_thread_threshold = threshold;
+        self
+    }
+
+    pub fn with_wake(mut self, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
+        self.wake = Some(wake);
+        self
+    }
+
+    /// Wait for any off-thread rectangle selection query to finish and apply its result on the
+    /// calling thread. Returns `true` if a pending query was joined.
+    pub fn wait_pending(&mut self) -> bool {
+        if let Some(pending) = self.pending_query.take() {
+            let _ = pending.handle.join();
+            if let Ok(result) = pending.rx.lock().unwrap().try_recv() {
+                let _ = self.apply_rect_query_result(result);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    fn apply_rect_query_result(&self, result: RectQueryResult) -> bool {
+        if result.query_gen != self.query_generation.load(Ordering::Acquire) {
+            return false;
+        }
+        let mut sel = self.selection.lock().unwrap();
+        if sel.revision() != result.start_sel_rev {
+            return false;
+        }
+        apply_selection_op(&mut sel, result.uuids, result.op);
+        sel.revision() != result.start_sel_rev
     }
 
     pub fn with_filter(mut self, filter: Filter) -> Self {
@@ -296,10 +357,16 @@ impl SelectTool {
             if !filter_allows_uuid(board, &filter, &hit_fp.uuid) {
                 return None;
             }
-            if modifiers.shift {
-                sel.add(hit_fp.uuid.clone());
-            } else {
-                sel.replace([hit_fp.uuid.clone()]);
+            match SelectModifiers::from_prefs(&self.prefs).resolve(modifiers) {
+                SelectionOp::Replace => {
+                    sel.replace([hit_fp.uuid.clone()]);
+                }
+                SelectionOp::Add => {
+                    sel.add(hit_fp.uuid.clone());
+                }
+                SelectionOp::Remove | SelectionOp::Toggle => {
+                    return None;
+                }
             }
         }
 
@@ -339,12 +406,39 @@ impl SelectTool {
             }
             SelectOp::RectSelect { start, modifiers: down_mods, .. } => {
                 let effective_mods = if modifiers.any() { modifiers } else { down_mods };
-                let enclosing = point.x >= start.x;
+                let mode = RectMode::from_drag(start, point);
                 let rect = Rect::from_points(start, point);
                 let app = self.appearance.get();
                 let filter = self.select_filter.get();
-                let uuids = rect_select_uuids(&rect, enclosing, &filter, &app, snapshot);
-                self.apply_rect_selection(uuids, effective_mods);
+                let op = SelectModifiers::from_prefs(&self.prefs).resolve(effective_mods);
+                let query_gen = self.query_generation.fetch_add(1, Ordering::AcqRel) + 1;
+                self.pending_query = None;
+                if snapshot_item_count(snapshot) >= self.off_thread_threshold {
+                    let start_sel_rev = self.selection.lock().unwrap().revision();
+                    let (tx, rx) = mpsc::channel();
+                    let wake = self.wake.clone();
+                    let snap = snapshot.clone();
+                    let handle = std::thread::spawn(move || {
+                        let uuids = rect_select_uuids(&rect, mode, &filter, &app, &snap);
+                        let _ = tx.send(RectQueryResult {
+                            query_gen,
+                            start_sel_rev,
+                            op,
+                            uuids,
+                        });
+                        if let Some(w) = wake {
+                            w();
+                        }
+                    });
+                    self.pending_query = Some(PendingRectQuery {
+                        handle,
+                        rx: Mutex::new(rx),
+                    });
+                } else {
+                    let uuids = rect_select_uuids(&rect, mode, &filter, &app, snapshot);
+                    let mut sel = self.selection.lock().unwrap();
+                    apply_selection_op(&mut sel, uuids, op);
+                }
                 ToolStep::cont()
             }
             SelectOp::MoveDrag { start, targets, .. } => {
@@ -362,38 +456,12 @@ impl SelectTool {
         }
     }
 
-    fn apply_click(&self, cand: Option<&Candidate>, modifiers: Modifiers) {
+    fn apply_click(&mut self, cand: Option<&Candidate>, modifiers: Modifiers) {
+        self.pending_query = None;
+        self.query_generation.fetch_add(1, Ordering::AcqRel);
+        let op = SelectModifiers::from_prefs(&self.prefs).resolve(modifiers);
         let mut sel = self.selection.lock().unwrap();
-        match cand {
-            Some(c) if modifiers.ctrl => {
-                sel.toggle(c.uuid.clone());
-            }
-            Some(c) if modifiers.shift => {
-                sel.add(c.uuid.clone());
-            }
-            Some(c) => {
-                sel.replace([c.uuid.clone()]);
-            }
-            None if !modifiers.shift && !modifiers.ctrl => {
-                sel.clear();
-            }
-            None => {}
-        }
-    }
-
-    fn apply_rect_selection(&self, uuids: Vec<String>, modifiers: Modifiers) {
-        let mut sel = self.selection.lock().unwrap();
-        if modifiers.ctrl {
-            for id in uuids {
-                sel.toggle(id);
-            }
-        } else if modifiers.shift {
-            for id in uuids {
-                sel.add(id);
-            }
-        } else {
-            sel.replace(uuids);
-        }
+        apply_click_op(&mut sel, cand.map(|c| c.uuid.as_str()), op);
     }
 }
 
@@ -423,12 +491,7 @@ impl Tool for SelectTool {
         let mut ov = Overlay::new();
         match &self.op {
             Some(SelectOp::RectSelect { start, current, .. }) => {
-                ov.push(OverlayPrimitive::Rect {
-                    a: *start,
-                    b: *current,
-                    filled: false,
-                    color: RECT_SELECT_COLOR,
-                });
+                return rect_preview(*start, *current);
             }
             Some(SelectOp::MoveDrag { start, current, .. }) => {
                 ov.push(OverlayPrimitive::Line {
@@ -457,6 +520,32 @@ impl Tool for SelectTool {
             Some(SelectOp::RectSelect { .. } | SelectOp::MoveDrag { .. })
         )
     }
+
+    fn poll(&mut self) -> bool {
+        let Some(pending) = self.pending_query.take() else {
+            return false;
+        };
+        let recv = pending.rx.lock().unwrap().try_recv();
+        match recv {
+            Ok(result) => {
+                let _ = pending.handle.join();
+                self.apply_rect_query_result(result)
+            }
+            Err(mpsc::TryRecvError::Empty) => {
+                self.pending_query = Some(pending);
+                false
+            }
+            Err(mpsc::TryRecvError::Disconnected) => false,
+        }
+    }
+
+    fn has_pending_work(&self) -> bool {
+        self.pending_query.is_some()
+    }
+
+    fn set_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
+        self.wake = Some(wake);
+    }
 }
 
 fn resolve_footprint_for_uuid<'a>(uuid: &str, board: &'a Board) -> Option<&'a Footprint> {
@@ -479,161 +568,4 @@ fn build_move_commands(targets: &[MoveTarget], dx: Nm, dy: Nm) -> Vec<ToolComman
             )
         })
         .collect()
-}
-
-fn rect_matches(outer: &Rect, inner: &Rect, enclosing: bool) -> bool {
-    if enclosing {
-        inner.min.x >= outer.min.x
-            && inner.min.y >= outer.min.y
-            && inner.max.x <= outer.max.x
-            && inner.max.y <= outer.max.y
-    } else {
-        outer.intersects(inner)
-    }
-}
-
-fn rect_select_uuids(
-    rect: &Rect,
-    enclosing: bool,
-    filter: &Filter,
-    appearance: &Appearance,
-    snapshot: &Snapshot,
-) -> Vec<String> {
-    let board = &snapshot.board;
-    let idx = snapshot
-        .stage(INDEX_STAGE_KEY)
-        .and_then(|v| v.clone().downcast::<ItemIndex>().ok())
-        .unwrap_or_else(|| Arc::new(ItemIndex::build(board)));
-    let copper_count = idx.copper_count();
-    let areas = board.areas();
-    let mut out = BTreeSet::new();
-
-    for layer in appearance.visible_layers() {
-        if !filter.matches_layer(layer) {
-            continue;
-        }
-        for item_idx in idx.query(layer, rect) {
-            let (uuid, bbox, visible) = if (item_idx as usize) < copper_count {
-                let citem = &idx.copper().items[item_idx as usize];
-                match citem.item {
-                    ItemRef::Track(i) => {
-                        let Some(t) = board.tracks.nth(i as usize) else { continue };
-                        let vis = filter.tracks && appearance.is_class_visible(ObjectClass::Track);
-                        (t.uuid.clone(), citem.bbox, vis)
-                    }
-                    ItemRef::Via(i) => {
-                        let Some(v) = board.vias.nth(i as usize) else { continue };
-                        let vis = filter.vias && appearance.is_class_visible(ObjectClass::Via);
-                        (v.uuid.clone(), citem.bbox, vis)
-                    }
-                    ItemRef::Pad { fp, pad } => {
-                        let Some(f) = board.footprints.nth(fp as usize) else { continue };
-                        let Some(p) = f.pads.get(pad as usize) else { continue };
-                        let cls = match p.kind {
-                            PadKind::ThruHole | PadKind::NpThruHole => ObjectClass::PadThru,
-                            PadKind::Smd | PadKind::Connect | PadKind::Aperture => {
-                                if p.layers.contains(LayerId::B_CU) && !p.layers.contains(LayerId::F_CU) {
-                                    ObjectClass::PadBack
-                                } else {
-                                    ObjectClass::PadFront
-                                }
-                            }
-                        };
-                        let vis = filter.pads && appearance.is_class_visible(cls);
-                        (p.uuid.clone(), citem.bbox, vis)
-                    }
-                    ItemRef::ZoneFill { zone, .. } => {
-                        let Some(z) = board.zones.nth(zone as usize) else { continue };
-                        let vis = filter.zones
-                            && appearance.is_class_visible(ObjectClass::Zone)
-                            && appearance.zone_display() != ZoneDisplayMode::Hidden;
-                        (z.uuid.clone(), citem.bbox, vis)
-                    }
-                    ItemRef::Graphic(i) => {
-                        let Some(g) = board.graphics.nth(i as usize) else { continue };
-                        let vis = filter.graphics && appearance.is_class_visible(ObjectClass::Graphic);
-                        (g.uuid.clone(), citem.bbox, vis)
-                    }
-                    ItemRef::Text(i) => {
-                        let Some(t) = board.texts.nth(i as usize) else { continue };
-                        let vis = filter.text && appearance.is_class_visible(ObjectClass::Text);
-                        (t.uuid.clone(), citem.bbox, vis)
-                    }
-                    ItemRef::Barcode(i) => {
-                        let Some(b) = board.barcodes.nth(i as usize) else { continue };
-                        let vis = filter.other
-                            && filter.barcodes
-                            && appearance.is_class_visible(ObjectClass::Graphic);
-                        (b.uuid.clone(), citem.bbox, vis)
-                    }
-                    ItemRef::FpGraphic { fp, .. } | ItemRef::FpBarcode { fp, .. } | ItemRef::Footprint(fp) => {
-                        let Some(f) = board.footprints.nth(fp as usize) else { continue };
-                        let cls = if f.layer == LayerId::B_CU {
-                            ObjectClass::FootprintBack
-                        } else {
-                            ObjectClass::FootprintFront
-                        };
-                        let vis = filter.footprints && appearance.is_class_visible(cls);
-                        (f.uuid.clone(), citem.bbox, vis)
-                    }
-                }
-            } else {
-                let extra = &idx.extra()[item_idx as usize - copper_count];
-                match extra.kind {
-                    ExtraKind::BoardGraphic(i) => {
-                        let Some(g) = board.graphics.nth(i as usize) else { continue };
-                        let vis = filter.graphics && appearance.is_class_visible(ObjectClass::Graphic);
-                        (g.uuid.clone(), extra.bbox, vis)
-                    }
-                    ExtraKind::Text(i) => {
-                        let Some(t) = board.texts.nth(i as usize) else { continue };
-                        let vis = filter.text && appearance.is_class_visible(ObjectClass::Text);
-                        (t.uuid.clone(), extra.bbox, vis)
-                    }
-                    ExtraKind::Area(i) => {
-                        let Some(a) = areas.get(i as usize) else { continue };
-                        let vis = filter.rule_areas && appearance.is_class_visible(ObjectClass::Zone);
-                        (a.uuid.clone(), extra.bbox, vis)
-                    }
-                    ExtraKind::FpGraphic { fp, .. } => {
-                        let Some(f) = board.footprints.nth(fp as usize) else { continue };
-                        let cls = if f.layer == LayerId::B_CU {
-                            ObjectClass::FootprintBack
-                        } else {
-                            ObjectClass::FootprintFront
-                        };
-                        let vis = filter.footprints && appearance.is_class_visible(cls);
-                        (f.uuid.clone(), extra.bbox, vis)
-                    }
-                }
-            };
-            if !visible || !filter.matches_locked(is_locked(board, &uuid)) {
-                continue;
-            }
-            if rect_matches(rect, &bbox, enclosing) {
-                out.insert(uuid);
-            }
-        }
-    }
-
-    if filter.dimensions && appearance.is_class_visible(ObjectClass::Text) {
-        for dim in &board.dimensions {
-            if !appearance.is_layer_visible(dim.layer)
-                || !filter.matches_layer(dim.layer)
-                || !filter.matches_locked(is_locked(board, &dim.uuid))
-            {
-                continue;
-            }
-            let layout = dim.layout(board);
-            let mut bb = Rect::EMPTY;
-            for (a, b) in &layout.lines {
-                bb = bb.union(&Rect::from_points(*a, *b));
-            }
-            if !bb.is_empty() && rect_matches(rect, &bb, enclosing) {
-                out.insert(dim.uuid.clone());
-            }
-        }
-    }
-
-    out.into_iter().collect()
 }

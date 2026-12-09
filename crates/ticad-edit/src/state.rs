@@ -115,6 +115,7 @@ impl EditorState {
 
     /// Dispatch an abstract input event to the active tool.
     pub fn on_input(&mut self, input: &Input, snapshot: &Snapshot) -> ToolStep {
+        let _ = self.poll();
         if self.macro_rec.is_recording() {
             match input {
                 Input::Point(point) => self.macro_rec.record_point(*point),
@@ -126,14 +127,44 @@ impl EditorState {
                 _ => {}
             }
         }
-        let prev_sel_rev = if self.macro_rec.is_recording() {
+        let prev_sel_rev = self.macro_selection_revision();
+        let step = self.tools.on_input(input, snapshot);
+        self.record_selection_if_changed(prev_sel_rev);
+        self.record_commands(&step);
+        step
+    }
+
+    /// Poll active tools for completed background work (e.g. off-thread rectangle selection),
+    /// recording any resulting selection change into the active macro.
+    /// Returns `true` if tool state or selection changed and a repaint is needed.
+    pub fn poll(&mut self) -> bool {
+        let prev_sel_rev = self.macro_selection_revision();
+        let changed = self.tools.poll();
+        self.record_selection_if_changed(prev_sel_rev);
+        changed
+    }
+
+    /// Whether any tool in the stack currently has background work in flight.
+    pub fn has_pending_work(&self) -> bool {
+        self.tools.has_pending_work()
+    }
+
+    /// Attach a wakeup callback invoked when background tool work completes.
+    pub fn attach_wake(&mut self, wake: std::sync::Arc<dyn Fn() + Send + Sync>) {
+        self.tools.set_wake(wake);
+    }
+
+    fn macro_selection_revision(&self) -> Option<u64> {
+        if self.macro_rec.is_recording() {
             self.shared_selection
                 .as_ref()
                 .map(|s| s.with(|sel| sel.revision()))
         } else {
             None
-        };
-        let step = self.tools.on_input(input, snapshot);
+        }
+    }
+
+    fn record_selection_if_changed(&mut self, prev_sel_rev: Option<u64>) {
         if let (Some(sel), Some(prev)) = (&self.shared_selection, prev_sel_rev)
             && self.macro_rec.is_recording()
         {
@@ -149,8 +180,6 @@ impl EditorState {
                 self.macro_rec.record_line(&line);
             }
         }
-        self.record_commands(&step);
-        step
     }
 
     /// Cancel the active tool's current operation (or pop it if idle).

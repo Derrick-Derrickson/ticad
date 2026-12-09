@@ -265,6 +265,7 @@ impl ShellState {
             editor.attach_ratsnest(rn);
         }
         editor.set_sheet_visible(view_handle.as_ref().is_some_and(ViewHandle::sheet));
+        editor.attach_wake(wake.clone());
         status.journal_bytes = journal_size;
         status.rule_mode = editor.rule_mode();
         let last_units = units_handle
@@ -1043,6 +1044,9 @@ impl ShellState {
         }
         if self.pending_tool_back.swap(false, Ordering::AcqRel) {
             let _ = self.editor.step_back();
+            changed = true;
+        }
+        if self.editor.poll() {
             changed = true;
         }
         self.sync_tool_back_handler();

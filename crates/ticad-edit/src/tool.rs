@@ -2,6 +2,7 @@
 //! `Schema` for tool options, and `ToolStack` for active-tool management (ARCH_UI_006).
 
 use crate::params::ParamSpec;
+use std::sync::Arc;
 use ticad_core::Snapshot;
 use ticad_engine::command::{Params, Value};
 use ticad_model::units::{Nm, Point};
@@ -86,6 +87,7 @@ pub enum OverlayPrimitive {
     Line { a: Point, b: Point, width_nm: Nm, color: OverlayColor },
     Polyline { points: Vec<Point>, closed: bool, width_nm: Nm, color: OverlayColor },
     Rect { a: Point, b: Point, filled: bool, color: OverlayColor },
+    DashedRect { a: Point, b: Point, color: OverlayColor },
     Circle { center: Point, radius: Nm, filled: bool, color: OverlayColor },
     Arc { start: Point, mid: Point, end: Point, width_nm: Nm, color: OverlayColor },
     Marker { at: Point, label: Option<String>, color: OverlayColor },
@@ -259,6 +261,20 @@ pub trait Tool: Send + Sync {
     fn operation_in_progress(&self) -> bool {
         false
     }
+
+    /// Poll for completed background work (e.g. off-thread selection queries) on the UI thread.
+    /// Returns `true` if state changed and a repaint is needed.
+    fn poll(&mut self) -> bool {
+        false
+    }
+
+    /// Whether the tool currently has background work in flight.
+    fn has_pending_work(&self) -> bool {
+        false
+    }
+
+    /// Install a wakeup callback invoked when background work completes.
+    fn set_wake(&mut self, _wake: Arc<dyn Fn() + Send + Sync>) {}
 }
 
 /// Stack of active tools with an optional default (base) tool such as selection.
@@ -266,6 +282,7 @@ pub trait Tool: Send + Sync {
 pub struct ToolStack {
     default: Option<Box<dyn Tool>>,
     stack: Vec<Box<dyn Tool>>,
+    wake: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl ToolStack {
@@ -275,11 +292,14 @@ impl ToolStack {
 
     /// Create a stack with a default base tool returned to whenever no other tool is active.
     pub fn with_default(default: Box<dyn Tool>) -> Self {
-        Self { default: Some(default), stack: Vec::new() }
+        Self { default: Some(default), stack: Vec::new(), wake: None }
     }
 
     /// Push a sub-tool onto the stack and activate it.
     pub fn push(&mut self, mut tool: Box<dyn Tool>, snapshot: &Snapshot) -> ToolStep {
+        if let Some(wake) = &self.wake {
+            tool.set_wake(Arc::clone(wake));
+        }
         let step = tool.activate(snapshot);
         self.stack.push(tool);
         self.apply_outcome(step.outcome, snapshot);
@@ -403,6 +423,39 @@ impl ToolStack {
     /// Current preview geometry from the active tool.
     pub fn preview(&self) -> Overlay {
         self.active().map_or_default(Tool::preview)
+    }
+
+    /// Install a wakeup callback on the default tool, active stack tools, and future pushed tools.
+    pub fn set_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
+        if let Some(default) = &mut self.default {
+            default.set_wake(Arc::clone(&wake));
+        }
+        for tool in &mut self.stack {
+            tool.set_wake(Arc::clone(&wake));
+        }
+        self.wake = Some(wake);
+    }
+
+    /// Poll all tools in the stack for completed background work.
+    pub fn poll(&mut self) -> bool {
+        let mut changed = false;
+        if let Some(default) = &mut self.default
+            && default.poll()
+        {
+            changed = true;
+        }
+        for tool in &mut self.stack {
+            if tool.poll() {
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Whether any tool in the stack has background work in flight.
+    pub fn has_pending_work(&self) -> bool {
+        self.default.as_deref().is_some_and(Tool::has_pending_work)
+            || self.stack.iter().any(|t| t.has_pending_work())
     }
 
     fn apply_outcome(&mut self, outcome: ToolOutcome, snapshot: &Snapshot) {
