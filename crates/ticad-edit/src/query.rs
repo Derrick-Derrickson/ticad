@@ -166,7 +166,7 @@ fn wild_eq(pat: &str, s: &str) -> bool {
     glob_match(&pat.to_lowercase(), &s.to_lowercase())
 }
 
-fn kind_type_name(kind: ItemKind) -> &'static str {
+pub(crate) fn kind_type_name(kind: ItemKind) -> &'static str {
     match kind {
         ItemKind::Track => "Track",
         ItemKind::Via => "Via",

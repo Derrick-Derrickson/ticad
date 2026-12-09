@@ -285,6 +285,7 @@ select.recall
 select.recall_add
 select.set
 select.sheet
+select.similar
 select.store
 select.unconnected
 snap.angle
