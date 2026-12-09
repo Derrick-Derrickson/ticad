@@ -1,9 +1,12 @@
 //! Altium Designer ASCII `.PcbDoc` writer (`REQ_LIB_190`, `ARCH_IO_008`).
 
+use super::pour::write_zones_and_cutouts;
 use super::records::{
-    altium_stack_display_name, deterministic_guid, from_board_pt_offset, layer_to_altium_name,
-    layer_to_legacy_number, layer_to_v7_id, pad_shape_to_altium, RecordBuilder,
+    altium_stack_display_name, deterministic_altium_unique_id, deterministic_guid,
+    from_board_pt_offset, layer_to_altium_name, layer_to_legacy_number, layer_to_v7_id,
+    pad_shape_to_altium, RecordBuilder,
 };
+use super::rules::write_classes_and_rules;
 use crate::export::{ExportError, ExportOptions, ExportReport, Exporter};
 use std::collections::HashMap;
 use std::path::Path;
@@ -245,6 +248,9 @@ pub fn write_pcbdoc_ascii(
         report.exported_objects += 1;
     }
 
+    // 2b. Classes (Net & Component) and Design Rules (board, netclass, custom, verbatim).
+    write_classes_and_rules(board, &mut out, &mut report);
+
     // 3. Component records (in deterministic board.footprints order).
     let mut fp_to_comp_idx: Vec<Option<usize>> = Vec::with_capacity(board.footprints.len());
     let mut comp_idx = 0usize;
@@ -410,12 +416,6 @@ pub fn write_pcbdoc_ascii(
     }
 
     // Report board-level object types not yet mapped in this task.
-    for z in board.zones.iter() {
-        report.drop_object(
-            format!("zone:{}", z.uuid),
-            "copper/keepout zones are not written by this exporter",
-        );
-    }
     for d in board.dimensions.iter() {
         report.drop_object(
             format!("dimension:{}", d.uuid),
@@ -681,27 +681,8 @@ pub fn write_pcbdoc_ascii(
         report.exported_objects += 1;
     }
 
-    // 10. Board cutout Regions
-    for (idx, cutout) in cutout_regions.into_iter().enumerate() {
-        let mut rec = RecordBuilder::new("Region");
-        rec.int("INDEXFORSAVE", idx);
-        rec.bool("SELECTION", false);
-        rec.kv("LAYER", "MULTILAYER");
-        rec.bool("LOCKED", false);
-        rec.bool("POLYGONOUTLINE", false);
-        rec.bool("USERROUTED", true);
-        rec.int("UNIONINDEX", 0);
-        rec.int("KIND", 0);
-        rec.bool("ISBOARDCUTOUT", true);
-        rec.int("MAINCONTOURVERTEXCOUNT", cutout.len());
-        for (vi, pt) in cutout.iter().enumerate() {
-            let (vx, vy) = from_board_pt_offset(*pt, offset);
-            rec.mil(&format!("VX{vi}"), vx);
-            rec.mil(&format!("VY{vi}"), vy);
-        }
-        rec.finish(&mut out);
-        report.exported_objects += 1;
-    }
+    // 10. Polygons, poured Regions, keep-out Regions, and board cutout Regions.
+    write_zones_and_cutouts(board, offset, &net_map, cutout_regions, &mut out, &mut report);
 
     Ok((out, report))
 }
@@ -733,6 +714,56 @@ fn write_board_records(
     let (ox, oy) = from_board_pt_offset(board.origins.aux, offset);
     rec.mil("ORIGINX", ox);
     rec.mil("ORIGINY", oy);
+
+    // Preserve non-geometry Altium board metadata (REQ_LIB_191), or assign a stable ID for native boards.
+    let mut board_meta: Vec<(&str, &str)> = board
+        .vars
+        .user
+        .iter()
+        .filter_map(|(k, v)| {
+            let key = k.strip_prefix("altium:board.")?;
+            let skip = matches!(
+                key,
+                "RECORD"
+                    | "KIND"
+                    | "VERSION"
+                    | "ORIGINX"
+                    | "ORIGINY"
+                    | "SELECTION"
+                    | "LAYER"
+                    | "LOCKED"
+                    | "POLYGONOUTLINE"
+                    | "USERROUTED"
+                    | "UNIONINDEX"
+            ) || key.starts_with("VX")
+                || key.starts_with("VY")
+                || key.starts_with("CX")
+                || key.starts_with("CY")
+                || key.starts_with("SA")
+                || key.starts_with("EA")
+                || key.starts_with("V9_")
+                || key.starts_with("LAYER")
+                || (key.starts_with('R') && key[1..].bytes().all(|b| b.is_ascii_digit()));
+            if skip || v.is_empty() {
+                None
+            } else {
+                Some((key, v.as_str()))
+            }
+        })
+        .collect();
+    board_meta.sort_by_key(|(k, _)| *k);
+    let has_board_altium = board
+        .vars
+        .user
+        .keys()
+        .any(|k| k.starts_with("altium:board."));
+    for (k, v) in &board_meta {
+        rec.kv(k, v);
+    }
+    if !has_board_altium {
+        let uid = deterministic_altium_unique_id(&format!("board:{}", board.vars.title));
+        rec.kv("UNIQUEID", &uid);
+    }
 
     let (main_outline, cutouts) = extract_board_outlines(board, report);
     for (i, v) in main_outline.iter().enumerate() {
@@ -1210,7 +1241,37 @@ fn write_component_record(
     rec.int("COUNT", 0);
     rec.angle("ROTATION", fp.angle);
     rec.mil("HEIGHT", height_nm);
-    rec.kv("SOURCEDESIGNATOR", &fp.reference);
+
+    let is_imported =
+        fp.lib_id.starts_with("altium:") || fp.fields.iter().any(|f| f.name.starts_with("altium:"));
+    let mut altium_identities: Vec<(&str, &str)> = fp
+        .fields
+        .iter()
+        .filter_map(|f| {
+            let key = f.name.strip_prefix("altium:")?;
+            if (key == "UNIQUEID" || key.starts_with("SOURCE")) && !f.text.is_empty() {
+                Some((key, f.text.as_str()))
+            } else {
+                None
+            }
+        })
+        .collect();
+    altium_identities.sort_by_key(|(k, _)| *k);
+
+    let has_source_desig = altium_identities
+        .iter()
+        .any(|(k, _)| *k == "SOURCEDESIGNATOR");
+    if !has_source_desig {
+        rec.kv("SOURCEDESIGNATOR", &fp.reference);
+    }
+    for (k, v) in &altium_identities {
+        rec.kv(k, v);
+    }
+    if !is_imported {
+        let uid = deterministic_altium_unique_id(&format!("comp:{}", fp.uuid));
+        rec.kv("UNIQUEID", &uid);
+    }
+
     if !fp.value.is_empty() {
         rec.kv("COMMENT", &fp.value);
     }

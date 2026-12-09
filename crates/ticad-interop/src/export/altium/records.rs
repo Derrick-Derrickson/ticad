@@ -277,6 +277,22 @@ pub fn deterministic_guid(seed: &str) -> String {
     format!("{{{a:08X}-{b:04X}-{c:04X}-{d:04X}-{e:012X}}}")
 }
 
+/// Generate a deterministic 8-letter Altium `UNIQUEID` (`A`..`Z`) from `seed`.
+pub fn deterministic_altium_unique_id(seed: &str) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in seed.as_bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x1000_0000_01b3);
+    }
+    let mut out = String::with_capacity(8);
+    for _ in 0..8 {
+        let ch = (b'A' + (h % 26) as u8) as char;
+        out.push(ch);
+        h = h.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ (h >> 17);
+    }
+    out
+}
+
 /// Map a ticad [`PadShape`] to an Altium ASCII pad shape string.
 /// Returns `(shape_name, is_approximated)`.
 pub fn pad_shape_to_altium(shape: &PadShape) -> (&'static str, bool) {
