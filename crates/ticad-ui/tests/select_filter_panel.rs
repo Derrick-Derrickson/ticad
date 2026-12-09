@@ -4,7 +4,7 @@ use ticad_edit::pick::{Filter, LockedFilter, SideFilter};
 use ticad_edit::registry::Registry;
 use ticad_edit::view::ViewportSize;
 use ticad_model::LayerId;
-use ticad_ui::panels::select_filter::{summarize_filter, PANEL_ID};
+use ticad_ui::panels::select_filter::{summarize_filter, summarize_filter_with_layers, PANEL_ID};
 
 fn selection_items(kit: &ticad_ui::testkit::UiTestKit) -> Vec<String> {
     kit.shell()
@@ -154,13 +154,13 @@ fn req_ui_114_filter_panel_toggles_types() {
         filtered_sel
     );
 
-    // Click Select All button (UIG-119 imperative verb) to restore default filter.
-    kit.click_by_name("Select All")
-        .expect("Select All button in Selection Filter panel");
+    // Click Reset Filter button (UIG-119 imperative verb) to restore default filter.
+    kit.click_by_name("Reset Filter")
+        .expect("Reset Filter button in Selection Filter panel");
     kit.settle();
 
     let restored = kit.shell().state.editor.select_filter().get();
-    assert_eq!(restored, Filter::all(), "Select All must restore Filter::all()");
+    assert_eq!(restored, Filter::all(), "Reset Filter must restore Filter::all()");
     assert!(
         kit.shell().state.status.selection_filter.is_none(),
         "status bar filter summary must disappear when filter is back to default"
@@ -198,12 +198,28 @@ fn req_ui_114_filter_panel_toggles_types() {
         "non-default locked filter must appear in status bar"
     );
 
-    // Select All resets side and locked as well.
-    kit.click_by_name("Select All")
-        .expect("Select All button resets side and locked");
+    // Reset Filter resets side and locked as well.
+    kit.click_by_name("Reset Filter")
+        .expect("Reset Filter button resets side and locked");
     kit.settle();
     assert_eq!(
         kit.shell().state.editor.select_filter().get(),
         Filter::all()
+    );
+
+    // Status summary uses the board's user layer name when provided.
+    let mut layer_filter = Filter::all();
+    layer_filter.layer = Some(LayerId::F_CU);
+    let custom_layers = vec![ticad_model::LayerDef {
+        id: LayerId::F_CU,
+        kind: "signal".to_owned(),
+        user_name: Some("TopSignal".to_owned()),
+        function: None,
+    }];
+    let layer_summary = summarize_filter_with_layers(&layer_filter, &custom_layers)
+        .expect("layer filter must produce a summary");
+    assert!(
+        layer_summary.contains("TopSignal"),
+        "expected user layer name 'TopSignal' in summary, got: {layer_summary}"
     );
 }

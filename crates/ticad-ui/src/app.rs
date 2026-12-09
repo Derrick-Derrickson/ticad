@@ -1396,9 +1396,15 @@ impl Shell {
                             self.state.status.mode = None;
                             self.state.status.tool_hint = None;
                         }
+                        let board_layers = self
+                            .state
+                            .snapshot
+                            .as_ref()
+                            .map_or(&[][..], |s| s.board.layers.as_slice());
                         self.state.status.selection_filter =
-                            crate::panels::select_filter::summarize_filter(
+                            crate::panels::select_filter::summarize_filter_with_layers(
                                 &self.state.editor.select_filter().get(),
+                                board_layers,
                             );
                         let events = self.state.status.show(ui, &self.state.ui_tokens);
                         self.state.handle_status_events(events);

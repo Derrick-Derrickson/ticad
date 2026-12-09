@@ -14,12 +14,24 @@ pub const PANEL_ID: &str = "select_filter";
 
 /// Dockable Selection Filter panel (UIG-089). Holds no copy of the filter; reads and mutates
 /// `EditorState::select_filter` directly.
-#[derive(Default)]
-pub struct SelectFilterPanel;
+pub struct SelectFilterPanel {
+    title: String,
+}
+
+impl Default for SelectFilterPanel {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl SelectFilterPanel {
     pub fn new() -> Self {
-        Self
+        Self {
+            title: tr!(
+                "panel-select-filter-title",
+                context: "Title of the Selection Filter panel"
+            ),
+        }
     }
 
     /// Default placement: hidden on the trailing dock edge, matching Layers.
@@ -54,13 +66,7 @@ impl Panel for SelectFilterPanel {
     }
 
     fn title(&self) -> &str {
-        Box::leak(
-            tr!(
-                "panel-select-filter-title",
-                context: "Title of the Selection Filter panel"
-            )
-            .into_boxed_str(),
-        )
+        &self.title
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState) {
@@ -78,12 +84,12 @@ impl Panel for SelectFilterPanel {
             .id_salt("select_filter_scroll")
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    let all_label = tr!(
-                        "select-filter-select-all",
+                    let reset_label = tr!(
+                        "select-filter-reset",
                         context: "Button to enable all object types and reset selection filter restrictions"
                     );
-                    let btn_resp = ui.button(&all_label);
-                    crate::a11y::label_response(&btn_resp, egui::accesskit::Role::Button, &all_label);
+                    let btn_resp = ui.button(&reset_label);
+                    crate::a11y::label_response(&btn_resp, egui::accesskit::Role::Button, &reset_label);
                     if btn_resp.clicked() {
                         handle.reset();
                         filter = handle.get();
@@ -302,6 +308,15 @@ fn locked_label(locked: LockedFilter) -> String {
 /// Summarize `filter` for the status bar when it is not the default (`Filter::all()`).
 /// Returns `None` when the filter is at its default permissive state.
 pub fn summarize_filter(filter: &Filter) -> Option<String> {
+    summarize_filter_with_layers(filter, &[])
+}
+
+/// Summarize `filter` for the status bar using `board_layers` to resolve user layer names.
+/// Returns `None` when the filter is at its default permissive state (`Filter::all()`).
+pub fn summarize_filter_with_layers(
+    filter: &Filter,
+    board_layers: &[ticad_model::LayerDef],
+) -> Option<String> {
     if *filter == Filter::all() {
         return None;
     }
@@ -387,10 +402,15 @@ pub fn summarize_filter(filter: &Filter) -> Option<String> {
     }
 
     if let Some(layer) = filter.layer {
+        let layer_name = board_layers
+            .iter()
+            .find(|d| d.id == layer)
+            .map(|d| d.name())
+            .unwrap_or_else(|| layer.name());
         parts.push(tr!(
             "status-select-filter-layer",
             context: "Status bar summary for active layer filter",
-            layer = layer.name()
+            layer = layer_name
         ));
     }
 
