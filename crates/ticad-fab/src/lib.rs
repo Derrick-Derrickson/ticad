@@ -22,7 +22,7 @@ pub mod presets;
 pub mod variant;
 
 pub use drill::excellon::{excellon, excellon_with_allowance, excellon_with_origin};
-pub use gerber::{gerber_layer, gerber_layers};
+pub use gerber::{gerber_layer, gerber_layers, try_gerber_layer, try_gerber_layers};
 pub use placement::{position_csv, position_csv_with_origin};
 
 use gerber::writer::{layer_gerber, work_items};
@@ -322,7 +322,15 @@ mod barcode_plot_tests {
     fn plotted(b: &Board) -> Vec<Vec<(i64, i64)>> {
         let mut ops = Vec::new();
         for w in &work_items(b) {
-            work_ops(w, b, None, LayerId::F_CU, &[], false, &mut ops);
+            work_ops(
+                w,
+                b,
+                None,
+                LayerId::F_CU,
+                &[],
+                &crate::gerber::GerberSettings::default(),
+                &mut ops,
+            );
         }
         let mut rings: Vec<Vec<(i64, i64)>> = ops
             .iter()

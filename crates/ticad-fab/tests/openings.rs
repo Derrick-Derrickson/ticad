@@ -137,8 +137,14 @@ fn custom_pad_line_primitive_mask_opening_matches_gerber_extent() {
     assert_eq!(max_y, 350_000);
 
     let mask = gerber_layer(&b, LayerId::F_MASK, "test");
-    // Gerber emits the 0.6mm line aperture from X0Y0 to X2000000Y0 (extent X = 2.0 + 0.3 = 2.3mm) and the 0.7x0.7mm anchor region.
-    assert!(mask.contains("C,0.6*%"), "grown line aperture missing:\n{mask}");
-    assert!(mask.contains("X2000000Y0D01*"), "line stroke endpoint missing:\n{mask}");
-    assert!(mask.contains("X-350000Y-350000") && mask.contains("X350000Y350000"), "anchor region missing:\n{mask}");
+    // With aperture_macros = true by default, the custom pad on F.Mask is written as a %AM macro flash
+    // at X0Y0D03* containing the 0.7x0.7mm grown anchor outline and the 0.6mm grown line primitive (0,0)-(2,0) (extent X = 2.0 + 0.3 = 2.3mm).
+    assert!(mask.contains("%AMM"), "custom pad macro missing:\n{mask}");
+    assert!(mask.contains("X0Y0D03*"), "custom pad flash missing:\n{mask}");
+    assert!(mask.contains("20,1,0.6,0,0,2,0,0*"), "grown line primitive missing:\n{mask}");
+    assert!(mask.contains("1,1,0.6,2,0*"), "grown line end cap missing:\n{mask}");
+    assert!(
+        mask.contains("-0.35,0.35,0.35,0.35,0.35,-0.35,-0.35,-0.35"),
+        "grown anchor outline missing:\n{mask}"
+    );
 }

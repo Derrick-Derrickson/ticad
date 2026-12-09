@@ -9,6 +9,7 @@ use super::attrs::{
     write_aper_function_end, write_aper_function_start, write_file_attributes,
     write_object_attrs_end, write_object_attrs_start, ObjectAttrs, PinAttr,
 };
+use super::format::GerberFormat;
 use super::settings::GerberSettings;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -21,11 +22,32 @@ use ticad_model::*;
 /// Drawing items per parallel chunk. A fixed count, so the split depends only on the board.
 const CHUNK: usize = 4096;
 
-/// An aperture of a layer: its diameter and the `.AperFunction` it is defined with (none for an
-/// untagged aperture). Two apertures of the same size with different functions are distinct.
-type Aper = (Nm, Option<&'static str>);
+/// A primitive inside a Gerber `%AM` aperture macro, stored in local board-relative nanometres.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum MacroPrim {
+    Circle { center: Point, dia: Nm },
+    Outline { pts: Vec<Point> },
+    Line { a: Point, b: Point, width: Nm },
+}
 
-/// One drawing operation of a layer, in drawing order. An aperture is named by its size and
+/// Definition of a Gerber `%AM` aperture macro (deduplicated by exact nanometre geometry).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct MacroDef {
+    pub prims: Vec<MacroPrim>,
+}
+
+/// Shape of a Gerber aperture: either a standard circle or a named aperture macro.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum AperShape {
+    Circle(Nm),
+    Macro(MacroDef),
+}
+
+/// An aperture of a layer: its shape and the `.AperFunction` it is defined with (none for an
+/// untagged aperture). Two apertures of the same shape with different functions are distinct.
+type Aper = (AperShape, Option<&'static str>);
+
+/// One drawing operation of a layer, in drawing order. An aperture is named by its shape and
 /// function until the layer is written; D codes are given out in order of first use.
 pub(crate) enum Op {
     /// Stroke from `a` to `b` with aperture `w`.
@@ -34,6 +56,8 @@ pub(crate) enum Op {
     Polyline { pts: Vec<Point>, w: Nm },
     /// Flash of a circular aperture of diameter `dia`.
     Flash { c: Point, dia: Nm },
+    /// Flash of an aperture macro centered at `c`.
+    MacroFlash { c: Point, macro_def: MacroDef },
     /// Filled region (at least three points); selects no aperture.
     Region { pts: Vec<Point> },
     /// Aperture attribute `.AperFunction` for the apertures and regions that follow: `Some(function)`
@@ -46,21 +70,18 @@ pub(crate) enum Op {
 }
 
 impl Op {
-    /// The aperture diameter this operation selects, if it selects one.
-    fn aperture(&self) -> Option<Nm> {
+    /// The aperture shape this operation selects, if it selects one.
+    fn aperture(&self) -> Option<AperShape> {
         match self {
-            Op::Line { w, .. } | Op::Polyline { w, .. } => Some((*w).max(1)),
-            Op::Flash { dia, .. } => Some((*dia).max(1)),
+            Op::Line { w, .. } | Op::Polyline { w, .. } => Some(AperShape::Circle((*w).max(1))),
+            Op::Flash { dia, .. } => Some(AperShape::Circle((*dia).max(1))),
+            Op::MacroFlash { macro_def, .. } => Some(AperShape::Macro(macro_def.clone())),
             Op::Region { .. }
             | Op::Function(_)
             | Op::ObjectAttrsStart(_)
             | Op::ObjectAttrsEnd(_) => None,
         }
     }
-}
-
-fn xy(p: Point) -> String {
-    format!("X{}Y{}", p.x, -p.y)
 }
 
 /// Writes one operation. `cur` is the D code selected so far in the file and `func` the
@@ -71,20 +92,21 @@ fn emit(
     cur: &mut Option<u32>,
     func: &mut Option<&'static str>,
     x2: bool,
+    fmt: &GerberFormat,
     s: &mut String,
-) {
+) -> Result<(), String> {
     match op {
         Op::Function(f) => {
             *func = *f;
-            return;
+            return Ok(());
         }
         Op::ObjectAttrsStart(attrs) => {
             write_object_attrs_start(s, x2, attrs);
-            return;
+            return Ok(());
         }
         Op::ObjectAttrsEnd(attrs) => {
             write_object_attrs_end(s, x2, attrs);
-            return;
+            return Ok(());
         }
         _ => {}
     }
@@ -97,35 +119,43 @@ fn emit(
     }
     match op {
         Op::Line { a, b, .. } => {
-            let _ = writeln!(s, "{}D02*\n{}D01*", xy(*a), xy(*b));
+            let _ = writeln!(s, "{}D02*\n{}D01*", fmt.fmt_xy(*a)?, fmt.fmt_xy(*b)?);
         }
         Op::Polyline { pts, .. } => {
-            let _ = writeln!(s, "{}D02*", xy(pts[0]));
+            let _ = writeln!(s, "{}D02*", fmt.fmt_xy(pts[0])?);
             for p in &pts[1..] {
-                let _ = writeln!(s, "{}D01*", xy(*p));
+                let _ = writeln!(s, "{}D01*", fmt.fmt_xy(*p)?);
             }
         }
-        Op::Flash { c, .. } => {
-            let _ = writeln!(s, "{}D03*", xy(*c));
+        Op::Flash { c, .. } | Op::MacroFlash { c, .. } => {
+            let _ = writeln!(s, "{}D03*", fmt.fmt_xy(*c)?);
         }
         Op::Region { pts } => {
             if let Some(f) = func {
                 write_aper_function_start(s, x2, f);
             }
-            let _ = writeln!(s, "G36*\n{}D02*", xy(pts[0]));
+            let start = fmt.fmt_xy(pts[0])?;
+            let _ = writeln!(s, "G36*\n{start}D02*");
             for p in &pts[1..] {
-                let _ = writeln!(s, "{}D01*", xy(*p));
+                let _ = writeln!(s, "{}D01*", fmt.fmt_xy(*p)?);
             }
-            let _ = writeln!(s, "{}D01*\nG37*", xy(pts[0]));
+            let _ = writeln!(s, "{start}D01*\nG37*");
             if func.is_some() {
                 write_aper_function_end(s, x2);
             }
         }
         Op::Function(_) | Op::ObjectAttrsStart(_) | Op::ObjectAttrsEnd(_) => {}
     }
+    Ok(())
 }
 
-fn gerber_header(function: &str, polarity: &str, name: &str, x2: bool) -> String {
+fn gerber_header(
+    function: &str,
+    polarity: &str,
+    name: &str,
+    x2: bool,
+    fmt: &GerberFormat,
+) -> String {
     let mut header = String::new();
     write_file_attributes(
         &mut header,
@@ -135,7 +165,9 @@ fn gerber_header(function: &str, polarity: &str, name: &str, x2: bool) -> String
         polarity,
         name,
     );
-    header.push_str("%FSLAX46Y46*%\n%MOMM*%\n%LPD*%\nG01*\nG75*\n");
+    header.push_str(&fmt.format_spec_directive());
+    header.push_str(fmt.unit_directive());
+    header.push_str("%LPD*%\nG01*\nG75*\n");
     header
 }
 
@@ -236,8 +268,165 @@ pub(crate) fn copper_of(l: LayerId) -> LayerId {
     }
 }
 
-fn pad(out: &mut Vec<Op>, p: &Pad) {
-    match p.shape {
+fn is_axis_aligned(angle: f64) -> bool {
+    let r = angle.rem_euclid(90.0);
+    r < 1e-6 || (90.0 - r) < 1e-6
+}
+
+fn local_pad_polygon(p: &Pad) -> Vec<Point> {
+    let mut local = p.clone();
+    local.pos = Point::ZERO;
+    pad_polygon(&local, 1000.0)
+}
+
+fn push_macro_graphic(prims: &mut Vec<MacroPrim>, gr: &Graphic, origin: Point) {
+    let sub = |pt: Point| Point::new(pt.x - origin.x, pt.y - origin.y);
+    let w = gr.width.max(1);
+    match &gr.geom {
+        GraphicGeom::Simple(Shape::Segment { a, b }) => prims.push(MacroPrim::Line {
+            a: sub(*a),
+            b: sub(*b),
+            width: w,
+        }),
+        GraphicGeom::Simple(Shape::Arc { start, mid, end }) => {
+            let pts = arc_points(*start, *mid, *end, 1000.0);
+            for pair in pts.windows(2) {
+                prims.push(MacroPrim::Line {
+                    a: sub(pair[0]),
+                    b: sub(pair[1]),
+                    width: w,
+                });
+            }
+        }
+        GraphicGeom::Simple(Shape::Circle { center, radius }) => {
+            if gr.filled {
+                prims.push(MacroPrim::Circle {
+                    center: sub(*center),
+                    dia: 2 * radius + gr.width,
+                });
+            } else {
+                let n = 72;
+                let pts: Vec<Point> = (0..=n)
+                    .map(|i| {
+                        let t = std::f64::consts::TAU * i as f64 / n as f64;
+                        Point::new(
+                            center.x - origin.x + (*radius as f64 * t.cos()).round() as i64,
+                            center.y - origin.y + (*radius as f64 * t.sin()).round() as i64,
+                        )
+                    })
+                    .collect();
+                for pair in pts.windows(2) {
+                    prims.push(MacroPrim::Line {
+                        a: pair[0],
+                        b: pair[1],
+                        width: w,
+                    });
+                }
+            }
+        }
+        GraphicGeom::Simple(Shape::Rect { a, b }) => {
+            let c = [sub(*a), sub(Point::new(b.x, a.y)), sub(*b), sub(Point::new(a.x, b.y))];
+            if gr.filled {
+                prims.push(MacroPrim::Outline { pts: c.to_vec() });
+            }
+            if gr.width > 0 || !gr.filled {
+                for i in 0..4 {
+                    prims.push(MacroPrim::Line {
+                        a: c[i],
+                        b: c[(i + 1) % 4],
+                        width: w,
+                    });
+                }
+            }
+        }
+        GraphicGeom::Poly(pts) => {
+            let local: Vec<Point> = pts.iter().map(|pt| sub(*pt)).collect();
+            if gr.filled && local.len() >= 3 {
+                prims.push(MacroPrim::Outline { pts: local.clone() });
+            }
+            if gr.width > 0 && local.len() >= 2 {
+                for i in 0..local.len() {
+                    prims.push(MacroPrim::Line {
+                        a: local[i],
+                        b: local[(i + 1) % local.len()],
+                        width: w,
+                    });
+                }
+            }
+        }
+        GraphicGeom::Text { .. } => {}
+    }
+}
+
+fn format_macro(name: &str, def: &MacroDef, fmt: &GerberFormat) -> String {
+    let mut s = format!("%AM{name}*\n");
+    for prim in &def.prims {
+        match prim {
+            MacroPrim::Circle { center, dia } => {
+                let _ = writeln!(
+                    s,
+                    "1,1,{},{},{}*",
+                    fmt.fmt_nm_dim(*dia),
+                    fmt.fmt_nm_dim(center.x),
+                    fmt.fmt_nm_dim(-center.y),
+                );
+            }
+            MacroPrim::Outline { pts } if pts.len() >= 3 => {
+                let _ = write!(s, "4,1,{},", pts.len());
+                for pt in pts {
+                    let _ = write!(s, "{},{},", fmt.fmt_nm_dim(pt.x), fmt.fmt_nm_dim(-pt.y));
+                }
+                let _ = writeln!(
+                    s,
+                    "{},{},0*",
+                    fmt.fmt_nm_dim(pts[0].x),
+                    fmt.fmt_nm_dim(-pts[0].y),
+                );
+            }
+            MacroPrim::Line { a, b, width } => {
+                if a == b {
+                    let _ = writeln!(
+                        s,
+                        "1,1,{},{},{}*",
+                        fmt.fmt_nm_dim(*width),
+                        fmt.fmt_nm_dim(a.x),
+                        fmt.fmt_nm_dim(-a.y),
+                    );
+                } else {
+                    let _ = writeln!(
+                        s,
+                        "20,1,{},{},{},{},{},0*",
+                        fmt.fmt_nm_dim(*width),
+                        fmt.fmt_nm_dim(a.x),
+                        fmt.fmt_nm_dim(-a.y),
+                        fmt.fmt_nm_dim(b.x),
+                        fmt.fmt_nm_dim(-b.y),
+                    );
+                    let _ = writeln!(
+                        s,
+                        "1,1,{},{},{}*",
+                        fmt.fmt_nm_dim(*width),
+                        fmt.fmt_nm_dim(a.x),
+                        fmt.fmt_nm_dim(-a.y),
+                    );
+                    let _ = writeln!(
+                        s,
+                        "1,1,{},{},{}*",
+                        fmt.fmt_nm_dim(*width),
+                        fmt.fmt_nm_dim(b.x),
+                        fmt.fmt_nm_dim(-b.y),
+                    );
+                }
+            }
+            MacroPrim::Outline { .. } => {}
+        }
+    }
+    s.push_str("%\n");
+    s
+}
+
+fn pad(out: &mut Vec<Op>, p: &Pad, aperture_macros: bool) {
+    match &p.shape {
         PadShape::Circle => out.push(Op::Flash {
             c: p.pos,
             dia: p.size.0,
@@ -251,6 +440,51 @@ fn pad(out: &mut Vec<Op>, p: &Pad) {
                 b: p.pos + half,
                 w: 2 * r,
             });
+        }
+        PadShape::Rect if is_axis_aligned(p.angle) => {
+            region(out, pad_polygon(p, 1000.0));
+        }
+        PadShape::Custom { anchor_circle, prims } if aperture_macros => {
+            let mut macro_prims = Vec::new();
+            if *anchor_circle {
+                macro_prims.push(MacroPrim::Circle {
+                    center: Point::ZERO,
+                    dia: p.size.0,
+                });
+            } else {
+                let pts = local_pad_polygon(p);
+                if pts.len() >= 3 {
+                    macro_prims.push(MacroPrim::Outline { pts });
+                }
+            }
+            for pr in prims {
+                let mut pr = pr.clone();
+                if matches!(pr.geom, GraphicGeom::Poly(_)) {
+                    pr.filled = true;
+                }
+                push_macro_graphic(&mut macro_prims, &pr, p.pos);
+            }
+            out.push(Op::MacroFlash {
+                c: p.pos,
+                macro_def: MacroDef { prims: macro_prims },
+            });
+        }
+        PadShape::Rect
+        | PadShape::RoundRect { .. }
+        | PadShape::RoundRectAbs { .. }
+        | PadShape::Trapezoid { .. }
+        | PadShape::ChamferedRect { .. }
+            if aperture_macros =>
+        {
+            let pts = local_pad_polygon(p);
+            if pts.len() >= 3 {
+                out.push(Op::MacroFlash {
+                    c: p.pos,
+                    macro_def: MacroDef {
+                        prims: vec![MacroPrim::Outline { pts }],
+                    },
+                });
+            }
         }
         _ => {
             region(out, pad_polygon(p, 1000.0));
@@ -398,10 +632,10 @@ pub(crate) fn work_ops(
     conn: Option<&ticad_conn::Connectivity>,
     l: LayerId,
     openings: &[Option<Nm>],
-    net_attributes: bool,
+    settings: &GerberSettings,
     out: &mut Vec<Op>,
 ) {
-    let emit_net_attrs = net_attributes && l.is_copper();
+    let emit_net_attrs = settings.net_attributes && l.is_copper();
     match w {
         Work::Zone(zl, net, pts) => {
             if *zl == l {
@@ -488,7 +722,7 @@ pub(crate) fn work_ops(
                     if let Some(f) = function {
                         out.push(Op::Function(Some(f)));
                     }
-                    pad(out, &p);
+                    pad(out, &p, settings.aperture_macros);
                     if function.is_some() {
                         out.push(Op::Function(None));
                     }
@@ -612,28 +846,38 @@ pub(crate) fn fab_conn(b: &Board) -> Option<ticad_conn::Connectivity> {
     })
 }
 
+/// Fallible [`layers_gerber`] using default settings.
+pub(crate) fn try_layers_gerber(
+    b: &Board,
+    work: &[Work],
+    layers: &[LayerId],
+    name: &str,
+) -> Result<String, String> {
+    let conn = layers
+        .iter()
+        .any(|l| l.is_copper())
+        .then(|| fab_conn(b))
+        .flatten();
+    try_layers_gerber_with_conn(b, work, layers, name, conn.as_ref())
+}
+
 /// Gerber combining an ordered list of board layers into one file.
 ///
 /// Layers are drawn in slice order; within each layer, items are drawn in `work` order.
 /// When `layers` has one element, header attributes and output bytes match [`layer_gerber`]
 /// identically.
 pub(crate) fn layers_gerber(b: &Board, work: &[Work], layers: &[LayerId], name: &str) -> String {
-    let conn = layers
-        .iter()
-        .any(|l| l.is_copper())
-        .then(|| fab_conn(b))
-        .flatten();
-    layers_gerber_with_conn(b, work, layers, name, conn.as_ref())
+    try_layers_gerber(b, work, layers, name).unwrap_or_else(|e| panic!("{e}"))
 }
 
-/// [`layers_gerber`] using a precomputed [`ticad_conn::Connectivity`] and default settings.
-pub(crate) fn layers_gerber_with_conn(
+/// Fallible [`layers_gerber`] using a precomputed [`ticad_conn::Connectivity`] and default settings.
+pub(crate) fn try_layers_gerber_with_conn(
     b: &Board,
     work: &[Work],
     layers: &[LayerId],
     name: &str,
     conn: Option<&ticad_conn::Connectivity>,
-) -> String {
+) -> Result<String, String> {
     layers_gerber_with_settings(b, work, layers, name, conn, &GerberSettings::default())
 }
 
@@ -645,7 +889,8 @@ pub(crate) fn layers_gerber_with_settings(
     name: &str,
     conn: Option<&ticad_conn::Connectivity>,
     settings: &GerberSettings,
-) -> String {
+) -> Result<String, String> {
+    let fmt = GerberFormat::from_settings(settings)?;
     let stack = b.copper_stack();
     let layer_fn = |l: LayerId| -> String {
         if l.is_copper() {
@@ -700,7 +945,7 @@ pub(crate) fn layers_gerber_with_settings(
         let layer_ops: Vec<Vec<Op>> = par_items(&chunks, &NoCtx, |_, c, _| {
             let mut out = Vec::new();
             for w in c.iter() {
-                work_ops(w, b, conn, l, &openings, settings.net_attributes, &mut out);
+                work_ops(w, b, conn, l, &openings, settings, &mut out);
             }
             out
         })
@@ -744,23 +989,36 @@ pub(crate) fn layers_gerber_with_settings(
         let (mut cur, mut func) = entry[i];
         let mut s = String::new();
         for op in &ops[i] {
-            emit(op, &codes, &mut cur, &mut func, settings.x2, &mut s);
+            emit(op, &codes, &mut cur, &mut func, settings.x2, &fmt, &mut s)?;
         }
-        s
+        Ok::<_, String>(s)
     })
-    .expect("no cancellation");
+    .expect("no cancellation")
+    .into_iter()
+    .collect::<Result<Vec<_>, String>>()?;
 
-    let mut s = gerber_header(&function, polarity, name, settings.x2);
+    let mut s = gerber_header(&function, polarity, name, settings.x2, &fmt);
     if layers.first() == Some(&LayerId::EDGE_CUTS) {
         s.push_str(&fab_attributes(b));
     }
     // An aperture with a function is defined between `%TA` and `%TD`, which set the attribute
-    // of that definition only.
-    for ((dia, f), d) in &codes {
+    // of that definition only. Aperture macros are emitted before their `%ADD` definitions.
+    for ((shape, f), d) in &codes {
+        if let AperShape::Macro(def) = shape {
+            let macro_name = format!("M{d}");
+            s.push_str(&format_macro(&macro_name, def, &fmt));
+        }
         if let Some(f) = f {
             write_aper_function_start(&mut s, settings.x2, f);
         }
-        let _ = writeln!(s, "%ADD{d}C,{}*%", fmt_mm(*dia));
+        match shape {
+            AperShape::Circle(dia) => {
+                let _ = writeln!(s, "%ADD{d}C,{}*%", fmt.fmt_nm_dim(*dia));
+            }
+            AperShape::Macro(_) => {
+                let _ = writeln!(s, "%ADD{d}M{d}*%");
+            }
+        }
         if f.is_some() {
             write_aper_function_end(&mut s, settings.x2);
         }
@@ -769,15 +1027,34 @@ pub(crate) fn layers_gerber_with_settings(
         s.push_str(body);
     }
     s.push_str("M02*\n");
-    s
+    Ok(s)
+}
+
+/// Gerber for one board layer, returning an error if any coordinate overflows the default 4.6 mm format.
+pub fn try_gerber_layer(b: &Board, l: LayerId, name: &str) -> Result<String, String> {
+    try_layers_gerber(b, &work_items(b), &[l], name)
+}
+
+/// Gerber combining an ordered list of board layers into one file (REQ_OUT_010), returning an
+/// error if any coordinate overflows the default 4.6 mm format.
+pub fn try_gerber_layers(b: &Board, layers: &[LayerId], name: &str) -> Result<String, String> {
+    try_layers_gerber(b, &work_items(b), layers, name)
 }
 
 /// Gerber for one board layer.
+///
+/// # Panics
+/// Panics if any coordinate overflows the default 4.6 mm format (>= 10 m). Use [`try_gerber_layer`]
+/// to handle overflow as an error.
 pub fn gerber_layer(b: &Board, l: LayerId, name: &str) -> String {
     layer_gerber(b, &work_items(b), l, name)
 }
 
 /// Gerber combining an ordered list of board layers into one file (REQ_OUT_010).
+///
+/// # Panics
+/// Panics if any coordinate overflows the default 4.6 mm format (>= 10 m). Use [`try_gerber_layers`]
+/// to handle overflow as an error.
 pub fn gerber_layers(b: &Board, layers: &[LayerId], name: &str) -> String {
     layers_gerber(b, &work_items(b), layers, name)
 }
