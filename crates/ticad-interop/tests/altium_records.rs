@@ -125,10 +125,11 @@ fn altium_reader_decodes_all_streams_of_sample_boards() {
             assert_eq!(unique_regions, check_count(&expected, "count.regions"), "{board} regions");
         }
 
-        // Classes6 omits Altium's synthesized built-in class(es); openrex has 0 stored classes.
+        // Classes6 omits Altium's synthesized built-in class(es): openrex has 0 stored classes
+        // and Altium synthesizes 15 built-in classes on open; other boards omit 1 built-in class.
         let expected_classes = check_count(&expected, "count.classes");
         if board == "openrex" {
-            assert!(doc.classes.len() <= expected_classes, "{board} classes");
+            assert_eq!(doc.classes.len() + 15, expected_classes, "{board} classes");
         } else {
             assert_eq!(doc.classes.len() + 1, expected_classes, "{board} classes");
         }
@@ -193,6 +194,24 @@ fn altium_reader_decodes_all_streams_of_sample_boards() {
                 "{board} text[{i}] missing RAW_BINARY_RECORD"
             );
         }
+        for (i, r) in doc.regions.iter().enumerate() {
+            assert!(
+                get_prop(&r.properties, "RAW_BINARY_RECORD").is_some(),
+                "{board} region[{i}] missing RAW_BINARY_RECORD"
+            );
+        }
+        for (i, r) in doc.shape_based_regions.iter().enumerate() {
+            assert!(
+                get_prop(&r.properties, "RAW_BINARY_RECORD").is_some(),
+                "{board} shape_based_region[{i}] missing RAW_BINARY_RECORD"
+            );
+        }
+        for (i, r) in doc.board_regions.iter().enumerate() {
+            assert!(
+                get_prop(&r.properties, "RAW_BINARY_RECORD").is_some(),
+                "{board} board_region[{i}] missing RAW_BINARY_RECORD"
+            );
+        }
     }
 }
 
@@ -207,12 +226,194 @@ fn sort_key_for_props(rec: &AltiumPropertyRecord) -> (String, String, String, St
     )
 }
 
+/// Keys that Altium itself adds on ASCII save across property-text streams.
+const ASCII_SAVE_ADDED_KEYS: &[&str] = &["ID", "INDEXFORSAVE", "JUMPERSVISIBLE", "RECORD", "UNIQUEID"];
+
+/// Keys that Altium drops or rewrites when saving Polygons6 to ASCII.
+const POLYGON_EXCLUDED_KEYS: &[&str] = &[
+    "ID",
+    "INDEXFORSAVE",
+    "KEEPOUT",
+    "OBEYPOLYGONCUTOUT",
+    "OPTIMALVOIDROTATION",
+    "RECORD",
+    "RESTORELAYER",
+];
+
+/// Keys that Altium drops or adds when saving Components6 to ASCII.
+const COMPONENT_EXCLUDED_KEYS: &[&str] = &[
+    "FLIPPED",
+    "FLIPPINGCHANGED",
+    "ID",
+    "INDEXFORSAVE",
+    "JUMPERSVISIBLE",
+    "KEEPOUT",
+    "RECORD",
+    "UNICODE",
+    "UNICODE__FOOTPRINTDESCRIPTION",
+    "UNICODE__SOURCEDESCRIPTION",
+    "UNIQUEID",
+];
+
+/// Returns true if `key` (already uppercased) is a Rules6 property that Altium
+/// adds, drops, or rewrites when converting binary rules to ASCII format.
+fn is_rule_excluded_key(key: &str) -> bool {
+    const EXACT: &[&str] = &[
+        "AIRGAPWIDTH",
+        "ALLOWSIDEBOTTOM",
+        "ALLOWSIDETOP",
+        "ALLOWSTACKEDMICROVIAS",
+        "AMPLITUDE",
+        "BGADIR",
+        "BGAVIAMODE",
+        "CHECKDIFFPAIRVSDIFFPAIR",
+        "CHECKNETSINDIFFPAIR",
+        "CHECKOTHERS",
+        "CHECKXSIGNALS",
+        "CLEARANCETOEXPOSEDCOPPER",
+        "COMMENT",
+        "COMMENTLENGTH",
+        "DEFINEDBYLOGICALDOCUMENT",
+        "ENABLED",
+        "FANOUTDIRECTION",
+        "FANOUTSTYLE",
+        "FAVIMP",
+        "FORMATCOPY",
+        "GAP",
+        "GENERICCLEARANCE",
+        "GRIDTOLERANCE",
+        "IGNOREPADTOPADCLEARANCEINFOOTPRINT",
+        "INDEXFORSAVE",
+        "ISTENTINGTOP",
+        "KEEPOUT",
+        "LAYER",
+        "LOCKCOMPONENTS",
+        "MAXHEIGHT",
+        "MAXHOLESIZE",
+        "MAXIMP",
+        "MAXLIMIT",
+        "MAXSIZE",
+        "MAXUNCOUPLEDLENGTH",
+        "MINHEIGHT",
+        "MINHOLESIZE",
+        "MINIMP",
+        "MINLIMIT",
+        "MINSILKSCREENTOMASKGAP",
+        "MINSIZE",
+        "MINSOLDERMASKWIDTH",
+        "MOSTFREQGAP",
+        "NETANTENNAETOLERANCE",
+        "OBJECTCLEARANCES",
+        "PREFEREDHOLESIZE",
+        "PREFEREDSIZE",
+        "PREFHEIGHT",
+        "PRIORITY",
+        "RECORD",
+        "ROUTINGPRIORITY",
+        "SCOPE1COUNT",
+        "SCOPE1EXPRESSION",
+        "SCOPE2COUNT",
+        "SCOPE2EXPRESSION",
+        "SHOWDISTANCES",
+        "SILKTOSILKCLEARANCE",
+        "STYLE",
+        "TESTPOINTGRID",
+        "TESTPOINTUNDERCOMPONENT",
+        "UNIONINDEX",
+        "UNIQUEID",
+        "USEGRID",
+        "VERTICALGAP",
+        "VIAGRID",
+    ];
+    if EXACT.contains(&key) {
+        return true;
+    }
+    // Binary rules store `SCOPE1EXPRESSION` / `SCOPE2EXPRESSION`; ASCII splits them into `SCOPE{1,2}_*`.
+    if key.starts_with("SCOPE1_") || key.starts_with("SCOPE2_") {
+        return true;
+    }
+    // Binary rules store `*_V5` and `*LAYER*_MINWIDTH/MAXWIDTH/PREFWIDTH/MINGAP/MAXGAP/PREFGAP`;
+    // ASCII stores bare layer names.
+    if key.ends_with("_V5")
+        || key.ends_with("_MINWIDTH")
+        || key.ends_with("_MAXWIDTH")
+        || key.ends_with("_PREFWIDTH")
+        || key.ends_with("_MINGAP")
+        || key.ends_with("_MAXGAP")
+        || key.ends_with("_PREFGAP")
+        || matches!(key, "TOP LAYER" | "BOTTOM LAYER")
+        || key.starts_with("MID LAYER ")
+    {
+        return true;
+    }
+    // Binary rules store `VIATEMPLATEGUID#*` / `VIATEMPLATENAME#*`.
+    if key.starts_with("VIATEMPLATEGUID#") || key.starts_with("VIATEMPLATENAME#") {
+        return true;
+    }
+    // Binary RoomDefinition rules store polygon vertices (`VX0`, `VY0`, `CX0`, `CY0`, `R0`, `SA0`, `EA0`, `KIND0`, ...);
+    // ASCII stores bounding box (`REGION_X1`, `REGION_X2`, `REGION_Y1`, `REGION_Y2`).
+    if matches!(
+        key,
+        "REGION_X1" | "REGION_X2" | "REGION_Y1" | "REGION_Y2"
+    ) {
+        return true;
+    }
+    for prefix in ["CX", "CY", "EA", "KIND", "R", "SA", "VX", "VY"] {
+        if let Some(rest) = key.strip_prefix(prefix)
+            && !rest.is_empty()
+            && rest.bytes().all(|b| b.is_ascii_digit())
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn assert_record_props_equal(
+    b: &AltiumPropertyRecord,
+    a: &AltiumPropertyRecord,
+    board: &str,
+    kind: &str,
+    idx: usize,
+    is_excluded: impl Fn(&str) -> bool,
+) {
+    let b_map: std::collections::BTreeMap<String, &str> = b
+        .properties
+        .iter()
+        .map(|(k, v)| (k.to_ascii_uppercase(), v.as_str()))
+        .collect();
+    let a_map: std::collections::BTreeMap<String, &str> = a
+        .properties
+        .iter()
+        .map(|(k, v)| (k.to_ascii_uppercase(), v.as_str()))
+        .collect();
+
+    for (k, &bv) in &b_map {
+        if is_excluded(k) {
+            continue;
+        }
+        let Some(&av) = a_map.get(k) else {
+            panic!("{board} {kind}[{idx}] key {k} present in binary but missing in ASCII");
+        };
+        assert_eq!(bv, av, "{board} {kind}[{idx}] key {k}");
+    }
+    for k in a_map.keys() {
+        if is_excluded(k) {
+            continue;
+        }
+        assert!(
+            b_map.contains_key(k),
+            "{board} {kind}[{idx}] key {k} present in ASCII but missing in binary"
+        );
+    }
+}
+
 fn assert_shared_props_equal(
     bin_recs: &[AltiumPropertyRecord],
     asc_recs: &[AltiumPropertyRecord],
     board: &str,
     kind: &str,
-    keys: &[&str],
+    is_excluded: impl Fn(&str) -> bool,
 ) {
     assert_eq!(bin_recs.len(), asc_recs.len(), "{board} {kind} len");
     let mut bin_sorted: Vec<&AltiumPropertyRecord> = bin_recs.iter().collect();
@@ -220,11 +421,7 @@ fn assert_shared_props_equal(
     bin_sorted.sort_by_key(|r| sort_key_for_props(r));
     asc_sorted.sort_by_key(|r| sort_key_for_props(r));
     for (i, (b, a)) in bin_sorted.iter().zip(&asc_sorted).enumerate() {
-        for &key in keys {
-            if let (Some(bv), Some(av)) = (b.get(key), a.get(key)) {
-                assert_eq!(bv, av, "{board} {kind}[{i}] key {key}");
-            }
-        }
+        assert_record_props_equal(b, a, board, kind, i, &is_excluded);
     }
 }
 
@@ -398,21 +595,19 @@ fn altium_binary_and_ascii_forms_decode_alike() {
             }
         }
 
-        // Nets, Polygons, DifferentialPairs (exact property content comparison).
-        assert_shared_props_equal(&bin_doc.nets, &asc_doc.nets, board, "nets", &["NAME"]);
-        assert_shared_props_equal(
-            &bin_doc.polygons,
-            &asc_doc.polygons,
-            board,
-            "polygons",
-            &["NAME", "LAYER", "POLYGONTYPE", "NET"],
-        );
+        // Nets, Polygons, DifferentialPairs (full property set comparison after documented exclusions).
+        assert_shared_props_equal(&bin_doc.nets, &asc_doc.nets, board, "nets", |k| {
+            ASCII_SAVE_ADDED_KEYS.contains(&k)
+        });
+        assert_shared_props_equal(&bin_doc.polygons, &asc_doc.polygons, board, "polygons", |k| {
+            POLYGON_EXCLUDED_KEYS.contains(&k)
+        });
         assert_shared_props_equal(
             &bin_doc.differential_pairs,
             &asc_doc.differential_pairs,
             board,
             "differential_pairs",
-            &["NAME", "POSITIVE", "NEGATIVE"],
+            |k| ASCII_SAVE_ADDED_KEYS.contains(&k),
         );
 
         // openrex is a stripped QA fixture where binary has 1 orphaned component, 2 orphaned
@@ -447,7 +642,7 @@ fn altium_binary_and_ascii_forms_decode_alike() {
                 &asc_doc.components,
                 board,
                 "components",
-                &["SOURCEUNIQUEID", "PATTERN", "SOURCEDESIGNATOR", "LAYER"],
+                |k| COMPONENT_EXCLUDED_KEYS.contains(&k),
             );
 
             // edp_adapter binary has 39 rules; Altium adds 1 default rule when saving ASCII.
@@ -461,11 +656,7 @@ fn altium_binary_and_ascii_forms_decode_alike() {
                         .iter()
                         .find(|r| r.get("NAME") == Some(b_name) && r.get("RULEKIND") == Some(b_kind))
                         .unwrap_or_else(|| panic!("{board} rule[{i}] ({b_name}, {b_kind}) missing in ASCII"));
-                    for key in ["NAME", "RULEKIND"] {
-                        if let (Some(bv), Some(av)) = (b.get(key), a.get(key)) {
-                            assert_eq!(bv, av, "{board} rule[{i}] key {key}");
-                        }
-                    }
+                    assert_record_props_equal(b, a, board, "rules", i, is_rule_excluded_key);
                 }
             } else {
                 assert_shared_props_equal(
@@ -473,7 +664,7 @@ fn altium_binary_and_ascii_forms_decode_alike() {
                     &asc_doc.rules,
                     board,
                     "rules",
-                    &["NAME", "RULEKIND"],
+                    is_rule_excluded_key,
                 );
             }
         }

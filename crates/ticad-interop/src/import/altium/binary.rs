@@ -368,7 +368,8 @@ pub fn decode_region(data: &[u8], stream: &str, shape_based: bool) -> Result<Alt
     let _hdr = r.read_bytes(18)?;
     let prop_len = r.read_u32()? as usize;
     let prop_bytes = r.read_bytes(prop_len)?;
-    let properties = parse_property_list(&decode_latin1(prop_bytes));
+    let mut properties = parse_property_list(&decode_latin1(prop_bytes));
+    properties.push(("RAW_BINARY_RECORD".to_owned(), encode_hex(data)));
 
     if let Some(layer) = get_prop(&properties, "V7_LAYER") {
         common.layer = layer.to_owned();
@@ -393,9 +394,14 @@ pub fn decode_region(data: &[u8], stream: &str, shape_based: bool) -> Result<Alt
     if shape_based {
         // ShapeBasedRegions6 stores 37-byte segments (kind: u8, x: i32, y: i32, cx: i32, cy: i32, radius: i32, sa: f64, ea: f64).
         let max_verts = r.remaining() / 37;
-        let count = vcount.min(max_verts);
-        outline.reserve(count);
-        for _ in 0..count {
+        if vcount > max_verts {
+            return Err(AltiumError::TruncatedStream {
+                stream: stream.to_owned(),
+                offset: r.pos,
+            });
+        }
+        outline.reserve(vcount);
+        for _ in 0..vcount {
             let _kind = r.read_u8()?;
             let x_nm = altium_units_to_nm(r.read_i32()? as i64);
             let y_nm = altium_units_to_nm(r.read_i32()? as i64);
@@ -437,7 +443,8 @@ pub fn decode_component_body(data: &[u8]) -> Result<AltiumComponentBody, AltiumE
     let _hdr = r.read_bytes(18)?;
     let prop_len = r.read_u32()? as usize;
     let prop_bytes = r.read_bytes(prop_len)?;
-    let properties = parse_property_list(&decode_latin1(prop_bytes));
+    let mut properties = parse_property_list(&decode_latin1(prop_bytes));
+    properties.push(("RAW_BINARY_RECORD".to_owned(), encode_hex(data)));
 
     if let Some(layer) = get_prop(&properties, "V7_LAYER") {
         common.layer = layer.to_owned();
@@ -718,4 +725,51 @@ pub fn decode_pcbdoc_binary(data: &[u8]) -> Result<AltiumBoardDoc, AltiumError> 
     }
 
     Ok(doc)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_region_record(props: &[u8], vcount: u32, tail: &[u8]) -> Vec<u8> {
+        let mut buf = Vec::new();
+        // 18-byte header (13-byte common + 5 bytes including u16 holecount/flags)
+        buf.extend_from_slice(&[1u8; 18]);
+        buf.extend_from_slice(&(props.len() as u32).to_le_bytes());
+        buf.extend_from_slice(props);
+        buf.extend_from_slice(&vcount.to_le_bytes());
+        buf.extend_from_slice(tail);
+        buf
+    }
+
+    #[test]
+    fn decode_region_preserves_raw_binary_record_with_holes() {
+        let props = b"|NAME=Pour1|LAYER=TOP|HOLECOUNT=1|";
+        let mut tail = Vec::new();
+        // Main contour: 1 vertex (x=0.0, y=0.0)
+        tail.extend_from_slice(&0.0f64.to_le_bytes());
+        tail.extend_from_slice(&0.0f64.to_le_bytes());
+        // Unmodelled hole contour tail: u16 holecount=1, u32 vcount=1, f64 x, f64 y
+        tail.extend_from_slice(&1u16.to_le_bytes());
+        tail.extend_from_slice(&1u32.to_le_bytes());
+        tail.extend_from_slice(&100.0f64.to_le_bytes());
+        tail.extend_from_slice(&200.0f64.to_le_bytes());
+
+        let raw = make_region_record(props, 1, &tail);
+        let region = decode_region(&raw, "Regions6", false).expect("decode region");
+        assert_eq!(region.outline.len(), 1);
+        assert_eq!(
+            get_prop(&region.properties, "RAW_BINARY_RECORD"),
+            Some(encode_hex(&raw).as_str())
+        );
+    }
+
+    #[test]
+    fn decode_shape_based_region_rejects_truncated_vcount() {
+        let props = b"|NAME=Shape1|";
+        // Claim 5 vertices of 37 bytes each, but provide only 10 bytes.
+        let raw = make_region_record(props, 5, &[0u8; 10]);
+        let err = decode_region(&raw, "ShapeBasedRegions6", true).unwrap_err();
+        assert!(matches!(err, AltiumError::TruncatedStream { .. }));
+    }
 }
