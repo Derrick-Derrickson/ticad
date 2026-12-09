@@ -1,8 +1,11 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use ticad_core::snapshot::Part;
 use ticad_core::Snapshot;
 use ticad_edit::appearance::AppearanceHandle;
+use ticad_edit::macro_rec::MacroHandle;
 use ticad_edit::prefs::{PrefValue, PrefsHandle};
+use ticad_edit::selection::SelectionHandle;
 use ticad_edit::tools::select::SelectTool;
 use ticad_edit::tools::select_rect::{
     PREF_MOD_ADD, PREF_MOD_REMOVE, PREF_MOD_TOGGLE,
@@ -319,4 +322,119 @@ fn req_ui_109_assignable_add_remove_toggle_modifiers() {
     );
     click_with_mods(&mut state, Point::mm(55.0, 50.0), ctrl_shift, &snap);
     assert_eq!(selection.lock().unwrap().items(), &["track-inside".to_string()]);
+}
+
+fn poll_until_idle(state: &mut EditorState) -> bool {
+    let mut any_changed = false;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while state.has_pending_work() && std::time::Instant::now() < deadline {
+        if state.poll() {
+            any_changed = true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    if state.poll() {
+        any_changed = true;
+    }
+    assert!(!state.has_pending_work(), "off-thread query did not finish in time");
+    any_changed
+}
+
+#[test]
+fn off_thread_rect_select_polls_on_ui_thread_and_records_macro() {
+    let snap = three_track_snapshot();
+    let selection = Arc::new(Mutex::new(Selection::new()));
+    let listener_thread = Arc::new(Mutex::new(None));
+    let listener_thread_clone = Arc::clone(&listener_thread);
+    selection.lock().unwrap().on_change(move |_| {
+        *listener_thread_clone.lock().unwrap() = Some(std::thread::current().id());
+    });
+
+    let select = SelectTool::new(
+        selection.clone(),
+        AppearanceHandle::default(),
+        PrefsHandle::default(),
+    )
+    .with_off_thread_threshold(1);
+
+    let macro_rec = MacroHandle::new();
+    let mut state = EditorState::with_default_tool(Box::new(select));
+    state.attach_macro(macro_rec.clone());
+    state.attach_selection(SelectionHandle::from_arc(selection.clone()));
+    let woken = Arc::new(AtomicBool::new(false));
+    let woken_clone = Arc::clone(&woken);
+    state.attach_wake(Arc::new(move || {
+        woken_clone.store(true, Ordering::Release);
+    }));
+
+    macro_rec.start().unwrap();
+    drag_with_mods(
+        &mut state,
+        Point::mm(10.0, 10.0),
+        Point::mm(30.0, 30.0),
+        Modifiers::NONE,
+        &snap,
+    );
+
+    let changed = poll_until_idle(&mut state);
+    assert!(changed, "EditorState::poll should report selection change");
+    assert!(woken.load(Ordering::Acquire), "wake callback must be invoked");
+    assert_eq!(
+        *listener_thread.lock().unwrap(),
+        Some(std::thread::current().id()),
+        "selection listener must fire on the UI thread, not the worker thread"
+    );
+    assert_eq!(selection.lock().unwrap().items(), &["track-inside".to_string()]);
+
+    macro_rec.stop().unwrap();
+    let recorded = macro_rec.lines().join("\n");
+    assert!(
+        recorded.contains("select.set track-inside"),
+        "expected recorded macro to contain 'select.set track-inside', got:\n{recorded}"
+    );
+}
+
+#[test]
+fn off_thread_rect_select_discards_stale_result_on_external_change_or_click() {
+    let snap = three_track_snapshot();
+    let selection = Arc::new(Mutex::new(Selection::new()));
+    let select = SelectTool::new(
+        selection.clone(),
+        AppearanceHandle::default(),
+        PrefsHandle::default(),
+    )
+    .with_off_thread_threshold(1);
+    let mut state = EditorState::with_default_tool(Box::new(select));
+
+    // 1. External selection change (e.g. select.all / select.set / filter change) while query is in flight.
+    drag_with_mods(
+        &mut state,
+        Point::mm(10.0, 10.0),
+        Point::mm(30.0, 30.0),
+        Modifiers::NONE,
+        &snap,
+    );
+    selection.lock().unwrap().replace(["track-outside".to_string()]);
+    poll_until_idle(&mut state);
+    assert_eq!(
+        selection.lock().unwrap().items(),
+        &["track-outside".to_string()],
+        "stale off-thread result must not overwrite external selection change"
+    );
+
+    // 2. Click on the UI thread while query is in flight.
+    drag_with_mods(
+        &mut state,
+        Point::mm(10.0, 10.0),
+        Point::mm(30.0, 30.0),
+        Modifiers::NONE,
+        &snap,
+    );
+    click_with_mods(&mut state, Point::mm(55.0, 50.0), Modifiers::NONE, &snap);
+    poll_until_idle(&mut state);
+    assert_eq!(
+        selection.lock().unwrap().items(),
+        &["track-outside".to_string()],
+        "stale off-thread result must not overwrite subsequent UI click"
+    );
 }

@@ -179,6 +179,13 @@ pub(crate) fn canvas_ui(
     overlay_slot: &mut Option<CanvasOverlaySlot>,
 ) -> CanvasFrameOutput {
     let outer_rect = ui.available_rect_before_wrap();
+    if state.editor.poll() {
+        ui.ctx().request_repaint();
+    }
+    if state.editor.has_pending_work() {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(16));
+    }
     let board_bbox = state
         .snapshot
         .as_ref()

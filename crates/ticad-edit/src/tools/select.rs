@@ -20,6 +20,7 @@ use crate::tools::select_rect::{
 };
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use ticad_core::Snapshot;
@@ -119,6 +120,18 @@ enum SelectOp {
     },
 }
 
+struct RectQueryResult {
+    query_gen: u64,
+    start_sel_rev: u64,
+    op: crate::tools::select_rect::SelectionOp,
+    uuids: Vec<String>,
+}
+
+struct PendingRectQuery {
+    handle: JoinHandle<()>,
+    rx: Mutex<mpsc::Receiver<RectQueryResult>>,
+}
+
 /// Default headless selection tool (`"select"`).
 pub struct SelectTool {
     selection: Arc<Mutex<Selection>>,
@@ -130,7 +143,8 @@ pub struct SelectTool {
     off_thread_threshold: usize,
     op: Option<SelectOp>,
     query_generation: Arc<AtomicU64>,
-    pending_query: Option<JoinHandle<()>>,
+    pending_query: Option<PendingRectQuery>,
+    wake: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl Default for SelectTool {
@@ -174,6 +188,7 @@ impl SelectTool {
             op: None,
             query_generation: Arc::new(AtomicU64::new(0)),
             pending_query: None,
+            wake: None,
         }
     }
 
@@ -182,15 +197,35 @@ impl SelectTool {
         self
     }
 
-    /// Wait for any off-thread rectangle selection query to finish. Returns `true` if a pending
-    /// query was joined.
+    pub fn with_wake(mut self, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
+        self.wake = Some(wake);
+        self
+    }
+
+    /// Wait for any off-thread rectangle selection query to finish and apply its result on the
+    /// calling thread. Returns `true` if a pending query was joined.
     pub fn wait_pending(&mut self) -> bool {
-        if let Some(handle) = self.pending_query.take() {
-            let _ = handle.join();
+        if let Some(pending) = self.pending_query.take() {
+            let _ = pending.handle.join();
+            if let Ok(result) = pending.rx.lock().unwrap().try_recv() {
+                let _ = self.apply_rect_query_result(result);
+            }
             true
         } else {
             false
         }
+    }
+
+    fn apply_rect_query_result(&self, result: RectQueryResult) -> bool {
+        if result.query_gen != self.query_generation.load(Ordering::Acquire) {
+            return false;
+        }
+        let mut sel = self.selection.lock().unwrap();
+        if sel.revision() != result.start_sel_rev {
+            return false;
+        }
+        apply_selection_op(&mut sel, result.uuids, result.op);
+        sel.revision() != result.start_sel_rev
     }
 
     pub fn with_filter(mut self, filter: Filter) -> Self {
@@ -322,10 +357,16 @@ impl SelectTool {
             if !filter_allows_uuid(board, &filter, &hit_fp.uuid) {
                 return None;
             }
-            if SelectModifiers::from_prefs(&self.prefs).resolve(modifiers) == SelectionOp::Add {
-                sel.add(hit_fp.uuid.clone());
-            } else {
-                sel.replace([hit_fp.uuid.clone()]);
+            match SelectModifiers::from_prefs(&self.prefs).resolve(modifiers) {
+                SelectionOp::Replace => {
+                    sel.replace([hit_fp.uuid.clone()]);
+                }
+                SelectionOp::Add => {
+                    sel.add(hit_fp.uuid.clone());
+                }
+                SelectionOp::Remove | SelectionOp::Toggle => {
+                    return None;
+                }
             }
         }
 
@@ -371,18 +412,28 @@ impl SelectTool {
                 let filter = self.select_filter.get();
                 let op = SelectModifiers::from_prefs(&self.prefs).resolve(effective_mods);
                 let query_gen = self.query_generation.fetch_add(1, Ordering::AcqRel) + 1;
+                self.pending_query = None;
                 if snapshot_item_count(snapshot) >= self.off_thread_threshold {
-                    let selection = Arc::clone(&self.selection);
-                    let generation = Arc::clone(&self.query_generation);
+                    let start_sel_rev = self.selection.lock().unwrap().revision();
+                    let (tx, rx) = mpsc::channel();
+                    let wake = self.wake.clone();
                     let snap = snapshot.clone();
                     let handle = std::thread::spawn(move || {
                         let uuids = rect_select_uuids(&rect, mode, &filter, &app, &snap);
-                        if generation.load(Ordering::Acquire) == query_gen {
-                            let mut sel = selection.lock().unwrap();
-                            apply_selection_op(&mut sel, uuids, op);
+                        let _ = tx.send(RectQueryResult {
+                            query_gen,
+                            start_sel_rev,
+                            op,
+                            uuids,
+                        });
+                        if let Some(w) = wake {
+                            w();
                         }
                     });
-                    self.pending_query = Some(handle);
+                    self.pending_query = Some(PendingRectQuery {
+                        handle,
+                        rx: Mutex::new(rx),
+                    });
                 } else {
                     let uuids = rect_select_uuids(&rect, mode, &filter, &app, snapshot);
                     let mut sel = self.selection.lock().unwrap();
@@ -405,7 +456,8 @@ impl SelectTool {
         }
     }
 
-    fn apply_click(&self, cand: Option<&Candidate>, modifiers: Modifiers) {
+    fn apply_click(&mut self, cand: Option<&Candidate>, modifiers: Modifiers) {
+        self.pending_query = None;
         self.query_generation.fetch_add(1, Ordering::AcqRel);
         let op = SelectModifiers::from_prefs(&self.prefs).resolve(modifiers);
         let mut sel = self.selection.lock().unwrap();
@@ -467,6 +519,32 @@ impl Tool for SelectTool {
             self.op,
             Some(SelectOp::RectSelect { .. } | SelectOp::MoveDrag { .. })
         )
+    }
+
+    fn poll(&mut self) -> bool {
+        let Some(pending) = self.pending_query.take() else {
+            return false;
+        };
+        let recv = pending.rx.lock().unwrap().try_recv();
+        match recv {
+            Ok(result) => {
+                let _ = pending.handle.join();
+                self.apply_rect_query_result(result)
+            }
+            Err(mpsc::TryRecvError::Empty) => {
+                self.pending_query = Some(pending);
+                false
+            }
+            Err(mpsc::TryRecvError::Disconnected) => false,
+        }
+    }
+
+    fn has_pending_work(&self) -> bool {
+        self.pending_query.is_some()
+    }
+
+    fn set_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
+        self.wake = Some(wake);
     }
 }
 

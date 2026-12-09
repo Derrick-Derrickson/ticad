@@ -264,6 +264,7 @@ impl ShellState {
         if let Some(rn) = ratsnest_handle {
             editor.attach_ratsnest(rn);
         }
+        editor.attach_wake(wake.clone());
         status.journal_bytes = journal_size;
         status.rule_mode = editor.rule_mode();
         let last_units = units_handle
@@ -1036,6 +1037,9 @@ impl ShellState {
         }
         if self.pending_tool_back.swap(false, Ordering::AcqRel) {
             let _ = self.editor.step_back();
+            changed = true;
+        }
+        if self.editor.poll() {
             changed = true;
         }
         self.sync_tool_back_handler();
