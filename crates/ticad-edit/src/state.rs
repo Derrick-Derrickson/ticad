@@ -4,6 +4,7 @@
 pub use crate::macro_rec::MacroHandle;
 pub use crate::online_drc::OnlineDrcHandle;
 pub use crate::origin::RelativeOriginHandle;
+pub use crate::ratsnest_view::RatsnestViewHandle;
 pub use crate::select_slots::SelectionSlots;
 pub use crate::selection::{Selection, SelectionHandle};
 use crate::snap::{SnapContext, SnapResult, Snapper};
@@ -54,6 +55,7 @@ pub struct EditorState {
     online_drc: OnlineDrcHandle,
     macro_rec: MacroHandle,
     relative_origin: RelativeOriginHandle,
+    ratsnest: RatsnestViewHandle,
     shared_selection: Option<SelectionHandle>,
     last_command: Option<ToolCommand>,
 }
@@ -234,6 +236,16 @@ impl EditorState {
     /// Shared handle for the relative coordinate origin.
     pub fn relative_origin(&self) -> RelativeOriginHandle {
         self.relative_origin.clone()
+    }
+
+    /// Attach a shared [`RatsnestViewHandle`] so `view.ratsnest*` commands and canvas overlays share one state.
+    pub fn attach_ratsnest(&mut self, handle: RatsnestViewHandle) {
+        self.ratsnest = handle;
+    }
+
+    /// Shared handle for ratsnest display settings.
+    pub fn ratsnest(&self) -> RatsnestViewHandle {
+        self.ratsnest.clone()
     }
 
     /// Snap a raw board point through the editor's [`Snapper`] (ARCH_UI_007).
