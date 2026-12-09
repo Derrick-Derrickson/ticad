@@ -289,7 +289,7 @@ fn req_ui_017_pad_numbers() {
         .push(make_footprint("J1", Point::mm(15.0, 10.0), vec![pad1, pad2]));
 
     let snapshot = Snapshot::new(1, Arc::new(board));
-    let mut editor = EditorState::new();
+    let editor = EditorState::new();
     let view = test_view((15.0, 10.0), (30.0, 30.0), (1200, 1200));
 
     // Both pad numbers and pad nets enabled: pad 1 gets both without overlapping.
@@ -317,16 +317,31 @@ fn req_ui_017_pad_numbers() {
     assert!(!labels_off.iter().any(|l| l.2 == "1" || l.2 == "A12"));
     assert!(labels_off.iter().any(|l| l.2 == "SDA"));
 
-    // Text remains readable (upright, centered) in a flipped view.
-    editor.view.mirrored = true;
+    // Text remains readable (upright, centered) in a mirrored View (negative X span).
+    let mirrored_view = test_view((15.0, 10.0), (-30.0, 30.0), (1200, 1200));
     list.clear();
-    both.build(&snapshot, &editor, &view, &mut list);
-    assert!(extract_labels(&list).iter().any(|l| l.2 == "1"));
+    both.build(&snapshot, &editor, &mirrored_view, &mut list);
+    let mirrored_labels = extract_labels(&list);
+    let mirrored_pad1 = mirrored_labels
+        .iter()
+        .find(|l| l.2 == "1")
+        .expect("pad 1 number in mirrored view");
+    assert!(mirrored_pad1.3 >= 1, "label scale must remain positive");
 
     let mut img = blank_image(1200, 1200, [20, 20, 24]);
     let palette = OverlayPalette::for_theme(OverlayTheme::Dark);
-    ticad_render::overlay::draw_overlays(&mut img, &view, &list, &palette);
-    assert!(img.rgba.as_chunks::<4>().0.iter().any(|&p| p != [20, 20, 24, 255]));
+    ticad_render::overlay::draw_overlays(&mut img, &mirrored_view, &list, &palette);
+    // Pad 1 at (10, 10) mm is left of center (15, 10) mm, so in a mirrored view it renders on the right half (x > 600, y ~ 600).
+    let right_half_has_pixels = (500..700u32).any(|y| {
+        (600..1200u32).any(|x| {
+            let idx = ((y * 1200 + x) * 4) as usize;
+            img.rgba[idx..idx + 4] != [20, 20, 24, 255]
+        })
+    });
+    assert!(
+        right_half_has_pixels,
+        "mirrored view must draw upright label at mirrored X position"
+    );
 }
 
 // req: REQ_UI_018
@@ -449,4 +464,137 @@ fn req_rte_168_net_names_scale_with_zoom() {
         in_scale > med_scale,
         "expected label scale to grow with zoom: med={med_scale}, in={in_scale}"
     );
+}
+
+// Infrastructure test, no requirement (T2.085 review: vertical & diagonal track labels stay inside copper).
+#[test]
+fn non_horizontal_track_labels_stay_inside_copper() {
+    let mut board = Board::new();
+    let net = board.intern_net("NET1");
+
+    // 1. Narrow vertical track (0.25 mm x 10 mm): at 0.025 mm/px, horizontal "NET1" cannot fit
+    //    at >= 8 px without spilling outside 0.25 mm, so it must be suppressed.
+    board.tracks.push(make_track(
+        Point::mm(5.0, 5.0),
+        Point::mm(5.0, 15.0),
+        250_000, // 0.25 mm
+        net,
+        "trk-narrow-vert",
+    ));
+
+    // 2. Wide vertical track (2.0 mm x 10 mm): label fits horizontally inside 2.0 mm.
+    board.tracks.push(make_track(
+        Point::mm(15.0, 5.0),
+        Point::mm(15.0, 15.0),
+        2_000_000, // 2.0 mm
+        net,
+        "trk-wide-vert",
+    ));
+
+    // 3. Diagonal 45-degree track (2.0 mm wide, 10 mm long).
+    let d = 10.0 / std::f64::consts::SQRT_2;
+    board.tracks.push(make_track(
+        Point::mm(22.0, 5.0),
+        Point::mm(22.0 + d, 5.0 + d),
+        2_000_000, // 2.0 mm
+        net,
+        "trk-diag",
+    ));
+
+    let snapshot = Snapshot::new(1, Arc::new(board));
+    let editor = EditorState::new();
+    // 40 mm across 1600 px => 0.025 mm/px.
+    let view = test_view((18.0, 10.0), (40.0, 40.0), (1600, 1600));
+    let provider = LabelsProvider::new(LabelSettings {
+        track_nets: true,
+        pad_nets: false,
+        via_nets: false,
+        pad_numbers: false,
+        via_spans: false,
+    });
+    let mut list = OverlayList::new();
+    provider.build(&snapshot, &editor, &view, &mut list);
+    let labels = extract_labels(&list);
+
+    // Narrow vertical track must have no label at this zoom.
+    assert!(
+        !labels.iter().any(|l| (l.0.0 - 5.0).abs() < 0.1),
+        "narrow vertical track label would spill outside 0.25 mm copper and must be skipped"
+    );
+
+    let mm_per_px = view.mm_per_px().abs();
+
+    // Wide vertical track label must fit within [15 - 1.0, 15 + 1.0].
+    let vert_labels: Vec<_> = labels.iter().filter(|l| (l.0.0 - 15.0).abs() < 0.1).collect();
+    assert!(!vert_labels.is_empty(), "expected label on wide vertical track");
+    for &&(_, _, text, scale) in &vert_labels {
+        let h_mm = (scale as f64) * 8.0 * mm_per_px;
+        let w_mm = h_mm * (text.chars().count() as f64);
+        assert!(
+            w_mm <= 2.0 + 1e-6,
+            "vertical track label width {w_mm} mm exceeds 2.0 mm copper"
+        );
+    }
+
+    // Diagonal track label corners must stay within half-width (1.0 mm) of the centerline.
+    let diag_labels: Vec<_> = labels.iter().filter(|l| l.0.0 > 20.0).collect();
+    assert!(!diag_labels.is_empty(), "expected label on wide diagonal track");
+    let inv_sqrt2 = std::f64::consts::FRAC_1_SQRT_2;
+    for &&(at, _, text, scale) in &diag_labels {
+        let h_mm = (scale as f64) * 8.0 * mm_per_px;
+        let w_mm = h_mm * (text.chars().count() as f64);
+        for sx in [-0.5, 0.5] {
+            for sy in [-0.5, 0.5] {
+                let cx = at.0 + sx * w_mm;
+                let cy = at.1 + sy * h_mm;
+                // Perpendicular distance from (cx, cy) to line through (22, 5) at 45 deg:
+                let perp = ((cx - 22.0) * (-inv_sqrt2) + (cy - 5.0) * inv_sqrt2).abs();
+                assert!(
+                    perp <= 1.0 + 1e-6,
+                    "diagonal track label corner ({cx}, {cy}) is {perp} mm from centerline (> 1.0 mm)"
+                );
+            }
+        }
+    }
+}
+
+// Infrastructure test, no requirement (T2.085 review: default registry includes labels and prefs sync works).
+#[test]
+fn default_registry_includes_labels_and_prefs_sync() {
+    use ticad_edit::prefs::{PrefValue, Prefs, PrefsHandle};
+    use ticad_ui::overlays::labels::{PREF_LABEL_TRACK_NETS, register_label_prefs};
+    use ticad_ui::overlays::{LabelSettingsHandle, OverlayRegistry};
+
+    let reg = OverlayRegistry::with_defaults();
+    assert!(reg.provider_names().contains(&"labels"));
+    assert!(reg.provider_names().contains(&"tool_preview"));
+
+    let prefs = PrefsHandle::new(Prefs::default());
+    prefs.register_schema(register_label_prefs).unwrap();
+    let handle = LabelSettingsHandle::default();
+    let reg_with_handle = OverlayRegistry::with_label_settings(handle.clone());
+
+    let mut board = Board::new();
+    let vcc = board.intern_net("VCC");
+    board.tracks.push(make_track(
+        Point::mm(5.0, 10.0),
+        Point::mm(35.0, 10.0),
+        1_000_000,
+        vcc,
+        "trk-1",
+    ));
+    let snapshot = Snapshot::new(1, Arc::new(board));
+    let editor = EditorState::new();
+    let view = test_view((20.0, 10.0), (40.0, 40.0), (1600, 1600));
+
+    assert!(!handle.sync_from_prefs(&prefs)); // defaults are all true
+    let list_on = reg_with_handle.assemble(&snapshot, &editor, &view);
+    assert!(!extract_labels(&list_on).is_empty());
+
+    prefs
+        .set(PREF_LABEL_TRACK_NETS, PrefValue::Bool(false))
+        .unwrap();
+    assert!(handle.sync_from_prefs(&prefs));
+    let list_off = reg_with_handle.assemble(&snapshot, &editor, &view);
+    assert!(extract_labels(&list_off).is_empty());
 }

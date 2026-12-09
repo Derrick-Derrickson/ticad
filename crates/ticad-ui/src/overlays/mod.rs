@@ -67,10 +67,16 @@ impl OverlayRegistry {
         }
     }
 
-    /// Create a registry populated with the built-in overlay providers (including tool previews).
+    /// Create a registry populated with the built-in overlay providers (tool previews and labels).
     pub fn with_defaults() -> Self {
+        Self::with_label_settings(LabelSettingsHandle::default())
+    }
+
+    /// Create a default registry whose [`LabelsProvider`] shares `label_settings`.
+    pub fn with_label_settings(label_settings: LabelSettingsHandle) -> Self {
         let mut reg = Self::new();
         reg.register("tool_preview", Box::new(ToolPreviewProvider));
+        reg.register("labels", Box::new(LabelsProvider::with_handle(label_settings)));
         reg
     }
 

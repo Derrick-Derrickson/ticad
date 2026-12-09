@@ -89,6 +89,7 @@ pub struct ShellState {
     pub(crate) scene_cache: Option<(u64, Arc<ticad_model::Board>, Arc<GpuScene>)>,
     pub editor: EditorState,
     pub overlays: crate::overlays::OverlayRegistry,
+    pub(crate) label_settings: crate::overlays::LabelSettingsHandle,
     pub fitted: bool,
     pub filter: LayerFilter,
     pub tokens: TokenModel,
@@ -223,9 +224,12 @@ impl ShellState {
         let recovery_state_dir = live.state_dir.clone();
         let recovery_status = handle.recovery_status();
         let mut scale = DisplayScale::default();
+        let label_settings = crate::overlays::LabelSettingsHandle::default();
         if let Some(ph) = &prefs_handle {
             let _ = ph.register_schema(register_scale_prefs);
+            let _ = ph.register_schema(crate::overlays::labels::register_label_prefs);
             scale.sync_from_prefs(ph);
+            label_settings.sync_from_prefs(ph);
         }
         let ui_tokens =
             Tokens::for_theme(theme_resolver.resolve()).with_font_scale(scale.effective_font_scale());
@@ -257,7 +261,8 @@ impl ShellState {
             remote,
             scene_cache: None,
             editor,
-            overlays: crate::overlays::OverlayRegistry::with_defaults(),
+            overlays: crate::overlays::OverlayRegistry::with_label_settings(label_settings.clone()),
+            label_settings,
             fitted: false,
             filter: LayerFilter::Default,
             tokens: TokenModel::default(),
@@ -450,6 +455,12 @@ impl ShellState {
             return true;
         }
         false
+    }
+
+    pub(crate) fn sync_label_settings(&mut self) -> bool {
+        self.prefs_handle
+            .as_ref()
+            .is_some_and(|ph| self.label_settings.sync_from_prefs(ph))
     }
 
     pub(crate) fn read_autosave_prefs(prefs: Option<&PrefsHandle>) -> (bool, u64) {
@@ -884,6 +895,9 @@ impl ShellState {
             changed = true;
         }
         if self.sync_antialiasing() {
+            changed = true;
+        }
+        if self.sync_label_settings() {
             changed = true;
         }
         if let Some(vh) = &self.view_handle {
@@ -1897,6 +1911,7 @@ impl Core {
         shell.state.sync_language();
         shell.state.sync_scale(self.egui_ctx.pixels_per_point());
         shell.state.sync_antialiasing();
+        shell.state.sync_label_settings();
         if std::mem::take(&mut shell.state.theme_dirty) {
             shell.state.ui_tokens.apply(&self.egui_ctx);
         }

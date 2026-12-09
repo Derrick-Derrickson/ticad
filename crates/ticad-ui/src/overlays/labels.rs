@@ -275,13 +275,20 @@ impl LabelsProvider {
                     let dx = b_mm.0 - a_mm.0;
                     let dy = b_mm.1 - a_mm.1;
                     let len_mm = dx.hypot(dy);
-                    let height_mm = fit_height_mm(len_mm, width_mm, net_name);
+                    if len_mm <= 0.0 {
+                        continue;
+                    }
+                    let cos_t = (dx / len_mm).abs();
+                    let sin_t = (dy / len_mm).abs();
+                    let height_mm =
+                        fit_oriented_height_mm(len_mm, width_mm, cos_t, sin_t, net_name);
                     if label_height_px(height_mm, view) < MIN_LABEL_HEIGHT_PX {
                         continue;
                     }
 
                     let text_w_mm = (net_name.chars().count().max(1) as f64) * height_mm;
-                    let step_mm = (text_w_mm * 3.0).max(height_mm * 10.0);
+                    let along_span_mm = text_w_mm * cos_t + height_mm * sin_t;
+                    let step_mm = (along_span_mm * 3.0).max(height_mm * 10.0);
                     let count = (len_mm / step_mm)
                         .floor()
                         .clamp(1.0, MAX_TRACK_REPEATS as f64) as usize;
@@ -306,9 +313,22 @@ impl LabelsProvider {
                     if !point_in_view(m_mm, bounds, margin) {
                         continue;
                     }
-                    let len_mm = (m_mm.0 - s_mm.0).hypot(m_mm.1 - s_mm.1)
-                        + (e_mm.0 - m_mm.0).hypot(e_mm.1 - m_mm.1);
-                    let height_mm = fit_height_mm(len_mm, width_mm, net_name);
+                    let chord_dx = e_mm.0 - s_mm.0;
+                    let chord_dy = e_mm.1 - s_mm.1;
+                    let chord_mm = chord_dx.hypot(chord_dy);
+                    let height_mm = if chord_mm > 1e-9 {
+                        let cos_t = (chord_dx / chord_mm).abs();
+                        let sin_t = (chord_dy / chord_mm).abs();
+                        fit_oriented_height_mm(
+                            chord_mm.max(width_mm),
+                            width_mm,
+                            cos_t,
+                            sin_t,
+                            net_name,
+                        )
+                    } else {
+                        fit_height_mm(width_mm, width_mm, net_name)
+                    };
                     if emit_centered_label(out, view, m_mm, height_mm, 0, net_name) {
                         emitted += 1;
                     }
@@ -459,6 +479,21 @@ fn emit_stacked_pair(
 fn fit_height_mm(avail_w_mm: f64, avail_h_mm: f64, text: &str) -> f64 {
     let chars = text.chars().count().max(1) as f64;
     (avail_h_mm * 0.8).min((avail_w_mm * 0.9) / chars)
+}
+
+/// Maximum board-space text height (for horizontal 1:1-aspect glyphs) that fits inside a
+/// copper track of length `len_mm` and width `width_mm` oriented at `(|cos θ|, |sin θ|)`.
+fn fit_oriented_height_mm(
+    len_mm: f64,
+    width_mm: f64,
+    abs_cos: f64,
+    abs_sin: f64,
+    text: &str,
+) -> f64 {
+    let chars = text.chars().count().max(1) as f64;
+    let perp_limit = (width_mm * 0.8) / (chars * abs_sin + abs_cos);
+    let along_limit = (len_mm * 0.9) / (chars * abs_cos + abs_sin);
+    perp_limit.min(along_limit)
 }
 
 fn scale_for_height(height_mm: f64, view: &View) -> Option<i64> {
