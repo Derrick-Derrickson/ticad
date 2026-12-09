@@ -184,6 +184,7 @@ pub enum GlyphKind {
     Triangle,
     Circle,
     Square,
+    Lock,
 }
 
 /// A single primitive in an [`OverlayList`], positioned in board millimetres.
@@ -753,6 +754,35 @@ fn draw_glyph_px(img: &mut Image, c: (f32, f32), kind: GlyphKind, rgba: [u8; 4],
             for i in 0..4 {
                 draw_line_px(img, pts[i], pts[(i + 1) % 4], rgba, w, StrokePattern::Solid);
             }
+        }
+        GlyphKind::Lock => {
+            // Padlock body (bottom 60%) and U-shaped shackle (top 40%) (UIG-045).
+            let body = [
+                (c.0 - half * 0.65, c.1 - half * 0.05),
+                (c.0 + half * 0.65, c.1 - half * 0.05),
+                (c.0 + half * 0.65, c.1 + half * 0.85),
+                (c.0 - half * 0.65, c.1 + half * 0.85),
+            ];
+            for i in 0..4 {
+                draw_line_px(img, body[i], body[(i + 1) % 4], rgba, w, StrokePattern::Solid);
+            }
+            let shackle = [
+                (c.0 - half * 0.4, c.1 - half * 0.05),
+                (c.0 - half * 0.4, c.1 - half * 0.65),
+                (c.0 + half * 0.4, c.1 - half * 0.65),
+                (c.0 + half * 0.4, c.1 - half * 0.05),
+            ];
+            for seg in shackle.windows(2) {
+                draw_line_px(img, seg[0], seg[1], rgba, w, StrokePattern::Solid);
+            }
+            draw_line_px(
+                img,
+                (c.0, c.1 + half * 0.25),
+                (c.0, c.1 + half * 0.55),
+                rgba,
+                w,
+                StrokePattern::Solid,
+            );
         }
     }
 }
