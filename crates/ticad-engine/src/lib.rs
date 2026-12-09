@@ -629,7 +629,7 @@ impl Engine {
             }
         } else if !recover && has_records {
             journal_note = Some(format!(
-                "Skipped recovery journal {} (--no-recover); kept untouched on disk",
+                "WARNING: Skipped recovery journal {} (not replayed); kept untouched on disk",
                 journal_path.display()
             ));
         } else {
