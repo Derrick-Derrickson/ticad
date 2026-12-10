@@ -640,6 +640,92 @@ impl Engine {
         eco.apply(self)
     }
 
+    /// Apply a single pending `AddFootprint` change (and its dependent changes) from
+    /// `pending_eco`, optionally placing it at `at`, and update `pending_eco` in place.
+    /// Returns the added footprint's UUID.
+    pub fn apply_pending_footprint(&mut self, reference: &str, at: Option<Point>) -> R<String> {
+        let arc_eco = self
+            .pending_eco
+            .clone()
+            .ok_or_else(|| EngineError("no planned netlist update; run netlist.plan first".into()))?;
+        let mut sub_eco = (*arc_eco).clone();
+        let target_uuid = sub_eco
+            .changes
+            .iter()
+            .find_map(|c| match &c.kind {
+                crate::eco::ChangeKind::AddFootprint {
+                    reference: r,
+                    footprint,
+                    ..
+                } if c.included && r == reference => Some(footprint.uuid.clone()),
+                _ => None,
+            })
+            .ok_or_else(|| {
+                EngineError(format!(
+                    "component '{reference}' is not in the pending netlist additions"
+                ))
+            })?;
+
+        let mut applied_ids = std::collections::BTreeSet::new();
+        for c in &mut sub_eco.changes {
+            if !c.included {
+                continue;
+            }
+            let belongs = match &mut c.kind {
+                crate::eco::ChangeKind::AddFootprint {
+                    reference: r,
+                    footprint,
+                    ..
+                } if r == reference => {
+                    if let Some(pos) = at {
+                        let mut tmp = Board::new();
+                        tmp.footprints.push((**footprint).clone());
+                        let _ = ticad_core::ops::apply(
+                            &mut tmp,
+                            Op::PlaceFootprint {
+                                reference: footprint.reference.clone(),
+                                pos,
+                                angle: footprint.angle,
+                            },
+                        );
+                        **footprint = tmp.footprints[0].clone();
+                    }
+                    true
+                }
+                crate::eco::ChangeKind::ChangeNet { uuid, .. }
+                | crate::eco::ChangeKind::ChangePinInfo { uuid, .. }
+                | crate::eco::ChangeKind::ChangeValue { uuid, .. }
+                | crate::eco::ChangeKind::ChangeField { uuid, .. }
+                | crate::eco::ChangeKind::RemoveField { uuid, .. }
+                | crate::eco::ChangeKind::LinkSymbolPath { uuid, .. }
+                | crate::eco::ChangeKind::ApplyDesignBlockLayout { uuid, .. } => {
+                    uuid == &target_uuid
+                }
+                crate::eco::ChangeKind::TransferGroup { footprint_uuid, .. } => {
+                    footprint_uuid == &target_uuid
+                }
+                _ => false,
+            };
+            if belongs {
+                applied_ids.insert(c.id.clone());
+            } else {
+                c.included = false;
+            }
+        }
+
+        sub_eco.apply(self)?;
+
+        let mut remaining = (*arc_eco).clone();
+        remaining.changes.retain(|c| !applied_ids.contains(&c.id));
+        if remaining.changes.iter().any(|c| c.included) {
+            remaining.base_rev = self.snapshot()?.rev;
+            self.set_pending_eco(remaining);
+        } else {
+            self.clear_pending_eco();
+        }
+        Ok(target_uuid)
+    }
+
     /// Update the board from a netlist: plan the update and apply it in one commit.
     pub fn import_netlist_with(&mut self, path: &Path, libs: &[PathBuf]) -> R<String> {
         let nl = read_netlist(path)?;

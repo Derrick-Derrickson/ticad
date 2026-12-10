@@ -25,6 +25,7 @@ use crate::select_filter::SelectFilterHandle;
 use crate::select_slots::SelectionSlotsHandle;
 use crate::selection::SelectionHandle;
 use crate::theme::ThemeHandle;
+use crate::tools::place::PlaceAttachHandle;
 use crate::tools::steps::ToolBackHandle;
 use crate::units::UnitsHandle;
 use crate::view_zoom::ViewHandle;
@@ -151,6 +152,7 @@ pub struct Registry {
     query_store: QueryStoreHandle,
     online_drc: OnlineDrcHandle,
     tool_back: ToolBackHandle,
+    place_attach: PlaceAttachHandle,
     cursor_click: CursorClickHandle,
     cursor_move: CursorMoveHandle,
     layer_change: LayerChangeHandle,
@@ -192,6 +194,7 @@ impl Default for Registry {
             query_store: QueryStoreHandle::default(),
             online_drc: OnlineDrcHandle::default(),
             tool_back: ToolBackHandle::default(),
+            place_attach: PlaceAttachHandle::default(),
             cursor_click: CursorClickHandle::default(),
             cursor_move: CursorMoveHandle::default(),
             layer_change: LayerChangeHandle::default(),
@@ -357,6 +360,11 @@ impl Registry {
     /// The tool step-back handle; clone into `tool.back` or attach an active tool stack.
     pub fn tool_back(&self) -> ToolBackHandle {
         self.tool_back.clone()
+    }
+
+    /// The place-attach handle; receives `place.pick` and `place.find` cursor attachment requests.
+    pub fn place_attach(&self) -> PlaceAttachHandle {
+        self.place_attach.clone()
     }
 
     /// The keyboard cursor click handle; clone into UI or tests to receive `cursor.click` / `cursor.double_click`.
