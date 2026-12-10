@@ -222,7 +222,7 @@ pub fn optimise_excluding(
     out_ops
 }
 
-fn net_clearance_bound(board: &Board, res: &Resolver, net: NetId) -> Nm {
+pub(crate) fn net_clearance_bound(board: &Board, res: &Resolver, net: NetId) -> Nm {
     let subj = Subject { item: ItemRef::Track(0), net, prims: &[] };
     res.clearance_bound(board, subj).max(board.rules.clearance).max(150_000)
 }
@@ -667,25 +667,7 @@ fn optimise_line_work(
         req_bound,
         ignore: &ignore,
     };
-    let mut pts = work.pts.clone();
-
-    // 1. Collinear & foldback cleanup
-    pts = clean_collinear(pts);
-
-    // 2. Shortcut / redundant corner removal
-    if effort == OptimiserEffort::Low {
-        pts = shortcut_local(&ctx, pts);
-    } else {
-        pts = shortcut_greedy(&ctx, pts, effort == OptimiserEffort::High);
-    }
-
-    // 3. 45-degree chamfering on sharp corners (Medium / High)
-    if effort != OptimiserEffort::Low {
-        pts = chamfer_corners(&ctx, pts);
-    }
-
-    // 4. Final collinear cleanup
-    pts = clean_collinear(pts);
+    let pts = optimise_pts(&ctx, work.pts.clone(), effort, |_, _| true, true, None);
 
     if pts.len() < 2 {
         return None;
@@ -702,6 +684,38 @@ fn optimise_line_work(
     } else {
         Some(new_geoms)
     }
+}
+
+/// Run the polyline optimisation pipeline on `pts` at `effort`.
+pub(crate) fn optimise_pts(
+    ctx: &ProbeCtx<'_>,
+    mut pts: Vec<Point>,
+    effort: OptimiserEffort,
+    allow_shortcut: impl Fn(Point, Point) -> bool,
+    allow_chamfer: bool,
+    max_span: Option<usize>,
+) -> Vec<Point> {
+    if effort == OptimiserEffort::Off || pts.len() < 3 {
+        return pts;
+    }
+
+    // 1. Collinear & foldback cleanup
+    pts = clean_collinear(pts);
+
+    // 2. Shortcut / redundant corner removal
+    if effort == OptimiserEffort::Low {
+        pts = shortcut_local(ctx, pts, &allow_shortcut);
+    } else {
+        pts = shortcut_greedy(ctx, pts, effort == OptimiserEffort::High, &allow_shortcut, max_span);
+    }
+
+    // 3. 45-degree chamfering on sharp corners (Medium / High)
+    if effort != OptimiserEffort::Low && allow_chamfer {
+        pts = chamfer_corners(ctx, pts);
+    }
+
+    // 4. Final collinear cleanup
+    clean_collinear(pts)
 }
 
 /// Remove repeated points, collinear midpoints, and 180-degree foldbacks.
@@ -738,16 +752,16 @@ fn poly_len(pts: &[Point]) -> f64 {
     pts.windows(2).map(|w| w[0].dist(w[1])).sum()
 }
 
-struct ProbeCtx<'a> {
-    board: &'a Board,
-    idx: &'a CopperIndex,
-    res: &'a Resolver,
-    edge_prims: &'a [Prim],
-    net: NetId,
-    layer: LayerId,
-    width: Nm,
-    req_bound: Nm,
-    ignore: &'a HashSet<&'a str>,
+pub(crate) struct ProbeCtx<'a> {
+    pub(crate) board: &'a Board,
+    pub(crate) idx: &'a CopperIndex,
+    pub(crate) res: &'a Resolver,
+    pub(crate) edge_prims: &'a [Prim],
+    pub(crate) net: NetId,
+    pub(crate) layer: LayerId,
+    pub(crate) width: Nm,
+    pub(crate) req_bound: Nm,
+    pub(crate) ignore: &'a HashSet<&'a str>,
 }
 
 fn item_clearance(ctx: &ProbeCtx<'_>, it_ref: ItemRef, it_net: NetId, prim: &Prim) -> Nm {
@@ -797,10 +811,14 @@ fn is_segment_clean(ctx: &ProbeCtx<'_>, a: Point, b: Point) -> bool {
     true
 }
 
-fn shortcut_local(ctx: &ProbeCtx<'_>, mut pts: Vec<Point>) -> Vec<Point> {
+fn shortcut_local(
+    ctx: &ProbeCtx<'_>,
+    mut pts: Vec<Point>,
+    allow_shortcut: &impl Fn(Point, Point) -> bool,
+) -> Vec<Point> {
     let mut i = 0;
     while i + 2 < pts.len() {
-        if is_segment_clean(ctx, pts[i], pts[i + 2]) {
+        if allow_shortcut(pts[i], pts[i + 2]) && is_segment_clean(ctx, pts[i], pts[i + 2]) {
             pts.remove(i + 1);
         } else {
             i += 1;
@@ -809,13 +827,22 @@ fn shortcut_local(ctx: &ProbeCtx<'_>, mut pts: Vec<Point>) -> Vec<Point> {
     pts
 }
 
-fn shortcut_greedy(ctx: &ProbeCtx<'_>, mut pts: Vec<Point>, smooth_obstacles: bool) -> Vec<Point> {
+fn shortcut_greedy(
+    ctx: &ProbeCtx<'_>,
+    mut pts: Vec<Point>,
+    smooth_obstacles: bool,
+    allow_shortcut: &impl Fn(Point, Point) -> bool,
+    max_span: Option<usize>,
+) -> Vec<Point> {
     let mut i = 0;
     while i + 2 < pts.len() {
         let mut jumped = false;
-        let mut j = pts.len() - 1;
+        let mut j = match max_span {
+            Some(span) => (i + span).min(pts.len() - 1),
+            None => pts.len() - 1,
+        };
         while j >= i + 2 {
-            if is_segment_clean(ctx, pts[i], pts[j]) {
+            if allow_shortcut(pts[i], pts[j]) && is_segment_clean(ctx, pts[i], pts[j]) {
                 pts.drain(i + 1..j);
                 jumped = true;
                 break;
