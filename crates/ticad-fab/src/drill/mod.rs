@@ -2,6 +2,7 @@
 
 pub mod excellon;
 pub mod report;
+pub mod spans;
 pub mod table;
 
 pub use excellon::{
