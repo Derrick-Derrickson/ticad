@@ -407,3 +407,13 @@ window.tile
 window.detach
 view.new
 input.touchpad_defaults
+ui.toolbar_add
+ui.toolbar_remove
+ui.toolbar_move
+ui.toolbar_reset
+ui.menu_add
+ui.menu_remove
+ui.menu_move
+ui.menu_reset
+swap.pins
+swap.gates

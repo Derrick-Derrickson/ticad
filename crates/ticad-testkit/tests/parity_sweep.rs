@@ -132,6 +132,8 @@ const CASES: &[Case] = &[
     Case { id: "rules.import", pre: &["rules.export {DIR}/zse.kicad_dru"], line: Some("rules.import {DIR}/zse.kicad_dru replace") },
     Case { id: "ruleset.assign", pre: &["ruleset.define fine \"clearance=0.15 track_width=0.15\"", "netclass.assign * Default"], line: None },
     Case { id: "setup.import", pre: &[], line: Some("setup.import {BOARD} netclasses,defaults") },
+    Case { id: "swap.gates", pre: &["netlist.import {DIR}/swap.net"], line: Some("swap.gates U1 A B") },
+    Case { id: "swap.pins", pre: &["netlist.import {DIR}/swap.net"], line: Some("swap.pins U1.1 U1.2") },
     Case { id: "outline.from_selection", pre: &["draw.rect Dwgs.User 0,0 20,10", "select.all_on_layer Dwgs.User"], line: Some("outline.from_selection") },
     Case { id: "shape.intersect", pre: &["outline.cutout rect=120,110,125,115", "select.all_on_layer Edge.Cuts"], line: Some("shape.intersect") },
     Case { id: "shape.merge", pre: &["outline.cutout rect=120,110,125,115", "select.all_on_layer Edge.Cuts"], line: Some("shape.merge") },
@@ -310,6 +312,9 @@ fn copy_board(dir: &Path) -> PathBuf {
 /// A KiCad netlist with no parts, for `netlist.import` to read.
 const NETLIST: &str = "(export (version \"E\")\n  (design (source \"sweep\") (date \"\") (tool \"sweep\"))\n  (components)\n  (nets (net (code \"1\") (name \"GND\"))))\n";
 
+/// A netlist defining pin and gate swap groups on U1 for `swap.pins` and `swap.gates`.
+const SWAP_NETLIST: &str = "(export (version \"E\")\n  (design (source \"sweep\") (date \"\") (tool \"sweep\"))\n  (components\n    (comp (ref \"U1\")\n      (swap_groups (pins \"1\" \"2\") (gate \"A\" \"1\") (gate \"B\" \"2\"))))\n  (nets))\n";
+
 /// A tiny test board for `import.board` to read.
 const TINY_BOARD: &str = "#!ticad-test-board v1\nlayer TopLayer TopCopper\nnet GND\ntrack TopLayer 0 0 10 0 0.25 GND\n";
 
@@ -317,6 +322,7 @@ const TINY_BOARD: &str = "#!ticad-test-board v1\nlayer TopLayer TopCopper\nnet G
 /// board's own objects: the UUIDs of three footprints, and two pads on one net with that net.
 fn write_inputs(dir: &Path, board: &Path) -> Vec<(&'static str, String)> {
     std::fs::write(dir.join("board.net"), NETLIST).expect("write netlist");
+    std::fs::write(dir.join("swap.net"), SWAP_NETLIST).expect("write swap netlist");
     std::fs::write(dir.join("board.tiny"), TINY_BOARD).expect("write tiny board");
     std::fs::write(dir.join("positions.csv"), "ref,x,y,rotation\nU1,12.5,30,90\n").expect("write positions");
     std::fs::write(dir.join("edits.py"), "# the sweep's script file\n").expect("write script");

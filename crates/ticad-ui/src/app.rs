@@ -159,6 +159,7 @@ pub struct ShellState {
     pub(crate) pending_eco_became_some: bool,
     pub(crate) open_preferences_requested: bool,
     pub(crate) open_shortcuts_requested: bool,
+    pub(crate) open_toolbars_requested: bool,
     pub(crate) unsaved_cached: bool,
     pub(crate) canvas_layer_id: Option<egui::LayerId>,
     pub(crate) manage_documents: bool,
@@ -446,6 +447,7 @@ impl ShellState {
             pending_eco_became_some: false,
             open_preferences_requested: false,
             open_shortcuts_requested: false,
+            open_toolbars_requested: false,
             unsaved_cached: false,
             canvas_layer_id: None,
             manage_documents: false,
@@ -875,7 +877,12 @@ impl ShellState {
     }
 
     fn is_ui_thread_view_command(&self, id: &str) -> bool {
-        if (!id.starts_with("view.") && !id.starts_with("cursor.")) || id == "view.render" {
+        if (!id.starts_with("view.")
+            && !id.starts_with("cursor.")
+            && !id.starts_with("ui.toolbar_")
+            && !id.starts_with("ui.menu_"))
+            || id == "view.render"
+        {
             return false;
         }
         self.handle
@@ -1574,6 +1581,7 @@ pub struct Shell {
     pub palette: crate::palette::CommandPalette,
     pub preferences: crate::dialogs::preferences::PreferencesDialog,
     pub shortcuts: crate::dialogs::shortcuts::ShortcutsDialog,
+    pub toolbars: crate::dialogs::toolbars::ToolbarsDialog,
     pub board_setup: crate::dialogs::board_setup::BoardSetupDialog,
     pub menus: crate::menus::MenuChrome,
     pub menubar_visible: bool,
@@ -1660,6 +1668,7 @@ impl Shell {
             palette: crate::palette::CommandPalette::new(),
             preferences: crate::dialogs::preferences::PreferencesDialog::new(),
             shortcuts: crate::dialogs::shortcuts::ShortcutsDialog::new(),
+            toolbars: crate::dialogs::toolbars::ToolbarsDialog::new(),
             board_setup: crate::dialogs::board_setup::BoardSetupDialog::new(),
             menus: crate::menus::MenuChrome::new(),
             menubar_visible: true,
@@ -1819,6 +1828,7 @@ impl Shell {
         for page_opt in handle.take_board_setup_requests() {
             self.preferences.close();
             self.shortcuts.close();
+            self.toolbars.close();
             match page_opt {
                 Some(page) => self.board_setup.open_page(&page),
                 None => self.board_setup.open(),
@@ -2223,6 +2233,19 @@ impl Shell {
         self.workspace.add_panel(panel, side.into());
     }
 
+    /// Authoritative list of all stage-owned dialogs for UI conformance checking.
+    pub const DIALOG_IDS: &[&'static str] = &[
+        "preferences",
+        "shortcuts",
+        "toolbars",
+        "board_setup",
+        "drc_prefill",
+        "close_confirmation",
+    ];
+
+    /// Authoritative list of all chrome toolbars for UI conformance checking.
+    pub const TOOLBAR_IDS: &[&'static str] = &["main_toolbar", "tool_options"];
+
     /// Register the built-in application panels with their default placements.
     pub fn register_default_panels(&mut self) {
         self.add_panel_with_default(
@@ -2278,12 +2301,20 @@ impl Shell {
         if std::mem::take(&mut self.state.open_preferences_requested) {
             self.board_setup.close();
             self.shortcuts.close();
+            self.toolbars.close();
             self.preferences.open();
         }
         if std::mem::take(&mut self.state.open_shortcuts_requested) {
             self.board_setup.close();
             self.preferences.close();
+            self.toolbars.close();
             self.shortcuts.open();
+        }
+        if std::mem::take(&mut self.state.open_toolbars_requested) {
+            self.board_setup.close();
+            self.preferences.close();
+            self.shortcuts.close();
+            self.toolbars.open();
         }
         self.frame_regions = FrameRegions::default();
         root.ctx().input(|i| {
@@ -2300,6 +2331,7 @@ impl Shell {
             || self.menus.is_context_menu_open()
             || self.preferences.is_open()
             || self.shortcuts.is_open()
+            || self.toolbars.is_open()
             || self.board_setup.is_open()
             || self.documents.pending_close_confirmation().is_some();
         crate::input::dispatch_key_events(
@@ -3045,31 +3077,33 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        let btn_resp = ui.menu_button(
-                                            crate::tr!(
+                                        let btn_resp = egui::containers::menu::MenuButton::from_button(
+                                            egui::Button::new(crate::tr!(
                                                 "panel-actions-button",
                                                 context: "Button opening panel float/dock/hide menu"
-                                            ),
-                                            |ui| {
-                                                draw_panel_actions_menu(
-                                                    ui,
-                                                    id,
-                                                    self.dock_targets,
-                                                    self.pending_action,
-                                                );
-                                            },
-                                        );
+                                            ))
+                                            .min_size(egui::vec2(24.0, 24.0)),
+                                        )
+                                        .ui(ui, |ui| {
+                                            draw_panel_actions_menu(
+                                                ui,
+                                                id,
+                                                self.dock_targets,
+                                                self.pending_action,
+                                            );
+                                        })
+                                        .0;
                                         let actions_label = crate::tr!(
                                             "panel-actions-label",
                                             context: "Accessible name and tooltip for the panel actions menu button",
                                             panel = title.as_str()
                                         );
                                         crate::a11y::label_response(
-                                            &btn_resp.response,
+                                            &btn_resp,
                                             egui::accesskit::Role::Button,
                                             &actions_label,
                                         );
-                                        btn_resp.response.on_hover_text(actions_label);
+                                        btn_resp.on_hover_text(actions_label);
                                     },
                                 );
                             });
@@ -3386,6 +3420,7 @@ impl Core {
                 .draw(root.ctx(), &mut shell.state, &shell.regions);
             shell.preferences.draw(root.ctx(), &mut shell.state);
             shell.shortcuts.draw(root.ctx(), &mut shell.state);
+            shell.toolbars.draw(root.ctx(), &mut shell.state, &mut shell.menus);
             shell.board_setup.draw(root.ctx(), &mut shell.state);
             if let Some(act) = shell
                 .documents

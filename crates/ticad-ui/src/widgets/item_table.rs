@@ -506,9 +506,10 @@ fn draw_filter_bar(ui: &mut egui::Ui, tokens: &Tokens, state: &mut ItemTableStat
         );
         let edit = egui::TextEdit::singleline(&mut state.filter)
             .id(state.id.with("filter"))
-            .hint_text(hint)
+            .hint_text(hint.clone())
             .desired_width((ui.available_width() - tokens.control - tokens.space_s).max(120.0));
         let resp = ui.add(edit);
+        crate::a11y::label_response(&resp, egui::accesskit::Role::TextInput, &hint);
         filter_focused = resp.has_focus();
 
         if !state.filter.is_empty() {

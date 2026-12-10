@@ -229,6 +229,38 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             assert!(!r.is_error, "setup netlist.plan: {}", r.text);
             Params::new()
         }
+        "swap.pins" | "swap.gates" => {
+            let fp = e.board().unwrap().footprints.iter().find(|f| {
+                let mut seen = std::collections::BTreeSet::new();
+                f.pads.iter().filter(|p| !p.number.is_empty() && seen.insert(p.number.clone())).count() >= 2
+            }).expect("footprint with >=2 pads").clone();
+            let mut nums = Vec::new();
+            for p in &fp.pads {
+                if !p.number.is_empty() && !nums.contains(&p.number) {
+                    nums.push(p.number.clone());
+                    if nums.len() == 2 {
+                        break;
+                    }
+                }
+            }
+            let swap_net = dir.join("swap.net");
+            std::fs::write(&swap_net, format!(
+                "(export (version \"E\")\n  (components\n    (comp (ref \"{}\")\n      (swap_groups (pins \"{}\" \"{}\") (gate \"A\" \"{}\") (gate \"B\" \"{}\"))))\n  (nets))\n",
+                fp.reference, nums[0], nums[1], nums[0], nums[1]
+            )).unwrap();
+            let r = e.invoke("netlist.import", Params::new().text("path", swap_net.to_str().unwrap()));
+            assert!(!r.is_error, "setup netlist.import: {}", r.text);
+            if id == "swap.pins" {
+                Params::new()
+                    .text("pad_a", &format!("{}.{}", fp.reference, nums[0]))
+                    .text("pad_b", &format!("{}.{}", fp.reference, nums[1]))
+            } else {
+                Params::new()
+                    .text("reference", &fp.reference)
+                    .text("gate_a", "A")
+                    .text("gate_b", "B")
+            }
+        }
         "rules.load_profile" => Params::new().text("file", dir.join("wf.toml").to_str().unwrap()),
         "rules.export" => Params::new().text("file", dir.join("all.kicad_dru").to_str().unwrap()),
         "rules.import" => {

@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use egui::{Align, Layout, RichText, ScrollArea, Vec2};
+use ticad_edit::canvas_theme::CanvasTheme;
 use ticad_edit::Registry;
 use ticad_engine::command::Params;
 use ticad_engine::handle::BatchCommand;
@@ -68,7 +69,14 @@ pub trait BoardSetupPage: Send + Sync {
     }
 
     /// Optional custom preview drawn above the form (e.g., stackup cross-section).
-    fn draw_preview(&self, _ui: &mut egui::Ui, _board: &Board, _tokens: &Tokens, _unit: LengthUnit) {
+    fn draw_preview(
+        &self,
+        _ui: &mut egui::Ui,
+        _board: &Board,
+        _tokens: &Tokens,
+        _canvas_theme: &CanvasTheme,
+        _unit: LengthUnit,
+    ) {
     }
 
     /// Optional custom interactive UI (e.g., tables) drawn below `draw_preview` and above `sections`.
@@ -334,6 +342,7 @@ impl BoardSetupDialog {
         }
 
         let tokens = state.ui_tokens.clone();
+        let (_, canvas_theme) = state.appearance_and_theme();
         let unit = state.editor.display_unit();
         let board = state.snapshot.as_ref().map(|s| s.board.as_ref());
 
@@ -479,7 +488,13 @@ impl BoardSetupDialog {
                                     .auto_shrink([false, false])
                                     .show(ui, |ui| {
                                         if let Some(board) = board {
-                                            self.pages[idx].draw_preview(ui, board, &tokens, unit);
+                                            self.pages[idx].draw_preview(
+                                                ui,
+                                                board,
+                                                &tokens,
+                                                &canvas_theme,
+                                                unit,
+                                            );
                                             self.pages[idx].draw_custom(
                                                 ui,
                                                 board,
