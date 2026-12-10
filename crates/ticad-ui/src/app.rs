@@ -3787,23 +3787,38 @@ impl ApplicationHandler for App {
             ..wgpu::InstanceDescriptor::new_without_display_handle()
         });
         let surface = instance.create_surface(window.clone()).expect("surface");
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: Some(&surface),
-            force_fallback_adapter: false,
-            ..Default::default()
-        }))
-        .or_else(|_| {
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                compatible_surface: Some(&surface),
-                force_fallback_adapter: true,
-                ..Default::default()
-            }))
-        })
-        .expect("no graphics adapter with Vulkan 1.2 support available; install a Vulkan 1.2 driver or lavapipe (mesa-vulkan-drivers)");
-        let desc = ticad_render::gpu::baseline_device_descriptor(Some("ticad-ui"), &adapter, wgpu::Features::empty());
-        let (device, queue) = pollster::block_on(adapter.request_device(&desc))
-            .unwrap_or_else(|e| panic!("Vulkan 1.2 baseline device creation failed on {}: {e}", adapter.get_info().name));
+        let opened = crate::sw_notice::open_with_fallback(
+            |force_fallback| {
+                pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                    power_preference: if force_fallback {
+                        wgpu::PowerPreference::None
+                    } else {
+                        wgpu::PowerPreference::HighPerformance
+                    },
+                    compatible_surface: Some(&surface),
+                    force_fallback_adapter: force_fallback,
+                    ..Default::default()
+                }))
+                .ok()
+            },
+            |adapter| {
+                ticad_render::gpu::DeviceInfo::from_adapter_info(&adapter.get_info()).kind
+                    == ticad_render::gpu::DeviceKind::Hardware
+            },
+            |adapter| adapter.get_info().name,
+            |adapter| {
+                let desc = ticad_render::gpu::baseline_device_descriptor(
+                    Some("ticad-ui"),
+                    adapter,
+                    wgpu::Features::empty(),
+                );
+                pollster::block_on(adapter.request_device(&desc))
+            },
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let adapter = opened.adapter;
+        let (device, queue) = opened.device;
+        let fallback_reason = opened.driver_error;
         let size = window.inner_size();
         let caps = surface.get_capabilities(&adapter);
         let format = caps
@@ -3828,11 +3843,13 @@ impl ApplicationHandler for App {
         surface.configure(&device, &config);
         let gpu = Gpu::from_adapter(device.clone(), queue, &adapter);
         eprintln!("{}", gpu.startup_summary());
-        crate::sw_notice::apply_gpu_notice(
-            &mut self.shell.state,
-            gpu.kind(),
-            ticad_render::gpu::fallback_reason().as_deref(),
-        );
+        let notice_kind = match gpu.kind() {
+            ticad_render::gpu::DeviceKind::Hardware => crate::sw_notice::GpuNoticeKind::Hardware,
+            ticad_render::gpu::DeviceKind::Software => crate::sw_notice::GpuNoticeKind::SoftwareFallback {
+                reason: fallback_reason,
+            },
+        };
+        crate::sw_notice::apply_gpu_notice(&mut self.shell.state, notice_kind);
         let core = Core::new(gpu, format);
         let egui_state = egui_winit::State::new(
             core.egui_ctx.clone(),
@@ -4147,11 +4164,19 @@ impl HeadlessShell {
             Arc::new(move || wake_flag.store(true, Ordering::Release)),
             ThemeResolver::fixed(PortalColorScheme::PreferDark),
         );
-        crate::sw_notice::apply_gpu_notice(
-            &mut state,
-            gpu_kind,
-            ticad_render::gpu::fallback_reason().as_deref(),
-        );
+        let explicit_software = prefer_adapter
+            .map(|s| s.trim().eq_ignore_ascii_case("software"))
+            .unwrap_or(false);
+        let notice_kind = match gpu_kind {
+            ticad_render::gpu::DeviceKind::Hardware => crate::sw_notice::GpuNoticeKind::Hardware,
+            ticad_render::gpu::DeviceKind::Software if explicit_software => {
+                crate::sw_notice::GpuNoticeKind::ExplicitSoftware
+            }
+            ticad_render::gpu::DeviceKind::Software => crate::sw_notice::GpuNoticeKind::SoftwareFallback {
+                reason: ticad_render::gpu::fallback_reason(),
+            },
+        };
+        crate::sw_notice::apply_gpu_notice(&mut state, notice_kind);
         if state.recovery_state_dir.is_some() {
             state.enable_active_board_tracking();
         }

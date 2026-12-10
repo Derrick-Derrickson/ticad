@@ -8,13 +8,13 @@ use std::sync::{Arc, OnceLock};
 pub use ticad_gpu::{
     BASELINE_FEATURES, DeviceInfo, DeviceKind, baseline_device_descriptor, baseline_limits, checked_features, checked_limits,
 };
+use wgpu::util::DeviceExt;
 
 /// Why the last automatic selection fell back to the software adapter after a hardware adapter
 /// failed to create a device, if any.
 pub fn fallback_reason() -> Option<String> {
     ticad_gpu::device::fallback_reason()
 }
-use wgpu::util::DeviceExt;
 
 pub(crate) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const U_STRIDE: u64 = 512;

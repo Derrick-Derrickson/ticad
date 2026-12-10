@@ -474,8 +474,10 @@ pub fn open(prefer: Option<&str>) -> Result<Opened, DeviceError> {
 pub fn open_selection(mut sel: Selection, allow_fallback: bool) -> Result<Opened, DeviceError> {
     static OPEN: std::sync::Mutex<Vec<(String, Opened)>> = std::sync::Mutex::new(Vec::new());
     let mut cache = OPEN.lock().unwrap_or_else(|e| e.into_inner());
+    let mut fell_back: Option<String> = None;
     loop {
         if let Some((_, o)) = cache.iter().find(|(k, _)| *k == sel.key) {
+            *FALLBACK_REASON.lock().unwrap_or_else(|e| e.into_inner()) = fell_back;
             return Ok(o.clone());
         }
         let key = sel.key.clone();
@@ -483,11 +485,12 @@ pub fn open_selection(mut sel: Selection, allow_fallback: bool) -> Result<Opened
         match create(sel) {
             Ok(o) => {
                 cache.push((key, o.clone()));
+                *FALLBACK_REASON.lock().unwrap_or_else(|e| e.into_inner()) = fell_back;
                 return Ok(o);
             }
             Err(e) if allow_fallback && hardware => match select(Some(SOFTWARE)) {
                 Ok(soft) => {
-                    *FALLBACK_REASON.lock().unwrap_or_else(|e| e.into_inner()) = Some(e.0);
+                    fell_back = Some(e.0);
                     sel = soft;
                 }
                 Err(_) => return Err(e),
@@ -658,5 +661,16 @@ mod identity_tests {
         let other = adapter(wgpu::Backend::Vulkan, 0x10de, 0x2786, "NVIDIA GeForce RTX 4070 Ti", "");
         assert!(same_gpu(&vk, &dx));
         assert!(!same_gpu(&vk, &other), "different device ids are different GPUs");
+    }
+
+    #[test]
+    fn fallback_reason_clears_on_direct_open() {
+        let Ok(_) = open(Some(SOFTWARE)) else {
+            assert!(std::env::var("TICAD_ALLOW_NO_ADAPTER").is_ok(), "no software adapter");
+            return;
+        };
+        *FALLBACK_REASON.lock().unwrap_or_else(|e| e.into_inner()) = Some("stale driver error".into());
+        open(Some(SOFTWARE)).expect("software adapter opens directly");
+        assert_eq!(fallback_reason(), None, "direct open must clear stale fallback reason");
     }
 }

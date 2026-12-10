@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use ticad_render::gpu::{hardware_adapters, DeviceKind};
 use ticad_ui::app::HeadlessShell;
-use ticad_ui::sw_notice::{apply_gpu_notice, KEY_SOFTWARE_RENDERER};
+use ticad_ui::sw_notice::{
+    apply_gpu_notice, open_with_fallback, GpuNoticeKind, KEY_SOFTWARE_RENDERER,
+};
 
 fn click_at(shell: &mut HeadlessShell, pos: egui::Pos2, t_ms: &mut u64) {
     *t_ms += 20;
@@ -35,12 +37,39 @@ fn click_at(shell: &mut HeadlessShell, pos: egui::Pos2, t_ms: &mut u64) {
 // req: REQ_UI_285
 #[test]
 fn req_ui_285_software_renderer_notice_and_indicator() {
-    // 1. Forced software fallback: startup message bar names the reason and status-bar indicator
-    //    is visible, and remains visible for the rest of the session after dismissing the bar.
+    // 1. Explicit software selection: status-bar indicator is shown, but no fallback warning bar
+    //    claims "no Vulkan 1.2 device found".
     let mut sw_shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
         .expect("headless shell starts on software adapter");
     assert_eq!(sw_shell.adapter_kind(), DeviceKind::Software);
     sw_shell.render_initial();
+
+    assert!(
+        !sw_shell
+            .shell
+            .state
+            .messages
+            .messages()
+            .iter()
+            .any(|m| m.key.as_deref() == Some(KEY_SOFTWARE_RENDERER)),
+        "explicit software selection must not show fallback warning bar"
+    );
+    assert!(
+        sw_shell.shell.state.status.software_renderer,
+        "status bar software_renderer flag must be set"
+    );
+
+    // 2. Fallback because no Vulkan 1.2 hardware device was found: startup message bar names the
+    //    reason and status-bar indicator remains in the status bar after dismissing the bar.
+    apply_gpu_notice(
+        &mut sw_shell.shell.state,
+        GpuNoticeKind::SoftwareFallback { reason: None },
+    );
+    let mut t_ms = 50u64;
+    sw_shell.step_input(
+        egui::Event::PointerMoved(egui::pos2(10.0, 10.0)),
+        Duration::from_millis(t_ms),
+    );
 
     let bar_msgs: Vec<_> = sw_shell
         .shell
@@ -63,12 +92,8 @@ fn req_ui_285_software_renderer_notice_and_indicator() {
         "startup UI must mention software renderer: {initial_texts}"
     );
     assert!(
-        initial_texts.contains("Vulkan 1.2") || initial_texts.contains("driver"),
-        "startup message bar must name the fallback reason: {initial_texts}"
-    );
-    assert!(
-        sw_shell.shell.state.status.software_renderer,
-        "status bar software_renderer flag must be set"
+        initial_texts.contains("no Vulkan 1.2 device found"),
+        "startup message bar must name the no-device fallback reason: {initial_texts}"
     );
 
     // Status-bar indicator must be present as text in the status bar region (UIG-024).
@@ -88,7 +113,6 @@ fn req_ui_285_software_renderer_notice_and_indicator() {
     let dismiss_rect = sw_shell
         .find_text_rect("Dismiss")
         .expect("Dismiss button on software renderer message bar");
-    let mut t_ms = 100u64;
     click_at(&mut sw_shell, dismiss_rect.center(), &mut t_ms);
     for _ in 0..4 {
         t_ms += 16;
@@ -117,11 +141,49 @@ fn req_ui_285_software_renderer_notice_and_indicator() {
         "Software renderer indicator must stay in status bar after dismissing"
     );
 
-    // Also verify driver-error reason is surfaced in the message bar when provided.
+    // 3. Fallback due to driver error on a hardware adapter: exercise the real open_with_fallback
+    //    path where request_device fails on a hardware adapter and retries with force_fallback=true.
+    #[derive(Clone)]
+    struct AdapterChoice {
+        name: &'static str,
+        hardware: bool,
+    }
+    let opened = open_with_fallback(
+        |force_fallback| {
+            if force_fallback {
+                Some(AdapterChoice {
+                    name: "llvmpipe",
+                    hardware: false,
+                })
+            } else {
+                Some(AdapterChoice {
+                    name: "Test Hardware GPU",
+                    hardware: true,
+                })
+            }
+        },
+        |a| a.hardware,
+        |a| a.name.to_string(),
+        |a| {
+            if a.hardware {
+                Err("VK_ERROR_INITIALIZATION_FAILED")
+            } else {
+                Ok(())
+            }
+        },
+    )
+    .expect("hardware device error must fall back to software adapter");
+    assert!(!opened.adapter.hardware);
+    assert!(
+        opened.driver_error.is_some(),
+        "fallback after hardware request_device failure must record driver_error"
+    );
+
     apply_gpu_notice(
         &mut sw_shell.shell.state,
-        DeviceKind::Software,
-        Some("driver error: VK_ERROR_INITIALIZATION_FAILED"),
+        GpuNoticeKind::SoftwareFallback {
+            reason: opened.driver_error,
+        },
     );
     t_ms += 16;
     sw_shell.step_input(
@@ -130,11 +192,12 @@ fn req_ui_285_software_renderer_notice_and_indicator() {
     );
     let driver_texts = sw_shell.visible_strings().join("\n");
     assert!(
-        driver_texts.contains("VK_ERROR_INITIALIZATION_FAILED"),
+        driver_texts.contains("driver error")
+            && driver_texts.contains("VK_ERROR_INITIALIZATION_FAILED"),
         "driver error reason must be named in message bar: {driver_texts}"
     );
 
-    // 2. Hardware GPU: both the startup message bar and status-bar indicator are absent.
+    // 4. Hardware GPU: both the startup message bar and status-bar indicator are absent.
     if let Some(hw) = hardware_adapters().into_iter().next() {
         let mut hw_shell =
             HeadlessShell::new_with_adapter(None, [1280, 800], Some(&hw.physical_key))
