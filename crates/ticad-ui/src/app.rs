@@ -1245,6 +1245,7 @@ impl Shell {
         crate::panels::history_versions::VersionsPanel::register(&mut shell);
         crate::panels::layers::LayersPanel::register(&mut shell);
         crate::panels::overview::OverviewPanel::register(&mut shell);
+        crate::panels::query_builder::QueryBuilderPanel::register(&mut shell);
         crate::panels::select_filter::SelectFilterPanel::register(&mut shell);
         shell.restore_workspace_layout();
         shell

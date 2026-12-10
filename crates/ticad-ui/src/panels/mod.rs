@@ -11,6 +11,7 @@ use crate::app::ShellState;
 pub mod history_versions;
 pub mod layers;
 pub mod overview;
+pub mod query_builder;
 pub mod select_filter;
 
 /// A dockable panel that later tasks register without editing `app.rs` or `workspace.rs` (ARCH_UI_002).
