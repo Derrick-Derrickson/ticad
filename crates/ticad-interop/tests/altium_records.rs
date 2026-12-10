@@ -942,6 +942,35 @@ fn assert_same<T: PartialEq + std::fmt::Debug>(b: &[T], a: &[T], board: &str, ki
     }
 }
 
+/// A via's solder mask settings as (mode, manual expansion in nm, from the hole edge).
+fn via_masks(d: &AltiumBoardDoc) -> Vec<(String, Option<i64>, bool)> {
+    d.vias
+        .iter()
+        .map(|v| {
+            let get = |k: &str| v.properties.iter().find(|(key, _)| key == k).map(|(_, val)| val.trim().to_owned());
+            let mode = get("SOLDERMASKEXPANSIONMODE").unwrap_or_default();
+            let manual = (mode == "Manual")
+                .then(|| get("CSE"))
+                .flatten()
+                .map(|m| (m.trim_end_matches("mil").parse::<f64>().unwrap() * 25_400.0).round() as i64);
+            let from_hole = mode == "Manual" && get("SOLDERMASKEXPANSIONFROMHOLEEDGE").as_deref() == Some("TRUE");
+            (mode, manual, from_hole)
+        })
+        .collect()
+}
+
+#[test]
+fn altium_binary_and_ascii_via_masks_decode_alike() {
+    for board in ["edp_adapter", "hifive1", "fastino"] {
+        let dir = corpus_dir().join(board);
+        let read = |name: String| read_pcbdoc_bytes(&std::fs::read(dir.join(name)).expect("read board")).unwrap();
+        let bin = read(format!("{board}.PcbDoc"));
+        let asc = read(format!("{board}.altium-ascii.PcbDoc"));
+        assert!(via_masks(&bin).iter().any(|m| m.0 == "Manual"), "{board}: manual via masks");
+        assert_same(&via_masks(&bin), &via_masks(&asc), board, "via solder mask");
+    }
+}
+
 #[test]
 fn altium_binary_and_ascii_primitives_decode_alike_on_larger_boards() {
     for board in ["hifive1", "fastino"] {
@@ -973,6 +1002,7 @@ fn altium_binary_and_ascii_primitives_decode_alike_on_larger_boards() {
             d.vias.iter().map(|v| (v.common.clone(), v.x_nm, v.y_nm, v.diameter_nm, v.hole_size_nm)).collect()
         };
         assert_same(&vias(&bin), &vias(&asc), board, "vias");
+        assert_same(&via_masks(&bin), &via_masks(&asc), board, "via solder mask");
         let fills = |d: &AltiumBoardDoc| -> Vec<_> { d.fills.iter().map(|f| f.common.clone()).collect() };
         assert_same(&fills(&bin), &fills(&asc), board, "fills");
         let texts = |d: &AltiumBoardDoc| {

@@ -62,6 +62,11 @@ pub fn pour_fill_fingerprint(fills: &[(ticad_model::LayerId, Vec<ticad_model::Po
 /// and the keys that go with it). The Altium writer puts them back while the gap is unchanged.
 pub const ALTIUM_CLEARANCE_KEYS_PREFIX: &str = "altium:clearance_keys.";
 
+/// Board variable holding the solder mask expansion of the board's open vias, which ticad does
+/// not model per via: `MODE|EXPANSION|FROM_HOLE` (`Manual|1.1811mil|TRUE`), the most common
+/// setting among vias with an open side. The Altium writer gives it to every open via.
+pub const ALTIUM_VIA_MASK: &str = "altium:via_mask";
+
 /// Board variable prefix holding a board default setting as imported (the key ends with the
 /// Altium rule kind, the value is [`board_default_values`]'s text). The Altium writer adds a
 /// board-wide default rule of a kind the source did not have only when the setting changed.

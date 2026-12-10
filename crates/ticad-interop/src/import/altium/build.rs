@@ -5,14 +5,14 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::{
-    ALTIUM_BOARD_RULE_PREFIX, ALTIUM_CLEARANCE_KEYS_PREFIX, ALTIUM_FILL_ZONE_MARK, ALTIUM_LAYER_PREFIX, ALTIUM_REGION_GRAPHIC_PREFIX,
+    ALTIUM_BOARD_RULE_PREFIX, ALTIUM_CLEARANCE_KEYS_PREFIX, ALTIUM_VIA_MASK, ALTIUM_FILL_ZONE_MARK, ALTIUM_LAYER_PREFIX, ALTIUM_REGION_GRAPHIC_PREFIX,
     ALTIUM_REGION_ZONE_PREFIX,
 };
 
 use ticad_model::annot::{DimKind, Dimension, HAlign, TextItem, TextStyle, VAlign};
 use ticad_model::footprint::{Field, Footprint, Height, Heights};
 use ticad_model::pad::{MaskPaste, Pad};
-use ticad_model::padstack::{LayerShape, Padstack, PadstackMode};
+use ticad_model::padstack::{LayerShape, Padstack, PadstackMode, Protection, SideProtection};
 use ticad_model::stack::{LayerStack, Slab, StackKind, StackLayer};
 use ticad_model::{
     Board, Drill, Graphic, GraphicGeom, Keepout, LayerDef, LayerId, LayerSet, NetClass, NetId, Nm,
@@ -312,10 +312,30 @@ pub fn build_board(
     }
 
     // 8. Vias -> board.vias.
+    let mut via_masks: BTreeMap<String, usize> = BTreeMap::new();
     for via in &doc.vias {
         let net = resolve_net_idx(via.common.net_index);
-        board.vias.push(build_via(via, net, &layer_map, &mut uuids));
+        let v = build_via(via, net, &layer_map, &mut uuids);
+        let p = v.padstack.protection;
+        if [p.top, p.bottom].iter().flatten().any(|s| s.open) {
+            *via_masks.entry(via_mask_setting(via)).or_default() += 1;
+        }
+        board.vias.push(v);
         report.imported_objects += 1;
+    }
+    if let Some((setting, n)) = via_masks.iter().max_by_key(|(s, n)| (**n, std::cmp::Reverse(*s))) {
+        let others: usize = via_masks.values().sum::<usize>() - n;
+        if others > 0 {
+            report.approx_object(
+                "vias:solder_mask".to_owned(),
+                loc(source, "Vias6"),
+                format!(
+                    "{others} open via(s) have another solder mask expansion than the board's most common \
+                     ({setting}); ticad keeps one for all vias"
+                ),
+            );
+        }
+        board.vars.user.insert(ALTIUM_VIA_MASK.to_owned(), setting.clone());
     }
 
     // 9. Tracks -> board.tracks (free copper) or Graphic (non-copper / footprint).
@@ -1501,6 +1521,18 @@ fn build_pad(
     }
 }
 
+/// A via's solder mask expansion as [`ALTIUM_VIA_MASK`] text.
+fn via_mask_setting(via: &AltiumVia) -> String {
+    let get = |k: &str| get_prop(&via.properties, k).map(str::trim);
+    let manual = get("SOLDERMASKEXPANSIONMODE").is_some_and(|m| m.eq_ignore_ascii_case("Manual"));
+    if !manual {
+        return "Rule".to_owned();
+    }
+    let expansion = get("CSE").or_else(|| get("SOLDERMASKEXPANSION_MANUAL")).unwrap_or("0mil");
+    let from_hole = get("SOLDERMASKEXPANSIONFROMHOLEEDGE").is_some_and(|v| v.eq_ignore_ascii_case("TRUE"));
+    format!("Manual|{expansion}|{}", if from_hole { "TRUE" } else { "FALSE" })
+}
+
 fn build_via(via: &AltiumVia, net: NetId, layer_map: &LayerMap, uuids: &mut UuidGen) -> Via {
     let start = resolve_layer(layer_map, &via.start_layer)
         .filter(|l| l.is_copper())
@@ -1523,7 +1555,11 @@ fn build_via(via: &AltiumVia, net: NetId, layer_map: &LayerMap, uuids: &mut Uuid
             extra: Vec::new(),
             back_drill: Default::default(),
             post_machining: Vec::new(),
-            protection: Default::default(),
+            // Altium tents each side of a via or leaves it open.
+            protection: Protection {
+                top: Some(SideProtection { open: via.common.flags & 0x0020 == 0, ..Default::default() }),
+                bottom: Some(SideProtection { open: via.common.flags & 0x0040 == 0, ..Default::default() }),
+            },
             test_point: None,
         },
         uuid: uuids.next(),

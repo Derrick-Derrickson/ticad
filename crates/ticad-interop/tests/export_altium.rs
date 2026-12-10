@@ -3028,3 +3028,37 @@ fn altium_object_clearances_round_trip() {
     assert!(objects(&doc, "PolygonClearance").1.is_some() && objects(&doc, "90ohm").1.is_some());
     assert!(report.losses.iter().any(|l| l.item == "rule:Clearance"), "{:?}", report.losses);
 }
+
+/// A via's tenting and the board's via solder mask expansion come back as imported: fastino's
+/// open vias with 0.03 mm from the hole edge, hifive1's tented vias.
+#[test]
+fn altium_via_solder_mask_round_trip() {
+    let setting = |doc: &ticad_interop::import::altium::AltiumBoardDoc| -> Vec<(String, String, String, String)> {
+        doc.vias
+            .iter()
+            .map(|v| {
+                let get = |k: &str| {
+                    v.properties.iter().find(|(key, _)| key == k).map(|(_, val)| val.trim().to_owned()).unwrap_or_default()
+                };
+                (get("SOLDERMASKEXPANSIONMODE"), get("CSE"), get("TENTINGTOP"), get("SOLDERMASKEXPANSIONFROMHOLEEDGE"))
+            })
+            .collect()
+    };
+    for board in ["fastino", "hifive1"] {
+        let src = std::fs::read(altium_corpus_dir().join(format!("{board}/{board}.altium-ascii.PcbDoc"))).unwrap();
+        let file = TempFile::new(&format!("{board}_vias.PcbDoc"));
+        std::fs::write(file.path(), &src).unwrap();
+        let (b, _) = AltiumImporter.import(file.path(), &ImportOptions::default()).unwrap();
+        let (bytes, _) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+        let orig = setting(&read_pcbdoc_bytes(&src).unwrap());
+        let back = setting(&read_pcbdoc_bytes(&bytes).unwrap());
+        assert_eq!(back.len(), orig.len(), "{board} vias");
+        for (o, n) in orig.iter().zip(&back) {
+            assert_eq!(n.2, o.2, "{board} top tenting");
+            // Tented vias have no opening, so only open ones must keep the expansion.
+            if o.2 != "TRUE" {
+                assert_eq!((&n.0, &n.1, &n.3), (&o.0, &o.1, &o.3), "{board} via mask");
+            }
+        }
+    }
+}

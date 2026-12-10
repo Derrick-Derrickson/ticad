@@ -253,7 +253,19 @@ pub fn decode_via(data: &[u8]) -> Result<AltiumVia, AltiumError> {
     let hole_size_nm = altium_units_to_nm(r.read_i32()? as i64);
     let start_layer_id = r.read_u8()?;
     let end_layer_id = r.read_u8()?;
-    let properties = binary_primitive_properties("Via", &common.layer, data);
+    let mut properties = binary_primitive_properties("Via", &common.layer, data);
+    // The solder mask expansion, under the keys of the ASCII form: the expansion (CSE) at
+    // offset 54, the manual flag in byte 66 (KiCad's parser reads the same), and in longer
+    // records the from-hole-edge flag in byte 258.
+    if data.len() > 74 {
+        let expansion = i32::from_le_bytes(data[54..58].try_into().expect("4 bytes"));
+        let manual = data[66] & 0x02 != 0;
+        properties.push(("SOLDERMASKEXPANSIONMODE".to_owned(), if manual { "Manual" } else { "Rule" }.to_owned()));
+        properties.push(("CSE".to_owned(), format!("{}mil", f64::from(expansion) / 10_000.0)));
+        if data.get(258).is_some_and(|b| b & 0x01 != 0) {
+            properties.push(("SOLDERMASKEXPANSIONFROMHOLEEDGE".to_owned(), "TRUE".to_owned()));
+        }
+    }
     Ok(AltiumVia {
         common,
         x_nm,

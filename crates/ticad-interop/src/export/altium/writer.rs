@@ -9,7 +9,7 @@ use super::records::{
 use super::rules::write_classes_and_rules;
 use crate::export::{ExportError, ExportOptions, ExportReport, Exporter};
 use crate::import::altium::keepout::{keepout_prim_for_zone, KeepoutPrim, RESTRICT_ALL};
-use crate::import::altium::ALTIUM_REGION_GRAPHIC_PREFIX;
+use crate::import::altium::{ALTIUM_REGION_GRAPHIC_PREFIX, ALTIUM_VIA_MASK};
 use std::collections::HashMap;
 use std::path::Path;
 use ticad_model::pad::resolve_mask_paste;
@@ -713,7 +713,7 @@ pub fn write_pcbdoc_ascii(
         rec.bool("POLYGONOUTLINE", false);
         rec.bool("USERROUTED", true);
         rec.int("UNIONINDEX", 0);
-        rec.kv("SOLDERMASKEXPANSIONMODE", "Rule");
+        write_via_mask(board, via, &mut rec);
         rec.kv("PASTEMASKEXPANSIONMODE", "None");
         rec.mil("X", vx);
         rec.mil("Y", vy);
@@ -1442,6 +1442,31 @@ fn write_mechanical_layer_names(board: &Board, rec: &mut RecordBuilder) {
             rec.bool(&format!("LAYERV7_{v7}MECHENABLED"), true);
             v7 += 1;
         }
+    }
+}
+
+/// A via's solder mask: tented sides, and the board's via mask expansion as imported from
+/// Altium ([`ALTIUM_VIA_MASK`]), or the solder mask rule's.
+fn write_via_mask(board: &Board, via: &ticad_model::Via, rec: &mut RecordBuilder) {
+    let p = via.padstack.protection;
+    let tented = |s: Option<ticad_model::padstack::SideProtection>| s.is_some_and(|s| !s.open);
+    match board.vars.user.get(ALTIUM_VIA_MASK).map(|v| v.split('|').collect::<Vec<_>>()).as_deref() {
+        Some(["Manual", expansion, from_hole]) => {
+            rec.kv("SOLDERMASKEXPANSIONMODE", "Manual");
+            rec.kv("SOLDERMASKEXPANSION_MANUAL", expansion);
+            rec.int("CSEV", 2);
+            rec.kv("CSE", expansion);
+            if *from_hole == "TRUE" {
+                rec.bool("SOLDERMASKEXPANSIONFROMHOLEEDGE", true);
+            }
+        }
+        _ => rec.kv("SOLDERMASKEXPANSIONMODE", "Rule"),
+    }
+    if tented(p.top) {
+        rec.bool("TENTINGTOP", true);
+    }
+    if tented(p.bottom) {
+        rec.bool("TENTINGBOTTOM", true);
     }
 }
 
