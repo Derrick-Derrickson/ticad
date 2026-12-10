@@ -293,3 +293,83 @@ fn req_ui_074_cartesian_or_polar_relative_readout() {
         "disabling polar mode must restore Cartesian readout: {back_cart}"
     );
 }
+
+#[test]
+fn pointer_over_popup_above_canvas_keeps_cursor_and_readouts_unchanged() {
+    let tmp = TempDir::new("popup-gate");
+    let board_path = tmp.0.join("board.kicad_pcb");
+    std::fs::write(&board_path, TEST_PCB).unwrap();
+
+    let mut shell =
+        HeadlessShell::new(Some(board_path), [1280, 800]).expect("headless shell starts");
+    shell.render_initial();
+
+    let canvas = shell
+        .regions()
+        .canvas
+        .expect("canvas region should be present");
+
+    // Move pointer onto the canvas to establish an initial cursor and status readout.
+    let initial_pos = egui::pos2(canvas.left() + 40.0, canvas.top() + 40.0);
+    shell.step_input(
+        egui::Event::PointerMoved(initial_pos),
+        Duration::from_millis(16),
+    );
+
+    assert!(
+        shell.shell.state.editor.cursor().is_some(),
+        "editor cursor should be set over canvas"
+    );
+    let status_cursor_before = shell
+        .shell
+        .state
+        .status
+        .cursor
+        .expect("status.cursor should be set over canvas");
+    let status_delta_before = shell
+        .shell
+        .state
+        .status
+        .delta
+        .expect("status.delta should be set over canvas");
+
+    // Open a context menu popup sitting on top of the canvas.
+    shell
+        .shell
+        .menus
+        .open_canvas_context_menu(canvas.center(), canvas, &shell.shell.state);
+    shell.render_frame(Duration::from_millis(32));
+    shell.render_frame(Duration::from_millis(48));
+
+    let menu_rect = shell
+        .shell
+        .menus
+        .context_menu_rect()
+        .expect("context menu must have a rect");
+    assert!(
+        canvas.intersects(menu_rect),
+        "context menu {menu_rect:?} must lie over canvas {canvas:?}"
+    );
+
+    // Move the pointer over the popup; both status_fields pre-sync and canvas input must ignore it.
+    let popup_pos = menu_rect.center();
+    shell.step_input(
+        egui::Event::PointerMoved(popup_pos),
+        Duration::from_millis(64),
+    );
+
+    assert!(
+        shell.shell.state.editor.cursor().is_none(),
+        "editor cursor must be cleared rather than tracking the pointer under the popup"
+    );
+    assert_eq!(
+        shell.shell.state.status.cursor,
+        Some(status_cursor_before),
+        "status.cursor must not change while pointer is over popup"
+    );
+    assert_eq!(
+        shell.shell.state.status.delta,
+        Some(status_delta_before),
+        "status.delta must not change while pointer is over popup"
+    );
+}

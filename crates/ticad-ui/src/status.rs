@@ -61,7 +61,9 @@ pub enum StatusBarEvent {
 /// Status bar fields state and renderer (ARCH_UI_013, UIG-015).
 #[derive(Clone, Debug)]
 pub struct StatusBarState {
+    /// Cursor coordinates in display space (readout origin and Y-axis direction already applied).
     pub cursor: Option<Point>,
+    /// Relative cursor delta in display space (relative origin and Y-axis direction already applied).
     pub delta: Option<Point>,
     pub grid: Option<Nm>,
     pub grid_hidden: bool,

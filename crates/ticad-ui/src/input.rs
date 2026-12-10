@@ -167,6 +167,15 @@ impl InputRouter {
         !self.stamped.is_empty()
     }
 
+    /// Return the stamped [`AimedState`] for the most recent pre-stamped pointer event, if any.
+    pub fn latest_stamped_pointer_aimed(&self) -> Option<&AimedState> {
+        self.stamped.iter().rev().find_map(|ev| match ev {
+            StampedCanvasEvent::PointerMoved { aimed, .. }
+            | StampedCanvasEvent::PointerButton { aimed, .. } => Some(aimed),
+            StampedCanvasEvent::MouseWheel { .. } => None,
+        })
+    }
+
     pub fn take_stamped_events(&mut self) -> Vec<StampedCanvasEvent> {
         std::mem::take(&mut self.stamped)
     }

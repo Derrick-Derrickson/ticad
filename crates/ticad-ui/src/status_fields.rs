@@ -149,7 +149,11 @@ pub fn sync_cursor_from_egui_input(
     ctx: &egui::Context,
     canvas_rect: Option<egui::Rect>,
 ) {
-    let Some(rect) = canvas_rect else {
+    let Some(layer_id) = state.canvas_layer_id else {
+        return;
+    };
+    let aimed = state.input.latest_stamped_pointer_aimed();
+    let Some(rect) = aimed.and_then(|a| a.canvas_rect).or(canvas_rect) else {
         return;
     };
     if rect.width() <= 0.0 || rect.height() <= 0.0 {
@@ -169,18 +173,22 @@ pub fn sync_cursor_from_egui_input(
     let Some(pos) = latest_pos else {
         return;
     };
-    if !rect.contains(pos) {
+    if !rect.contains(pos) || ctx.layer_id_at(pos) != Some(layer_id) {
         return;
     }
+    let view = aimed.map_or_else(|| state.editor.view.clone(), |a| a.view.clone());
+    let snapshot = aimed
+        .and_then(|a| a.snapshot.clone())
+        .or_else(|| state.snapshot.clone());
     let vp = ViewportSize::new(rect.width() as f64, rect.height() as f64);
     let sp = ScreenPoint::new((pos.x - rect.left()) as f64, (pos.y - rect.top()) as f64);
-    let point = state.editor.view.screen_to_board(sp, vp);
+    let point = view.screen_to_board(sp, vp);
     let tool_mods = ToolModifiers {
         shift: mods.shift,
         ctrl: mods.ctrl || mods.command,
         alt: mods.alt,
     };
-    let snapped = if let Some(snap) = &state.snapshot {
+    let snapped = if let Some(snap) = snapshot.as_ref() {
         state
             .editor
             .update_cursor(point, &SnapContext::cursor(tool_mods), snap)
