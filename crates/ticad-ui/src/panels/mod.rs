@@ -10,6 +10,7 @@ use crate::app::ShellState;
 
 pub mod history_versions;
 pub mod layers;
+pub mod object_list;
 pub mod overview;
 pub mod properties;
 pub mod query_builder;

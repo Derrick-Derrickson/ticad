@@ -593,6 +593,9 @@ fn draw_header_row(
             _ => "",
         };
         let label = format!("{}{sort_suffix}", col.header_label());
+        resp.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label.clone())
+        });
         let text_rect = cell_rect.shrink2(Vec2::new(tokens.space_m, 0.0));
         let align = match col.kind {
             ColumnKind::Number => Align2::RIGHT_CENTER,
