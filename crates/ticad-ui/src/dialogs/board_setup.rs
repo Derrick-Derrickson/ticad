@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use egui::{Align, Layout, Pos2, Rect, RichText, ScrollArea, Stroke, Vec2};
+use egui::{Align, Layout, RichText, ScrollArea, Vec2};
 use ticad_edit::Registry;
 use ticad_engine::command::Params;
 use ticad_engine::handle::BatchCommand;
@@ -17,7 +17,6 @@ use ticad_engine::setup::{
 };
 use ticad_engine::Reply;
 use ticad_model::numeric::{parse_length, LengthUnit, UDEG_PER_DEG};
-use ticad_model::stack::StackKind;
 use ticad_model::{fmt_mm, Board, Value, ValueType};
 
 use crate::app::ShellState;
@@ -70,6 +69,20 @@ pub trait BoardSetupPage: Send + Sync {
 
     /// Optional custom preview drawn above the form (e.g., stackup cross-section).
     fn draw_preview(&self, _ui: &mut egui::Ui, _board: &Board, _tokens: &Tokens, _unit: LengthUnit) {
+    }
+
+    /// Optional custom interactive UI (e.g., tables) drawn below `draw_preview` and above `sections`.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_custom(
+        &mut self,
+        _ui: &mut egui::Ui,
+        _board: &Board,
+        _pending: &mut BTreeMap<String, String>,
+        _tokens: &Tokens,
+        _unit: LengthUnit,
+        _read_only: bool,
+        _validation_error: &mut Option<String>,
+    ) {
     }
 }
 
@@ -135,8 +148,8 @@ impl BoardSetupDialog {
     }
 
     fn register_default_pages(&mut self) {
-        self.register_page(Box::new(LayerStackPage));
-        self.register_page(Box::new(LayersPage));
+        self.register_page(Box::new(super::board_setup_stack::LayerStackPage::new()));
+        self.register_page(Box::new(super::board_setup_stack::LayersPage::new()));
         self.register_page(Box::new(TextGraphicsPage));
         self.register_page(Box::new(DesignRulesPage));
         self.register_page(Box::new(NetClassesPage));
@@ -467,6 +480,15 @@ impl BoardSetupDialog {
                                     .show(ui, |ui| {
                                         if let Some(board) = board {
                                             self.pages[idx].draw_preview(ui, board, &tokens, unit);
+                                            self.pages[idx].draw_custom(
+                                                ui,
+                                                board,
+                                                &mut self.pending_edits,
+                                                &tokens,
+                                                unit,
+                                                page_read_only,
+                                                &mut self.last_error,
+                                            );
                                             let mut sections = self.pages[idx].sections(
                                                 board,
                                                 &self.pending_edits,
@@ -632,7 +654,7 @@ fn page_matches_query(
 }
 
 /// Build a [`FormField`] for a reflected design setting from `ticad_engine::setup::SETTINGS`.
-fn reflected_setting_field(
+pub(super) fn reflected_setting_field(
     board: &Board,
     pending: &BTreeMap<String, String>,
     unit: LengthUnit,
@@ -715,7 +737,7 @@ fn default_field_value(kind: &FieldKind) -> FieldValue {
     }
 }
 
-fn build_setup_set_commands(
+pub(super) fn build_setup_set_commands(
     pending: &BTreeMap<String, String>,
     paths: &[&str],
 ) -> Vec<BatchCommand> {
@@ -732,7 +754,7 @@ fn build_setup_set_commands(
     cmds
 }
 
-fn defaults_for_paths(paths: &[&str]) -> Vec<(String, String)> {
+pub(super) fn defaults_for_paths(paths: &[&str]) -> Vec<(String, String)> {
     let default_board = Board::default();
     paths
         .iter()
@@ -743,273 +765,7 @@ fn defaults_for_paths(paths: &[&str]) -> Vec<(String, String)> {
 // ---------------------------------------------------------------------------
 // Canonical Board Setup pages (REQ_BRD_060, ARCH_UI_019)
 // ---------------------------------------------------------------------------
-
-const LAYER_STACK_PATHS: &[&str] = &[
-    "stack.copper_finish",
-    "stack.via_plating",
-    "stack.symmetric",
-    "fab.plated_edge",
-    "fab.castellation",
-    "fab.press_fit",
-    "fab.edge_connector",
-    "fab.edge_bevel_deg",
-];
-
-struct LayerStackPage;
-
-impl BoardSetupPage for LayerStackPage {
-    fn id(&self) -> &'static str {
-        "layer_stack"
-    }
-
-    fn title(&self) -> String {
-        crate::tr!("board-setup-page-layer-stack", context: "Board Setup page title")
-    }
-
-    fn keywords(&self) -> &'static [&'static str] {
-        &["stackup", "dielectric", "finish", "thickness", "via span", "fabrication"]
-    }
-
-    fn required_commands(&self) -> &'static [&'static str] {
-        &["setup.set"]
-    }
-
-    fn draw_preview(&self, ui: &mut egui::Ui, board: &Board, tokens: &Tokens, _unit: LengthUnit) {
-        if board.stack.layers.is_empty() {
-            return;
-        }
-        let heading = crate::tr!(
-            "board-setup-stack-preview",
-            context: "Heading for stackup cross-section preview"
-        );
-        ui.label(
-            RichText::new(heading)
-                .font(tokens.text_small.clone())
-                .color(tokens.fg_inactive),
-        );
-        let width = ui.available_width().max(220.0);
-        let height = 64.0;
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
-        let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, tokens.radius, tokens.bg_view);
-        painter.rect_stroke(
-            rect,
-            tokens.radius,
-            Stroke::new(1.0, tokens.border_subtle),
-            egui::StrokeKind::Inside,
-        );
-
-        let inner = rect.shrink(6.0);
-        let count = board.stack.layers.len().max(1) as f32;
-        let row_h = (inner.height() / count).max(2.0);
-        for (i, layer) in board.stack.layers.iter().enumerate() {
-            let y0 = inner.top() + i as f32 * row_h;
-            let y1 = (y0 + row_h - 1.0).max(y0 + 1.0);
-            let fill = match layer.kind {
-                StackKind::Copper => tokens.accent,
-                StackKind::Dielectric => tokens.bg_window_alt,
-                StackKind::SolderMask => tokens.fg_positive,
-                StackKind::Silkscreen => tokens.fg_text,
-                _ => tokens.fg_inactive,
-            };
-            painter.rect_filled(
-                Rect::from_min_max(Pos2::new(inner.left(), y0), Pos2::new(inner.right(), y1)),
-                0.0,
-                fill,
-            );
-        }
-        ui.add_space(tokens.space_s);
-    }
-
-    fn sections(
-        &self,
-        board: &Board,
-        pending: &BTreeMap<String, String>,
-        unit: LengthUnit,
-    ) -> Vec<FormSection> {
-        let stack_fields = vec![
-            reflected_setting_field(
-                board,
-                pending,
-                unit,
-                "board.thickness",
-                crate::tr!("board-setup-field-board-thickness", context: "Field label"),
-                true,
-            ),
-            reflected_setting_field(
-                board,
-                pending,
-                unit,
-                "stack.copper_finish",
-                crate::tr!("board-setup-field-copper-finish", context: "Field label"),
-                false,
-            ),
-            reflected_setting_field(
-                board,
-                pending,
-                unit,
-                "stack.via_plating",
-                crate::tr!("board-setup-field-via-plating", context: "Field label"),
-                false,
-            ),
-            reflected_setting_field(
-                board,
-                pending,
-                unit,
-                "stack.symmetric",
-                crate::tr!("board-setup-field-stack-symmetric", context: "Field label"),
-                false,
-            ),
-        ];
-        let fab_fields = vec![
-            reflected_setting_field(
-                board,
-                pending,
-                unit,
-                "fab.plated_edge",
-                crate::tr!("board-setup-field-plated-edge", context: "Field label"),
-                false,
-            ),
-            reflected_setting_field(
-                board,
-                pending,
-                unit,
-                "fab.castellation",
-                crate::tr!("board-setup-field-castellation", context: "Field label"),
-                false,
-            ),
-            reflected_setting_field(
-                board,
-                pending,
-                unit,
-                "fab.press_fit",
-                crate::tr!("board-setup-field-press-fit", context: "Field label"),
-                false,
-            ),
-            reflected_setting_field(
-                board,
-                pending,
-                unit,
-                "fab.edge_connector",
-                crate::tr!("board-setup-field-edge-connector", context: "Field label"),
-                false,
-            ),
-            reflected_setting_field(
-                board,
-                pending,
-                unit,
-                "fab.edge_bevel_deg",
-                crate::tr!("board-setup-field-edge-bevel", context: "Field label"),
-                false,
-            ),
-        ];
-        vec![
-            FormSection::new(
-                crate::tr!("board-setup-sec-stackup", context: "Section heading"),
-                stack_fields,
-            ),
-            FormSection::new(
-                crate::tr!("board-setup-sec-board-finish", context: "Section heading"),
-                fab_fields,
-            ),
-        ]
-    }
-
-    fn build_commands(
-        &self,
-        pending: &BTreeMap<String, String>,
-        _board: Option<&Board>,
-        _unit: LengthUnit,
-    ) -> Vec<BatchCommand> {
-        build_setup_set_commands(pending, LAYER_STACK_PATHS)
-    }
-
-    fn default_values(&self, _board: &Board) -> Vec<(String, String)> {
-        defaults_for_paths(&["stack.copper_finish", "stack.via_plating", "stack.symmetric"])
-    }
-}
-
-struct LayersPage;
-
-impl BoardSetupPage for LayersPage {
-    fn id(&self) -> &'static str {
-        "layers"
-    }
-
-    fn title(&self) -> String {
-        crate::tr!("board-setup-page-layers", context: "Board Setup page title")
-    }
-
-    fn keywords(&self) -> &'static [&'static str] {
-        &["copper", "technical", "extents", "board size"]
-    }
-
-    fn required_commands(&self) -> &'static [&'static str] {
-        &["setup.set"]
-    }
-
-    fn sections(
-        &self,
-        board: &Board,
-        pending: &BTreeMap<String, String>,
-        unit: LengthUnit,
-    ) -> Vec<FormSection> {
-        let general = vec![
-            reflected_setting_field(
-                board,
-                pending,
-                unit,
-                "board.extents",
-                crate::tr!("board-setup-field-board-extents", context: "Field label"),
-                false,
-            ),
-            FormField::new(
-                "layers.count",
-                crate::tr!("board-setup-field-layer-count", context: "Field label"),
-                FieldKind::Int,
-                FieldValue::Int(board.layers.len() as i64),
-            )
-            .read_only(true),
-        ];
-        let layer_fields: Vec<FormField> = board
-            .layers
-            .iter()
-            .take(32)
-            .map(|l| {
-                FormField::new(
-                    format!("layer.{}", l.id.name()),
-                    l.id.name(),
-                    FieldKind::Text,
-                    FieldValue::Text(format!("{:?}", l.kind)),
-                )
-                .read_only(true)
-            })
-            .collect();
-        vec![
-            FormSection::new(
-                crate::tr!("board-setup-sec-board-extents", context: "Section heading"),
-                general,
-            ),
-            FormSection::new(
-                crate::tr!("board-setup-sec-enabled-layers", context: "Section heading"),
-                layer_fields,
-            ),
-        ]
-    }
-
-    fn build_commands(
-        &self,
-        pending: &BTreeMap<String, String>,
-        _board: Option<&Board>,
-        _unit: LengthUnit,
-    ) -> Vec<BatchCommand> {
-        build_setup_set_commands(pending, &["board.extents"])
-    }
-
-    fn default_values(&self, _board: &Board) -> Vec<(String, String)> {
-        defaults_for_paths(&["board.extents"])
-    }
-}
+// `LayerStackPage` and `LayersPage` live in `board_setup_stack.rs`.
 
 const TEXT_GRAPHICS_PATHS: &[&str] = &[
     "defaults.copper.line_width",

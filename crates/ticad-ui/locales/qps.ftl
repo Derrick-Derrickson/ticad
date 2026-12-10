@@ -745,6 +745,32 @@ board-setup-field-dim-ext-offset = [Ḗẋŧḗƞşīǿƞ ǿƒƒşḗŧ ····
 board-setup-sec-drawing-sheet = [Ḓřȧẇīƞɠ Şħḗḗŧ ····]
 board-setup-sec-dimensions = [Ḓīḿḗƞşīǿƞş ···]
 
+## Board Setup Layer Stack and Layers pages (T2.148)
+board-setup-col-layer = [Ŀȧẏḗř ··]
+board-setup-col-type = [Ŧẏƥḗ ·]
+board-setup-col-material = [Ḿȧŧḗřīȧŀ ···]
+board-setup-col-thickness = [Ŧħīƈķƞḗşş ···]
+board-setup-col-epsilon-r = [εř ·]
+board-setup-col-loss-tangent = [Ŀǿşş ŧȧƞ ···]
+board-setup-col-user-name = [Ŭşḗř Ƞȧḿḗ ···]
+board-setup-col-function = [Ƒŭƞƈŧīǿƞ ···]
+board-setup-stack-empty = [Ƞǿ şŧȧƈķ ŀȧẏḗřş ƌḗƒīƞḗƌ. ·········]
+board-setup-layers-empty = [Ƞǿ ƀǿȧřƌ ŀȧẏḗřş ḗƞȧƀŀḗƌ. ·········]
+board-setup-field-copper-count = [Ƈǿƥƥḗř ŀȧẏḗřş ·····]
+board-setup-err-negative-thickness = [Ŧħīƈķƞḗşş ƈȧƞƞǿŧ ƀḗ ƞḗɠȧŧīṽḗ. ··········]
+board-setup-err-positive-number = [Ṽȧŀŭḗ ḿŭşŧ ƀḗ ɠřḗȧŧḗř ŧħȧƞ ƶḗřǿ. ···········]
+board-setup-err-nonnegative-number = [Ṽȧŀŭḗ ƈȧƞƞǿŧ ƀḗ ƞḗɠȧŧīṽḗ. ·········]
+board-setup-err-layer-type = [Ƈǿƥƥḗř ŀȧẏḗř ŧẏƥḗ ḿŭşŧ ƀḗ şīɠƞȧŀ, ƥŀȧƞḗ, ḿīẋḗƌ, ǿř ĵŭḿƥḗř. ·····················]
+board-setup-stack-type-copper = [Ƈǿƥƥḗř ··]
+board-setup-stack-type-dielectric = [Ḓīḗŀḗƈŧřīƈ ····]
+board-setup-stack-type-core = [Ƈǿřḗ ·]
+board-setup-stack-type-prepreg = [Ƥřḗƥřḗɠ ···]
+board-setup-stack-type-mask = [Şǿŀƌḗř Ḿȧşķ ····]
+board-setup-stack-type-silk = [Şīŀķşƈřḗḗƞ ····]
+board-setup-stack-type-paste = [Şǿŀƌḗř Ƥȧşŧḗ ····]
+board-setup-stack-type-finish = [Şŭřƒȧƈḗ Ƒīƞīşħ ·····]
+board-setup-stack-type-flex = [Ƒŀḗẋ ·]
+
 
 ## Preferences Colours page (T2.145)
 prefs-colours-section-theme = [Ƈȧƞṽȧş Ŧħḗḿḗ ·····]

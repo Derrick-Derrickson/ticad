@@ -743,6 +743,32 @@ board-setup-field-dim-ext-offset = Extension offset
 board-setup-sec-drawing-sheet = Drawing Sheet
 board-setup-sec-dimensions = Dimensions
 
+## Board Setup Layer Stack and Layers pages (T2.148)
+board-setup-col-layer = Layer
+board-setup-col-type = Type
+board-setup-col-material = Material
+board-setup-col-thickness = Thickness
+board-setup-col-epsilon-r = εr
+board-setup-col-loss-tangent = Loss tan
+board-setup-col-user-name = User Name
+board-setup-col-function = Function
+board-setup-stack-empty = No stack layers defined.
+board-setup-layers-empty = No board layers enabled.
+board-setup-field-copper-count = Copper layers
+board-setup-err-negative-thickness = Thickness cannot be negative.
+board-setup-err-positive-number = Value must be greater than zero.
+board-setup-err-nonnegative-number = Value cannot be negative.
+board-setup-err-layer-type = Copper layer type must be signal, plane, mixed, or jumper.
+board-setup-stack-type-copper = Copper
+board-setup-stack-type-dielectric = Dielectric
+board-setup-stack-type-core = Core
+board-setup-stack-type-prepreg = Prepreg
+board-setup-stack-type-mask = Solder Mask
+board-setup-stack-type-silk = Silkscreen
+board-setup-stack-type-paste = Solder Paste
+board-setup-stack-type-finish = Surface Finish
+board-setup-stack-type-flex = Flex
+
 
 ## Preferences Colours page (T2.145)
 prefs-colours-section-theme = Canvas Theme
