@@ -641,7 +641,6 @@ fn overlay_label_font_pt(scale: i64) -> f32 {
     ((scale.max(1) as f32) * 8.0).max(12.0)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn add_mesh_quad(
     mesh: &mut egui::epaint::Mesh,
     p0: egui::Pos2,
@@ -656,6 +655,53 @@ fn add_mesh_quad(
     mesh.colored_vertex(p0 + perp, color);
     mesh.add_triangle(base, base + 1, base + 2);
     mesh.add_triangle(base, base + 2, base + 3);
+}
+
+const MAX_BATCHED_ELEMENTS_PER_LINE: usize = 4096;
+
+/// Clip a 2D segment `[pa, pb]` to `rect` expanded by `margin` in parameter space.
+/// Returns `Some((t0, t1))` as distances from `pa` along `(pb - pa)` within `[0, len]`,
+/// or `None` if the segment lies completely outside the expanded rect.
+fn clip_segment_to_rect(
+    pa: egui::Pos2,
+    pb: egui::Pos2,
+    rect: egui::Rect,
+    margin: f32,
+) -> Option<(f32, f32)> {
+    if !pa.x.is_finite() || !pa.y.is_finite() || !pb.x.is_finite() || !pb.y.is_finite() {
+        return None;
+    }
+    let clip = rect.expand(margin);
+    let delta = pb - pa;
+    let len = delta.length();
+    if len <= 0.0 {
+        return clip.contains(pa).then_some((0.0, 0.0));
+    }
+    let mut u0 = 0.0_f32;
+    let mut u1 = 1.0_f32;
+    for (p0, d, min_v, max_v) in [
+        (pa.x, delta.x, clip.min.x, clip.max.x),
+        (pa.y, delta.y, clip.min.y, clip.max.y),
+    ] {
+        if d.abs() <= 1e-9 {
+            if p0 < min_v || p0 > max_v {
+                return None;
+            }
+        } else {
+            let inv = 1.0 / d;
+            let mut t_min = (min_v - p0) * inv;
+            let mut t_max = (max_v - p0) * inv;
+            if t_min > t_max {
+                std::mem::swap(&mut t_min, &mut t_max);
+            }
+            u0 = u0.max(t_min);
+            u1 = u1.min(t_max);
+            if u0 > u1 {
+                return None;
+            }
+        }
+    }
+    Some((u0 * len, u1 * len))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -706,9 +752,13 @@ fn paint_overlay_list(
                     ticad_render::overlay::StrokePattern::Dashed { dash_px, gap_px } => {
                         let dash_pt = (*dash_px / ppp).max(1.0);
                         let gap_pt = (*gap_px / ppp).max(0.5);
+                        let half_w = (stroke_w * 0.5).max(0.5);
+                        let Some((t0, t1)) = clip_segment_to_rect(pa, pb, rect, half_w + 2.0)
+                        else {
+                            continue;
+                        };
                         let delta = pb - pa;
                         let len = delta.length();
-                        let half_w = (stroke_w * 0.5).max(0.5);
                         if len <= 0.0 {
                             let dot_size = egui::vec2(half_w * 2.0, half_w * 2.0);
                             batch_mesh.add_colored_rect(
@@ -719,16 +769,25 @@ fn paint_overlay_list(
                             let dir = delta / len;
                             let perp = egui::vec2(-dir.y, dir.x) * half_w;
                             let period = dash_pt + gap_pt;
-                            let count = ((len / period).ceil() as usize).min(4096);
-                            for i in 0..count {
+                            let start_idx = (t0 / period).floor().max(0.0) as usize;
+                            let end_idx = (t1 / period).ceil().max(0.0) as usize;
+                            let count = end_idx
+                                .saturating_sub(start_idx)
+                                .min(MAX_BATCHED_ELEMENTS_PER_LINE);
+                            for k in 0..count {
+                                let i = start_idx.saturating_add(k);
                                 let start = i as f32 * period;
-                                if start >= len {
+                                if start >= t1 {
                                     break;
                                 }
-                                let end = (start + dash_pt).min(len);
+                                let end = (start + dash_pt).min(t1);
+                                if end <= t0 {
+                                    continue;
+                                }
+                                let seg_start = start.max(t0);
                                 add_mesh_quad(
                                     &mut batch_mesh,
-                                    pa + dir * start,
+                                    pa + dir * seg_start,
                                     pa + dir * end,
                                     perp,
                                     c,
@@ -738,10 +797,13 @@ fn paint_overlay_list(
                     }
                     ticad_render::overlay::StrokePattern::Dotted { step_px } => {
                         let step_pt = (*step_px / ppp).max(1.0);
-                        let delta = pb - pa;
-                        let len = delta.length();
                         let r = (stroke_w * 0.5).max(0.75);
                         let dot_size = egui::vec2(r * 2.0, r * 2.0);
+                        let Some((t0, t1)) = clip_segment_to_rect(pa, pb, rect, r + 2.0) else {
+                            continue;
+                        };
+                        let delta = pb - pa;
+                        let len = delta.length();
                         if len <= 0.0 {
                             batch_mesh.add_colored_rect(
                                 egui::Rect::from_center_size(pa, dot_size),
@@ -749,9 +811,22 @@ fn paint_overlay_list(
                             );
                         } else {
                             let dir = delta / len;
-                            let count = ((len / step_pt).floor() as usize).min(4096);
-                            for i in 0..=count {
-                                let pos = pa + dir * (i as f32 * step_pt);
+                            let start_idx = (t0 / step_pt).floor().max(0.0) as usize;
+                            let end_idx = (t1 / step_pt).floor().max(0.0) as usize;
+                            let count = end_idx
+                                .saturating_sub(start_idx)
+                                .saturating_add(1)
+                                .min(MAX_BATCHED_ELEMENTS_PER_LINE);
+                            for k in 0..count {
+                                let i = start_idx.saturating_add(k);
+                                let t = i as f32 * step_pt;
+                                if t > t1 {
+                                    break;
+                                }
+                                if t < t0 {
+                                    continue;
+                                }
+                                let pos = pa + dir * t;
                                 batch_mesh.add_colored_rect(
                                     egui::Rect::from_center_size(pos, dot_size),
                                     c,
@@ -1399,5 +1474,83 @@ mod tests {
     #[test]
     fn crosses_grid_paints_bounded_shapes_on_large_view() {
         assert_batched_grid_style_bounded(crate::overlays::grid::GridStyle::Crosses, "crosses");
+    }
+
+    #[test]
+    fn long_partly_offscreen_dashed_line_emits_quads_inside_rect() {
+        use ticad_render::overlay::{
+            OverlayList, OverlayPalette, OverlayTheme, OverlayToken, StrokePattern,
+        };
+
+        let viewport = ViewportSize::new(200.0, 200.0);
+        // 1 um/px (1_000 nm/px) -> 1 mm = 1_000 px.
+        let view_state = ViewState {
+            nm_per_px: 1_000.0,
+            ..ViewState::default()
+        };
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.0, 200.0));
+
+        // (-40 mm, 0) is at x = -39,900 px; (1 mm, 0) is at x = +1,100 px.
+        // With period 6 pt (3 dash + 3 gap), the visible span [0, 200] sits beyond 6,600 periods.
+        let mut list = OverlayList::default();
+        list.line(
+            (-40.0, 0.0),
+            (1.0, 0.0),
+            OverlayToken::Info.into(),
+            1.0,
+            StrokePattern::Dashed {
+                dash_px: 3.0,
+                gap_px: 3.0,
+            },
+        );
+
+        let palette = OverlayPalette::for_theme(OverlayTheme::Dark);
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput {
+            screen_rect: Some(rect),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| {
+                    let painter = ui.painter().with_clip_rect(rect);
+                    paint_overlay_list(
+                        &painter,
+                        rect,
+                        &view_state,
+                        viewport,
+                        1.0,
+                        1.0,
+                        &list,
+                        &palette,
+                    );
+                });
+        });
+
+        let mesh_shapes: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::epaint::Shape::Mesh(m) => Some(m),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            mesh_shapes.len(),
+            1,
+            "dashed line must batch into a single Shape::Mesh"
+        );
+        let mesh = mesh_shapes[0];
+        let verts_inside_rect = mesh
+            .vertices
+            .iter()
+            .filter(|v| rect.contains(v.pos))
+            .count();
+        assert!(
+            verts_inside_rect >= 100,
+            "expected dashed quads inside rect beyond 4096 periods, got {verts_inside_rect} vertices"
+        );
+        output.textures_delta.clear();
     }
 }
