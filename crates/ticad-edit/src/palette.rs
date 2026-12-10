@@ -172,8 +172,10 @@ fn word_score(q: &str, qlen: usize, q_mask: u64, field: &str, field_mask: u64, t
     if best < 60 && field.contains(q) {
         best = 60;
     }
+    // Letters scattered through the field are weaker evidence than a one-typo whole word (25),
+    // so a subsequence scores below it.
     if best == 0 && qlen >= 2 && is_subsequence(q, field) {
-        best = 30;
+        best = 20;
     }
     best
 }
@@ -275,7 +277,7 @@ mod tests {
             best = 60;
         }
         if best == 0 && qlen >= 2 && is_subsequence(q, field) {
-            best = 30;
+            best = 20;
         }
         best
     }
