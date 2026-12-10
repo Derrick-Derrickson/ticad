@@ -3064,31 +3064,33 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        let btn_resp = ui.menu_button(
-                                            crate::tr!(
+                                        let btn_resp = egui::containers::menu::MenuButton::from_button(
+                                            egui::Button::new(crate::tr!(
                                                 "panel-actions-button",
                                                 context: "Button opening panel float/dock/hide menu"
-                                            ),
-                                            |ui| {
-                                                draw_panel_actions_menu(
-                                                    ui,
-                                                    id,
-                                                    self.dock_targets,
-                                                    self.pending_action,
-                                                );
-                                            },
-                                        );
+                                            ))
+                                            .min_size(egui::vec2(24.0, 24.0)),
+                                        )
+                                        .ui(ui, |ui| {
+                                            draw_panel_actions_menu(
+                                                ui,
+                                                id,
+                                                self.dock_targets,
+                                                self.pending_action,
+                                            );
+                                        })
+                                        .0;
                                         let actions_label = crate::tr!(
                                             "panel-actions-label",
                                             context: "Accessible name and tooltip for the panel actions menu button",
                                             panel = title.as_str()
                                         );
                                         crate::a11y::label_response(
-                                            &btn_resp.response,
+                                            &btn_resp,
                                             egui::accesskit::Role::Button,
                                             &actions_label,
                                         );
-                                        btn_resp.response.on_hover_text(actions_label);
+                                        btn_resp.on_hover_text(actions_label);
                                     },
                                 );
                             });

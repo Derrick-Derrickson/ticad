@@ -160,10 +160,15 @@ impl ToolbarsDialog {
                         "toolbars-search-hint",
                         context: "Placeholder in command search field"
                     );
-                    cols[0].add(
+                    let search_resp = cols[0].add(
                         egui::TextEdit::singleline(&mut self.search)
-                            .hint_text(search_hint)
+                            .hint_text(search_hint.clone())
                             .desired_width(f32::INFINITY),
+                    );
+                    crate::a11y::label_response(
+                        &search_resp,
+                        egui::accesskit::Role::TextInput,
+                        &search_hint,
                     );
 
                     let q = self.search.trim().to_ascii_lowercase();

@@ -560,11 +560,11 @@ impl NetsPanel {
             crate::a11y::label_response(&resp, egui::accesskit::Role::Label, &count_text);
 
             let group_lbl = tr!("nets-panel-group-label", context: "Label before group-by selector");
-            ui.label(RichText::new(group_lbl).font(tokens.text_small.clone()));
+            ui.label(RichText::new(group_lbl.clone()).font(tokens.text_small.clone()));
 
             let current_label = self.group_mode_label(&self.group_mode);
             let mut next_mode: Option<NetsGroupMode> = None;
-            egui::ComboBox::from_id_salt(self.table_state.id.with("group_mode"))
+            let group_combo = egui::ComboBox::from_id_salt(self.table_state.id.with("group_mode"))
                 .selected_text(current_label)
                 .show_ui(ui, |ui| {
                     let candidates = [
@@ -586,22 +586,33 @@ impl NetsPanel {
                         }
                     }
                 });
+            crate::a11y::label_response(
+                &group_combo.response,
+                egui::accesskit::Role::ComboBox,
+                &group_lbl,
+            );
             if let Some(m) = next_mode {
                 self.set_group_mode(m);
             }
 
             if let NetsGroupMode::Constraint(active_kind) = &self.group_mode {
                 let mut next_kind: Option<RuleKind> = None;
-                egui::ComboBox::from_id_salt(self.table_state.id.with("constraint_kind"))
-                    .selected_text(constraint_label(active_kind))
-                    .show_ui(ui, |ui| {
-                        for kind in NET_CONSTRAINT_KINDS {
-                            let lbl = constraint_label(kind);
-                            if ui.selectable_label(active_kind == kind, lbl).clicked() {
-                                next_kind = Some(kind.clone());
+                let constraint_combo =
+                    egui::ComboBox::from_id_salt(self.table_state.id.with("constraint_kind"))
+                        .selected_text(constraint_label(active_kind))
+                        .show_ui(ui, |ui| {
+                            for kind in NET_CONSTRAINT_KINDS {
+                                let lbl = constraint_label(kind);
+                                if ui.selectable_label(active_kind == kind, lbl).clicked() {
+                                    next_kind = Some(kind.clone());
+                                }
                             }
-                        }
-                    });
+                        });
+                crate::a11y::label_response(
+                    &constraint_combo.response,
+                    egui::accesskit::Role::ComboBox,
+                    constraint_label(active_kind),
+                );
                 if let Some(k) = next_kind {
                     self.set_group_mode(NetsGroupMode::Constraint(k));
                 }
@@ -613,7 +624,7 @@ impl NetsPanel {
                 .as_deref()
                 .unwrap_or(all_classes_lbl.as_str())
                 .to_owned();
-            egui::ComboBox::from_id_salt(self.table_state.id.with("class_filter"))
+            let class_combo = egui::ComboBox::from_id_salt(self.table_state.id.with("class_filter"))
                 .selected_text(selected_class)
                 .show_ui(ui, |ui| {
                     if ui
@@ -629,6 +640,11 @@ impl NetsPanel {
                         }
                     }
                 });
+            crate::a11y::label_response(
+                &class_combo.response,
+                egui::accesskit::Role::ComboBox,
+                &all_classes_lbl,
+            );
 
             if !self.user_groups.is_empty() {
                 let all_groups_lbl =
@@ -638,23 +654,29 @@ impl NetsPanel {
                     .as_deref()
                     .unwrap_or(all_groups_lbl.as_str())
                     .to_owned();
-                egui::ComboBox::from_id_salt(self.table_state.id.with("user_group_filter"))
-                    .selected_text(selected_grp)
-                    .show_ui(ui, |ui| {
-                        if ui
-                            .selectable_label(self.user_group_filter.is_none(), &all_groups_lbl)
-                            .clicked()
-                        {
-                            self.user_group_filter = None;
-                        }
-                        for grp in &self.user_groups {
-                            let selected =
-                                self.user_group_filter.as_deref() == Some(grp.name.as_str());
-                            if ui.selectable_label(selected, &grp.name).clicked() {
-                                self.user_group_filter = Some(grp.name.clone());
+                let grp_combo =
+                    egui::ComboBox::from_id_salt(self.table_state.id.with("user_group_filter"))
+                        .selected_text(selected_grp)
+                        .show_ui(ui, |ui| {
+                            if ui
+                                .selectable_label(self.user_group_filter.is_none(), &all_groups_lbl)
+                                .clicked()
+                            {
+                                self.user_group_filter = None;
                             }
-                        }
-                    });
+                            for grp in &self.user_groups {
+                                let selected =
+                                    self.user_group_filter.as_deref() == Some(grp.name.as_str());
+                                if ui.selectable_label(selected, &grp.name).clicked() {
+                                    self.user_group_filter = Some(grp.name.clone());
+                                }
+                            }
+                        });
+                crate::a11y::label_response(
+                    &grp_combo.response,
+                    egui::accesskit::Role::ComboBox,
+                    &all_groups_lbl,
+                );
             }
 
             let edit_groups_lbl =
