@@ -309,3 +309,81 @@ fn arc_to(pb: &mut PathBuilder, x: f64, y: f64, nx: f64, ny: f64, cx: f64, cy: f
         pb.line_to((cx + r * a.cos()) as f32, (cy + r * a.sin()) as f32);
     }
 }
+
+/// One `D03` aperture flash read back from a Gerber file.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GerberFlash {
+    pub x_mm: f64,
+    pub y_mm: f64,
+    pub aperture: u32,
+}
+
+/// Read back all `D03` aperture flashes in `src` with their mm coordinates and D-code.
+pub fn read_flashes(src: &str) -> Vec<GerberFlash> {
+    let mut dx = 6u32;
+    let mut unit_to_mm = 1.0f64;
+    let mut cur_code = 0u32;
+    let mut x = 0.0f64;
+    let mut y = 0.0f64;
+    let mut in_macro = false;
+    let mut flashes = Vec::new();
+    let num = |t: &str, key: char| -> Option<f64> {
+        let i = t.find(key)?;
+        let rest = &t[i + 1..];
+        let end = rest
+            .find(|c: char| !(c.is_ascii_digit() || c == '-' || c == '+'))
+            .unwrap_or(rest.len());
+        rest[..end].parse::<i64>().ok().map(|v| v as f64)
+    };
+    for raw_t in src.split(['*', '\n']).map(str::trim).filter(|t| !t.is_empty()) {
+        if in_macro {
+            if raw_t.ends_with('%') {
+                in_macro = false;
+            }
+            continue;
+        }
+        if raw_t.starts_with("%AM") {
+            if !raw_t.ends_with('%') {
+                in_macro = true;
+            }
+            continue;
+        }
+        let t = raw_t.trim_start_matches('%').trim_end_matches('%');
+        if let Some(r) = t.strip_prefix("FSLAX") {
+            dx = r.get(1..2).and_then(|s| s.parse().ok()).unwrap_or(6);
+            continue;
+        }
+        if t == "MOMM" {
+            unit_to_mm = 1.0;
+            continue;
+        }
+        if t == "MOIN" {
+            unit_to_mm = 25.4;
+            continue;
+        }
+        if t.starts_with('D') && !t.contains('X') && !t.contains('Y') {
+            if let Ok(code) = t[1..].parse::<u32>()
+                && code >= 10
+            {
+                cur_code = code;
+            }
+            continue;
+        }
+        if !(t.contains("D01") || t.contains("D02") || t.contains("D03")) {
+            continue;
+        }
+        let sc = 10f64.powi(dx as i32);
+        let nx = num(t, 'X').map(|v| (v / sc) * unit_to_mm).unwrap_or(x);
+        let ny = num(t, 'Y').map(|v| (v / sc) * unit_to_mm).unwrap_or(y);
+        if t.contains("D03") {
+            flashes.push(GerberFlash {
+                x_mm: nx,
+                y_mm: ny,
+                aperture: cur_code,
+            });
+        }
+        x = nx;
+        y = ny;
+    }
+    flashes
+}
