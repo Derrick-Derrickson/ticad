@@ -167,10 +167,14 @@ pub fn body_record(body: &AltiumComponentBody) -> String {
     let mut kv: Vec<(String, String)> = Vec::new();
     let mut put = |k: &str, v: String| kv.push((k.to_owned(), v));
     put("LAYER", body.common.layer.clone());
-    put("SELECTION", "FALSE".to_owned());
-    put("LOCKED", "FALSE".to_owned());
-    put("POLYGONOUTLINE", "FALSE".to_owned());
-    put("USERROUTED", "TRUE".to_owned());
+    // The common header flags, as the ASCII decoder reads them back: 0x01 selected, 0x02
+    // polygon outline, 0x04 *clear* means locked, 0x08 user-routed.
+    let flags = body.common.flags;
+    let flag = |on: bool| if on { "TRUE" } else { "FALSE" }.to_owned();
+    put("SELECTION", flag(flags & 0x0001 != 0));
+    put("LOCKED", flag(flags & 0x0004 == 0));
+    put("POLYGONOUTLINE", flag(flags & 0x0002 != 0));
+    put("USERROUTED", flag(flags & 0x0008 != 0));
     put("UNIONINDEX", get("UNIONINDEX").unwrap_or_else(|| "0".to_owned()));
     put("NAME", get("NAME").unwrap_or_else(|| " ".to_owned()));
     put("KIND", get("KIND").unwrap_or_else(|| "0".to_owned()));

@@ -189,6 +189,10 @@ fn binary_bodies_are_written_with_their_outlines() {
             assert!(get("MODEL.NAME").is_some_and(|n| !n.is_empty()), "embedded model has a name");
         }
     }
+    // A body whose model is in neither Models stream gets no made-up empty name.
+    for b in &src.component_bodies {
+        assert!(b.properties.iter().all(|(k, v)| k != "MODEL.NAME" || !v.is_empty()), "empty MODEL.NAME");
+    }
 }
 
 /// A body vertex in its footprint's own frame (Altium coordinates in, ticad frame out).
@@ -445,4 +449,33 @@ fn a_saved_and_reopened_board_exports_the_same_rules_and_texts() {
     };
     assert_eq!(texts(&out), texts(&direct));
     assert!(direct.texts.iter().any(|t| t.text.is_empty()), "the source's empty text is exported");
+}
+
+/// A body read from a binary file keeps its common flags in ASCII: 0x04 clear is locked.
+#[test]
+fn binary_body_flags_are_written_as_altium_keys() {
+    use ticad_interop::import::altium::identity::body_record;
+    use ticad_interop::import::altium::records::{AltiumComponentBody, PrimitiveCommon, RegionVertex};
+    let body = |flags: u16| AltiumComponentBody {
+        common: PrimitiveCommon { layer: "MECHANICAL13".to_owned(), flags, ..Default::default() },
+        name: String::new(),
+        standoff_height_nm: 0,
+        overall_height_nm: 0,
+        outline: vec![RegionVertex { x_nm: 0, y_nm: 0 }, RegionVertex { x_nm: 254_000, y_nm: 0 }],
+        properties: vec![
+            ("MODELID".to_owned(), "{X}".to_owned()),
+            ("RAW_BINARY_RECORD".to_owned(), "00".to_owned()),
+        ],
+    };
+    let get = |flags: u16, key: &str| {
+        decode_props(&body_record(&body(flags))).into_iter().find(|(k, _)| k == key).map(|(_, v)| v)
+    };
+    // Locked, selected, a polygon outline, not user-routed.
+    for (key, v) in [("LOCKED", "TRUE"), ("SELECTION", "TRUE"), ("POLYGONOUTLINE", "TRUE"), ("USERROUTED", "FALSE")] {
+        assert_eq!(get(0x0003, key).as_deref(), Some(v), "{key}");
+    }
+    // Unlocked and user-routed, nothing else.
+    for (key, v) in [("LOCKED", "FALSE"), ("SELECTION", "FALSE"), ("POLYGONOUTLINE", "FALSE"), ("USERROUTED", "TRUE")] {
+        assert_eq!(get(0x000C, key).as_deref(), Some(v), "{key}");
+    }
 }

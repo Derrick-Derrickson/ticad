@@ -896,10 +896,12 @@ pub fn decode_pcbdoc_binary(data: &[u8]) -> Result<AltiumBoardDoc, AltiumError> 
         if get_prop(&body.properties, "MODEL.NAME").is_some() {
             continue;
         }
-        let name = get_prop(&body.properties, "MODELID")
+        let Some(name) = get_prop(&body.properties, "MODELID")
             .and_then(|id| model_names.get(&id.trim().to_ascii_uppercase()))
             .cloned()
-            .unwrap_or_default();
+        else {
+            continue;
+        };
         let at = body
             .properties
             .iter()
