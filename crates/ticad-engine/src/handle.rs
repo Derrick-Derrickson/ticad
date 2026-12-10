@@ -126,6 +126,8 @@ struct Published {
     pending_eco_gen: AtomicU64,
     /// Whether the open board has unsaved changes (`Session::unsaved`).
     unsaved: std::sync::atomic::AtomicBool,
+    /// Current interactive routing settings (`Engine.route_settings`).
+    route_settings: ArcSwap<ticad_route::RouteSettings>,
 }
 
 impl EngineHandle {
@@ -140,6 +142,7 @@ impl EngineHandle {
             pending_eco: ArcSwapOption::new(engine.pending_eco.clone()),
             pending_eco_gen: AtomicU64::new(engine.pending_eco_gen),
             unsaved: std::sync::atomic::AtomicBool::new(engine.s().is_ok_and(|s| s.unsaved())),
+            route_settings: ArcSwap::from(Arc::new(engine.route_settings.clone())),
         });
         let (tx, rx) = mpsc::channel();
         let shared = published.clone();
@@ -158,6 +161,11 @@ impl EngineHandle {
     /// `plugin.reload` that installs a new registry is seen from the next reply on.
     pub fn dispatcher(&self) -> Option<Arc<dyn Dispatch>> {
         self.published.dispatch.load_full().map(|d| Arc::clone(&*d))
+    }
+
+    /// The engine's current interactive routing settings (`Engine.route_settings`).
+    pub fn route_settings(&self) -> ticad_route::RouteSettings {
+        (**self.published.route_settings.load()).clone()
     }
 
     /// Queue the command `id` with `params`. The reply arrives on the returned receiver, after
@@ -417,6 +425,11 @@ fn pump(engine: &mut Engine, published: &Published, subs: &mut Vec<Sub>) {
         published
             .pending_eco_gen
             .store(engine.pending_eco_gen, Ordering::Release);
+    }
+    if **published.route_settings.load() != engine.route_settings {
+        published
+            .route_settings
+            .store(Arc::new(engine.route_settings.clone()));
     }
     subs.retain_mut(|sub| {
         while let Ok(cs) = sub.feed.try_recv() {
