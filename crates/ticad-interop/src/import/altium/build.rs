@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::{
-    ALTIUM_BOARD_RULE_PREFIX, ALTIUM_CLEARANCE_KEYS_PREFIX, ALTIUM_VIA_MASK, ALTIUM_FILL_ZONE_MARK, ALTIUM_LAYER_PREFIX, ALTIUM_REGION_GRAPHIC_PREFIX,
+    ALTIUM_BOARD_RULE_PREFIX, ALTIUM_CLEARANCE_KEYS_PREFIX, ALTIUM_RULE_SCOPE_PREFIX, ALTIUM_VIA_MASK, ALTIUM_FILL_ZONE_MARK, ALTIUM_LAYER_PREFIX, ALTIUM_REGION_GRAPHIC_PREFIX,
     ALTIUM_REGION_ZONE_PREFIX,
 };
 
@@ -2717,9 +2717,130 @@ fn format_verbatim_record(props: &PropertyList) -> String {
     out
 }
 
+/// Translate an Altium rule scope (query) for `target` (`'A'` or `'B'`): single queries such
+/// as `InNet('GND')` and combinations of them with `and`, `or`, `not` and parentheses. `None`
+/// is the whole board (`All`); the error holds the scope that has no ticad equivalent.
 fn translate_altium_scope(scope: &str, target: char) -> Result<Option<Expr>, String> {
     let s = scope.trim();
     if s.is_empty() || s.eq_ignore_ascii_case("All") {
+        return Ok(None);
+    }
+    let mut p = AltiumQueryParser { s, i: 0, target };
+    match p.or() {
+        Some(e) if p.at_end() => Ok(Some(e)),
+        _ => Err(s.to_owned()),
+    }
+}
+
+/// Recursive-descent parser for Altium's query language, as far as ticad can express it.
+struct AltiumQueryParser<'a> {
+    s: &'a str,
+    i: usize,
+    target: char,
+}
+
+impl AltiumQueryParser<'_> {
+    fn rest(&self) -> &str {
+        &self.s[self.i..]
+    }
+
+    fn skip_ws(&mut self) {
+        let rest = self.rest();
+        self.i += rest.len() - rest.trim_start().len();
+    }
+
+    fn at_end(&mut self) -> bool {
+        self.skip_ws();
+        self.i == self.s.len()
+    }
+
+    /// Consume the keyword `kw` (any case) when it stands alone as a word.
+    fn keyword(&mut self, kw: &str) -> bool {
+        self.skip_ws();
+        let rest = self.rest();
+        let matches = rest.get(..kw.len()).is_some_and(|w| w.eq_ignore_ascii_case(kw))
+            && !rest[kw.len()..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_');
+        if matches {
+            self.i += kw.len();
+        }
+        matches
+    }
+
+    fn or(&mut self) -> Option<Expr> {
+        let mut l = self.and()?;
+        while self.keyword("or") {
+            l = or_expr(l, self.and()?);
+        }
+        Some(l)
+    }
+
+    fn and(&mut self) -> Option<Expr> {
+        let mut l = self.not()?;
+        while self.keyword("and") {
+            l = and_expr(l, self.not()?);
+        }
+        Some(l)
+    }
+
+    fn not(&mut self) -> Option<Expr> {
+        if self.keyword("not") {
+            return Some(Expr::Not(Box::new(self.not()?)));
+        }
+        self.primary()
+    }
+
+    fn primary(&mut self) -> Option<Expr> {
+        self.skip_ws();
+        if self.rest().starts_with('(') {
+            self.i += 1;
+            let e = self.or()?;
+            self.skip_ws();
+            self.rest().starts_with(')').then_some(())?;
+            self.i += 1;
+            return Some(e);
+        }
+        // A query: a name, and its argument list when it has one (quotes may hold brackets).
+        let src = self.s;
+        let rest = &src[self.i..];
+        let mut end = rest
+            .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .unwrap_or(rest.len());
+        if end == 0 {
+            return None;
+        }
+        if rest[end..].starts_with('(') {
+            let mut quote = None;
+            let mut close = None;
+            for (k, c) in rest[end + 1..].char_indices() {
+                match (quote, c) {
+                    (Some(q), c) if c == q => quote = None,
+                    (Some(_), _) => {}
+                    (None, '\'' | '"') => quote = Some(c),
+                    (None, ')') => {
+                        close = Some(end + 1 + k);
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            end = close? + 1;
+        }
+        let atom = &rest[..end];
+        self.i += end;
+        match translate_altium_atom(atom, self.target) {
+            Ok(Some(e)) => Some(e),
+            Ok(None) => Some(Expr::Bool(true)),
+            Err(_) => None,
+        }
+    }
+}
+
+/// Translate one Altium query such as `InNet('GND')` or `IsVia`.
+fn translate_altium_atom(s: &str, target: char) -> Result<Option<Expr>, String> {
+    if s.eq_ignore_ascii_case("All") {
         return Ok(None);
     }
     if let Some(inner) = strip_call(s, "InNet") {
@@ -2740,7 +2861,14 @@ fn translate_altium_scope(scope: &str, target: char) -> Result<Option<Expr>, Str
     if s.eq_ignore_ascii_case("IsTrack") {
         return Expr::parse(&format!("{target}.Type == 'Track'")).map(Some);
     }
-    if s.eq_ignore_ascii_case("InPoly") || s.eq_ignore_ascii_case("IsPolygon") {
+    if let Some(inner) = strip_call(s, "InComponent") {
+        return Expr::parse(&format!("{target}.Reference == '{inner}'")).map(Some);
+    }
+    // The importer gives each footprint the library id `altium:<PATTERN>`.
+    if let Some(inner) = strip_call(s, "HasFootprint") {
+        return Expr::parse(&format!("{target}.Footprint == 'altium:{inner}'")).map(Some);
+    }
+    if ["InPoly", "InPolygon", "IsPolygon"].iter().any(|q| s.eq_ignore_ascii_case(q)) {
         return Expr::parse(&format!("{target}.Type == 'Zone'")).map(Some);
     }
     Err(s.to_owned())
@@ -2768,7 +2896,7 @@ fn or_expr(a: Expr, b: Expr) -> Expr {
     Expr::Bin(Box::new(a), "||".to_owned(), Box::new(b))
 }
 
-fn combine_unary_scopes(s1: &str, s2: &str) -> Result<Option<Expr>, String> {
+pub(crate) fn combine_unary_scopes(s1: &str, s2: &str) -> Result<Option<Expr>, String> {
     let e1 = translate_altium_scope(s1, 'A')?;
     let e2 = translate_altium_scope(s2, 'A')?;
     match (e1, e2) {
@@ -2779,7 +2907,7 @@ fn combine_unary_scopes(s1: &str, s2: &str) -> Result<Option<Expr>, String> {
     }
 }
 
-fn combine_binary_scopes(s1: &str, s2: &str) -> Result<Option<Expr>, String> {
+pub(crate) fn combine_binary_scopes(s1: &str, s2: &str) -> Result<Option<Expr>, String> {
     let a1 = translate_altium_scope(s1, 'A')?;
     let a2 = translate_altium_scope(s2, 'A')?;
     let b1 = translate_altium_scope(s1, 'B')?;
@@ -2884,7 +3012,15 @@ fn import_rules(
             combine_unary_scopes(s1, s2)
         };
         let condition = match condition {
-            Ok(c) => c,
+            Ok(Some(c)) => {
+                // Keep the scope as written, so the Altium writer can save it unchanged.
+                board
+                    .vars
+                    .user
+                    .insert(format!("{ALTIUM_RULE_SCOPE_PREFIX}{name}"), format!("{s1}\u{1f}{s2}"));
+                Some(c)
+            }
+            Ok(None) => None,
             Err(bad_scope) => {
                 record_untranslated_rule(
                     &mut board.vars,

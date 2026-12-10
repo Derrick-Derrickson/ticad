@@ -2645,6 +2645,51 @@ fn altium_rules_come_back_by_kind_and_name() {
     assert!(zero_sliver, "a corpus board has a zero mask sliver rule");
 }
 
+/// Compound Altium scopes (`and`, `or`, `not`, brackets) and `InPolygon`, `InComponent` and
+/// `HasFootprint` become ticad rule conditions, and every rule goes back with its scopes as
+/// written.
+#[test]
+fn altium_compound_rule_scopes_translate_and_come_back() {
+    use std::collections::BTreeSet;
+    let scopes = |doc: &ticad_interop::import::altium::AltiumBoardDoc| -> BTreeSet<(String, String, String)> {
+        doc.rules
+            .iter()
+            .map(|r| {
+                let get = |k: &str| r.get(k).unwrap_or("All").to_owned();
+                (get("NAME"), get("SCOPE1EXPRESSION"), get("SCOPE2EXPRESSION"))
+            })
+            .collect()
+    };
+    let translated = [
+        ("hifive1", "PolygonClearance"),
+        ("hifive1", "AntennaImpedanceMatch"),
+        ("fastino", "Clearance"),
+    ];
+    for board in ["issue13750", "issue24847", "openrex", "edp_adapter", "hifive1", "fastino"] {
+        let src = std::fs::read(altium_corpus_dir().join(format!("{board}/{board}.altium-ascii.PcbDoc"))).unwrap();
+        let file = TempFile::new(&format!("{board}_scopes.PcbDoc"));
+        std::fs::write(file.path(), &src).unwrap();
+        let (b, report) = AltiumImporter.import(file.path(), &ImportOptions::default()).unwrap();
+        for (_, name) in translated.iter().filter(|(bd, _)| *bd == board) {
+            assert!(
+                !report.entries().iter().any(|e| e.item.ends_with(&format!(":{name}"))
+                    && e.reason.contains("untranslatable")),
+                "{board}: rule {name} has a translatable scope"
+            );
+            let set = ticad_rules::model::RuleSet::parse(&b.custom_rules);
+            assert!(
+                set.0.iter().any(|r| r.name == *name && r.condition.is_some()),
+                "{board}: rule {name} is a ticad rule with a condition"
+            );
+        }
+        let (bytes, _) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+        let orig = scopes(&read_pcbdoc_bytes(&src).unwrap());
+        let back = scopes(&read_pcbdoc_bytes(&bytes).unwrap());
+        let missing: Vec<_> = orig.difference(&back).collect();
+        assert!(missing.is_empty(), "{board}: rule scopes not written back as they were: {missing:?}");
+    }
+}
+
 /// The pour fragments of each Polygon, as (polygon index, hole count) in file order.
 fn pour_fragments(doc: &ticad_interop::import::altium::AltiumBoardDoc) -> Vec<(i32, usize)> {
     doc.regions
