@@ -193,3 +193,127 @@ fn edit_move_push_and_avoid_modes() {
     let r = reg.invoke(&mut e, "edit.move", params_text(&[("target", "+1,+0"), ("items", "M1"), ("mode", "bogus")]));
     assert!(r.is_error);
 }
+
+#[test]
+fn edit_move_tracks_leave_stretch_reroute() {
+    let dir = TmpDir::new("tracks");
+    let path = dir.0.join("tracks.kicad_pcb");
+    let mut e = Engine::new();
+    e.new_board(&path, 2, &[], None).unwrap();
+    let reg = registry();
+    e.set_dispatch(Arc::new(registry()));
+
+    let r = reg.invoke(&mut e, "object.add", params_text(&[("kind", "footprint"), ("props", "Reference=U1")]));
+    assert!(!r.is_error, "{}", r.text);
+    let r = reg.invoke(&mut e, "object.add", params_text(&[("kind", "footprint"), ("props", "Reference=U2")]));
+    assert!(!r.is_error, "{}", r.text);
+    let r = reg.invoke(&mut e, "edit.move", params_text(&[("target", "10,10"), ("items", "U1")]));
+    assert!(!r.is_error, "{}", r.text);
+    let r = reg.invoke(&mut e, "edit.move", params_text(&[("target", "20,10"), ("items", "U2")]));
+    assert!(!r.is_error, "{}", r.text);
+
+    // Add pads on U1 and U2, set net SIG1, and connect them with a track.
+    let pad1 = ticad_model::Point::new(10_000_000, 10_000_000);
+    let pad2 = ticad_model::Point::new(20_000_000, 10_000_000);
+    let make_pad = |pos, uuid: &str| ticad_model::Pad {
+        number: "1".into(),
+        kind: ticad_model::PadKind::Smd,
+        shape: ticad_model::PadShape::Rect,
+        pos,
+        angle: 0.0,
+        size: (800_000, 800_000),
+        drill: None,
+        layers: ticad_model::LayerSet::single(ticad_model::LayerId::F_CU),
+        net: ticad_model::NetId::NONE,
+        clearance: None,
+        mask_margin: None,
+        mask_paste: Default::default(),
+        unused: Default::default(),
+        padstack: Default::default(),
+        zone_connect: None,
+        thermal_gap: None,
+        thermal_bridge_width: None,
+        thermal_bridge_angle: None,
+        pin_function: None,
+        pin_type: None,
+        pad_to_die: None,
+        fab_property: Default::default(),
+        uuid: uuid.into(),
+    };
+    let u1_uuid = e.board().unwrap().footprint("U1").unwrap().uuid.clone();
+    let u2_uuid = e.board().unwrap().footprint("U2").unwrap().uuid.clone();
+    e.apply(vec![
+        ticad_core::Op::AddPad {
+            footprint: u1_uuid,
+            pad: make_pad(pad1, "pad_u1_1"),
+        },
+        ticad_core::Op::AddPad {
+            footprint: u2_uuid,
+            pad: make_pad(pad2, "pad_u2_1"),
+        },
+        ticad_core::Op::SetPadNet {
+            reference: "U1".into(),
+            pad: "1".into(),
+            net: "SIG1".into(),
+        },
+        ticad_core::Op::SetPadNet {
+            reference: "U2".into(),
+            pad: "1".into(),
+            net: "SIG1".into(),
+        },
+    ])
+    .unwrap();
+    let net_id = e.board().unwrap().net("SIG1").unwrap();
+    e.apply(vec![ticad_core::Op::AddTrack(ticad_model::Track {
+        geom: ticad_model::TrackGeom::Segment { a: pad1, b: pad2 },
+        width: 250_000,
+        layer: ticad_model::LayerId::F_CU,
+        net: net_id,
+        locked: false,
+        uuid: "tr_sig1".into(),
+    })])
+    .unwrap();
+
+    // 1. tracks=leave leaves the track at its original endpoints.
+    let r = reg.invoke(
+        &mut e,
+        "edit.move",
+        params_text(&[("target", "+0,+2"), ("items", "U1"), ("tracks", "leave")]),
+    );
+    assert!(!r.is_error, "{}", r.text);
+    assert_eq!(e.board().unwrap().tracks[0].endpoints(), (pad1, pad2));
+    e.undo().unwrap();
+
+    // 2. tracks=stretch moves the pad-attached endpoint with U1.
+    let r = reg.invoke(
+        &mut e,
+        "edit.move",
+        params_text(&[("target", "+0,+2"), ("items", "U1"), ("tracks", "stretch")]),
+    );
+    assert!(!r.is_error, "{}", r.text);
+    let moved_pad1 = e.board().unwrap().footprint("U1").unwrap().pads[0].pos;
+    assert_eq!(e.board().unwrap().tracks[0].endpoints(), (moved_pad1, pad2));
+    e.undo().unwrap();
+    assert_eq!(e.board().unwrap().tracks[0].endpoints(), (pad1, pad2));
+
+    // 3. tracks=reroute re-routes the attached track cleanly and undoes in one step.
+    let r = reg.invoke(
+        &mut e,
+        "edit.move",
+        params_text(&[("target", "+0,+2"), ("items", "U1"), ("tracks", "reroute")]),
+    );
+    assert!(!r.is_error, "{}", r.text);
+    let b_after = e.board().unwrap();
+    assert!(ticad_conn::ratsnest(b_after).is_empty(), "connectivity preserved");
+    e.undo().unwrap();
+    assert_eq!(e.board().unwrap().tracks.len(), 1);
+    assert_eq!(e.board().unwrap().tracks[0].endpoints(), (pad1, pad2));
+
+    // 4. Invalid tracks mode is rejected.
+    let r = reg.invoke(
+        &mut e,
+        "edit.move",
+        params_text(&[("target", "+1,+0"), ("items", "U1"), ("tracks", "bogus")]),
+    );
+    assert!(r.is_error);
+}
