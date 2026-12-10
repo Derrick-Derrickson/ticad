@@ -187,6 +187,19 @@ pub fn run_tour(
         cfg.prefer_adapter.as_deref(),
     )?;
 
+    // Disable the 500 ms hover card during the tour so keyframe captures are independent of wall-clock time.
+    if let Some(ph) = &shell.shell.state.prefs_handle {
+        let _ = ph.set(
+            crate::overlays::hover::PREF_HOVER_CARD_ENABLED,
+            ticad_edit::prefs::PrefValue::Bool(false),
+        );
+        shell.shell.state.sync_hover_settings();
+    } else {
+        let mut settings = shell.shell.state.hover_settings.get();
+        settings.card_enabled = false;
+        shell.shell.state.hover_settings.set(settings);
+    }
+
     let (components, tracks, layers) = {
         let snap = shell
             .shell
