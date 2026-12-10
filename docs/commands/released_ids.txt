@@ -54,6 +54,7 @@ layer.add_user
 layer.pair
 layer.rename
 leader.add
+net.colour
 netclass.assign
 netclass.set
 netgroup.define
