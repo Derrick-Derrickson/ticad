@@ -139,6 +139,33 @@ impl Schema {
     }
 }
 
+/// Which end of a track segment or arc is being moved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrackEnd {
+    Start,
+    End,
+}
+
+/// A track endpoint currently being moved or dragged by an interactive tool.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MovedTrackEnd {
+    pub track_uuid: String,
+    pub end: TrackEnd,
+    pub new_pos: Point,
+}
+
+/// Live move context exposed by an active move/drag tool so overlays (such as the live
+/// ratsnest) reflect the in-progress move without mutating the board snapshot.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MoveContext {
+    /// UUIDs of footprints currently being moved, translated by `offset`.
+    pub footprints: Vec<String>,
+    /// Translation delta in nanometres applied to `footprints`.
+    pub offset: Point,
+    /// Track endpoints currently being moved or dragged.
+    pub track_ends: Vec<MovedTrackEnd>,
+}
+
 /// A registry command invocation emitted by a tool when a step is confirmed or finished.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ToolCommand {
@@ -282,6 +309,11 @@ pub trait Tool: Send + Sync {
 
     /// Install a wakeup callback invoked when background work completes.
     fn set_wake(&mut self, _wake: Arc<dyn Fn() + Send + Sync>) {}
+
+    /// Live move context while a move or drag operation is in progress.
+    fn move_context(&self) -> Option<MoveContext> {
+        None
+    }
 }
 
 /// Stack of active tools with an optional default (base) tool such as selection.
@@ -355,6 +387,11 @@ impl ToolStack {
     /// Whether the currently active tool reports an operation in progress.
     pub fn operation_in_progress(&self) -> bool {
         self.active().is_some_and(Tool::operation_in_progress)
+    }
+
+    /// Live move context from the active tool, if a move or drag is in progress.
+    pub fn move_context(&self) -> Option<MoveContext> {
+        self.active().and_then(Tool::move_context)
     }
 
     /// Dispatch an input event to the active tool, handling Escape cancel and Backspace step-back.

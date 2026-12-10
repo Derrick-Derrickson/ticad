@@ -12,6 +12,7 @@ pub mod grid;
 pub mod hover;
 pub mod labels;
 pub mod ratsnest;
+pub mod ratsnest_live;
 pub mod route_hud;
 pub mod rulers;
 pub mod sheet;
@@ -30,6 +31,7 @@ pub use hover::{
 };
 pub use labels::{LabelSettings, LabelSettingsHandle, LabelsProvider};
 pub use ratsnest::RatsnestProvider;
+pub use ratsnest_live::RatsnestLiveProvider;
 pub use route_hud::RouteHudProvider;
 pub use sheet::SheetProvider;
 pub use state_marks::StateMarksProvider;
@@ -155,6 +157,7 @@ impl OverlayRegistry {
         reg.register("tool_preview", Box::new(ToolPreviewProvider));
         reg.register("route_hud", Box::new(RouteHudProvider));
         reg.register("ratsnest", Box::new(RatsnestProvider::new()));
+        reg.register("ratsnest_live", Box::new(RatsnestLiveProvider::new()));
         reg.register(
             "clearance",
             Box::new(ClearanceProvider::with_handle(clearance_settings)),
@@ -183,6 +186,7 @@ impl OverlayRegistry {
         reg.register("tool_preview", Box::new(ToolPreviewProvider));
         reg.register("route_hud", Box::new(RouteHudProvider));
         reg.register("ratsnest", Box::new(RatsnestProvider::new()));
+        reg.register("ratsnest_live", Box::new(RatsnestLiveProvider::new()));
         reg.register(
             "clearance",
             Box::new(ClearanceProvider::with_handle(clearance_settings)),

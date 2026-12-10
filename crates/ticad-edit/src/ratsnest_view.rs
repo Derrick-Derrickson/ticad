@@ -55,6 +55,10 @@ pub struct RatsnestViewSettings {
     pub visible: bool,
     pub line_mode: RatsnestLineMode,
     pub thickness_px: f32,
+    /// Colour each ratsnest line by the layers on which it starts and ends (`REQ_UI_099`).
+    pub colour_by_layers: bool,
+    /// Show ratsnest lines only for the selected footprint or pad (`REQ_RTE_165`).
+    pub local_only: bool,
     /// Explicit per-net visibility overrides; `Some(true)` overrides a hidden net class.
     pub net_overrides: BTreeMap<String, bool>,
     /// Net classes whose ratsnest lines are hidden by default.
@@ -67,6 +71,8 @@ impl Default for RatsnestViewSettings {
             visible: true,
             line_mode: RatsnestLineMode::Straight,
             thickness_px: DEFAULT_RATSNEST_THICKNESS_PX,
+            colour_by_layers: false,
+            local_only: false,
             net_overrides: BTreeMap::new(),
             hidden_classes: BTreeSet::new(),
         }
@@ -166,6 +172,30 @@ impl RatsnestViewHandle {
     /// Set per-net-class visibility.
     pub fn set_class_visible(&self, class: &str, visible: bool) {
         self.0.lock().unwrap().set_class_visible(class, visible);
+    }
+
+    /// Enable or disable colouring ratsnest lines by start and end layers (`REQ_UI_099`).
+    pub fn set_colour_by_layers(&self, enabled: bool) {
+        self.0.lock().unwrap().colour_by_layers = enabled;
+    }
+
+    /// Toggle colouring ratsnest lines by start and end layers and return the new state.
+    pub fn toggle_colour_by_layers(&self) -> bool {
+        let mut g = self.0.lock().unwrap();
+        g.colour_by_layers = !g.colour_by_layers;
+        g.colour_by_layers
+    }
+
+    /// Enable or disable local ratsnest (selected footprint or pad only, `REQ_RTE_165`).
+    pub fn set_local_only(&self, enabled: bool) {
+        self.0.lock().unwrap().local_only = enabled;
+    }
+
+    /// Toggle local ratsnest and return the new state.
+    pub fn toggle_local_only(&self) -> bool {
+        let mut g = self.0.lock().unwrap();
+        g.local_only = !g.local_only;
+        g.local_only
     }
 }
 
