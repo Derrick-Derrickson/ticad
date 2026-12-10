@@ -115,6 +115,15 @@ status-software-renderer = [Şǿƒŧẇȧřḗ řḗƞƌḗřḗř ······�
 # Button in the status bar to cancel a running background job
 status-job-cancel = [Ƈȧƞċḗŀ ····]
 
+# Status bar message when a long operation is cancelled
+status-job-cancelled = [Ƈȧƞċḗŀŀḗƌ: { $title } ········]
+
+# Indeterminate progress label shown on the canvas during board load
+progress-loading = [Łǿȧƌīƞɠ… ·····]
+
+# Label shown after Cancel is clicked while a job is stopping
+progress-cancelling = [Ƈȧƞċḗŀŀīƞɠ… ·······]
+
 # Active recovery journal size in bytes in the status bar
 status-journal-b = [Ĵǿŭřƞȧŀ: { $size } Ɓ ·····]
 
@@ -455,3 +464,51 @@ query-builder-history-heading = [Ħīşŧǿřẏ ···]
 query-builder-history-empty = [Ƞǿ ɋŭḗřīḗş řŭƞ ẏḗŧ. ··········]
 query-builder-bool-true = [ŧřŭḗ ·]
 query-builder-bool-false = [ƒȧŀşḗ ··]
+
+
+## Hover pre-highlight & hover card (T2.110)
+
+hover-status-short = [{ $kind } · { $layer } · { $dim } ·····]
+hover-status-full = [{ $kind }: { $refnet } · { $layer } · { $dim } ·····]
+hover-card-layer = [Ŀȧẏḗř: { $layer } ····]
+hover-card-dim = [Şīẑḗ: { $dim } ···]
+hover-rule-clearance = [Ƈŀḗȧřȧƞċḗ: { $clearance } ·····]
+hover-rule-netclass = [Ƞḗŧ ċŀȧşş: { $netclass } ·····]
+hover-rule-locked = [Ŀǿċķḗƌ ··]
+hover-kind-track = [Ŧřȧċķ ··]
+hover-kind-via = [Ṽīȧ ·]
+hover-kind-pad = [Ƥȧƌ ·]
+hover-kind-footprint = [Ƒǿǿŧƥřīƞŧ ····]
+hover-kind-zone = [Ƈǿƥƥḗř ẑǿƞḗ ·····]
+hover-kind-area = [Řŭŀḗ ȧřḗȧ ····]
+hover-kind-text = [Ŧḗẋŧ ·]
+hover-kind-graphic = [Ɠřȧƥħīċ ···]
+hover-kind-dimension = [Ɗīḿḗƞşīǿƞ ····]
+hover-kind-barcode = [Ɓȧřċǿƌḗ ···]
+hover-kind-object = [Ǿƀĵḗƈŧ ···]
+
+
+## Properties panel (T2.111)
+panel-properties-title = [Ƥřǿƥḗřŧīḗş ·····]
+panel-properties-empty = [Ƞǿ ƀǿȧřƌ ǿƥḗƞ. Ǿƥḗƞ ȧ ƀǿȧřƌ ŧǿ īƞşƥḗƈŧ ȧƞƌ ḗƌīŧ ƥřǿƥḗřŧīḗş. ·································]
+properties-computing = [Ƈǿḿƥŭŧīƞɠ ƥřǿƥḗřŧīḗş... ············]
+properties-no-shared = [Şḗŀḗƈŧḗƌ ǿƀĵḗƈŧş şħȧřḗ ƞǿ ƥřǿƥḗřŧīḗş. ····················]
+properties-selection-count = [{ $count } ǿƀĵḗƈŧş şḗŀḗƈŧḗƌ ··········]
+properties-multi-edit-disabled = [Ḿŭŀŧī-ǿƀĵḗƈŧ ḗƌīŧīƞɠ īş ŭƞȧṽȧīŀȧƀŀḗ (edit.set ƞǿŧ řḗɠīşŧḗřḗƌ). ································]
+properties-section-board-settings = [Ɓǿȧřƌ şḗŧŧīƞɠş ·······]
+properties-section-board-stats = [Ɓǿȧřƌ şŧȧŧīşŧīƈş ········]
+properties-board-units = [Ŭƞīŧş ··]
+properties-board-active-grid = [Ȧƈŧīṽḗ ɠřīƌ ·····]
+properties-board-grid-spacing = [Ɠřīƌ şƥȧƈīƞɠ ······]
+properties-board-size = [Ɓǿȧřƌ şīẑḗ ·····]
+properties-board-layers = [Ŀȧẏḗřş ···]
+properties-board-none = [Ƞǿƞḗ ··]
+properties-stat-footprints = [Ƒǿǿŧƥřīƞŧş ····]
+properties-stat-tracks = [Ŧřȧƈķş ···]
+properties-stat-vias = [Ṽīȧş ··]
+properties-stat-pads = [Ƥȧƌş ··]
+properties-stat-zones = [Ƶǿƞḗş ··]
+properties-stat-nets = [Ƞḗŧş ··]
+properties-stat-graphics = [Ɠřȧƥħīƈş ····]
+properties-stat-texts = [Ŧḗẋŧ īŧḗḿş ·····]
+properties-stat-dimensions = [Ɗīḿḗƞşīǿƞş ·····]

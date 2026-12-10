@@ -271,6 +271,8 @@ pub struct Engine {
     zone_task_wrap: Option<DrcTaskWrap>,
     /// Optional hook called after each zone finishes in `ZoneStage` (used in tests).
     zone_stage_hook: pipeline::zones::ZoneHookSlot,
+    /// Optional hook called at the start of `ConnStage::run` (used in tests).
+    conn_stage_hook: Option<pipeline::conn::ConnHook>,
     /// SHA-256 hash of the board bytes last opened, written by [`Engine::save`], or reverted to.
     last_saved_hash: Option<[u8; 32]>,
     /// Whether the background online DRC stage runs in the pipeline (default `true`).
@@ -384,7 +386,7 @@ pub fn resolve_layer(b: &Board, s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, pending_eco_gen: 0, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), recovery_status: None, undo_depth: usize::MAX, drc_task_wrap: None, zone_task_wrap: None, zone_stage_hook: Default::default(), last_saved_hash: None, online_drc: true }
+        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, pending_eco_gen: 0, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), recovery_status: None, undo_depth: usize::MAX, drc_task_wrap: None, zone_task_wrap: None, zone_stage_hook: Default::default(), conn_stage_hook: None, last_saved_hash: None, online_drc: true }
     }
 
     /// Enable or disable the background online DRC pipeline stage (enabled by default).
@@ -441,6 +443,15 @@ impl Engine {
     #[doc(hidden)]
     pub fn set_zone_stage_hook(&mut self, hook: impl Fn(&str) + Send + Sync + 'static) {
         *self.zone_stage_hook.lock().unwrap() = Some(Arc::new(hook));
+    }
+
+    /// Hook called at the start of `ConnStage::run` (for deterministic test gating).
+    #[doc(hidden)]
+    pub fn set_conn_stage_hook(
+        &mut self,
+        hook: impl Fn(&ticad_core::jobs::JobCtx) + Send + Sync + 'static,
+    ) {
+        self.conn_stage_hook = Some(Arc::new(hook));
     }
 
     /// Inject a clock for ECO log timestamps (milliseconds since Unix epoch).
@@ -1052,7 +1063,12 @@ impl Engine {
         let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
         // The online DRC stage runs after the index and connectivity stages, on the same workers.
         self.drc_shared = Arc::new(pipeline::drc::DrcShared::default());
-        let stages = pipeline::engine_stages(self.drc_shared.clone(), self.zone_stage_hook.clone(), self.online_drc);
+        let stages = pipeline::engine_stages(
+            self.drc_shared.clone(),
+            self.zone_stage_hook.clone(),
+            self.conn_stage_hook.clone(),
+            self.online_drc,
+        );
         let p = Arc::new(ticad_core::pipeline::Pipeline::new(jobs, s.latest(), stages).map_err(|e| EngineError(e.0))?);
         s.set_pipeline(p.clone());
         self.pipeline = Some(p);
@@ -3855,13 +3871,18 @@ impl Engine {
         };
         let jobs = self.jobs.clone().ok_or_else(|| EngineError("no pipeline for the open board".into()))?;
         let wrap = self.drc_task_wrap.clone();
-        let handle = jobs.spawn(ticad_core::jobs::JobClass::Foreground, "check.drc", move |ctx| {
-            let tasks = ctx.tasks();
-            match wrap {
-                Some(w) => check.run(&*w(tasks)),
-                None => check.run(&tasks),
-            }
-        });
+        let handle = jobs.spawn_titled(
+            ticad_core::jobs::JobClass::Foreground,
+            "check.drc",
+            "Running DRC",
+            move |ctx| {
+                let tasks = ctx.tasks();
+                match wrap {
+                    Some(w) => check.run(&*w(tasks)),
+                    None => check.run(&tasks),
+                }
+            },
+        );
         Ok(CheckStart::Running(handle))
     }
 

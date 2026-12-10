@@ -114,6 +114,15 @@ status-software-renderer = Software renderer
 # Button in the status bar to cancel a running background job
 status-job-cancel = Cancel
 
+# Status bar message when a long operation is cancelled
+status-job-cancelled = Cancelled: { $title }
+
+# Indeterminate progress label shown on the canvas during board load
+progress-loading = Loading…
+
+# Label shown after Cancel is clicked while a job is stopping
+progress-cancelling = Cancelling…
+
 # Active recovery journal size in bytes in the status bar
 status-journal-b = Journal: { $size } B
 
@@ -453,3 +462,51 @@ query-builder-history-heading = History
 query-builder-history-empty = No queries run yet.
 query-builder-bool-true = true
 query-builder-bool-false = false
+
+
+## Hover pre-highlight & hover card (T2.110)
+
+hover-status-short = { $kind } · { $layer } · { $dim }
+hover-status-full = { $kind }: { $refnet } · { $layer } · { $dim }
+hover-card-layer = Layer: { $layer }
+hover-card-dim = Size: { $dim }
+hover-rule-clearance = Clearance: { $clearance }
+hover-rule-netclass = Net class: { $netclass }
+hover-rule-locked = Locked
+hover-kind-track = Track
+hover-kind-via = Via
+hover-kind-pad = Pad
+hover-kind-footprint = Footprint
+hover-kind-zone = Copper zone
+hover-kind-area = Rule area
+hover-kind-text = Text
+hover-kind-graphic = Graphic
+hover-kind-dimension = Dimension
+hover-kind-barcode = Barcode
+hover-kind-object = Object
+
+
+## Properties panel (T2.111)
+panel-properties-title = Properties
+panel-properties-empty = No board open. Open a board to inspect and edit properties.
+properties-computing = Computing properties...
+properties-no-shared = Selected objects share no properties.
+properties-selection-count = { $count } objects selected
+properties-multi-edit-disabled = Multi-object editing is unavailable (edit.set not registered).
+properties-section-board-settings = Board settings
+properties-section-board-stats = Board statistics
+properties-board-units = Units
+properties-board-active-grid = Active grid
+properties-board-grid-spacing = Grid spacing
+properties-board-size = Board size
+properties-board-layers = Layers
+properties-board-none = None
+properties-stat-footprints = Footprints
+properties-stat-tracks = Tracks
+properties-stat-vias = Vias
+properties-stat-pads = Pads
+properties-stat-zones = Zones
+properties-stat-nets = Nets
+properties-stat-graphics = Graphics
+properties-stat-texts = Text items
+properties-stat-dimensions = Dimensions

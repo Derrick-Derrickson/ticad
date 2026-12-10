@@ -93,6 +93,8 @@ pub struct ShellState {
     pub(crate) cursor_settings: crate::overlays::CursorSettingsHandle,
     pub(crate) clearance_settings: crate::overlays::ClearanceSettingsHandle,
     pub(crate) grid_settings: crate::overlays::GridSettingsHandle,
+    pub(crate) hover_settings: crate::overlays::HoverSettingsHandle,
+    pub(crate) hover_tracker: crate::overlays::HoverTrackerHandle,
     pub fitted: bool,
     pub scrollbars: bool,
     pub rulers: bool,
@@ -119,6 +121,8 @@ pub struct ShellState {
     pending_autosave: Option<Receiver<Result<bool, String>>>,
     pub frame_ms: f32,
     pub status: crate::status::StatusBarState,
+    pub progress: crate::progress::ProgressTracker,
+    pub window_focused: bool,
     pub osd: crate::osd::OsdState,
     pub messages: crate::status::MessageBar,
     synced_jobs: bool,
@@ -246,17 +250,21 @@ impl ShellState {
         let cursor_settings = crate::overlays::CursorSettingsHandle::default();
         let clearance_settings = crate::overlays::ClearanceSettingsHandle::default();
         let grid_settings = crate::overlays::GridSettingsHandle::default();
+        let hover_settings = crate::overlays::HoverSettingsHandle::default();
+        let hover_tracker = crate::overlays::HoverTrackerHandle::new();
         if let Some(ph) = &prefs_handle {
             let _ = ph.register_schema(register_scale_prefs);
             let _ = ph.register_schema(crate::overlays::labels::register_label_prefs);
             let _ = ph.register_schema(crate::overlays::cursor::register_cursor_prefs);
             let _ = ph.register_schema(crate::overlays::clearance::register_clearance_prefs);
             let _ = ph.register_schema(crate::overlays::grid::register_grid_prefs);
+            let _ = ph.register_schema(crate::overlays::hover::register_hover_prefs);
             scale.sync_from_prefs(ph);
             label_settings.sync_from_prefs(ph);
             cursor_settings.sync_from_prefs(ph);
             clearance_settings.sync_from_prefs(ph);
             grid_settings.sync_from_prefs(ph);
+            hover_settings.sync_from_prefs(ph);
         }
         let ui_tokens =
             Tokens::for_theme(theme_resolver.resolve()).with_font_scale(scale.effective_font_scale());
@@ -304,6 +312,11 @@ impl ShellState {
         status.units = last_units;
         status.grid = snapshot.as_ref().and_then(|s| s.board.grids.active_grid()).map(|g| g.spacing_x);
         status.grid_hidden = !editor.grid_visible();
+        let appearance_handle = handle.dispatcher().and_then(|d| {
+            d.as_any()
+                .downcast_ref::<Registry>()
+                .map(|reg| reg.appearance())
+        });
         let mut state = Self {
             handle,
             snapshot,
@@ -314,16 +327,21 @@ impl ShellState {
             remote,
             scene_cache: None,
             editor,
-            overlays: crate::overlays::OverlayRegistry::with_all_settings(
+            overlays: crate::overlays::OverlayRegistry::with_shell_settings(
                 label_settings.clone(),
                 cursor_settings.clone(),
                 clearance_settings.clone(),
                 grid_settings.clone(),
+                hover_settings.clone(),
+                hover_tracker.clone(),
+                appearance_handle,
             ),
             label_settings,
             cursor_settings,
             clearance_settings,
             grid_settings,
+            hover_settings,
+            hover_tracker,
             fitted: false,
             scrollbars: view_handle.as_ref().is_some_and(ViewHandle::scrollbars),
             rulers: view_handle.as_ref().is_some_and(ViewHandle::rulers),
@@ -350,6 +368,8 @@ impl ShellState {
             pending_autosave: None,
             frame_ms: 0.0,
             status,
+            progress: crate::progress::ProgressTracker::new(),
+            window_focused: true,
             osd: crate::osd::OsdState::default(),
             messages: crate::status::MessageBar::new(),
             synced_jobs: false,
@@ -447,16 +467,12 @@ impl ShellState {
         }
     }
 
-    fn handle_status_events(&mut self, events: Vec<crate::status::StatusBarEvent>) {
+    pub fn handle_status_events(&mut self, events: Vec<crate::status::StatusBarEvent>) {
         for event in events {
             match &event {
                 crate::status::StatusBarEvent::CancelJob { key } => {
                     self.handle.jobs().cancel(key);
-                    for job in &mut self.status.jobs {
-                        if job.key == *key {
-                            job.cancelled = true;
-                        }
-                    }
+                    self.progress.mark_cancelled(key, &mut self.status);
                 }
             }
             self.status_events.push(event);
@@ -592,6 +608,12 @@ impl ShellState {
         self.prefs_handle
             .as_ref()
             .is_some_and(|ph| self.grid_settings.sync_from_prefs(ph))
+    }
+
+    pub(crate) fn sync_hover_settings(&mut self) -> bool {
+        self.prefs_handle
+            .as_ref()
+            .is_some_and(|ph| self.hover_settings.sync_from_prefs(ph))
     }
 
     pub(crate) fn read_autosave_prefs(prefs: Option<&PrefsHandle>) -> (bool, u64) {
@@ -961,6 +983,7 @@ impl ShellState {
             self.sync_units_from_handle();
             return;
         }
+        self.progress.note_pending_command(id);
         let rx = self.handle.invoke(id, params);
         self.pending_replies.push((id.to_owned(), from_hotkey, rx));
     }
@@ -1032,11 +1055,25 @@ impl ShellState {
                     {
                         self.osd.show(indicator.clone());
                     }
+                    self.progress.finish_pending_command(
+                        &cmd,
+                        reply.is_error,
+                        &reply.text,
+                        &mut self.status,
+                    );
                     self.handle_command_reply(&cmd, &reply);
                     changed = true;
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => remaining.push((cmd, from_hotkey, rx)),
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => changed = true,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.progress.finish_pending_command(
+                        &cmd,
+                        true,
+                        "disconnected",
+                        &mut self.status,
+                    );
+                    changed = true;
+                }
             }
         }
         self.pending_replies = remaining;
@@ -1106,6 +1143,9 @@ impl ShellState {
             changed = true;
         }
         if self.sync_grid_settings() {
+            changed = true;
+        }
+        if self.sync_hover_settings() {
             changed = true;
         }
         if let Some(vh) = &self.view_handle {
@@ -1245,6 +1285,7 @@ impl Shell {
         crate::panels::history_versions::VersionsPanel::register(&mut shell);
         crate::panels::layers::LayersPanel::register(&mut shell);
         crate::panels::overview::OverviewPanel::register(&mut shell);
+        crate::panels::properties::PropertiesPanel::register(&mut shell);
         crate::panels::query_builder::QueryBuilderPanel::register(&mut shell);
         crate::panels::select_filter::SelectFilterPanel::register(&mut shell);
         shell.restore_workspace_layout();
@@ -1450,6 +1491,16 @@ impl Shell {
                 .show_panel(crate::panels::eco_review::ECO_REVIEW_PANEL_ID);
         }
         self.frame_regions = FrameRegions::default();
+        root.ctx().input(|i| {
+            if let Some(focused) = i.viewport().focused {
+                self.state.window_focused = focused;
+            }
+            for ev in &i.events {
+                if let egui::Event::WindowFocused(focused) = ev {
+                    self.state.window_focused = *focused;
+                }
+            }
+        });
         let suppress_keys = self.palette.is_open() || self.menus.is_context_menu_open();
         crate::input::dispatch_key_events(
             root.ctx(),
@@ -1615,9 +1666,19 @@ impl Shell {
                         slot(ui, &mut self.state);
                     } else {
                         let live_jobs = self.state.jobs().list();
-                        if !live_jobs.is_empty() || self.state.synced_jobs {
-                            self.state.status.sync_from_jobs(&live_jobs);
-                            self.state.synced_jobs = !live_jobs.is_empty();
+                        if !live_jobs.is_empty()
+                            || self.state.synced_jobs
+                            || self.state.progress.has_active()
+                        {
+                            let to_cancel = self.state.progress.sync(
+                                &live_jobs,
+                                &mut self.state.status,
+                            );
+                            for key in to_cancel {
+                                self.state.jobs().cancel(&key);
+                            }
+                            self.state.synced_jobs =
+                                !live_jobs.is_empty() || self.state.progress.has_active();
                         }
                         if !self.state.status.jobs.is_empty() {
                             // Poll job progress/completion while background jobs are listed so an
@@ -1642,6 +1703,9 @@ impl Shell {
                                 board_layers,
                             );
                         let events = self.state.status.show(ui, &self.state.ui_tokens);
+                        if !events.is_empty() {
+                            ui.ctx().request_repaint();
+                        }
                         self.state.handle_status_events(events);
                     }
                 });
@@ -2017,6 +2081,18 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                 self.frame_regions.canvas = Some(out.response.id);
                 self.frame_regions.canvas_rect = Some(out.rect);
                 *self.canvas_rect = Some(out.rect);
+                if let Some(cancel_key) = crate::progress::show_canvas_load_progress(
+                    ui,
+                    out.rect,
+                    &self.state.status.jobs,
+                    &self.state.ui_tokens,
+                ) {
+                    self.state
+                        .handle_status_events(vec![crate::status::StatusBarEvent::CancelJob {
+                            key: cancel_key,
+                        }]);
+                    ui.ctx().request_repaint();
+                }
                 *self.want_canvas = out.want_px;
                 *self.view_for_draw = out.view.map(|v| {
                     let comp = out
@@ -2336,6 +2412,7 @@ impl Core {
         shell.state.sync_cursor_settings();
         shell.state.sync_clearance_settings();
         shell.state.sync_grid_settings();
+        shell.state.sync_hover_settings();
         if std::mem::take(&mut shell.state.theme_dirty) {
             shell.state.ui_tokens.apply(&self.egui_ctx);
         }
@@ -3255,6 +3332,16 @@ impl HeadlessShell {
             .iter()
             .find(|(text, _)| text == needle)
             .map(|(_, rect)| *rect)
+    }
+
+    /// Bounding rectangles of all visible texts matching `needle` in the last frame.
+    pub fn find_all_text_rects(&self, needle: &str) -> Vec<egui::Rect> {
+        self.core
+            .last_frame_text_rects
+            .iter()
+            .filter(|(text, _)| text == needle)
+            .map(|(_, rect)| *rect)
+            .collect()
     }
 
     pub fn accesskit_update(&self) -> Option<&egui::accesskit::TreeUpdate> {
