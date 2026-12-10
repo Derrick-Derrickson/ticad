@@ -168,6 +168,8 @@ pub struct SnapContext {
     pub reference_point: Option<Point>,
     /// Optional active board layer for layer-scoped snap sources (`REQ_UI_057`).
     pub active_layer: Option<LayerId>,
+    /// Optional index of the moved footprint in `Board::footprints` (`REQ_BRD_098`).
+    pub moved_footprint: Option<usize>,
 }
 
 impl SnapContext {
@@ -179,6 +181,7 @@ impl SnapContext {
             anchor: None,
             reference_point: None,
             active_layer: None,
+            moved_footprint: None,
         }
     }
 
@@ -190,6 +193,7 @@ impl SnapContext {
             anchor: None,
             reference_point: None,
             active_layer: None,
+            moved_footprint: None,
         }
     }
 
@@ -205,6 +209,7 @@ impl SnapContext {
             anchor: Some(anchor),
             reference_point: None,
             active_layer: None,
+            moved_footprint: None,
         }
     }
 
@@ -230,6 +235,11 @@ impl SnapContext {
 
     pub const fn with_active_layer(mut self, layer: LayerId) -> Self {
         self.active_layer = Some(layer);
+        self
+    }
+
+    pub const fn with_moved_footprint(mut self, footprint_index: usize) -> Self {
+        self.moved_footprint = Some(footprint_index);
         self
     }
 
