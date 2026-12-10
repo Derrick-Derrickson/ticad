@@ -5,7 +5,7 @@
 
 pub use crate::bom::BomGenerator;
 pub use crate::drill::excellon::ExcellonGenerator;
-pub use crate::drill::DrillReportGenerator;
+pub use crate::drill::{DrillMapGenerator, DrillReportGenerator};
 pub use crate::gerber::{GerberGenerator, GerberJobGenerator, GerberX3Generator};
 pub use crate::placement::{PlacementGenerator, PositionGenerator};
 use crate::framework::{OutputSink, Registry, Schema, SettingKind, Settings, Snapshot};
@@ -19,6 +19,7 @@ pub fn register_defaults(registry: &mut Registry) {
     registry.register(GerberX3Generator);
     registry.register(GerberJobGenerator);
     registry.register(ExcellonGenerator);
+    registry.register(DrillMapGenerator);
     registry.register(DrillReportGenerator);
     registry.register(PositionGenerator);
     registry.register(BomGenerator);
