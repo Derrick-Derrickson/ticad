@@ -167,6 +167,15 @@ impl InputRouter {
         !self.stamped.is_empty()
     }
 
+    /// Return the stamped [`AimedState`] for the most recent pre-stamped pointer event, if any.
+    pub fn latest_stamped_pointer_aimed(&self) -> Option<&AimedState> {
+        self.stamped.iter().rev().find_map(|ev| match ev {
+            StampedCanvasEvent::PointerMoved { aimed, .. }
+            | StampedCanvasEvent::PointerButton { aimed, .. } => Some(aimed),
+            StampedCanvasEvent::MouseWheel { .. } => None,
+        })
+    }
+
     pub fn take_stamped_events(&mut self) -> Vec<StampedCanvasEvent> {
         std::mem::take(&mut self.stamped)
     }
@@ -678,7 +687,7 @@ pub fn dispatch_canvas_pointer_and_wheel(
                         });
                         point
                     };
-                    state.status.cursor = Some(snapped_point);
+                    crate::status_fields::sync_cursor_fields(state, snapped_point);
                 }
                 if !pan_drag_active && (on_target || response.dragged()) {
                     let point = aimed
@@ -739,7 +748,7 @@ pub fn dispatch_canvas_pointer_and_wheel(
                             });
                             point
                         };
-                        state.status.cursor = Some(snapped_point);
+                        crate::status_fields::sync_cursor_fields(state, snapped_point);
                         let input = if *pressed {
                             Input::PointerDown {
                                 point,

@@ -30,6 +30,7 @@ pub mod lint;
 pub mod macro_rec;
 pub mod measure_objects;
 pub mod menu;
+pub mod net_rows;
 pub mod online_drc;
 pub mod origin;
 pub mod overlays;
@@ -74,7 +75,7 @@ pub mod view_zoom;
 pub mod vis_presets;
 pub mod workspace;
 
-pub use documents::{DocumentsHandle, OpenBoardEntry};
+pub use documents::{DocumentsHandle, OpenBoardEntry, ViewArrangeRequest};
 pub use console_echo::{ConsoleEchoEntry, ConsoleEchoHandle, ConsoleEchoRecord};
 pub use language::{parse_language, LanguageHandle, SUPPORTED_LANGUAGES};
 pub use macro_rec::MacroHandle;

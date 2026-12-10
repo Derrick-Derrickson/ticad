@@ -399,3 +399,6 @@ cursor.up
 cursor.down
 cursor.click
 cursor.double_click
+window.tabs
+window.tile
+window.detach

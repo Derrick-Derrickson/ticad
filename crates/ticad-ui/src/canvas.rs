@@ -179,6 +179,7 @@ pub(crate) fn canvas_ui(
     overlay_slot: &mut Option<CanvasOverlaySlot>,
 ) -> CanvasFrameOutput {
     let outer_rect = ui.available_rect_before_wrap();
+    state.canvas_layer_id = Some(ui.layer_id());
     if state.editor.poll() {
         ui.ctx().request_repaint();
     }
@@ -465,7 +466,7 @@ pub(crate) fn canvas_ui(
             readout_origin,
             y_axis,
             state.editor.display_unit(),
-            state.editor.cursor().map(|c| c.snapped).or(state.status.cursor),
+            state.editor.cursor().map(|c| c.snapped),
         );
         crate::overlays::rulers::draw_rulers(
             &ui.painter().with_clip_rect(rect),

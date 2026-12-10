@@ -93,6 +93,9 @@ status-cursor-empty = X: --  Y: --
 # Relative cursor delta and distance in the status bar
 status-delta = dX: { $dx }  dY: { $dy }  D: { $dist }
 
+# Relative cursor polar radius and angle in the status bar
+status-delta-polar = R: { $r }  ∠: { $angle }
+
 # Active snap grid spacing in the status bar
 status-grid = Grid: { $grid }
 
@@ -801,3 +804,42 @@ route-settings-opt-via = Via size
 route-settings-opt-arc-radius = Arc radius
 route-settings-opt-neck-down = Neck-down
 route-settings-disabled-reason = Not yet registered by the interactive router.
+
+## Board view arrangement (T2.137)
+view-all-detached = All board views are in separate windows.
+view-reattach-all = Return Views to Main Window
+view-tile-detach = Detach to Window
+
+## Nets panel (T2.114)
+panel-nets-title = Nets
+panel-nets-no-board = Open a board to inspect nets.
+nets-panel-loading = Computing net statistics…
+nets-panel-no-nets = No nets on this board.
+nets-panel-no-matches = No nets match the current filter.
+nets-panel-count = {$count} nets
+nets-panel-group-label = Group:
+nets-col-name = Net Name
+nets-col-class = Net Class
+nets-col-pads = Pads
+nets-col-vias = Vias
+nets-col-routed-length = Routed Length
+nets-col-unrouted = Unrouted
+nets-col-user-group = User Group
+nets-group-none = None
+nets-group-constraint = Constraint
+nets-group-user = User Groups
+nets-constraint-clearance = Clearance
+nets-constraint-track-width = Track Width
+nets-constraint-via-diameter = Via Diameter
+nets-constraint-hole-size = Hole Size
+nets-constraint-diff-width = Diff Pair Width
+nets-constraint-diff-gap = Diff Pair Gap
+nets-constraint-length = Length
+nets-constraint-delay = Delay
+nets-filter-all-classes = All Classes
+nets-filter-all-groups = All Groups
+nets-user-groups-btn = Groups…
+nets-group-name-hint = Group name
+nets-group-patterns-hint = Patterns (e.g. USB_*, VCC*)
+nets-group-add = Add
+nets-group-remove = Remove
