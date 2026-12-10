@@ -406,3 +406,5 @@ window.tabs
 window.tile
 window.detach
 view.new
+swap.pins
+swap.gates
