@@ -235,6 +235,8 @@ prefs.get
 prefs.import
 prefs.reset
 prefs.set
+prefs.undo
+prefs.redo
 profile.save
 profile.switch
 edit.copy
@@ -406,6 +408,7 @@ window.tabs
 window.tile
 window.detach
 view.new
+input.touchpad_defaults
 ui.toolbar_add
 ui.toolbar_remove
 ui.toolbar_move

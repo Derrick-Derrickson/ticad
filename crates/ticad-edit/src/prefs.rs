@@ -5,7 +5,7 @@
 
 use crate::params::{ParamSpec, ParamType};
 use crate::registry::{CommandSpec, Registry};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Sender};
@@ -15,6 +15,9 @@ use ticad_engine::Reply;
 
 /// Current schema version for newly created preference files.
 pub const CURRENT_SCHEMA_VERSION: u32 = 1;
+
+/// Maximum number of preference changes kept on the undo stack.
+pub const MAX_PREFS_UNDO_DEPTH: usize = 100;
 
 const SCHEMA_VERSION_KEY: &str = "schema_version";
 
@@ -482,6 +485,7 @@ pub struct PrefChanged {
 pub type PrefSubscriber = Arc<dyn Fn(&PrefChanged) + Send + Sync>;
 
 type CollectedSet = (Option<PrefChanged>, Vec<(usize, PrefSubscriber)>);
+type CollectedBatch = (Vec<PrefChanged>, Vec<(usize, PrefSubscriber)>);
 
 /// In-memory preference store backed by a `Schema`, with TOML persistence and change subscribers.
 #[derive(Clone)]
@@ -491,6 +495,8 @@ pub struct Prefs {
     unknown: toml::Table,
     next_sub_id: usize,
     subscribers: Vec<(usize, PrefSubscriber)>,
+    undo_stack: VecDeque<Vec<PrefChanged>>,
+    redo_stack: Vec<Vec<PrefChanged>>,
 }
 
 impl Default for Prefs {
@@ -552,6 +558,8 @@ impl Prefs {
             unknown: toml::Table::new(),
             next_sub_id: 1,
             subscribers: Vec::new(),
+            undo_stack: VecDeque::new(),
+            redo_stack: Vec::new(),
         }
     }
 
@@ -580,6 +588,17 @@ impl Prefs {
             };
             self.values.insert(def.path.clone(), val);
         }
+    }
+
+    fn push_undo(&mut self, batch: Vec<PrefChanged>) {
+        if batch.is_empty() {
+            return;
+        }
+        if self.undo_stack.len() >= MAX_PREFS_UNDO_DEPTH {
+            self.undo_stack.pop_front();
+        }
+        self.undo_stack.push_back(batch);
+        self.redo_stack.clear();
     }
 
     pub fn get(&self, path: &str) -> Option<&PrefValue> {
@@ -627,7 +646,79 @@ impl Prefs {
             old,
             new: value,
         };
+        self.push_undo(vec![ev.clone()]);
         Ok((Some(ev), self.subscribers.clone()))
+    }
+
+    fn set_batch_collecting(
+        &mut self,
+        updates: &[(&str, PrefValue)],
+    ) -> Result<CollectedBatch, PrefError> {
+        let mut validated = Vec::with_capacity(updates.len());
+        for (path, value) in updates {
+            let def = self
+                .schema
+                .get(path)
+                .ok_or_else(|| PrefError::UnknownPath((*path).into()))?;
+            if !value.matches_type(&def.ty) {
+                return Err(PrefError::TypeMismatch {
+                    path: (*path).into(),
+                    expected: def.ty.name().into(),
+                    got: value.type_name().into(),
+                });
+            }
+            validated.push((*path, value.clone(), def.default.clone()));
+        }
+        let mut events = Vec::new();
+        for (path, value, default) in validated {
+            let old = self.values.get(path).cloned().unwrap_or(default);
+            if old != value {
+                self.values.insert(path.into(), value.clone());
+                events.push(PrefChanged {
+                    path: path.into(),
+                    old,
+                    new: value,
+                });
+            }
+        }
+        if events.is_empty() {
+            return Ok((Vec::new(), Vec::new()));
+        }
+        self.push_undo(events.clone());
+        Ok((events, self.subscribers.clone()))
+    }
+
+    fn undo_collecting(&mut self) -> CollectedBatch {
+        let Some(batch) = self.undo_stack.pop_back() else {
+            return (Vec::new(), Vec::new());
+        };
+        let mut events = Vec::with_capacity(batch.len());
+        for ch in batch.iter().rev() {
+            self.values.insert(ch.path.clone(), ch.old.clone());
+            events.push(PrefChanged {
+                path: ch.path.clone(),
+                old: ch.new.clone(),
+                new: ch.old.clone(),
+            });
+        }
+        self.redo_stack.push(batch);
+        (events, self.subscribers.clone())
+    }
+
+    fn redo_collecting(&mut self) -> CollectedBatch {
+        let Some(batch) = self.redo_stack.pop() else {
+            return (Vec::new(), Vec::new());
+        };
+        let mut events = Vec::with_capacity(batch.len());
+        for ch in &batch {
+            self.values.insert(ch.path.clone(), ch.new.clone());
+            events.push(ch.clone());
+        }
+        if self.undo_stack.len() >= MAX_PREFS_UNDO_DEPTH {
+            self.undo_stack.pop_front();
+        }
+        self.undo_stack.push_back(batch);
+        (events, self.subscribers.clone())
     }
 
     /// Parse `text` according to the schema type of `path` and set it.
@@ -662,13 +753,15 @@ impl Prefs {
         if paths.is_empty() {
             return Err(PrefError::InvalidDefinition(format!("unknown page '{page}'")));
         }
-        let mut changed = 0;
-        for (path, def) in paths {
-            if self.set(&path, def)? {
-                changed += 1;
+        let refs: Vec<(&str, PrefValue)> =
+            paths.iter().map(|(p, v)| (p.as_str(), v.clone())).collect();
+        let (events, subs) = self.set_batch_collecting(&refs)?;
+        for ev in &events {
+            for (_, cb) in &subs {
+                cb(ev);
             }
         }
-        Ok(changed)
+        Ok(events.len())
     }
 
     /// Reset every registered setting to its schema default; returns the count of changed settings.
@@ -678,13 +771,17 @@ impl Prefs {
             .iter()
             .map(|d| (d.path.clone(), d.default.clone()))
             .collect();
-        let mut changed = 0;
-        for (path, def) in paths {
-            if self.set(&path, def).unwrap_or(false) {
-                changed += 1;
+        let refs: Vec<(&str, PrefValue)> =
+            paths.iter().map(|(p, v)| (p.as_str(), v.clone())).collect();
+        let Ok((events, subs)) = self.set_batch_collecting(&refs) else {
+            return 0;
+        };
+        for ev in &events {
+            for (_, cb) in &subs {
+                cb(ev);
             }
         }
-        changed
+        events.len()
     }
 
     pub fn subscribe(&mut self, cb: PrefSubscriber) -> usize {
@@ -762,6 +859,8 @@ impl Prefs {
             unknown: table,
             next_sub_id: 1,
             subscribers: Vec::new(),
+            undo_stack: VecDeque::new(),
+            redo_stack: Vec::new(),
         })
     }
 
@@ -812,7 +911,7 @@ impl Prefs {
             .map(|d| (d.path.clone(), d.ty.clone()))
             .collect();
 
-        let mut events = Vec::new();
+        let mut updates: Vec<(String, PrefValue)> = Vec::new();
         for (path, ty) in paths_and_defs {
             let segs: Vec<&str> = path.split('.').collect();
             let Some(raw) = remove_toml_path(&mut table, &segs) else {
@@ -847,11 +946,13 @@ impl Prefs {
                 }
                 other => other,
             };
-            if let Ok((Some(ev), _)) = self.set_collecting(&path, sanitized) {
-                events.push(ev);
-                report.imported += 1;
-            }
+            updates.push((path, sanitized));
         }
+
+        let refs: Vec<(&str, PrefValue)> =
+            updates.iter().map(|(p, v)| (p.as_str(), v.clone())).collect();
+        let (events, subs) = self.set_batch_collecting(&refs)?;
+        report.imported = events.len();
 
         for (k, v) in table {
             if let Some(clean) = sanitize_toml_value(&k, v, &mut report.skipped) {
@@ -860,7 +961,7 @@ impl Prefs {
             }
         }
 
-        Ok((report, events, self.subscribers.clone()))
+        Ok((report, events, subs))
     }
 
     /// Synchronously write preferences to `path` (creating parent directories if needed).
@@ -1105,6 +1206,83 @@ impl PrefsHandle {
         Ok(changed.is_some())
     }
 
+    /// Apply multiple preference updates atomically as a single undoable change.
+    /// Returns the number of settings whose value actually changed.
+    pub fn set_batch(&self, updates: &[(&str, PrefValue)]) -> Result<usize, PrefError> {
+        let (events, subs) = {
+            let mut prefs = self.0.prefs.lock().unwrap();
+            let (events, subs) = prefs.set_batch_collecting(updates)?;
+            if !events.is_empty() {
+                let writer = self.0.writer.lock().unwrap();
+                if let Some(w) = writer.as_ref() {
+                    let text = prefs.to_toml_string()?;
+                    let _ = w.tx.send(WriteJob::Save(text));
+                }
+            }
+            (events, subs)
+        };
+        for ev in &events {
+            for (_, cb) in &subs {
+                cb(ev);
+            }
+        }
+        Ok(events.len())
+    }
+
+    /// Undo the most recent preference change (single or batch), returning `true` if anything changed.
+    pub fn undo(&self) -> Result<bool, PrefError> {
+        let (events, subs) = {
+            let mut prefs = self.0.prefs.lock().unwrap();
+            let (events, subs) = prefs.undo_collecting();
+            if !events.is_empty() {
+                let writer = self.0.writer.lock().unwrap();
+                if let Some(w) = writer.as_ref() {
+                    let text = prefs.to_toml_string()?;
+                    let _ = w.tx.send(WriteJob::Save(text));
+                }
+            }
+            (events, subs)
+        };
+        for ev in &events {
+            for (_, cb) in &subs {
+                cb(ev);
+            }
+        }
+        Ok(!events.is_empty())
+    }
+
+    /// Redo the most recently undone preference change, returning `true` if anything changed.
+    pub fn redo(&self) -> Result<bool, PrefError> {
+        let (events, subs) = {
+            let mut prefs = self.0.prefs.lock().unwrap();
+            let (events, subs) = prefs.redo_collecting();
+            if !events.is_empty() {
+                let writer = self.0.writer.lock().unwrap();
+                if let Some(w) = writer.as_ref() {
+                    let text = prefs.to_toml_string()?;
+                    let _ = w.tx.send(WriteJob::Save(text));
+                }
+            }
+            (events, subs)
+        };
+        for ev in &events {
+            for (_, cb) in &subs {
+                cb(ev);
+            }
+        }
+        Ok(!events.is_empty())
+    }
+
+    /// True if there is at least one preference change on the undo stack.
+    pub fn can_undo(&self) -> bool {
+        !self.0.prefs.lock().unwrap().undo_stack.is_empty()
+    }
+
+    /// True if there is at least one preference change on the redo stack.
+    pub fn can_redo(&self) -> bool {
+        !self.0.prefs.lock().unwrap().redo_stack.is_empty()
+    }
+
     pub fn set_from_str(&self, path: &str, text: &str) -> Result<bool, PrefError> {
         let val = {
             let prefs = self.0.prefs.lock().unwrap();
@@ -1143,13 +1321,11 @@ impl PrefsHandle {
         if defaults.is_empty() {
             return Err(PrefError::InvalidDefinition(format!("unknown page '{page}'")));
         }
-        let mut changed = 0;
-        for (path, def) in defaults {
-            if self.set(&path, def)? {
-                changed += 1;
-            }
-        }
-        Ok(changed)
+        let refs: Vec<(&str, PrefValue)> = defaults
+            .iter()
+            .map(|(p, v)| (p.as_str(), v.clone()))
+            .collect();
+        self.set_batch(&refs)
     }
 
     pub fn reset_all(&self) -> usize {
@@ -1161,13 +1337,11 @@ impl PrefsHandle {
                 .map(|d| (d.path.clone(), d.default.clone()))
                 .collect()
         };
-        let mut changed = 0;
-        for (path, def) in defaults {
-            if self.set(&path, def).unwrap_or(false) {
-                changed += 1;
-            }
-        }
-        changed
+        let refs: Vec<(&str, PrefValue)> = defaults
+            .iter()
+            .map(|(p, v)| (p.as_str(), v.clone()))
+            .collect();
+        self.set_batch(&refs).unwrap_or(0)
     }
 
     pub fn subscribe(&self, cb: PrefSubscriber) -> usize {
@@ -1222,7 +1396,8 @@ impl PrefsHandle {
     }
 }
 
-/// Register `prefs.get`, `prefs.set`, and `prefs.reset` in the command registry.
+/// Register `prefs.get`, `prefs.set`, `prefs.reset`, `prefs.undo`, and `prefs.redo` in the
+/// command registry.
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let prefs = r.prefs();
 
@@ -1289,23 +1464,66 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         ParamSpec::optional_keep("path", ParamType::Text).doc("Dotted preference path to reset."),
         ParamSpec::optional_keep("page", ParamType::Text).doc("Preference page name to reset."),
     ];
+    let p_reset = prefs.clone();
     r.register(
         reset_cmd,
         Box::new(move |_, p| {
             if let Some(path) = p.str("path") {
-                match prefs.reset(path) {
+                match p_reset.reset(path) {
                     Ok(_) => Reply::text(format!("reset {path}")),
                     Err(e) => Reply::error(format!("prefs.reset: {e}")),
                 }
             } else if let Some(page) = p.str("page") {
-                match prefs.reset_page(page) {
+                match p_reset.reset_page(page) {
                     Ok(n) => Reply::text(format!("reset {n} preference(s) on page '{page}'")),
                     Err(e) => Reply::error(format!("prefs.reset: {e}")),
                 }
             } else {
-                let n = prefs.reset_all();
+                let n = p_reset.reset_all();
                 Reply::text(format!("reset {n} preference(s)"))
             }
+        }),
+    )?;
+
+    let mut undo_cmd = CommandSpec::new("prefs.undo", "Undo preference change");
+    undo_cmd.description = "Undo the most recent preference change.".into();
+    undo_cmd.keywords = vec![
+        "preferences".into(),
+        "settings".into(),
+        "undo".into(),
+        "revert".into(),
+        "config".into(),
+    ];
+    undo_cmd.menu = Some("Edit/Preferences/Undo".into());
+    undo_cmd.example = Some("prefs.undo".into());
+    undo_cmd.read_only = true;
+    let p_undo = prefs.clone();
+    r.register(
+        undo_cmd,
+        Box::new(move |_, _| match p_undo.undo() {
+            Ok(true) => Reply::text("undid preference change"),
+            Ok(false) => Reply::text("nothing to undo"),
+            Err(e) => Reply::error(format!("prefs.undo: {e}")),
+        }),
+    )?;
+
+    let mut redo_cmd = CommandSpec::new("prefs.redo", "Redo preference change");
+    redo_cmd.description = "Redo the most recently undone preference change.".into();
+    redo_cmd.keywords = vec![
+        "preferences".into(),
+        "settings".into(),
+        "redo".into(),
+        "config".into(),
+    ];
+    redo_cmd.menu = Some("Edit/Preferences/Redo".into());
+    redo_cmd.example = Some("prefs.redo".into());
+    redo_cmd.read_only = true;
+    r.register(
+        redo_cmd,
+        Box::new(move |_, _| match prefs.redo() {
+            Ok(true) => Reply::text("redid preference change"),
+            Ok(false) => Reply::text("nothing to redo"),
+            Err(e) => Reply::error(format!("prefs.redo: {e}")),
         }),
     )?;
 

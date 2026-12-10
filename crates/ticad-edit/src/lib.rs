@@ -63,6 +63,7 @@ pub mod theme;
 pub mod tl;
 pub mod tool;
 pub mod tools;
+pub mod touchpad;
 pub mod units;
 pub mod view;
 pub mod view_autopan;
