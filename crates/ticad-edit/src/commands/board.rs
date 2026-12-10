@@ -68,6 +68,7 @@ pub fn register_board_prefs(schema: &mut PrefSchema) {
 pub fn register(reg: &mut Registry) -> Result<(), String> {
     let _ = reg.prefs().register_schema(register_board_prefs);
     let docs_open = reg.documents();
+    let net_colours_open = reg.net_colours();
     let mut s = spec("board.open", "Open board", "Open a KiCad .kicad_pcb board and return a summary (outline, layers, rules, unrouted count), or, when a GUI is attached, queue opening or reloading it in a document tab on the next UI poll and reply that the open was requested, after which board.info gives the summary once the tab is active.");
     s.keywords = ["open", "load", "file", "board", "pcb"].iter().map(|k| k.to_string()).collect();
     s.example = Some("board.open path=board.kicad_pcb".into());
@@ -82,7 +83,13 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
             if !path_str.is_empty() && docs_open.request_open(&path) {
                 return Reply::text(format!("board open requested {path_str}"));
             }
-            reply(e.open(&path))
+            let res = e.open(&path);
+            if res.is_ok()
+                && let Some(bp) = e.board_path()
+            {
+                let _ = net_colours_open.load_from_project(&bp);
+            }
+            reply(res)
         }),
     )?;
 
@@ -121,8 +128,9 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     ];
     s.example = Some("board.new path=new.kicad_pcb layers=4 planes=In1.Cu,In2.Cu outline=0,0,60,45,r2".into());
     s.menu = Some("File/New".into());
+    let net_colours_new = reg.net_colours();
     reg.register(s,
-        Box::new(|e: &mut Engine, p| {
+        Box::new(move |e: &mut Engine, p| {
             let template = p.str("template").filter(|x| !x.is_empty()).map(PathBuf::from);
             let rules = p.str("rules").filter(|x| !x.is_empty()).map(PathBuf::from);
             let layers = match usize::try_from(p.int("layers").unwrap_or(2)) {
@@ -134,7 +142,13 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
                 Ok(o) => o,
                 Err(m) => return Reply::error(m),
             };
-            reply(e.new_board_from(Path::new(p.str("path").unwrap_or_default()), template.as_deref(), rules.as_deref(), layers, &planes, outline))
+            let res = e.new_board_from(Path::new(p.str("path").unwrap_or_default()), template.as_deref(), rules.as_deref(), layers, &planes, outline);
+            if res.is_ok()
+                && let Some(bp) = e.board_path()
+            {
+                let _ = net_colours_new.load_from_project(&bp);
+            }
+            reply(res)
         }),
     )?;
 
