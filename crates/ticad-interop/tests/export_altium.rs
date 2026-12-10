@@ -3645,3 +3645,33 @@ fn altium_polygon_cutouts_round_trip() {
         assert_eq!(outlines(&back), outlines(&read_pcbdoc_bytes(&src).unwrap()), "{board} cut-out outlines");
     }
 }
+
+/// A KiCad footprint whose visible Value is empty reads with an empty text (the reader keeps
+/// empty texts); that field text has no Altium counterpart and is not exported, while an empty
+/// user text still is.
+#[test]
+fn altium_export_skips_empty_field_texts() {
+    let font = r#"(effects (font (size 1 1) (thickness 0.15)))"#;
+    let src = format!(
+        r#"(kicad_pcb (version 20240108) (generator "test")
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (37 "F.SilkS" user) (49 "F.Fab" user))
+  (footprint "lib:R" (layer "F.Cu") (uuid "fp-1") (at 10 10)
+    (property "Reference" "R1" (at 0 -1) (layer "F.SilkS") (uuid "t-ref") {font})
+    (property "Value" "" (at 0 1) (layer "F.Fab") (uuid "t-val") {font})
+    (fp_text user "" (at 0 2) (layer "F.SilkS") (uuid "t-user") {font})))"#
+    );
+    let board = ticad_model::read::from_sexpr(&ticad_sexpr::parse(&src).expect("parse")).expect("read");
+    let fp = &board.footprints[0];
+    let empty = fp
+        .graphics
+        .iter()
+        .filter(|g| matches!(&g.geom, GraphicGeom::Text { item, .. } if item.text.is_empty()))
+        .count();
+    assert_eq!(empty, 2, "the reader keeps the empty Value and the empty user text");
+
+    let (bytes, _) = write_pcbdoc_ascii(&board, &ExportOptions::default()).expect("export");
+    let doc = read_pcbdoc_bytes(&bytes).expect("read export back");
+    let texts: Vec<&str> = doc.texts.iter().map(|t| t.text.as_str()).collect();
+    assert_eq!(texts.iter().filter(|t| t.is_empty()).count(), 1, "only the user text: {texts:?}");
+    assert!(texts.contains(&"R1"));
+}

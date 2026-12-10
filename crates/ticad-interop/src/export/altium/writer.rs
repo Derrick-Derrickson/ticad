@@ -475,7 +475,17 @@ pub fn write_pcbdoc_ascii(
         let comp = fp_to_comp_idx[fp_idx];
         let mut found_designator = false;
         let mut found_comment = false;
+        let mut empty_fields = empty_field_layers(fp);
         for (_, g) in fp.board_graphics() {
+            // An empty Reference or Value draws nothing and has no Altium counterpart (the
+            // Designator and Comment are the component's own); empty user texts still go out.
+            if let GraphicGeom::Text { item, .. } = &g.geom
+                && item.text.is_empty()
+                && let Some(i) = empty_fields.iter().position(|l| *l == g.layer)
+            {
+                empty_fields.swap_remove(i);
+                continue;
+            }
             collect_graphic(
                 g,
                 comp,
@@ -2114,6 +2124,20 @@ fn field_to_text_data(
             italic: false,
         }
     }
+}
+
+/// The layers of `fp`'s visible, empty Reference and Value fields, whose texts are not
+/// exported. A legacy footprint (`fp_text reference/value`, no field entries) records neither
+/// layer nor visibility, so its empty texts are kept rather than guessed at.
+fn empty_field_layers(fp: &Footprint) -> Vec<LayerId> {
+    [("Reference", &fp.reference), ("Value", &fp.value)]
+        .into_iter()
+        .filter(|(_, text)| text.is_empty())
+        .filter_map(|(name, _)| {
+            let f = fp.fields.iter().find(|f| f.name == name)?;
+            (f.visible && f.text.is_empty()).then_some(f.layer)
+        })
+        .collect()
 }
 
 #[allow(clippy::too_many_arguments)]
