@@ -296,6 +296,9 @@ pub struct PrimitiveCommon {
     pub net_index: Option<i16>,
     pub polygon_index: Option<i16>,
     pub component_index: Option<i16>,
+    /// The polygon index is Altium's "board" value (-2): a track Altium keeps along the board
+    /// edge on an internal plane for the plane's pull-back.
+    pub plane_outline: bool,
 }
 
 /// Kind of property-text record.
@@ -442,6 +445,9 @@ pub struct AltiumRegion {
     /// Per vertex, the arc of the edge that starts there (`KINDn=1`), if any. Empty when
     /// the source does not store arcs.
     pub arcs: Vec<Option<RegionArc>>,
+    /// Hole contours (straight edges). Altium stores them for polygon pour fragments and for
+    /// regions with cut-outs.
+    pub holes: Vec<Vec<RegionVertex>>,
     pub properties: PropertyList,
 }
 

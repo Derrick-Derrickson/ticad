@@ -33,6 +33,62 @@ pub const ALTIUM_REGION_GRAPHIC_PREFIX: &str = "altium:region_graphic.";
 /// puts the layer back there.
 pub const ALTIUM_LAYER_PREFIX: &str = "altium:layer.";
 
+/// Board variable prefix holding an Altium internal plane's pull-back from the board edge, in
+/// nm (the key ends with the ticad layer name).
+pub const ALTIUM_PULLBACK_PREFIX: &str = "altium:pullback.";
+/// Board variable prefix holding the net Altium recorded for an internal plane
+/// (`PLANEnNETNAME`); the key ends with the ticad layer name. Every plane layer imported from
+/// Altium has one, and only those power layers are written back as internal planes.
+pub const ALTIUM_PLANE_NET_PREFIX: &str = "altium:plane_net.";
+/// Board variable prefix marking a copper keep-out zone imported from a primitive drawn on an
+/// Altium internal plane (the key ends with the zone UUID). On a plane a primitive is a void,
+/// so the writer saves it as the plain primitive. The value is [`ALTIUM_PLANE_OUTLINE_MARK`]
+/// for the tracks along the board edge that Altium keeps on each plane for its pull-back,
+/// [`ALTIUM_PLANE_FILL_MARK`] for Fills and [`ALTIUM_PLANE_VOID_MARK`] otherwise (board
+/// variables with empty values are not saved).
+pub const ALTIUM_PLANE_PRIM_PREFIX: &str = "altium:plane_prim.";
+/// [`ALTIUM_PLANE_PRIM_PREFIX`] value of any other void drawn on a plane.
+pub const ALTIUM_PLANE_VOID_MARK: &str = "void";
+/// [`ALTIUM_PLANE_PRIM_PREFIX`] value of a plane's board-edge pull-back track.
+pub const ALTIUM_PLANE_OUTLINE_MARK: &str = "outline";
+/// [`ALTIUM_PLANE_PRIM_PREFIX`] value of a Fill on a plane: written as a Fill again while it is
+/// still a rectangle.
+pub const ALTIUM_PLANE_FILL_MARK: &str = "fill";
+/// Board variable prefix marking a Polygon whose fill is the pour Altium saved (the key ends
+/// with the zone UUID, the value is [`pour_fill_fingerprint`] of that fill). While the zone's
+/// fill is unchanged the writer saves it as Altium's pour fragments as they were.
+pub const ALTIUM_POUR_FILL_PREFIX: &str = "altium:pour_fill.";
+
+/// A stable fingerprint (FNV-1a, 64 bit) of a zone fill: layers and vertices in order.
+pub fn pour_fill_fingerprint(fills: &[(ticad_model::LayerId, Vec<ticad_model::Point>)]) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut eat = |v: i64| {
+        for b in v.to_le_bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    for (layer, ring) in fills {
+        eat(i64::from(layer.0));
+        eat(ring.len() as i64);
+        for p in ring {
+            eat(p.x);
+            eat(p.y);
+        }
+    }
+    format!("{h:016x}")
+}
+
+/// Board variable prefix holding an Altium Clearance rule's per-object clearances, keyed by
+/// rule name. The value is the rule's gap in nm, then `|KEY=VALUE` pairs (`OBJECTCLEARANCES`
+/// and the keys that go with it). The Altium writer puts them back while the gap is unchanged.
+pub const ALTIUM_CLEARANCE_KEYS_PREFIX: &str = "altium:clearance_keys.";
+
+/// Board variable holding the solder mask expansion of the board's open vias, which ticad does
+/// not model per via: `MODE|EXPANSION|FROM_HOLE` (`Manual|1.1811mil|TRUE`), the most common
+/// setting among vias with an open side. The Altium writer gives it to every open via.
+pub const ALTIUM_VIA_MASK: &str = "altium:via_mask";
+
 /// Board variable prefix holding a board default setting as imported (the key ends with the
 /// Altium rule kind, the value is [`board_default_values`]'s text). The Altium writer adds a
 /// board-wide default rule of a kind the source did not have only when the setting changed.
@@ -47,6 +103,23 @@ fn connection_name(c: ticad_model::board::ZoneConnection) -> &'static str {
         ZoneConnection::Thermal => "thermal",
         ZoneConnection::ThtThermal => "tht_thermal",
     }
+}
+
+/// Board variable holding the clearance and connection settings the import gave split-plane
+/// zones (from the board's PlaneClearance and PlaneConnect rules), as [`plane_zone_settings`]
+/// text. Altium cannot give one split plane its own, so the writer reports zones that differ.
+pub const ALTIUM_PLANE_SETTINGS: &str = "altium:plane_settings";
+
+/// A zone's clearance and pad connection settings as text that compares equal while they are
+/// unchanged (see [`ALTIUM_PLANE_SETTINGS`]).
+pub fn plane_zone_settings(z: &ticad_model::Zone) -> String {
+    format!(
+        "{} {} {} {}",
+        z.clearance,
+        connection_name(z.pad_connection),
+        z.thermal_gap,
+        z.thermal_bridge_width
+    )
 }
 
 /// The board settings behind each board-wide default rule the Altium writer can add, as text

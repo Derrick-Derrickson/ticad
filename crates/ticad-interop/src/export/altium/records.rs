@@ -3,7 +3,7 @@
 use std::fmt::Write;
 use ticad_model::{Board, LayerId, Nm, PadShape, Point};
 
-use crate::import::altium::ALTIUM_LAYER_PREFIX;
+use crate::import::altium::{ALTIUM_LAYER_PREFIX, ALTIUM_PLANE_NET_PREFIX};
 
 /// Convert a ticad board coordinate (Y-down) into Altium `(x_nm, y_nm)` (Y-up)
 /// with an optional workspace translation `(dx, dy)` in Altium Y-up space.
@@ -197,6 +197,98 @@ fn imported_mechanical(board: &Board, layer: LayerId) -> Option<usize> {
     (1..=32).contains(&n).then_some(n)
 }
 
+const MID_NAMES: [&str; 30] = [
+    "MID1", "MID2", "MID3", "MID4", "MID5", "MID6", "MID7", "MID8", "MID9", "MID10", "MID11", "MID12",
+    "MID13", "MID14", "MID15", "MID16", "MID17", "MID18", "MID19", "MID20", "MID21", "MID22", "MID23",
+    "MID24", "MID25", "MID26", "MID27", "MID28", "MID29", "MID30",
+];
+
+const PLANE_NAMES: [&str; 16] = [
+    "PLANE1", "PLANE2", "PLANE3", "PLANE4", "PLANE5", "PLANE6", "PLANE7", "PLANE8", "PLANE9",
+    "PLANE10", "PLANE11", "PLANE12", "PLANE13", "PLANE14", "PLANE15", "PLANE16",
+];
+
+/// An inner copper layer as Altium has it: a Mid (signal) layer or an internal plane, numbered
+/// from 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AltiumInner {
+    Mid(u8),
+    Plane(u8),
+}
+
+/// The inner copper layer is typed `power` in the board's layer list and was imported from an
+/// Altium internal plane, so it is written as one.
+pub fn is_power_layer(board: &Board, layer: LayerId) -> bool {
+    layer.is_copper()
+        && layer != LayerId::F_CU
+        && layer != LayerId::B_CU
+        && board.layers.iter().any(|d| d.id == layer && d.kind == "power")
+        // Only planes imported from Altium: a ticad power layer is positive copper, which a
+        // negative plane would fill wherever no zone is.
+        && board.vars.user.contains_key(&format!("{ALTIUM_PLANE_NET_PREFIX}{}", layer.name()))
+}
+
+/// The board's inner `power` layers imported from Altium internal planes, which are written
+/// as internal planes again, top to bottom; at most 16 (Altium's limit), the rest stay
+/// signal layers.
+pub fn altium_plane_layers(board: &Board) -> Vec<LayerId> {
+    board.copper_stack().into_iter().filter(|&l| is_power_layer(board, l)).take(16).collect()
+}
+
+/// The Altium Mid layer or internal plane an inner copper layer is written as. Inner layers
+/// typed `power` are internal planes, the others Mid layers, each numbered top to bottom. A
+/// layer missing from the board's copper stack is a Mid layer numbered after the stack's own.
+pub fn altium_inner_layer(board: &Board, layer: LayerId) -> Option<AltiumInner> {
+    let own = inner_copper_index(layer).filter(|n| (1..=30).contains(n))?;
+    let (mut mid, mut plane) = (0u8, 0u8);
+    for l in board.copper_stack() {
+        if l == LayerId::F_CU || l == LayerId::B_CU {
+            continue;
+        }
+        if is_power_layer(board, l) && plane < 16 {
+            plane += 1;
+            if l == layer {
+                return Some(AltiumInner::Plane(plane));
+            }
+        } else {
+            mid += 1;
+            if l == layer {
+                return (mid <= 30).then_some(AltiumInner::Mid(mid));
+            }
+        }
+    }
+    // Numbered after the stack's Mid layers so it cannot take one of their numbers.
+    let n = mid.saturating_add(own);
+    (n <= 30).then_some(AltiumInner::Mid(n))
+}
+
+/// [`layer_to_v7_id`] on `board`, where an inner layer can be an internal plane.
+pub fn board_layer_to_v7_id(board: &Board, layer: LayerId) -> Option<u32> {
+    match altium_inner_layer(board, layer) {
+        Some(AltiumInner::Mid(n)) => Some(0x0100_0001 + u32::from(n)),
+        Some(AltiumInner::Plane(n)) => Some(0x0101_0000 + u32::from(n)),
+        None => layer_to_v7_id(layer),
+    }
+}
+
+/// [`layer_to_legacy_number`] on `board`: internal planes are 39 to 54.
+pub fn board_layer_to_legacy_number(board: &Board, layer: LayerId) -> Option<u8> {
+    match altium_inner_layer(board, layer) {
+        Some(AltiumInner::Mid(n)) => Some(n + 1),
+        Some(AltiumInner::Plane(n)) => Some(38 + n),
+        None => layer_to_legacy_number(layer),
+    }
+}
+
+/// Altium's default display name of a layer on `board` (`Mid-Layer 2`, `Internal Plane 1`).
+pub fn board_layer_display_name(board: &Board, layer: LayerId) -> String {
+    match altium_inner_layer(board, layer) {
+        Some(AltiumInner::Mid(n)) => format!("Mid-Layer {n}"),
+        Some(AltiumInner::Plane(n)) => format!("Internal Plane {n}"),
+        None => altium_stack_display_name(&layer.name()),
+    }
+}
+
 /// Map a ticad [`LayerId`] to its Altium ASCII layer name on `board`. Layers imported from
 /// Altium mechanical or drill layers go back there; other user layers get distinct free
 /// mechanical layers in layer order (MECHANICAL8 first).
@@ -210,6 +302,11 @@ pub fn board_layer_to_altium_name(board: &Board, layer: LayerId) -> Option<&'sta
             Some("DRILLGUIDE") => return Some("DRILLGUIDE"),
             _ => {}
         }
+    }
+    match altium_inner_layer(board, layer) {
+        Some(AltiumInner::Mid(n)) => return Some(MID_NAMES[usize::from(n) - 1]),
+        Some(AltiumInner::Plane(n)) => return Some(PLANE_NAMES[usize::from(n) - 1]),
+        None => {}
     }
     if layer.is_copper() || layer.0 < LayerId::RESCUE.0 {
         return layer_to_altium_name(layer);
@@ -383,7 +480,17 @@ impl RecordBuilder {
     }
 
     /// Append a raw key/value pair.
+    ///
+    /// `LAYER` on mechanical layer 17 or above is written as Altium does: `LAYER=MECHANICAL16`
+    /// with the real layer in `LAYER_V7`.
     pub fn kv(&mut self, key: &str, val: &str) {
+        if key == "LAYER"
+            && let Some(n) = val.strip_prefix("MECHANICAL").and_then(|n| n.parse::<u32>().ok())
+            && n > 16
+        {
+            let _ = write!(self.buf, "|LAYER=MECHANICAL16|LAYER_V7={val}");
+            return;
+        }
         let clean = sanitize_altium_value(val);
         let _ = write!(self.buf, "|{key}={clean}");
     }
