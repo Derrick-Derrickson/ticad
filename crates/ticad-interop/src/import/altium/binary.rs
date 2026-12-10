@@ -142,6 +142,7 @@ pub fn decode_common(data: &[u8], stream: &str) -> Result<(PrimitiveCommon, usiz
             net_index: opt_index(net_idx),
             polygon_index: opt_index(poly_idx),
             component_index: opt_index(comp_idx),
+            plane_outline: poly_idx == -2,
         },
         COMMON_HEADER_LEN,
     ))

@@ -1,10 +1,11 @@
 //! Altium Designer ASCII `.PcbDoc` writer (`REQ_LIB_190`, `ARCH_IO_008`).
 
 use super::pour::{copper_layers_in_set, is_fill_zone, write_zones_and_cutouts, GraphicRegion};
+use super::plane::{board_for_export, plane_net_names, plane_number, plane_pullback, plane_void, report_plane_void, PlaneVoid};
 use super::records::{
-    altium_stack_display_name, deterministic_altium_unique_id, deterministic_guid,
-    from_board_pt_offset, board_layer_to_altium_name, layer_to_legacy_number, layer_to_v7_id,
-    pad_shape_to_altium, RecordBuilder,
+    board_layer_display_name, board_layer_to_legacy_number, board_layer_to_v7_id, deterministic_altium_unique_id,
+    deterministic_guid, from_board_pt_offset, board_layer_to_altium_name, pad_shape_to_altium,
+    RecordBuilder,
 };
 use super::rules::write_classes_and_rules;
 use crate::export::{ExportError, ExportOptions, ExportReport, Exporter};
@@ -62,6 +63,8 @@ struct ArcItem {
     end_deg: f64,
     /// KEEPOUTRESTRICTIONS of a keep-out arc.
     keepout: Option<u8>,
+    /// Altium's board-edge pull-back primitive on an internal plane (`POLYGON=-2`).
+    plane_outline: bool,
 }
 
 struct TrackItem {
@@ -74,12 +77,48 @@ struct TrackItem {
     b: Point,
     /// KEEPOUTRESTRICTIONS of a keep-out track.
     keepout: Option<u8>,
+    /// Altium's board-edge pull-back primitive on an internal plane (`POLYGON=-2`).
+    plane_outline: bool,
+}
+
+/// Queue a keep-out track or arc, or with `keepout` false a plane void (a plain primitive on
+/// an internal plane; `plane_outline` for a board-edge pull-back track).
+/// Queue `zone` (in board coordinates) as the plain primitive of an internal-plane void when
+/// it is one, owned by component `comp`; false when it is not a plane void.
+fn push_plane_void(
+    board: &Board,
+    zone: &ticad_model::Zone,
+    comp: Option<usize>,
+    tracks: &mut Vec<TrackItem>,
+    arcs: &mut Vec<ArcItem>,
+    fills: &mut Vec<FillItem>,
+    report: &mut ExportReport,
+) -> bool {
+    let Some((layer, void)) = plane_void(board, zone) else {
+        return false;
+    };
+    report_plane_void(board, zone, report);
+    let uuid = zone.uuid.clone();
+    match void {
+        PlaneVoid::Prim { prim, outline } => push_keepout_prim(prim, layer, comp, false, outline, tracks, arcs),
+        PlaneVoid::Fill { p1, p2, rotation } => fills.push(FillItem {
+            comp,
+            net: NetId(0),
+            layer,
+            shape: FillShape::Rect { p1, p2, rotation, outline: Vec::new() },
+            uuid,
+        }),
+        PlaneVoid::Region(pts) => fills.push(FillItem { comp, net: NetId(0), layer, shape: FillShape::Region(pts), uuid }),
+    }
+    true
 }
 
 fn push_keepout_prim(
     prim: KeepoutPrim,
     layer: LayerId,
     comp: Option<usize>,
+    keepout: bool,
+    plane_outline: bool,
     tracks: &mut Vec<TrackItem>,
     arcs: &mut Vec<ArcItem>,
 ) {
@@ -92,7 +131,8 @@ fn push_keepout_prim(
             width,
             a,
             b,
-            keepout: Some(restrictions),
+            keepout: keepout.then_some(restrictions),
+            plane_outline,
         }),
         KeepoutPrim::Arc { center, radius, start_deg, end_deg, width, restrictions } => {
             arcs.push(ArcItem {
@@ -105,7 +145,8 @@ fn push_keepout_prim(
                 radius,
                 start_deg,
                 end_deg,
-                keepout: Some(restrictions),
+                keepout: keepout.then_some(restrictions),
+                plane_outline,
             })
         }
     }
@@ -351,6 +392,7 @@ pub fn write_pcbdoc_ascii(
 ) -> Result<(Vec<u8>, ExportReport), ExportError> {
     let mut out = Vec::with_capacity(16 * 1024);
     let mut report = ExportReport::new("altium");
+    let board = &*board_for_export(board, &mut report);
     let offset = compute_workspace_offset(board);
 
     // 1. Board records (header + origin + outline, V9 stack, legacy layer names) + cutouts.
@@ -489,8 +531,12 @@ pub fn write_pcbdoc_ascii(
             );
         }
         for z in &fp.zones {
-            if let Some((prim, layer)) = keepout_prim_for_zone(board, &fp.zone_on_board(z)) {
-                push_keepout_prim(prim, layer, comp, &mut tracks, &mut arcs);
+            let bz = fp.zone_on_board(z);
+            if push_plane_void(board, &bz, comp, &mut tracks, &mut arcs, &mut fills, &mut report) {
+                continue;
+            }
+            if let Some((prim, layer)) = keepout_prim_for_zone(board, &bz) {
+                push_keepout_prim(prim, layer, comp, true, false, &mut tracks, &mut arcs);
                 continue;
             }
             if let Some(ko) = &z.keepout
@@ -512,9 +558,13 @@ pub fn write_pcbdoc_ascii(
     }
 
     // Keep-out areas imported from Altium keep-out tracks and arcs go back as those primitives.
+    // On an internal plane a keep-out is a void, written as a plain primitive.
     for z in &board.zones {
+        if push_plane_void(board, z, None, &mut tracks, &mut arcs, &mut fills, &mut report) {
+            continue;
+        }
         if let Some((prim, layer)) = keepout_prim_for_zone(board, z) {
-            push_keepout_prim(prim, layer, None, &mut tracks, &mut arcs);
+            push_keepout_prim(prim, layer, None, true, false, &mut tracks, &mut arcs);
         }
     }
 
@@ -524,6 +574,7 @@ pub fn write_pcbdoc_ascii(
             TrackGeom::Segment { a, b } => {
                 tracks.push(TrackItem {
                     keepout: None,
+                    plane_outline: false,
                     comp: None,
                     net: t.net,
                     layer: t.layer,
@@ -537,6 +588,7 @@ pub fn write_pcbdoc_ascii(
                 if let Some((center, radius, sa, ea)) = arc_from_three_points(start, mid, end) {
                     arcs.push(ArcItem {
                         keepout: None,
+                        plane_outline: false,
                         comp: None,
                         net: t.net,
                         layer: t.layer,
@@ -550,6 +602,7 @@ pub fn write_pcbdoc_ascii(
                 } else {
                     tracks.push(TrackItem {
                         keepout: None,
+                        plane_outline: false,
                         comp: None,
                         net: t.net,
                         layer: t.layer,
@@ -638,6 +691,9 @@ pub fn write_pcbdoc_ascii(
         }
         if let Some(&ni) = net_map.get(&item.net) {
             rec.int("NET", ni);
+        }
+        if item.plane_outline {
+            rec.int("POLYGON", -2);
         }
         rec.int("INDEXFORSAVE", arc_refs.len());
         rec.bool("SELECTION", false);
@@ -760,6 +816,9 @@ pub fn write_pcbdoc_ascii(
         }
         if let Some(&ni) = net_map.get(&item.net) {
             rec.int("NET", ni);
+        }
+        if item.plane_outline {
+            rec.int("POLYGON", -2);
         }
         rec.int("INDEXFORSAVE", track_ends.len());
         rec.bool("SELECTION", false);
@@ -1012,7 +1071,8 @@ fn write_board_records(
                     | "POLYGONOUTLINE"
                     | "USERROUTED"
                     | "UNIONINDEX"
-            ) || key.starts_with("VX")
+            ) || is_plane_net_key(key)
+                || key.starts_with("VX")
                 || key.starts_with("VY")
                 || key.starts_with("CX")
                 || key.starts_with("CY")
@@ -1036,6 +1096,10 @@ fn write_board_records(
         .any(|k| k.starts_with("altium:board."));
     for (k, v) in &board_meta {
         rec.kv(k, v);
+    }
+    // The net of each internal plane, from the board's planes as they are now.
+    for (n, net) in plane_net_names(board) {
+        rec.kv(&format!("PLANE{n}NETNAME"), &net);
     }
     if !has_board_altium {
         let uid = deterministic_altium_unique_id(&format!("board:{}", board.vars.title));
@@ -1088,6 +1152,13 @@ fn write_board_records(
     cutouts
 }
 
+/// `PLANE<n>NETNAME`, which the writer works out from the planes rather than copying.
+fn is_plane_net_key(key: &str) -> bool {
+    key.strip_prefix("PLANE")
+        .and_then(|r| r.strip_suffix("NETNAME"))
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// One layer of the board stack as Altium describes it, top to bottom.
 struct AltiumStackEntry {
     name: String,
@@ -1101,6 +1172,8 @@ struct AltiumStackEntry {
     diel_type: u8,
     diel_const: f64,
     material: String,
+    /// The pull-back of an internal plane.
+    pullback: Option<Nm>,
 }
 
 /// Altium's V7 layer ID for the `n`-th dielectric layer of the stack (1-based).
@@ -1115,7 +1188,7 @@ fn altium_layer_display_name(board: &Board, layer: LayerId) -> String {
         .find(|l| l.id == layer)
         .and_then(|l| l.user_name.clone())
         .filter(|n| !n.trim().is_empty())
-        .unwrap_or_else(|| altium_stack_display_name(&layer.name()))
+        .unwrap_or_else(|| board_layer_display_name(board, layer))
 }
 
 /// Build the layer stack, top to bottom, from the board's physical stack, or for a board
@@ -1139,6 +1212,7 @@ fn altium_stack_entries(board: &Board) -> Vec<AltiumStackEntry> {
             diel_type: if core { 1 } else { 2 },
             diel_const: er.unwrap_or(4.2),
             material: material.to_owned(),
+            pullback: None,
         });
     };
     let side_layer = |name: &str, kind: StackKind| -> Option<LayerId> {
@@ -1163,11 +1237,12 @@ fn altium_stack_entries(board: &Board) -> Vec<AltiumStackEntry> {
                         name: altium_layer_display_name(board, layer),
                         kind: StackKind::Copper,
                         layer: Some(layer),
-                        v7_id: layer_to_v7_id(layer),
+                        v7_id: board_layer_to_v7_id(board, layer),
                         thickness: sl.slab.thickness,
                         diel_type: 0,
                         diel_const: 0.0,
                         material: String::new(),
+                        pullback: plane_number(board, layer).map(|_| plane_pullback(board, layer)),
                     });
                 }
                 StackKind::Dielectric => {
@@ -1187,7 +1262,7 @@ fn altium_stack_entries(board: &Board) -> Vec<AltiumStackEntry> {
                         name: altium_layer_display_name(board, layer),
                         kind: sl.kind,
                         layer: Some(layer),
-                        v7_id: layer_to_v7_id(layer),
+                        v7_id: board_layer_to_v7_id(board, layer),
                         thickness: if mask { sl.slab.thickness } else { 0 },
                         diel_type: if mask { 3 } else { 0 },
                         diel_const: if mask { sl.slab.epsilon_r.unwrap_or(3.5) } else { 0.0 },
@@ -1198,6 +1273,7 @@ fn altium_stack_entries(board: &Board) -> Vec<AltiumStackEntry> {
                         } else {
                             sl.slab.material.clone()
                         },
+                        pullback: None,
                     });
                 }
                 _ => {}
@@ -1217,11 +1293,12 @@ fn altium_stack_entries(board: &Board) -> Vec<AltiumStackEntry> {
                 name: altium_layer_display_name(board, layer),
                 kind,
                 layer: Some(layer),
-                v7_id: layer_to_v7_id(layer),
+                v7_id: board_layer_to_v7_id(board, layer),
                 thickness: 0,
                 diel_type: 0,
                 diel_const: 0.0,
                 material: String::new(),
+                pullback: None,
             };
             if top {
                 let at = usize::from(layer == LayerId::F_SILKS && entries.first().is_some_and(|e| e.layer == Some(LayerId::F_PASTE)));
@@ -1258,7 +1335,7 @@ fn altium_stack_entries(board: &Board) -> Vec<AltiumStackEntry> {
         name: altium_layer_display_name(board, layer),
         kind,
         layer: Some(layer),
-        v7_id: layer_to_v7_id(layer),
+        v7_id: board_layer_to_v7_id(board, layer),
         thickness: if kind == StackKind::SolderMask { 10_160 } else { 0 },
         diel_type: if kind == StackKind::SolderMask { 3 } else { 0 },
         diel_const: if kind == StackKind::SolderMask { 3.5 } else { 0.0 },
@@ -1267,6 +1344,7 @@ fn altium_stack_entries(board: &Board) -> Vec<AltiumStackEntry> {
         } else {
             String::new()
         },
+        pullback: None,
     };
     entries.push(fixed(LayerId::F_PASTE, StackKind::Paste));
     entries.push(fixed(LayerId::F_SILKS, StackKind::Silkscreen));
@@ -1279,11 +1357,12 @@ fn altium_stack_entries(board: &Board) -> Vec<AltiumStackEntry> {
             name: altium_layer_display_name(board, layer),
             kind: StackKind::Copper,
             layer: Some(layer),
-            v7_id: layer_to_v7_id(layer),
+            v7_id: board_layer_to_v7_id(board, layer),
             thickness: 35_560,
             diel_type: 0,
             diel_const: 0.0,
             material: String::new(),
+            pullback: plane_number(board, layer).map(|_| plane_pullback(board, layer)),
         });
     }
     entries.push(fixed(LayerId::B_MASK, StackKind::SolderMask));
@@ -1329,6 +1408,10 @@ fn write_v9_stack(stack: &[AltiumStackEntry], out: &mut Vec<u8>) {
         }
         rec.bool(&format!("{p}_USEDBYPRIMS"), e.kind == StackKind::Copper);
         match e.kind {
+            StackKind::Copper if e.pullback.is_some() => {
+                rec.mil(&format!("{p}_COPTHICK"), e.thickness);
+                rec.mil(&format!("{p}_PULLBACKDISTANCE"), e.pullback.unwrap_or_default());
+            }
             StackKind::Copper => {
                 rec.mil(&format!("{p}_COPTHICK"), e.thickness);
                 let placement = if Some(i) == first_copper {
@@ -1363,17 +1446,17 @@ fn write_legacy_layers(board: &Board, stack: &[AltiumStackEntry], out: &mut Vec<
         .iter()
         .enumerate()
         .filter_map(|(i, e)| (e.kind == StackKind::Copper).then_some((i, e.layer?)))
-        .filter(|(_, l)| layer_to_legacy_number(*l).is_some())
+        .filter(|(_, l)| board_layer_to_legacy_number(board, *l).is_some())
         .collect();
     for (ci, &(si, layer)) in copper.iter().enumerate() {
-        let Some(num) = layer_to_legacy_number(layer) else { continue };
+        let Some(num) = board_layer_to_legacy_number(board, layer) else { continue };
         let prev = ci
             .checked_sub(1)
-            .and_then(|p| layer_to_legacy_number(copper[p].1))
+            .and_then(|p| board_layer_to_legacy_number(board, copper[p].1))
             .unwrap_or(0);
         let next = copper
             .get(ci + 1)
-            .and_then(|n| layer_to_legacy_number(n.1))
+            .and_then(|n| board_layer_to_legacy_number(board, n.1))
             .unwrap_or(0);
         let e = &stack[si];
         rec.kv(&format!("LAYER{num}NAME"), &e.name);
@@ -1402,7 +1485,7 @@ fn write_legacy_layers(board: &Board, stack: &[AltiumStackEntry], out: &mut Vec<
         LayerId::F_MASK,
         LayerId::B_MASK,
     ] {
-        let Some(num) = layer_to_legacy_number(layer) else { continue };
+        let Some(num) = board_layer_to_legacy_number(board, layer) else { continue };
         let name = stack
             .iter()
             .find(|e| e.layer == Some(layer))
@@ -2105,6 +2188,7 @@ fn collect_non_text_graphic(
         GraphicGeom::Simple(Shape::Segment { a, b }) => {
             tracks.push(TrackItem {
                 keepout: None,
+                plane_outline: false,
                 comp,
                 net: g.net,
                 layer: g.layer,
@@ -2118,6 +2202,7 @@ fn collect_non_text_graphic(
             if let Some((center, radius, sa, ea)) = arc_from_three_points(*start, *mid, *end) {
                 arcs.push(ArcItem {
                     keepout: None,
+                    plane_outline: false,
                     comp,
                     net: g.net,
                     layer: g.layer,
@@ -2131,6 +2216,7 @@ fn collect_non_text_graphic(
             } else {
                 tracks.push(TrackItem {
                     keepout: None,
+                    plane_outline: false,
                     comp,
                     net: g.net,
                     layer: g.layer,
@@ -2160,6 +2246,7 @@ fn collect_non_text_graphic(
         GraphicGeom::Simple(Shape::Circle { center, radius }) => {
             arcs.push(ArcItem {
                 keepout: None,
+                plane_outline: false,
                 comp,
                 net: g.net,
                 layer: g.layer,
@@ -2193,6 +2280,7 @@ fn collect_non_text_graphic(
                 for (u, v) in [(p1, p2), (p2, p3), (p3, p4), (p4, p1)] {
                     tracks.push(TrackItem {
                         keepout: None,
+                        plane_outline: false,
                         comp,
                         net: g.net,
                         layer: g.layer,
@@ -2233,6 +2321,7 @@ fn collect_non_text_graphic(
                 for w in pts.windows(2) {
                     tracks.push(TrackItem {
                         keepout: None,
+                        plane_outline: false,
                         comp,
                         net: g.net,
                         layer: g.layer,
@@ -2245,6 +2334,7 @@ fn collect_non_text_graphic(
                 if pts.len() >= 3 && pts.first() != pts.last() {
                     tracks.push(TrackItem {
                         keepout: None,
+                        plane_outline: false,
                         comp,
                         net: g.net,
                         layer: g.layer,

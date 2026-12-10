@@ -119,6 +119,18 @@ fn req_lib_169_altium_board_import() {
                             && matches!(g.geom, GraphicGeom::Simple(Shape::Segment { .. }))
                     })
                     .count();
+            // Tracks drawn on internal planes are voids there: ticad keeps them as copper
+            // keep-out zones, marked so the Altium writer saves them as tracks again.
+            let plane_tracks = board
+                .vars
+                .user
+                .iter()
+                .filter(|(k, v)| {
+                    k.starts_with(ticad_interop::import::altium::ALTIUM_PLANE_PRIM_PREFIX)
+                        && v.as_str() != ticad_interop::import::altium::ALTIUM_PLANE_FILL_MARK
+                })
+                .count();
+            let free_tracks = free_tracks + plane_tracks;
             let fp_tracks: usize = board
                 .footprints
                 .iter()
@@ -749,7 +761,12 @@ fn altium_import_reads_what_altium_loads() {
     let is_static = |z: &ticad_model::Zone| {
         board.vars.user.contains_key(&format!("{}{}", ticad_interop::import::altium::ALTIUM_REGION_ZONE_PREFIX, z.uuid))
     };
-    let pours = board.zones.iter().filter(|z| z.keepout.is_none() && !is_static(z));
+    // Split planes are on plane layers, which hold no static copper; their priorities only
+    // order the splits of one plane.
+    let on_plane = |z: &ticad_model::Zone| {
+        z.layers.iter().any(|l| board.layers.iter().any(|d| d.id == l && d.kind == "power"))
+    };
+    let pours = board.zones.iter().filter(|z| z.keepout.is_none() && !is_static(z) && !on_plane(z));
     let top_pour = pours.map(|z| z.priority).max().expect("edp_adapter has pours");
     let statics: Vec<u32> = board.zones.iter().filter(|z| is_static(z)).map(|z| z.priority).collect();
     assert!(!statics.is_empty() && statics.iter().all(|&p| p > top_pour), "{statics:?} vs {top_pour}");
@@ -819,9 +836,30 @@ fn altium_import_reads_what_altium_loads() {
         "3D bodies must be reported as approximated"
     );
 
-    // Internal planes become signal copper, and the import says so.
+    // Internal planes become power copper layers with their split planes as zones, and the
+    // import says so.
+    for (n, layer) in [(1, LayerId::inner(1)), (2, LayerId::inner(2))] {
+        let def = board.layers.iter().find(|d| d.id == layer).expect("plane layer");
+        assert_eq!(def.kind, "power", "Internal Plane {n} is a power layer");
+        let splits: Vec<&str> = board
+            .zones
+            .iter()
+            .filter(|z| z.keepout.is_none() && z.layers.contains(layer))
+            .map(|z| board.net_name(z.net))
+            .collect();
+        let want = doc
+            .polygons
+            .iter()
+            .filter(|p| p.get("LAYER") == Some(&*format!("PLANE{n}")))
+            .count();
+        assert_eq!(splits.len(), want, "Internal Plane {n} split planes: {splits:?}");
+    }
     assert!(
-        report.losses.entries().iter().any(|l| l.reason.contains("internal plane imported as signal copper")),
+        board.tracks.iter().all(|t| t.layer != LayerId::inner(1) && t.layer != LayerId::inner(2)),
+        "tracks on planes are voids, not copper"
+    );
+    assert!(
+        report.losses.entries().iter().any(|l| l.reason.contains("internal plane imported as power copper layer")),
         "internal planes must be reported: {:?}",
         report.losses
     );
