@@ -61,7 +61,6 @@ bind canvas "." "route.arc_radius +"
 bind canvas "Shift+R" route.next_mode
 bind canvas "Shift+W" "route.width next"
 bind canvas "Shift+V" "route.via_size next"
-bind canvas "2" route.via
 bind canvas "6" "route.via_type next"
 
 # Unmapped ticad defaults preserved without collision (UIG-136)
@@ -71,6 +70,7 @@ bind canvas "Ctrl+S" board.save
 bind canvas "Ctrl+0" "view.zoom 1:1"
 bind canvas "Alt+Left" view.back
 bind canvas "Alt+Right" view.forward
+bind canvas "V" route.via
 bind canvas "End" route.finish
 bind canvas "Alt+L, F" "layer.set F.Cu"
 bind canvas "Alt+L, B" "layer.set B.Cu"
