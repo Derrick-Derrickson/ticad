@@ -7,7 +7,6 @@ use ticad_render::View;
 
 use crate::app::{CanvasDrawState, ShellState};
 use crate::documents::{DocumentId, Documents};
-use crate::tokens::Tokens;
 
 /// Arrangement mode for board views inside the main window's canvas area.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -55,6 +54,7 @@ pub struct ViewArranger {
     last_detached_pos: HashMap<DocumentId, egui::Pos2>,
     tile_rects: HashMap<DocumentId, egui::Rect>,
     detached_canvas_ids: HashMap<DocumentId, egui::Id>,
+    last_attached_doc: Option<DocumentId>,
     pending_focus: Option<DocumentId>,
     pending_close_detached: Vec<DocumentId>,
 }
@@ -155,10 +155,20 @@ impl ViewArranger {
         let open_ids: Vec<DocumentId> = documents.slots().iter().map(|s| s.id).collect();
         self.detached.retain(|id, _| open_ids.contains(id));
         self.tile_rects.retain(|id, _| open_ids.contains(id));
-        self.detached_canvas_ids.retain(|id, _| open_ids.contains(id));
+        self.detached_canvas_ids
+            .retain(|id, _| open_ids.contains(id));
+        if let Some(id) = self.last_attached_doc
+            && !open_ids.contains(&id)
+        {
+            self.last_attached_doc = None;
+        }
         for (idx, slot) in documents.slots().iter().enumerate() {
             if let Some(dv) = self.detached.get_mut(&slot.id) {
-                dv.title = format!("{} — {}", documents.display_label(idx), crate::tr!("app-title", context: "Main window title"));
+                dv.title = format!(
+                    "{} — {}",
+                    documents.display_label(idx),
+                    crate::tr!("app-title", context: "Main window title")
+                );
             }
         }
     }
@@ -200,7 +210,8 @@ impl ViewArranger {
         let attached = self.attached_indices(documents);
         if attached.is_empty() {
             let rect = ui.available_rect_before_wrap();
-            ui.painter().rect_filled(rect, 0.0, active_state.ui_tokens.bg_view);
+            ui.painter()
+                .rect_filled(rect, 0.0, active_state.ui_tokens.bg_view);
             ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
                 ui.centered_and_justified(|ui| {
                     ui.vertical_centered(|ui| {
@@ -225,30 +236,46 @@ impl ViewArranger {
             return true;
         }
 
+        let active_attached = active_idx.is_some_and(|i| attached.contains(&i));
+        if active_attached {
+            self.last_attached_doc = active_idx.map(|i| documents.slots()[i].id);
+        }
+
         if self.arrangement == ViewArrangement::Tabs || attached.len() < 2 {
-            if attached.len() == 1 {
-                let doc_idx = attached[0];
-                if active_idx != Some(doc_idx) {
-                    let doc_id = documents.slots()[doc_idx].id;
-                    let tex = extra_textures.get(&doc_id).copied();
-                    let mut dummy_overlay = None;
-                    if let Some(slot_state) = documents.slots_mut()[doc_idx].state.as_mut() {
-                        let c = crate::canvas::canvas_ui(ui, slot_state, tex, &mut dummy_overlay);
-                        *active_canvas_rect = Some(c.rect);
-                        self.tile_rects.insert(doc_id, c.rect);
-                        if c.response.clicked() || c.response.has_focus() {
-                            out.focus_doc = Some(doc_id);
-                            out.focus_canvas_id = Some(c.response.id);
-                        }
-                        out.extra_draws.push(ExtraCanvasDraw {
-                            doc_id,
-                            want_canvas: c.want_px,
-                            view_for_draw: to_draw_state(&c),
-                            view_changed: c.view_changed,
-                        });
-                        return true;
-                    }
+            if active_attached {
+                return false;
+            }
+            let doc_idx = self
+                .last_attached_doc
+                .and_then(|id| {
+                    attached
+                        .iter()
+                        .copied()
+                        .find(|&i| documents.slots()[i].id == id)
+                })
+                .unwrap_or_else(|| *attached.last().expect("attached is non-empty"));
+            let doc_id = documents.slots()[doc_idx].id;
+            let tex = extra_textures.get(&doc_id).copied();
+            let mut dummy_overlay = None;
+            if let Some(slot_state) = documents.slots_mut()[doc_idx].state.as_mut() {
+                let c = crate::canvas::canvas_ui(ui, slot_state, tex, &mut dummy_overlay);
+                if c.response.clicked() {
+                    c.response.request_focus();
                 }
+                *active_canvas_rect = Some(c.rect);
+                *active_canvas_id = Some(c.response.id);
+                self.tile_rects.insert(doc_id, c.rect);
+                if c.response.clicked() || c.response.has_focus() {
+                    out.focus_doc = Some(doc_id);
+                    out.focus_canvas_id = Some(c.response.id);
+                }
+                out.extra_draws.push(ExtraCanvasDraw {
+                    doc_id,
+                    want_canvas: c.want_px,
+                    view_for_draw: to_draw_state(&c),
+                    view_changed: c.view_changed,
+                });
+                return true;
             }
             return false;
         }
@@ -520,12 +547,8 @@ impl ViewArranger {
                             prev_canvas_id,
                             false,
                         );
-                        let c = render_inner(
-                            ui,
-                            active_state,
-                            &mut new_canvas_id,
-                            &mut canvas_clicked,
-                        );
+                        let c =
+                            render_inner(ui, active_state, &mut new_canvas_id, &mut canvas_clicked);
                         *active_want_canvas = c.want_px;
                         *active_view_for_draw = to_draw_state(&c);
                         *active_view_changed = c.view_changed;
@@ -536,12 +559,8 @@ impl ViewArranger {
                             prev_canvas_id,
                             false,
                         );
-                        let c = render_inner(
-                            ui,
-                            slot_state,
-                            &mut new_canvas_id,
-                            &mut canvas_clicked,
-                        );
+                        let c =
+                            render_inner(ui, slot_state, &mut new_canvas_id, &mut canvas_clicked);
                         out.extra_draws.push(ExtraCanvasDraw {
                             doc_id,
                             want_canvas: c.want_px,
@@ -582,6 +601,3 @@ fn to_draw_state(c: &crate::canvas::CanvasFrameOutput) -> Option<CanvasDrawState
         (v, comp, c.appearance_rev)
     })
 }
-
-/// Apply `Tokens` to a `ViewArranger` helper if needed (no custom colors outside `tokens.rs`).
-pub(crate) fn _tokens_check(_tokens: &Tokens) {}

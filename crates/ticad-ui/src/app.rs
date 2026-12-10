@@ -2775,6 +2775,15 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
     ) -> egui_tiles::UiResponse {
         match pane {
             Pane::Canvas => {
+                if self.view_arranger.arrangement() == crate::view_arrange::ViewArrangement::Tabs
+                    && let Some(act) = self.documents.draw_tab_bar_filtered(
+                        ui,
+                        &self.state.ui_tokens,
+                        |id| !self.view_arranger.is_detached(id),
+                    )
+                {
+                    *self.tab_bar_action = Some(act);
+                }
                 let mut arranged_canvas_id = None;
                 if self.view_arranger.draw_tiled_or_detached_placeholder(
                     ui,
@@ -2794,9 +2803,6 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                     }
                     self.frame_regions.canvas_rect = *self.canvas_rect;
                     return egui_tiles::UiResponse::None;
-                }
-                if let Some(act) = self.documents.draw_tab_bar(ui, &self.state.ui_tokens) {
-                    *self.tab_bar_action = Some(act);
                 }
                 if self.documents.is_empty() {
                     let rect = ui.available_rect_before_wrap();
@@ -3511,6 +3517,10 @@ thread_local! {
         const { RefCell::new(BTreeMap::new()) };
     static HEADLESS_VIEWPORT_OUTER_RECTS: RefCell<HashMap<egui::ViewportId, egui::Rect>> =
         RefCell::new(HashMap::new());
+    static HEADLESS_VIEWPORT_EVENTS: RefCell<HashMap<egui::ViewportId, Vec<egui::Event>>> =
+        RefCell::new(HashMap::new());
+    static HEADLESS_VIEWPORT_CLOSE: RefCell<std::collections::HashSet<egui::ViewportId>> =
+        RefCell::new(std::collections::HashSet::new());
 }
 
 struct ViewportHostGuard;
@@ -3558,10 +3568,19 @@ fn render_immediate_viewport(ctx: &egui::Context, mut viewport: egui::ImmediateV
                 info.outer_rect = Some(rect);
             }
         });
+        let close_requested =
+            HEADLESS_VIEWPORT_CLOSE.with(|cell| cell.borrow_mut().remove(&viewport.ids.this));
+        if close_requested {
+            info.events.push(egui::ViewportEvent::Close);
+        }
+        let events = HEADLESS_VIEWPORT_EVENTS
+            .with(|cell| cell.borrow_mut().remove(&viewport.ids.this))
+            .unwrap_or_default();
         let raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
             viewport_id: viewport.ids.this,
             viewports: std::iter::once((viewport.ids.this, info)).collect(),
+            events,
             ..Default::default()
         };
         let mut out = ctx.run_ui(raw, |ui| (viewport.viewport_ui_cb)(ui));
@@ -4331,6 +4350,26 @@ impl HeadlessShell {
         });
     }
 
+    /// Queue egui input events for a headless child viewport on the next frame.
+    pub fn queue_child_viewport_inputs(
+        &mut self,
+        vp_id: egui::ViewportId,
+        events: Vec<egui::Event>,
+    ) {
+        HEADLESS_VIEWPORT_EVENTS.with(|cell| {
+            cell.borrow_mut().entry(vp_id).or_default().extend(events);
+        });
+        self.redraw.mark_input();
+    }
+
+    /// Request closing a headless child viewport on the next frame (`ViewportEvent::Close`).
+    pub fn request_child_viewport_close(&mut self, vp_id: egui::ViewportId) {
+        HEADLESS_VIEWPORT_CLOSE.with(|cell| {
+            cell.borrow_mut().insert(vp_id);
+        });
+        self.redraw.mark_change();
+    }
+
     fn draw_frame(&mut self, events: Vec<egui::Event>, time: Duration) {
         let mut all_events = std::mem::take(&mut self.pending_events);
         all_events.extend(events);
@@ -4390,6 +4429,8 @@ impl Drop for HeadlessShell {
             crate::recovery::clear_open_board(Some(state_dir.as_path()), p);
         }
         HEADLESS_VIEWPORT_OUTER_RECTS.with(|cell| cell.borrow_mut().clear());
+        HEADLESS_VIEWPORT_EVENTS.with(|cell| cell.borrow_mut().clear());
+        HEADLESS_VIEWPORT_CLOSE.with(|cell| cell.borrow_mut().clear());
     }
 }
 

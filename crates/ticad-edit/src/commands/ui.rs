@@ -257,8 +257,13 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     tile_spec.menu = Some("View/Windows".into());
     tile_spec.example = Some("window.tile horizontal".into());
     tile_spec.read_only = true;
-    let mut orient_param = ParamSpec::optional("orientation", ParamType::Text, Value::Text("horizontal".into()));
-    orient_param.doc = "Tiling orientation: horizontal (side by side) or vertical (stacked).".into();
+    let mut orient_param = ParamSpec::optional(
+        "orientation",
+        ParamType::Text,
+        Value::Text("horizontal".into()),
+    );
+    orient_param.doc =
+        "Tiling orientation: horizontal (side by side) or vertical (stacked).".into();
     tile_spec.params = vec![orient_param];
     r.register(
         tile_spec,

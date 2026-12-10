@@ -436,7 +436,18 @@ impl Documents {
 
     /// Draw the board tab bar above the canvas when more than one board is open (UIG-016).
     pub fn draw_tab_bar(&mut self, ui: &mut egui::Ui, tokens: &Tokens) -> Option<TabBarAction> {
-        if !self.tab_bar_visible() {
+        self.draw_tab_bar_filtered(ui, tokens, |_| true)
+    }
+
+    /// Draw the board tab bar for documents matching `include`, when more than one matches.
+    pub fn draw_tab_bar_filtered(
+        &mut self,
+        ui: &mut egui::Ui,
+        tokens: &Tokens,
+        include: impl Fn(DocumentId) -> bool,
+    ) -> Option<TabBarAction> {
+        let visible_count = self.slots.iter().filter(|s| include(s.id)).count();
+        if visible_count <= 1 {
             return None;
         }
         let mut action = None;
@@ -448,9 +459,12 @@ impl Documents {
             ui.set_min_height(bar_h);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                let mut tab_rects: Vec<egui::Rect> = Vec::with_capacity(self.slots.len());
+                let mut tab_rects: Vec<(usize, egui::Rect)> = Vec::with_capacity(visible_count);
                 for i in 0..self.slots.len() {
                     let id = self.slots[i].id;
+                    if !include(id) {
+                        continue;
+                    }
                     let is_active = self.active == Some(i);
                     let label = self.display_label(i);
                     let tab_text = if self.slots[i].unsaved {
@@ -527,7 +541,7 @@ impl Documents {
                                 }
                             });
                         });
-                    tab_rects.push(tab_resp.response.rect);
+                    tab_rects.push((i, tab_resp.response.rect));
                 }
 
                 if let Some(from) = self.dragging_tab {
@@ -535,7 +549,7 @@ impl Documents {
                     if !pointer_down {
                         self.dragging_tab = None;
                     } else if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
-                        for (idx, r) in tab_rects.iter().enumerate() {
+                        for &(idx, r) in &tab_rects {
                             if idx != from && r.contains(pos) {
                                 action = Some(TabBarAction::Reorder(from, idx));
                                 self.dragging_tab = Some(idx);
