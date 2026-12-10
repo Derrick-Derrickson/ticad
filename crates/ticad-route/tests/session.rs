@@ -229,7 +229,11 @@ fn req_rte_009_segments_are_multiples_of_45_degrees_by_default() {
 #[test]
 fn req_rte_022_undo_removes_last_segment_and_session_continues() {
     let snap = make_snapshot(two_net_board());
-    let mut r = Route::begin_on(snap, Start::Pad("U1.1"), None, None, RouteSettings::default()).unwrap();
+    let settings = RouteSettings {
+        optimiser_effort: ticad_route::OptimiserEffort::Off,
+        ..Default::default()
+    };
+    let mut r = Route::begin_on(snap, Start::Pad("U1.1"), None, None, settings).unwrap();
 
     let p1 = Point::new(0, 3 * MM);
     let p2 = Point::new(3 * MM, 3 * MM);

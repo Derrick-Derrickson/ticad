@@ -649,6 +649,19 @@ impl Route {
         self.trail.push(self.head);
     }
 
+    fn finish_accepted_step(&mut self, b: &Board, idx: &CopperIndex) {
+        self.on_fixed_point();
+        if self.settings.optimiser_effort != crate::OptimiserEffort::Off
+            && self.settings.conflict_mode != ConflictMode::Ignore
+        {
+            if let Some(eff) = self.effective_board_and_index(b) {
+                crate::live_optimise::optimise_pending(self, &eff.0, &eff.1);
+            } else {
+                crate::live_optimise::optimise_pending(self, b, idx);
+            }
+        }
+    }
+
     /// Plan waypoints from `self.head` to `to` according to [`RouteSettings::corner_style`]
     /// and [`Route::effective_posture`].
     pub fn plan_to(&self, to: Point) -> Vec<Point> {
@@ -1152,7 +1165,7 @@ impl Route {
                     self.steps.push((false, self.head, self.layer));
                     self.head = next_head;
                 }
-                self.on_fixed_point();
+                self.finish_accepted_step(b, idx);
                 Outcome::Accepted {
                     head: self.head,
                     reached_pad: self.pad_at(b, self.head),
@@ -1365,7 +1378,7 @@ impl Route {
                 return Outcome::Rejected { blocker, furthest };
             }
             self.refresh_sizes(b);
-            self.on_fixed_point();
+            self.finish_accepted_step(b, idx);
             return Outcome::Accepted { head: self.head, reached_pad: self.pad_at(b, self.head) };
         }
         let mark = self.pending_len();
@@ -1411,7 +1424,7 @@ impl Route {
             }
         }
         self.refresh_sizes(b);
-        self.on_fixed_point();
+        self.finish_accepted_step(b, idx);
         Outcome::Accepted { head: self.head, reached_pad: self.pad_at(b, self.head) }
     }
 
@@ -1513,7 +1526,7 @@ impl Route {
                     });
                     self.steps.push((false, self.head, self.layer));
                     self.head = pt;
-                    self.on_fixed_point();
+                    self.finish_accepted_step(b, idx);
                     Outcome::Accepted { head: pt, reached_pad: self.pad_at(b, pt) }
                 }
                 Err((blocker, furthest)) => {
@@ -1528,7 +1541,7 @@ impl Route {
                         });
                         self.steps.push((false, self.head, self.layer));
                         self.head = furthest;
-                        self.on_fixed_point();
+                        self.finish_accepted_step(b, idx);
                         Outcome::Accepted { head: furthest, reached_pad: self.pad_at(b, furthest) }
                     } else {
                         Outcome::Rejected { blocker, furthest }
@@ -1544,7 +1557,7 @@ impl Route {
                         self.steps.push((false, self.head, self.layer));
                         self.head = seg.b;
                     }
-                    self.on_fixed_point();
+                    self.finish_accepted_step(b, idx);
                     Outcome::Accepted { head: to, reached_pad: self.pad_at(b, to) }
                 }
                 Err((blocker, furthest)) => {
@@ -1570,7 +1583,7 @@ impl Route {
                             self.tracks.push(seg);
                             self.steps.push((false, self.head, self.layer));
                             self.head = to;
-                            self.on_fixed_point();
+                            self.finish_accepted_step(b, idx);
                             Outcome::Accepted { head: to, reached_pad: reached }
                         }
                         Err(why) => Outcome::Rejected {
@@ -1591,7 +1604,7 @@ impl Route {
             self.head = seg.b;
         }
         self.refresh_sizes(b);
-        self.on_fixed_point();
+        self.finish_accepted_step(b, idx);
         Outcome::Accepted { head: to, reached_pad: self.pad_at(b, to) }
     }
 
