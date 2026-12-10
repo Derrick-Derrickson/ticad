@@ -701,6 +701,74 @@ impl Keymap {
         count
     }
 
+    fn rebuild_effective(&mut self) {
+        self.effective = self.preset_bindings.clone();
+        for key in &self.overrides_unbind {
+            self.effective.remove(key);
+        }
+        for ((ctx, seq), cmd) in &self.overrides_bind {
+            let conflicting: Vec<KeySequence> = self
+                .effective
+                .keys()
+                .filter(|(c, existing_seq)| {
+                    *c == *ctx
+                        && (existing_seq.is_strict_prefix_of(seq) || seq.is_strict_prefix_of(existing_seq))
+                })
+                .map(|(_, s)| *s)
+                .collect();
+            for s in conflicting {
+                self.effective.remove(&(*ctx, s));
+            }
+            self.effective.insert((*ctx, *seq), cmd.clone());
+        }
+        self.generation = next_keymap_gen();
+    }
+
+    /// Reset all user overrides for `cmd` back to the active preset's bindings (UIG-137).
+    ///
+    /// Returns the number of user overrides (custom bindings or unbinds) cleared for `cmd`.
+    pub fn reset_command(&mut self, cmd: &str) -> usize {
+        let bind_keys: Vec<(Context, KeySequence)> = self
+            .overrides_bind
+            .iter()
+            .filter(|(_, v)| v.as_str() == cmd)
+            .map(|(k, _)| *k)
+            .collect();
+        let unbind_keys: Vec<(Context, KeySequence)> = self
+            .overrides_unbind
+            .iter()
+            .filter(|k| self.preset_bindings.get(k).map(String::as_str) == Some(cmd))
+            .copied()
+            .collect();
+        let cleared = bind_keys.len() + unbind_keys.len();
+        if cleared == 0 {
+            return 0;
+        }
+        for k in bind_keys {
+            self.overrides_bind.remove(&k);
+        }
+        for k in unbind_keys {
+            self.overrides_unbind.remove(&k);
+        }
+        self.rebuild_effective();
+        cleared
+    }
+
+    /// Reset all user overrides (bindings and unbinds) back to the active preset (UIG-137).
+    ///
+    /// Returns the number of user overrides cleared.
+    pub fn reset_all(&mut self) -> usize {
+        let cleared = self.overrides_bind.len() + self.overrides_unbind.len();
+        if cleared == 0 {
+            return 0;
+        }
+        self.overrides_bind.clear();
+        self.overrides_unbind.clear();
+        self.effective = self.preset_bindings.clone();
+        self.generation = next_keymap_gen();
+        cleared
+    }
+
     /// All sequences bound to `cmd` in `ctx`.
     pub fn bindings_for(&self, ctx: Context, cmd: &str) -> Vec<KeySequence> {
         self.effective
