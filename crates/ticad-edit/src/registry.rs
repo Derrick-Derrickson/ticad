@@ -491,7 +491,59 @@ impl Dispatch for Registry {
     fn dispatch(&self, engine: &mut Engine, id: &str, params: Params) -> Reply {
         self.invoke(engine, id, params)
     }
+    fn batch_guard(&self) -> Box<dyn FnOnce(bool) + Send> {
+        let saved_repeat = self.repeat.last();
+        let saved_macro_len = self.macro_rec.line_count();
+        let repeat = self.repeat.clone();
+        let macro_rec = self.macro_rec.clone();
+        Box::new(move |committed| {
+            if !committed {
+                repeat.restore(saved_repeat);
+                macro_rec.truncate(saved_macro_len);
+            }
+        })
+    }
     fn as_any(&self) -> &dyn std::any::Any {
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn batch_guard_rolls_back_repeat_and_macro_on_abort() {
+        let mut reg = Registry::new();
+        reg.register(CommandSpec::new("test.op", "Test op"), Box::new(|_, _| Reply::text("ok")))
+            .unwrap();
+        reg.register(
+            CommandSpec::new("test.other", "Test other"),
+            Box::new(|_, _| Reply::text("ok")),
+        )
+        .unwrap();
+
+        let mut engine = Engine::new();
+        // Record an initial repeatable command and a macro line before the batch.
+        assert!(!reg.invoke(&mut engine, "test.op", Params::new()).is_error);
+        reg.macro_rec().start().unwrap();
+        reg.macro_rec().record_line("test.op");
+
+        let guard = reg.batch_guard();
+        assert!(!reg.invoke(&mut engine, "test.other", Params::new()).is_error);
+        assert_eq!(reg.last_repeatable().unwrap().id, "test.other");
+        assert_eq!(reg.macro_rec().lines(), vec!["test.op", "test.other"]);
+
+        // Aborting restores both repeat-last and macro recording to pre-batch state.
+        guard(false);
+        assert_eq!(reg.last_repeatable().unwrap().id, "test.op");
+        assert_eq!(reg.macro_rec().lines(), vec!["test.op"]);
+
+        // Committing keeps the recorded entries.
+        let guard = reg.batch_guard();
+        assert!(!reg.invoke(&mut engine, "test.other", Params::new()).is_error);
+        guard(true);
+        assert_eq!(reg.last_repeatable().unwrap().id, "test.other");
+        assert_eq!(reg.macro_rec().lines(), vec!["test.op", "test.other"]);
     }
 }

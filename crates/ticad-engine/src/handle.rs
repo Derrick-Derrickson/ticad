@@ -34,11 +34,26 @@ pub struct Command {
     images: Option<bool>,
 }
 
+/// One command in an atomic batch executed inside a single commit scope.
+#[derive(Clone, Debug)]
+pub struct BatchCommand {
+    pub id: String,
+    pub params: Params,
+    /// Optional context label (e.g. cell coordinates/name) prepended when this command fails.
+    pub error_context: Option<String>,
+}
+
 /// A read-only question for the commit thread, answered with a boxed result.
 type Query = Box<dyn FnOnce(&Engine) -> Box<dyn Any + Send> + Send>;
 
 enum Msg {
     Run(Command),
+    /// Run a batch of commands inside one commit scope; abort on any error.
+    RunBatch {
+        title: String,
+        commands: Vec<BatchCommand>,
+        reply: Sender<Reply>,
+    },
     /// Read-only: the engine is borrowed, never mutated.
     Query(Query, Sender<Box<dyn Any + Send>>),
     /// Answered with None when no board is open.
@@ -152,6 +167,18 @@ impl EngineHandle {
     /// Like `invoke`, with route-step images off for this command (the tl language's setting).
     pub fn invoke_tl(&self, id: &str, params: Params) -> Receiver<Reply> {
         self.send_command(id, params, Some(false))
+    }
+
+    /// Run `commands` sequentially inside a single commit scope titled `title`.
+    /// If any command fails, the entire scope is rolled back and its error reply is returned.
+    pub fn invoke_batch(&self, title: impl Into<String>, commands: Vec<BatchCommand>) -> Receiver<Reply> {
+        let (reply, rx) = mpsc::channel();
+        let _ = self.tx.send(Msg::RunBatch {
+            title: title.into(),
+            commands,
+            reply,
+        });
+        rx
     }
 
     fn send_command(&self, id: &str, params: Params, images: Option<bool>) -> Receiver<Reply> {
@@ -438,6 +465,53 @@ fn run(mut engine: Engine, rx: Receiver<Msg>, published: Arc<Published>) {
                     Ok(r) => r,
                     Err(p) => Reply::error(format!("command failed: {}", panic_text(&*p))),
                 };
+                pump(&mut engine, &published, &mut subs);
+                let _ = reply.send(out);
+                if let Some(w) = &wake {
+                    w();
+                }
+            }
+            Msg::RunBatch {
+                title,
+                commands,
+                reply,
+            } => {
+                let mark = engine.s_mut().ok().map(|s| s.begin_scope());
+                let batch_finish = engine.dispatcher().map(|d| d.batch_guard());
+                let mut out = Reply::text(String::new());
+                let mut failed = false;
+                for cmd in commands {
+                    let r = match catch_unwind(AssertUnwindSafe(|| {
+                        engine.invoke(&cmd.id, cmd.params)
+                    })) {
+                        Ok(r) => r,
+                        Err(p) => Reply::error(format!(
+                            "command '{}' failed: {}",
+                            cmd.id,
+                            panic_text(&*p)
+                        )),
+                    };
+                    if r.is_error {
+                        let msg = match cmd.error_context {
+                            Some(ctx) if !ctx.is_empty() => format!("{ctx}: {}", r.text),
+                            _ => r.text,
+                        };
+                        out = Reply::error(msg);
+                        failed = true;
+                        break;
+                    }
+                    out = r;
+                }
+                if let (Some(mark), Ok(s)) = (mark, engine.s_mut()) {
+                    if failed {
+                        s.abort_scope(mark);
+                    } else {
+                        s.end_scope(&title);
+                    }
+                }
+                if let Some(finish) = batch_finish {
+                    finish(!failed);
+                }
                 pump(&mut engine, &published, &mut subs);
                 let _ = reply.send(out);
                 if let Some(w) = &wake {
