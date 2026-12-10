@@ -15,6 +15,7 @@ ticad-dsl = { path = "../ticad-dsl" }
 ticad-edit = { path = "../ticad-edit" }
 ticad-agent = { path = "../ticad-agent" }
 ticad-core = { path = "../ticad-core" }
+ticad-conn = { path = "../ticad-conn" }
 ticad-geom = { path = "../ticad-geom" }
 ticad-rules = { path = "../ticad-rules" }
 ticad-project = { path = "../ticad-project" }

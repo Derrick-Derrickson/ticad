@@ -12,7 +12,8 @@ pub use crate::select_slots::SelectionSlots;
 pub use crate::selection::{Selection, SelectionHandle};
 use crate::snap::{SnapContext, SnapKind, SnapResult, Snapper};
 use crate::tool::{
-    Input, Key, MouseButton, Overlay, Tool, ToolCommand, ToolOutcome, ToolStack, ToolStep,
+    Input, Key, MouseButton, MoveContext, Overlay, Tool, ToolCommand, ToolOutcome, ToolStack,
+    ToolStep,
 };
 pub use crate::units::UnitsHandle;
 pub use crate::view::ViewState;
@@ -311,6 +312,11 @@ impl EditorState {
     /// Whether the currently active tool reports an operation in progress.
     pub fn operation_in_progress(&self) -> bool {
         self.tools.operation_in_progress()
+    }
+
+    /// Live move context from the active tool, if a move or drag is in progress.
+    pub fn move_context(&self) -> Option<MoveContext> {
+        self.tools.move_context()
     }
 
     /// Reconcile editor state (including selection and memory slots) against a newly committed

@@ -170,6 +170,8 @@ view.pan_right
 view.pan_up
 view.ratsnest
 view.ratsnest_class
+view.ratsnest_layer_colours
+view.ratsnest_local
 view.ratsnest_net
 view.ratsnest_style
 view.ratsnest_toggle
