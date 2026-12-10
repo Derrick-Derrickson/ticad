@@ -254,7 +254,7 @@ fn missing_item(id: ItemId) -> ValueError {
     }
 }
 
-fn track_length(t: &Track) -> Nm {
+pub(crate) fn track_length(t: &Track) -> Nm {
     match t.geom {
         TrackGeom::Segment { a, b } => ((b.x - a.x) as f64).hypot((b.y - a.y) as f64).round() as Nm,
         TrackGeom::Arc { start, mid, end } => match ArcC::from_3pts(start.into(), mid.into(), end.into()) {
