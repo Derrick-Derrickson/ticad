@@ -1,6 +1,7 @@
 //! Design checks and fabrication outputs, over the engine's DRC and export methods.
 
 use crate::commands::reply;
+use crate::prefs::{PrefValue, Schema as PrefSchema, SettingDef};
 use crate::{CommandSpec, ParamSpec, ParamType, Registry};
 use ticad_core::repair::{repair, MissingLayer};
 use ticad_engine::command::Value;
@@ -8,7 +9,24 @@ use ticad_engine::{Engine, EngineError, Reply};
 use ticad_model::integrity::{check_integrity, Finding, Kind};
 use ticad_model::{LayerId, Point, Rect};
 
+/// Preference key controlling whether GUI DRC automatically refills out-of-date zones without prompting (REQ_RUL_102).
+pub const PREF_DRC_ALWAYS_REFILL: &str = "drc.always_refill_zones";
+
+/// Register DRC preferences into a preference [`PrefSchema`].
+pub fn register_drc_prefs(schema: &mut PrefSchema) {
+    if schema.get(PREF_DRC_ALWAYS_REFILL).is_none() {
+        let _ = schema.register(SettingDef::new(
+            PREF_DRC_ALWAYS_REFILL,
+            "Editor",
+            "Always refill zones before DRC",
+            "Automatically refill out-of-date copper zones before running DRC from the GUI without prompting.",
+            PrefValue::Bool(false),
+        ));
+    }
+}
+
 pub fn register(r: &mut Registry) -> Result<(), String> {
+    let _ = r.prefs().register_schema(register_drc_prefs);
     let mut s = CommandSpec::new("check.drc", "Run DRC");
     s.description = "Run DRC (clearance, shorts, edge clearance, sizes, hole-to-hole, unconnected), optionally on a `region` X0,Y0,X1,Y1 in mm, listing at most `limit` violations.".into();
     s.keywords = vec!["design rules".into(), "check".into()];
@@ -23,6 +41,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         ParamSpec::optional_keep("region", ParamType::NumList).doc("Optional region [x0, y0, x1, y1] in mm."),
         ParamSpec::optional("limit", ParamType::Int, Value::Int(30)).doc("Most violations listed (default 30)."),
         ParamSpec::optional("report", ParamType::Text, Value::Text("all".into())).doc("Report mode: `first` (first violation of a check per object) or `all` (default)."),
+        ParamSpec::optional("refill", ParamType::Bool, Value::Bool(false)).doc("Refill out-of-date zones before running DRC (default false)."),
     ];
     s.example = Some("drc".into());
     r.register(
@@ -42,6 +61,11 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 Some(m) => m,
                 None => return Reply::error("report: expected first or all"),
             };
+            if p.bool("refill").unwrap_or(false)
+                && let Err(err) = e.fill_stale_zones()
+            {
+                return Reply::error(err.0);
+            }
             // The report text is frozen; the stale-fill warning travels beside it (drc_reply).
             e.drc_reply_with(region, p.int("limit").unwrap_or(30).max(0) as usize, report)
         }),

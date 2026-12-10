@@ -126,6 +126,7 @@ pub struct ShellState {
     pub window_focused: bool,
     pub osd: crate::osd::OsdState,
     pub messages: crate::status::MessageBar,
+    pub drc_prefill: crate::drc_prefill::DrcPrefillDialog,
     synced_jobs: bool,
     status_events: Vec<crate::status::StatusBarEvent>,
     message_events: Vec<crate::status::MessageBarEvent>,
@@ -388,6 +389,7 @@ impl ShellState {
             frame_ms: 0.0,
             status,
             progress: crate::progress::ProgressTracker::new(),
+            drc_prefill: crate::drc_prefill::DrcPrefillDialog::new(),
             window_focused: true,
             osd: crate::osd::OsdState::default(),
             messages: crate::status::MessageBar::new(),
@@ -1100,10 +1102,26 @@ impl ShellState {
     fn send_command_inner(
         &mut self,
         id: &str,
-        params: Params,
+        mut params: Params,
         check_overwrite: bool,
         from_hotkey: bool,
     ) {
+        if id == "check.drc" && params.bool("refill").is_none() {
+            let stale_count = self
+                .snapshot
+                .as_deref()
+                .map_or(0, crate::notifications::stale_zone_count);
+            if stale_count > 0 {
+                if crate::drc_prefill::DrcPrefillDialog::always_refill_enabled(
+                    self.prefs_handle.as_ref(),
+                ) {
+                    params = params.with("refill", ticad_engine::command::Value::Bool(true));
+                } else {
+                    self.drc_prefill.open(stale_count, params, from_hotkey);
+                    return;
+                }
+            }
+        }
         if id == "board.open"
             && self.manage_documents
             && let Some(path) = params.str("path").filter(|s| !s.is_empty())
@@ -3072,6 +3090,7 @@ impl Core {
             {
                 shell.apply_close_dialog_action(act);
             }
+            crate::drc_prefill::draw(&mut shell.state, root.ctx());
             self.focus.paint_focus_ring(
                 root.ctx(),
                 &shell.state.ui_tokens,
