@@ -1,17 +1,20 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use ticad_core::Snapshot;
+use ticad_core::{Op, Snapshot};
 use ticad_edit::appearance::AppearanceHandle;
 use ticad_edit::commands::registry;
 use ticad_edit::prefs::PrefsHandle;
 use ticad_edit::tools::drag::{DragTool, DRAG_TOOL_ID};
 use ticad_edit::{
-    EditorState, Input, Key, Modifiers, MouseButton, OverlayPrimitive, SelectTool, Selection,
-    ToolOutcome,
+    DisplayUnits, EditorState, Input, Key, Modifiers, MouseButton, OverlayPrimitive, SelectTool,
+    Selection, ToolOutcome, UnitsHandle,
 };
 use ticad_engine::command::{Params, Value};
 use ticad_engine::{ConflictMode, Engine};
+use ticad_model::numeric::LengthUnit;
 use ticad_model::units::Point;
+use ticad_model::TrackGeom;
+use ticad_route::drag::{drag, DragItem, DragMode};
 use ticad_testkit::boards::{assert_drc_clean, BoardBuilder};
 use ticad_testkit::saved_bytes;
 
@@ -150,6 +153,31 @@ fn req_rte_078_canvas_drag_of_segment_previews_and_commits_with_shove() {
         .map(|t| t.endpoints().0.y)
         .collect();
     assert_ne!(n2_before_y, n2_after_y, "N2 should have been shoved");
+
+    // Verify N1 attached lead-in/lead-out and dragged segments keep 45/90-degree geometry.
+    let board = engine.board().unwrap();
+    let n1_segments: Vec<(Point, Point)> = board
+        .tracks
+        .iter()
+        .filter(|t| board.nets.get(t.net.0 as usize).map(String::as_str) == Some("N1"))
+        .filter_map(|t| match t.geom {
+            TrackGeom::Segment { a, b } => Some((a, b)),
+            TrackGeom::Arc { .. } => None,
+        })
+        .collect();
+    assert!(
+        n1_segments.len() >= 3,
+        "N1 should have lead-in, middle, and lead-out segments, got {}",
+        n1_segments.len()
+    );
+    for (a, b) in &n1_segments {
+        let dx = (b.x - a.x).abs();
+        let dy = (b.y - a.y).abs();
+        assert!(
+            dx == 0 || dy == 0 || (dx - dy).abs() <= 1,
+            "N1 segment ({a:?} -> {b:?}) is not at 45 or 90 degrees (dx={dx}, dy={dy})"
+        );
+    }
 
     assert_drc_clean(&mut engine);
 }
@@ -367,6 +395,18 @@ fn free_angle_modifier_option_and_no_alt_drag() {
 fn only_latest_cursor_position_job_survives() {
     let engine = build_shove_board();
     let snap = engine.snapshot().unwrap();
+    let seg_uuid = snap
+        .board
+        .tracks
+        .iter()
+        .find(|t| {
+            let (a, b) = t.endpoints();
+            a.y == Point::mm(12.0, 12.0).y && b.y == Point::mm(12.0, 12.0).y
+        })
+        .expect("middle segment")
+        .uuid
+        .clone();
+
     let mut state = new_editor_with_drag_tool();
 
     state.on_input(
@@ -398,5 +438,238 @@ fn only_latest_cursor_position_job_survives() {
         has_latest_offset,
         "only the latest cursor position (dy=2.25) should survive: {:?}",
         preview.primitives
+    );
+
+    // Verify the preview track geometry itself matches dy=2.25 (not a stale job's tracks).
+    let expected_ops = drag(
+        &snap,
+        &[DragItem::segment(&seg_uuid)],
+        Point::mm(0.0, 2.25),
+        DragMode::shove(),
+    )
+    .expect("direct drag at dy=2.25");
+    let mut expected_segs: Vec<(Point, Point)> = expected_ops
+        .iter()
+        .filter_map(|op| match op {
+            Op::AddTrack(t) => match t.geom {
+                TrackGeom::Segment { a, b } => Some((a, b)),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    expected_segs.sort_by_key(|(a, b)| (a.x, a.y, b.x, b.y));
+
+    let mut preview_segs: Vec<(Point, Point)> = preview
+        .primitives
+        .iter()
+        .filter_map(|p| match p {
+            OverlayPrimitive::Line { a, b, width_nm, .. } if *width_nm > 0 => Some((*a, *b)),
+            _ => None,
+        })
+        .collect();
+    preview_segs.sort_by_key(|(a, b)| (a.x, a.y, b.x, b.y));
+
+    assert!(
+        !expected_segs.is_empty(),
+        "expected non-empty track geometry for dy=2.25"
+    );
+    assert_eq!(
+        preview_segs, expected_segs,
+        "preview track geometry must match the latest dy=2.25 drag, not a stale job"
+    );
+}
+
+#[test]
+fn canvas_drag_of_via_previews_and_commits() {
+    let mut engine = BoardBuilder::new()
+        .layers(2)
+        .outline(0.0, 0.0, 40.0, 40.0)
+        .smd2("R1", 9.0, 10.0)
+        .smd2("R2", 21.0, 10.0)
+        .net("N1", &[("R1", "2"), ("R2", "1")])
+        .track("N1", "F.Cu", 10.0, 10.0, 15.0, 10.0, 0.25)
+        .via("N1", 15.0, 10.0, 0.6, 0.3)
+        .track("N1", "F.Cu", 15.0, 10.0, 20.0, 10.0, 0.25)
+        .build();
+    engine.set_dispatch(Arc::new(registry()));
+    let reg = registry();
+    let snap = engine.snapshot().unwrap();
+    let via_uuid = snap.board.vias[0].uuid.clone();
+
+    let mut state = new_editor_with_drag_tool();
+    let start = Point::mm(15.0, 10.0);
+    let end = Point::mm(15.0, 12.0);
+
+    state.on_input(
+        &Input::PointerDown {
+            point: start,
+            button: MouseButton::Left,
+            modifiers: Modifiers::NONE,
+        },
+        &snap,
+    );
+    assert!(state.operation_in_progress());
+
+    state.on_input(
+        &Input::PointerMove {
+            point: end,
+            modifiers: Modifiers::NONE,
+        },
+        &snap,
+    );
+    wait_for_preview_jobs(&mut state);
+
+    let preview = state.preview();
+    let has_error_marker = preview
+        .primitives
+        .iter()
+        .any(|p| matches!(p, OverlayPrimitive::Marker { .. }));
+    assert!(
+        !has_error_marker,
+        "via drag preview must not fail: {:?}",
+        preview.primitives
+    );
+    let has_moved_via = preview.primitives.iter().any(|p| {
+        matches!(p, OverlayPrimitive::Circle { center, .. } if *center == end)
+    });
+    assert!(
+        has_moved_via,
+        "via drag preview should show moved via circle at {end:?}: {:?}",
+        preview.primitives
+    );
+
+    let step_up = state.on_input(
+        &Input::PointerUp {
+            point: end,
+            button: MouseButton::Left,
+            modifiers: Modifiers::NONE,
+        },
+        &snap,
+    );
+    assert_eq!(step_up.commands.len(), 1);
+    let cmd = &step_up.commands[0];
+    assert_eq!(cmd.id, "route.drag");
+    assert_eq!(cmd.params.str("item"), Some(via_uuid.as_str()));
+
+    let reply = reg.invoke(&mut engine, &cmd.id, cmd.params.clone());
+    assert!(!reply.is_error, "route.drag via failed: {}", reply.text);
+
+    let board = engine.board().unwrap();
+    let moved_via = board
+        .vias
+        .iter()
+        .find(|v| v.uuid == via_uuid)
+        .expect("via still exists");
+    assert_eq!(moved_via.pos, end, "via should have moved to {end:?}");
+    assert_drc_clean(&mut engine);
+}
+
+#[test]
+fn preview_and_commit_use_same_conflict_mode_when_engine_differs() {
+    let mut engine = build_shove_board();
+    // Engine defaults to Reject, while DragTool defaults to Shove.
+    engine.route_settings.conflict_mode = ConflictMode::Reject;
+    let snap = engine.snapshot().unwrap();
+    let reg = registry();
+
+    let mut state = new_editor_with_drag_tool();
+    let start = Point::mm(15.0, 12.0);
+    let end = Point::mm(15.0, 14.0);
+
+    state.on_input(
+        &Input::PointerDown {
+            point: start,
+            button: MouseButton::Left,
+            modifiers: Modifiers::NONE,
+        },
+        &snap,
+    );
+    state.on_input(
+        &Input::PointerMove {
+            point: end,
+            modifiers: Modifiers::NONE,
+        },
+        &snap,
+    );
+    wait_for_preview_jobs(&mut state);
+    assert!(
+        !state
+            .preview()
+            .primitives
+            .iter()
+            .any(|p| matches!(p, OverlayPrimitive::Marker { .. })),
+        "shove preview should succeed"
+    );
+
+    let step_up = state.on_input(
+        &Input::PointerUp {
+            point: end,
+            button: MouseButton::Left,
+            modifiers: Modifiers::NONE,
+        },
+        &snap,
+    );
+    assert_eq!(step_up.commands.len(), 1);
+    let cmd = &step_up.commands[0];
+    assert_eq!(cmd.params.str("mode"), Some("shove"));
+
+    let reply = reg.invoke(&mut engine, &cmd.id, cmd.params.clone());
+    assert!(
+        !reply.is_error,
+        "commit must use preview's mode=shove instead of engine's Reject: {}",
+        reply.text
+    );
+    assert_drc_clean(&mut engine);
+}
+
+#[test]
+fn offset_readout_follows_units_handle() {
+    let engine = build_shove_board();
+    let snap = engine.snapshot().unwrap();
+    let units = UnitsHandle::default();
+    units.set(DisplayUnits::new(LengthUnit::Mil, 1));
+
+    let selection = Arc::new(Mutex::new(Selection::new()));
+    let appearance = AppearanceHandle::default();
+    let mut state = EditorState::with_default_tool(Box::new(SelectTool::new(
+        selection.clone(),
+        appearance.clone(),
+        PrefsHandle::default(),
+    )));
+    state.push_tool(
+        Box::new(DragTool::new(selection, appearance).with_units(units)),
+        &snap,
+    );
+
+    let start = Point::mm(15.0, 12.0);
+    let end = Point::mm(15.254, 11.492); // +10.0mil, -20.0mil
+    state.on_input(
+        &Input::PointerDown {
+            point: start,
+            button: MouseButton::Left,
+            modifiers: Modifiers::NONE,
+        },
+        &snap,
+    );
+    state.on_input(
+        &Input::PointerMove {
+            point: end,
+            modifiers: Modifiers::NONE,
+        },
+        &snap,
+    );
+    let preview = state.preview();
+    let readout = preview
+        .primitives
+        .iter()
+        .find_map(|p| match p {
+            OverlayPrimitive::Text { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .expect("offset readout text");
+    assert!(
+        readout.contains("+10.0mil") && readout.contains("-20.0mil"),
+        "expected offset readout in mil, got: {readout}"
     );
 }

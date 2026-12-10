@@ -9,6 +9,7 @@ use crate::tool::{
     Input, Key, Modifiers, MouseButton, Overlay, OverlayColor, OverlayPrimitive, Schema, Tool,
     ToolCommand, ToolStep,
 };
+use crate::units::{DisplayUnits, UnitsHandle};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::JoinHandle;
@@ -18,7 +19,7 @@ use ticad_engine::ConflictMode;
 use ticad_model::item::{Item, ItemKind};
 use ticad_model::units::{Nm, Point};
 use ticad_model::{Board, LayerId, NetId, Track, TrackGeom, Via};
-use ticad_route::drag::{drag, DragItem, DragMode};
+use ticad_route::drag::{drag_with_cancel, DragItem, DragMode};
 
 /// Stable tool identifier for the interactive drag tool.
 pub const DRAG_TOOL_ID: &str = "drag";
@@ -87,7 +88,6 @@ enum DragTarget {
     },
     Via {
         uuid: String,
-        pos: Point,
     },
 }
 
@@ -100,7 +100,7 @@ impl DragTarget {
                 layer: Some(*layer),
                 net: Some(*net),
             },
-            Self::Via { pos, .. } => DragItem::corner(*pos),
+            Self::Via { uuid, .. } => DragItem::via(uuid),
         }
     }
 
@@ -139,6 +139,7 @@ struct PendingDragJob {
 pub struct DragTool {
     selection: Arc<Mutex<Selection>>,
     appearance: AppearanceHandle,
+    units: UnitsHandle,
     pick_radius: Nm,
     corner_radius: Nm,
     free_angle_modifier: FreeAngleModifier,
@@ -165,6 +166,7 @@ impl DragTool {
         Self {
             selection,
             appearance,
+            units: UnitsHandle::default(),
             pick_radius: DEFAULT_PICK_RADIUS_NM,
             corner_radius: DEFAULT_CORNER_RADIUS_NM,
             free_angle_modifier: FreeAngleModifier::default(),
@@ -177,6 +179,11 @@ impl DragTool {
         }
     }
 
+    pub fn with_units(mut self, units: UnitsHandle) -> Self {
+        self.units = units;
+        self
+    }
+
     pub fn with_pick_radius(mut self, radius: Nm) -> Self {
         self.pick_radius = radius.max(0);
         self
@@ -185,6 +192,10 @@ impl DragTool {
     pub fn with_conflict_mode(mut self, mode: ConflictMode) -> Self {
         self.conflict_override = Some(mode);
         self
+    }
+
+    fn effective_conflict_mode(&self) -> ConflictMode {
+        self.conflict_override.unwrap_or(ConflictMode::Shove)
     }
 
     pub fn selection(&self) -> &Arc<Mutex<Selection>> {
@@ -232,7 +243,6 @@ impl DragTool {
                     {
                         return Some(DragTarget::Via {
                             uuid: via.uuid.clone(),
-                            pos: via.pos,
                         });
                     }
                 }
@@ -275,6 +285,7 @@ impl DragTool {
         let gen_id = self.job_generation.fetch_add(1, Ordering::AcqRel) + 1;
         self.pending_job = None;
 
+        let conflict = self.effective_conflict_mode();
         let Some(op) = &mut self.op else {
             return;
         };
@@ -287,7 +298,6 @@ impl DragTool {
         }
 
         let item = op.target.drag_item();
-        let conflict = self.conflict_override.unwrap_or(ConflictMode::Shove);
         let mode = DragMode::new(conflict, op.free_angle_held);
         let snap = Arc::new(snapshot.clone());
         let latest_gen = self.job_generation.clone();
@@ -295,17 +305,18 @@ impl DragTool {
         let (tx, rx) = mpsc::channel();
 
         let handle = std::thread::spawn(move || {
-            if latest_gen.load(Ordering::Acquire) != gen_id {
+            let is_cancelled = || latest_gen.load(Ordering::Acquire) != gen_id;
+            if is_cancelled() {
                 return;
             }
-            let (tracks, vias, error) = match drag(&snap, &[item], delta, mode) {
+            let (tracks, vias, error) = match drag_with_cancel(&snap, &[item], delta, mode, &is_cancelled) {
                 Ok(ops) => {
                     let (t, v) = extract_preview_geometry(&ops);
                     (t, v, None)
                 }
                 Err(err) => (Vec::new(), Vec::new(), Some(err)),
             };
-            if latest_gen.load(Ordering::Acquire) == gen_id {
+            if !is_cancelled() {
                 let _ = tx.send(DragPreviewResult {
                     gen_id,
                     tracks,
@@ -381,13 +392,11 @@ impl DragTool {
             return ToolStep::cont();
         }
 
-        let mut params = Params::new()
+        let params = Params::new()
             .text("item", &op.target.command_item())
             .text("delta", &format_point_mm(delta))
-            .with("free", Value::Bool(free_angle_held));
-        if let Some(mode) = self.conflict_override {
-            params = params.text("mode", mode.as_str());
-        }
+            .with("free", Value::Bool(free_angle_held))
+            .text("mode", self.effective_conflict_mode().as_str());
         ToolStep::emit(ToolCommand::new("route.drag", params))
     }
 
@@ -502,7 +511,7 @@ impl Tool for DragTool {
         if delta != Point::ZERO {
             ov.push(OverlayPrimitive::Text {
                 at: op.current,
-                text: format_offset_readout(delta),
+                text: format_offset_readout(delta, self.units.get()),
                 color: if op.preview_error.is_some() {
                     PREVIEW_ERROR_COLOR
                 } else {
@@ -655,10 +664,18 @@ fn format_point_mm(p: Point) -> String {
     format!("{},{}", format_nm_mm(p.x), format_nm_mm(p.y))
 }
 
-fn format_offset_readout(delta: Point) -> String {
+fn format_signed_length(nm: Nm, units: DisplayUnits) -> String {
+    if nm > 0 {
+        format!("+{}", units.format(nm))
+    } else {
+        units.format(nm)
+    }
+}
+
+fn format_offset_readout(delta: Point, units: DisplayUnits) -> String {
     format!(
-        "ΔX {:+.2}, ΔY {:+.2} mm",
-        delta.x as f64 / 1_000_000.0,
-        delta.y as f64 / 1_000_000.0
+        "ΔX {}, ΔY {}",
+        format_signed_length(delta.x, units),
+        format_signed_length(delta.y, units)
     )
 }
