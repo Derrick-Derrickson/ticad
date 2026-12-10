@@ -203,6 +203,7 @@ pub(crate) fn build_registry_with_macro(
     crate::emphasis::register(&mut reg).expect("emphasis command family");
     crate::ratsnest_view::register(&mut reg).expect("ratsnest view command family");
     crate::net_colours::register(&mut reg).expect("net colours command family");
+    crate::highlight::register(&mut reg).expect("highlight command family");
     crate::vis_presets::register(&mut reg).expect("visibility presets command family");
     ui::register(&mut reg).expect("ui command family");
     ui_customise::register(&mut reg).expect("ui customise command family");

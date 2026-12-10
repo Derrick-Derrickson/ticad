@@ -2,6 +2,7 @@
 //! Independent of egui/winit so agents and tests drive it directly.
 
 pub use crate::grid_region::RegionalGridList;
+pub use crate::highlight::HighlightHandle;
 pub use crate::macro_rec::MacroHandle;
 pub use crate::online_drc::OnlineDrcHandle;
 pub use crate::origin::{CoordDisplay, RelativeOriginHandle};
@@ -77,6 +78,7 @@ pub struct EditorState {
     macro_rec: MacroHandle,
     relative_origin: RelativeOriginHandle,
     ratsnest: RatsnestViewHandle,
+    highlight: HighlightHandle,
     select_filter: SelectFilterHandle,
     shared_selection: Option<SelectionHandle>,
     last_command: Option<ToolCommand>,
@@ -101,6 +103,7 @@ impl Default for EditorState {
             macro_rec: MacroHandle::default(),
             relative_origin: RelativeOriginHandle::default(),
             ratsnest: RatsnestViewHandle::default(),
+            highlight: HighlightHandle::default(),
             select_filter: SelectFilterHandle::default(),
             shared_selection: None,
             last_command: None,
@@ -416,6 +419,16 @@ impl EditorState {
     /// Shared handle for ratsnest display settings.
     pub fn ratsnest(&self) -> RatsnestViewHandle {
         self.ratsnest.clone()
+    }
+
+    /// Attach a shared [`HighlightHandle`] so `highlight.*` commands and the renderer share one state.
+    pub fn attach_highlight(&mut self, handle: HighlightHandle) {
+        self.highlight = handle;
+    }
+
+    /// Shared handle for net and item highlight state.
+    pub fn highlight(&self) -> HighlightHandle {
+        self.highlight.clone()
     }
 
     /// Attach a shared [`SelectFilterHandle`] so `select.filter*` commands, picking tools, and
