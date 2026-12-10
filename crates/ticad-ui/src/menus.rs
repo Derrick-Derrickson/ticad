@@ -1150,6 +1150,7 @@ fn icon_button(
     id: &str,
 ) -> egui::Response {
     let sz = IconSize::Toolbar.logical_px() as f32;
+    let hit = sz.max(24.0);
     let scale = ui.ctx().pixels_per_point();
     let tex = icons
         .loader()
@@ -1157,7 +1158,7 @@ fn icon_button(
         .and_then(|name| icons.texture(ui.ctx(), name, IconSize::Toolbar, scale, glyph_color));
 
     ui.add_enabled_ui(enabled, |ui| {
-        let (rect, resp) = ui.allocate_exact_size(egui::vec2(sz, sz), egui::Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(egui::vec2(hit, hit), egui::Sense::click());
         if ui.is_rect_visible(rect) {
             let visuals = ui.style().interact_selectable(&resp, selected);
             ui.painter().rect(
@@ -1167,8 +1168,9 @@ fn icon_button(
                 visuals.bg_stroke,
                 egui::StrokeKind::Inside,
             );
+            let icon_rect = egui::Rect::from_center_size(rect.center(), egui::vec2(sz, sz));
             if let Some(tex) = tex {
-                egui::Image::new((tex.id(), egui::vec2(sz, sz))).paint_at(ui, rect);
+                egui::Image::new((tex.id(), egui::vec2(sz, sz))).paint_at(ui, icon_rect);
             } else {
                 let initials = command_initials(title, id);
                 ui.painter().text(
