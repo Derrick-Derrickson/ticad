@@ -1,14 +1,19 @@
 //! Altium Designer ASCII `.PcbDoc` class and design-rule writer.
 
-use super::pour::polygon_export_name;
+use super::plane::plane_number;
+use super::pour::{is_static_copper_zone, polygon_export_name};
 use super::records::{
-    altium_stack_display_name, deterministic_altium_unique_id, layer_to_altium_name,
-    RecordBuilder,
+    altium_stack_display_name, board_layer_display_name, deterministic_altium_unique_id,
+    layer_to_altium_name, RecordBuilder,
 };
 use crate::export::ExportReport;
+use crate::import::altium::{
+    board_default_values, plane_zone_settings, ALTIUM_BOARD_DEFAULT_PREFIX, ALTIUM_BOARD_RULE_PREFIX,
+    ALTIUM_CLEARANCE_KEYS_PREFIX, ALTIUM_PLANE_SETTINGS,
+};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use ticad_model::board::ZoneConnection;
-use ticad_model::{Board, LayerId};
+use ticad_model::{Board, LayerId, Nm};
 use ticad_rules::model::{LayerSel, MinOptMax, Rule, RuleKind, RuleSet};
 use ticad_rules::scope::Expr;
 
@@ -105,25 +110,41 @@ fn start_rule_record(
     priority: usize,
     enabled: bool,
 ) -> RecordBuilder {
-    let mut rec = RecordBuilder::new("Rule");
+    // Altium ASCII files carry each rule twice: a `DXPRule` record with the real scope
+    // queries, and a `Rule` record with legacy Protel 99 scopes, which Altium itself writes
+    // disabled whenever a query cannot be expressed that way. Altium loads rules from
+    // `DXPRule`; a `Rule` record with `SCOPE1EXPRESSION` is not loaded at all.
+    let mut rec = RecordBuilder::new("DXPRule");
     rec.int("INDEXFORSAVE", idx);
     rec.bool("SELECTION", false);
     rec.kv("LAYER", "TOP");
     rec.bool("LOCKED", false);
     rec.bool("POLYGONOUTLINE", false);
     rec.bool("USERROUTED", true);
+    rec.int("UNIONINDEX", 0);
     rec.kv("RULEKIND", kind);
-    rec.kv("NETSCOPE", "DifferentNets");
+    // Clearance rules apply between different nets; Altium saves other kinds with AnyNet.
+    let net_scope = match kind {
+        "Clearance" | "BoardOutlineClearance" => "DifferentNets",
+        _ => "AnyNet",
+    };
+    rec.kv("NETSCOPE", net_scope);
     rec.kv("LAYERKIND", "SameLayer");
     rec.kv("SCOPE1EXPRESSION", scope1);
     rec.kv("SCOPE2EXPRESSION", scope2);
     rec.kv("NAME", name);
     rec.bool("ENABLED", enabled);
     rec.int("PRIORITY", priority);
+    rec.kv("COMMENT", "");
+    rec.kv(
+        "UNIQUEID",
+        &deterministic_altium_unique_id(&format!("rule:{kind}:{name}")),
+    );
+    rec.bool("DEFINEDBYLOGICALDOCUMENT", false);
     rec
 }
 
-fn append_layer_sel(scope: &str, sel: &LayerSel) -> Result<String, String> {
+fn append_layer_sel(board: &Board, scope: &str, sel: &LayerSel) -> Result<String, String> {
     let layer_clause = match sel {
         LayerSel::Any => return Ok(scope.to_owned()),
         LayerSel::Outer => "(OnTopLayer Or OnBottomLayer)".to_owned(),
@@ -133,6 +154,9 @@ fn append_layer_sel(scope: &str, sel: &LayerSel) -> Result<String, String> {
                 "OnTopLayer".to_owned()
             } else if *lid == LayerId::B_CU {
                 "OnBottomLayer".to_owned()
+            } else if lid.is_copper() {
+                // Inner copper is renumbered on export (Mid layers and planes apart).
+                format!("OnLayer({})", quote_query(&board_layer_display_name(board, *lid)))
             } else if let Some(lname) = layer_to_altium_name(*lid) {
                 format!("OnLayer({})", quote_query(&altium_stack_display_name(lname)))
             } else {
@@ -148,28 +172,28 @@ fn append_layer_sel(scope: &str, sel: &LayerSel) -> Result<String, String> {
 }
 
 /// Translate a ticad `Expr` (for `target` `'A'` or `'B'`) into Altium query syntax.
-fn expr_to_altium_query(expr: &Expr, target: char) -> Result<String, String> {
+fn expr_to_altium_query(board: &Board, expr: &Expr, target: char) -> Result<String, String> {
     match expr {
         Expr::Bool(true) => Ok("All".to_owned()),
         Expr::Bool(false) => Err("boolean false literal in rule scope".to_owned()),
         Expr::Not(inner) => {
-            let sub = expr_to_altium_query(inner, target)?;
+            let sub = expr_to_altium_query(board, inner, target)?;
             Ok(format!("(Not ({sub}))"))
         }
         Expr::Bin(lhs, op, rhs) => match op.as_str() {
             "&&" => {
-                let l = expr_to_altium_query(lhs, target)?;
-                let r = expr_to_altium_query(rhs, target)?;
+                let l = expr_to_altium_query(board, lhs, target)?;
+                let r = expr_to_altium_query(board, rhs, target)?;
                 Ok(format!("({l} And {r})"))
             }
             "||" => {
-                let l = expr_to_altium_query(lhs, target)?;
-                let r = expr_to_altium_query(rhs, target)?;
+                let l = expr_to_altium_query(board, lhs, target)?;
+                let r = expr_to_altium_query(board, rhs, target)?;
                 Ok(format!("({l} Or {r})"))
             }
-            "==" => eq_to_altium_query(lhs, rhs, target),
+            "==" => eq_to_altium_query(board, lhs, rhs, target),
             "!=" => {
-                let eq = eq_to_altium_query(lhs, rhs, target)?;
+                let eq = eq_to_altium_query(board, lhs, rhs, target)?;
                 Ok(format!("(Not ({eq}))"))
             }
             other => Err(format!("unsupported scope operator '{other}'")),
@@ -182,7 +206,7 @@ fn expr_to_altium_query(expr: &Expr, target: char) -> Result<String, String> {
     }
 }
 
-fn eq_to_altium_query(lhs: &Expr, rhs: &Expr, target: char) -> Result<String, String> {
+fn eq_to_altium_query(board: &Board, lhs: &Expr, rhs: &Expr, target: char) -> Result<String, String> {
     let (prop_t, prop, val) = match (lhs, rhs) {
         (Expr::Prop(t, p), Expr::Str(v)) | (Expr::Str(v), Expr::Prop(t, p)) => (*t, p.as_str(), v.as_str()),
         _ => return Err("unsupported equality operand in rule scope".to_owned()),
@@ -208,7 +232,11 @@ fn eq_to_altium_query(lhs: &Expr, rhs: &Expr, target: char) -> Result<String, St
             } else if val.eq_ignore_ascii_case("B.Cu") {
                 Ok("OnBottomLayer".to_owned())
             } else {
-                Ok(format!("OnLayer({})", quote_query(&altium_stack_display_name(val))))
+                let name = match LayerId::from_name(val) {
+                    Some(l) if l.is_copper() => board_layer_display_name(board, l),
+                    _ => altium_stack_display_name(val),
+                };
+                Ok(format!("OnLayer({})", quote_query(&name)))
             }
         }
         other => Err(format!("unsupported scope property '{other}'")),
@@ -229,7 +257,7 @@ fn expr_targets(expr: &Expr, out: &mut BTreeSet<char>) {
     }
 }
 
-fn translate_rule_scopes(rule: &Rule) -> Result<(String, String), String> {
+fn translate_rule_scopes(board: &Board, rule: &Rule) -> Result<(String, String), String> {
     let Some(cond) = &rule.condition else {
         return Ok(("All".to_owned(), "All".to_owned()));
     };
@@ -245,9 +273,21 @@ fn translate_rule_scopes(rule: &Rule) -> Result<(String, String), String> {
             && op1 == "&&"
             && op2 == "&&"
         {
-            let s1 = expr_to_altium_query(a1, 'A')?;
-            let s2 = expr_to_altium_query(b1, 'B')?;
+            let s1 = expr_to_altium_query(board, a1, 'A')?;
+            let s2 = expr_to_altium_query(board, b1, 'B')?;
             return Ok((s1, s2));
+        }
+        // One-sided scope `A1 || B1` from import: Scope1 is the query and Scope2 is All.
+        if let Expr::Bin(lhs, op, rhs) = cond
+            && op == "||"
+        {
+            let s1 = expr_to_altium_query(board, lhs, 'A');
+            let s2 = expr_to_altium_query(board, rhs, 'B');
+            if let (Ok(s1), Ok(s2)) = (s1, s2)
+                && s1 == s2
+            {
+                return Ok((s1, "All".to_owned()));
+            }
         }
         return Err("complex two-object Clearance scope cannot be split into Altium Scope1/Scope2".to_owned());
     }
@@ -255,7 +295,7 @@ fn translate_rule_scopes(rule: &Rule) -> Result<(String, String), String> {
     if targets.contains(&'B') {
         return Err("rule scope references secondary target 'B'".to_owned());
     }
-    let s1 = expr_to_altium_query(cond, 'A')?;
+    let s1 = expr_to_altium_query(board, cond, 'A')?;
     Ok((s1, "All".to_owned()))
 }
 
@@ -265,13 +305,23 @@ struct RuleAlloc {
     next_prio_by_kind: HashMap<String, usize>,
     verbatim_prios_by_kind: HashMap<String, BTreeSet<usize>>,
     board_wide_kinds: BTreeSet<String>,
+    /// Rule kinds the original Altium design defines among the verbatim rules.
+    verbatim_kinds: BTreeSet<String>,
+    /// Names of board-wide Altium rules folded into board settings on import, by kind.
+    board_rule_names: HashMap<String, String>,
+    /// The rules came from an Altium import.
+    from_altium: bool,
+    /// Per-object clearances of imported Clearance rules, by rule name
+    /// ([`ALTIUM_CLEARANCE_KEYS_PREFIX`]).
+    clearance_keys: HashMap<String, String>,
 }
 
 impl RuleAlloc {
-    fn new(verbatim_rules: &[(usize, &str)]) -> Self {
+    fn new(verbatim_rules: &[(usize, &str)], board_rule_names: HashMap<String, String>) -> Self {
         let mut used_names = BTreeSet::new();
         let mut verbatim_prios_by_kind: HashMap<String, BTreeSet<usize>> = HashMap::new();
         let mut board_wide_kinds = BTreeSet::new();
+        let mut verbatim_kinds = BTreeSet::new();
 
         for (_, raw) in verbatim_rules {
             let mut name: Option<&str> = None;
@@ -296,6 +346,7 @@ impl RuleAlloc {
                 used_names.insert(n.to_ascii_lowercase());
             }
             if let Some(k) = kind.filter(|s| !s.is_empty()) {
+                verbatim_kinds.insert(k.to_owned());
                 if let Some(p) = prio {
                     verbatim_prios_by_kind
                         .entry(k.to_owned())
@@ -314,6 +365,10 @@ impl RuleAlloc {
             next_prio_by_kind: HashMap::new(),
             verbatim_prios_by_kind,
             board_wide_kinds,
+            verbatim_kinds,
+            from_altium: !verbatim_rules.is_empty() || !board_rule_names.is_empty(),
+            board_rule_names,
+            clearance_keys: HashMap::new(),
         }
     }
 
@@ -371,7 +426,20 @@ impl RuleAlloc {
         start_rule_record(idx, kind, &name, scope1, scope2, prio, enabled)
     }
 
-    fn start_board_default(&mut self, kind: &str, default_name: &str) -> Option<RecordBuilder> {
+    /// `changed`: the board's settings behind this kind changed since the Altium import.
+    fn start_board_default(&mut self, kind: &str, default_name: &str, changed: bool) -> Option<RecordBuilder> {
+        // A board imported from Altium only gets the board-wide rules it came with: those
+        // folded into board settings are written back under their own names, and no default
+        // is added for a kind the source covered with its own board-wide or verbatim rules, or
+        // left alone and ticad did not change since.
+        let imported_name = self.board_rule_names.get(kind).cloned();
+        let default_name = imported_name.as_deref().unwrap_or(default_name);
+        if imported_name.is_none()
+            && (self.verbatim_kinds.contains(kind)
+                || (self.from_altium && (!changed || self.board_wide_kinds.contains(kind))))
+        {
+            return None;
+        }
         if self.is_name_used(default_name) {
             if self.board_wide_kinds.contains(kind) {
                 return None;
@@ -388,33 +456,141 @@ impl RuleAlloc {
     }
 }
 
+fn first_value(rule: &Rule) -> (LayerSel, MinOptMax) {
+    rule.values
+        .0
+        .first()
+        .cloned()
+        .unwrap_or((LayerSel::Any, MinOptMax::default()))
+}
+
+/// Altium `(SCOPE1EXPRESSION, SCOPE2EXPRESSION)` for a ticad rule, including its layer.
+fn rule_scopes(board: &Board, rule: &Rule) -> Result<(String, String), String> {
+    let (base_s1, s2) = translate_rule_scopes(board, rule)?;
+    let s1 = append_layer_sel(board, &base_s1, &first_value(rule).0)?;
+    Ok((s1, s2))
+}
+
+/// The importer splits one Altium RoutingVias rule into `<name>_diameter` and
+/// `<name>_hole`, and one PlaneConnect rule into `<name>`, `<name>_gap` and
+/// `<name>_width`. Return the Altium kind and original name for such parts.
+fn merged_rule_key(rule: &Rule) -> Option<(&'static str, &str)> {
+    let (kind, suffix) = match rule.kind {
+        RuleKind::ViaDiameter => ("RoutingVias", "_diameter"),
+        RuleKind::HoleSize => ("RoutingVias", "_hole"),
+        RuleKind::ZoneConnection => ("PlaneConnect", ""),
+        RuleKind::ThermalReliefGap => ("PlaneConnect", "_gap"),
+        RuleKind::ThermalSpokeWidth => ("PlaneConnect", "_width"),
+        _ => return None,
+    };
+    Some((kind, rule.name.strip_suffix(suffix).unwrap_or(&rule.name)))
+}
+
+/// Write one RoutingVias or PlaneConnect record for rules that share an original name,
+/// scope and enabled state, so an imported Altium rule goes back as a single rule.
+#[allow(clippy::too_many_arguments)]
+fn write_merged_rule(
+    board: &Board,
+    kind: &str,
+    name: &str,
+    parts: &[&Rule],
+    alloc: &mut RuleAlloc,
+    out: &mut Vec<u8>,
+    report: &mut ExportReport,
+) {
+    let first = parts[0];
+    let (s1, s2) = match rule_scopes(board, first) {
+        Ok(pair) => pair,
+        Err(reason) => {
+            for r in parts {
+                report.drop_object(format!("rule:{}", r.name), reason.clone());
+            }
+            return;
+        }
+    };
+    let mut rec = alloc.start_rule(kind, name, &s1, &s2, first.enabled);
+    if kind == "RoutingVias" {
+        rec.kv("VIASTYLE", "Through Hole");
+    }
+    for rule in parts {
+        let mom = first_value(rule).1;
+        match rule.kind {
+            RuleKind::ViaDiameter => {
+                let min_w = mom.min.or(mom.opt).unwrap_or(400_000);
+                let pref_w = mom.opt.or(mom.min).unwrap_or(min_w);
+                rec.mil("MINWIDTH", min_w);
+                rec.mil("WIDTH", pref_w);
+                rec.mil("MAXWIDTH", mom.max.unwrap_or(pref_w.max(2_540_000)));
+            }
+            RuleKind::HoleSize => {
+                let min_h = mom.min.or(mom.opt).unwrap_or(200_000);
+                let pref_h = mom.opt.or(mom.min).unwrap_or(min_h);
+                rec.mil("MINHOLEWIDTH", min_h);
+                rec.mil("HOLEWIDTH", pref_h);
+                rec.mil("MAXHOLEWIDTH", mom.max.unwrap_or(pref_h.max(1_270_000)));
+            }
+            RuleKind::ZoneConnection => {
+                let style = match rule.choices.first().map(String::as_str) {
+                    Some("solid") => "Direct",
+                    Some("none") => "NoConnect",
+                    _ => "Relief",
+                };
+                rec.kv("PLANECONNECTSTYLE", style);
+            }
+            RuleKind::ThermalReliefGap => {
+                if let Some(gap) = mom.opt.or(mom.min).or(mom.max) {
+                    rec.mil("RELIEFAIRGAP", gap);
+                }
+            }
+            RuleKind::ThermalSpokeWidth => {
+                if let Some(w) = mom.opt.or(mom.min).or(mom.max) {
+                    rec.mil("RELIEFCONDUCTORWIDTH", w);
+                }
+            }
+            _ => {}
+        }
+    }
+    if kind == "PlaneConnect" && !parts.iter().any(|r| r.kind == RuleKind::ZoneConnection) {
+        rec.kv("PLANECONNECTSTYLE", "Relief");
+    }
+    rec.finish(out);
+    report.exported_objects += 1;
+}
+
+/// Write a Clearance rule's `GAP`, and the per-object clearances the rule had in Altium while
+/// its gap is still the one imported.
+fn write_clearance_gap(rec: &mut RecordBuilder, alloc: &RuleAlloc, name: &str, gap: Nm, report: &mut ExportReport) {
+    rec.mil("GAP", gap);
+    let Some((then, keys)) = alloc.clearance_keys.get(name).and_then(|v| v.split_once('|')) else {
+        return;
+    };
+    if then.parse::<Nm>().ok() != Some(gap) {
+        report.approx_object(
+            format!("rule:{name}"),
+            "the rule's gap changed, so its Altium per-object clearances are left out",
+        );
+        return;
+    }
+    for (key, value) in keys.split('|').filter_map(|kv| kv.split_once('=')) {
+        rec.kv(key, value);
+    }
+}
+
 fn write_custom_rule(
+    board: &Board,
     rule: &Rule,
     alloc: &mut RuleAlloc,
     out: &mut Vec<u8>,
     report: &mut ExportReport,
 ) {
-    let (base_s1, s2) = match translate_rule_scopes(rule) {
+    let (s1, s2) = match rule_scopes(board, rule) {
         Ok(pair) => pair,
         Err(reason) => {
             report.drop_object(format!("rule:{}", rule.name), reason);
             return;
         }
     };
-
-    let first_val = rule
-        .values
-        .0
-        .first()
-        .cloned()
-        .unwrap_or((LayerSel::Any, MinOptMax::default()));
-    let s1 = match append_layer_sel(&base_s1, &first_val.0) {
-        Ok(s) => s,
-        Err(reason) => {
-            report.drop_object(format!("rule:{}", rule.name), reason);
-            return;
-        }
-    };
+    let first_val = first_value(rule);
     let mom = &first_val.1;
 
     match &rule.kind {
@@ -424,7 +600,7 @@ fn write_custom_rule(
                 return;
             };
             let mut rec = alloc.start_rule("Clearance", &rule.name, &s1, &s2, rule.enabled);
-            rec.mil("GAP", gap);
+            write_clearance_gap(&mut rec, alloc, &rule.name, gap, report);
             rec.finish(out);
             report.exported_objects += 1;
         }
@@ -447,63 +623,6 @@ fn write_custom_rule(
             rec.mil("MINLIMIT", min_w);
             rec.mil("PREFEREDWIDTH", pref_w);
             rec.mil("MAXLIMIT", max_w);
-            rec.finish(out);
-            report.exported_objects += 1;
-        }
-        RuleKind::ViaDiameter => {
-            let min_w = mom.min.or(mom.opt).unwrap_or(400_000);
-            let pref_w = mom.opt.or(mom.min).unwrap_or(min_w);
-            let max_w = mom.max.unwrap_or(pref_w.max(2_540_000));
-            let mut rec = alloc.start_rule("RoutingVias", &rule.name, &s1, &s2, rule.enabled);
-            rec.kv("VIASTYLE", "Through Hole");
-            rec.mil("MINWIDTH", min_w);
-            rec.mil("WIDTH", pref_w);
-            rec.mil("MAXWIDTH", max_w);
-            rec.finish(out);
-            report.exported_objects += 1;
-        }
-        RuleKind::HoleSize => {
-            let min_h = mom.min.or(mom.opt).unwrap_or(200_000);
-            let pref_h = mom.opt.or(mom.min).unwrap_or(min_h);
-            let max_h = mom.max.unwrap_or(pref_h.max(1_270_000));
-            let mut rec = alloc.start_rule("RoutingVias", &rule.name, &s1, &s2, rule.enabled);
-            rec.kv("VIASTYLE", "Through Hole");
-            rec.mil("MINHOLEWIDTH", min_h);
-            rec.mil("HOLEWIDTH", pref_h);
-            rec.mil("MAXHOLEWIDTH", max_h);
-            rec.finish(out);
-            report.exported_objects += 1;
-        }
-        RuleKind::ZoneConnection => {
-            let style = match rule.choices.first().map(String::as_str) {
-                Some("solid") => "Direct",
-                Some("none") => "NoConnect",
-                _ => "Relief",
-            };
-            let mut rec = alloc.start_rule("PlaneConnect", &rule.name, &s1, &s2, rule.enabled);
-            rec.kv("PLANECONNECTSTYLE", style);
-            rec.finish(out);
-            report.exported_objects += 1;
-        }
-        RuleKind::ThermalReliefGap => {
-            let Some(gap) = mom.opt.or(mom.min).or(mom.max) else {
-                report.drop_object(format!("rule:{}", rule.name), "ThermalReliefGap has no value");
-                return;
-            };
-            let mut rec = alloc.start_rule("PlaneConnect", &rule.name, &s1, &s2, rule.enabled);
-            rec.kv("PLANECONNECTSTYLE", "Relief");
-            rec.mil("RELIEFAIRGAP", gap);
-            rec.finish(out);
-            report.exported_objects += 1;
-        }
-        RuleKind::ThermalSpokeWidth => {
-            let Some(w) = mom.opt.or(mom.min).or(mom.max) else {
-                report.drop_object(format!("rule:{}", rule.name), "ThermalSpokeWidth has no value");
-                return;
-            };
-            let mut rec = alloc.start_rule("PlaneConnect", &rule.name, &s1, &s2, rule.enabled);
-            rec.kv("PLANECONNECTSTYLE", "Relief");
-            rec.mil("RELIEFCONDUCTORWIDTH", w);
             rec.finish(out);
             report.exported_objects += 1;
         }
@@ -584,14 +703,51 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
         .collect();
     verbatim_rules.sort_by_key(|(idx, _)| *idx);
 
-    let mut alloc = RuleAlloc::new(&verbatim_rules);
+    let board_rule_names: HashMap<String, String> = board
+        .vars
+        .user
+        .iter()
+        .filter_map(|(k, v)| Some((k.strip_prefix(ALTIUM_BOARD_RULE_PREFIX)?.to_owned(), v.clone())))
+        .collect();
+    let mut alloc = RuleAlloc::new(&verbatim_rules, board_rule_names);
+    alloc.clearance_keys = board
+        .vars
+        .user
+        .iter()
+        .filter_map(|(k, v)| Some((k.strip_prefix(ALTIUM_CLEARANCE_KEYS_PREFIX)?.to_owned(), v.clone())))
+        .collect();
+    alloc.from_altium |= board.vars.user.keys().any(|k| k.starts_with(ALTIUM_BOARD_DEFAULT_PREFIX));
 
     // 1. Custom rules (higher priority in Altium: processed first -> lowest PRIORITY numbers).
     if !board.custom_rules.trim().is_empty() {
         let ruleset = RuleSet::parse(&board.custom_rules);
         // ticad custom_rules are later-wins; Altium PRIORITY=1 is highest priority, so iterate in reverse.
-        for rule in ruleset.0.iter().rev() {
-            write_custom_rule(rule, &mut alloc, out, report);
+        let rules: Vec<&Rule> = ruleset.0.iter().rev().collect();
+        let mut done = vec![false; rules.len()];
+        for i in 0..rules.len() {
+            if done[i] {
+                continue;
+            }
+            done[i] = true;
+            let Some((kind, name)) = merged_rule_key(rules[i]) else {
+                write_custom_rule(board, rules[i], &mut alloc, out, report);
+                continue;
+            };
+            let mut parts = vec![rules[i]];
+            for j in i + 1..rules.len() {
+                let other = rules[j];
+                if !done[j]
+                    && merged_rule_key(other) == Some((kind, name))
+                    && other.condition == rules[i].condition
+                    && other.enabled == rules[i].enabled
+                    && first_value(other).0 == first_value(rules[i]).0
+                    && !parts.iter().any(|p| p.kind == other.kind)
+                {
+                    done[j] = true;
+                    parts.push(other);
+                }
+            }
+            write_merged_rule(board, kind, name, &parts, &mut alloc, out, report);
         }
     }
 
@@ -647,14 +803,28 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
     }
 
     // 3. Per-zone clearance and thermal relief / polygon connect rules for all copper zones.
+    // Only zones written as Polygons get rules, and only where they differ from the board.
+    let zd = &board.zone_defaults;
     for (zone_idx, zone) in board.zones.iter().enumerate() {
-        if zone.keepout.is_some() {
+        if zone.keepout.is_some() || is_static_copper_zone(board, zone) {
+            continue;
+        }
+        // Split planes follow the board's PlaneClearance and PlaneConnect rules, which Altium
+        // does not scope to single planes.
+        if zone.layers.iter().filter(|l| l.is_copper()).all(|l| plane_number(board, l).is_some()) {
+            if board.vars.user.get(ALTIUM_PLANE_SETTINGS) != Some(&plane_zone_settings(zone)) {
+                report.approx_object(
+                    format!("zone:{}", zone.uuid),
+                    "split plane's own clearance and pad connection settings are not written: \
+                     Altium planes follow the board's PlaneClearance and PlaneConnect rules",
+                );
+            }
             continue;
         }
         let poly_name = polygon_export_name(zone, zone_idx);
         let scope = format!("InNamedPolygon({})", quote_query(&poly_name));
 
-        if zone.clearance > 0 {
+        if zone.clearance > 0 && zone.clearance != board.rules.clearance {
             let mut rec = alloc.start_rule(
                 "Clearance",
                 &format!("Clearance_Polygon_{poly_name}"),
@@ -667,6 +837,12 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
             report.exported_objects += 1;
         }
 
+        if zone.pad_connection == zd.pad_connection
+            && zone.thermal_gap == zd.thermal_gap
+            && zone.thermal_bridge_width == zd.thermal_bridge_width
+        {
+            continue;
+        }
         let style = match zone.pad_connection {
             ZoneConnection::Full => "Direct",
             ZoneConnection::None => "NoConnect",
@@ -687,7 +863,7 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
             true,
         );
         rec.kv("CONNECTSTYLE", style);
-        rec.mil("RELIEFAIRGAP", zone.thermal_gap.max(25_400));
+        rec.mil("AIRGAPWIDTH", zone.thermal_gap.max(25_400));
         rec.mil("RELIEFCONDUCTORWIDTH", zone.thermal_bridge_width.max(25_400));
         rec.int("RELIEFENTRIES", board.rules.min_resolved_spokes.max(2));
         rec.finish(out);
@@ -696,19 +872,32 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
 
     // 4. Board-level default rules.
     let br = &board.rules;
-    if let Some(mut rec) = alloc.start_board_default("Clearance", "Clearance") {
-        rec.mil("GAP", br.clearance);
+    // Which settings changed since the Altium import: compared with the values recorded on
+    // import, else (a board imported before they were recorded) with ticad's stock defaults.
+    let stock = board_default_values(&Board::new());
+    let changed: HashMap<&str, bool> = board_default_values(board)
+        .into_iter()
+        .zip(stock)
+        .map(|((kind, now), (_, stock))| {
+            let then = board.vars.user.get(&format!("{ALTIUM_BOARD_DEFAULT_PREFIX}{kind}"));
+            (kind, then.map_or(now != stock, |then| *then != now))
+        })
+        .collect();
+    let changed = |kind: &str| changed.get(kind).copied().unwrap_or(true);
+    if let Some(mut rec) = alloc.start_board_default("Clearance", "Clearance", changed("Clearance")) {
+        let name = alloc.board_rule_names.get("Clearance").cloned().unwrap_or_else(|| "Clearance".to_owned());
+        write_clearance_gap(&mut rec, &alloc, &name, br.clearance, report);
         rec.finish(out);
         report.exported_objects += 1;
     }
-    if let Some(mut rec) = alloc.start_board_default("Width", "Width") {
+    if let Some(mut rec) = alloc.start_board_default("Width", "Width", changed("Width")) {
         rec.mil("MINLIMIT", br.min_track_width);
         rec.mil("PREFEREDWIDTH", br.track_width);
         rec.mil("MAXLIMIT", br.track_width.max(25_400_000));
         rec.finish(out);
         report.exported_objects += 1;
     }
-    if let Some(mut rec) = alloc.start_board_default("RoutingVias", "RoutingVias") {
+    if let Some(mut rec) = alloc.start_board_default("RoutingVias", "RoutingVias", changed("RoutingVias")) {
         rec.kv("VIASTYLE", "Through Hole");
         rec.mil("MINHOLEWIDTH", br.min_through_hole);
         rec.mil("HOLEWIDTH", br.via_drill);
@@ -719,7 +908,7 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
         rec.finish(out);
         report.exported_objects += 1;
     }
-    if let Some(mut rec) = alloc.start_board_default("PolygonConnect", "PolygonConnect") {
+    if let Some(mut rec) = alloc.start_board_default("PolygonConnect", "PolygonConnect", changed("PolygonConnect")) {
         let default_style = match board.zone_defaults.pad_connection {
             ZoneConnection::Full => "Direct",
             ZoneConnection::None => "NoConnect",
@@ -733,7 +922,7 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
             }
         };
         rec.kv("CONNECTSTYLE", default_style);
-        rec.mil("RELIEFAIRGAP", board.zone_defaults.thermal_gap.max(25_400));
+        rec.mil("AIRGAPWIDTH", board.zone_defaults.thermal_gap.max(25_400));
         rec.mil(
             "RELIEFCONDUCTORWIDTH",
             board.zone_defaults.thermal_bridge_width.max(25_400),
@@ -742,7 +931,7 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
         rec.finish(out);
         report.exported_objects += 1;
     }
-    if let Some(mut rec) = alloc.start_board_default("PlaneConnect", "PlaneConnect") {
+    if let Some(mut rec) = alloc.start_board_default("PlaneConnect", "PlaneConnect", changed("PlaneConnect")) {
         rec.kv("PLANECONNECTSTYLE", "Relief");
         rec.mil("RELIEFAIRGAP", board.zone_defaults.thermal_gap);
         rec.mil("RELIEFCONDUCTORWIDTH", board.zone_defaults.thermal_bridge_width);
@@ -750,19 +939,44 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
         rec.finish(out);
         report.exported_objects += 1;
     }
-    if let Some(mut rec) = alloc.start_board_default("SolderMaskExpansion", "SolderMaskExpansion") {
+    if let Some(mut rec) = alloc.start_board_default("SolderMaskExpansion", "SolderMaskExpansion", changed("SolderMaskExpansion")) {
         rec.mil("EXPANSION", br.pad_to_mask);
         rec.finish(out);
         report.exported_objects += 1;
     }
-    if let Some(mut rec) = alloc.start_board_default("PasteMaskExpansion", "PasteMaskExpansion") {
+    if let Some(mut rec) = alloc.start_board_default("PasteMaskExpansion", "PasteMaskExpansion", changed("PasteMaskExpansion")) {
         rec.mil("EXPANSION", br.pad_to_paste);
+        rec.finish(out);
+        report.exported_objects += 1;
+    }
+    if br.min_mask_web > 0
+        && let Some(mut rec) =
+            alloc.start_board_default("MinimumSolderMaskSliver", "MinimumSolderMaskSliver", changed("MinimumSolderMaskSliver"))
+    {
+        rec.mil("MINSOLDERMASKWIDTH", br.min_mask_web);
+        rec.finish(out);
+        report.exported_objects += 1;
+    }
+    if br.min_copper_edge_clearance > 0
+        && let Some(mut rec) =
+            alloc.start_board_default("BoardOutlineClearance", "BoardOutlineClearance", changed("BoardOutlineClearance"))
+    {
+        rec.mil("GAP", br.min_copper_edge_clearance);
+        rec.mil("GENERICCLEARANCE", br.min_copper_edge_clearance);
+        rec.finish(out);
+        report.exported_objects += 1;
+    }
+    if br.min_silk_clearance > 0
+        && let Some(mut rec) =
+            alloc.start_board_default("SilkToSilkClearance", "SilkToSilkClearance", changed("SilkToSilkClearance"))
+    {
+        rec.mil("GAP", br.min_silk_clearance);
         rec.finish(out);
         report.exported_objects += 1;
     }
     if br.min_hole_to_hole > 0
         && let Some(mut rec) =
-            alloc.start_board_default("HoleToHoleClearance", "HoleToHoleClearance")
+            alloc.start_board_default("HoleToHoleClearance", "HoleToHoleClearance", changed("HoleToHoleClearance"))
     {
         rec.mil("GAP", br.min_hole_to_hole);
         rec.finish(out);
@@ -770,13 +984,21 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
     }
 
     // 5. Verbatim untranslated rules preserved from Altium import (REQ_LIB_191).
+    // They are stored as Altium's binary Rules6 property list, whose scopes are DXP query
+    // expressions, so they are written as `DXPRule` records like the native ones.
     for (_, raw) in verbatim_rules {
+        let idx = alloc.next_idx();
         let trimmed = raw.trim_end_matches(['\r', '\n']);
-        if !trimmed.contains("RECORD=") {
-            out.extend_from_slice(b"|RECORD=Rule");
+        let mut line = format!("|RECORD=DXPRule|INDEXFORSAVE={idx}");
+        for part in trimmed.split('|') {
+            if part.is_empty() || part.starts_with("RECORD=") || part.starts_with("INDEXFORSAVE=") {
+                continue;
+            }
+            line.push('|');
+            line.push_str(part);
         }
-        out.extend_from_slice(trimmed.as_bytes());
-        out.push(b'\r');
+        line.push_str("\r\n");
+        out.extend_from_slice(line.as_bytes());
         report.exported_objects += 1;
     }
 }
@@ -789,13 +1011,13 @@ mod tests {
     fn scope_translator_formats_valid_altium_queries() {
         let e = Expr::parse("A.NetName == 'GND' && A.Type == 'Via'").unwrap();
         assert_eq!(
-            expr_to_altium_query(&e, 'A').unwrap(),
+            expr_to_altium_query(&Board::new(), &e, 'A').unwrap(),
             "(InNet('GND') And IsVia)"
         );
 
         let e2 = Expr::parse("!(A.NetClass == 'Power')").unwrap();
         assert_eq!(
-            expr_to_altium_query(&e2, 'A').unwrap(),
+            expr_to_altium_query(&Board::new(), &e2, 'A').unwrap(),
             "(Not (InNetClass('Power')))"
         );
     }

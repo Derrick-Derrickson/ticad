@@ -255,118 +255,23 @@ const COMPONENT_EXCLUDED_KEYS: &[&str] = &[
     "UNIQUEID",
 ];
 
-/// Returns true if `key` (already uppercased) is a Rules6 property that Altium
-/// adds, drops, or rewrites when converting binary rules to ASCII format.
+/// Returns true if `key` (already uppercased) is a Rules6 property that differs between a
+/// binary rule and the DXPRule record Altium writes for it in ASCII. The ASCII reader takes
+/// rules from the DXPRule records, which carry the same scope queries and values as the
+/// binary; only save bookkeeping and a few keys Altium 20 adds or drops on save differ.
 fn is_rule_excluded_key(key: &str) -> bool {
-    const EXACT: &[&str] = &[
-        "AIRGAPWIDTH",
-        "ALLOWSIDEBOTTOM",
-        "ALLOWSIDETOP",
-        "ALLOWSTACKEDMICROVIAS",
-        "AMPLITUDE",
-        "BGADIR",
-        "BGAVIAMODE",
-        "CHECKDIFFPAIRVSDIFFPAIR",
-        "CHECKNETSINDIFFPAIR",
-        "CHECKOTHERS",
-        "CHECKXSIGNALS",
-        "CLEARANCETOEXPOSEDCOPPER",
-        "COMMENT",
-        "COMMENTLENGTH",
-        "DEFINEDBYLOGICALDOCUMENT",
-        "ENABLED",
-        "FANOUTDIRECTION",
-        "FANOUTSTYLE",
-        "FAVIMP",
-        "FORMATCOPY",
-        "GAP",
-        "GENERICCLEARANCE",
-        "GRIDTOLERANCE",
-        "IGNOREPADTOPADCLEARANCEINFOOTPRINT",
-        "INDEXFORSAVE",
-        "ISTENTINGTOP",
-        "KEEPOUT",
-        "LAYER",
-        "LOCKCOMPONENTS",
-        "MAXHEIGHT",
-        "MAXHOLESIZE",
-        "MAXIMP",
-        "MAXLIMIT",
-        "MAXSIZE",
-        "MAXUNCOUPLEDLENGTH",
-        "MINHEIGHT",
-        "MINHOLESIZE",
-        "MINIMP",
-        "MINLIMIT",
-        "MINSILKSCREENTOMASKGAP",
-        "MINSIZE",
-        "MINSOLDERMASKWIDTH",
-        "MOSTFREQGAP",
-        "NETANTENNAETOLERANCE",
-        "OBJECTCLEARANCES",
-        "PREFEREDHOLESIZE",
-        "PREFEREDSIZE",
-        "PREFHEIGHT",
-        "PRIORITY",
-        "RECORD",
-        "ROUTINGPRIORITY",
-        "SCOPE1COUNT",
-        "SCOPE1EXPRESSION",
-        "SCOPE2COUNT",
-        "SCOPE2EXPRESSION",
-        "SHOWDISTANCES",
-        "SILKTOSILKCLEARANCE",
-        "STYLE",
-        "TESTPOINTGRID",
-        "TESTPOINTUNDERCOMPONENT",
-        "UNIONINDEX",
-        "UNIQUEID",
-        "USEGRID",
-        "VERTICALGAP",
-        "VIAGRID",
-    ];
-    if EXACT.contains(&key) {
-        return true;
-    }
-    // Binary rules store `SCOPE1EXPRESSION` / `SCOPE2EXPRESSION`; ASCII splits them into `SCOPE{1,2}_*`.
-    if key.starts_with("SCOPE1_") || key.starts_with("SCOPE2_") {
-        return true;
-    }
-    // Binary rules store `*_V5` and `*LAYER*_MINWIDTH/MAXWIDTH/PREFWIDTH/MINGAP/MAXGAP/PREFGAP`;
-    // ASCII stores bare layer names.
-    if key.ends_with("_V5")
-        || key.ends_with("_MINWIDTH")
-        || key.ends_with("_MAXWIDTH")
-        || key.ends_with("_PREFWIDTH")
-        || key.ends_with("_MINGAP")
-        || key.ends_with("_MAXGAP")
-        || key.ends_with("_PREFGAP")
-        || matches!(key, "TOP LAYER" | "BOTTOM LAYER")
-        || key.starts_with("MID LAYER ")
-    {
-        return true;
-    }
-    // Binary rules store `VIATEMPLATEGUID#*` / `VIATEMPLATENAME#*`.
-    if key.starts_with("VIATEMPLATEGUID#") || key.starts_with("VIATEMPLATENAME#") {
-        return true;
-    }
-    // Binary RoomDefinition rules store polygon vertices (`VX0`, `VY0`, `CX0`, `CY0`, `R0`, `SA0`, `EA0`, `KIND0`, ...);
-    // ASCII stores bounding box (`REGION_X1`, `REGION_X2`, `REGION_Y1`, `REGION_Y2`).
-    if matches!(
+    matches!(
         key,
-        "REGION_X1" | "REGION_X2" | "REGION_Y1" | "REGION_Y2"
-    ) {
-        return true;
-    }
-    for prefix in ["CX", "CY", "EA", "KIND", "R", "SA", "VX", "VY"] {
-        if let Some(rest) = key.strip_prefix(prefix)
-            && !rest.is_empty()
-            && rest.bytes().all(|b| b.is_ascii_digit())
-        {
-            return true;
-        }
-    }
-    false
+        // Save bookkeeping.
+        "RECORD" | "INDEXFORSAVE"
+        // Binary stores LAYER=UNKNOWN for rules; the DXPRule says TOP.
+        | "LAYER"
+        // Binary-only flags that the ASCII save drops.
+        | "KEEPOUT" | "ISTENTINGTOP"
+        // Keys newer Altium versions add when saving older designs.
+        | "USEDELAYUNITS" | "GENERICCLEARANCE" | "IGNOREPADTOPADCLEARANCEINFOOTPRINT"
+        | "OBJECTCLEARANCES"
+    )
 }
 
 fn assert_record_props_equal(
@@ -564,6 +469,8 @@ fn altium_binary_and_ascii_forms_decode_alike() {
                 a.rotation_deg
             );
             assert_eq!(b.is_mirrored, a.is_mirrored, "{board} text[{i}] is_mirrored");
+            assert_eq!(b.is_comment, a.is_comment, "{board} text[{i}] is_comment");
+            assert_eq!(b.is_designator, a.is_designator, "{board} text[{i}] is_designator");
         }
 
         // Regions (normalised: openrex binary has no BoardRegions stream so Altium adds 1 on save).
@@ -591,6 +498,31 @@ fn altium_binary_and_ascii_forms_decode_alike() {
                 assert_eq!(bin_r.kind, asc_r.kind, "{board} region[{i}] kind");
                 if !asc_r.outline.is_empty() {
                     assert_eq!(bin_r.outline, asc_r.outline, "{board} region[{i}] outline");
+                }
+                // Arc edges come from the shape-based copy of the same region.
+                if asc_r.arcs.iter().any(Option::is_some) {
+                    let shaped = bin_doc
+                        .shape_based_regions
+                        .iter()
+                        .find(|r| r.outline == asc_r.outline && r.common == asc_r.common)
+                        .unwrap_or_else(|| panic!("{board} region[{i}] has no shape-based copy"));
+                    assert_eq!(shaped.arcs.len(), asc_r.arcs.len(), "{board} region[{i}] arcs");
+                    for (j, (b, a)) in shaped.arcs.iter().zip(&asc_r.arcs).enumerate() {
+                        let (Some(b), Some(a)) = (b, a) else {
+                            assert_eq!(b.is_some(), a.is_some(), "{board} region[{i}] arc[{j}] kind");
+                            continue;
+                        };
+                        assert_eq!(
+                            (b.cx_nm, b.cy_nm, b.radius_nm),
+                            (a.cx_nm, a.cy_nm, a.radius_nm),
+                            "{board} region[{i}] arc[{j}] centre/radius"
+                        );
+                        assert!(
+                            angles_match_deg(b.start_deg, a.start_deg)
+                                && angles_match_deg(b.end_deg, a.end_deg),
+                            "{board} region[{i}] arc[{j}] angles"
+                        );
+                    }
                 }
             }
         }
@@ -833,5 +765,298 @@ fn altium_reader_never_panics_on_truncated_file() {
         .expect("read openrex ascii PcbDoc");
     for len in 0..asc_bytes.len().min(4096) {
         let _ = read_pcbdoc_bytes(&asc_bytes[..len]);
+    }
+}
+
+/// A minimal CFB v3 container holding `streams` (`"Storage/Stream"` paths, one level deep).
+/// Every stream lives in regular 512-byte sectors (mini stream cutoff 0); siblings are chained
+/// through right-sibling links.
+fn build_cfb(streams: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    const SEC: usize = 512;
+    const NO: u32 = 0xFFFF_FFFF;
+    const END: u32 = 0xFFFF_FFFE;
+    // Directory entries: root, then per storage the storage followed by its streams.
+    struct Ent {
+        name: String,
+        etype: u8,
+        right: u32,
+        child: u32,
+        data: Option<Vec<u8>>,
+    }
+    type Storage<'a> = (&'a str, Vec<(&'a str, &'a Vec<u8>)>);
+    let mut storages: Vec<Storage> = Vec::new();
+    for (path, data) in streams {
+        let (st, name) = path.split_once('/').expect("storage/stream path");
+        match storages.iter_mut().find(|(s, _)| *s == st) {
+            Some((_, v)) => v.push((name, data)),
+            None => storages.push((st, vec![(name, data)])),
+        }
+    }
+    let mut ents = vec![Ent { name: "Root Entry".into(), etype: 5, right: NO, child: NO, data: None }];
+    let mut prev_storage: Option<usize> = None;
+    for (st, items) in &storages {
+        let si = ents.len();
+        ents.push(Ent { name: (*st).into(), etype: 1, right: NO, child: NO, data: None });
+        match prev_storage {
+            Some(p) => ents[p].right = si as u32,
+            None => ents[0].child = si as u32,
+        }
+        prev_storage = Some(si);
+        let mut prev: Option<usize> = None;
+        for (name, data) in items {
+            let ei = ents.len();
+            ents.push(Ent { name: (*name).into(), etype: 2, right: NO, child: NO, data: Some((*data).clone()) });
+            match prev {
+                Some(p) => ents[p].right = ei as u32,
+                None => ents[si].child = ei as u32,
+            }
+            prev = Some(ei);
+        }
+    }
+    // Sector 0 is the FAT, then the directory, then each stream's sectors.
+    let dir_sectors = ents.len().div_ceil(4);
+    let mut fat: Vec<u32> = vec![0xFFFF_FFFD];
+    let chain = |fat: &mut Vec<u32>, n: usize| -> u32 {
+        let start = fat.len() as u32;
+        for i in 0..n {
+            fat.push(if i + 1 == n { END } else { start + i as u32 + 1 });
+        }
+        start
+    };
+    let dir_start = chain(&mut fat, dir_sectors);
+    let mut starts = Vec::new();
+    for e in &ents {
+        let n = e.data.as_ref().map_or(0, |d| d.len().div_ceil(SEC));
+        starts.push(if n == 0 { END } else { chain(&mut fat, n) });
+    }
+    assert!(fat.len() <= SEC / 4, "test container too big for one FAT sector");
+    let mut buf = vec![0u8; SEC * (1 + fat.len())];
+    buf[..8].copy_from_slice(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]);
+    buf[0x18..0x1A].copy_from_slice(&0x003Eu16.to_le_bytes());
+    buf[0x1A..0x1C].copy_from_slice(&3u16.to_le_bytes());
+    buf[0x1C..0x1E].copy_from_slice(&0xFFFEu16.to_le_bytes());
+    buf[0x1E..0x20].copy_from_slice(&9u16.to_le_bytes());
+    buf[0x20..0x22].copy_from_slice(&6u16.to_le_bytes());
+    buf[0x2C..0x30].copy_from_slice(&1u32.to_le_bytes());
+    buf[0x30..0x34].copy_from_slice(&dir_start.to_le_bytes());
+    buf[0x38..0x3C].copy_from_slice(&0u32.to_le_bytes());
+    buf[0x3C..0x40].copy_from_slice(&END.to_le_bytes());
+    buf[0x44..0x48].copy_from_slice(&END.to_le_bytes());
+    buf[0x4C..0x50].copy_from_slice(&0u32.to_le_bytes());
+    for i in 1..109 {
+        buf[0x4C + i * 4..0x50 + i * 4].copy_from_slice(&NO.to_le_bytes());
+    }
+    for i in 0..SEC / 4 {
+        let v = fat.get(i).copied().unwrap_or(NO);
+        buf[SEC + i * 4..SEC + i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    let sector_off = |s: u32| SEC * (1 + s as usize);
+    for (idx, e) in ents.iter().enumerate() {
+        let off = sector_off(dir_start) + idx * 128;
+        let utf16: Vec<u16> = e.name.encode_utf16().chain(std::iter::once(0)).collect();
+        for (j, u) in utf16.iter().enumerate() {
+            buf[off + j * 2..off + j * 2 + 2].copy_from_slice(&u.to_le_bytes());
+        }
+        buf[off + 0x40..off + 0x42].copy_from_slice(&((utf16.len() * 2) as u16).to_le_bytes());
+        buf[off + 0x42] = e.etype;
+        buf[off + 0x43] = 1;
+        buf[off + 0x44..off + 0x48].copy_from_slice(&NO.to_le_bytes());
+        buf[off + 0x48..off + 0x4C].copy_from_slice(&e.right.to_le_bytes());
+        buf[off + 0x4C..off + 0x50].copy_from_slice(&e.child.to_le_bytes());
+        let size = e.data.as_ref().map_or(0, Vec::len);
+        let start = if e.etype == 2 { starts[idx] } else { 0 };
+        buf[off + 0x74..off + 0x78].copy_from_slice(&start.to_le_bytes());
+        buf[off + 0x78..off + 0x80].copy_from_slice(&(size as u64).to_le_bytes());
+        if let Some(d) = &e.data
+            && !d.is_empty()
+        {
+            let o = sector_off(starts[idx]);
+            buf[o..o + d.len()].copy_from_slice(d);
+        }
+    }
+    buf
+}
+
+/// A property-text stream body: each record is a u32 length and the `|K=V|` text.
+fn property_stream(records: &[&str]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for r in records {
+        let mut text = r.as_bytes().to_vec();
+        text.push(0);
+        out.extend_from_slice(&(text.len() as u32).to_le_bytes());
+        out.extend_from_slice(&text);
+    }
+    out
+}
+
+const BOARD6: &str = "|RECORD=Board|SHEETX=0mil|SHEETY=0mil|";
+const NET_GND: &str = "|NAME=GND|";
+
+/// Option streams hold one settings record; some files (KiCad's issue24456 board) count 0
+/// for it in the header. The board still reads.
+#[test]
+fn altium_reader_ignores_option_stream_header_counts() {
+    let cfb = build_cfb(&[
+        ("Board6/Header", 1u32.to_le_bytes().to_vec()),
+        ("Board6/Data", property_stream(&[BOARD6])),
+        ("Nets6/Header", 1u32.to_le_bytes().to_vec()),
+        ("Nets6/Data", property_stream(&[NET_GND])),
+        ("Advanced Placer Options6/Header", 0u32.to_le_bytes().to_vec()),
+        ("Advanced Placer Options6/Data", property_stream(&["|PLACERGROUPING=TRUE|"])),
+    ]);
+    let doc = read_pcbdoc_bytes(&cfb).expect("option stream header count is not checked");
+    assert_eq!(doc.nets.len(), 1);
+    assert_eq!(doc.options.len(), 1);
+    // Object streams are still checked.
+    let bad = build_cfb(&[
+        ("Board6/Header", 1u32.to_le_bytes().to_vec()),
+        ("Board6/Data", property_stream(&[BOARD6])),
+        ("Nets6/Header", 0u32.to_le_bytes().to_vec()),
+        ("Nets6/Data", property_stream(&[NET_GND])),
+    ]);
+    assert!(matches!(read_pcbdoc_bytes(&bad), Err(AltiumError::RecordCountMismatch { .. })));
+}
+
+/// Altium CircuitStudio boards (`.CSPcbDoc`) name their storages by GUID.
+#[test]
+fn altium_reader_maps_circuit_studio_storages() {
+    let cfb = build_cfb(&[
+        ("88857D7F1DF64F7BBB61848C965636/Header", 1u32.to_le_bytes().to_vec()),
+        ("88857D7F1DF64F7BBB61848C965636/Data", property_stream(&[BOARD6])),
+        ("D95A0DA2FE9047779A5194C127F30B/Header", 2u32.to_le_bytes().to_vec()),
+        ("D95A0DA2FE9047779A5194C127F30B/Data", property_stream(&[NET_GND, "|NAME=VCC|"])),
+    ]);
+    let doc = read_pcbdoc_bytes(&cfb).expect("CircuitStudio board reads");
+    assert_eq!(doc.board.len(), 1);
+    let names: Vec<&str> = doc.nets.iter().filter_map(|n| get_prop(&n.properties, "NAME")).collect();
+    assert_eq!(names, ["GND", "VCC"]);
+}
+
+/// hifive1 and fastino: primitives decode alike from the binary file and from Altium's own ASCII
+/// save (their nets, rules and components differ in Altium's save bookkeeping, so the property
+/// records are only compared on the boards in [`BOARDS`]).
+fn assert_same<T: PartialEq + std::fmt::Debug>(b: &[T], a: &[T], board: &str, kind: &str) {
+    assert_eq!(b.len(), a.len(), "{board} {kind} len");
+    if let Some(i) = (0..b.len()).find(|&i| b[i] != a[i]) {
+        panic!("{board} {kind}[{i}]: binary {:?}, ASCII {:?}", b[i], a[i]);
+    }
+}
+
+/// A via's solder mask settings as (mode, manual expansion in nm, from the hole edge).
+fn via_masks(d: &AltiumBoardDoc) -> Vec<(String, Option<i64>, bool)> {
+    d.vias
+        .iter()
+        .map(|v| {
+            let get = |k: &str| v.properties.iter().find(|(key, _)| key == k).map(|(_, val)| val.trim().to_owned());
+            let mode = get("SOLDERMASKEXPANSIONMODE").unwrap_or_default();
+            let manual = (mode == "Manual")
+                .then(|| get("CSE"))
+                .flatten()
+                .map(|m| (m.trim_end_matches("mil").parse::<f64>().unwrap() * 25_400.0).round() as i64);
+            let from_hole = mode == "Manual" && get("SOLDERMASKEXPANSIONFROMHOLEEDGE").as_deref() == Some("TRUE");
+            (mode, manual, from_hole)
+        })
+        .collect()
+}
+
+#[test]
+fn altium_binary_and_ascii_via_masks_decode_alike() {
+    for board in ["edp_adapter", "hifive1", "fastino"] {
+        let dir = corpus_dir().join(board);
+        let read = |name: String| read_pcbdoc_bytes(&std::fs::read(dir.join(name)).expect("read board")).unwrap();
+        let bin = read(format!("{board}.PcbDoc"));
+        let asc = read(format!("{board}.altium-ascii.PcbDoc"));
+        assert!(via_masks(&bin).iter().any(|m| m.0 == "Manual"), "{board}: manual via masks");
+        assert_same(&via_masks(&bin), &via_masks(&asc), board, "via solder mask");
+    }
+}
+
+#[test]
+fn altium_binary_and_ascii_primitives_decode_alike_on_larger_boards() {
+    for board in ["hifive1", "fastino"] {
+        let dir = corpus_dir().join(board);
+        let read = |name: String| read_pcbdoc_bytes(&std::fs::read(dir.join(name)).expect("read board")).unwrap();
+        let bin = read(format!("{board}.PcbDoc"));
+        let asc = read(format!("{board}.altium-ascii.PcbDoc"));
+        // Altium moves the drill drawing legend when it saves fastino, so only its layer and
+        // width are compared.
+        let tracks = |d: &AltiumBoardDoc| -> Vec<_> {
+            d.tracks
+                .iter()
+                .map(|t| {
+                    let at = if t.common.layer == "DRILLDRAWING" { [0; 4] } else { [t.x1_nm, t.y1_nm, t.x2_nm, t.y2_nm] };
+                    (t.common.clone(), at, t.width_nm)
+                })
+                .collect()
+        };
+        assert_same(&tracks(&bin), &tracks(&asc), board, "tracks");
+        let arcs = |d: &AltiumBoardDoc| -> Vec<_> {
+            d.arcs.iter().map(|a| (a.common.clone(), a.center_x_nm, a.center_y_nm, a.radius_nm, a.width_nm)).collect()
+        };
+        assert_same(&arcs(&bin), &arcs(&asc), board, "arcs");
+        let pads = |d: &AltiumBoardDoc| -> Vec<_> {
+            d.pads.iter().map(|p| (p.common.clone(), p.name.clone(), p.x_nm, p.y_nm, p.hole_size_nm)).collect()
+        };
+        assert_same(&pads(&bin), &pads(&asc), board, "pads");
+        let vias = |d: &AltiumBoardDoc| -> Vec<_> {
+            d.vias.iter().map(|v| (v.common.clone(), v.x_nm, v.y_nm, v.diameter_nm, v.hole_size_nm)).collect()
+        };
+        assert_same(&vias(&bin), &vias(&asc), board, "vias");
+        assert_same(&via_masks(&bin), &via_masks(&asc), board, "via solder mask");
+        let fills = |d: &AltiumBoardDoc| -> Vec<_> { d.fills.iter().map(|f| f.common.clone()).collect() };
+        assert_same(&fills(&bin), &fills(&asc), board, "fills");
+        let texts = |d: &AltiumBoardDoc| {
+            let mut v: Vec<_> = d
+                .texts
+                .iter()
+                .map(|t| {
+                    let at = if t.common.layer == "DRILLDRAWING" { [0; 2] } else { [t.x_nm, t.y_nm] };
+                    (t.common.clone(), t.text.clone(), at, t.height_nm)
+                })
+                .collect();
+            v.sort_by(|a, b| (&a.1, a.2, &a.0.layer).cmp(&(&b.1, b.2, &b.0.layer)));
+            v
+        };
+        assert_same(&texts(&bin), &texts(&asc), board, "texts");
+    }
+}
+
+/// fastino has tracks, arcs and texts on mechanical layers 17 to 32. The binary file keeps them
+/// on MECHANICAL16 with the real layer in a V7 layer ID; the reader must find the same layers
+/// as Altium's own ASCII save.
+#[test]
+fn altium_reader_finds_mechanical_layers_above_16() {
+    let dir = corpus_dir().join("fastino");
+    let read = |name: &str| read_pcbdoc_bytes(&std::fs::read(dir.join(name)).expect("read fastino")).unwrap();
+    let bin = read("fastino.PcbDoc");
+    let asc = read("fastino.altium-ascii.PcbDoc");
+    let layers = |d: &AltiumBoardDoc| {
+        let mut m: BTreeMap<String, usize> = BTreeMap::new();
+        let all = d.tracks.iter().map(|t| ("track", &t.common.layer))
+            .chain(d.arcs.iter().map(|a| ("arc", &a.common.layer)))
+            .chain(d.fills.iter().map(|f| ("fill", &f.common.layer)))
+            .chain(d.texts.iter().map(|t| ("text", &t.common.layer)));
+        for (kind, layer) in all {
+            *m.entry(format!("{kind} {layer}")).or_default() += 1;
+        }
+        m
+    };
+    let (b, a) = (layers(&bin), layers(&asc));
+    assert_eq!(b, a);
+    for (key, n) in [
+        ("track MECHANICAL17", 184),
+        ("track MECHANICAL22", 155),
+        ("track MECHANICAL25", 244),
+        ("track MECHANICAL27", 126),
+        ("arc MECHANICAL22", 7),
+        ("arc MECHANICAL25", 3),
+        ("text MECHANICAL22", 8),
+        ("text MECHANICAL26", 63),
+        ("text MECHANICAL32", 5),
+    ] {
+        assert_eq!(b.get(key), Some(&n), "{key}");
+    }
+    for (i, (t, u)) in bin.tracks.iter().zip(&asc.tracks).enumerate() {
+        assert_eq!(t.common.layer, u.common.layer, "track[{i}]");
     }
 }

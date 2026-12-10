@@ -33,8 +33,11 @@ fn check_count(map: &BTreeMap<String, String>, key: &str) -> usize {
 }
 
 fn with_temp_copy<T>(src: &Path, f: impl FnOnce(&Path) -> T) -> T {
+    // Tests run in parallel and may copy the same file, so each copy gets its own name.
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = std::env::temp_dir().join(format!(
-        "ticad_altium_test_{}_{}",
+        "ticad_altium_test_{}_{n}_{}",
         std::process::id(),
         src.file_name().unwrap().to_string_lossy()
     ));
@@ -116,6 +119,18 @@ fn req_lib_169_altium_board_import() {
                             && matches!(g.geom, GraphicGeom::Simple(Shape::Segment { .. }))
                     })
                     .count();
+            // Tracks drawn on internal planes are voids there: ticad keeps them as copper
+            // keep-out zones, marked so the Altium writer saves them as tracks again.
+            let plane_tracks = board
+                .vars
+                .user
+                .iter()
+                .filter(|(k, v)| {
+                    k.starts_with(ticad_interop::import::altium::ALTIUM_PLANE_PRIM_PREFIX)
+                        && v.as_str() != ticad_interop::import::altium::ALTIUM_PLANE_FILL_MARK
+                })
+                .count();
+            let free_tracks = free_tracks + plane_tracks;
             let fp_tracks: usize = board
                 .footprints
                 .iter()
@@ -300,11 +315,12 @@ fn req_lib_169_altium_board_import() {
                     );
                 }
 
-                // edp_adapter has 74 opens from unfilled GND polygons / internal split planes;
-                // footprint pad coordinate bugs would cause hundreds of spurious opens.
+                // edp_adapter's GND polygons come with Altium's own pour; its 32 opens are on
+                // the internal split planes, which are imported unfilled. Footprint pad
+                // coordinate bugs would cause hundreds of spurious opens.
                 assert_eq!(
                     opens.len(),
-                    74,
+                    32,
                     "{name}.{ext} routed board DRC opens count changed"
                 );
             }
@@ -640,4 +656,212 @@ fn altium_binary_and_ascii_pad_approximations_match() {
             );
         }
     }
+}
+
+/// Pins the importer fixes found by loading ticad's Altium export in Altium Designer.
+#[test]
+fn altium_import_reads_what_altium_loads() {
+    use ticad_interop::import::altium::read_pcbdoc_bytes;
+    use ticad_model::board::ZoneConnection;
+    let opts = ImportOptions::default();
+
+    // ASCII rules come from the DXPRule records (what Altium loads), so binary and ASCII
+    // imports translate to the same rules.
+    for board in ["issue13750", "issue24847"] {
+        let dir = corpus_dir().join(board);
+        let (bin, _) = with_temp_copy(&dir.join(format!("{board}.PcbDoc")), |p| {
+            AltiumImporter.import(p, &opts).unwrap()
+        });
+        let (asc, _) = with_temp_copy(&dir.join(format!("{board}.altium-ascii.PcbDoc")), |p| {
+            AltiumImporter.import(p, &opts).unwrap()
+        });
+        assert_eq!(bin.custom_rules, asc.custom_rules, "{board} custom rules, binary vs ASCII");
+        assert_eq!(bin.rules, asc.rules, "{board} board rules, binary vs ASCII");
+        // ASCII dimensions are `Embedded` records holding the measured points; binary ones
+        // come from Dimensions6. Both must give the same dimensions (the files order them
+        // differently).
+        let dims = |b: &ticad_model::board::Board| {
+            let mut v: Vec<_> = b
+                .dimensions
+                .iter()
+                .map(|d| (format!("{:?}", d.kind), d.layer.0, d.last.map(|p| (p.x, p.y)), d.height))
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(dims(&bin), dims(&asc), "{board} dimensions, binary vs ASCII");
+        // Keep-out tracks and arcs on copper forbid copper rather than being copper: they
+        // become keep-out areas of their stroked shape, in their footprint.
+        let keepouts = |b: &ticad_model::board::Board| {
+            let mut v: Vec<_> = b
+                .footprints
+                .iter()
+                .flat_map(|f| f.zones.iter().map(move |z| (f.reference.clone(), z)))
+                .chain(b.zones.iter().map(|z| (String::new(), z)))
+                .filter(|(_, z)| z.keepout.is_some())
+                .filter_map(|(r, z)| {
+                    let prim = b.vars.user.get(&format!("altium:keepout.{}", z.uuid))?;
+                    Some((r, z.layers.0, prim.clone(), format!("{:?}", z.keepout), z.outline.clone()))
+                })
+                .collect();
+            v.sort();
+            v
+        };
+        let ko = keepouts(&asc);
+        assert_eq!(keepouts(&bin), ko, "{board} keep-out tracks and arcs, binary vs ASCII");
+        if board == "issue24847" {
+            let refs: Vec<&str> = ko.iter().map(|k| k.0.as_str()).collect();
+            assert_eq!(refs, ["Z1", "Z2"], "issue24847's keep-out rings in Z1 and Z2");
+            for (_, layers, prim, keepout, outline) in &ko {
+                assert_eq!(*layers, ticad_model::LayerSet::single(LayerId::F_CU).0);
+                assert!(prim.starts_with("arc ") && prim.ends_with(" 31"), "{prim}");
+                assert!(keepout.contains("tracks: true, vias: true, pads: true, copperpour: true"));
+                assert_eq!(outline.len(), 2, "a full-circle keep-out is a ring");
+            }
+            // Footprint zones are in the footprint frame: each ring sits on its footprint's pad.
+            for f in asc.footprints.iter().filter(|f| !f.zones.is_empty()) {
+                let ring = &f.zone_on_board(&f.zones[0]).outline[0];
+                let n = ring.len() as i64;
+                let c = (ring.iter().map(|p| p.x).sum::<i64>() / n, ring.iter().map(|p| p.y).sum::<i64>() / n);
+                let pad = f.pads[0].pos;
+                assert!(
+                    (pad.x - c.0).abs() < 20_000 && (pad.y - c.1).abs() < 20_000,
+                    "{}: ring centre {c:?} is off its pad {pad:?}",
+                    f.reference
+                );
+            }
+            for f in asc.footprints.iter().filter(|f| f.reference.starts_with('Z')) {
+                assert!(
+                    f.graphics.iter().all(|g| !g.layer.is_copper()),
+                    "{}: keep-out arcs must not become copper",
+                    f.reference
+                );
+            }
+        }
+        let check = load_check_json(&dir, "altium-check-ascii.json");
+        assert_eq!(asc.dimensions.len(), check_count(&check, "count.dimensions"), "{board} dimensions");
+    }
+
+    // issue13750's "Master" component class lists only BOM1, which is not on the board.
+    // ticad keeps component classes on footprints, so the class is lost; it must be reported.
+    let src13750 = corpus_dir().join("issue13750/issue13750.altium-ascii.PcbDoc");
+    let (_, rep) = with_temp_copy(&src13750, |p| AltiumImporter.import(p, &opts).unwrap());
+    assert!(
+        rep.losses.entries().iter().any(|l| l.item == "class:1:Master" && l.kind.is_dropped()),
+        "class without on-board members must be reported: {:?}",
+        rep.losses
+    );
+
+    let dir = corpus_dir().join("edp_adapter");
+    let src = dir.join("edp_adapter.altium-ascii.PcbDoc");
+    let doc = with_temp_copy(&src, |p| read_pcbdoc_bytes(&std::fs::read(p).unwrap()).unwrap());
+    let (board, report) = with_temp_copy(&src, |p| AltiumImporter.import(p, &opts).unwrap());
+
+    // Altium pours clear Fills and copper Regions: static copper outranks every pour, so
+    // ticad's filler keeps the pours off it.
+    let is_static = |z: &ticad_model::Zone| {
+        board.vars.user.contains_key(&format!("{}{}", ticad_interop::import::altium::ALTIUM_REGION_ZONE_PREFIX, z.uuid))
+    };
+    // Split planes are on plane layers, which hold no static copper; their priorities only
+    // order the splits of one plane.
+    let on_plane = |z: &ticad_model::Zone| {
+        z.layers.iter().any(|l| board.layers.iter().any(|d| d.id == l && d.kind == "power"))
+    };
+    let pours = board.zones.iter().filter(|z| z.keepout.is_none() && !is_static(z) && !on_plane(z));
+    let top_pour = pours.map(|z| z.priority).max().expect("edp_adapter has pours");
+    let statics: Vec<u32> = board.zones.iter().filter(|z| is_static(z)).map(|z| z.priority).collect();
+    assert!(!statics.is_empty() && statics.iter().all(|&p| p > top_pour), "{statics:?} vs {top_pour}");
+
+    // A footprint's value is its COMMENT=True text, which Altium keeps as the comment.
+    let mut designators = BTreeMap::new();
+    let mut comments = BTreeMap::new();
+    for t in &doc.texts {
+        let Some(c) = t.common.component_index else { continue };
+        if t.is_designator {
+            designators.insert(c, t.text.clone());
+        }
+        if t.is_comment {
+            comments.insert(c, t.text.clone());
+        }
+    }
+    assert!(!comments.is_empty());
+    for (c, comment) in &comments {
+        let reference = &designators[c];
+        let fp = board
+            .footprints
+            .iter()
+            .find(|f| &f.reference == reference)
+            .unwrap_or_else(|| panic!("footprint {reference}"));
+        assert_eq!(&fp.value, comment, "{reference} value is its comment text");
+    }
+
+    // REMOVEDEAD=TRUE removes every island (ticad island_removal 0).
+    let mut checked = 0;
+    for poly in &doc.polygons {
+        let Some(name) = poly.get("NAME") else { continue };
+        let Some(zone) = board.zones.iter().find(|z| z.name == name) else { continue };
+        let by_area = poly.get("REMOVEISLANDSBYAREA").is_some_and(|v| v.eq_ignore_ascii_case("TRUE"));
+        let dead = poly.get("REMOVEDEAD").is_some_and(|v| v.eq_ignore_ascii_case("TRUE"));
+        let want = if by_area { 2 } else if dead { 0 } else { 1 };
+        assert_eq!(zone.island_removal, want, "{name} island removal");
+        checked += 1;
+    }
+    assert!(checked > 0, "no edp_adapter polygon matched a zone");
+
+    // The board-wide PolygonConnect rule sets the zone defaults.
+    let pc = doc
+        .rules
+        .iter()
+        .find(|r| {
+            r.get("RULEKIND") == Some("PolygonConnect")
+                && r.get("SCOPE1EXPRESSION") == Some("All")
+                && r.get("SCOPE2EXPRESSION") == Some("All")
+        })
+        .expect("edp_adapter board-wide PolygonConnect rule");
+    let mil = |v: &str| (v.trim_end_matches("mil").parse::<f64>().unwrap() * 25_400.0).round() as i64;
+    assert_eq!(board.zone_defaults.thermal_gap, mil(pc.get("AIRGAPWIDTH").unwrap()));
+    assert_eq!(
+        board.zone_defaults.thermal_bridge_width,
+        mil(pc.get("RELIEFCONDUCTORWIDTH").unwrap())
+    );
+    let want_conn = match pc.get("CONNECTSTYLE") {
+        Some("Direct") => ZoneConnection::Full,
+        Some("NoConnect") => ZoneConnection::None,
+        _ => ZoneConnection::Thermal,
+    };
+    assert_eq!(board.zone_defaults.pad_connection, want_conn);
+
+    // 3D bodies keep only a height, and the import says so.
+    assert!(
+        report.losses.entries().iter().any(|l| l.item.starts_with("body:") && !l.kind.is_dropped()),
+        "3D bodies must be reported as approximated"
+    );
+
+    // Internal planes become power copper layers with their split planes as zones, and the
+    // import says so.
+    for (n, layer) in [(1, LayerId::inner(1)), (2, LayerId::inner(2))] {
+        let def = board.layers.iter().find(|d| d.id == layer).expect("plane layer");
+        assert_eq!(def.kind, "power", "Internal Plane {n} is a power layer");
+        let splits: Vec<&str> = board
+            .zones
+            .iter()
+            .filter(|z| z.keepout.is_none() && z.layers.contains(layer))
+            .map(|z| board.net_name(z.net))
+            .collect();
+        let want = doc
+            .polygons
+            .iter()
+            .filter(|p| p.get("LAYER") == Some(&*format!("PLANE{n}")))
+            .count();
+        assert_eq!(splits.len(), want, "Internal Plane {n} split planes: {splits:?}");
+    }
+    assert!(
+        board.tracks.iter().all(|t| t.layer != LayerId::inner(1) && t.layer != LayerId::inner(2)),
+        "tracks on planes are voids, not copper"
+    );
+    assert!(
+        report.losses.entries().iter().any(|l| l.reason.contains("internal plane imported as power copper layer")),
+        "internal planes must be reported: {:?}",
+        report.losses
+    );
 }
