@@ -414,3 +414,5 @@ ui.menu_add
 ui.menu_remove
 ui.menu_move
 ui.menu_reset
+swap.pins
+swap.gates

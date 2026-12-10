@@ -64,6 +64,13 @@ pub struct NetComp {
     pub group: Option<String>,
 }
 
+/// One gate-swap group: equivalent gates of a component or library part, where each gate is
+/// `(gate_name, pad_numbers_in_correspondence_order)`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GateSwapGroup {
+    pub gates: Vec<(String, Vec<String>)>,
+}
+
 /// A parsed KiCad netlist (`.net`).
 #[derive(Debug, Clone)]
 pub struct Netlist {
@@ -81,6 +88,14 @@ pub struct Netlist {
     pub net_classes: BTreeMap<String, String>,
     /// Design block layout placements keyed by component reference.
     pub design_blocks: BTreeMap<String, DesignBlockPlacement>,
+    /// Pin swap groups per `(lib, part)`: each inner `Vec<String>` is a group of equivalent pin numbers.
+    pub part_pin_swap_groups: BTreeMap<(String, String), Vec<Vec<String>>>,
+    /// Gate swap groups per `(lib, part)`.
+    pub part_gate_swap_groups: BTreeMap<(String, String), Vec<GateSwapGroup>>,
+    /// Component-level pin swap groups keyed by `reference`.
+    pub comp_pin_swap_groups: BTreeMap<String, Vec<Vec<String>>>,
+    /// Component-level gate swap groups keyed by `reference`.
+    pub comp_gate_swap_groups: BTreeMap<String, Vec<GateSwapGroup>>,
     /// Raw netlist text as read from disk, for keeping the last imported netlist with the project.
     pub source_text: String,
     /// Design rules carried in the netlist (net classes, diff pairs, directives, length groups).
@@ -110,6 +125,10 @@ impl From<ticad_interop::import::netlist::Netlist> for Netlist {
             pin_info: BTreeMap::new(),
             net_classes: BTreeMap::new(),
             design_blocks: BTreeMap::new(),
+            part_pin_swap_groups: BTreeMap::new(),
+            part_gate_swap_groups: BTreeMap::new(),
+            comp_pin_swap_groups: BTreeMap::new(),
+            comp_gate_swap_groups: BTreeMap::new(),
             source_text: nl.source_text,
             rules: crate::eco::rules::NetlistRules::default(),
         }
@@ -176,9 +195,18 @@ pub fn parse_netlist(src: &str) -> R<Netlist> {
 fn parse_sexpr_netlist(src: &str) -> R<Netlist> {
     let tree = ticad_sexpr::parse(src).map_err(|e| EngineError(e.to_string()))?;
     let mut comps = Vec::new();
+    let mut comp_pin_swap_groups: BTreeMap<String, Vec<Vec<String>>> = BTreeMap::new();
+    let mut comp_gate_swap_groups: BTreeMap<String, Vec<GateSwapGroup>> = BTreeMap::new();
     if let Some(c) = tree.child("components") {
         for comp in c.children("comp") {
             let Some(r) = comp.child_str("ref") else { continue };
+            let (cpin, cgate) = parse_swap_groups_on(comp);
+            if !cpin.is_empty() {
+                comp_pin_swap_groups.insert(r.to_owned(), cpin);
+            }
+            if !cgate.is_empty() {
+                comp_gate_swap_groups.insert(r.to_owned(), cgate);
+            }
             let mut props: Vec<(String, String)> = Vec::new();
             for p in comp.children("property") {
                 if let (Some(n), Some(v)) = (p.child_str("name"), p.child_str("value")) {
@@ -235,20 +263,39 @@ fn parse_sexpr_netlist(src: &str) -> R<Netlist> {
     type LibPinInfo = (String, Option<String>, Option<String>);
     let mut no_connect: BTreeMap<LibPartKey, BTreeSet<String>> = BTreeMap::new();
     let mut part_pins: BTreeMap<LibPartKey, Vec<LibPinInfo>> = BTreeMap::new();
+    let mut part_pin_swap_groups: BTreeMap<LibPartKey, Vec<Vec<String>>> = BTreeMap::new();
+    let mut part_gate_swap_groups: BTreeMap<LibPartKey, Vec<GateSwapGroup>> = BTreeMap::new();
     if let Some(lp) = tree.child("libparts") {
         for part in lp.children("libpart") {
             let Some(name) = part.child_str("part") else { continue };
             let key = (part.child_str("lib").unwrap_or("").to_owned(), name.to_owned());
-            let Some(ps) = part.child("pins") else { continue };
-            let mut list = Vec::new();
-            for pin in ps.children("pin") {
-                let Some(num) = pin.child_str("num") else { continue };
-                if pin.child_str("type") == Some("no_connect") {
-                    no_connect.entry(key.clone()).or_default().insert(num.to_owned());
-                }
-                list.push((num.to_owned(), clean(pin.child_str("name")), clean(pin.child_str("type"))));
+            let (mut p_swaps, g_swaps) = parse_swap_groups_on(part);
+            if !g_swaps.is_empty() {
+                part_gate_swap_groups.insert(key.clone(), g_swaps);
             }
-            part_pins.insert(key, list);
+            if let Some(ps) = part.child("pins") {
+                let mut list = Vec::new();
+                let mut by_swap_group: BTreeMap<String, Vec<String>> = BTreeMap::new();
+                for pin in ps.children("pin") {
+                    let Some(num) = pin.child_str("num") else { continue };
+                    if pin.child_str("type") == Some("no_connect") {
+                        no_connect.entry(key.clone()).or_default().insert(num.to_owned());
+                    }
+                    if let Some(sg) = pin.child_str("swap_group").filter(|s| !s.is_empty()) {
+                        by_swap_group.entry(sg.to_owned()).or_default().push(num.to_owned());
+                    }
+                    list.push((num.to_owned(), clean(pin.child_str("name")), clean(pin.child_str("type"))));
+                }
+                for (_, grp) in by_swap_group {
+                    if grp.len() >= 2 {
+                        p_swaps.push(grp);
+                    }
+                }
+                part_pins.insert(key.clone(), list);
+            }
+            if !p_swaps.is_empty() {
+                part_pin_swap_groups.insert(key, p_swaps);
+            }
         }
     }
     // Pin function and type: the net node's own values win; the library part fills the rest.
@@ -310,9 +357,81 @@ fn parse_sexpr_netlist(src: &str) -> R<Netlist> {
         pin_info,
         net_classes,
         design_blocks,
+        part_pin_swap_groups,
+        part_gate_swap_groups,
+        comp_pin_swap_groups,
+        comp_gate_swap_groups,
         source_text: src.to_owned(),
         rules,
     })
+}
+
+fn parse_gate_node(node: &Sexpr) -> Option<(String, Vec<String>)> {
+    let args: Vec<String> = node
+        .args()
+        .iter()
+        .filter_map(Sexpr::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if args.len() >= 2 {
+        Some((args[0].clone(), args[1..].to_vec()))
+    } else {
+        None
+    }
+}
+
+fn parse_swap_groups_on(node: &Sexpr) -> (Vec<Vec<String>>, Vec<GateSwapGroup>) {
+    let mut pin_groups = Vec::new();
+    let mut gate_groups = Vec::new();
+    if let Some(sg) = node.child("swap_groups") {
+        for p in sg.children("pins").chain(sg.children("pin_group")) {
+            let grp: Vec<String> = p
+                .args()
+                .iter()
+                .filter_map(Sexpr::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect();
+            if grp.len() >= 2 {
+                pin_groups.push(grp);
+            }
+        }
+        let direct_gates: Vec<(String, Vec<String>)> = sg.children("gate").filter_map(parse_gate_node).collect();
+        if direct_gates.len() >= 2 {
+            gate_groups.push(GateSwapGroup { gates: direct_gates });
+        }
+        for sub in sg.children("gates").chain(sg.children("group")) {
+            let gates: Vec<(String, Vec<String>)> = sub.children("gate").filter_map(parse_gate_node).collect();
+            if gates.len() >= 2 {
+                gate_groups.push(GateSwapGroup { gates });
+            }
+        }
+    }
+    if let Some(psg) = node.child("pin_swap_groups") {
+        for item in psg.args() {
+            if let Some(list) = item.as_list() {
+                let grp: Vec<String> = list
+                    .iter()
+                    .filter_map(Sexpr::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                if grp.len() >= 2 {
+                    pin_groups.push(grp);
+                }
+            }
+        }
+    }
+    if let Some(gsg) = node.child("gate_swap_groups") {
+        for sub in gsg.children("group").chain(gsg.children("gates")) {
+            let gates: Vec<(String, Vec<String>)> = sub.children("gate").filter_map(parse_gate_node).collect();
+            if gates.len() >= 2 {
+                gate_groups.push(GateSwapGroup { gates });
+            }
+        }
+    }
+    (pin_groups, gate_groups)
 }
 
 
@@ -767,6 +886,37 @@ impl Engine {
             }
             None => Ok(crate::eco::back_annotation_swaps_only(&snap)),
         }
+    }
+
+    /// Swap two equivalent pins (`REF.PAD`) within a swap group, updating attached copper and
+    /// logging the swap for back-annotation in one commit.
+    pub fn swap_pins(&mut self, pad_a: &str, pad_b: &str) -> R<String> {
+        let snap = self.snapshot()?;
+        let nl = self.last_parsed_netlist()?;
+        let (ops, msg) = crate::eco::swap::plan_pin_swap(&snap, nl.as_ref(), pad_a, pad_b)?;
+        self.apply(ops)?;
+        Ok(msg)
+    }
+
+    /// Swap two equivalent gates (`GATE_A`, `GATE_B`) on component `reference` within a swap
+    /// group, updating attached copper and logging the swap for back-annotation in one commit.
+    pub fn swap_gates(&mut self, reference: &str, gate_a: &str, gate_b: &str) -> R<String> {
+        let snap = self.snapshot()?;
+        let nl = self.last_parsed_netlist()?;
+        let (ops, msg) =
+            crate::eco::swap::plan_gate_swap(&snap, nl.as_ref(), reference, gate_a, gate_b)?;
+        self.apply(ops)?;
+        Ok(msg)
+    }
+
+    fn last_parsed_netlist(&self) -> R<Option<Netlist>> {
+        let last_nl = self
+            .s()
+            .ok()
+            .and_then(|s| s.path.as_deref())
+            .and_then(|bp| Project::open_lenient(bp).ok())
+            .and_then(|proj| proj.last_netlist().ok().flatten());
+        last_nl.map(|text| parse_netlist(&text)).transpose()
     }
 
     /// Review the back-annotation change list, or write the documented S-expression text form to
