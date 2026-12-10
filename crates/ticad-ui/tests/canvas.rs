@@ -180,6 +180,8 @@ fn canvas_pan_presents_shifted_previous_image() {
     let mut shell = HeadlessShell::new(None, size).expect("headless shell starts");
     let (dir, pcb) = make_temp_board("pan-pending");
     setup_board_via_tl(&mut shell, &pcb);
+    // The grid overlay spans the whole canvas; hide it so the board bounds are measured.
+    ticad_dsl::exec_line(&mut &shell.shell.state.handle, "view.grid off").expect("grid off");
     shell.render_initial();
 
     let canvas_rect = shell.regions().canvas.expect("canvas region");
