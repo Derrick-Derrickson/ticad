@@ -284,6 +284,10 @@ impl ShellState {
             let _ = ph.register_schema(crate::overlays::grid::register_grid_prefs);
             let _ = ph.register_schema(crate::overlays::hover::register_hover_prefs);
             let _ = ph.register_schema(crate::status_fields::register_status_prefs);
+            let _ = ph.register_schema(crate::session_restore::register_session_prefs);
+            if let Some(dir) = &recovery_state_dir {
+                let _ = ph.attach(dir.join("prefs.toml"));
+            }
             scale.sync_from_prefs(ph);
             label_settings.sync_from_prefs(ph);
             cursor_settings.sync_from_prefs(ph);
@@ -760,6 +764,11 @@ impl ShellState {
     /// Shared view handle for synchronous view commands and history.
     pub fn view_handle(&self) -> Option<&ViewHandle> {
         self.view_handle.as_ref()
+    }
+
+    /// Shared appearance handle for layer visibility, opacity, and active layer state.
+    pub fn appearance_handle(&self) -> Option<&ticad_edit::appearance::AppearanceHandle> {
+        self.appearance_handle.as_ref()
     }
 
     /// Shared keymap handle for shortcut resolution and binding management.
@@ -1542,6 +1551,7 @@ pub struct Shell {
     pub view_arranger: crate::view_arrange::ViewArranger,
     pub workspace: Workspace,
     pub workspace_store: crate::workspace_store::WorkspaceStore,
+    pub session_store: crate::session_restore::SessionStore,
     last_observed_layout: Option<crate::workspace_store::StoredLayout>,
     menubar_slot: Option<RegionSlot>,
     toolbar_slot: Option<RegionSlot>,
@@ -1617,6 +1627,8 @@ impl Shell {
         latency.set_overlay_visible(overlay_visible);
         let workspace_store =
             crate::workspace_store::WorkspaceStore::load(state.recovery_state_dir.as_deref());
+        let session_store =
+            crate::session_restore::SessionStore::load(state.recovery_state_dir.as_deref());
         let mut shell = Self {
             state,
             documents,
@@ -1624,6 +1636,7 @@ impl Shell {
             view_arranger: crate::view_arrange::ViewArranger::new(),
             workspace,
             workspace_store,
+            session_store,
             last_observed_layout: None,
             menubar_slot: None,
             toolbar_slot: None,
@@ -1663,6 +1676,23 @@ impl Shell {
     /// Initialize the workspace store from `dir` (used by `App` when no test `state_dir` is set).
     pub fn init_workspace_store(&mut self, dir: Option<&std::path::Path>) {
         self.workspace_store = crate::workspace_store::WorkspaceStore::load(dir);
+    }
+
+    /// Initialize the session store from `dir` (used by `App` when no test `state_dir` is set).
+    pub fn init_session_store(&mut self, dir: Option<&std::path::Path>) {
+        self.session_store = crate::session_restore::SessionStore::load(dir);
+    }
+
+    /// Capture current open boards, views, appearance, and named views and persist if changed.
+    pub fn sync_session_store(&mut self) {
+        let data = crate::session_restore::capture_session_data(self);
+        self.session_store.set_data(data);
+        self.session_store.save_if_dirty();
+    }
+
+    /// Flush the current session state to disk immediately (e.g. on exit).
+    pub fn save_session_now(&mut self) {
+        self.sync_session_store();
     }
 
     /// Restore the saved panel layout (or active preset) from `workspace_store`.
@@ -2097,6 +2127,7 @@ impl Shell {
             }
         }
         self.view_arranger.sync_documents(&self.documents);
+        self.sync_session_store();
         changed
     }
 
@@ -3748,6 +3779,7 @@ impl App {
         });
         let watch_on_open = live.watch && live.attach.is_none();
         let no_recover = live.no_recover;
+        let has_custom_state_dir = live.state_dir.is_some();
         let handle = EngineHandle::spawn(engine);
         let report_path = live.latency_report.clone();
         let overlay_visible = live.latency_overlay;
@@ -3768,6 +3800,21 @@ impl App {
                 crate::workspace_store::WorkspaceStore::default_config_dir().as_deref(),
             );
         }
+        if !has_custom_state_dir
+            && let Some(ph) = app.shell.state.prefs_handle()
+            && let Some(prefs_path) = ticad_edit::prefs::Prefs::default_path()
+        {
+            let _ = ph.attach(prefs_path);
+        }
+        if app.shell.session_store.path().is_none() {
+            app.shell.init_session_store(
+                crate::workspace_store::WorkspaceStore::default_config_dir().as_deref(),
+            );
+        }
+        let had_initial_board = app.shell.state.board_path.is_some()
+            || app.shell.state.snapshot.is_some()
+            || app.shell.state.pending_open.is_some();
+        crate::session_restore::restore_session(&mut app.shell, had_initial_board);
         app.shell.register_default_panels();
         app.shell.restore_workspace_layout();
         app
@@ -3829,6 +3876,7 @@ impl App {
 
 impl ApplicationHandler for App {
     fn exiting(&mut self, _el: &ActiveEventLoop) {
+        self.shell.save_session_now();
         let _ = self.shell.state.handle.close_clean();
         for slot in self.shell.documents.slots_mut() {
             if let Some(s) = &mut slot.state {
@@ -4020,6 +4068,7 @@ impl ApplicationHandler for App {
         }
         match event {
             WindowEvent::CloseRequested => {
+                self.shell.save_session_now();
                 self.shell.workspace_store.save_if_dirty();
                 el.exit();
             }
@@ -4263,7 +4312,11 @@ impl HeadlessShell {
         if state.recovery_state_dir.is_some() {
             state.enable_active_board_tracking();
         }
-        let shell = Shell::with_state_and_latency(state, report_path, overlay_visible);
+        let mut shell = Shell::with_state_and_latency(state, report_path, overlay_visible);
+        let had_initial_board = shell.state.board_path.is_some()
+            || shell.state.snapshot.is_some()
+            || shell.state.pending_open.is_some();
+        crate::session_restore::restore_session(&mut shell, had_initial_board);
         Ok(Self {
             core,
             shell,
@@ -4562,6 +4615,7 @@ impl HeadlessShell {
 
 impl Drop for HeadlessShell {
     fn drop(&mut self) {
+        self.shell.save_session_now();
         let _ = self.shell.state.handle.close_clean();
         if let (Some(state_dir), Some(p)) = (
             &self.shell.state.recovery_state_dir,

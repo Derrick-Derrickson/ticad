@@ -847,3 +847,6 @@ nets-group-remove = Remove
 ## Software renderer notice (T2.121)
 sw-renderer-reason-no-device = no Vulkan 1.2 device found
 sw-renderer-notice = Using software renderer ({ $reason }). Performance may be reduced.
+
+## Session restore (T2.146)
+session-missing-file = Could not reopen { $path }: file not found.

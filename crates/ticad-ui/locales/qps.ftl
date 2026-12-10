@@ -849,3 +849,6 @@ nets-group-remove = [Řḗḿǿṽḗ ··]
 ## Software renderer notice (T2.121)
 sw-renderer-reason-no-device = [ƞǿ Ṽŭŀķȧƞ 1.2 ƌḗṽīƈḗ ƒǿŭƞƌ ·········]
 sw-renderer-notice = [Ŭşīƞɠ şǿƒŧẇȧřḗ řḗƞƌḗřḗř ({ $reason }). Ƥḗřƒǿřḿȧƞƈḗ ḿȧẏ ƀḗ řḗƌŭƈḗƌ. ······················]
+
+## Session restore (T2.146)
+session-missing-file = [Ƈǿŭŀƌ ƞǿŧ řḗǿƥḗƞ { $path }: ƒīŀḗ ƞǿŧ ƒǿŭƞƌ. ·············]
