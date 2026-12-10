@@ -59,6 +59,8 @@ pub(super) struct GraphicRegion {
     pub circle: Option<(Point, Nm)>,
     /// A polygon cut-out (KIND=1) rather than copper or a graphic.
     pub cutout: bool,
+    /// The union the region is in (`UNIONINDEX`), 0 for none.
+    pub union: u32,
 }
 
 /// The zone was imported from an Altium copper Region or Fill: static copper that is
@@ -109,6 +111,7 @@ fn write_region_record(
     polygon_cutout: bool,
     pts: &[Point],
     circle: Option<(Point, Nm)>,
+    union: u32,
     offset: (Nm, Nm),
     out: &mut Vec<u8>,
     report: &mut ExportReport,
@@ -126,7 +129,7 @@ fn write_region_record(
     rec.bool("LOCKED", false);
     rec.bool("POLYGONOUTLINE", false);
     rec.bool("USERROUTED", true);
-    rec.int("UNIONINDEX", 0);
+    rec.int("UNIONINDEX", union);
     rec.int("KIND", i32::from(polygon_cutout));
     // Altium saves free and component regions as shape-based with SUBPOLYINDEX=-1 (pour
     // fragments, see `write_pour_fragment`, carry neither). Without ISSHAPEBASED Altium's
@@ -519,14 +522,18 @@ pub(super) fn write_zones_and_cutouts(
     mut graphic_regions: Vec<GraphicRegion>,
     cutout_regions: Vec<Vec<Point>>,
     text_boxes: &[(LayerId, Vec<Point>)],
+    unions: &HashMap<String, u32>,
     out: &mut Vec<u8>,
     report: &mut ExportReport,
 ) {
     let mut poly_idx = 0usize;
     let mut region_idx = 0usize;
     let mut poured_regions: Vec<PouredRegion> = Vec::new();
-    let mut keepout_regions: Vec<(String, String, Vec<Point>)> = Vec::new();
-    let mut copper_regions: Vec<(String, Option<usize>, String, Vec<Point>)> = Vec::new();
+    let mut keepout_regions: Vec<(String, String, Vec<Point>, u32)> = Vec::new();
+    // Layer, net, name, outline and union of each static copper Region.
+    type CopperRegion = (String, Option<usize>, String, Vec<Point>, u32);
+    let mut copper_regions: Vec<CopperRegion> = Vec::new();
+    let union_of = |uuid: &str| unions.get(uuid).copied().unwrap_or(0);
 
     // Rank copper pours by descending ticad priority (higher fills first) -> ascending Altium
     // POURINDEX. Static copper (Fills and Regions) is not poured.
@@ -585,7 +592,7 @@ pub(super) fn write_zones_and_cutouts(
                     report.approx_object(format!("zone:{}", zone.uuid), "polygon cut-out interior holes omitted");
                 }
                 for layer_name in zone_altium_layers(board, zone, report) {
-                    graphic_regions.push(GraphicRegion { comp: None, net_idx: None, layer_name, pts: outline.clone(), circle: None, cutout: true });
+                    graphic_regions.push(GraphicRegion { comp: None, net_idx: None, layer_name, pts: outline.clone(), circle: None, cutout: true, union: union_of(&zone.uuid) });
                 }
                 continue;
             }
@@ -604,7 +611,7 @@ pub(super) fn write_zones_and_cutouts(
                 );
             }
             if all_board_copper_in_set(board, &zone.layers) {
-                keepout_regions.push(("MULTILAYER".to_owned(), zone.name.clone(), outline.clone()));
+                keepout_regions.push(("MULTILAYER".to_owned(), zone.name.clone(), outline.clone(), union_of(&zone.uuid)));
             } else {
                 for lid in copper_layers_in_set(board, &zone.layers) {
                     if let Some(lname) = board_layer_to_altium_name(board, lid) {
@@ -612,6 +619,7 @@ pub(super) fn write_zones_and_cutouts(
                             lname.to_owned(),
                             zone.name.clone(),
                             outline.clone(),
+                            union_of(&zone.uuid),
                         ));
                     } else {
                         report.drop_object(
@@ -639,7 +647,7 @@ pub(super) fn write_zones_and_cutouts(
             for lid in copper_layers_in_set(board, &zone.layers) {
                 match board_layer_to_altium_name(board, lid) {
                     Some(lname) => {
-                        copper_regions.push((lname.to_owned(), net_idx, zone.name.clone(), outline.clone()))
+                        copper_regions.push((lname.to_owned(), net_idx, zone.name.clone(), outline.clone(), union_of(&zone.uuid)))
                     }
                     None => report.drop_object(
                         format!("zone:{}", zone.uuid),
@@ -775,9 +783,9 @@ pub(super) fn write_zones_and_cutouts(
         region_idx += 1;
     }
 
-    for (lname, net_idx, name, pts) in copper_regions {
+    for (lname, net_idx, name, pts, union) in copper_regions {
         write_region_record(
-            region_idx, None, &lname, net_idx, &name, false, false, false, &pts, None, offset,
+            region_idx, None, &lname, net_idx, &name, false, false, false, &pts, None, union, offset,
             out, report,
         );
         region_idx += 1;
@@ -795,6 +803,7 @@ pub(super) fn write_zones_and_cutouts(
             gr.cutout,
             &gr.pts,
             gr.circle,
+            gr.union,
             offset,
             out,
             report,
@@ -802,7 +811,7 @@ pub(super) fn write_zones_and_cutouts(
         region_idx += 1;
     }
 
-    for (lname, name, pts) in keepout_regions {
+    for (lname, name, pts, union) in keepout_regions {
         write_region_record(
             region_idx,
             None,
@@ -814,6 +823,7 @@ pub(super) fn write_zones_and_cutouts(
             false,
             &pts,
             None,
+            union,
             offset,
             out,
             report,
@@ -833,6 +843,7 @@ pub(super) fn write_zones_and_cutouts(
             false,
             &cutout,
             None,
+            0,
             offset,
             out,
             report,

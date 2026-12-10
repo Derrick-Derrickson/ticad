@@ -7,7 +7,7 @@
 use super::records::{
     altium_f64_to_nm, altium_units_to_nm, get_prop, layer_id_to_name, parse_ascii_coord_to_nm,
     parse_property_list, AltiumArc, AltiumBoardDoc, AltiumComponentBody, AltiumError,
-    AltiumFileFormat, AltiumFill, AltiumPad, AltiumPropertyRecord, AltiumRegion, AltiumText,
+    AltiumFileFormat, AltiumFill, AltiumPad, AltiumPropertyRecord, AltiumRegion, AltiumSmartUnion, AltiumText,
     AltiumTrack, AltiumVia, PrimitiveCommon, PropertyList, PropertyRecordKind, RegionArc, RegionVertex,
     UnknownRecord,
 };
@@ -143,9 +143,25 @@ pub fn decode_common(data: &[u8], stream: &str) -> Result<(PrimitiveCommon, usiz
             polygon_index: opt_index(poly_idx),
             component_index: opt_index(comp_idx),
             plane_outline: poly_idx == -2,
+            union_index: 0,
         },
         COMMON_HEADER_LEN,
     ))
+}
+
+/// Offsets of the `u32` union index in binary record bodies (the ASCII form's `UNIONINDEX`).
+/// Tracks and arcs as KiCad's ATRACK6 and AARC6 parsers read them; the Text offset found by
+/// matching every Texts6 record of fastino (553 records, 38 in unions) and hifive1 (379, 88)
+/// with Altium's own ASCII save of the same board. Regions keep `UNIONINDEX` in their
+/// property text. No corpus board has a Fill, Via or Pad in a union, so their offsets are not
+/// known and binary Fills, Vias and Pads import outside any union.
+const TRACK_UNION_OFFSET: usize = 36;
+const ARC_UNION_OFFSET: usize = 48;
+const TEXT_UNION_OFFSET: usize = 119;
+
+/// The `u32` union index at `offset`, or 0 when the record is too short to have one.
+fn union_index_at(data: &[u8], offset: usize) -> u32 {
+    data.get(offset..offset + 4).map_or(0, |b| u32::from_le_bytes(b.try_into().expect("4 bytes")))
 }
 
 /// The real layer of a primitive on mechanical layer 17 or above. The 8-bit layer byte only
@@ -176,6 +192,7 @@ pub fn decode_arc(data: &[u8]) -> Result<AltiumArc, AltiumError> {
     if let Some(layer) = v7_mechanical_layer(data, 52) {
         common.layer = layer;
     }
+    common.union_index = union_index_at(data, ARC_UNION_OFFSET);
     let properties = binary_primitive_properties("Arc", &common.layer, data);
     Ok(AltiumArc {
         common,
@@ -207,6 +224,7 @@ pub fn decode_track(data: &[u8]) -> Result<AltiumTrack, AltiumError> {
     if let Some(layer) = v7_mechanical_layer(data, 41) {
         common.layer = layer;
     }
+    common.union_index = union_index_at(data, TRACK_UNION_OFFSET);
     let properties = binary_primitive_properties("Track", &common.layer, data);
     Ok(AltiumTrack {
         common,
@@ -434,6 +452,7 @@ pub fn decode_text_record(
     if let Some(layer) = v7_mechanical_layer(body, 226) {
         common.layer = layer;
     }
+    common.union_index = union_index_at(body, TEXT_UNION_OFFSET);
     let mut br = Reader::new("Texts6", &body[off..]);
     let x_nm = altium_units_to_nm(br.read_i32()? as i64);
     let y_nm = altium_units_to_nm(br.read_i32()? as i64);
@@ -495,6 +514,7 @@ pub fn decode_region(data: &[u8], stream: &str, shape_based: bool) -> Result<Alt
         common.layer = layer.to_owned();
     }
 
+    common.union_index = get_prop(&properties, "UNIONINDEX").and_then(|s| s.trim().parse().ok()).unwrap_or(0);
     let name = get_prop(&properties, "NAME").unwrap_or("").to_owned();
     let kind = get_prop(&properties, "KIND")
         .and_then(|s| s.parse().ok())
@@ -910,6 +930,14 @@ pub fn decode_pcbdoc_binary(data: &[u8]) -> Result<AltiumBoardDoc, AltiumError> 
         body.properties.insert(at, ("MODEL.NAME".to_owned(), name));
     }
 
+    // Union names. A damaged table only costs the names.
+    if cfb.stream_exists("UnionNames/Data") {
+        doc.union_names = decode_union_names(&cfb.read_stream("UnionNames/Data")?);
+    }
+    if cfb.stream_exists("SmartUnions/Data") {
+        doc.smart_unions = decode_smart_unions(&cfb.read_stream("SmartUnions/Data")?);
+    }
+
     // Pads6 (multi-subrecord format)
     if cfb.stream_exists("Pads6/Data") {
         let pads_data = cfb.read_stream("Pads6/Data")?;
@@ -951,6 +979,51 @@ pub fn decode_pcbdoc_binary(data: &[u8]) -> Result<AltiumBoardDoc, AltiumError> 
     }
 
     Ok(doc)
+}
+
+/// The `SmartUnions/Data` stream: per record a `u32` byte length, then a NUL-terminated
+/// Latin-1 property text (`|KEY=VALUE|...`), as in `Board6`. Its `Header` holds the record
+/// count. Records after a truncated one are dropped (they only cost settings, not items).
+/// What the records hold is described in [`super::unions`].
+pub fn decode_smart_unions(data: &[u8]) -> Vec<AltiumSmartUnion> {
+    let mut out = Vec::new();
+    let mut at = 0usize;
+    while let Some(len) = data.get(at..at + 4).map(|b| u32::from_le_bytes(b.try_into().expect("4 bytes")) as usize) {
+        let Some(raw) = data.get(at + 4..(at + 4).saturating_add(len)) else {
+            break;
+        };
+        out.push(AltiumSmartUnion { raw: raw.to_vec(), properties: parse_property_list(&decode_latin1(raw)) });
+        at += 4 + len;
+    }
+    out
+}
+
+/// The `UnionNames/Data` stream: a `u32` count, then per union its `u32` union index, the
+/// `u32` byte length of its name and the name in UTF-16LE (NUL-terminated). Entries after a
+/// truncated one are dropped.
+pub fn decode_union_names(data: &[u8]) -> std::collections::BTreeMap<u32, String> {
+    let mut out = std::collections::BTreeMap::new();
+    let u32_at = |i: usize| data.get(i..i + 4).map(|b| u32::from_le_bytes(b.try_into().expect("4 bytes")));
+    let Some(count) = u32_at(0) else {
+        return out;
+    };
+    let mut i = 4usize;
+    for _ in 0..count {
+        let (Some(index), Some(len)) = (u32_at(i), u32_at(i + 4)) else {
+            break;
+        };
+        let start = i + 8;
+        let Some(bytes) = start.checked_add(len as usize).and_then(|end| data.get(start..end)) else {
+            break;
+        };
+        let units: Vec<u16> = bytes.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
+        let name = String::from_utf16_lossy(&units).trim_end_matches('\0').to_owned();
+        if index != 0 && !name.is_empty() {
+            out.insert(index, name);
+        }
+        i = start + len as usize;
+    }
+    out
 }
 
 fn format_altium_units_as_mil(units: i32) -> String {
