@@ -7,6 +7,7 @@ pub mod app;
 pub mod canvas;
 pub mod dialogs;
 pub mod documents;
+pub mod drc_prefill;
 pub mod fps;
 pub mod i18n;
 pub mod icons;

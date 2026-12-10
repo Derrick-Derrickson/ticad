@@ -62,4 +62,29 @@ fn run(dir: &std::path::Path) {
     e.fill_stale_zones().unwrap();
     let after = drc(&mut e);
     assert!(!after.warning.as_deref().unwrap_or("").contains("zone.fill_stale"), "no stale-fill warning once the fills are refilled: {:?}", after.warning);
+
+    // Make the zone stale again and pass refill=true on check.drc: zones are refilled first and no warning is emitted.
+    let track2 = Track {
+        geom: TrackGeom::Segment {
+            a: ticad_model::Point { x: c.x - 1_000_000, y: c.y + 500_000 },
+            b: ticad_model::Point { x: c.x + 1_000_000, y: c.y + 500_000 },
+        },
+        width: 250_000,
+        layer: LayerId::F_CU,
+        net: ticad_model::NetId(0),
+        locked: false,
+        uuid: String::new(),
+    };
+    e.s_mut().unwrap().apply(vec![Op::AddTrack(track2)]).unwrap();
+    let refilled = reg.invoke(
+        &mut e,
+        "check.drc",
+        Params::new().with("refill", ticad_engine::command::Value::Bool(true)),
+    );
+    assert!(!refilled.is_error, "{}", refilled.text);
+    assert!(
+        !refilled.warning.as_deref().unwrap_or("").contains("zone.fill_stale"),
+        "check.drc refill=true must refill stale zones before DRC: {:?}",
+        refilled.warning
+    );
 }
