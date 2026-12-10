@@ -126,6 +126,7 @@ pub struct ShellState {
     pub window_focused: bool,
     pub osd: crate::osd::OsdState,
     pub messages: crate::status::MessageBar,
+    pub drc_prefill: crate::drc_prefill::DrcPrefillDialog,
     synced_jobs: bool,
     status_events: Vec<crate::status::StatusBarEvent>,
     message_events: Vec<crate::status::MessageBarEvent>,
@@ -388,6 +389,7 @@ impl ShellState {
             frame_ms: 0.0,
             status,
             progress: crate::progress::ProgressTracker::new(),
+            drc_prefill: crate::drc_prefill::DrcPrefillDialog::new(),
             window_focused: true,
             osd: crate::osd::OsdState::default(),
             messages: crate::status::MessageBar::new(),
@@ -1100,10 +1102,26 @@ impl ShellState {
     fn send_command_inner(
         &mut self,
         id: &str,
-        params: Params,
+        mut params: Params,
         check_overwrite: bool,
         from_hotkey: bool,
     ) {
+        if id == "check.drc" && params.bool("refill").is_none() {
+            let stale_count = self
+                .snapshot
+                .as_deref()
+                .map_or(0, crate::notifications::stale_zone_count);
+            if stale_count > 0 {
+                if crate::drc_prefill::DrcPrefillDialog::always_refill_enabled(
+                    self.prefs_handle.as_ref(),
+                ) {
+                    params = params.with("refill", ticad_engine::command::Value::Bool(true));
+                } else {
+                    self.drc_prefill.open(stale_count, params, from_hotkey);
+                    return;
+                }
+            }
+        }
         if id == "board.open"
             && self.manage_documents
             && let Some(path) = params.str("path").filter(|s| !s.is_empty())
@@ -1456,6 +1474,7 @@ pub struct Shell {
     pub latency: ShellLatency,
     pub palette: crate::palette::CommandPalette,
     pub preferences: crate::dialogs::preferences::PreferencesDialog,
+    pub board_setup: crate::dialogs::board_setup::BoardSetupDialog,
     pub menus: crate::menus::MenuChrome,
     pub menubar_visible: bool,
     prev_menubar_visible: bool,
@@ -1532,6 +1551,7 @@ impl Shell {
             latency,
             palette: crate::palette::CommandPalette::new(),
             preferences: crate::dialogs::preferences::PreferencesDialog::new(),
+            board_setup: crate::dialogs::board_setup::BoardSetupDialog::new(),
             menus: crate::menus::MenuChrome::new(),
             menubar_visible: true,
             prev_menubar_visible: true,
@@ -1665,6 +1685,13 @@ impl Shell {
         }
         for name in switches {
             self.switch_workspace(&name);
+        }
+        for page_opt in handle.take_board_setup_requests() {
+            self.preferences.close();
+            match page_opt {
+                Some(page) => self.board_setup.open_page(&page),
+                None => self.board_setup.open(),
+            }
         }
     }
 
@@ -2052,6 +2079,7 @@ impl Shell {
                 .show_panel(crate::panels::eco_review::ECO_REVIEW_PANEL_ID);
         }
         if std::mem::take(&mut self.state.open_preferences_requested) {
+            self.board_setup.close();
             self.preferences.open();
         }
         self.frame_regions = FrameRegions::default();
@@ -2068,6 +2096,7 @@ impl Shell {
         let suppress_keys = self.palette.is_open()
             || self.menus.is_context_menu_open()
             || self.preferences.is_open()
+            || self.board_setup.is_open()
             || self.documents.pending_close_confirmation().is_some();
         crate::input::dispatch_key_events(
             root.ctx(),
@@ -3023,7 +3052,10 @@ impl Core {
         if std::mem::take(&mut shell.state.theme_dirty) {
             shell.state.ui_tokens.apply(&self.egui_ctx);
         }
-        if !shell.palette.is_open() && !shell.preferences.is_open() {
+        if !shell.palette.is_open()
+            && !shell.preferences.is_open()
+            && !shell.board_setup.is_open()
+        {
             self.focus.preprocess_input(&self.egui_ctx, &mut raw);
         }
         let canvas_tex = self.canvas.texture();
@@ -3066,12 +3098,14 @@ impl Core {
                 .palette
                 .draw(root.ctx(), &mut shell.state, &shell.regions);
             shell.preferences.draw(root.ctx(), &mut shell.state);
+            shell.board_setup.draw(root.ctx(), &mut shell.state);
             if let Some(act) = shell
                 .documents
                 .draw_close_confirmation(root.ctx(), &shell.state.ui_tokens)
             {
                 shell.apply_close_dialog_action(act);
             }
+            crate::drc_prefill::draw(&mut shell.state, root.ctx());
             self.focus.paint_focus_ring(
                 root.ctx(),
                 &shell.state.ui_tokens,
