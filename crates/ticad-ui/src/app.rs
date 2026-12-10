@@ -1604,7 +1604,11 @@ impl Shell {
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.documents()));
         let mut documents = crate::documents::Documents::new();
         if state.board_path.is_some() || state.snapshot.is_some() || state.pending_open.is_some() {
-            documents.push_active_slot(state.board_path.clone(), state.is_unsaved());
+            documents.push_view_slot(
+                state.board_path.clone(),
+                state.is_unsaved(),
+                state.board_group_id,
+            );
         }
         if let Some(dh) = &documents_handle {
             dh.set_open_boards(documents.open_entries(), documents.active_index());
@@ -1804,6 +1808,7 @@ impl Shell {
         let mut new_state = self.state.clone_shell_config_for_new_document(handle);
         let new_group_id = new_state.board_group_id;
         new_state.pending_open = Some(new_state.handle.open_with_recovery_async(path.clone(), true));
+        crate::multi_view::detach_active_view_handles(&mut self.state);
         let old = std::mem::replace(&mut self.state, new_state);
         self.documents
             .park_and_push_view_slot(old, Some(path), false, new_group_id);
@@ -1854,9 +1859,7 @@ impl Shell {
                 self.state.clone_shell_config_for_new_document(handle)
             });
             let old = std::mem::replace(&mut self.state, replacement);
-            if !is_last_view {
-                crate::multi_view::attach_active_view_handles(&mut self.state);
-            }
+            crate::multi_view::attach_active_view_handles(&mut self.state);
             if is_last_view {
                 if old.track_active_board
                     && let Some(p) = &old.board_path

@@ -295,3 +295,192 @@ fn req_ui_194_two_views_own_zoom_and_layers_same_board() {
     assert_eq!(shell.shell.documents.slots()[0].id, view1_id);
     assert!(shell.shell.state.snapshot.is_some());
 }
+
+#[test]
+fn view_new_named_parked_board_keeps_independent_handles() {
+    let tmp = TempDir::new("named_parked");
+    let board_a_path = copy_corpus_dir(
+        "pic_programmer",
+        "pic_programmer.kicad_pcb",
+        &tmp.0.join("board_a"),
+    );
+    let board_b_path = copy_corpus_dir("ecc83", "ecc83-pp.kicad_pcb", &tmp.0.join("board_b"));
+
+    let mut shell = HeadlessShell::new(Some(board_a_path), [1280, 800]).expect("start shell");
+    let mut t_ms = 0u64;
+    shell.render_initial();
+    assert_eq!(shell.shell.documents.len(), 1);
+    let a1_id = shell.shell.documents.slots()[0].id;
+    let a_group_id = shell.shell.documents.slots()[0].board_group_id;
+    let a1_initial_zoom = shell.shell.state.editor.view.nm_per_px;
+    let a1_initial_fcu = shell
+        .shell
+        .state
+        .appearance_and_theme()
+        .0
+        .is_layer_visible(LayerId::F_CU);
+    assert!(a1_initial_fcu, "F.Cu should initially be visible on A");
+
+    // Open board B, parking board A.
+    shell.shell.open_board(board_b_path);
+    pump_until(&mut shell, &mut t_ms, |s| {
+        s.shell.documents.len() == 2 && s.shell.state.snapshot.is_some()
+    });
+    pump_frames(&mut shell, &mut t_ms, 1);
+    let active_idx = shell.shell.documents.active_index().expect("active B");
+    assert_ne!(
+        shell.shell.documents.slots()[active_idx].board_group_id,
+        a_group_id
+    );
+
+    // Spawn a second view of the parked board A by name while B is active.
+    shell.shell.state.send_command(
+        "view.new",
+        Params::new().text("board", "pic_programmer.kicad_pcb"),
+    );
+    pump_until(&mut shell, &mut t_ms, |s| s.shell.documents.len() == 3);
+    pump_frames(&mut shell, &mut t_ms, 1);
+
+    let active_idx = shell.shell.documents.active_index().expect("active A2");
+    assert_eq!(
+        shell.shell.documents.slots()[active_idx].board_group_id,
+        a_group_id,
+        "new view must belong to board A's group"
+    );
+
+    // Both views of A share the same Board Arc.
+    let a1_idx = shell
+        .shell
+        .documents
+        .index_of_id(a1_id)
+        .expect("board A first view index");
+    let a1_snap = shell.shell.documents.slots()[a1_idx]
+        .parked_state()
+        .expect("board A first view parked")
+        .snapshot
+        .as_ref()
+        .expect("board A first view snapshot")
+        .clone();
+    let a2_snap = shell
+        .shell
+        .state
+        .snapshot
+        .as_ref()
+        .expect("board A second view snapshot")
+        .clone();
+    assert!(
+        Arc::ptr_eq(&a1_snap.board, &a2_snap.board),
+        "both views of A must share the same Board allocation"
+    );
+
+    // Changing zoom and F.Cu visibility in the new view of A must not affect the parked view of A.
+    shell.shell.state.send_command("view.zoom_in", Params::new());
+    shell.shell.state.send_command(
+        "layer.show",
+        Params::new()
+            .text("name", "F.Cu")
+            .with("visible", Value::Bool(false)),
+    );
+    pump_frames(&mut shell, &mut t_ms, 2);
+
+    assert!(
+        (shell.shell.state.editor.view.nm_per_px - a1_initial_zoom).abs() > 1e-3,
+        "new view of A should have zoomed in"
+    );
+    assert!(
+        !shell
+            .shell
+            .state
+            .appearance_and_theme()
+            .0
+            .is_layer_visible(LayerId::F_CU),
+        "new view of A should have F.Cu hidden"
+    );
+
+    let a1_state = shell.shell.documents.slots()[a1_idx]
+        .parked_state()
+        .expect("board A first view parked state");
+    assert!(
+        (a1_state.editor.view.nm_per_px - a1_initial_zoom).abs() < 1e-6,
+        "parked view of A must keep its independent zoom"
+    );
+    assert!(
+        a1_state.appearance_and_theme().0.is_layer_visible(LayerId::F_CU),
+        "parked view of A must keep its independent F.Cu visibility"
+    );
+}
+
+#[test]
+fn closing_last_view_of_board_reattaches_remaining_parked_board_handles() {
+    let tmp = TempDir::new("close_last_view");
+    let board_a_path = copy_corpus_dir(
+        "pic_programmer",
+        "pic_programmer.kicad_pcb",
+        &tmp.0.join("board_a"),
+    );
+    let board_b_path = copy_corpus_dir("ecc83", "ecc83-pp.kicad_pcb", &tmp.0.join("board_b"));
+
+    let mut shell = HeadlessShell::new(Some(board_a_path), [1280, 800]).expect("start shell");
+    let mut t_ms = 0u64;
+    shell.render_initial();
+    let a_id = shell.shell.documents.slots()[0].id;
+
+    // Open board B.
+    shell.shell.open_board(board_b_path);
+    pump_until(&mut shell, &mut t_ms, |s| {
+        s.shell.documents.len() == 2 && s.shell.state.snapshot.is_some()
+    });
+    pump_frames(&mut shell, &mut t_ms, 1);
+    let b_id = shell
+        .shell
+        .documents
+        .slots()
+        .iter()
+        .find(|s| s.id != a_id)
+        .expect("board B slot")
+        .id;
+    let b_initial_zoom = shell.shell.state.editor.view.nm_per_px;
+    assert!(
+        shell
+            .shell
+            .state
+            .appearance_and_theme()
+            .0
+            .is_layer_visible(LayerId::F_CU),
+        "F.Cu should initially be visible on B"
+    );
+
+    // Focus A so B is parked with detached private handles.
+    shell.shell.focus_document(a_id);
+    pump_frames(&mut shell, &mut t_ms, 1);
+
+    // Close A (its only/last view); B becomes active again.
+    shell.shell.close_document_by_id(a_id, true);
+    pump_frames(&mut shell, &mut t_ms, 1);
+    assert_eq!(shell.shell.documents.len(), 1);
+    assert_eq!(shell.shell.documents.slots()[0].id, b_id);
+
+    // Commands that mutate Registry view/appearance handles must still reach B's active state.
+    shell.shell.state.send_command("view.zoom_in", Params::new());
+    shell.shell.state.send_command(
+        "layer.show",
+        Params::new()
+            .text("name", "F.Cu")
+            .with("visible", Value::Bool(false)),
+    );
+    pump_frames(&mut shell, &mut t_ms, 2);
+
+    assert!(
+        (shell.shell.state.editor.view.nm_per_px - b_initial_zoom).abs() > 1e-3,
+        "board B zoom must update after becoming active on last-view close of A"
+    );
+    assert!(
+        !shell
+            .shell
+            .state
+            .appearance_and_theme()
+            .0
+            .is_layer_visible(LayerId::F_CU),
+        "board B F.Cu visibility must update after becoming active on last-view close of A"
+    );
+}

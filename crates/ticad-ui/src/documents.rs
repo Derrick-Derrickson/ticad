@@ -161,12 +161,6 @@ impl Documents {
         self.recent_boards.truncate(10);
     }
 
-    /// Allocate a new active slot for a board whose `ShellState` lives in `Shell::state`.
-    pub(crate) fn push_active_slot(&mut self, path: Option<PathBuf>, unsaved: bool) -> DocumentId {
-        let group_id = crate::multi_view::next_board_group_id();
-        self.push_view_slot(path, unsaved, group_id)
-    }
-
     /// Allocate a new active view slot belonging to `board_group_id`.
     pub(crate) fn push_view_slot(
         &mut self,

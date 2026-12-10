@@ -102,9 +102,7 @@ pub(crate) fn spawn_synchronized_view(shell: &mut Shell, target_idx: usize) -> O
     };
 
     detach_active_view_handles(&mut shell.state);
-    let mut old_active = std::mem::replace(&mut shell.state, new_state);
-    // Ensure the outgoing active slot also has its own private handles already detached.
-    let _ = &mut old_active;
+    let old_active = std::mem::replace(&mut shell.state, new_state);
     let new_id = shell
         .documents
         .park_and_push_view_slot(old_active, path, unsaved, group_id);
