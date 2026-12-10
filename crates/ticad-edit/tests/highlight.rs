@@ -205,24 +205,36 @@ fn req_rte_161_toggle_back_to_last_highlighted_net() {
     let (_dir, mut eng, reg, state) = open_corpus_copy("toggle_back_last");
     let (net_a, net_b, _) = two_named_nets(&eng);
 
-    // Highlight net_a, then net_b, then clear.
+    // Highlight net_a, then net_b.
     let r1 = run(&reg, &mut eng, "highlight.net", Params::new().text("names", &net_a));
     assert!(!r1.is_error, "{}", r1.text);
     let r2 = run(&reg, &mut eng, "highlight.net", Params::new().text("names", &net_b));
     assert!(!r2.is_error, "{}", r2.text);
-    let clr = run(&reg, &mut eng, "highlight.clear", Params::new());
-    assert!(!clr.is_error, "{}", clr.text);
-    assert!(!state.highlight().is_active());
+    assert!(state.highlight().nets().contains(&net_b));
+    assert!(!state.highlight().nets().contains(&net_a));
 
-    // Toggling after clear restores the last highlighted net (net_b).
-    let tog = run(&reg, &mut eng, "highlight.toggle", Params::new());
-    assert!(!tog.is_error, "{}", tog.text);
+    // First toggle switches back to net_a (the last highlighted net before net_b).
+    let tog1 = run(&reg, &mut eng, "highlight.toggle", Params::new());
+    assert!(!tog1.is_error, "{}", tog1.text);
+    assert!(state.highlight().is_active());
+    assert_eq!(state.highlight().nets().len(), 1);
+    assert!(state.highlight().nets().contains(&net_a));
+    assert!(!state.highlight().nets().contains(&net_b));
+
+    let snap = eng.snapshot().unwrap();
+    let table1 = state.highlight().to_net_table(&snap.board);
+    assert!(table1.get(snap.board.net(&net_a).unwrap().0).highlighted);
+    assert!(!table1.get(snap.board.net(&net_b).unwrap().0).highlighted);
+
+    // Second toggle switches back to net_b.
+    let tog2 = run(&reg, &mut eng, "highlight.toggle", Params::new());
+    assert!(!tog2.is_error, "{}", tog2.text);
     assert!(state.highlight().is_active());
     assert_eq!(state.highlight().nets().len(), 1);
     assert!(state.highlight().nets().contains(&net_b));
+    assert!(!state.highlight().nets().contains(&net_a));
 
-    let snap = eng.snapshot().unwrap();
-    let table = state.highlight().to_net_table(&snap.board);
-    assert!(table.get(snap.board.net(&net_b).unwrap().0).highlighted);
-    assert!(!table.get(snap.board.net(&net_a).unwrap().0).highlighted);
+    let table2 = state.highlight().to_net_table(&snap.board);
+    assert!(table2.get(snap.board.net(&net_b).unwrap().0).highlighted);
+    assert!(!table2.get(snap.board.net(&net_a).unwrap().0).highlighted);
 }

@@ -78,12 +78,12 @@ impl Highlight {
         &self.items
     }
 
-    /// Most recently highlighted net names (preserved across `clear` for `highlight.toggle`).
+    /// Previous net names (preserved across `set_nets`, `clear`, and swapped by `toggle`).
     pub fn last_nets(&self) -> &BTreeSet<String> {
         &self.last_nets
     }
 
-    /// Most recently highlighted item UUIDs (preserved across `clear` for `highlight.toggle`).
+    /// Previous item UUIDs (preserved across `set_items`, `clear`, and swapped by `toggle`).
     pub fn last_items(&self) -> &BTreeSet<String> {
         &self.last_items
     }
@@ -101,6 +101,8 @@ impl Highlight {
     }
 
     /// Replace the highlighted net set and activate `DimOthers` mode (or clear if empty).
+    ///
+    /// Moves any active highlight set into `last_nets`/`last_items` so `toggle` can switch back.
     pub fn set_nets<I, S>(&mut self, nets: I)
     where
         I: IntoIterator<Item = S>,
@@ -116,14 +118,18 @@ impl Highlight {
             self.clear();
             return;
         }
+        if self.is_active() {
+            self.last_nets = std::mem::take(&mut self.nets);
+            self.last_items = std::mem::take(&mut self.items);
+        } else {
+            self.nets.clear();
+            self.items.clear();
+        }
         self.nets = next;
-        self.items.clear();
-        self.last_nets = self.nets.clone();
-        self.last_items.clear();
         self.mode = HighlightMode::DimOthers;
     }
 
-    /// Add one net to the active highlight set and remember the updated set as the most recent.
+    /// Add one net to the active highlight set without overwriting the previous target.
     pub fn add_net(&mut self, net: impl Into<String>) {
         let name = net.into().trim().to_string();
         if name.is_empty() {
@@ -134,12 +140,12 @@ impl Highlight {
             self.items.clear();
         }
         self.nets.insert(name);
-        self.last_nets = self.nets.clone();
-        self.last_items = self.items.clone();
         self.mode = HighlightMode::DimOthers;
     }
 
     /// Replace the highlighted item UUID set and activate `DimOthers` mode (or clear if empty).
+    ///
+    /// Moves any active highlight set into `last_nets`/`last_items` so `toggle` can switch back.
     pub fn set_items<I, S>(&mut self, items: I)
     where
         I: IntoIterator<Item = S>,
@@ -155,34 +161,41 @@ impl Highlight {
             self.clear();
             return;
         }
+        if self.is_active() {
+            self.last_nets = std::mem::take(&mut self.nets);
+            self.last_items = std::mem::take(&mut self.items);
+        } else {
+            self.nets.clear();
+            self.items.clear();
+        }
         self.items = next;
-        self.nets.clear();
-        self.last_items = self.items.clone();
-        self.last_nets.clear();
         self.mode = HighlightMode::DimOthers;
     }
 
-    /// Clear the active highlight while keeping the most recent target for `toggle`.
+    /// Clear the active highlight, moving any active target into `last_nets`/`last_items` for `toggle`.
     pub fn clear(&mut self) {
-        self.nets.clear();
-        self.items.clear();
+        if self.is_active() {
+            self.last_nets = std::mem::take(&mut self.nets);
+            self.last_items = std::mem::take(&mut self.items);
+        } else {
+            self.nets.clear();
+            self.items.clear();
+        }
         self.mode = HighlightMode::Off;
     }
 
-    /// Toggle the most recent highlight off and on (including restoring after `clear`).
+    /// Swap the active and previous highlight sets.
     ///
     /// Returns `true` if highlight is now active, `false` if it is now off.
     pub fn toggle(&mut self) -> bool {
-        if self.is_active() {
-            self.clear();
+        std::mem::swap(&mut self.nets, &mut self.last_nets);
+        std::mem::swap(&mut self.items, &mut self.last_items);
+        if self.nets.is_empty() && self.items.is_empty() {
+            self.mode = HighlightMode::Off;
             false
-        } else if !self.last_nets.is_empty() || !self.last_items.is_empty() {
-            self.nets = self.last_nets.clone();
-            self.items = self.last_items.clone();
+        } else {
             self.mode = HighlightMode::DimOthers;
             true
-        } else {
-            false
         }
     }
 
@@ -465,8 +478,37 @@ mod tests {
         assert!(h.is_active());
         assert_eq!(h.items().len(), 2);
         h.clear();
+        // A second clear when already off must not erase the previous set.
+        h.clear();
         assert!(!h.is_active());
         assert!(h.toggle());
         assert_eq!(h.items().len(), 2);
+
+        // Replacing items moves the old set to previous so toggle swaps between them.
+        h.set_items(["u3"]);
+        assert_eq!(h.items().iter().cloned().collect::<Vec<_>>(), vec!["u3"]);
+        assert!(h.toggle());
+        assert_eq!(h.items().iter().cloned().collect::<Vec<_>>(), vec!["u1", "u2"]);
+        assert!(h.toggle());
+        assert_eq!(h.items().iter().cloned().collect::<Vec<_>>(), vec!["u3"]);
+    }
+
+    #[test]
+    fn nets_highlight_toggle_swaps_current_and_previous() {
+        let mut h = Highlight::new();
+        assert!(!h.toggle());
+
+        h.set_nets(["A"]);
+        h.set_nets(["B"]);
+        assert_eq!(h.nets().iter().cloned().collect::<Vec<_>>(), vec!["B"]);
+        assert_eq!(h.last_nets().iter().cloned().collect::<Vec<_>>(), vec!["A"]);
+
+        assert!(h.toggle());
+        assert_eq!(h.nets().iter().cloned().collect::<Vec<_>>(), vec!["A"]);
+        assert_eq!(h.last_nets().iter().cloned().collect::<Vec<_>>(), vec!["B"]);
+
+        assert!(h.toggle());
+        assert_eq!(h.nets().iter().cloned().collect::<Vec<_>>(), vec!["B"]);
+        assert_eq!(h.last_nets().iter().cloned().collect::<Vec<_>>(), vec!["A"]);
     }
 }
