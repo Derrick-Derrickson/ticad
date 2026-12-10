@@ -486,6 +486,90 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             assert!(!r.is_error, "setup grid.add fine: {}", r.text);
             Params::new().text("name", "fine")
         }
+        "guide.add" => Params::new()
+            .text("name", "g1")
+            .text("orientation", "horizontal")
+            .with("x", EValue::Length(0))
+            .with("y", EValue::Length(10_000_000)),
+        "guide.rename" => {
+            let r = e.invoke(
+                "guide.add",
+                Params::new()
+                    .text("name", "g1")
+                    .text("orientation", "horizontal")
+                    .with("x", EValue::Length(0))
+                    .with("y", EValue::Length(10_000_000)),
+            );
+            assert!(!r.is_error, "setup guide.add: {}", r.text);
+            Params::new().text("name", "g1").text("new_name", "g2")
+        }
+        "guide.move" => {
+            let r = e.invoke(
+                "guide.add",
+                Params::new()
+                    .text("name", "g1")
+                    .text("orientation", "horizontal")
+                    .with("x", EValue::Length(0))
+                    .with("y", EValue::Length(10_000_000)),
+            );
+            assert!(!r.is_error, "setup guide.add: {}", r.text);
+            Params::new()
+                .text("name", "g1")
+                .with("x", EValue::Length(0))
+                .with("y", EValue::Length(20_000_000))
+        }
+        "guide.delete" => {
+            let r = e.invoke(
+                "guide.add",
+                Params::new()
+                    .text("name", "g1")
+                    .text("orientation", "horizontal")
+                    .with("x", EValue::Length(0))
+                    .with("y", EValue::Length(10_000_000)),
+            );
+            assert!(!r.is_error, "setup guide.add: {}", r.text);
+            Params::new().text("name", "g1")
+        }
+        "snap_point.add" => Params::new()
+            .text("name", "P1")
+            .with("x", EValue::Length(10_000_000))
+            .with("y", EValue::Length(20_000_000)),
+        "snap_point.rename" => {
+            let r = e.invoke(
+                "snap_point.add",
+                Params::new()
+                    .text("name", "P1")
+                    .with("x", EValue::Length(10_000_000))
+                    .with("y", EValue::Length(20_000_000)),
+            );
+            assert!(!r.is_error, "setup snap_point.add: {}", r.text);
+            Params::new().text("name", "P1").text("new_name", "P2")
+        }
+        "snap_point.move" => {
+            let r = e.invoke(
+                "snap_point.add",
+                Params::new()
+                    .text("name", "P1")
+                    .with("x", EValue::Length(10_000_000))
+                    .with("y", EValue::Length(20_000_000)),
+            );
+            assert!(!r.is_error, "setup snap_point.add: {}", r.text);
+            Params::new()
+                .text("name", "P1")
+                .with("x", EValue::Length(15_000_000))
+                .with("y", EValue::Length(25_000_000))
+        }
+        "snap_point.delete" => {
+            let r = e.invoke(
+                "snap_point.add",
+                Params::new()
+                    .text("name", "P1")
+                    .with("x", EValue::Length(10_000_000))
+                    .with("y", EValue::Length(20_000_000)),
+            );
+            assert!(!r.is_error, "setup snap_point.add: {}", r.text);
+            Params::new().text("name", "P1")
+        }
         "setup.set" => Params::new().text("name", "sheet.size").text("value", "A3 portrait"),
         "setup.origin" => Params::new().text("kind", "drill").text("at", "10,20"),
         "setup.sizes" => Params::new().text("action", "add").text("kind", "track").text("value", "0.25mm"),

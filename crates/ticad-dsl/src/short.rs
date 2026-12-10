@@ -220,9 +220,15 @@ fn abort(_: &str, _: &[&str]) -> Result<String, String> {
 }
 
 fn mv(_: &str, rest: &[&str]) -> Result<String, String> {
-    const USAGE: &str = "mv REF X,Y [rDEG]";
-    let (Some(r), Some((x, y))) = (rest.first(), rest.get(1).and_then(|p| parse_xy(p))) else { return Err(USAGE.into()) };
-    let c = call("place.move").arg("reference", r).mm("x", x).mm("y", y);
+    const USAGE: &str = "mv REF X,Y|ref:NAME [rDEG]";
+    let (Some(r), Some(target)) = (rest.first(), rest.get(1)) else { return Err(USAGE.into()) };
+    let c = if target.starts_with("ref:") {
+        call("place.move").arg("reference", r).arg("at", target)
+    } else if let Some((x, y)) = parse_xy(target) {
+        call("place.move").arg("reference", r).mm("x", x).mm("y", y)
+    } else {
+        return Err(USAGE.into());
+    };
     let rot = rest.get(2).and_then(|s| s.strip_prefix('r')).and_then(|s| s.parse::<f64>().ok());
     let c = match rot {
         Some(d) => c.arg("rotation", &d.to_string()),

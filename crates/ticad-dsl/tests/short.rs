@@ -269,7 +269,14 @@ fn cases(scratch: &Scratch) -> Vec<(Vec<String>, Vec<String>)> {
         (script(&["?s 5"]), script(&["query.placement_score limit=5"])),
         (script(&["drc", "drc 0,0,60,45"]), script(&["check.drc limit=20", "check.drc region=0,0,60,45 limit=20"])),
         // Edits: footprints, tracks, references, undo and redo.
-        (script(&["mv C10 50,50 r90"]), script(&["place.move C10 x=50mm y=50mm rotation=90"])),
+        (
+            script(&["mv C10 50,50 r90", "mv C10 ref:RP1", "mv C10 ref:RP1 r90"]),
+            script(&[
+                "place.move C10 x=50mm y=50mm rotation=90",
+                "place.move C10 at=ref:RP1",
+                "place.move C10 at=ref:RP1 rotation=90",
+            ]),
+        ),
         (script(&["rot C10 45"]), script(&["place.move C10 rotation=45"])),
         (script(&["del 50,50", "del 50,50 F.Cu", "del 50,50 all"]), script(&[
             "edit.delete_at x=50mm y=50mm",

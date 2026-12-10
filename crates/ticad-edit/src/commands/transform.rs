@@ -108,11 +108,20 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         Box::new(move |e, p| {
             let res = (|| {
                 let uuids = resolve_uuids(e, &sel_move, p.str("items").unwrap_or(""))?;
-                let target = parse_move_target_with_unit(
-                    p.str("target").unwrap_or(""),
-                    p.bool("relative").unwrap_or(false),
-                    units_move.get().unit,
-                )?;
+                let target_str = p.str("target").unwrap_or("");
+                let force_relative = p.bool("relative").unwrap_or(false);
+                let target = if let Some(pt) =
+                    crate::guides::resolve_ref_point(e.board()?, target_str).map_err(EngineError)?
+                {
+                    if force_relative {
+                        return Err(EngineError(
+                            "ref:NAME cannot be used with relative=true".into(),
+                        ));
+                    }
+                    ticad_engine::transform::MoveTarget::Absolute(pt)
+                } else {
+                    parse_move_target_with_unit(target_str, force_relative, units_move.get().unit)?
+                };
                 let mode = parse_place_mode(p.str("mode").unwrap_or("free"))?;
                 let snap = e.snapshot()?;
                 let (ops, partly_outside) = if mode == PlaceMode::Free {

@@ -19,6 +19,7 @@ pub mod footprint;
 pub mod geom;
 pub mod grid;
 pub mod group;
+pub mod guides;
 pub mod item;
 pub mod items;
 pub mod layer;

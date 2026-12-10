@@ -70,9 +70,24 @@ fn derived_uuid(e: &Engine, id: &str, p: &Params) -> String {
 /// `UUID.centre` (an arc or circle centre) or `UUID.N` (vertex N of a graphic). It must name a
 /// feature on the board now. Free points are not accepted yet.
 fn parse_anchor(b: &Board, cmd: &str, s: &str) -> Result<Anchor, String> {
+    let trimmed = s.trim();
+    if let Some(prefix) = trimmed.get(..4)
+        && prefix.eq_ignore_ascii_case("ref:")
+    {
+        let name = trimmed[4..].trim();
+        if name.is_empty() {
+            return Err(format!("{cmd}: reference point name after 'ref:' cannot be empty"));
+        }
+        if b.guides.point(name).is_none() {
+            return Err(format!("{cmd}: unknown reference point '{name}'"));
+        }
+        return Ok(Anchor::RefPoint {
+            name: name.to_string(),
+        });
+    }
     let bad = || {
         format!(
-            "{cmd}: '{s}' is not an anchor (REF.PAD, UUID.start, UUID.end, UUID.centre or UUID.N)"
+            "{cmd}: '{s}' is not an anchor (REF.PAD, UUID.start, UUID.end, UUID.centre, UUID.N or ref:NAME)"
         )
     };
     let (head, tail) = s.split_once('.').ok_or_else(bad)?;
