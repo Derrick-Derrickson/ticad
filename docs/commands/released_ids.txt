@@ -270,6 +270,7 @@ select.all_on_layer
 select.block
 select.component_class
 select.connected
+select.exclude
 select.filter
 select.filter_by
 select.filter_reset
@@ -278,6 +279,7 @@ select.footprint_items
 select.group
 select.inside_outline
 select.locked_selectable
+select.narrow
 select.net
 select.net_copper
 select.net_remove

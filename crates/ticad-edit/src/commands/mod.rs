@@ -220,6 +220,7 @@ pub(crate) fn build_registry_with_macro(
     crate::rotation::register(&mut reg).expect("rotation command family");
     crate::select_slots::register(&mut reg).expect("selection slots command family");
     crate::select_filter::register(&mut reg).expect("select filter command family");
+    crate::select_narrow::register(&mut reg).expect("select narrow command family");
     crate::select_all::register(&mut reg).expect("bulk selection command family");
     crate::select_connected::register(&mut reg).expect("select connected command");
     crate::select_net::register(&mut reg).expect("select net command family");

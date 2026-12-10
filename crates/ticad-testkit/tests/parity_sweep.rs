@@ -185,6 +185,8 @@ const CASES: &[Case] = &[
     Case { id: "select.net_copper", pre: &[], line: Some("select.net_copper {NP}") },
     Case { id: "select.net_remove", pre: &["select.net {NP}"], line: Some("select.net_remove {NP}") },
     Case { id: "select.similar", pre: &[], line: Some("select.similar {U1UUID} attributes=\"Layer=same\"") },
+    Case { id: "select.narrow", pre: &["select.all"], line: Some("select.narrow types=tracks") },
+    Case { id: "select.exclude", pre: &["select.all"], line: Some("select.exclude types=tracks") },
     Case { id: "select.footprint_items", pre: &["select.set {U1UUID}"], line: None },
     Case { id: "select.group", pre: &["group.create pair {U1UUID} {R3UUID}", "select.set {U1UUID}"], line: None },
     Case { id: "select.block", pre: &[], line: Some("select.block /") },

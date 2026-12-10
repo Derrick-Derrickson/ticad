@@ -42,6 +42,7 @@ pub mod route_status;
 pub mod select_all;
 pub mod select_connected;
 pub mod select_filter;
+pub mod select_narrow;
 pub mod select_net;
 pub mod select_similar;
 pub mod select_slots;
