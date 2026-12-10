@@ -401,3 +401,4 @@ cursor.double_click
 window.tabs
 window.tile
 window.detach
+view.new

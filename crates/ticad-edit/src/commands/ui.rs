@@ -319,5 +319,35 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
+    let docs_new_view = r.documents();
+    let mut new_view_spec = CommandSpec::new("view.new", "New board view");
+    new_view_spec.description =
+        "Open a second synchronised view of the active or named board with its own zoom and layer settings."
+            .into();
+    new_view_spec.keywords = vec![
+        "view".into(),
+        "new".into(),
+        "window".into(),
+        "split".into(),
+        "sync".into(),
+    ];
+    new_view_spec.menu = Some("View/Windows".into());
+    new_view_spec.example = Some("view.new".into());
+    new_view_spec.read_only = true;
+    let mut view_board_param = ParamSpec::optional_keep("board", ParamType::Text);
+    view_board_param.doc = "Board name or path for the new view; omit for the active board.".into();
+    new_view_spec.params = vec![view_board_param];
+    r.register(
+        new_view_spec,
+        Box::new(move |_, p| {
+            let target = p.str("board").filter(|s| !s.trim().is_empty());
+            match docs_new_view.request_new_view(target) {
+                Ok(true) => Reply::text("view new"),
+                Ok(false) => Reply::text("view new: no document manager attached"),
+                Err(e) => Reply::error(e),
+            }
+        }),
+    )?;
+
     Ok(())
 }

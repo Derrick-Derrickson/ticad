@@ -230,6 +230,7 @@ pub struct HoverTracker {
     pub summary: Option<HoverSummary>,
     pub card_rules: Option<Vec<String>>,
     pub last_card_size: Option<egui::Vec2>,
+    pub owner_canvas: Option<egui::Id>,
 }
 
 impl Default for HoverTracker {
@@ -249,6 +250,7 @@ impl HoverTracker {
             summary: None,
             card_rules: None,
             last_card_size: None,
+            owner_canvas: None,
         }
     }
 
@@ -260,6 +262,39 @@ impl HoverTracker {
         self.summary = None;
         self.card_rules = None;
         self.last_card_size = None;
+        self.owner_canvas = None;
+    }
+
+    /// Update hover state for a specific canvas ID so an unhovered view of the same board
+    /// does not clear the hover highlight owned by another view.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_pointer_for_canvas(
+        &mut self,
+        canvas_id: egui::Id,
+        snapshot: &Snapshot,
+        appearance: &Appearance,
+        filter: &Filter,
+        pointer_board: Option<Point>,
+        pointer_screen: Option<egui::Pos2>,
+        unit: LengthUnit,
+        now: Instant,
+    ) {
+        if pointer_board.is_none() {
+            if self.owner_canvas.is_none() || self.owner_canvas == Some(canvas_id) {
+                self.clear();
+            }
+            return;
+        }
+        self.owner_canvas = Some(canvas_id);
+        self.update_pointer(
+            snapshot,
+            appearance,
+            filter,
+            pointer_board,
+            pointer_screen,
+            unit,
+            now,
+        );
     }
 
     /// Update hover state for the current pointer position.
