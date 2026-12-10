@@ -18,6 +18,7 @@ use ticad_core::jobs::{JobClass, JobCtx};
 use ticad_core::pipeline::{Stage, StageKey};
 use ticad_core::snapshot::{Part, Snapshot};
 use ticad_core::ChangeSet;
+use ticad_geom::par::TaskCtx as _;
 use ticad_geom::{ItemIndex, ItemRef};
 use ticad_gpu::CapsuleBroadphase;
 use ticad_model::{Board, Nm, Point, Rect};
@@ -89,8 +90,6 @@ pub(crate) struct DrcOut {
     pub(crate) all: Vec<Found>,
     /// Derived marker store for this run.
     pub(crate) markers: Arc<crate::markers::MarkerStore>,
-    /// Generation of `DrcShared::markers` this store was derived from.
-    markers_gen: u64,
     /// Library comparison results when computed on the worker.
     pub(crate) library: Option<ticad_drc::checks::library::LibraryComparison>,
     /// Informational or error notice from netlist parity (e.g. no netlist imported, or corrupt
@@ -108,7 +107,6 @@ impl DrcOut {
             local: Vec::new(),
             all,
             markers: Arc::new(crate::markers::MarkerStore::new()),
-            markers_gen: 0,
             library: None,
             parity_notice: None,
         }
@@ -122,7 +120,6 @@ pub(crate) struct DrcShared {
     epoch: AtomicU64,
     last: Mutex<Option<Arc<DrcOut>>>,
     markers: Mutex<crate::markers::MarkerStore>,
-    markers_gen: AtomicU64,
 }
 
 impl DrcShared {
@@ -135,7 +132,6 @@ impl DrcShared {
     ) -> Arc<crate::markers::MarkerStore> {
         let mut store = self.markers.lock().unwrap();
         store.replace_run(region, covered_checks, new_markers);
-        self.markers_gen.fetch_add(1, Ordering::SeqCst);
         Arc::new(store.clone())
     }
 
@@ -146,7 +142,6 @@ impl DrcShared {
     ) -> Arc<crate::markers::MarkerStore> {
         let mut store = self.markers.lock().unwrap();
         store.replace_run(None, Some(&["external"]), new_markers);
-        self.markers_gen.fetch_add(1, Ordering::SeqCst);
         Arc::new(store.clone())
     }
 
@@ -154,17 +149,12 @@ impl DrcShared {
     pub(crate) fn clear_markers(&self) -> Arc<crate::markers::MarkerStore> {
         let mut store = self.markers.lock().unwrap();
         store.clear();
-        self.markers_gen.fetch_add(1, Ordering::SeqCst);
         Arc::new(store.clone())
     }
 
     /// Return a clone of the current marker store.
     pub(crate) fn markers(&self) -> Arc<crate::markers::MarkerStore> {
         Arc::new(self.markers.lock().unwrap().clone())
-    }
-
-    pub(crate) fn markers_gen(&self) -> u64 {
-        self.markers_gen.load(Ordering::SeqCst)
     }
     /// The rules changed: forget the cached result, and let runs that started before this call
     /// know they are stale (their results carry the old epoch and are never reused).
@@ -239,22 +229,14 @@ impl Stage for DrcStage {
             (Some(p), Some(r)) => Scope::incremental(p, r),
             _ => Scope::Board,
         };
-        let merged_rects = match &scope {
-            Scope::Incremental(_, r) => Some(r.clone()),
-            _ => None,
-        };
         let tasks = ctx.tasks();
-        let markers_gen = self.shared.markers_gen();
         let out = local_violations(&snap.board, ix.copper(), &bbox, scope, mode, None, &tasks)
             .and_then(|local| {
                 let mut out = finish(&snap.board, ix.copper(), &conn, &bbox, snap.rev, epoch, mode, None, None, None, local, &tasks)?;
-                out.markers_gen = markers_gen;
-                out.markers = build_online_markers(
-                    prev.as_deref().filter(|p| p.markers_gen == markers_gen),
-                    merged_rects.as_deref(),
-                    &self.shared,
-                    &out.all,
-                );
+                if tasks.cancelled() {
+                    return None;
+                }
+                out.markers = build_online_markers(&self.shared, &out.all);
                 Some(out)
             });
         match out {
@@ -406,57 +388,17 @@ pub(crate) fn finish(
         local,
         all,
         markers: Arc::new(crate::markers::MarkerStore::new()),
-        markers_gen: 0,
         library: library.cloned(),
         parity_notice: None,
     })
 }
 
-fn build_online_markers(
-    prev: Option<&DrcOut>,
-    rects: Option<&[Rect]>,
-    shared: &DrcShared,
-    all: &[Found],
-) -> Arc<crate::markers::MarkerStore> {
-    let mut store = match (prev, rects) {
-        (Some(p), Some(dirty_rects)) => {
-            let mut s = (*p.markers).clone();
-            let reg = ticad_drc::check::Registry::default_checks();
-            let tile_checks: Vec<&'static str> = reg
-                .checks()
-                .iter()
-                .filter(|c| c.unit() == ticad_drc::check::Unit::Tile)
-                .map(|c| c.id())
-                .collect();
-            let global_checks: Vec<&'static str> = reg
-                .checks()
-                .iter()
-                .filter(|c| c.unit() != ticad_drc::check::Unit::Tile)
-                .map(|c| c.id())
-                .collect();
-            for r in dirty_rects {
-                s.replace_run(Some(*r), Some(&tile_checks), Vec::new());
-            }
-            s.replace_run(None, Some(&global_checks), Vec::new());
-            s.replace_run(
-                None,
-                None,
-                all.iter().map(crate::markers::Marker::from_found).collect(),
-            );
-            s
-        }
-        _ => {
-            let mut s = (*shared.markers()).clone();
-            s.replace_run(
-                None,
-                None,
-                all.iter().map(crate::markers::Marker::from_found).collect(),
-            );
-            s
-        }
-    };
-    let _ = &mut store;
-    Arc::new(store)
+fn build_online_markers(shared: &DrcShared, all: &[Found]) -> Arc<crate::markers::MarkerStore> {
+    // `DrcOut::all` already holds the complete incrementally-computed violation list for this
+    // revision (untouched cached tile violations + re-checked dirty tiles + global checks).
+    // Replace all non-external markers in `DrcShared` so `Engine::markers()` and snapshots agree.
+    let new_markers = all.iter().map(crate::markers::Marker::from_found).collect();
+    shared.update_markers(None, None, new_markers)
 }
 
 fn apply_waivers_to_found(b: &Board, items: &mut [Found]) {
@@ -508,6 +450,26 @@ fn local_checks(
     Ok(out)
 }
 
+/// Global checks run by the engine DRC pipeline (`check.drc` and the online stage).
+///
+/// Kept to the engine's established check set so batch DRC output and violation counts remain
+/// unchanged (`lib_footprint_issues` is reported separately as a summary note, not a violation).
+const ENGINE_GLOBAL_CHECKS: &[&str] = &[
+    "track_width",
+    "sizes",
+    "annular_width",
+    "drill_out_of_range",
+    "aspect_ratio",
+    "hole_to_hole",
+    "starved_thermal",
+    "silk_edge_clearance",
+    "silk_over_copper",
+    "unconnected_items",
+    "lib_footprint_mismatch",
+    "schematic_parity",
+    "footprint_net",
+];
+
 /// Net-scoped and board-scoped checks from the DRC check registry (`Unit::Net` and `Unit::Board`).
 #[allow(clippy::too_many_arguments)]
 fn global_checks(
@@ -534,7 +496,7 @@ fn global_checks(
     let reg = ticad_drc::check::Registry::default_checks();
     let mut out = Vec::new();
     for check in reg.checks() {
-        if check.unit() == ticad_drc::check::Unit::Tile {
+        if check.unit() == ticad_drc::check::Unit::Tile || !ENGINE_GLOBAL_CHECKS.contains(&check.id()) {
             continue;
         }
         if check.id() == "unconnected_items" {

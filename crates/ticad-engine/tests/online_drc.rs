@@ -36,7 +36,7 @@ impl Drop for TempDir {
     }
 }
 
-fn open_copy(name: &str) -> (Engine, TempDir) {
+fn copy_board(name: &str) -> (PathBuf, TempDir) {
     let src = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus/boards")
         .join(name);
@@ -48,8 +48,21 @@ fn open_copy(name: &str) -> (Engine, TempDir) {
             std::fs::copy(f.path(), dir.path().join(&fname)).unwrap();
         }
     }
+    (dir.path().join(format!("{name}.kicad_pcb")), dir)
+}
+
+fn open_copy(name: &str) -> (Engine, TempDir) {
+    let (pcb, dir) = copy_board(name);
     let mut e = Engine::new();
-    e.open(&dir.path().join(format!("{name}.kicad_pcb"))).unwrap();
+    e.open(&pcb).unwrap();
+    (e, dir)
+}
+
+fn open_copy_with_dru(name: &str, dru: &str) -> (Engine, TempDir) {
+    let (pcb, dir) = copy_board(name);
+    std::fs::write(pcb.with_extension("kicad_dru"), dru).unwrap();
+    let mut e = Engine::new();
+    e.open(&pcb).unwrap();
     (e, dir)
 }
 
@@ -65,14 +78,6 @@ fn wait_online(e: &Engine) -> BTreeSet<String> {
         );
         std::thread::sleep(Duration::from_millis(2));
     }
-}
-
-fn without_batch_only(keys: BTreeSet<String>) -> BTreeSet<String> {
-    keys.into_iter()
-        .filter(|k| {
-            !k.starts_with("lib_footprint_mismatch|") && !k.starts_with("lib_footprint_issues|")
-        })
-        .collect()
 }
 
 fn write_scale_50k_board(dir: &Path) -> PathBuf {
@@ -302,19 +307,17 @@ fn random_edit(e: &mut Engine, rng: &mut Lcg) -> String {
     }
 }
 
-#[test]
-fn online_result_equals_batch_result_after_every_edit() {
-    let (mut e, _dir) = open_copy("pic_programmer");
-    let mut rng = Lcg(123);
-    for step in 0..25 {
-        let what = random_edit(&mut e, &mut rng);
-        let online = wait_online(&e);
-        let batch = without_batch_only(e.drc_keys(false).unwrap());
+fn check_random_edits_equal_batch(e: &mut Engine, seed: u64, steps: usize, label: &str) {
+    let mut rng = Lcg(seed);
+    for step in 0..steps {
+        let what = random_edit(e, &mut rng);
+        let online = wait_online(e);
+        let batch = e.drc_keys(false).unwrap();
         let only_online: Vec<_> = online.difference(&batch).take(3).collect();
         let only_batch: Vec<_> = batch.difference(&online).take(3).collect();
         assert!(
             only_online.is_empty() && only_batch.is_empty(),
-            "step {step} after {what}: online-only {only_online:?}, batch-only {only_batch:?}"
+            "{label} step {step} after {what}: online-only {only_online:?}, batch-only {only_batch:?}"
         );
 
         let snap = e.snapshot().unwrap();
@@ -329,9 +332,29 @@ fn online_result_equals_batch_result_after_every_edit() {
             .collect();
         assert_eq!(
             marker_kinds_and_items, online,
-            "step {step}: MarkerStore does not match online DRC result"
+            "{label} step {step}: MarkerStore does not match online DRC result"
         );
     }
+}
+
+#[test]
+fn online_result_equals_batch_result_after_every_edit() {
+    let (mut e, _dir) = open_copy("pic_programmer");
+    check_random_edits_equal_batch(&mut e, 123, 25, "pic_programmer");
+
+    let custom_dru = "\
+(version 1)
+(rule \"tile_interlayer\"
+  (constraint inter_layer_clearance (min 0.25mm)))
+(rule \"tile_creepage\"
+  (constraint creepage (min 2.0mm)))
+(rule \"tile_same_net\"
+  (constraint same_net_clearance (min 0.2mm)))
+(rule \"tile_physical\"
+  (constraint physical_clearance (min 0.2mm)))
+";
+    let (mut e_custom, _dir_custom) = open_copy_with_dru("pic_programmer", custom_dru);
+    check_random_edits_equal_batch(&mut e_custom, 456, 15, "pic_programmer_custom_tile_rules");
 }
 
 #[test]
@@ -360,7 +383,7 @@ fn superseded_run_never_publishes_stale_markers() {
     e.apply(vec![Op::RemoveTrack { uuid: viol_uuid.clone() }]).unwrap();
 
     let final_online = wait_online(&e);
-    let final_batch = without_batch_only(e.drc_keys(false).unwrap());
+    let final_batch = e.drc_keys(false).unwrap();
     assert_eq!(final_online, final_batch);
 
     let snap = e.snapshot().unwrap();
