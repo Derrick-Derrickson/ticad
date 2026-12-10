@@ -3771,6 +3771,7 @@ dependencies = [
  "ticad-platform",
  "ticad-project",
  "ticad-render",
+ "ticad-route",
  "ticad-rules",
  "ticad-script",
  "ticad-sexpr",

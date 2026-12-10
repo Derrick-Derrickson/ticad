@@ -103,7 +103,9 @@ pub use tool::{
     Input, Key, Modifiers, MouseButton, Overlay, OverlayColor, OverlayPrimitive, Schema, Tool,
     ToolCommand, ToolOutcome, ToolStack, ToolStep,
 };
-pub use tools::{LeftDragMode, PlaceModeTool, SelectTool};
+pub use tools::{
+    DragTool, FreeAngleModifier, LeftDragMode, PlaceModeTool, SelectTool, DRAG_TOOL_ID,
+};
 pub use units::{DisplayUnits, UnitsHandle};
 pub use view::{ScreenPoint, ViewportSize};
 pub use view_fit::ZoomRectTool;
