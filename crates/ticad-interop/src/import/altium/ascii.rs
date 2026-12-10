@@ -138,7 +138,9 @@ fn decode_ascii_outline(props: &PropertyList) -> Result<Vec<RegionVertex>, Altiu
             "MAINCONTOURVERTEXCOUNT > 0 but neither VX0 nor MVX0 is present".to_owned(),
         ));
     };
-    let mut outline = Vec::with_capacity(count);
+    // Each vertex needs two properties, so a count beyond that is malformed: the loop stops at
+    // the first missing vertex, and the allocation must not trust the count.
+    let mut outline = Vec::with_capacity(count.min(props.len()));
     for i in 0..count {
         let vx = required_coord(props, &format!("{x_prefix}{i}"))?;
         let vy = required_coord(props, &format!("{y_prefix}{i}"))?;
@@ -152,12 +154,14 @@ fn decode_ascii_holes(props: &PropertyList) -> Result<Vec<Vec<RegionVertex>>, Al
     let count = get_prop(props, "HOLECOUNT")
         .and_then(|s| s.trim().parse::<usize>().ok())
         .unwrap_or(0);
-    let mut holes = Vec::with_capacity(count.min(1024));
+    // A malformed HOLECOUNT can be huge: stop at the first hole without a vertex count.
+    let mut holes = Vec::with_capacity(count.min(props.len()));
     for h in 0..count {
-        let n = get_prop(props, &format!("HOLE{h}VERTEXCOUNT"))
-            .and_then(|s| s.trim().parse::<usize>().ok())
-            .unwrap_or(0);
-        let mut hole = Vec::with_capacity(n.min(1 << 16));
+        let Some(n) = get_prop(props, &format!("HOLE{h}VERTEXCOUNT")).and_then(|s| s.trim().parse::<usize>().ok())
+        else {
+            break;
+        };
+        let mut hole = Vec::with_capacity(n.min(props.len()));
         for i in 0..n {
             hole.push(RegionVertex {
                 x_nm: required_coord(props, &format!("H{h}VX{i}"))?,
@@ -177,7 +181,7 @@ fn decode_ascii_outline_arcs(
     if get_prop(props, "KIND0").is_none() {
         return Ok(Vec::new());
     }
-    let mut arcs = Vec::with_capacity(count);
+    let mut arcs = Vec::with_capacity(count.min(props.len()));
     for i in 0..count {
         let is_arc = get_prop(props, &format!("KIND{i}")).is_some_and(|k| k.trim() == "1");
         arcs.push(if is_arc {
@@ -450,6 +454,19 @@ mod tests {
         assert!(props.iter().any(|(k, v)| k == "LAYER2NAME" && v == "Bottom"));
         assert_eq!(props.iter().filter(|(k, _)| k == "RECORD").count(), 1);
         assert_eq!(doc.nets.len(), 1);
+    }
+
+    #[test]
+    fn ascii_region_with_huge_counts_fails_or_decodes_quickly() {
+        // Counts far beyond the properties present must neither loop nor allocate by count.
+        let huge_outline = b"|RECORD=Region|LAYER=TOP|MAINCONTOURVERTEXCOUNT=18446744073709551615|VX0=0mil|VY0=0mil|\n";
+        assert!(decode_pcbdoc_ascii(huge_outline).is_err());
+        let huge_holes = b"|RECORD=Region|LAYER=TOP|MAINCONTOURVERTEXCOUNT=3|VX0=0mil|VY0=0mil|VX1=1mil|VY1=0mil|VX2=0mil|VY2=1mil|HOLECOUNT=999999999999|\n";
+        let doc = decode_pcbdoc_ascii(huge_holes).expect("decodes");
+        let r = doc.regions.iter().chain(doc.shape_based_regions.iter()).next().expect("region");
+        assert!(r.holes.is_empty());
+        let huge_hole = b"|RECORD=Region|LAYER=TOP|MAINCONTOURVERTEXCOUNT=3|VX0=0mil|VY0=0mil|VX1=1mil|VY1=0mil|VX2=0mil|VY2=1mil|HOLECOUNT=1|HOLE0VERTEXCOUNT=18446744073709551615|\n";
+        assert!(decode_pcbdoc_ascii(huge_hole).is_err());
     }
 
     #[test]

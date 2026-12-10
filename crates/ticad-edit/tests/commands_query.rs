@@ -512,6 +512,8 @@ fn commands_query_make_no_commit() {
             Params::new().text("file", &view_cfg_str),
         ),
         ("board.info", Params::new()),
+        ("board.close", Params::new()),
+        ("board.switch", Params::new().text("board", "main")),
         ("plugin.list", Params::new()),
         ("plugin.reload", Params::new()),
         (

@@ -257,7 +257,11 @@ pub fn decode_via(data: &[u8]) -> Result<AltiumVia, AltiumError> {
     let mut properties = binary_primitive_properties("Via", &common.layer, data);
     // The solder mask expansion, under the keys of the ASCII form: the expansion (CSE) at
     // offset 54, the manual flag in byte 66 (KiCad's parser reads the same), and in longer
-    // records the from-hole-edge flag in byte 258.
+    // records the from-hole-edge flag in byte 258. KiCad reads that flag from byte 67, but
+    // byte 67 is 1 on every via of the corpus boards whatever the flag; byte 258 matches
+    // SOLDERMASKEXPANSIONFROMHOLEEDGE in Altium's own ASCII save of fastino (set), hifive1 and
+    // edp_adapter (not set). Records too short for byte 258 (older versions, such as
+    // edp_adapter's 209-byte ones) have no flag, so the expansion is from the pad edge.
     if data.len() > 74 {
         let expansion = i32::from_le_bytes(data[54..58].try_into().expect("4 bytes"));
         let manual = data[66] & 0x02 != 0;
@@ -317,8 +321,16 @@ pub fn decode_pad_record(data: &[u8]) -> Result<(AltiumPad, usize), AltiumError>
 
     let mut properties = binary_primitive_properties("Pad", &common.layer, &data[..r.pos]);
 
-    // Trailing body bytes: paste/solder mask expansion modes (CPEV at 101, CSEV at 102: 1=Rule, 2=Manual).
+    // Trailing body bytes: the paste and solder mask expansions (CPE at 86, CSE at 90, i32 in
+    // Altium units) and their modes (CPEV at 101, CSEV at 102: 1=Rule, 2=Manual), as in KiCad's
+    // APAD6 parser.
     if body.len() >= 103 {
+        let expansion = |at: usize| {
+            let v = i32::from_le_bytes(body[at..at + 4].try_into().expect("4 bytes"));
+            format!("{}mil", f64::from(v) / 10_000.0)
+        };
+        properties.push(("CPE".to_owned(), expansion(86)));
+        properties.push(("CSE".to_owned(), expansion(90)));
         match body[101] {
             1 => properties.push(("PASTEMASKEXPANSIONMODE".to_owned(), "Rule".to_owned())),
             2 => properties.push(("PASTEMASKEXPANSIONMODE".to_owned(), "Manual".to_owned())),
@@ -867,6 +879,34 @@ pub fn decode_pcbdoc_binary(data: &[u8]) -> Result<AltiumBoardDoc, AltiumError> 
         &mut doc.unknown_records,
         decode_component_body,
     )?;
+    // The body records name their 3D model only by MODELID; the name is in Models/Data (embedded
+    // models) and ModelsNoEmbed/Data. Altium's ASCII save writes it as MODEL.NAME.
+    let mut model_names: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    for storage in ["Models", "ModelsNoEmbed"] {
+        // A damaged model table only costs the names.
+        for m in decode_property_records(&cfb, storage, PropertyRecordKind::Unknown(storage.to_owned()), false)
+            .unwrap_or_default()
+        {
+            if let (Some(id), Some(name)) = (m.get("ID"), m.get("NAME")) {
+                model_names.insert(id.trim().to_ascii_uppercase(), name.trim_end_matches('\0').to_owned());
+            }
+        }
+    }
+    for body in &mut doc.component_bodies {
+        if get_prop(&body.properties, "MODEL.NAME").is_some() {
+            continue;
+        }
+        let name = get_prop(&body.properties, "MODELID")
+            .and_then(|id| model_names.get(&id.trim().to_ascii_uppercase()))
+            .cloned()
+            .unwrap_or_default();
+        let at = body
+            .properties
+            .iter()
+            .position(|(k, _)| k.eq_ignore_ascii_case("MODEL.EMBED"))
+            .map_or(body.properties.len(), |i| i + 1);
+        body.properties.insert(at, ("MODEL.NAME".to_owned(), name));
+    }
 
     // Pads6 (multi-subrecord format)
     if cfb.stream_exists("Pads6/Data") {

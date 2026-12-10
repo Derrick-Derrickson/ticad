@@ -972,6 +972,29 @@ fn altium_binary_and_ascii_via_masks_decode_alike() {
 }
 
 #[test]
+fn altium_binary_and_ascii_pad_masks_decode_alike() {
+    // (pad name, solder mask mode and expansion, paste mode and expansion), in Altium units.
+    let masks = |d: &AltiumBoardDoc| -> Vec<(String, String, String)> {
+        d.pads
+            .iter()
+            .map(|p| {
+                let get = |k: &str| p.properties.iter().find(|(key, _)| key == k).map(|(_, v)| v.trim().to_owned());
+                let mil = |k: &str| get(k).map(|v| (v.trim_end_matches("mil").parse::<f64>().unwrap() * 10_000.0).round());
+                let (sm, pm) = (get("SOLDERMASKEXPANSIONMODE").unwrap_or_default(), get("PASTEMASKEXPANSIONMODE").unwrap_or_default());
+                (p.name.clone(), format!("{sm} {:?}", mil("CSE")), format!("{pm} {:?}", mil("CPE")))
+            })
+            .collect()
+    };
+    for board in ["edp_adapter", "hifive1", "fastino"] {
+        let dir = corpus_dir().join(board);
+        let read = |name: String| read_pcbdoc_bytes(&std::fs::read(dir.join(name)).expect("read board")).unwrap();
+        let bin = read(format!("{board}.PcbDoc"));
+        let asc = read(format!("{board}.altium-ascii.PcbDoc"));
+        assert_same(&masks(&bin), &masks(&asc), board, "pad mask expansions");
+    }
+}
+
+#[test]
 fn altium_binary_and_ascii_primitives_decode_alike_on_larger_boards() {
     for board in ["hifive1", "fastino"] {
         let dir = corpus_dir().join(board);

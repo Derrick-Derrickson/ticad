@@ -9,6 +9,7 @@ pub mod canvas_theme_edit;
 pub mod commands;
 pub mod context;
 pub mod coord;
+pub mod documents;
 pub mod grid;
 pub mod grid_polar;
 pub mod grid_region;
@@ -71,6 +72,7 @@ pub mod view_zoom;
 pub mod vis_presets;
 pub mod workspace;
 
+pub use documents::{DocumentsHandle, OpenBoardEntry};
 pub use language::{parse_language, LanguageHandle, SUPPORTED_LANGUAGES};
 pub use macro_rec::MacroHandle;
 pub use menu::{MenuModel, Node, ToolbarModel};

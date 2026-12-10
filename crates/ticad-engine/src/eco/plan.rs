@@ -1030,6 +1030,13 @@ pub fn plan_update(snapshot: &Snapshot, nl: &Netlist, options: &PlanOptions) -> 
                 ticad_core::ops::place_footprint_in_place(&mut new_fp, f.pos, f.angle);
                 new_fp.layer = f.layer;
                 new_fp.locked = f.locked;
+                // The part's link to an Altium schematic (UNIQUEID, SOURCE*) belongs to the
+                // component, not to the footprint drawing: keep it on the replacement.
+                for fld in f.fields.iter().filter(|fld| is_altium_link_field(&fld.name)) {
+                    if new_fp.field(&fld.name).is_none() {
+                        new_fp.fields.push(fld.clone());
+                    }
+                }
                 changes.push(Change {
                     id: ChangeId(format!("replace:{}", f.uuid)),
                     kind: ChangeKind::ReplaceFootprint {
@@ -1080,6 +1087,7 @@ pub fn plan_update(snapshot: &Snapshot, nl: &Netlist, options: &PlanOptions) -> 
         if options.remove_extra_fields {
             for uf in f.user_fields() {
                 if options.fields.carries(&uf.name)
+                    && !uf.name.starts_with("altium:")
                     && !c.props.iter().any(|(k, _)| k.eq_ignore_ascii_case(&uf.name))
                 {
                     changes.push(Change {
@@ -1415,5 +1423,16 @@ pub fn plan_update(snapshot: &Snapshot, nl: &Netlist, options: &PlanOptions) -> 
         source_path: None,
         override_locks: options.override_locks,
         options: options.clone(),
+    })
+}
+
+/// A footprint field holding the part's Altium schematic link (`altium:UNIQUEID`,
+/// `altium:SOURCE*`), kept when the footprint is replaced from a library.
+/// The fields that link a footprint imported from Altium to its schematic part: kept when the
+/// footprint is replaced from a library. The other `altium:*` fields describe the old footprint
+/// (its library, bodies, ...), so they go with it.
+fn is_altium_link_field(name: &str) -> bool {
+    name.strip_prefix("altium:").is_some_and(|k| {
+        matches!(k, "UNIQUEID" | "SOURCEUNIQUEID" | "SOURCEHIERARCHICALPATH" | "SOURCEDESIGNATOR")
     })
 }
