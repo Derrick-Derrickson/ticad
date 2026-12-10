@@ -228,6 +228,7 @@ const CASES: &[Case] = &[
     Case { id: "via.stitch", setup: &[], line: "via.stitch board {N1} 5.0mm", setup_may_refuse: false },
     Case { id: "via.stitch_edit", setup: &["via.stitch board {N1} 5.0mm"], line: "via.stitch_edit stitch_{N1}_1 pitch=6.0mm", setup_may_refuse: true },
     Case { id: "via.stitch_remove", setup: &["via.stitch board {N1} 5.0mm"], line: "via.stitch_remove stitch_{N1}_1", setup_may_refuse: true },
+    Case { id: "via.structure_define", setup: &["select.set {V0}"], line: "via.structure_define HS_VIA", setup_may_refuse: true },
     Case { id: "plane.split", setup: &[], line: "plane.split B.Cu 0.5mm {G0} {N0}", setup_may_refuse: false },
     Case { id: "thieving.add", setup: &[], line: "thieving.add board F.Cu dots 0.6mm 2.0mm 0.4mm", setup_may_refuse: false },
     Case { id: "setup.import", setup: &["board.save {DIR}/import_src.kicad_pcb", "setup.sizes add track 0.77mm"], line: "setup.import {DIR}/import_src.kicad_pcb defaults", setup_may_refuse: false },
@@ -312,6 +313,7 @@ struct Words {
     r0_pad: String,
     g0: String,
     t0: String,
+    v0: String,
     z0: String,
     nets: [String; 2],
     np: String,
@@ -344,6 +346,7 @@ fn words(e: &Engine) -> Words {
         r0_pad: first_fp.and_then(|f| f.pads.first()).map_or_else(|| "1".to_owned(), |p| p.number.clone()),
         g0: b.graphics.iter().next().map_or(String::new(), |g| g.uuid.clone()),
         t0: b.tracks.iter().find(|t| !t.locked && matches!(t.geom, ticad_model::TrackGeom::Segment { .. })).map_or(String::new(), |t| t.uuid.clone()),
+        v0: b.vias.iter().next().map_or(String::new(), |v| v.uuid.clone()),
         z0: b.zones.iter().next().map_or(String::new(), |z| z.uuid.clone()),
         nets: [named.first().cloned().unwrap_or_default(), named.get(1).cloned().unwrap_or_default()],
         np,
@@ -359,6 +362,7 @@ fn fill(text: &str, w: &Words, netlist: &str, macro_file: &str, dir: &Path) -> S
         .replace("{R0}", &w.r0)
         .replace("{G0}", &w.g0)
         .replace("{T0}", &w.t0)
+        .replace("{V0}", &w.v0)
         .replace("{Z0}", &w.z0)
         .replace("{N0}", &w.nets[0])
         .replace("{N1}", &w.nets[1])

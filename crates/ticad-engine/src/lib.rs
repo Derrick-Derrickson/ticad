@@ -2155,35 +2155,129 @@ impl Engine {
     }
 
     fn delete_at_inner(&mut self, at: Point, layer: Option<LayerId>) -> R<String> {
+        fn scoped_unit_of(b: &Board, scope: &[String], uuid: &str) -> String {
+            if let Some(inner) = scope.last() {
+                let mut cur = uuid.to_owned();
+                while let Some(pi) = b.group_of_uuid(&cur) {
+                    let p_uuid = &b.groups[pi].uuid;
+                    if p_uuid == inner {
+                        return cur;
+                    }
+                    cur = p_uuid.clone();
+                }
+            }
+            let mut cur = uuid.to_owned();
+            while let Some(pi) = b.group_of_uuid(&cur) {
+                cur = b.groups[pi].uuid.clone();
+            }
+            cur
+        }
+
+        fn is_via_structure_group(b: &Board, g: &ticad_model::group::Group) -> bool {
+            g.name.rsplit_once('_').is_some_and(|(prefix, suffix)| {
+                !suffix.is_empty()
+                    && suffix.bytes().all(|c| c.is_ascii_digit())
+                    && b.via_structures.get(prefix).is_some()
+            })
+        }
+
         let b = self.board()?;
         let pp = P::from(at);
-        let mut ops = Vec::new();
+        let mut hit_uuids = Vec::new();
         for t in &b.tracks {
             if layer.is_some_and(|l| l != t.layer) {
                 continue;
             }
             let (a, e) = t.endpoints();
             if ticad_geom::prim::pt_seg(pp, a.into(), e.into()) <= t.width as f64 / 2.0 {
-                ops.push(Op::RemoveTrack { uuid: t.uuid.clone() });
+                hit_uuids.push(t.uuid.clone());
             }
         }
         for v in &b.vias {
             if v.pos.dist(at) <= v.size as f64 / 2.0 {
-                ops.push(Op::RemoveVia { uuid: v.uuid.clone() });
+                hit_uuids.push(v.uuid.clone());
             }
         }
-        let what: Vec<String> = ops
-            .iter()
-            .filter_map(|o| match o {
-                Op::RemoveTrack { uuid } => b.tracks.by_uuid(uuid).and_then(|i| b.tracks.get(i)).map(|t| format!("track {} [{}]", t.layer, b.net_name(t.net))),
-                Op::RemoveVia { uuid } => b.vias.by_uuid(uuid).and_then(|i| b.vias.get(i)).map(|v| format!("via [{}]", b.net_name(v.net))),
-                _ => None,
-            })
-            .collect();
-        let n = ops.len();
-        if n == 0 {
+        if hit_uuids.is_empty() {
             return err(format!("no track/via at {at}"));
         }
+
+        // Expand only placed via-structure groups (honouring `group_scope` via `scoped_unit_of`),
+        // so plain user groups, stitching/thieving groups, and entered groups only delete the hit item.
+        let mut seen = std::collections::HashSet::new();
+        let mut leaf_ops = Vec::new();
+        let mut leaf_what = Vec::new();
+        let mut group_ops = Vec::new();
+        let mut group_what = Vec::new();
+        let push_leaf = |uuid: String,
+                         leaf_ops: &mut Vec<Op>,
+                         leaf_what: &mut Vec<String>,
+                         seen: &mut std::collections::HashSet<String>| {
+            if !seen.insert(uuid.clone()) {
+                return;
+            }
+            if let Some(i) = b.vias.by_uuid(&uuid) {
+                if let Some(v) = b.vias.get(i) {
+                    leaf_what.push(format!("via [{}]", b.net_name(v.net)));
+                }
+                leaf_ops.push(Op::RemoveVia { uuid });
+            } else if let Some(i) = b.tracks.by_uuid(&uuid) {
+                if let Some(t) = b.tracks.get(i) {
+                    leaf_what.push(format!("track {} [{}]", t.layer, b.net_name(t.net)));
+                }
+                leaf_ops.push(Op::RemoveTrack { uuid });
+            } else if let Some(i) = b.zones.by_uuid(&uuid) {
+                if let Some(z) = b.zones.get(i) {
+                    leaf_what.push(format!("zone [{}]", b.net_name(z.net)));
+                }
+                leaf_ops.push(Op::Remove(ticad_core::ops::ItemRef::new(ItemKind::Zone, uuid)));
+            } else if let Some(kind) = ItemKind::ALL.iter().copied().find(|&k| {
+                k != ItemKind::Group
+                    && ticad_core::ops::find_item(b, &ticad_core::ops::ItemRef::new(k, uuid.clone())).is_some()
+            }) {
+                leaf_what.push(format!("{kind:?}").to_lowercase());
+                leaf_ops.push(Op::Remove(ticad_core::ops::ItemRef::new(kind, uuid)));
+            }
+        };
+        let push_group = |uuid: String,
+                          group_ops: &mut Vec<Op>,
+                          group_what: &mut Vec<String>,
+                          seen: &mut std::collections::HashSet<String>| {
+            if !seen.insert(uuid.clone()) {
+                return;
+            }
+            let label = b
+                .group_index_of_uuid(&uuid)
+                .map(|i| format!("group {}", b.groups[i].name))
+                .unwrap_or_else(|| "group".to_owned());
+            group_what.push(label);
+            group_ops.push(Op::Remove(ticad_core::ops::ItemRef::new(ItemKind::Group, uuid)));
+        };
+
+        for u in hit_uuids {
+            let unit = scoped_unit_of(b, &self.group_scope, &u);
+            if let Some(gi) = b.group_index_of_uuid(&unit)
+                && is_via_structure_group(b, &b.groups[gi])
+            {
+                let root_uuid = b.groups[gi].uuid.clone();
+                for m in b.members_deep(gi) {
+                    if b.group_index_of_uuid(&m).is_some() {
+                        push_group(m, &mut group_ops, &mut group_what, &mut seen);
+                    } else {
+                        push_leaf(m, &mut leaf_ops, &mut leaf_what, &mut seen);
+                    }
+                }
+                push_group(root_uuid, &mut group_ops, &mut group_what, &mut seen);
+            } else {
+                push_leaf(u, &mut leaf_ops, &mut leaf_what, &mut seen);
+            }
+        }
+
+        let mut ops = leaf_ops;
+        ops.extend(group_ops);
+        let mut what = leaf_what;
+        what.extend(group_what);
+        let n = ops.len();
         self.apply(ops)?;
         Ok(format!("deleted {n} item(s) at {at}: {}", what.join(", ")))
     }
@@ -4419,6 +4513,14 @@ impl Engine {
     }
 
     pub fn route_via(&mut self, layer: Option<&str>) -> R<Reply> {
+        self.route_via_with_structure(layer, None)
+    }
+
+    pub fn route_via_with_structure(
+        &mut self,
+        layer: Option<&str>,
+        structure: Option<&str>,
+    ) -> R<Reply> {
         let explicit = layer.map(str::trim).filter(|s| !s.is_empty());
         let l = match explicit {
             Some(name) => Some(self.layer(name)?),
@@ -4436,8 +4538,30 @@ impl Engine {
                 .toggle_target(r.layer)
                 .ok_or_else(|| EngineError("no target layer given and no layer pair is active".into()))?,
         };
-        let out = r.via(&s.board, idx, target);
+        let out = match structure.map(str::trim).filter(|n| !n.is_empty()) {
+            Some(name) => r.via_structure(&s.board, idx, target, name),
+            None => r.via(&s.board, idx, target),
+        };
         self.outcome_reply(out)
+    }
+
+    pub fn define_via_structure(&mut self, name: &str, selected_uuids: &[String]) -> R<String> {
+        let b = self.board()?;
+        let st = ticad_route::via_structure::define_from_selection(b, name, selected_uuids)
+            .map_err(EngineError)?;
+        let kind_label = match st.kind() {
+            ticad_model::via_structure::ViaStructureKind::Single => "single",
+            ticad_model::via_structure::ViaStructureKind::Pair => "pair",
+        };
+        let n_ret = st.return_vias.len();
+        let n_trk = st.tracks.len();
+        let n_void = st.voids.len();
+        let mut next = b.via_structures.clone();
+        next.insert(st);
+        self.apply(vec![Op::SetBoardPart(ticad_core::ops::BoardPart::ViaStructures(next))])?;
+        Ok(format!(
+            "defined {kind_label} via structure '{name}' ({n_ret} return via(s), {n_trk} track(s), {n_void} void(s))"
+        ))
     }
 
     fn outcome_reply(&mut self, out: Outcome) -> R<Reply> {

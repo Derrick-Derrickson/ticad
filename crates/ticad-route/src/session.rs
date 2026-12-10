@@ -49,11 +49,12 @@ pub struct Route {
     /// Pending items (not yet committed).
     pub tracks: Vec<Track>,
     pub vias: Vec<Via>,
+    pub zones: Vec<ticad_model::Zone>,
     pub groups: Vec<ticad_model::group::Group>,
     /// Undo stack of pending steps: true = via, false = track.
     steps: Vec<(bool, Point, LayerId)>,
-    /// Extra `(tracks_count, vias_count)` for multi-item microvia chain steps keyed by step index.
-    chain_batches: Vec<(usize, usize, usize)>,
+    /// Extra `(tracks_count, vias_count, zones_count)` for multi-item chain/structure steps keyed by step index.
+    chain_batches: Vec<(usize, usize, usize, usize)>,
     /// Clearance violations created in `ConflictMode::Ignore`, keyed by step index.
     step_violations: Vec<(usize, Blocker)>,
     /// Violations created by the most recent accepted step.
@@ -326,6 +327,7 @@ impl Route {
             start_pad: pad,
             tracks: Vec::new(),
             vias: Vec::new(),
+            zones: Vec::new(),
             groups: Vec::new(),
             steps: Vec::new(),
             chain_batches: Vec::new(),
@@ -428,7 +430,11 @@ impl Route {
 
     /// Required clearance between the new `prim` (an item of kind `me`: a via or a track) and `other`.
     pub(crate) fn clearance_for(&self, b: &Board, res: &ticad_rules::Resolver, me: ItemRef, prim: &Prim, other: &ticad_geom::CopperItem, layer: LayerId) -> Nm {
-        let me = ticad_rules::Subject { item: me, net: self.net, prims: std::slice::from_ref(prim) };
+        let subj = ticad_rules::Subject { item: me, net: self.net, prims: std::slice::from_ref(prim) };
+        self.clearance_for_subject(b, res, subj, other, layer)
+    }
+
+    pub(crate) fn clearance_for_subject(&self, b: &Board, res: &ticad_rules::Resolver, me: ticad_rules::Subject<'_>, other: &ticad_geom::CopperItem, layer: LayerId) -> Nm {
         let them = ticad_rules::Subject { item: other.item, net: other.net, prims: &other.prims };
         if other.hole_only {
             res.hole_clearance(b, me, false, them, true, Some(layer))
@@ -457,6 +463,19 @@ impl Route {
         layers: &[LayerId],
         is_via: bool,
     ) -> Option<Blocker> {
+        self.check_item_for_net(b, idx, self.net, (prim, rule_prim), layers, is_via)
+    }
+
+    pub(crate) fn check_item_for_net(
+        &self,
+        b: &Board,
+        idx: &CopperIndex,
+        net: NetId,
+        prims: (&Prim, &Prim),
+        layers: &[LayerId],
+        is_via: bool,
+    ) -> Option<Blocker> {
+        let (prim, rule_prim) = prims;
         let mut res = ticad_rules::Resolver::new(b);
         let max_clear = res.max_clearance(b) + 1_000_000;
         let bb = prim.bbox();
@@ -468,17 +487,18 @@ impl Route {
         for &l in layers {
             for j in idx.query_items(l, &bb.inflate(max_clear)) {
                 let it = &idx.items[j as usize];
-                if crate::net_tie::copper_item_connectable_from(b, it, self.net) {
+                if crate::net_tie::copper_item_connectable_from(b, it, net) {
                     continue;
                 }
                 if it.fill.is_some() && !self.opts.zones_are_obstacles {
                     continue;
                 }
-                let mut req = self.clearance_for(b, &res, me_item, rule_prim, it, l);
+                let subj = ticad_rules::Subject { item: me_item, net, prims: std::slice::from_ref(rule_prim) };
+                let mut req = self.clearance_for_subject(b, &res, subj, it, l);
                 let mut note = None;
                 if !is_via
                     && let Some((par_req, par_note)) = crate::limits_net::parallel_clearance_for(
-                        b, idx, &res, self.net, &self.tracks, prim, it, l, req,
+                        b, idx, &res, net, &self.tracks, prim, it, l, req,
                     )
                 {
                     req = par_req;
@@ -567,6 +587,98 @@ impl Route {
                 }
             }
         }
+        // Check against pending other-net items and pending keepout zones (e.g. placed via structures).
+        if !self.vias.is_empty() || !self.tracks.is_empty() || !self.zones.is_empty() {
+            let stack = b.copper_stack();
+            let subj = ticad_rules::Subject {
+                item: me_item,
+                net,
+                prims: std::slice::from_ref(rule_prim),
+            };
+            for &l in layers {
+                for pv in &self.vias {
+                    if pv.net == net {
+                        continue;
+                    }
+                    let pv_layers = crate::via::span_layers_of(&stack, pv.layers);
+                    if !pv_layers.contains(&l) {
+                        continue;
+                    }
+                    let pv_prim = Prim::cap(pv.pos, pv.pos, pv.size / 2);
+                    let them = ticad_rules::Subject {
+                        item: ItemRef::Via(u32::MAX),
+                        net: pv.net,
+                        prims: std::slice::from_ref(&pv_prim),
+                    };
+                    let req = res.clearance(b, subj, them, Some(l));
+                    let g = gap(prim, &pv_prim);
+                    if g < req as f64 - ticad_drc::DRC_EPSILON {
+                        let deficit = req as f64 - g;
+                        if worst.as_ref().is_none_or(|w| deficit > w.0) {
+                            worst = Some((
+                                deficit,
+                                Blocker {
+                                    item: None,
+                                    what: format!("pending via ({}) on {l}", b.net_name(pv.net)),
+                                    required: req,
+                                    actual: g.max(0.0) as Nm,
+                                    at: pv.pos,
+                                },
+                            ));
+                        }
+                    }
+                }
+                for pt in &self.tracks {
+                    if pt.net == net || pt.layer != l {
+                        continue;
+                    }
+                    let pt_prim = match pt.geom {
+                        TrackGeom::Segment { a, b: tb } => Prim::cap(a, tb, pt.width / 2),
+                        TrackGeom::Arc { start, mid, end } => Prim::arc(start, mid, end, pt.width / 2),
+                    };
+                    let them = ticad_rules::Subject {
+                        item: ItemRef::Track(u32::MAX),
+                        net: pt.net,
+                        prims: std::slice::from_ref(&pt_prim),
+                    };
+                    let req = res.clearance(b, subj, them, Some(l));
+                    let g = gap(prim, &pt_prim);
+                    if g < req as f64 - ticad_drc::DRC_EPSILON {
+                        let deficit = req as f64 - g;
+                        if worst.as_ref().is_none_or(|w| deficit > w.0) {
+                            worst = Some((
+                                deficit,
+                                Blocker {
+                                    item: None,
+                                    what: format!("pending track ({}) on {l}", b.net_name(pt.net)),
+                                    required: req,
+                                    actual: g.max(0.0) as Nm,
+                                    at: pt.endpoints().0,
+                                },
+                            ));
+                        }
+                    }
+                }
+                for pz in &self.zones {
+                    let Some(k) = &pz.keepout else { continue };
+                    if !pz.layers.contains(l) || !(if is_via { k.vias } else { k.tracks }) {
+                        continue;
+                    }
+                    let Some(outer) = pz.outline.first().filter(|r| r.len() >= 3) else { continue };
+                    let outer_poly = Prim::Poly { pts: outer.iter().map(|p| P::from(*p)).collect() };
+                    if gap(prim, &outer_poly) <= 0.0 {
+                        let what = if is_via { "vias" } else { "tracks" };
+                        return Some(Blocker {
+                            item: None,
+                            what: format!("pending rule area on {l} (no {what} allowed)"),
+                            required: 0,
+                            actual: 0,
+                            at: outer[0],
+                        });
+                    }
+                }
+            }
+        }
         worst.map(|w| w.1)
     }
 
@@ -592,6 +704,59 @@ impl Route {
                 match it.item {
                     ItemRef::Track(t) if !b.tracks[t as usize].locked => out.push(t),
                     _ => return None,
+                }
+            }
+        }
+        // Pending other-net vias, tracks, and keepout zones are unmovable.
+        if !self.vias.is_empty() || !self.tracks.is_empty() || !self.zones.is_empty() {
+            let stack = b.copper_stack();
+            let subj = ticad_rules::Subject {
+                item: ItemRef::Track(u32::MAX),
+                net: self.net,
+                prims: std::slice::from_ref(prim),
+            };
+            for pv in &self.vias {
+                if pv.net == self.net || !crate::via::span_layers_of(&stack, pv.layers).contains(&l) {
+                    continue;
+                }
+                let pv_prim = Prim::cap(pv.pos, pv.pos, pv.size / 2);
+                let them = ticad_rules::Subject {
+                    item: ItemRef::Via(u32::MAX),
+                    net: pv.net,
+                    prims: std::slice::from_ref(&pv_prim),
+                };
+                let req = res.clearance(b, subj, them, Some(l));
+                if gap(prim, &pv_prim) < req as f64 - ticad_drc::DRC_EPSILON {
+                    return None;
+                }
+            }
+            for pt in &self.tracks {
+                if pt.net == self.net || pt.layer != l {
+                    continue;
+                }
+                let pt_prim = match pt.geom {
+                    TrackGeom::Segment { a, b: tb } => Prim::cap(a, tb, pt.width / 2),
+                    TrackGeom::Arc { start, mid, end } => Prim::arc(start, mid, end, pt.width / 2),
+                };
+                let them = ticad_rules::Subject {
+                    item: ItemRef::Track(u32::MAX),
+                    net: pt.net,
+                    prims: std::slice::from_ref(&pt_prim),
+                };
+                let req = res.clearance(b, subj, them, Some(l));
+                if gap(prim, &pt_prim) < req as f64 - ticad_drc::DRC_EPSILON {
+                    return None;
+                }
+            }
+            for pz in &self.zones {
+                let Some(k) = &pz.keepout else { continue };
+                if !pz.layers.contains(l) || !k.tracks {
+                    continue;
+                }
+                let Some(outer) = pz.outline.first().filter(|r| r.len() >= 3) else { continue };
+                let outer_poly = Prim::Poly { pts: outer.iter().map(|p| P::from(*p)).collect() };
+                if gap(prim, &outer_poly) <= 0.0 {
+                    return None;
                 }
             }
         }
@@ -1753,6 +1918,46 @@ impl Route {
             && Self::is_microvia_span(b, stack, c)
     }
 
+    /// Place a named single-via structure at the head and switch to `layer`.
+    pub fn via_structure(
+        &mut self,
+        b: &Board,
+        idx: &CopperIndex,
+        layer: LayerId,
+        structure_name: &str,
+    ) -> Outcome {
+        let eff = self.effective_board_and_index(b);
+        let (b, idx): (&Board, &CopperIndex) = match &eff {
+            Some(arc) => (&arc.0, &arc.1),
+            None => (b, idx),
+        };
+        crate::via_structure::place_single_via_structure(self, b, idx, layer, structure_name)
+    }
+
+    pub(crate) fn push_structure_batch(
+        &mut self,
+        b: &Board,
+        tracks: Vec<Track>,
+        vias: Vec<Via>,
+        zones: Vec<ticad_model::Zone>,
+        group: ticad_model::group::Group,
+        layer: LayerId,
+    ) {
+        let step_idx = self.steps.len();
+        let n_tracks = tracks.len();
+        let n_vias = vias.len();
+        let n_zones = zones.len();
+        self.tracks.extend(tracks);
+        self.vias.extend(vias);
+        self.zones.extend(zones);
+        self.groups.push(group);
+        self.steps.push((true, self.head, self.layer));
+        self.chain_batches.push((step_idx, n_tracks, n_vias, n_zones));
+        self.layer = layer;
+        self.refresh_sizes(b);
+        self.on_fixed_point();
+    }
+
     fn check_via_candidate_hits(
         &self,
         b: &Board,
@@ -1760,14 +1965,25 @@ impl Route {
         via: &Via,
         extra_vias: &[Via],
     ) -> Result<Vec<crate::via_in_pad::ViaInPadHit>, Blocker> {
+        self.check_via_candidate_hits_for_net(b, idx, via, self.net, extra_vias)
+    }
+
+    pub(crate) fn check_via_candidate_hits_for_net(
+        &self,
+        b: &Board,
+        idx: &CopperIndex,
+        via: &Via,
+        net: NetId,
+        extra_vias: &[Via],
+    ) -> Result<Vec<crate::via_in_pad::ViaInPadHit>, Blocker> {
         let stack = b.copper_stack();
         let via_layers = crate::via::span_layers_of(&stack, via.layers);
         let prim = Prim::cap(via.pos, via.pos, via.size / 2);
         let res = ticad_rules::Resolver::new(b);
-        if let Some(blocker) = crate::limits_net::check_via_limit(b, &res, self.net, &self.vias, via.pos, &prim) {
+        if let Some(blocker) = crate::limits_net::check_via_limit(b, &res, net, &self.vias, via.pos, &prim) {
             return Err(blocker);
         }
-        if let Some(blocker) = self.check_item(b, idx, &prim, &via_layers, true) {
+        if let Some(blocker) = self.check_item_for_net(b, idx, net, (&prim, &prim), &via_layers, true) {
             return Err(blocker);
         }
         let vip_hits = crate::via_in_pad::check_via_in_pad(b, idx, via, &res)?;
@@ -1779,7 +1995,7 @@ impl Route {
                 let (same, disjoint) = match it {
                     ItemRef::Via(i) => {
                         let bv = &b.vias[i as usize];
-                        let same = bv.net == self.net;
+                        let same = bv.net == net;
                         (same, Self::via_dielectric_disjoint(b, &stack, bv.layers, via.layers, same))
                     }
                     _ => (false, false),
@@ -1796,18 +2012,19 @@ impl Route {
             }
         }
         for pv in self.vias.iter().chain(extra_vias.iter()) {
-            if Self::via_dielectric_disjoint(b, &stack, pv.layers, via.layers, true) {
+            let same = pv.net == net;
+            if Self::via_dielectric_disjoint(b, &stack, pv.layers, via.layers, same) {
                 continue;
             }
             let vp = P::from(pv.pos);
             let r = pv.drill as f64 / 2.0;
             let d = ticad_geom::prim::pt_seg(hp, vp, vp) - r - via.drill as f64 / 2.0;
-            if d < 0.0 {
+            if d < 0.0 || (!same && d < min_h2h - ticad_drc::DRC_EPSILON) {
                 return Err(Blocker {
                     item: None,
                     what: "pending via hole".into(),
-                    required: 0,
-                    actual: 0,
+                    required: if same { 0 } else { min_h2h as Nm },
+                    actual: d.max(0.0) as Nm,
                     at: via.pos,
                 });
             }
@@ -1874,7 +2091,7 @@ impl Route {
         self.vias.extend(chain.vias);
         self.groups.push(chain.group);
         self.steps.push((true, self.head, self.layer));
-        self.chain_batches.push((step_idx, n_tracks, n_vias));
+        self.chain_batches.push((step_idx, n_tracks, n_vias, 0));
         self.head = chain.end_pos;
         self.layer = layer;
         self.refresh_sizes(b);
@@ -1895,10 +2112,11 @@ impl Route {
         while k < n {
             let step_idx = self.steps.len().saturating_sub(1);
             let Some((is_via, head, layer)) = self.steps.pop() else { break };
-            if self.chain_batches.last().is_some_and(|&(idx, _, _)| idx == step_idx) {
-                let (_, nt, nv) = self.chain_batches.pop().unwrap();
+            if self.chain_batches.last().is_some_and(|&(idx, _, _, _)| idx == step_idx) {
+                let (_, nt, nv, nz) = self.chain_batches.pop().unwrap();
                 self.tracks.truncate(self.tracks.len().saturating_sub(nt));
                 self.vias.truncate(self.vias.len().saturating_sub(nv));
+                self.zones.truncate(self.zones.len().saturating_sub(nz));
                 self.groups.pop();
             } else if is_via {
                 self.vias.pop();
@@ -2021,6 +2239,7 @@ impl Route {
         }
         ops.extend(self.tracks.iter().cloned().map(Op::AddTrack));
         ops.extend(self.vias.iter().cloned().map(Op::AddVia));
+        ops.extend(self.zones.iter().cloned().map(|z| Op::Add(ticad_model::item::Item::Zone(z))));
         ops.extend(self.groups.iter().cloned().map(|g| Op::Add(ticad_model::item::Item::Group(g))));
         if let Some(split) = &self.start_split {
             let split_uuids = [split.parts[0].uuid.as_str(), split.parts[1].uuid.as_str()];

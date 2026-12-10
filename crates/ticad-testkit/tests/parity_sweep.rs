@@ -111,6 +111,7 @@ const CASES: &[Case] = &[
     Case { id: "text.reset", pre: &["text.move U1 reference +2,-3"], line: Some("text.reset U1 reference") },
     Case { id: "via.stitch_edit", pre: &["via.stitch board GND 2.5mm"], line: Some("via.stitch_edit stitch_GND_1 pitch=3.0mm") },
     Case { id: "via.stitch_remove", pre: &["via.stitch board GND 2.5mm"], line: Some("via.stitch_remove stitch_GND_1") },
+    Case { id: "via.structure_define", pre: &["select.set {V0}"], line: Some("via.structure_define HS_VIA") },
     Case { id: "text.assembly", pre: &[], line: Some("text.assembly U1") },
     Case { id: "route.auto", pre: &["route.begin {P0} layer=F.Cu width=0.25"], line: Some("route.auto {P1}") },
     Case { id: "route.commit", pre: &["route.begin {P0} layer=F.Cu width=0.25", "route.auto {P1}"], line: None },
@@ -334,7 +335,8 @@ fn write_inputs(dir: &Path, board: &Path) -> Vec<(&'static str, String)> {
     let g0 = b.graphics.iter().next().map(|g| g.uuid.clone()).expect("a graphic on the sweep board");
     let t0 = b.tracks.iter().find(|t| !t.locked && matches!(t.geom, ticad_model::TrackGeom::Segment { .. })).map(|t| t.uuid.clone()).expect("an unlocked track on the sweep board");
     let z0 = b.zones.iter().next().map(|z| z.uuid.clone()).expect("a zone on the sweep board");
-    vec![("{U1UUID}", uuid("U1")), ("{R3UUID}", uuid("R3")), ("{C9UUID}", uuid("C9")), ("{G0UUID}", g0), ("{T0}", t0), ("{Z0UUID}", z0), ("{NP}", np), ("{P0}", pads[0].clone()), ("{P1}", pads[1].clone())]
+    let v0 = b.vias.iter().next().map(|v| v.uuid.clone()).expect("a via on the sweep board");
+    vec![("{U1UUID}", uuid("U1")), ("{R3UUID}", uuid("R3")), ("{C9UUID}", uuid("C9")), ("{G0UUID}", g0), ("{T0}", t0), ("{V0}", v0), ("{Z0UUID}", z0), ("{NP}", np), ("{P0}", pads[0].clone()), ("{P1}", pads[1].clone())]
 }
 
 /// The result of the sweep.

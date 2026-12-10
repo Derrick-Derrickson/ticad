@@ -859,6 +859,7 @@ impl Codec for BoardPart {
             BoardPart::Waivers(w) => { enc.u8(15); w.encode(enc); }
             BoardPart::ZoneDegassing(d) => { enc.u8(16); d.encode(enc); }
             BoardPart::Guides(g) => { enc.u8(17); g.encode(enc); }
+            BoardPart::ViaStructures(v) => { enc.u8(18); v.encode(enc); }
         }
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
@@ -881,6 +882,7 @@ impl Codec for BoardPart {
             15 => Ok(BoardPart::Waivers(String::decode(dec)?)),
             16 => Ok(BoardPart::ZoneDegassing(BTreeMap::<String, ZoneDegassing>::decode(dec)?)),
             17 => Ok(BoardPart::Guides(GuideSet::decode(dec)?)),
+            18 => Ok(BoardPart::ViaStructures(ticad_model::via_structure::ViaStructureSet::decode(dec)?)),
             v => Err(err(format!("invalid BoardPart tag {v}"))),
         }
     }
@@ -2375,6 +2377,18 @@ impl Codec for GuideSet {
             lines: Vec::<GuideLine>::decode(dec)?,
             points: Vec::<SnapPoint>::decode(dec)?,
         })
+    }
+}
+
+impl Codec for ticad_model::via_structure::ViaStructureSet {
+    fn encode(&self, enc: &mut Encoder) {
+        self.to_value().encode().encode(enc);
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        let s = String::decode(dec)?;
+        let val = ticad_model::ext::Value::decode(&s)
+            .ok_or_else(|| err("invalid via_structures value"))?;
+        Self::from_value(&val).ok_or_else(|| err("invalid via_structures schema"))
     }
 }
 

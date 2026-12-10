@@ -16,6 +16,7 @@ pub mod object_list;
 pub mod overview;
 pub mod properties;
 pub mod query_builder;
+pub mod route_settings;
 pub mod search;
 pub mod select_filter;
 
