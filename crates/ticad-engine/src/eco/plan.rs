@@ -1030,6 +1030,13 @@ pub fn plan_update(snapshot: &Snapshot, nl: &Netlist, options: &PlanOptions) -> 
                 ticad_core::ops::place_footprint_in_place(&mut new_fp, f.pos, f.angle);
                 new_fp.layer = f.layer;
                 new_fp.locked = f.locked;
+                // The part's link to an Altium schematic (UNIQUEID, SOURCE*) belongs to the
+                // component, not to the footprint drawing: keep it on the replacement.
+                for fld in f.fields.iter().filter(|fld| is_altium_link_field(&fld.name)) {
+                    if new_fp.field(&fld.name).is_none() {
+                        new_fp.fields.push(fld.clone());
+                    }
+                }
                 changes.push(Change {
                     id: ChangeId(format!("replace:{}", f.uuid)),
                     kind: ChangeKind::ReplaceFootprint {
@@ -1416,4 +1423,11 @@ pub fn plan_update(snapshot: &Snapshot, nl: &Netlist, options: &PlanOptions) -> 
         override_locks: options.override_locks,
         options: options.clone(),
     })
+}
+
+/// A footprint field holding the part's Altium schematic link (`altium:UNIQUEID`,
+/// `altium:SOURCE*`), kept when the footprint is replaced from a library.
+fn is_altium_link_field(name: &str) -> bool {
+    name.strip_prefix("altium:")
+        .is_some_and(|k| k == "UNIQUEID" || k.starts_with("SOURCE"))
 }

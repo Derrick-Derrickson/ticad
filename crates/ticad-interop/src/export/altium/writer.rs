@@ -7,6 +7,7 @@ use super::records::{
     pad_shape_to_altium, RecordBuilder,
 };
 use super::rules::write_classes_and_rules;
+use super::identity;
 use crate::export::{ExportError, ExportOptions, ExportReport, Exporter};
 use crate::import::altium::keepout::{keepout_prim_for_zone, KeepoutPrim, RESTRICT_ALL};
 use crate::import::altium::ALTIUM_REGION_GRAPHIC_PREFIX;
@@ -326,10 +327,20 @@ pub fn write_pcbdoc_ascii(
         rec.int("UNIONINDEX", 0);
         rec.bool("PRIMITIVELOCK", false);
         rec.kv("NAME", name);
-        rec.bool("VISIBLE", true);
-        rec.int("COLOR", 7_709_086);
-        rec.bool("LOOPREMOVAL", true);
-        rec.bool("OVERRIDECOLORFORDRAW", false);
+        match identity::net_extras(board, name) {
+            // The net's own Altium keys: UNIQUEID, colour, routing widths, ...
+            Some(extras) => {
+                for (k, v) in &extras {
+                    rec.kv(k, v);
+                }
+            }
+            None => {
+                rec.bool("VISIBLE", true);
+                rec.int("COLOR", 7_709_086);
+                rec.bool("LOOPREMOVAL", true);
+                rec.bool("OVERRIDECOLORFORDRAW", false);
+            }
+        }
         rec.finish(&mut out);
         net_idx += 1;
         report.exported_objects += 1;
@@ -340,15 +351,16 @@ pub fn write_pcbdoc_ascii(
 
 
     // 3. Component records (in deterministic board.footprints order).
+    let drop_identity = identity::check_identities(board, &mut report);
     let mut fp_to_comp_idx: Vec<Option<usize>> = Vec::with_capacity(board.footprints.len());
     let mut comp_idx = 0usize;
-    for fp in board.footprints.iter() {
+    for (fi, fp) in board.footprints.iter().enumerate() {
         if fp.lib_id == "altium:free_pads" {
             fp_to_comp_idx.push(None);
             continue;
         }
         fp_to_comp_idx.push(Some(comp_idx));
-        write_component_record(fp, comp_idx, offset, &mut out);
+        write_component_record(fp, comp_idx, offset, drop_identity[fi], &mut out);
         comp_idx += 1;
         report.exported_objects += 1;
     }
@@ -865,6 +877,10 @@ pub fn write_pcbdoc_ascii(
         &mut out,
         &mut report,
     );
+
+    // 11. Differential pairs, then the kept 3D bodies (Altium's own order).
+    identity::write_diff_pairs(board, &mut out, &mut report);
+    identity::write_bodies(board, &fp_to_comp_idx, offset, &mut out, &mut report);
 
     Ok((out, report))
 }
@@ -1600,6 +1616,7 @@ fn write_component_record(
     fp: &Footprint,
     comp_idx: usize,
     offset: (Nm, Nm),
+    drop_identity: bool,
     out: &mut Vec<u8>,
 ) {
     let (x, y) = from_board_pt_offset(fp.pos, offset);
@@ -1631,12 +1648,22 @@ fn write_component_record(
     rec.int("COUNT", 0);
     rec.angle("ROTATION", fp.angle);
     rec.mil("HEIGHT", height_nm);
+    // The other kept Component keys (CHANNELOFFSET, FOOTPRINTDESCRIPTION, ...).
+    for (k, v) in identity::component_extras(fp) {
+        if !k.eq_ignore_ascii_case("SOURCEDESIGNATOR") {
+            rec.kv(&k, &v);
+        }
+    }
 
+    // An imported component keeps its UNIQUEID (some have none); a new one, or a copy whose
+    // identity is not written, gets a fresh one.
     let is_imported =
         fp.lib_id.starts_with("altium:") || fp.fields.iter().any(|f| f.name.starts_with("altium:"));
+    let needs_uid = drop_identity || !is_imported;
     let mut altium_identities: Vec<(&str, &str)> = fp
         .fields
         .iter()
+        .filter(|_| !drop_identity)
         .filter_map(|f| {
             let key = f.name.strip_prefix("altium:")?;
             if (key == "UNIQUEID" || key.starts_with("SOURCE")) && !f.text.is_empty() {
@@ -1657,7 +1684,7 @@ fn write_component_record(
     for (k, v) in &altium_identities {
         rec.kv(k, v);
     }
-    if !is_imported {
+    if needs_uid {
         let uid = deterministic_altium_unique_id(&format!("comp:{}", fp.uuid));
         rec.kv("UNIQUEID", &uid);
     }

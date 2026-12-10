@@ -1539,6 +1539,16 @@ fn match_by_uuid<'a, T>(old: &'a [T], new: &'a [T], uuid: impl Fn(&T) -> &str) -
         .collect()
 }
 
+/// KiCad 9's `(component_classes (class "X") ...)` of a footprint; none when it has no class.
+fn component_classes_node(f: &Footprint) -> Vec<Sexpr> {
+    if f.component_class.is_empty() {
+        return vec![];
+    }
+    let mut cc = vec![a("component_classes")];
+    cc.extend(f.component_class.iter().map(|c| l(vec![a("class"), st(c)])));
+    vec![l(cc)]
+}
+
 /// A footprint written from scratch, in KiCad's order.
 fn footprint_node(b: &Board, nf: &NetFmtHandle, f: &Footprint) -> Sexpr {
     let mut n = l(vec![a("footprint"), st(&f.lib_id)]);
@@ -1561,6 +1571,9 @@ fn footprint_node(b: &Board, nf: &NetFmtHandle, f: &Footprint) -> Sexpr {
     n = crate::save_fields::patch_fields(&n, &fields, &[]);
     if !f.symbol_path().is_empty() {
         put(&mut n, &["path"], vec![l(vec![a("path"), st(f.symbol_path())])], &["attr", "net_tie_pad_groups", "fp_", "pad", "model", "zone", "group"]);
+    }
+    if !f.component_class.is_empty() {
+        put(&mut n, &["component_classes"], component_classes_node(f), &["attr", "net_tie_pad_groups", "fp_", "pad", "model", "zone", "group"]);
     }
     patch_footprint_attrs(&mut n, f, None);
     for g in &f.graphics {
@@ -1703,6 +1716,9 @@ fn patch_footprint_node(it: &Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footprint,
     if f.symbol_path() != o.symbol_path() {
         let repl = if f.symbol_path().is_empty() { vec![] } else { vec![l(vec![a("path"), st(f.symbol_path())])] };
         put(&mut n, &["path"], repl, &["attr", "net_tie_pad_groups", "fp_", "pad", "model", "zone", "group"]);
+    }
+    if f.component_class != o.component_class {
+        put(&mut n, &["component_classes"], component_classes_node(f), &["attr", "net_tie_pad_groups", "fp_", "pad", "model", "zone", "group"]);
     }
     patch_footprint_attrs(&mut n, f, Some(o));
     patch_footprint_pads(&mut n, b, nf, f, o, os);

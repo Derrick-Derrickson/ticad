@@ -29,6 +29,7 @@ use super::records::{
 use super::keepout::{
     keepout_from_restrictions, KeepoutPrim, ALTIUM_KEEPOUT_PRIM_PREFIX, KEEPOUT_FLAG, RESTRICT_ALL,
 };
+use super::identity;
 use super::{read_pcbdoc_bytes, CFB_MAGIC};
 use crate::import::layermap::{auto_map, ForeignLayer, LayerFunction, LayerMap};
 use crate::import::report::ImportReport;
@@ -185,6 +186,45 @@ pub fn build_board(
     let net_index_arc = Arc::new(net_index);
     board.nets = Arc::new(net_names);
     board.net_index = Arc::clone(&net_index_arc);
+    // Each net's own Altium keys (UNIQUEID, colour, per-layer routing widths, ...).
+    for net_rec in &doc.nets {
+        let name = net_rec.get("NAME").unwrap_or("").trim();
+        let extras = identity::encode_props(identity::extra_props(
+            &net_rec.properties,
+            identity::NET_OWN_KEYS,
+        ));
+        if !name.is_empty() && !extras.is_empty() {
+            board
+                .vars
+                .user
+                .insert(format!("{}{name}", identity::ALTIUM_NET_PREFIX), extras);
+        }
+    }
+
+    // 3b. Differential pairs -> explicit pairs (with their Altium keys).
+    for dp in &doc.differential_pairs {
+        let name = dp.get("NAME").unwrap_or("").trim();
+        let pos = dp.get("POSITIVENETNAME").unwrap_or("").trim();
+        let neg = dp.get("NEGATIVENETNAME").unwrap_or("").trim();
+        match ticad_model::diffpair::define_pair(&mut board, name, pos, neg) {
+            Ok(()) => {
+                let extras = identity::encode_props(identity::extra_props(
+                    &dp.properties,
+                    &["RECORD", "INDEXFORSAVE", "NAME", "POSITIVENETNAME", "NEGATIVENETNAME"],
+                ));
+                board
+                    .vars
+                    .user
+                    .insert(format!("{}{name}", identity::ALTIUM_DIFFPAIR_PREFIX), extras);
+                report.imported_objects += 1;
+            }
+            Err(e) => report.drop_object(
+                format!("diffpair:{name}"),
+                loc(source, &format!("diffpair/{name}")),
+                format!("differential pair not kept: {e}"),
+            ),
+        }
+    }
 
     let resolve_net_idx = |idx: Option<i16>| -> NetId {
         match idx {
@@ -222,12 +262,25 @@ pub fn build_board(
             comment_texts.entry(ci as usize).or_insert(txt.text.as_str());
         }
     }
+    // The designator shown on the board (e.g. `R1_CH2` in a multi-channel design, where the
+    // schematic's SOURCEDESIGNATOR is `R1`) is the component's designator Text.
+    let mut designator_texts: HashMap<usize, &str> = HashMap::new();
+    for txt in doc.texts.iter().filter(|t| t.is_designator) {
+        if let Some(ci) = txt.common.component_index
+            && ci >= 0
+            && !txt.text.trim().is_empty()
+            && !txt.text.trim().starts_with('.')
+        {
+            designator_texts.entry(ci as usize).or_insert(txt.text.as_str());
+        }
+    }
     let mut footprints: Vec<Footprint> = Vec::with_capacity(doc.components.len());
     for (idx, comp) in doc.components.iter().enumerate() {
         let fp = build_footprint(
             comp,
             idx,
             comment_texts.get(&idx).copied(),
+            designator_texts.get(&idx).copied(),
             &layer_map,
             &comp_classes,
             &mut uuids,
@@ -420,14 +473,24 @@ pub fn build_board(
         import_dimension(dim, idx, &layer_map, &mut board, &mut report, &mut uuids, source);
     }
 
-    // 16. Component bodies -> footprint heights (and report 3D shape approximation if non-empty).
+    // 16. Component bodies -> footprint heights, and each body record kept on its footprint
+    // for the Altium writer (moved with the footprint). ticad shows no 3D shape for them.
     for body in &doc.component_bodies {
-        if let Some(ci) = body.common.component_index
-            && ci >= 0
-            && (ci as usize) < footprints.len()
-            && body.overall_height_nm > 0
-        {
-            let fp = &mut footprints[ci as usize];
+        let owner = body
+            .common
+            .component_index
+            .filter(|&ci| ci >= 0 && (ci as usize) < footprints.len())
+            .map(|ci| ci as usize);
+        let Some(ci) = owner else {
+            report.drop_object(
+                format!("body:{}", body.name),
+                loc(source, "component_bodies"),
+                "3D body without a component is not kept",
+            );
+            continue;
+        };
+        let fp = &mut footprints[ci];
+        if body.overall_height_nm > 0 {
             let h = body.overall_height_nm;
             let cur_max = fp.heights.footprint.as_ref().map_or(0, |x| x.max);
             fp.heights.footprint = Some(Height {
@@ -435,11 +498,31 @@ pub fn build_board(
                 max: cur_max.max(h),
             });
         }
-        report.approx_object(
-            format!("body:{}", body.name),
-            loc(source, "component_bodies"),
-            "3D body imported as a footprint height only; its shape and model are not kept",
+        let n = fp
+            .fields
+            .iter()
+            .filter(|f| f.name.starts_with(identity::ALTIUM_BODY_FIELD_PREFIX))
+            .count();
+        let fab = if fp.layer == LayerId::B_CU { LayerId::B_FAB } else { LayerId::F_FAB };
+        let mut f = Field::user(
+            &format!("{}{n}", identity::ALTIUM_BODY_FIELD_PREFIX),
+            &identity::body_record(body),
         );
+        f.layer = fab;
+        fp.fields.push(f);
+        let embedded = body
+            .properties
+            .iter()
+            .any(|(k, v)| k.eq_ignore_ascii_case("MODEL.EMBED") && v.eq_ignore_ascii_case("TRUE"));
+        if embedded {
+            let name = get_prop(&body.properties, "MODEL.NAME").unwrap_or("").trim();
+            report.approx_object(
+                format!("body:{}:{name}", fp.reference),
+                loc(source, "component_bodies"),
+                "3D body kept for Altium export; its embedded model is not imported, so an \
+                 ASCII export refers to a model the file does not carry",
+            );
+        }
         report.imported_objects += 1;
     }
 
@@ -1028,6 +1111,23 @@ fn import_classes(
         }
         let kind = cls.get("KIND").unwrap_or("0").trim();
         let members = collect_indexed_members(&cls.properties);
+        if kind == "0" || kind == "1" {
+            // The class's own Altium keys (UNIQUEID, auto-generated class kind, ...).
+            let extras = identity::encode_props(
+                identity::extra_props(
+                    &cls.properties,
+                    &["RECORD", "INDEXFORSAVE", "NAME", "KIND", "SUPERCLASS"],
+                )
+                .into_iter()
+                .filter(|(k, _)| {
+                    !(k.starts_with('M') && k.len() > 1 && k[1..].bytes().all(|b| b.is_ascii_digit()))
+                }),
+            );
+            board
+                .vars
+                .user
+                .insert(format!("{}{kind}.{name}", identity::ALTIUM_CLASS_PREFIX), extras);
+        }
 
         if kind == "0" {
             // Net class
@@ -1083,6 +1183,7 @@ fn build_footprint(
     comp: &AltiumPropertyRecord,
     idx: usize,
     comment_text: Option<&str>,
+    designator_text: Option<&str>,
     layer_map: &LayerMap,
     comp_classes: &HashMap<String, Vec<String>>,
     uuids: &mut UuidGen,
@@ -1106,8 +1207,8 @@ fn build_footprint(
         .filter(|l| *l == LayerId::F_CU || *l == LayerId::B_CU)
         .unwrap_or(LayerId::F_CU);
 
-    let reference = comp
-        .get("SOURCEDESIGNATOR")
+    let reference = designator_text
+        .or_else(|| comp.get("SOURCEDESIGNATOR"))
         .or_else(|| comp.get("DESIGNATOR"))
         .or_else(|| comp.get("NAME"))
         .filter(|s| !s.trim().is_empty())
@@ -1176,6 +1277,18 @@ fn build_footprint(
             fields.push(f);
         }
     }
+    // The other Component keys (CHANNELOFFSET, FOOTPRINTDESCRIPTION, ...) and the pose the
+    // kept 3D bodies belong to.
+    let extras = identity::component_extras(&comp.properties);
+    if !extras.is_empty() {
+        let mut f = Field::user(identity::ALTIUM_COMPONENT_FIELD, &extras);
+        f.layer = fab_layer;
+        fields.push(f);
+    }
+    let pose = identity::Pose { pos, angle, back: layer == LayerId::B_CU };
+    let mut f = Field::user(identity::ALTIUM_POSE_FIELD, &pose.encode());
+    f.layer = fab_layer;
+    fields.push(f);
 
     let description = comp
         .get("SOURCEDESCRIPTION")
