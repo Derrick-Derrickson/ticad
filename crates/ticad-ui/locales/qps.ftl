@@ -845,3 +845,7 @@ nets-group-name-hint = [Ɠřǿŭƥ ƞȧḿḗ ···]
 nets-group-patterns-hint = [Ƥȧŧŧḗřƞş (ḗ.ɠ. ŬŞƁ_*, ṼƇƇ*) ·········]
 nets-group-add = [Ȧƌƌ ·]
 nets-group-remove = [Řḗḿǿṽḗ ··]
+
+## Software renderer notice (T2.121)
+sw-renderer-reason-no-device = [ƞǿ Ṽŭŀķȧƞ 1.2 ƌḗṽīƈḗ ƒǿŭƞƌ ·········]
+sw-renderer-notice = [Ŭşīƞɠ şǿƒŧẇȧřḗ řḗƞƌḗřḗř ({ $reason }). Ƥḗřƒǿřḿȧƞƈḗ ḿȧẏ ƀḗ řḗƌŭƈḗƌ. ······················]

@@ -29,6 +29,7 @@ pub mod scale;
 pub mod status;
 pub mod status_fields;
 pub mod status_unrouted;
+pub mod sw_notice;
 pub mod tokens;
 pub mod tool_options;
 pub mod view_arrange;

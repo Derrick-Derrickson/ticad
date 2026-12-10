@@ -3828,6 +3828,11 @@ impl ApplicationHandler for App {
         surface.configure(&device, &config);
         let gpu = Gpu::from_adapter(device.clone(), queue, &adapter);
         eprintln!("{}", gpu.startup_summary());
+        crate::sw_notice::apply_gpu_notice(
+            &mut self.shell.state,
+            gpu.kind(),
+            ticad_render::gpu::fallback_reason().as_deref(),
+        );
         let core = Core::new(gpu, format);
         let egui_state = egui_winit::State::new(
             core.egui_ctx.clone(),
@@ -4130,6 +4135,7 @@ impl HeadlessShell {
             view_formats: &[],
         });
         let view = tex.create_view(&Default::default());
+        let gpu_kind = gpu.kind();
         let core = Core::new_with_mode(gpu, fmt, ThemeMode::Dark);
         let woken = Arc::new(AtomicBool::new(false));
         let wake_flag = woken.clone();
@@ -4140,6 +4146,11 @@ impl HeadlessShell {
             live,
             Arc::new(move || wake_flag.store(true, Ordering::Release)),
             ThemeResolver::fixed(PortalColorScheme::PreferDark),
+        );
+        crate::sw_notice::apply_gpu_notice(
+            &mut state,
+            gpu_kind,
+            ticad_render::gpu::fallback_reason().as_deref(),
         );
         if state.recovery_state_dir.is_some() {
             state.enable_active_board_tracking();
