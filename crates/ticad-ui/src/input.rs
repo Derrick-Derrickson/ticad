@@ -211,7 +211,7 @@ pub fn focus_context(ctx: &egui::Context, canvas_id: Option<egui::Id>) -> Contex
     }
 }
 
-fn map_km_modifiers(m: egui::Modifiers) -> KmModifiers {
+pub(crate) fn map_km_modifiers(m: egui::Modifiers) -> KmModifiers {
     KmModifiers {
         ctrl: m.ctrl || m.mac_cmd,
         shift: m.shift,
@@ -244,7 +244,7 @@ pub fn map_tool_key(k: egui::Key) -> Option<ToolKey> {
     }
 }
 
-fn map_km_key(k: egui::Key) -> Option<KmKey> {
+pub(crate) fn map_km_key(k: egui::Key) -> Option<KmKey> {
     match k {
         egui::Key::A => Some(KmKey::Char('a')),
         egui::Key::B => Some(KmKey::Char('b')),
