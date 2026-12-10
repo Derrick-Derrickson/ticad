@@ -48,6 +48,20 @@ enum PendingOp {
     Abort,
 }
 
+enum ConfirmedOp {
+    Step {
+        point: Point,
+        snapshot: Option<Arc<Snapshot>>,
+    },
+    Via {
+        layer: LayerId,
+        snapshot: Option<Arc<Snapshot>>,
+    },
+    Undo {
+        snapshot: Option<Arc<Snapshot>>,
+    },
+}
+
 struct PendingBegin {
     route: Route,
     snapshot: Arc<Snapshot>,
@@ -71,6 +85,7 @@ pub struct RouteTool {
     pick_radius: Nm,
     pending_begin: Option<PendingBegin>,
     pending_ops: VecDeque<PendingOp>,
+    confirmed_ops: VecDeque<ConfirmedOp>,
     session: Option<RouteSession>,
     jobs: Option<Arc<Jobs>>,
     next_seq: u64,
@@ -108,6 +123,7 @@ impl RouteTool {
             pick_radius: DEFAULT_PICK_RADIUS_NM,
             pending_begin: None,
             pending_ops: VecDeque::new(),
+            confirmed_ops: VecDeque::new(),
             session: None,
             jobs: None,
             next_seq: 0,
@@ -183,15 +199,24 @@ impl RouteTool {
 
     /// Wait for any in-flight background preview or step job to complete and apply its result.
     pub fn wait_for_preview(&mut self) -> bool {
-        let step_h = self.pending_step.lock().unwrap().take();
-        if let Some(h) = step_h {
-            let _ = h.recv();
+        let mut any_applied = false;
+        loop {
+            let step_h = self.pending_step.lock().unwrap().take();
+            let preview_h = self.pending_preview.lock().unwrap().take();
+            if step_h.is_none() && preview_h.is_none() && self.confirmed_ops.is_empty() {
+                break;
+            }
+            if let Some(h) = step_h {
+                let _ = h.recv();
+            }
+            if let Some(h) = preview_h {
+                let _ = h.recv();
+            }
+            if self.poll() {
+                any_applied = true;
+            }
         }
-        let preview_h = self.pending_preview.lock().unwrap().take();
-        if let Some(h) = preview_h {
-            let _ = h.recv();
-        }
-        self.poll()
+        any_applied
     }
 
     fn ensure_jobs(&mut self) -> Arc<Jobs> {
@@ -243,14 +268,25 @@ impl RouteTool {
         self.latest_step_dispatched = seq;
 
         let mut route_copy = session.route.clone();
+        let snap = Arc::clone(&session.snapshot);
         let tx = self.tx.clone();
         let wake = self.wake.clone();
         let jobs = self.ensure_jobs();
-        let handle = jobs.spawn(JobClass::Interactive, "route.step", move |ctx| {
+        let key = format!("route.step.{seq}");
+        let handle = jobs.spawn(JobClass::Interactive, &key, move |ctx| {
             if ctx.cancelled() {
                 return;
             }
-            let outcome = route_copy.step(point);
+            let outcome = if let Some(idx) = snap.index() {
+                route_copy.to(&snap.board, idx, point)
+            } else if let Some(route_snap) = route_copy.snapshot().cloned() {
+                let idx = route_snap
+                    .index()
+                    .expect("Route::begin_on attaches copper index");
+                route_copy.to(&snap.board, idx, point)
+            } else {
+                route_copy.step(point)
+            };
             let head_ratsnest = route_copy.head_ratsnest();
             if ctx.cancelled() {
                 return;
@@ -281,7 +317,8 @@ impl RouteTool {
         let tx = self.tx.clone();
         let wake = self.wake.clone();
         let jobs = self.ensure_jobs();
-        let handle = jobs.spawn(JobClass::Interactive, "route.step", move |ctx| {
+        let key = format!("route.step.{seq}");
+        let handle = jobs.spawn(JobClass::Interactive, &key, move |ctx| {
             if ctx.cancelled() {
                 return;
             }
@@ -311,11 +348,77 @@ impl RouteTool {
         self.session = None;
         self.pending_begin = None;
         self.pending_ops.clear();
+        self.confirmed_ops.clear();
         // Advance applied watermarks so any in-flight job for the aborted/committed route is ignored.
         self.last_applied = self.latest_dispatched;
         self.last_step_applied = self.latest_step_dispatched;
         *self.pending_preview.lock().unwrap() = None;
         *self.pending_step.lock().unwrap() = None;
+    }
+
+    fn step_in_flight(&self) -> bool {
+        self.last_step_applied < self.latest_step_dispatched
+    }
+
+    fn enqueue_confirmed_op(&mut self, op: ConfirmedOp) {
+        self.confirmed_ops.push_back(op);
+        let (_, re_preview) = self.pump_confirmed_ops();
+        if !self.step_in_flight()
+            && self.confirmed_ops.is_empty()
+            && let Some(pt) = re_preview
+        {
+            self.dispatch_preview(pt);
+        }
+    }
+
+    fn pump_confirmed_ops(&mut self) -> (bool, Option<Point>) {
+        let mut applied = false;
+        let mut re_preview = None;
+        while !self.step_in_flight() {
+            let Some(op) = self.confirmed_ops.pop_front() else {
+                break;
+            };
+            if self.session.is_none() {
+                self.confirmed_ops.clear();
+                break;
+            }
+            match op {
+                ConfirmedOp::Step { point, snapshot } => {
+                    if let Some(snap) = snapshot
+                        && let Some(session) = self.session.as_mut()
+                    {
+                        session.snapshot = snap;
+                    }
+                    self.dispatch_step(point);
+                    break;
+                }
+                ConfirmedOp::Via { layer, snapshot } => {
+                    if let Some(snap) = snapshot
+                        && let Some(session) = self.session.as_mut()
+                    {
+                        session.snapshot = snap;
+                    }
+                    self.dispatch_via(layer);
+                    break;
+                }
+                ConfirmedOp::Undo { snapshot } => {
+                    if let Some(session) = self.session.as_mut() {
+                        if let Some(snap) = snapshot {
+                            session.snapshot = snap;
+                        }
+                        if session.route.pending_len() > 0 {
+                            session.route.undo(1);
+                        }
+                        session.preview_tracks.clear();
+                        session.rejection = None;
+                        session.head_ratsnest = session.route.head_ratsnest();
+                        re_preview = session.last_cursor;
+                        applied = true;
+                    }
+                }
+            }
+        }
+        (applied, re_preview)
     }
 
     fn begin_at(&mut self, point: Point, snapshot: &Snapshot) -> ToolStep {
@@ -673,7 +776,7 @@ impl Tool for RouteTool {
 
     fn finish(&mut self, _snapshot: &Snapshot) -> ToolStep {
         if self.session.is_some() {
-            self.clear_session();
+            self.pending_ops.push_back(PendingOp::Commit);
             ToolStep::finish(vec![ToolCommand::new("route.commit", Params::new())])
         } else {
             ToolStep::finish(Vec::new())
@@ -735,6 +838,8 @@ impl Tool for RouteTool {
                                 match outcome {
                                     Outcome::Accepted { .. } => {
                                         session.route = *route;
+                                        session.route.set_conflict_mode(self.settings.conflict_mode);
+                                        session.route.settings = self.settings.clone();
                                         session.preview_tracks.clear();
                                         session.rejection = None;
                                         session.head_ratsnest = head_ratsnest;
@@ -769,10 +874,18 @@ impl Tool for RouteTool {
         if self.last_applied >= self.latest_dispatched {
             *self.pending_preview.lock().unwrap() = None;
         }
-        if self.last_step_applied >= self.latest_step_dispatched {
+        if !self.step_in_flight() {
             *self.pending_step.lock().unwrap() = None;
         }
-        if let Some(pt) = re_preview {
+        let (pumped_applied, pumped_preview) = self.pump_confirmed_ops();
+        applied |= pumped_applied;
+        if pumped_preview.is_some() {
+            re_preview = pumped_preview;
+        }
+        if !self.step_in_flight()
+            && self.confirmed_ops.is_empty()
+            && let Some(pt) = re_preview
+        {
             self.dispatch_preview(pt);
         }
         applied
@@ -780,7 +893,8 @@ impl Tool for RouteTool {
 
     fn has_pending_work(&self) -> bool {
         self.last_applied < self.latest_dispatched
-            || self.last_step_applied < self.latest_step_dispatched
+            || self.step_in_flight()
+            || !self.confirmed_ops.is_empty()
     }
 
     fn set_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
@@ -834,41 +948,27 @@ impl Tool for RouteTool {
             "route.to" => {
                 let op = pop_matching(&mut self.pending_ops, |o| matches!(o, PendingOp::Step(_)));
                 if ok && let Some(PendingOp::Step(pt)) = op {
-                    if let Some(snap) = snapshot
-                        && let Some(session) = self.session.as_mut()
-                    {
-                        session.snapshot = Arc::new(snap.clone());
-                    }
-                    self.dispatch_step(pt);
+                    self.enqueue_confirmed_op(ConfirmedOp::Step {
+                        point: pt,
+                        snapshot: snapshot.map(|s| Arc::new(s.clone())),
+                    });
                 }
             }
             "route.via" => {
                 let op = pop_matching(&mut self.pending_ops, |o| matches!(o, PendingOp::Via(_)));
                 if ok && let Some(PendingOp::Via(layer)) = op {
-                    if let Some(snap) = snapshot
-                        && let Some(session) = self.session.as_mut()
-                    {
-                        session.snapshot = Arc::new(snap.clone());
-                    }
-                    self.dispatch_via(layer);
+                    self.enqueue_confirmed_op(ConfirmedOp::Via {
+                        layer,
+                        snapshot: snapshot.map(|s| Arc::new(s.clone())),
+                    });
                 }
             }
             "route.undo" => {
                 let _ = pop_matching(&mut self.pending_ops, |o| matches!(o, PendingOp::Undo));
                 if ok {
-                    let mut re_preview = None;
-                    if let Some(session) = self.session.as_mut() {
-                        if session.route.pending_len() > 0 {
-                            session.route.undo(1);
-                        }
-                        session.preview_tracks.clear();
-                        session.rejection = None;
-                        session.head_ratsnest = session.route.head_ratsnest();
-                        re_preview = session.last_cursor;
-                    }
-                    if let Some(pt) = re_preview {
-                        self.dispatch_preview(pt);
-                    }
+                    self.enqueue_confirmed_op(ConfirmedOp::Undo {
+                        snapshot: snapshot.map(|s| Arc::new(s.clone())),
+                    });
                 }
             }
             "route.commit" => {

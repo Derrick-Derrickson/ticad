@@ -614,3 +614,110 @@ fn route_tool_syncs_engine_settings_and_ignores_rejected_step() {
         "rejected route.to must not leave phantom segments in RouteTool"
     );
 }
+
+#[test]
+fn route_tool_serializes_back_to_back_steps_via_and_undo_without_polling() {
+    let mut engine = BoardBuilder::new()
+        .layers(2)
+        .outline(0.0, 0.0, 50.0, 40.0)
+        .smd2("U1", 10.0, 20.0)
+        .smd2("U2", 35.0, 20.0)
+        .net("SIG", &[("U1", "1"), ("U2", "1")])
+        .build();
+    let reg = registry();
+    let (mut state, snap) = setup_editor(&engine);
+
+    let start_pt = pad_pos(&snap, "U1.1");
+    let begin_step = click(&mut state, start_pt, &snap);
+    run_commands(&reg, &mut engine, &mut state, &begin_step.commands);
+
+    // 1. Two `route.to` command results back to back without polling in between.
+    let pt_a = Point::mm(to_mm(start_pt.x), 25.0);
+    let pt_b = Point::mm(25.0, 25.0);
+    let step_a = click(&mut state, pt_a, &snap);
+    let step_b = click(&mut state, pt_b, &snap);
+    for cmd in step_a.commands.iter().chain(step_b.commands.iter()) {
+        let reply = reg.invoke(&mut engine, &cmd.id, cmd.params.clone());
+        assert!(!reply.is_error, "{} failed: {}", cmd.id, reply.text);
+        state.set_route_settings(engine.route_settings.clone());
+        state.on_command_result(&cmd.id, !reply.is_error, engine.snapshot().ok().as_deref());
+    }
+    wait_for_route_preview(&mut state);
+
+    let track_sig = |r: &ticad_route::Route| {
+        r.tracks
+            .iter()
+            .map(|t| (t.geom.clone(), t.width, t.layer, t.net))
+            .collect::<Vec<_>>()
+    };
+    let via_sig = |r: &ticad_route::Route| {
+        r.vias
+            .iter()
+            .map(|v| (v.pos, v.drill, v.size, v.layers, v.net))
+            .collect::<Vec<_>>()
+    };
+
+    let tool_route = active_route_tool(&state).route().expect("active route");
+    let eng_route = engine.route.as_ref().expect("engine route");
+    assert_eq!(tool_route.head, eng_route.head);
+    assert_eq!(track_sig(tool_route), track_sig(eng_route));
+
+    // 2. `route.to` followed by `route.via` without polling in between.
+    let pt_c = Point::mm(28.0, 25.0);
+    let step_c = click(&mut state, pt_c, &snap);
+    let step_via = press_key(&mut state, Key::Char('v'), &snap);
+    for cmd in step_c.commands.iter().chain(step_via.commands.iter()) {
+        let reply = reg.invoke(&mut engine, &cmd.id, cmd.params.clone());
+        assert!(!reply.is_error, "{} failed: {}", cmd.id, reply.text);
+        state.set_route_settings(engine.route_settings.clone());
+        state.on_command_result(&cmd.id, !reply.is_error, engine.snapshot().ok().as_deref());
+    }
+    wait_for_route_preview(&mut state);
+
+    let tool_route = active_route_tool(&state).route().expect("active route");
+    let eng_route = engine.route.as_ref().expect("engine route");
+    assert_eq!(tool_route.head, eng_route.head);
+    assert_eq!(tool_route.layer, eng_route.layer);
+    assert_eq!(track_sig(tool_route), track_sig(eng_route));
+    assert_eq!(via_sig(tool_route), via_sig(eng_route));
+
+    // 3. `route.to` followed by `route.undo` without polling in between.
+    let pt_d = Point::mm(30.0, 22.0);
+    let step_d = click(&mut state, pt_d, &snap);
+    let step_undo = press_key(&mut state, Key::Char('u'), &snap);
+    for cmd in step_d.commands.iter().chain(step_undo.commands.iter()) {
+        let reply = reg.invoke(&mut engine, &cmd.id, cmd.params.clone());
+        assert!(!reply.is_error, "{} failed: {}", cmd.id, reply.text);
+        state.set_route_settings(engine.route_settings.clone());
+        state.on_command_result(&cmd.id, !reply.is_error, engine.snapshot().ok().as_deref());
+    }
+    wait_for_route_preview(&mut state);
+
+    let tool_route = active_route_tool(&state).route().expect("active route");
+    let eng_route = engine.route.as_ref().expect("engine route");
+    assert_eq!(tool_route.head, eng_route.head);
+    assert_eq!(tool_route.layer, eng_route.layer);
+    assert_eq!(track_sig(tool_route), track_sig(eng_route));
+    assert_eq!(via_sig(tool_route), via_sig(eng_route));
+
+    // 4. `finish()` preserves session if `route.commit` fails and clears it when it succeeds.
+    let rt = state
+        .tools
+        .active_mut()
+        .and_then(|t| t.as_any_mut())
+        .and_then(|a| a.downcast_mut::<RouteTool>())
+        .unwrap();
+    let finish_step = rt.finish(&snap);
+    assert_eq!(finish_step.commands.len(), 1);
+    assert_eq!(finish_step.commands[0].id, "route.commit");
+    rt.on_command_result("route.commit", false, Some(&snap));
+    assert!(
+        rt.route().is_some(),
+        "failed route.commit must not drop the tool session"
+    );
+    rt.on_command_result("route.commit", true, Some(&snap));
+    assert!(
+        rt.route().is_none(),
+        "succeeded route.commit must clear the tool session"
+    );
+}
