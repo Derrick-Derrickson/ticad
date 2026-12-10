@@ -187,12 +187,13 @@ impl Panel for SelectFilterPanel {
                     .spacing([tokens.space_s, tokens.space_s * 0.5])
                     .show(ui, |ui| {
                         // Side filter
-                        ui.label(tr!(
+                        let side_lbl = tr!(
                             "select-filter-side-label",
                             context: "Label for side filter dropdown"
-                        ));
+                        );
+                        ui.label(&side_lbl);
                         let side_text = side_label(filter.side);
-                        egui::ComboBox::from_id_salt("select_filter_side")
+                        let side_combo = egui::ComboBox::from_id_salt("select_filter_side")
                             .selected_text(side_text)
                             .show_ui(ui, |ui| {
                                 for side in [SideFilter::All, SideFilter::Front, SideFilter::Back] {
@@ -204,13 +205,19 @@ impl Panel for SelectFilterPanel {
                                     }
                                 }
                             });
+                        crate::a11y::label_response(
+                            &side_combo.response,
+                            egui::accesskit::Role::ComboBox,
+                            &side_lbl,
+                        );
                         ui.end_row();
 
                         // Layer filter
-                        ui.label(tr!(
+                        let layer_lbl = tr!(
                             "select-filter-layer-label",
                             context: "Label for layer filter dropdown"
-                        ));
+                        );
+                        ui.label(&layer_lbl);
                         let all_layers_text = tr!(
                             "select-filter-layer-all",
                             context: "Option in layer filter dropdown for all layers"
@@ -225,7 +232,7 @@ impl Panel for SelectFilterPanel {
                                     .or_else(|| Some(id.name()))
                             })
                             .unwrap_or_else(|| all_layers_text.clone());
-                        egui::ComboBox::from_id_salt("select_filter_layer")
+                        let layer_combo = egui::ComboBox::from_id_salt("select_filter_layer")
                             .selected_text(layer_text)
                             .show_ui(ui, |ui| {
                                 if ui
@@ -247,15 +254,21 @@ impl Panel for SelectFilterPanel {
                                     }
                                 }
                             });
+                        crate::a11y::label_response(
+                            &layer_combo.response,
+                            egui::accesskit::Role::ComboBox,
+                            &layer_lbl,
+                        );
                         ui.end_row();
 
                         // Locked filter
-                        ui.label(tr!(
+                        let locked_lbl = tr!(
                             "select-filter-locked-label",
                             context: "Label for locked-state filter dropdown"
-                        ));
+                        );
+                        ui.label(&locked_lbl);
                         let locked_text = locked_label(filter.locked);
-                        egui::ComboBox::from_id_salt("select_filter_locked")
+                        let locked_combo = egui::ComboBox::from_id_salt("select_filter_locked")
                             .selected_text(locked_text)
                             .show_ui(ui, |ui| {
                                 for mode in [
@@ -275,6 +288,11 @@ impl Panel for SelectFilterPanel {
                                     }
                                 }
                             });
+                        crate::a11y::label_response(
+                            &locked_combo.response,
+                            egui::accesskit::Role::ComboBox,
+                            &locked_lbl,
+                        );
                         ui.end_row();
                     });
             });
