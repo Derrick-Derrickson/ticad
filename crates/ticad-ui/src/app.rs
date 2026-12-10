@@ -92,6 +92,7 @@ pub struct ShellState {
     pub(crate) label_settings: crate::overlays::LabelSettingsHandle,
     pub(crate) cursor_settings: crate::overlays::CursorSettingsHandle,
     pub(crate) clearance_settings: crate::overlays::ClearanceSettingsHandle,
+    pub(crate) grid_settings: crate::overlays::GridSettingsHandle,
     pub fitted: bool,
     pub scrollbars: bool,
     pub rulers: bool,
@@ -241,15 +242,18 @@ impl ShellState {
         let label_settings = crate::overlays::LabelSettingsHandle::default();
         let cursor_settings = crate::overlays::CursorSettingsHandle::default();
         let clearance_settings = crate::overlays::ClearanceSettingsHandle::default();
+        let grid_settings = crate::overlays::GridSettingsHandle::default();
         if let Some(ph) = &prefs_handle {
             let _ = ph.register_schema(register_scale_prefs);
             let _ = ph.register_schema(crate::overlays::labels::register_label_prefs);
             let _ = ph.register_schema(crate::overlays::cursor::register_cursor_prefs);
             let _ = ph.register_schema(crate::overlays::clearance::register_clearance_prefs);
+            let _ = ph.register_schema(crate::overlays::grid::register_grid_prefs);
             scale.sync_from_prefs(ph);
             label_settings.sync_from_prefs(ph);
             cursor_settings.sync_from_prefs(ph);
             clearance_settings.sync_from_prefs(ph);
+            grid_settings.sync_from_prefs(ph);
         }
         let ui_tokens =
             Tokens::for_theme(theme_resolver.resolve()).with_font_scale(scale.effective_font_scale());
@@ -286,6 +290,7 @@ impl ShellState {
             editor.attach_ratsnest(rn);
         }
         editor.set_sheet_visible(view_handle.as_ref().is_some_and(ViewHandle::sheet));
+        editor.set_grid_visible(view_handle.as_ref().is_none_or(ViewHandle::grid));
         editor.attach_wake(wake.clone());
         status.journal_bytes = journal_size;
         status.rule_mode = editor.rule_mode();
@@ -295,6 +300,7 @@ impl ShellState {
             .unwrap_or(status.units);
         status.units = last_units;
         status.grid = snapshot.as_ref().and_then(|s| s.board.grids.active_grid()).map(|g| g.spacing_x);
+        status.grid_hidden = !editor.grid_visible();
         let mut state = Self {
             handle,
             snapshot,
@@ -305,14 +311,16 @@ impl ShellState {
             remote,
             scene_cache: None,
             editor,
-            overlays: crate::overlays::OverlayRegistry::with_settings(
+            overlays: crate::overlays::OverlayRegistry::with_all_settings(
                 label_settings.clone(),
                 cursor_settings.clone(),
                 clearance_settings.clone(),
+                grid_settings.clone(),
             ),
             label_settings,
             cursor_settings,
             clearance_settings,
+            grid_settings,
             fitted: false,
             scrollbars: view_handle.as_ref().is_some_and(ViewHandle::scrollbars),
             rulers: view_handle.as_ref().is_some_and(ViewHandle::rulers),
@@ -574,6 +582,12 @@ impl ShellState {
             .is_some_and(|ph| self.clearance_settings.sync_from_prefs(ph))
     }
 
+    pub(crate) fn sync_grid_settings(&mut self) -> bool {
+        self.prefs_handle
+            .as_ref()
+            .is_some_and(|ph| self.grid_settings.sync_from_prefs(ph))
+    }
+
     pub(crate) fn read_autosave_prefs(prefs: Option<&PrefsHandle>) -> (bool, u64) {
         let enabled = prefs
             .and_then(|p| p.get(PREF_AUTOSAVE_HISTORY))
@@ -707,12 +721,15 @@ impl ShellState {
         let scrollbars = vh.scrollbars();
         let rulers = vh.rulers();
         let sheet = vh.sheet();
+        let grid = vh.grid();
         if rev != self.last_view_rev {
             self.editor.view = vh.state();
             self.last_view_rev = rev;
             self.scrollbars = scrollbars;
             self.rulers = rulers;
             self.editor.set_sheet_visible(sheet);
+            self.editor.set_grid_visible(grid);
+            self.status.grid_hidden = !grid;
             self.status.zoom_pct = Some(zoom_percent(&self.editor.view));
             if let Some(bc) = vh.take_board_cursor() {
                 self.status.cursor = Some(bc);
@@ -733,6 +750,11 @@ impl ShellState {
             }
             if sheet != self.editor.sheet_visible() {
                 self.editor.set_sheet_visible(sheet);
+                changed = true;
+            }
+            if grid != self.editor.grid_visible() {
+                self.editor.set_grid_visible(grid);
+                self.status.grid_hidden = !grid;
                 changed = true;
             }
             if let Some(bc) = vh.take_board_cursor() {
@@ -1065,6 +1087,9 @@ impl ShellState {
             changed = true;
         }
         if self.sync_clearance_settings() {
+            changed = true;
+        }
+        if self.sync_grid_settings() {
             changed = true;
         }
         if let Some(vh) = &self.view_handle {
@@ -2292,6 +2317,7 @@ impl Core {
         shell.state.sync_label_settings();
         shell.state.sync_cursor_settings();
         shell.state.sync_clearance_settings();
+        shell.state.sync_grid_settings();
         if std::mem::take(&mut shell.state.theme_dirty) {
             shell.state.ui_tokens.apply(&self.egui_ctx);
         }

@@ -488,5 +488,44 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
+    // view.grid
+    let mut grid_cmd = CommandSpec::new("view.grid", "Toggle grid");
+    grid_cmd.description = "Show or hide the canvas grid overlay.".into();
+    grid_cmd.keywords = vec![
+        "grid".into(),
+        "dots".into(),
+        "lines".into(),
+        "crosses".into(),
+        "view".into(),
+    ];
+    grid_cmd.menu = Some("View/Grid".into());
+    grid_cmd.example = Some("view.grid on".into());
+    grid_cmd.read_only = true;
+    grid_cmd.params = vec![
+        ParamSpec::optional_keep("state", ParamType::Text)
+            .doc("Grid state: on or off (omit to toggle)."),
+    ];
+
+    let v_grid = r.view();
+    r.register(
+        grid_cmd,
+        Box::new(move |_: &mut Engine, p| {
+            let arg = p.str("state").map(str::trim).filter(|s| !s.is_empty());
+            let on = match arg {
+                Some(s) if s.eq_ignore_ascii_case("on") => v_grid.set_grid(true),
+                Some(s) if s.eq_ignore_ascii_case("off") => v_grid.set_grid(false),
+                Some(other) => {
+                    return Reply::error(format!(
+                        "view.grid: state must be on or off, got '{other}'"
+                    ));
+                }
+                None => v_grid.toggle_grid(),
+            };
+            let msg = if on { "view grid on" } else { "view grid off" };
+            v_grid.set_status_message(msg);
+            Reply::text(msg)
+        }),
+    )?;
+
     Ok(())
 }

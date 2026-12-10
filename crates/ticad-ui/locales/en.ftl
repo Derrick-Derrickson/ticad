@@ -87,6 +87,9 @@ status-delta = dX: { $dx }  dY: { $dy }  D: { $dist }
 # Active snap grid spacing in the status bar
 status-grid = Grid: { $grid }
 
+# Status bar label when snap grid is hidden (toggled off or below minimum spacing)
+status-grid-hidden = Grid: { $grid } (hidden)
+
 # Status bar label when snap grid is disabled
 status-grid-off = Grid: Off
 

@@ -159,6 +159,7 @@ view.fill
 view.flip
 view.forward
 view.goto
+view.grid
 view.opacity
 view.pan_down
 view.pan_left
