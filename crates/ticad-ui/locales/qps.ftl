@@ -106,6 +106,18 @@ status-software-renderer = [Şǿƒŧẇȧřḗ řḗƞƌḗřḗř ······�
 # Button in the status bar to cancel a running background job
 status-job-cancel = [Ƈȧƞċḗŀ ····]
 
+# Status bar message when a long operation is cancelled
+status-job-cancelled = [Ƈȧƞċḗŀŀḗƌ: { $title } ········]
+
+# Indeterminate progress label shown on the canvas during board load
+progress-loading = [Łǿȧƌīƞɠ… ·····]
+
+# Label shown after Cancel is clicked while a job is stopping
+progress-cancelling = [Ƈȧƞċḗŀŀīƞɠ… ·······]
+
+# Desktop notification body when a background operation completes while unfocused
+notification-job-finished = [Ƒīƞīşħḗƌ: { $title } ·······]
+
 # Active recovery journal size in bytes in the status bar
 status-journal-b = [Ĵǿŭřƞȧŀ: { $size } Ɓ ·····]
 

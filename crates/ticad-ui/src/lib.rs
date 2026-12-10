@@ -18,6 +18,7 @@ pub mod palette;
 pub mod palette_goto;
 pub mod panels;
 pub mod present;
+pub mod progress;
 pub mod recovery;
 pub mod scale;
 pub mod status;

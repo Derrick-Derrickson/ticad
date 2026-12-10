@@ -105,6 +105,18 @@ status-software-renderer = Software renderer
 # Button in the status bar to cancel a running background job
 status-job-cancel = Cancel
 
+# Status bar message when a long operation is cancelled
+status-job-cancelled = Cancelled: { $title }
+
+# Indeterminate progress label shown on the canvas during board load
+progress-loading = Loading…
+
+# Label shown after Cancel is clicked while a job is stopping
+progress-cancelling = Cancelling…
+
+# Desktop notification body when a background operation completes while unfocused
+notification-job-finished = Finished: { $title }
+
 # Active recovery journal size in bytes in the status bar
 status-journal-b = Journal: { $size } B
 

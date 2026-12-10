@@ -119,6 +119,8 @@ pub struct ShellState {
     pending_autosave: Option<Receiver<Result<bool, String>>>,
     pub frame_ms: f32,
     pub status: crate::status::StatusBarState,
+    pub progress: crate::progress::ProgressTracker,
+    pub window_focused: bool,
     pub osd: crate::osd::OsdState,
     pub messages: crate::status::MessageBar,
     synced_jobs: bool,
@@ -347,6 +349,8 @@ impl ShellState {
             pending_autosave: None,
             frame_ms: 0.0,
             status,
+            progress: crate::progress::ProgressTracker::new(),
+            window_focused: true,
             osd: crate::osd::OsdState::default(),
             messages: crate::status::MessageBar::new(),
             synced_jobs: false,
@@ -441,20 +445,20 @@ impl ShellState {
         }
     }
 
-    fn handle_status_events(&mut self, events: Vec<crate::status::StatusBarEvent>) {
+    pub fn handle_status_events(&mut self, events: Vec<crate::status::StatusBarEvent>) {
         for event in events {
             match &event {
                 crate::status::StatusBarEvent::CancelJob { key } => {
                     self.handle.jobs().cancel(key);
-                    for job in &mut self.status.jobs {
-                        if job.key == *key {
-                            job.cancelled = true;
-                        }
-                    }
+                    self.progress.mark_cancelled(key, &mut self.status);
                 }
             }
             self.status_events.push(event);
         }
+    }
+
+    pub fn drain_desktop_notifications(&mut self) -> Vec<crate::progress::DesktopNotification> {
+        self.progress.drain_notifications()
     }
 
     pub(crate) fn sync_theme(&mut self) -> bool {
@@ -1433,6 +1437,16 @@ impl Shell {
                 .show_panel(crate::panels::eco_review::ECO_REVIEW_PANEL_ID);
         }
         self.frame_regions = FrameRegions::default();
+        root.ctx().input(|i| {
+            if let Some(focused) = i.viewport().focused {
+                self.state.window_focused = focused;
+            }
+            for ev in &i.events {
+                if let egui::Event::WindowFocused(focused) = ev {
+                    self.state.window_focused = *focused;
+                }
+            }
+        });
         let suppress_keys = self.palette.is_open() || self.menus.is_context_menu_open();
         crate::input::dispatch_key_events(
             root.ctx(),
@@ -1599,7 +1613,11 @@ impl Shell {
                     } else {
                         let live_jobs = self.state.jobs().list();
                         if !live_jobs.is_empty() || self.state.synced_jobs {
-                            self.state.status.sync_from_jobs(&live_jobs);
+                            self.state.progress.sync(
+                                &live_jobs,
+                                self.state.window_focused,
+                                &mut self.state.status,
+                            );
                             self.state.synced_jobs = !live_jobs.is_empty();
                         }
                         if !self.state.status.jobs.is_empty() {
@@ -1625,6 +1643,9 @@ impl Shell {
                                 board_layers,
                             );
                         let events = self.state.status.show(ui, &self.state.ui_tokens);
+                        if !events.is_empty() {
+                            ui.ctx().request_repaint();
+                        }
                         self.state.handle_status_events(events);
                     }
                 });
@@ -1999,6 +2020,18 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                 self.frame_regions.canvas = Some(out.response.id);
                 self.frame_regions.canvas_rect = Some(out.rect);
                 *self.canvas_rect = Some(out.rect);
+                if let Some(cancel_key) = crate::progress::show_canvas_load_progress(
+                    ui,
+                    out.rect,
+                    &self.state.status.jobs,
+                    &self.state.ui_tokens,
+                ) {
+                    self.state
+                        .handle_status_events(vec![crate::status::StatusBarEvent::CancelJob {
+                            key: cancel_key,
+                        }]);
+                    ui.ctx().request_repaint();
+                }
                 *self.want_canvas = out.want_px;
                 *self.view_for_draw = out.view.map(|v| {
                     let comp = out
@@ -3237,6 +3270,16 @@ impl HeadlessShell {
             .iter()
             .find(|(text, _)| text == needle)
             .map(|(_, rect)| *rect)
+    }
+
+    /// Bounding rectangles of all visible texts matching `needle` in the last frame.
+    pub fn find_all_text_rects(&self, needle: &str) -> Vec<egui::Rect> {
+        self.core
+            .last_frame_text_rects
+            .iter()
+            .filter(|(text, _)| text == needle)
+            .map(|(_, rect)| *rect)
+            .collect()
     }
 
     pub fn accesskit_update(&self) -> Option<&egui::accesskit::TreeUpdate> {
