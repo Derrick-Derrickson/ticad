@@ -19,6 +19,7 @@ check.enable
 check.export_findings
 check.import_findings
 check.integrity
+check.report
 check.severity
 check.waive
 check.waive_rule

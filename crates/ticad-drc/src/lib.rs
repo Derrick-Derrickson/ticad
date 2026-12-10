@@ -12,6 +12,7 @@ pub mod check;
 pub mod checks;
 pub mod config;
 pub mod findings;
+pub mod report;
 pub mod rules;
 pub use ticad_rules::Resolver;
 pub use checks::silk;
@@ -19,6 +20,7 @@ pub mod violation;
 pub mod waiver;
 
 pub use batch::{parse_report_mode, ReportMode};
+pub use report::{parse_report_format, report, DrcResults, ReportFormat, ReportViolation};
 pub use checks::clearance::{
     copper_clearance, copper_clearance_gpu, copper_clearance_gpu_caps, copper_clearance_in,
     copper_clearance_with_tile,
