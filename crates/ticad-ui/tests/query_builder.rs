@@ -204,3 +204,202 @@ fn req_ui_152_builder_composes_expression() {
         "clicking history item must restore expression"
     );
 }
+
+fn replace_expr_text(kit: &mut ticad_ui::testkit::UiTestKit, text: &str) {
+    let expr_field = kit
+        .find_all_by_name("Query expression")
+        .into_iter()
+        .find(|n| n.role == egui::accesskit::Role::TextInput)
+        .expect("Query expression text field");
+    kit.click_pos(expr_field.bounds.expect("Query expression bounds").center());
+    kit.settle();
+    kit.feed_events(vec![
+        egui::Event::Key {
+            key: egui::Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        },
+        egui::Event::Text(text.into()),
+    ]);
+    kit.settle();
+}
+
+fn click_filter_and_wait(kit: &mut ticad_ui::testkit::UiTestKit, expected: &str) {
+    let filter_btn = kit
+        .find_all_by_name("Filter")
+        .into_iter()
+        .last()
+        .expect("Filter button in Query panel");
+    assert!(!filter_btn.disabled, "Filter button must be enabled for {expected}");
+    kit.click_pos(filter_btn.bounds.expect("Filter button bounds").center());
+    for _ in 0..20 {
+        kit.settle();
+        if active_query_filter_expr(kit).as_deref() == Some(expected) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(
+        active_query_filter_expr(kit).as_deref(),
+        Some(expected),
+        "clicking Filter must activate {expected}"
+    );
+}
+
+#[test]
+fn text_is_truth_non_representable_and_parse_error_in_ui() {
+    let mut kit = common::start_with_corpus("pic_programmer/pic_programmer.kicad_pcb", [1280, 800]);
+    kit.settle();
+    assert!(
+        kit.shell_mut().workspace.show_panel(PANEL_ID),
+        "Query panel should be registered and showable"
+    );
+    kit.feed_event(egui::Event::PointerMoved(egui::Pos2::ZERO));
+    kit.settle();
+
+    // 1. Valid representable text remains unchanged after settle and rows are visible.
+    replace_expr_text(&mut kit, "Type == 'Via'");
+    kit.settle();
+    assert!(
+        kit.find_by_name("Add Row").is_some(),
+        "rows must be visible for representable expression"
+    );
+    click_filter_and_wait(&mut kit, "Type == 'Via'");
+
+    // 2. Interacting with row UI (Add Row + Operator menu) updates expression text.
+    kit.click_by_name("Add Row").expect("Add Row button");
+    kit.settle();
+    click_filter_and_wait(&mut kit, "Type == 'Via' && Type == 'Track'");
+
+    let op_combo = kit
+        .find_all_by_name("Operator")
+        .into_iter()
+        .next()
+        .expect("Operator combo box");
+    kit.click_pos(op_combo.bounds.expect("Operator combo bounds").center());
+    kit.settle();
+    kit.click_by_name("!=").expect("Operator != option");
+    kit.settle();
+    click_filter_and_wait(&mut kit, "Type != 'Via' && Type == 'Track'");
+
+    // 3. Non-representable operator (`Type < 'Via'`) is NOT coerced to `Type == 'Via'` on settle;
+    //    rows are hidden and the direct-edit note is shown.
+    replace_expr_text(&mut kit, "Type < 'Via'");
+    kit.settle();
+    assert!(
+        kit.find_by_name("Add Row").is_none(),
+        "rows must be hidden when expression uses non-representable operator"
+    );
+    assert!(
+        kit.widget_tree().iter().any(|n| {
+            n.name
+                .as_deref()
+                .is_some_and(|s| s.contains("edit text directly"))
+        }),
+        "direct-edit note must be shown for non-representable operator; got: {:?}",
+        kit.widget_tree()
+            .iter()
+            .filter_map(|n| n.name.as_deref())
+            .collect::<Vec<_>>()
+    );
+    click_filter_and_wait(&mut kit, "Type < 'Via'");
+
+    // 4. Property/operator combination not offered by menus (`Via_Type > 'a'`) is NOT coerced.
+    replace_expr_text(&mut kit, "Via_Type > 'a'");
+    kit.settle();
+    assert!(
+        kit.find_by_name("Add Row").is_none(),
+        "rows must be hidden for non-representable operator on Str property"
+    );
+    click_filter_and_wait(&mut kit, "Via_Type > 'a'");
+
+    // 5. Function call (`intersectsArea('a', 'b')`) hides rows and keeps text intact.
+    replace_expr_text(&mut kit, "intersectsArea('a', 'b')");
+    kit.settle();
+    assert!(
+        kit.find_by_name("Add Row").is_none(),
+        "rows must be hidden for function-call expression"
+    );
+    assert!(
+        kit.widget_tree().iter().any(|n| {
+            n.name
+                .as_deref()
+                .is_some_and(|s| s.contains("edit text directly"))
+        }),
+        "direct-edit note must be shown for function-call expression"
+    );
+
+    // 6. Parse error (`Type ==`) hides stale rows, shows direct-edit note, and disables Filter.
+    replace_expr_text(&mut kit, "Type ==");
+    kit.settle();
+    assert!(
+        kit.find_by_name("Add Row").is_none(),
+        "stale rows must be hidden when text has a parse error"
+    );
+    assert!(
+        kit.widget_tree().iter().any(|n| {
+            n.name
+                .as_deref()
+                .is_some_and(|s| s.contains("edit text directly"))
+        }),
+        "direct-edit note must be shown when text has a parse error"
+    );
+    let filter_btn = kit
+        .find_all_by_name("Filter")
+        .into_iter()
+        .last()
+        .expect("Filter button");
+    assert!(
+        filter_btn.disabled,
+        "Filter button must be disabled on parse error"
+    );
+
+    // 7. Fixing the text restores the rows.
+    replace_expr_text(&mut kit, "Type == 'Track'");
+    kit.settle();
+    assert!(
+        kit.find_by_name("Add Row").is_some(),
+        "rows must reappear once text is valid and representable"
+    );
+    click_filter_and_wait(&mut kit, "Type == 'Track'");
+}
+
+#[test]
+fn apostrophe_in_str_value_and_non_representable_model() {
+    let mut panel = QueryBuilderPanel::new();
+    panel.set_group(QueryGroup {
+        op: GroupOp::All,
+        negated: false,
+        children: vec![QueryNode::Condition(QueryCondition {
+            property: "Net".into(),
+            op: CmpOp::Eq,
+            value: "O'Brien".into(),
+        })],
+    });
+    assert_eq!(panel.expr_text(), "Net == \"O'Brien\"");
+    assert!(panel.parse_error().is_none());
+
+    panel.set_expr_text("Net == \"O'Brien\"".into());
+    assert!(panel.rows_synced());
+    assert!(panel.parse_error().is_none());
+    assert_eq!(
+        panel.group().children[0],
+        QueryNode::Condition(QueryCondition {
+            property: "Net".into(),
+            op: CmpOp::Eq,
+            value: "O'Brien".into(),
+        })
+    );
+
+    panel.set_expr_text("Type < 'Via'".into());
+    assert!(!panel.rows_synced());
+    assert!(panel.parse_error().is_none());
+    assert_eq!(panel.expr_text(), "Type < 'Via'");
+
+    panel.set_expr_text("Via_Type > 'a'".into());
+    assert!(!panel.rows_synced());
+    assert!(panel.parse_error().is_none());
+    assert_eq!(panel.expr_text(), "Via_Type > 'a'");
+}

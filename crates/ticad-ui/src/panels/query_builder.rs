@@ -344,8 +344,12 @@ impl QueryCondition {
                 || (trimmed.starts_with('"') && trimmed.ends_with('"') && trimmed.len() >= 2)
             {
                 trimmed.to_owned()
+            } else if !trimmed.contains('\'') {
+                format!("'{trimmed}'")
+            } else if !trimmed.contains('"') {
+                format!("\"{trimmed}\"")
             } else {
-                format!("'{}'", trimmed.replace('\'', ""))
+                format!("\"{}\"", trimmed.replace('"', ""))
             }
         };
         format!("{} {} {}", self.property, self.op.as_str(), formatted_val)
@@ -486,6 +490,10 @@ fn expr_to_condition(expr: &RuleExpr, catalog: &[QueryProperty]) -> Option<Query
         (lhs, RuleExpr::Prop(_, name)) => (name.clone(), lhs, op.flip()),
         _ => return None,
     };
+    let prop = find_prop(catalog, &prop_name)?;
+    if !prop.kind.operators().contains(&flipped_op) {
+        return None;
+    }
     let value = match lit_expr {
         RuleExpr::Str(s) => s.clone(),
         RuleExpr::Bool(b) => b.to_string(),
@@ -564,6 +572,11 @@ impl QueryBuilderPanel {
     /// Current builder group view.
     pub fn group(&self) -> &QueryGroup {
         &self.group
+    }
+
+    /// Whether the builder rows currently represent `expr_text`.
+    pub fn rows_synced(&self) -> bool {
+        self.rows_synced
     }
 
     /// Current parse error on `expr_text`, if any.
@@ -861,9 +874,6 @@ impl QueryBuilderPanel {
                 context: "Accessible label for comparison operator selector in a query row"
             );
             let ops = prop_kind.operators();
-            if !ops.contains(&cond.op) {
-                cond.op = ops[0];
-            }
             let op_resp = ComboBox::from_id_salt(format!("{id_prefix}_op"))
                 .selected_text(cond.op.as_str())
                 .width(56.0)
@@ -1133,23 +1143,24 @@ impl Panel for QueryBuilderPanel {
             .id_salt("query_builder_scroll")
             .show(ui, |ui| {
                 // 1. Builder rows (view of expr_text)
-                let mut group_copy = self.group.clone();
-                let before = group_copy.clone();
-                self.draw_group(ui, &tokens, &board, &mut group_copy, "qb_root", true);
-                if group_copy != before {
-                    self.set_group(group_copy);
-                }
-
-                if !self.rows_synced && self.parse_error.is_none() {
-                    ui.add_space(tokens.space_s * 0.5);
-                    ui.label(
-                        RichText::new(tr!(
-                            "query-builder-advanced-text-note",
-                            context: "Note shown when expression text uses syntax not represented in builder rows"
-                        ))
-                        .font(tokens.text_small.clone())
-                        .color(tokens.fg_inactive),
+                if self.rows_synced {
+                    let mut group_copy = self.group.clone();
+                    let before = group_copy.clone();
+                    self.draw_group(ui, &tokens, &board, &mut group_copy, "qb_root", true);
+                    if group_copy != before {
+                        self.set_group(group_copy);
+                    }
+                } else {
+                    let note = tr!(
+                        "query-builder-advanced-text-note",
+                        context: "Note shown when expression text uses syntax not represented in builder rows"
                     );
+                    let note_resp = ui.label(
+                        RichText::new(&note)
+                            .font(tokens.text_small.clone())
+                            .color(tokens.fg_inactive),
+                    );
+                    crate::a11y::label_response(&note_resp, egui::accesskit::Role::Label, &note);
                 }
 
                 ui.add_space(tokens.space_s);
