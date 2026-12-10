@@ -246,6 +246,7 @@ const EXEMPT: &[(&str, &str)] = &[
 /// The command a test plugin registers: swept like the core commands.
 fn plugin_registry() -> Registry {
     let mut r = standard_registry();
+    r.cursor_click().set_handler(|_| true);
     r.prefs()
         .register_schema(|schema| {
             schema

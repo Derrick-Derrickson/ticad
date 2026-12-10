@@ -186,6 +186,7 @@ pub(crate) fn build_registry_with_macro(
     crate::canvas_theme_edit::register(&mut reg).expect("canvas theme edit command family");
     crate::view_zoom::register(&mut reg).expect("view zoom command family");
     crate::view_pan::register(&mut reg).expect("view pan command family");
+    crate::kbd_cursor::register(&mut reg).expect("kbd cursor command family");
     crate::view_history::register(&mut reg).expect("view history command family");
     crate::appearance_cmds::register(&mut reg).expect("appearance command family");
     crate::appearance_opacity::register(&mut reg).expect("appearance opacity command");

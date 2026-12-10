@@ -667,3 +667,176 @@ fn unmatched_pre_stamped_events_are_dropped() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn keyboard_cursor_commands_reach_active_tool_and_clear_on_drop() {
+    let (dir, pcb) = make_temp_board("kbd_cursor_wire");
+    let mut shell = HeadlessShell::new(None, [800, 600]).unwrap();
+    setup_board(&mut shell, &pcb);
+
+    let recorded = Arc::new(Mutex::new(Vec::new()));
+    let snap = shell.shell.state.snapshot.clone().unwrap();
+    shell.shell.state.editor.activate_tool(
+        Box::new(RecordingTool {
+            events: recorded.clone(),
+        }),
+        &snap,
+    );
+    shell.render_initial();
+
+    let dispatcher = shell.shell.state.handle.dispatcher().unwrap();
+    let reg = dispatcher
+        .as_any()
+        .downcast_ref::<ticad_edit::registry::Registry>()
+        .unwrap();
+    let cursor_click = reg.cursor_click();
+    let cursor_move = reg.cursor_move();
+    assert!(cursor_click.has_handler());
+    assert!(cursor_move.has_handler());
+
+    let start_center = shell.shell.state.editor.view.center;
+    let (step_x, _) = ticad_edit::kbd_cursor::grid_step_for_board(&snap.board);
+
+    // First step right (pointer off-canvas) -> 1 grid step from center.
+    shell
+        .shell
+        .state
+        .send_command("cursor.right", ticad_engine::command::Params::new());
+    let step1_pt = shell
+        .shell
+        .state
+        .editor
+        .cursor()
+        .expect("editor cursor updated after first cursor.right")
+        .snapped;
+    assert_eq!(step1_pt.x, start_center.x + step_x);
+
+    // Render a frame between steps (pointer off-canvas): cursor must survive and not reset.
+    shell.render_frame(Duration::from_millis(16));
+    assert_eq!(
+        shell.shell.state.editor.cursor().map(|c| c.snapped),
+        Some(step1_pt),
+        "editor cursor must survive frame when pointer is off-canvas"
+    );
+
+    // Second step right -> must reach 2 grid steps from center.
+    shell
+        .shell
+        .state
+        .send_command("cursor.right", ticad_engine::command::Params::new());
+    let step2_pt = shell
+        .shell
+        .state
+        .editor
+        .cursor()
+        .expect("editor cursor updated after second cursor.right")
+        .snapped;
+    assert_eq!(
+        step2_pt.x,
+        start_center.x + 2 * step_x,
+        "second cursor.right must build on first step across frames"
+    );
+
+    // Fast step right -> must pass shift=true to tool and step 10x.
+    shell.render_frame(Duration::from_millis(32));
+    shell.shell.state.send_command(
+        "cursor.right",
+        ticad_engine::command::Params::new().with("fast", ticad_engine::command::Value::Bool(true)),
+    );
+    let step_fast_pt = shell
+        .shell
+        .state
+        .editor
+        .cursor()
+        .expect("editor cursor updated after fast cursor.right")
+        .snapped;
+    assert_eq!(
+        step_fast_pt.x,
+        start_center.x + (2 + ticad_edit::kbd_cursor::FAST_STEP_MULTIPLIER) * step_x
+    );
+
+    // Render a frame before cursor.click (pointer off-canvas): click must land at step_fast_pt,
+    // not fall back to view.center.
+    shell.render_frame(Duration::from_millis(48));
+    shell
+        .shell
+        .state
+        .send_command("cursor.click", ticad_engine::command::Params::new());
+
+    let events = recorded.lock().unwrap();
+    assert!(
+        events.iter().any(|(inp, _)| matches!(
+            inp,
+            Input::PointerMove { point, modifiers } if *point == step_fast_pt && modifiers.shift
+        )),
+        "expected fast PointerMove at {step_fast_pt:?} with shift=true, got {events:?}"
+    );
+    assert!(
+        events.iter().any(|(inp, _)| matches!(inp, Input::PointerDown { point, .. } if *point == step_fast_pt)),
+        "expected PointerDown at {step_fast_pt:?}, got {events:?}"
+    );
+    assert!(
+        events.iter().any(|(inp, _)| matches!(inp, Input::PointerUp { point, .. } if *point == step_fast_pt)),
+        "expected PointerUp at {step_fast_pt:?}, got {events:?}"
+    );
+    drop(events);
+    drop(dispatcher);
+
+    drop(shell);
+    assert!(
+        !cursor_click.has_handler(),
+        "cursor_click handler must be cleared when ShellState drops"
+    );
+    assert!(
+        !cursor_move.has_handler(),
+        "cursor_move handler must be cleared when ShellState drops"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn keyboard_cursor_steps_build_across_frames_with_resting_pointer() {
+    let (dir, pcb) = make_temp_board("kbd_cursor_resting_ptr");
+    let mut shell = HeadlessShell::new(None, [800, 600]).unwrap();
+    setup_board(&mut shell, &pcb);
+
+    let snap = shell.shell.state.snapshot.clone().unwrap();
+    let (step_x, _) = ticad_edit::kbd_cursor::grid_step_for_board(&snap.board);
+    shell.render_initial();
+
+    // Move the pointer onto the canvas and let it rest there across frames.
+    let hover = egui::pos2(300.0, 250.0);
+    shell.step_inputs(
+        vec![egui::Event::PointerMoved(hover)],
+        Duration::from_millis(16),
+    );
+    let mouse_pt = shell
+        .shell
+        .state
+        .editor
+        .cursor()
+        .expect("cursor set after PointerMoved on canvas")
+        .snapped;
+
+    // First keyboard step starts from the resting mouse position.
+    shell
+        .shell
+        .state
+        .send_command("cursor.right", ticad_engine::command::Params::new());
+    let step1_pt = shell.shell.state.editor.cursor().unwrap().snapped;
+    assert!(step1_pt.x > mouse_pt.x);
+
+    // Render a frame with the pointer still resting on the canvas (no PointerMoved).
+    shell.render_frame(Duration::from_millis(32));
+
+    // Second keyboard step must build on step 1, not restart from the resting mouse position.
+    shell
+        .shell
+        .state
+        .send_command("cursor.right", ticad_engine::command::Params::new());
+    let step2_pt = shell.shell.state.editor.cursor().unwrap().snapped;
+    assert_eq!(step2_pt.x, step1_pt.x + step_x);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
