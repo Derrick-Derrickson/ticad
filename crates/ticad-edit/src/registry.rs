@@ -4,6 +4,7 @@
 use crate::appearance::AppearanceHandle;
 use crate::canvas_theme_edit::ThemeStoreHandle;
 use crate::commands::find_text::FindStateHandle;
+use crate::console_echo::{ConsoleEchoHandle, ConsoleEchoRecord};
 use crate::documents::DocumentsHandle;
 use crate::keymap::KeymapHandle;
 use crate::keymap_preset::KeymapPresetStoreHandle;
@@ -152,6 +153,7 @@ pub struct Registry {
     relative_origin: RelativeOriginHandle,
     find_state: FindStateHandle,
     ratsnest: RatsnestViewHandle,
+    console_echo: ConsoleEchoHandle,
 }
 
 impl Default for Registry {
@@ -189,6 +191,7 @@ impl Default for Registry {
             relative_origin: RelativeOriginHandle::default(),
             find_state: FindStateHandle::default(),
             ratsnest: RatsnestViewHandle::default(),
+            console_echo: ConsoleEchoHandle::default(),
         }
     }
 }
@@ -358,6 +361,11 @@ impl Registry {
         self.relative_origin.clone()
     }
 
+    /// The command echo log handle; clone into the Console panel to observe every invoked command.
+    pub fn console_echo(&self) -> ConsoleEchoHandle {
+        self.console_echo.clone()
+    }
+
     pub(crate) fn set_macro_rec(&mut self, handle: MacroHandle) {
         self.macro_rec = handle;
     }
@@ -437,17 +445,60 @@ impl Registry {
 
     /// Run a command by ID or alias: bind parameters, check enabled state, call the handler.
     pub fn invoke(&self, engine: &mut Engine, id: &str, params: Params) -> Reply {
-        let Some(e) = self.resolve(id) else { return Reply::error(self.unknown(id)) };
+        let Some(e) = self.resolve(id) else {
+            let msg = self.unknown(id);
+            self.console_echo.record(ConsoleEchoRecord {
+                command_id: id.to_owned(),
+                long_line: id.to_owned(),
+                short_line: None,
+                read_only: false,
+                reply_text: msg.clone(),
+                warning: None,
+                is_error: true,
+            });
+            return Reply::error(msg);
+        };
         let bound = match bind(&e.spec.id, &e.spec.params, &params, &self.units.get()) {
             Ok(b) => b,
-            Err(m) => return Reply::error(m),
+            Err(m) => {
+                self.console_echo.record(ConsoleEchoRecord {
+                    command_id: e.spec.id.clone(),
+                    long_line: e.spec.id.clone(),
+                    short_line: e.spec.tl_short.clone(),
+                    read_only: e.spec.read_only,
+                    reply_text: m.clone(),
+                    warning: None,
+                    is_error: true,
+                });
+                return Reply::error(m);
+            }
         };
         if let Some(Err(why)) = e.enabled.as_ref().map(|f| f(engine)) {
-            return Reply::error(format!("{}: not available: {why}", e.spec.id));
+            let msg = format!("{}: not available: {why}", e.spec.id);
+            self.console_echo.record(ConsoleEchoRecord {
+                command_id: e.spec.id.clone(),
+                long_line: e.spec.id.clone(),
+                short_line: e.spec.tl_short.clone(),
+                read_only: e.spec.read_only,
+                reply_text: msg.clone(),
+                warning: None,
+                is_error: true,
+            });
+            return Reply::error(msg);
         }
         if e.spec.id == "edit.repeat" {
             let Some(last) = self.repeat.last() else {
-                return Reply::error("edit.repeat: not available: nothing to repeat");
+                let msg = "edit.repeat: not available: nothing to repeat";
+                self.console_echo.record(ConsoleEchoRecord {
+                    command_id: e.spec.id.clone(),
+                    long_line: e.spec.id.clone(),
+                    short_line: e.spec.tl_short.clone(),
+                    read_only: e.spec.read_only,
+                    reply_text: msg.to_owned(),
+                    warning: None,
+                    is_error: true,
+                });
+                return Reply::error(msg);
             };
             return self.invoke(engine, &last.id, last.params);
         }
@@ -457,6 +508,7 @@ impl Registry {
         // The entry is titled with the command's title and its canonical tl line, so two runs of
         // one command on different arguments are told apart in the history.
         let line = crate::tl::format_line(self, &e.spec.id, &bound).unwrap_or_else(|_| e.spec.id.clone());
+        let short_line = crate::tl::format_line_short(self, &e.spec.id, &bound).ok().flatten();
         let title = format!("{}: {line}", e.spec.title);
         let mark = engine.session.as_mut().map(|s| s.begin_scope());
         // A handler that panics must not leave the scope open: the scope is rolled back and the
@@ -478,6 +530,15 @@ impl Registry {
                 s.end_scope(&title);
             }
         }
+        self.console_echo.record(ConsoleEchoRecord {
+            command_id: e.spec.id.clone(),
+            long_line: line.clone(),
+            short_line,
+            read_only: e.spec.read_only,
+            reply_text: reply.text.clone(),
+            warning: reply.warning.clone(),
+            is_error: reply.is_error,
+        });
         if !reply.is_error {
             if !e.spec.id.starts_with("macro.") {
                 self.macro_rec.record_line(&line);

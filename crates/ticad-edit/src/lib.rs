@@ -7,6 +7,7 @@ pub mod appearance_opacity;
 pub mod canvas_theme;
 pub mod canvas_theme_edit;
 pub mod commands;
+pub mod console_echo;
 pub mod context;
 pub mod coord;
 pub mod documents;
@@ -72,6 +73,7 @@ pub mod vis_presets;
 pub mod workspace;
 
 pub use documents::{DocumentsHandle, OpenBoardEntry};
+pub use console_echo::{ConsoleEchoEntry, ConsoleEchoHandle, ConsoleEchoRecord};
 pub use language::{parse_language, LanguageHandle, SUPPORTED_LANGUAGES};
 pub use macro_rec::MacroHandle;
 pub use menu::{MenuModel, Node, ToolbarModel};

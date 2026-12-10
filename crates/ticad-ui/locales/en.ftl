@@ -630,3 +630,17 @@ placeholder-new-board = New Board…
 placeholder-recent-heading = Recent Boards
 placeholder-no-recent = No recent boards.
 doc-close-glyph = ×
+
+## Console panel (T2.122)
+panel-console-title = Console
+console-hide-view-only = Hide view-only
+console-copy = Copy
+console-copied-status = Console log copied to clipboard.
+console-save = Save
+console-clear = Clear
+console-save-path-label = Save path
+console-save-confirm = Write file
+console-saved-status = Console log saved to { $path }.
+console-save-cancel = Cancel
+console-unavailable = Command echo log unavailable.
+console-empty = No commands executed yet.
