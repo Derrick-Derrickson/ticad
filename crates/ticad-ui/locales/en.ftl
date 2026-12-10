@@ -781,3 +781,23 @@ drc-prefill-always = Always refill out-of-date zones before DRC
 drc-prefill-refill-and-run = Refill and Run
 drc-prefill-run-anyway = Run Anyway
 drc-prefill-cancel = Cancel
+
+## Routing Settings panel (T2.134)
+panel-route-settings-title = Routing Settings
+route-settings-reset = Reset to Defaults
+route-settings-section-behaviour = Routing Behaviour
+route-settings-section-geometry = Corner & Sizing
+route-settings-section-other = Additional Options
+route-settings-opt-mode = Router mode
+route-settings-opt-shove-vias = Via shoving
+route-settings-opt-loop-removal = Loop removal
+route-settings-opt-pad-optimisation = Pad optimisation
+route-settings-opt-snapping = Snapping
+route-settings-opt-optimiser = Optimisation effort
+route-settings-opt-corner = Corner style
+route-settings-opt-posture = Posture
+route-settings-opt-width = Track width
+route-settings-opt-via = Via size
+route-settings-opt-arc-radius = Arc radius
+route-settings-opt-neck-down = Neck-down
+route-settings-disabled-reason = Not yet registered by the interactive router.
