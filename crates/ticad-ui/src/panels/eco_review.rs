@@ -589,6 +589,11 @@ impl Panel for EcoReviewPanel {
                             .map(str::to_owned)
                     })
                     .collect();
+                // Write the shared selection too: synchronised views copy it over the editor's
+                // own selection on every poll, which would otherwise undo this.
+                if let Some(shared) = state.editor.shared_selection() {
+                    shared.replace(uuids.clone());
+                }
                 state.editor.selection.replace(uuids);
             }
         }
