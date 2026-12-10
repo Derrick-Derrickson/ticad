@@ -569,6 +569,7 @@ fn commands_query_make_no_commit() {
         ("workspace.reset", Params::new()),
         ("workspace.save", Params::new().text("name", "query-ws")),
         ("workspace.switch", Params::new().text("name", "Layout")),
+        ("board.setup", Params::new()),
         ("edit.rotation_step", Params::new().text("angle", "45")),
         ("snap.angle", Params::new().text("mode", "45")),
         ("snap.angle_cycle", Params::new()),

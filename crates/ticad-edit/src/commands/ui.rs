@@ -179,5 +179,40 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
+    let workspace_board_setup = r.workspace();
+    let mut setup_spec = CommandSpec::new("board.setup", "Configure Board Setup");
+    setup_spec.description =
+        "Open the Board Setup dialog, optionally jumping to a named page.".into();
+    setup_spec.keywords = vec![
+        "board".into(),
+        "setup".into(),
+        "stackup".into(),
+        "layers".into(),
+        "rules".into(),
+        "netclass".into(),
+        "defaults".into(),
+    ];
+    setup_spec.menu = Some("File/Configure Board Setup…".into());
+    setup_spec.example = Some("board.setup design_rules".into());
+    setup_spec.read_only = true;
+    let mut page_param = ParamSpec::optional_keep("page", ParamType::Text);
+    page_param.doc = "Optional page identifier or title to open.".into();
+    setup_spec.params = vec![page_param];
+
+    r.register(
+        setup_spec,
+        Box::new(move |_, p| {
+            let page = p.str("page").map(str::trim).filter(|s| !s.is_empty());
+            if workspace_board_setup.request_board_setup(page) {
+                match page {
+                    Some(name) => Reply::text(format!("board setup {name}")),
+                    None => Reply::text("board setup"),
+                }
+            } else {
+                Reply::text("board setup: no workspace attached")
+            }
+        }),
+    )?;
+
     Ok(())
 }

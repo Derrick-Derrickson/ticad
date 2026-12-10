@@ -11,6 +11,7 @@ board.open
 board.outline
 board.save
 board.save_template
+board.setup
 board.switch
 check.clear_markers
 check.drc

@@ -20,6 +20,7 @@ struct WorkspaceBridge {
     pending_reset: bool,
     pending_saves: Vec<String>,
     pending_switches: Vec<String>,
+    pending_board_setup: Vec<Option<String>>,
     workspaces: Vec<String>,
     active_layout: Option<String>,
     panel_visibility: BTreeMap<String, bool>,
@@ -162,6 +163,27 @@ impl WorkspaceHandle {
     /// Current panel visibility overrides applied by the active layout profile.
     pub fn panel_visibility(&self) -> BTreeMap<String, bool> {
         self.0.lock().unwrap().panel_visibility.clone()
+    }
+
+    /// Queue a `board.setup [PAGE]` request when a UI workspace is attached.
+    /// Returns `true` if queued, or `false` when no UI workspace is attached.
+    pub fn request_board_setup(&self, page: Option<&str>) -> bool {
+        let mut guard = self.0.lock().unwrap();
+        if guard.attached {
+            let trimmed = page
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            guard.pending_board_setup.push(trimmed);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Drain pending `board.setup` requests for the UI shell to apply.
+    pub fn take_board_setup_requests(&self) -> Vec<Option<String>> {
+        std::mem::take(&mut self.0.lock().unwrap().pending_board_setup)
     }
 }
 
