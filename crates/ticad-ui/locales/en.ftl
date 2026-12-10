@@ -768,6 +768,26 @@ board-setup-stack-type-silk = Silkscreen
 board-setup-stack-type-paste = Solder Paste
 board-setup-stack-type-finish = Surface Finish
 board-setup-stack-type-flex = Flex
+board-setup-field-other-line-width = Other line width
+board-setup-col-enabled = Enabled
+board-setup-col-rule = Rule
+board-setup-col-kind = Kind
+board-setup-col-scope = Scope
+board-setup-col-values = Values
+board-setup-scope-all = All
+board-setup-rules-empty = No custom design rules defined.
+board-setup-sec-custom-rules = Custom Design Rules
+board-setup-col-netclass = Net Class
+board-setup-col-patterns = Patterns
+board-setup-netclasses-empty = No net classes defined.
+board-setup-field-dp-width = Diff pair width
+board-setup-field-dp-gap = Diff pair gap
+board-setup-field-dp-via-gap = Diff pair via gap
+board-setup-sizes-tracks-empty = No predefined track widths.
+board-setup-sizes-vias-empty = No predefined via sizes.
+board-setup-sizes-dp-empty = No predefined differential pair sizes.
+board-setup-err-via-drill-smaller = Via drill must be smaller than via diameter.
+board-setup-sec-diffpair-sizes = Differential Pair Dimensions
 
 
 ## Preferences Colours page (T2.145)
