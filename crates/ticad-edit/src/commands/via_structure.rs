@@ -1,8 +1,10 @@
 //! Reusable via structure command: `via.structure_define NAME` (T2.543).
 
 use super::reply;
+use super::transform::resolve_uuids;
 use crate::context::{ContextSpec, SelectionState};
 use crate::{CommandSpec, ParamSpec, ParamType, Registry};
+use ticad_engine::command::Value;
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let sel = r.selection();
@@ -26,13 +28,19 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.params = vec![
         ParamSpec::required("name", ParamType::Text)
             .doc("Name for the reusable via structure."),
+        ParamSpec::optional("items", ParamType::Text, Value::Text(String::new()))
+            .rest()
+            .doc("Optional space-separated object UUIDs (defaults to the current selection)."),
     ];
 
     r.register(
         s,
         Box::new(move |e, p| {
             let name = p.str("name").unwrap_or("");
-            let items = sel.items();
+            let items = match resolve_uuids(e, &sel, p.str("items").unwrap_or("")) {
+                Ok(items) => items,
+                Err(err) => return reply(Err(err)),
+            };
             reply(e.define_via_structure(name, &items))
         }),
     )
