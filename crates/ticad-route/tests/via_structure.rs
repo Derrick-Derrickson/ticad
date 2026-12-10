@@ -423,25 +423,41 @@ fn route_continuing_into_own_return_via_is_rejected() {
         "route.to through pending return via must be rejected, got {step:?}"
     );
 
-    // Walkaround mode must not produce a straight-through segment over (31.5, 30.0).
+    // Walkaround mode must not produce a straight-through segment over (31.5, 30.0),
+    // whether it finds a detour (`Accepted`) or stops short of the return via (`Rejected`).
     route.set_conflict_mode(ticad_route::ConflictMode::Walkaround);
     let walked = route.to(b, &idx, Point::mm(35.0, 30.0));
-    if let Outcome::Accepted { .. } = walked {
-        let gnd = b.net("GND").unwrap();
-        let ret_pos = Point::mm(31.5, 30.0);
-        for t in &route.tracks {
-            if t.net != gnd && t.layer == LayerId::B_CU {
-                let (a, tb) = t.endpoints();
-                let g = ticad_geom::gap(
-                    &ticad_geom::Prim::cap(a, tb, t.width / 2),
-                    &ticad_geom::Prim::cap(ret_pos, ret_pos, mm_f64(0.25)),
-                );
-                assert!(
-                    g >= b.rules.clearance as f64 - 1.0,
-                    "walkaround track violated pending return via clearance: gap={g}"
-                );
-            }
+    let gnd = b.net("GND").unwrap();
+    let ret_pos = Point::mm(31.5, 30.0);
+    let b_cu_tracks: Vec<_> = route
+        .tracks
+        .iter()
+        .filter(|t| t.net != gnd && t.layer == LayerId::B_CU)
+        .collect();
+    match walked {
+        Outcome::Accepted { .. } => {
+            assert!(
+                !b_cu_tracks.is_empty(),
+                "expected walkaround tracks on B.Cu"
+            );
         }
+        Outcome::Rejected { furthest, .. } => {
+            assert!(
+                furthest.x < ret_pos.x,
+                "rejected walkaround must stop before return via at {ret_pos}, got furthest={furthest}"
+            );
+        }
+    }
+    for t in b_cu_tracks {
+        let (a, tb) = t.endpoints();
+        let g = ticad_geom::gap(
+            &ticad_geom::Prim::cap(a, tb, t.width / 2),
+            &ticad_geom::Prim::cap(ret_pos, ret_pos, mm_f64(0.25)),
+        );
+        assert!(
+            g >= b.rules.clearance as f64 - 1.0,
+            "walkaround track violated pending return via clearance: gap={g}"
+        );
     }
 }
 

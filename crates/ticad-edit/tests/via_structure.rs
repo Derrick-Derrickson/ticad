@@ -199,9 +199,22 @@ fn registry_command_line_places_and_removes_via_structure_as_one_unit() {
 
     // Delete via the user-facing `edit.delete_at` command at the placed return via (31.5, 30):
     // the entire structure (signal via, return via, short track, anti-pad void, and group)
-    // must be removed together in one commit, leaving the routed track intact.
+    // must be removed together in one commit, leaving the routed track intact, and the reply
+    // must list every removed item.
     let r = run_cmd(&reg, &mut engine, "edit.delete_at 31.5 30 layer=all");
     assert!(!r.is_error, "edit.delete_at failed: {}", r.text);
+    assert!(
+        r.text.starts_with("deleted 5 item(s) at "),
+        "expected 5 deleted items in reply, got: {}",
+        r.text
+    );
+    for expected in ["via [SIG]", "via [GND]", "track F.Cu [GND]", "zone []", "group HS_VIA_1"] {
+        assert!(
+            r.text.contains(expected),
+            "reply missing removed item {expected:?}: {}",
+            r.text
+        );
+    }
     {
         let b = engine.board().unwrap();
         assert_eq!(b.vias.len(), vias_before, "all structure vias removed");
@@ -219,4 +232,145 @@ fn registry_command_line_places_and_removes_via_structure_as_one_unit() {
         assert_eq!(b.zones.len(), zones_before + 1);
         assert_eq!(b.groups.len(), groups_before + 1);
     }
+
+    // Entering the via-structure group scopes `edit.delete_at` to only the hit item(s),
+    // leaving the rest of the structure and the group itself intact.
+    let r = run_cmd(&reg, &mut engine, "group.enter HS_VIA_1");
+    assert!(!r.is_error, "group.enter failed: {}", r.text);
+    let r = run_cmd(&reg, &mut engine, "edit.delete_at 31.5 29.8 layer=all");
+    assert!(!r.is_error, "scoped edit.delete_at failed: {}", r.text);
+    assert!(
+        r.text.starts_with("deleted 1 item(s) at "),
+        "entered group should delete only the hit via, got: {}",
+        r.text
+    );
+    {
+        let b = engine.board().unwrap();
+        assert_eq!(b.vias.len(), vias_before + 1, "only return via removed");
+        assert_eq!(b.tracks.len(), tracks_before + 2, "short track remains");
+        assert_eq!(b.zones.len(), zones_before + 1, "void zone remains");
+        assert_eq!(b.groups.len(), groups_before + 1, "group remains");
+    }
+}
+
+#[test]
+fn delete_at_does_not_expand_plain_user_group_with_footprint() {
+    use ticad_model::footprint::{Attrs, Footprint, FootprintOverrides, Heights, MountType};
+    use ticad_model::item::Item;
+    use ticad_model::pad::MaskPaste;
+
+    let reg = registry();
+    let path = std::env::temp_dir().join(format!(
+        "ticad_edit_plain_group_delete_{}.kicad_pcb",
+        std::process::id()
+    ));
+    let _tmp = TempFile(path.clone());
+    let mut engine = Engine::new();
+    engine
+        .new_board(
+            &path,
+            4,
+            &[],
+            Some(Outline::Rect {
+                x0: 0.0,
+                y0: 0.0,
+                x1: 60.0,
+                y1: 60.0,
+                r: 0.0,
+            }),
+        )
+        .expect("create board");
+
+    let (fp_uuid, t1_uuid, t2_uuid) = with_uuid_sequence((SEED + 1, 0), || {
+        let fp_uuid = new_uuid();
+        let t1_uuid = new_uuid();
+        let t2_uuid = new_uuid();
+        let fp = Footprint {
+            lib_id: "Test:IC".into(),
+            reference: "U1".into(),
+            value: "IC".into(),
+            pos: Point::mm(15.0, 20.0),
+            angle: 0.0,
+            layer: LayerId::F_CU,
+            locked: false,
+            pads: Vec::new(),
+            graphics: Vec::new(),
+            barcodes: Vec::new(),
+            mask_paste: MaskPaste::default(),
+            zones: Vec::new(),
+            private_layers: Vec::new(),
+            net_tie_groups: Vec::new(),
+            jumper_groups: Vec::new(),
+            attrs: Attrs {
+                mount: MountType::Smd,
+                ..Attrs::default()
+            },
+            description: String::new(),
+            keywords: String::new(),
+            datasheet: String::new(),
+            fields: Vec::new(),
+            component_class: Vec::new(),
+            heights: Heights::default(),
+            overrides: FootprintOverrides::default(),
+            sheet_path: String::new(),
+            symbol_path: String::new(),
+            embed_orientation: None,
+            uuid: fp_uuid.clone(),
+        };
+        let t1 = Track {
+            geom: TrackGeom::Segment {
+                a: Point::mm(20.0, 20.0),
+                b: Point::mm(25.0, 20.0),
+            },
+            width: mm_f64(0.25),
+            layer: LayerId::F_CU,
+            net: NetId::NONE,
+            locked: false,
+            uuid: t1_uuid.clone(),
+        };
+        let t2 = Track {
+            geom: TrackGeom::Segment {
+                a: Point::mm(20.0, 22.0),
+                b: Point::mm(25.0, 22.0),
+            },
+            width: mm_f64(0.25),
+            layer: LayerId::F_CU,
+            net: NetId::NONE,
+            locked: false,
+            uuid: t2_uuid.clone(),
+        };
+        engine
+            .apply(vec![
+                Op::Add(Item::Footprint(fp)),
+                Op::AddTrack(t1),
+                Op::AddTrack(t2),
+            ])
+            .expect("add footprint and fanout tracks");
+        (fp_uuid, t1_uuid, t2_uuid)
+    });
+
+    let r = run_cmd(
+        &reg,
+        &mut engine,
+        &format!("group.create name=U1_FANOUT items=\"{fp_uuid} {t1_uuid} {t2_uuid}\""),
+    );
+    assert!(!r.is_error, "group.create failed: {}", r.text);
+
+    // Deleting one grouped track must delete only that track, leaving U1, the other track, and
+    // the plain user group intact.
+    let r = run_cmd(&reg, &mut engine, "edit.delete_at 22 20 layer=F.Cu");
+    assert!(!r.is_error, "edit.delete_at failed: {}", r.text);
+    assert!(
+        r.text.starts_with("deleted 1 item(s) at "),
+        "expected 1 deleted item, got: {}",
+        r.text
+    );
+
+    let b = engine.board().unwrap();
+    assert_eq!(b.footprints.len(), 1, "footprint U1 must remain");
+    assert_eq!(b.footprints[0].uuid, fp_uuid);
+    assert_eq!(b.tracks.len(), 1, "second fanout track must remain");
+    assert_eq!(b.tracks.iter().next().unwrap().uuid, t2_uuid);
+    assert_eq!(b.groups.len(), 1, "plain user group must remain");
+    assert_eq!(b.groups[0].members.len(), 2, "group still holds U1 and remaining track");
 }
