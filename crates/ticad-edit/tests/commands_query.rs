@@ -563,6 +563,8 @@ fn commands_query_make_no_commit() {
         ("filter.query", Params::new().text("expr", "Type == 'Via'")),
         ("panel.show", Params::new().text("id", "properties")),
         ("workspace.reset", Params::new()),
+        ("workspace.save", Params::new().text("name", "query-ws")),
+        ("workspace.switch", Params::new().text("name", "Layout")),
         ("edit.rotation_step", Params::new().text("angle", "45")),
         ("snap.angle", Params::new().text("mode", "45")),
         ("snap.angle_cycle", Params::new()),

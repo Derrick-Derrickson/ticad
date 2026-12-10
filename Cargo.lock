@@ -4020,6 +4020,8 @@ dependencies = [
  "egui_tiles",
  "png 0.18.1",
  "pollster",
+ "serde",
+ "serde_json",
  "ticad-agent",
  "ticad-core",
  "ticad-dsl",

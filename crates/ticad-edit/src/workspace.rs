@@ -18,6 +18,9 @@ struct WorkspaceBridge {
     panels: Vec<PanelToggleEntry>,
     pending_shows: Vec<String>,
     pending_reset: bool,
+    pending_saves: Vec<String>,
+    pending_switches: Vec<String>,
+    workspaces: Vec<String>,
     active_layout: Option<String>,
     panel_visibility: BTreeMap<String, bool>,
 }
@@ -77,6 +80,60 @@ impl WorkspaceHandle {
         let shows = std::mem::take(&mut guard.pending_shows);
         let reset = std::mem::take(&mut guard.pending_reset);
         (shows, reset)
+    }
+
+    /// Update the known workspace names (presets + user-saved) and active workspace from the UI.
+    pub fn set_workspaces(&self, names: Vec<String>, active: Option<String>) {
+        let mut guard = self.0.lock().unwrap();
+        guard.attached = true;
+        guard.workspaces = names;
+        if active.is_some() {
+            guard.active_layout = active;
+        }
+    }
+
+    /// Queue a `workspace.save <name>` request when a UI workspace is attached.
+    pub fn request_save(&self, name: &str) -> Result<bool, String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("workspace.save: workspace name must not be empty".into());
+        }
+        let mut guard = self.0.lock().unwrap();
+        if !guard.attached {
+            return Ok(false);
+        }
+        guard.pending_saves.push(name.to_owned());
+        if !guard.workspaces.iter().any(|w| w.eq_ignore_ascii_case(name)) {
+            guard.workspaces.push(name.to_owned());
+        }
+        Ok(true)
+    }
+
+    /// Queue a `workspace.switch <name>` request when a UI workspace is attached.
+    pub fn request_switch(&self, name: &str) -> Result<bool, String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("workspace.switch: workspace name must not be empty".into());
+        }
+        let mut guard = self.0.lock().unwrap();
+        if !guard.attached {
+            return Ok(false);
+        }
+        if !guard.workspaces.is_empty()
+            && !guard.workspaces.iter().any(|w| w.eq_ignore_ascii_case(name))
+        {
+            return Err(format!("workspace.switch: unknown workspace '{name}'"));
+        }
+        guard.pending_switches.push(name.to_owned());
+        Ok(true)
+    }
+
+    /// Drain pending `(saves, switches)` workspace requests for the UI to apply.
+    pub fn take_workspace_requests(&self) -> (Vec<String>, Vec<String>) {
+        let mut guard = self.0.lock().unwrap();
+        let saves = std::mem::take(&mut guard.pending_saves);
+        let switches = std::mem::take(&mut guard.pending_switches);
+        (saves, switches)
     }
 
     /// Apply a named layout preset and panel visibility map (used by `profile.switch`).
