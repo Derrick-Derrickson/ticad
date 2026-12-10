@@ -116,6 +116,7 @@ pub struct ShellState {
     pub scale: DisplayScale,
     pub antialiasing: Antialiasing,
     pub(crate) appearance_mapper: crate::canvas::appearance_map::AppearanceMapper,
+    pub(crate) appearance_handle: Option<ticad_edit::appearance::AppearanceHandle>,
     last_appearance_rev: u64,
     pub journal_size: Option<u64>,
     last_autosave_check_ms: Option<u64>,
@@ -252,6 +253,9 @@ impl ShellState {
         let select_filter_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.select_filter()));
+        let relative_origin_handle = handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.relative_origin()));
         let antialiasing = Self::read_antialiasing(prefs_handle.as_ref());
         if let Some(th) = &theme_handle {
             theme_resolver.set_preference(th.get());
@@ -277,6 +281,7 @@ impl ShellState {
             let _ = ph.register_schema(crate::overlays::clearance::register_clearance_prefs);
             let _ = ph.register_schema(crate::overlays::grid::register_grid_prefs);
             let _ = ph.register_schema(crate::overlays::hover::register_hover_prefs);
+            let _ = ph.register_schema(crate::status_fields::register_status_prefs);
             scale.sync_from_prefs(ph);
             label_settings.sync_from_prefs(ph);
             cursor_settings.sync_from_prefs(ph);
@@ -318,6 +323,9 @@ impl ShellState {
         if let Some(rn) = ratsnest_handle {
             editor.attach_ratsnest(rn);
         }
+        if let Some(ro) = relative_origin_handle {
+            editor.attach_relative_origin(ro);
+        }
         editor.set_sheet_visible(view_handle.as_ref().is_some_and(ViewHandle::sheet));
         editor.set_grid_visible(view_handle.as_ref().is_none_or(ViewHandle::grid));
         editor.attach_wake(wake.clone());
@@ -355,7 +363,7 @@ impl ShellState {
                 grid_settings.clone(),
                 hover_settings.clone(),
                 hover_tracker.clone(),
-                appearance_handle,
+                appearance_handle.clone(),
             ),
             label_settings,
             cursor_settings,
@@ -384,6 +392,7 @@ impl ShellState {
             scale,
             antialiasing,
             appearance_mapper: crate::canvas::appearance_map::AppearanceMapper::new(),
+            appearance_handle,
             last_appearance_rev: 0,
             journal_size,
             last_autosave_check_ms: None,
@@ -435,6 +444,7 @@ impl ShellState {
         }
         state.sync_cursor_click_handler();
         state.sync_cursor_move_handler();
+        crate::status_fields::sync_status_fields(&mut state);
         state
     }
 
@@ -943,7 +953,7 @@ impl ShellState {
         point: ticad_model::units::Point,
         modifiers: ticad_edit::tool::Modifiers,
     ) {
-        self.status.cursor = Some(point);
+        crate::status_fields::sync_cursor_fields(self, point);
         self.kbd_cursor_active = true;
         let tool_commands = if let Some(snap) = self.snapshot.clone() {
             let step = ticad_edit::kbd_cursor::apply_cursor_position(
@@ -1337,6 +1347,9 @@ impl ShellState {
             changed = true;
         }
         if crate::status_unrouted::sync_unrouted_count(self) {
+            changed = true;
+        }
+        if crate::status_fields::sync_status_fields(self) {
             changed = true;
         }
 
@@ -2353,6 +2366,12 @@ impl Shell {
                                 &self.state.editor.select_filter().get(),
                                 board_layers,
                             );
+                        crate::status_fields::sync_cursor_from_egui_input(
+                            &mut self.state,
+                            ui.ctx(),
+                            self.regions.canvas,
+                        );
+                        crate::status_fields::sync_status_fields(&mut self.state);
                         let events = self.state.status.show(ui, &self.state.ui_tokens);
                         if !events.is_empty() {
                             ui.ctx().request_repaint();

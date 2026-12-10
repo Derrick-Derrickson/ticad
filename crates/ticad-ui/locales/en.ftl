@@ -93,6 +93,9 @@ status-cursor-empty = X: --  Y: --
 # Relative cursor delta and distance in the status bar
 status-delta = dX: { $dx }  dY: { $dy }  D: { $dist }
 
+# Relative cursor polar radius and angle in the status bar
+status-delta-polar = R: { $r }  ∠: { $angle }
+
 # Active snap grid spacing in the status bar
 status-grid = Grid: { $grid }
 

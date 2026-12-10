@@ -68,6 +68,7 @@ pub struct StatusBarState {
     pub zoom_pct: Option<f64>,
     pub layer: Option<String>,
     pub units: LengthUnit,
+    pub polar_coords: bool,
     pub mode: Option<String>,
     pub tool_hint: Option<String>,
     pub rule_mode: RuleMode,
@@ -93,6 +94,7 @@ impl Default for StatusBarState {
             zoom_pct: Some(100.0),
             layer: None,
             units: LengthUnit::Mm,
+            polar_coords: false,
             mode: None,
             tool_hint: None,
             rule_mode: RuleMode::default(),
@@ -182,34 +184,15 @@ impl StatusBarState {
             ui.spacing_mut().item_spacing.x = tokens.space_s;
 
             // 1. Cursor position
-            let cursor_text = match self.cursor {
-                Some(p) => crate::tr!(
-                    "status-cursor",
-                    context: "Cursor coordinates in the status bar",
-                    x = format_length(p.x, self.units, precision),
-                    y = format_length(p.y, self.units, precision)
-                ),
-                None => crate::tr!(
-                    "status-cursor-empty",
-                    context: "Cursor coordinates placeholder in the status bar when cursor is outside the canvas"
-                ),
-            };
+            let cursor_text = crate::status_fields::format_cursor_readout(self.cursor, self.units);
             fixed_cell(ui, W_CURSOR, &cursor_text, tokens, false);
 
-            // 2. Relative position (dx, dy, dist); reserve W_DELTA even when inactive (UIG-015)
-            let delta_text = match self.delta {
-                Some(d) => {
-                    let dist = ((d.x as f64).hypot(d.y as f64)).round() as Nm;
-                    crate::tr!(
-                        "status-delta",
-                        context: "Relative cursor delta and distance in the status bar",
-                        dx = format_length(d.x, self.units, precision),
-                        dy = format_length(d.y, self.units, precision),
-                        dist = format_length(dist, self.units, precision)
-                    )
-                }
-                None => String::new(),
-            };
+            // 2. Relative position (dx, dy, dist or polar R, angle); reserve W_DELTA even when inactive (UIG-015)
+            let delta_text = crate::status_fields::format_relative_readout(
+                self.delta,
+                self.units,
+                self.polar_coords,
+            );
             fixed_cell(ui, W_DELTA, &delta_text, tokens, false);
 
             // 3. Active grid
