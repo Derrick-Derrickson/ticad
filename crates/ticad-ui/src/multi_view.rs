@@ -70,16 +70,12 @@ pub(crate) fn sync_shared_selection(state: &mut ShellState) -> bool {
         return false;
     };
     let (items, shared_len) = shared.with(|s| (s.items().to_vec(), s.len()));
-    let mut changed = false;
     if state.editor.selection.items() != items.as_slice() {
         state.editor.selection.replace(items);
-        changed = true;
-    }
-    if state.selection_count != shared_len {
         state.selection_count = shared_len;
-        changed = true;
+        return true;
     }
-    changed
+    false
 }
 
 /// Spawn a new synchronised view of the board in slot `target_idx`, sharing its commit thread,
