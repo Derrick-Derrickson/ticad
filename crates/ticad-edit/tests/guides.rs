@@ -22,6 +22,18 @@ const BOARD: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
   (gr_rect (start 0 0) (end 50 40) (layer "Edge.Cuts") (width 0.1) (fill no) (uuid "edge-rect"))
 )"#;
 
+const BOARD_WITH_FP: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
+  (general (thickness 1.6))
+  (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (1 "F.Mask" user) (3 "B.Mask" user) (5 "F.SilkS" user) (7 "B.SilkS" user) (17 "Dwgs.User" user) (25 "Edge.Cuts" user) (35 "F.Fab" user))
+  (setup (pad_to_mask_clearance 0))
+  (net 0 "")
+  (net 1 "GND")
+  (gr_rect (start 0 0) (end 50 40) (layer "Edge.Cuts") (width 0.1) (fill no) (uuid "edge-rect"))
+  (footprint "Lib:U" (layer "F.Cu") (uuid "fp-u1") (at 5 5)
+    (property "Reference" "U1" (at 0 0) (layer "F.SilkS"))
+    (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "GND") (uuid "pad-u1-1")))
+)"#;
+
 struct TempDir(PathBuf);
 
 impl TempDir {
@@ -43,12 +55,16 @@ impl Drop for TempDir {
     }
 }
 
-fn open_board(path: &Path) -> (Registry, Engine) {
-    std::fs::write(path, BOARD).unwrap();
+fn open_board_src(path: &Path, src: &str) -> (Registry, Engine) {
+    std::fs::write(path, src).unwrap();
     let reg = registry();
     let mut engine = Engine::new();
     engine.open(path).unwrap();
     (reg, engine)
+}
+
+fn open_board(path: &Path) -> (Registry, Engine) {
+    open_board_src(path, BOARD)
 }
 
 fn run_ok(reg: &Registry, engine: &mut Engine, line: &str) -> String {
@@ -213,7 +229,7 @@ fn req_ui_061_named_snap_points_snap() {
 fn req_brd_231_reference_points_as_snap_dimension_and_placement_anchor() {
     let tmp = TempDir::new("brd_231");
     let path = tmp.file("board.kicad_pcb");
-    let (reg, mut engine) = open_board(&path);
+    let (reg, mut engine) = open_board_src(&path, BOARD_WITH_FP);
 
     run_ok(&reg, &mut engine, "snap_point.add RP1 12.5 15");
     run_ok(&reg, &mut engine, "snap_point.add RP2 32.5 15");
@@ -259,7 +275,25 @@ fn req_brd_231_reference_points_as_snap_dimension_and_placement_anchor() {
     assert_eq!(moved_dim.b.as_ref().unwrap().resolve(board), Some(Point::new(42_500_000, 15 * MM)));
     assert_eq!(moved_dim.layout(board).texts[0].1, "30");
 
+    // Save and reopen preserves Anchor::RefPoint across reload.
+    run_ok(&reg, &mut engine, "board.save");
+    let mut reopened = Engine::new();
+    reopened.open(&path).unwrap();
+    let reloaded_board = reopened.board().unwrap();
+    assert_eq!(reloaded_board.dimensions.len(), 1);
+    let reloaded_dim = &reloaded_board.dimensions[0];
+    assert_eq!(reloaded_dim.a, Some(Anchor::RefPoint { name: "RP1".into() }));
+    assert_eq!(reloaded_dim.b, Some(Anchor::RefPoint { name: "RP2".into() }));
+
     // 3. Usable as placement anchor (`ref:NAME` wherever a point is typed).
+    run_ok(&reg, &mut engine, "place.move U1 at=ref:RP1");
+    let board = engine.board().unwrap();
+    assert_eq!(board.footprint("U1").unwrap().pos, Point::new(12_500_000, 15 * MM));
+
+    run_ok(&reg, &mut engine, "edit.move ref:RP2 items=U1");
+    let board = engine.board().unwrap();
+    assert_eq!(board.footprint("U1").unwrap().pos, Point::new(42_500_000, 15 * MM));
+
     run_ok(&reg, &mut engine, "via.place ref:RP1 net=GND");
     let board = engine.board().unwrap();
     assert_eq!(board.vias.len(), 1);
@@ -272,4 +306,34 @@ fn req_brd_231_reference_points_as_snap_dimension_and_placement_anchor() {
         .iter()
         .find(|g| matches!(g.geom, GraphicGeom::Simple(Shape::Segment { a, b }) if a == Point::new(12_500_000, 15 * MM) && b == Point::new(42_500_000, 15 * MM)));
     assert!(line.is_some(), "expected line drawn between ref:RP1 and ref:RP2");
+
+    // Other typed-point inputs also accept ref:NAME.
+    run_ok(&reg, &mut engine, "setup.origin drill ref:RP1");
+    assert_eq!(engine.board().unwrap().origins.drill, Point::new(12_500_000, 15 * MM));
+
+    run_ok(&reg, &mut engine, "route.begin ref:RP1 layer=F.Cu net=GND");
+    run_ok(&reg, &mut engine, "route.to at=ref:RP2");
+    run_ok(&reg, &mut engine, "route.commit");
+    assert!(
+        engine.board().unwrap().tracks.iter().any(|t| {
+            matches!(
+                t.geom,
+                ticad_model::board::TrackGeom::Segment { a, b }
+                    if a == Point::new(12_500_000, 15 * MM) && b == Point::new(42_500_000, 15 * MM)
+            )
+        }),
+        "expected routed track between ref:RP1 and ref:RP2"
+    );
+
+    // Renaming RP1 rewrites anchored dimensions; deleting RP2 warns about lost anchors.
+    run_ok(&reg, &mut engine, "snap_point.rename RP1 RP1_NEW");
+    let board = engine.board().unwrap();
+    assert_eq!(board.dimensions[0].a, Some(Anchor::RefPoint { name: "RP1_NEW".into() }));
+    assert!(board.dimensions[0].layout(board).anchored);
+
+    let del_reply = run_ok(&reg, &mut engine, "snap_point.delete RP2");
+    assert!(
+        del_reply.contains("1 dimension(s) lost their anchor"),
+        "expected lost-anchor notice, got: {del_reply}"
+    );
 }

@@ -11,6 +11,15 @@ fn parse_xy(s: &str) -> Option<(f64, f64)> {
     Some((x, y))
 }
 
+fn parse_xy_for(e: &Engine, s: &str) -> Result<(f64, f64), String> {
+    if let Ok(board) = e.board()
+        && let Some(pt) = crate::guides::resolve_ref_point(board, s)?
+    {
+        return Ok((pt.x as f64 / 1_000_000.0, pt.y as f64 / 1_000_000.0));
+    }
+    parse_xy(s).ok_or_else(|| "polygon: expected at least 3 'x,y' or 'ref:NAME' points in mm".into())
+}
+
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let mut s = CommandSpec::new("zone.cutout", "Add zone cut-out");
     s.description = "Cut a polygon hole out of one copper zone on one layer, then refill; one undo step.".into();
@@ -29,9 +38,14 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             let zone = p.str("zone").unwrap_or_default().trim();
             let layer = p.str("layer").unwrap_or_default().trim();
             let raw = p.str("polygon").unwrap_or_default().trim();
-            let pts: Option<Vec<(f64, f64)>> = raw.split_whitespace().map(parse_xy).collect();
-            let Some(pts) = pts.filter(|v| v.len() >= 3) else {
-                return Reply::error("polygon: expected at least 3 'x,y' points in mm");
+            let pts = match raw
+                .split_whitespace()
+                .map(|tok| parse_xy_for(e, tok))
+                .collect::<Result<Vec<_>, _>>()
+            {
+                Ok(v) if v.len() >= 3 => v,
+                Ok(_) => return Reply::error("polygon: expected at least 3 'x,y' points in mm"),
+                Err(msg) => return Reply::error(msg),
             };
             reply(e.add_zone_cutout(zone, layer, &pts))
         }),

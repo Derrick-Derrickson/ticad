@@ -17,6 +17,15 @@ fn parse_xy(s: &str) -> Option<(f64, f64)> {
     Some((v[0], v[1]))
 }
 
+fn parse_xy_for(e: &Engine, s: &str, label: &str) -> Result<(f64, f64), String> {
+    if let Ok(board) = e.board()
+        && let Some(pt) = crate::guides::resolve_ref_point(board, s)?
+    {
+        return Ok((pt.x as f64 / 1_000_000.0, pt.y as f64 / 1_000_000.0));
+    }
+    parse_xy(s).ok_or_else(|| format!("{label}: expected 'x,y' in mm or 'ref:NAME'"))
+}
+
 pub fn register(reg: &mut Registry) -> Result<(), String> {
     let mut s = CommandSpec::new("outline.cutout", "Add board cut-out");
     s.description = "Add a closed internal cut-out (rectangle, circle, or polygon) on Edge.Cuts inside an existing board body.".into();
@@ -36,10 +45,11 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
             let circle = p.str("circle").unwrap_or_default().trim();
             let points = p.str("points").unwrap_or_default().trim();
             let shape = if !points.is_empty() {
-                let pts: Option<Vec<(f64, f64)>> = points.split_whitespace().map(parse_xy).collect();
+                let pts: Result<Vec<(f64, f64)>, String> =
+                    points.split_whitespace().map(|tok| parse_xy_for(e, tok, "points")).collect();
                 match pts {
-                    Some(v) => CutoutShape::Poly(v),
-                    None => return Reply::error("points: expected 'x,y x,y ...' in mm"),
+                    Ok(v) => CutoutShape::Poly(v),
+                    Err(msg) => return Reply::error(msg),
                 }
             } else if !rect.is_empty() {
                 match parse_nums(rect, 4) {
@@ -73,13 +83,13 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         s,
         Box::new(|e: &mut Engine, p| {
-            let start = match parse_xy(p.str("start").unwrap_or_default().trim()) {
-                Some(pt) => pt,
-                None => return Reply::error("start: expected 'x,y' in mm"),
+            let start = match parse_xy_for(e, p.str("start").unwrap_or_default().trim(), "start") {
+                Ok(pt) => pt,
+                Err(msg) => return Reply::error(msg),
             };
-            let end = match parse_xy(p.str("end").unwrap_or_default().trim()) {
-                Some(pt) => pt,
-                None => return Reply::error("end: expected 'x,y' in mm"),
+            let end = match parse_xy_for(e, p.str("end").unwrap_or_default().trim(), "end") {
+                Ok(pt) => pt,
+                Err(msg) => return Reply::error(msg),
             };
             let width_nm = match p.length("width") {
                 Some(w) if w > 0 => w,

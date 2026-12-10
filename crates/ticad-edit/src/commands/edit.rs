@@ -31,13 +31,29 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         coord("x").doc("New X in mm (omit to keep)."),
         coord("y").doc("New Y in mm, down is positive (omit to keep)."),
         ParamSpec::optional_keep("rotation", ParamType::Angle).unit("deg").doc("Absolute rotation in degrees (omit to keep)."),
+        ParamSpec::optional_keep("at", ParamType::Text).doc("Target point 'X,Y' or 'ref:NAME' (alternative to x/y)."),
     ];
     r.register(
         s,
         Box::new(|e, p| {
             let len = |n: &str| p.length(n).map(nm_to_mm);
+            let (x, y) = if let Some(at_raw) = p.str("at").map(str::trim).filter(|s| !s.is_empty()) {
+                if p.length("x").is_some() || p.length("y").is_some() {
+                    return reply(Err(EngineError("place.move: pass either 'at' or 'x'/'y', not both".into())));
+                }
+                let board = match e.board() {
+                    Ok(b) => b,
+                    Err(err) => return reply(Err(err)),
+                };
+                match crate::guides::parse_typed_point_mm(board, at_raw, ticad_model::numeric::LengthUnit::Mm) {
+                    Ok((ax, ay)) => (Some(ax), Some(ay)),
+                    Err(msg) => return reply(Err(EngineError(msg))),
+                }
+            } else {
+                (len("x"), len("y"))
+            };
             let rot = p.num("rotation");
-            reply(e.place(p.str("reference").unwrap_or(""), len("x"), len("y"), rot))
+            reply(e.place(p.str("reference").unwrap_or(""), x, y, rot))
         }),
     )?;
 

@@ -365,3 +365,24 @@ pub fn write(b: &Board, root: &mut Sexpr) -> Result<(), ExtError> {
     }
     ext::set_value(root, EXT_KEY, &b.guides.to_value())
 }
+
+/// Resolve a `ref:NAME` reference point token against `b.guides.points`.
+/// Returns `Ok(None)` if `raw` does not start with `ref:` (case-insensitive).
+pub fn resolve_ref_point(b: &Board, raw: &str) -> Result<Option<Point>, String> {
+    let trimmed = raw.trim();
+    let Some(prefix) = trimmed.get(..4) else {
+        return Ok(None);
+    };
+    if !prefix.eq_ignore_ascii_case("ref:") {
+        return Ok(None);
+    }
+    let name = trimmed[4..].trim();
+    if name.is_empty() {
+        return Err("reference point name after 'ref:' cannot be empty".into());
+    }
+    let pt = b
+        .guides
+        .point(name)
+        .ok_or_else(|| format!("unknown reference point '{name}'"))?;
+    Ok(Some(pt.pos))
+}

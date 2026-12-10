@@ -186,26 +186,7 @@ impl SnapSource for GuideSnapSource {
     }
 }
 
-/// Resolve a `ref:NAME` reference point token against `board.guides.points`.
-/// Returns `Ok(None)` if `raw` does not start with `ref:` (case-insensitive).
-pub fn resolve_ref_point(board: &Board, raw: &str) -> Result<Option<Point>, String> {
-    let trimmed = raw.trim();
-    let Some(prefix) = trimmed.get(..4) else {
-        return Ok(None);
-    };
-    if !prefix.eq_ignore_ascii_case("ref:") {
-        return Ok(None);
-    }
-    let name = trimmed[4..].trim();
-    if name.is_empty() {
-        return Err("reference point name after 'ref:' cannot be empty".into());
-    }
-    let pt = board
-        .guides
-        .point(name)
-        .ok_or_else(|| format!("unknown reference point '{name}'"))?;
-    Ok(Some(pt.pos))
-}
+pub use ticad_model::guides::resolve_ref_point;
 
 /// Parse a typed point (`ref:NAME` or `X,Y` with optional unit suffixes).
 pub fn parse_typed_point(
@@ -228,6 +209,16 @@ pub fn parse_typed_point(
     let y = parse_length(y_str.trim(), default_unit)
         .map_err(|e| format!("invalid point Y '{}': {e}", y_str.trim()))?;
     Ok(Point::new(x, y))
+}
+
+/// Parse a typed point (`ref:NAME` or `X,Y`) and return `(x_mm, y_mm)`.
+pub fn parse_typed_point_mm(
+    board: &Board,
+    raw: &str,
+    default_unit: LengthUnit,
+) -> Result<(f64, f64), String> {
+    let pt = parse_typed_point(board, raw, default_unit)?;
+    Ok((pt.x as f64 / 1_000_000.0, pt.y as f64 / 1_000_000.0))
 }
 
 fn done(r: Result<String, String>) -> Reply {
@@ -369,13 +360,52 @@ fn cmd_point_add(e: &mut Engine, p: &Params) -> Result<String, String> {
     })
 }
 
+fn rewrite_ref_anchor(
+    anchor: &mut Option<ticad_model::annot::Anchor>,
+    old: &str,
+    new: &str,
+) -> bool {
+    if let Some(ticad_model::annot::Anchor::RefPoint { name }) = anchor
+        && name == old
+    {
+        *name = new.to_string();
+        return true;
+    }
+    false
+}
+
+fn dim_uses_ref_point(dim: &ticad_model::annot::Dimension, target: &str) -> bool {
+    [&dim.a, &dim.b, &dim.c].into_iter().any(|a| {
+        matches!(a, Some(ticad_model::annot::Anchor::RefPoint { name }) if name == target)
+    })
+}
+
 fn cmd_point_rename(e: &mut Engine, p: &Params) -> Result<String, String> {
     let name = p.str("name").unwrap_or_default();
     let new_name = p.str("new_name").unwrap_or_default();
-    edit_guides(e, |g| {
-        g.rename_point(name, new_name)?;
+    let board = e.board().map_err(|x| x.0)?;
+    let mut next = board.guides.clone();
+    next.rename_point(name, new_name)?;
+    let mut ops = vec![Op::SetBoardPart(BoardPart::Guides(next))];
+    let mut updated_dims = 0usize;
+    for dim in &board.dimensions {
+        let mut d = dim.clone();
+        let changed = rewrite_ref_anchor(&mut d.a, name, new_name)
+            | rewrite_ref_anchor(&mut d.b, name, new_name)
+            | rewrite_ref_anchor(&mut d.c, name, new_name);
+        if changed {
+            ops.push(Op::Replace(ticad_model::item::Item::Dimension(d)));
+            updated_dims += 1;
+        }
+    }
+    e.apply(ops).map_err(|x| x.0)?;
+    if updated_dims > 0 {
+        Ok(format!(
+            "renamed snap point '{name}' to '{new_name}' (updated {updated_dims} dimension(s))"
+        ))
+    } else {
         Ok(format!("renamed snap point '{name}' to '{new_name}'"))
-    })
+    }
 }
 
 fn cmd_point_move(e: &mut Engine, p: &Params) -> Result<String, String> {
@@ -390,9 +420,22 @@ fn cmd_point_move(e: &mut Engine, p: &Params) -> Result<String, String> {
 
 fn cmd_point_delete(e: &mut Engine, p: &Params) -> Result<String, String> {
     let name = p.str("name").unwrap_or_default();
+    let lost_dims = e
+        .board()
+        .map_err(|x| x.0)?
+        .dimensions
+        .iter()
+        .filter(|d| dim_uses_ref_point(d, name))
+        .count();
     edit_guides(e, |g| {
         g.remove_point(name)?;
-        Ok(format!("deleted snap point '{name}'"))
+        if lost_dims > 0 {
+            Ok(format!(
+                "deleted snap point '{name}' ({lost_dims} dimension(s) lost their anchor)"
+            ))
+        } else {
+            Ok(format!("deleted snap point '{name}'"))
+        }
     })
 }
 

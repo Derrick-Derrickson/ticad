@@ -24,6 +24,15 @@ fn parse_xy(s: &str, name: &str) -> Result<(f64, f64), Reply> {
     Ok((x, y))
 }
 
+fn parse_point_for(e: &Engine, s: &str, name: &str) -> Result<(f64, f64), Reply> {
+    if let Ok(board) = e.board()
+        && let Some(pt) = crate::guides::resolve_ref_point(board, s).map_err(Reply::error)?
+    {
+        return Ok((pt.x as f64 / 1_000_000.0, pt.y as f64 / 1_000_000.0));
+    }
+    parse_xy(s, name)
+}
+
 fn parse_index(v: Option<i64>, name: &str) -> Result<usize, Reply> {
     match v {
         Some(i) if i >= 0 => Ok(i as usize),
@@ -55,7 +64,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
                 Ok(i) => i,
                 Err(r) => return r,
             };
-            let pos = match parse_xy(p.str("at").unwrap_or_default(), "at") {
+            let pos = match parse_point_for(e, p.str("at").unwrap_or_default(), "at") {
                 Ok(pt) => pt,
                 Err(r) => return r,
             };
@@ -82,7 +91,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
                 Ok(i) => i,
                 Err(r) => return r,
             };
-            let pos = match parse_xy(p.str("at").unwrap_or_default(), "at") {
+            let pos = match parse_point_for(e, p.str("at").unwrap_or_default(), "at") {
                 Ok(pt) => pt,
                 Err(r) => return r,
             };
