@@ -136,6 +136,7 @@ const CASES: &[Case] = &[
     Case { id: "edit.global", setup: &[], line: "edit.global tracks \"layer=F.Cu\" Width 0.3mm", setup_may_refuse: false },
     Case { id: "edit.lock", setup: &[], line: "edit.lock {R0}", setup_may_refuse: false },
     Case { id: "edit.move", setup: &[], line: "edit.move +5,+0 items={R0}", setup_may_refuse: false },
+    Case { id: "edit.move_each", setup: &["object.add footprint Reference=ME_B"], line: "edit.move_each \"+5,+0 +0,+5\" relative=true items=\"{R0} ME_B\"", setup_may_refuse: false },
     Case { id: "edit.rotate", setup: &[], line: "edit.rotate cw items={R0}", setup_may_refuse: false },
     Case { id: "edit.rotate_by", setup: &[], line: "edit.rotate_by 90 about=origin items={R0}", setup_may_refuse: false },
     Case { id: "edit.set", setup: &[], line: "edit.set Width +0.1mm items={T0}", setup_may_refuse: false },
