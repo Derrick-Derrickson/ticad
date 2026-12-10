@@ -353,6 +353,41 @@ pub(crate) fn canvas_ui(
         ui.ctx().set_cursor_icon(egui::CursorIcon::None);
     }
     if let (Some(snap), Some(v)) = (state.snapshot.as_ref(), view.as_ref()) {
+        let now = std::time::Instant::now();
+        let hover_settings = state.hover_settings.get();
+        let pointer_on_canvas = ui.rect_contains_pointer(rect) && !pan_drag_active;
+        let pointer_board = if pointer_on_canvas {
+            state.editor.cursor().map(|c| c.raw)
+        } else {
+            None
+        };
+        let pointer_screen = if pointer_on_canvas {
+            hover_pos.filter(|p| rect.contains(*p))
+        } else {
+            None
+        };
+        let select_filter = state.editor.select_filter().get();
+        let display_unit = state.editor.display_unit();
+        let (hover_line, wait_card) = state.hover_tracker.with_lock(|tr| {
+            tr.update_pointer(
+                snap,
+                &appearance,
+                &select_filter,
+                pointer_board,
+                pointer_screen,
+                display_unit,
+                now,
+            );
+            (
+                tr.summary.as_ref().map(|s| s.status_line()),
+                tr.time_until_card(hover_settings, now),
+            )
+        });
+        state.status.hover_info = hover_line;
+        if let Some(delay) = wait_card {
+            ui.ctx().request_repaint_after(delay);
+        }
+
         state.status.grid_hidden = crate::overlays::grid::is_grid_suppressed(
             snap,
             &state.editor,
@@ -378,7 +413,21 @@ pub(crate) fn canvas_ui(
                 &palette,
             );
         }
+        state.hover_tracker.with_lock(|tr| {
+            crate::overlays::hover::show_hover_card(
+                ui.ctx(),
+                rect,
+                tr,
+                snap,
+                display_unit,
+                hover_settings,
+                &state.ui_tokens,
+                now,
+            );
+        });
     } else {
+        state.hover_tracker.with_lock(|tr| tr.clear());
+        state.status.hover_info = None;
         let preview = state.editor.preview();
         if !preview.is_empty() {
             let painter = ui.painter().with_clip_rect(rect);

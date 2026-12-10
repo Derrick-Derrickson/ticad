@@ -9,6 +9,7 @@ pub mod backdrill;
 pub mod clearance;
 pub mod cursor;
 pub mod grid;
+pub mod hover;
 pub mod labels;
 pub mod ratsnest;
 pub mod route_hud;
@@ -23,6 +24,10 @@ pub use clearance::{
 };
 pub use cursor::{CrosshairStyle, CursorProvider, CursorSettings, CursorSettingsHandle};
 pub use grid::{GridProvider, GridSettings, GridSettingsHandle, GridStyle};
+pub use hover::{
+    HoverHighlightMode, HoverProvider, HoverSettings, HoverSettingsHandle, HoverSummary,
+    HoverTracker, HoverTrackerHandle,
+};
 pub use labels::{LabelSettings, LabelSettingsHandle, LabelsProvider};
 pub use ratsnest::RatsnestProvider;
 pub use route_hud::RouteHudProvider;
@@ -157,6 +162,39 @@ impl OverlayRegistry {
         reg.register("labels", Box::new(LabelsProvider::with_handle(label_settings)));
         reg.register("backdrill", Box::new(BackdrillProvider::new()));
         reg.register("state_marks", Box::new(StateMarksProvider::new()));
+        reg.register("hover", Box::new(HoverProvider::new()));
+        reg.register("cursor", Box::new(CursorProvider::with_handle(cursor_settings)));
+        reg
+    }
+
+    /// Create a default registry with shared hover provider state and appearance.
+    pub fn with_shell_settings(
+        label_settings: LabelSettingsHandle,
+        cursor_settings: CursorSettingsHandle,
+        clearance_settings: ClearanceSettingsHandle,
+        grid_settings: GridSettingsHandle,
+        hover_settings: HoverSettingsHandle,
+        hover_tracker: HoverTrackerHandle,
+        appearance: Option<ticad_edit::appearance::AppearanceHandle>,
+    ) -> Self {
+        let mut reg = Self::new();
+        reg.register("grid", Box::new(GridProvider::with_handle(grid_settings)));
+        reg.register("sheet", Box::new(SheetProvider));
+        reg.register("tool_preview", Box::new(ToolPreviewProvider));
+        reg.register("route_hud", Box::new(RouteHudProvider));
+        reg.register("ratsnest", Box::new(RatsnestProvider::new()));
+        reg.register(
+            "clearance",
+            Box::new(ClearanceProvider::with_handle(clearance_settings)),
+        );
+        reg.register("labels", Box::new(LabelsProvider::with_handle(label_settings)));
+        reg.register("backdrill", Box::new(BackdrillProvider::new()));
+        reg.register("state_marks", Box::new(StateMarksProvider::new()));
+        let hover_provider = match appearance {
+            Some(app) => HoverProvider::with_shared(hover_settings, hover_tracker, app),
+            None => HoverProvider::with_handle(hover_settings),
+        };
+        reg.register("hover", Box::new(hover_provider));
         reg.register("cursor", Box::new(CursorProvider::with_handle(cursor_settings)));
         reg
     }

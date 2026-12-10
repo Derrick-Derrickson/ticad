@@ -73,6 +73,7 @@ pub struct StatusBarState {
     pub selection_filter: Option<String>,
     pub pending_keys: Option<String>,
     pub unrouted_count: Option<usize>,
+    pub hover_info: Option<String>,
     pub live_indicator: Option<String>,
     pub journal_bytes: Option<u64>,
     pub software_renderer: bool,
@@ -97,6 +98,7 @@ impl Default for StatusBarState {
             selection_filter: None,
             pending_keys: None,
             unrouted_count: None,
+            hover_info: None,
             live_indicator: None,
             journal_bytes: None,
             software_renderer: false,
@@ -322,6 +324,19 @@ impl StatusBarState {
                         .color(tokens.fg_text),
                 );
                 crate::a11y::label_response(&resp, egui::accesskit::Role::Label, hint);
+            }
+
+            // Hovered object readout (UIG-053)
+            if self.transient.is_none()
+                && let Some(hover) = &self.hover_info
+                && !hover.is_empty()
+            {
+                let resp = ui.label(
+                    RichText::new(hover)
+                        .font(tokens.text_small.clone())
+                        .color(tokens.fg_text),
+                );
+                crate::a11y::label_response(&resp, egui::accesskit::Role::Label, hover);
             }
 
             // Menubar restore hint (UIG-010: shown while menubar is hidden until restored once)
