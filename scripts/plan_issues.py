@@ -6,6 +6,8 @@ Usage (from the repository root, with an authenticated `gh`):
   scripts/plan_issues.py labels            create the labels and stage milestones
   scripts/plan_issues.py create [--max N]  create the missing issues, dependencies first
   scripts/plan_issues.py sync              close issues of merged tasks; refresh the "ready" label
+  scripts/plan_issues.py claimed           print the IDs of tasks someone has claimed (assigned, or
+                                           an open pull request closes the issue): agents skip them
 
 A task is done when a commit subject on the checked-out branch (or $PLAN_REF) starts with its ID ("T3.101 ..."
 or "Merge T3.101"). An issue is found again by the task ID at the start of its title, so every
@@ -24,7 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PLAN = ROOT / "docs/plan/PLAN.md"
 STAGES = ROOT / "docs/plan/stages"
 BLOB = "https://github.com/{repo}/blob/main/{path}"
-CREATE_PAUSE_S = 6.0
+CREATE_PAUSE_S = 7.5
 MAINTAINER_STAGES = {"2"}  # the agent waves are finishing these
 
 LABELS = {
@@ -154,6 +156,38 @@ def existing_issues():
     return out
 
 
+CLAIMED_QUERY = """
+query($owner: String!, $name: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    issues(labels: ["plan task"], states: OPEN, first: 100, after: $after) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        title
+        assignees { totalCount }
+        closedByPullRequestsReferences(first: 1, includeClosedPrs: false) { totalCount }
+      }
+    }
+  }
+}"""
+
+
+def claimed_ids():
+    owner, name = repo().split("/")
+    out, after = [], None
+    while True:
+        args = ["api", "graphql", "-f", f"query={CLAIMED_QUERY}", "-F", f"owner={owner}", "-F", f"name={name}"]
+        if after:
+            args += ["-F", f"after={after}"]
+        page = gh_json(*args)["data"]["repository"]["issues"]
+        for n in page["nodes"]:
+            m = re.match(r"(T\d\.\d+) ", n["title"])
+            if m and (n["assignees"]["totalCount"] or n["closedByPullRequestsReferences"]["totalCount"]):
+                out.append(m.group(1))
+        if not page["pageInfo"]["hasNextPage"]:
+            return out
+        after = page["pageInfo"]["endCursor"]
+
+
 def topo(tasks):
     by_id = {t["id"]: t for t in tasks}
     seen, order = set(), []
@@ -196,6 +230,9 @@ def main():
     tasks = parse_plan()
     done = done_ids()
     open_tasks = [t for t in tasks if t["id"] not in done]
+    if cmd == "claimed":
+        print("\n".join(claimed_ids()))
+        return
     if cmd == "labels":
         ensure_labels(open_tasks)
         return
