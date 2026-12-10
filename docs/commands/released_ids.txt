@@ -76,7 +76,6 @@ plugin.list
 plugin.reload
 query.delete
 query.footprint
-query.delete
 query.footprints
 query.layers
 query.net

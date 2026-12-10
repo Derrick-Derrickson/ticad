@@ -121,8 +121,6 @@ impl QueryStore {
 
     /// Attach a directory on disk for user-level saved queries and history, loading existing files.
     pub fn attach_user_dir(&mut self, dir: PathBuf) -> Result<(), String> {
-        std::fs::create_dir_all(&dir)
-            .map_err(|e| format!("create query directory {}: {e}", dir.display()))?;
         self.user_dir = Some(dir);
         self.reload_user()
     }
@@ -132,6 +130,11 @@ impl QueryStore {
         let Some(dir) = self.user_dir.as_ref() else {
             return Ok(());
         };
+        if !dir.exists() {
+            self.user_queries.clear();
+            self.history.clear();
+            return Ok(());
+        }
         let mut loaded = BTreeMap::new();
         let entries = std::fs::read_dir(dir)
             .map_err(|e| format!("read query directory {}: {e}", dir.display()))?;
@@ -171,6 +174,8 @@ impl QueryStore {
                 }
             }
             self.history = items;
+        } else {
+            self.history.clear();
         }
         Ok(())
     }
@@ -193,6 +198,9 @@ impl QueryStore {
         let Some(dir) = self.user_dir.as_ref() else {
             return;
         };
+        if std::fs::create_dir_all(dir).is_err() {
+            return;
+        }
         let mut out = String::from("# ticad query history (most recent first)\n");
         for item in &self.history {
             out.push_str(item);
@@ -452,7 +460,6 @@ fn spec(id: &str, title: &str, description: &str, example: &str, params: Vec<Par
 /// Register `query.save`, `query.run` and `query.delete` in the command registry.
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let store_save = r.query_store();
-    let filter_save = r.query_filter();
     r.register(
         spec(
             "query.save",
@@ -475,8 +482,6 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 raw_expr.to_owned()
             } else if let Some(last) = store_save.latest_history() {
                 last
-            } else if let Some(active) = filter_save.get() {
-                active.expr
             } else {
                 return Reply::error(
                     "query.save: no expression given and query history is empty",
@@ -653,5 +658,32 @@ mod tests {
     fn parse_qfnd_ignores_comments_and_blanks() {
         let raw = "# comment\n\nType == 'Track'\n  and Layer == 'F.Cu'\n";
         assert_eq!(parse_qfnd_text(raw), "Type == 'Track' and Layer == 'F.Cu'");
+    }
+
+    #[test]
+    fn attach_is_lazy_and_reload_clears_missing_history() {
+        let dir = std::env::temp_dir().join(format!(
+            "ticad_query_store_unit_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let mut store = QueryStore::new();
+        store.record_history("Type == 'Track'");
+        assert_eq!(store.history(), &["Type == 'Track'".to_string()]);
+
+        // Attaching a non-existent dir does not create it and clears stale in-memory history.
+        store.attach_user_dir(dir.clone()).expect("attach missing dir");
+        assert!(!dir.exists());
+        assert!(store.history().is_empty());
+
+        // Recording history creates the dir lazily; removing history.txt and reloading clears it.
+        store.record_history("Type == 'Via'");
+        assert!(dir.join(HISTORY_FILE).exists());
+        std::fs::remove_file(dir.join(HISTORY_FILE)).expect("remove history.txt");
+        store.reload_user().expect("reload after history removal");
+        assert!(store.history().is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
