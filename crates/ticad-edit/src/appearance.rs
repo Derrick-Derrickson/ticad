@@ -301,6 +301,12 @@ impl Appearance {
         self.visible_layers.contains(&LayerKey(layer))
     }
 
+    /// Whether `layer` is effectively visible after applying active-layer emphasis mode.
+    pub fn effective_layer_visible(&self, layer: LayerId) -> bool {
+        self.is_layer_visible(layer)
+            && !(self.emphasis_mode == EmphasisMode::Hide && layer != self.active_layer())
+    }
+
     /// Set visibility of `layer`. Returns `true` if changed.
     pub fn set_layer_visible(&mut self, layer: LayerId, visible: bool) -> bool {
         let key = LayerKey(layer);
@@ -682,6 +688,26 @@ impl AppearanceHandle {
     /// Set opacity of an object class; returns `true` if changed.
     pub fn set_class_opacity(&self, class: ObjectClass, opacity: f32) -> bool {
         self.0.lock().unwrap().set_class_opacity(class, opacity)
+    }
+
+    /// Active-layer emphasis mode.
+    pub fn emphasis_mode(&self) -> EmphasisMode {
+        self.0.lock().unwrap().emphasis_mode()
+    }
+
+    /// Set active-layer emphasis mode; returns `true` if changed.
+    pub fn set_emphasis_mode(&self, mode: EmphasisMode) -> bool {
+        self.0.lock().unwrap().set_emphasis_mode(mode)
+    }
+
+    /// Dimming factor applied to inactive layers in [`EmphasisMode::Dim`] (`0.0..=1.0`).
+    pub fn emphasis_dim_factor(&self) -> f32 {
+        self.0.lock().unwrap().emphasis_dim_factor()
+    }
+
+    /// Set dimming factor for [`EmphasisMode::Dim`]; returns `true` if changed.
+    pub fn set_emphasis_dim_factor(&self, factor: f32) -> bool {
+        self.0.lock().unwrap().set_emphasis_dim_factor(factor)
     }
 
     /// Set zone display mode; returns `true` if changed.

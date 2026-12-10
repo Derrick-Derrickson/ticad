@@ -210,7 +210,7 @@ pub fn pick(
     let areas = board.areas();
 
     for layer in appearance.visible_layers() {
-        if !filter.matches_layer(layer) {
+        if !appearance.effective_layer_visible(layer) || !filter.matches_layer(layer) {
             continue;
         }
         let ids = idx.query(layer, &query_rect);
@@ -272,7 +272,7 @@ pub fn pick(
 
     if filter.dimensions && appearance.is_class_visible(ObjectClass::Text) {
         for (i, dim) in board.dimensions.iter().enumerate() {
-            if !appearance.is_layer_visible(dim.layer) || !filter.matches_layer(dim.layer) {
+            if !appearance.effective_layer_visible(dim.layer) || !filter.matches_layer(dim.layer) {
                 continue;
             }
             let layout = dim.layout(board);
@@ -589,7 +589,7 @@ fn insert_footprint_candidate(
 ) {
     if !filter.footprints
         || !filter.matches_layer(f.layer)
-        || !appearance.is_layer_visible(f.layer)
+        || !appearance.effective_layer_visible(f.layer)
         || !appearance.is_class_visible(footprint_class(f))
     {
         return;
