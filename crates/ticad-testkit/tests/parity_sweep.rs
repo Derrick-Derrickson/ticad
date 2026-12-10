@@ -97,6 +97,8 @@ const CASES: &[Case] = &[
     Case { id: "object.remove", pre: &[], line: Some("object.remove {C9UUID}") },
     Case { id: "object.set", pre: &[], line: Some("object.set U1.7 Number=A1 Size=0.5mm 0.6mm") },
     Case { id: "pinpair.define", pre: &[], line: Some("pinpair.define clk_pads {NP} {P0} {P1}") },
+    Case { id: "query.delete", pre: &["query.save my_tracks \"Type == 'Track'\""], line: None },
+    Case { id: "query.run", pre: &["query.save my_tracks \"Type == 'Track'\""], line: None },
     Case { id: "place.flip", pre: &[], line: Some("place.flip U1 axis=left-right") },
     Case { id: "place.table", pre: &[], line: Some("place.table {DIR}/positions.csv") },
     Case { id: "region.bend_line", pre: &["region.add flex_tail flex 10,10,40,30"], line: None },

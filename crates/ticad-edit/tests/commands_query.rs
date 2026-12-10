@@ -714,6 +714,9 @@ fn commands_query_make_no_commit() {
         ("select.lasso", Params::new().text("points", "100,100 130,100 130,130 100,130")),
         ("select.line", Params::new().text("points", "100,100 130,130")),
         ("select.outside", Params::new().text("points", "100,100 130,130")),
+        ("query.save", Params::new().text("name", "cq_tracks").text("expr", "Type == 'Track'")),
+        ("query.run", Params::new().text("name", "cq_tracks")),
+        ("query.delete", Params::new().text("name", "cq_tracks")),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();
