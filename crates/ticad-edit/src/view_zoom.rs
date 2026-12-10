@@ -93,6 +93,8 @@ pub(crate) struct ViewShared {
     pub(crate) viewport: ViewportSize,
     pub(crate) cursor: Option<ScreenPoint>,
     pub(crate) board_cursor: Option<ticad_model::units::Point>,
+    pub(crate) board_cursor_pending: bool,
+    pub(crate) kbd_cursor: Option<ticad_model::units::Point>,
     pub(crate) rev: u64,
     pub(crate) history: ViewHistory,
     pub(crate) named_views: NamedViews,
@@ -111,6 +113,8 @@ impl Default for ViewShared {
             viewport: ViewportSize::new(1280.0, 720.0),
             cursor: None,
             board_cursor: None,
+            board_cursor_pending: false,
+            kbd_cursor: None,
             rev: 0,
             history: ViewHistory::default(),
             named_views: NamedViews::default(),
@@ -183,16 +187,40 @@ impl ViewHandle {
         self.0.lock().unwrap().board_cursor
     }
 
-    /// Take and clear the last board-space cursor position set by a go-to command.
+    /// Take and clear the pending board-space cursor notification set by a go-to command.
     pub fn take_board_cursor(&self) -> Option<ticad_model::units::Point> {
-        self.0.lock().unwrap().board_cursor.take()
+        let mut guard = self.0.lock().unwrap();
+        if guard.board_cursor_pending {
+            guard.board_cursor_pending = false;
+            guard.board_cursor
+        } else {
+            None
+        }
     }
 
     /// Set the board-space cursor position and corresponding screen cursor position.
     pub fn set_board_cursor(&self, cursor: Option<ticad_model::units::Point>) {
         let mut guard = self.0.lock().unwrap();
         guard.board_cursor = cursor;
+        guard.board_cursor_pending = cursor.is_some();
+        guard.kbd_cursor = cursor;
         guard.cursor = cursor.map(|pt| guard.state.board_to_screen(pt, guard.viewport));
+    }
+
+    /// Current keyboard cursor position in board space, if any.
+    pub fn kbd_cursor(&self) -> Option<ticad_model::units::Point> {
+        self.0.lock().unwrap().kbd_cursor
+    }
+
+    /// Update the persistent keyboard cursor position in board space without marking a pending
+    /// one-shot `take_board_cursor` notification.
+    pub fn set_kbd_cursor(&self, cursor: Option<ticad_model::units::Point>) {
+        let mut guard = self.0.lock().unwrap();
+        guard.kbd_cursor = cursor;
+        if let Some(pt) = cursor {
+            guard.board_cursor = Some(pt);
+            guard.cursor = Some(guard.state.board_to_screen(pt, guard.viewport));
+        }
     }
 
     /// Apply a pure transform to the stored [`ViewState`] using the current viewport and cursor,

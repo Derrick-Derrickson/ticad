@@ -268,7 +268,7 @@ fn step_via_registry(
     let (viewport, screen_cursor) = r_view.context();
     let view = r_view.state();
     let start = r_view
-        .board_cursor()
+        .kbd_cursor()
         .or_else(|| screen_cursor.map(|sp| view.screen_to_board(sp, viewport)))
         .unwrap_or(view.center);
     let delta = step_delta(dir, &view, sx, sy, mult);
@@ -280,7 +280,11 @@ fn step_via_registry(
     if next_view != view {
         r_view.set_state(next_view);
     }
-    r_view.set_board_cursor(Some(next));
+    if r_move.has_handler() {
+        r_view.set_kbd_cursor(Some(next));
+    } else {
+        r_view.set_board_cursor(Some(next));
+    }
     let modifiers = Modifiers {
         shift: fast,
         ctrl: false,

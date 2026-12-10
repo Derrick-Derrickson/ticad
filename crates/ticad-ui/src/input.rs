@@ -657,6 +657,10 @@ pub fn dispatch_canvas_pointer_and_wheel(
                 };
                 if on_target {
                     saw_on_target_pointer = true;
+                    state.kbd_cursor_active = false;
+                    if let Some(vh) = &state.view_handle {
+                        vh.set_kbd_cursor(None);
+                    }
                     let point = aimed
                         .view
                         .screen_to_board(to_screen_point(*pos, target_rect), target_vp);
@@ -707,6 +711,10 @@ pub fn dispatch_canvas_pointer_and_wheel(
                 };
                 if on_target {
                     saw_on_target_pointer = true;
+                    state.kbd_cursor_active = false;
+                    if let Some(vh) = &state.view_handle {
+                        vh.set_kbd_cursor(None);
+                    }
                     if *pressed {
                         response.request_focus();
                     }
@@ -782,7 +790,7 @@ pub fn dispatch_canvas_pointer_and_wheel(
         }
     }
 
-    if !pointer_on_canvas && !saw_on_target_pointer {
+    if !pointer_on_canvas && !saw_on_target_pointer && !state.kbd_cursor_active {
         state.editor.clear_cursor();
     }
 
