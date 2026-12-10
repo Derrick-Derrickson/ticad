@@ -38,6 +38,7 @@ pub enum CursorClickKind {
 }
 
 type ClickHandler = Box<dyn Fn(CursorClickKind) -> bool + Send + Sync>;
+type MoveHandler = Box<dyn Fn(Point, Modifiers) + Send + Sync>;
 
 /// Shared handle allowing the active editor front end to receive `cursor.click` and
 /// `cursor.double_click` invocations from the command registry (mirrors [`crate::tools::steps::ToolBackHandle`]).
@@ -63,6 +64,36 @@ impl CursorClickHandle {
     pub fn trigger(&self, kind: CursorClickKind) -> bool {
         let guard = self.0.lock().unwrap();
         guard.as_ref().is_some_and(|f| f(kind))
+    }
+}
+
+/// Shared handle allowing the active editor front end to receive `cursor.left|right|up|down`
+/// movement notifications from the command registry so `EditorState` and the active tool stay
+/// in sync with [`crate::view_zoom::ViewHandle::board_cursor`].
+#[derive(Clone, Default)]
+pub struct CursorMoveHandle(Arc<Mutex<Option<MoveHandler>>>);
+
+impl CursorMoveHandle {
+    pub fn set_handler<F>(&self, f: F)
+    where
+        F: Fn(Point, Modifiers) + Send + Sync + 'static,
+    {
+        *self.0.lock().unwrap() = Some(Box::new(f));
+    }
+
+    pub fn clear_handler(&self) {
+        *self.0.lock().unwrap() = None;
+    }
+
+    pub fn has_handler(&self) -> bool {
+        self.0.lock().unwrap().is_some()
+    }
+
+    pub fn trigger(&self, point: Point, modifiers: Modifiers) {
+        let guard = self.0.lock().unwrap();
+        if let Some(f) = guard.as_ref() {
+            f(point, modifiers);
+        }
     }
 }
 
@@ -135,6 +166,23 @@ pub fn follow_cursor(view: &ViewState, cursor: Point, viewport: ViewportSize) ->
     view.pan_screen(ScreenPoint::new(-overshoot_x, -overshoot_y))
 }
 
+/// Update `editor`'s canvas cursor to `point` and notify the active tool with
+/// [`Input::PointerMove`].
+pub fn apply_cursor_position(
+    editor: &mut EditorState,
+    point: Point,
+    modifiers: Modifiers,
+    snapshot: &Snapshot,
+) -> ToolStep {
+    editor.set_cursor(CursorState {
+        raw: point,
+        snapped: point,
+        snap_kind: SnapKind::Grid,
+        snap_target: None,
+    });
+    editor.on_input(&Input::PointerMove { point, modifiers }, snapshot)
+}
+
 /// Move `editor`'s canvas cursor by one grid step (or [`FAST_STEP_MULTIPLIER`] steps when
 /// `Shift` or `Ctrl` is held), panning the view if the cursor leaves `viewport`, and notify
 /// the active tool with [`Input::PointerMove`].
@@ -161,19 +209,7 @@ pub fn move_cursor(
         start.y.saturating_add(delta.y),
     );
     editor.view = follow_cursor(&editor.view, next, viewport);
-    editor.set_cursor(CursorState {
-        raw: next,
-        snapped: next,
-        snap_kind: SnapKind::Grid,
-        snap_target: None,
-    });
-    let _ = editor.on_input(
-        &Input::PointerMove {
-            point: next,
-            modifiers,
-        },
-        snapshot,
-    );
+    let _ = apply_cursor_position(editor, next, modifiers, snapshot);
     next
 }
 
@@ -217,6 +253,7 @@ pub fn click_at_cursor(
 
 fn step_via_registry(
     r_view: &crate::view_zoom::ViewHandle,
+    r_move: &CursorMoveHandle,
     dir: CursorDirection,
     e: &mut Engine,
     p: &Params,
@@ -244,6 +281,12 @@ fn step_via_registry(
         r_view.set_state(next_view);
     }
     r_view.set_board_cursor(Some(next));
+    let modifiers = Modifiers {
+        shift: fast,
+        ctrl: false,
+        alt: false,
+    };
+    r_move.trigger(next, modifiers);
     Reply::text(format!(
         "cursor ({:.3}, {:.3}) mm",
         next.x as f64 / 1_000_000.0,
@@ -254,12 +297,15 @@ fn step_via_registry(
 /// Register `cursor.left`, `cursor.right`, `cursor.up`, `cursor.down`, `cursor.click`, and
 /// `cursor.double_click`.
 pub fn register(r: &mut Registry) -> Result<(), String> {
+    // Plain arrow keys remain bound to `view.pan_*` in `view_pan.rs`; Alt+Arrows step the
+    // keyboard cursor by default without colliding with viewport panning.
     let dirs = [
         (
             "cursor.left",
             "Move cursor left",
             "Move the canvas cursor left by one grid step or a larger step when fast is set.",
             "View/Cursor/Move Left",
+            "Alt+Left",
             CursorDirection::Left,
         ),
         (
@@ -267,6 +313,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             "Move cursor right",
             "Move the canvas cursor right by one grid step or a larger step when fast is set.",
             "View/Cursor/Move Right",
+            "Alt+Right",
             CursorDirection::Right,
         ),
         (
@@ -274,6 +321,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             "Move cursor up",
             "Move the canvas cursor up by one grid step or a larger step when fast is set.",
             "View/Cursor/Move Up",
+            "Alt+Up",
             CursorDirection::Up,
         ),
         (
@@ -281,12 +329,14 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             "Move cursor down",
             "Move the canvas cursor down by one grid step or a larger step when fast is set.",
             "View/Cursor/Move Down",
+            "Alt+Down",
             CursorDirection::Down,
         ),
     ];
 
-    for (id, title, desc, menu, dir) in dirs {
+    for (id, title, desc, menu, binding, dir) in dirs {
         let view = r.view();
+        let cursor_move = r.cursor_move();
         let mut spec = CommandSpec::new(id, title);
         spec.description = desc.into();
         spec.keywords = vec![
@@ -297,6 +347,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             id.split('.').nth(1).unwrap_or_default().into(),
         ];
         spec.menu = Some(menu.into());
+        spec.bindings = vec![binding.into()];
         spec.example = Some(id.into());
         spec.read_only = true;
         spec.params = vec![
@@ -305,16 +356,19 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         ];
         r.register(
             spec,
-            Box::new(move |e: &mut Engine, p: &Params| step_via_registry(&view, dir, e, p)),
+            Box::new(move |e: &mut Engine, p: &Params| {
+                step_via_registry(&view, &cursor_move, dir, e, p)
+            }),
         )?;
     }
 
-    for (id, title, desc, menu, kind, reply_msg) in [
+    for (id, title, desc, menu, binding, kind, reply_msg) in [
         (
             "cursor.click",
             "Click at cursor",
             "Send a left mouse click at the current canvas cursor position to the active tool.",
             "View/Cursor/Click",
+            "Alt+Enter",
             CursorClickKind::Single,
             "cursor click",
         ),
@@ -323,23 +377,36 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             "Double-click at cursor",
             "Send a left mouse double-click at the current canvas cursor position to the active tool.",
             "View/Cursor/Double Click",
+            "Alt+Shift+Enter",
             CursorClickKind::Double,
             "cursor double click",
         ),
     ] {
         let handle = r.cursor_click();
+        let enabled_handle = r.cursor_click();
         let mut spec = CommandSpec::new(id, title);
         spec.description = desc.into();
         spec.keywords = vec!["cursor".into(), "click".into(), "keyboard".into()];
         spec.menu = Some(menu.into());
+        spec.bindings = vec![binding.into()];
         spec.example = Some(id.into());
         spec.read_only = true;
-        r.register(
+        r.register_with(
             spec,
             Box::new(move |_: &mut Engine, _: &Params| {
-                let _ = handle.trigger(kind);
-                Reply::text(reply_msg)
+                if handle.trigger(kind) {
+                    Reply::text(reply_msg)
+                } else {
+                    Reply::error("no active canvas for cursor click")
+                }
             }),
+            Some(Box::new(move |_| {
+                if enabled_handle.has_handler() {
+                    Ok(())
+                } else {
+                    Err("no active canvas".into())
+                }
+            })),
         )?;
     }
 

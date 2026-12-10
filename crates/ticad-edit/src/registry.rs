@@ -4,7 +4,7 @@
 use crate::appearance::AppearanceHandle;
 use crate::canvas_theme_edit::ThemeStoreHandle;
 use crate::commands::find_text::FindStateHandle;
-use crate::kbd_cursor::CursorClickHandle;
+use crate::kbd_cursor::{CursorClickHandle, CursorMoveHandle};
 use crate::keymap::KeymapHandle;
 use crate::keymap_preset::KeymapPresetStoreHandle;
 use crate::language::LanguageHandle;
@@ -147,6 +147,7 @@ pub struct Registry {
     online_drc: OnlineDrcHandle,
     tool_back: ToolBackHandle,
     cursor_click: CursorClickHandle,
+    cursor_move: CursorMoveHandle,
     layer_change: LayerChangeHandle,
     macro_rec: MacroHandle,
     relative_origin: RelativeOriginHandle,
@@ -184,6 +185,7 @@ impl Default for Registry {
             online_drc: OnlineDrcHandle::default(),
             tool_back: ToolBackHandle::default(),
             cursor_click: CursorClickHandle::default(),
+            cursor_move: CursorMoveHandle::default(),
             layer_change: LayerChangeHandle::default(),
             macro_rec: MacroHandle::default(),
             relative_origin: RelativeOriginHandle::default(),
@@ -341,6 +343,11 @@ impl Registry {
     /// The keyboard cursor click handle; clone into UI or tests to receive `cursor.click` / `cursor.double_click`.
     pub fn cursor_click(&self) -> CursorClickHandle {
         self.cursor_click.clone()
+    }
+
+    /// The keyboard cursor movement handle; clone into UI or tests to sync `EditorState` and notify the active tool.
+    pub fn cursor_move(&self) -> CursorMoveHandle {
+        self.cursor_move.clone()
     }
 
     /// The active-layer change callback handle; notified when `layer.*` commands change the layer.

@@ -667,3 +667,69 @@ fn unmatched_pre_stamped_events_are_dropped() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn keyboard_cursor_commands_reach_active_tool_and_clear_on_drop() {
+    let (dir, pcb) = make_temp_board("kbd_cursor_wire");
+    let mut shell = HeadlessShell::new(None, [800, 600]).unwrap();
+    setup_board(&mut shell, &pcb);
+
+    let recorded = Arc::new(Mutex::new(Vec::new()));
+    let snap = shell.shell.state.snapshot.clone().unwrap();
+    shell.shell.state.editor.activate_tool(
+        Box::new(RecordingTool {
+            events: recorded.clone(),
+        }),
+        &snap,
+    );
+    shell.render_initial();
+
+    let dispatcher = shell.shell.state.handle.dispatcher().unwrap();
+    let cursor_click = dispatcher
+        .as_any()
+        .downcast_ref::<ticad_edit::registry::Registry>()
+        .unwrap()
+        .cursor_click();
+    assert!(cursor_click.has_handler());
+
+    shell
+        .shell
+        .state
+        .send_command("cursor.right", ticad_engine::command::Params::new());
+    let moved_pt = shell
+        .shell
+        .state
+        .editor
+        .cursor()
+        .expect("editor cursor updated after cursor.right")
+        .snapped;
+
+    shell
+        .shell
+        .state
+        .send_command("cursor.click", ticad_engine::command::Params::new());
+
+    let events = recorded.lock().unwrap();
+    assert!(
+        events.iter().any(|(inp, _)| matches!(inp, Input::PointerMove { point, .. } if *point == moved_pt)),
+        "expected PointerMove at {moved_pt:?}, got {events:?}"
+    );
+    assert!(
+        events.iter().any(|(inp, _)| matches!(inp, Input::PointerDown { point, .. } if *point == moved_pt)),
+        "expected PointerDown at {moved_pt:?}, got {events:?}"
+    );
+    assert!(
+        events.iter().any(|(inp, _)| matches!(inp, Input::PointerUp { point, .. } if *point == moved_pt)),
+        "expected PointerUp at {moved_pt:?}, got {events:?}"
+    );
+    drop(events);
+    drop(dispatcher);
+
+    drop(shell);
+    assert!(
+        !cursor_click.has_handler(),
+        "cursor_click handler must be cleared when ShellState drops"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

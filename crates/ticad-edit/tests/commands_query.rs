@@ -713,6 +713,7 @@ fn commands_query_make_no_commit() {
             );
         }
     }
+    r.cursor_click().set_handler(|_| true);
     for (id, p) in calls {
         assert!(
             r.get(id).unwrap().read_only,

@@ -2,8 +2,8 @@ use std::sync::{Arc, Mutex};
 use ticad_core::{Session, Snapshot};
 use ticad_edit::commands::registry;
 use ticad_edit::kbd_cursor::{
-    click_at_cursor, follow_cursor, move_cursor, CursorClickKind, CursorDirection,
-    FAST_STEP_MULTIPLIER,
+    apply_cursor_position, click_at_cursor, follow_cursor, move_cursor, CursorClickKind,
+    CursorDirection, FAST_STEP_MULTIPLIER,
 };
 use ticad_edit::tool::{Input, Modifiers, MouseButton, Tool, ToolOutcome, ToolStep};
 use ticad_edit::{EditorState, ViewportSize};
@@ -127,14 +127,34 @@ fn req_ui_040_arrow_keys_move_cursor_by_grid_step() {
         )
     );
 
-    // Registry commands cursor.left|right|up|down work and update ViewHandle.
+    // Registry commands cursor.left|right|up|down work, update ViewHandle, and notify EditorState + active tool.
     let mut engine = make_engine_with_grid(1.0, 2.0);
+    let reg_snap = engine.snapshot().unwrap();
+    let reg_events = Arc::new(Mutex::new(Vec::new()));
+    let reg_editor = Arc::new(Mutex::new(EditorState::with_default_tool(Box::new(
+        RecordingTool {
+            events: Arc::clone(&reg_events),
+        },
+    ))));
     let reg = registry();
     reg.view().set_context(vp, None);
+    let editor_move = Arc::clone(&reg_editor);
+    let snap_move = Arc::clone(&reg_snap);
+    reg.cursor_move().set_handler(move |pt, mods| {
+        let _ = apply_cursor_position(&mut editor_move.lock().unwrap(), pt, mods, &snap_move);
+    });
 
     let r = reg.invoke(&mut engine, "cursor.right", Params::new());
     assert!(!r.is_error, "{}", r.text);
     assert_eq!(reg.view().board_cursor(), Some(Point::mm(1.0, 0.0)));
+    assert_eq!(
+        reg_editor.lock().unwrap().cursor().map(|c| c.snapped),
+        Some(Point::mm(1.0, 0.0))
+    );
+    assert_eq!(
+        *reg_events.lock().unwrap(),
+        vec![RecordedEvent::Move(Point::mm(1.0, 0.0))]
+    );
 
     let r = reg.invoke(
         &mut engine,
@@ -142,9 +162,11 @@ fn req_ui_040_arrow_keys_move_cursor_by_grid_step() {
         Params::new().with("fast", Value::Bool(true)),
     );
     assert!(!r.is_error, "{}", r.text);
+    let down_pt = Point::new(1_000_000, 2_000_000 * FAST_STEP_MULTIPLIER);
+    assert_eq!(reg.view().board_cursor(), Some(down_pt));
     assert_eq!(
-        reg.view().board_cursor(),
-        Some(Point::new(1_000_000, 2_000_000 * FAST_STEP_MULTIPLIER))
+        reg_editor.lock().unwrap().cursor().map(|c| c.snapped),
+        Some(down_pt)
     );
 
     let r = reg.invoke(&mut engine, "cursor.left", Params::new());
@@ -161,6 +183,10 @@ fn req_ui_040_arrow_keys_move_cursor_by_grid_step() {
     );
     assert!(!r.is_error, "{}", r.text);
     assert_eq!(reg.view().board_cursor(), Some(Point::ZERO));
+    assert_eq!(
+        reg_editor.lock().unwrap().cursor().map(|c| c.snapped),
+        Some(Point::ZERO)
+    );
 }
 
 // req: REQ_UI_041
@@ -205,24 +231,94 @@ fn req_ui_041_key_acts_as_click_and_double_click() {
         ]
     );
 
-    // Registry commands cursor.click and cursor.double_click trigger the attached handler.
+    // Without an attached handler, cursor.click and cursor.double_click are disabled and return an error.
     let mut engine = make_engine_with_grid(1.0, 1.0);
     let reg = registry();
-    let triggered = Arc::new(Mutex::new(Vec::new()));
-    let t_cb = Arc::clone(&triggered);
+    reg.view().set_context(vp, None);
+    assert!(reg.enabled("cursor.click", &engine).is_err());
+    assert!(reg.enabled("cursor.double_click", &engine).is_err());
+    assert!(reg.invoke(&mut engine, "cursor.click", Params::new()).is_error);
+    assert!(
+        reg.invoke(&mut engine, "cursor.double_click", Params::new())
+            .is_error
+    );
+
+    // End-to-end via registry commands: cursor.right / cursor.down move the editor cursor and
+    // notify the tool, and cursor.click / cursor.double_click deliver PointerDown/Up at that point.
+    let reg_snap = engine.snapshot().unwrap();
+    let reg_events = Arc::new(Mutex::new(Vec::new()));
+    let reg_editor = Arc::new(Mutex::new(EditorState::with_default_tool(Box::new(
+        RecordingTool {
+            events: Arc::clone(&reg_events),
+        },
+    ))));
+    {
+        let mut ed = reg_editor.lock().unwrap();
+        ed.view.center = Point::ZERO;
+        ed.view.nm_per_px = 100_000.0;
+    }
+    let editor_move = Arc::clone(&reg_editor);
+    let snap_move = Arc::clone(&reg_snap);
+    reg.cursor_move().set_handler(move |pt, mods| {
+        let _ = apply_cursor_position(&mut editor_move.lock().unwrap(), pt, mods, &snap_move);
+    });
+    let editor_click = Arc::clone(&reg_editor);
+    let snap_click = Arc::clone(&reg_snap);
     reg.cursor_click().set_handler(move |kind| {
-        t_cb.lock().unwrap().push(kind);
+        click_at_cursor(
+            &mut editor_click.lock().unwrap(),
+            kind,
+            Modifiers::NONE,
+            &snap_click,
+        );
         true
     });
 
+    assert!(reg.enabled("cursor.click", &engine).is_ok());
+    assert!(reg.enabled("cursor.double_click", &engine).is_ok());
+
+    assert!(!reg.invoke(&mut engine, "cursor.right", Params::new()).is_error);
+    assert!(!reg.invoke(&mut engine, "cursor.right", Params::new()).is_error);
+    assert!(!reg.invoke(&mut engine, "cursor.down", Params::new()).is_error);
+
+    let moved_pt = Point::mm(2.0, 1.0);
+    assert_eq!(
+        *reg_events.lock().unwrap(),
+        vec![
+            RecordedEvent::Move(Point::mm(1.0, 0.0)),
+            RecordedEvent::Move(Point::mm(2.0, 0.0)),
+            RecordedEvent::Move(moved_pt),
+        ]
+    );
+    reg_events.lock().unwrap().clear();
+
     let r1 = reg.invoke(&mut engine, "cursor.click", Params::new());
     assert!(!r1.is_error, "{}", r1.text);
+    assert_eq!(
+        *reg_events.lock().unwrap(),
+        vec![
+            RecordedEvent::Down(moved_pt, MouseButton::Left),
+            RecordedEvent::Up(moved_pt, MouseButton::Left),
+        ]
+    );
+
+    reg_events.lock().unwrap().clear();
     let r2 = reg.invoke(&mut engine, "cursor.double_click", Params::new());
     assert!(!r2.is_error, "{}", r2.text);
     assert_eq!(
-        *triggered.lock().unwrap(),
-        vec![CursorClickKind::Single, CursorClickKind::Double]
+        *reg_events.lock().unwrap(),
+        vec![
+            RecordedEvent::Down(moved_pt, MouseButton::Left),
+            RecordedEvent::Up(moved_pt, MouseButton::Left),
+            RecordedEvent::Down(moved_pt, MouseButton::Left),
+            RecordedEvent::Up(moved_pt, MouseButton::Left),
+        ]
     );
+
+    // Clearing the handler disables the commands again.
+    reg.cursor_click().clear_handler();
+    assert!(reg.enabled("cursor.click", &engine).is_err());
+    assert!(reg.invoke(&mut engine, "cursor.click", Params::new()).is_error);
 }
 
 #[test]
