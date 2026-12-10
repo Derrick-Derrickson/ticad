@@ -89,10 +89,9 @@ ticad gui board.kicad_pcb                 # reloads when the file changes on dis
 
 `.mcp.json` registers `ticad mcp` (stdio). Over MCP an accepted route step replies with only a 28×28 px image of the head (about 1 vision token) and no text; rejections keep the full reason (`route_options terse=false` for full replies); `ticad mcp BOARD --http 127.0.0.1:8080` serves the
 same tools over streamable HTTP at `/mcp` (loopback only by default). Read-only resources:
-`ticad://board/summary`, `ticad://board/rules`, `ticad://board/netlist`. There are 37 tools: `board_*`, `view`, `probe`, `net`,
-`unrouted`, `footprint(s)`, `place`, `route_begin/to/via/auto/shove/variants/pick/undo/commit/abort`,
-`drc`, `zones_fill`, `placement_score`, `netlist_import`, `place_table`, `board_outline`, `route_finish`, `fab_export`, `checkpoint/restore/diff`, `undo/redo`, and
-`exec` (a tl script in a single call).
+`ticad://board/summary`, `ticad://board/rules`, `ticad://board/netlist`. Every command in the registry is also an MCP tool
+(the client's tool list shows them all); the 0.2.0 tools keep their names, parameters and replies, for example `board_*`, `view`,
+`probe`, `net`, `route_begin/to/via/commit`, `drc`, `fab_export`, `checkpoint/restore/diff`, and `exec` (a tl script in a single call).
 
 ### Native harness (Claude API)
 
@@ -177,7 +176,6 @@ adapters, so rendering and compute can run on different GPUs.
 - The agent is the router; `>>`, `?alt` and `fin` are tools it can reach for. `fin` can't finish
   the most congested areas on its own (on interf_u it took the agent's last 14 connections to 9);
   those are left to the agent.
-- Moving a footprint to the other side of the board is not supported yet.
 - After an edit the copper index reuses the zone fills (the bulk of it) but rebuilds tracks, vias
   and pads, and connectivity is recomputed for the whole board; together still ~100 ms on jetson.
 - Push-and-shove refuses when a pad (or a locked or route item) is in the way, or when more than
