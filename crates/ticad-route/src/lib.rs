@@ -10,6 +10,7 @@ pub mod auto;
 pub mod contour;
 pub mod corner;
 pub mod drag;
+pub mod drag_component;
 pub mod endpoints;
 pub mod fence;
 pub mod finish;
