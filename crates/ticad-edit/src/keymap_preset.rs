@@ -3,7 +3,7 @@
 //! directory, switching the base preset while keeping user overrides, listing collisions
 //! between user overrides and the new preset, and resetting a command to the preset.
 
-use crate::keymap::{parse_text_entries, Context, KeySequence, Keymap, TextEntry};
+use crate::keymap::{parse_text_entries, BindError, Context, KeySequence, Keymap, TextEntry};
 use crate::params::{ParamSpec, ParamType};
 use crate::registry::{CommandSpec, Registry};
 use std::collections::BTreeMap;
@@ -33,6 +33,15 @@ pub struct PresetCollision {
     pub is_prefix_conflict: bool,
 }
 
+/// A user override that could not be re-applied on top of the new preset.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DroppedOverride {
+    pub context: Context,
+    pub sequence: KeySequence,
+    pub command: String,
+    pub reason: String,
+}
+
 /// Summary returned after switching shortcut presets.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PresetSwitchReport {
@@ -40,20 +49,23 @@ pub struct PresetSwitchReport {
     pub preset_bindings_count: usize,
     pub kept_overrides: usize,
     pub collisions: Vec<PresetCollision>,
+    pub dropped_overrides: Vec<DroppedOverride>,
 }
 
 impl PresetSwitchReport {
-    /// Human-readable summary of the preset switch and any colliding user overrides.
+    /// Human-readable summary of the preset switch and any colliding or dropped user overrides.
     pub fn format_summary(&self) -> String {
         let mut out = format!(
             "switched keymap preset to '{}' ({} preset binding(s), {} user override(s) kept",
             self.preset_name, self.preset_bindings_count, self.kept_overrides
         );
-        if self.collisions.is_empty() {
-            out.push(')');
-            return out;
+        if !self.collisions.is_empty() {
+            let _ = write!(out, ", {} collision(s)", self.collisions.len());
         }
-        let _ = write!(out, ", {} collision(s))", self.collisions.len());
+        if !self.dropped_overrides.is_empty() {
+            let _ = write!(out, ", {} dropped", self.dropped_overrides.len());
+        }
+        out.push(')');
         for c in &self.collisions {
             if c.is_prefix_conflict {
                 let _ = write!(
@@ -68,6 +80,13 @@ impl PresetSwitchReport {
                     c.context, c.sequence, c.user_command, c.preset_command
                 );
             }
+        }
+        for d in &self.dropped_overrides {
+            let _ = write!(
+                out,
+                "\n  dropped [{}] '{}' ({}): {}",
+                d.context, d.sequence, d.command, d.reason
+            );
         }
         out
     }
@@ -222,6 +241,9 @@ pub fn find_preset_in_dir(dir: &Path, name: &str) -> Result<PathBuf, String> {
 }
 
 /// Switch `km` to `preset_name` with `base` bindings while keeping user overrides and listing collisions.
+///
+/// Note: switching replaces the entire base `preset_bindings` map, so any defaults installed
+/// via `Keymap::bind_default` (such as layer hotkeys) are replaced unless defined by the preset.
 pub fn switch_preset_bindings(
     km: &mut Keymap,
     preset_name: impl Into<String>,
@@ -247,49 +269,78 @@ pub fn switch_preset_bindings(
     }
 
     let mut collisions = Vec::new();
-    let mut kept_overrides = 0usize;
+    let mut dropped_overrides = Vec::new();
 
     for (ctx, seq, user_cmd) in user_binds {
-        if let Some(preset_cmd) = preset_map.get(&(ctx, seq))
+        let rebind_ok = match next.rebind(ctx, seq, &user_cmd) {
+            Ok(()) => true,
+            Err(BindError::PrefixConflict { .. }) => {
+                let prefix_conflicts: Vec<(KeySequence, String)> = next
+                    .effective_bindings()
+                    .filter(|(c, existing_seq, _)| {
+                        *c == ctx
+                            && (existing_seq.is_strict_prefix_of(&seq)
+                                || seq.is_strict_prefix_of(existing_seq))
+                    })
+                    .map(|(_, s, cmd)| (s, cmd.to_string()))
+                    .collect();
+
+                for (existing_seq, existing_cmd) in prefix_conflicts {
+                    if preset_map.get(&(ctx, existing_seq)).map(String::as_str)
+                        == Some(existing_cmd.as_str())
+                    {
+                        collisions.push(PresetCollision {
+                            context: ctx,
+                            sequence: seq,
+                            user_command: user_cmd.clone(),
+                            preset_sequence: existing_seq,
+                            preset_command: existing_cmd,
+                            is_prefix_conflict: true,
+                        });
+                    }
+                    next.unbind(ctx, existing_seq);
+                }
+
+                match next.rebind(ctx, seq, &user_cmd) {
+                    Ok(()) => true,
+                    Err(e) => {
+                        dropped_overrides.push(DroppedOverride {
+                            context: ctx,
+                            sequence: seq,
+                            command: user_cmd.clone(),
+                            reason: e.to_string(),
+                        });
+                        false
+                    }
+                }
+            }
+            Err(e) => {
+                dropped_overrides.push(DroppedOverride {
+                    context: ctx,
+                    sequence: seq,
+                    command: user_cmd.clone(),
+                    reason: e.to_string(),
+                });
+                false
+            }
+        };
+
+        if rebind_ok
+            && let Some(preset_cmd) = preset_map.get(&(ctx, seq))
             && preset_cmd != &user_cmd
         {
             collisions.push(PresetCollision {
                 context: ctx,
                 sequence: seq,
-                user_command: user_cmd.clone(),
+                user_command: user_cmd,
                 preset_sequence: seq,
                 preset_command: preset_cmd.clone(),
                 is_prefix_conflict: false,
             });
         }
-
-        let prefix_conflicts: Vec<(KeySequence, String)> = next
-            .effective_bindings()
-            .filter(|(c, existing_seq, _)| {
-                *c == ctx && (existing_seq.is_strict_prefix_of(&seq) || seq.is_strict_prefix_of(existing_seq))
-            })
-            .map(|(_, s, cmd)| (s, cmd.to_string()))
-            .collect();
-
-        for (existing_seq, existing_cmd) in prefix_conflicts {
-            if preset_map.get(&(ctx, existing_seq)).map(String::as_str) == Some(existing_cmd.as_str()) {
-                collisions.push(PresetCollision {
-                    context: ctx,
-                    sequence: seq,
-                    user_command: user_cmd.clone(),
-                    preset_sequence: existing_seq,
-                    preset_command: existing_cmd,
-                    is_prefix_conflict: true,
-                });
-            }
-            next.unbind(ctx, existing_seq);
-        }
-
-        if next.rebind(ctx, seq, &user_cmd).is_ok() {
-            kept_overrides += 1;
-        }
     }
 
+    let kept_overrides = next.override_bindings().count();
     let preset_name = next.preset_name().to_string();
     *km = next;
     PresetSwitchReport {
@@ -297,6 +348,7 @@ pub fn switch_preset_bindings(
         preset_bindings_count,
         kept_overrides,
         collisions,
+        dropped_overrides,
     }
 }
 
@@ -338,11 +390,19 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             let Some(dir) = store.dir() else {
                 return Reply::error("keys.preset: presets directory not found");
             };
-            let mut km = keymap.lock();
-            match switch_preset(&mut km, name, &dir) {
-                Ok(report) => Reply::text(report.format_summary()),
-                Err(e) => Reply::error(format!("keys.preset: {e}")),
-            }
+            let path = match find_preset_in_dir(&dir, name) {
+                Ok(p) => p,
+                Err(e) => return Reply::error(format!("keys.preset: {e}")),
+            };
+            let (preset_name, base) = match load_preset_file(&path) {
+                Ok(loaded) => loaded,
+                Err(e) => return Reply::error(format!("keys.preset: {e}")),
+            };
+            let report = {
+                let mut km = keymap.lock();
+                switch_preset_bindings(&mut km, preset_name, base)
+            };
+            Reply::text(report.format_summary())
         }),
     )?;
 

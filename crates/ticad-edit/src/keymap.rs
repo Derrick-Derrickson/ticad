@@ -726,12 +726,28 @@ impl Keymap {
 
     /// Reset all user overrides for `cmd` back to the active preset's bindings (UIG-137).
     ///
-    /// Returns the number of user overrides (custom bindings or unbinds) cleared for `cmd`.
+    /// Clears user bindings to `cmd`, user unbinds of `cmd`'s preset keys, and any user
+    /// bindings that sit on or prefix-conflict with `cmd`'s preset keys.
+    /// Returns the number of user overrides (custom bindings or unbinds) cleared.
     pub fn reset_command(&mut self, cmd: &str) -> usize {
+        let preset_keys: Vec<(Context, KeySequence)> = self
+            .preset_bindings
+            .iter()
+            .filter(|(_, v)| v.as_str() == cmd)
+            .map(|(k, _)| *k)
+            .collect();
         let bind_keys: Vec<(Context, KeySequence)> = self
             .overrides_bind
             .iter()
-            .filter(|(_, v)| v.as_str() == cmd)
+            .filter(|((ctx, seq), v)| {
+                v.as_str() == cmd
+                    || preset_keys.iter().any(|(p_ctx, p_seq)| {
+                        p_ctx == ctx
+                            && (seq == p_seq
+                                || seq.is_strict_prefix_of(p_seq)
+                                || p_seq.is_strict_prefix_of(seq))
+                    })
+            })
             .map(|(k, _)| *k)
             .collect();
         let unbind_keys: Vec<(Context, KeySequence)> = self

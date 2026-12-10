@@ -1,6 +1,6 @@
 use std::path::PathBuf;
-use ticad_edit::keymap::{Context, KeyEvent, KeySequence, Resolve};
-use ticad_edit::keymap_preset::{discover_presets, switch_preset};
+use ticad_edit::keymap::{Context, KeyEvent, KeySequence, Keymap, Resolve};
+use ticad_edit::keymap_preset::{discover_presets, switch_preset, switch_preset_bindings};
 use ticad_engine::command::Params;
 use ticad_engine::Engine;
 
@@ -132,5 +132,91 @@ bind canvas \"Q\" edit.move
             km.resolve(KeyEvent::char('x'), Context::Canvas),
             Resolve::Command("route.begin")
         );
+
+        // Switching back to `beta` again keeps `Q -> view.toggle_units` colliding with `edit.move`.
+        // Resetting the displaced preset command (`edit.move`) clears the colliding user override
+        // on `Q` and restores `Q -> edit.move`.
+        let report = switch_preset(&mut km, "beta", &dir.0).unwrap();
+        assert_eq!(report.collisions.len(), 1);
+        assert_eq!(km.reset_command("edit.move"), 1);
+        assert_eq!(
+            km.resolve(KeyEvent::char('q'), Context::Canvas),
+            Resolve::Command("edit.move")
+        );
     }
+}
+
+#[test]
+fn switch_preset_prefix_conflict_and_reset() {
+    let mut km = Keymap::with_preset(
+        "alpha",
+        vec![(
+            Context::Canvas,
+            KeySequence::parse("Ctrl+Z").unwrap(),
+            "edit.undo".to_string(),
+        )],
+    );
+    // User binds a 1-key sequence `G` that will prefix-conflict with beta's `G M`.
+    km.bind(Context::Canvas, KeySequence::parse("G").unwrap(), "view.toggle_units")
+        .unwrap();
+
+    let beta_base = vec![(
+        Context::Canvas,
+        KeySequence::parse("G, M").unwrap(),
+        "edit.move".to_string(),
+    )];
+    let report = switch_preset_bindings(&mut km, "beta", beta_base);
+    assert_eq!(report.kept_overrides, 1);
+    assert_eq!(report.collisions.len(), 1);
+    assert!(report.collisions[0].is_prefix_conflict);
+    assert_eq!(report.collisions[0].preset_command, "edit.move");
+    assert!(report.dropped_overrides.is_empty());
+
+    // User's `G` wins over beta's `G M`.
+    assert_eq!(
+        km.resolve(KeyEvent::char('g'), Context::Canvas),
+        Resolve::Command("view.toggle_units")
+    );
+
+    // Resetting `edit.move` clears both the unbind on `G M` and the conflicting user override `G`,
+    // restoring the `G M` chord.
+    let cleared = km.reset_command("edit.move");
+    assert_eq!(cleared, 2);
+    assert!(matches!(
+        km.resolve(KeyEvent::char('g'), Context::Canvas),
+        Resolve::Pending(_)
+    ));
+    assert_eq!(
+        km.resolve(KeyEvent::char('m'), Context::Canvas),
+        Resolve::Command("edit.move")
+    );
+}
+
+#[test]
+fn switch_preset_matching_override_not_counted_as_kept_override() {
+    let mut km = Keymap::with_preset(
+        "alpha",
+        vec![(
+            Context::Canvas,
+            KeySequence::parse("X").unwrap(),
+            "route.begin".to_string(),
+        )],
+    );
+    km.bind(Context::Canvas, KeySequence::parse("Q").unwrap(), "edit.move")
+        .unwrap();
+
+    // Beta already binds `Q -> edit.move`, so `apply_bind` removes it from overrides.
+    let beta_base = vec![(
+        Context::Canvas,
+        KeySequence::parse("Q").unwrap(),
+        "edit.move".to_string(),
+    )];
+    let report = switch_preset_bindings(&mut km, "beta", beta_base);
+    assert_eq!(report.kept_overrides, 0);
+    assert!(report.collisions.is_empty());
+    assert!(report.dropped_overrides.is_empty());
+    assert_eq!(
+        km.resolve(KeyEvent::char('q'), Context::Canvas),
+        Resolve::Command("edit.move")
+    );
 }
