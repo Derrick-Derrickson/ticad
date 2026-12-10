@@ -391,6 +391,7 @@ impl MenuChrome {
         state.sync_tool_back_handler();
         self.refresh(state);
         let mut invoke: Option<(String, Params)> = None;
+        let mut open_preferences = false;
         let tree = self.menu_tree.clone();
         egui::MenuBar::new().ui(ui, |ui| {
             for node in &tree {
@@ -404,7 +405,7 @@ impl MenuChrome {
                             &state.ui_tokens,
                             &mut invoke,
                             if is_settings {
-                                Some(&mut *menubar_visible)
+                                Some((&mut *menubar_visible, &mut open_preferences))
                             } else {
                                 None
                             },
@@ -413,6 +414,9 @@ impl MenuChrome {
                 }
             }
         });
+        if open_preferences {
+            state.open_preferences_requested = true;
+        }
         if let Some((id, params)) = invoke {
             state.send_command(&id, params);
         }
@@ -459,6 +463,7 @@ impl MenuChrome {
                         "menu-button-name",
                         context: "Accessible name for the toolbar menu button"
                     );
+                    let mut open_preferences = false;
                     let resp = ui.menu_button(btn_label, |ui| {
                         self.draw_menu_nodes_with_settings(
                             ui,
@@ -466,8 +471,12 @@ impl MenuChrome {
                             &state.ui_tokens,
                             &mut invoke,
                             menubar_visible,
+                            &mut open_preferences,
                         );
                     });
+                    if open_preferences {
+                        state.open_preferences_requested = true;
+                    }
                     crate::a11y::label_response(
                         &resp.response,
                         egui::accesskit::Role::Button,
@@ -621,6 +630,7 @@ impl MenuChrome {
         tokens: &Tokens,
         invoke: &mut Option<(String, Params)>,
         menubar_visible: &mut bool,
+        open_preferences: &mut bool,
     ) {
         for node in nodes {
             if let Node::Menu { name, children } = node {
@@ -633,7 +643,7 @@ impl MenuChrome {
                         tokens,
                         invoke,
                         if is_settings {
-                            Some(&mut *menubar_visible)
+                            Some((&mut *menubar_visible, &mut *open_preferences))
                         } else {
                             None
                         },
@@ -649,7 +659,7 @@ impl MenuChrome {
         nodes: &[Node],
         tokens: &Tokens,
         invoke: &mut Option<(String, Params)>,
-        settings_menubar_visible: Option<&mut bool>,
+        settings_actions: Option<(&mut bool, &mut bool)>,
     ) {
         for node in nodes {
             match node {
@@ -710,10 +720,19 @@ impl MenuChrome {
                 }
             }
         }
-        if let Some(visible) = settings_menubar_visible {
+        if let Some((visible, open_prefs)) = settings_actions {
             if !nodes.is_empty() {
                 ui.separator();
             }
+            let configure_label = crate::tr!(
+                "menu-configure-ticad",
+                context: "Settings menu item to open Configure ticad preferences dialog"
+            );
+            if ui.button(configure_label).clicked() {
+                *open_prefs = true;
+                ui.close();
+            }
+            ui.separator();
             let toggle_label = crate::tr!(
                 "menu-show-menubar",
                 context: "Settings menu toggle to show or hide the menu bar"

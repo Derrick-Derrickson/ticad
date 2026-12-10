@@ -533,3 +533,14 @@ object-list-paste-out-of-range = Paste target out of bounds at cell ({ $cell }).
 object-list-cell-name = row { $row } ({ $label }), { $column }
 object-list-cell-column-fallback = row { $row } ({ $label }), column { $column }
 object-list-paste-commit-title = Paste cells
+
+## Preferences dialog (T2.125)
+menu-configure-ticad = Configure ticad…
+dialog-preferences-title = Configure ticad
+prefs-search-label = Search preferences
+prefs-search-hint = Search settings…
+prefs-search-no-matches = No matching settings.
+prefs-page-empty = No settings registered on this page.
+prefs-unavailable = Preferences store is unavailable.
+btn-prefs-reset-page = Reset Page to Defaults
+btn-prefs-close = Close
