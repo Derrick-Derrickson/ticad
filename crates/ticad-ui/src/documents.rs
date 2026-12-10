@@ -493,6 +493,13 @@ impl Documents {
         self.confirm_close = None;
     }
 
+    /// Set the unsaved flag on document `index` (used by tests to trigger close confirmation).
+    pub fn set_unsaved(&mut self, index: usize, unsaved: bool) {
+        if let Some(slot) = self.slots.get_mut(index) {
+            slot.unsaved = unsaved;
+        }
+    }
+
     /// Draw the board tab bar above the canvas when more than one board is open (UIG-016).
     pub fn draw_tab_bar(&mut self, ui: &mut egui::Ui, tokens: &Tokens) -> Option<TabBarAction> {
         self.draw_tab_bar_filtered(ui, tokens, |_| true)

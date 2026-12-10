@@ -608,10 +608,14 @@ impl NetsPanel {
                                 }
                             }
                         });
+                let constraint_a11y_lbl = tr!(
+                    "nets-a11y-constraint-kind",
+                    context: "Accessible label for the constraint kind combo box"
+                );
                 crate::a11y::label_response(
                     &constraint_combo.response,
                     egui::accesskit::Role::ComboBox,
-                    constraint_label(active_kind),
+                    constraint_a11y_lbl,
                 );
                 if let Some(k) = next_kind {
                     self.set_group_mode(NetsGroupMode::Constraint(k));
@@ -640,10 +644,14 @@ impl NetsPanel {
                         }
                     }
                 });
+            let class_a11y_lbl = tr!(
+                "nets-a11y-class-filter",
+                context: "Accessible label for the net class filter combo box"
+            );
             crate::a11y::label_response(
                 &class_combo.response,
                 egui::accesskit::Role::ComboBox,
-                &all_classes_lbl,
+                class_a11y_lbl,
             );
 
             if !self.user_groups.is_empty() {
@@ -672,10 +680,14 @@ impl NetsPanel {
                                 }
                             }
                         });
+                let grp_a11y_lbl = tr!(
+                    "nets-a11y-group-filter",
+                    context: "Accessible label for the user group filter combo box"
+                );
                 crate::a11y::label_response(
                     &grp_combo.response,
                     egui::accesskit::Role::ComboBox,
-                    &all_groups_lbl,
+                    grp_a11y_lbl,
                 );
             }
 

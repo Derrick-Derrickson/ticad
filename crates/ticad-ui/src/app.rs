@@ -2233,6 +2233,19 @@ impl Shell {
         self.workspace.add_panel(panel, side.into());
     }
 
+    /// Authoritative list of all stage-owned dialogs for UI conformance checking.
+    pub const DIALOG_IDS: &[&'static str] = &[
+        "preferences",
+        "shortcuts",
+        "toolbars",
+        "board_setup",
+        "drc_prefill",
+        "close_confirmation",
+    ];
+
+    /// Authoritative list of all chrome toolbars for UI conformance checking.
+    pub const TOOLBAR_IDS: &[&'static str] = &["main_toolbar", "tool_options"];
+
     /// Register the built-in application panels with their default placements.
     pub fn register_default_panels(&mut self) {
         self.add_panel_with_default(

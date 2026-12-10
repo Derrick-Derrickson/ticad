@@ -32,6 +32,10 @@ This checklist is the reviewer's pass over `docs/requirements/ui_design_guide.rs
 | `shortcuts` | Dialog | Configure Keyboard Shortcuts | [ ] | [ ] | [ ] | [ ] | |
 | `toolbars` | Dialog | Configure Toolbars | [ ] | [ ] | [ ] | [ ] | |
 | `board_setup` | Dialog | Board Setup | [ ] | [ ] | [ ] | [ ] | |
+| `drc_prefill` | Dialog | Run DRC | [ ] | [ ] | [ ] | [ ] | |
+| `close_confirmation` | Dialog | Unsaved Changes | [ ] | [ ] | [ ] | [ ] | |
+| `main_toolbar` | Toolbar | Main Toolbar | [ ] | [ ] | [ ] | [ ] | |
+| `tool_options` | Toolbar | Tool Options | [ ] | [ ] | [ ] | [ ] | |
 | `select` | Tool | Select | [ ] | [ ] | [ ] | [ ] | |
 
 ---
@@ -68,7 +72,7 @@ This checklist is the reviewer's pass over `docs/requirements/ui_design_guide.rs
 - [ ] **UIG-029** (review): Visual hierarchy uses spacing and subtle dividers rather than nested heavy frames.
 - [ ] **UIG-030** (review): Dialogs and panels use consistent `window_margin` / `item_spacing` insets.
 - [ ] **UIG-031** (review): Both Dark and Light themes read cleanly with Breeze-derived palette.
-- [ ] **UIG-032** (measure, automated in `conformance.rs`): Every interactive target is at least `24 × 24` logical pixels.
+- [ ] **UIG-032** (measure, review, automated in `conformance.rs`): Every interactive target is at least `24 × 24` logical pixels (exemption: egui's built-in `14 × 14` `Window` title-bar `"Close window"` icon on dialogs using `.open(&mut ..)`, which all provide `>= 24 × 24` `Close`/`Cancel` action buttons).
 - [ ] **UIG-033** (lint, review, automated in `conformance.rs`): No UI text smaller than 8 pt (`text_small >= 8 pt`), consistent type scale (`text_small`, `text_body`, `text_mono`, `text_heading`, `text_title`).
 - [ ] **UIG-034** (review): Line-art monochrome icons match KDE Breeze weight and stroke clarity.
 - [ ] **UIG-035** (review): Icon-only toolbar/toolbox buttons have clear tooltips with command name and shortcut.
@@ -166,10 +170,10 @@ This checklist is the reviewer's pass over `docs/requirements/ui_design_guide.rs
 - [ ] **UIG-117** (review): No animation exceeds 200 ms, delays input, or runs when reduced-motion is set.
 
 ### Text, Labels, Units, Numbers, Translation (`UIG-118` to `UIG-127`)
-- [ ] **UIG-118** (lint, review, automated in `conformance.rs`): Title case for menus, buttons, tools, panels, dialogs, tabs, headers; sentence case for tooltips, status, placeholders, checkboxes.
+- [ ] **UIG-118** (lint, review, partial in `conformance.rs`): Title case for menus, buttons, tools, panels, dialogs, tabs, headers; sentence case for tooltips, status, placeholders, checkboxes (`conformance.rs` checks panel titles, tabs, menu items, and dialog action buttons start with uppercase in English; full title-case/sentence-case rules require reviewer pass).
 - [ ] **UIG-119** (review): Buttons and menu items start with imperative verbs (except checkable view toggles).
 - [ ] **UIG-120** (lint, automated in `conformance.rs`): Ellipsis `…` (U+2026) used when command needs more input; never `...`; never on menu buttons.
-- [ ] **UIG-121** (test, automated in `conformance.rs`): Interactive labels <= 4 words and <= 30 chars in English; layouts survive `qps` pseudo-locale without clipping.
+- [ ] **UIG-121** (test, review, partial in `conformance.rs`): Interactive labels <= 4 words and <= 30 chars in English; layouts survive `qps` pseudo-locale without clipping (`conformance.rs` checks registry menu segments, tabs, menu items, and dialog action buttons in English; table/row buttons and `qps` text clipping require reviewer pass).
 - [ ] **UIG-122** (lint): Glossary terms used consistently (board, footprint, component, pad, track, via, zone, rule area, net, net class, ratsnest, layer stack, design rule, DRC, netlist, output).
 - [ ] **UIG-123** (review): Acronyms capitalised; only approved acronyms appear without expansion.
 - [ ] **UIG-124** (review): Space before units (`0.25 mm`, `8 mil`), no space before `°` (`90°`), `×` for dimensions.
@@ -180,9 +184,9 @@ This checklist is the reviewer's pass over `docs/requirements/ui_design_guide.rs
 ### Accessibility (`UIG-128` to `UIG-134`)
 - [ ] **UIG-128** (measure, automated in `conformance.rs`): Text contrast >= 4.5:1 (3:1 for large/bold) in both themes.
 - [ ] **UIG-129** (measure, automated in `conformance.rs`): Control boundaries, focus rings, and state indicators >= 3.0:1 contrast.
-- [ ] **UIG-130** (test, automated in `conformance.rs`): Every control reachable with `Tab`/`Shift+Tab` in reading order; `F6`/`Shift+F6` cycles regions.
+- [ ] **UIG-130** (test, review, partial in `conformance.rs`): Every control reachable with `Tab`/`Shift+Tab` in reading order; `F6`/`Shift+F6` cycles regions (`conformance.rs` verifies `F6`/`Shift+F6` region cycling and `Tab`/`Shift+Tab` reversal on `main_window`, plus `Tab`/`Shift+Tab` traversal on every panel, dialog, and toolbar; full reading-order and scrolled-dialog reachability are verified in `a11y.rs` and reviewer pass).
 - [ ] **UIG-131** (test, automated in `conformance.rs`): Every interactive control exposes a non-empty accessible name, role, and state via AccessKit.
-- [ ] **UIG-132** (test, automated in `conformance.rs`): Usable without clipping or overlap at 100%, 150%, and 200% UI scale.
+- [ ] **UIG-132** (test, review, partial in `conformance.rs`): Usable without clipping or overlap at 100%, 150%, and 200% UI scale (`conformance.rs` checks `Window` bounds and dialog action buttons at 100%, 150%, and 200% scale; scrolled panel contents and visual overlap require reviewer pass).
 - [ ] **UIG-133** (review): No information carried by colour alone in chrome or canvas.
 - [ ] **UIG-134** (review): No information carried by sound alone.
 

@@ -135,6 +135,46 @@ impl ScreenCatalogue {
             activate: |s| s.shell.board_setup.open(),
             deactivate: |s| s.shell.board_setup.close(),
         });
+        entries.push(ScreenEntry {
+            id: "drc_prefill",
+            kind: ScreenKind::Dialog,
+            title: "Run DRC",
+            activate: |s| s.shell.state.drc_prefill.open(2, Params::new(), false),
+            deactivate: |s| s.shell.state.drc_prefill.close(),
+        });
+        entries.push(ScreenEntry {
+            id: "close_confirmation",
+            kind: ScreenKind::Dialog,
+            title: "Unsaved Changes",
+            activate: |s| {
+                if let Some(idx) = s.shell.documents.active_index() {
+                    s.shell.documents.set_unsaved(idx, true);
+                    let _ = s.shell.documents.request_close(idx);
+                }
+            },
+            deactivate: |s| {
+                s.shell.documents.cancel_close();
+                if let Some(idx) = s.shell.documents.active_index() {
+                    s.shell.documents.set_unsaved(idx, false);
+                }
+            },
+        });
+
+        // Registered toolbars (stage 2a)
+        entries.push(ScreenEntry {
+            id: "main_toolbar",
+            kind: ScreenKind::Toolbar,
+            title: "Main Toolbar",
+            activate: |_| {},
+            deactivate: |_| {},
+        });
+        entries.push(ScreenEntry {
+            id: "tool_options",
+            kind: ScreenKind::Toolbar,
+            title: "Tool Options",
+            activate: |_| {},
+            deactivate: |_| {},
+        });
 
         // Registered tools (stage 2a)
         entries.push(ScreenEntry {
@@ -434,6 +474,7 @@ fn check_live_tree(
     let mut target_violations = Vec::new();
     let mut name_violations = Vec::new();
     let mut clip_violations = Vec::new();
+    let mut label_violations = Vec::new();
 
     for (id, node, _in_scroll) in &nodes {
         let role = node.role();
@@ -484,7 +525,18 @@ fn check_live_tree(
                 }
                 // UIG-132: dialog action buttons must never clip outside viewport.
                 let is_dialog_action = role == Role::Button
-                    && matches!(label, "Close" | "Cancel" | "Apply" | "OK" | "Save");
+                    && matches!(
+                        label,
+                        "Close"
+                            | "Cancel"
+                            | "Apply"
+                            | "OK"
+                            | "Save"
+                            | "Refill and Run"
+                            | "Run Anyway"
+                            | "Save & Close"
+                            | "Discard"
+                    );
                 if is_dialog_action
                     && (r.min.x < -1.0
                         || r.min.y < -1.0
@@ -495,6 +547,47 @@ fn check_live_tree(
                         "{label:?} ({role:?}) bounds=({:.1},{:.1})..({:.1},{:.1}) > {:?}",
                         r.min.x, r.min.y, r.max.x, r.max.y, logical_size
                     ));
+                }
+            }
+
+            // UIG-104 / UIG-118 / UIG-120 / UIG-121 on English interactive labels.
+            if mode_label == "dark" && !label.is_empty() {
+                if label.contains("...") {
+                    label_violations.push(format!("{label:?} ({role:?}) uses '...' instead of '…' (UIG-120)"));
+                }
+                if label.eq_ignore_ascii_case("advanced") {
+                    label_violations.push(format!("{label:?} ({role:?}) must not be 'Advanced' (UIG-104)"));
+                }
+                let is_chrome_label = matches!(
+                    role,
+                    Role::Tab | Role::MenuItem | Role::MenuItemCheckBox | Role::MenuItemRadio
+                ) || (role == Role::Button
+                    && matches!(
+                        label,
+                        "Close"
+                            | "Cancel"
+                            | "Apply"
+                            | "OK"
+                            | "Save"
+                            | "Refill and Run"
+                            | "Run Anyway"
+                            | "Save & Close"
+                            | "Discard"
+                    ));
+                if is_chrome_label {
+                    if let Some(first) = label.chars().next()
+                        && first.is_alphabetic()
+                        && !first.is_uppercase()
+                    {
+                        label_violations.push(format!("{label:?} ({role:?}) must start with uppercase (UIG-118)"));
+                    }
+                    let words = label.split_whitespace().count();
+                    let chars = label.chars().count();
+                    if words > 4 || chars > 30 {
+                        label_violations.push(format!(
+                            "{label:?} ({role:?}) exceeds 4 words or 30 chars ({words}w, {chars}c) (UIG-121)"
+                        ));
+                    }
                 }
             }
         }
@@ -514,6 +607,135 @@ fn check_live_tree(
         findings.push(format!(
             "screen {screen_id} ({mode_label}) UIG-132 clipped outside viewport: {clip_violations:?}"
         ));
+    }
+    if !label_violations.is_empty() {
+        findings.push(format!(
+            "screen {screen_id} ({mode_label}) label violations: {label_violations:?}"
+        ));
+    }
+}
+
+fn send_key(shell: &mut HeadlessShell, key: egui::Key, shift: bool, time_ms: &mut u64) {
+    *time_ms += 16;
+    shell.step_inputs(
+        vec![egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: if shift {
+                egui::Modifiers::SHIFT
+            } else {
+                egui::Modifiers::NONE
+            },
+        }],
+        Duration::from_millis(*time_ms),
+    );
+}
+
+fn check_tab_and_f6(
+    shell: &mut HeadlessShell,
+    screen_id: &str,
+    check_f6: bool,
+    time_ms: &mut u64,
+    findings: &mut Vec<String>,
+) {
+    if check_f6 {
+        let mut f6_labels = Vec::new();
+        let mut first_label: Option<String> = None;
+        for _ in 0..10 {
+            send_key(shell, egui::Key::F6, false, time_ms);
+            let lbl = shell
+                .focused_accesskit_node()
+                .and_then(|n| n.label())
+                .unwrap_or("")
+                .to_owned();
+            if first_label.as_ref() == Some(&lbl) && !f6_labels.is_empty() {
+                break;
+            }
+            if first_label.is_none() {
+                first_label = Some(lbl.clone());
+            }
+            f6_labels.push(lbl);
+        }
+        if f6_labels.len() < 2 {
+            findings.push(format!(
+                "screen {screen_id} UIG-130: F6 visited < 2 regions: {f6_labels:?}"
+            ));
+        } else {
+            let mut rev_labels = Vec::new();
+            for _ in 0..f6_labels.len() {
+                send_key(shell, egui::Key::F6, true, time_ms);
+                let lbl = shell
+                    .focused_accesskit_node()
+                    .and_then(|n| n.label())
+                    .unwrap_or("")
+                    .to_owned();
+                rev_labels.push(lbl);
+            }
+            let expected_rev: Vec<String> = f6_labels.iter().rev().cloned().collect();
+            if rev_labels != expected_rev {
+                findings.push(format!(
+                    "screen {screen_id} UIG-130: Shift+F6 {rev_labels:?} != reverse of F6 {expected_rev:?}"
+                ));
+            }
+        }
+    }
+
+    // Tab traversal: find a cycle of focused controls, then verify Shift+Tab reverses it.
+    let mut visited_ids = Vec::new();
+    let mut visited_labels = Vec::new();
+    let mut seen = HashSet::new();
+    let mut wrapped = false;
+    for _ in 0..120 {
+        send_key(shell, egui::Key::Tab, false, time_ms);
+        let Some(fid) = shell.focused_id() else {
+            continue;
+        };
+        if !seen.insert(fid) {
+            if visited_ids.first() == Some(&fid) {
+                wrapped = true;
+            }
+            break;
+        }
+        visited_ids.push(fid);
+        let lbl = shell
+            .focused_accesskit_node()
+            .and_then(|n| n.label())
+            .unwrap_or("")
+            .to_owned();
+        visited_labels.push(lbl);
+    }
+
+    if visited_ids.is_empty() {
+        findings.push(format!(
+            "screen {screen_id} UIG-130: Tab did not focus any control"
+        ));
+        return;
+    }
+
+    if wrapped && visited_ids.len() >= 2 {
+        let mut rev_ids = Vec::new();
+        for _ in 0..visited_ids.len() {
+            send_key(shell, egui::Key::Tab, true, time_ms);
+            if let Some(fid) = shell.focused_id() {
+                rev_ids.push(fid);
+            }
+        }
+        if check_f6 {
+            let expected_rev: Vec<egui::Id> = visited_ids.iter().rev().copied().collect();
+            if rev_ids != expected_rev {
+                findings.push(format!(
+                    "screen {screen_id} UIG-130: Shift+Tab order did not reverse Tab order (forward count={}, labels={:?})",
+                    visited_ids.len(),
+                    visited_labels
+                ));
+            }
+        } else if rev_ids.is_empty() {
+            findings.push(format!(
+                "screen {screen_id} UIG-130: Shift+Tab did not move focus"
+            ));
+        }
     }
 }
 
@@ -607,6 +829,20 @@ fn layouts_follow_ui_guide() {
             tool.id
         );
     }
+    let catalogued_dialogs = catalogue.ids_of(ScreenKind::Dialog);
+    for &did in ticad_ui::app::Shell::DIALOG_IDS {
+        assert!(
+            catalogued_dialogs.contains(did),
+            "registered dialog {did:?} is missing from ScreenCatalogue"
+        );
+    }
+    let catalogued_toolbars = catalogue.ids_of(ScreenKind::Toolbar);
+    for &tid in ticad_ui::app::Shell::TOOLBAR_IDS {
+        assert!(
+            catalogued_toolbars.contains(tid),
+            "registered toolbar {tid:?} is missing from ScreenCatalogue"
+        );
+    }
 
     let mut findings = Vec::new();
 
@@ -640,25 +876,11 @@ fn layouts_follow_ui_guide() {
     // 5. Open a board for main window, panels, and dialogs.
     let _board = common::TempBoard::open_in(&mut shell, "conformance");
 
-    // UIG-130: Tab traversal moves focus cleanly on the main window.
+    // UIG-130: Tab/Shift+Tab and F6/Shift+F6 traversal on the main window.
     {
         let mut ak = AccessKitSnapshot::default();
         step_and_sync(&mut shell, &mut ak, &mut time_ms);
-        time_ms += 16;
-        shell.step_inputs(
-            vec![egui::Event::Key {
-                key: egui::Key::Tab,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers: egui::Modifiers::NONE,
-            }],
-            Duration::from_millis(time_ms),
-        );
-        assert!(
-            shell.focused_id().is_some() || shell.focused_accesskit_node().is_some(),
-            "UIG-130: Tab key did not focus any control on main_window"
-        );
+        check_tab_and_f6(&mut shell, "main_window", true, &mut time_ms, &mut findings);
     }
 
     // 6. Check every remaining registered screen across:
@@ -697,6 +919,21 @@ fn layouts_follow_ui_guide() {
         check_live_tree(entry.id, "qps", &ak, [1280.0, 800.0], &mut findings);
         (entry.deactivate)(&mut shell);
         set_locale("en");
+    }
+
+    // 6a. UIG-130: Tab/Shift+Tab walk on every panel, dialog, and toolbar screen.
+    set_locale("en");
+    set_theme(&mut shell, ThemeMode::Dark);
+    shell.set_scale_factor(1.0);
+    for entry in catalogue.entries() {
+        if entry.id == "empty_window" || entry.id == "main_window" {
+            continue;
+        }
+        let mut ak = AccessKitSnapshot::default();
+        (entry.activate)(&mut shell);
+        step_and_sync(&mut shell, &mut ak, &mut time_ms);
+        check_tab_and_f6(&mut shell, entry.id, false, &mut time_ms, &mut findings);
+        (entry.deactivate)(&mut shell);
     }
 
     // 6b. 150% and 200% scale checks on high-DPI shells (1920x1200 @ 1.5x, 2560x1600 @ 2.0x -> 1280x800 logical)
