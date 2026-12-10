@@ -406,3 +406,4 @@ window.tabs
 window.tile
 window.detach
 view.new
+input.touchpad_defaults

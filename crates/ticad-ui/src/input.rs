@@ -41,7 +41,13 @@ pub enum StampedCanvasEvent {
     MouseWheel {
         unit: egui::MouseWheelUnit,
         delta: egui::Vec2,
+        source: egui::MouseWheelSource,
         modifiers: egui::Modifiers,
+        hover_pos: Option<egui::Pos2>,
+        aimed: AimedState,
+    },
+    PinchZoom {
+        factor: f32,
         hover_pos: Option<egui::Pos2>,
         aimed: AimedState,
     },
@@ -71,16 +77,19 @@ impl StampedCanvasEvent {
                 Self::MouseWheel {
                     unit,
                     delta,
+                    source,
                     modifiers,
                     ..
                 },
                 egui::Event::MouseWheel {
                     unit: u,
                     delta: d,
+                    source: s,
                     modifiers: m,
                     ..
                 },
-            ) => *unit == *u && *delta == *d && *modifiers == *m,
+            ) => *unit == *u && *delta == *d && *source == *s && *modifiers == *m,
+            (Self::PinchZoom { factor, .. }, egui::Event::Zoom(z)) => *factor == *z,
             _ => false,
         }
     }
@@ -89,7 +98,8 @@ impl StampedCanvasEvent {
         match self {
             Self::PointerMoved { aimed, .. }
             | Self::PointerButton { aimed, .. }
-            | Self::MouseWheel { aimed, .. } => aimed,
+            | Self::MouseWheel { aimed, .. }
+            | Self::PinchZoom { aimed, .. } => aimed,
         }
     }
 }
@@ -147,13 +157,23 @@ impl InputRouter {
             egui::Event::MouseWheel {
                 unit,
                 delta,
+                source,
                 modifiers,
                 ..
             } => {
                 self.stamped.push(StampedCanvasEvent::MouseWheel {
                     unit: *unit,
                     delta: *delta,
+                    source: *source,
                     modifiers: *modifiers,
+                    hover_pos,
+                    aimed,
+                });
+                true
+            }
+            egui::Event::Zoom(factor) => {
+                self.stamped.push(StampedCanvasEvent::PinchZoom {
+                    factor: *factor,
                     hover_pos,
                     aimed,
                 });
@@ -172,7 +192,7 @@ impl InputRouter {
         self.stamped.iter().rev().find_map(|ev| match ev {
             StampedCanvasEvent::PointerMoved { aimed, .. }
             | StampedCanvasEvent::PointerButton { aimed, .. } => Some(aimed),
-            StampedCanvasEvent::MouseWheel { .. } => None,
+            StampedCanvasEvent::MouseWheel { .. } | StampedCanvasEvent::PinchZoom { .. } => None,
         })
     }
 
@@ -589,13 +609,22 @@ pub fn dispatch_canvas_pointer_and_wheel(
             egui::Event::MouseWheel {
                 unit,
                 delta,
+                source,
                 modifiers,
                 ..
             } => {
                 stamped.push(StampedCanvasEvent::MouseWheel {
                     unit: *unit,
                     delta: *delta,
+                    source: *source,
                     modifiers: *modifiers,
+                    hover_pos,
+                    aimed: frame_aimed.clone(),
+                });
+            }
+            egui::Event::Zoom(factor) => {
+                stamped.push(StampedCanvasEvent::PinchZoom {
+                    factor: *factor,
                     hover_pos,
                     aimed: frame_aimed.clone(),
                 });
@@ -604,9 +633,12 @@ pub fn dispatch_canvas_pointer_and_wheel(
         }
     }
 
+    let touchpad_settings = crate::touchpad::touchpad_settings(state);
     let mut zoom_scroll_y = 0.0f32;
     let mut zoom_anchor: Option<(egui::Pos2, egui::Rect)> = None;
     let mut pan_wheel_events: Vec<(f64, ToolModifiers)> = Vec::new();
+    let mut touchpad_pan_events: Vec<ScreenPoint> = Vec::new();
+    let mut pinch_zoom_events: Vec<(f32, egui::Pos2, egui::Rect)> = Vec::new();
     let mut saw_on_target_pointer = false;
 
     for ev in &stamped {
@@ -615,6 +647,7 @@ pub fn dispatch_canvas_pointer_and_wheel(
             StampedCanvasEvent::MouseWheel {
                 unit,
                 delta,
+                source,
                 modifiers: ev_mods,
                 hover_pos: ev_hover,
                 aimed,
@@ -634,23 +667,50 @@ pub fn dispatch_canvas_pointer_and_wheel(
                         egui::MouseWheelUnit::Line => 24.0,
                         egui::MouseWheelUnit::Page => target_rect.height(),
                     };
-                    let mods = map_tool_modifiers(*ev_mods);
-                    match pan_map.resolve_wheel_action(mods) {
-                        Some(WheelAction::Zoom) => {
-                            zoom_scroll_y += delta.y * scale;
-                            zoom_anchor = Some((
-                                ev_hover.unwrap_or_else(|| target_rect.center()),
-                                target_rect,
-                            ));
+                    if crate::touchpad::is_touchpad_source(*source) {
+                        if let Some(pan_px) =
+                            crate::touchpad::touchpad_pan_delta(*delta, scale, touchpad_settings)
+                        {
+                            touchpad_pan_events.push(pan_px);
                         }
-                        Some(WheelAction::Pan(_)) => {
-                            let d = if delta.y != 0.0 { delta.y } else { delta.x };
-                            if d != 0.0 {
-                                pan_wheel_events.push(((d * scale) as f64, mods));
+                    } else {
+                        let mods = map_tool_modifiers(*ev_mods);
+                        match pan_map.resolve_wheel_action(mods) {
+                            Some(WheelAction::Zoom) => {
+                                zoom_scroll_y += delta.y * scale;
+                                zoom_anchor = Some((
+                                    ev_hover.unwrap_or_else(|| target_rect.center()),
+                                    target_rect,
+                                ));
                             }
+                            Some(WheelAction::Pan(_)) => {
+                                let d = if delta.y != 0.0 { delta.y } else { delta.x };
+                                if d != 0.0 {
+                                    pan_wheel_events.push(((d * scale) as f64, mods));
+                                }
+                            }
+                            None => {}
                         }
-                        None => {}
                     }
+                }
+            }
+            StampedCanvasEvent::PinchZoom {
+                factor,
+                hover_pos: ev_hover,
+                aimed,
+            } => {
+                let target_rect = aimed.canvas_rect.unwrap_or(rect);
+                let on_target = if is_pre_stamped {
+                    match ev_hover {
+                        Some(p) => pos_on_canvas(*p, target_rect),
+                        None => pointer_on_canvas,
+                    }
+                } else {
+                    pointer_on_canvas
+                };
+                if on_target {
+                    let anchor_pos = ev_hover.unwrap_or_else(|| target_rect.center());
+                    pinch_zoom_events.push((*factor, anchor_pos, target_rect));
                 }
             }
             StampedCanvasEvent::PointerMoved { pos, aimed } => {
@@ -794,6 +854,29 @@ pub fn dispatch_canvas_pointer_and_wheel(
 
     for (delta_px, mods) in pan_wheel_events {
         if let Some(next) = pan_map.wheel_pan(&state.editor.view, delta_px, mods) {
+            state.editor.view = next;
+            view_changed = true;
+        }
+    }
+
+    for pan_px in touchpad_pan_events {
+        state.editor.view = state.editor.view.pan_screen(pan_px);
+        view_changed = true;
+    }
+
+    for (factor, anchor_pos, target_rect) in pinch_zoom_events {
+        let target_vp = ViewportSize::new(
+            target_rect.width() as f64,
+            target_rect.height() as f64,
+        );
+        let anchor = to_screen_point(anchor_pos, target_rect);
+        if let Some(next) = crate::touchpad::apply_pinch_zoom(
+            &state.editor.view,
+            factor,
+            anchor,
+            target_vp,
+            touchpad_settings,
+        ) {
             state.editor.view = next;
             view_changed = true;
         }

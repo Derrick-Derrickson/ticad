@@ -722,6 +722,7 @@ fn commands_query_make_no_commit() {
         ("query.run", Params::new().text("name", "cq_tracks")),
         ("query.delete", Params::new().text("name", "cq_tracks")),
         ("place.unplaced", Params::new()),
+        ("input.touchpad_defaults", Params::new()),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();

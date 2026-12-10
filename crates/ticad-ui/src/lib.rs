@@ -34,6 +34,7 @@ pub mod status_unrouted;
 pub mod sw_notice;
 pub mod tokens;
 pub mod tool_options;
+pub mod touchpad;
 pub mod view_arrange;
 pub mod widgets;
 pub mod workspace;
