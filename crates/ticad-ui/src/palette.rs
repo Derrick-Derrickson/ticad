@@ -147,6 +147,12 @@ impl CommandPalette {
         self.goto.clear();
     }
 
+    /// Open the command palette pre-filled with an initial query string.
+    pub fn open_with(&mut self, query: &str) {
+        self.open();
+        self.query = query.to_owned();
+    }
+
     pub fn close(&mut self) {
         self.open = false;
         self.just_opened = false;

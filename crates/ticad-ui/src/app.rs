@@ -148,6 +148,9 @@ pub struct ShellState {
     last_has_pending_eco: bool,
     pub(crate) pending_eco_became_some: bool,
     pub(crate) open_preferences_requested: bool,
+    pub(crate) unsaved_cached: bool,
+    pub(crate) manage_documents: bool,
+    pub(crate) pending_document_opens: Vec<PathBuf>,
 }
 
 impl ShellState {
@@ -396,7 +399,11 @@ impl ShellState {
             last_has_pending_eco: false,
             pending_eco_became_some: false,
             open_preferences_requested: false,
+            unsaved_cached: false,
+            manage_documents: false,
+            pending_document_opens: Vec::new(),
         };
+        state.refresh_unsaved();
         if let Some(status) = recovery_status {
             crate::recovery::post_recovery_message(&mut state, &status);
         }
@@ -907,8 +914,13 @@ impl ShellState {
                 self.external_change_msg_id = None;
                 self.messages.dismiss_key(crate::live::SAVE_OVERWRITE_WARNING_KEY);
                 self.messages.dismiss_key(crate::live::EXTERNAL_FILE_CHANGE_KEY);
+                self.refresh_unsaved();
             }
-            _ => {}
+            _ => {
+                if !reply.is_error {
+                    self.refresh_unsaved();
+                }
+            }
         }
     }
 
@@ -932,6 +944,13 @@ impl ShellState {
         check_overwrite: bool,
         from_hotkey: bool,
     ) {
+        if id == "board.open"
+            && self.manage_documents
+            && let Some(path) = params.str("path").filter(|s| !s.is_empty())
+        {
+            self.pending_document_opens.push(PathBuf::from(path));
+            return;
+        }
         if id == "board.save" && check_overwrite {
             let target = params.str("path").filter(|s| !s.is_empty());
             let same_file = match (target, self.board_path.as_deref()) {
@@ -1109,6 +1128,7 @@ impl ShellState {
         if snap_ptr_changed {
             self.snapshot = latest;
             self.board_path = self.handle.path();
+            self.refresh_unsaved();
             if prev_rev != next_rev || board_changed || prev_rev.is_none() {
                 if let Some(snap) = &self.snapshot {
                     self.editor.sync_snapshot(snap);
@@ -1185,6 +1205,27 @@ impl ShellState {
         changed
     }
 
+    pub(crate) fn is_unsaved(&self) -> bool {
+        self.unsaved_cached
+    }
+
+    pub(crate) fn refresh_unsaved(&mut self) {
+        self.unsaved_cached = self.handle.is_unsaved();
+    }
+
+    pub(crate) fn clone_shell_config_for_new_document(&self, handle: EngineHandle) -> Self {
+        let live = Live {
+            state_dir: self.recovery_state_dir.clone(),
+            watch: self.watch_on_open,
+            ..Default::default()
+        };
+        let mut s = Self::new_with_wake(handle, live, self.wake.clone());
+        s.track_active_board = self.track_active_board;
+        s.watch_on_open = self.watch_on_open;
+        s.manage_documents = self.manage_documents;
+        s
+    }
+
     fn scene_for_draw(&mut self, gpu: &Gpu) -> Option<Arc<GpuScene>> {
         let snap = self.snapshot.as_ref()?;
         if let Some((rev, board, scene)) = &self.scene_cache
@@ -1203,6 +1244,8 @@ impl ShellState {
 /// The application shell: fixed chrome regions + `egui_tiles` dockable [`Workspace`].
 pub struct Shell {
     pub state: ShellState,
+    pub documents: crate::documents::Documents,
+    documents_handle: Option<ticad_edit::DocumentsHandle>,
     pub workspace: Workspace,
     pub workspace_store: crate::workspace_store::WorkspaceStore,
     last_observed_layout: Option<crate::workspace_store::StoredLayout>,
@@ -1247,10 +1290,11 @@ impl Shell {
     }
 
     pub(crate) fn with_state_and_latency(
-        state: ShellState,
+        mut state: ShellState,
         report_path: Option<PathBuf>,
         overlay_visible: bool,
     ) -> Self {
+        state.manage_documents = true;
         let mut workspace = Workspace::new();
         if let Some(wh) = state
             .handle
@@ -1259,12 +1303,25 @@ impl Shell {
         {
             workspace.attach_handle(wh);
         }
+        let documents_handle = state
+            .handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.documents()));
+        let mut documents = crate::documents::Documents::new();
+        if state.board_path.is_some() || state.snapshot.is_some() || state.pending_open.is_some() {
+            documents.push_active_slot(state.board_path.clone(), state.is_unsaved());
+        }
+        if let Some(dh) = &documents_handle {
+            dh.set_open_boards(documents.open_entries(), documents.active_index());
+        }
         let mut latency = ShellLatency::new(DEFAULT_PROBE_CAPACITY, report_path);
         latency.set_overlay_visible(overlay_visible);
         let workspace_store =
             crate::workspace_store::WorkspaceStore::load(state.recovery_state_dir.as_deref());
         let mut shell = Self {
             state,
+            documents,
+            documents_handle,
             workspace,
             workspace_store,
             last_observed_layout: None,
@@ -1414,6 +1471,273 @@ impl Shell {
         }
     }
 
+    /// Window title following UIG-018.
+    pub fn window_title(&self) -> String {
+        self.documents.window_title()
+    }
+
+    /// Open a board as a document (switching to it if already open, or adding a new document).
+    pub fn open_board(&mut self, path: PathBuf) {
+        if let Some(idx) = self.documents.find_by_path(&path) {
+            self.switch_document_index(idx);
+            return;
+        }
+        if self.documents.is_empty() {
+            self.state.pending_open = Some(self.state.handle.open_with_recovery_async(path.clone(), true));
+            self.documents.push_active_slot(Some(path), false);
+            self.sync_document_handles();
+            return;
+        }
+        let engine = ticad_dsl::front_end_engine();
+        let handle = EngineHandle::spawn(engine);
+        let mut new_state = self.state.clone_shell_config_for_new_document(handle);
+        new_state.pending_open = Some(new_state.handle.open_with_recovery_async(path.clone(), true));
+        let old = std::mem::replace(&mut self.state, new_state);
+        self.documents.park_and_push_active(old, Some(path), false);
+        self.reattach_active_handles();
+        self.sync_document_handles();
+    }
+
+    /// Switch the active document to slot `idx`.
+    pub fn switch_document_index(&mut self, idx: usize) {
+        if !self.documents.can_switch_to(idx) {
+            return;
+        }
+        let old = std::mem::replace(
+            &mut self.state,
+            ShellState::new_with_wake(
+                EngineHandle::spawn(ticad_dsl::front_end_engine()),
+                Live::default(),
+                Arc::new(|| {}),
+            ),
+        );
+        let next = self.documents.switch_to_index(idx, old);
+        let dummy = std::mem::replace(&mut self.state, next);
+        let _ = dummy.handle.close_clean();
+        self.reattach_active_handles();
+        self.sync_document_handles();
+    }
+
+    /// Request closing a document by ID. Prompts if unsaved unless `force` is true (UIG-004).
+    pub fn close_document_by_id(&mut self, id: crate::documents::DocumentId, force: bool) {
+        let Some(idx) = self.documents.index_of_id(id) else {
+            return;
+        };
+        if !force && self.documents.request_close(idx).is_none() {
+            return;
+        }
+        self.force_close_index(idx);
+    }
+
+    fn force_close_index(&mut self, idx: usize) {
+        let (removed, next_state, was_active) = self.documents.remove_slot(idx);
+        if was_active {
+            let replacement = next_state.unwrap_or_else(|| {
+                let engine = ticad_dsl::front_end_engine();
+                let handle = EngineHandle::spawn(engine);
+                self.state.clone_shell_config_for_new_document(handle)
+            });
+            let old = std::mem::replace(&mut self.state, replacement);
+            if old.track_active_board
+                && let Some(p) = &old.board_path
+            {
+                crate::recovery::clear_open_board(old.recovery_state_dir.as_deref(), p);
+            }
+            let _ = old.handle.close_clean();
+            self.reattach_active_handles();
+        } else if let Some(old) = removed.state {
+            if old.track_active_board
+                && let Some(p) = &old.board_path
+            {
+                crate::recovery::clear_open_board(old.recovery_state_dir.as_deref(), p);
+            }
+            let _ = old.handle.close_clean();
+        }
+        self.sync_document_handles();
+    }
+
+    /// Discard unsaved changes and close the document awaiting confirmation (UIG-004).
+    pub fn confirm_close_discard(&mut self) {
+        let Some(conf) = self.documents.pending_close_confirmation().cloned() else {
+            return;
+        };
+        self.documents.cancel_close();
+        self.close_document_by_id(conf.id, true);
+    }
+
+    /// Save changes and close the document awaiting confirmation (UIG-004).
+    pub fn confirm_close_save(&mut self) {
+        let Some(conf) = self.documents.pending_close_confirmation().cloned() else {
+            return;
+        };
+        let Some(idx) = self.documents.index_of_id(conf.id) else {
+            self.documents.cancel_close();
+            return;
+        };
+        self.documents.cancel_close();
+        if self.documents.active_index() == Some(idx) {
+            let _ = self.state.handle.invoke_wait("board.save", Params::new());
+            self.state.refresh_unsaved();
+        } else if let Some(slot) = self.documents.slots_mut().get_mut(idx)
+            && let Some(s) = &mut slot.state
+        {
+            let _ = s.handle.invoke_wait("board.save", Params::new());
+            s.refresh_unsaved();
+        }
+        self.close_document_by_id(conf.id, true);
+    }
+
+    /// Cancel a pending unsaved-changes close confirmation.
+    pub fn cancel_close(&mut self) {
+        self.documents.cancel_close();
+    }
+
+    fn reattach_active_handles(&mut self) {
+        if let Some(wh) = self
+            .state
+            .handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.workspace()))
+        {
+            self.workspace.attach_handle(wh);
+        }
+        self.documents_handle = self
+            .state
+            .handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.documents()));
+    }
+
+    fn sync_document_handles(&self) {
+        let entries = self.documents.open_entries();
+        let active = self.documents.active_index();
+        if let Some(dh) = &self.documents_handle {
+            dh.set_open_boards(entries.clone(), active);
+        }
+        for slot in self.documents.slots() {
+            if let Some(s) = &slot.state
+                && let Some(dh) = s
+                    .handle
+                    .dispatcher()
+                    .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.documents()))
+            {
+                dh.set_open_boards(entries.clone(), active);
+            }
+        }
+    }
+
+    /// Poll document state, inactive commit threads, and `board.open`/`board.close`/`board.switch`
+    /// requests. Returns `true` if any document state changed.
+    pub fn poll_documents(&mut self) -> bool {
+        let mut changed = false;
+        let has_board = self.state.snapshot.is_some()
+            || self.state.board_path.is_some()
+            || self.state.pending_open.is_some();
+        let active_path = self.state.board_path.clone().or_else(|| {
+            if self.state.pending_open.is_some() {
+                self.documents
+                    .active_index()
+                    .and_then(|i| self.documents.slots().get(i))
+                    .and_then(|s| s.path.clone())
+            } else {
+                None
+            }
+        });
+        self.documents.sync_active(
+            active_path,
+            self.state.is_unsaved(),
+            has_board,
+        );
+
+        for slot in self.documents.slots_mut() {
+            if let Some(s) = &mut slot.state {
+                if s.poll_changes() {
+                    changed = true;
+                }
+                slot.path = s.board_path.clone();
+                slot.unsaved = s.is_unsaved();
+            }
+        }
+
+        let opens = std::mem::take(&mut self.state.pending_document_opens);
+        for p in opens {
+            self.open_board(p);
+            changed = true;
+        }
+
+        self.sync_document_handles();
+        if let Some(dh) = self.documents_handle.clone() {
+            let (closes, switches) = dh.take_requests();
+            for target in closes {
+                let idx = match target {
+                    None => self.documents.active_index(),
+                    Some(q) => self.documents.find_by_query(&q),
+                };
+                if let Some(i) = idx
+                    && let Some(id) = self.documents.slots().get(i).map(|s| s.id)
+                {
+                    self.close_document_by_id(id, false);
+                    changed = true;
+                }
+            }
+            for target in switches {
+                if let Some(idx) = self.documents.find_by_query(&target) {
+                    self.switch_document_index(idx);
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
+    fn apply_tab_bar_action(&mut self, action: crate::documents::TabBarAction) {
+        match action {
+            crate::documents::TabBarAction::Switch(id) => {
+                if let Some(idx) = self.documents.index_of_id(id) {
+                    self.switch_document_index(idx);
+                }
+            }
+            crate::documents::TabBarAction::Close(id) => {
+                self.close_document_by_id(id, false);
+            }
+            crate::documents::TabBarAction::Reorder(from, to) => {
+                self.documents.reorder(from, to);
+                self.sync_document_handles();
+            }
+        }
+    }
+
+    fn apply_placeholder_action(&mut self, action: crate::documents::PlaceholderAction) {
+        match action {
+            crate::documents::PlaceholderAction::OpenBoard => {
+                self.palette.open_with("board.open ");
+            }
+            crate::documents::PlaceholderAction::ImportNetlist => {
+                self.palette.open_with("netlist.import ");
+            }
+            crate::documents::PlaceholderAction::NewBoard => {
+                self.palette.open_with("board.new ");
+            }
+            crate::documents::PlaceholderAction::OpenRecent(path) => {
+                self.open_board(path);
+            }
+        }
+    }
+
+    fn apply_close_dialog_action(&mut self, action: crate::documents::CloseDialogAction) {
+        match action {
+            crate::documents::CloseDialogAction::SaveAndClose(_) => {
+                self.confirm_close_save();
+            }
+            crate::documents::CloseDialogAction::Discard(_) => {
+                self.confirm_close_discard();
+            }
+            crate::documents::CloseDialogAction::Cancel => {
+                self.cancel_close();
+            }
+        }
+    }
+
     fn persist_workspace_if_changed(&mut self) {
         let current = self.workspace.export_layout();
         if self.last_observed_layout.as_ref() != Some(&current) {
@@ -1512,7 +1836,8 @@ impl Shell {
         });
         let suppress_keys = self.palette.is_open()
             || self.menus.is_context_menu_open()
-            || self.preferences.is_open();
+            || self.preferences.is_open()
+            || self.documents.pending_close_confirmation().is_some();
         crate::input::dispatch_key_events(
             root.ctx(),
             &mut self.state,
@@ -1751,6 +2076,8 @@ impl Shell {
         self.frame_regions.command_line = Some(r.inner);
 
         // 6. Bottom dock band spanning full width above the command line (UIG-007).
+        let mut bottom_tab_action = None;
+        let mut bottom_placeholder_action = None;
         if let Some(mut bottom_tree) = self.workspace.bottom_tree.take() {
             let default_h = (root.available_rect_before_wrap().height() * 0.12).max(80.0);
             let mut want_bottom_canvas = None;
@@ -1762,6 +2089,7 @@ impl Shell {
             let dock_targets = visible_dock_targets(&self.workspace);
             let mut behavior = DockBehavior {
                 state: &mut self.state,
+                documents: &mut self.documents,
                 panels: self.workspace.panels_mut(),
                 menus: &mut self.menus,
                 canvas_tex: None,
@@ -1775,6 +2103,8 @@ impl Shell {
                 tabbed_panes: &tabbed_panes,
                 dock_targets: &dock_targets,
                 pending_action: &mut pending_action,
+                tab_bar_action: &mut bottom_tab_action,
+                placeholder_action: &mut bottom_placeholder_action,
             };
             let r = egui::Panel::bottom("bottom_dock")
                 .resizable(true)
@@ -1833,6 +2163,8 @@ impl Shell {
             egui_tiles::Tree::empty(egui::Id::unique("ticad_dock_tmp")),
         );
         let mut pending_action = None;
+        let mut tab_bar_action = None;
+        let mut placeholder_action = None;
         let tabbed_panes = tabbed_panes_in(&tree);
         let dock_targets = visible_dock_targets(&self.workspace);
         let dock_resp = egui::CentralPanel::default()
@@ -1849,6 +2181,7 @@ impl Shell {
                 self.regions.dock_area = Some(ui.available_rect_before_wrap());
                 let mut behavior = DockBehavior {
                     state: &mut self.state,
+                    documents: &mut self.documents,
                     panels: self.workspace.panels_mut(),
                     menus: &mut self.menus,
                     canvas_tex,
@@ -1862,12 +2195,20 @@ impl Shell {
                     tabbed_panes: &tabbed_panes,
                     dock_targets: &dock_targets,
                     pending_action: &mut pending_action,
+                    tab_bar_action: &mut tab_bar_action,
+                    placeholder_action: &mut placeholder_action,
                 };
                 tree.ui(&mut behavior, ui);
             });
         self.workspace.tree = tree;
         if let Some((panel_id, action)) = pending_action {
             self.apply_panel_tab_action(&panel_id, action);
+        }
+        if let Some(action) = bottom_tab_action.or(tab_bar_action) {
+            self.apply_tab_bar_action(action);
+        }
+        if let Some(action) = bottom_placeholder_action.or(placeholder_action) {
+            self.apply_placeholder_action(action);
         }
         if self.regions.dock_area.is_none() {
             self.regions.dock_area = Some(dock_resp.response.rect);
@@ -2016,6 +2357,7 @@ type CanvasDrawState = (View, ticad_render::CompositeParams, u64);
 
 struct DockBehavior<'a> {
     state: &'a mut ShellState,
+    documents: &'a mut crate::documents::Documents,
     panels: &'a mut HashMap<String, Box<dyn Panel>>,
     menus: &'a mut crate::menus::MenuChrome,
     canvas_tex: Option<(egui::TextureId, (u32, u32))>,
@@ -2029,6 +2371,8 @@ struct DockBehavior<'a> {
     tabbed_panes: &'a std::collections::HashSet<egui_tiles::TileId>,
     dock_targets: &'a [(String, String)],
     pending_action: &'a mut Option<(String, PanelTabAction)>,
+    tab_bar_action: &'a mut Option<crate::documents::TabBarAction>,
+    placeholder_action: &'a mut Option<crate::documents::PlaceholderAction>,
 }
 
 impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
@@ -2075,63 +2419,81 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
     ) -> egui_tiles::UiResponse {
         match pane {
             Pane::Canvas => {
-                let out = crate::canvas::canvas_ui(
-                    ui,
-                    self.state,
-                    self.canvas_tex,
-                    self.overlay_slot,
-                );
-                if out.response.clicked() {
-                    out.response.request_focus();
+                if let Some(act) = self.documents.draw_tab_bar(ui, &self.state.ui_tokens) {
+                    *self.tab_bar_action = Some(act);
                 }
-                crate::a11y::label_canvas(
-                    &out.response,
-                    &self.state.active_tool,
-                    self.state.selection_count,
-                );
-                self.frame_regions.canvas = Some(out.response.id);
-                self.frame_regions.canvas_rect = Some(out.rect);
-                *self.canvas_rect = Some(out.rect);
-                if let Some(cancel_key) = crate::progress::show_canvas_load_progress(
-                    ui,
-                    out.rect,
-                    &self.state.status.jobs,
-                    &self.state.ui_tokens,
-                ) {
-                    self.state
-                        .handle_status_events(vec![crate::status::StatusBarEvent::CancelJob {
-                            key: cancel_key,
-                        }]);
-                    ui.ctx().request_repaint();
-                }
-                *self.want_canvas = out.want_px;
-                *self.view_for_draw = out.view.map(|v| {
-                    let comp = out
-                        .composite
-                        .unwrap_or_else(|| ticad_render::CompositeParams::from_view(&v));
-                    (v, comp, out.appearance_rev)
-                });
-                *self.view_changed = out.view_changed;
+                if self.documents.is_empty() {
+                    let rect = ui.available_rect_before_wrap();
+                    let resp = ui.allocate_rect(rect, egui::Sense::click());
+                    ui.painter().rect_filled(rect, 0.0, self.state.ui_tokens.bg_view);
+                    if let Some(act) =
+                        self.documents
+                            .draw_placeholder(ui, rect, &self.state.ui_tokens)
+                    {
+                        *self.placeholder_action = Some(act);
+                    }
+                    self.frame_regions.canvas = Some(resp.id);
+                    self.frame_regions.canvas_rect = Some(rect);
+                    *self.canvas_rect = Some(rect);
+                } else {
+                    let out = crate::canvas::canvas_ui(
+                        ui,
+                        self.state,
+                        self.canvas_tex,
+                        self.overlay_slot,
+                    );
+                    if out.response.clicked() {
+                        out.response.request_focus();
+                    }
+                    crate::a11y::label_canvas(
+                        &out.response,
+                        &self.state.active_tool,
+                        self.state.selection_count,
+                    );
+                    self.frame_regions.canvas = Some(out.response.id);
+                    self.frame_regions.canvas_rect = Some(out.rect);
+                    *self.canvas_rect = Some(out.rect);
+                    if let Some(cancel_key) = crate::progress::show_canvas_load_progress(
+                        ui,
+                        out.rect,
+                        &self.state.status.jobs,
+                        &self.state.ui_tokens,
+                    ) {
+                        self.state
+                            .handle_status_events(vec![crate::status::StatusBarEvent::CancelJob {
+                                key: cancel_key,
+                            }]);
+                        ui.ctx().request_repaint();
+                    }
+                    *self.want_canvas = out.want_px;
+                    *self.view_for_draw = out.view.map(|v| {
+                        let comp = out
+                            .composite
+                            .unwrap_or_else(|| ticad_render::CompositeParams::from_view(&v));
+                        (v, comp, out.appearance_rev)
+                    });
+                    *self.view_changed = out.view_changed;
 
-                let text_focused = text_input_focused(ui.ctx());
-                let focused_id = ui.ctx().memory(|m| m.focused());
-                let canvas_active =
-                    !text_focused && (out.response.has_focus() || focused_id.is_none());
-                if out.response.secondary_clicked() {
-                    out.response.request_focus();
-                    let pos = out
-                        .response
-                        .interact_pointer_pos()
-                        .unwrap_or_else(|| out.rect.center());
-                    self.menus
-                        .open_canvas_context_menu(pos, out.rect, self.state);
-                } else if canvas_active && consume_context_menu_hotkey(ui.ctx()) {
-                    let pos = ui
-                        .input(|i| i.pointer.hover_pos())
-                        .filter(|p| out.rect.contains(*p))
-                        .unwrap_or_else(|| out.rect.center());
-                    self.menus
-                        .open_canvas_context_menu(pos, out.rect, self.state);
+                    let text_focused = text_input_focused(ui.ctx());
+                    let focused_id = ui.ctx().memory(|m| m.focused());
+                    let canvas_active =
+                        !text_focused && (out.response.has_focus() || focused_id.is_none());
+                    if out.response.secondary_clicked() {
+                        out.response.request_focus();
+                        let pos = out
+                            .response
+                            .interact_pointer_pos()
+                            .unwrap_or_else(|| out.rect.center());
+                        self.menus
+                            .open_canvas_context_menu(pos, out.rect, self.state);
+                    } else if canvas_active && consume_context_menu_hotkey(ui.ctx()) {
+                        let pos = ui
+                            .input(|i| i.pointer.hover_pos())
+                            .filter(|p| out.rect.contains(*p))
+                            .unwrap_or_else(|| out.rect.center());
+                        self.menus
+                            .open_canvas_context_menu(pos, out.rect, self.state);
+                    }
                 }
             }
             Pane::Panel(id) => {
@@ -2473,6 +2835,12 @@ impl Core {
                 .palette
                 .draw(root.ctx(), &mut shell.state, &shell.regions);
             shell.preferences.draw(root.ctx(), &mut shell.state);
+            if let Some(act) = shell
+                .documents
+                .draw_close_confirmation(root.ctx(), &shell.state.ui_tokens)
+            {
+                shell.apply_close_dialog_action(act);
+            }
             self.focus.paint_focus_ring(
                 root.ctx(),
                 &shell.state.ui_tokens,
@@ -2803,6 +3171,7 @@ pub struct App {
     pub shell: Shell,
     redraw: RedrawTracker,
     geometry_save_at: Option<Instant>,
+    last_window_title: String,
 }
 
 impl App {
@@ -2845,6 +3214,7 @@ impl App {
             shell: Shell::with_state_and_latency(state, report_path, overlay_visible),
             redraw: RedrawTracker::default(),
             geometry_save_at: None,
+            last_window_title: String::new(),
         };
         if app.shell.workspace_store.path().is_none() {
             app.shell.init_workspace_store(
@@ -2869,7 +3239,15 @@ impl App {
             }
         };
         let view = frame.texture.create_view(&Default::default());
-        let state_changed = self.shell.state.poll_changes();
+        let mut state_changed = self.shell.state.poll_changes();
+        if self.shell.poll_documents() {
+            state_changed = true;
+        }
+        let title = self.shell.window_title();
+        if title != self.last_window_title {
+            g.window.set_title(&title);
+            self.last_window_title = title;
+        }
         let (out, egui_next_repaint) = g.core.run_with_host(
             &mut self.shell,
             raw,
@@ -2905,6 +3283,14 @@ impl App {
 impl ApplicationHandler for App {
     fn exiting(&mut self, _el: &ActiveEventLoop) {
         let _ = self.shell.state.handle.close_clean();
+        for slot in self.shell.documents.slots_mut() {
+            if let Some(s) = &mut slot.state {
+                let _ = s.handle.close_clean();
+                if let Some(p) = &s.board_path {
+                    crate::recovery::clear_open_board(s.recovery_state_dir.as_deref(), p);
+                }
+            }
+        }
         if let Some(p) = &self.shell.state.board_path {
             crate::recovery::clear_open_board(self.shell.state.recovery_state_dir.as_deref(), p);
         }
@@ -3441,7 +3827,7 @@ impl HeadlessShell {
     /// Advance one idle tick with no input. Presents a frame only if a background change
     /// or scheduled egui repaint deadline arrived.
     pub fn step_idle(&mut self, time: Duration) -> bool {
-        if self.shell.state.poll_changes() {
+        if self.shell.state.poll_changes() || self.shell.poll_documents() {
             self.redraw.mark_change();
         }
         self.redraw.poll_scheduled_repaint(Instant::now());
@@ -3532,7 +3918,10 @@ impl HeadlessShell {
             .entry(egui::ViewportId::ROOT)
             .or_default()
             .native_pixels_per_point = Some(ppp);
-        let state_changed = self.shell.state.poll_changes();
+        let mut state_changed = self.shell.state.poll_changes();
+        if self.shell.poll_documents() {
+            state_changed = true;
+        }
         let (out, egui_next_repaint) =
             self.core
                 .run(&mut self.shell, raw, &self.view, self.size);

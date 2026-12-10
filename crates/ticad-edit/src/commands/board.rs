@@ -127,6 +127,44 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
+    let docs_close = reg.documents();
+    let mut s = spec("board.close", "Close board", "Close the active board or a named open board.");
+    s.keywords = ["close", "board", "document", "tab"].iter().map(|k| k.to_string()).collect();
+    s.params = vec![ParamSpec::optional_keep("board", ParamType::Text).doc("Board name or path to close; omit to close the active board.")];
+    s.example = Some("board.close".into());
+    s.menu = Some("File/Close".into());
+    s.read_only = true;
+    reg.register(
+        s,
+        Box::new(move |_, p| {
+            let target = p.str("board").filter(|x| !x.is_empty());
+            match docs_close.request_close(target) {
+                Ok(true) => Reply::text("board close"),
+                Ok(false) => Reply::text("board close: no document manager attached"),
+                Err(e) => Reply::error(e),
+            }
+        }),
+    )?;
+
+    let docs_switch = reg.documents();
+    let mut s = spec("board.switch", "Switch board", "Switch the active view to another open board.");
+    s.keywords = ["switch", "board", "document", "tab"].iter().map(|k| k.to_string()).collect();
+    s.params = vec![ParamSpec::required("board", ParamType::Text).doc("Open board name or path to switch to.")];
+    s.example = Some("board.switch board=main".into());
+    s.menu = Some("File/Switch board".into());
+    s.read_only = true;
+    reg.register(
+        s,
+        Box::new(move |_, p| {
+            let target = p.str("board").unwrap_or_default();
+            match docs_switch.request_switch(target) {
+                Ok(true) => Reply::text(format!("board switch {}", target.trim())),
+                Ok(false) => Reply::text(format!("board switch {}: no document manager attached", target.trim())),
+                Err(e) => Reply::error(e),
+            }
+        }),
+    )?;
+
     let mut s = spec("board.save_template", "Save board as template", "Write the current board without components, nets and routing as a template project named after the directory (outline, layers, title block, rules and mounting holes are kept).");
     s.keywords = ["template", "save", "board", "rules", "new"].iter().map(|k| k.to_string()).collect();
     s.params = vec![ParamSpec::required("path", ParamType::Text)];

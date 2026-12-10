@@ -124,6 +124,8 @@ struct Published {
     pending_eco: ArcSwapOption<crate::eco::Eco>,
     /// Generation counter for `pending_eco`, bumped only when it changes.
     pending_eco_gen: AtomicU64,
+    /// Whether the open board has unsaved changes (`Session::unsaved`).
+    unsaved: std::sync::atomic::AtomicBool,
 }
 
 impl EngineHandle {
@@ -137,6 +139,7 @@ impl EngineHandle {
             journal_size: ArcSwapOption::new(engine.journal_size_atomic()),
             pending_eco: ArcSwapOption::new(engine.pending_eco.clone()),
             pending_eco_gen: AtomicU64::new(engine.pending_eco_gen),
+            unsaved: std::sync::atomic::AtomicBool::new(engine.s().is_ok_and(|s| s.unsaved())),
         });
         let (tx, rx) = mpsc::channel();
         let shared = published.clone();
@@ -237,6 +240,12 @@ impl EngineHandle {
     /// new board's snapshot once that command has been answered.
     pub fn latest(&self) -> Option<Arc<Snapshot>> {
         self.published.latest.load_full().map(|l| l.load())
+    }
+
+    /// Whether the open board has unsaved changes since it was loaded or last saved.
+    /// Takes no lock and does not wait for the commit thread.
+    pub fn is_unsaved(&self) -> bool {
+        self.published.unsaved.load(Ordering::Relaxed)
     }
 
     /// The file of the current board, as of the last answered command. Takes no lock and does not
@@ -400,6 +409,9 @@ fn pump(engine: &mut Engine, published: &Published, subs: &mut Vec<Sub>) {
     published.path.store(engine.board_path().map(Arc::new));
     published.jobs.store(engine.jobs());
     published.journal_size.store(engine.journal_size_atomic());
+    published
+        .unsaved
+        .store(engine.s().is_ok_and(|s| s.unsaved()), Ordering::Relaxed);
     if published.pending_eco_gen.load(Ordering::Relaxed) != engine.pending_eco_gen {
         published.pending_eco.store(engine.pending_eco.clone());
         published

@@ -6,6 +6,7 @@ pub mod a11y;
 pub mod app;
 pub mod canvas;
 pub mod dialogs;
+pub mod documents;
 pub mod i18n;
 pub mod icons;
 pub mod input;
