@@ -59,6 +59,7 @@ pub mod select_slots;
 pub mod select_structure;
 pub mod selection;
 pub mod snap;
+pub mod snap_guides;
 pub mod snap_objects;
 pub mod state;
 pub mod theme;
@@ -102,6 +103,10 @@ pub use selection::{Selection, SelectionChanged, SelectionFilter, SelectionHandl
 pub use snap::{SnapContext, SnapGuide, SnapKind, SnapResult, SnapSource, Snapper};
 pub use guides::{parse_typed_point, resolve_ref_point, GuideSnapSource};
 pub use kbd_cursor::{CursorClickHandle, CursorClickKind, CursorDirection};
+pub use snap_guides::{
+    build_alignment_guides_overlay, AlignmentGuideOptions, DynamicGuideSource,
+    ALIGNMENT_GUIDE_PATTERN,
+};
 pub use snap_objects::{HotspotKind, ObjectHotspotSource, ObjectSnapOptions, ObjectSnapScope};
 pub use state::{EditorState, RuleMode, ViewState};
 pub use theme::{ThemeHandle, ThemePreference};

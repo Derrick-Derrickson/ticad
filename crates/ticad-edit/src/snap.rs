@@ -9,7 +9,7 @@ use crate::grid_types::{effective_grid, snap_point, GridObjectType, SnapContext 
 use crate::prefs::{PrefType, PrefValue, PrefsHandle, Schema as PrefSchema, SettingDef};
 use crate::tool::Modifiers;
 use ticad_core::Snapshot;
-use ticad_model::units::Point;
+use ticad_model::units::{Point, Rect};
 use ticad_model::LayerId;
 
 /// Preference key for the modifier combination that temporarily suspends grid snapping (`REQ_UI_062`).
@@ -168,6 +168,8 @@ pub struct SnapContext {
     pub reference_point: Option<Point>,
     /// Optional active board layer for layer-scoped snap sources (`REQ_UI_057`).
     pub active_layer: Option<LayerId>,
+    /// Optional visible board rectangle for view-bounded snap sources (`REQ_UI_058`).
+    pub view_rect: Option<Rect>,
 }
 
 impl SnapContext {
@@ -179,6 +181,7 @@ impl SnapContext {
             anchor: None,
             reference_point: None,
             active_layer: None,
+            view_rect: None,
         }
     }
 
@@ -190,6 +193,7 @@ impl SnapContext {
             anchor: None,
             reference_point: None,
             active_layer: None,
+            view_rect: None,
         }
     }
 
@@ -205,6 +209,7 @@ impl SnapContext {
             anchor: Some(anchor),
             reference_point: None,
             active_layer: None,
+            view_rect: None,
         }
     }
 
@@ -230,6 +235,11 @@ impl SnapContext {
 
     pub const fn with_active_layer(mut self, layer: LayerId) -> Self {
         self.active_layer = Some(layer);
+        self
+    }
+
+    pub const fn with_view_rect(mut self, view_rect: Rect) -> Self {
+        self.view_rect = Some(view_rect);
         self
     }
 
