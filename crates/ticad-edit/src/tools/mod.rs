@@ -8,6 +8,7 @@ pub mod select_rect;
 pub mod select_shapes;
 pub mod steps;
 pub mod target;
+pub mod vertex;
 
 pub use drag::{DragTool, FreeAngleModifier, DRAG_TOOL_ID};
 pub use draw::{DrawShape, DrawTarget, DrawTool, DRAW_TOOL_ID};
@@ -21,3 +22,4 @@ pub use select_rect::{
 };
 pub use steps::{Segment, StepList, ToolBackHandle};
 pub use target::{TargetEvent, TargetPhase, TargetPickTool, Targets};
+pub use vertex::{VertexTool, VERTEX_TOOL_ID};

@@ -107,7 +107,7 @@ pub use tool::{
 };
 pub use tools::{
     DragTool, DrawShape, DrawTarget, DrawTool, FreeAngleModifier, LeftDragMode, PlaceModeTool,
-    SelectTool, DRAG_TOOL_ID, DRAW_TOOL_ID,
+    SelectTool, VertexTool, DRAG_TOOL_ID, DRAW_TOOL_ID, VERTEX_TOOL_ID,
 };
 pub use units::{DisplayUnits, UnitsHandle};
 pub use view::{ScreenPoint, ViewportSize};
