@@ -51,11 +51,12 @@ jobs:
           kicad-cli version
           dpkg -L kicad-demos | grep -m3 kicad_pcb || true
       - name: Corpus
-        # Read-only, as on a developer machine: a test that edits a corpus board in place would
-        # otherwise leave a recovery journal there, and later steps would open the board modified.
+        # Directories read-only, as on a developer machine: a test that edits a corpus board in
+        # place would otherwise leave a recovery journal there, and later steps would open the
+        # board modified. Files stay writable so that tests' copies of them can be saved.
         run: |
           scripts/make-corpus.sh
-          chmod -R a-w corpus/boards
+          find corpus/boards -type d -exec chmod a-w {} +
       - name: Requirements follow the writing guide
         run: python3 scripts/reqs_lint.py docs/requirements/source/*.md
       - name: Operating-system code only in the platform layer
