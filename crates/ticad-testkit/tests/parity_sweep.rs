@@ -232,6 +232,24 @@ const CASES: &[Case] = &[
         line: Some("check.clear_markers remove_waivers"),
     },
     Case {
+        id: "check.waivers",
+        pre: &[
+            "object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={NP}\"",
+            "object.add track \"Start=10mm 10.30mm End=15mm 10.30mm Width=0.25mm Layer=F.Cu\"",
+            "check.waive 0 accepted",
+        ],
+        line: Some("check.waivers"),
+    },
+    Case {
+        id: "check.unwaive",
+        pre: &[
+            "object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={NP}\"",
+            "object.add track \"Start=10mm 10.30mm End=15mm 10.30mm Width=0.25mm Layer=F.Cu\"",
+            "check.waive 0 accepted",
+        ],
+        line: Some("check.unwaive 0"),
+    },
+    Case {
         id: "check.export_findings",
         pre: &[],
         line: Some("check.export_findings {DIR}/findings.json"),

@@ -17,6 +17,7 @@ pub use ticad_rules::Resolver;
 pub use checks::silk;
 pub mod violation;
 pub mod waiver;
+pub mod waiver_state;
 
 pub use batch::{parse_report_mode, ReportMode};
 pub use checks::clearance::{

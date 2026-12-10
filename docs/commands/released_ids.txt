@@ -20,8 +20,10 @@ check.export_findings
 check.import_findings
 check.integrity
 check.severity
+check.unwaive
 check.waive
 check.waive_rule
+check.waivers
 checkpoint.diff
 checkpoint.restore
 checkpoint.save

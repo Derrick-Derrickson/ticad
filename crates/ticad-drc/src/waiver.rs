@@ -170,14 +170,24 @@ pub fn apply_waivers(b: &Board, violations: &mut [Violation]) {
 }
 
 /// Deterministic FNV-1a 64-bit hash of the geometry of all items named in `item_uuids`.
+///
+/// Material geometry comprises each item's shape and dimensions, its layer(s), its existence, and
+/// all item positions **relative to each other** (anchored at the first present item's position in
+/// sorted UUID order). A rigid translation of all involved items together preserves the hash and
+/// keeps the waiver active; moving one item relative to another, reshaping, changing layers, or
+/// deleting an item changes the hash and invalidates the waiver (REQ_RUL_163).
 pub fn geometry_hash(b: &Board, item_uuids: &[String]) -> u64 {
     let mut sorted: Vec<&str> = item_uuids.iter().map(String::as_str).collect();
     sorted.sort_unstable();
+    let origin = sorted
+        .iter()
+        .find_map(|uuid| first_item_pos(b, uuid))
+        .unwrap_or(Point::ZERO);
     let mut h = Fnv64::new();
     h.write_u64(sorted.len() as u64);
     for uuid in sorted {
         h.write_str(uuid);
-        hash_item_by_uuid(b, uuid, &mut h);
+        hash_item_by_uuid(b, uuid, origin, &mut h);
     }
     h.finish()
 }
@@ -203,20 +213,20 @@ fn first_item_pos(b: &Board, uuid: &str) -> Option<Point> {
     None
 }
 
-fn hash_item_by_uuid(b: &Board, uuid: &str, h: &mut Fnv64) {
+fn hash_item_by_uuid(b: &Board, uuid: &str, origin: Point, h: &mut Fnv64) {
     if let Some(t) = b.tracks.iter().find(|t| t.uuid == uuid) {
         h.write_u8(1);
         match t.geom {
             TrackGeom::Segment { a, b } => {
                 h.write_u8(1);
-                h.write_point(a);
-                h.write_point(b);
+                h.write_rel_point(a, origin);
+                h.write_rel_point(b, origin);
             }
             TrackGeom::Arc { start, mid, end } => {
                 h.write_u8(2);
-                h.write_point(start);
-                h.write_point(mid);
-                h.write_point(end);
+                h.write_rel_point(start, origin);
+                h.write_rel_point(mid, origin);
+                h.write_rel_point(end, origin);
             }
         }
         h.write_i64(t.width);
@@ -225,7 +235,7 @@ fn hash_item_by_uuid(b: &Board, uuid: &str, h: &mut Fnv64) {
     }
     if let Some(v) = b.vias.iter().find(|v| v.uuid == uuid) {
         h.write_u8(2);
-        h.write_point(v.pos);
+        h.write_rel_point(v.pos, origin);
         h.write_i64(v.size);
         h.write_i64(v.drill);
         h.write_u8(v.layers.0.0);
@@ -235,29 +245,30 @@ fn hash_item_by_uuid(b: &Board, uuid: &str, h: &mut Fnv64) {
     for fp in b.footprints.iter() {
         if fp.uuid == uuid {
             h.write_u8(3);
-            h.write_point(fp.pos);
+            h.write_rel_point(fp.pos, origin);
             h.write_f64(fp.angle);
             h.write_u8(fp.layer.0);
             return;
         }
         if let Some(pad) = fp.pads.iter().find(|p| p.uuid == uuid) {
             h.write_u8(4);
-            h.write_point(fp.pos);
+            h.write_rel_point(fp.pos, origin);
             h.write_f64(fp.angle);
-            h.write_point(pad.pos);
+            h.write_rel_point(pad.pos, origin);
             h.write_i64(pad.size.0);
             h.write_i64(pad.size.1);
             h.write_f64(pad.angle);
             h.write_u8(shape_tag(&pad.shape));
+            h.write_bytes(&pad.layers.0.to_le_bytes());
             h.write_opt_i64(pad.drill.as_ref().map(|d| d.size.0));
             h.write_opt_i64(pad.drill.as_ref().map(|d| d.size.1));
             return;
         }
         if let Some(g) = fp.graphics.iter().find(|g| g.uuid == uuid) {
             h.write_u8(5);
-            h.write_point(fp.pos);
+            h.write_rel_point(fp.pos, origin);
             h.write_f64(fp.angle);
-            hash_graphic(g, h);
+            hash_graphic(g, origin, h);
             return;
         }
     }
@@ -269,14 +280,14 @@ fn hash_item_by_uuid(b: &Board, uuid: &str, h: &mut Fnv64) {
         for ring in &z.outline {
             h.write_u64(ring.len() as u64);
             for &p in ring {
-                h.write_point(p);
+                h.write_rel_point(p, origin);
             }
         }
         return;
     }
     if let Some(g) = b.graphics.iter().find(|g| g.uuid == uuid) {
         h.write_u8(7);
-        hash_graphic(g, h);
+        hash_graphic(g, origin, h);
         return;
     }
     if let Some(d) = b.dimensions.iter().find(|d| d.uuid == uuid) {
@@ -287,7 +298,7 @@ fn hash_item_by_uuid(b: &Board, uuid: &str, h: &mut Fnv64) {
     }
     if let Some(t) = b.texts.iter().find(|t| t.uuid == uuid) {
         h.write_u8(9);
-        h.write_point(t.at);
+        h.write_rel_point(t.at, origin);
         h.write_f64(t.angle);
         h.write_u8(t.layer.0);
         return;
@@ -295,7 +306,7 @@ fn hash_item_by_uuid(b: &Board, uuid: &str, h: &mut Fnv64) {
     h.write_u8(0);
 }
 
-fn hash_graphic(g: &ticad_model::Graphic, h: &mut Fnv64) {
+fn hash_graphic(g: &ticad_model::Graphic, origin: Point, h: &mut Fnv64) {
     h.write_u8(g.layer.0);
     h.write_i64(g.width);
     match &g.geom {
@@ -304,24 +315,24 @@ fn hash_graphic(g: &ticad_model::Graphic, h: &mut Fnv64) {
             match *shape {
                 Shape::Segment { a, b } => {
                     h.write_u8(1);
-                    h.write_point(a);
-                    h.write_point(b);
+                    h.write_rel_point(a, origin);
+                    h.write_rel_point(b, origin);
                 }
                 Shape::Arc { start, mid, end } => {
                     h.write_u8(2);
-                    h.write_point(start);
-                    h.write_point(mid);
-                    h.write_point(end);
+                    h.write_rel_point(start, origin);
+                    h.write_rel_point(mid, origin);
+                    h.write_rel_point(end, origin);
                 }
                 Shape::Circle { center, radius } => {
                     h.write_u8(3);
-                    h.write_point(center);
+                    h.write_rel_point(center, origin);
                     h.write_i64(radius);
                 }
                 Shape::Rect { a, b } => {
                     h.write_u8(4);
-                    h.write_point(a);
-                    h.write_point(b);
+                    h.write_rel_point(a, origin);
+                    h.write_rel_point(b, origin);
                 }
             }
         }
@@ -329,12 +340,12 @@ fn hash_graphic(g: &ticad_model::Graphic, h: &mut Fnv64) {
             h.write_u8(2);
             h.write_u64(pts.len() as u64);
             for &p in pts {
-                h.write_point(p);
+                h.write_rel_point(p, origin);
             }
         }
         GraphicGeom::Text { item, .. } => {
             h.write_u8(3);
-            h.write_point(item.at);
+            h.write_rel_point(item.at, origin);
             h.write_f64(item.angle);
             h.write_u8(item.layer.0);
         }
@@ -393,9 +404,9 @@ impl Fnv64 {
         self.write_bytes(s.as_bytes());
     }
 
-    fn write_point(&mut self, p: Point) {
-        self.write_i64(p.x);
-        self.write_i64(p.y);
+    fn write_rel_point(&mut self, p: Point, origin: Point) {
+        self.write_i64(p.x.wrapping_sub(origin.x));
+        self.write_i64(p.y.wrapping_sub(origin.y));
     }
 
     fn write_opt_i64(&mut self, v: Option<i64>) {

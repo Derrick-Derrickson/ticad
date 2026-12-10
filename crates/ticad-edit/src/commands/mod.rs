@@ -80,6 +80,7 @@ pub mod via_array;
 pub mod via_structure;
 pub mod view;
 pub mod waiver;
+pub mod waiver_review;
 pub mod zone;
 pub mod zone_cutout;
 pub mod zone_edit;
@@ -177,6 +178,7 @@ pub(crate) fn build_registry_with_macro(
     fab_preset::register(&mut reg).expect("fab preset command family");
     check_config::register(&mut reg).expect("check config command family");
     waiver::register(&mut reg).expect("waiver command family");
+    waiver_review::register(&mut reg).expect("waiver_review command family");
     markers::register(&mut reg).expect("markers command family");
     findings::register(&mut reg).expect("findings command family");
     route::register(&mut reg).expect("route command family");
