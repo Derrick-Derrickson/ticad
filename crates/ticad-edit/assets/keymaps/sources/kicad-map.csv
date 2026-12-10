@@ -1,0 +1,183 @@
+tool_version,kicad_context,platform,kicad_command,key,meaning,ticad_context,ticad_command,status,reason
+KiCad 10.0.8,drawing,all,pcbnew.InteractiveDrawing.line,Ctrl+Shift+L,Draw graphic lines,canvas,draw.line,mapped,
+KiCad 10.0.8,drawing,all,pcbnew.InteractiveDrawing.graphicPolygon,Ctrl+Shift+P,Draw graphic polygons,canvas,draw.polygon,mapped,
+KiCad 10.0.8,drawing,all,pcbnew.InteractiveDrawing.circle,Ctrl+Shift+C,Draw graphic circles,canvas,draw.circle,mapped,
+KiCad 10.0.8,drawing,all,pcbnew.InteractiveDrawing.arc,Ctrl+Shift+A,Draw graphic arcs,canvas,draw.arc,mapped,
+KiCad 10.0.8,drawing,all,pcbnew.InteractiveDrawing.bezier,Ctrl+Shift+B,Draw graphic Bezier curves,canvas,draw.bezier,mapped,
+KiCad 10.0.8,drawing,all,pcbnew.InteractiveDrawing.text,Ctrl+Shift+T,Place graphic text,canvas,text.add,mapped,
+KiCad 10.0.8,length_tuning,all,pcbnew.lengthTuner.SpacingIncrease,1,Increase length-tuning meander spacing,-,no equivalent,no_equivalent,ticad has no interactive length-tuning meander spacing command
+KiCad 10.0.8,length_tuning,all,pcbnew.lengthTuner.SpacingDecrease,2,Decrease length-tuning meander spacing,-,no equivalent,no_equivalent,ticad has no interactive length-tuning meander spacing command
+KiCad 10.0.8,length_tuning,all,pcbnew.lengthTuner.AmplIncrease,3,Increase length-tuning meander amplitude,-,no equivalent,no_equivalent,ticad has no interactive length-tuning meander amplitude command
+KiCad 10.0.8,length_tuning,all,pcbnew.lengthTuner.AmplDecrease,4,Decrease length-tuning meander amplitude,-,no equivalent,no_equivalent,ticad has no interactive length-tuning meander amplitude command
+KiCad 10.0.8,drawing,all,pcbnew.InteractiveDrawing.orthogonalDimension,Ctrl+Shift+H,Draw orthogonal dimensions,canvas,dimension.add,mapped,
+KiCad 10.0.8,drawing,macos,pcbnew.InteractiveDrawing.zone,Alt+Z,Draw filled copper zones,-,no equivalent,no_equivalent,macOS-only variant; non-macos Ctrl+Shift+Z is used
+KiCad 10.0.8,drawing,non-macos,pcbnew.InteractiveDrawing.zone,Ctrl+Shift+Z,Draw filled copper zones,canvas,zone.add,mapped,
+KiCad 10.0.8,drawing,all,pcbnew.InteractiveDrawing.via,Ctrl+Shift+X,Place free-standing vias,canvas,via.place,mapped,
+KiCad 10.0.8,drawing,all,pcbnew.InteractiveDrawing.ruleArea,Ctrl+Shift+K,Draw rule areas and keepouts,canvas,zone.keepout,mapped,
+KiCad 10.0.8,drawing,all,pcbnew.InteractiveDrawing.zoneCutout,Shift+C,Add a cutout to a zone or rule area,canvas,zone.cutout,mapped,
+KiCad 10.0.8,drawing,all,pcbnew.InteractiveDrawing.similarZone,Ctrl+Shift+.,Draw a zone copying an existing zone's settings,-,no equivalent,no_equivalent,ticad has no draw-similar-zone command
+KiCad 10.0.8,drawing,all,pcbnew.InteractiveDrawing.placeImportedGraphics,Ctrl+Shift+F,Import 2D vector graphics,-,no equivalent,no_equivalent,ticad has no interactive 2D vector graphics import tool
+KiCad 10.0.8,drawing,all,pcbnew.InteractiveDrawing.incWidth,Ctrl++,Increase graphic line width,-,no equivalent,no_equivalent,ticad has no interactive graphic line width increment command
+KiCad 10.0.8,drawing,all,pcbnew.InteractiveDrawing.decWidth,Ctrl+-,Decrease graphic line width,-,no equivalent,no_equivalent,ticad has no interactive graphic line width decrement command
+KiCad 10.0.8,drawing,all,pcbnew.InteractiveDrawing.arcPosture,/,Flip graphic arc orientation,-,no equivalent,no_equivalent,ticad has no graphic arc posture flip command
+KiCad 10.0.8,general,all,common.Control.magneticSnapToggle,Shift+S,Toggle snapping between active and all visible layers,-,no equivalent,no_equivalent,ticad has no magnetic snap layer toggle command
+KiCad 10.0.8,drawing,all,pcbnew.InteractiveDrawing.deleteLastPoint,Backspace,Remove the last point of the item being drawn,canvas,tool.back,mapped,
+KiCad 10.0.8,drawing,all,pcbnew.InteractiveDrawing.placeDesignBlock,Shift+B,Place a design block on the board,-,no equivalent,no_equivalent,ticad has no design block placement command
+KiCad 10.0.8,placement,all,pcbnew.EditorControl.EditFpInFpEditor,Ctrl+E,Open selected footprint in footprint editor,-,no equivalent,no_equivalent,ticad has no footprint editor window command
+KiCad 10.0.8,placement,all,pcbnew.EditorControl.EditLibFpInFpEditor,Ctrl+Shift+E,Edit selected footprint in library,-,no equivalent,no_equivalent,ticad has no library footprint editor command
+KiCad 10.0.8,placement,all,pcbnew.InteractiveEdit.FindMove,T,Find footprint by reference and move it,-,no equivalent,no_equivalent,ticad has no find-by-reference-and-move command
+KiCad 10.0.8,placement,all,pcbnew.InteractiveMove.move,M,Move selected items,canvas,edit.move,mapped,
+KiCad 10.0.8,placement,all,pcbnew.InteractiveMove.moveIndividually,Ctrl+M,Move selected items one by one,-,no equivalent,no_equivalent,ticad has no separate move-individually command
+KiCad 10.0.8,placement,all,pcbnew.InteractiveEdit.duplicateIncrementPads,Ctrl+Shift+D,Duplicate selected items with incremented pad numbers,-,no equivalent,no_equivalent,ticad has no duplicate-with-incremented-pads command
+KiCad 10.0.8,placement,all,pcbnew.InteractiveEdit.moveExact,Shift+M,Move selected items by exact coordinates,-,no equivalent,no_equivalent,ticad has no separate move-exact dialog command
+KiCad 10.0.8,placement,all,pcbnew.InteractiveEdit.rotateCw,Shift+R,Rotate selected items clockwise,canvas,edit.rotate cw,mapped,
+KiCad 10.0.8,placement,all,pcbnew.InteractiveEdit.rotateCcw,R,Rotate selected items counterclockwise,canvas,edit.rotate,mapped,
+KiCad 10.0.8,placement,all,pcbnew.InteractiveEdit.flip,F,Flip selected items to opposite board side,canvas,edit.flip,mapped,
+KiCad 10.0.8,placement,all,pcbnew.InteractiveEdit.swap,Alt+S,Swap positions of selected items,canvas,component.swap,mapped,
+KiCad 10.0.8,placement,all,pcbnew.InteractiveEdit.packAndMoveFootprints,P,Pack selected footprints by size and move them,-,no equivalent,no_equivalent,ticad has no pack-and-move footprints command
+KiCad 10.0.8,placement,all,pcbnew.InteractiveEdit.skip,Tab,Advance to the next item,-,no equivalent,no_equivalent,ticad has no interactive skip-to-next-item command
+KiCad 10.0.8,routing,all,pcbnew.Control.changeTrackLayerNext,Ctrl++,Switch track to next enabled copper layer,-,no equivalent,no_equivalent,ticad has no routing-only track layer step command distinct from layer.next
+KiCad 10.0.8,routing,all,pcbnew.Control.changeTrackLayerPrev,Ctrl+-,Switch track to previous enabled copper layer,-,no equivalent,no_equivalent,ticad has no routing-only track layer step command distinct from layer.prev
+KiCad 10.0.8,placement,all,pcbnew.InteractiveEdit.deleteFull,Shift+Delete,Delete selected items and connected copper tracks,-,no equivalent,no_equivalent,ticad has no delete-with-connected-tracks command
+KiCad 10.0.8,placement,all,pcbnew.InteractiveEdit.properties,E,Open properties dialog for selected items,-,no equivalent,no_equivalent,ticad has no open-properties-dialog command
+KiCad 10.0.8,general,all,pcbnew.Array.createArray,Ctrl+T,Create a rectangular or circular array of items,canvas,array.rect,mapped,
+KiCad 10.0.8,routing,all,pcbnew.EditorControl.trackWidthInc,W,Select next predefined track width,canvas,route.width next,mapped,
+KiCad 10.0.8,routing,all,pcbnew.EditorControl.trackWidthDec,Shift+W,Select previous predefined track width,canvas,route.width previous,mapped,
+KiCad 10.0.8,routing,all,pcbnew.EditorControl.viaSizeInc,',Select next predefined via size,canvas,route.via_size next,mapped,
+KiCad 10.0.8,routing,all,pcbnew.EditorControl.viaSizeDec,\,Select previous predefined via size,canvas,route.via_size previous,mapped,
+KiCad 10.0.8,placement,all,pcbnew.EditorControl.placeFootprint,A,Place a footprint from libraries,-,no equivalent,no_equivalent,ticad has no interactive place-footprint-from-library command
+KiCad 10.0.8,general,all,pcbnew.EditorControl.toggleLock,L,Lock or unlock selected items,canvas,edit.lock,mapped,
+KiCad 10.0.8,routing,all,pcbnew.EditorControl.lineModeNext,Shift+Space,Cycle track angle-snapping mode,canvas,snap.angle_cycle,mapped,
+KiCad 10.0.8,general,all,pcbnew.EditorControl.highlightNet,`,Highlight the net under the cursor,-,no equivalent,no_equivalent,ticad has no cursor net-highlight command
+KiCad 10.0.8,general,all,pcbnew.EditorControl.clearHighlight,~,Clear net highlighting,-,no equivalent,no_equivalent,ticad has no clear-net-highlight command
+KiCad 10.0.8,general,all,pcbnew.EditorControl.toggleNetHighlight,Alt+`,Toggle net highlighting,-,no equivalent,no_equivalent,ticad has no toggle-net-highlight command
+KiCad 10.0.8,general,all,pcbnew.Control.trackDisplayMode,K,Toggle track outline display mode,-,no equivalent,no_equivalent,ticad has no track-outline-only toggle command
+KiCad 10.0.8,general,all,pcbnew.Control.layerTop,PageUp,Switch to front copper layer,canvas,layer.set F.Cu,mapped,
+KiCad 10.0.8,general,all,pcbnew.Control.layerBottom,PageDown,Switch to back copper layer,canvas,layer.set B.Cu,mapped,
+KiCad 10.0.8,general,all,pcbnew.Control.layerNext,+,Switch to next layer,canvas,layer.next,mapped,
+KiCad 10.0.8,general,all,pcbnew.Control.layerPrev,-,Switch to previous layer,canvas,layer.prev,mapped,
+KiCad 10.0.8,general,all,pcbnew.Control.layerToggle,V,Toggle between active layer pair,-,no equivalent,no_equivalent,V in canvas is bound to route.via from routing context
+KiCad 10.0.8,general,all,pcbnew.Control.layerAlphaInc,},Increase active layer opacity,-,no equivalent,no_equivalent,ticad has no step-active-layer-opacity-up command
+KiCad 10.0.8,general,all,pcbnew.Control.layerAlphaDec,{,Decrease active layer opacity,-,no equivalent,no_equivalent,ticad has no step-active-layer-opacity-down command
+KiCad 10.0.8,general,all,pcbnew.Control.layerPairPresetCycle,Shift+V,Cycle preset layer pairs,-,no equivalent,no_equivalent,ticad has no cycle-preset-layer-pairs command
+KiCad 10.0.8,drawing,macos,pcbnew.PointEditor.addCorner,F1,Insert a corner point on a polygon or zone,-,no equivalent,no_equivalent,macOS-only variant; non-macos Insert is used
+KiCad 10.0.8,drawing,non-macos,pcbnew.PointEditor.addCorner,Insert,Insert a corner point on a polygon or zone,canvas,vertex.add,mapped,
+KiCad 10.0.8,placement,all,pcbnew.PositionRelative.positionRelative,Shift+P,Position selected items relative to a reference,-,no equivalent,no_equivalent,ticad has no position-relative-to-reference command
+KiCad 10.0.8,general,all,pcbnew.InteractiveSelection.SelectConnection,U,Select or expand copper connection,canvas,select.connected,mapped,
+KiCad 10.0.8,selection,all,pcbnew.InteractiveSelection.unrouteSegment,Backspace,Remove track segment up to nearest junction,-,no equivalent,no_equivalent,ticad has no unroute-segment command; Backspace is tool.back
+KiCad 10.0.8,general,all,pcbnew.InteractiveSelection.SelectUnconnected,O,Select unconnected footprints on selected nets,canvas,select.unconnected,mapped,
+KiCad 10.0.8,general,all,pcbnew.InteractiveSelection.GrabUnconnected,Shift+O,Select and move nearest unconnected footprint,-,no equivalent,no_equivalent,ticad has no select-and-move-nearest-unconnected command
+KiCad 10.0.8,general,all,pcbnew.ZoneFiller.zoneFillAll,B,Fill all copper zones,canvas,zone.fill_all,mapped,
+KiCad 10.0.8,general,all,pcbnew.ZoneFiller.zoneUnfillAll,Ctrl+B,Remove copper fill from all zones,canvas,zone.unfill_all,mapped,
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.SingleTrack,X,Route a single track,canvas,route.begin,mapped,
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.DiffPair,6,Route a differential pair,-,no equivalent,no_equivalent,ticad has no interactive differential-pair router command
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.SettingsDialog,Ctrl+<,Open interactive router settings,canvas,route.options,mapped,
+KiCad 10.0.8,length_tuning,all,pcbnew.LengthTuner.TuneSingleTrack,7,Tune length of a single track,-,no equivalent,no_equivalent,ticad has no interactive single-track length tuning command
+KiCad 10.0.8,length_tuning,all,pcbnew.LengthTuner.TuneDiffPair,8,Tune length of a differential pair,-,no equivalent,no_equivalent,ticad has no interactive diff-pair length tuning command
+KiCad 10.0.8,length_tuning,all,pcbnew.LengthTuner.TuneDiffPairSkew,9,Tune skew of a differential pair,-,no equivalent,no_equivalent,ticad has no interactive diff-pair skew tuning command
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.UndoLastSegment,Backspace,Step back one segment while routing,-,no equivalent,no_equivalent,Backspace in canvas is bound to tool.back from drawing context
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.ContinueFromEnd,Ctrl+E,Commit route and continue from nearest ratsnest end,-,no equivalent,no_equivalent,ticad has no continue-route-from-nearest-ratsnest-end command
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.AttemptFinish,F,Auto-complete current route to nearest ratsnest end,-,no equivalent,no_equivalent,ticad has no auto-complete-route command; F in canvas is edit.flip
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.RouteSelected,Shift+X,Route selected items from ratsnest anchor,-,no equivalent,no_equivalent,ticad has no route-selected-from-ratsnest command
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.RouteSelectedFromEnd,Shift+E,Route selected items from opposite ratsnest end,-,no equivalent,no_equivalent,ticad has no route-selected-from-opposite-end command
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.Autoroute,Shift+F,Auto-route all selected pads,canvas,route.auto,mapped,
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.Drag45Degree,D,Drag track segment keeping 45-degree angles,canvas,route.drag,mapped,
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.DragFreeAngle,G,Drag track joint at any angle,canvas,route.drag,mapped,
+KiCad 10.0.8,length_tuning,all,pcbnew.LengthTuner.Settings,Ctrl+L,Open length-tuning pattern settings,-,no equivalent,no_equivalent,ticad has no length-tuning pattern settings dialog
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.PlaceVia,V,Place a through via at current track end,canvas,route.via,mapped,
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.PlaceBlindVia,Alt+Shift+V,Place a blind or buried via at current track end,-,no equivalent,no_equivalent,ticad has no dedicated blind-via-at-head command
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.PlaceMicroVia,Ctrl+V,Place a microvia at current track end,-,no equivalent,no_equivalent,Ctrl+V in canvas is bound to edit.paste from general context
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.SelLayerAndPlaceVia,<,Choose target layer and place a through via,-,no equivalent,no_equivalent,ticad has no choose-layer-and-place-via prompt command
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.SelLayerAndPlaceBlindVia,Alt+<,Choose target layer and place a blind or buried via,-,no equivalent,no_equivalent,ticad has no choose-layer-and-place-blind-via prompt command
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.CustomTrackViaSize,Q,Set custom track width and via size,-,no equivalent,no_equivalent,ticad has no interactive custom track/via size dialog command
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.SwitchPosture,/,Flip posture of currently routed track,canvas,route.toggle_posture,mapped,
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.SwitchRoundingToNext,Ctrl+/,Cycle track corner rounding mode,-,no equivalent,no_equivalent,ticad has no cycle-track-corner-rounding command
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.SwitchRounding45,Ctrl+W,Use sharp 45-degree track corners,-,no equivalent,no_equivalent,ticad has no sharp-45-corner preset command
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.SwitchRounding90,Ctrl+Alt+W,Use sharp 90-degree track corners,-,no equivalent,no_equivalent,ticad has no sharp-90-corner preset command
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.SwitchRoundingArc45,Ctrl+Shift+W,Use 45-degree arc track corners,-,no equivalent,no_equivalent,ticad has no 45-arc-corner preset command
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.SwitchRoundingArc90,Alt+W,Use 90-degree arc track corners,-,no equivalent,no_equivalent,ticad has no 90-arc-corner preset command
+KiCad 10.0.8,3d,all,3DViewer.Control.pivotCenter,Space,Set 3D rotation pivot point,-,no equivalent,no_equivalent,3D viewer is a separate context with no equivalent commands in ticad
+KiCad 10.0.8,3d,all,3DViewer.Control.rotateZclockwise,Shift+R,Rotate 3D view clockwise around Z axis,-,no equivalent,no_equivalent,3D viewer is a separate context with no equivalent commands in ticad
+KiCad 10.0.8,3d,all,3DViewer.Control.rotateZcounterclockwise,R,Rotate 3D view counterclockwise around Z axis,-,no equivalent,no_equivalent,3D viewer is a separate context with no equivalent commands in ticad
+KiCad 10.0.8,3d,all,3DViewer.Control.moveLeft,Left,Pan 3D board view left,-,no equivalent,no_equivalent,3D viewer is a separate context with no equivalent commands in ticad
+KiCad 10.0.8,3d,all,3DViewer.Control.moveRight,Right,Pan 3D board view right,-,no equivalent,no_equivalent,3D viewer is a separate context with no equivalent commands in ticad
+KiCad 10.0.8,3d,all,3DViewer.Control.moveUp,Up,Pan 3D board view up,-,no equivalent,no_equivalent,3D viewer is a separate context with no equivalent commands in ticad
+KiCad 10.0.8,3d,all,3DViewer.Control.moveDown,Down,Pan 3D board view down,-,no equivalent,no_equivalent,3D viewer is a separate context with no equivalent commands in ticad
+KiCad 10.0.8,3d,all,3DViewer.Control.homeView,Home,Reset 3D view to home position and zoom,-,no equivalent,no_equivalent,3D viewer is a separate context with no equivalent commands in ticad
+KiCad 10.0.8,3d,all,3DViewer.Control.flipView,F,Flip 3D board view to opposite side,-,no equivalent,no_equivalent,3D viewer is a separate context with no equivalent commands in ticad
+KiCad 10.0.8,3d,all,3DViewer.Control.viewFront,Y,Show front 3D view,-,no equivalent,no_equivalent,3D viewer is a separate context with no equivalent commands in ticad
+KiCad 10.0.8,3d,all,3DViewer.Control.viewBack,Shift+Y,Show back 3D view,-,no equivalent,no_equivalent,3D viewer is a separate context with no equivalent commands in ticad
+KiCad 10.0.8,3d,all,3DViewer.Control.viewLeft,Shift+X,Show left 3D view,-,no equivalent,no_equivalent,3D viewer is a separate context with no equivalent commands in ticad
+KiCad 10.0.8,3d,all,3DViewer.Control.viewRight,X,Show right 3D view,-,no equivalent,no_equivalent,3D viewer is a separate context with no equivalent commands in ticad
+KiCad 10.0.8,3d,all,3DViewer.Control.viewTop,Z,Show top 3D view,-,no equivalent,no_equivalent,3D viewer is a separate context with no equivalent commands in ticad
+KiCad 10.0.8,3d,all,3DViewer.Control.viewBottom,Shift+Z,Show bottom 3D view,-,no equivalent,no_equivalent,3D viewer is a separate context with no equivalent commands in ticad
+KiCad 10.0.8,3d,all,3DViewer.Control.attributesTHT,T,Toggle visibility of through-hole 3D models,-,no equivalent,no_equivalent,3D viewer is a separate context with no equivalent commands in ticad
+KiCad 10.0.8,3d,all,3DViewer.Control.attributesSMD,S,Toggle visibility of SMD 3D models,-,no equivalent,no_equivalent,3D viewer is a separate context with no equivalent commands in ticad
+KiCad 10.0.8,3d,all,3DViewer.Control.attributesOther,V,Toggle visibility of unspecified 3D models,-,no equivalent,no_equivalent,3D viewer is a separate context with no equivalent commands in ticad
+KiCad 10.0.8,3d,all,3DViewer.Control.attribute_not_in_posfile,P,Toggle visibility of 3D models absent from POS file,-,no equivalent,no_equivalent,3D viewer is a separate context with no equivalent commands in ticad
+KiCad 10.0.8,3d,all,3DViewer.Control.attribute_dnp,D,Toggle visibility of DNP 3D models,-,no equivalent,no_equivalent,3D viewer is a separate context with no equivalent commands in ticad
+KiCad 10.0.8,general,all,common.Control.new,Ctrl+N,Create a new document,canvas,board.new,mapped,
+KiCad 10.0.8,general,all,common.Control.open,Ctrl+O,Open an existing document,canvas,board.open,mapped,
+KiCad 10.0.8,general,all,common.Control.save,Ctrl+S,Save the active document,canvas,board.save,mapped,
+KiCad 10.0.8,general,all,common.Control.saveAs,Ctrl+Shift+S,Save the active document to a new path,-,no equivalent,no_equivalent,ticad has no save-as command distinct from board.save
+KiCad 10.0.8,general,all,common.Control.print,Ctrl+P,Print the active document,-,no equivalent,no_equivalent,ticad has no print command
+KiCad 10.0.8,drawing,all,common.Interactive.finish,End,Finish the active drawing or routing tool,canvas,route.finish,mapped,
+KiCad 10.0.8,general,all,common.Interactive.undo,Ctrl+Z,Undo the last action,canvas,edit.undo,mapped,
+KiCad 10.0.8,general,macos,common.Interactive.redo,Ctrl+Shift+Z,Redo the last undone action,-,no equivalent,no_equivalent,macOS-only variant; non-macos Ctrl+Y is used
+KiCad 10.0.8,general,non-macos,common.Interactive.redo,Ctrl+Y,Redo the last undone action,canvas,edit.redo,mapped,
+KiCad 10.0.8,general,all,common.Interactive.cut,Ctrl+X,Cut selected items to clipboard,-,no equivalent,no_equivalent,ticad has no cut-to-clipboard command
+KiCad 10.0.8,general,all,common.Interactive.copy,Ctrl+C,Copy selected items to clipboard,canvas,edit.copy,mapped,
+KiCad 10.0.8,selection,all,common.Interactive.copyAsText,Ctrl+Shift+C,Copy selected items as text to clipboard,-,no equivalent,no_equivalent,Ctrl+Shift+C in canvas is bound to draw.circle from drawing context
+KiCad 10.0.8,general,all,common.Interactive.paste,Ctrl+V,Paste items from clipboard,canvas,edit.paste,mapped,
+KiCad 10.0.8,general,all,common.Interactive.selectAll,Ctrl+A,Select all items on screen,canvas,select.all,mapped,
+KiCad 10.0.8,selection,all,common.Interactive.unselectAll,Ctrl+Shift+A,Deselect all items on screen,-,no equivalent,no_equivalent,Ctrl+Shift+A in canvas is bound to draw.arc from drawing context
+KiCad 10.0.8,general,all,common.Interactive.pasteSpecial,Ctrl+Shift+V,Paste items from clipboard with options,-,no equivalent,no_equivalent,ticad has no paste-special command
+KiCad 10.0.8,general,all,common.Interactive.duplicate,Ctrl+D,Duplicate selected items,canvas,edit.duplicate,mapped,
+KiCad 10.0.8,general,macos,common.Interactive.delete,Backspace,Delete selected items,-,no equivalent,no_equivalent,macOS-only variant; non-macos Delete is used
+KiCad 10.0.8,general,non-macos,common.Interactive.delete,Delete,Delete selected items,canvas,edit.delete_at,mapped,
+KiCad 10.0.8,table,all,pcbnew.TableEditor.editTable,Ctrl+E,Edit selected table,-,no equivalent,no_equivalent,ticad has no interactive table editor command
+KiCad 10.0.8,general,all,common.Interactive.cycleArcEditMode,Ctrl+Space,Cycle arc editing mode,-,no equivalent,no_equivalent,ticad has no cycle-arc-edit-mode command
+KiCad 10.0.8,general,all,common.Interactive.search,Ctrl+G,Toggle the search panel,-,no equivalent,no_equivalent,ticad has no toggle-search-panel command
+KiCad 10.0.8,general,all,common.Interactive.find,Ctrl+F,Open find dialog,canvas,find.text,mapped,
+KiCad 10.0.8,general,all,common.Interactive.findNext,F3,Jump to next search match,canvas,find.next,mapped,
+KiCad 10.0.8,general,all,common.Interactive.findPrevious,Shift+F3,Jump to previous search match,canvas,find.previous,mapped,
+KiCad 10.0.8,general,macos,common.Control.zoomRedraw,Ctrl+R,Redraw and refresh the canvas,-,no equivalent,no_equivalent,macOS-only variant; non-macos F5 is used
+KiCad 10.0.8,general,non-macos,common.Control.zoomRedraw,F5,Redraw and refresh the canvas,canvas,view.render,mapped,
+KiCad 10.0.8,general,macos,common.Control.zoomFitScreen,Ctrl+0,Zoom to fit the worksheet or edited board,-,no equivalent,no_equivalent,macOS-only variant; non-macos Home is used
+KiCad 10.0.8,general,non-macos,common.Control.zoomFitScreen,Home,Zoom to fit the worksheet or edited board,canvas,view.zoom_fit_board,mapped,
+KiCad 10.0.8,general,all,common.Control.zoomFitObjects,Ctrl+Home,Zoom to fit all objects on screen,canvas,view.zoom_fit_all,mapped,
+KiCad 10.0.8,general,macos,common.Control.zoomIn,Ctrl++,Zoom in at cursor,-,no equivalent,no_equivalent,macOS-only variant; non-macos F1 is used
+KiCad 10.0.8,general,non-macos,common.Control.zoomIn,F1,Zoom in at cursor,canvas,view.zoom_in,mapped,
+KiCad 10.0.8,general,macos,common.Control.zoomOut,Ctrl+-,Zoom out at cursor,-,no equivalent,no_equivalent,macOS-only variant; non-macos F2 is used
+KiCad 10.0.8,general,non-macos,common.Control.zoomOut,F2,Zoom out at cursor,canvas,view.zoom_out,mapped,
+KiCad 10.0.8,general,all,common.Control.zoomCenter,F4,Center view on cursor,-,no equivalent,no_equivalent,ticad has no center-view-on-cursor command
+KiCad 10.0.8,general,all,common.Control.zoomTool,Ctrl+F5,Zoom to dragged selection area,canvas,view.zoom_rect,mapped,
+KiCad 10.0.8,general,all,common.Control.cursorUp,Up,Move cursor up one grid step,-,no equivalent,no_equivalent,ticad has no keyboard cursor-stepping command
+KiCad 10.0.8,general,all,common.Control.cursorDown,Down,Move cursor down one grid step,-,no equivalent,no_equivalent,ticad has no keyboard cursor-stepping command
+KiCad 10.0.8,general,all,common.Control.cursorLeft,Left,Move cursor left one grid step,-,no equivalent,no_equivalent,ticad has no keyboard cursor-stepping command
+KiCad 10.0.8,general,all,common.Control.cursorRight,Right,Move cursor right one grid step,-,no equivalent,no_equivalent,ticad has no keyboard cursor-stepping command
+KiCad 10.0.8,general,all,common.Control.cursorUpFast,Ctrl+Up,Move cursor up fast,-,no equivalent,no_equivalent,ticad has no keyboard cursor-stepping command
+KiCad 10.0.8,general,all,common.Control.cursorDownFast,Ctrl+Down,Move cursor down fast,-,no equivalent,no_equivalent,ticad has no keyboard cursor-stepping command
+KiCad 10.0.8,general,all,common.Control.cursorLeftFast,Ctrl+Left,Move cursor left fast,-,no equivalent,no_equivalent,ticad has no keyboard cursor-stepping command
+KiCad 10.0.8,general,all,common.Control.cursorRightFast,Ctrl+Right,Move cursor right fast,-,no equivalent,no_equivalent,ticad has no keyboard cursor-stepping command
+KiCad 10.0.8,general,all,common.Control.cursorClick,Enter,Synthesize left mouse click at cursor,-,no equivalent,no_equivalent,ticad has no synthetic mouse-click command
+KiCad 10.0.8,general,all,common.Control.cursorDblClick,End,Synthesize left mouse double-click at cursor,-,no equivalent,no_equivalent,ticad has no synthetic mouse-double-click command
+KiCad 10.0.8,general,all,common.Control.panUp,Shift+Up,Pan canvas up,canvas,view.pan_up,mapped,
+KiCad 10.0.8,general,all,common.Control.panDown,Shift+Down,Pan canvas down,canvas,view.pan_down,mapped,
+KiCad 10.0.8,general,all,common.Control.panLeft,Shift+Left,Pan canvas left,canvas,view.pan_left,mapped,
+KiCad 10.0.8,general,all,common.Control.panRight,Shift+Right,Pan canvas right,canvas,view.pan_right,mapped,
+KiCad 10.0.8,general,all,common.Control.gridFast1,Alt+1,Switch to fast grid 1,canvas,grid.fast1,mapped,
+KiCad 10.0.8,general,all,common.Control.gridFast2,Alt+2,Switch to fast grid 2,canvas,grid.fast2,mapped,
+KiCad 10.0.8,general,all,common.Control.gridFastCycle,Alt+4,Cycle fast grid presets,-,no equivalent,no_equivalent,ticad has no cycle-fast-grid command
+KiCad 10.0.8,general,all,common.Control.gridNext,N,Switch to next grid,canvas,grid.next,mapped,
+KiCad 10.0.8,general,all,common.Control.gridPrev,Shift+N,Switch to previous grid,canvas,grid.prev,mapped,
+KiCad 10.0.8,general,all,common.Control.toggleGridOverrides,Ctrl+Shift+G,Toggle item-specific grid overrides,canvas,grid.overrides,mapped,
+KiCad 10.0.8,general,all,common.Control.toggleUnits,Ctrl+U,Toggle between imperial and metric units,canvas,view.toggle_units,mapped,
+KiCad 10.0.8,general,all,common.Control.resetLocalCoords,Space,Reset relative coordinate origin at cursor,-,no equivalent,no_equivalent,"origin.relative_set requires explicit x,y coordinates"
+KiCad 10.0.8,general,all,common.Control.highContrastModeCycle,H,Cycle inactive layer contrast mode,-,no equivalent,no_equivalent,ticad has no cycle-inactive-layer-contrast command
+KiCad 10.0.8,general,all,common.Interactive.measureTool,Ctrl+Shift+M,Measure distance between points,canvas,inspect.distance,mapped,
+KiCad 10.0.8,general,all,common.Control.show3DViewer,Alt+3,Open the 3D viewer window,-,no equivalent,no_equivalent,ticad has no open-3D-viewer-window command
+KiCad 10.0.8,general,all,common.Control.showDatasheet,D,Open component datasheet in browser,-,no equivalent,no_equivalent,ticad has no open-datasheet-in-browser command
+KiCad 10.0.8,general,all,common.Control.updatePcbFromSchematic,F8,Update PCB from schematic,-,no equivalent,no_equivalent,ticad has no schematic-to-PCB update command
+KiCad 10.0.8,general,all,common.SuiteControl.openPreferences,Ctrl+Comma,Open KiCad preferences dialog,-,no equivalent,no_equivalent,ticad has no open-preferences-dialog command
+KiCad 10.0.8,general,all,common.SuiteControl.listHotKeys,Ctrl+F1,Show current hotkeys table,canvas,keys.list,mapped,

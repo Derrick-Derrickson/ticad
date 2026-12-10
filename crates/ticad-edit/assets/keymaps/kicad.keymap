@@ -1,0 +1,91 @@
+# KiCad 10.0.8 default shortcut preset (generated from sources/kicad-map.csv)
+# Tool defaults win over colliding KDE standard shortcuts (UIG-138).
+preset kicad
+
+# Mapped KiCad board-editor shortcuts
+bind canvas "Ctrl+Shift+L" draw.line
+bind canvas "Ctrl+Shift+P" draw.polygon
+bind canvas "Ctrl+Shift+C" draw.circle
+bind canvas "Ctrl+Shift+A" draw.arc
+bind canvas "Ctrl+Shift+B" draw.bezier
+bind canvas "Ctrl+Shift+T" text.add
+bind canvas "Ctrl+Shift+H" dimension.add
+bind canvas "Ctrl+Shift+Z" zone.add
+bind canvas "Ctrl+Shift+X" via.place
+bind canvas "Ctrl+Shift+K" zone.keepout
+bind canvas "Shift+C" zone.cutout
+bind canvas "Backspace" tool.back
+bind canvas "M" edit.move
+bind canvas "Shift+R" "edit.rotate cw"
+bind canvas "R" edit.rotate
+bind canvas "F" edit.flip
+bind canvas "Alt+S" component.swap
+bind canvas "Ctrl+T" array.rect
+bind canvas "W" "route.width next"
+bind canvas "Shift+W" "route.width previous"
+bind canvas "'" "route.via_size next"
+bind canvas "\\" "route.via_size previous"
+bind canvas "L" edit.lock
+bind canvas "Shift+Space" snap.angle_cycle
+bind canvas "PageUp" "layer.set F.Cu"
+bind canvas "PageDown" "layer.set B.Cu"
+bind canvas "+" layer.next
+bind canvas "-" layer.prev
+bind canvas "Insert" vertex.add
+bind canvas "U" select.connected
+bind canvas "O" select.unconnected
+bind canvas "B" zone.fill_all
+bind canvas "Ctrl+B" zone.unfill_all
+bind canvas "X" route.begin
+bind canvas "Ctrl+<" route.options
+bind canvas "Shift+F" route.auto
+bind canvas "D" route.drag
+bind canvas "G" route.drag
+bind canvas "V" route.via
+bind canvas "/" route.toggle_posture
+bind canvas "Ctrl+N" board.new
+bind canvas "Ctrl+O" board.open
+bind canvas "Ctrl+S" board.save
+bind canvas "End" route.finish
+bind canvas "Ctrl+Z" edit.undo
+bind canvas "Ctrl+Y" edit.redo
+bind canvas "Ctrl+C" edit.copy
+bind canvas "Ctrl+V" edit.paste
+bind canvas "Ctrl+A" select.all
+bind canvas "Ctrl+D" edit.duplicate
+bind canvas "Delete" edit.delete_at
+bind canvas "Ctrl+F" find.text
+bind canvas "F3" find.next
+bind canvas "Shift+F3" find.previous
+bind canvas "F5" view.render
+bind canvas "Home" view.zoom_fit_board
+bind canvas "Ctrl+Home" view.zoom_fit_all
+bind canvas "F1" view.zoom_in
+bind canvas "F2" view.zoom_out
+bind canvas "Ctrl+F5" view.zoom_rect
+bind canvas "Shift+Up" view.pan_up
+bind canvas "Shift+Down" view.pan_down
+bind canvas "Shift+Left" view.pan_left
+bind canvas "Shift+Right" view.pan_right
+bind canvas "Alt+1" grid.fast1
+bind canvas "Alt+2" grid.fast2
+bind canvas "N" grid.next
+bind canvas "Shift+N" grid.prev
+bind canvas "Ctrl+Shift+G" grid.overrides
+bind canvas "Ctrl+U" view.toggle_units
+bind canvas "Ctrl+Shift+M" inspect.distance
+bind canvas "Ctrl+F1" keys.list
+
+# Unmapped ticad preset bindings preserved without collision (UIG-136)
+bind canvas "Ctrl+0" "view.zoom 1:1"
+bind canvas "Alt+Left" view.back
+bind canvas "Alt+Right" view.forward
+bind canvas "Alt+L, 2" "layer.set In1.Cu"
+bind canvas "Alt+L, 3" "layer.set In2.Cu"
+bind canvas "Alt+L, 4" "layer.set In3.Cu"
+bind canvas "Alt+L, 5" "layer.set In4.Cu"
+bind canvas "Alt+L, 6" "layer.set In5.Cu"
+bind canvas "Alt+L, 7" "layer.set In6.Cu"
+bind canvas "Alt+L, 8" "layer.set In7.Cu"
+bind canvas "Alt+L, 9" "layer.set In8.Cu"
+bind canvas "." edit.repeat
