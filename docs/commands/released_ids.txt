@@ -380,3 +380,9 @@ snap_point.add
 snap_point.rename
 snap_point.move
 snap_point.delete
+cursor.left
+cursor.right
+cursor.up
+cursor.down
+cursor.click
+cursor.double_click
