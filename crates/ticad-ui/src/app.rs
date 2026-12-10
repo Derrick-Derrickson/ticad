@@ -6,9 +6,9 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ticad_core::{ChangeSet, Snapshot};
@@ -134,6 +134,12 @@ pub struct ShellState {
     pub selection_count: usize,
     tool_back_installed: bool,
     pending_tool_back: Arc<AtomicBool>,
+    cursor_click_installed: bool,
+    pending_cursor_clicks: Arc<Mutex<Vec<ticad_edit::kbd_cursor::CursorClickKind>>>,
+    cursor_move_installed: bool,
+    pending_cursor_moves:
+        Arc<Mutex<Vec<(ticad_model::units::Point, ticad_edit::tool::Modifiers)>>>,
+    pub(crate) kbd_cursor_active: bool,
     pub(crate) disk_diverged: bool,
     pending_save_params: Option<Params>,
     pub(crate) external_change_msg_id: Option<u64>,
@@ -393,6 +399,11 @@ impl ShellState {
             selection_count: 0,
             tool_back_installed: false,
             pending_tool_back: Arc::new(AtomicBool::new(false)),
+            cursor_click_installed: false,
+            pending_cursor_clicks: Arc::new(Mutex::new(Vec::new())),
+            cursor_move_installed: false,
+            pending_cursor_moves: Arc::new(Mutex::new(Vec::new())),
+            kbd_cursor_active: false,
             disk_diverged: false,
             pending_save_params: None,
             external_change_msg_id: None,
@@ -416,6 +427,8 @@ impl ShellState {
         if let Some(status) = recovery_status {
             crate::recovery::post_recovery_message(&mut state, &status);
         }
+        state.sync_cursor_click_handler();
+        state.sync_cursor_move_handler();
         state
     }
 
@@ -763,7 +776,7 @@ impl ShellState {
     }
 
     fn sync_view_from_handle(&mut self) -> bool {
-        let Some(vh) = &self.view_handle else {
+        let Some(vh) = self.view_handle.clone() else {
             return false;
         };
         let rev = vh.rev();
@@ -781,7 +794,7 @@ impl ShellState {
             self.status.grid_hidden = !grid;
             self.status.zoom_pct = Some(zoom_percent(&self.editor.view));
             if let Some(bc) = vh.take_board_cursor() {
-                self.status.cursor = Some(bc);
+                self.apply_board_cursor(bc);
             }
             if let Some(msg) = vh.take_status_message() {
                 self.status.set_transient(msg);
@@ -807,7 +820,7 @@ impl ShellState {
                 changed = true;
             }
             if let Some(bc) = vh.take_board_cursor() {
-                self.status.cursor = Some(bc);
+                self.apply_board_cursor(bc);
                 changed = true;
             }
             if let Some(msg) = vh.take_status_message() {
@@ -819,7 +832,7 @@ impl ShellState {
     }
 
     fn is_ui_thread_view_command(&self, id: &str) -> bool {
-        if !id.starts_with("view.") || id == "view.render" {
+        if (!id.starts_with("view.") && !id.starts_with("cursor.")) || id == "view.render" {
             return false;
         }
         self.handle
@@ -856,6 +869,141 @@ impl ShellState {
             reg.tool_back().clear_handler();
         }
         self.tool_back_installed = want;
+    }
+
+    /// Keep the registry's `CursorClickHandle` synchronized with whether a canvas/board is open.
+    pub fn sync_cursor_click_handler(&mut self) {
+        let want = self.snapshot.is_some();
+        if want == self.cursor_click_installed {
+            return;
+        }
+        let Some(dispatcher) = self.handle.dispatcher() else {
+            return;
+        };
+        let Some(reg) = dispatcher.as_any().downcast_ref::<Registry>() else {
+            return;
+        };
+        if want {
+            let pending = Arc::clone(&self.pending_cursor_clicks);
+            let wake = Arc::clone(&self.wake);
+            reg.cursor_click().set_handler(move |kind| {
+                pending.lock().unwrap().push(kind);
+                wake();
+                true
+            });
+        } else {
+            reg.cursor_click().clear_handler();
+        }
+        self.cursor_click_installed = want;
+    }
+
+    /// Keep the registry's `CursorMoveHandle` synchronized with whether a canvas/board is open.
+    pub fn sync_cursor_move_handler(&mut self) {
+        let want = self.snapshot.is_some();
+        if !want {
+            self.kbd_cursor_active = false;
+            if let Some(vh) = &self.view_handle {
+                vh.set_kbd_cursor(None);
+            }
+        }
+        if want == self.cursor_move_installed {
+            return;
+        }
+        let Some(dispatcher) = self.handle.dispatcher() else {
+            return;
+        };
+        let Some(reg) = dispatcher.as_any().downcast_ref::<Registry>() else {
+            return;
+        };
+        if want {
+            let pending = Arc::clone(&self.pending_cursor_moves);
+            let wake = Arc::clone(&self.wake);
+            reg.cursor_move().set_handler(move |pt, mods| {
+                pending.lock().unwrap().push((pt, mods));
+                wake();
+            });
+        } else {
+            reg.cursor_move().clear_handler();
+        }
+        self.cursor_move_installed = want;
+    }
+
+    fn apply_board_cursor(&mut self, point: ticad_model::units::Point) {
+        self.apply_cursor_with_modifiers(point, ticad_edit::tool::Modifiers::NONE);
+    }
+
+    fn apply_cursor_with_modifiers(
+        &mut self,
+        point: ticad_model::units::Point,
+        modifiers: ticad_edit::tool::Modifiers,
+    ) {
+        self.status.cursor = Some(point);
+        self.kbd_cursor_active = true;
+        let tool_commands = if let Some(snap) = self.snapshot.clone() {
+            let step = ticad_edit::kbd_cursor::apply_cursor_position(
+                &mut self.editor,
+                point,
+                modifiers,
+                &snap,
+            );
+            self.sync_tool_back_handler();
+            step.commands
+        } else {
+            self.editor.set_cursor(ticad_edit::state::CursorState {
+                raw: point,
+                snapped: point,
+                snap_kind: ticad_edit::snap::SnapKind::Grid,
+                snap_target: None,
+            });
+            Vec::new()
+        };
+        for cmd in tool_commands {
+            self.send_command(&cmd.id, cmd.params);
+        }
+    }
+
+    fn drain_pending_cursor_moves(&mut self) -> bool {
+        let moves = {
+            let mut guard = self.pending_cursor_moves.lock().unwrap();
+            if guard.is_empty() {
+                return false;
+            }
+            std::mem::take(&mut *guard)
+        };
+        for (point, modifiers) in moves {
+            self.apply_cursor_with_modifiers(point, modifiers);
+        }
+        true
+    }
+
+    fn drain_pending_cursor_clicks(&mut self) -> bool {
+        let kinds = {
+            let mut guard = self.pending_cursor_clicks.lock().unwrap();
+            if guard.is_empty() {
+                return false;
+            }
+            std::mem::take(&mut *guard)
+        };
+        let Some(snap) = self.snapshot.clone() else {
+            return false;
+        };
+        let mut tool_commands = Vec::new();
+        for kind in kinds {
+            let steps = ticad_edit::kbd_cursor::click_at_cursor(
+                &mut self.editor,
+                kind,
+                ticad_edit::tool::Modifiers::NONE,
+                &snap,
+            );
+            for step in steps {
+                tool_commands.extend(step.commands);
+            }
+        }
+        self.sync_tool_back_handler();
+        for cmd in tool_commands {
+            self.send_command(&cmd.id, cmd.params);
+        }
+        true
     }
 
     fn board_file_name(&self) -> String {
@@ -1014,6 +1162,8 @@ impl ShellState {
             }
             self.sync_view_from_handle();
             self.sync_units_from_handle();
+            let _ = self.drain_pending_cursor_moves();
+            let _ = self.drain_pending_cursor_clicks();
             return;
         }
         self.progress.note_pending_command(id);
@@ -1199,10 +1349,18 @@ impl ShellState {
             let _ = self.editor.step_back();
             changed = true;
         }
+        if self.drain_pending_cursor_moves() {
+            changed = true;
+        }
+        if self.drain_pending_cursor_clicks() {
+            changed = true;
+        }
         if self.editor.poll() {
             changed = true;
         }
         self.sync_tool_back_handler();
+        self.sync_cursor_click_handler();
+        self.sync_cursor_move_handler();
 
         let rule_mode = self.editor.rule_mode();
         if self.status.rule_mode != rule_mode {
@@ -1259,6 +1417,22 @@ impl ShellState {
         let uploaded = Arc::new(gpu.upload(&built));
         self.scene_cache = Some((snap.rev, snap.board.clone(), uploaded.clone()));
         Some(uploaded)
+    }
+}
+
+impl Drop for ShellState {
+    fn drop(&mut self) {
+        if (self.cursor_click_installed || self.cursor_move_installed)
+            && let Some(dispatcher) = self.handle.dispatcher()
+            && let Some(reg) = dispatcher.as_any().downcast_ref::<Registry>()
+        {
+            if self.cursor_click_installed {
+                reg.cursor_click().clear_handler();
+            }
+            if self.cursor_move_installed {
+                reg.cursor_move().clear_handler();
+            }
+        }
     }
 }
 
