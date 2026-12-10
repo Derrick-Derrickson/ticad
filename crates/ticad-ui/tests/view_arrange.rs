@@ -3,6 +3,7 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use ticad_edit::keymap::{Context, KeySequence};
 use ticad_engine::command::Params;
 use ticad_ui::app::HeadlessShell;
 use ticad_ui::view_arrange::ViewArrangement;
@@ -242,9 +243,38 @@ fn req_ui_193_views_as_tabs_tiles_and_windows() {
         .expect("detached board view must request a non-root egui viewport");
     assert_eq!(vo.builder.position, Some(egui::pos2(2100.0, 120.0)));
 
-    // Focus board C in the main window first, then click inside board B's detached viewport
-    // to verify per-window canvas focus switches active_id to B without drawing B in main window.
+    // Focus board C in the main window and click its canvas through step_inputs so it holds
+    // root-viewport egui focus, then click inside board B's detached viewport and verify
+    // active_id switches to B and stays on B across subsequent frames.
     shell.shell.focus_document(id_c);
+    pump_frames(&mut shell, &mut t_ms, 1);
+    assert_eq!(shell.shell.documents.active_id(), Some(id_c));
+
+    let c_rect = shell
+        .shell
+        .regions
+        .canvas
+        .expect("board C must have a main-window canvas rect");
+    let c_click = c_rect.center();
+    t_ms += 16;
+    let _ = shell.step_inputs(
+        vec![
+            egui::Event::PointerMoved(c_click),
+            egui::Event::PointerButton {
+                pos: c_click,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerButton {
+                pos: c_click,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+        Duration::from_millis(t_ms),
+    );
     pump_frames(&mut shell, &mut t_ms, 1);
     assert_eq!(shell.shell.documents.active_id(), Some(id_c));
 
@@ -270,7 +300,12 @@ fn req_ui_193_views_as_tabs_tiles_and_windows() {
     pump_until(&mut shell, &mut t_ms, |s| {
         s.shell.documents.active_id() == Some(id_b)
     });
-    pump_frames(&mut shell, &mut t_ms, 1);
+    pump_frames(&mut shell, &mut t_ms, 5);
+    assert_eq!(
+        shell.shell.documents.active_id(),
+        Some(id_b),
+        "active_id must stay on detached board B across subsequent frames even after clicking C's main canvas"
+    );
     assert_eq!(
         shell.shell.view_arranger.tile_rect(id_b),
         None,
@@ -281,7 +316,37 @@ fn req_ui_193_views_as_tabs_tiles_and_windows() {
         "main window should display the most recent attached board (C) instead of detached B"
     );
 
-    // Send a key event through the detached viewport's own input path.
+    // Send key events through the detached viewport's own input path: bind G, U on board B's
+    // keymap, send 'G' to enter a pending sequence, then send Escape to cancel it.
+    {
+        let km_handle = shell
+            .shell
+            .state
+            .keymap_handle()
+            .expect("board B keymap handle");
+        let mut km = km_handle.lock();
+        km.bind(
+            Context::Canvas,
+            KeySequence::parse("G, U").unwrap(),
+            "view.toggle_units",
+        )
+        .expect("bind G, U");
+    }
+    shell.queue_child_viewport_inputs(
+        vp_id,
+        vec![egui::Event::Key {
+            key: egui::Key::G,
+            physical_key: Some(egui::Key::G),
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    pump_frames(&mut shell, &mut t_ms, 1);
+    assert!(
+        shell.shell.state.status.pending_keys.is_some(),
+        "detached viewport key input must enter pending key sequence on board B"
+    );
     shell.queue_child_viewport_inputs(
         vp_id,
         vec![egui::Event::Key {
@@ -293,6 +358,10 @@ fn req_ui_193_views_as_tabs_tiles_and_windows() {
         }],
     );
     pump_frames(&mut shell, &mut t_ms, 1);
+    assert!(
+        shell.shell.state.status.pending_keys.is_none(),
+        "Escape in detached viewport must cancel pending key sequence"
+    );
 
     // Detached view keeps working: send a board edit to board B while detached and verify it runs
     // on board B's engine without affecting boards A or C.

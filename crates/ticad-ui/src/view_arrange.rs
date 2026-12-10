@@ -265,7 +265,10 @@ impl ViewArranger {
                 *active_canvas_rect = Some(c.rect);
                 *active_canvas_id = Some(c.response.id);
                 self.tile_rects.insert(doc_id, c.rect);
-                if c.response.clicked() || c.response.has_focus() {
+                if c.response.clicked()
+                    || (c.response.gained_focus()
+                        && ui.ctx().input(|i| i.viewport().focused != Some(false)))
+                {
                     out.focus_doc = Some(doc_id);
                     out.focus_canvas_id = Some(c.response.id);
                 }
@@ -385,7 +388,13 @@ impl ViewArranger {
                             return;
                         };
                         self.tile_rects.insert(doc_id, canvas_out.rect);
-                        if canvas_out.response.clicked() || canvas_out.response.has_focus() {
+                        if canvas_out.response.clicked() {
+                            canvas_out.response.request_focus();
+                        }
+                        if canvas_out.response.clicked()
+                            || (canvas_out.response.gained_focus()
+                                && ui.ctx().input(|i| i.viewport().focused != Some(false)))
+                        {
                             if !is_active {
                                 out.focus_doc = Some(doc_id);
                             }
@@ -582,6 +591,11 @@ impl ViewArranger {
             }
             if (viewport_focused || canvas_clicked) && !is_active {
                 out.focus_doc = Some(doc_id);
+                ctx.memory_mut(|m| {
+                    if let Some(fid) = m.focused() {
+                        m.surrender_focus(fid);
+                    }
+                });
             }
         }
 
