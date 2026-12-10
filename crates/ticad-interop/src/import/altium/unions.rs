@@ -196,7 +196,7 @@ impl AltiumTuning {
             gap: len("GAP")?,
             amplitude: len("AMPLITUDE")?,
             min_amplitude: len("MINAMPLITUDE").unwrap_or(0),
-            miter_ratio: get_prop(p, "MITTERRADIUSRATIO").and_then(|v| v.trim().parse::<f64>().ok())?,
+            miter_ratio: get_prop(p, "MITTERRADIUSRATIO").and_then(|v| v.trim().parse::<f64>().ok()).filter(|r| r.is_finite())?,
             mitered: match int("STYLE")? {
                 0 => Some(true),
                 _ => None,
@@ -395,6 +395,15 @@ mod tests {
         assert_eq!(get("single_sided"), Some("yes"));
         // A mode not seen in any file (such as a differential-pair tuning) is not decoded.
         assert_eq!(AltiumTuning::from_props(&tuning_record("1").properties), None);
+    }
+
+    #[test]
+    fn a_non_finite_corner_ratio_leaves_the_tuning_undecoded() {
+        for bad in ["NaN", "inf", "-inf"] {
+            let text = String::from_utf8(tuning_record("0").raw).unwrap().replace("MITTERRADIUSRATIO=0.250000", &format!("MITTERRADIUSRATIO={bad}"));
+            let properties = super::super::records::parse_property_list(text.trim_end_matches('\0'));
+            assert_eq!(AltiumTuning::from_props(&properties), None, "{bad}");
+        }
     }
 
     #[test]
