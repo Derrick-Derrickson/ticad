@@ -7,7 +7,8 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use egui::{Align, Layout, Pos2, Rect, RichText, Stroke, Vec2};
+use egui::{Align, Layout, Vec2};
+use ticad_edit::canvas_theme::CanvasTheme;
 use ticad_engine::command::{Params, Value};
 use ticad_engine::handle::BatchCommand;
 use ticad_model::numeric::{format_length, parse_length, LengthUnit};
@@ -381,51 +382,15 @@ impl BoardSetupPage for LayerStackPage {
         &["setup.set", "object.set"]
     }
 
-    fn draw_preview(&self, ui: &mut egui::Ui, board: &Board, tokens: &Tokens, _unit: LengthUnit) {
-        if board.stack.layers.is_empty() {
-            return;
-        }
-        let heading = crate::tr!(
-            "board-setup-stack-preview",
-            context: "Heading for stackup cross-section preview"
-        );
-        ui.label(
-            RichText::new(heading)
-                .font(tokens.text_small.clone())
-                .color(tokens.fg_inactive),
-        );
-        let width = ui.available_width().max(220.0);
-        let height = 56.0;
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
-        let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, tokens.radius, tokens.bg_view);
-        painter.rect_stroke(
-            rect,
-            tokens.radius,
-            Stroke::new(1.0, tokens.border_subtle),
-            egui::StrokeKind::Inside,
-        );
-
-        let inner = rect.shrink(6.0);
-        let count = board.stack.layers.len().max(1) as f32;
-        let row_h = (inner.height() / count).max(2.0);
-        for (i, layer) in board.stack.layers.iter().enumerate() {
-            let y0 = inner.top() + i as f32 * row_h;
-            let y1 = (y0 + row_h - 1.0).max(y0 + 1.0);
-            let fill = match layer.kind {
-                StackKind::Copper => tokens.accent,
-                StackKind::Dielectric => tokens.bg_window_alt,
-                StackKind::SolderMask => tokens.fg_positive,
-                StackKind::Silkscreen => tokens.fg_text,
-                _ => tokens.fg_inactive,
-            };
-            painter.rect_filled(
-                Rect::from_min_max(Pos2::new(inner.left(), y0), Pos2::new(inner.right(), y1)),
-                0.0,
-                fill,
-            );
-        }
-        ui.add_space(tokens.space_s);
+    fn draw_preview(
+        &self,
+        ui: &mut egui::Ui,
+        board: &Board,
+        tokens: &Tokens,
+        canvas_theme: &CanvasTheme,
+        unit: LengthUnit,
+    ) {
+        super::stack_preview::draw_stack_cross_section(ui, board, tokens, canvas_theme, unit);
     }
 
     fn draw_custom(
