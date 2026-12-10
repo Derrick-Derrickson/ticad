@@ -2265,6 +2265,12 @@ fn import_region(
         return;
     }
 
+    // A polygon cut-out (KIND=1) keeps polygon pours out and is not copper itself.
+    if region.kind == 1 && !region.is_keepout && !region.common.layer.eq_ignore_ascii_case("KEEPOUT") {
+        import_polygon_cutout(region, pts, layer_map, board, footprints, report, uuids, source);
+        return;
+    }
+
     let is_multilayer = region.common.layer.eq_ignore_ascii_case("MULTILAYER");
     let layer = if is_multilayer {
         Some(LayerId::F_CU)
@@ -2379,6 +2385,81 @@ fn import_region(
             net,
             uuid,
         });
+    }
+    report.imported_objects += 1;
+}
+
+/// Import an Altium polygon cut-out region as a rule area that keeps copper pours out, on its
+/// copper layer or (on the multi-layer) all copper layers; a component's goes to its footprint.
+/// Altium also allows them on non-copper layers, where ticad has no pours; those are dropped.
+#[allow(clippy::too_many_arguments)]
+fn import_polygon_cutout(
+    region: &AltiumRegion,
+    pts: Vec<Point>,
+    layer_map: &LayerMap,
+    board: &mut Board,
+    footprints: &mut [Footprint],
+    report: &mut ImportReport,
+    uuids: &mut UuidGen,
+    source: Option<&str>,
+) {
+    let layers = if region.common.layer.eq_ignore_ascii_case("MULTILAYER") {
+        all_copper_layers(board)
+    } else {
+        match resolve_layer(layer_map, &region.common.layer).filter(|l| l.is_copper()) {
+            Some(l) => LayerSet::single(l),
+            None => {
+                report.drop_object(
+                    format!("region:{}", region.common.layer),
+                    loc(source, "region"),
+                    format!("polygon cut-out on non-copper layer '{}' has no ticad equivalent", region.common.layer),
+                );
+                return;
+            }
+        }
+    };
+    let mut zone = Zone {
+        net: NetId(0),
+        layers,
+        name: region.name.trim().to_owned(),
+        priority: 0,
+        outline: vec![pts],
+        fills: Arc::new(Vec::new()),
+        clearance: 0,
+        min_thickness: 0,
+        thermal_gap: 0,
+        thermal_bridge_width: 0,
+        keepout: Some(Keepout {
+            tracks: false,
+            vias: false,
+            pads: false,
+            copperpour: true,
+            footprints: false,
+            keep_in: None,
+            height: None,
+        }),
+        pad_connection: ZoneConnection::None,
+        island_removal: 0,
+        min_island_area: 0.0,
+        filled: false,
+        teardrop: false,
+        smoothing: None,
+        uuid: uuids.next(),
+    };
+    match region.common.component_index.filter(|&ci| ci >= 0).and_then(|ci| footprints.get_mut(ci as usize)) {
+        Some(fp) => {
+            // Footprint zones are in the footprint's own frame.
+            let (pos, angle) = (fp.pos, fp.angle);
+            for ring in &mut zone.outline {
+                for p in ring.iter_mut() {
+                    *p = Point::new(p.x - pos.x, p.y - pos.y).rotated(-angle);
+                }
+            }
+            fp.zones.push(zone);
+        }
+        None => {
+            board.zones.push(zone);
+        }
     }
     report.imported_objects += 1;
 }

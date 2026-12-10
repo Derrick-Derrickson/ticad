@@ -3062,3 +3062,57 @@ fn altium_via_solder_mask_round_trip() {
         }
     }
 }
+
+/// Altium polygon cut-out regions (KIND=1) keep pours out; they are not copper. They come in
+/// as pour-only rule areas (a component's in its footprint) and go back as cut-outs.
+#[test]
+fn altium_polygon_cutouts_round_trip() {
+    let cutouts = |doc: &ticad_interop::import::altium::AltiumBoardDoc| -> Vec<(String, bool)> {
+        let mut v: Vec<_> = doc
+            .regions
+            .iter()
+            .chain(doc.shape_based_regions.iter())
+            .filter(|r| r.kind == 1 && !r.is_keepout && r.common.layer != "KEEPOUT")
+            .map(|r| (r.common.layer.clone(), r.common.component_index.is_some_and(|c| c >= 0)))
+            .collect();
+        v.sort();
+        v
+    };
+    for (board, want) in [
+        ("hifive1", vec![("MULTILAYER".to_owned(), false), ("TOP".to_owned(), false)]),
+        ("fastino", vec![("TOP".to_owned(), true)]),
+    ] {
+        let src = std::fs::read(altium_corpus_dir().join(format!("{board}/{board}.altium-ascii.PcbDoc"))).unwrap();
+        let file = TempFile::new(&format!("{board}_cutouts.PcbDoc"));
+        std::fs::write(file.path(), &src).unwrap();
+        let (b, report) = AltiumImporter.import(file.path(), &ImportOptions::default()).unwrap();
+        let pour_only = |z: &ticad_model::Zone| {
+            z.keepout.as_ref().is_some_and(|k| k.copperpour && !k.tracks && !k.vias && !k.pads)
+        };
+        let n = b.zones.iter().filter(|z| pour_only(z)).count()
+            + b.footprints.iter().flat_map(|f| &f.zones).filter(|z| pour_only(z)).count();
+        assert_eq!(n, want.len(), "{board} pour-only rule areas");
+        if board == "hifive1" {
+            assert!(
+                format!("{:?}", report.entries()).contains("polygon cut-out on non-copper layer 'BOTTOMOVERLAY'"),
+                "overlay cut-out reported"
+            );
+        }
+        let (bytes, _) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+        let back = read_pcbdoc_bytes(&bytes).unwrap();
+        assert_eq!(cutouts(&back), want, "{board} cut-outs written");
+        // In place: the same outline vertices, to within rounding.
+        let outlines = |doc: &ticad_interop::import::altium::AltiumBoardDoc| -> Vec<Vec<(i64, i64)>> {
+            let mut v: Vec<Vec<(i64, i64)>> = doc
+                .regions
+                .iter()
+                .chain(doc.shape_based_regions.iter())
+                .filter(|r| r.kind == 1 && !r.is_keepout && (r.common.layer == "TOP" || r.common.layer == "MULTILAYER"))
+                .map(|r| r.outline.iter().map(|v| (v.x_nm / 100, v.y_nm / 100)).collect())
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(outlines(&back), outlines(&read_pcbdoc_bytes(&src).unwrap()), "{board} cut-out outlines");
+    }
+}

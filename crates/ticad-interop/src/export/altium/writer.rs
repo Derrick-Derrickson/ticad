@@ -429,6 +429,8 @@ pub fn write_pcbdoc_ascii(
     let mut tracks: Vec<TrackItem> = Vec::new();
     let mut fills: Vec<FillItem> = Vec::new();
     let mut texts: Vec<TextData> = Vec::new();
+    // Footprint rule areas that keep pours out, written as component polygon cut-outs.
+    let mut fp_cutouts: Vec<GraphicRegion> = Vec::new();
 
     // Footprint graphics (excluding private layers) & component Designator/Comment texts.
     for (fp_idx, fp) in board.footprints.iter().enumerate() {
@@ -489,6 +491,17 @@ pub fn write_pcbdoc_ascii(
         for z in &fp.zones {
             if let Some((prim, layer)) = keepout_prim_for_zone(board, &fp.zone_on_board(z)) {
                 push_keepout_prim(prim, layer, comp, &mut tracks, &mut arcs);
+                continue;
+            }
+            if let Some(ko) = &z.keepout
+                && ko.copperpour
+                && !(ko.tracks || ko.vias || ko.pads || ko.footprints)
+                && ko.keep_in.is_none()
+                && let Some(ring) = fp.zone_on_board(z).outline.first().filter(|r| r.len() >= 3)
+            {
+                for layer_name in super::pour::zone_altium_layers(board, z, &mut report) {
+                    fp_cutouts.push(GraphicRegion { comp, net_idx: None, layer_name, pts: ring.clone(), circle: None, cutout: true });
+                }
                 continue;
             }
             report.drop_object(
@@ -861,7 +874,7 @@ pub fn write_pcbdoc_ascii(
             });
         }
     }
-    let mut graphic_regions: Vec<GraphicRegion> = Vec::new();
+    let mut graphic_regions: Vec<GraphicRegion> = fp_cutouts;
     let mut fill_idx = 0usize;
     for item in fills {
         let Some(lname) = board_layer_to_altium_name(board, item.layer) else {
@@ -889,6 +902,7 @@ pub fn write_pcbdoc_ascii(
                     layer_name: lname.to_owned(),
                     pts,
                     circle: None,
+                    cutout: false,
                 });
                 continue;
             }
@@ -899,6 +913,7 @@ pub fn write_pcbdoc_ascii(
                     layer_name: lname.to_owned(),
                     pts: Vec::new(),
                     circle: Some((center, radius)),
+                    cutout: false,
                 });
                 continue;
             }

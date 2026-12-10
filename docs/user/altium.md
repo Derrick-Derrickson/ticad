@@ -45,6 +45,7 @@ Most of an Altium board comes back as it was:
 - **Fills and regions.**
   - Altium Fills come back as Fills, rotation included.
   - Free and component Regions come back as Regions, arc edges included.
+  - A polygon cut-out Region is imported as a rule area that keeps copper pours out, on its copper layer or on all copper layers, and a component's goes to its footprint. It comes back as a polygon cut-out, and so does any rule area that keeps out only pours. ticad has no pours on other layers, so a cut-out on an overlay or mechanical layer is dropped and the import report says so.
 - **Polygons.** Polygons come back with their pour settings.
   - Altium's own pour is imported with each polygon. While you do not change the polygon or refill it, it goes back to Altium exactly as Altium poured it.
 - **Keep-outs.**
