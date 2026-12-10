@@ -33,6 +33,14 @@ impl OpenBoardEntry {
     }
 }
 
+/// View arrangement request queued by `window.tabs`, `window.tile`, and `window.detach`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ViewArrangeRequest {
+    Tabs,
+    Tile { horizontal: bool },
+    Detach(Option<String>),
+}
+
 #[derive(Debug, Default)]
 struct DocumentsBridge {
     attached: bool,
@@ -41,6 +49,7 @@ struct DocumentsBridge {
     pending_opens: Vec<PathBuf>,
     pending_closes: Vec<Option<String>>,
     pending_switches: Vec<String>,
+    pending_arranges: Vec<ViewArrangeRequest>,
 }
 
 /// Shared handle: the registry queues `board.close` and `board.switch` requests, and the UI
@@ -117,5 +126,55 @@ impl DocumentsHandle {
         let closes = std::mem::take(&mut guard.pending_closes);
         let switches = std::mem::take(&mut guard.pending_switches);
         (opens, closes, switches)
+    }
+
+    /// Queue a `window.tabs` request when a UI document manager is attached.
+    pub fn request_tabs(&self) -> bool {
+        let mut guard = self.0.lock().unwrap();
+        if !guard.attached {
+            return false;
+        }
+        guard.pending_arranges.push(ViewArrangeRequest::Tabs);
+        true
+    }
+
+    /// Queue a `window.tile` request when a UI document manager is attached.
+    pub fn request_tile(&self, horizontal: bool) -> bool {
+        let mut guard = self.0.lock().unwrap();
+        if !guard.attached {
+            return false;
+        }
+        guard
+            .pending_arranges
+            .push(ViewArrangeRequest::Tile { horizontal });
+        true
+    }
+
+    /// Queue a `window.detach` request when a UI document manager is attached.
+    /// `target` is `None` (or empty) to detach the active board, or `Some(name_or_path)`.
+    pub fn request_detach(&self, target: Option<&str>) -> Result<bool, String> {
+        let target = target.map(str::trim).filter(|s| !s.is_empty());
+        let mut guard = self.0.lock().unwrap();
+        if !guard.attached {
+            return Ok(false);
+        }
+        if guard.boards.is_empty() {
+            return Err("window.detach: no board open".into());
+        }
+        if let Some(t) = target
+            && !guard.boards.iter().any(|b| b.matches(t))
+        {
+            return Err(format!("window.detach: unknown board '{t}'"));
+        }
+        guard
+            .pending_arranges
+            .push(ViewArrangeRequest::Detach(target.map(ToOwned::to_owned)));
+        Ok(true)
+    }
+
+    /// Drain pending view arrangement requests for the UI to apply.
+    pub fn take_arrange_requests(&self) -> Vec<ViewArrangeRequest> {
+        let mut guard = self.0.lock().unwrap();
+        std::mem::take(&mut guard.pending_arranges)
     }
 }

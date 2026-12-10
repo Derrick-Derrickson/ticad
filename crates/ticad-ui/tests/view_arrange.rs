@@ -1,0 +1,269 @@
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use ticad_engine::command::Params;
+use ticad_ui::app::HeadlessShell;
+use ticad_ui::view_arrange::ViewArrangement;
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(tag: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("ticad_ui_view_arr_{}_{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        Self(dir)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn copy_corpus_dir(rel_dir: &str, pcb_name: &str, dest_dir: &Path) -> PathBuf {
+    let src_dir = common::workspace_root().join("corpus/boards").join(rel_dir);
+    std::fs::create_dir_all(dest_dir).expect("create board dest dir");
+    for entry in std::fs::read_dir(&src_dir).expect("read corpus dir") {
+        let entry = entry.expect("dir entry");
+        if entry.file_type().expect("file type").is_file() {
+            std::fs::copy(entry.path(), dest_dir.join(entry.file_name())).expect("copy corpus file");
+        }
+    }
+    dest_dir.join(pcb_name)
+}
+
+fn pump_until(
+    shell: &mut HeadlessShell,
+    t_ms: &mut u64,
+    mut pred: impl FnMut(&HeadlessShell) -> bool,
+) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < deadline {
+        if pred(shell) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+        *t_ms += 16;
+        let _ = shell.step_inputs(Vec::new(), Duration::from_millis(*t_ms));
+    }
+}
+
+fn pump_frames(shell: &mut HeadlessShell, t_ms: &mut u64, frames: usize) {
+    for _ in 0..frames {
+        std::thread::sleep(Duration::from_millis(15));
+        *t_ms += 16;
+        let _ = shell.step_inputs(Vec::new(), Duration::from_millis(*t_ms));
+    }
+}
+
+// req: REQ_UI_193
+#[test]
+fn req_ui_193_views_as_tabs_tiles_and_windows() {
+    let tmp = TempDir::new("arrange");
+    let board_a = copy_corpus_dir(
+        "pic_programmer",
+        "pic_programmer.kicad_pcb",
+        &tmp.0.join("dir_a"),
+    );
+    let board_b_orig = copy_corpus_dir(
+        "pic_programmer",
+        "pic_programmer.kicad_pcb",
+        &tmp.0.join("dir_b"),
+    );
+    let board_b = tmp.0.join("dir_b").join("second_board.kicad_pcb");
+    std::fs::rename(&board_b_orig, &board_b).expect("rename second board");
+
+    let mut shell = HeadlessShell::new(Some(board_a.clone()), [1280, 800]).expect("start shell");
+    let mut t_ms = 0u64;
+    shell.render_initial();
+    assert_eq!(shell.shell.documents.len(), 1);
+    assert_eq!(shell.shell.view_arranger.arrangement(), ViewArrangement::Tabs);
+
+    // Open a second board so two board views exist.
+    shell.shell.state.send_command(
+        "board.open",
+        Params::new().text("path", &board_b.to_string_lossy()),
+    );
+    pump_until(&mut shell, &mut t_ms, |s| {
+        s.shell.documents.len() == 2
+            && s.shell.state.board_path.as_deref() == Some(board_b.as_path())
+            && s.shell.state.snapshot.is_some()
+    });
+    let id_a = shell.shell.documents.slots()[0].id;
+    let id_b = shell.shell.documents.slots()[1].id;
+
+    // 1. Tabs arrangement (default): tab bar is visible and only the active board has a tile rect.
+    assert_eq!(shell.shell.view_arranger.arrangement(), ViewArrangement::Tabs);
+    assert!(shell.shell.documents.tab_bar_visible());
+
+    // 2. Tiled side by side via `window.tile`.
+    shell
+        .shell
+        .state
+        .send_command("window.tile", Params::new().text("orientation", "horizontal"));
+    pump_until(&mut shell, &mut t_ms, |s| {
+        s.shell.view_arranger.arrangement() == ViewArrangement::TileHorizontal
+    });
+    pump_frames(&mut shell, &mut t_ms, 1);
+    let rect_a = shell
+        .shell
+        .view_arranger
+        .tile_rect(id_a)
+        .expect("board A must have a tile rect in horizontal tile mode");
+    let rect_b = shell
+        .shell
+        .view_arranger
+        .tile_rect(id_b)
+        .expect("board B must have a tile rect in horizontal tile mode");
+    assert!(rect_a.width() > 50.0 && rect_a.height() > 50.0);
+    assert!(rect_b.width() > 50.0 && rect_b.height() > 50.0);
+    assert!(
+        rect_a.max.x <= rect_b.min.x + 2.0,
+        "horizontal tile must place board A left of board B: A={rect_a:?}, B={rect_b:?}"
+    );
+
+    // Clicking in board A's tile switches active focus to board A so the menubar acts on it.
+    let click_a = rect_a.center();
+    t_ms += 16;
+    let _ = shell.step_inputs(
+        vec![
+            egui::Event::PointerMoved(click_a),
+            egui::Event::PointerButton {
+                pos: click_a,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerButton {
+                pos: click_a,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+        Duration::from_millis(t_ms),
+    );
+    pump_frames(&mut shell, &mut t_ms, 2);
+    assert_eq!(
+        shell.shell.documents.active_id(),
+        Some(id_a),
+        "clicking tile A must focus board A"
+    );
+
+    // 3. Tiled stacked (vertical) via `window.tile`.
+    shell
+        .shell
+        .state
+        .send_command("window.tile", Params::new().text("orientation", "vertical"));
+    pump_until(&mut shell, &mut t_ms, |s| {
+        s.shell.view_arranger.arrangement() == ViewArrangement::TileVertical
+    });
+    pump_frames(&mut shell, &mut t_ms, 1);
+    let rect_a_v = shell
+        .shell
+        .view_arranger
+        .tile_rect(id_a)
+        .expect("board A tile rect in vertical mode");
+    let rect_b_v = shell
+        .shell
+        .view_arranger
+        .tile_rect(id_b)
+        .expect("board B tile rect in vertical mode");
+    assert!(
+        rect_a_v.max.y <= rect_b_v.min.y + 2.0,
+        "vertical tile must stack board A above board B: A={rect_a_v:?}, B={rect_b_v:?}"
+    );
+
+    // 4. Return to tabs via `window.tabs`.
+    shell.shell.state.send_command("window.tabs", Params::new());
+    pump_until(&mut shell, &mut t_ms, |s| {
+        s.shell.view_arranger.arrangement() == ViewArrangement::Tabs
+    });
+    pump_frames(&mut shell, &mut t_ms, 1);
+    assert!(shell.shell.documents.tab_bar_visible());
+
+    // 5. Detach board B to a separate top-level window (egui viewport) on another monitor.
+    shell.shell.state.send_command(
+        "window.detach",
+        Params::new().text("board", "second_board.kicad_pcb"),
+    );
+    pump_until(&mut shell, &mut t_ms, |s| s.shell.view_arranger.is_detached(id_b));
+    // Position the detached window on a second monitor.
+    shell
+        .shell
+        .view_arranger
+        .set_detached_position(id_b, egui::pos2(2100.0, 120.0));
+    pump_frames(&mut shell, &mut t_ms, 1);
+
+    let dv = shell
+        .shell
+        .view_arranger
+        .detached_view(id_b)
+        .expect("detached view entry for board B");
+    assert_ne!(dv.viewport_id, egui::ViewportId::ROOT);
+    let vp_id = dv.viewport_id;
+    let vo = shell
+        .viewport_output(vp_id)
+        .expect("detached board view must request a non-root egui viewport");
+    assert_eq!(vo.builder.position, Some(egui::pos2(2100.0, 120.0)));
+
+    // Detached view keeps working: send a command (e.g. grid.toggle or board edit) to board B
+    // while detached and verify it runs on board B's engine without affecting board A.
+    let slot_b = shell
+        .shell
+        .documents
+        .slots()
+        .iter()
+        .find(|s| s.id == id_b)
+        .expect("slot B exists");
+    let before_rev_b = slot_b
+        .snapshot_rev()
+        .unwrap_or_else(|| shell.shell.state.snapshot.as_ref().unwrap().rev);
+    let rev_a_before = shell
+        .shell
+        .documents
+        .slots()
+        .iter()
+        .find(|s| s.id == id_a)
+        .and_then(|s| s.snapshot_rev())
+        .unwrap_or_else(|| shell.shell.state.snapshot.as_ref().unwrap().rev);
+
+    // Focus board B and run a board-modifying command on the detached view.
+    shell.shell.focus_document(id_b);
+    shell.shell.state.send_command(
+        "place.move",
+        Params::new()
+            .text("reference", "U1")
+            .text("x", "12.5")
+            .text("y", "30"),
+    );
+    pump_until(&mut shell, &mut t_ms, |s| {
+        s.shell
+            .state
+            .snapshot
+            .as_ref()
+            .is_some_and(|sn| sn.rev > before_rev_b)
+    });
+    assert_eq!(shell.shell.documents.active_id(), Some(id_b));
+
+    // Board A's snapshot must remain unchanged.
+    let rev_a_after = shell
+        .shell
+        .documents
+        .slots()
+        .iter()
+        .find(|s| s.id == id_a)
+        .and_then(|s| s.snapshot_rev())
+        .expect("board A parked with snapshot");
+    assert_eq!(rev_a_after, rev_a_before);
+
+    // Closing the detached window returns the view to the main window (does not close the board).
+    shell.shell.view_arranger.request_close_detached(id_b);
+    pump_until(&mut shell, &mut t_ms, |s| !s.shell.view_arranger.is_detached(id_b));
+    assert_eq!(shell.shell.documents.len(), 2);
+    assert!(shell.shell.documents.tab_bar_visible());
+}

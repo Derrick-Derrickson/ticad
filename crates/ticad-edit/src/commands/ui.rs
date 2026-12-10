@@ -5,6 +5,7 @@ use crate::language::parse_language;
 use crate::params::{ParamSpec, ParamType};
 use crate::registry::{CommandSpec, Registry};
 use crate::theme::ThemePreference;
+use ticad_engine::command::Value;
 use ticad_engine::Reply;
 
 /// Register `ui.theme`.
@@ -210,6 +211,105 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 }
             } else {
                 Reply::text("board setup: no workspace attached")
+            }
+        }),
+    )?;
+
+    let docs_tabs = r.documents();
+    let mut tabs_spec = CommandSpec::new("window.tabs", "Arrange views as tabs");
+    tabs_spec.description =
+        "Arrange open board views as tabs in the main window and return any detached views."
+            .into();
+    tabs_spec.keywords = vec![
+        "window".into(),
+        "tabs".into(),
+        "views".into(),
+        "arrange".into(),
+        "reattach".into(),
+    ];
+    tabs_spec.menu = Some("View/Windows".into());
+    tabs_spec.example = Some("window.tabs".into());
+    tabs_spec.read_only = true;
+    r.register(
+        tabs_spec,
+        Box::new(move |_, _| {
+            if docs_tabs.request_tabs() {
+                Reply::text("window tabs")
+            } else {
+                Reply::text("window tabs: no document manager attached")
+            }
+        }),
+    )?;
+
+    let docs_tile = r.documents();
+    let mut tile_spec = CommandSpec::new("window.tile", "Tile board views");
+    tile_spec.description =
+        "Arrange open board views side by side (horizontal) or stacked (vertical) in the canvas area."
+            .into();
+    tile_spec.keywords = vec![
+        "window".into(),
+        "tile".into(),
+        "split".into(),
+        "views".into(),
+        "side".into(),
+        "stack".into(),
+    ];
+    tile_spec.menu = Some("View/Windows".into());
+    tile_spec.example = Some("window.tile horizontal".into());
+    tile_spec.read_only = true;
+    let mut orient_param = ParamSpec::optional("orientation", ParamType::Text, Value::Text("horizontal".into()));
+    orient_param.doc = "Tiling orientation: horizontal (side by side) or vertical (stacked).".into();
+    tile_spec.params = vec![orient_param];
+    r.register(
+        tile_spec,
+        Box::new(move |_, p| {
+            let raw = p.str("orientation").unwrap_or("horizontal").trim();
+            let horizontal = match raw.to_ascii_lowercase().as_str() {
+                "" | "horizontal" | "side_by_side" | "h" => true,
+                "vertical" | "stacked" | "v" => false,
+                other => {
+                    return Reply::error(format!(
+                        "window.tile: orientation must be horizontal or vertical, got '{other}'"
+                    ));
+                }
+            };
+            if docs_tile.request_tile(horizontal) {
+                Reply::text(if horizontal {
+                    "window tile horizontal"
+                } else {
+                    "window tile vertical"
+                })
+            } else {
+                Reply::text("window tile: no document manager attached")
+            }
+        }),
+    )?;
+
+    let docs_detach = r.documents();
+    let mut detach_spec = CommandSpec::new("window.detach", "Detach board view to window");
+    detach_spec.description =
+        "Move the active or named board view to a separate top-level window.".into();
+    detach_spec.keywords = vec![
+        "window".into(),
+        "detach".into(),
+        "float".into(),
+        "viewport".into(),
+        "monitor".into(),
+    ];
+    detach_spec.menu = Some("View/Windows".into());
+    detach_spec.example = Some("window.detach".into());
+    detach_spec.read_only = true;
+    let mut board_param = ParamSpec::optional_keep("board", ParamType::Text);
+    board_param.doc = "Board name or path to detach; omit for the active board.".into();
+    detach_spec.params = vec![board_param];
+    r.register(
+        detach_spec,
+        Box::new(move |_, p| {
+            let target = p.str("board").filter(|s| !s.trim().is_empty());
+            match docs_detach.request_detach(target) {
+                Ok(true) => Reply::text("window detach"),
+                Ok(false) => Reply::text("window detach: no document manager attached"),
+                Err(e) => Reply::error(e),
             }
         }),
     )?;

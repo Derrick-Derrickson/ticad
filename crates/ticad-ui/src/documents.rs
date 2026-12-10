@@ -24,6 +24,15 @@ pub struct DocumentSlot {
     pub(crate) state: Option<ShellState>,
 }
 
+impl DocumentSlot {
+    /// Snapshot revision of a parked (inactive) document slot, if loaded.
+    pub fn snapshot_rev(&self) -> Option<u64> {
+        self.state
+            .as_ref()
+            .and_then(|st| st.snapshot.as_ref().map(|sn| sn.rev))
+    }
+}
+
 /// Pending unsaved-changes confirmation dialog (UIG-004).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CloseConfirmation {
