@@ -183,4 +183,10 @@ adapters, so rendering and compute can run on different GPUs.
 - On small boards the CPU DRC beats the GPU (fixed GPU overhead), so `TICAD_DRC=auto` picks the
   GPU only above 20k copper items.
 
+## Contributing
+
+The work still to do is in [docs/plan](docs/plan), and each open task is a GitHub issue labelled
+`plan task`. Pick a `ready` one, claim it and open a pull request: see
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
 Licensed GPL-3.0-or-later.
