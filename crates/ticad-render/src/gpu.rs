@@ -201,6 +201,7 @@ impl std::error::Error for GpuError {}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HardwareAdapter {
     pub name: String,
+    pub physical_key: String,
     pub discrete: bool,
 }
 
@@ -211,6 +212,7 @@ pub fn hardware_adapters() -> Vec<HardwareAdapter> {
         .map(|a| a.get_info())
         .filter(|i| ticad_gpu::device::kind_of(i) == DeviceKind::Hardware)
         .map(|i| HardwareAdapter {
+            physical_key: ticad_gpu::device::physical_key(&i),
             name: i.name,
             discrete: i.device_type == wgpu::DeviceType::DiscreteGpu,
         })

@@ -610,6 +610,10 @@ fn bench_fps(args: &[String]) {
         i += 1;
     }
 
+    if !wait_args.iter().any(|a| a == "--wait-quiet") {
+        wait_args.push("--wait-quiet".into());
+    }
+
     let cfg = ticad_ui::fps::FpsConfig {
         size,
         pan_frames,
@@ -625,7 +629,7 @@ fn bench_fps(args: &[String]) {
             std::process::exit(1)
         }
     };
-    with_quiet(&wait_args, measure);
+    let quiet_summary = with_quiet(&wait_args, measure);
     let Some(res) = result.into_inner() else { std::process::exit(1) };
     let text = res.report.to_text();
     match flag(args, "--report") {
@@ -638,6 +642,9 @@ fn bench_fps(args: &[String]) {
         None => say!("{text}"),
     }
     sayln!("{}", res.report.summary());
+    if let Some(q) = quiet_summary {
+        sayln!("quiet: {q}");
+    }
     if check && let Err(e) = res.report.check() {
         eprintln!("ticad bench fps: check failed: {e}");
         std::process::exit(1)

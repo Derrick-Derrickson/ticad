@@ -22,19 +22,31 @@ fi
 
 run_for_gpu() {
     gpu_name="$1"
-    slug="$(printf '%s' "$gpu_name" | tr ' /:' '___')"
+    if [ -n "$gpu_name" ]; then
+        slug="$(printf '%s' "$gpu_name" | tr ' /:' '___')"
+        label="$gpu_name"
+    else
+        slug="default"
+        label="default"
+    fi
     gpu_out="$OUT/$slug"
     mkdir -p "$gpu_out"
     rc=0
-    "$TICAD" bench fps "$BOARD" --gpu "$gpu_name" --check \
-        --wait-quiet "$WAIT_S" --require-gpu --settle 20 --quiet-attempts 5 \
-        --report "$gpu_out/fps-report.txt" --out "$gpu_out" || rc=$?
+    if [ -n "$gpu_name" ]; then
+        "$TICAD" bench fps "$BOARD" --gpu "$gpu_name" --check \
+            --wait-quiet "$WAIT_S" --require-gpu --settle 20 --quiet-attempts 5 \
+            --report "$gpu_out/fps-report.txt" --out "$gpu_out" || rc=$?
+    else
+        "$TICAD" bench fps "$BOARD" --check \
+            --wait-quiet "$WAIT_S" --require-gpu --settle 20 --quiet-attempts 5 \
+            --report "$gpu_out/fps-report.txt" --out "$gpu_out" || rc=$?
+    fi
     if [ -f "$gpu_out/fps-report.txt" ]; then
         cat "$gpu_out/fps-report.txt"
     fi
     case "$rc" in
         0) return 0 ;;
-        3) echo "gpu bench ($gpu_name): NOT MEASURED (machine not quiet within the wait)" >&2; exit 77 ;;
+        3) echo "gpu bench ($label): NOT MEASURED (machine not quiet within the wait)" >&2; exit 77 ;;
         *) exit "$rc" ;;
     esac
 }
@@ -44,15 +56,15 @@ if [ -n "${TICAD_GPU:-}" ]; then
     exit 0
 fi
 
-# Query available NVIDIA GPUs via nvidia-smi when present; otherwise run with default adapter.
+# Query unique NVIDIA GPU model names via nvidia-smi when present; otherwise run with default adapter.
 if command -v nvidia-smi >/dev/null 2>&1; then
-    gpus="$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null || true)"
+    gpus="$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | awk 'NF && !seen[$0]++' || true)"
     if [ -n "$gpus" ]; then
         printf '%s\n' "$gpus" | while IFS= read -r gpu; do
-            [ -n "$gpu" ] && run_for_gpu "$gpu"
+            run_for_gpu "$gpu"
         done
         exit 0
     fi
 fi
 
-run_for_gpu "hardware"
+run_for_gpu ""
