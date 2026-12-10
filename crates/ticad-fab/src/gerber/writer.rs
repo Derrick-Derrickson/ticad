@@ -1058,3 +1058,58 @@ pub fn gerber_layer(b: &Board, l: LayerId, name: &str) -> String {
 pub fn gerber_layers(b: &Board, layers: &[LayerId], name: &str) -> String {
     layers_gerber(b, &work_items(b), layers, name)
 }
+
+/// Write a pre-built list of [`Op`]s as a single Gerber X2 file using the standard 4.6 mm writer.
+pub(crate) fn write_ops_gerber(
+    ops: &[Op],
+    function: &str,
+    polarity: &str,
+    name: &str,
+    settings: &GerberSettings,
+) -> Result<String, String> {
+    let fmt = GerberFormat::from_settings(settings)?;
+    let mut codes: BTreeMap<Aper, u32> = BTreeMap::new();
+    let mut next_d = 10u32;
+    let mut func: Option<&'static str> = None;
+    for op in ops {
+        if let Op::Function(f) = op {
+            func = *f;
+        } else if let Some(d) = op.aperture()
+            && let std::collections::btree_map::Entry::Vacant(e) = codes.entry((d, func))
+        {
+            e.insert(next_d);
+            next_d += 1;
+        }
+    }
+    let mut cur: Option<u32> = None;
+    let mut func: Option<&'static str> = None;
+    let mut body = String::new();
+    for op in ops {
+        emit(op, &codes, &mut cur, &mut func, settings.x2, &fmt, &mut body)?;
+    }
+
+    let mut s = gerber_header(function, polarity, name, settings.x2, &fmt);
+    for ((shape, f), d) in &codes {
+        if let AperShape::Macro(def) = shape {
+            let macro_name = format!("M{d}");
+            s.push_str(&format_macro(&macro_name, def, &fmt));
+        }
+        if let Some(f) = f {
+            write_aper_function_start(&mut s, settings.x2, f);
+        }
+        match shape {
+            AperShape::Circle(dia) => {
+                let _ = writeln!(s, "%ADD{d}C,{}*%", fmt.fmt_nm_dim(*dia));
+            }
+            AperShape::Macro(_) => {
+                let _ = writeln!(s, "%ADD{d}M{d}*%");
+            }
+        }
+        if f.is_some() {
+            write_aper_function_end(&mut s, settings.x2);
+        }
+    }
+    s.push_str(&body);
+    s.push_str("M02*\n");
+    Ok(s)
+}
