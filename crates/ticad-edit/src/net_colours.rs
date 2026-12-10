@@ -3,7 +3,10 @@
 //! Each assignment targets a net or net class with a colour, a display mode (`ratsnest`, `all`,
 //! or `off`), and a pattern (`solid`, `dashed`, `dotted`, `hatched`, `cross_hatched`).
 //! Assignments are design settings stored deterministically in the project's `ticad.toml`
-//! (`ARCH_IO_002`) and feed the renderer's [`ticad_render::NetTable`] (`ARCH_REND_003`).
+//! (`ARCH_IO_002`) and expose [`NetColours::apply_to_net_table`], [`NetColours::to_net_table`],
+//! and [`NetColours::ratsnest_style`] for [`ticad_render::NetTable`] (`ARCH_REND_003`) and
+//! the ratsnest overlay; wiring those helpers into `ticad-ui` (`canvas.rs` / `RatsnestProvider`)
+//! belongs to the UI integration / ratsnest overlay tasks (e.g. T2.131+).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -491,6 +494,8 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     cmd.menu = Some("View/Appearance".into());
     // UIG-027: command example string, not a UI colour literal.
     cmd.example = Some(r##"net.colour GND "#00CC66" all"##.into());
+    // Deliberately read-only: like `query.save`/`query.delete`, this mutates project-file
+    // settings in `ticad.toml` rather than the `.kicad_pcb` `Board` model tracked by undo.
     cmd.read_only = true;
     cmd.params = vec![
         ParamSpec::required("target", ParamType::Text)
@@ -516,8 +521,14 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 Err(err) => return Reply::error(format!("net.colour: {err}")),
             };
 
+            let board_path = e.board_path();
             let colour_lower = raw_colour.to_ascii_lowercase();
             let reply_text = if matches!(colour_lower.as_str(), "clear" | "none" | "reset") {
+                if let Some(ref bp) = board_path
+                    && let Err(err) = handle.load_from_project(bp)
+                {
+                    return Reply::error(format!("net.colour: failed to load project file: {err}"));
+                }
                 handle.update(|nc| match kind {
                     TargetKind::Net => {
                         nc.remove_net(name);
@@ -541,6 +552,11 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                     Err(err) => return Reply::error(format!("net.colour: {err}")),
                 };
                 let assignment = NetColourAssignment::new(color, mode, pattern);
+                if let Some(ref bp) = board_path
+                    && let Err(err) = handle.load_from_project(bp)
+                {
+                    return Reply::error(format!("net.colour: failed to load project file: {err}"));
+                }
                 handle.update(|nc| match kind {
                     TargetKind::Net => {
                         nc.set_net(name, assignment);
@@ -557,8 +573,8 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 )
             };
 
-            if let Some(board_path) = e.board_path()
-                && let Err(err) = handle.get().save_to_project(&board_path)
+            if let Some(ref bp) = board_path
+                && let Err(err) = handle.get().save_to_project(bp)
             {
                 return Reply::error(format!("net.colour: failed to save project file: {err}"));
             }

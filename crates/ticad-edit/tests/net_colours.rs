@@ -203,11 +203,16 @@ fn req_ui_100_net_colour_modes() {
 fn req_ui_101_net_colours_survive_close_and_reopen() {
     let (_dir, pcb) = copy_corpus_board("pic_programmer", "persist");
 
-    // Session 1: assign net and net class colours with modes and patterns.
+    // Session 1: open via Registry, assign net and net class colours with modes and patterns.
     {
         let mut engine = Engine::new();
-        engine.open(&pcb).unwrap();
         let reg: Registry = ticad_edit::commands::registry();
+        let open_reply = reg.invoke(
+            &mut engine,
+            "board.open",
+            Params::new().text("path", pcb.to_str().unwrap()),
+        );
+        assert!(!open_reply.is_error, "{}", open_reply.text);
 
         let r1 = reg.invoke(
             &mut engine,
@@ -236,22 +241,49 @@ fn req_ui_101_net_colours_survive_close_and_reopen() {
     let toml_path = pcb.parent().unwrap().join("ticad.toml");
     let saved_first = std::fs::read_to_string(&toml_path).unwrap();
 
-    // Session 2: reopen from disk and verify colours, modes, and patterns survived.
+    // Session 2: reopen with a fresh Engine and fresh Registry and verify reg2.net_colours()
+    // and effective colours are restored automatically on open.
     let mut engine2 = Engine::new();
-    engine2.open(&pcb).unwrap();
-    let loaded = NetColours::load_from_project(&pcb).unwrap();
+    let reg2: Registry = ticad_edit::commands::registry();
+    let open_reply2 = reg2.invoke(
+        &mut engine2,
+        "board.open",
+        Params::new().text("path", pcb.to_str().unwrap()),
+    );
+    assert!(!open_reply2.is_error, "{}", open_reply2.text);
 
-    let gnd_entry = loaded.net("GND").expect("GND colour should persist");
+    let board2 = engine2.board().unwrap().clone();
+    let gnd = board2.net("GND").unwrap();
+    let vcc = board2.net("VCC").unwrap();
+
+    let restored = reg2.net_colours().get();
+    let gnd_entry = restored.net("GND").expect("GND colour should persist");
     assert_eq!(gnd_entry.color, Color::rgb(0x11, 0xAA, 0x55));
     assert_eq!(gnd_entry.mode, NetColourMode::RatsnestAndCopper);
     assert_eq!(gnd_entry.pattern, NetPattern::Dashed);
 
-    let cls_entry = loaded
+    let cls_entry = restored
         .class("Default")
         .expect("Default class colour should persist");
     assert_eq!(cls_entry.color, Color::rgb(0x33, 0x66, 0xFF));
     assert_eq!(cls_entry.mode, NetColourMode::RatsnestOnly);
     assert_eq!(cls_entry.pattern, NetPattern::Dotted);
+
+    // Effective colours on the reopened registry match what was saved.
+    assert_eq!(
+        restored.copper_color(&board2, gnd),
+        Some(Color::rgb(0x11, 0xAA, 0x55))
+    );
+    assert_eq!(
+        restored.ratsnest_style(&board2, gnd),
+        Some((Color::rgb(0x11, 0xAA, 0x55), NetPattern::Dashed))
+    );
+    assert!(restored.to_net_table(&board2).get(gnd.0).color.is_some());
+    assert_eq!(
+        restored.ratsnest_style(&board2, vcc),
+        Some((Color::rgb(0x33, 0x66, 0xFF), NetPattern::Dotted))
+    );
+    assert_eq!(restored.copper_color(&board2, vcc), None);
 
     // Re-saving in opposite insertion order must produce the exact same file bytes (deterministic).
     let mut reordered = NetColours::new();
@@ -262,5 +294,118 @@ fn req_ui_101_net_colours_survive_close_and_reopen() {
     assert_eq!(
         saved_first, saved_second,
         "saved project file must be deterministic"
+    );
+
+    // Reopen-and-edit cycle: setting another net must preserve existing assignments and stay deterministic.
+    let r3 = reg2.invoke(
+        &mut engine2,
+        "net.colour",
+        Params::new()
+            .text("target", "VCC")
+            .text("colour", "#FF0000"),
+    );
+    assert!(!r3.is_error, "{}", r3.text);
+
+    let after_edit = reg2.net_colours().get();
+    assert_eq!(after_edit.net("GND"), Some(gnd_entry));
+    assert_eq!(after_edit.class("Default"), Some(cls_entry));
+    let vcc_entry = after_edit.net("VCC").expect("VCC colour should be added");
+    assert_eq!(vcc_entry.color, Color::rgb(0xFF, 0x00, 0x00));
+
+    let saved_after_edit = std::fs::read_to_string(&toml_path).unwrap();
+    let mut reordered_after_edit = NetColours::new();
+    reordered_after_edit.set_net("VCC", vcc_entry);
+    reordered_after_edit.set_class("Default", cls_entry);
+    reordered_after_edit.set_net("GND", gnd_entry);
+    reordered_after_edit.save_to_project(&pcb).unwrap();
+    let saved_after_edit_reordered = std::fs::read_to_string(&toml_path).unwrap();
+    assert_eq!(
+        saved_after_edit, saved_after_edit_reordered,
+        "saved project file after reopen-and-edit must be deterministic"
+    );
+}
+
+#[test]
+fn reopen_with_fresh_registry_and_edit_preserves_prior_assignments() {
+    let (_dir_a, pcb_a) = copy_corpus_board("pic_programmer", "preserve_a");
+    let (_dir_b, pcb_b) = copy_corpus_board("pic_programmer", "preserve_b");
+
+    // Session 1: set GND and class:Default on board A.
+    {
+        let mut engine = Engine::new();
+        engine.open(&pcb_a).unwrap();
+        let reg = ticad_edit::commands::registry();
+
+        let r1 = reg.invoke(
+            &mut engine,
+            "net.colour",
+            Params::new()
+                .text("target", "GND")
+                .text("colour", "#11AA55")
+                .text("mode", "all")
+                .text("pattern", "dashed"),
+        );
+        assert!(!r1.is_error, "{}", r1.text);
+
+        let r2 = reg.invoke(
+            &mut engine,
+            "net.colour",
+            Params::new()
+                .text("target", "class:Default")
+                .text("colour", "#3366FF")
+                .text("mode", "ratsnest")
+                .text("pattern", "dotted"),
+        );
+        assert!(!r2.is_error, "{}", r2.text);
+    }
+
+    // Session 2: reopen board A directly with Engine::open and a fresh Registry, then set VCC.
+    // Even without calling board.open, net.colour must load existing assignments first.
+    let mut engine2 = Engine::new();
+    engine2.open(&pcb_a).unwrap();
+    let reg2 = ticad_edit::commands::registry();
+
+    let r3 = reg2.invoke(
+        &mut engine2,
+        "net.colour",
+        Params::new()
+            .text("target", "VCC")
+            .text("colour", "#FF0000"),
+    );
+    assert!(!r3.is_error, "{}", r3.text);
+
+    let on_disk_a = NetColours::load_from_project(&pcb_a).unwrap();
+    assert!(on_disk_a.net("GND").is_some(), "GND must not be erased");
+    assert!(
+        on_disk_a.class("Default").is_some(),
+        "Default class must not be erased"
+    );
+    assert_eq!(
+        on_disk_a.net("VCC").unwrap().color,
+        Color::rgb(0xFF, 0x00, 0x00)
+    );
+    assert_eq!(reg2.net_colours().get().net("GND"), on_disk_a.net("GND"));
+
+    // Switching to board B on the same Registry must not leak board A's assignments into board B.
+    engine2.open(&pcb_b).unwrap();
+    let r4 = reg2.invoke(
+        &mut engine2,
+        "net.colour",
+        Params::new()
+            .text("target", "GND")
+            .text("colour", "#00FF00"),
+    );
+    assert!(!r4.is_error, "{}", r4.text);
+
+    let on_disk_b = NetColours::load_from_project(&pcb_b).unwrap();
+    assert_eq!(
+        on_disk_b.net("GND").unwrap().color,
+        Color::rgb(0x00, 0xFF, 0x00)
+    );
+    assert_eq!(on_disk_b.net("VCC"), None, "board A VCC must not leak to B");
+    assert_eq!(
+        on_disk_b.class("Default"),
+        None,
+        "board A Default class must not leak to B"
     );
 }
