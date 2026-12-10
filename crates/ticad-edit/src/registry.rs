@@ -19,6 +19,7 @@ use crate::prefs::PrefsHandle;
 use crate::prefs_profiles::ProfileStoreHandle;
 use crate::query::QueryFilterHandle;
 use crate::query_store::QueryStoreHandle;
+use crate::net_colours::NetColoursHandle;
 use crate::ratsnest_view::RatsnestViewHandle;
 use crate::select_connected::SelectConnectedHandle;
 use crate::select_filter::SelectFilterHandle;
@@ -165,6 +166,7 @@ pub struct Registry {
     relative_origin: RelativeOriginHandle,
     find_state: FindStateHandle,
     ratsnest: RatsnestViewHandle,
+    net_colours: NetColoursHandle,
     console_echo: ConsoleEchoHandle,
 }
 
@@ -207,6 +209,7 @@ impl Default for Registry {
             relative_origin: RelativeOriginHandle::default(),
             find_state: FindStateHandle::default(),
             ratsnest: RatsnestViewHandle::default(),
+            net_colours: NetColoursHandle::default(),
             console_echo: ConsoleEchoHandle::default(),
         }
     }
@@ -360,6 +363,11 @@ impl Registry {
     /// The per-view ratsnest display settings handle (visibility, line mode, thickness, net/class filters).
     pub fn ratsnest(&self) -> RatsnestViewHandle {
         self.ratsnest.clone()
+    }
+
+    /// The design-level net and net class colour assignments handle.
+    pub fn net_colours(&self) -> NetColoursHandle {
+        self.net_colours.clone()
     }
 
     /// The tool step-back handle; clone into `tool.back` or attach an active tool stack.
