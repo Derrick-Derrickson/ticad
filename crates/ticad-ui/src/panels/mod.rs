@@ -4,6 +4,7 @@
 //! [`crate::workspace::Workspace`] or [`crate::app::Shell::add_panel`] without editing `app.rs`
 //! or `workspace.rs`.
 
+pub mod console;
 pub mod eco_review;
 
 use crate::app::ShellState;

@@ -106,6 +106,7 @@ pub struct ShellState {
     theme_dirty: bool,
     language_handle: Option<LanguageHandle>,
     pub(crate) prefs_handle: Option<PrefsHandle>,
+    pub(crate) console_echo: Option<ticad_edit::ConsoleEchoHandle>,
     pub(crate) keymap_handle: Option<KeymapHandle>,
     pub(crate) units_handle: Option<UnitsHandle>,
     last_units: ticad_model::numeric::LengthUnit,
@@ -212,6 +213,9 @@ impl ShellState {
         let prefs_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.prefs()));
+        let console_echo = handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.console_echo()));
         let keymap_handle = handle.dispatcher().and_then(|d| {
             d.as_any().downcast_ref::<Registry>().map(|r| {
                 crate::input::seed_default_bindings(r);
@@ -258,6 +262,7 @@ impl ShellState {
         let hover_tracker = crate::overlays::HoverTrackerHandle::new();
         if let Some(ph) = &prefs_handle {
             let _ = ph.register_schema(register_scale_prefs);
+            let _ = ph.register_schema(ticad_edit::console_echo::register_console_prefs);
             let _ = ph.register_schema(crate::overlays::labels::register_label_prefs);
             let _ = ph.register_schema(crate::overlays::cursor::register_cursor_prefs);
             let _ = ph.register_schema(crate::overlays::clearance::register_clearance_prefs);
@@ -360,6 +365,7 @@ impl ShellState {
             theme_dirty: true,
             language_handle,
             prefs_handle,
+            console_echo,
             keymap_handle,
             units_handle,
             last_units,
@@ -1358,6 +1364,7 @@ impl Shell {
             menubar_restored_once: false,
             last_canvas_id: None,
         };
+        crate::panels::console::ConsolePanel::register(&mut shell);
         crate::panels::history::HistoryPanel::register(&mut shell);
         crate::panels::history_versions::VersionsPanel::register(&mut shell);
         crate::panels::layers::LayersPanel::register(&mut shell);
