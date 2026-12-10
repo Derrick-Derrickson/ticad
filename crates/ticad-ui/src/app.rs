@@ -158,6 +158,7 @@ pub struct ShellState {
     last_has_pending_eco: bool,
     pub(crate) pending_eco_became_some: bool,
     pub(crate) open_preferences_requested: bool,
+    pub(crate) open_shortcuts_requested: bool,
     pub(crate) unsaved_cached: bool,
     pub(crate) canvas_layer_id: Option<egui::LayerId>,
     pub(crate) manage_documents: bool,
@@ -435,6 +436,7 @@ impl ShellState {
             last_has_pending_eco: false,
             pending_eco_became_some: false,
             open_preferences_requested: false,
+            open_shortcuts_requested: false,
             unsaved_cached: false,
             canvas_layer_id: None,
             manage_documents: false,
@@ -1555,6 +1557,7 @@ pub struct Shell {
     pub latency: ShellLatency,
     pub palette: crate::palette::CommandPalette,
     pub preferences: crate::dialogs::preferences::PreferencesDialog,
+    pub shortcuts: crate::dialogs::shortcuts::ShortcutsDialog,
     pub board_setup: crate::dialogs::board_setup::BoardSetupDialog,
     pub menus: crate::menus::MenuChrome,
     pub menubar_visible: bool,
@@ -1637,6 +1640,7 @@ impl Shell {
             latency,
             palette: crate::palette::CommandPalette::new(),
             preferences: crate::dialogs::preferences::PreferencesDialog::new(),
+            shortcuts: crate::dialogs::shortcuts::ShortcutsDialog::new(),
             board_setup: crate::dialogs::board_setup::BoardSetupDialog::new(),
             menus: crate::menus::MenuChrome::new(),
             menubar_visible: true,
@@ -1776,6 +1780,7 @@ impl Shell {
         }
         for page_opt in handle.take_board_setup_requests() {
             self.preferences.close();
+            self.shortcuts.close();
             match page_opt {
                 Some(page) => self.board_setup.open_page(&page),
                 None => self.board_setup.open(),
@@ -2233,7 +2238,13 @@ impl Shell {
         }
         if std::mem::take(&mut self.state.open_preferences_requested) {
             self.board_setup.close();
+            self.shortcuts.close();
             self.preferences.open();
+        }
+        if std::mem::take(&mut self.state.open_shortcuts_requested) {
+            self.board_setup.close();
+            self.preferences.close();
+            self.shortcuts.open();
         }
         self.frame_regions = FrameRegions::default();
         root.ctx().input(|i| {
@@ -2249,6 +2260,7 @@ impl Shell {
         let suppress_keys = self.palette.is_open()
             || self.menus.is_context_menu_open()
             || self.preferences.is_open()
+            || self.shortcuts.is_open()
             || self.board_setup.is_open()
             || self.documents.pending_close_confirmation().is_some();
         crate::input::dispatch_key_events(
@@ -3334,6 +3346,7 @@ impl Core {
                 .palette
                 .draw(root.ctx(), &mut shell.state, &shell.regions);
             shell.preferences.draw(root.ctx(), &mut shell.state);
+            shell.shortcuts.draw(root.ctx(), &mut shell.state);
             shell.board_setup.draw(root.ctx(), &mut shell.state);
             if let Some(act) = shell
                 .documents

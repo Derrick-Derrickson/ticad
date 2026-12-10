@@ -847,3 +847,37 @@ nets-group-remove = Remove
 ## Software renderer notice (T2.121)
 sw-renderer-reason-no-device = no Vulkan 1.2 device found
 sw-renderer-notice = Using software renderer ({ $reason }). Performance may be reduced.
+
+## Shortcuts dialog (T2.123)
+menu-configure-shortcuts = Configure Keyboard Shortcuts…
+dialog-shortcuts-title = Configure Keyboard Shortcuts
+shortcuts-col-command = Command
+shortcuts-col-id = ID
+shortcuts-col-shortcut = Shortcut
+shortcuts-col-notes = Notes
+shortcuts-empty-table = No commands registered.
+shortcuts-context-label = Context:
+shortcuts-context-canvas = Canvas
+shortcuts-context-panel = Panel
+shortcuts-context-text-field = Text field
+shortcuts-select-prompt = Select a command from the table to view or edit its shortcuts.
+shortcuts-current-bindings = Current bindings:
+shortcuts-none-bound = (none)
+shortcuts-capture-label = Capture shortcut
+shortcuts-capture-idle = Capture shortcut
+shortcuts-capture-listening = Listening… press up to 4 keys (Esc to stop)
+shortcuts-capture-meta = Meta
+shortcuts-btn-assign = Assign
+shortcuts-btn-reassign = Reassign
+shortcuts-btn-cancel = Cancel
+shortcuts-btn-unbind = Unbind
+shortcuts-btn-reset-cmd = Reset Command
+shortcuts-btn-reset-all = Reset to Defaults
+shortcuts-btn-close = Close
+shortcuts-warn-meta = Meta (Super) may be intercepted by the desktop.
+shortcuts-err-bare-textfield = Unmodified keys cannot be bound in Text field context.
+shortcuts-warn-already-bound = Already bound to this command.
+shortcuts-warn-conflict = Conflicts with "{ $title }" ({ $id }).
+shortcuts-warn-prefix = Prefix conflict with "{ $title }" ({ $id }) on { $seq }.
+shortcuts-displaced-kde = Displaces KDE: { $action } ({ $key })
+shortcuts-preset-label = Preset: { $name }
