@@ -2601,3 +2601,228 @@ fn altium_export_no_duplicate_board_wide_rules() {
     board.custom_rules = ticad_rules::write_rules(&rs);
     assert_eq!(rules(&board, "Clearance"), ["Clearance"]);
 }
+
+/// An Altium board with internal planes between signal layers: the planes come in as power
+/// layers in stack order, split planes as zones of their nets (inner splits above outer ones),
+/// split lines, outline tracks and fills as copper keep-outs; and they go back to Altium as
+/// planes with the same nets, pullbacks, split planes and plane primitives.
+#[test]
+fn altium_internal_planes_round_trip() {
+    use ticad_interop::import::altium::{
+        ALTIUM_PLANE_FILL_MARK, ALTIUM_PLANE_OUTLINE_MARK, ALTIUM_PLANE_PRIM_PREFIX, ALTIUM_PLANE_VOID_MARK,
+        ALTIUM_PULLBACK_PREFIX,
+    };
+    use ticad_model::board::ZoneConnection;
+    let synth = concat!(
+        "|RECORD=Board|KIND=Protel_Advanced_PCB|VERSION=5.01|",
+        "V9_STACK_LAYER0_NAME=Top Layer|V9_STACK_LAYER0_LAYERID=16777217|V9_STACK_LAYER0_COPTHICK=1.4mil|",
+        "V9_STACK_LAYER1_NAME=Int1 (GND)|V9_STACK_LAYER1_LAYERID=16842753|V9_STACK_LAYER1_COPTHICK=1.4mil|V9_STACK_LAYER1_PULLBACKDISTANCE=15mil|",
+        "V9_STACK_LAYER2_NAME=Signal 2|V9_STACK_LAYER2_LAYERID=16777218|V9_STACK_LAYER2_COPTHICK=1.4mil|",
+        "V9_STACK_LAYER3_NAME=Int2 (PWR)|V9_STACK_LAYER3_LAYERID=16842754|V9_STACK_LAYER3_COPTHICK=1.4mil|V9_STACK_LAYER3_PULLBACKDISTANCE=20mil|",
+        "V9_STACK_LAYER4_NAME=Bottom Layer|V9_STACK_LAYER4_LAYERID=16842751|V9_STACK_LAYER4_COPTHICK=1.4mil|",
+        "PLANE1NETNAME=GND|PLANE2NETNAME=(Multiple Nets)|\n",
+        "|RECORD=Net|NAME=GND|\n",
+        "|RECORD=Net|NAME=VCC|\n",
+        "|RECORD=Net|NAME=V5|\n",
+        "|RECORD=Rule|RULEKIND=PlaneClearance|NAME=PlaneClearance|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|CLEARANCE=12mil|\n",
+        "|RECORD=Rule|RULEKIND=PlaneConnect|NAME=PlaneConnect|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|PLANECONNECTSTYLE=Direct|RELIEFAIRGAP=10mil|RELIEFCONDUCTORWIDTH=10mil|RELIEFENTRIES=4|\n",
+        "|RECORD=Polygon|ID=0|LAYER=PLANE1|NET=GND|POLYGONTYPE=Split Plane|KIND0=0|VX0=0mil|VY0=0mil|KIND1=0|VX1=1000mil|VY1=0mil|KIND2=0|VX2=1000mil|VY2=1000mil|KIND3=0|VX3=0mil|VY3=1000mil|KIND4=0|VX4=0mil|VY4=0mil|\n",
+        "|RECORD=Polygon|ID=1|LAYER=PLANE2|NET=VCC|POLYGONTYPE=Split Plane|KIND0=0|VX0=0mil|VY0=0mil|KIND1=0|VX1=1000mil|VY1=0mil|KIND2=0|VX2=1000mil|VY2=1000mil|KIND3=0|VX3=0mil|VY3=1000mil|KIND4=0|VX4=0mil|VY4=0mil|\n",
+        "|RECORD=Polygon|ID=2|LAYER=PLANE2|NET=V5|POLYGONTYPE=Split Plane|KIND0=0|VX0=200mil|VY0=200mil|KIND1=0|VX1=400mil|VY1=200mil|KIND2=0|VX2=400mil|VY2=400mil|KIND3=0|VX3=200mil|VY3=400mil|KIND4=0|VX4=200mil|VY4=200mil|\n",
+        "|RECORD=Track|LAYER=PLANE2|X1=196mil|Y1=196mil|X2=404mil|Y2=196mil|WIDTH=8mil|\n",
+        "|RECORD=Track|POLYGON=-2|LAYER=PLANE1|X1=0mil|Y1=0mil|X2=1000mil|Y2=0mil|WIDTH=30mil|\n",
+        "|RECORD=Track|LAYER=MID1|NET=1|X1=100mil|Y1=500mil|X2=900mil|Y2=500mil|WIDTH=10mil|\n",
+        "|RECORD=Fill|LAYER=PLANE1|X1=600mil|Y1=600mil|X2=700mil|Y2=650mil|ROTATION= 0.00000000000000E+0000|\n",
+    );
+    let tmp = TempFile::new("planes_in.PcbDoc");
+    std::fs::write(tmp.path(), synth).unwrap();
+    let (board, report) = AltiumImporter.import(tmp.path(), &ImportOptions::default()).unwrap();
+
+    // Stack order: In1 plane, In2 signal, In3 plane.
+    let kind = |l: LayerId| board.layers.iter().find(|d| d.id == l).map(|d| d.kind.as_str());
+    assert_eq!(
+        [kind(LayerId::inner(1)), kind(LayerId::inner(2)), kind(LayerId::inner(3))],
+        [Some("power"), Some("signal"), Some("power")]
+    );
+    assert!(
+        report.losses.entries().iter().any(|l| l.reason.contains("internal plane imported as power copper layer In3.Cu")),
+        "{:?}",
+        report.losses
+    );
+    assert_eq!(board.vars.user.get(&format!("{ALTIUM_PULLBACK_PREFIX}In1.Cu")).map(String::as_str), Some("381000"));
+    assert_eq!(board.vars.user.get(&format!("{ALTIUM_PULLBACK_PREFIX}In3.Cu")).map(String::as_str), Some("508000"));
+    assert!(board.tracks.iter().all(|t| t.layer == LayerId::inner(2)), "only the signal track is copper");
+
+    // Split planes: zones of their nets with the plane rules' clearance and connection.
+    let splits: Vec<_> = board.zones.iter().filter(|z| z.keepout.is_none()).collect();
+    let split = |layer: LayerId, net: &str| {
+        let net = board.net_index[net];
+        *splits.iter().find(|z| z.net == net && z.layers.contains(layer)).unwrap_or_else(|| panic!("split {net:?}"))
+    };
+    let (gnd, vcc, v5) = (split(LayerId::inner(1), "GND"), split(LayerId::inner(3), "VCC"), split(LayerId::inner(3), "V5"));
+    assert_eq!(splits.len(), 3);
+    assert!(v5.priority > vcc.priority, "the inner split wins over the outer one");
+    for z in [gnd, vcc, v5] {
+        assert_eq!(z.clearance, 304_800, "PlaneClearance");
+        assert_eq!(z.pad_connection, ZoneConnection::Full, "PlaneConnect Direct");
+    }
+
+    // Plane primitives are copper keep-outs on their plane, marked for the writer.
+    let marks: Vec<(LayerId, String)> = board
+        .zones
+        .iter()
+        .filter(|z| z.keepout.is_some())
+        .map(|z| {
+            let mark = board.vars.user.get(&format!("{ALTIUM_PLANE_PRIM_PREFIX}{}", z.uuid)).cloned();
+            (z.layers.iter().next().unwrap(), mark.expect("plane keep-out is marked"))
+        })
+        .collect();
+    let mut marks_sorted = marks.clone();
+    marks_sorted.sort();
+    assert_eq!(
+        marks_sorted,
+        [
+            (LayerId::inner(1), ALTIUM_PLANE_FILL_MARK.to_owned()),
+            (LayerId::inner(1), ALTIUM_PLANE_OUTLINE_MARK.to_owned()),
+            (LayerId::inner(3), ALTIUM_PLANE_VOID_MARK.to_owned()),
+        ]
+    );
+
+    // Back to Altium.
+    let (bytes, _) = write_pcbdoc_ascii(&board, &ExportOptions::default()).unwrap();
+    let doc = read_pcbdoc_bytes(&bytes).unwrap();
+    let props = &doc.board[0].properties;
+    let get = |k: &str| props.iter().find(|(key, _)| key == k).map(|(_, v)| v.as_str());
+    let copper: Vec<(u32, Option<&str>)> = (0..)
+        .map_while(|i| Some((get(&format!("V9_STACK_LAYER{i}_LAYERID"))?.parse::<u32>().ok()?, i)))
+        .filter(|(id, _)| (0x0100_0001..=0x0101_FFFF).contains(id))
+        .map(|(id, i)| (id, get(&format!("V9_STACK_LAYER{i}_PULLBACKDISTANCE"))))
+        .collect();
+    assert_eq!(
+        copper,
+        [
+            (0x0100_0001, None),
+            (0x0101_0001, Some("15mil")),
+            (0x0100_0002, None),
+            (0x0101_0002, Some("20mil")),
+            (0x0100_FFFF, None),
+        ]
+    );
+    assert_eq!(get("PLANE1NETNAME"), Some("GND"));
+    assert_eq!(get("PLANE2NETNAME"), Some("(Multiple Nets)"));
+    assert_eq!(get("PLANE3NETNAME"), Some("(No Net)"));
+
+    let net_name = |idx: &str| doc.nets[idx.parse::<usize>().unwrap()].get("NAME").unwrap().to_owned();
+    let mut split_planes: Vec<(String, String)> = doc
+        .polygons
+        .iter()
+        .map(|p| {
+            assert_eq!(p.get("POLYGONTYPE"), Some("Split Plane"));
+            (p.get("LAYER").unwrap().to_owned(), net_name(p.get("NET").unwrap()))
+        })
+        .collect();
+    split_planes.sort();
+    assert_eq!(
+        split_planes,
+        [("PLANE1".into(), "GND".into()), ("PLANE2".into(), "V5".into()), ("PLANE2".into(), "VCC".into())]
+    );
+
+    // Plane primitives are plain tracks and fills on the planes (Altium draws them as voids);
+    // the board outline track keeps POLYGON=-2.
+    let tget = |t: &ticad_interop::import::altium::records::AltiumTrack, k: &str| {
+        t.properties.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone())
+    };
+    let mut tracks: Vec<(String, i64, Option<String>, Option<String>)> = doc
+        .tracks
+        .iter()
+        .map(|t| (t.common.layer.clone(), t.width_nm, tget(t, "POLYGON"), tget(t, "KEEPOUT")))
+        .collect();
+    tracks.sort();
+    assert_eq!(
+        tracks,
+        [
+            ("INTERNALPLANE1".into(), 762_000, Some("-2".into()), None),
+            ("INTERNALPLANE2".into(), 203_200, None, None),
+            ("MID1".into(), 254_000, None, None),
+        ]
+    );
+    let fills: Vec<&str> = doc.fills.iter().map(|f| f.common.layer.as_str()).collect();
+    assert_eq!(fills, ["INTERNALPLANE1"]);
+}
+
+/// A ticad power layer becomes an Altium internal plane when it only holds zones; with tracks
+/// on it, it stays a signal (Mid) layer, as Altium planes cannot carry routing, and the export
+/// says so.
+#[test]
+fn altium_export_power_layers() {
+    use ticad_model::board::{Zone, ZoneConnection};
+    let mm = 1_000_000i64;
+    let square = |x0: i64| vec![vec![
+        Point::new(x0, 0),
+        Point::new(x0 + 10 * mm, 0),
+        Point::new(x0 + 10 * mm, 10 * mm),
+        Point::new(x0, 10 * mm),
+    ]];
+    let mut b = Board::new();
+    let gnd = b.intern_net("GND");
+    // No physical stack: the writer stacks the copper layers in order.
+    b.stack.layers.clear();
+    b.layers.push(layer_def(LayerId::F_CU, "signal"));
+    b.layers.push(layer_def(LayerId::inner(1), "power"));
+    b.layers.push(layer_def(LayerId::inner(2), "power"));
+    // A plane without split planes, imported with a net.
+    b.layers.push(layer_def(LayerId::inner(3), "power"));
+    b.vars.user.insert("altium:board.PLANE2NETNAME".into(), "VCC".into());
+    b.layers.push(layer_def(LayerId::B_CU, "signal"));
+    let mut ls = LayerSet::EMPTY;
+    ls.insert(LayerId::inner(1));
+    b.zones.push(Zone {
+        net: gnd,
+        layers: ls,
+        name: "gnd plane".into(),
+        priority: 0,
+        outline: square(0),
+        fills: Arc::new(Vec::new()),
+        clearance: 254_000,
+        min_thickness: 254_000,
+        thermal_gap: 254_000,
+        thermal_bridge_width: 254_000,
+        keepout: None,
+        pad_connection: ZoneConnection::Thermal,
+        island_removal: 0,
+        min_island_area: 0.0,
+        filled: false,
+        teardrop: false,
+        smoothing: None,
+        uuid: "gnd-plane".into(),
+    });
+    b.tracks.push(Track {
+        geom: TrackGeom::Segment { a: Point::new(0, 0), b: Point::new(5 * mm, 0) },
+        width: 200_000,
+        layer: LayerId::inner(2),
+        net: gnd,
+        locked: false,
+        uuid: "routed-power".into(),
+    });
+    let (bytes, report) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+    let doc = read_pcbdoc_bytes(&bytes).unwrap();
+    let props = &doc.board[0].properties;
+    let get = |k: &str| props.iter().find(|(key, _)| key == k).map(|(_, v)| v.as_str());
+    let ids: Vec<u32> = (0..)
+        .map_while(|i| get(&format!("V9_STACK_LAYER{i}_LAYERID"))?.parse::<u32>().ok())
+        .filter(|id| (0x0100_0001..=0x0101_FFFF).contains(id))
+        .collect();
+    assert_eq!(ids, [0x0100_0001, 0x0101_0001, 0x0100_0002, 0x0101_0002, 0x0100_FFFF]);
+    assert_eq!(get("PLANE1NETNAME"), Some("GND"));
+    assert_eq!(get("PLANE2NETNAME"), Some("VCC"), "an empty plane keeps its imported net");
+    assert_eq!(doc.polygons.len(), 1);
+    assert_eq!(doc.polygons[0].get("LAYER"), Some("PLANE1"));
+    assert_eq!(doc.polygons[0].get("POLYGONTYPE"), Some("Split Plane"));
+    assert_eq!(doc.tracks.len(), 1);
+    assert_eq!(doc.tracks[0].common.layer, "MID1", "the first Mid layer");
+    assert!(
+        report.losses.iter().any(|l| l.reason.contains("In2.Cu")),
+        "the power layer written as a signal layer is reported: {:?}",
+        report.losses
+    );
+}

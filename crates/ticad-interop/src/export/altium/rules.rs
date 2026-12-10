@@ -1,5 +1,6 @@
 //! Altium Designer ASCII `.PcbDoc` class and design-rule writer.
 
+use super::plane::plane_number;
 use super::pour::{is_static_copper_zone, polygon_export_name};
 use super::records::{
     altium_stack_display_name, deterministic_altium_unique_id, layer_to_altium_name,
@@ -764,6 +765,11 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
     let zd = &board.zone_defaults;
     for (zone_idx, zone) in board.zones.iter().enumerate() {
         if zone.keepout.is_some() || is_static_copper_zone(board, zone) {
+            continue;
+        }
+        // Split planes follow the board's PlaneClearance and PlaneConnect rules, which Altium
+        // does not scope to single planes.
+        if zone.layers.iter().filter(|l| l.is_copper()).all(|l| plane_number(board, l).is_some()) {
             continue;
         }
         let poly_name = polygon_export_name(zone, zone_idx);

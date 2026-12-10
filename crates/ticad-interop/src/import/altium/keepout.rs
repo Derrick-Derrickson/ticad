@@ -17,7 +17,7 @@ pub const KEEPOUT_FLAG: u16 = 0x0200;
 /// KEEPOUTRESTRICTIONS bits: vias, tracks, copper (pours and fills), SMD pads, through-hole pads.
 const R_VIA: u8 = 0x01;
 const R_TRACK: u8 = 0x02;
-const R_COPPER: u8 = 0x04;
+pub const R_COPPER: u8 = 0x04;
 const R_SMD_PAD: u8 = 0x08;
 const R_TH_PAD: u8 = 0x10;
 /// Everything: Altium's default.
