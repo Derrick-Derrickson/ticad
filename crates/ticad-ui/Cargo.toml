@@ -34,3 +34,4 @@ serde_json = "1"
 
 [dev-dependencies]
 ticad-ui = { path = ".", features = ["testkit"] }
+ticad-mcp = { path = "../ticad-mcp" }

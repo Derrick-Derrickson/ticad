@@ -722,6 +722,14 @@ fn commands_query_make_no_commit() {
         ("query.run", Params::new().text("name", "cq_tracks")),
         ("query.delete", Params::new().text("name", "cq_tracks")),
         ("place.unplaced", Params::new()),
+        ("ui.toolbar_add", Params::new().text("command", "view.toggle_units")),
+        ("ui.toolbar_move", Params::new().text("command", "view.toggle_units").with("index", ticad_engine::command::Value::Int(0))),
+        ("ui.toolbar_remove", Params::new().text("command", "view.toggle_units")),
+        ("ui.toolbar_reset", Params::new()),
+        ("ui.menu_add", Params::new().text("command", "view.toggle_units").text("path", "View")),
+        ("ui.menu_move", Params::new().text("command", "view.toggle_units").text("path", "View").with("index", ticad_engine::command::Value::Int(0))),
+        ("ui.menu_remove", Params::new().text("command", "view.toggle_units")),
+        ("ui.menu_reset", Params::new()),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();

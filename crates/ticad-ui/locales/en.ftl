@@ -929,3 +929,27 @@ shortcuts-displaced-kde = Displaces KDE: { $action } ({ $key })
 shortcuts-preset-label = Preset: { $name }
 ## Session restore (T2.146)
 session-missing-file = Could not reopen { $path }: file not found.
+
+## Configure Toolbars dialog (T2.163)
+menu-configure-toolbars = Configure Toolbars…
+dialog-toolbars-title = Configure Toolbars
+toolbars-target-label = Customise:
+toolbars-target-toolbar = Toolbar
+toolbars-target-menu = Menu
+toolbars-available-commands = Available Commands
+toolbars-search-hint = Search commands…
+toolbars-no-matching-commands = No matching commands.
+toolbars-current-toolbar = Toolbar Items
+toolbars-current-menu = Menu Items: { $path }
+toolbars-menu-up = Up
+toolbars-target-empty = No items.
+toolbars-entry-missing = { $id } (missing)
+toolbars-separator = — Separator —
+toolbars-btn-add = Add
+toolbars-btn-remove = Remove
+toolbars-btn-move-up = Move Up
+toolbars-btn-move-down = Move Down
+toolbars-btn-reset = Reset to Defaults
+toolbars-btn-close = Close
+toolbars-submenu-item = [{ $name }]
+toolbars-command-entry = { $title } ({ $id })
