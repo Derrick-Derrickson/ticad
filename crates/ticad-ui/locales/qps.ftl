@@ -124,9 +124,6 @@ progress-loading = [Łǿȧƌīƞɠ… ·····]
 # Label shown after Cancel is clicked while a job is stopping
 progress-cancelling = [Ƈȧƞċḗŀŀīƞɠ… ·······]
 
-# Desktop notification body when a background operation completes while unfocused
-notification-job-finished = [Ƒīƞīşħḗƌ: { $title } ·······]
-
 # Active recovery journal size in bytes in the status bar
 status-journal-b = [Ĵǿŭřƞȧŀ: { $size } Ɓ ·····]
 

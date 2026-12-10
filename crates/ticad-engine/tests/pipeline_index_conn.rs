@@ -223,7 +223,7 @@ fn drag_burst_supersedes_intermediate_connectivity() {
     let mut s = Session::open(&path).unwrap();
     let jobs = Arc::new(Jobs::new(4));
     let runs = Arc::new(AtomicUsize::new(0));
-    let conn_stage: Arc<dyn Stage> = Arc::new(Counted { inner: Arc::new(ConnStage), runs: runs.clone() });
+    let conn_stage: Arc<dyn Stage> = Arc::new(Counted { inner: Arc::new(ConnStage::default()), runs: runs.clone() });
     let p = Arc::new(Pipeline::new(jobs, s.latest(), vec![Arc::new(IndexStage), conn_stage]).unwrap());
     s.set_pipeline(p.clone());
     until("initial pipeline idle", || p.is_current());

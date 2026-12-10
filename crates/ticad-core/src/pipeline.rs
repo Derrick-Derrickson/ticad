@@ -97,6 +97,10 @@ struct State {
     log: Vec<Arc<ChangeSet>>,
     /// Per stage: the revision of its published result, and the result.
     done: Vec<Option<(u64, Part)>>,
+    /// Monotonic counter per stage to distinguish external cancels from supersession.
+    run_id: Vec<u64>,
+    /// Revision on which a stage was externally cancelled without a replacement run.
+    cancelled_rev: Vec<Option<u64>>,
 }
 
 impl State {
@@ -206,6 +210,8 @@ impl Pipeline {
                 dependents,
                 state: Mutex::new(State {
                     done: vec![None; n],
+                    run_id: vec![0; n],
+                    cancelled_rev: vec![None; n],
                     ..State::default()
                 }),
                 published: Condvar::new(),
@@ -221,9 +227,10 @@ impl Pipeline {
         let rev = changes.rev;
         st.rev = Some(rev);
         st.log.push(changes);
+        st.cancelled_rev.fill(None);
         for idx in 0..sh.stages.len() {
             if sh.deps[idx].iter().all(|&d| st.ready(d, rev)) {
-                sh.start(&st, idx, rev);
+                sh.start(&mut st, idx, rev);
             } else {
                 // A result for an older revision is no longer wanted.
                 sh.jobs.cancel(&sh.job_key(idx));
@@ -234,6 +241,9 @@ impl Pipeline {
     /// Block until stage `key` has a result for the newest commit, or `timeout` passes. Returns
     /// whether it has. A reader calls this only when the part it needs is not current yet; it
     /// never computes a stage itself. Returns false at once for an unknown key.
+    ///
+    /// If `key` or any of its dependencies was cancelled on the current revision, reruns the
+    /// cancelled stages so readers do not stall waiting on a cancelled stage.
     pub fn wait_stage(&self, key: &str, timeout: Duration) -> bool {
         let Some(idx) = self.shared.stages.iter().position(|s| s.key() == key) else {
             return false;
@@ -241,10 +251,36 @@ impl Pipeline {
         let t0 = Instant::now();
         let mut st = self.shared.lock();
         loop {
-            if let Some(rev) = st.rev
-                && st.ready(idx, rev) {
+            if let Some(rev) = st.rev {
+                if st.ready(idx, rev) {
                     return true;
                 }
+                let mut need_rerun = st.cancelled_rev[idx] == Some(rev);
+                if !need_rerun {
+                    let mut stack = self.shared.deps[idx].clone();
+                    let mut seen = vec![false; self.shared.stages.len()];
+                    while let Some(d) = stack.pop() {
+                        if seen[d] {
+                            continue;
+                        }
+                        seen[d] = true;
+                        if st.cancelled_rev[d] == Some(rev) {
+                            need_rerun = true;
+                            break;
+                        }
+                        stack.extend_from_slice(&self.shared.deps[d]);
+                    }
+                }
+                if need_rerun {
+                    for j in 0..=idx {
+                        if st.cancelled_rev[j] == Some(rev)
+                            && self.shared.deps[j].iter().all(|&p| st.ready(p, rev))
+                        {
+                            self.shared.start(&mut st, j, rev);
+                        }
+                    }
+                }
+            }
             let Some(left) = timeout.checked_sub(t0.elapsed()).filter(|d| !d.is_zero()) else {
                 return false;
             };
@@ -258,11 +294,11 @@ impl Pipeline {
     /// Does nothing before the first commit, or while the stage's dependencies are not current.
     pub fn rerun(&self, key: &str) {
         let sh = &self.shared;
-        let st = sh.lock();
+        let mut st = sh.lock();
         let Some(rev) = st.rev else { return };
         let Some(idx) = sh.stages.iter().position(|s| s.key() == key) else { return };
         if sh.deps[idx].iter().all(|&d| st.ready(d, rev)) {
-            sh.start(&st, idx, rev);
+            sh.start(&mut st, idx, rev);
         }
     }
 
@@ -305,10 +341,13 @@ impl Shared {
     }
 
     /// Queue stage `idx` for revision `rev`. Called with the state lock held.
-    fn start(self: &Arc<Self>, st: &State, idx: usize, rev: u64) {
+    fn start(self: &Arc<Self>, st: &mut State, idx: usize, rev: u64) {
         if st.closed {
             return;
         }
+        st.cancelled_rev[idx] = None;
+        st.run_id[idx] = st.run_id[idx].wrapping_add(1);
+        let run_id = st.run_id[idx];
         let key = self.job_key(idx);
         // Cancel any older run of this stage (even for non-Pipeline classes that `Registry` does
         // not auto-supersede, e.g. `rerun()` on a `Background` stage).
@@ -318,17 +357,31 @@ impl Shared {
             self.stages[idx].class(),
             key,
             self.stages[idx].key(),
-            move |ctx| me.run_stage(ctx, idx, rev),
+            move |ctx| me.run_stage(ctx, idx, rev, run_id),
         );
     }
 
+    /// Record that stage `idx` on `rev` was externally cancelled without a superseding run.
+    fn note_cancelled(&self, idx: usize, rev: u64, run_id: u64) {
+        let mut st = self.lock();
+        if !st.closed && st.rev == Some(rev) && st.run_id[idx] == run_id && !st.ready(idx, rev) {
+            st.cancelled_rev[idx] = Some(rev);
+            self.published.notify_all();
+        }
+    }
+
     /// The body of a stage job, on a worker thread.
-    fn run_stage(self: &Arc<Self>, ctx: &JobCtx, idx: usize, rev: u64) {
+    fn run_stage(self: &Arc<Self>, ctx: &JobCtx, idx: usize, rev: u64, run_id: u64) {
         // Only the Arcs are copied under the lock; the union (which can be large for a whole-board
         // change) is built after it is released, so `on_commit` never waits for it.
         let (changes, previous) = {
             let st = self.lock();
-            if st.closed || st.rev != Some(rev) || ctx.cancelled() {
+            if st.closed || st.rev != Some(rev) {
+                return;
+            }
+            if ctx.cancelled() {
+                drop(st);
+                self.note_cancelled(idx, rev, run_id);
                 return;
             }
             let base = st.done[idx].as_ref().map(|d| d.0);
@@ -347,9 +400,10 @@ impl Shared {
             return;
         }
         let part = self.stages[idx].run(ctx, &snap, &dirty, previous.as_ref());
-        // A superseded run's result is never published: the newer run for the same stage is the
-        // one that counts (a stage may return any part for a run it stopped early).
+        // A superseded or cancelled run's result is never published: if it was cancelled on the
+        // current revision without a replacement, mark it stale so `wait_stage` can rerun it.
         if ctx.cancelled() {
+            self.note_cancelled(idx, rev, run_id);
             return;
         }
         self.finish(idx, rev, part);
@@ -362,11 +416,12 @@ impl Shared {
             return;
         }
         st.done[idx] = Some((rev, part));
+        st.cancelled_rev[idx] = None;
         trim(&mut st);
         self.published.notify_all();
         for &d in &self.dependents[idx] {
             if self.deps[d].iter().all(|&p| st.ready(p, rev)) {
-                self.start(&st, d, rev);
+                self.start(&mut st, d, rev);
             }
         }
     }

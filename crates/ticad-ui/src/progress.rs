@@ -1,8 +1,14 @@
 //! Long-operation progress and cancellation UI (T2.120, REQ_UI_255, REQ_UI_256,
-//! ARCH_UI_013, ARCH_CORE_004, UIG-110 to UIG-112, UIG-115).
+//! ARCH_UI_013, ARCH_CORE_004, UIG-110, UIG-111, UIG-115).
+//!
+//! Note: Board load (`board.open`) does not yet run as a scheduler job (parsing as a job is
+//! scheduled for T4.067). `LongOpKind::BoardLoad` and [`show_canvas_load_progress`] provide the
+//! canvas-area progress overlay ready for when `board.load` / `file.open` jobs are emitted.
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use egui::{CornerRadius, Frame, Margin, ProgressBar, RichText, Stroke, Ui, Vec2};
-use ticad_core::jobs::{JobClass, JobInfo};
+use ticad_core::jobs::JobInfo;
 
 use crate::status::{JobProgress, StatusBarState};
 use crate::tokens::Tokens;
@@ -47,29 +53,40 @@ impl LongOpKind {
     }
 }
 
-/// Desktop notification emitted when a user-started long operation finishes while unfocused (UIG-112).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DesktopNotification {
-    pub key: String,
-    pub title: String,
-    pub body: String,
+/// Map a UI command ID that spawns a foreground job to its `(job_key, title)` so a pending
+/// progress row can appear in the same frame as the input that started the command (ARCH_UI_013).
+pub fn pending_job_for_command(cmd_id: &str) -> Option<(&'static str, &'static str)> {
+    match cmd_id {
+        "zone.fill_all" => Some(("zone.fill_all", "Fill all zones")),
+        "zone.fill" => Some(("zone.fill", "Fill selected zones")),
+        "check.drc" => Some(("check.drc", "Running DRC")),
+        "check.library" => Some(("check.library", "check.library")),
+        _ => None,
+    }
 }
 
 #[derive(Clone, Debug)]
 struct TrackedJob {
     key: String,
     title: String,
-    class: JobClass,
     cancelled: bool,
-    cancel_reported: bool,
 }
 
-/// Tracks scheduler jobs across frames to surface status cancellation messages and
-/// unfocused-window completion notifications (UIG-110, UIG-112, UIG-115).
+#[derive(Clone, Debug)]
+struct PendingJob {
+    key: String,
+    title: String,
+    cancelled: bool,
+}
+
+/// Tracks scheduler jobs and pending UI-dispatched commands across frames to surface same-frame
+/// progress rows and accurate cancellation status messages (UIG-110, UIG-115).
 #[derive(Clone, Debug, Default)]
 pub struct ProgressTracker {
     tracked: Vec<TrackedJob>,
-    notifications: Vec<DesktopNotification>,
+    pending: Vec<PendingJob>,
+    command_jobs: BTreeSet<String>,
+    cancel_requested: BTreeMap<String, String>,
 }
 
 impl ProgressTracker {
@@ -77,61 +94,133 @@ impl ProgressTracker {
         Self::default()
     }
 
-    /// Synchronize `status.jobs` with `live_jobs` and handle completed or cancelled jobs.
-    pub fn sync(
+    /// True if there are any live tracked jobs or pending command placeholders.
+    pub fn has_active(&self) -> bool {
+        !self.pending.is_empty() || !self.tracked.is_empty()
+    }
+
+    /// Add a pending placeholder when a long-running command is sent to the commit thread so
+    /// progress is visible in the very frame of the input that started it.
+    pub fn note_pending_command(&mut self, cmd_id: &str) {
+        let Some((key, title)) = pending_job_for_command(cmd_id) else {
+            return;
+        };
+        self.command_jobs.insert(key.to_owned());
+        self.cancel_requested.remove(key);
+        if !self.pending.iter().any(|p| p.key == key) {
+            self.pending.push(PendingJob {
+                key: key.to_owned(),
+                title: title.to_owned(),
+                cancelled: false,
+            });
+        }
+    }
+
+    /// Reconcile a command reply when the commit thread finishes `cmd_id`.
+    ///
+    /// If the user clicked Cancel, the final status message reflects how the command actually
+    /// ended: `Cancelled: <title>` when cancelled, or clearing `Cancelling…` if it completed
+    /// past its last cancel check.
+    pub fn finish_pending_command(
         &mut self,
-        live_jobs: &[JobInfo],
-        window_focused: bool,
+        cmd_id: &str,
+        reply_is_error: bool,
+        reply_text: &str,
         status: &mut StatusBarState,
     ) {
+        let Some((key, default_title)) = pending_job_for_command(cmd_id) else {
+            return;
+        };
+        self.pending.retain(|p| p.key != key);
+        self.command_jobs.remove(key);
+        if let Some(title) = self.cancel_requested.remove(key) {
+            let label = if title.is_empty() {
+                default_title.to_owned()
+            } else {
+                title
+            };
+            if reply_is_error && reply_text.to_ascii_lowercase().contains("cancelled") {
+                status.set_transient(crate::tr!(
+                    "status-job-cancelled",
+                    context: "Status bar message when a long operation is cancelled",
+                    title = label
+                ));
+            } else if !reply_is_error {
+                let cancelling = crate::tr!(
+                    "progress-cancelling",
+                    context: "Label shown after Cancel is clicked while a job is stopping"
+                );
+                if status
+                    .transient
+                    .as_ref()
+                    .is_some_and(|m| m.text == cancelling)
+                {
+                    status.transient = None;
+                }
+            }
+        }
+    }
+
+    /// Synchronize `status.jobs` with `live_jobs` and pending placeholders, and return any job
+    /// keys that were cancelled while pending and have now appeared on the scheduler.
+    pub fn sync(&mut self, live_jobs: &[JobInfo], status: &mut StatusBarState) -> Vec<String> {
         status.sync_from_jobs(live_jobs);
+        for job in &mut status.jobs {
+            if self.cancel_requested.contains_key(&job.key) {
+                job.cancelled = true;
+            }
+        }
+
+        let mut to_cancel = Vec::new();
+        for pending in &self.pending {
+            if live_jobs.iter().any(|j| j.key == pending.key) {
+                if pending.cancelled {
+                    to_cancel.push(pending.key.clone());
+                }
+            } else {
+                status.jobs.push(JobProgress {
+                    key: pending.key.clone(),
+                    title: pending.title.clone(),
+                    progress: None,
+                    cancelled: pending.cancelled,
+                });
+            }
+        }
 
         for prev in &self.tracked {
             let still_live = live_jobs.iter().any(|j| j.key == prev.key);
             if still_live {
                 continue;
             }
-            if prev.cancelled {
-                if !prev.cancel_reported {
-                    status.set_transient(crate::tr!(
-                        "status-job-cancelled",
-                        context: "Status bar message when a long operation is cancelled",
-                        title = prev.title.clone()
-                    ));
-                }
-            } else if prev.class == JobClass::Foreground && !window_focused {
-                self.notifications.push(DesktopNotification {
-                    key: prev.key.clone(),
-                    title: prev.title.clone(),
-                    body: crate::tr!(
-                        "notification-job-finished",
-                        context: "Desktop notification body when a background operation completes while unfocused",
-                        title = prev.title.clone()
-                    ),
-                });
+            if !self.command_jobs.contains(&prev.key)
+                && (prev.cancelled || self.cancel_requested.contains_key(&prev.key))
+            {
+                let label = self
+                    .cancel_requested
+                    .remove(&prev.key)
+                    .unwrap_or_else(|| prev.title.clone());
+                status.set_transient(crate::tr!(
+                    "status-job-cancelled",
+                    context: "Status bar message when a long operation is cancelled",
+                    title = label
+                ));
             }
         }
 
         self.tracked = live_jobs
             .iter()
-            .map(|j| {
-                let was_reported = self
-                    .tracked
-                    .iter()
-                    .find(|p| p.key == j.key)
-                    .is_some_and(|p| p.cancel_reported);
-                TrackedJob {
-                    key: j.key.clone(),
-                    title: j.title.clone(),
-                    class: j.class,
-                    cancelled: j.cancelled,
-                    cancel_reported: was_reported,
-                }
+            .map(|j| TrackedJob {
+                key: j.key.clone(),
+                title: j.title.clone(),
+                cancelled: j.cancelled || self.cancel_requested.contains_key(&j.key),
             })
             .collect();
+
+        to_cancel
     }
 
-    /// Record that the user cancelled `key` and immediately surface the status message (UIG-115).
+    /// Record that the user requested cancellation of `key` and show `Cancelling…` until the job
+    /// actually finishes (UIG-115).
     pub fn mark_cancelled(&mut self, key: &str, status: &mut StatusBarState) {
         let mut title = None;
         for job in &mut status.jobs {
@@ -142,26 +231,28 @@ impl ProgressTracker {
                 }
             }
         }
+        for job in &mut self.pending {
+            if job.key == key {
+                job.cancelled = true;
+                if title.is_none() {
+                    title = Some(job.title.clone());
+                }
+            }
+        }
         for job in &mut self.tracked {
             if job.key == key {
                 job.cancelled = true;
-                job.cancel_reported = true;
                 if title.is_none() {
                     title = Some(job.title.clone());
                 }
             }
         }
         let label = title.unwrap_or_else(|| key.to_owned());
+        self.cancel_requested.insert(key.to_owned(), label);
         status.set_transient(crate::tr!(
-            "status-job-cancelled",
-            context: "Status bar message when a long operation is cancelled",
-            title = label
+            "progress-cancelling",
+            context: "Label shown after Cancel is clicked while a job is stopping"
         ));
-    }
-
-    /// Drain pending desktop notifications emitted when foreground jobs finished while unfocused.
-    pub fn drain_notifications(&mut self) -> Vec<DesktopNotification> {
-        std::mem::take(&mut self.notifications)
     }
 
     /// Return the active board-load job, if any, for canvas-area progress display (UIG-111).
@@ -250,6 +341,7 @@ pub fn show_canvas_load_progress(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ticad_core::jobs::JobClass;
 
     #[test]
     fn classifies_all_four_long_operation_classes() {
@@ -271,43 +363,51 @@ mod tests {
     }
 
     #[test]
-    fn tracker_reports_cancellation_and_unfocused_notifications() {
+    fn pending_placeholder_appears_immediately_and_reports_outcome() {
         let mut tracker = ProgressTracker::new();
         let mut status = StatusBarState::new();
 
-        let job = JobInfo {
+        // Same-frame placeholder before scheduler lists the job.
+        tracker.note_pending_command("zone.fill_all");
+        let to_cancel = tracker.sync(&[], &mut status);
+        assert!(to_cancel.is_empty());
+        assert_eq!(status.jobs.len(), 1);
+        assert_eq!(status.jobs[0].key, "zone.fill_all");
+        assert_eq!(status.jobs[0].title, "Fill all zones");
+
+        // Cancel clicked: shows "Cancelling…" until the command reply arrives.
+        tracker.mark_cancelled("zone.fill_all", &mut status);
+        assert!(status
+            .transient
+            .as_ref()
+            .is_some_and(|m| m.text.contains("Cancelling")));
+
+        // Once the live job appears, sync asks the caller to cancel it on the scheduler.
+        let live = JobInfo {
             class: JobClass::Foreground,
             key: "zone.fill_all".to_owned(),
             title: "Fill all zones".to_owned(),
             progress: Some((1, 4)),
             cancelled: false,
         };
-        tracker.sync(&[job], false, &mut status);
-        assert_eq!(status.jobs.len(), 1);
-        assert!(tracker.drain_notifications().is_empty());
+        let to_cancel = tracker.sync(&[live], &mut status);
+        assert_eq!(to_cancel, vec!["zone.fill_all"]);
 
-        // Finishing while unfocused emits one desktop notification.
-        tracker.sync(&[], false, &mut status);
-        assert!(status.jobs.is_empty());
-        let notes = tracker.drain_notifications();
-        assert_eq!(notes.len(), 1);
-        assert_eq!(notes[0].key, "zone.fill_all");
-
-        // Cancelling sets transient status message and suppresses completion notification.
-        let drc = JobInfo {
-            class: JobClass::Foreground,
-            key: "check.drc".to_owned(),
-            title: "Running DRC".to_owned(),
-            progress: Some((2, 5)),
-            cancelled: false,
-        };
-        tracker.sync(&[drc], false, &mut status);
-        tracker.mark_cancelled("check.drc", &mut status);
+        // If the command actually ended cancelled, status shows "Cancelled: <title>".
+        tracker.finish_pending_command("zone.fill_all", true, "zone.fill_all was cancelled", &mut status);
         assert!(status
             .transient
             .as_ref()
             .is_some_and(|m| m.text.contains("Cancelled")));
-        tracker.sync(&[], false, &mut status);
-        assert!(tracker.drain_notifications().is_empty());
+
+        // If a job was past its last cancel check and completed normally, it must not claim Cancelled.
+        tracker.note_pending_command("check.drc");
+        tracker.sync(&[], &mut status);
+        tracker.mark_cancelled("check.drc", &mut status);
+        tracker.finish_pending_command("check.drc", false, "0 violations", &mut status);
+        assert!(status
+            .transient
+            .as_ref()
+            .is_none_or(|m| !m.text.contains("Cancelled")));
     }
 }

@@ -463,10 +463,6 @@ impl ShellState {
         }
     }
 
-    pub fn drain_desktop_notifications(&mut self) -> Vec<crate::progress::DesktopNotification> {
-        self.progress.drain_notifications()
-    }
-
     pub(crate) fn sync_theme(&mut self) -> bool {
         if let Some(th) = &self.theme_handle {
             let pref = th.get();
@@ -965,6 +961,7 @@ impl ShellState {
             self.sync_units_from_handle();
             return;
         }
+        self.progress.note_pending_command(id);
         let rx = self.handle.invoke(id, params);
         self.pending_replies.push((id.to_owned(), from_hotkey, rx));
     }
@@ -1036,11 +1033,25 @@ impl ShellState {
                     {
                         self.osd.show(indicator.clone());
                     }
+                    self.progress.finish_pending_command(
+                        &cmd,
+                        reply.is_error,
+                        &reply.text,
+                        &mut self.status,
+                    );
                     self.handle_command_reply(&cmd, &reply);
                     changed = true;
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => remaining.push((cmd, from_hotkey, rx)),
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => changed = true,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.progress.finish_pending_command(
+                        &cmd,
+                        true,
+                        "disconnected",
+                        &mut self.status,
+                    );
+                    changed = true;
+                }
             }
         }
         self.pending_replies = remaining;
@@ -1629,13 +1640,19 @@ impl Shell {
                         slot(ui, &mut self.state);
                     } else {
                         let live_jobs = self.state.jobs().list();
-                        if !live_jobs.is_empty() || self.state.synced_jobs {
-                            self.state.progress.sync(
+                        if !live_jobs.is_empty()
+                            || self.state.synced_jobs
+                            || self.state.progress.has_active()
+                        {
+                            let to_cancel = self.state.progress.sync(
                                 &live_jobs,
-                                self.state.window_focused,
                                 &mut self.state.status,
                             );
-                            self.state.synced_jobs = !live_jobs.is_empty();
+                            for key in to_cancel {
+                                self.state.jobs().cancel(&key);
+                            }
+                            self.state.synced_jobs =
+                                !live_jobs.is_empty() || self.state.progress.has_active();
                         }
                         if !self.state.status.jobs.is_empty() {
                             // Poll job progress/completion while background jobs are listed so an
