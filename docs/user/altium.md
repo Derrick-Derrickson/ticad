@@ -42,8 +42,8 @@ ticad can import an Altium Designer `.PcbDoc` (binary or ASCII) or an Altium Cir
    - Close the project's `.PcbDoc` in Altium Designer.
    - Keep a copy of the old `.PcbDoc`, then replace it with the exported file under the same name. The project file (`.PrjPcb`) refers to the board by its file name, so it needs no change. Alternatively, add the exported file to the project and remove the old one from it.
    - Open the project and the board. Altium reads the ASCII file; save it from Altium to store it as a binary `.PcbDoc` again.
-   - Run **Project > Component Links** to confirm that components remain linked to their schematic counterparts by `UNIQUEID` and `SOURCE*` properties without re-linking by designator.
-   - Run **Design > Update PCB Document** from the schematic. Altium matches parts by their preserved identities and nets by name. For a board that came from this project, the Engineering Change Order lists no component or net to add, remove or rename. Changes made to the schematic since the board was imported appear as usual.
+   - Run **Project > Component Links** to confirm that components remain linked to their schematic counterparts by `UNIQUEID` and `SOURCE*` properties without re-linking by designator. If Altium says it failed to match some components by unique identifier, check that it names the same components for the original board; those were not linked before the round trip either.
+   - Run **Design > Update PCB Document** from the schematic. Altium matches parts by their preserved identities and nets by name. For a board that came from this project, the Engineering Change Order lists no component or net to add, remove or rename. Changes made to the schematic since the board was imported appear as usual, and so do the differences that Altium already reports for the original board, such as component parameter updates or a component that was not linked.
 
 ## What Comes Back and What Does Not
 
