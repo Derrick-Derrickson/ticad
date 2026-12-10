@@ -374,15 +374,26 @@ fn rewrite_ref_anchor(
     false
 }
 
+fn is_ref_anchor(anchor: &Option<ticad_model::annot::Anchor>, target: &str) -> bool {
+    matches!(anchor, Some(ticad_model::annot::Anchor::RefPoint { name }) if name == target)
+}
+
 fn dim_uses_ref_point(dim: &ticad_model::annot::Dimension, target: &str) -> bool {
-    [&dim.a, &dim.b, &dim.c].into_iter().any(|a| {
-        matches!(a, Some(ticad_model::annot::Anchor::RefPoint { name }) if name == target)
-    })
+    [&dim.a, &dim.b, &dim.c].into_iter().any(|a| is_ref_anchor(a, target))
+}
+
+fn format_affected_anchors(dims: usize, leaders: usize) -> Option<String> {
+    match (dims, leaders) {
+        (0, 0) => None,
+        (d, 0) => Some(format!("{d} dimension(s)")),
+        (0, l) => Some(format!("{l} leader(s)")),
+        (d, l) => Some(format!("{d} dimension(s), {l} leader(s)")),
+    }
 }
 
 fn cmd_point_rename(e: &mut Engine, p: &Params) -> Result<String, String> {
     let name = p.str("name").unwrap_or_default();
-    let new_name = p.str("new_name").unwrap_or_default();
+    let new_name = p.str("new_name").unwrap_or_default().trim();
     let board = e.board().map_err(|x| x.0)?;
     let mut next = board.guides.clone();
     next.rename_point(name, new_name)?;
@@ -398,11 +409,17 @@ fn cmd_point_rename(e: &mut Engine, p: &Params) -> Result<String, String> {
             updated_dims += 1;
         }
     }
+    let mut updated_leaders = 0usize;
+    for leader in &board.leaders {
+        let mut l = leader.clone();
+        if rewrite_ref_anchor(&mut l.target, name, new_name) {
+            ops.push(Op::Replace(ticad_model::item::Item::Leader(l)));
+            updated_leaders += 1;
+        }
+    }
     e.apply(ops).map_err(|x| x.0)?;
-    if updated_dims > 0 {
-        Ok(format!(
-            "renamed snap point '{name}' to '{new_name}' (updated {updated_dims} dimension(s))"
-        ))
+    if let Some(summary) = format_affected_anchors(updated_dims, updated_leaders) {
+        Ok(format!("renamed snap point '{name}' to '{new_name}' (updated {summary})"))
     } else {
         Ok(format!("renamed snap point '{name}' to '{new_name}'"))
     }
@@ -420,19 +437,13 @@ fn cmd_point_move(e: &mut Engine, p: &Params) -> Result<String, String> {
 
 fn cmd_point_delete(e: &mut Engine, p: &Params) -> Result<String, String> {
     let name = p.str("name").unwrap_or_default();
-    let lost_dims = e
-        .board()
-        .map_err(|x| x.0)?
-        .dimensions
-        .iter()
-        .filter(|d| dim_uses_ref_point(d, name))
-        .count();
+    let board = e.board().map_err(|x| x.0)?;
+    let lost_dims = board.dimensions.iter().filter(|d| dim_uses_ref_point(d, name)).count();
+    let lost_leaders = board.leaders.iter().filter(|l| is_ref_anchor(&l.target, name)).count();
     edit_guides(e, |g| {
         g.remove_point(name)?;
-        if lost_dims > 0 {
-            Ok(format!(
-                "deleted snap point '{name}' ({lost_dims} dimension(s) lost their anchor)"
-            ))
+        if let Some(summary) = format_affected_anchors(lost_dims, lost_leaders) {
+            Ok(format!("deleted snap point '{name}' ({summary} lost their anchor)"))
         } else {
             Ok(format!("deleted snap point '{name}'"))
         }

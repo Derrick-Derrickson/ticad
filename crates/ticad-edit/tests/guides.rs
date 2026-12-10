@@ -325,15 +325,43 @@ fn req_brd_231_reference_points_as_snap_dimension_and_placement_anchor() {
         "expected routed track between ref:RP1 and ref:RP2"
     );
 
-    // Renaming RP1 rewrites anchored dimensions; deleting RP2 warns about lost anchors.
-    run_ok(&reg, &mut engine, "snap_point.rename RP1 RP1_NEW");
+    // Leader anchored at ref:RP1.
+    let leader_reply = reg.invoke(
+        &mut engine,
+        "leader.add",
+        Params::new().text("target", "ref:RP1").text("text", "Anchor").text("x", "5").text("y", "5"),
+    );
+    assert!(!leader_reply.is_error, "leader.add failed: {}", leader_reply.text);
+    assert_eq!(engine.board().unwrap().leaders.len(), 1);
+    assert_eq!(engine.board().unwrap().leaders[0].target, Some(Anchor::RefPoint { name: "RP1".into() }));
+
+    // Renaming RP1 (with surrounding spaces) rewrites anchored dimensions and leaders with the trimmed name;
+    // deleting RP2 and RP1_NEW warns about lost anchors.
+    let rename_reply = reg.invoke(
+        &mut engine,
+        "snap_point.rename",
+        Params::new().text("name", "RP1").text("new_name", " RP1_NEW "),
+    );
+    assert!(!rename_reply.is_error, "snap_point.rename failed: {}", rename_reply.text);
+    assert!(
+        rename_reply.text.contains("1 dimension(s), 1 leader(s)"),
+        "expected updated dimension and leader count, got: {}",
+        rename_reply.text
+    );
     let board = engine.board().unwrap();
     assert_eq!(board.dimensions[0].a, Some(Anchor::RefPoint { name: "RP1_NEW".into() }));
     assert!(board.dimensions[0].layout(board).anchored);
+    assert_eq!(board.leaders[0].target, Some(Anchor::RefPoint { name: "RP1_NEW".into() }));
+    assert!(board.leaders[0].layout(board).anchored);
 
     let del_reply = run_ok(&reg, &mut engine, "snap_point.delete RP2");
     assert!(
         del_reply.contains("1 dimension(s) lost their anchor"),
         "expected lost-anchor notice, got: {del_reply}"
+    );
+    let del_rp1_reply = run_ok(&reg, &mut engine, "snap_point.delete RP1_NEW");
+    assert!(
+        del_rp1_reply.contains("1 dimension(s), 1 leader(s) lost their anchor"),
+        "expected lost-anchor notice for dim and leader, got: {del_rp1_reply}"
     );
 }
