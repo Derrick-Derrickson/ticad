@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::{
-    ALTIUM_BOARD_RULE_PREFIX, ALTIUM_CLEARANCE_KEYS_PREFIX, ALTIUM_FILL_ZONE_MARK, ALTIUM_LAYER_PREFIX, ALTIUM_PLANE_FILL_MARK,
+    ALTIUM_BOARD_RULE_PREFIX, ALTIUM_CLEARANCE_KEYS_PREFIX, ALTIUM_RULE_SCOPE_PREFIX, ALTIUM_FILL_ZONE_MARK, ALTIUM_LAYER_PREFIX, ALTIUM_PLANE_FILL_MARK,
     ALTIUM_PLANE_NET_PREFIX, ALTIUM_PLANE_OUTLINE_MARK, ALTIUM_PLANE_PRIM_PREFIX, ALTIUM_PLANE_VOID_MARK, ALTIUM_PULLBACK_PREFIX,
     ALTIUM_REGION_GRAPHIC_PREFIX, ALTIUM_REGION_ZONE_PREFIX, ALTIUM_VIA_MASK,
 };
@@ -493,6 +493,9 @@ pub fn build_board(
         );
     }
 
+    // 13b. Rules scoped to Altium's poured polygons cannot tell them from static copper zones.
+    untranslate_in_polygon_rules(doc, &mut board, &mut report, source);
+
     // 14. Texts -> board.texts or fp.graphics.
     for txt in &doc.texts {
         import_text(
@@ -508,7 +511,7 @@ pub fn build_board(
 
     // 15. Dimensions -> board.dimensions (or report).
     for (idx, dim) in doc.dimensions.iter().enumerate() {
-        import_dimension(dim, idx, &layer_map, &mut board, &mut report, &mut uuids, source);
+        import_dimension(dim, idx, &doc.arcs, &layer_map, &mut board, &mut report, &mut uuids, source);
     }
 
     // 16. Component bodies -> footprint heights, and each body record kept on its footprint
@@ -857,7 +860,15 @@ fn build_layers_and_stack(
         if id.is_copper() || user_names.contains_key(&id) {
             continue;
         }
-        let taken = |u: &str| user_names.values().any(|v| v.eq_ignore_ascii_case(u));
+        // A name is taken by another layer's user name or by another layer's own ticad name
+        // ("F.Fab" on mechanical 4 while F.Fab is a layer too).
+        let taken = |u: &str| {
+            user_names.values().any(|v| v.eq_ignore_ascii_case(u))
+                || defined.iter().any(|d| *d != id && d.name().eq_ignore_ascii_case(u))
+        };
+        if id.name().eq_ignore_ascii_case(user) {
+            continue;
+        }
         let unique = if taken(user) { format!("{user} (Mechanical {n})") } else { user.clone() };
         user_names.insert(id, unique);
     }
@@ -1602,24 +1613,8 @@ fn build_pad(
             "per-layer pad hole offset (PADXOFFSET/PADYOFFSET) ignored",
         );
     }
-    if get_prop(&pad.properties, "SOLDERMASKEXPANSIONMODE")
-        .is_some_and(|m| m.eq_ignore_ascii_case("Manual"))
-    {
-        report.approx_object(
-            format!("pad:{}", pad.name),
-            loc(source, &format!("pad/{}", pad.name)),
-            "per-pad manual solder mask expansion ignored",
-        );
-    }
-    if get_prop(&pad.properties, "PASTEMASKEXPANSIONMODE")
-        .is_some_and(|m| m.eq_ignore_ascii_case("Manual"))
-    {
-        report.approx_object(
-            format!("pad:{}", pad.name),
-            loc(source, &format!("pad/{}", pad.name)),
-            "per-pad manual paste mask expansion ignored",
-        );
-    }
+    let mask_margin = manual_expansion(pad, "SOLDERMASKEXPANSIONMODE", "CSE", "SOLDERMASKEXPANSION_MANUAL");
+    let paste_margin = manual_expansion(pad, "PASTEMASKEXPANSIONMODE", "CPE", "PASTEMASKEXPANSION_MANUAL");
 
     let mut padstack = Padstack {
         uuid: uuids.next(),
@@ -1666,8 +1661,8 @@ fn build_pad(
         layers,
         net,
         clearance: None,
-        mask_margin: None,
-        mask_paste: MaskPaste::default(),
+        mask_margin,
+        mask_paste: MaskPaste { paste_margin, ..MaskPaste::default() },
         unused: UnusedLayers::default(),
         padstack,
         zone_connect: None,
@@ -1680,6 +1675,18 @@ fn build_pad(
         fab_property: Default::default(),
         uuid: uuids.next(),
     }
+}
+
+/// A pad's manual mask or paste expansion: the `value_key` (CSE, CPE) the binary form and
+/// Altium's ASCII save both carry, else the `*_MANUAL` key (which Altium's ASCII save leaves at
+/// 0mil whatever the expansion). `None` when the pad follows the rules.
+fn manual_expansion(pad: &AltiumPad, mode_key: &str, value_key: &str, manual_key: &str) -> Option<Nm> {
+    let get = |k: &str| get_prop(&pad.properties, k).map(str::trim);
+    if !get(mode_key).is_some_and(|m| m.eq_ignore_ascii_case("Manual")) {
+        return None;
+    }
+    let value = get(value_key).or_else(|| get(manual_key)).unwrap_or("0mil");
+    Some(parse_ascii_coord_to_nm(value).unwrap_or(0))
 }
 
 /// A via's solder mask expansion as [`ALTIUM_VIA_MASK`] text.
@@ -2615,6 +2622,12 @@ fn import_region(
         return;
     }
 
+    // A polygon cut-out (KIND=1) keeps polygon pours out and is not copper itself.
+    if region.kind == 1 && !region.is_keepout && !region.common.layer.eq_ignore_ascii_case("KEEPOUT") {
+        import_polygon_cutout(region, pts, layer_map, board, footprints, report, uuids, source);
+        return;
+    }
+
     let is_multilayer = region.common.layer.eq_ignore_ascii_case("MULTILAYER");
     let layer = if is_multilayer {
         Some(LayerId::F_CU)
@@ -2741,6 +2754,81 @@ fn import_region(
     report.imported_objects += 1;
 }
 
+/// Import an Altium polygon cut-out region as a rule area that keeps copper pours out, on its
+/// copper layer or (on the multi-layer) all copper layers; a component's goes to its footprint.
+/// Altium also allows them on non-copper layers, where ticad has no pours; those are dropped.
+#[allow(clippy::too_many_arguments)]
+fn import_polygon_cutout(
+    region: &AltiumRegion,
+    pts: Vec<Point>,
+    layer_map: &LayerMap,
+    board: &mut Board,
+    footprints: &mut [Footprint],
+    report: &mut ImportReport,
+    uuids: &mut UuidGen,
+    source: Option<&str>,
+) {
+    let layers = if region.common.layer.eq_ignore_ascii_case("MULTILAYER") {
+        all_copper_layers(board)
+    } else {
+        match resolve_layer(layer_map, &region.common.layer).filter(|l| l.is_copper()) {
+            Some(l) => LayerSet::single(l),
+            None => {
+                report.drop_object(
+                    format!("region:{}", region.common.layer),
+                    loc(source, "region"),
+                    format!("polygon cut-out on non-copper layer '{}' has no ticad equivalent", region.common.layer),
+                );
+                return;
+            }
+        }
+    };
+    let mut zone = Zone {
+        net: NetId(0),
+        layers,
+        name: region.name.trim().to_owned(),
+        priority: 0,
+        outline: vec![pts],
+        fills: Arc::new(Vec::new()),
+        clearance: 0,
+        min_thickness: 0,
+        thermal_gap: 0,
+        thermal_bridge_width: 0,
+        keepout: Some(Keepout {
+            tracks: false,
+            vias: false,
+            pads: false,
+            copperpour: true,
+            footprints: false,
+            keep_in: None,
+            height: None,
+        }),
+        pad_connection: ZoneConnection::None,
+        island_removal: 0,
+        min_island_area: 0.0,
+        filled: false,
+        teardrop: false,
+        smoothing: None,
+        uuid: uuids.next(),
+    };
+    match region.common.component_index.filter(|&ci| ci >= 0).and_then(|ci| footprints.get_mut(ci as usize)) {
+        Some(fp) => {
+            // Footprint zones are in the footprint's own frame.
+            let (pos, angle) = (fp.pos, fp.angle);
+            for ring in &mut zone.outline {
+                for p in ring.iter_mut() {
+                    *p = Point::new(p.x - pos.x, p.y - pos.y).rotated(-angle);
+                }
+            }
+            fp.zones.push(zone);
+        }
+        None => {
+            board.zones.push(zone);
+        }
+    }
+    report.imported_objects += 1;
+}
+
 fn import_text(
     txt: &AltiumText,
     layer_map: &LayerMap,
@@ -2834,9 +2922,11 @@ fn import_text(
     report.imported_objects += 1;
 }
 
+#[allow(clippy::too_many_arguments)]
 fn import_dimension(
     dim: &AltiumPropertyRecord,
     idx: usize,
+    arcs: &[AltiumArc],
     layer_map: &LayerMap,
     board: &mut Board,
     report: &mut ImportReport,
@@ -2915,6 +3005,44 @@ fn import_dimension(
         return;
     }
 
+    // A radial dimension (DIMENSIONKIND=3) gives the radius of the Arc record its first
+    // reference names; the second reference point is the end of its leader. It comes in as a
+    // ticad radius from the arc centre to the rim point towards the leader, with the leader's
+    // length beyond the rim as `height` (ticad does not draw it; the export writes it back).
+    if dim.get("DIMENSIONKIND").map(str::trim) == Some("3")
+        && dim.get("REFERENCE0OBJECTSTRING").map(str::trim) == Some("Arc")
+        && let Some(arc) = dim
+            .get("REFERENCE0PRIM")
+            .and_then(|s| s.trim().parse::<usize>().ok())
+            .and_then(|i| arcs.get(i))
+        // The reference point is the arc's centre; a stale index names some other arc.
+        && match (coord("REFERENCE0POINTX"), coord("REFERENCE0POINTY")) {
+            (Some(x), Some(y)) => ((x - arc.center_x_nm) as f64).hypot((y - arc.center_y_nm) as f64) <= 1_000.0,
+            _ => true,
+        }
+    {
+        let centre = to_board_pt(arc.center_x_nm, arc.center_y_nm);
+        let leader = match (coord("REFERENCE1POINTX"), coord("REFERENCE1POINTY")) {
+            (Some(x), Some(y)) => to_board_pt(x, y),
+            _ => centre,
+        };
+        let (dx, dy) = ((leader.x - centre.x) as f64, (leader.y - centre.y) as f64);
+        let dist = dx.hypot(dy);
+        let (ux, uy) = if dist > 0.0 { (dx / dist, dy / dist) } else { (1.0, 0.0) };
+        let r = arc.radius_nm as f64;
+        let rim = Point::new(centre.x + (ux * r).round() as Nm, centre.y + (uy * r).round() as Nm);
+        board.dimensions.push(Dimension {
+            uuid: uuids.next(),
+            kind: DimKind::Radius,
+            layer,
+            height: (dist - r).round() as Nm,
+            last: [centre, rim],
+            ..Default::default()
+        });
+        report.imported_objects += 1;
+        return;
+    }
+
     let x1 = dim
         .get("X1")
         .or_else(|| dim.get("LX1"))
@@ -2965,19 +3093,177 @@ fn format_verbatim_record(props: &PropertyList) -> String {
     out
 }
 
+/// Translate an Altium rule scope (query) for `target` (`'A'` or `'B'`): single queries such
+/// as `InNet('GND')` and combinations of them with `and`, `or`, `not` and parentheses. `None`
+/// is the whole board (`All`); the error holds the scope that has no ticad equivalent.
 fn translate_altium_scope(scope: &str, target: char) -> Result<Option<Expr>, String> {
     let s = scope.trim();
     if s.is_empty() || s.eq_ignore_ascii_case("All") {
         return Ok(None);
     }
+    let mut p = AltiumQueryParser { s, i: 0, target, depth: 0 };
+    match p.or() {
+        Some(e) if p.at_end() => Ok(Some(e)),
+        _ => Err(s.to_owned()),
+    }
+}
+
+/// Recursive-descent parser for Altium's query language, as far as ticad can express it.
+struct AltiumQueryParser<'a> {
+    s: &'a str,
+    i: usize,
+    target: char,
+    /// Nesting of brackets and `not`s, capped at [`MAX_QUERY_DEPTH`].
+    depth: usize,
+}
+
+/// Deeper Altium queries are left untranslated rather than risk the stack.
+const MAX_QUERY_DEPTH: usize = 64;
+
+impl AltiumQueryParser<'_> {
+    fn rest(&self) -> &str {
+        &self.s[self.i..]
+    }
+
+    fn skip_ws(&mut self) {
+        let rest = self.rest();
+        self.i += rest.len() - rest.trim_start().len();
+    }
+
+    fn at_end(&mut self) -> bool {
+        self.skip_ws();
+        self.i == self.s.len()
+    }
+
+    /// Consume the keyword `kw` (any case) when it stands alone as a word.
+    fn keyword(&mut self, kw: &str) -> bool {
+        self.skip_ws();
+        let rest = self.rest();
+        let matches = rest.get(..kw.len()).is_some_and(|w| w.eq_ignore_ascii_case(kw))
+            && !rest[kw.len()..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_');
+        if matches {
+            self.i += kw.len();
+        }
+        matches
+    }
+
+    fn or(&mut self) -> Option<Expr> {
+        let mut l = self.and()?;
+        while self.keyword("or") {
+            l = or_expr(l, self.and()?);
+        }
+        Some(l)
+    }
+
+    fn and(&mut self) -> Option<Expr> {
+        let mut l = self.not()?;
+        while self.keyword("and") {
+            l = and_expr(l, self.not()?);
+        }
+        Some(l)
+    }
+
+    fn not(&mut self) -> Option<Expr> {
+        if self.keyword("not") {
+            self.depth += 1;
+            if self.depth > MAX_QUERY_DEPTH {
+                return None;
+            }
+            let e = Expr::Not(Box::new(self.not()?));
+            self.depth -= 1;
+            return Some(e);
+        }
+        self.primary()
+    }
+
+    fn primary(&mut self) -> Option<Expr> {
+        self.skip_ws();
+        if self.rest().starts_with('(') {
+            self.i += 1;
+            self.depth += 1;
+            if self.depth > MAX_QUERY_DEPTH {
+                return None;
+            }
+            let e = self.or()?;
+            self.skip_ws();
+            self.rest().starts_with(')').then_some(())?;
+            self.i += 1;
+            self.depth -= 1;
+            return Some(e);
+        }
+        // A query: a name, and its argument list when it has one (quotes may hold brackets).
+        let src = self.s;
+        let rest = &src[self.i..];
+        let mut end = rest
+            .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .unwrap_or(rest.len());
+        if end == 0 {
+            return None;
+        }
+        if rest[end..].starts_with('(') {
+            let mut quote = None;
+            let mut close = None;
+            for (k, c) in rest[end + 1..].char_indices() {
+                match (quote, c) {
+                    (Some(q), c) if c == q => quote = None,
+                    (Some(_), _) => {}
+                    (None, '\'' | '"') => quote = Some(c),
+                    (None, ')') => {
+                        close = Some(end + 1 + k);
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            end = close? + 1;
+        }
+        let atom = &rest[..end];
+        self.i += end;
+        match translate_altium_atom(atom, self.target) {
+            Ok(Some(e)) => Some(e),
+            Ok(None) => Some(Expr::Bool(true)),
+            Err(_) => None,
+        }
+    }
+}
+
+/// Whether the query uses `InPoly`, `InPolygon` or `IsPolygon` outside quotes.
+fn query_mentions_polygon(query: &str) -> bool {
+    let mut quote = None;
+    let mut word = String::new();
+    for c in query.chars().chain(std::iter::once(' ')) {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '\'' | '"') => quote = Some(c),
+            (None, c) if c.is_alphanumeric() || c == '_' => word.push(c),
+            _ => {
+                if ["InPoly", "InPolygon", "IsPolygon"].iter().any(|q| word.eq_ignore_ascii_case(q)) {
+                    return true;
+                }
+                word.clear();
+            }
+        }
+    }
+    false
+}
+
+/// Translate one Altium query such as `InNet('GND')` or `IsVia`.
+fn translate_altium_atom(s: &str, target: char) -> Result<Option<Expr>, String> {
+    if s.eq_ignore_ascii_case("All") {
+        return Ok(None);
+    }
     if let Some(inner) = strip_call(s, "InNet") {
-        return Expr::parse(&format!("{target}.NetName == '{inner}'")).map(Some);
+        return prop_eq(s, target, "NetName", inner, "");
     }
     if let Some(inner) = strip_call(s, "InNetClass") {
-        return Expr::parse(&format!("{target}.NetClass == '{inner}'")).map(Some);
+        return prop_eq(s, target, "NetClass", inner, "");
     }
     if let Some(inner) = strip_call(s, "InComponentClass") {
-        return Expr::parse(&format!("{target}.ComponentClass == '{inner}'")).map(Some);
+        return prop_eq(s, target, "ComponentClass", inner, "");
     }
     if s.eq_ignore_ascii_case("IsVia") {
         return Expr::parse(&format!("{target}.Type == 'Via'")).map(Some);
@@ -2988,16 +3274,36 @@ fn translate_altium_scope(scope: &str, target: char) -> Result<Option<Expr>, Str
     if s.eq_ignore_ascii_case("IsTrack") {
         return Expr::parse(&format!("{target}.Type == 'Track'")).map(Some);
     }
-    if s.eq_ignore_ascii_case("InPoly") || s.eq_ignore_ascii_case("IsPolygon") {
+    if let Some(inner) = strip_call(s, "InComponent") {
+        return prop_eq(s, target, "Reference", inner, "");
+    }
+    // The importer gives each footprint the library id `altium:<PATTERN>`.
+    if let Some(inner) = strip_call(s, "HasFootprint") {
+        return prop_eq(s, target, "Footprint", inner, "altium:");
+    }
+    if ["InPoly", "InPolygon", "IsPolygon"].iter().any(|q| s.eq_ignore_ascii_case(q)) {
         return Expr::parse(&format!("{target}.Type == 'Zone'")).map(Some);
     }
     Err(s.to_owned())
 }
 
+/// `target.prop == 'value'` for the query `query`. A value with quotes, or with the `*` and `?`
+/// that ticad's `==` takes as wildcards, is not translated.
+fn prop_eq(query: &str, target: char, prop: &str, value: &str, value_prefix: &str) -> Result<Option<Expr>, String> {
+    if value.is_empty() || value.contains(['\'', '"', '*', '?']) {
+        return Err(query.to_owned());
+    }
+    Ok(Some(Expr::Bin(
+        Box::new(Expr::Prop(target, prop.to_owned())),
+        "==".to_owned(),
+        Box::new(Expr::Str(format!("{value_prefix}{value}"))),
+    )))
+}
+
 fn strip_call<'a>(s: &'a str, fn_name: &str) -> Option<&'a str> {
     let prefix = format!("{fn_name}(");
     if s.len() > prefix.len() + 1
-        && s[..prefix.len()].eq_ignore_ascii_case(&prefix)
+        && s.get(..prefix.len()).is_some_and(|p| p.eq_ignore_ascii_case(&prefix))
         && s.ends_with(')')
     {
         let inner = s[prefix.len()..s.len() - 1].trim();
@@ -3016,7 +3322,7 @@ fn or_expr(a: Expr, b: Expr) -> Expr {
     Expr::Bin(Box::new(a), "||".to_owned(), Box::new(b))
 }
 
-fn combine_unary_scopes(s1: &str, s2: &str) -> Result<Option<Expr>, String> {
+pub(crate) fn combine_unary_scopes(s1: &str, s2: &str) -> Result<Option<Expr>, String> {
     let e1 = translate_altium_scope(s1, 'A')?;
     let e2 = translate_altium_scope(s2, 'A')?;
     match (e1, e2) {
@@ -3027,7 +3333,7 @@ fn combine_unary_scopes(s1: &str, s2: &str) -> Result<Option<Expr>, String> {
     }
 }
 
-fn combine_binary_scopes(s1: &str, s2: &str) -> Result<Option<Expr>, String> {
+pub(crate) fn combine_binary_scopes(s1: &str, s2: &str) -> Result<Option<Expr>, String> {
     let a1 = translate_altium_scope(s1, 'A')?;
     let a2 = translate_altium_scope(s2, 'A')?;
     let b1 = translate_altium_scope(s1, 'B')?;
@@ -3055,6 +3361,7 @@ fn record_untranslated_rule(
     reason: String,
 ) {
     let verbatim = format_verbatim_record(&rule.properties);
+    vars.user.remove(&format!("{ALTIUM_RULE_SCOPE_PREFIX}{name}"));
     vars.user.insert(
         format!("altium:untranslated_rule.{untranslated_idx}"),
         verbatim.clone(),
@@ -3065,6 +3372,66 @@ fn record_untranslated_rule(
         loc(source, &format!("rule/{name}")),
         format!("{reason}; source: {verbatim}"),
     );
+}
+
+/// Altium's `InPolygon` (and `InPoly`, `IsPolygon`) means a poured Polygon, which ticad's
+/// `Type == 'Zone'` also takes for the static copper Regions and Fills that came in as zones. On
+/// a board with such zones a rule scoped that way would reach static copper in ticad but not in
+/// Altium, so it is kept verbatim (and reported) instead of translated.
+fn untranslate_in_polygon_rules(
+    doc: &AltiumBoardDoc,
+    board: &mut Board,
+    report: &mut ImportReport,
+    source: Option<&str>,
+) {
+    if !board.vars.user.keys().any(|k| k.starts_with(ALTIUM_REGION_ZONE_PREFIX)) || board.custom_rules.trim().is_empty() {
+        return;
+    }
+    let mut set = RuleSet::parse(&board.custom_rules);
+    let mut untranslated_idx = board
+        .vars
+        .user
+        .keys()
+        .filter(|k| k.starts_with("altium:untranslated_rule."))
+        .count();
+    let mut changed = false;
+    for rule in &doc.rules {
+        if !["SCOPE1EXPRESSION", "SCOPE2EXPRESSION"]
+            .iter()
+            .any(|k| rule.get(k).is_some_and(query_mentions_polygon))
+        {
+            continue;
+        }
+        let kind = rule.get("RULEKIND").unwrap_or("").trim();
+        let name = rule.get("NAME").filter(|s| !s.is_empty()).unwrap_or(kind);
+        // A RoutingVias or PlaneConnect rule came in as parts with these suffixes.
+        let part_of = |r: &Rule| {
+            r.name == name
+                || r.name
+                    .strip_prefix(name)
+                    .is_some_and(|rest| ["_diameter", "_hole", "_gap", "_width"].contains(&rest))
+        };
+        let before = set.0.len();
+        set.0.retain(|r| !part_of(r));
+        if set.0.len() == before {
+            continue;
+        }
+        changed = true;
+        report.imported_rules = report.imported_rules.saturating_sub(1);
+        record_untranslated_rule(
+            &mut board.vars,
+            report,
+            &mut untranslated_idx,
+            source,
+            rule,
+            name,
+            kind,
+            "InPolygon scope: ticad cannot tell poured polygons from the board's static copper zones".to_owned(),
+        );
+    }
+    if changed {
+        board.custom_rules = if set.0.is_empty() { String::new() } else { ticad_rules::file::write_rules(&set) };
+    }
 }
 
 /// Remember the name of a board-wide Altium rule that was folded into a board setting, so
@@ -3132,7 +3499,15 @@ fn import_rules(
             combine_unary_scopes(s1, s2)
         };
         let condition = match condition {
-            Ok(c) => c,
+            Ok(Some(c)) => {
+                // Keep the scope as written, so the Altium writer can save it unchanged.
+                board
+                    .vars
+                    .user
+                    .insert(format!("{ALTIUM_RULE_SCOPE_PREFIX}{name}"), format!("{s1}\u{1f}{s2}"));
+                Some(c)
+            }
+            Ok(None) => None,
             Err(bad_scope) => {
                 record_untranslated_rule(
                     &mut board.vars,
@@ -3624,6 +3999,31 @@ mod tests {
         }
         let hex: String = data.iter().map(|b| format!("{b:02X}")).collect();
         vec![("RAW_BINARY_RECORD".to_owned(), hex)]
+    }
+
+    /// Scope text the translator cannot take is kept as it is: non-ASCII text next to a query
+    /// name, values with quotes or wildcards, and nesting past the depth cap.
+    #[test]
+    fn altium_scope_translation_rejects_unsafe_text() {
+        for scope in [
+            "InNet\u{e9}X('a')",
+            "\u{fc}InNet('a')",
+            "InComponent('U?')",
+            "InNet('GND*')",
+            "InNet(\"x' || A.NetName == 'y\")",
+            &format!("{}IsVia{}", "(".repeat(100), ")".repeat(100)),
+            &format!("{}IsVia", "not ".repeat(100)),
+        ] {
+            assert_eq!(translate_altium_scope(scope, 'A'), Err(scope.to_owned()), "{scope}");
+        }
+        let net = |v: &str| Expr::Bin(Box::new(Expr::Prop('A', "NetName".into())), "==".into(), Box::new(Expr::Str(v.into())));
+        assert_eq!(translate_altium_scope("InNet('\u{dc}ber')", 'A'), Ok(Some(net("\u{dc}ber"))));
+        assert_eq!(
+            translate_altium_scope("not (InNet('A') or InNet('B (2)'))", 'A'),
+            Ok(Some(Expr::Not(Box::new(or_expr(net("A"), net("B (2)"))))))
+        );
+        assert!(query_mentions_polygon("IsVia and not InPolygon"));
+        assert!(!query_mentions_polygon("InNet('InPolygon')"));
     }
 
     #[test]

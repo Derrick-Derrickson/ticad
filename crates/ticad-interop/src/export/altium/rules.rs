@@ -8,8 +8,9 @@ use super::records::{
 };
 use crate::export::ExportReport;
 use crate::import::altium::{
-    board_default_values, plane_zone_settings, ALTIUM_BOARD_DEFAULT_PREFIX, ALTIUM_BOARD_RULE_PREFIX,
-    ALTIUM_CLEARANCE_KEYS_PREFIX, ALTIUM_PLANE_SETTINGS,
+    board_default_values, combine_binary_scopes, combine_unary_scopes, plane_zone_settings,
+    ALTIUM_BOARD_DEFAULT_PREFIX, ALTIUM_BOARD_RULE_PREFIX, ALTIUM_CLEARANCE_KEYS_PREFIX, ALTIUM_PLANE_SETTINGS,
+    ALTIUM_RULE_SCOPE_PREFIX,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use ticad_model::board::ZoneConnection;
@@ -237,6 +238,10 @@ fn eq_to_altium_query(board: &Board, lhs: &Expr, rhs: &Expr, target: char) -> Re
         "NetClass" => Ok(format!("InNetClass({})", quote_query(val))),
         "ComponentClass" => Ok(format!("InComponentClass({})", quote_query(val))),
         "Component" | "Reference" => Ok(format!("InComponent({})", quote_query(val))),
+        "Footprint" => Ok(format!(
+            "HasFootprint({})",
+            quote_query(val.strip_prefix("altium:").unwrap_or(val))
+        )),
         "Type" => match val {
             "Via" => Ok("IsVia".to_owned()),
             "Pad" => Ok("IsPad".to_owned()),
@@ -332,6 +337,8 @@ struct RuleAlloc {
     /// Per-object clearances of imported Clearance rules, by rule name
     /// ([`ALTIUM_CLEARANCE_KEYS_PREFIX`]).
     clearance_keys: HashMap<String, String>,
+    /// Altium scopes of imported rules as written, by rule name ([`ALTIUM_RULE_SCOPE_PREFIX`]).
+    kept_scopes: HashMap<String, String>,
 }
 
 impl RuleAlloc {
@@ -387,6 +394,7 @@ impl RuleAlloc {
             from_altium: !verbatim_rules.is_empty() || !board_rule_names.is_empty(),
             board_rule_names,
             clearance_keys: HashMap::new(),
+            kept_scopes: HashMap::new(),
         }
     }
 
@@ -444,6 +452,13 @@ impl RuleAlloc {
         start_rule_record(idx, kind, &name, scope1, scope2, prio, enabled)
     }
 
+    /// Whether the board came from Altium with a board-wide rule of `kind` folded into its
+    /// settings. Such a rule goes back even at zero (a zero sliver or gap turns the check off),
+    /// or Altium would add its own default in its place.
+    fn imported_board_rule(&self, kind: &str) -> bool {
+        self.board_rule_names.contains_key(kind)
+    }
+
     /// `changed`: the board's settings behind this kind changed since the Altium import.
     fn start_board_default(&mut self, kind: &str, default_name: &str, changed: bool) -> Option<RecordBuilder> {
         // A board imported from Altium only gets the board-wide rules it came with: those
@@ -482,9 +497,26 @@ fn first_value(rule: &Rule) -> (LayerSel, MinOptMax) {
         .unwrap_or((LayerSel::Any, MinOptMax::default()))
 }
 
-/// Altium `(SCOPE1EXPRESSION, SCOPE2EXPRESSION)` for a ticad rule, including its layer.
-fn rule_scopes(board: &Board, rule: &Rule) -> Result<(String, String), String> {
-    let (base_s1, s2) = translate_rule_scopes(board, rule)?;
+/// Altium `(SCOPE1EXPRESSION, SCOPE2EXPRESSION)` for a ticad rule, including its layer. A rule
+/// imported from Altium (`name` is its Altium name) keeps its scopes as written while its
+/// condition is still the one they translate to.
+fn rule_scopes(board: &Board, rule: &Rule, name: &str, alloc: &RuleAlloc) -> Result<(String, String), String> {
+    let kept = alloc
+        .kept_scopes
+        .get(name)
+        .and_then(|v| v.split_once('\u{1f}'))
+        .filter(|(s1, s2)| {
+            let condition = if rule.kind == RuleKind::Clearance {
+                combine_binary_scopes(s1, s2)
+            } else {
+                combine_unary_scopes(s1, s2)
+            };
+            condition.ok().flatten().is_some_and(|c| rule.condition.as_ref() == Some(&c))
+        });
+    let (base_s1, s2) = match kept {
+        Some((s1, s2)) => (s1.to_owned(), s2.to_owned()),
+        None => translate_rule_scopes(board, rule)?,
+    };
     let s1 = append_layer_sel(board, &base_s1, &first_value(rule).0)?;
     Ok((s1, s2))
 }
@@ -517,7 +549,7 @@ fn write_merged_rule(
     report: &mut ExportReport,
 ) {
     let first = parts[0];
-    let (s1, s2) = match rule_scopes(board, first) {
+    let (s1, s2) = match rule_scopes(board, first, name, alloc) {
         Ok(pair) => pair,
         Err(reason) => {
             for r in parts {
@@ -601,7 +633,7 @@ fn write_custom_rule(
     out: &mut Vec<u8>,
     report: &mut ExportReport,
 ) {
-    let (s1, s2) = match rule_scopes(board, rule) {
+    let (s1, s2) = match rule_scopes(board, rule, &rule.name, alloc) {
         Ok(pair) => pair,
         Err(reason) => {
             report.drop_object(format!("rule:{}", rule.name), reason);
@@ -733,6 +765,12 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
         .user
         .iter()
         .filter_map(|(k, v)| Some((k.strip_prefix(ALTIUM_CLEARANCE_KEYS_PREFIX)?.to_owned(), v.clone())))
+        .collect();
+    alloc.kept_scopes = board
+        .vars
+        .user
+        .iter()
+        .filter_map(|(k, v)| Some((k.strip_prefix(ALTIUM_RULE_SCOPE_PREFIX)?.to_owned(), v.clone())))
         .collect();
     alloc.from_altium |= board.vars.user.keys().any(|k| k.starts_with(ALTIUM_BOARD_DEFAULT_PREFIX));
 
@@ -967,7 +1005,7 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
         rec.finish(out);
         report.exported_objects += 1;
     }
-    if br.min_mask_web > 0
+    if (br.min_mask_web > 0 || alloc.imported_board_rule("MinimumSolderMaskSliver"))
         && let Some(mut rec) =
             alloc.start_board_default("MinimumSolderMaskSliver", "MinimumSolderMaskSliver", changed("MinimumSolderMaskSliver"))
     {
@@ -975,7 +1013,7 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
         rec.finish(out);
         report.exported_objects += 1;
     }
-    if br.min_copper_edge_clearance > 0
+    if (br.min_copper_edge_clearance > 0 || alloc.imported_board_rule("BoardOutlineClearance"))
         && let Some(mut rec) =
             alloc.start_board_default("BoardOutlineClearance", "BoardOutlineClearance", changed("BoardOutlineClearance"))
     {
@@ -984,7 +1022,7 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
         rec.finish(out);
         report.exported_objects += 1;
     }
-    if br.min_silk_clearance > 0
+    if (br.min_silk_clearance > 0 || alloc.imported_board_rule("SilkToSilkClearance"))
         && let Some(mut rec) =
             alloc.start_board_default("SilkToSilkClearance", "SilkToSilkClearance", changed("SilkToSilkClearance"))
     {
@@ -992,7 +1030,7 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
         rec.finish(out);
         report.exported_objects += 1;
     }
-    if br.min_hole_to_hole > 0
+    if (br.min_hole_to_hole > 0 || alloc.imported_board_rule("HoleToHoleClearance"))
         && let Some(mut rec) =
             alloc.start_board_default("HoleToHoleClearance", "HoleToHoleClearance", changed("HoleToHoleClearance"))
     {

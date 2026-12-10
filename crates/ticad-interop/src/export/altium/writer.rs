@@ -467,6 +467,8 @@ pub fn write_pcbdoc_ascii(
     let mut tracks: Vec<TrackItem> = Vec::new();
     let mut fills: Vec<FillItem> = Vec::new();
     let mut texts: Vec<TextData> = Vec::new();
+    // Footprint rule areas that keep pours out, written as component polygon cut-outs.
+    let mut fp_cutouts: Vec<GraphicRegion> = Vec::new();
 
     // Footprint graphics (excluding private layers) & component Designator/Comment texts.
     for (fp_idx, fp) in board.footprints.iter().enumerate() {
@@ -531,6 +533,17 @@ pub fn write_pcbdoc_ascii(
             }
             if let Some((prim, layer)) = keepout_prim_for_zone(board, &bz) {
                 push_keepout_prim(prim, layer, comp, true, false, &mut tracks, &mut arcs);
+                continue;
+            }
+            if let Some(ko) = &z.keepout
+                && ko.copperpour
+                && !(ko.tracks || ko.vias || ko.pads || ko.footprints)
+                && ko.keep_in.is_none()
+                && let Some(ring) = fp.zone_on_board(z).outline.first().filter(|r| r.len() >= 3)
+            {
+                for layer_name in super::pour::zone_altium_layers(board, z, &mut report) {
+                    fp_cutouts.push(GraphicRegion { comp, net_idx: None, layer_name, pts: ring.clone(), circle: None, cutout: true });
+                }
                 continue;
             }
             report.drop_object(
@@ -657,6 +670,8 @@ pub fn write_pcbdoc_ascii(
     }
 
     // 4. Arcs
+    // Arc centres and radii by Arc record index, for radial dimension references.
+    let mut arc_refs: Vec<(Point, Nm)> = Vec::with_capacity(arcs.len());
     for (idx, item) in arcs.into_iter().enumerate() {
         let Some(lname) = board_layer_to_altium_name(board, item.layer) else {
             report.drop_object(
@@ -676,7 +691,7 @@ pub fn write_pcbdoc_ascii(
         if item.plane_outline {
             rec.int("POLYGON", -2);
         }
-        rec.int("INDEXFORSAVE", idx);
+        rec.int("INDEXFORSAVE", arc_refs.len());
         rec.bool("SELECTION", false);
         rec.kv("LAYER", lname);
         rec.bool("LOCKED", item.locked);
@@ -702,6 +717,7 @@ pub fn write_pcbdoc_ascii(
         rec.int("SUBPOLYINDEX", 0);
         rec.finish(&mut out);
         report.exported_objects += 1;
+        arc_refs.push((item.center, item.radius));
     }
 
     // 5. Pads
@@ -830,7 +846,7 @@ pub fn write_pcbdoc_ascii(
 
     // 7b. Linear dimensions, as Altium's ASCII `Embedded` dimension records. Altium draws
     // their lines, arrows and text itself.
-    write_dimensions(board, offset, &track_ends, &mut out, &mut report);
+    write_dimensions(board, offset, &track_ends, &arc_refs, &mut out, &mut report);
 
     // Copper texts as Altium draws them, for the pours to clear.
     let text_boxes: Vec<(LayerId, Vec<Point>)> = texts
@@ -916,7 +932,7 @@ pub fn write_pcbdoc_ascii(
             });
         }
     }
-    let mut graphic_regions: Vec<GraphicRegion> = Vec::new();
+    let mut graphic_regions: Vec<GraphicRegion> = fp_cutouts;
     let mut fill_idx = 0usize;
     for item in fills {
         let Some(lname) = board_layer_to_altium_name(board, item.layer) else {
@@ -944,6 +960,7 @@ pub fn write_pcbdoc_ascii(
                     layer_name: lname.to_owned(),
                     pts,
                     circle: None,
+                    cutout: false,
                 });
                 continue;
             }
@@ -954,6 +971,7 @@ pub fn write_pcbdoc_ascii(
                     layer_name: lname.to_owned(),
                     pts: Vec::new(),
                     circle: Some((center, radius)),
+                    cutout: false,
                 });
                 continue;
             }
@@ -2031,6 +2049,20 @@ fn write_pad_record(
         rec.kv("BOTSHAPE", bs);
     }
 
+    // Altium takes a manual expansion from CPE/CSE (with CPEV/CSEV = 2); the *_MANUAL keys
+    // alone are not enough for it.
+    if paste_manual {
+        rec.int("CPEV", 2);
+    }
+    if mask_manual {
+        rec.int("CSEV", 2);
+    }
+    if paste_manual {
+        rec.mil("CPE", mp.paste_margin);
+    }
+    if mask_manual {
+        rec.mil("CSE", mp.mask_margin);
+    }
     rec.int("PADMODE", 0);
     rec.int("DRILLTYPE", 0);
     rec.int("HOLETYPE", if is_slot { 2 } else { 0 });
@@ -2387,13 +2419,18 @@ impl Default for AltiumExporter {
     }
 }
 
+/// One Altium dimension reference: the primitive index, its object id and name, the point and
+/// the anchor (Track: 1 start, 2 end; Arc: 2; none: -1).
+type DimReference = (i64, i64, &'static str, (i64, i64), i64);
+
 /// Write each linear dimension (aligned, horizontal, vertical) as an Altium linear dimension
-/// (`Embedded` record, DIMENSIONKIND=1), keyed as Altium Designer 20 saves one. Other kinds
-/// are reported as dropped.
+/// (`Embedded` record, DIMENSIONKIND=1) and each radius as a radial one (DIMENSIONKIND=3),
+/// keyed as Altium Designer 20 saves them. Other kinds are reported as dropped.
 fn write_dimensions(
     board: &Board,
     offset: (Nm, Nm),
     track_ends: &[(Point, Point)],
+    arc_refs: &[(Point, Nm)],
     out: &mut Vec<u8>,
     report: &mut ExportReport,
 ) {
@@ -2401,10 +2438,10 @@ fn write_dimensions(
     use ticad_model::numeric::LengthUnit;
     let mut idx = 0usize;
     for d in board.dimensions.iter() {
-        if !matches!(d.kind, DimKind::Aligned | DimKind::Horizontal | DimKind::Vertical) {
+        if !matches!(d.kind, DimKind::Aligned | DimKind::Horizontal | DimKind::Vertical | DimKind::Radius) {
             report.drop_object(
                 format!("dimension:{}", d.uuid),
-                "only linear dimensions are written to Altium",
+                "only linear and radius dimensions are written to Altium",
             );
             continue;
         }
@@ -2412,68 +2449,114 @@ fn write_dimensions(
             report.drop_object(format!("dimension:{}", d.uuid), "dimension layer has no Altium layer");
             continue;
         };
-        // Dimension-line ends, as ticad draws them (see `Dimension::layout`).
-        let [p, q] = d.last;
-        let (p2, q2) = match d.kind {
-            DimKind::Horizontal => {
-                let y = p.y + d.height;
-                (Point::new(p.x, y), Point::new(q.x, y))
-            }
-            DimKind::Vertical => {
-                let x = p.x + d.height;
-                (Point::new(x, p.y), Point::new(x, q.y))
-            }
-            _ => {
-                let (dx, dy) = ((q.x - p.x) as f64, (q.y - p.y) as f64);
-                let len = dx.hypot(dy);
-                if len == 0.0 {
-                    report.drop_object(format!("dimension:{}", d.uuid), "zero-length dimension");
-                    continue;
-                }
-                let h = d.height as f64;
-                let off = Point::new((-dy / len * h).round() as Nm, (dx / len * h).round() as Nm);
-                (p + off, q + off)
-            }
-        };
-        // Altium rebuilds a dimension from its references: each must name the Track whose
-        // end it sits on (ANCHOR 1 = start, 2 = end). Unvalidated references raise a warning
-        // and missing ones make Altium draw the dimension wrongly, so such dimensions are dropped.
-        let track_at = |pt: Point| {
-            track_ends.iter().enumerate().find_map(|(ti, &(a, b))| {
-                if a == pt {
-                    Some((ti, 1))
-                } else if b == pt {
-                    Some((ti, 2))
-                } else {
-                    None
-                }
-            })
-        };
-        let (Some(ref0), Some(ref1)) = (track_at(p), track_at(q)) else {
-            report.drop_object(
-                format!("dimension:{}", d.uuid),
-                "dimension points are not on track ends; Altium needs a referenced track",
-            );
-            continue;
-        };
         let to = |pt: Point| from_board_pt_offset(pt, offset);
-        let (ap, aq, ap2, aq2) = (to(p), to(q), to(p2), to(q2));
-        // Altium measures along ANGLE and keeps the dimension line on the right of it.
-        let mut angle = match d.kind {
-            DimKind::Horizontal => 0.0,
-            DimKind::Vertical => 90.0,
-            _ => ((aq.1 - ap.1) as f64).atan2((aq.0 - ap.0) as f64).to_degrees(),
-        };
-        let (ox, oy) = ((ap2.0 - ap.0) as f64, (ap2.1 - ap.1) as f64);
-        let (s, c) = angle.to_radians().sin_cos();
-        if ox * s - oy * c < 0.0 {
-            angle += 180.0;
+        let [p, q] = d.last;
+        // Per kind: DIMENSIONKIND, the dimension-line ends (X1..Y2), the points of the
+        // bounding box, the text position, the references, ANGLE (linear only), and the text
+        // and arrow positions.
+        let kind_code: i64;
+        let (x1y1, x2y2, text_at, text_angle, angle);
+        let mut bbox: Vec<(i64, i64)>;
+        let refs: [DimReference; 2];
+        let (text_position, arrow_position, prefix);
+        if d.kind == DimKind::Radius {
+            // Altium measures a radial dimension from the Arc record its first reference
+            // names (anchor 2: the centre); the second reference is the leader end, `height`
+            // beyond the rim (see the import).
+            let (dx, dy) = ((q.x - p.x) as f64, (q.y - p.y) as f64);
+            let r = dx.hypot(dy);
+            // ticad keeps arcs as three points, so the centre and radius may be a few nm off.
+            let off = |&(c, ar): &(Point, Nm)| {
+                ((c.x - p.x) as f64).hypot((c.y - p.y) as f64) + (ar as f64 - r).abs()
+            };
+            let Some(arc_idx) = (0..arc_refs.len())
+                .filter(|&i| off(&arc_refs[i]) <= 100.0)
+                .min_by(|&i, &j| off(&arc_refs[i]).total_cmp(&off(&arc_refs[j])))
+            else {
+                report.drop_object(
+                    format!("dimension:{}", d.uuid),
+                    "radius dimension is not on an arc; Altium needs a referenced arc",
+                );
+                continue;
+            };
+            let s = if r > 0.0 { (r + d.height as f64) / r } else { 0.0 };
+            let leader = Point::new(p.x + (dx * s).round() as Nm, p.y + (dy * s).round() as Nm);
+            // The reference sits on the centre of the Arc record as written.
+            let (ac, ar) = arc_refs[arc_idx];
+            let (c, l) = (to(ac), to(leader));
+            kind_code = 3;
+            (x1y1, x2y2, text_at, text_angle, angle) = (l, l, l, 0.0, None);
+            bbox = vec![(c.0 - ar, c.1 - ar), (c.0 + ar, c.1 + ar)];
+            bbox.push(l);
+            refs = [(arc_idx as i64, 1, "Arc", c, 2), (-1, -1, "NoObject", l, -1)];
+            (text_position, arrow_position) = ("UniDirectional", "Outside");
+            prefix = if d.style.prefix.is_empty() { "R".to_owned() } else { d.style.prefix.clone() };
+        } else {
+            // Dimension-line ends, as ticad draws them (see `Dimension::layout`).
+            let (p2, q2) = match d.kind {
+                DimKind::Horizontal => {
+                    let y = p.y + d.height;
+                    (Point::new(p.x, y), Point::new(q.x, y))
+                }
+                DimKind::Vertical => {
+                    let x = p.x + d.height;
+                    (Point::new(x, p.y), Point::new(x, q.y))
+                }
+                _ => {
+                    let (dx, dy) = ((q.x - p.x) as f64, (q.y - p.y) as f64);
+                    let len = dx.hypot(dy);
+                    if len == 0.0 {
+                        report.drop_object(format!("dimension:{}", d.uuid), "zero-length dimension");
+                        continue;
+                    }
+                    let h = d.height as f64;
+                    let off = Point::new((-dy / len * h).round() as Nm, (dx / len * h).round() as Nm);
+                    (p + off, q + off)
+                }
+            };
+            // Altium rebuilds a dimension from its references: each must name the Track whose
+            // end it sits on (ANCHOR 1 = start, 2 = end). Unvalidated references raise a warning
+            // and missing ones make Altium draw the dimension wrongly, so such dimensions are dropped.
+            let track_at = |pt: Point| {
+                track_ends.iter().enumerate().find_map(|(ti, &(a, b))| {
+                    if a == pt {
+                        Some((ti as i64, 1))
+                    } else if b == pt {
+                        Some((ti as i64, 2))
+                    } else {
+                        None
+                    }
+                })
+            };
+            let (Some(ref0), Some(ref1)) = (track_at(p), track_at(q)) else {
+                report.drop_object(
+                    format!("dimension:{}", d.uuid),
+                    "dimension points are not on track ends; Altium needs a referenced track",
+                );
+                continue;
+            };
+            let (ap, aq, ap2, aq2) = (to(p), to(q), to(p2), to(q2));
+            // Altium measures along ANGLE and keeps the dimension line on the right of it.
+            let mut a = match d.kind {
+                DimKind::Horizontal => 0.0,
+                DimKind::Vertical => 90.0,
+                _ => ((aq.1 - ap.1) as f64).atan2((aq.0 - ap.0) as f64).to_degrees(),
+            };
+            let (ox, oy) = ((ap2.0 - ap.0) as f64, (ap2.1 - ap.1) as f64);
+            let (s, c) = a.to_radians().sin_cos();
+            if ox * s - oy * c < 0.0 {
+                a += 180.0;
+            }
+            let a = a.rem_euclid(360.0);
+            let ta = if (a - 90.0).abs() < 45.0 || (a - 270.0).abs() < 45.0 { 90.0 } else { 0.0 };
+            kind_code = 1;
+            let mid = ((ap2.0 + aq2.0) / 2, (ap2.1 + aq2.1) / 2);
+            (x1y1, x2y2, text_at, text_angle, angle) = (ap2, aq2, mid, ta, Some(a));
+            bbox = vec![ap, aq, ap2, aq2];
+            refs = [(ref0.0, 4, "Track", ap, ref0.1), (ref1.0, 4, "Track", aq, ref1.1)];
+            (text_position, arrow_position) = ("Auto", "Inside");
+            prefix = d.style.prefix.clone();
         }
-        let angle = angle.rem_euclid(360.0);
-        let text_angle = if (angle - 90.0).abs() < 45.0 || (angle - 270.0).abs() < 45.0 { 90.0 } else { 0.0 };
-        let xs = [ap.0, aq.0, ap2.0, aq2.0];
-        let ys = [ap.1, aq.1, ap2.1, aq2.1];
-        let mid = ((ap2.0 + aq2.0) / 2, (ap2.1 + aq2.1) / 2);
         let text_h = if d.style.text_size > 0 { d.style.text_size } else { 2_540_000 };
         let unit = match d.style.unit {
             LengthUnit::Mm | LengthUnit::Um => "Millimeters",
@@ -2500,19 +2583,19 @@ fn write_dimensions(
         rec.kv("DIMENSIONLAYER", lname);
         rec.bool("DIMENSIONLOCKED", false);
         rec.int("OBJECTID", 13);
-        rec.int("DIMENSIONKIND", 1);
+        rec.int("DIMENSIONKIND", kind_code);
         rec.bool("DRCERROR", false);
         rec.int("VINDEXFORSAVE", idx);
-        rec.mil("LX", *xs.iter().min().unwrap());
-        rec.mil("LY", *ys.iter().min().unwrap());
-        rec.mil("HX", *xs.iter().max().unwrap());
-        rec.mil("HY", *ys.iter().max().unwrap());
-        rec.mil("X1", ap2.0);
-        rec.mil("Y1", ap2.1);
-        rec.mil("X2", aq2.0);
-        rec.mil("Y2", aq2.1);
-        rec.mil("TEXTX", mid.0);
-        rec.mil("TEXTY", mid.1);
+        rec.mil("LX", bbox.iter().map(|b| b.0).min().unwrap());
+        rec.mil("LY", bbox.iter().map(|b| b.1).min().unwrap());
+        rec.mil("HX", bbox.iter().map(|b| b.0).max().unwrap());
+        rec.mil("HY", bbox.iter().map(|b| b.1).max().unwrap());
+        rec.mil("X1", x1y1.0);
+        rec.mil("Y1", x1y1.1);
+        rec.mil("X2", x2y2.0);
+        rec.mil("Y2", x2y2.1);
+        rec.mil("TEXTX", text_at.0);
+        rec.mil("TEXTY", text_at.1);
         rec.mil("HEIGHT", 254_000);
         rec.mil("LINEWIDTH", 254_000);
         rec.mil("TEXTHEIGHT", text_h);
@@ -2520,38 +2603,41 @@ fn write_dimensions(
         rec.kv("FONT", "DEFAULT");
         rec.kv("STYLE", "None");
         rec.mil("TEXTLINEWIDTH", 127_000);
-        rec.kv("TEXTPOSITION", "Auto");
+        rec.kv("TEXTPOSITION", text_position);
         rec.mil("TEXTGAP", 635_000);
         rec.int("TEXTFORMAT", 10);
         rec.kv("TEXTDIMENSIONUNIT", unit);
         rec.int("TEXTPRECISION", d.style.precision.unwrap_or(2));
-        rec.kv("TEXTPREFIX", &d.style.prefix);
+        rec.kv("TEXTPREFIX", &prefix);
         rec.kv("TEXTSUFFIX", &d.style.suffix);
         rec.mil("ARROWSIZE", 1_270_000);
         rec.mil("ARROWLINEWIDTH", 127_000);
         rec.mil("ARROWLENGTH", 2_540_000);
-        rec.kv("ARROWPOSITION", "Inside");
+        rec.kv("ARROWPOSITION", arrow_position);
         rec.mil("EXTENSIONOFFSET", 1_270_000);
         rec.mil("EXTENSIONLINEWIDTH", 127_000);
         rec.mil("EXTENSIONPICKGAP", 635_000);
         rec.int("REFERENCES_COUNT", 2);
-        for (i, (r, (ti, anchor))) in [(ap, ref0), (aq, ref1)].into_iter().enumerate() {
-            rec.int(&format!("REFERENCE{i}PRIM"), ti);
-            rec.int(&format!("REFERENCE{i}OBJECTID"), 4);
-            rec.kv(&format!("REFERENCE{i}OBJECTSTRING"), "Track");
+        for (i, (prim, objid, objstr, r, anchor)) in refs.into_iter().enumerate() {
+            rec.int(&format!("REFERENCE{i}PRIM"), prim);
+            rec.int(&format!("REFERENCE{i}OBJECTID"), objid);
+            rec.kv(&format!("REFERENCE{i}OBJECTSTRING"), objstr);
             rec.mil(&format!("REFERENCE{i}POINTX"), r.0);
             rec.mil(&format!("REFERENCE{i}POINTY"), r.1);
             rec.int(&format!("REFERENCE{i}ANCHOR"), anchor);
         }
-        rec.mil("TEXT1X", mid.0);
-        rec.mil("TEXT1Y", mid.1);
+        rec.mil("TEXT1X", text_at.0);
+        rec.mil("TEXT1Y", text_at.1);
         rec.angle("TEXT1ANGLE", text_angle);
         rec.bool("TEXT1MIRROR", false);
         rec.bool("USETTFONTS", true);
         rec.bool("BOLD", false);
         rec.bool("ITALIC", false);
         rec.kv("FONTNAME", "Arial");
-        rec.angle("ANGLE", angle);
+        match angle {
+            Some(a) => rec.angle("ANGLE", a),
+            None => rec.angle("ANGLESTEP", 45.0),
+        }
         rec.finish(out);
         report.exported_objects += 1;
         idx += 1;

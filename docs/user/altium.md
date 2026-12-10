@@ -51,10 +51,11 @@ Most of an Altium board comes back as it was:
 
 - **Outline and origin.** The board shape and origin are written back exactly as drawn in Altium, arc edges included.
 - **Layers.** The copper layers keep their Altium names. Primitives stay on the mechanical or drill layer they came from, mechanical layers 17 to 32 included. Mechanical layer names ("Top Assembly", "Board Shape") become the names of the layers they map to and go back with them; a name used twice gets the layer number added. Exported mechanical layers are switched on, and those without a name are named after the ticad layer, for example "F.Fab".
-- **Copper.** Tracks, arcs, vias and pads come back one for one. Pads drawn on an overlay, paste, solder mask or other non-copper layer stay on that layer. Each side of a via stays tented or open. ticad has one solder mask expansion for all vias, so the open vias get back the most common expansion of the source board (for example 0.03 mm from the hole edge), and the import report says how many vias had another.
+- **Copper.** Tracks, arcs, vias and pads come back one for one. Pads drawn on an overlay, paste, solder mask or other non-copper layer stay on that layer. Each side of a via stays tented or open. ticad has one solder mask expansion for all vias, so the open vias get back the most common expansion of the source board (for example 0.03 mm from the hole edge), and the import report says how many vias had another. A pad with its own solder mask or paste expansion keeps it.
 - **Fills and regions.**
   - Altium Fills come back as Fills, rotation included.
   - Free and component Regions come back as Regions, arc edges included.
+  - A polygon cut-out Region is imported as a rule area that keeps copper pours out, on its copper layer or on all copper layers, and a component's goes to its footprint. It comes back as a polygon cut-out, and so does any rule area that keeps out only pours. ticad has no pours on other layers, so a cut-out on an overlay or mechanical layer is dropped and the import report says so.
 - **Polygons.** Polygons come back with their pour settings.
   - Altium's own pour is imported with each polygon. While you do not change the polygon or refill it, it goes back to Altium exactly as Altium poured it.
 - **Keep-outs.**
@@ -66,9 +67,10 @@ Most of an Altium board comes back as it was:
   - Split lines, voids and the board-edge pull-back tracks drawn on a plane are copper keep-outs in ticad. They come back as the same tracks, arcs and fills on the plane.
   - The plane zones follow the board's **PlaneClearance** and **PlaneConnect** rules.
 - **Texts.** Designator and comment texts come back. A component's comment becomes the footprint value in ticad.
-- **Dimensions.** Linear dimensions come back. Altium redraws their lines, arrows and text itself.
+- **Dimensions.** Linear and radial dimensions come back. A radial dimension still names its arc, and its leader ends where it did. Altium redraws their lines, arrows and text itself.
 - **Differential pairs.** Altium's differential pairs are imported as ticad differential pairs and come back. Pairs that ticad infers from net names are not written.
-- **Rules.** Design rules come back under their Altium names, including rules ticad cannot translate (written back verbatim). ticad adds no default rules to a board that came from Altium.
+- **Rules.** Design rules come back under their Altium names, including rules ticad cannot translate (written back verbatim). ticad adds no default rules to a board that came from Altium. A board-wide minimum set to zero, such as a 0 mil solder mask sliver, comes back at zero, so Altium does not add its own default in its place.
+  - ticad translates rule scopes that combine queries with `and`, `or`, `not` and brackets, as well as `InComponent` and `HasFootprint`, so its own DRC and pour fills use those rules. `InPolygon` is translated only on boards without static copper regions or fills, because ticad treats those as zones just like pours. Names that contain quotes or the wildcards `*` and `?` are not translated. A translated rule goes back with its scopes exactly as they were written, unless you change its condition in ticad. Scopes that use other queries, such as rooms, pin counts or package types, are not translated: those rules are written back verbatim, and ticad's DRC skips them.
   - A Clearance rule's per-object clearances (for example track to track, or anything to a hole) come back with it while its gap is unchanged. ticad's own DRC checks only the rule's gap, so it can report gaps that Altium allows.
 
 Some things are lost or changed. The export report lists each of them:
@@ -85,9 +87,10 @@ Some things are lost or changed. The export report lists each of them:
   - ticad does not show them. It uses their height as the footprint height.
   - An ASCII `.PcbDoc` cannot carry embedded STEP models. Bodies that use one come back without the model; the export report names them. Run **Tools > Update From PCB Libraries** in Altium to place the models again.
   - A STEP model on a footprint flipped in ticad may need its orientation fixed in Altium.
-- **Dimensions.** Altium needs each end of a dimension to sit on the end of a track or line.
-  - A dimension whose ends are not on a track or line end is dropped.
-  - Angular, radial, leader and centre-mark dimensions are dropped.
+- **Dimensions.** Altium needs each end of a linear dimension to sit on the end of a track or line, and a radius dimension to sit on an arc.
+  - A linear dimension whose ends are not on a track or line end is dropped.
+  - A radius dimension whose centre and radius are not those of an arc is dropped.
+  - Angular, diameter, ordinate, leader and centre-mark dimensions are dropped.
 - **Component classes.** Component classes are stored on footprints. A class with no member on the board is dropped. Altium makes its own built-in classes again (such as "All Components").
 - **Polygon pours.** A polygon that ticad refills is poured by ticad's own fill engine, so its poured regions differ from Altium's. Run **Repour All** in Altium if you need Altium's exact fill.
   - After changing the board near a pour, run `zone.fill_stale` before `export.altium` to refill only the pours that changed. `zone.fill_all` refills every pour, including those that still have Altium's own pour.

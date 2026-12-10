@@ -257,7 +257,11 @@ pub fn decode_via(data: &[u8]) -> Result<AltiumVia, AltiumError> {
     let mut properties = binary_primitive_properties("Via", &common.layer, data);
     // The solder mask expansion, under the keys of the ASCII form: the expansion (CSE) at
     // offset 54, the manual flag in byte 66 (KiCad's parser reads the same), and in longer
-    // records the from-hole-edge flag in byte 258.
+    // records the from-hole-edge flag in byte 258. KiCad reads that flag from byte 67, but
+    // byte 67 is 1 on every via of the corpus boards whatever the flag; byte 258 matches
+    // SOLDERMASKEXPANSIONFROMHOLEEDGE in Altium's own ASCII save of fastino (set), hifive1 and
+    // edp_adapter (not set). Records too short for byte 258 (older versions, such as
+    // edp_adapter's 209-byte ones) have no flag, so the expansion is from the pad edge.
     if data.len() > 74 {
         let expansion = i32::from_le_bytes(data[54..58].try_into().expect("4 bytes"));
         let manual = data[66] & 0x02 != 0;
@@ -317,8 +321,16 @@ pub fn decode_pad_record(data: &[u8]) -> Result<(AltiumPad, usize), AltiumError>
 
     let mut properties = binary_primitive_properties("Pad", &common.layer, &data[..r.pos]);
 
-    // Trailing body bytes: paste/solder mask expansion modes (CPEV at 101, CSEV at 102: 1=Rule, 2=Manual).
+    // Trailing body bytes: the paste and solder mask expansions (CPE at 86, CSE at 90, i32 in
+    // Altium units) and their modes (CPEV at 101, CSEV at 102: 1=Rule, 2=Manual), as in KiCad's
+    // APAD6 parser.
     if body.len() >= 103 {
+        let expansion = |at: usize| {
+            let v = i32::from_le_bytes(body[at..at + 4].try_into().expect("4 bytes"));
+            format!("{}mil", f64::from(v) / 10_000.0)
+        };
+        properties.push(("CPE".to_owned(), expansion(86)));
+        properties.push(("CSE".to_owned(), expansion(90)));
         match body[101] {
             1 => properties.push(("PASTEMASKEXPANSIONMODE".to_owned(), "Rule".to_owned())),
             2 => properties.push(("PASTEMASKEXPANSIONMODE".to_owned(), "Manual".to_owned())),

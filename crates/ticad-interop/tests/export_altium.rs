@@ -2602,6 +2602,100 @@ fn altium_export_no_duplicate_board_wide_rules() {
     assert_eq!(rules(&board, "Clearance"), ["Clearance"]);
 }
 
+/// Every rule of an Altium board comes back under its kind and name, and the board-wide
+/// minimums folded into ticad's settings keep their values even at zero (a zero sliver or gap
+/// turns the check off; without the rule Altium adds its own default, such as a 10 mil sliver).
+#[test]
+fn altium_rules_come_back_by_kind_and_name() {
+    use std::collections::BTreeSet;
+    use ticad_interop::import::altium::records::parse_ascii_coord_to_nm;
+    let minimums = [
+        ("MinimumSolderMaskSliver", "MINSOLDERMASKWIDTH"),
+        ("BoardOutlineClearance", "GAP"),
+        ("SilkToSilkClearance", "GAP"),
+        ("HoleToHoleClearance", "GAP"),
+    ];
+    let rules = |doc: &ticad_interop::import::altium::AltiumBoardDoc| -> BTreeSet<(String, String, Option<i64>)> {
+        doc.rules
+            .iter()
+            .map(|r| {
+                let kind = r.get("RULEKIND").unwrap_or("").to_owned();
+                let value = minimums
+                    .iter()
+                    .find(|(k, _)| *k == kind && r.get("SCOPE1EXPRESSION") == Some("All"))
+                    .and_then(|(_, key)| r.get(key))
+                    .map(|v| parse_ascii_coord_to_nm(v).unwrap());
+                (kind, r.get("NAME").unwrap_or("").to_owned(), value)
+            })
+            .collect()
+    };
+    let mut zero_sliver = false;
+    for board in ["issue13750", "issue24847", "openrex", "edp_adapter", "hifive1", "fastino"] {
+        let src = std::fs::read(altium_corpus_dir().join(format!("{board}/{board}.altium-ascii.PcbDoc"))).unwrap();
+        let file = TempFile::new(&format!("{board}_rules.PcbDoc"));
+        std::fs::write(file.path(), &src).unwrap();
+        let (b, _) = AltiumImporter.import(file.path(), &ImportOptions::default()).unwrap();
+        let (bytes, _) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+        let orig = rules(&read_pcbdoc_bytes(&src).unwrap());
+        let back = rules(&read_pcbdoc_bytes(&bytes).unwrap());
+        zero_sliver |= orig.iter().any(|r| r.0 == "MinimumSolderMaskSliver" && r.2 == Some(0));
+        let missing: Vec<_> = orig.difference(&back).collect();
+        assert!(missing.is_empty(), "{board}: rules not written back: {missing:?}");
+    }
+    assert!(zero_sliver, "a corpus board has a zero mask sliver rule");
+}
+
+/// Compound Altium scopes (`and`, `or`, `not`, brackets) and `InComponent` and `HasFootprint`
+/// become ticad rule conditions, and every rule goes back with its scopes as
+/// written.
+#[test]
+fn altium_compound_rule_scopes_translate_and_come_back() {
+    use std::collections::BTreeSet;
+    let scopes = |doc: &ticad_interop::import::altium::AltiumBoardDoc| -> BTreeSet<(String, String, String)> {
+        doc.rules
+            .iter()
+            .map(|r| {
+                let get = |k: &str| r.get(k).unwrap_or("All").to_owned();
+                (get("NAME"), get("SCOPE1EXPRESSION"), get("SCOPE2EXPRESSION"))
+            })
+            .collect()
+    };
+    let translated = [("hifive1", "AntennaImpedanceMatch"), ("fastino", "Clearance")];
+    for board in ["issue13750", "issue24847", "openrex", "edp_adapter", "hifive1", "fastino"] {
+        let src = std::fs::read(altium_corpus_dir().join(format!("{board}/{board}.altium-ascii.PcbDoc"))).unwrap();
+        let file = TempFile::new(&format!("{board}_scopes.PcbDoc"));
+        std::fs::write(file.path(), &src).unwrap();
+        let (b, report) = AltiumImporter.import(file.path(), &ImportOptions::default()).unwrap();
+        for (_, name) in translated.iter().filter(|(bd, _)| *bd == board) {
+            assert!(
+                !report.entries().iter().any(|e| e.item.ends_with(&format!(":{name}"))
+                    && e.reason.contains("untranslatable")),
+                "{board}: rule {name} has a translatable scope"
+            );
+            let set = ticad_rules::model::RuleSet::parse(&b.custom_rules);
+            assert!(
+                set.0.iter().any(|r| r.name == *name && r.condition.is_some()),
+                "{board}: rule {name} is a ticad rule with a condition"
+            );
+        }
+        if board == "hifive1" {
+            // HiFive1 has static copper Regions, which are zones in ticad as its pours are, so
+            // its InPolygon clearance stays verbatim rather than reach them in ticad's DRC.
+            assert!(b.vars.user.keys().any(|k| k.starts_with("altium:region_zone.")));
+            assert!(
+                report.entries().iter().any(|e| e.item.ends_with(":PolygonClearance") && e.reason.contains("InPolygon scope")),
+                "hifive1: PolygonClearance is kept verbatim"
+            );
+            assert!(!b.vars.user.contains_key("altium:rule_scope.PolygonClearance"));
+        }
+        let (bytes, _) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+        let orig = scopes(&read_pcbdoc_bytes(&src).unwrap());
+        let back = scopes(&read_pcbdoc_bytes(&bytes).unwrap());
+        let missing: Vec<_> = orig.difference(&back).collect();
+        assert!(missing.is_empty(), "{board}: rule scopes not written back as they were: {missing:?}");
+    }
+}
+
 /// An Altium board with internal planes between signal layers: the planes come in as power
 /// layers in stack order, split planes as zones of their nets (inner splits above outer ones),
 /// split lines, outline tracks and fills as copper keep-outs; and they go back to Altium as
@@ -3275,6 +3369,36 @@ fn altium_mechanical_layers_above_16_round_trip() {
     assert_eq!(def.user_name.as_deref(), Some("Bottom Courtyard"), "layer name");
 }
 
+/// An Altium mechanical layer named like one of ticad's own layers gets its number added, so
+/// no two layers share a name.
+#[test]
+fn altium_mechanical_layer_name_clashing_with_a_ticad_layer_is_made_unique() {
+    let mm = 1_000_000i64;
+    let mut b = Board::new();
+    b.layers.push(layer_def(LayerId::F_CU, "signal"));
+    b.layers.push(layer_def(LayerId::B_CU, "signal"));
+    let mut named = layer_def(LayerId::user(1), "user");
+    named.user_name = Some("F.SilkS".into());
+    b.layers.push(named);
+    b.vars.user.insert("altium:layer.User.1".into(), "MECHANICAL20".into());
+    for (i, layer) in [LayerId::user(1), LayerId::F_SILKS].into_iter().enumerate() {
+        b.graphics.push(Graphic {
+            geom: GraphicGeom::Simple(Shape::Segment { a: Point::new(0, i as i64 * mm), b: Point::new(5 * mm, i as i64 * mm) }),
+            layer,
+            width: 100_000,
+            filled: false,
+            net: NetId(0),
+            uuid: format!("line{i}"),
+        });
+    }
+    let (bytes, _) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+    let file = TempFile::new("mech_clash.PcbDoc");
+    std::fs::write(file.path(), &bytes).unwrap();
+    let (back, _) = AltiumImporter.import(file.path(), &ImportOptions::default()).unwrap();
+    let names: Vec<_> = back.layers.iter().filter_map(|l| l.user_name.clone()).collect();
+    assert!(names.contains(&"F.SilkS (Mechanical 20)".to_owned()), "{names:?}");
+}
+
 /// Mechanical layer names come in as layer user names and go back out, on layers 1 to 16
 /// and above.
 #[test]
@@ -3371,5 +3495,153 @@ fn altium_via_solder_mask_round_trip() {
                 assert_eq!((&n.0, &n.1, &n.3), (&o.0, &o.1, &o.3), "{board} via mask");
             }
         }
+    }
+}
+
+/// Altium radial dimensions (DIMENSIONKIND=3) give the radius of the arc their first
+/// reference names; they come in as ticad radius dimensions and go back as radial ones that
+/// name the same arc, with the leader ending where it did.
+#[test]
+fn altium_radial_dimensions_round_trip() {
+    use ticad_interop::import::altium::records::parse_ascii_coord_to_nm;
+    use ticad_model::annot::DimKind;
+    // (arc centre, arc radius, leader end relative to the centre), sorted.
+    type Radial = ((i64, i64), i64, (i64, i64));
+    let radials = |doc: &ticad_interop::import::altium::AltiumBoardDoc| -> Vec<Radial> {
+        let mut v: Vec<_> = doc
+            .dimensions
+            .iter()
+            .filter(|d| d.get("DIMENSIONKIND").map(str::trim) == Some("3"))
+            .map(|d| {
+                let nm = |k: &str| parse_ascii_coord_to_nm(d.get(k).unwrap()).unwrap();
+                assert_eq!(d.get("REFERENCE0OBJECTSTRING"), Some("Arc"));
+                let arc = &doc.arcs[d.get("REFERENCE0PRIM").unwrap().trim().parse::<usize>().unwrap()];
+                let c = (arc.center_x_nm, arc.center_y_nm);
+                assert_eq!((nm("REFERENCE0POINTX"), nm("REFERENCE0POINTY")), c, "reference 0 is the arc centre");
+                // To 0.1 um, as the file holds mils to four places.
+                let rel = |v: i64| (v as f64 / 100.0).round() as i64;
+                (c, arc.radius_nm, (rel(nm("REFERENCE1POINTX") - c.0), rel(nm("REFERENCE1POINTY") - c.1)))
+            })
+            .collect();
+        v.sort();
+        v
+    };
+    let src = std::fs::read(altium_corpus_dir().join("hifive1/hifive1.altium-ascii.PcbDoc")).unwrap();
+    let file = TempFile::new("hifive1_radial.PcbDoc");
+    std::fs::write(file.path(), &src).unwrap();
+    let (b, _) = AltiumImporter.import(file.path(), &ImportOptions::default()).unwrap();
+    let radius: Vec<_> = b.dimensions.iter().filter(|d| d.kind == DimKind::Radius).collect();
+    assert_eq!(radius.len(), 3, "hifive1 has three radial dimensions");
+    for d in &radius {
+        // The rim point is rounded to whole nanometres.
+        let [c, r] = d.last;
+        let len = ((r.x - c.x) as f64).hypot((r.y - c.y) as f64);
+        assert!((len - 1_016_000.0).abs() < 2.0, "40 mil radius, got {len}");
+    }
+    let (bytes, report) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+    assert!(!report.losses.iter().any(|l| l.item.starts_with("dimension:")), "{:?}", report.losses);
+    let orig = radials(&read_pcbdoc_bytes(&src).unwrap());
+    let back = radials(&read_pcbdoc_bytes(&bytes).unwrap());
+    assert_eq!(orig.len(), 3);
+    // The export moves the board to its own origin, so compare relative to the first centre.
+    let base = |v: &[Radial]| -> Vec<Radial> {
+        let o = v[0].0;
+        // ticad keeps arcs as three points, so an arc comes back a few nm off: compare to 0.1 um.
+        let q = |v: i64| (v as f64 / 100.0).round() as i64;
+        v.iter().map(|&(c, r, l)| ((q(c.0 - o.0), q(c.1 - o.1)), q(r), l)).collect()
+    };
+    assert_eq!(base(&back), base(&orig));
+}
+
+/// Pads keep their manual solder mask and paste expansions. Altium holds the expansion in
+/// CSE/CPE; its ASCII save leaves the *_MANUAL keys at 0mil, so those are not enough.
+#[test]
+fn altium_pad_mask_expansions_round_trip() {
+    let masks = |doc: &ticad_interop::import::altium::AltiumBoardDoc| -> Vec<(String, i64, String, i64)> {
+        let mut v: Vec<_> = doc
+            .pads
+            .iter()
+            .map(|p| {
+                let get = |k: &str| {
+                    p.properties.iter().find(|(key, _)| key == k).map(|(_, val)| val.trim().to_owned()).unwrap_or_default()
+                };
+                let nm = |mode: &str, k: &str| {
+                    if mode == "Manual" {
+                        (get(k).trim_end_matches("mil").parse::<f64>().unwrap() * 25_400.0 / 100.0).round() as i64
+                    } else {
+                        0
+                    }
+                };
+                let (sm, pm) = (get("SOLDERMASKEXPANSIONMODE"), get("PASTEMASKEXPANSIONMODE"));
+                let (cse, cpe) = (nm(&sm, "CSE"), nm(&pm, "CPE"));
+                (sm, cse, pm, cpe)
+            })
+            .collect();
+        v.sort();
+        v
+    };
+    for board in ["fastino", "hifive1"] {
+        let src = std::fs::read(altium_corpus_dir().join(format!("{board}/{board}.altium-ascii.PcbDoc"))).unwrap();
+        let file = TempFile::new(&format!("{board}_pad_masks.PcbDoc"));
+        std::fs::write(file.path(), &src).unwrap();
+        let (b, _) = AltiumImporter.import(file.path(), &ImportOptions::default()).unwrap();
+        let (bytes, _) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+        let orig = masks(&read_pcbdoc_bytes(&src).unwrap());
+        assert!(orig.iter().any(|m| m.0 == "Manual" && m.1 != 0), "{board}: manual pad mask expansions");
+        assert_eq!(masks(&read_pcbdoc_bytes(&bytes).unwrap()), orig, "{board} pad mask and paste expansions");
+    }
+}
+
+/// Altium polygon cut-out regions (KIND=1) keep pours out; they are not copper. They come in
+/// as pour-only rule areas (a component's in its footprint) and go back as cut-outs.
+#[test]
+fn altium_polygon_cutouts_round_trip() {
+    let cutouts = |doc: &ticad_interop::import::altium::AltiumBoardDoc| -> Vec<(String, bool)> {
+        let mut v: Vec<_> = doc
+            .regions
+            .iter()
+            .chain(doc.shape_based_regions.iter())
+            .filter(|r| r.kind == 1 && !r.is_keepout && r.common.layer != "KEEPOUT")
+            .map(|r| (r.common.layer.clone(), r.common.component_index.is_some_and(|c| c >= 0)))
+            .collect();
+        v.sort();
+        v
+    };
+    for (board, want) in [
+        ("hifive1", vec![("MULTILAYER".to_owned(), false), ("TOP".to_owned(), false)]),
+        ("fastino", vec![("TOP".to_owned(), true)]),
+    ] {
+        let src = std::fs::read(altium_corpus_dir().join(format!("{board}/{board}.altium-ascii.PcbDoc"))).unwrap();
+        let file = TempFile::new(&format!("{board}_cutouts.PcbDoc"));
+        std::fs::write(file.path(), &src).unwrap();
+        let (b, report) = AltiumImporter.import(file.path(), &ImportOptions::default()).unwrap();
+        let pour_only = |z: &ticad_model::Zone| {
+            z.keepout.as_ref().is_some_and(|k| k.copperpour && !k.tracks && !k.vias && !k.pads)
+        };
+        let n = b.zones.iter().filter(|z| pour_only(z)).count()
+            + b.footprints.iter().flat_map(|f| &f.zones).filter(|z| pour_only(z)).count();
+        assert_eq!(n, want.len(), "{board} pour-only rule areas");
+        if board == "hifive1" {
+            assert!(
+                format!("{:?}", report.entries()).contains("polygon cut-out on non-copper layer 'BOTTOMOVERLAY'"),
+                "overlay cut-out reported"
+            );
+        }
+        let (bytes, _) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+        let back = read_pcbdoc_bytes(&bytes).unwrap();
+        assert_eq!(cutouts(&back), want, "{board} cut-outs written");
+        // In place: the same outline vertices, to within rounding.
+        let outlines = |doc: &ticad_interop::import::altium::AltiumBoardDoc| -> Vec<Vec<(i64, i64)>> {
+            let mut v: Vec<Vec<(i64, i64)>> = doc
+                .regions
+                .iter()
+                .chain(doc.shape_based_regions.iter())
+                .filter(|r| r.kind == 1 && !r.is_keepout && (r.common.layer == "TOP" || r.common.layer == "MULTILAYER"))
+                .map(|r| r.outline.iter().map(|v| (v.x_nm / 100, v.y_nm / 100)).collect())
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(outlines(&back), outlines(&read_pcbdoc_bytes(&src).unwrap()), "{board} cut-out outlines");
     }
 }

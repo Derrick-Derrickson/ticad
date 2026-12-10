@@ -8,6 +8,7 @@ pub mod keepout;
 pub mod records;
 
 pub use build::{build_board, AltiumImporter};
+pub(crate) use build::{combine_binary_scopes, combine_unary_scopes};
 
 pub use records::{
     altium_f64_to_nm, altium_units_to_nm, AltiumArc, AltiumBoardDoc, AltiumComponentBody,
@@ -83,6 +84,11 @@ pub fn pour_fill_fingerprint(fills: &[(ticad_model::LayerId, Vec<ticad_model::Po
 /// rule name. The value is the rule's gap in nm, then `|KEY=VALUE` pairs (`OBJECTCLEARANCES`
 /// and the keys that go with it). The Altium writer puts them back while the gap is unchanged.
 pub const ALTIUM_CLEARANCE_KEYS_PREFIX: &str = "altium:clearance_keys.";
+
+/// Board variable prefix holding an imported rule's Altium scopes as written, keyed by rule
+/// name: `SCOPE1` and `SCOPE2` separated by U+001F. The Altium writer saves them unchanged
+/// while the rule's condition is still the one they translate to.
+pub const ALTIUM_RULE_SCOPE_PREFIX: &str = "altium:rule_scope.";
 
 /// Board variable holding the solder mask expansion of the board's open vias, which ticad does
 /// not model per via: `MODE|EXPANSION|FROM_HOLE` (`Manual|1.1811mil|TRUE`), the most common
