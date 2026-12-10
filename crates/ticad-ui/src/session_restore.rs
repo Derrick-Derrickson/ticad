@@ -4,6 +4,9 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Sender};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use ticad_edit::appearance::Appearance;
@@ -23,7 +26,67 @@ pub const PREF_RESTORE_VIEW: &str = "session.restore_view";
 pub const KEY_SESSION_MISSING_FILE: &str = "session.missing_file";
 
 const STORE_VERSION: u32 = 1;
+const SESSION_SAVE_DEBOUNCE: Duration = Duration::from_secs(1);
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+fn write_atomic(path: &Path, json: &str) {
+    let Some(parent) = path.parent() else {
+        return;
+    };
+    if std::fs::create_dir_all(parent).is_err() {
+        return;
+    }
+    let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp = parent.join(format!("session.json.tmp.{}.{seq}", std::process::id()));
+    if std::fs::write(&tmp, json).is_ok() && std::fs::rename(&tmp, path).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
+
+enum WriteJob {
+    Save(String),
+    Flush(Sender<()>),
+}
+
+#[derive(Debug)]
+struct SessionWriter {
+    tx: Sender<WriteJob>,
+    _thread: JoinHandle<()>,
+}
+
+fn spawn_writer(path: PathBuf) -> SessionWriter {
+    let (tx, rx) = mpsc::channel::<WriteJob>();
+    let thread = std::thread::spawn(move || {
+        while let Ok(job) = rx.recv() {
+            match job {
+                WriteJob::Save(mut latest) => {
+                    // Coalesce bursty writes into a single disk write.
+                    let mut pending_flush: Option<Sender<()>> = None;
+                    while let Ok(next) = rx.try_recv() {
+                        match next {
+                            WriteJob::Save(s) => latest = s,
+                            WriteJob::Flush(ack) => {
+                                pending_flush = Some(ack);
+                                break;
+                            }
+                        }
+                    }
+                    write_atomic(&path, &latest);
+                    if let Some(ack) = pending_flush {
+                        let _ = ack.send(());
+                    }
+                }
+                WriteJob::Flush(ack) => {
+                    let _ = ack.send(());
+                }
+            }
+        }
+    });
+    SessionWriter {
+        tx,
+        _thread: thread,
+    }
+}
 
 fn default_version() -> u32 {
     STORE_VERSION
@@ -156,11 +219,13 @@ impl Default for SessionData {
 }
 
 /// Persistent store for the previous session's open boards and per-board view/layer state.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct SessionStore {
     path: Option<PathBuf>,
     data: SessionData,
     dirty: bool,
+    last_change_at: Option<Instant>,
+    writer: Option<SessionWriter>,
 }
 
 impl SessionStore {
@@ -179,6 +244,8 @@ impl SessionStore {
             path: Some(path),
             data,
             dirty: false,
+            last_change_at: None,
+            writer: None,
         }
     }
 
@@ -197,40 +264,74 @@ impl SessionStore {
         if self.data != data {
             self.data = data;
             self.dirty = true;
+            self.last_change_at = Some(Instant::now());
         }
     }
 
-    /// Flush changes to disk atomically if dirty and persistence is enabled.
-    pub fn save_if_dirty(&mut self) {
+    /// Earliest instant at which a pending throttled write becomes due.
+    pub fn next_save_at(&self) -> Option<Instant> {
+        if !self.dirty || self.path.is_none() {
+            return None;
+        }
+        self.last_change_at.map(|t| t + SESSION_SAVE_DEBOUNCE)
+    }
+
+    fn queue_write(&mut self) -> bool {
+        let Some(path) = self.path.clone() else {
+            self.dirty = false;
+            return false;
+        };
+        let Ok(json) = serde_json::to_string_pretty(&self.data) else {
+            return false;
+        };
+        let writer = self.writer.get_or_insert_with(|| spawn_writer(path));
+        if writer.tx.send(WriteJob::Save(json)).is_ok() {
+            self.dirty = false;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Queue a background write if dirty and the state has been unchanged for the debounce window.
+    pub fn save_if_due(&mut self) {
         if !self.dirty {
             return;
         }
-        let Some(path) = &self.path else {
+        if self.path.is_none() {
             self.dirty = false;
             return;
-        };
-        let Some(parent) = path.parent() else {
-            return;
-        };
-        if std::fs::create_dir_all(parent).is_err() {
+        }
+        if self
+            .last_change_at
+            .is_some_and(|t| t.elapsed() < SESSION_SAVE_DEBOUNCE)
+        {
             return;
         }
-        let Ok(json) = serde_json::to_string_pretty(&self.data) else {
+        self.queue_write();
+    }
+
+    /// Flush changes to disk synchronously if dirty and persistence is enabled.
+    pub fn save_if_dirty(&mut self) {
+        if self.path.is_none() {
+            self.dirty = false;
             return;
-        };
-        let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let tmp = parent.join(format!("session.json.tmp.{}.{seq}", std::process::id()));
-        if std::fs::write(&tmp, json).is_ok() {
-            if std::fs::rename(&tmp, path).is_ok() {
-                self.dirty = false;
-            } else {
-                let _ = std::fs::remove_file(&tmp);
+        }
+        if self.dirty {
+            let _ = self.queue_write();
+        }
+        if let Some(writer) = &self.writer {
+            let (ack_tx, ack_rx) = mpsc::channel();
+            if writer.tx.send(WriteJob::Flush(ack_tx)).is_ok() {
+                let _ = ack_rx.recv();
             }
         }
     }
 }
 
-fn capture_view_from_state(state: &ShellState) -> (StoredBoardView, BTreeMap<String, StoredViewState>) {
+fn capture_view_from_state(
+    state: &ShellState,
+) -> (StoredBoardView, BTreeMap<String, StoredViewState>) {
     let mut named_views = BTreeMap::new();
     let (view, scrollbars, rulers, sheet, grid) = if let Some(vh) = &state.view_handle {
         for name in vh.named_view_names() {
@@ -378,7 +479,10 @@ pub fn restore_session(shell: &mut Shell, cli_or_recovery_open: bool) {
             );
             shell.state.notify(
                 Message::warning(text)
-                    .with_key(format!("{KEY_SESSION_MISSING_FILE}:{}", board.path.display()))
+                    .with_key(format!(
+                        "{KEY_SESSION_MISSING_FILE}:{}",
+                        board.path.display()
+                    ))
                     .dismissible(true),
             );
             continue;
@@ -409,5 +513,60 @@ pub fn restore_session(shell: &mut Shell, cli_or_recovery_open: bool) {
 
     if let Some(idx) = target_active_slot {
         shell.switch_document_index(idx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!(
+                "ticad-session-unit-{name}-{}-{seq}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("create temp dir");
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn session_store_throttles_periodic_writes_and_flushes_on_demand() {
+        let tmp = TempDir::new("throttle");
+        let mut store = SessionStore::load(Some(&tmp.0));
+        let json_path = tmp.0.join("session.json");
+
+        let data = SessionData {
+            active_board: Some(PathBuf::from("/tmp/example.kicad_pcb")),
+            ..Default::default()
+        };
+        store.set_data(data);
+
+        // Immediately after a change, save_if_due must not write to disk.
+        store.save_if_due();
+        assert!(!json_path.exists());
+        assert!(store.next_save_at().is_some());
+
+        // save_if_dirty (exit flush) writes synchronously right away.
+        store.save_if_dirty();
+        assert!(json_path.exists());
+        assert!(store.next_save_at().is_none());
+
+        let reloaded = SessionStore::load(Some(&tmp.0));
+        assert_eq!(
+            reloaded.data().active_board.as_deref(),
+            Some(Path::new("/tmp/example.kicad_pcb"))
+        );
     }
 }
