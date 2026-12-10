@@ -57,6 +57,11 @@ pub fn pour_fill_fingerprint(fills: &[(ticad_model::LayerId, Vec<ticad_model::Po
     format!("{h:016x}")
 }
 
+/// Board variable prefix holding an Altium Clearance rule's per-object clearances, keyed by
+/// rule name. The value is the rule's gap in nm, then `|KEY=VALUE` pairs (`OBJECTCLEARANCES`
+/// and the keys that go with it). The Altium writer puts them back while the gap is unchanged.
+pub const ALTIUM_CLEARANCE_KEYS_PREFIX: &str = "altium:clearance_keys.";
+
 /// Board variable prefix holding a board default setting as imported (the key ends with the
 /// Altium rule kind, the value is [`board_default_values`]'s text). The Altium writer adds a
 /// board-wide default rule of a kind the source did not have only when the setting changed.

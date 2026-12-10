@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::{
-    ALTIUM_BOARD_RULE_PREFIX, ALTIUM_FILL_ZONE_MARK, ALTIUM_LAYER_PREFIX, ALTIUM_REGION_GRAPHIC_PREFIX,
+    ALTIUM_BOARD_RULE_PREFIX, ALTIUM_CLEARANCE_KEYS_PREFIX, ALTIUM_FILL_ZONE_MARK, ALTIUM_LAYER_PREFIX, ALTIUM_REGION_GRAPHIC_PREFIX,
     ALTIUM_REGION_ZONE_PREFIX,
 };
 
@@ -2705,6 +2705,24 @@ fn import_rules(
                 if let Some(gap) = gap {
                     if is_board_wide {
                         board_rules.clearance = gap;
+                    }
+                    // Altium's per-object clearances (track to track, anything to a hole, ...)
+                    // have no ticad equivalent; keep them for the writer.
+                    if let Some(objs) = rule.get("OBJECTCLEARANCES").filter(|v| !v.trim().is_empty()) {
+                        let mut value = gap.to_string();
+                        for key in ["GENERICCLEARANCE", "IGNOREPADTOPADCLEARANCEINFOOTPRINT"] {
+                            if let Some(v) = rule.get(key) {
+                                value.push_str(&format!("|{key}={v}"));
+                            }
+                        }
+                        value.push_str(&format!("|OBJECTCLEARANCES={objs}"));
+                        board.vars.user.insert(format!("{ALTIUM_CLEARANCE_KEYS_PREFIX}{name}"), value);
+                        report.approx_rule(
+                            format!("{kind}:{name}"),
+                            loc(source, &format!("rule/{name}")),
+                            "per-object clearances (OBJECTCLEARANCES) are kept for Altium export only; \
+                             ticad checks the rule's gap",
+                        );
                     }
                     custom_rules.push(Rule {
                         name,

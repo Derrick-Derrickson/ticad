@@ -2959,3 +2959,39 @@ fn altium_mechanical_layers_above_16_round_trip() {
         Some("MECHANICAL20")
     );
 }
+
+/// Altium's per-object clearances (OBJECTCLEARANCES: track to track, anything to a hole, ...)
+/// have no ticad equivalent. They are kept from the import and written back with the rule, so
+/// Altium's DRC finds what it found before; not once the rule's gap is changed.
+#[test]
+fn altium_object_clearances_round_trip() {
+    let dir = altium_corpus_dir().join("hifive1");
+    let src = std::fs::read(dir.join("hifive1.PcbDoc")).unwrap();
+    let objects = |doc: &ticad_interop::import::altium::AltiumBoardDoc, name: &str| {
+        let r = doc.rules.iter().find(|r| r.get("NAME") == Some(name)).unwrap_or_else(|| panic!("rule {name}"));
+        (r.get("GAP").map(str::to_owned), r.get("OBJECTCLEARANCES").map(str::to_owned))
+    };
+    let orig = read_pcbdoc_bytes(&src).unwrap();
+    let file = TempFile::new("hifive1_rules.PcbDoc");
+    std::fs::write(file.path(), &src).unwrap();
+    let (mut board, _) = AltiumImporter.import(file.path(), &ImportOptions::default()).unwrap();
+    let (bytes, _) = write_pcbdoc_ascii(&board, &ExportOptions::default()).unwrap();
+    let doc = read_pcbdoc_bytes(&bytes).unwrap();
+    for name in ["Clearance", "PolygonClearance", "90ohm"] {
+        let (gap, objs) = objects(&orig, name);
+        assert!(objs.as_deref().is_some_and(|o| o.contains("ClearanceObj_")), "{name} source");
+        let (new_gap, new_objs) = objects(&doc, name);
+        assert_eq!(new_objs, objs, "{name} OBJECTCLEARANCES");
+        let mil = |s: Option<String>| s.unwrap().trim_end_matches("mil").parse::<f64>().unwrap();
+        assert!((mil(new_gap) - mil(gap)).abs() < 1e-3, "{name} GAP");
+    }
+
+    // A changed gap drops them, with a note in the report.
+    board.custom_rules = board.custom_rules.replace("(min 0.1524mm)", "(min 0.2mm)");
+    let (bytes, report) = write_pcbdoc_ascii(&board, &ExportOptions::default()).unwrap();
+    let doc = read_pcbdoc_bytes(&bytes).unwrap();
+    assert_eq!(objects(&doc, "Clearance").1, None);
+    // 90ohm (scoped to regions, which ticad cannot express) is written back verbatim.
+    assert!(objects(&doc, "PolygonClearance").1.is_some() && objects(&doc, "90ohm").1.is_some());
+    assert!(report.losses.iter().any(|l| l.item == "rule:Clearance"), "{:?}", report.losses);
+}

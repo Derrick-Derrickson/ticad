@@ -54,6 +54,7 @@ Most of an Altium board comes back as it was:
 - **Dimensions.** Linear dimensions come back. Altium redraws their lines, arrows and text itself.
 - **Differential pairs.** Altium's differential pairs are imported as ticad differential pairs and come back. Pairs that ticad infers from net names are not written.
 - **Rules.** Design rules come back under their Altium names, including rules ticad cannot translate (written back verbatim). ticad adds no default rules to a board that came from Altium.
+  - A Clearance rule's per-object clearances (for example track to track, or anything to a hole) come back with it while its gap is unchanged. ticad's own DRC checks only the rule's gap, so it can report gaps that Altium allows.
 
 Some things are lost or changed. The export report lists each of them:
 
