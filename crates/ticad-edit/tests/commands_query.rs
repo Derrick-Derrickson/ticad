@@ -670,6 +670,8 @@ fn commands_query_make_no_commit() {
             "view.opacity",
             Params::new().text("target", "F.Cu").text("value", "50%"),
         ),
+        ("view.emphasis", Params::new().text("mode", "dim")),
+        ("view.emphasis_cycle", Params::new()),
         (
             "layer.show",
             Params::new().text("name", "F.Cu").text("visible", "off"),
