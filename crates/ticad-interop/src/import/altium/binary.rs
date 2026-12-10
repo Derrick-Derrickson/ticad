@@ -256,7 +256,11 @@ pub fn decode_via(data: &[u8]) -> Result<AltiumVia, AltiumError> {
     let mut properties = binary_primitive_properties("Via", &common.layer, data);
     // The solder mask expansion, under the keys of the ASCII form: the expansion (CSE) at
     // offset 54, the manual flag in byte 66 (KiCad's parser reads the same), and in longer
-    // records the from-hole-edge flag in byte 258.
+    // records the from-hole-edge flag in byte 258. KiCad reads that flag from byte 67, but
+    // byte 67 is 1 on every via of the corpus boards whatever the flag; byte 258 matches
+    // SOLDERMASKEXPANSIONFROMHOLEEDGE in Altium's own ASCII save of fastino (set), hifive1 and
+    // edp_adapter (not set). Records too short for byte 258 (older versions, such as
+    // edp_adapter's 209-byte ones) have no flag, so the expansion is from the pad edge.
     if data.len() > 74 {
         let expansion = i32::from_le_bytes(data[54..58].try_into().expect("4 bytes"));
         let manual = data[66] & 0x02 != 0;

@@ -759,7 +759,15 @@ fn build_layers_and_stack(
         if id.is_copper() || user_names.contains_key(&id) {
             continue;
         }
-        let taken = |u: &str| user_names.values().any(|v| v.eq_ignore_ascii_case(u));
+        // A name is taken by another layer's user name or by another layer's own ticad name
+        // ("F.Fab" on mechanical 4 while F.Fab is a layer too).
+        let taken = |u: &str| {
+            user_names.values().any(|v| v.eq_ignore_ascii_case(u))
+                || defined.iter().any(|d| *d != id && d.name().eq_ignore_ascii_case(u))
+        };
+        if id.name().eq_ignore_ascii_case(user) {
+            continue;
+        }
         let unique = if taken(user) { format!("{user} (Mechanical {n})") } else { user.clone() };
         user_names.insert(id, unique);
     }

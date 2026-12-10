@@ -2964,6 +2964,36 @@ fn altium_mechanical_layers_above_16_round_trip() {
     assert_eq!(def.user_name.as_deref(), Some("Bottom Courtyard"), "layer name");
 }
 
+/// An Altium mechanical layer named like one of ticad's own layers gets its number added, so
+/// no two layers share a name.
+#[test]
+fn altium_mechanical_layer_name_clashing_with_a_ticad_layer_is_made_unique() {
+    let mm = 1_000_000i64;
+    let mut b = Board::new();
+    b.layers.push(layer_def(LayerId::F_CU, "signal"));
+    b.layers.push(layer_def(LayerId::B_CU, "signal"));
+    let mut named = layer_def(LayerId::user(1), "user");
+    named.user_name = Some("F.SilkS".into());
+    b.layers.push(named);
+    b.vars.user.insert("altium:layer.User.1".into(), "MECHANICAL20".into());
+    for (i, layer) in [LayerId::user(1), LayerId::F_SILKS].into_iter().enumerate() {
+        b.graphics.push(Graphic {
+            geom: GraphicGeom::Simple(Shape::Segment { a: Point::new(0, i as i64 * mm), b: Point::new(5 * mm, i as i64 * mm) }),
+            layer,
+            width: 100_000,
+            filled: false,
+            net: NetId(0),
+            uuid: format!("line{i}"),
+        });
+    }
+    let (bytes, _) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+    let file = TempFile::new("mech_clash.PcbDoc");
+    std::fs::write(file.path(), &bytes).unwrap();
+    let (back, _) = AltiumImporter.import(file.path(), &ImportOptions::default()).unwrap();
+    let names: Vec<_> = back.layers.iter().filter_map(|l| l.user_name.clone()).collect();
+    assert!(names.contains(&"F.SilkS (Mechanical 20)".to_owned()), "{names:?}");
+}
+
 /// Mechanical layer names come in as layer user names and go back out, on layers 1 to 16
 /// and above.
 #[test]
