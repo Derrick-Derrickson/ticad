@@ -303,11 +303,12 @@ fn req_lib_169_altium_board_import() {
                     );
                 }
 
-                // edp_adapter has 74 opens from unfilled GND polygons / internal split planes;
-                // footprint pad coordinate bugs would cause hundreds of spurious opens.
+                // edp_adapter's GND polygons come with Altium's own pour; its 32 opens are on
+                // the internal split planes, which are imported unfilled. Footprint pad
+                // coordinate bugs would cause hundreds of spurious opens.
                 assert_eq!(
                     opens.len(),
-                    74,
+                    32,
                     "{name}.{ext} routed board DRC opens count changed"
                 );
             }

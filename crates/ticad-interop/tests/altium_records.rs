@@ -767,3 +767,167 @@ fn altium_reader_never_panics_on_truncated_file() {
         let _ = read_pcbdoc_bytes(&asc_bytes[..len]);
     }
 }
+
+/// A minimal CFB v3 container holding `streams` (`"Storage/Stream"` paths, one level deep).
+/// Every stream lives in regular 512-byte sectors (mini stream cutoff 0); siblings are chained
+/// through right-sibling links.
+fn build_cfb(streams: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    const SEC: usize = 512;
+    const NO: u32 = 0xFFFF_FFFF;
+    const END: u32 = 0xFFFF_FFFE;
+    // Directory entries: root, then per storage the storage followed by its streams.
+    struct Ent {
+        name: String,
+        etype: u8,
+        right: u32,
+        child: u32,
+        data: Option<Vec<u8>>,
+    }
+    type Storage<'a> = (&'a str, Vec<(&'a str, &'a Vec<u8>)>);
+    let mut storages: Vec<Storage> = Vec::new();
+    for (path, data) in streams {
+        let (st, name) = path.split_once('/').expect("storage/stream path");
+        match storages.iter_mut().find(|(s, _)| *s == st) {
+            Some((_, v)) => v.push((name, data)),
+            None => storages.push((st, vec![(name, data)])),
+        }
+    }
+    let mut ents = vec![Ent { name: "Root Entry".into(), etype: 5, right: NO, child: NO, data: None }];
+    let mut prev_storage: Option<usize> = None;
+    for (st, items) in &storages {
+        let si = ents.len();
+        ents.push(Ent { name: (*st).into(), etype: 1, right: NO, child: NO, data: None });
+        match prev_storage {
+            Some(p) => ents[p].right = si as u32,
+            None => ents[0].child = si as u32,
+        }
+        prev_storage = Some(si);
+        let mut prev: Option<usize> = None;
+        for (name, data) in items {
+            let ei = ents.len();
+            ents.push(Ent { name: (*name).into(), etype: 2, right: NO, child: NO, data: Some((*data).clone()) });
+            match prev {
+                Some(p) => ents[p].right = ei as u32,
+                None => ents[si].child = ei as u32,
+            }
+            prev = Some(ei);
+        }
+    }
+    // Sector 0 is the FAT, then the directory, then each stream's sectors.
+    let dir_sectors = ents.len().div_ceil(4);
+    let mut fat: Vec<u32> = vec![0xFFFF_FFFD];
+    let chain = |fat: &mut Vec<u32>, n: usize| -> u32 {
+        let start = fat.len() as u32;
+        for i in 0..n {
+            fat.push(if i + 1 == n { END } else { start + i as u32 + 1 });
+        }
+        start
+    };
+    let dir_start = chain(&mut fat, dir_sectors);
+    let mut starts = Vec::new();
+    for e in &ents {
+        let n = e.data.as_ref().map_or(0, |d| d.len().div_ceil(SEC));
+        starts.push(if n == 0 { END } else { chain(&mut fat, n) });
+    }
+    assert!(fat.len() <= SEC / 4, "test container too big for one FAT sector");
+    let mut buf = vec![0u8; SEC * (1 + fat.len())];
+    buf[..8].copy_from_slice(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]);
+    buf[0x18..0x1A].copy_from_slice(&0x003Eu16.to_le_bytes());
+    buf[0x1A..0x1C].copy_from_slice(&3u16.to_le_bytes());
+    buf[0x1C..0x1E].copy_from_slice(&0xFFFEu16.to_le_bytes());
+    buf[0x1E..0x20].copy_from_slice(&9u16.to_le_bytes());
+    buf[0x20..0x22].copy_from_slice(&6u16.to_le_bytes());
+    buf[0x2C..0x30].copy_from_slice(&1u32.to_le_bytes());
+    buf[0x30..0x34].copy_from_slice(&dir_start.to_le_bytes());
+    buf[0x38..0x3C].copy_from_slice(&0u32.to_le_bytes());
+    buf[0x3C..0x40].copy_from_slice(&END.to_le_bytes());
+    buf[0x44..0x48].copy_from_slice(&END.to_le_bytes());
+    buf[0x4C..0x50].copy_from_slice(&0u32.to_le_bytes());
+    for i in 1..109 {
+        buf[0x4C + i * 4..0x50 + i * 4].copy_from_slice(&NO.to_le_bytes());
+    }
+    for i in 0..SEC / 4 {
+        let v = fat.get(i).copied().unwrap_or(NO);
+        buf[SEC + i * 4..SEC + i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    let sector_off = |s: u32| SEC * (1 + s as usize);
+    for (idx, e) in ents.iter().enumerate() {
+        let off = sector_off(dir_start) + idx * 128;
+        let utf16: Vec<u16> = e.name.encode_utf16().chain(std::iter::once(0)).collect();
+        for (j, u) in utf16.iter().enumerate() {
+            buf[off + j * 2..off + j * 2 + 2].copy_from_slice(&u.to_le_bytes());
+        }
+        buf[off + 0x40..off + 0x42].copy_from_slice(&((utf16.len() * 2) as u16).to_le_bytes());
+        buf[off + 0x42] = e.etype;
+        buf[off + 0x43] = 1;
+        buf[off + 0x44..off + 0x48].copy_from_slice(&NO.to_le_bytes());
+        buf[off + 0x48..off + 0x4C].copy_from_slice(&e.right.to_le_bytes());
+        buf[off + 0x4C..off + 0x50].copy_from_slice(&e.child.to_le_bytes());
+        let size = e.data.as_ref().map_or(0, Vec::len);
+        let start = if e.etype == 2 { starts[idx] } else { 0 };
+        buf[off + 0x74..off + 0x78].copy_from_slice(&start.to_le_bytes());
+        buf[off + 0x78..off + 0x80].copy_from_slice(&(size as u64).to_le_bytes());
+        if let Some(d) = &e.data
+            && !d.is_empty()
+        {
+            let o = sector_off(starts[idx]);
+            buf[o..o + d.len()].copy_from_slice(d);
+        }
+    }
+    buf
+}
+
+/// A property-text stream body: each record is a u32 length and the `|K=V|` text.
+fn property_stream(records: &[&str]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for r in records {
+        let mut text = r.as_bytes().to_vec();
+        text.push(0);
+        out.extend_from_slice(&(text.len() as u32).to_le_bytes());
+        out.extend_from_slice(&text);
+    }
+    out
+}
+
+const BOARD6: &str = "|RECORD=Board|SHEETX=0mil|SHEETY=0mil|";
+const NET_GND: &str = "|NAME=GND|";
+
+/// Option streams hold one settings record; some files (KiCad's issue24456 board) count 0
+/// for it in the header. The board still reads.
+#[test]
+fn altium_reader_ignores_option_stream_header_counts() {
+    let cfb = build_cfb(&[
+        ("Board6/Header", 1u32.to_le_bytes().to_vec()),
+        ("Board6/Data", property_stream(&[BOARD6])),
+        ("Nets6/Header", 1u32.to_le_bytes().to_vec()),
+        ("Nets6/Data", property_stream(&[NET_GND])),
+        ("Advanced Placer Options6/Header", 0u32.to_le_bytes().to_vec()),
+        ("Advanced Placer Options6/Data", property_stream(&["|PLACERGROUPING=TRUE|"])),
+    ]);
+    let doc = read_pcbdoc_bytes(&cfb).expect("option stream header count is not checked");
+    assert_eq!(doc.nets.len(), 1);
+    assert_eq!(doc.options.len(), 1);
+    // Object streams are still checked.
+    let bad = build_cfb(&[
+        ("Board6/Header", 1u32.to_le_bytes().to_vec()),
+        ("Board6/Data", property_stream(&[BOARD6])),
+        ("Nets6/Header", 0u32.to_le_bytes().to_vec()),
+        ("Nets6/Data", property_stream(&[NET_GND])),
+    ]);
+    assert!(matches!(read_pcbdoc_bytes(&bad), Err(AltiumError::RecordCountMismatch { .. })));
+}
+
+/// Altium CircuitStudio boards (`.CSPcbDoc`) name their storages by GUID.
+#[test]
+fn altium_reader_maps_circuit_studio_storages() {
+    let cfb = build_cfb(&[
+        ("88857D7F1DF64F7BBB61848C965636/Header", 1u32.to_le_bytes().to_vec()),
+        ("88857D7F1DF64F7BBB61848C965636/Data", property_stream(&[BOARD6])),
+        ("D95A0DA2FE9047779A5194C127F30B/Header", 2u32.to_le_bytes().to_vec()),
+        ("D95A0DA2FE9047779A5194C127F30B/Data", property_stream(&[NET_GND, "|NAME=VCC|"])),
+    ]);
+    let doc = read_pcbdoc_bytes(&cfb).expect("CircuitStudio board reads");
+    assert_eq!(doc.board.len(), 1);
+    let names: Vec<&str> = doc.nets.iter().filter_map(|n| get_prop(&n.properties, "NAME")).collect();
+    assert_eq!(names, ["GND", "VCC"]);
+}

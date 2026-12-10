@@ -430,7 +430,9 @@ pub fn decode_text_record(
 pub fn decode_region(data: &[u8], stream: &str, shape_based: bool) -> Result<AltiumRegion, AltiumError> {
     let (mut common, _) = decode_common(data, stream)?;
     let mut r = Reader::new(stream, data);
-    let _hdr = r.read_bytes(18)?;
+    // layer u8, flags u8 x2, net u16, polygon u16, component u16, 5 bytes, hole count u16, 2 bytes.
+    let hdr = r.read_bytes(18)?;
+    let hole_count = u16::from_le_bytes([hdr[14], hdr[15]]) as usize;
     let prop_len = r.read_u32()? as usize;
     let prop_bytes = r.read_bytes(prop_len)?;
     let mut properties = parse_property_list(&decode_latin1(prop_bytes));
@@ -501,6 +503,25 @@ pub fn decode_region(data: &[u8], stream: &str, shape_based: bool) -> Result<Alt
             outline.push(RegionVertex { x_nm, y_nm });
         }
     }
+    // Holes follow the outline: a u32 vertex count, then x and y as f64 per vertex. A record
+    // that ends early keeps the holes read so far.
+    let mut holes = Vec::with_capacity(hole_count.min(1024));
+    for _ in 0..hole_count {
+        if r.remaining() < 4 {
+            break;
+        }
+        let n = r.read_u32()? as usize;
+        if n > r.remaining() / 16 {
+            break;
+        }
+        let mut hole = Vec::with_capacity(n);
+        for _ in 0..n {
+            let x_nm = altium_f64_to_nm(r.read_f64()?);
+            let y_nm = altium_f64_to_nm(r.read_f64()?);
+            hole.push(RegionVertex { x_nm, y_nm });
+        }
+        holes.push(hole);
+    }
 
     Ok(AltiumRegion {
         common,
@@ -511,6 +532,7 @@ pub fn decode_region(data: &[u8], stream: &str, shape_based: bool) -> Result<Alt
         is_keepout,
         outline,
         arcs,
+        holes,
         properties,
     })
 }
@@ -619,6 +641,26 @@ fn decode_property_stream(
     kind: PropertyRecordKind,
     has_u16_prefix: bool,
 ) -> Result<Vec<AltiumPropertyRecord>, AltiumError> {
+    let out = decode_property_records(cfb, storage, kind, has_u16_prefix)?;
+    if let Some(expected) = read_header_count(cfb, storage)?
+        && expected != out.len()
+    {
+        return Err(AltiumError::RecordCountMismatch {
+            stream: storage.to_owned(),
+            header: expected,
+            decoded: out.len(),
+        });
+    }
+    Ok(out)
+}
+
+/// The records of a property-text stream, without checking the header's record count.
+fn decode_property_records(
+    cfb: &CfbFile<'_>,
+    storage: &str,
+    kind: PropertyRecordKind,
+    has_u16_prefix: bool,
+) -> Result<Vec<AltiumPropertyRecord>, AltiumError> {
     let data_path = format!("{storage}/Data");
     if !cfb.stream_exists(&data_path) {
         return Ok(Vec::new());
@@ -636,15 +678,6 @@ fn decode_property_stream(
         out.push(AltiumPropertyRecord {
             kind: kind.clone(),
             properties: props,
-        });
-    }
-    if let Some(expected) = read_header_count(cfb, storage)?
-        && expected != out.len()
-    {
-        return Err(AltiumError::RecordCountMismatch {
-            stream: storage.to_owned(),
-            header: expected,
-            decoded: out.len(),
         });
     }
     Ok(out)
@@ -691,9 +724,41 @@ fn decode_typed_stream<T>(
     Ok(out)
 }
 
+/// Altium CircuitStudio's `Board6` storage name.
+const CIRCUIT_STUDIO_BOARD6: &str = "88857D7F1DF64F7BBB61848C965636";
+
+/// Altium CircuitStudio `.CSPcbDoc` files are Altium binary boards whose storages have GUID
+/// names. The table is KiCad's (`pcb_io_altium_circuit_studio.cpp`).
+const CIRCUIT_STUDIO_STORAGES: [(&str, &str); 19] = [
+    ("00C595EB90524FFC8C3BD9670020A2", "Arcs6"),
+    (CIRCUIT_STUDIO_BOARD6, "Board6"),
+    ("8957CF30F167408D9D263D23FE7C89", "BoardRegions"),
+    ("847EFBF87A5149B1AA326A52AD6357", "Classes6"),
+    ("465416896A15486999A39C643935D2", "Components6"),
+    ("1849D9B5512D452A93EABF4E40B122", "ComponentBodies6"),
+    ("16C81DBC13C447FF8B42A426677F3C", "Dimensions6"),
+    ("4E83BDC3253747F08E9006D7F57020", "Fills6"),
+    ("C0F7599ECC6A4D648DF5BB557679AF", "Models"),
+    ("D95A0DA2FE9047779A5194C127F30B", "Nets6"),
+    ("47D69BC5107A4B8DB8DAA23E39C238", "Pads6"),
+    ("D7038392280E4E229B9D9B5426B295", "Polygons6"),
+    ("FFDDC21382BB42FE8A7D0C328D272C", "Regions6"),
+    ("48B2FA96DB7546818752B34373D6C6", "Rules6"),
+    ("D5F54B536E124FB89E2D51B1121508", "ShapeBasedRegions6"),
+    ("349ABBB211DB4F5B8AE41B1B49555A", "Texts6"),
+    ("530C20C225354B858B2578CAB8C08D", "Tracks6"),
+    ("CA5F5989BCDB404DA70A9D1D3D5758", "Vias6"),
+    ("87FBF0C5BC194B909FF42199450A76", "WideStrings6"),
+];
+
 /// Decode a binary Altium `.PcbDoc` container into an [`AltiumBoardDoc`].
 pub fn decode_pcbdoc_binary(data: &[u8]) -> Result<AltiumBoardDoc, AltiumError> {
-    let cfb = CfbFile::parse(data)?;
+    let mut cfb = CfbFile::parse(data)?;
+    if !cfb.stream_exists("Board6/Data") && cfb.stream_exists(&format!("{CIRCUIT_STUDIO_BOARD6}/Data")) {
+        for (guid, name) in CIRCUIT_STUDIO_STORAGES {
+            cfb.rename_storage(guid, name);
+        }
+    }
     let mut doc = AltiumBoardDoc::new(AltiumFileFormat::Binary);
     let wide_strings = read_wide_strings(&cfb)?;
 
@@ -726,8 +791,9 @@ pub fn decode_pcbdoc_binary(data: &[u8]) -> Result<AltiumBoardDoc, AltiumError> 
         "Design Rule Checker Options6",
         "Pin Swap Options6",
     ] {
+        // Option streams hold one settings record; some files' headers count 0 for it.
         let mut recs =
-            decode_property_stream(&cfb, opt_storage, PropertyRecordKind::Options, false)?;
+            decode_property_records(&cfb, opt_storage, PropertyRecordKind::Options, false)?;
         doc.options.append(&mut recs);
     }
 
@@ -855,6 +921,39 @@ mod tests {
             get_prop(&region.properties, "RAW_BINARY_RECORD"),
             Some(encode_hex(&raw).as_str())
         );
+    }
+
+    #[test]
+    fn decode_region_reads_hole_contours() {
+        let props = b"|NAME=Pour|LAYER=TOP|SUBPOLYINDEX=0|";
+        let pt = |buf: &mut Vec<u8>, x: f64, y: f64| {
+            buf.extend_from_slice(&x.to_le_bytes());
+            buf.extend_from_slice(&y.to_le_bytes());
+        };
+        let mut raw = vec![0u8; 18];
+        raw[14..16].copy_from_slice(&2u16.to_le_bytes()); // two holes
+        raw.extend_from_slice(&(props.len() as u32).to_le_bytes());
+        raw.extend_from_slice(props);
+        raw.extend_from_slice(&4u32.to_le_bytes());
+        for (x, y) in [(0.0, 0.0), (1000.0, 0.0), (1000.0, 1000.0), (0.0, 1000.0)] {
+            pt(&mut raw, x, y);
+        }
+        for (x0, n) in [(100.0, 3u32), (500.0, 4)] {
+            raw.extend_from_slice(&n.to_le_bytes());
+            for i in 0..n {
+                pt(&mut raw, x0 + f64::from(i) * 10.0, 200.0 + f64::from(i % 2) * 10.0);
+            }
+        }
+        let region = decode_region(&raw, "Regions6", false).expect("decode region");
+        assert_eq!(region.outline.len(), 4);
+        let sizes: Vec<usize> = region.holes.iter().map(Vec::len).collect();
+        assert_eq!(sizes, [3, 4]);
+        assert_eq!(region.holes[1][0].x_nm, altium_f64_to_nm(500.0));
+
+        // A record cut short keeps the complete holes before the cut.
+        let cut = &raw[..raw.len() - 8];
+        let region = decode_region(cut, "Regions6", false).expect("decode truncated region");
+        assert_eq!(region.holes.len(), 1);
     }
 
     #[test]

@@ -2601,3 +2601,189 @@ fn altium_export_no_duplicate_board_wide_rules() {
     board.custom_rules = ticad_rules::write_rules(&rs);
     assert_eq!(rules(&board, "Clearance"), ["Clearance"]);
 }
+
+/// The pour fragments of each Polygon, as (polygon index, hole count) in file order.
+fn pour_fragments(doc: &ticad_interop::import::altium::AltiumBoardDoc) -> Vec<(i32, usize)> {
+    doc.regions
+        .iter()
+        .filter_map(|r| r.common.polygon_index.filter(|&p| p >= 0).map(|p| (i32::from(p), r.holes.len())))
+        .collect()
+}
+
+/// A Polygon comes in with the pour Altium saved and goes back out as the same fragments, so
+/// Altium needs no repour and counts the same regions. A changed fill is ticad's own again.
+#[test]
+fn altium_pour_fill_round_trips_unchanged() {
+    use ticad_interop::import::altium::ALTIUM_POUR_FILL_PREFIX;
+    let name = "edp_adapter";
+    let ascii = altium_corpus_dir().join(name).join(format!("{name}.altium-ascii.PcbDoc"));
+    let binary = altium_corpus_dir().join(name).join(format!("{name}.PcbDoc"));
+    let original = read_pcbdoc_bytes(&std::fs::read(&ascii).unwrap()).unwrap();
+    let want = pour_fragments(&original);
+    assert_eq!(want.len(), 12, "edp_adapter has 12 pour fragments");
+    assert!(want.iter().any(|&(_, h)| h > 0), "some fragments have holes");
+    // The binary file stores the same fragments, holes included.
+    let bin_doc = read_pcbdoc_bytes(&std::fs::read(&binary).unwrap()).unwrap();
+    let bin_holes: usize = pour_fragments(&bin_doc).iter().map(|f| f.1).sum();
+    assert_eq!(bin_holes, want.iter().map(|f| f.1).sum::<usize>(), "binary pour holes");
+
+    for src in [&ascii, &binary] {
+        let copy = TempFile::new(&format!("pour_fill_{}", src.file_name().unwrap().to_string_lossy()));
+        std::fs::copy(src, copy.path()).unwrap();
+        let (mut board, _) = AltiumImporter.import(copy.path(), &ImportOptions::default()).unwrap();
+        let gnd = board.net_index["GND"];
+        let pours: Vec<usize> = (0..board.zones.len())
+            .filter(|&i| board.vars.user.contains_key(&format!("{ALTIUM_POUR_FILL_PREFIX}{}", board.zones[i].uuid)))
+            .collect();
+        assert_eq!(pours.len(), 2, "{src:?}: the two GND polygons keep Altium's pour");
+        for &i in &pours {
+            let z = &board.zones[i];
+            assert!(z.net == gnd && z.filled && !z.fills.is_empty(), "{}", z.name);
+        }
+        let (bytes, report) = write_pcbdoc_ascii(&board, &ExportOptions::default()).unwrap();
+        let doc = read_pcbdoc_bytes(&bytes).unwrap();
+        let mut got: Vec<usize> = pour_fragments(&doc).iter().map(|f| f.1).collect();
+        let mut exp: Vec<usize> = want.iter().map(|f| f.1).collect();
+        got.sort();
+        exp.sort();
+        assert_eq!(got, exp, "{src:?}: same fragments and holes as Altium's pour");
+        assert!(
+            report.losses.iter().all(|l| !l.reason.contains("keep-outs")),
+            "Altium's own pour is not cut back: {:?}",
+            report.losses
+        );
+
+        // Once the fill changes it is ticad's: the marker no longer matches.
+        let z = &mut board.zones[pours[0]];
+        let mut fills = (*z.fills).clone();
+        fills.truncate(1);
+        z.fills = Arc::new(fills);
+        let (bytes, _) = write_pcbdoc_ascii(&board, &ExportOptions::default()).unwrap();
+        let n = pour_fragments(&read_pcbdoc_bytes(&bytes).unwrap()).len();
+        assert!(n < want.len(), "{n}");
+    }
+}
+
+/// Board outline arcs (Board record `KINDn=1` vertices) come back as arcs, not chords, and go
+/// out again as arcs.
+#[test]
+fn altium_outline_arcs_round_trip() {
+    let mm = 1_000_000i64;
+    let mut b = Board::new();
+    b.layers.push(layer_def(LayerId::EDGE_CUTS, "user"));
+    // A 20 x 10 mm slot: two straight sides and two half-circle ends.
+    let edges = [
+        Shape::Segment { a: Point::new(0, 0), b: Point::new(20 * mm, 0) },
+        Shape::Arc {
+            start: Point::new(20 * mm, 0),
+            mid: Point::new(25 * mm, 5 * mm),
+            end: Point::new(20 * mm, 10 * mm),
+        },
+        Shape::Segment { a: Point::new(20 * mm, 10 * mm), b: Point::new(0, 10 * mm) },
+        Shape::Arc {
+            start: Point::new(0, 10 * mm),
+            mid: Point::new(-5 * mm, 5 * mm),
+            end: Point::new(0, 0),
+        },
+    ];
+    for (i, s) in edges.iter().enumerate() {
+        b.graphics.push(Graphic {
+            geom: GraphicGeom::Simple(*s),
+            layer: LayerId::EDGE_CUTS,
+            width: 100_000,
+            filled: false,
+            net: NetId(0),
+            uuid: format!("edge-{i}"),
+        });
+    }
+    let (bytes, _) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+    let file = TempFile::new("outline_arcs.PcbDoc");
+    std::fs::write(file.path(), &bytes).unwrap();
+    let (back, report) = AltiumImporter.import(file.path(), &ImportOptions::default()).unwrap();
+    let outline: Vec<&Shape> = back
+        .graphics
+        .iter()
+        .filter(|g| g.layer == LayerId::EDGE_CUTS)
+        .filter_map(|g| match &g.geom {
+            GraphicGeom::Simple(s) => Some(s),
+            _ => None,
+        })
+        .collect();
+    let arcs: Vec<&&Shape> = outline.iter().filter(|s| matches!(s, Shape::Arc { .. })).collect();
+    assert_eq!((outline.len(), arcs.len()), (4, 2), "two sides and two arcs: {outline:?}");
+    for a in arcs {
+        let Shape::Arc { start, mid, end } = a else { unreachable!() };
+        // Each end is a 5 mm radius half circle; its mid point is 5 mm from both ends' centre.
+        let cx = (start.x + end.x) / 2;
+        let cy = (start.y + end.y) / 2;
+        let r = (((mid.x - cx) as f64).powi(2) + ((mid.y - cy) as f64).powi(2)).sqrt();
+        assert!((r - 5e6).abs() < 1_000.0, "arc radius {r} nm");
+        assert!(((start.x - cx).abs() as f64) < 1_000.0, "half circle, start above the centre");
+    }
+    assert!(
+        report.losses.entries().iter().all(|l| !l.reason.contains("arc")),
+        "no outline arcs approximated: {:?}",
+        report.losses.entries()
+    );
+    // And out again: the same KIND pattern.
+    let (again, _) = write_pcbdoc_ascii(&back, &ExportOptions::default()).unwrap();
+    let kinds = |bytes: &[u8]| {
+        let props = first_board_line_props(bytes);
+        let mut k: Vec<String> = (0..)
+            .map_while(|i| props.iter().find(|(key, _)| *key == format!("KIND{i}")).map(|(_, v)| v.clone()))
+            .collect();
+        k.sort();
+        k
+    };
+    assert_eq!(kinds(&again), kinds(&bytes));
+}
+
+/// A pad that Altium puts on TOPPASTE only (a paste aperture, no copper) stays there.
+#[test]
+fn altium_export_paste_only_pad_keeps_its_layer() {
+    let mut b = Board::new();
+    let mut fp = make_test_fp("lib:paste", "U1", "x", "fp-paste");
+    for (n, layer) in [("1", LayerId::F_PASTE), ("2", LayerId::B_PASTE), ("3", LayerId::F_MASK)] {
+        let mut layers = LayerSet::EMPTY;
+        layers.insert(layer);
+        fp.pads.push(Pad {
+            number: n.into(),
+            kind: PadKind::Smd,
+            shape: PadShape::Rect,
+            pos: Point::new(1_000_000 * n.parse::<i64>().unwrap(), 0),
+            angle: 0.0,
+            size: (500_000, 500_000),
+            drill: None,
+            layers,
+            net: NetId(0),
+            clearance: None,
+            mask_margin: None,
+            mask_paste: Default::default(),
+            unused: Default::default(),
+            padstack: Default::default(),
+            zone_connect: None,
+            thermal_gap: None,
+            thermal_bridge_width: None,
+            thermal_bridge_angle: None,
+            pin_function: None,
+            pin_type: None,
+            pad_to_die: None,
+            fab_property: Default::default(),
+            uuid: format!("paste-pad-{n}"),
+        });
+    }
+    b.footprints.push(fp);
+    let (bytes, _) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+    let doc = read_pcbdoc_bytes(&bytes).unwrap();
+    let mut layers: Vec<(String, String)> =
+        doc.pads.iter().map(|p| (p.name.clone(), p.common.layer.to_ascii_uppercase())).collect();
+    layers.sort();
+    assert_eq!(
+        layers,
+        [
+            ("1".to_owned(), "TOPPASTE".to_owned()),
+            ("2".to_owned(), "BOTTOMPASTE".to_owned()),
+            ("3".to_owned(), "TOPSOLDER".to_owned())
+        ]
+    );
+}

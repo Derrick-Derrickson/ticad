@@ -1676,7 +1676,9 @@ fn pad_layer_name(board: &Board, fp: &Footprint, pad: &Pad, report: &mut ExportR
         .into_iter()
         .find(|&l| pad.layers.contains(l))
         .or_else(|| pad.layers.iter().find(|l| l.is_copper()))
-        .or_else(|| pad.layers.iter().find(|l| !mask_or_paste.contains(l)));
+        .or_else(|| pad.layers.iter().find(|l| !mask_or_paste.contains(l)))
+        // A pad with only paste or mask layers (an Altium TOPPASTE pad, say) stays on that layer.
+        .or_else(|| mask_or_paste.into_iter().find(|&l| pad.layers.contains(l)));
     match layer {
         Some(l) => board_layer_to_altium_name(board, l).unwrap_or_else(|| {
             report.approx_object(

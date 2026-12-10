@@ -442,6 +442,9 @@ pub struct AltiumRegion {
     /// Per vertex, the arc of the edge that starts there (`KINDn=1`), if any. Empty when
     /// the source does not store arcs.
     pub arcs: Vec<Option<RegionArc>>,
+    /// Hole contours (straight edges). Altium stores them for polygon pour fragments and for
+    /// regions with cut-outs.
+    pub holes: Vec<Vec<RegionVertex>>,
     pub properties: PropertyList,
 }
 

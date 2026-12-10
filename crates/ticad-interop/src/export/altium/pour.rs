@@ -5,7 +5,9 @@ use super::records::{
 };
 use crate::export::ExportReport;
 use crate::import::altium::keepout::{keepout_prim_for_zone, KeepoutPrim, RESTRICT_ALL};
-use crate::import::altium::{ALTIUM_FILL_ZONE_MARK, ALTIUM_REGION_ZONE_PREFIX};
+use crate::import::altium::{
+    pour_fill_fingerprint, ALTIUM_FILL_ZONE_MARK, ALTIUM_POUR_FILL_PREFIX, ALTIUM_REGION_ZONE_PREFIX,
+};
 use std::collections::HashMap;
 use ticad_geom::ItemRef;
 use ticad_rules::Subject;
@@ -79,6 +81,16 @@ pub(super) fn is_fill_zone(board: &Board, zone: &Zone) -> bool {
             .get(&format!("{ALTIUM_REGION_ZONE_PREFIX}{}", zone.uuid))
             .is_some_and(|v| v == ALTIUM_FILL_ZONE_MARK)
         && super::writer::fill_geometry(&zone.outline[0]).is_some()
+}
+
+/// The zone's fill is still the pour Altium saved when the board was imported.
+pub(super) fn is_altium_pour(board: &Board, zone: &Zone) -> bool {
+    !zone.fills.is_empty()
+        && board
+            .vars
+            .user
+            .get(&format!("{ALTIUM_POUR_FILL_PREFIX}{}", zone.uuid))
+            .is_some_and(|v| *v == pour_fill_fingerprint(&zone.fills))
 }
 
 /// Write a single `|RECORD=Region|...` record.
@@ -598,13 +610,18 @@ pub(super) fn write_zones_and_cutouts(
 
             let mut subpoly_idx = 0usize;
             // The clearance the rules give the pour against a keep-out (no net), as Altium
-            // applies its clearance rules, at least the zone's own and the board's.
-            let cut = keepout_clearance(board, lid, || {
+            // applies its clearance rules, at least the zone's own and the board's. Altium's own
+            // pour, unchanged since import, already keeps it.
+            let cut = if is_altium_pour(board, zone) {
+                ticad_geom::poly::Polys::new()
+            } else {
+                keepout_clearance(board, lid, || {
                 let res = resolver.get_or_insert_with(|| ticad_rules::Resolver::new(board));
                 let pour = Subject { item: ItemRef::ZoneFill { zone: zone_idx as u32, fill: 0 }, net: zone.net, prims: &[] };
                 let other = Subject { item: ItemRef::ZoneFill { zone: zone_idx as u32, fill: 0 }, net: NetId(0), prims: &[] };
                 res.clearance(board, pour, other, Some(lid)).max(zone.clearance).max(board.rules.clearance)
-            });
+                })
+            };
             let mut removed = 0.0;
             for (fill_layer, fill_pts) in zone.fills.iter() {
                 if *fill_layer == lid && fill_pts.len() >= 3 {
