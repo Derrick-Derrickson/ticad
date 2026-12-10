@@ -702,6 +702,9 @@ fn commands_query_make_no_commit() {
         ("cursor.click", Params::new()),
         ("cursor.double_click", Params::new()),
         ("export.altium", Params::new().text("file", &altium_out_str)),
+        ("select.lasso", Params::new().text("points", "100,100 130,100 130,130 100,130")),
+        ("select.line", Params::new().text("points", "100,100 130,130")),
+        ("select.outside", Params::new().text("points", "100,100 130,130")),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();

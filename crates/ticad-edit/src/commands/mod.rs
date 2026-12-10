@@ -225,6 +225,7 @@ pub(crate) fn build_registry_with_macro(
     crate::select_filter::register(&mut reg).expect("select filter command family");
     crate::select_narrow::register(&mut reg).expect("select narrow command family");
     crate::select_all::register(&mut reg).expect("bulk selection command family");
+    crate::tools::select_shapes::register(&mut reg).expect("shape selection command family");
     crate::select_connected::register(&mut reg).expect("select connected command");
     crate::select_net::register(&mut reg).expect("select net command family");
     crate::select_similar::register(&mut reg).expect("select similar command");
