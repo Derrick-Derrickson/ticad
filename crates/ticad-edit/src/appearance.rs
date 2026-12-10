@@ -618,6 +618,12 @@ fn to_render_class(cls: ObjectClass) -> ticad_render::ObjectClass {
 pub struct AppearanceHandle(std::sync::Arc<std::sync::Mutex<Appearance>>);
 
 impl AppearanceHandle {
+    /// Create an independent [`AppearanceHandle`] initialized with a clone of this handle's state.
+    pub fn clone_independent(&self) -> Self {
+        let app = self.0.lock().unwrap().clone();
+        Self(std::sync::Arc::new(std::sync::Mutex::new(app)))
+    }
+
     /// Snapshot the current appearance state.
     pub fn get(&self) -> Appearance {
         self.0.lock().unwrap().clone()

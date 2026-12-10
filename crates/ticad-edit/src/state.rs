@@ -363,6 +363,11 @@ impl EditorState {
         self.shared_selection = Some(handle);
     }
 
+    /// Return the attached shared [`SelectionHandle`], if any.
+    pub fn shared_selection(&self) -> Option<&SelectionHandle> {
+        self.shared_selection.as_ref()
+    }
+
     /// Shared handle for the macro recorder.
     pub fn macro_rec(&self) -> MacroHandle {
         self.macro_rec.clone()

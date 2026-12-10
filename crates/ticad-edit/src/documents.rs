@@ -33,12 +33,13 @@ impl OpenBoardEntry {
     }
 }
 
-/// View arrangement request queued by `window.tabs`, `window.tile`, and `window.detach`.
+/// View arrangement request queued by `window.tabs`, `window.tile`, `window.detach`, and `view.new`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ViewArrangeRequest {
     Tabs,
     Tile { horizontal: bool },
     Detach(Option<String>),
+    NewView(Option<String>),
 }
 
 #[derive(Debug, Default)]
@@ -169,6 +170,28 @@ impl DocumentsHandle {
         guard
             .pending_arranges
             .push(ViewArrangeRequest::Detach(target.map(ToOwned::to_owned)));
+        Ok(true)
+    }
+
+    /// Queue a `view.new` request when a UI document manager is attached.
+    /// `target` is `None` (or empty) for the active board, or `Some(name_or_path)`.
+    pub fn request_new_view(&self, target: Option<&str>) -> Result<bool, String> {
+        let target = target.map(str::trim).filter(|s| !s.is_empty());
+        let mut guard = self.0.lock().unwrap();
+        if !guard.attached {
+            return Ok(false);
+        }
+        if guard.boards.is_empty() {
+            return Err("view.new: no board open".into());
+        }
+        if let Some(t) = target
+            && !guard.boards.iter().any(|b| b.matches(t))
+        {
+            return Err(format!("view.new: unknown board '{t}'"));
+        }
+        guard
+            .pending_arranges
+            .push(ViewArrangeRequest::NewView(target.map(ToOwned::to_owned)));
         Ok(true)
     }
 
