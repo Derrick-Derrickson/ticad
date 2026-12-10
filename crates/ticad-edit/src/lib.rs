@@ -74,7 +74,7 @@ pub mod view_zoom;
 pub mod vis_presets;
 pub mod workspace;
 
-pub use documents::{DocumentsHandle, OpenBoardEntry};
+pub use documents::{DocumentsHandle, OpenBoardEntry, ViewArrangeRequest};
 pub use console_echo::{ConsoleEchoEntry, ConsoleEchoHandle, ConsoleEchoRecord};
 pub use language::{parse_language, LanguageHandle, SUPPORTED_LANGUAGES};
 pub use macro_rec::MacroHandle;

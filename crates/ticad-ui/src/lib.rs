@@ -30,6 +30,7 @@ pub mod status;
 pub mod status_unrouted;
 pub mod tokens;
 pub mod tool_options;
+pub mod view_arrange;
 pub mod widgets;
 pub mod workspace;
 pub mod workspace_store;

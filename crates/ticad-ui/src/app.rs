@@ -1472,6 +1472,7 @@ pub struct Shell {
     pub state: ShellState,
     pub documents: crate::documents::Documents,
     documents_handle: Option<ticad_edit::DocumentsHandle>,
+    pub view_arranger: crate::view_arrange::ViewArranger,
     pub workspace: Workspace,
     pub workspace_store: crate::workspace_store::WorkspaceStore,
     last_observed_layout: Option<crate::workspace_store::StoredLayout>,
@@ -1549,6 +1550,7 @@ impl Shell {
             state,
             documents,
             documents_handle,
+            view_arranger: crate::view_arrange::ViewArranger::new(),
             workspace,
             workspace_store,
             last_observed_layout: None,
@@ -1746,6 +1748,13 @@ impl Shell {
         self.documents.swap_active_with(idx, &mut self.state);
         self.reattach_active_handles();
         self.sync_document_handles();
+    }
+
+    /// Focus and activate an open document by its [`DocumentId`].
+    pub fn focus_document(&mut self, id: crate::documents::DocumentId) {
+        if let Some(idx) = self.documents.index_of_id(id) {
+            self.switch_document_index(idx);
+        }
     }
 
     /// Request closing a document by ID. Prompts if unsaved unless `force` is true (UIG-004).
@@ -1958,7 +1967,37 @@ impl Shell {
                     changed = true;
                 }
             }
+            for req in dh.take_arrange_requests() {
+                match req {
+                    ticad_edit::ViewArrangeRequest::Tabs => {
+                        self.view_arranger.set_tabs();
+                        changed = true;
+                    }
+                    ticad_edit::ViewArrangeRequest::Tile { horizontal } => {
+                        self.view_arranger.set_tile(horizontal);
+                        changed = true;
+                    }
+                    ticad_edit::ViewArrangeRequest::Detach(target) => {
+                        let idx = match target {
+                            None => self.documents.active_index(),
+                            Some(q) => self.documents.find_by_query(&q),
+                        };
+                        if let Some(i) = idx
+                            && let Some(id) = self.documents.slots().get(i).map(|s| s.id)
+                        {
+                            let title = format!(
+                                "{} — {}",
+                                self.documents.display_label(i),
+                                crate::tr!("app-title", context: "Main window title")
+                            );
+                            self.view_arranger.detach(id, title, None);
+                            changed = true;
+                        }
+                    }
+                }
+            }
         }
+        self.view_arranger.sync_documents(&self.documents);
         changed
     }
 
@@ -2086,7 +2125,8 @@ impl Shell {
         &mut self,
         root: &mut egui::Ui,
         canvas_tex: Option<(egui::TextureId, (u32, u32))>,
-    ) -> (Option<(u32, u32)>, Option<CanvasDrawState>, bool) {
+        extra_textures: &HashMap<crate::documents::DocumentId, (egui::TextureId, (u32, u32))>,
+    ) -> DrawUiResult {
         self.poll_workspace_requests();
         if std::mem::take(&mut self.state.pending_eco_became_some) {
             self.workspace
@@ -2361,9 +2401,15 @@ impl Shell {
             let mut pending_action = None;
             let tabbed_panes = tabbed_panes_in(&bottom_tree);
             let dock_targets = visible_dock_targets(&self.workspace);
+            let mut dummy_arranger = crate::view_arrange::ViewArranger::new();
+            let mut dummy_arrange_out = crate::view_arrange::ArrangeFrameOutput::default();
+            let empty_extra_tex = HashMap::new();
             let mut behavior = DockBehavior {
                 state: &mut self.state,
                 documents: &mut self.documents,
+                view_arranger: &mut dummy_arranger,
+                extra_textures: &empty_extra_tex,
+                arrange_out: &mut dummy_arrange_out,
                 panels: self.workspace.panels_mut(),
                 menus: &mut self.menus,
                 canvas_tex: None,
@@ -2441,6 +2487,7 @@ impl Shell {
         let mut placeholder_action = None;
         let tabbed_panes = tabbed_panes_in(&tree);
         let dock_targets = visible_dock_targets(&self.workspace);
+        let mut arrange_out = crate::view_arrange::ArrangeFrameOutput::default();
         let dock_resp = egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(root, |ui| {
@@ -2456,6 +2503,9 @@ impl Shell {
                 let mut behavior = DockBehavior {
                     state: &mut self.state,
                     documents: &mut self.documents,
+                    view_arranger: &mut self.view_arranger,
+                    extra_textures,
+                    arrange_out: &mut arrange_out,
                     panels: self.workspace.panels_mut(),
                     menus: &mut self.menus,
                     canvas_tex,
@@ -2500,10 +2550,39 @@ impl Shell {
 
         self.workspace
             .draw_floating_viewports(root.ctx(), &mut self.state);
+        self.view_arranger.draw_detached_viewports(
+            root.ctx(),
+            &mut self.state,
+            &mut self.documents,
+            canvas_tex,
+            extra_textures,
+            &mut want_canvas,
+            &mut view_for_draw,
+            &mut view_changed,
+            &mut arrange_out,
+        );
+        if let Some(cid) = arrange_out.focus_canvas_id {
+            self.last_canvas_id = Some(cid);
+        }
+        if let Some(doc_id) = arrange_out.focus_doc {
+            self.focus_document(doc_id);
+        }
         self.persist_workspace_if_changed();
 
-        (want_canvas, view_for_draw, view_changed)
+        DrawUiResult {
+            want_canvas,
+            view_for_draw,
+            view_changed,
+            extra_draws: arrange_out.extra_draws,
+        }
     }
+}
+
+struct DrawUiResult {
+    want_canvas: Option<(u32, u32)>,
+    view_for_draw: Option<CanvasDrawState>,
+    view_changed: bool,
+    extra_draws: Vec<crate::view_arrange::ExtraCanvasDraw>,
 }
 
 #[derive(Clone)]
@@ -2627,11 +2706,14 @@ fn draw_panel_actions_menu(
     }
 }
 
-type CanvasDrawState = (View, ticad_render::CompositeParams, u64);
+pub(crate) type CanvasDrawState = (View, ticad_render::CompositeParams, u64);
 
 struct DockBehavior<'a> {
     state: &'a mut ShellState,
     documents: &'a mut crate::documents::Documents,
+    view_arranger: &'a mut crate::view_arrange::ViewArranger,
+    extra_textures: &'a HashMap<crate::documents::DocumentId, (egui::TextureId, (u32, u32))>,
+    arrange_out: &'a mut crate::view_arrange::ArrangeFrameOutput,
     panels: &'a mut HashMap<String, Box<dyn Panel>>,
     menus: &'a mut crate::menus::MenuChrome,
     canvas_tex: Option<(egui::TextureId, (u32, u32))>,
@@ -2693,8 +2775,34 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
     ) -> egui_tiles::UiResponse {
         match pane {
             Pane::Canvas => {
-                if let Some(act) = self.documents.draw_tab_bar(ui, &self.state.ui_tokens) {
+                if self.view_arranger.arrangement() == crate::view_arrange::ViewArrangement::Tabs
+                    && let Some(act) = self.documents.draw_tab_bar_filtered(
+                        ui,
+                        &self.state.ui_tokens,
+                        |id| !self.view_arranger.is_detached(id),
+                    )
+                {
                     *self.tab_bar_action = Some(act);
+                }
+                let mut arranged_canvas_id = None;
+                if self.view_arranger.draw_tiled_or_detached_placeholder(
+                    ui,
+                    self.state,
+                    self.documents,
+                    self.canvas_tex,
+                    self.extra_textures,
+                    self.want_canvas,
+                    self.view_for_draw,
+                    self.view_changed,
+                    self.canvas_rect,
+                    &mut arranged_canvas_id,
+                    self.arrange_out,
+                ) {
+                    if let Some(cid) = arranged_canvas_id {
+                        self.frame_regions.canvas = Some(cid);
+                    }
+                    self.frame_regions.canvas_rect = *self.canvas_rect;
+                    return egui_tiles::UiResponse::None;
                 }
                 if self.documents.is_empty() {
                     let rect = ui.available_rect_before_wrap();
@@ -2967,6 +3075,7 @@ pub(crate) struct Core {
     egui_ctx: egui::Context,
     egui_renderer: egui_wgpu::Renderer,
     canvas: crate::canvas::CanvasRenderer,
+    extra_canvases: HashMap<crate::documents::DocumentId, crate::canvas::CanvasRenderer>,
     pub(crate) canvas_dirty: bool,
     last_frame_texts: Vec<String>,
     last_frame_text_rects: Vec<(String, egui::Rect)>,
@@ -3026,6 +3135,7 @@ impl Core {
             egui_ctx,
             egui_renderer,
             canvas: crate::canvas::CanvasRenderer::new(),
+            extra_canvases: HashMap::new(),
             canvas_dirty: false,
             last_frame_texts: Vec::new(),
             last_frame_text_rects: Vec::new(),
@@ -3073,9 +3183,15 @@ impl Core {
             self.focus.preprocess_input(&self.egui_ctx, &mut raw);
         }
         let canvas_tex = self.canvas.texture();
+        let extra_textures: HashMap<crate::documents::DocumentId, (egui::TextureId, (u32, u32))> =
+            self.extra_canvases
+                .iter()
+                .filter_map(|(&id, c)| c.texture().map(|t| (id, t)))
+                .collect();
         let mut want_canvas: Option<(u32, u32)> = None;
         let mut view_for_draw: Option<(View, ticad_render::CompositeParams, u64)> = None;
         let mut view_changed = false;
+        let mut extra_draws = Vec::new();
 
         let mut host_storage = winit_host.map(|args| WinitViewportHost {
             el: args.el,
@@ -3103,10 +3219,11 @@ impl Core {
             if open_palette {
                 shell.palette.open();
             }
-            let (wc, vd, vc) = shell.draw_ui(root, canvas_tex);
-            want_canvas = wc;
-            view_for_draw = vd;
-            view_changed = vc;
+            let res = shell.draw_ui(root, canvas_tex, &extra_textures);
+            want_canvas = res.want_canvas;
+            view_for_draw = res.view_for_draw;
+            view_changed = res.view_changed;
+            extra_draws = res.extra_draws;
             shell.menus.draw_context_menu(root.ctx(), &mut shell.state);
             shell
                 .palette
@@ -3156,6 +3273,39 @@ impl Core {
             want_canvas,
             view_changed,
         );
+        let open_ids: Vec<crate::documents::DocumentId> =
+            shell.documents.slots().iter().map(|s| s.id).collect();
+        self.extra_canvases.retain(|id, _| open_ids.contains(id));
+        for draw in extra_draws {
+            if let Some(slot) = shell
+                .documents
+                .slots_mut()
+                .iter_mut()
+                .find(|s| s.id == draw.doc_id)
+                && let Some(slot_state) = slot.state.as_mut()
+            {
+                let extra_scene = slot_state.scene_for_draw(&self.gpu);
+                let extra_snap_rev = slot_state.snapshot.as_ref().map(|s| s.rev);
+                let (ev, ec, er) = match draw.view_for_draw.as_ref() {
+                    Some((v, c, rev)) => (Some(v), Some(c), *rev),
+                    None => (None, None, 0),
+                };
+                let renderer = self.extra_canvases.entry(draw.doc_id).or_default();
+                if renderer.render(
+                    &self.gpu,
+                    &mut self.egui_renderer,
+                    extra_scene.as_deref(),
+                    ev,
+                    ec,
+                    er,
+                    extra_snap_rev,
+                    draw.want_canvas,
+                    draw.view_changed,
+                ) {
+                    self.canvas_dirty = true;
+                }
+            }
+        }
 
         self.last_frame_texts.clear();
         self.last_frame_text_rects.clear();
@@ -3367,6 +3517,10 @@ thread_local! {
         const { RefCell::new(BTreeMap::new()) };
     static HEADLESS_VIEWPORT_OUTER_RECTS: RefCell<HashMap<egui::ViewportId, egui::Rect>> =
         RefCell::new(HashMap::new());
+    static HEADLESS_VIEWPORT_EVENTS: RefCell<HashMap<egui::ViewportId, Vec<egui::Event>>> =
+        RefCell::new(HashMap::new());
+    static HEADLESS_VIEWPORT_CLOSE: RefCell<std::collections::HashSet<egui::ViewportId>> =
+        RefCell::new(std::collections::HashSet::new());
 }
 
 struct ViewportHostGuard;
@@ -3414,10 +3568,19 @@ fn render_immediate_viewport(ctx: &egui::Context, mut viewport: egui::ImmediateV
                 info.outer_rect = Some(rect);
             }
         });
+        let close_requested =
+            HEADLESS_VIEWPORT_CLOSE.with(|cell| cell.borrow_mut().remove(&viewport.ids.this));
+        if close_requested {
+            info.events.push(egui::ViewportEvent::Close);
+        }
+        let events = HEADLESS_VIEWPORT_EVENTS
+            .with(|cell| cell.borrow_mut().remove(&viewport.ids.this))
+            .unwrap_or_default();
         let raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
             viewport_id: viewport.ids.this,
             viewports: std::iter::once((viewport.ids.this, info)).collect(),
+            events,
             ..Default::default()
         };
         let mut out = ctx.run_ui(raw, |ui| (viewport.viewport_ui_cb)(ui));
@@ -4187,6 +4350,26 @@ impl HeadlessShell {
         });
     }
 
+    /// Queue egui input events for a headless child viewport on the next frame.
+    pub fn queue_child_viewport_inputs(
+        &mut self,
+        vp_id: egui::ViewportId,
+        events: Vec<egui::Event>,
+    ) {
+        HEADLESS_VIEWPORT_EVENTS.with(|cell| {
+            cell.borrow_mut().entry(vp_id).or_default().extend(events);
+        });
+        self.redraw.mark_input();
+    }
+
+    /// Request closing a headless child viewport on the next frame (`ViewportEvent::Close`).
+    pub fn request_child_viewport_close(&mut self, vp_id: egui::ViewportId) {
+        HEADLESS_VIEWPORT_CLOSE.with(|cell| {
+            cell.borrow_mut().insert(vp_id);
+        });
+        self.redraw.mark_change();
+    }
+
     fn draw_frame(&mut self, events: Vec<egui::Event>, time: Duration) {
         let mut all_events = std::mem::take(&mut self.pending_events);
         all_events.extend(events);
@@ -4246,6 +4429,8 @@ impl Drop for HeadlessShell {
             crate::recovery::clear_open_board(Some(state_dir.as_path()), p);
         }
         HEADLESS_VIEWPORT_OUTER_RECTS.with(|cell| cell.borrow_mut().clear());
+        HEADLESS_VIEWPORT_EVENTS.with(|cell| cell.borrow_mut().clear());
+        HEADLESS_VIEWPORT_CLOSE.with(|cell| cell.borrow_mut().clear());
     }
 }
 

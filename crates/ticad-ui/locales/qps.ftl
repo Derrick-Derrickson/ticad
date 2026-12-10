@@ -803,3 +803,8 @@ route-settings-opt-via = [Ṽīȧ şīẑḗ ···]
 route-settings-opt-arc-radius = [Ȧřƈ řȧƌīŭş ···]
 route-settings-opt-neck-down = [Ƞḗƈķ-ƌǿẇƞ ···]
 route-settings-disabled-reason = [Ƞǿŧ ẏḗŧ řḗɠīşŧḗřḗƌ ƀẏ ŧħḗ īƞŧḗřȧƈŧīṽḗ řǿŭŧḗř. ···············]
+
+## Board view arrangement (T2.137)
+view-all-detached = [Ȧŀŀ ƀǿȧřƌ ṽīḗẇş ȧřḗ īƞ şḗƥȧřȧŧḗ ẇīƞƌǿẇş. ············]
+view-reattach-all = [Řḗŧŭřƞ Ṽīḗẇş ŧǿ Ḿȧīƞ Ẇīƞƌǿẇ ·······]
+view-tile-detach = [Ḓḗŧȧƈħ ŧǿ Ẇīƞƌǿẇ ····]

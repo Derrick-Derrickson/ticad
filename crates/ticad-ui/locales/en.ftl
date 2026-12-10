@@ -801,3 +801,8 @@ route-settings-opt-via = Via size
 route-settings-opt-arc-radius = Arc radius
 route-settings-opt-neck-down = Neck-down
 route-settings-disabled-reason = Not yet registered by the interactive router.
+
+## Board view arrangement (T2.137)
+view-all-detached = All board views are in separate windows.
+view-reattach-all = Return Views to Main Window
+view-tile-detach = Detach to Window
