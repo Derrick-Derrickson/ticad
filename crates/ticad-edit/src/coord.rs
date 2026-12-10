@@ -6,7 +6,7 @@
 
 use crate::origin::CoordDisplay;
 use ticad_model::expr::{eval, eval_angle};
-use ticad_model::numeric::{LengthUnit, UDEG_PER_DEG, Udeg};
+use ticad_model::numeric::{LengthUnit, Udeg, UDEG_PER_DEG};
 use ticad_model::units::{Nm, Point};
 
 const FULL_CIRCLE_UDEG: Udeg = 360 * UDEG_PER_DEG;

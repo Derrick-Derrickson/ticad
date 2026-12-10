@@ -128,7 +128,6 @@ fn area_words(words: &[&str], usage: &str) -> Result<(), String> {
     ZoneSettings::parse(&kv).map(|_| ()).map_err(|m| format!("{m}\n{usage}"))
 }
 
-
 fn begin(word: &str, rest: &[&str]) -> Result<String, String> {
     let (mut layer, mut width, mut net) = (None, None, None);
     let mut i = 0;

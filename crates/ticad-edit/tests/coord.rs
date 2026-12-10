@@ -265,3 +265,59 @@ fn typed_coord_rejects_invalid_inputs() {
         assert!(parse_coord(bad, LengthUnit::Mm).is_err(), "{bad:?} should fail");
     }
 }
+
+struct SnappingStub {
+    confirmed: Option<Point>,
+}
+
+impl Tool for SnappingStub {
+    fn id(&self) -> &str {
+        "snapping.stub"
+    }
+
+    fn on_input(&mut self, input: &Input, _snapshot: &Snapshot) -> ToolStep {
+        match input {
+            Input::PointerDown {
+                button: ticad_edit::tool::MouseButton::Left,
+                ..
+            } => {
+                // Simulate snapping raw pointer input to the 1 mm grid.
+                self.confirmed = Some(Point::mm(10.0, 20.0));
+                ToolStep::cont()
+            }
+            Input::Point(p) => {
+                self.confirmed = Some(*p);
+                ToolStep::cont()
+            }
+            _ => ToolStep::cont(),
+        }
+    }
+
+    fn last_point(&self) -> Option<Point> {
+        self.confirmed
+    }
+}
+
+#[test]
+fn typed_coord_uses_tool_last_point_over_raw_pointer_down() {
+    let snap = empty_snapshot();
+    let mut state = EditorState::with_default_tool(Box::new(SelectStub));
+    let display = CoordDisplay::default();
+
+    state.activate_tool(Box::new(SnappingStub { confirmed: None }), &snap);
+    // Send an off-grid PointerDown; the tool snaps it to (10mm, 20mm).
+    state.on_input(
+        &Input::PointerDown {
+            point: Point::new(10_123_456, 20_654_321),
+            button: ticad_edit::tool::MouseButton::Left,
+            modifiers: Modifiers::NONE,
+        },
+        &snap,
+    );
+    assert_eq!(state.last_point(), Some(Point::mm(10.0, 20.0)));
+
+    let (next, _) = state
+        .submit_typed_coord("+5,0", &display, &snap)
+        .expect("relative from snapped point");
+    assert_eq!(next, Point::mm(15.0, 20.0));
+}

@@ -262,9 +262,12 @@ impl EditorState {
     }
 
     /// Last confirmed point entered into the active tool, used as the reference for relative
-    /// and polar typed coordinates.
+    /// and polar typed coordinates. Prefers the active tool's [`Tool::last_point`] hook and
+    /// falls back to the recorded input history.
     pub fn last_point(&self) -> Option<Point> {
-        self.point_history.last().copied()
+        self.tools
+            .last_point()
+            .or_else(|| self.point_history.last().copied())
     }
 
     /// Parse a typed coordinate (`X,Y`, `+DX,+DY`, or `R<ANGLE`) in the displayed coordinate
