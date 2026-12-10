@@ -642,6 +642,23 @@ fn overlay_label_font_pt(scale: i64) -> f32 {
 }
 
 #[allow(clippy::too_many_arguments)]
+fn add_mesh_quad(
+    mesh: &mut egui::epaint::Mesh,
+    p0: egui::Pos2,
+    p1: egui::Pos2,
+    perp: egui::Vec2,
+    color: egui::Color32,
+) {
+    let base = mesh.vertices.len() as u32;
+    mesh.colored_vertex(p0 - perp, color);
+    mesh.colored_vertex(p1 - perp, color);
+    mesh.colored_vertex(p1 + perp, color);
+    mesh.colored_vertex(p0 + perp, color);
+    mesh.add_triangle(base, base + 1, base + 2);
+    mesh.add_triangle(base, base + 2, base + 3);
+}
+
+#[allow(clippy::too_many_arguments)]
 fn paint_overlay_list(
     painter: &egui::Painter,
     rect: egui::Rect,
@@ -653,8 +670,8 @@ fn paint_overlay_list(
     palette: &OverlayPalette,
 ) {
     let scale_factor = canvas_scale.max(crate::scale::MIN_SCALE_FACTOR);
-    let mut dots_mesh = egui::epaint::Mesh::default();
-    let flush_dots = |painter: &egui::Painter, mesh: &mut egui::epaint::Mesh| {
+    let mut batch_mesh = egui::epaint::Mesh::default();
+    let flush_batch = |painter: &egui::Painter, mesh: &mut egui::epaint::Mesh| {
         if !mesh.is_empty() {
             painter.add(egui::Shape::mesh(std::mem::take(mesh)));
         }
@@ -663,11 +680,12 @@ fn paint_overlay_list(
         if !matches!(
             prim,
             RenderOverlayPrimitive::Line {
-                pattern: ticad_render::overlay::StrokePattern::Dotted { .. },
+                pattern: ticad_render::overlay::StrokePattern::Dotted { .. }
+                    | ticad_render::overlay::StrokePattern::Dashed { .. },
                 ..
             }
         ) {
-            flush_dots(painter, &mut dots_mesh);
+            flush_batch(painter, &mut batch_mesh);
         }
         match prim {
             RenderOverlayPrimitive::Line {
@@ -688,12 +706,35 @@ fn paint_overlay_list(
                     ticad_render::overlay::StrokePattern::Dashed { dash_px, gap_px } => {
                         let dash_pt = (*dash_px / ppp).max(1.0);
                         let gap_pt = (*gap_px / ppp).max(0.5);
-                        painter.add(egui::Shape::dashed_line(
-                            &[pa, pb],
-                            egui::Stroke::new(stroke_w, c),
-                            dash_pt,
-                            gap_pt,
-                        ));
+                        let delta = pb - pa;
+                        let len = delta.length();
+                        let half_w = (stroke_w * 0.5).max(0.5);
+                        if len <= 0.0 {
+                            let dot_size = egui::vec2(half_w * 2.0, half_w * 2.0);
+                            batch_mesh.add_colored_rect(
+                                egui::Rect::from_center_size(pa, dot_size),
+                                c,
+                            );
+                        } else {
+                            let dir = delta / len;
+                            let perp = egui::vec2(-dir.y, dir.x) * half_w;
+                            let period = dash_pt + gap_pt;
+                            let count = ((len / period).ceil() as usize).min(4096);
+                            for i in 0..count {
+                                let start = i as f32 * period;
+                                if start >= len {
+                                    break;
+                                }
+                                let end = (start + dash_pt).min(len);
+                                add_mesh_quad(
+                                    &mut batch_mesh,
+                                    pa + dir * start,
+                                    pa + dir * end,
+                                    perp,
+                                    c,
+                                );
+                            }
+                        }
                     }
                     ticad_render::overlay::StrokePattern::Dotted { step_px } => {
                         let step_pt = (*step_px / ppp).max(1.0);
@@ -702,7 +743,7 @@ fn paint_overlay_list(
                         let r = (stroke_w * 0.5).max(0.75);
                         let dot_size = egui::vec2(r * 2.0, r * 2.0);
                         if len <= 0.0 {
-                            dots_mesh.add_colored_rect(
+                            batch_mesh.add_colored_rect(
                                 egui::Rect::from_center_size(pa, dot_size),
                                 c,
                             );
@@ -711,7 +752,7 @@ fn paint_overlay_list(
                             let count = ((len / step_pt).floor() as usize).min(4096);
                             for i in 0..=count {
                                 let pos = pa + dir * (i as f32 * step_pt);
-                                dots_mesh.add_colored_rect(
+                                batch_mesh.add_colored_rect(
                                     egui::Rect::from_center_size(pos, dot_size),
                                     c,
                                 );
@@ -912,7 +953,7 @@ fn paint_overlay_list(
             }
         }
     }
-    flush_dots(painter, &mut dots_mesh);
+    flush_batch(painter, &mut batch_mesh);
 }
 
 #[cfg(test)]
@@ -1242,13 +1283,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn dotted_grid_paints_bounded_shapes_on_large_view() {
+    fn assert_batched_grid_style_bounded(style: crate::overlays::grid::GridStyle, label: &str) {
         use crate::overlays::OverlayProvider;
-        use crate::overlays::grid::{GridProvider, GridSettings, GridSettingsHandle, GridStyle};
+        use crate::overlays::grid::{GridProvider, GridSettings, GridSettingsHandle};
 
         let settings = GridSettingsHandle::new(GridSettings {
-            style: GridStyle::Dots,
+            style,
             min_spacing_px: 8.0,
             ..GridSettings::default()
         });
@@ -1266,7 +1306,7 @@ mod tests {
         let snap = ticad_core::Snapshot::new(1, std::sync::Arc::new(board));
         let editor = EditorState::new();
         let viewport = ViewportSize::new(2560.0, 1440.0);
-        // 1 mm = 8 px (125_000 nm/px) -> 2560x1440 covers 320x180 mm (160x180+ dots at 8 px spacing).
+        // 1 mm = 8 px (125_000 nm/px) -> 2560x1440 covers 320x180 mm (320x180 markers at 8 px spacing).
         let view_state = ViewState {
             nm_per_px: 125_000.0,
             ..ViewState::default()
@@ -1286,7 +1326,7 @@ mod tests {
         provider.build(&snap, &editor, &view, &mut list);
         assert!(
             !list.primitives.is_empty(),
-            "dotted grid must emit primitives"
+            "{label} grid must emit primitives"
         );
 
         let palette = OverlayPalette::for_theme(OverlayTheme::Dark);
@@ -1330,19 +1370,34 @@ mod tests {
 
         assert_eq!(
             circle_shapes, 0,
-            "dotted grid must not emit one Shape::Circle per dot"
+            "{label} grid must not emit one Shape::Circle per marker"
         );
         assert_eq!(
             mesh_shapes.len(),
             1,
-            "all dotted grid lines must batch into a single Shape::Mesh, got {} total shapes",
+            "all {label} grid lines must batch into a single Shape::Mesh, got {} total shapes",
+            output.shapes.len()
+        );
+        assert!(
+            output.shapes.len() <= 4,
+            "{label} grid must emit a bounded number of shapes, got {}",
             output.shapes.len()
         );
         assert!(
             mesh_shapes[0].vertices.len() >= 10_000,
-            "expected thousands of dot vertices on a 2560x1440 view, got {}",
+            "expected thousands of {label} vertices on a 2560x1440 view, got {}",
             mesh_shapes[0].vertices.len()
         );
         output.textures_delta.clear();
+    }
+
+    #[test]
+    fn dotted_grid_paints_bounded_shapes_on_large_view() {
+        assert_batched_grid_style_bounded(crate::overlays::grid::GridStyle::Dots, "dotted");
+    }
+
+    #[test]
+    fn crosses_grid_paints_bounded_shapes_on_large_view() {
+        assert_batched_grid_style_bounded(crate::overlays::grid::GridStyle::Crosses, "crosses");
     }
 }

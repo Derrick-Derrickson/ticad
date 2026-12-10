@@ -578,22 +578,37 @@ fn emit_polar_grid(
             }
             // Bound total markers strictly by decimating rings/rays before the loops,
             // so rings are never truncated partway through and prior overlays never starve polar.
+            // Count only rays that intersect the visible clip rect so a small off-origin wedge
+            // does not over-decimate rings.
             let ring_count = ((k_max - k_min) / step_r) + 1;
-            let ray_count = total_rays.div_ceil(step_a);
-            let total_pts = ring_count.saturating_mul(ray_count);
+            let visible_ray_count = (0..total_rays)
+                .step_by(step_a)
+                .filter(|&a_idx| {
+                    let theta = (a_idx as f64 * ang_deg).to_radians();
+                    let dir = (theta.cos(), theta.sin());
+                    clip_line_to_rect(origin, dir, clip)
+                        .is_some_and(|(t0, t1)| t1 > t0.max(0.0))
+                })
+                .count();
+            if visible_ray_count == 0 {
+                return;
+            }
+            let total_pts = ring_count.saturating_mul(visible_ray_count);
             let mut extra_r = 1usize;
             let mut extra_a = 1usize;
             if total_pts > MAX_POLAR_MARKERS {
-                extra_r = total_pts.div_ceil(MAX_POLAR_MARKERS).max(1);
-                let eff_r = step_r.saturating_mul(extra_r);
-                let eff_rings = ((k_max - k_min) / eff_r) + 1;
-                if eff_rings.saturating_mul(ray_count) > MAX_POLAR_MARKERS {
-                    extra_a = eff_rings
-                        .saturating_mul(ray_count)
-                        .div_ceil(MAX_POLAR_MARKERS)
-                        .max(1);
-                    while eff_rings.saturating_mul(ray_count.div_ceil(extra_a)) > MAX_POLAR_MARKERS
-                    {
+                let ratio = total_pts as f64 / MAX_POLAR_MARKERS as f64;
+                let sqrt_f = (ratio.sqrt().ceil() as usize).max(1);
+                extra_r = sqrt_f.min(ring_count.max(1));
+                extra_a = sqrt_f.min(visible_ray_count.max(1));
+                while ring_count
+                    .div_ceil(extra_r)
+                    .saturating_mul(visible_ray_count.div_ceil(extra_a))
+                    > MAX_POLAR_MARKERS
+                {
+                    if ring_count.div_ceil(extra_r) >= visible_ray_count.div_ceil(extra_a) {
+                        extra_r += 1;
+                    } else {
                         extra_a += 1;
                     }
                 }
