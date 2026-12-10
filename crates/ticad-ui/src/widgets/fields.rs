@@ -522,7 +522,7 @@ pub fn render_field(
         };
         let resp = ui.add(
             egui::Label::new(
-                RichText::new(text)
+                RichText::new(&text)
                     .font(tokens.text_body.clone())
                     .color(if is_mixed {
                         tokens.fg_inactive
@@ -532,6 +532,7 @@ pub fn render_field(
             )
             .selectable(true),
         );
+        crate::a11y::label_response(&resp, egui::accesskit::Role::Label, &text);
         state.rect = Some(resp.rect);
         return None;
     }
@@ -542,6 +543,7 @@ pub fn render_field(
             let resp = ui.add(
                 egui::Checkbox::without_text(&mut checked).indeterminate(is_mixed),
             );
+            crate::a11y::label_response(&resp, egui::accesskit::Role::CheckBox, &field.title);
             state.rect = Some(resp.rect);
             if resp.changed() {
                 return Some(checked.to_string());
@@ -578,6 +580,16 @@ pub fn render_field(
                         }
                     }
                 });
+            let combo_label = if is_mixed {
+                format!("{}: {MIXED_PLACEHOLDER}", field.title)
+            } else {
+                format!("{}: {}", field.title, state.draft)
+            };
+            crate::a11y::label_response(
+                &combo_resp.response,
+                egui::accesskit::Role::ComboBox,
+                &combo_label,
+            );
             state.rect = Some(combo_resp.response.rect);
             committed
         }
@@ -585,12 +597,13 @@ pub fn render_field(
         FieldKind::Point { .. } | FieldKind::Size { .. } => {
             render_pair_field(ui, kind, value, is_mixed, state, tokens)
         }
-        _ => render_text_field(ui, kind, value, is_mixed, state, tokens),
+        _ => render_text_field(ui, &field.title, kind, value, is_mixed, state, tokens),
     }
 }
 
 fn render_text_field(
     ui: &mut Ui,
+    title: &str,
     kind: &FieldKind,
     value: &FieldValue,
     is_mixed: bool,
@@ -615,6 +628,7 @@ fn render_text_field(
             tokens,
             ui.available_width(),
         );
+        crate::a11y::label_response(&te_resp, egui::accesskit::Role::TextInput, title);
         state.rect = Some(te_resp.rect);
 
         if te_resp.changed() {

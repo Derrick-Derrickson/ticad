@@ -475,3 +475,29 @@ hover-kind-graphic = Graphic
 hover-kind-dimension = Dimension
 hover-kind-barcode = Barcode
 hover-kind-object = Object
+
+
+## Properties panel (T2.111)
+panel-properties-title = Properties
+panel-properties-empty = No board open. Open a board to inspect and edit properties.
+properties-computing = Computing properties...
+properties-no-shared = Selected objects share no properties.
+properties-selection-count = { $count } objects selected
+properties-multi-edit-disabled = Multi-object editing is unavailable (edit.set not registered).
+properties-section-board-settings = Board settings
+properties-section-board-stats = Board statistics
+properties-board-units = Units
+properties-board-active-grid = Active grid
+properties-board-grid-spacing = Grid spacing
+properties-board-size = Board size
+properties-board-layers = Layers
+properties-board-none = None
+properties-stat-footprints = Footprints
+properties-stat-tracks = Tracks
+properties-stat-vias = Vias
+properties-stat-pads = Pads
+properties-stat-zones = Zones
+properties-stat-nets = Nets
+properties-stat-graphics = Graphics
+properties-stat-texts = Text items
+properties-stat-dimensions = Dimensions
