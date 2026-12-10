@@ -179,7 +179,7 @@ impl ShellState {
         live: Live,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> Self {
-        Self::new_with_wake_and_resolver(handle, live, wake, ThemeResolver::system())
+        Self::new_with_wake_and_resolver(handle, live, wake, ThemeResolver::system(), false)
     }
 
     /// Create `ShellState` with an explicit wakeup callback and [`ThemeResolver`].
@@ -188,6 +188,7 @@ impl ShellState {
         live: Live,
         wake: Arc<dyn Fn() + Send + Sync>,
         mut theme_resolver: ThemeResolver,
+        attach_default_prefs: bool,
     ) -> Self {
         let wake_commit = wake.clone();
         handle.set_wake(move || wake_commit());
@@ -259,7 +260,6 @@ impl ShellState {
         let relative_origin_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.relative_origin()));
-        let antialiasing = Self::read_antialiasing(prefs_handle.as_ref());
         if let Some(th) = &theme_handle {
             theme_resolver.set_preference(th.get());
         }
@@ -285,6 +285,14 @@ impl ShellState {
             let _ = ph.register_schema(crate::overlays::grid::register_grid_prefs);
             let _ = ph.register_schema(crate::overlays::hover::register_hover_prefs);
             let _ = ph.register_schema(crate::status_fields::register_status_prefs);
+            let _ = ph.register_schema(crate::session_restore::register_session_prefs);
+            if let Some(dir) = &recovery_state_dir {
+                let _ = ph.attach(dir.join("prefs.toml"));
+            } else if attach_default_prefs
+                && let Some(prefs_path) = ticad_edit::prefs::Prefs::default_path()
+            {
+                let _ = ph.attach(prefs_path);
+            }
             scale.sync_from_prefs(ph);
             label_settings.sync_from_prefs(ph);
             cursor_settings.sync_from_prefs(ph);
@@ -292,6 +300,7 @@ impl ShellState {
             grid_settings.sync_from_prefs(ph);
             hover_settings.sync_from_prefs(ph);
         }
+        let antialiasing = Self::read_antialiasing(prefs_handle.as_ref());
         let ui_tokens =
             Tokens::for_theme(theme_resolver.resolve()).with_font_scale(scale.effective_font_scale());
         let mut editor = if let Some(tool) = handle.dispatcher().and_then(|d| {
@@ -762,6 +771,11 @@ impl ShellState {
     /// Shared view handle for synchronous view commands and history.
     pub fn view_handle(&self) -> Option<&ViewHandle> {
         self.view_handle.as_ref()
+    }
+
+    /// Shared appearance handle for layer visibility, opacity, and active layer state.
+    pub fn appearance_handle(&self) -> Option<&ticad_edit::appearance::AppearanceHandle> {
+        self.appearance_handle.as_ref()
     }
 
     /// Shared keymap handle for shortcut resolution and binding management.
@@ -1458,6 +1472,7 @@ impl ShellState {
             live,
             self.wake.clone(),
             self.theme_resolver.clone(),
+            false,
         );
         s.track_active_board = self.track_active_board;
         s.watch_on_open = self.watch_on_open;
@@ -1544,6 +1559,7 @@ pub struct Shell {
     pub view_arranger: crate::view_arrange::ViewArranger,
     pub workspace: Workspace,
     pub workspace_store: crate::workspace_store::WorkspaceStore,
+    pub session_store: crate::session_restore::SessionStore,
     last_observed_layout: Option<crate::workspace_store::StoredLayout>,
     menubar_slot: Option<RegionSlot>,
     toolbar_slot: Option<RegionSlot>,
@@ -1620,6 +1636,8 @@ impl Shell {
         latency.set_overlay_visible(overlay_visible);
         let workspace_store =
             crate::workspace_store::WorkspaceStore::load(state.recovery_state_dir.as_deref());
+        let session_store =
+            crate::session_restore::SessionStore::load(state.recovery_state_dir.as_deref());
         let mut shell = Self {
             state,
             documents,
@@ -1627,6 +1645,7 @@ impl Shell {
             view_arranger: crate::view_arrange::ViewArranger::new(),
             workspace,
             workspace_store,
+            session_store,
             last_observed_layout: None,
             menubar_slot: None,
             toolbar_slot: None,
@@ -1667,6 +1686,25 @@ impl Shell {
     /// Initialize the workspace store from `dir` (used by `App` when no test `state_dir` is set).
     pub fn init_workspace_store(&mut self, dir: Option<&std::path::Path>) {
         self.workspace_store = crate::workspace_store::WorkspaceStore::load(dir);
+    }
+
+    /// Initialize the session store from `dir` (used by `App` when no test `state_dir` is set).
+    pub fn init_session_store(&mut self, dir: Option<&std::path::Path>) {
+        self.session_store = crate::session_restore::SessionStore::load(dir);
+    }
+
+    /// Capture current open boards, views, appearance, and named views and queue a throttled save.
+    pub fn sync_session_store(&mut self) {
+        let data = crate::session_restore::capture_session_data(self);
+        self.session_store.set_data(data);
+        self.session_store.save_if_due();
+    }
+
+    /// Flush the current session state to disk immediately (e.g. on exit).
+    pub fn save_session_now(&mut self) {
+        let data = crate::session_restore::capture_session_data(self);
+        self.session_store.set_data(data);
+        self.session_store.save_if_dirty();
     }
 
     /// Restore the saved panel layout (or active preset) from `workspace_store`.
@@ -2102,6 +2140,7 @@ impl Shell {
             }
         }
         self.view_arranger.sync_documents(&self.documents);
+        self.sync_session_store();
         changed
     }
 
@@ -3764,7 +3803,13 @@ impl App {
         let handle = EngineHandle::spawn(engine);
         let report_path = live.latency_report.clone();
         let overlay_visible = live.latency_overlay;
-        let mut state = ShellState::new_with_wake(handle, live, wake);
+        let mut state = ShellState::new_with_wake_and_resolver(
+            handle,
+            live,
+            wake,
+            ThemeResolver::system(),
+            true,
+        );
         state.enable_active_board_tracking();
         state.watch_on_open = watch_on_open;
         state.pending_open = effective_board
@@ -3781,6 +3826,15 @@ impl App {
                 crate::workspace_store::WorkspaceStore::default_config_dir().as_deref(),
             );
         }
+        if app.shell.session_store.path().is_none() {
+            app.shell.init_session_store(
+                crate::workspace_store::WorkspaceStore::default_config_dir().as_deref(),
+            );
+        }
+        let had_initial_board = app.shell.state.board_path.is_some()
+            || app.shell.state.snapshot.is_some()
+            || app.shell.state.pending_open.is_some();
+        crate::session_restore::restore_session(&mut app.shell, had_initial_board);
         app.shell.register_default_panels();
         app.shell.restore_workspace_layout();
         app
@@ -3842,6 +3896,7 @@ impl App {
 
 impl ApplicationHandler for App {
     fn exiting(&mut self, _el: &ActiveEventLoop) {
+        self.shell.save_session_now();
         let _ = self.shell.state.handle.close_clean();
         for slot in self.shell.documents.slots_mut() {
             if let Some(s) = &mut slot.state {
@@ -4033,6 +4088,7 @@ impl ApplicationHandler for App {
         }
         match event {
             WindowEvent::CloseRequested => {
+                self.shell.save_session_now();
                 self.shell.workspace_store.save_if_dirty();
                 el.exit();
             }
@@ -4085,6 +4141,7 @@ impl ApplicationHandler for App {
             self.geometry_save_at = None;
             self.shell.workspace_store.save_if_dirty();
         }
+        self.shell.session_store.save_if_due();
         if self.shell.state.poll_changes() {
             self.redraw.mark_change();
         }
@@ -4098,6 +4155,7 @@ impl ApplicationHandler for App {
             self.shell.state.next_watch_poll(),
             self.redraw.next_repaint(),
             self.geometry_save_at,
+            self.shell.session_store.next_save_at(),
         ]
         .into_iter()
         .flatten()
@@ -4259,6 +4317,7 @@ impl HeadlessShell {
             live,
             Arc::new(move || wake_flag.store(true, Ordering::Release)),
             ThemeResolver::fixed(PortalColorScheme::PreferDark),
+            false,
         );
         let explicit_software = prefer_adapter
             .map(|s| s.trim().eq_ignore_ascii_case("software"))
@@ -4276,7 +4335,11 @@ impl HeadlessShell {
         if state.recovery_state_dir.is_some() {
             state.enable_active_board_tracking();
         }
-        let shell = Shell::with_state_and_latency(state, report_path, overlay_visible);
+        let mut shell = Shell::with_state_and_latency(state, report_path, overlay_visible);
+        let had_initial_board = shell.state.board_path.is_some()
+            || shell.state.snapshot.is_some()
+            || shell.state.pending_open.is_some();
+        crate::session_restore::restore_session(&mut shell, had_initial_board);
         Ok(Self {
             core,
             shell,
@@ -4575,6 +4638,7 @@ impl HeadlessShell {
 
 impl Drop for HeadlessShell {
     fn drop(&mut self) {
+        self.shell.save_session_now();
         let _ = self.shell.state.handle.close_clean();
         if let (Some(state_dir), Some(p)) = (
             &self.shell.state.recovery_state_dir,

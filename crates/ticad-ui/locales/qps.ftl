@@ -883,3 +883,5 @@ shortcuts-warn-conflict = [Ƈǿƞƒŀīƈŧş ẇīŧħ "{ $title }" ({ $id }). 
 shortcuts-warn-prefix = [Ƥřḗƒīẋ ƈǿƞƒŀīƈŧ ẇīŧħ "{ $title }" ({ $id }) ǿƞ { $seq }. ··················]
 shortcuts-displaced-kde = [Ɗīşƥŀȧƈḗş ĶƊḖ: { $action } ({ $key }) ·········]
 shortcuts-preset-label = [Ƥřḗşḗŧ: { $name } ····]
+## Session restore (T2.146)
+session-missing-file = [Ƈǿŭŀƌ ƞǿŧ řḗǿƥḗƞ { $path }: ƒīŀḗ ƞǿŧ ƒǿŭƞƌ. ·············]

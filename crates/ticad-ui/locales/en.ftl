@@ -881,3 +881,5 @@ shortcuts-warn-conflict = Conflicts with "{ $title }" ({ $id }).
 shortcuts-warn-prefix = Prefix conflict with "{ $title }" ({ $id }) on { $seq }.
 shortcuts-displaced-kde = Displaces KDE: { $action } ({ $key })
 shortcuts-preset-label = Preset: { $name }
+## Session restore (T2.146)
+session-missing-file = Could not reopen { $path }: file not found.

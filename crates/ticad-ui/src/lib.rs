@@ -27,6 +27,7 @@ pub mod present;
 pub mod progress;
 pub mod recovery;
 pub mod scale;
+pub mod session_restore;
 pub mod status;
 pub mod status_fields;
 pub mod status_unrouted;
