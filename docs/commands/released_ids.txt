@@ -370,3 +370,12 @@ file.history_list
 file.history_restore
 pads.unused_layers
 layer.show
+guide.add
+guide.rename
+guide.move
+guide.delete
+guide.list
+snap_point.add
+snap_point.rename
+snap_point.move
+snap_point.delete

@@ -16,6 +16,15 @@ fn parse_xy(s: &str) -> Option<(f64, f64)> {
     Some((x, y))
 }
 
+fn parse_xy_for(e: &Engine, s: &str, label: &str) -> Result<(f64, f64), String> {
+    if let Ok(board) = e.board()
+        && let Some(pt) = crate::guides::resolve_ref_point(board, s)?
+    {
+        return Ok((ticad_model::to_mm(pt.x), ticad_model::to_mm(pt.y)));
+    }
+    parse_xy(s).ok_or_else(|| format!("{label}: expected 'x,y' in mm or 'ref:NAME'"))
+}
+
 fn layer_param() -> ParamSpec {
     ParamSpec::required("layer", ParamType::Text)
         .doc("Layer name (e.g. Edge.Cuts, F.SilkS, Dwgs.User).")
@@ -50,11 +59,13 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         s,
         Box::new(|e: &mut Engine, p| {
             let layer = p.str("layer").unwrap_or_default().trim();
-            let Some(start) = parse_xy(p.str("start").unwrap_or_default().trim()) else {
-                return Reply::error("start: expected 'x,y' in mm");
+            let start = match parse_xy_for(e, p.str("start").unwrap_or_default().trim(), "start") {
+                Ok(v) => v,
+                Err(msg) => return Reply::error(msg),
             };
-            let Some(end) = parse_xy(p.str("end").unwrap_or_default().trim()) else {
-                return Reply::error("end: expected 'x,y' in mm");
+            let end = match parse_xy_for(e, p.str("end").unwrap_or_default().trim(), "end") {
+                Ok(v) => v,
+                Err(msg) => return Reply::error(msg),
             };
             reply(e.draw_line(layer, start, end, p.length("width")))
         }),
@@ -79,14 +90,17 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         s,
         Box::new(|e: &mut Engine, p| {
             let layer = p.str("layer").unwrap_or_default().trim();
-            let Some(start) = parse_xy(p.str("start").unwrap_or_default().trim()) else {
-                return Reply::error("start: expected 'x,y' in mm");
+            let start = match parse_xy_for(e, p.str("start").unwrap_or_default().trim(), "start") {
+                Ok(v) => v,
+                Err(msg) => return Reply::error(msg),
             };
-            let Some(mid) = parse_xy(p.str("mid").unwrap_or_default().trim()) else {
-                return Reply::error("mid: expected 'x,y' in mm");
+            let mid = match parse_xy_for(e, p.str("mid").unwrap_or_default().trim(), "mid") {
+                Ok(v) => v,
+                Err(msg) => return Reply::error(msg),
             };
-            let Some(end) = parse_xy(p.str("end").unwrap_or_default().trim()) else {
-                return Reply::error("end: expected 'x,y' in mm");
+            let end = match parse_xy_for(e, p.str("end").unwrap_or_default().trim(), "end") {
+                Ok(v) => v,
+                Err(msg) => return Reply::error(msg),
             };
             reply(e.draw_arc(layer, start, mid, end, p.length("width")))
         }),
@@ -112,8 +126,9 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         s,
         Box::new(|e: &mut Engine, p| {
             let layer = p.str("layer").unwrap_or_default().trim();
-            let Some(center) = parse_xy(p.str("center").unwrap_or_default().trim()) else {
-                return Reply::error("center: expected 'x,y' in mm");
+            let center = match parse_xy_for(e, p.str("center").unwrap_or_default().trim(), "center") {
+                Ok(v) => v,
+                Err(msg) => return Reply::error(msg),
             };
             let Some(radius_nm) = p.length("radius") else {
                 return Reply::error("radius: expected a positive length in mm");
@@ -140,11 +155,13 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         s,
         Box::new(|e: &mut Engine, p| {
             let layer = p.str("layer").unwrap_or_default().trim();
-            let Some(start) = parse_xy(p.str("start").unwrap_or_default().trim()) else {
-                return Reply::error("start: expected 'x,y' in mm");
+            let start = match parse_xy_for(e, p.str("start").unwrap_or_default().trim(), "start") {
+                Ok(v) => v,
+                Err(msg) => return Reply::error(msg),
             };
-            let Some(end) = parse_xy(p.str("end").unwrap_or_default().trim()) else {
-                return Reply::error("end: expected 'x,y' in mm");
+            let end = match parse_xy_for(e, p.str("end").unwrap_or_default().trim(), "end") {
+                Ok(v) => v,
+                Err(msg) => return Reply::error(msg),
             };
             reply(e.draw_rect(layer, start, end, p.length("width")))
         }),
@@ -169,10 +186,13 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         Box::new(|e: &mut Engine, p| {
             let layer = p.str("layer").unwrap_or_default().trim();
             let points_str = p.str("points").unwrap_or_default().trim();
-            let Some(points): Option<Vec<(f64, f64)>> =
-                points_str.split_whitespace().map(parse_xy).collect()
-            else {
-                return Reply::error("points: expected 'x,y x,y ...' in mm");
+            let points: Vec<(f64, f64)> = match points_str
+                .split_whitespace()
+                .map(|tok| parse_xy_for(e, tok, "points"))
+                .collect::<Result<Vec<_>, _>>()
+            {
+                Ok(pts) => pts,
+                Err(msg) => return Reply::error(msg),
             };
             reply(e.draw_polygon(layer, &points, p.length("width")))
         }),
@@ -198,17 +218,21 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         s,
         Box::new(|e: &mut Engine, p| {
             let layer = p.str("layer").unwrap_or_default().trim();
-            let Some(start) = parse_xy(p.str("start").unwrap_or_default().trim()) else {
-                return Reply::error("start: expected 'x,y' in mm");
+            let start = match parse_xy_for(e, p.str("start").unwrap_or_default().trim(), "start") {
+                Ok(v) => v,
+                Err(msg) => return Reply::error(msg),
             };
-            let Some(ctrl1) = parse_xy(p.str("ctrl1").unwrap_or_default().trim()) else {
-                return Reply::error("ctrl1: expected 'x,y' in mm");
+            let ctrl1 = match parse_xy_for(e, p.str("ctrl1").unwrap_or_default().trim(), "ctrl1") {
+                Ok(v) => v,
+                Err(msg) => return Reply::error(msg),
             };
-            let Some(ctrl2) = parse_xy(p.str("ctrl2").unwrap_or_default().trim()) else {
-                return Reply::error("ctrl2: expected 'x,y' in mm");
+            let ctrl2 = match parse_xy_for(e, p.str("ctrl2").unwrap_or_default().trim(), "ctrl2") {
+                Ok(v) => v,
+                Err(msg) => return Reply::error(msg),
             };
-            let Some(end) = parse_xy(p.str("end").unwrap_or_default().trim()) else {
-                return Reply::error("end: expected 'x,y' in mm");
+            let end = match parse_xy_for(e, p.str("end").unwrap_or_default().trim(), "end") {
+                Ok(v) => v,
+                Err(msg) => return Reply::error(msg),
             };
             reply(e.draw_bezier(layer, start, ctrl1, ctrl2, end, p.length("width")))
         }),

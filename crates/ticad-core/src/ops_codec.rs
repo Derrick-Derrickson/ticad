@@ -24,6 +24,7 @@ use ticad_model::footprint::{
     LibTextDefaults, LibTextPose, MountType,
 };
 use ticad_model::grid::{Grid, GridKind, GridList, GridObjectType};
+use ticad_model::guides::{GuideLine, GuideOrientation, GuideSet, SnapPoint};
 use ticad_model::group::{Generated, Group};
 use ticad_model::layerdefs::{LayerPairs, NamedLayerPair, Origins, RouteLayerPairs};
 use ticad_model::netgroup::{MatchedGroup, Measure, Member, NetGroup, NetGroups, Reference};
@@ -857,6 +858,7 @@ impl Codec for BoardPart {
             BoardPart::RouteLayerPairs(p) => { enc.u8(14); p.encode(enc); }
             BoardPart::Waivers(w) => { enc.u8(15); w.encode(enc); }
             BoardPart::ZoneDegassing(d) => { enc.u8(16); d.encode(enc); }
+            BoardPart::Guides(g) => { enc.u8(17); g.encode(enc); }
         }
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
@@ -878,6 +880,7 @@ impl Codec for BoardPart {
             14 => Ok(BoardPart::RouteLayerPairs(RouteLayerPairs::decode(dec)?)),
             15 => Ok(BoardPart::Waivers(String::decode(dec)?)),
             16 => Ok(BoardPart::ZoneDegassing(BTreeMap::<String, ZoneDegassing>::decode(dec)?)),
+            17 => Ok(BoardPart::Guides(GuideSet::decode(dec)?)),
             v => Err(err(format!("invalid BoardPart tag {v}"))),
         }
     }
@@ -2310,6 +2313,71 @@ impl Codec for TextItem {
     }
 }
 
+impl Codec for GuideOrientation {
+    fn encode(&self, enc: &mut Encoder) {
+        enc.u8(match self {
+            GuideOrientation::Horizontal => 0,
+            GuideOrientation::Vertical => 1,
+            GuideOrientation::Diag45 => 2,
+            GuideOrientation::Diag135 => 3,
+        });
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        match dec.u8()? {
+            0 => Ok(GuideOrientation::Horizontal),
+            1 => Ok(GuideOrientation::Vertical),
+            2 => Ok(GuideOrientation::Diag45),
+            3 => Ok(GuideOrientation::Diag135),
+            v => Err(err(format!("invalid GuideOrientation {v}"))),
+        }
+    }
+}
+
+impl Codec for GuideLine {
+    fn encode(&self, enc: &mut Encoder) {
+        self.name.encode(enc);
+        self.orientation.encode(enc);
+        self.anchor.encode(enc);
+        self.color.encode(enc);
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        Ok(Self {
+            name: String::decode(dec)?,
+            orientation: GuideOrientation::decode(dec)?,
+            anchor: Point::decode(dec)?,
+            color: Option::<String>::decode(dec)?,
+        })
+    }
+}
+
+impl Codec for SnapPoint {
+    fn encode(&self, enc: &mut Encoder) {
+        self.name.encode(enc);
+        self.pos.encode(enc);
+        self.color.encode(enc);
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        Ok(Self {
+            name: String::decode(dec)?,
+            pos: Point::decode(dec)?,
+            color: Option::<String>::decode(dec)?,
+        })
+    }
+}
+
+impl Codec for GuideSet {
+    fn encode(&self, enc: &mut Encoder) {
+        self.lines.encode(enc);
+        self.points.encode(enc);
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        Ok(Self {
+            lines: Vec::<GuideLine>::decode(dec)?,
+            points: Vec::<SnapPoint>::decode(dec)?,
+        })
+    }
+}
+
 impl Codec for Anchor {
     fn encode(&self, enc: &mut Encoder) {
         match self {
@@ -2317,6 +2385,7 @@ impl Codec for Anchor {
             Anchor::TrackEnd { uuid, end } => { enc.u8(1); uuid.encode(enc); end.encode(enc); }
             Anchor::Vertex { uuid, index } => { enc.u8(2); uuid.encode(enc); index.encode(enc); }
             Anchor::ArcCentre { uuid } => { enc.u8(3); uuid.encode(enc); }
+            Anchor::RefPoint { name } => { enc.u8(4); name.encode(enc); }
         }
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
@@ -2325,6 +2394,7 @@ impl Codec for Anchor {
             1 => Ok(Anchor::TrackEnd { uuid: String::decode(dec)?, end: u8::decode(dec)? }),
             2 => Ok(Anchor::Vertex { uuid: String::decode(dec)?, index: u32::decode(dec)? }),
             3 => Ok(Anchor::ArcCentre { uuid: String::decode(dec)? }),
+            4 => Ok(Anchor::RefPoint { name: String::decode(dec)? }),
             v => Err(err(format!("invalid Anchor {v}"))),
         }
     }

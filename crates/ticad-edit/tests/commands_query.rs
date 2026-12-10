@@ -691,6 +691,7 @@ fn commands_query_make_no_commit() {
             Params::new().text("file", &findings_str),
         ),
         ("fab.preset_list", Params::new()),
+        ("guide.list", Params::new()),
         ("export.altium", Params::new().text("file", &altium_out_str)),
     ];
     // every read-only command and every query.* / view.* command is in the list above
