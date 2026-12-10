@@ -94,6 +94,9 @@ status-cursor-empty = [Ẋ: --  Ŷ: -- ····]
 # Relative cursor delta and distance in the status bar
 status-delta = [ƌẊ: { $dx }  ƌŶ: { $dy }  Ɗ: { $dist } ····]
 
+# Relative cursor polar radius and angle in the status bar
+status-delta-polar = [Ř: { $r }  ∠: { $angle } ····]
+
 # Active snap grid spacing in the status bar
 status-grid = [Ɠřīƌ: { $grid } ····]
 
@@ -808,3 +811,37 @@ route-settings-disabled-reason = [Ƞǿŧ ẏḗŧ řḗɠīşŧḗřḗƌ ƀẏ 
 view-all-detached = [Ȧŀŀ ƀǿȧřƌ ṽīḗẇş ȧřḗ īƞ şḗƥȧřȧŧḗ ẇīƞƌǿẇş. ············]
 view-reattach-all = [Řḗŧŭřƞ Ṽīḗẇş ŧǿ Ḿȧīƞ Ẇīƞƌǿẇ ·······]
 view-tile-detach = [Ḓḗŧȧƈħ ŧǿ Ẇīƞƌǿẇ ····]
+
+## Nets panel (T2.114)
+panel-nets-title = [Ƞḗŧş ·]
+panel-nets-no-board = [Ǿƥḗƞ ȧ ƀǿȧřƌ ŧǿ īƞşƥḗƈŧ ƞḗŧş. ·········]
+nets-panel-loading = [Ƈǿḿƥŭŧīƞɠ ƞḗŧ şŧȧŧīşŧīƈş… ········]
+nets-panel-no-nets = [Ƞǿ ƞḗŧş ǿƞ ŧħīş ƀǿȧřƌ. ·······]
+nets-panel-no-matches = [Ƞǿ ƞḗŧş ḿȧŧƈħ ŧħḗ ƈŭřřḗƞŧ ƒīŀŧḗř. ···········]
+nets-panel-count = [{$count} ƞḗŧş ··]
+nets-panel-group-label = [Ɠřǿŭƥ: ·]
+nets-col-name = [Ƞḗŧ Ƞȧḿḗ ··]
+nets-col-class = [Ƞḗŧ Ƈŀȧşş ···]
+nets-col-pads = [Ƥȧƌş ·]
+nets-col-vias = [Ṽīȧş ·]
+nets-col-routed-length = [Řǿŭŧḗƌ Ŀḗƞɠŧħ ····]
+nets-col-unrouted = [Ŭƞřǿŭŧḗƌ ···]
+nets-col-user-group = [Ŭşḗř Ɠřǿŭƥ ···]
+nets-group-none = [Ƞǿƞḗ ·]
+nets-group-constraint = [Ƈǿƞşŧřȧīƞŧ ···]
+nets-group-user = [Ŭşḗř Ɠřǿŭƥş ····]
+nets-constraint-clearance = [Ƈŀḗȧřȧƞƈḗ ···]
+nets-constraint-track-width = [Ŧřȧƈķ Ẇīƌŧħ ····]
+nets-constraint-via-diameter = [Ṽīȧ Ḓīȧḿḗŧḗř ····]
+nets-constraint-hole-size = [Ħǿŀḗ Şīẑḗ ···]
+nets-constraint-diff-width = [Ḓīƒƒ Ƥȧīř Ẇīƌŧħ ·····]
+nets-constraint-diff-gap = [Ḓīƒƒ Ƥȧīř Ɠȧƥ ····]
+nets-constraint-length = [Ŀḗƞɠŧħ ··]
+nets-constraint-delay = [Ḓḗŀȧẏ ·]
+nets-filter-all-classes = [Ȧŀŀ Ƈŀȧşşḗş ····]
+nets-filter-all-groups = [Ȧŀŀ Ɠřǿŭƥş ···]
+nets-user-groups-btn = [Ɠřǿŭƥş… ··]
+nets-group-name-hint = [Ɠřǿŭƥ ƞȧḿḗ ···]
+nets-group-patterns-hint = [Ƥȧŧŧḗřƞş (ḗ.ɠ. ŬŞƁ_*, ṼƇƇ*) ·········]
+nets-group-add = [Ȧƌƌ ·]
+nets-group-remove = [Řḗḿǿṽḗ ··]

@@ -1,0 +1,820 @@
+//! Dockable Nets panel (net inspector): per-net statistics with off-UI-thread row
+//! computation, virtualised sorting, filtering, and grouping by any column, net class,
+//! design rule constraint, or user-defined name-pattern groups (T2.114, REQ_RUL_177,
+//! ARCH_UI_010; groundwork for REQ_UI_103).
+
+use std::collections::{BTreeSet, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::JoinHandle;
+
+use egui::RichText;
+use ticad_core::Snapshot;
+use ticad_edit::inspect_report::format_length_readout;
+use ticad_edit::net_rows::{
+    build_net_rows, match_user_group, NetColumn, NetRow, UserNetGroup, NET_CONSTRAINT_KINDS,
+};
+use ticad_model::numeric::LengthUnit;
+use ticad_rules::model::RuleKind;
+
+use crate::app::{Shell, ShellState};
+use crate::panels::{DefaultPlacement, DockEdge, Panel};
+use crate::tokens::Tokens;
+use crate::tr;
+use crate::widgets::{
+    CellValue, ColumnKind, ItemTable, ItemTableState, RowId, TableColumn, TableModel, TableRow,
+};
+
+/// Stable panel identifier used in saved layouts and `panel.show nets` (UIG-021).
+pub const PANEL_ID: &str = "nets";
+
+/// Grouping mode for the Nets panel.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum NetsGroupMode {
+    #[default]
+    None,
+    Column(NetColumn),
+    NetClass,
+    Constraint(RuleKind),
+    UserGroups,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct NetsKey {
+    snapshot_rev: u64,
+    board_ptr: usize,
+    conn_ptr: Option<usize>,
+    unit: LengthUnit,
+    group_mode: NetsGroupMode,
+    user_groups: Vec<UserNetGroup>,
+    net_class_filter: Option<String>,
+    user_group_filter: Option<String>,
+}
+
+#[derive(Clone)]
+struct ComputedNets {
+    model: Arc<TableModel>,
+    available_classes: Vec<String>,
+}
+
+struct ComputeRequest {
+    request_gen: u64,
+    snapshot: Arc<Snapshot>,
+    unit: LengthUnit,
+    group_mode: NetsGroupMode,
+    user_groups: Vec<UserNetGroup>,
+    net_class_filter: Option<String>,
+    user_group_filter: Option<String>,
+    version: u64,
+    ctx: egui::Context,
+}
+
+struct ComputeResult {
+    request_gen: u64,
+    computed: ComputedNets,
+}
+
+#[derive(Default)]
+struct WorkerQueue {
+    pending: Option<ComputeRequest>,
+    shutdown: bool,
+}
+
+struct NetsWorker {
+    queue: Arc<(Mutex<WorkerQueue>, Condvar)>,
+    active_gen: Arc<AtomicU64>,
+    rx: Receiver<ComputeResult>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl NetsWorker {
+    fn new() -> Self {
+        let queue = Arc::new((Mutex::new(WorkerQueue::default()), Condvar::new()));
+        let active_gen = Arc::new(AtomicU64::new(0));
+        let (tx, rx) = mpsc::channel();
+
+        let q = Arc::clone(&queue);
+        let gen_ref = Arc::clone(&active_gen);
+        let thread = std::thread::spawn(move || {
+            let (lock, cvar) = &*q;
+            loop {
+                let req = {
+                    let mut guard = lock.lock().unwrap();
+                    while guard.pending.is_none() && !guard.shutdown {
+                        guard = cvar.wait(guard).unwrap();
+                    }
+                    if guard.shutdown {
+                        return;
+                    }
+                    guard.pending.take()
+                };
+                let Some(req) = req else {
+                    continue;
+                };
+                if gen_ref.load(Ordering::Relaxed) != req.request_gen {
+                    continue;
+                }
+                let computed = build_nets_table(&req);
+                if gen_ref.load(Ordering::Relaxed) != req.request_gen {
+                    continue;
+                }
+                let _ = tx.send(ComputeResult {
+                    request_gen: req.request_gen,
+                    computed,
+                });
+                req.ctx.request_repaint();
+            }
+        });
+
+        Self {
+            queue,
+            active_gen,
+            rx,
+            thread: Some(thread),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn submit(
+        &self,
+        snapshot: Arc<Snapshot>,
+        unit: LengthUnit,
+        group_mode: NetsGroupMode,
+        user_groups: Vec<UserNetGroup>,
+        net_class_filter: Option<String>,
+        user_group_filter: Option<String>,
+        version: u64,
+        ctx: egui::Context,
+    ) -> u64 {
+        let request_gen = self.active_gen.fetch_add(1, Ordering::Relaxed) + 1;
+        let (lock, cvar) = &*self.queue;
+        {
+            let mut guard = lock.lock().unwrap();
+            guard.pending = Some(ComputeRequest {
+                request_gen,
+                snapshot,
+                unit,
+                group_mode,
+                user_groups,
+                net_class_filter,
+                user_group_filter,
+                version,
+                ctx,
+            });
+        }
+        cvar.notify_one();
+        request_gen
+    }
+
+    fn poll(&self, expected_gen: u64) -> Option<ComputedNets> {
+        let mut latest = None;
+        loop {
+            match self.rx.try_recv() {
+                Ok(res) if res.request_gen == expected_gen => latest = Some(res.computed),
+                Ok(_) => {}
+                Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
+            }
+        }
+        latest
+    }
+}
+
+impl Drop for NetsWorker {
+    fn drop(&mut self) {
+        let (lock, cvar) = &*self.queue;
+        {
+            let mut guard = lock.lock().unwrap();
+            guard.shutdown = true;
+        }
+        cvar.notify_all();
+        if let Some(handle) = self.thread.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn unit_label(unit: LengthUnit) -> &'static str {
+    match unit {
+        LengthUnit::Mm => "mm",
+        LengthUnit::Mil => "mil",
+        LengthUnit::In => "in",
+        LengthUnit::Um => "µm",
+    }
+}
+
+fn nm_to_unit_f64(nm: i64, unit: LengthUnit) -> f64 {
+    match unit {
+        LengthUnit::Mm => nm as f64 / 1_000_000.0,
+        LengthUnit::Mil => nm as f64 / 25_400.0,
+        LengthUnit::In => nm as f64 / 25_400_000.0,
+        LengthUnit::Um => nm as f64 / 1_000.0,
+    }
+}
+
+fn build_nets_table(req: &ComputeRequest) -> ComputedNets {
+    let constraint = match &req.group_mode {
+        NetsGroupMode::Constraint(kind) => Some(kind),
+        _ => None,
+    };
+    let net_rows = build_net_rows(
+        &req.snapshot.board,
+        req.snapshot.resolved_connectivity(),
+        constraint,
+        req.unit,
+    );
+
+    let mut class_set = BTreeSet::new();
+    for r in &net_rows {
+        class_set.insert(r.net_class.clone());
+    }
+    let available_classes: Vec<String> = class_set.into_iter().collect();
+
+    let mut columns = vec![
+        TableColumn {
+            id: "name".into(),
+            title: tr!("nets-col-name", context: "Net name column header in Nets panel"),
+            unit: None,
+            kind: ColumnKind::Text,
+            editable: false,
+            default_width: 150.0,
+        },
+        TableColumn {
+            id: "net_class".into(),
+            title: tr!("nets-col-class", context: "Net class column header in Nets panel"),
+            unit: None,
+            kind: ColumnKind::Text,
+            editable: false,
+            default_width: 110.0,
+        },
+        TableColumn {
+            id: "pads".into(),
+            title: tr!("nets-col-pads", context: "Pad count column header in Nets panel"),
+            unit: None,
+            kind: ColumnKind::Number,
+            editable: false,
+            default_width: 65.0,
+        },
+        TableColumn {
+            id: "vias".into(),
+            title: tr!("nets-col-vias", context: "Via count column header in Nets panel"),
+            unit: None,
+            kind: ColumnKind::Number,
+            editable: false,
+            default_width: 65.0,
+        },
+        TableColumn {
+            id: "routed_length".into(),
+            title: tr!("nets-col-routed-length", context: "Routed length column header in Nets panel"),
+            unit: Some(unit_label(req.unit).to_owned()),
+            kind: ColumnKind::Number,
+            editable: false,
+            default_width: 110.0,
+        },
+        TableColumn {
+            id: "unrouted".into(),
+            title: tr!("nets-col-unrouted", context: "Unrouted count column header in Nets panel"),
+            unit: None,
+            kind: ColumnKind::Number,
+            editable: false,
+            default_width: 80.0,
+        },
+    ];
+
+    let has_extra_group_col = matches!(
+        req.group_mode,
+        NetsGroupMode::Constraint(_) | NetsGroupMode::UserGroups
+    );
+    if has_extra_group_col {
+        let title = match &req.group_mode {
+            NetsGroupMode::Constraint(kind) => constraint_label(kind),
+            NetsGroupMode::UserGroups => {
+                tr!("nets-col-user-group", context: "User group column header in Nets panel")
+            }
+            _ => String::new(),
+        };
+        columns.push(TableColumn {
+            id: "group_key".into(),
+            title,
+            unit: None,
+            kind: ColumnKind::Text,
+            editable: false,
+            default_width: 120.0,
+        });
+    }
+
+    let rows: Vec<TableRow> = net_rows
+        .iter()
+        .filter(|r| {
+            if let Some(nc) = &req.net_class_filter
+                && !r.net_class.eq_ignore_ascii_case(nc)
+            {
+                return false;
+            }
+            if let Some(ug) = &req.user_group_filter
+                && !match_user_group(&r.name, &req.user_groups).eq_ignore_ascii_case(ug)
+            {
+                return false;
+            }
+            true
+        })
+        .map(|r| row_to_table_row(r, req.unit, &req.group_mode, &req.user_groups))
+        .collect();
+
+    let empty_message = if net_rows.is_empty() {
+        tr!("nets-panel-no-nets", context: "Placeholder when the open board has no nets")
+    } else {
+        tr!("nets-panel-no-matches", context: "Placeholder when filters match no nets")
+    };
+
+    ComputedNets {
+        model: Arc::new(TableModel {
+            version: req.version,
+            columns,
+            rows,
+            empty_message,
+        }),
+        available_classes,
+    }
+}
+
+fn row_to_table_row(
+    r: &NetRow,
+    unit: LengthUnit,
+    group_mode: &NetsGroupMode,
+    user_groups: &[UserNetGroup],
+) -> TableRow {
+    let mut cells = vec![
+        CellValue::Text(r.name.clone()),
+        CellValue::Text(r.net_class.clone()),
+        CellValue::Number {
+            value: r.pad_count as f64,
+            display: r.pad_count.to_string(),
+        },
+        CellValue::Number {
+            value: r.via_count as f64,
+            display: r.via_count.to_string(),
+        },
+        CellValue::Number {
+            value: nm_to_unit_f64(r.routed_length_nm, unit),
+            display: format_length_readout(r.routed_length_nm, unit),
+        },
+        CellValue::Number {
+            value: r.unrouted_count as f64,
+            display: r.unrouted_count.to_string(),
+        },
+    ];
+    match group_mode {
+        NetsGroupMode::Constraint(_) => {
+            let text = r
+                .constraint_value
+                .clone()
+                .unwrap_or_else(|| "Unconstrained".to_owned());
+            cells.push(CellValue::Text(text));
+        }
+        NetsGroupMode::UserGroups => {
+            let text = match_user_group(&r.name, user_groups).to_owned();
+            cells.push(CellValue::Text(text));
+        }
+        _ => {}
+    }
+    TableRow {
+        id: RowId::from(r.net_id.0),
+        cells,
+        editable_cells: None,
+    }
+}
+
+fn column_index(col: NetColumn) -> usize {
+    match col {
+        NetColumn::Name => 0,
+        NetColumn::NetClass => 1,
+        NetColumn::PadCount => 2,
+        NetColumn::ViaCount => 3,
+        NetColumn::RoutedLength => 4,
+        NetColumn::UnroutedCount => 5,
+    }
+}
+
+fn constraint_label(kind: &RuleKind) -> String {
+    match kind {
+        RuleKind::Clearance => tr!("nets-constraint-clearance", context: "Clearance rule constraint"),
+        RuleKind::TrackWidth => tr!("nets-constraint-track-width", context: "Track width rule constraint"),
+        RuleKind::ViaDiameter => tr!("nets-constraint-via-diameter", context: "Via diameter rule constraint"),
+        RuleKind::HoleSize => tr!("nets-constraint-hole-size", context: "Hole size rule constraint"),
+        RuleKind::DiffPairWidth => tr!("nets-constraint-diff-width", context: "Diff pair width rule constraint"),
+        RuleKind::DiffPairGap => tr!("nets-constraint-diff-gap", context: "Diff pair gap rule constraint"),
+        RuleKind::Length => tr!("nets-constraint-length", context: "Length rule constraint"),
+        RuleKind::Delay => tr!("nets-constraint-delay", context: "Delay rule constraint"),
+        other => other.as_str().to_owned(),
+    }
+}
+
+/// Dockable Nets panel (net inspector) with virtualised table, sorting, filtering, and grouping.
+pub struct NetsPanel {
+    title: String,
+    table_state: ItemTableState,
+    table_selection: HashSet<RowId>,
+    worker: Option<NetsWorker>,
+    cached_key: Option<NetsKey>,
+    pending_gen: Option<u64>,
+    model_version: u64,
+    computed: Option<ComputedNets>,
+    group_mode: NetsGroupMode,
+    selected_constraint: RuleKind,
+    user_groups: Vec<UserNetGroup>,
+    net_class_filter: Option<String>,
+    user_group_filter: Option<String>,
+    show_group_editor: bool,
+    draft_group_name: String,
+    draft_group_patterns: String,
+}
+
+impl Default for NetsPanel {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl NetsPanel {
+    pub fn new() -> Self {
+        Self {
+            title: tr!("panel-nets-title", context: "Title of the Nets panel"),
+            table_state: ItemTableState::new(egui::Id::unique("nets_panel_table")),
+            table_selection: HashSet::new(),
+            worker: None,
+            cached_key: None,
+            pending_gen: None,
+            model_version: 0,
+            computed: None,
+            group_mode: NetsGroupMode::None,
+            selected_constraint: RuleKind::Clearance,
+            user_groups: Vec::new(),
+            net_class_filter: None,
+            user_group_filter: None,
+            show_group_editor: false,
+            draft_group_name: String::new(),
+            draft_group_patterns: String::new(),
+        }
+    }
+
+    /// Default placement: hidden on the trailing dock edge (Routing preset shows it there).
+    pub fn default_placement() -> DefaultPlacement {
+        DefaultPlacement::hidden(DockEdge::Trailing)
+    }
+
+    /// Register the Nets panel on `shell` with its default placement.
+    pub fn register(shell: &mut Shell) {
+        shell.add_panel_with_default(Box::new(Self::new()), Self::default_placement());
+    }
+
+    /// Current grouping mode.
+    pub fn group_mode(&self) -> &NetsGroupMode {
+        &self.group_mode
+    }
+
+    /// Set the active grouping mode and sync `ItemTableState::group_by`.
+    pub fn set_group_mode(&mut self, mode: NetsGroupMode) {
+        self.table_state.group_by = match &mode {
+            NetsGroupMode::None => None,
+            NetsGroupMode::Column(col) => Some(column_index(*col)),
+            NetsGroupMode::NetClass => Some(1),
+            NetsGroupMode::Constraint(_) | NetsGroupMode::UserGroups => Some(6),
+        };
+        if let NetsGroupMode::Constraint(kind) = &mode {
+            self.selected_constraint = kind.clone();
+        }
+        self.group_mode = mode;
+    }
+
+    /// Configured user-defined net groups.
+    pub fn user_groups(&self) -> &[UserNetGroup] {
+        &self.user_groups
+    }
+
+    /// Replace the user-defined net groups.
+    pub fn set_user_groups(&mut self, groups: Vec<UserNetGroup>) {
+        self.user_groups = groups;
+    }
+
+    fn active_unit(state: &ShellState) -> LengthUnit {
+        state
+            .units_handle
+            .as_ref()
+            .map_or(LengthUnit::Mm, |u| u.get().unit)
+    }
+
+    fn draw_placeholder(ui: &mut egui::Ui, tokens: &Tokens, msg: &str) {
+        ui.centered_and_justified(|ui| {
+            let resp = ui.label(
+                RichText::new(msg)
+                    .font(tokens.text_body.clone())
+                    .color(tokens.fg_inactive),
+            );
+            crate::a11y::label_response(&resp, egui::accesskit::Role::Label, msg);
+        });
+    }
+
+    fn group_mode_label(&self, mode: &NetsGroupMode) -> String {
+        match mode {
+            NetsGroupMode::None => tr!("nets-group-none", context: "No grouping option"),
+            NetsGroupMode::Column(NetColumn::Name) => {
+                tr!("nets-col-name", context: "Net name column header in Nets panel")
+            }
+            NetsGroupMode::Column(NetColumn::NetClass) | NetsGroupMode::NetClass => {
+                tr!("nets-col-class", context: "Net class column header in Nets panel")
+            }
+            NetsGroupMode::Column(NetColumn::PadCount) => {
+                tr!("nets-col-pads", context: "Pad count column header in Nets panel")
+            }
+            NetsGroupMode::Column(NetColumn::ViaCount) => {
+                tr!("nets-col-vias", context: "Via count column header in Nets panel")
+            }
+            NetsGroupMode::Column(NetColumn::RoutedLength) => {
+                tr!("nets-col-routed-length", context: "Routed length column header in Nets panel")
+            }
+            NetsGroupMode::Column(NetColumn::UnroutedCount) => {
+                tr!("nets-col-unrouted", context: "Unrouted count column header in Nets panel")
+            }
+            NetsGroupMode::Constraint(_) => {
+                tr!("nets-group-constraint", context: "Group by design rule constraint")
+            }
+            NetsGroupMode::UserGroups => {
+                tr!("nets-group-user", context: "Group by user-defined name pattern groups")
+            }
+        }
+    }
+
+    fn draw_controls(&mut self, ui: &mut egui::Ui, tokens: &Tokens, available_classes: &[String], net_count: usize) {
+        ui.horizontal_wrapped(|ui| {
+            let count_text = tr!(
+                "nets-panel-count",
+                context: "Total net count displayed in Nets panel header",
+                count = net_count
+            );
+            let resp = ui.label(
+                RichText::new(&count_text)
+                    .font(tokens.text_small.clone())
+                    .color(tokens.fg_inactive),
+            );
+            crate::a11y::label_response(&resp, egui::accesskit::Role::Label, &count_text);
+
+            let group_lbl = tr!("nets-panel-group-label", context: "Label before group-by selector");
+            ui.label(RichText::new(group_lbl).font(tokens.text_small.clone()));
+
+            let current_label = self.group_mode_label(&self.group_mode);
+            let mut next_mode: Option<NetsGroupMode> = None;
+            egui::ComboBox::from_id_salt(self.table_state.id.with("group_mode"))
+                .selected_text(current_label)
+                .show_ui(ui, |ui| {
+                    let candidates = [
+                        NetsGroupMode::None,
+                        NetsGroupMode::NetClass,
+                        NetsGroupMode::Constraint(self.selected_constraint.clone()),
+                        NetsGroupMode::UserGroups,
+                        NetsGroupMode::Column(NetColumn::Name),
+                        NetsGroupMode::Column(NetColumn::PadCount),
+                        NetsGroupMode::Column(NetColumn::ViaCount),
+                        NetsGroupMode::Column(NetColumn::RoutedLength),
+                        NetsGroupMode::Column(NetColumn::UnroutedCount),
+                    ];
+                    for cand in candidates {
+                        let lbl = self.group_mode_label(&cand);
+                        let selected = self.group_mode == cand;
+                        if ui.selectable_label(selected, lbl).clicked() {
+                            next_mode = Some(cand);
+                        }
+                    }
+                });
+            if let Some(m) = next_mode {
+                self.set_group_mode(m);
+            }
+
+            if let NetsGroupMode::Constraint(active_kind) = &self.group_mode {
+                let mut next_kind: Option<RuleKind> = None;
+                egui::ComboBox::from_id_salt(self.table_state.id.with("constraint_kind"))
+                    .selected_text(constraint_label(active_kind))
+                    .show_ui(ui, |ui| {
+                        for kind in NET_CONSTRAINT_KINDS {
+                            let lbl = constraint_label(kind);
+                            if ui.selectable_label(active_kind == kind, lbl).clicked() {
+                                next_kind = Some(kind.clone());
+                            }
+                        }
+                    });
+                if let Some(k) = next_kind {
+                    self.set_group_mode(NetsGroupMode::Constraint(k));
+                }
+            }
+
+            let all_classes_lbl = tr!("nets-filter-all-classes", context: "All net classes filter option");
+            let selected_class = self
+                .net_class_filter
+                .as_deref()
+                .unwrap_or(all_classes_lbl.as_str())
+                .to_owned();
+            egui::ComboBox::from_id_salt(self.table_state.id.with("class_filter"))
+                .selected_text(selected_class)
+                .show_ui(ui, |ui| {
+                    if ui
+                        .selectable_label(self.net_class_filter.is_none(), &all_classes_lbl)
+                        .clicked()
+                    {
+                        self.net_class_filter = None;
+                    }
+                    for cls in available_classes {
+                        let selected = self.net_class_filter.as_deref() == Some(cls.as_str());
+                        if ui.selectable_label(selected, cls).clicked() {
+                            self.net_class_filter = Some(cls.clone());
+                        }
+                    }
+                });
+
+            if !self.user_groups.is_empty() {
+                let all_groups_lbl =
+                    tr!("nets-filter-all-groups", context: "All user groups filter option");
+                let selected_grp = self
+                    .user_group_filter
+                    .as_deref()
+                    .unwrap_or(all_groups_lbl.as_str())
+                    .to_owned();
+                egui::ComboBox::from_id_salt(self.table_state.id.with("user_group_filter"))
+                    .selected_text(selected_grp)
+                    .show_ui(ui, |ui| {
+                        if ui
+                            .selectable_label(self.user_group_filter.is_none(), &all_groups_lbl)
+                            .clicked()
+                        {
+                            self.user_group_filter = None;
+                        }
+                        for grp in &self.user_groups {
+                            let selected =
+                                self.user_group_filter.as_deref() == Some(grp.name.as_str());
+                            if ui.selectable_label(selected, &grp.name).clicked() {
+                                self.user_group_filter = Some(grp.name.clone());
+                            }
+                        }
+                    });
+            }
+
+            let edit_groups_lbl =
+                tr!("nets-user-groups-btn", context: "Toggle user-defined net groups editor");
+            if ui
+                .selectable_label(self.show_group_editor, edit_groups_lbl)
+                .clicked()
+            {
+                self.show_group_editor = !self.show_group_editor;
+            }
+        });
+
+        if self.show_group_editor {
+            self.draw_user_group_editor(ui, tokens);
+        }
+    }
+
+    fn draw_user_group_editor(&mut self, ui: &mut egui::Ui, tokens: &Tokens) {
+        ui.group(|ui| {
+            ui.horizontal(|ui| {
+                let name_hint = tr!("nets-group-name-hint", context: "Hint for user group name input");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.draft_group_name)
+                        .hint_text(name_hint)
+                        .desired_width(100.0),
+                );
+                let pat_hint =
+                    tr!("nets-group-patterns-hint", context: "Hint for user group glob patterns");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.draft_group_patterns)
+                        .hint_text(pat_hint)
+                        .desired_width(150.0),
+                );
+                let add_lbl = tr!("nets-group-add", context: "Button to add a user-defined net group");
+                let can_add = !self.draft_group_name.trim().is_empty()
+                    && !self.draft_group_patterns.trim().is_empty();
+                if ui.add_enabled(can_add, egui::Button::new(add_lbl)).clicked() {
+                    let name = self.draft_group_name.trim().to_owned();
+                    let patterns: Vec<String> = self
+                        .draft_group_patterns
+                        .split(',')
+                        .map(|s| s.trim().to_owned())
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    if !patterns.is_empty() {
+                        if let Some(existing) = self.user_groups.iter_mut().find(|g| g.name == name)
+                        {
+                            existing.patterns = patterns;
+                        } else {
+                            self.user_groups.push(UserNetGroup { name, patterns });
+                        }
+                        self.draft_group_name.clear();
+                        self.draft_group_patterns.clear();
+                    }
+                }
+            });
+
+            let mut remove_idx: Option<usize> = None;
+            for (idx, grp) in self.user_groups.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    let summary = format!("{}: {}", grp.name, grp.patterns.join(", "));
+                    ui.label(RichText::new(summary).font(tokens.text_small.clone()));
+                    let rm_lbl = tr!("nets-group-remove", context: "Button to remove a user-defined net group");
+                    if ui.small_button(rm_lbl).clicked() {
+                        remove_idx = Some(idx);
+                    }
+                });
+            }
+            if let Some(idx) = remove_idx {
+                let removed = self.user_groups.remove(idx);
+                if self.user_group_filter.as_deref() == Some(removed.name.as_str()) {
+                    self.user_group_filter = None;
+                }
+            }
+        });
+    }
+}
+
+impl Panel for NetsPanel {
+    fn id(&self) -> &str {
+        PANEL_ID
+    }
+
+    fn title(&self) -> &str {
+        &self.title
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState) {
+        let tokens = state.ui_tokens.clone();
+
+        let Some(snapshot) = state.snapshot.as_ref().map(Arc::clone) else {
+            let msg = tr!(
+                "panel-nets-no-board",
+                context: "Placeholder when no board is open in the Nets panel"
+            );
+            Self::draw_placeholder(ui, &tokens, &msg);
+            return;
+        };
+
+        let unit = Self::active_unit(state);
+        let conn_ptr = snapshot
+            .resolved_connectivity()
+            .map(|c| c as *const _ as usize);
+        let key = NetsKey {
+            snapshot_rev: snapshot.rev,
+            board_ptr: Arc::as_ptr(&snapshot.board) as usize,
+            conn_ptr,
+            unit,
+            group_mode: self.group_mode.clone(),
+            user_groups: self.user_groups.clone(),
+            net_class_filter: self.net_class_filter.clone(),
+            user_group_filter: self.user_group_filter.clone(),
+        };
+
+        if self.cached_key.as_ref() != Some(&key) {
+            self.model_version += 1;
+            let worker = self.worker.get_or_insert_with(NetsWorker::new);
+            let req_gen = worker.submit(
+                snapshot,
+                unit,
+                self.group_mode.clone(),
+                self.user_groups.clone(),
+                self.net_class_filter.clone(),
+                self.user_group_filter.clone(),
+                self.model_version,
+                ui.ctx().clone(),
+            );
+            self.cached_key = Some(key);
+            self.pending_gen = Some(req_gen);
+        }
+
+        if let (Some(worker), Some(expected)) = (&self.worker, self.pending_gen)
+            && let Some(computed) = worker.poll(expected)
+        {
+            self.computed = Some(computed);
+            self.pending_gen = None;
+        }
+
+        let Some(computed) = self.computed.as_ref() else {
+            let msg = tr!(
+                "nets-panel-loading",
+                context: "Status text while net table is computing"
+            );
+            Self::draw_placeholder(ui, &tokens, &msg);
+            return;
+        };
+
+        let model = Arc::clone(&computed.model);
+        let available_classes = computed.available_classes.clone();
+        self.draw_controls(ui, &tokens, &available_classes, model.rows.len());
+
+        let out = ItemTable::show(
+            ui,
+            &tokens,
+            &model,
+            &mut self.table_state,
+            &self.table_selection,
+        );
+        if let Some(next_sel) = out.selection_change {
+            self.table_selection = next_sel;
+        }
+    }
+}
