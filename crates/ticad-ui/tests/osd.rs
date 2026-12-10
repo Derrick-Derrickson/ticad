@@ -1,3 +1,6 @@
+mod common;
+
+use common::TempBoard;
 use std::time::Duration;
 use ticad_edit::keymap::{Context, KeySequence};
 use ticad_engine::command::Params;
@@ -8,6 +11,8 @@ use ticad_ui::app::HeadlessShell;
 fn req_ui_078_indicator_on_display_toggle() {
     let mut shell =
         HeadlessShell::new_with_private_jobs(None, [1024, 640]).expect("headless shell starts");
+    // The OSD belongs to the board canvas; with no board the start page is shown instead.
+    let _board = TempBoard::open_in(&mut shell, "osd-flip");
     shell.render_initial();
 
     // Bind a hotkey for a display-mode toggle (view.flip) in the canvas context.
@@ -149,6 +154,7 @@ fn req_ui_078_indicator_on_display_toggle() {
 fn osd_works_for_ratsnest_and_outline_toggles_by_hotkey() {
     let mut shell =
         HeadlessShell::new_with_private_jobs(None, [1024, 640]).expect("headless shell starts");
+    let _board = TempBoard::open_in(&mut shell, "osd-ratsnest");
     shell.render_initial();
 
     {
