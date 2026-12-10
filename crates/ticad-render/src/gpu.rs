@@ -197,6 +197,26 @@ impl std::fmt::Display for GpuError {
 }
 impl std::error::Error for GpuError {}
 
+/// Summary of an available hardware GPU adapter.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HardwareAdapter {
+    pub name: String,
+    pub discrete: bool,
+}
+
+/// All unique hardware GPU adapters available on this machine.
+pub fn hardware_adapters() -> Vec<HardwareAdapter> {
+    ticad_gpu::device::enumerate_unique()
+        .into_iter()
+        .map(|a| a.get_info())
+        .filter(|i| ticad_gpu::device::kind_of(i) == DeviceKind::Hardware)
+        .map(|i| HardwareAdapter {
+            name: i.name,
+            discrete: i.device_type == wgpu::DeviceType::DiscreteGpu,
+        })
+        .collect()
+}
+
 impl Gpu {
     /// Create a headless device. `prefer` picks an adapter whose name contains the substring.
     pub fn new(prefer: Option<&str>) -> Result<Gpu, GpuError> {
