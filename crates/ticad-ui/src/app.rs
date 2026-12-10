@@ -1343,6 +1343,7 @@ impl Shell {
             menubar_restored_once: false,
             last_canvas_id: None,
         };
+        crate::panels::history::HistoryPanel::register(&mut shell);
         crate::panels::history_versions::VersionsPanel::register(&mut shell);
         crate::panels::layers::LayersPanel::register(&mut shell);
         crate::panels::object_list::ObjectListPanel::register(&mut shell);
@@ -3818,6 +3819,11 @@ impl HeadlessShell {
 
     pub fn adapter_name(&self) -> &str {
         &self.core.gpu.adapter_name
+    }
+
+    /// Block until all submitted GPU work on this shell's device has completed.
+    pub fn wait_gpu(&self) {
+        let _ = self.core.gpu.device.poll(wgpu::PollType::wait_indefinitely());
     }
 
     pub fn cached_layer_count(&self) -> usize {

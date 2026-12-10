@@ -1,0 +1,364 @@
+//! Large-board pan and zoom frame-rate benchmark (REQ_UI_253, T2.127).
+//!
+//! Drives the real [`HeadlessShell`] through a deterministic pan and zoom tour on a board,
+//! asserts that no frame in the tour redraws geometry on the UI thread (`geometry_passes == 0`),
+//! and formats results in the stage-1 `ticad-report 1 fps` text format.
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use crate::app::HeadlessShell;
+
+/// Maximum 99th-percentile frame time in milliseconds for 30 fps (REQ_UI_253).
+pub const MAX_P99_FRAME_MS: f64 = 33.3;
+
+/// Configuration for the scripted pan and zoom tour.
+#[derive(Clone, Debug)]
+pub struct FpsConfig {
+    pub size: [u32; 2],
+    pub pan_frames: usize,
+    pub zoom_frames: usize,
+    pub prefer_adapter: Option<String>,
+    pub capture_keyframes: bool,
+}
+
+impl Default for FpsConfig {
+    fn default() -> Self {
+        Self {
+            size: [1280, 720],
+            pan_frames: 30,
+            zoom_frames: 30,
+            prefer_adapter: std::env::var("TICAD_GPU").ok(),
+            capture_keyframes: false,
+        }
+    }
+}
+
+/// Summary of a pan/zoom tour in the stage-1 `ticad-report 1 fps` format.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FpsReport {
+    pub adapter: String,
+    pub kind: String,
+    pub frames: usize,
+    pub components: usize,
+    pub tracks: usize,
+    pub layers: usize,
+    pub p50_ms: f64,
+    pub p95_ms: f64,
+    pub p99_ms: f64,
+    pub max_ms: f64,
+    pub fps: f64,
+    pub geometry_passes: u64,
+    pub composite_passes: u64,
+}
+
+impl FpsReport {
+    /// Format as a `ticad-report 1 fps` document.
+    pub fn to_text(&self) -> String {
+        format!(
+            "ticad-report 1 fps\n\
+             adapter {}\n\
+             kind {}\n\
+             frames {}\n\
+             components {}\n\
+             tracks {}\n\
+             layers {}\n\
+             p50_ms {:.3}\n\
+             p95_ms {:.3}\n\
+             p99_ms {:.3}\n\
+             max_ms {:.3}\n\
+             fps {:.2}\n\
+             geometry_passes {}\n\
+             composite_passes {}\n",
+            self.adapter,
+            self.kind,
+            self.frames,
+            self.components,
+            self.tracks,
+            self.layers,
+            self.p50_ms,
+            self.p95_ms,
+            self.p99_ms,
+            self.max_ms,
+            self.fps,
+            self.geometry_passes,
+            self.composite_passes,
+        )
+    }
+
+    /// Parse a `ticad-report 1 fps` document.
+    pub fn parse(text: &str) -> Option<Self> {
+        let mut lines = text.lines();
+        if lines.next()? != "ticad-report 1 fps" {
+            return None;
+        }
+        let adapter = lines.next()?.strip_prefix("adapter ")?.to_owned();
+        let kind = lines.next()?.strip_prefix("kind ")?.to_owned();
+        let frames = lines.next()?.strip_prefix("frames ")?.parse().ok()?;
+        let components = lines.next()?.strip_prefix("components ")?.parse().ok()?;
+        let tracks = lines.next()?.strip_prefix("tracks ")?.parse().ok()?;
+        let layers = lines.next()?.strip_prefix("layers ")?.parse().ok()?;
+        let p50_ms = lines.next()?.strip_prefix("p50_ms ")?.parse().ok()?;
+        let p95_ms = lines.next()?.strip_prefix("p95_ms ")?.parse().ok()?;
+        let p99_ms = lines.next()?.strip_prefix("p99_ms ")?.parse().ok()?;
+        let max_ms = lines.next()?.strip_prefix("max_ms ")?.parse().ok()?;
+        let fps = lines.next()?.strip_prefix("fps ")?.parse().ok()?;
+        let geometry_passes = lines.next()?.strip_prefix("geometry_passes ")?.parse().ok()?;
+        let composite_passes = lines.next()?.strip_prefix("composite_passes ")?.parse().ok()?;
+        Some(Self {
+            adapter,
+            kind,
+            frames,
+            components,
+            tracks,
+            layers,
+            p50_ms,
+            p95_ms,
+            p99_ms,
+            max_ms,
+            fps,
+            geometry_passes,
+            composite_passes,
+        })
+    }
+
+    /// One-line human summary printed after the report.
+    pub fn summary(&self) -> String {
+        format!(
+            "{} ({}) | {} frames | p50 {:.2} ms | p95 {:.2} ms | p99 {:.2} ms ({:.1} fps) | max {:.2} ms | geom {} comp {}",
+            self.adapter,
+            self.kind,
+            self.frames,
+            self.p50_ms,
+            self.p95_ms,
+            self.p99_ms,
+            self.fps,
+            self.max_ms,
+            self.geometry_passes,
+            self.composite_passes,
+        )
+    }
+
+    /// Verify that no tour frame redrew geometry and 99th-percentile frame time is <= 33.3 ms (30 fps).
+    pub fn check(&self) -> Result<(), String> {
+        if self.frames == 0 {
+            return Err("no frames recorded".into());
+        }
+        if self.geometry_passes > 0 {
+            return Err(format!(
+                "{} geometry pass(es) occurred on the UI thread during pan/zoom tour",
+                self.geometry_passes
+            ));
+        }
+        if self.p99_ms > MAX_P99_FRAME_MS {
+            return Err(format!(
+                "p99 frame time {:.2} ms exceeds {:.1} ms ({:.1} fps < 30.0 fps)",
+                self.p99_ms, MAX_P99_FRAME_MS, self.fps
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Output of [`run_tour`].
+#[derive(Clone, Debug)]
+pub struct FpsTourResult {
+    pub report: FpsReport,
+    pub frame_times_ms: Vec<f64>,
+    pub keyframes: Vec<(String, Vec<u8>)>,
+}
+
+fn percentile_ms(sorted: &[f64], q: f64) -> f64 {
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    let idx = (((sorted.len() - 1) as f64) * q).round() as usize;
+    sorted[idx.min(sorted.len() - 1)]
+}
+
+/// Run the scripted pan and zoom tour on `board` in [`HeadlessShell`].
+pub fn run_tour(
+    board: &Path,
+    cfg: &FpsConfig,
+) -> Result<FpsTourResult, Box<dyn std::error::Error>> {
+    let mut shell = HeadlessShell::new_with_adapter(
+        Some(board.to_path_buf()),
+        cfg.size,
+        cfg.prefer_adapter.as_deref(),
+    )?;
+
+    // Disable the 500 ms hover card during the tour so keyframe captures are independent of wall-clock time.
+    if let Some(ph) = &shell.shell.state.prefs_handle {
+        let _ = ph.set(
+            crate::overlays::hover::PREF_HOVER_CARD_ENABLED,
+            ticad_edit::prefs::PrefValue::Bool(false),
+        );
+        shell.shell.state.sync_hover_settings();
+    } else {
+        let mut settings = shell.shell.state.hover_settings.get();
+        settings.card_enabled = false;
+        shell.shell.state.hover_settings.set(settings);
+    }
+
+    let (components, tracks, layers) = {
+        let snap = shell
+            .shell
+            .state
+            .snapshot
+            .as_ref()
+            .ok_or("board snapshot not loaded")?;
+        (
+            snap.board.footprints.len(),
+            snap.board.tracks.len(),
+            snap.board.layers.len(),
+        )
+    };
+
+    shell.render_initial();
+    shell.wait_gpu();
+
+    let mut keyframes = Vec::new();
+    if cfg.capture_keyframes {
+        keyframes.push(("initial".to_owned(), shell.screenshot_rgba()));
+    }
+
+    let canvas_rect = shell
+        .regions()
+        .canvas
+        .ok_or("canvas region missing after initial render")?;
+    let center = canvas_rect.center();
+    let radius = canvas_rect.width().min(canvas_rect.height()) * 0.12;
+
+    // Position pointer at canvas center and press middle mouse button to begin panning.
+    let mut t_ms = 100u64;
+    shell.step_input(egui::Event::PointerMoved(center), Duration::from_millis(t_ms));
+    t_ms += 16;
+    shell.step_input(
+        egui::Event::PointerButton {
+            pos: center,
+            button: egui::PointerButton::Middle,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(t_ms),
+    );
+    shell.wait_gpu();
+
+    let total_frames = cfg.pan_frames + cfg.zoom_frames;
+    let mut frame_times_ms = Vec::with_capacity(total_frames);
+    let mut geometry_passes = 0u64;
+    let mut composite_passes = 0u64;
+    let mut last_pos = center;
+
+    // Pan phase: smooth circular/elliptical drag within canvas_rect.
+    for i in 0..cfg.pan_frames {
+        t_ms += 16;
+        let frac = (i + 1) as f32 / cfg.pan_frames.max(1) as f32;
+        let angle = frac * std::f32::consts::TAU;
+        let pos = egui::pos2(
+            center.x + radius * angle.cos(),
+            center.y + radius * 0.6 * angle.sin(),
+        );
+        last_pos = pos;
+
+        let t0 = Instant::now();
+        let presented = shell.step_input(
+            egui::Event::PointerMoved(pos),
+            Duration::from_millis(t_ms),
+        );
+        shell.wait_gpu();
+        let dt_ms = t0.elapsed().as_secs_f64() * 1_000.0;
+
+        if !presented {
+            return Err(format!("pan frame {i} did not present").into());
+        }
+        let stats = shell.last_canvas_stats();
+        geometry_passes += stats.geometry_passes;
+        composite_passes += stats.composite_passes;
+        frame_times_ms.push(dt_ms);
+
+        if cfg.capture_keyframes && i == cfg.pan_frames / 2 {
+            keyframes.push(("mid_pan".to_owned(), shell.screenshot_rgba()));
+        }
+    }
+
+    // Zoom phase: release middle button on the first zoom frame so view_changed stays true on every frame.
+    let half_zoom = (cfg.zoom_frames / 2).max(1);
+    for i in 0..cfg.zoom_frames {
+        t_ms += 16;
+        let dy = if i < half_zoom { 48.0 } else { -48.0 };
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, dy),
+            modifiers: egui::Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+        };
+        let events = if i == 0 {
+            vec![
+                egui::Event::PointerButton {
+                    pos: last_pos,
+                    button: egui::PointerButton::Middle,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                wheel,
+            ]
+        } else {
+            vec![wheel]
+        };
+
+        let t0 = Instant::now();
+        let presented = shell.step_inputs(events, Duration::from_millis(t_ms));
+        shell.wait_gpu();
+        let dt_ms = t0.elapsed().as_secs_f64() * 1_000.0;
+
+        if !presented {
+            return Err(format!("zoom frame {i} did not present").into());
+        }
+        let stats = shell.last_canvas_stats();
+        geometry_passes += stats.geometry_passes;
+        composite_passes += stats.composite_passes;
+        frame_times_ms.push(dt_ms);
+
+        if cfg.capture_keyframes && i == cfg.zoom_frames / 2 {
+            keyframes.push(("mid_zoom".to_owned(), shell.screenshot_rgba()));
+        }
+    }
+
+    if cfg.capture_keyframes {
+        keyframes.push(("end".to_owned(), shell.screenshot_rgba()));
+    }
+
+    let mut sorted = frame_times_ms.clone();
+    sorted.sort_by(f64::total_cmp);
+    let round3 = |v: f64| (v * 1_000.0).round() / 1_000.0;
+    let round2 = |v: f64| (v * 100.0).round() / 100.0;
+    let p50_ms = round3(percentile_ms(&sorted, 0.50));
+    let p95_ms = round3(percentile_ms(&sorted, 0.95));
+    let p99_ms = round3(percentile_ms(&sorted, 0.99));
+    let max_ms = round3(sorted.last().copied().unwrap_or(0.0));
+    let fps = round2(if p99_ms > 0.0 { 1_000.0 / p99_ms } else { 0.0 });
+
+    let report = FpsReport {
+        adapter: shell.adapter_name().to_owned(),
+        kind: shell.adapter_kind().to_string(),
+        frames: frame_times_ms.len(),
+        components,
+        tracks,
+        layers,
+        p50_ms,
+        p95_ms,
+        p99_ms,
+        max_ms,
+        fps,
+        geometry_passes,
+        composite_passes,
+    };
+
+    Ok(FpsTourResult {
+        report,
+        frame_times_ms,
+        keyframes,
+    })
+}

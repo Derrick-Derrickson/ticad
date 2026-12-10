@@ -293,6 +293,19 @@ eco-state-updated = Updated
 eco-state-removed = Removed
 eco-state-default = Default
 
+## Undo History panel (T2.162)
+
+panel-history-title = History
+history-empty-no-board = No board open. Open a board to view its undo history.
+history-empty-no-entries = No undo history yet. Edit the board to record steps.
+history-current-marker = — Current position —
+history-entry-applied = { $title } — user { $user }
+history-entry-current = { $title } — user { $user } (current)
+history-entry-undone = { $title } — user { $user } (undone)
+history-checkpoint-row = Checkpoint: { $name }
+history-btn-restore = Restore
+history-btn-restore-named = Restore { $name }
+
 ## Versions panel (T2.554)
 
 panel-versions-title = Versions

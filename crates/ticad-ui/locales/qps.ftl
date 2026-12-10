@@ -295,6 +295,19 @@ eco-state-updated = [Ŭƥƌȧŧḗƌ ····]
 eco-state-removed = [Řḗḿǿṽḗƌ ····]
 eco-state-default = [Ɗḗƒȧŭŀŧ ····]
 
+## Undo History panel (T2.162)
+
+panel-history-title = [Ħīşŧǿřẏ ···]
+history-empty-no-board = [Ƞǿ ƀǿȧřƌ ǿƥḗƞ. Ǿƥḗƞ ȧ ƀǿȧřƌ ŧǿ ṽīḗẇ īŧş ŭƞƌǿ ħīşŧǿřẏ. ·························]
+history-empty-no-entries = [Ƞǿ ŭƞƌǿ ħīşŧǿřẏ ẏḗŧ. Ɇƌīŧ ŧħḗ ƀǿȧřƌ ŧǿ řḗƈǿřƌ şŧḗƥş. ························]
+history-current-marker = [— Ƈŭřřḗƞŧ ƥǿşīŧīǿƞ — ··········]
+history-entry-applied = [{ $title } — ŭşḗř { $user } ········]
+history-entry-current = [{ $title } — ŭşḗř { $user } (ƈŭřřḗƞŧ) ···········]
+history-entry-undone = [{ $title } — ŭşḗř { $user } (ŭƞƌǿƞḗ) ··········]
+history-checkpoint-row = [Ƈħḗƈķƥǿīƞŧ: { $name } ·········]
+history-btn-restore = [Řḗşŧǿřḗ ···]
+history-btn-restore-named = [Řḗşŧǿřḗ { $name } ········]
+
 ## Versions panel (T2.554)
 
 panel-versions-title = [Ṽḗřşīǿƞş ····]
