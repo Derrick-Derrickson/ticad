@@ -381,11 +381,13 @@ fn req_ui_195_right_click_and_hotkey_open_context_menu_for_object_selection_and_
     assert!(!kit.shell().menus.is_context_menu_open());
 
     // 2. With a footprint selected (and pointer away from any track), by Menu key.
-    kit.shell_mut()
-        .state
-        .editor
-        .selection
-        .replace(vec![footprint_uuid]);
+    {
+        let ed = &mut kit.shell_mut().state.editor;
+        if let Some(shared) = ed.shared_selection() {
+            shared.replace([footprint_uuid.clone()]);
+        }
+        ed.selection.replace(vec![footprint_uuid]);
+    }
     kit.feed_event(egui::Event::PointerMoved(egui::pos2(
         canvas_rect.left() + 4.0,
         canvas_rect.top() + 4.0,
@@ -420,7 +422,13 @@ fn req_ui_195_right_click_and_hotkey_open_context_menu_for_object_selection_and_
     kit.settle();
 
     // 3. During an active route tool (selection cleared), by Shift+F10 and right-click.
-    kit.shell_mut().state.editor.selection.clear();
+    {
+        let ed = &mut kit.shell_mut().state.editor;
+        if let Some(shared) = ed.shared_selection() {
+            shared.clear();
+        }
+        ed.selection.clear();
+    }
     kit.shell_mut()
         .state
         .editor
