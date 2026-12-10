@@ -1,20 +1,21 @@
 //! Altium internal (negative) planes in the ASCII export.
 //!
-//! ticad has no negative copper. A board's inner copper layers typed `power` are written as
-//! Altium internal planes:
+//! ticad has no negative copper. Inner copper layers typed `power` that came from Altium
+//! internal planes are written as planes again:
 //!
 //! - a copper zone on the layer is a split plane of its net (Altium draws the plane copper);
-//! - a copper keep-out on the layer is a void, written as the plain track, arc, Fill or Region
+//! - a keep-out on the layer that forbids copper pour is a void, written as the plain track, arc, Fill or Region
 //!   it was imported from (a split line, a board-edge pull-back track, a cut-out);
 //! - text on the layer is written as it is (Altium cuts it out of the plane).
 //!
-//! A `power` layer that carries tracks is written as a Mid layer instead: on a plane they
-//! would be voids.
+//! Only `power` layers imported from Altium planes are written as planes; other `power`
+//! layers are positive copper and stay Mid layers. A plane layer that carries tracks or
+//! copper graphics is written as a Mid layer too: on a plane they would be voids.
 
 use super::records::{altium_inner_layer, altium_plane_layers, AltiumInner};
 use crate::export::ExportReport;
 use crate::import::altium::keepout::{keepout_prim_for_zone, KeepoutPrim};
-use crate::import::altium::{ALTIUM_PLANE_FILL_MARK, ALTIUM_PLANE_OUTLINE_MARK, ALTIUM_PLANE_PRIM_PREFIX, ALTIUM_PULLBACK_PREFIX};
+use crate::import::altium::{ALTIUM_PLANE_FILL_MARK, ALTIUM_PLANE_NET_PREFIX, ALTIUM_PLANE_OUTLINE_MARK, ALTIUM_PLANE_PRIM_PREFIX, ALTIUM_PULLBACK_PREFIX};
 use std::borrow::Cow;
 use ticad_model::{Board, LayerId, LayerSet, Nm, Point, Zone};
 
@@ -32,9 +33,14 @@ pub fn plane_number(board: &Board, layer: LayerId) -> Option<u8> {
 /// The board as it is exported: a `power` layer with tracks (positive copper a plane cannot
 /// hold) is retyped `signal`, so it goes out as a Mid layer, and the report says so.
 pub fn board_for_export<'a>(board: &'a Board, report: &mut ExportReport) -> Cow<'a, Board> {
+    // Positive copper drawn on the layer, which a plane would turn into voids.
     let with_tracks: Vec<LayerId> = altium_plane_layers(board)
         .into_iter()
-        .filter(|&l| board.tracks.iter().any(|t| t.layer == l))
+        .filter(|&l| {
+            board.tracks.iter().any(|t| t.layer == l)
+                || board.graphics.iter().any(|g| g.layer == l)
+                || board.footprints.iter().any(|f| f.graphics.iter().any(|g| g.layer == l))
+        })
         .collect();
     if with_tracks.is_empty() {
         return Cow::Borrowed(board);
@@ -47,8 +53,8 @@ pub fn board_for_export<'a>(board: &'a Board, report: &mut ExportReport) -> Cow<
         report.approx_object(
             format!("layer:{}", l.name()),
             format!(
-                "power layer {} has tracks, which would be voids on an Altium internal plane; \
-                 written as a Mid layer",
+                "power layer {} has tracks or copper graphics, which would be voids on an \
+                 Altium internal plane; written as a Mid layer",
                 l.name()
             ),
         );
@@ -87,7 +93,7 @@ pub fn plane_net_names(board: &Board) -> Vec<(u8, String)> {
             [] => board
                 .vars
                 .user
-                .get(&format!("altium:board.PLANE{n}NETNAME"))
+                .get(&format!("{ALTIUM_PLANE_NET_PREFIX}{}", layer.name()))
                 .map(|v| v.trim().to_owned())
                 .filter(|v| !v.is_empty())
                 .unwrap_or_else(|| "(No Net)".to_owned()),
@@ -108,8 +114,9 @@ pub enum PlaneVoid {
     Region(Vec<Point>),
 }
 
-/// The zone is a keep-out on one Altium internal plane: a void in the plane. Returns the
-/// layer and the primitive to write.
+/// The zone is a void in one Altium internal plane: a keep-out on the plane imported from a
+/// plane primitive, or one that forbids copper pour. Returns the layer and the primitive to
+/// write.
 pub fn plane_void(board: &Board, zone: &Zone) -> Option<(LayerId, PlaneVoid)> {
     let ko = zone.keepout.as_ref()?;
     if ko.keep_in.is_some() {
@@ -120,6 +127,11 @@ pub fn plane_void(board: &Board, zone: &Zone) -> Option<(LayerId, PlaneVoid)> {
         return None;
     }
     let mark = board.vars.user.get(&format!("{ALTIUM_PLANE_PRIM_PREFIX}{}", zone.uuid)).map(String::as_str);
+    // A void removes plane copper. A keep-out that allows copper pour (a no-via area, say)
+    // removes none, so it stays a keep-out.
+    if mark.is_none() && !ko.copperpour {
+        return None;
+    }
     if let Some((prim, _)) = keepout_prim_for_zone(board, zone) {
         return Some((layer, PlaneVoid::Prim { prim, outline: mark == Some(ALTIUM_PLANE_OUTLINE_MARK) }));
     }
@@ -137,6 +149,9 @@ pub fn plane_void(board: &Board, zone: &Zone) -> Option<(LayerId, PlaneVoid)> {
 /// restrictions (a plane primitive only cuts the plane), and holes in its area.
 pub fn report_plane_void(board: &Board, zone: &Zone, report: &mut ExportReport) {
     let Some(ko) = &zone.keepout else { return };
+    if plane_void(board, zone).is_none() {
+        return;
+    }
     let marked = board.vars.user.contains_key(&format!("{ALTIUM_PLANE_PRIM_PREFIX}{}", zone.uuid));
     if !marked && (ko.tracks || ko.vias || ko.pads || ko.footprints) {
         report.approx_object(

@@ -83,6 +83,36 @@ struct TrackItem {
 
 /// Queue a keep-out track or arc, or with `keepout` false a plane void (a plain primitive on
 /// an internal plane; `plane_outline` for a board-edge pull-back track).
+/// Queue `zone` (in board coordinates) as the plain primitive of an internal-plane void when
+/// it is one, owned by component `comp`; false when it is not a plane void.
+fn push_plane_void(
+    board: &Board,
+    zone: &ticad_model::Zone,
+    comp: Option<usize>,
+    tracks: &mut Vec<TrackItem>,
+    arcs: &mut Vec<ArcItem>,
+    fills: &mut Vec<FillItem>,
+    report: &mut ExportReport,
+) -> bool {
+    let Some((layer, void)) = plane_void(board, zone) else {
+        return false;
+    };
+    report_plane_void(board, zone, report);
+    let uuid = zone.uuid.clone();
+    match void {
+        PlaneVoid::Prim { prim, outline } => push_keepout_prim(prim, layer, comp, false, outline, tracks, arcs),
+        PlaneVoid::Fill { p1, p2, rotation } => fills.push(FillItem {
+            comp,
+            net: NetId(0),
+            layer,
+            shape: FillShape::Rect { p1, p2, rotation, outline: Vec::new() },
+            uuid,
+        }),
+        PlaneVoid::Region(pts) => fills.push(FillItem { comp, net: NetId(0), layer, shape: FillShape::Region(pts), uuid }),
+    }
+    true
+}
+
 fn push_keepout_prim(
     prim: KeepoutPrim,
     layer: LayerId,
@@ -429,7 +459,11 @@ pub fn write_pcbdoc_ascii(
             );
         }
         for z in &fp.zones {
-            if let Some((prim, layer)) = keepout_prim_for_zone(board, &fp.zone_on_board(z)) {
+            let bz = fp.zone_on_board(z);
+            if push_plane_void(board, &bz, comp, &mut tracks, &mut arcs, &mut fills, &mut report) {
+                continue;
+            }
+            if let Some((prim, layer)) = keepout_prim_for_zone(board, &bz) {
                 push_keepout_prim(prim, layer, comp, true, false, &mut tracks, &mut arcs);
                 continue;
             }
@@ -443,28 +477,10 @@ pub fn write_pcbdoc_ascii(
     // Keep-out areas imported from Altium keep-out tracks and arcs go back as those primitives.
     // On an internal plane a keep-out is a void, written as a plain primitive.
     for z in &board.zones {
-        if let Some((layer, void)) = plane_void(board, z) {
-            report_plane_void(board, z, &mut report);
-            match void {
-                PlaneVoid::Prim { prim, outline } => {
-                    push_keepout_prim(prim, layer, None, false, outline, &mut tracks, &mut arcs)
-                }
-                PlaneVoid::Fill { p1, p2, rotation } => fills.push(FillItem {
-                    comp: None,
-                    net: NetId(0),
-                    layer,
-                    shape: FillShape::Rect { p1, p2, rotation, outline: Vec::new() },
-                    uuid: z.uuid.clone(),
-                }),
-                PlaneVoid::Region(pts) => fills.push(FillItem {
-                    comp: None,
-                    net: NetId(0),
-                    layer,
-                    shape: FillShape::Region(pts),
-                    uuid: z.uuid.clone(),
-                }),
-            }
-        } else if let Some((prim, layer)) = keepout_prim_for_zone(board, z) {
+        if push_plane_void(board, z, None, &mut tracks, &mut arcs, &mut fills, &mut report) {
+            continue;
+        }
+        if let Some((prim, layer)) = keepout_prim_for_zone(board, z) {
             push_keepout_prim(prim, layer, None, true, false, &mut tracks, &mut arcs);
         }
     }

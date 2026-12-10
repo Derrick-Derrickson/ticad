@@ -272,6 +272,7 @@ fn write_polygon_record(
 #[allow(clippy::too_many_arguments)]
 fn write_split_plane_record(
     poly_idx: usize,
+    name: &str,
     layer_name: &str,
     net_idx: Option<usize>,
     pts: &[Point],
@@ -293,6 +294,9 @@ fn write_split_plane_record(
     rec.int("UNIONINDEX", 0);
     rec.bool("PRIMITIVELOCK", true);
     rec.kv("POLYGONTYPE", "Split Plane");
+    if !name.is_empty() {
+        rec.kv("NAME", name);
+    }
     let closed = pts.first().filter(|first| pts.last() != Some(first));
     for (vi, pt) in pts.iter().chain(closed).enumerate() {
         let (vx, vy) = from_board_pt_offset(*pt, offset);
@@ -626,7 +630,8 @@ pub(super) fn write_zones_and_cutouts(
             };
             if plane_number(board, lid).is_some() {
                 // A split plane: Altium works out the plane copper itself.
-                write_split_plane_record(poly_idx, lname, net_idx, outline, offset, out, report);
+                write_split_plane_record(
+                    poly_idx, &zone.name, lname, net_idx, outline, offset, out, report);
                 poly_idx += 1;
                 continue;
             }

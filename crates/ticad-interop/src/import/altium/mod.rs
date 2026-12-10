@@ -35,6 +35,10 @@ pub const ALTIUM_LAYER_PREFIX: &str = "altium:layer.";
 /// Board variable prefix holding an Altium internal plane's pull-back from the board edge, in
 /// nm (the key ends with the ticad layer name).
 pub const ALTIUM_PULLBACK_PREFIX: &str = "altium:pullback.";
+/// Board variable prefix holding the net Altium recorded for an internal plane
+/// (`PLANEnNETNAME`); the key ends with the ticad layer name. Every plane layer imported from
+/// Altium has one, and only those power layers are written back as internal planes.
+pub const ALTIUM_PLANE_NET_PREFIX: &str = "altium:plane_net.";
 /// Board variable prefix marking a copper keep-out zone imported from a primitive drawn on an
 /// Altium internal plane (the key ends with the zone UUID). On a plane a primitive is a void,
 /// so the writer saves it as the plain primitive. The value is [`ALTIUM_PLANE_OUTLINE_MARK`]
@@ -64,6 +68,23 @@ fn connection_name(c: ticad_model::board::ZoneConnection) -> &'static str {
         ZoneConnection::Thermal => "thermal",
         ZoneConnection::ThtThermal => "tht_thermal",
     }
+}
+
+/// Board variable holding the clearance and connection settings the import gave split-plane
+/// zones (from the board's PlaneClearance and PlaneConnect rules), as [`plane_zone_settings`]
+/// text. Altium cannot give one split plane its own, so the writer reports zones that differ.
+pub const ALTIUM_PLANE_SETTINGS: &str = "altium:plane_settings";
+
+/// A zone's clearance and pad connection settings as text that compares equal while they are
+/// unchanged (see [`ALTIUM_PLANE_SETTINGS`]).
+pub fn plane_zone_settings(z: &ticad_model::Zone) -> String {
+    format!(
+        "{} {} {} {}",
+        z.clearance,
+        connection_name(z.pad_connection),
+        z.thermal_gap,
+        z.thermal_bridge_width
+    )
 }
 
 /// The board settings behind each board-wide default rule the Altium writer can add, as text

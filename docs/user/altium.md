@@ -64,8 +64,10 @@ Some things are lost or changed. The export report lists each of them:
   - The split-plane zones are imported unfilled, so the planes connect nothing until you fill them. Run `zone.fill_all` after `import.board` to check connections in ticad.
   - Text on a plane is copper text in ticad, where Altium cuts it out of the plane.
   - A plane with a net but no split plane gets no zone in ticad, so it connects nothing there. The export keeps its net. To connect it in ticad, draw a zone of the net on the plane.
-  - A power layer with tracks on it is exported as a Mid layer, because Altium planes cannot carry tracks.
-  - Zones on a plane cannot have their own clearance or connection settings in Altium. They take the board's PlaneClearance and PlaneConnect rules.
+  - Only power layers imported from Altium planes are exported as planes. Other power layers, such as those of a KiCad board, are positive copper, so they are exported as Mid layers.
+  - A plane with tracks or copper graphics on it is exported as a Mid layer, because Altium planes cannot carry them.
+  - Zones on a plane cannot have their own clearance or connection settings in Altium. They take the board's PlaneClearance and PlaneConnect rules. The export report lists zones whose settings differ from what the import gave them.
+  - A keep-out on a plane is exported as a void when it keeps copper pour out. Other keep-outs stay keep-outs.
 - **3D bodies.** Only component heights are kept, so Altium shows no 3D bodies.
 - **Dimensions.** Altium needs each end of a dimension to sit on the end of a track or line.
   - A dimension whose ends are not on a track or line end is dropped.

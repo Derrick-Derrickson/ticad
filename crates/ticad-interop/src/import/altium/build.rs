@@ -5,8 +5,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::{
-    ALTIUM_BOARD_RULE_PREFIX, ALTIUM_FILL_ZONE_MARK, ALTIUM_LAYER_PREFIX, ALTIUM_PLANE_FILL_MARK, ALTIUM_PLANE_OUTLINE_MARK,
-    ALTIUM_PLANE_PRIM_PREFIX, ALTIUM_PLANE_VOID_MARK, ALTIUM_PULLBACK_PREFIX, ALTIUM_REGION_GRAPHIC_PREFIX, ALTIUM_REGION_ZONE_PREFIX,
+    ALTIUM_BOARD_RULE_PREFIX, ALTIUM_FILL_ZONE_MARK, ALTIUM_LAYER_PREFIX, ALTIUM_PLANE_FILL_MARK, ALTIUM_PLANE_NET_PREFIX,
+    ALTIUM_PLANE_OUTLINE_MARK, ALTIUM_PLANE_PRIM_PREFIX, ALTIUM_PLANE_VOID_MARK, ALTIUM_PULLBACK_PREFIX, ALTIUM_REGION_GRAPHIC_PREFIX, ALTIUM_REGION_ZONE_PREFIX,
 };
 
 use ticad_model::annot::{DimKind, Dimension, HAlign, TextItem, TextStyle, VAlign};
@@ -378,6 +378,14 @@ pub fn build_board(
     }
 
     order_split_planes(&mut board);
+    let first_split = board
+        .zones
+        .iter()
+        .find(|z| z.keepout.is_none() && z.layers.iter().any(|l| board.layers.iter().any(|d| d.id == l && d.kind == "power")))
+        .map(super::plane_zone_settings);
+    if let Some(text) = first_split {
+        board.vars.user.insert(super::ALTIUM_PLANE_SETTINGS.to_owned(), text);
+    }
 
     // 13. Regions (excluding BoardRegion). A binary PcbDoc stores every region twice, in
     // `Regions6` and again in `ShapeBasedRegions6`; import one copy, preferring the shape-based
@@ -645,8 +653,20 @@ fn build_layers_and_stack(
     defined.insert(LayerId::EDGE_CUTS);
     for name in &seen_names {
         if let Some(id) = resolved.resolve(name) {
-            if name.starts_with("INTERNALPLANE") && id.is_copper() {
+            if let Some(n) = name.strip_prefix("INTERNALPLANE")
+                && id.is_copper()
+            {
                 planes.insert(id);
+                // The plane's net as Altium recorded it for its own plane number; the key is
+                // the ticad layer, so the writer finds it whatever the plane is renumbered to.
+                let net = doc
+                    .board
+                    .first()
+                    .and_then(|b| b.get(&format!("PLANE{n}NETNAME")))
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .unwrap_or("(No Net)");
+                board.vars.user.insert(format!("{ALTIUM_PLANE_NET_PREFIX}{}", id.name()), net.to_owned());
                 report.approx_object(
                     format!("layer:{name}"),
                     loc(source, &format!("layer/{name}")),
@@ -1702,6 +1722,13 @@ fn import_keepout_prim(
         smoothing: None,
         uuid,
     };
+    push_owned_zone(zone, footprint, board, footprints);
+    report.imported_objects += 1;
+    Some(ret)
+}
+
+/// Add `zone` (in board coordinates) to footprint `footprint` when it has one, else to the board.
+fn push_owned_zone(zone: Zone, footprint: Option<usize>, board: &mut Board, footprints: &mut [Footprint]) {
     match footprint.and_then(|ci| footprints.get_mut(ci)) {
         Some(fp) => {
             // Footprint zones are in the footprint's own frame.
@@ -1718,8 +1745,6 @@ fn import_keepout_prim(
             board.zones.push(zone);
         }
     }
-    report.imported_objects += 1;
-    Some(ret)
 }
 
 fn arc_point(center: Point, radius: Nm, angle_deg: f64) -> Point {
@@ -1894,6 +1919,15 @@ fn import_fill(
     };
     let corners = fill_corners(fill);
 
+    if layer.is_copper() && is_altium_plane(&fill.common.layer) {
+        let uuid = uuids.next();
+        mark_plane_prim(board, &uuid, ALTIUM_PLANE_FILL_MARK);
+        let fp = fill.common.component_index.and_then(|ci| usize::try_from(ci).ok());
+        push_owned_zone(plane_void_zone(layer, vec![corners], uuid), fp, board, footprints);
+        report.imported_objects += 1;
+        return;
+    }
+
     if let Some(ci) = fill.common.component_index
         && ci >= 0
         && (ci as usize) < footprints.len()
@@ -1907,14 +1941,6 @@ fn import_fill(
             net,
             uuid: uuids.next(),
         });
-        report.imported_objects += 1;
-        return;
-    }
-
-    if layer.is_copper() && is_altium_plane(&fill.common.layer) {
-        let uuid = uuids.next();
-        mark_plane_prim(board, &uuid, ALTIUM_PLANE_FILL_MARK);
-        board.zones.push(plane_void_zone(layer, vec![corners], uuid));
         report.imported_objects += 1;
         return;
     }
@@ -2333,6 +2359,14 @@ fn import_region(
         Some((center, radius)) => GraphicGeom::Simple(Shape::Circle { center, radius }),
         None => GraphicGeom::Poly(pts),
     };
+    if layer.is_copper() && !region.is_keepout && is_altium_plane(&region.common.layer) {
+        let uuid = uuids.next();
+        mark_plane_prim(board, &uuid, ALTIUM_PLANE_VOID_MARK);
+        let fp = region.common.component_index.and_then(|ci| usize::try_from(ci).ok());
+        push_owned_zone(plane_void_zone(layer, vec![pts], uuid), fp, board, footprints);
+        report.imported_objects += 1;
+        return;
+    }
     if let Some(ci) = region.common.component_index
         && ci >= 0
         && (ci as usize) < footprints.len()
@@ -2387,10 +2421,6 @@ fn import_region(
             smoothing: None,
             uuid: uuids.next(),
         });
-    } else if layer.is_copper() && is_altium_plane(&region.common.layer) {
-        let uuid = uuids.next();
-        mark_plane_prim(board, &uuid, ALTIUM_PLANE_VOID_MARK);
-        board.zones.push(plane_void_zone(layer, vec![pts], uuid));
     } else if layer.is_copper() {
         let mut ls = LayerSet::EMPTY;
         ls.insert(layer);
