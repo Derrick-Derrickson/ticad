@@ -8,6 +8,7 @@
 pub mod backdrill;
 pub mod clearance;
 pub mod cursor;
+pub mod grid;
 pub mod labels;
 pub mod ratsnest;
 pub mod route_hud;
@@ -21,6 +22,7 @@ pub use clearance::{
     ClearanceOutlineMode, ClearanceProvider, ClearanceSettings, ClearanceSettingsHandle,
 };
 pub use cursor::{CrosshairStyle, CursorProvider, CursorSettings, CursorSettingsHandle};
+pub use grid::{GridProvider, GridSettings, GridSettingsHandle, GridStyle};
 pub use labels::{LabelSettings, LabelSettingsHandle, LabelsProvider};
 pub use ratsnest::RatsnestProvider;
 pub use route_hud::RouteHudProvider;
@@ -109,6 +111,16 @@ impl OverlayRegistry {
         )
     }
 
+    /// Create a default registry whose [`GridProvider`] shares `grid_settings`.
+    pub fn with_grid_settings(grid_settings: GridSettingsHandle) -> Self {
+        Self::with_all_settings(
+            LabelSettingsHandle::default(),
+            CursorSettingsHandle::default(),
+            ClearanceSettingsHandle::default(),
+            grid_settings,
+        )
+    }
+
     /// Create a default registry sharing `label_settings`, `cursor_settings`, and
     /// `clearance_settings`.
     pub fn with_settings(
@@ -116,7 +128,24 @@ impl OverlayRegistry {
         cursor_settings: CursorSettingsHandle,
         clearance_settings: ClearanceSettingsHandle,
     ) -> Self {
+        Self::with_all_settings(
+            label_settings,
+            cursor_settings,
+            clearance_settings,
+            GridSettingsHandle::default(),
+        )
+    }
+
+    /// Create a default registry sharing `label_settings`, `cursor_settings`,
+    /// `clearance_settings`, and `grid_settings`.
+    pub fn with_all_settings(
+        label_settings: LabelSettingsHandle,
+        cursor_settings: CursorSettingsHandle,
+        clearance_settings: ClearanceSettingsHandle,
+        grid_settings: GridSettingsHandle,
+    ) -> Self {
         let mut reg = Self::new();
+        reg.register("grid", Box::new(GridProvider::with_handle(grid_settings)));
         reg.register("sheet", Box::new(SheetProvider));
         reg.register("tool_preview", Box::new(ToolPreviewProvider));
         reg.register("route_hud", Box::new(RouteHudProvider));

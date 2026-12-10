@@ -88,6 +88,9 @@ status-delta = [ƌẊ: { $dx }  ƌŶ: { $dy }  Ɗ: { $dist } ····]
 # Active snap grid spacing in the status bar
 status-grid = [Ɠřīƌ: { $grid } ····]
 
+# Status bar label when snap grid is hidden (toggled off or below minimum spacing)
+status-grid-hidden = [Ɠřīƌ: { $grid } (ħīƌƌḗƞ) ····]
+
 # Status bar label when snap grid is disabled
 status-grid-off = [Ɠřīƌ: Ǿƒƒ ····]
 
@@ -189,6 +192,8 @@ latency-histogram-axis = [1ŭş .. 5ḿş .. 33ḿş (ŀǿɠ2) ········�
 ## Panel dock/float/tab actions
 
 menu-panels = [Ƥȧƞḗŀş ···]
+menu-workspaces = [Ẇǿřķşƥȧƈḗş ·····]
+workspace-reset-item = [Řḗşḗŧ Ẇǿřķşƥȧƈḗ ········]
 panel-action-float = [Ƒŀǿȧŧ ···]
 panel-action-hide = [Ħīƌḗ ···]
 panel-action-dock-leading = [Ḓǿċķ Ŀḗȧƌīƞɠ ·····]

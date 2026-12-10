@@ -1,6 +1,7 @@
 //! Headless editor state holding view, selection, and the active-tool stack (ARCH_UI_006).
 //! Independent of egui/winit so agents and tests drive it directly.
 
+pub use crate::grid_region::RegionalGridList;
 pub use crate::macro_rec::MacroHandle;
 pub use crate::online_drc::OnlineDrcHandle;
 pub use crate::origin::RelativeOriginHandle;
@@ -63,7 +64,6 @@ pub struct CursorState {
 }
 
 /// Headless editor state: view, selection, active tool stack, and rule mode.
-#[derive(Default)]
 pub struct EditorState {
     pub view: ViewState,
     pub selection: Selection,
@@ -81,6 +81,33 @@ pub struct EditorState {
     cursor: Option<CursorState>,
     units: UnitsHandle,
     sheet_visible: bool,
+    grid_visible: bool,
+    regional_grids: RegionalGridList,
+}
+
+impl Default for EditorState {
+    fn default() -> Self {
+        Self {
+            view: ViewState::default(),
+            selection: Selection::default(),
+            select_slots: SelectionSlots::default(),
+            tools: ToolStack::default(),
+            snapper: Snapper::default(),
+            online_drc: OnlineDrcHandle::default(),
+            macro_rec: MacroHandle::default(),
+            relative_origin: RelativeOriginHandle::default(),
+            ratsnest: RatsnestViewHandle::default(),
+            select_filter: SelectFilterHandle::default(),
+            shared_selection: None,
+            last_command: None,
+            route_status: None,
+            cursor: None,
+            units: UnitsHandle::default(),
+            sheet_visible: false,
+            grid_visible: crate::view_zoom::DEFAULT_GRID_VISIBLE,
+            regional_grids: RegionalGridList::default(),
+        }
+    }
 }
 
 impl EditorState {
@@ -344,6 +371,26 @@ impl EditorState {
     /// Show or hide the drawing-sheet border overlay (REQ_UI_021).
     pub fn set_sheet_visible(&mut self, visible: bool) {
         self.sheet_visible = visible;
+    }
+
+    /// Whether the grid overlay is visible (`false` by default in headless state).
+    pub fn grid_visible(&self) -> bool {
+        self.grid_visible
+    }
+
+    /// Set grid overlay visibility.
+    pub fn set_grid_visible(&mut self, visible: bool) {
+        self.grid_visible = visible;
+    }
+
+    /// Regional and rotated grids attached to the editor state.
+    pub fn regional_grids(&self) -> &RegionalGridList {
+        &self.regional_grids
+    }
+
+    /// Replace the regional and rotated grids attached to the editor state.
+    pub fn set_regional_grids(&mut self, grids: RegionalGridList) {
+        self.regional_grids = grids;
     }
 
     /// Snap a raw board point through the editor's [`Snapper`] (ARCH_UI_007).

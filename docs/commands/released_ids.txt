@@ -159,6 +159,7 @@ view.fill
 view.flip
 view.forward
 view.goto
+view.grid
 view.opacity
 view.pan_down
 view.pan_left
@@ -265,6 +266,8 @@ select.query
 filter.query
 panel.show
 workspace.reset
+workspace.save
+workspace.switch
 select.all
 select.all_on_layer
 select.block
