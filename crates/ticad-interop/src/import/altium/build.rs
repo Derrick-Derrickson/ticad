@@ -85,6 +85,24 @@ impl UuidGen {
         self.0 += 1;
         id
     }
+
+    /// The UUIDs handed out since the counter stood at `from`.
+    fn since(&self, from: u64) -> impl Iterator<Item = String> {
+        (from..self.0).map(|n| format!("00000000-0000-4000-8000-{n:012x}"))
+    }
+}
+
+/// The items made from each union's primitives, by union index (see [`super::unions`]).
+#[derive(Default)]
+struct UnionMembers(BTreeMap<u32, Vec<String>>);
+
+impl UnionMembers {
+    /// Note the UUIDs handed out since `from` as made from a primitive of union `index`.
+    fn note(&mut self, index: u32, uuids: &UuidGen, from: u64) {
+        if index != 0 {
+            self.0.entry(index).or_default().extend(uuids.since(from));
+        }
+    }
 }
 
 /// Convert an Altium `(x_nm, y_nm)` point (Y-up) into ticad board coordinates (Y-down).
@@ -364,9 +382,12 @@ pub fn build_board(
 
     // 8. Vias -> board.vias.
     let mut via_masks: BTreeMap<String, usize> = BTreeMap::new();
+    let mut unions = UnionMembers::default();
     for via in &doc.vias {
         let net = resolve_net_idx(via.common.net_index);
+        let from = uuids.0;
         let v = build_via(via, net, &layer_map, &mut uuids);
+        unions.note(via.common.union_index, &uuids, from);
         let p = v.padstack.protection;
         if [p.top, p.bottom].iter().flatten().any(|s| s.open) {
             *via_masks.entry(via_mask_setting(via)).or_default() += 1;
@@ -392,6 +413,7 @@ pub fn build_board(
     // 9. Tracks -> board.tracks (free copper) or Graphic (non-copper / footprint).
     for trk in &doc.tracks {
         let net = resolve_net_idx(trk.common.net_index);
+        let from = uuids.0;
         import_track(
             trk,
             net,
@@ -402,11 +424,13 @@ pub fn build_board(
             &mut uuids,
             source,
         );
+        unions.note(trk.common.union_index, &uuids, from);
     }
 
     // 10. Arcs -> board.tracks (free copper) or Graphic (non-copper / footprint).
     for arc in &doc.arcs {
         let net = resolve_net_idx(arc.common.net_index);
+        let from = uuids.0;
         import_arc(
             arc,
             net,
@@ -417,11 +441,13 @@ pub fn build_board(
             &mut uuids,
             source,
         );
+        unions.note(arc.common.union_index, &uuids, from);
     }
 
     // 11. Fills -> Zone (free copper) or Graphic (non-copper / footprint).
     for fill in &doc.fills {
         let net = resolve_net_idx(fill.common.net_index);
+        let from = uuids.0;
         import_fill(
             fill,
             net,
@@ -432,6 +458,7 @@ pub fn build_board(
             &mut uuids,
             source,
         );
+        unions.note(fill.common.union_index, &uuids, from);
     }
 
     // 12. Polygons -> Zone. Split planes on internal planes are zones too.
@@ -481,6 +508,7 @@ pub fn build_board(
             continue;
         }
         let net = resolve_net_idx(region.common.net_index);
+        let from = uuids.0;
         import_region(
             region,
             net,
@@ -491,6 +519,7 @@ pub fn build_board(
             &mut uuids,
             source,
         );
+        unions.note(region.common.union_index, &uuids, from);
     }
 
     // 13b. Rules scoped to Altium's poured polygons cannot tell them from static copper zones.
@@ -498,6 +527,7 @@ pub fn build_board(
 
     // 14. Texts -> board.texts or fp.graphics.
     for txt in &doc.texts {
+        let from = uuids.0;
         import_text(
             txt,
             &layer_map,
@@ -507,6 +537,7 @@ pub fn build_board(
             &mut uuids,
             source,
         );
+        unions.note(txt.common.union_index, &uuids, from);
     }
 
     // 15. Dimensions -> board.dimensions (or report).
@@ -569,6 +600,17 @@ pub fn build_board(
 
     // Commit footprints to board.
     board.footprints = footprints.into_iter().collect();
+
+    // 16b. Unions -> tuning patterns (length tunings) or groups of the items their primitives
+    // became.
+    super::unions::add_unions(
+        &mut board,
+        unions.0,
+        &doc.union_names,
+        &doc.smart_unions,
+        |name| resolve_layer(&layer_map, name),
+        || uuids.next(),
+    );
 
     // 17. Ensure every LayerId referenced on the board exists in board.layers.
     ensure_referenced_layers(&mut board);

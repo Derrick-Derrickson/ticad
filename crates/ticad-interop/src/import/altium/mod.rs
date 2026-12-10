@@ -6,6 +6,7 @@ pub mod build;
 pub mod identity;
 pub mod keepout;
 pub mod records;
+pub mod unions;
 
 pub use build::{build_board, AltiumImporter};
 pub(crate) use build::{combine_binary_scopes, combine_unary_scopes};

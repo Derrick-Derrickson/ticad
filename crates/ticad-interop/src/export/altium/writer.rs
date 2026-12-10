@@ -11,6 +11,7 @@ use super::rules::write_classes_and_rules;
 use super::identity;
 use crate::export::{ExportError, ExportOptions, ExportReport, Exporter};
 use crate::import::altium::keepout::{keepout_prim_for_zone, KeepoutPrim, RESTRICT_ALL};
+use crate::import::altium::unions::union_indices;
 use crate::import::altium::{ALTIUM_REGION_GRAPHIC_PREFIX, ALTIUM_VIA_MASK};
 use std::collections::HashMap;
 use std::path::Path;
@@ -66,6 +67,8 @@ struct ArcItem {
     keepout: Option<u8>,
     /// Altium's board-edge pull-back primitive on an internal plane (`POLYGON=-2`).
     plane_outline: bool,
+    /// The union the primitive is in (`UNIONINDEX`), 0 for none.
+    union: u32,
 }
 
 struct TrackItem {
@@ -80,16 +83,20 @@ struct TrackItem {
     keepout: Option<u8>,
     /// Altium's board-edge pull-back primitive on an internal plane (`POLYGON=-2`).
     plane_outline: bool,
+    /// The union the primitive is in (`UNIONINDEX`), 0 for none.
+    union: u32,
 }
 
 /// Queue a keep-out track or arc, or with `keepout` false a plane void (a plain primitive on
 /// an internal plane; `plane_outline` for a board-edge pull-back track).
 /// Queue `zone` (in board coordinates) as the plain primitive of an internal-plane void when
 /// it is one, owned by component `comp`; false when it is not a plane void.
+#[allow(clippy::too_many_arguments)]
 fn push_plane_void(
     board: &Board,
     zone: &ticad_model::Zone,
     comp: Option<usize>,
+    union: u32,
     tracks: &mut Vec<TrackItem>,
     arcs: &mut Vec<ArcItem>,
     fills: &mut Vec<FillItem>,
@@ -101,7 +108,7 @@ fn push_plane_void(
     report_plane_void(board, zone, report);
     let uuid = zone.uuid.clone();
     match void {
-        PlaneVoid::Prim { prim, outline } => push_keepout_prim(prim, layer, comp, false, outline, tracks, arcs),
+        PlaneVoid::Prim { prim, outline } => push_keepout_prim(prim, layer, comp, false, outline, union, tracks, arcs),
         PlaneVoid::Fill { p1, p2, rotation } => fills.push(FillItem {
             comp,
             net: NetId(0),
@@ -114,12 +121,14 @@ fn push_plane_void(
     true
 }
 
+#[allow(clippy::too_many_arguments)]
 fn push_keepout_prim(
     prim: KeepoutPrim,
     layer: LayerId,
     comp: Option<usize>,
     keepout: bool,
     plane_outline: bool,
+    union: u32,
     tracks: &mut Vec<TrackItem>,
     arcs: &mut Vec<ArcItem>,
 ) {
@@ -134,6 +143,7 @@ fn push_keepout_prim(
             b,
             keepout: keepout.then_some(restrictions),
             plane_outline,
+            union,
         }),
         KeepoutPrim::Arc { center, radius, start_deg, end_deg, width, restrictions } => {
             arcs.push(ArcItem {
@@ -148,6 +158,7 @@ fn push_keepout_prim(
                 end_deg,
                 keepout: keepout.then_some(restrictions),
                 plane_outline,
+                union,
             })
         }
     }
@@ -395,6 +406,16 @@ pub fn write_pcbdoc_ascii(
     let mut report = ExportReport::new("altium");
     let board = &*board_for_export(board, &mut report);
     let offset = compute_workspace_offset(board);
+    let unions = union_indices(board);
+    let union_of = |uuid: &str| unions.get(uuid).copied().unwrap_or(0);
+    for g in board.generated.iter().filter(|g| g.kind == "tuning_pattern") {
+        if g.members.iter().any(|m| unions.contains_key(m)) {
+            report.approx_object(
+                format!("tuning_pattern:{}", g.uuid),
+                "tuning pattern exported as a union of its tracks: an ASCII PcbDoc cannot carry its length-tuning settings",
+            );
+        }
+    }
 
     // 1. Board records (header + origin + outline, V9 stack, legacy layer names) + cutouts.
     let cutout_regions = write_board_records(board, offset, &mut out, &mut report);
@@ -538,11 +559,11 @@ pub fn write_pcbdoc_ascii(
         }
         for z in &fp.zones {
             let bz = fp.zone_on_board(z);
-            if push_plane_void(board, &bz, comp, &mut tracks, &mut arcs, &mut fills, &mut report) {
+            if push_plane_void(board, &bz, comp, 0, &mut tracks, &mut arcs, &mut fills, &mut report) {
                 continue;
             }
             if let Some((prim, layer)) = keepout_prim_for_zone(board, &bz) {
-                push_keepout_prim(prim, layer, comp, true, false, &mut tracks, &mut arcs);
+                push_keepout_prim(prim, layer, comp, true, false, 0, &mut tracks, &mut arcs);
                 continue;
             }
             if let Some(ko) = &z.keepout
@@ -552,7 +573,7 @@ pub fn write_pcbdoc_ascii(
                 && let Some(ring) = fp.zone_on_board(z).outline.first().filter(|r| r.len() >= 3)
             {
                 for layer_name in super::pour::zone_altium_layers(board, z, &mut report) {
-                    fp_cutouts.push(GraphicRegion { comp, net_idx: None, layer_name, pts: ring.clone(), circle: None, cutout: true });
+                    fp_cutouts.push(GraphicRegion { comp, net_idx: None, layer_name, pts: ring.clone(), circle: None, cutout: true, union: 0 });
                 }
                 continue;
             }
@@ -566,21 +587,24 @@ pub fn write_pcbdoc_ascii(
     // Keep-out areas imported from Altium keep-out tracks and arcs go back as those primitives.
     // On an internal plane a keep-out is a void, written as a plain primitive.
     for z in &board.zones {
-        if push_plane_void(board, z, None, &mut tracks, &mut arcs, &mut fills, &mut report) {
+        let union = union_of(&z.uuid);
+        if push_plane_void(board, z, None, union, &mut tracks, &mut arcs, &mut fills, &mut report) {
             continue;
         }
         if let Some((prim, layer)) = keepout_prim_for_zone(board, z) {
-            push_keepout_prim(prim, layer, None, true, false, &mut tracks, &mut arcs);
+            push_keepout_prim(prim, layer, None, true, false, union, &mut tracks, &mut arcs);
         }
     }
 
     // Board-level tracks & arcs.
     for t in &board.tracks {
+        let union = union_of(&t.uuid);
         match t.geom {
             TrackGeom::Segment { a, b } => {
                 tracks.push(TrackItem {
                     keepout: None,
                     plane_outline: false,
+                    union,
                     comp: None,
                     net: t.net,
                     layer: t.layer,
@@ -595,6 +619,7 @@ pub fn write_pcbdoc_ascii(
                     arcs.push(ArcItem {
                         keepout: None,
                         plane_outline: false,
+                        union,
                         comp: None,
                         net: t.net,
                         layer: t.layer,
@@ -609,6 +634,7 @@ pub fn write_pcbdoc_ascii(
                     tracks.push(TrackItem {
                         keepout: None,
                         plane_outline: false,
+                        union,
                         comp: None,
                         net: t.net,
                         layer: t.layer,
@@ -633,6 +659,7 @@ pub fn write_pcbdoc_ascii(
         }
         collect_board_graphic(
             g,
+            union_of(&g.uuid),
             &mut arcs,
             &mut tracks,
             &mut fills,
@@ -712,7 +739,7 @@ pub fn write_pcbdoc_ascii(
         if keepout.is_some() {
             rec.bool("KEEPOUT", true);
         }
-        rec.int("UNIONINDEX", 0);
+        rec.int("UNIONINDEX", item.union);
         rec.kv("SOLDERMASKEXPANSIONMODE", "None");
         rec.kv("PASTEMASKEXPANSIONMODE", "None");
         if let Some(r) = keepout {
@@ -790,7 +817,7 @@ pub fn write_pcbdoc_ascii(
         rec.bool("LOCKED", via.locked);
         rec.bool("POLYGONOUTLINE", false);
         rec.bool("USERROUTED", true);
-        rec.int("UNIONINDEX", 0);
+        rec.int("UNIONINDEX", union_of(&via.uuid));
         write_via_mask(board, via, &mut rec);
         rec.kv("PASTEMASKEXPANSIONMODE", "None");
         rec.mil("X", vx);
@@ -837,7 +864,7 @@ pub fn write_pcbdoc_ascii(
         if keepout.is_some() {
             rec.bool("KEEPOUT", true);
         }
-        rec.int("UNIONINDEX", 0);
+        rec.int("UNIONINDEX", item.union);
         rec.kv("SOLDERMASKEXPANSIONMODE", "None");
         rec.kv("PASTEMASKEXPANSIONMODE", "None");
         if let Some(r) = keepout {
@@ -889,7 +916,7 @@ pub fn write_pcbdoc_ascii(
         rec.bool("LOCKED", false);
         rec.bool("POLYGONOUTLINE", false);
         rec.bool("USERROUTED", true);
-        rec.int("UNIONINDEX", 0);
+        rec.int("UNIONINDEX", union_of(&txt.uuid));
         rec.mil("X1", x1);
         rec.mil("Y1", y1);
         rec.mil("X2", x2);
@@ -971,6 +998,7 @@ pub fn write_pcbdoc_ascii(
                     pts,
                     circle: None,
                     cutout: false,
+                    union: union_of(&item.uuid),
                 });
                 continue;
             }
@@ -982,6 +1010,7 @@ pub fn write_pcbdoc_ascii(
                     pts: Vec::new(),
                     circle: Some((center, radius)),
                     cutout: false,
+                    union: union_of(&item.uuid),
                 });
                 continue;
             }
@@ -1001,7 +1030,7 @@ pub fn write_pcbdoc_ascii(
         rec.bool("LOCKED", false);
         rec.bool("POLYGONOUTLINE", false);
         rec.bool("USERROUTED", true);
-        rec.int("UNIONINDEX", 0);
+        rec.int("UNIONINDEX", union_of(&item.uuid));
         rec.kv("SOLDERMASKEXPANSIONMODE", "None");
         rec.kv("PASTEMASKEXPANSIONMODE", "None");
         rec.mil("X1", x1.min(x2));
@@ -1022,6 +1051,7 @@ pub fn write_pcbdoc_ascii(
         graphic_regions,
         cutout_regions,
         &text_boxes,
+        &unions,
         &mut out,
         &mut report,
     );
@@ -2179,11 +2209,12 @@ fn collect_graphic(
         });
         return;
     }
-    collect_non_text_graphic(g, comp, arcs, tracks, fills, report);
+    collect_non_text_graphic(g, comp, 0, arcs, tracks, fills, report);
 }
 
 fn collect_board_graphic(
     g: &Graphic,
+    union: u32,
     arcs: &mut Vec<ArcItem>,
     tracks: &mut Vec<TrackItem>,
     fills: &mut Vec<FillItem>,
@@ -2207,12 +2238,13 @@ fn collect_board_graphic(
         });
         return;
     }
-    collect_non_text_graphic(g, None, arcs, tracks, fills, report);
+    collect_non_text_graphic(g, None, union, arcs, tracks, fills, report);
 }
 
 fn collect_non_text_graphic(
     g: &Graphic,
     comp: Option<usize>,
+    union: u32,
     arcs: &mut Vec<ArcItem>,
     tracks: &mut Vec<TrackItem>,
     fills: &mut Vec<FillItem>,
@@ -2223,6 +2255,7 @@ fn collect_non_text_graphic(
             tracks.push(TrackItem {
                 keepout: None,
                 plane_outline: false,
+                union,
                 comp,
                 net: g.net,
                 layer: g.layer,
@@ -2237,6 +2270,7 @@ fn collect_non_text_graphic(
                 arcs.push(ArcItem {
                     keepout: None,
                     plane_outline: false,
+                    union,
                     comp,
                     net: g.net,
                     layer: g.layer,
@@ -2251,6 +2285,7 @@ fn collect_non_text_graphic(
                 tracks.push(TrackItem {
                     keepout: None,
                     plane_outline: false,
+                    union,
                     comp,
                     net: g.net,
                     layer: g.layer,
@@ -2281,6 +2316,7 @@ fn collect_non_text_graphic(
             arcs.push(ArcItem {
                 keepout: None,
                 plane_outline: false,
+                union,
                 comp,
                 net: g.net,
                 layer: g.layer,
@@ -2315,6 +2351,7 @@ fn collect_non_text_graphic(
                     tracks.push(TrackItem {
                         keepout: None,
                         plane_outline: false,
+                        union,
                         comp,
                         net: g.net,
                         layer: g.layer,
@@ -2356,6 +2393,7 @@ fn collect_non_text_graphic(
                     tracks.push(TrackItem {
                         keepout: None,
                         plane_outline: false,
+                        union,
                         comp,
                         net: g.net,
                         layer: g.layer,
@@ -2369,6 +2407,7 @@ fn collect_non_text_graphic(
                     tracks.push(TrackItem {
                         keepout: None,
                         plane_outline: false,
+                        union,
                         comp,
                         net: g.net,
                         layer: g.layer,

@@ -68,6 +68,14 @@ Most of an Altium board comes back as it was:
   - The plane zones follow the board's **PlaneClearance** and **PlaneConnect** rules.
 - **Texts.** Designator and comment texts come back. A component's comment becomes the footprint value in ticad.
 - **Dimensions.** Linear and radial dimensions come back. A radial dimension still names its arc, and its leader ends where it did. Altium redraws their lines, arrows and text itself.
+- **Unions.** Altium unions (primitives that move and select as one, such as a tuned meander, a drill table or imported graphics) come back as unions with the same members.
+  - Each union becomes a ticad group named after the union, so its members move and select together. An Altium length tuning becomes a ticad tuning pattern instead (see below).
+  - Edits keep the unions valid. A deleted item leaves its union, a union with nothing left is dropped, and a copied item joins no union. An item you add to a union's group joins the union.
+  - Tuning patterns made in ticad, or in KiCad, are exported as unions too.
+- **Length tunings.** A binary `.PcbDoc` keeps the settings of each interactive length tuning. ticad reads them into a tuning pattern of the tuned net, with the meander's tracks as its members: the base line, target length, gap, maximum and minimum amplitude, miter size, corner style and one-sided setting.
+  - The tolerance is read as the allowed shortfall: the target becomes the maximum length and the target minus the tolerance the minimum.
+  - Differential-pair tunings and tunings with arc or rounded corners are not decoded, because no test board has them. They stay plain unions.
+  - The complete Altium settings of each tuning and drill table are kept in a hidden `altium:smart_union.*` board property.
 - **Differential pairs.** Altium's differential pairs are imported as ticad differential pairs and come back. Pairs that ticad infers from net names are not written.
 - **Rules.** Design rules come back under their Altium names, including rules ticad cannot translate (written back verbatim). ticad adds no default rules to a board that came from Altium. A board-wide minimum set to zero, such as a 0 mil solder mask sliver, comes back at zero, so Altium does not add its own default in its place.
   - ticad translates rule scopes that combine queries with `and`, `or`, `not` and brackets, as well as `InComponent` and `HasFootprint`, so its own DRC and pour fills use those rules. `InPolygon` is translated only on boards without static copper regions or fills, because ticad treats those as zones just like pours. Names that contain quotes or the wildcards `*` and `?` are not translated. A translated rule goes back with its scopes exactly as they were written, unless you change its condition in ticad. Scopes that use other queries, such as rooms, pin counts or package types, are not translated: those rules are written back verbatim, and ticad's DRC skips them.
@@ -100,4 +108,5 @@ Some things are lost or changed. The export report lists each of them:
 - **Changed keep-outs.** A keep-out area from an Altium keep-out track or arc whose shape you change in ticad is no longer that track or arc.
   - On the board, it is written as a keep-out Region.
   - In a footprint, it is dropped.
+- **Length-tuning settings.** An ASCII `.PcbDoc` cannot carry them, so in Altium a meander comes back as an ordinary union of tracks. Its union is intact, so to change it, re-run **Interactive Length Tuning** on it in Altium. A drill table likewise comes back as a union of lines and texts.
 - **UnpouredPolygon rule.** Altium adds this rule itself when it loads the board.

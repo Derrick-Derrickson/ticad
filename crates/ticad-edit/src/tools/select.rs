@@ -10,8 +10,8 @@ use crate::prefs::{PrefType, PrefValue, PrefsHandle, Schema as PrefSchema, Setti
 use crate::select_filter::{filter_allows_uuid, SelectFilterHandle};
 use crate::selection::Selection;
 use crate::tool::{
-    Input, Modifiers, MouseButton, Overlay, OverlayColor, OverlayPrimitive, Tool, ToolCommand,
-    ToolStep,
+    Input, Modifiers, MouseButton, MoveContext, Overlay, OverlayColor, OverlayPrimitive, Tool,
+    ToolCommand, ToolStep,
 };
 use crate::tools::select_rect::{
     apply_click_op, apply_selection_op, rect_preview, rect_select_uuids,
@@ -94,6 +94,7 @@ pub fn register_select_prefs(schema: &mut PrefSchema) {
 
 #[derive(Clone, Debug)]
 struct MoveTarget {
+    uuid: String,
     reference: String,
     pos: Point,
 }
@@ -376,6 +377,7 @@ impl SelectTool {
             let fp = resolve_footprint_for_uuid(uuid, board)?;
             if seen.insert(fp.uuid.clone()) {
                 targets.push(MoveTarget {
+                    uuid: fp.uuid.clone(),
                     reference: fp.reference.clone(),
                     pos: fp.pos,
                 });
@@ -545,6 +547,22 @@ impl Tool for SelectTool {
 
     fn set_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
         self.wake = Some(wake);
+    }
+
+    fn move_context(&self) -> Option<MoveContext> {
+        let Some(SelectOp::MoveDrag {
+            start,
+            current,
+            targets,
+        }) = &self.op
+        else {
+            return None;
+        };
+        Some(MoveContext {
+            footprints: targets.iter().map(|t| t.uuid.clone()).collect(),
+            offset: Point::new(current.x - start.x, current.y - start.y),
+            track_ends: Vec::new(),
+        })
     }
 }
 

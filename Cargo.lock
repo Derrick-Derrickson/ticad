@@ -3848,6 +3848,7 @@ dependencies = [
 name = "ticad-interop"
 version = "0.2.0"
 dependencies = [
+ "base64 0.22.1",
  "serde_json",
  "ticad-core",
  "ticad-drc",
@@ -4023,6 +4024,7 @@ dependencies = [
  "serde",
  "serde_json",
  "ticad-agent",
+ "ticad-conn",
  "ticad-core",
  "ticad-dsl",
  "ticad-edit",
