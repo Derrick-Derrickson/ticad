@@ -443,6 +443,9 @@ pub fn build_board(
         );
     }
 
+    // 13b. Rules scoped to Altium's poured polygons cannot tell them from static copper zones.
+    untranslate_in_polygon_rules(doc, &mut board, &mut report, source);
+
     // 14. Texts -> board.texts or fp.graphics.
     for txt in &doc.texts {
         import_text(
@@ -2920,6 +2923,11 @@ fn import_dimension(
             .get("REFERENCE0PRIM")
             .and_then(|s| s.trim().parse::<usize>().ok())
             .and_then(|i| arcs.get(i))
+        // The reference point is the arc's centre; a stale index names some other arc.
+        && match (coord("REFERENCE0POINTX"), coord("REFERENCE0POINTY")) {
+            (Some(x), Some(y)) => ((x - arc.center_x_nm) as f64).hypot((y - arc.center_y_nm) as f64) <= 1_000.0,
+            _ => true,
+        }
     {
         let centre = to_board_pt(arc.center_x_nm, arc.center_y_nm);
         let leader = match (coord("REFERENCE1POINTX"), coord("REFERENCE1POINTY")) {
@@ -3001,7 +3009,7 @@ fn translate_altium_scope(scope: &str, target: char) -> Result<Option<Expr>, Str
     if s.is_empty() || s.eq_ignore_ascii_case("All") {
         return Ok(None);
     }
-    let mut p = AltiumQueryParser { s, i: 0, target };
+    let mut p = AltiumQueryParser { s, i: 0, target, depth: 0 };
     match p.or() {
         Some(e) if p.at_end() => Ok(Some(e)),
         _ => Err(s.to_owned()),
@@ -3013,7 +3021,12 @@ struct AltiumQueryParser<'a> {
     s: &'a str,
     i: usize,
     target: char,
+    /// Nesting of brackets and `not`s, capped at [`MAX_QUERY_DEPTH`].
+    depth: usize,
 }
+
+/// Deeper Altium queries are left untranslated rather than risk the stack.
+const MAX_QUERY_DEPTH: usize = 64;
 
 impl AltiumQueryParser<'_> {
     fn rest(&self) -> &str {
@@ -3063,7 +3076,13 @@ impl AltiumQueryParser<'_> {
 
     fn not(&mut self) -> Option<Expr> {
         if self.keyword("not") {
-            return Some(Expr::Not(Box::new(self.not()?)));
+            self.depth += 1;
+            if self.depth > MAX_QUERY_DEPTH {
+                return None;
+            }
+            let e = Expr::Not(Box::new(self.not()?));
+            self.depth -= 1;
+            return Some(e);
         }
         self.primary()
     }
@@ -3072,10 +3091,15 @@ impl AltiumQueryParser<'_> {
         self.skip_ws();
         if self.rest().starts_with('(') {
             self.i += 1;
+            self.depth += 1;
+            if self.depth > MAX_QUERY_DEPTH {
+                return None;
+            }
             let e = self.or()?;
             self.skip_ws();
             self.rest().starts_with(')').then_some(())?;
             self.i += 1;
+            self.depth -= 1;
             return Some(e);
         }
         // A query: a name, and its argument list when it has one (quotes may hold brackets).
@@ -3114,19 +3138,40 @@ impl AltiumQueryParser<'_> {
     }
 }
 
+/// Whether the query uses `InPoly`, `InPolygon` or `IsPolygon` outside quotes.
+fn query_mentions_polygon(query: &str) -> bool {
+    let mut quote = None;
+    let mut word = String::new();
+    for c in query.chars().chain(std::iter::once(' ')) {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '\'' | '"') => quote = Some(c),
+            (None, c) if c.is_alphanumeric() || c == '_' => word.push(c),
+            _ => {
+                if ["InPoly", "InPolygon", "IsPolygon"].iter().any(|q| word.eq_ignore_ascii_case(q)) {
+                    return true;
+                }
+                word.clear();
+            }
+        }
+    }
+    false
+}
+
 /// Translate one Altium query such as `InNet('GND')` or `IsVia`.
 fn translate_altium_atom(s: &str, target: char) -> Result<Option<Expr>, String> {
     if s.eq_ignore_ascii_case("All") {
         return Ok(None);
     }
     if let Some(inner) = strip_call(s, "InNet") {
-        return Expr::parse(&format!("{target}.NetName == '{inner}'")).map(Some);
+        return prop_eq(s, target, "NetName", inner, "");
     }
     if let Some(inner) = strip_call(s, "InNetClass") {
-        return Expr::parse(&format!("{target}.NetClass == '{inner}'")).map(Some);
+        return prop_eq(s, target, "NetClass", inner, "");
     }
     if let Some(inner) = strip_call(s, "InComponentClass") {
-        return Expr::parse(&format!("{target}.ComponentClass == '{inner}'")).map(Some);
+        return prop_eq(s, target, "ComponentClass", inner, "");
     }
     if s.eq_ignore_ascii_case("IsVia") {
         return Expr::parse(&format!("{target}.Type == 'Via'")).map(Some);
@@ -3138,11 +3183,11 @@ fn translate_altium_atom(s: &str, target: char) -> Result<Option<Expr>, String> 
         return Expr::parse(&format!("{target}.Type == 'Track'")).map(Some);
     }
     if let Some(inner) = strip_call(s, "InComponent") {
-        return Expr::parse(&format!("{target}.Reference == '{inner}'")).map(Some);
+        return prop_eq(s, target, "Reference", inner, "");
     }
     // The importer gives each footprint the library id `altium:<PATTERN>`.
     if let Some(inner) = strip_call(s, "HasFootprint") {
-        return Expr::parse(&format!("{target}.Footprint == 'altium:{inner}'")).map(Some);
+        return prop_eq(s, target, "Footprint", inner, "altium:");
     }
     if ["InPoly", "InPolygon", "IsPolygon"].iter().any(|q| s.eq_ignore_ascii_case(q)) {
         return Expr::parse(&format!("{target}.Type == 'Zone'")).map(Some);
@@ -3150,10 +3195,23 @@ fn translate_altium_atom(s: &str, target: char) -> Result<Option<Expr>, String> 
     Err(s.to_owned())
 }
 
+/// `target.prop == 'value'` for the query `query`. A value with quotes, or with the `*` and `?`
+/// that ticad's `==` takes as wildcards, is not translated.
+fn prop_eq(query: &str, target: char, prop: &str, value: &str, value_prefix: &str) -> Result<Option<Expr>, String> {
+    if value.is_empty() || value.contains(['\'', '"', '*', '?']) {
+        return Err(query.to_owned());
+    }
+    Ok(Some(Expr::Bin(
+        Box::new(Expr::Prop(target, prop.to_owned())),
+        "==".to_owned(),
+        Box::new(Expr::Str(format!("{value_prefix}{value}"))),
+    )))
+}
+
 fn strip_call<'a>(s: &'a str, fn_name: &str) -> Option<&'a str> {
     let prefix = format!("{fn_name}(");
     if s.len() > prefix.len() + 1
-        && s[..prefix.len()].eq_ignore_ascii_case(&prefix)
+        && s.get(..prefix.len()).is_some_and(|p| p.eq_ignore_ascii_case(&prefix))
         && s.ends_with(')')
     {
         let inner = s[prefix.len()..s.len() - 1].trim();
@@ -3211,6 +3269,7 @@ fn record_untranslated_rule(
     reason: String,
 ) {
     let verbatim = format_verbatim_record(&rule.properties);
+    vars.user.remove(&format!("{ALTIUM_RULE_SCOPE_PREFIX}{name}"));
     vars.user.insert(
         format!("altium:untranslated_rule.{untranslated_idx}"),
         verbatim.clone(),
@@ -3221,6 +3280,66 @@ fn record_untranslated_rule(
         loc(source, &format!("rule/{name}")),
         format!("{reason}; source: {verbatim}"),
     );
+}
+
+/// Altium's `InPolygon` (and `InPoly`, `IsPolygon`) means a poured Polygon, which ticad's
+/// `Type == 'Zone'` also takes for the static copper Regions and Fills that came in as zones. On
+/// a board with such zones a rule scoped that way would reach static copper in ticad but not in
+/// Altium, so it is kept verbatim (and reported) instead of translated.
+fn untranslate_in_polygon_rules(
+    doc: &AltiumBoardDoc,
+    board: &mut Board,
+    report: &mut ImportReport,
+    source: Option<&str>,
+) {
+    if !board.vars.user.keys().any(|k| k.starts_with(ALTIUM_REGION_ZONE_PREFIX)) || board.custom_rules.trim().is_empty() {
+        return;
+    }
+    let mut set = RuleSet::parse(&board.custom_rules);
+    let mut untranslated_idx = board
+        .vars
+        .user
+        .keys()
+        .filter(|k| k.starts_with("altium:untranslated_rule."))
+        .count();
+    let mut changed = false;
+    for rule in &doc.rules {
+        if !["SCOPE1EXPRESSION", "SCOPE2EXPRESSION"]
+            .iter()
+            .any(|k| rule.get(k).is_some_and(query_mentions_polygon))
+        {
+            continue;
+        }
+        let kind = rule.get("RULEKIND").unwrap_or("").trim();
+        let name = rule.get("NAME").filter(|s| !s.is_empty()).unwrap_or(kind);
+        // A RoutingVias or PlaneConnect rule came in as parts with these suffixes.
+        let part_of = |r: &Rule| {
+            r.name == name
+                || r.name
+                    .strip_prefix(name)
+                    .is_some_and(|rest| ["_diameter", "_hole", "_gap", "_width"].contains(&rest))
+        };
+        let before = set.0.len();
+        set.0.retain(|r| !part_of(r));
+        if set.0.len() == before {
+            continue;
+        }
+        changed = true;
+        report.imported_rules = report.imported_rules.saturating_sub(1);
+        record_untranslated_rule(
+            &mut board.vars,
+            report,
+            &mut untranslated_idx,
+            source,
+            rule,
+            name,
+            kind,
+            "InPolygon scope: ticad cannot tell poured polygons from the board's static copper zones".to_owned(),
+        );
+    }
+    if changed {
+        board.custom_rules = if set.0.is_empty() { String::new() } else { ticad_rules::file::write_rules(&set) };
+    }
 }
 
 /// Remember the name of a board-wide Altium rule that was folded into a board setting, so
@@ -3788,6 +3907,31 @@ mod tests {
         }
         let hex: String = data.iter().map(|b| format!("{b:02X}")).collect();
         vec![("RAW_BINARY_RECORD".to_owned(), hex)]
+    }
+
+    /// Scope text the translator cannot take is kept as it is: non-ASCII text next to a query
+    /// name, values with quotes or wildcards, and nesting past the depth cap.
+    #[test]
+    fn altium_scope_translation_rejects_unsafe_text() {
+        for scope in [
+            "InNet\u{e9}X('a')",
+            "\u{fc}InNet('a')",
+            "InComponent('U?')",
+            "InNet('GND*')",
+            "InNet(\"x' || A.NetName == 'y\")",
+            &format!("{}IsVia{}", "(".repeat(100), ")".repeat(100)),
+            &format!("{}IsVia", "not ".repeat(100)),
+        ] {
+            assert_eq!(translate_altium_scope(scope, 'A'), Err(scope.to_owned()), "{scope}");
+        }
+        let net = |v: &str| Expr::Bin(Box::new(Expr::Prop('A', "NetName".into())), "==".into(), Box::new(Expr::Str(v.into())));
+        assert_eq!(translate_altium_scope("InNet('\u{dc}ber')", 'A'), Ok(Some(net("\u{dc}ber"))));
+        assert_eq!(
+            translate_altium_scope("not (InNet('A') or InNet('B (2)'))", 'A'),
+            Ok(Some(Expr::Not(Box::new(or_expr(net("A"), net("B (2)"))))))
+        );
+        assert!(query_mentions_polygon("IsVia and not InPolygon"));
+        assert!(!query_mentions_polygon("InNet('InPolygon')"));
     }
 
     #[test]

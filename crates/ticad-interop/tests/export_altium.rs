@@ -2645,8 +2645,8 @@ fn altium_rules_come_back_by_kind_and_name() {
     assert!(zero_sliver, "a corpus board has a zero mask sliver rule");
 }
 
-/// Compound Altium scopes (`and`, `or`, `not`, brackets) and `InPolygon`, `InComponent` and
-/// `HasFootprint` become ticad rule conditions, and every rule goes back with its scopes as
+/// Compound Altium scopes (`and`, `or`, `not`, brackets) and `InComponent` and `HasFootprint`
+/// become ticad rule conditions, and every rule goes back with its scopes as
 /// written.
 #[test]
 fn altium_compound_rule_scopes_translate_and_come_back() {
@@ -2660,11 +2660,7 @@ fn altium_compound_rule_scopes_translate_and_come_back() {
             })
             .collect()
     };
-    let translated = [
-        ("hifive1", "PolygonClearance"),
-        ("hifive1", "AntennaImpedanceMatch"),
-        ("fastino", "Clearance"),
-    ];
+    let translated = [("hifive1", "AntennaImpedanceMatch"), ("fastino", "Clearance")];
     for board in ["issue13750", "issue24847", "openrex", "edp_adapter", "hifive1", "fastino"] {
         let src = std::fs::read(altium_corpus_dir().join(format!("{board}/{board}.altium-ascii.PcbDoc"))).unwrap();
         let file = TempFile::new(&format!("{board}_scopes.PcbDoc"));
@@ -2681,6 +2677,16 @@ fn altium_compound_rule_scopes_translate_and_come_back() {
                 set.0.iter().any(|r| r.name == *name && r.condition.is_some()),
                 "{board}: rule {name} is a ticad rule with a condition"
             );
+        }
+        if board == "hifive1" {
+            // HiFive1 has static copper Regions, which are zones in ticad as its pours are, so
+            // its InPolygon clearance stays verbatim rather than reach them in ticad's DRC.
+            assert!(b.vars.user.keys().any(|k| k.starts_with("altium:region_zone.")));
+            assert!(
+                report.entries().iter().any(|e| e.item.ends_with(":PolygonClearance") && e.reason.contains("InPolygon scope")),
+                "hifive1: PolygonClearance is kept verbatim"
+            );
+            assert!(!b.vars.user.contains_key("altium:rule_scope.PolygonClearance"));
         }
         let (bytes, _) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
         let orig = scopes(&read_pcbdoc_bytes(&src).unwrap());

@@ -434,7 +434,6 @@ impl RuleAlloc {
         start_rule_record(idx, kind, &name, scope1, scope2, prio, enabled)
     }
 
-    /// `changed`: the board's settings behind this kind changed since the Altium import.
     /// Whether the board came from Altium with a board-wide rule of `kind` folded into its
     /// settings. Such a rule goes back even at zero (a zero sliver or gap turns the check off),
     /// or Altium would add its own default in its place.
@@ -442,6 +441,7 @@ impl RuleAlloc {
         self.board_rule_names.contains_key(kind)
     }
 
+    /// `changed`: the board's settings behind this kind changed since the Altium import.
     fn start_board_default(&mut self, kind: &str, default_name: &str, changed: bool) -> Option<RecordBuilder> {
         // A board imported from Altium only gets the board-wide rules it came with: those
         // folded into board settings are written back under their own names, and no default
