@@ -34,6 +34,29 @@ pub enum ZeroSuppression {
     KeepZeros,
 }
 
+/// Output mode for oval holes and slots in Excellon drill files (REQ_OUT_023).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum SlotMode {
+    /// Drilled slot command `X..Y..G85X..Y..` (default, matches stage 1).
+    #[default]
+    DrilledG85,
+    /// Routed path commands `G00`, `M15`, `G01`, `M16`.
+    Routed,
+}
+
+impl SlotMode {
+    /// Parse a `slot_mode` setting (`"g85"` / `"drill"` or `"route"` / `"routed"`).
+    pub fn parse(s: &str) -> Result<Self, String> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "g85" | "drill" | "drilled" => Ok(Self::DrilledG85),
+            "route" | "routed" => Ok(Self::Routed),
+            _ => Err(format!(
+                "unknown slot_mode `{s}` (expected g85 or route)"
+            )),
+        }
+    }
+}
+
 /// Coordinate format (integer and decimal digit counts) for Excellon coordinates (REQ_OUT_018).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CoordinateFormat {
@@ -97,6 +120,8 @@ pub struct ExcellonSettings {
     pub zero_suppression: ZeroSuppression,
     /// Coordinate format; `None` uses the unit default (`3.3` mm, `2.4` inch).
     pub coordinate_format: Option<CoordinateFormat>,
+    /// Slot output mode (G85 drilled slot or routed path).
+    pub slot_mode: SlotMode,
     /// Optional output label.
     pub name: Option<String>,
 }
@@ -111,6 +136,7 @@ impl Default for ExcellonSettings {
             units: ExcellonUnits::Mm,
             zero_suppression: ZeroSuppression::Decimal,
             coordinate_format: None,
+            slot_mode: SlotMode::DrilledG85,
             name: None,
         }
     }
@@ -157,6 +183,10 @@ impl ExcellonSettings {
             out.coordinate_format = Some(CoordinateFormat::parse(cf)?);
         }
 
+        if let Some(sm) = settings.get_str("slot_mode") {
+            out.slot_mode = SlotMode::parse(sm)?;
+        }
+
         Ok(out)
     }
 }
@@ -193,6 +223,11 @@ impl Generator for ExcellonGenerator {
                 "coordinate_format",
                 SettingKind::Text,
                 "Coordinate digit format (e.g. 3.3 for mm, 2.4 for inch)",
+            )
+            .field(
+                "slot_mode",
+                SettingKind::Text,
+                "Slot output mode: g85 (default) or route",
             )
             .field("name", SettingKind::Text, "Optional output label")
     }
@@ -320,6 +355,7 @@ pub fn render_excellon(
     s.push_str("%\nG90\nG05\n");
 
     let f = |n: Nm| fmt_coord(n, settings.units, settings.zero_suppression, fmt, use_default_mm);
+    let mut in_route_mode = false;
     for tool in &tools {
         let mut hits: Vec<&DrillHit> = tool.hits.iter().collect();
         hits.sort_by_key(|h| h.order);
@@ -327,20 +363,35 @@ pub fn render_excellon(
         for hit in hits {
             match hit.slot {
                 None => {
+                    if in_route_mode {
+                        s.push_str("G05\n");
+                        in_route_mode = false;
+                    }
                     let rel = relative_point(hit.pos, origin);
                     let _ = writeln!(s, "X{}Y{}", f(rel.x)?, f(-rel.y)?);
                 }
                 Some((a, e)) => {
                     let ra = relative_point(a, origin);
                     let re = relative_point(e, origin);
-                    let _ = writeln!(
-                        s,
-                        "X{}Y{}G85X{}Y{}",
-                        f(ra.x)?,
-                        f(-ra.y)?,
-                        f(re.x)?,
-                        f(-re.y)?
-                    );
+                    match settings.slot_mode {
+                        SlotMode::DrilledG85 => {
+                            let _ = writeln!(
+                                s,
+                                "X{}Y{}G85X{}Y{}",
+                                f(ra.x)?,
+                                f(-ra.y)?,
+                                f(re.x)?,
+                                f(-re.y)?
+                            );
+                        }
+                        SlotMode::Routed => {
+                            let _ = writeln!(s, "G00X{}Y{}", f(ra.x)?, f(-ra.y)?);
+                            s.push_str("M15\n");
+                            let _ = writeln!(s, "G01X{}Y{}", f(re.x)?, f(-re.y)?);
+                            s.push_str("M16\n");
+                            in_route_mode = true;
+                        }
+                    }
                 }
             }
         }
@@ -349,7 +400,7 @@ pub fn render_excellon(
     Ok(s)
 }
 
-fn header_format_line(
+pub(crate) fn header_format_line(
     units: ExcellonUnits,
     zero: ZeroSuppression,
     fmt: CoordinateFormat,
@@ -407,14 +458,14 @@ fn fmt_decimal_scaled(scaled: i128, dec_digits: u8) -> String {
     s
 }
 
-fn fmt_tool_diameter(tool_size: Nm, units: ExcellonUnits) -> String {
+pub(crate) fn fmt_tool_diameter(tool_size: Nm, units: ExcellonUnits) -> String {
     match units {
         ExcellonUnits::Mm => fmt_mm(tool_size),
         ExcellonUnits::Inch => fmt_decimal_scaled(scale_nm(tool_size, ExcellonUnits::Inch, 6), 6),
     }
 }
 
-fn fmt_coord(
+pub(crate) fn fmt_coord(
     val_nm: Nm,
     units: ExcellonUnits,
     zero: ZeroSuppression,

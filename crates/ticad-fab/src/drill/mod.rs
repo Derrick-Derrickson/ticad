@@ -2,11 +2,13 @@
 
 pub mod excellon;
 pub mod report;
+pub mod route;
 pub mod table;
 
 pub use excellon::{
     excellon, excellon_with_allowance, excellon_with_origin, CoordinateFormat, ExcellonGenerator,
-    ExcellonSettings, ExcellonUnits, ZeroSuppression,
+    ExcellonSettings, ExcellonUnits, SlotMode, ZeroSuppression,
 };
 pub use report::DrillReportGenerator;
+pub use route::{nc_route, render_nc_route, NcRouteGenerator, NcRouteSettings, ToolCompensation};
 pub use table::{BackDrillInfo, DrillHit, DrillSpan, DrillTable, DrillTool, HoleOrigin, HoleShape};
