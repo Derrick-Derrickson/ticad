@@ -5,6 +5,7 @@ use crate::appearance::AppearanceHandle;
 use crate::canvas_theme_edit::ThemeStoreHandle;
 use crate::commands::find_text::FindStateHandle;
 use crate::keymap::KeymapHandle;
+use crate::keymap_preset::KeymapPresetStoreHandle;
 use crate::language::LanguageHandle;
 use crate::layer_cmds::LayerChangeHandle;
 use crate::macro_rec::MacroHandle;
@@ -128,6 +129,7 @@ pub struct Registry {
     appearance: AppearanceHandle,
     theme_store: ThemeStoreHandle,
     keymap: KeymapHandle,
+    keymap_presets: KeymapPresetStoreHandle,
     prefs: PrefsHandle,
     profiles: ProfileStoreHandle,
     theme: ThemeHandle,
@@ -163,6 +165,7 @@ impl Default for Registry {
             appearance: AppearanceHandle::default(),
             theme_store: ThemeStoreHandle::default(),
             keymap: KeymapHandle::default(),
+            keymap_presets: KeymapPresetStoreHandle::default(),
             prefs,
             profiles: ProfileStoreHandle::default(),
             theme: ThemeHandle::default(),
@@ -233,6 +236,11 @@ impl Registry {
     /// The keymap state; clone the handle into handlers that bind or unbind keys.
     pub fn keymap(&self) -> KeymapHandle {
         self.keymap.clone()
+    }
+
+    /// The keymap preset store; clone or configure to override the presets directory.
+    pub fn keymap_presets(&self) -> KeymapPresetStoreHandle {
+        self.keymap_presets.clone()
     }
 
     /// The preferences store; clone the handle into handlers that read or modify preferences.

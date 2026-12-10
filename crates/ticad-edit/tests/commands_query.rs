@@ -536,6 +536,7 @@ fn commands_query_make_no_commit() {
         ("keys.export", Params::new().text("file", &keys_export_str)),
         ("keys.import", Params::new().text("file", &keys_export_str)),
         ("keys.list", Params::new().text("file", &keys_list_str)),
+        ("keys.preset", Params::new().text("name", "ticad")),
         ("netlist.plan", Params::new().text("path", &net_str)),
         ("netlist.rule_diff", Params::new().text("path", &net_str)),
         ("netlist.export", Params::new().text("path", &net_export_str)),
