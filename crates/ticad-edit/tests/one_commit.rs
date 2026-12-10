@@ -420,6 +420,10 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             "(kicad_pcb (version 20260206) (layers (0 \"F.Cu\" signal)) (segment (start 0 0) (end 10 0) (width 0.25) (layer \"F.Cu\") (net 0) (uuid \"00000000-0000-4000-8000-000000000001\")))",
         ),
         "edit.move" => Params::new().text("target", "+5,+0").text("items", "U3"),
+        "edit.move_each" => Params::new()
+            .text("targets", "+5,+0 +0,+5")
+            .with("relative", EValue::Bool(true))
+            .text("items", "U1 U3"),
         "edit.rotate" => Params::new().text("direction", "cw").text("items", "U3"),
         "edit.rotate_by" => Params::new().with("angle", EValue::Angle(90.0)).text("items", "U3"),
         "edit.flip" => Params::new().text("axis", "x").text("items", "U3"),

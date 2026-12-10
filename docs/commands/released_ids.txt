@@ -240,6 +240,7 @@ edit.duplicate
 edit.global
 edit.lock
 edit.move
+edit.move_each
 edit.paste
 edit.rotate
 edit.rotate_by

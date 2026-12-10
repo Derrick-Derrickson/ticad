@@ -2,6 +2,7 @@
 
 pub mod drag;
 pub mod draw;
+pub mod move_tool;
 pub mod place_mode;
 pub mod select;
 pub mod select_rect;
@@ -12,6 +13,7 @@ pub mod vertex;
 
 pub use drag::{DragTool, FreeAngleModifier, DRAG_TOOL_ID};
 pub use draw::{DrawShape, DrawTarget, DrawTool, DRAW_TOOL_ID};
+pub use move_tool::{MovePreviewData, MoveTool, MovedFootprintPreview, MOVE_TOOL_ID};
 pub use place_mode::{PlaceModeTool, PLACE_MODE_TOOL_ID};
 pub use select::{
     register_select_prefs, LeftDragMode, SelectTool, PREF_DRAG_UNSELECTED, PREF_LEFT_DRAG_MODE,
