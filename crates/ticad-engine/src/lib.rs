@@ -2564,14 +2564,16 @@ impl Engine {
         let Some((dx, dy)) = parse_xy_mm(delta) else {
             return Reply::error(format!("route.drag: invalid delta '{delta}' (expected dx,dy in mm)"));
         };
-        let drag_item = if let Some((x, y)) = parse_xy_mm(item_trimmed) {
-            ticad_route::drag::DragItem::corner(Point::mm(x, y))
-        } else {
-            ticad_route::drag::DragItem::segment(item_trimmed)
-        };
         let snap = match self.snapshot() {
             Ok(s) => s,
             Err(e) => return Reply::error(e.0),
+        };
+        let drag_item = if let Some((x, y)) = parse_xy_mm(item_trimmed) {
+            ticad_route::drag::DragItem::corner(Point::mm(x, y))
+        } else if snap.board.vias.iter().any(|v| v.uuid == item_trimmed) {
+            ticad_route::drag::DragItem::via(item_trimmed)
+        } else {
+            ticad_route::drag::DragItem::segment(item_trimmed)
         };
         let rev = snap.rev;
         let conflict = conflict_override.unwrap_or(self.route_settings.conflict_mode);
