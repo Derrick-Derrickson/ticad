@@ -27,6 +27,20 @@ use crate::widgets::{
     TableRow,
 };
 
+fn table_version(rows: &[TableRow], pending: &BTreeMap<String, String>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    rows.len().hash(&mut hasher);
+    for row in rows {
+        row.id.hash(&mut hasher);
+        for cell in &row.cells {
+            cell.display_str().hash(&mut hasher);
+        }
+    }
+    pending.hash(&mut hasher);
+    hasher.finish()
+}
+
 fn unit_label(unit: LengthUnit) -> &'static str {
     match unit {
         LengthUnit::Mm => "mm",
@@ -116,6 +130,30 @@ fn format_scope_expr(e: &Expr) -> String {
     }
 }
 
+fn format_rule_value(kind: &RuleKind, n: Nm, unit: LengthUnit) -> String {
+    if *kind == RuleKind::Delay {
+        return format!("{n} ps");
+    }
+    if *kind == RuleKind::SolderPasteRelMargin {
+        return format!("{}%", n as f64 / 10_000.0);
+    }
+    if matches!(*kind, RuleKind::ThermalSpokeCount | RuleKind::ViaCount)
+        || matches!(kind, RuleKind::Other(k) if k == "microvia_stack_height")
+    {
+        return format!("{n}");
+    }
+    if *kind == RuleKind::ThermalSpokeAngle
+        || matches!(
+            kind,
+            RuleKind::Other(k)
+                if matches!(k.as_str(), "track_angle" | "smd_entry_angle" | "bend_track_angle")
+        )
+    {
+        return format!("{} deg", n as f64 / 1000.0);
+    }
+    format_length_field(n, unit)
+}
+
 fn format_rule_values(rule: &Rule, unit: LengthUnit) -> String {
     if !rule.choices.is_empty() {
         return rule.choices.join(", ");
@@ -123,17 +161,7 @@ fn format_rule_values(rule: &Rule, unit: LengthUnit) -> String {
     if rule.values.0.is_empty() {
         return "-".to_owned();
     }
-    let is_count_or_angle = matches!(
-        rule.kind,
-        RuleKind::ThermalSpokeCount | RuleKind::ThermalSpokeAngle | RuleKind::ViaCount
-    );
-    let fmt_val = |nm: Nm| -> String {
-        if is_count_or_angle {
-            format!("{nm}")
-        } else {
-            format_length_field(nm, unit)
-        }
-    };
+    let fmt_val = |n: Nm| -> String { format_rule_value(&rule.kind, n, unit) };
     let mut parts = Vec::new();
     for (sel, v) in &rule.values.0 {
         let mut items = Vec::new();
@@ -474,7 +502,7 @@ impl DesignRulesPage {
             },
         ];
 
-        let rows = rules
+        let rows: Vec<TableRow> = rules
             .iter()
             .enumerate()
             .map(|(idx, rule)| {
@@ -502,8 +530,9 @@ impl DesignRulesPage {
             })
             .collect();
 
+        let version = table_version(&rows, pending);
         TableModel {
-            version: rules.len() as u64 + pending.len() as u64,
+            version,
             columns,
             rows,
             empty_message: crate::tr!(
@@ -526,10 +555,12 @@ impl DesignRulesPage {
             return;
         };
         if let CellValue::Bool(on) = edit.value {
-            pending.insert(
-                custom_rule_enabled_key(&rule.name),
-                if on { "on" } else { "off" }.to_owned(),
-            );
+            let key = custom_rule_enabled_key(&rule.name);
+            if on == rule.enabled {
+                pending.remove(&key);
+            } else {
+                pending.insert(key, if on { "on" } else { "off" }.to_owned());
+            }
         }
     }
 }
@@ -932,7 +963,7 @@ impl NetClassesPage {
         };
 
         let classes = effective_netclasses(board);
-        let rows = classes
+        let rows: Vec<TableRow> = classes
             .iter()
             .enumerate()
             .map(|(idx, nc)| TableRow {
@@ -960,8 +991,9 @@ impl NetClassesPage {
             })
             .collect();
 
+        let version = table_version(&rows, pending);
         TableModel {
-            version: classes.len() as u64 + pending.len() as u64,
+            version,
             columns,
             rows,
             empty_message: crate::tr!(
@@ -1424,7 +1456,7 @@ impl PredefinedSizesPage {
             editable: !read_only,
             default_width: 180.0,
         }];
-        let rows = board
+        let rows: Vec<TableRow> = board
             .sizes
             .track_widths
             .iter()
@@ -1444,8 +1476,9 @@ impl PredefinedSizesPage {
                 }
             })
             .collect();
+        let version = table_version(&rows, pending);
         TableModel {
-            version: board.sizes.track_widths.len() as u64 + pending.len() as u64,
+            version,
             columns,
             rows,
             empty_message: crate::tr!(
@@ -1480,7 +1513,7 @@ impl PredefinedSizesPage {
                 default_width: 150.0,
             },
         ];
-        let rows = board
+        let rows: Vec<TableRow> = board
             .sizes
             .via_sizes
             .iter()
@@ -1510,8 +1543,9 @@ impl PredefinedSizesPage {
                 }
             })
             .collect();
+        let version = table_version(&rows, pending);
         TableModel {
-            version: board.sizes.via_sizes.len() as u64 + pending.len() as u64,
+            version,
             columns,
             rows,
             empty_message: crate::tr!(
@@ -1554,7 +1588,7 @@ impl PredefinedSizesPage {
                 default_width: 130.0,
             },
         ];
-        let rows = board
+        let rows: Vec<TableRow> = board
             .sizes
             .diff_pair_dimensions
             .iter()
@@ -1592,8 +1626,9 @@ impl PredefinedSizesPage {
                 }
             })
             .collect();
+        let version = table_version(&rows, pending);
         TableModel {
-            version: board.sizes.diff_pair_dimensions.len() as u64 + pending.len() as u64,
+            version,
             columns,
             rows,
             empty_message: crate::tr!(
@@ -1852,29 +1887,24 @@ impl BoardSetupPage for PredefinedSizesPage {
         let Some(board) = board else {
             return Vec::new();
         };
-        let mut cmds = Vec::new();
+        let size_cmd = |action: &str, kind: &str, value: String| BatchCommand {
+            id: "setup.sizes".to_owned(),
+            params: Params::new()
+                .text("action", action)
+                .text("kind", kind)
+                .text("value", &value),
+            error_context: Some(format!("{action} {kind} {value}")),
+        };
+        let mut removes = Vec::new();
+        let mut adds = Vec::new();
 
         for (idx, &old_w) in board.sizes.track_widths.iter().enumerate() {
             if let Some(raw) = pending.get(&track_size_key(idx))
                 && let Ok(new_w) = parse_length(raw, unit)
                 && new_w != old_w
             {
-                cmds.push(BatchCommand {
-                    id: "setup.sizes".to_owned(),
-                    params: Params::new()
-                        .text("action", "remove")
-                        .text("kind", "track")
-                        .text("value", &format!("{}mm", fmt_mm(old_w))),
-                    error_context: Some(format!("remove track {}", fmt_mm(old_w))),
-                });
-                cmds.push(BatchCommand {
-                    id: "setup.sizes".to_owned(),
-                    params: Params::new()
-                        .text("action", "add")
-                        .text("kind", "track")
-                        .text("value", &format!("{}mm", fmt_mm(new_w))),
-                    error_context: Some(format!("add track {}", fmt_mm(new_w))),
-                });
+                removes.push(size_cmd("remove", "track", format!("{}mm", fmt_mm(old_w))));
+                adds.push(size_cmd("add", "track", format!("{}mm", fmt_mm(new_w))));
             }
         }
 
@@ -1890,22 +1920,8 @@ impl BoardSetupPage for PredefinedSizesPage {
             if new_d != old_v.diameter || new_h != old_v.drill {
                 let old_val = format!("{}/{}mm", fmt_mm(old_v.diameter), fmt_mm(old_v.drill));
                 let new_val = format!("{}/{}mm", fmt_mm(new_d), fmt_mm(new_h));
-                cmds.push(BatchCommand {
-                    id: "setup.sizes".to_owned(),
-                    params: Params::new()
-                        .text("action", "remove")
-                        .text("kind", "via")
-                        .text("value", &old_val),
-                    error_context: Some(format!("remove via {old_val}")),
-                });
-                cmds.push(BatchCommand {
-                    id: "setup.sizes".to_owned(),
-                    params: Params::new()
-                        .text("action", "add")
-                        .text("kind", "via")
-                        .text("value", &new_val),
-                    error_context: Some(format!("add via {new_val}")),
-                });
+                removes.push(size_cmd("remove", "via", old_val));
+                adds.push(size_cmd("add", "via", new_val));
             }
         }
 
@@ -1935,26 +1951,16 @@ impl BoardSetupPage for PredefinedSizesPage {
                     fmt_mm(new_g),
                     fmt_mm(new_vg)
                 );
-                cmds.push(BatchCommand {
-                    id: "setup.sizes".to_owned(),
-                    params: Params::new()
-                        .text("action", "remove")
-                        .text("kind", "diffpair")
-                        .text("value", &old_val),
-                    error_context: Some(format!("remove diffpair {old_val}")),
-                });
-                cmds.push(BatchCommand {
-                    id: "setup.sizes".to_owned(),
-                    params: Params::new()
-                        .text("action", "add")
-                        .text("kind", "diffpair")
-                        .text("value", &new_val),
-                    error_context: Some(format!("add diffpair {new_val}")),
-                });
+                removes.push(size_cmd("remove", "diffpair", old_val));
+                adds.push(size_cmd("add", "diffpair", new_val));
             }
         }
 
-        cmds
+        // Emit all removes before any add so editing a row to another row's
+        // previous value (or swapping two rows) does not hit add's no-op
+        // duplicate check before the old value is removed.
+        removes.extend(adds);
+        removes
     }
 }
 
@@ -2127,5 +2133,179 @@ impl BoardSetupPage for FormattingPage {
 
     fn default_values(&self, _board: &Board) -> Vec<(String, String)> {
         defaults_for_paths(FORMATTING_PATHS)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ticad_rules::model::{LayerSel, LayerValues, MinOptMax};
+
+    fn make_rule(kind: RuleKind, opt: Nm) -> Rule {
+        Rule {
+            name: "r".to_owned(),
+            kind,
+            enabled: true,
+            priority: 0,
+            condition: None,
+            values: LayerValues(vec![(
+                LayerSel::Any,
+                MinOptMax {
+                    min: None,
+                    opt: Some(opt),
+                    max: None,
+                },
+            )]),
+            choices: Vec::new(),
+            message: None,
+            severity: Default::default(),
+        }
+    }
+
+    #[test]
+    fn format_rule_values_uses_per_kind_units() {
+        assert_eq!(
+            format_rule_values(&make_rule(RuleKind::ThermalSpokeAngle, 45_000), LengthUnit::Mm),
+            "opt 45 deg"
+        );
+        assert_eq!(
+            format_rule_values(
+                &make_rule(RuleKind::Other("track_angle".to_owned()), 22_500),
+                LengthUnit::Mm
+            ),
+            "opt 22.5 deg"
+        );
+        assert_eq!(
+            format_rule_values(&make_rule(RuleKind::Delay, 150), LengthUnit::Mm),
+            "opt 150 ps"
+        );
+        assert_eq!(
+            format_rule_values(&make_rule(RuleKind::SolderPasteRelMargin, -100_000), LengthUnit::Mm),
+            "opt -10%"
+        );
+        assert_eq!(
+            format_rule_values(&make_rule(RuleKind::ThermalSpokeCount, 4), LengthUnit::Mm),
+            "opt 4"
+        );
+        assert_eq!(
+            format_rule_values(
+                &make_rule(RuleKind::Other("microvia_stack_height".to_owned()), 2),
+                LengthUnit::Mm
+            ),
+            "opt 2"
+        );
+        assert_eq!(
+            format_rule_values(&make_rule(RuleKind::Clearance, 250_000), LengthUnit::Mm),
+            "opt 0.25 mm"
+        );
+    }
+
+    #[test]
+    fn predefined_sizes_colliding_edits_emit_removes_before_adds() {
+        let mut board = Board::default();
+        board.sizes.track_widths = vec![200_000, 300_000];
+
+        // Case 1: [0.2, 0.3] -> edit row 0 to 0.3, row 1 to 0.4.
+        let mut pending = BTreeMap::new();
+        pending.insert(track_size_key(0), "0.3mm".to_owned());
+        pending.insert(track_size_key(1), "0.4mm".to_owned());
+
+        let page = PredefinedSizesPage::default();
+        let cmds = page.build_commands(&pending, Some(&board), LengthUnit::Mm);
+        let actions: Vec<(&str, &str)> = cmds
+            .iter()
+            .map(|c| {
+                (
+                    c.params.str("action").unwrap_or(""),
+                    c.params.str("value").unwrap_or(""),
+                )
+            })
+            .collect();
+        assert_eq!(
+            actions,
+            vec![
+                ("remove", "0.2mm"),
+                ("remove", "0.3mm"),
+                ("add", "0.3mm"),
+                ("add", "0.4mm"),
+            ]
+        );
+
+        let mut sizes = board.sizes.clone();
+        for (_, val) in actions.iter().filter(|(a, _)| *a == "remove") {
+            let nm = parse_length(val, LengthUnit::Mm).unwrap();
+            sizes.remove_track_width(nm);
+        }
+        for (_, val) in actions.iter().filter(|(a, _)| *a == "add") {
+            let nm = parse_length(val, LengthUnit::Mm).unwrap();
+            sizes.add_track_width(nm).unwrap();
+        }
+        assert_eq!(sizes.track_widths, vec![300_000, 400_000]);
+
+        // Case 2: swap 0.2 <-> 0.3.
+        let mut swap_pending = BTreeMap::new();
+        swap_pending.insert(track_size_key(0), "0.3mm".to_owned());
+        swap_pending.insert(track_size_key(1), "0.2mm".to_owned());
+        let swap_cmds = page.build_commands(&swap_pending, Some(&board), LengthUnit::Mm);
+        let mut swapped = board.sizes.clone();
+        for cmd in &swap_cmds {
+            let nm = parse_length(cmd.params.str("value").unwrap(), LengthUnit::Mm).unwrap();
+            match cmd.params.str("action").unwrap() {
+                "remove" => {
+                    swapped.remove_track_width(nm);
+                }
+                "add" => {
+                    swapped.add_track_width(nm).unwrap();
+                }
+                _ => unreachable!(),
+            }
+        }
+        assert_eq!(swapped.track_widths, vec![300_000, 200_000]);
+    }
+
+    #[test]
+    fn table_version_tracks_pending_value_and_toggle_back_clears_pending() {
+        let mut board = Board::default();
+        board.sizes.track_widths = vec![200_000];
+        let mut pending = BTreeMap::new();
+        let v0 = PredefinedSizesPage::build_track_table_model(&board, &pending, LengthUnit::Mm, false)
+            .version;
+
+        pending.insert(track_size_key(0), "0.3mm".to_owned());
+        let v1 = PredefinedSizesPage::build_track_table_model(&board, &pending, LengthUnit::Mm, false)
+            .version;
+
+        pending.insert(track_size_key(0), "0.4mm".to_owned());
+        let v2 = PredefinedSizesPage::build_track_table_model(&board, &pending, LengthUnit::Mm, false)
+            .version;
+
+        assert_ne!(v0, v1);
+        assert_ne!(v1, v2);
+
+        board.custom_rules = "(version 1)\n(rule r\n  (constraint clearance (min 0.2mm)))".to_owned();
+        let mut rule_pending = BTreeMap::new();
+        DesignRulesPage::apply_cell_edit(
+            &board,
+            &CellEdit {
+                row_id: 0,
+                col: 0,
+                value: CellValue::Bool(false),
+            },
+            &mut rule_pending,
+        );
+        assert_eq!(
+            rule_pending.get(&custom_rule_enabled_key("r")).map(String::as_str),
+            Some("off")
+        );
+        DesignRulesPage::apply_cell_edit(
+            &board,
+            &CellEdit {
+                row_id: 0,
+                col: 0,
+                value: CellValue::Bool(true),
+            },
+            &mut rule_pending,
+        );
+        assert!(rule_pending.is_empty());
     }
 }

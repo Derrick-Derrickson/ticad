@@ -165,6 +165,7 @@ fn req_brd_060_remaining_pages_show_and_edit_settings() {
             "Design Rules page should render '{expected}'"
         );
     }
+    let mut rule_pending = BTreeMap::new();
     {
         let board = kit
             .shell()
@@ -190,6 +191,16 @@ fn req_brd_060_remaining_pages_show_and_edit_settings() {
             rules_model.rows[0].cells[4].display_str().contains("0.35"),
             "values should show 0.35 mm, got {}",
             rules_model.rows[0].cells[4].display_str()
+        );
+
+        DesignRulesPage::apply_cell_edit(
+            board,
+            &CellEdit {
+                row_id: 0,
+                col: 0,
+                value: CellValue::Bool(false),
+            },
+            &mut rule_pending,
         );
     }
 
@@ -338,6 +349,9 @@ fn req_brd_060_remaining_pages_show_and_edit_settings() {
     kit.shell_mut()
         .board_setup
         .stage_edit("rules.pad_to_mask", "0.07");
+    for (k, v) in rule_pending {
+        kit.shell_mut().board_setup.stage_edit(k, v);
+    }
     for (k, v) in size_pending {
         kit.shell_mut().board_setup.stage_edit(k, v);
     }
@@ -417,6 +431,15 @@ fn req_brd_060_remaining_pages_show_and_edit_settings() {
             .expect("Default netclass");
         assert_eq!(default_nc.track_width, Some(420_000));
         assert_eq!(board.sizes.track_widths, vec![350_000]);
+        let rules = ticad_rules::model::RuleSet::parse(&board.custom_rules);
+        assert!(
+            !rules
+                .iter()
+                .find(|r| r.name == "power_clearance")
+                .expect("power_clearance rule")
+                .enabled,
+            "rule.enable should disable power_clearance"
+        );
     }
 
     // One undo reverts all 6 edits.
@@ -487,5 +510,14 @@ fn req_brd_060_remaining_pages_show_and_edit_settings() {
             .and_then(|c| c.track_width);
         assert_eq!(undone_nc_track, orig_nc_track);
         assert_eq!(board.sizes.track_widths, orig_track_widths);
+        let rules = ticad_rules::model::RuleSet::parse(&board.custom_rules);
+        assert!(
+            rules
+                .iter()
+                .find(|r| r.name == "power_clearance")
+                .expect("power_clearance rule")
+                .enabled,
+            "edit.undo should re-enable power_clearance"
+        );
     }
 }
