@@ -128,13 +128,6 @@ fn area_words(words: &[&str], usage: &str) -> Result<(), String> {
     ZoneSettings::parse(&kv).map(|_| ()).map_err(|m| format!("{m}\n{usage}"))
 }
 
-fn parse_rel(s: &str) -> Option<(f64, f64)> {
-    let (a, b) = s.split_once(',')?;
-    if !(a.starts_with('+') || a.starts_with('-')) || !(b.starts_with('+') || b.starts_with('-')) {
-        return None;
-    }
-    Some((a.parse().ok()?, b.parse().ok()?))
-}
 
 fn begin(word: &str, rest: &[&str]) -> Result<String, String> {
     let (mut layer, mut width, mut net) = (None, None, None);
@@ -163,12 +156,20 @@ fn to(_: &str, rest: &[&str]) -> Result<String, String> {
     let Some(target) = rest.first() else { return Err("> needs a target".into()) };
     if let Some(pad) = target.strip_prefix('@') {
         call("route.to").arg("pad", pad).done()
-    } else if let Some((dx, dy)) = parse_rel(target) {
-        call("route.to").mm("dx", dx).mm("dy", dy).done()
     } else {
-        match parse_xy(target) {
-            Some((x, y)) => call("route.to").mm("x", x).mm("y", y).done(),
-            None => Err(format!("bad target '{target}'")),
+        match ticad_edit::coord::parse_coord(target, ticad_model::numeric::LengthUnit::Mm) {
+            Ok(ticad_edit::coord::TypedCoord::Absolute { x, y }) => call("route.to")
+                .mm("x", x as f64 / 1_000_000.0)
+                .mm("y", y as f64 / 1_000_000.0)
+                .done(),
+            Ok(
+                ticad_edit::coord::TypedCoord::Relative { dx, dy }
+                | ticad_edit::coord::TypedCoord::Polar { dx, dy, .. },
+            ) => call("route.to")
+                .mm("dx", dx as f64 / 1_000_000.0)
+                .mm("dy", dy as f64 / 1_000_000.0)
+                .done(),
+            Err(_) => Err(format!("bad target '{target}'")),
         }
     }
 }

@@ -4,14 +4,16 @@
 pub use crate::grid_region::RegionalGridList;
 pub use crate::macro_rec::MacroHandle;
 pub use crate::online_drc::OnlineDrcHandle;
-pub use crate::origin::RelativeOriginHandle;
+pub use crate::origin::{CoordDisplay, RelativeOriginHandle};
 pub use crate::ratsnest_view::RatsnestViewHandle;
 pub use crate::route_status::{RouteStatus, RouteViaStatus};
 pub use crate::select_filter::SelectFilterHandle;
 pub use crate::select_slots::SelectionSlots;
 pub use crate::selection::{Selection, SelectionHandle};
 use crate::snap::{SnapContext, SnapKind, SnapResult, Snapper};
-use crate::tool::{Input, MouseButton, Overlay, Tool, ToolCommand, ToolStack, ToolStep};
+use crate::tool::{
+    Input, Key, MouseButton, Overlay, Tool, ToolCommand, ToolOutcome, ToolStack, ToolStep,
+};
 pub use crate::units::UnitsHandle;
 pub use crate::view::ViewState;
 use ticad_core::Snapshot;
@@ -79,6 +81,7 @@ pub struct EditorState {
     last_command: Option<ToolCommand>,
     route_status: Option<RouteStatus>,
     cursor: Option<CursorState>,
+    point_history: Vec<Point>,
     units: UnitsHandle,
     sheet_visible: bool,
     grid_visible: bool,
@@ -102,6 +105,7 @@ impl Default for EditorState {
             last_command: None,
             route_status: None,
             cursor: None,
+            point_history: Vec::new(),
             units: UnitsHandle::default(),
             sheet_visible: false,
             grid_visible: crate::view_zoom::DEFAULT_GRID_VISIBLE,
@@ -125,6 +129,7 @@ impl EditorState {
 
     /// Push a sub-tool onto the active-tool stack and activate it.
     pub fn push_tool(&mut self, tool: Box<dyn Tool>, snapshot: &Snapshot) -> ToolStep {
+        self.point_history.clear();
         let step = self.tools.push(tool, snapshot);
         self.record_commands(&step);
         step
@@ -132,6 +137,7 @@ impl EditorState {
 
     /// Replace any non-default tool with `tool` and activate it.
     pub fn activate_tool(&mut self, tool: Box<dyn Tool>, snapshot: &Snapshot) -> ToolStep {
+        self.point_history.clear();
         let step = self.tools.replace_top(tool, snapshot);
         self.record_commands(&step);
         step
@@ -139,6 +145,7 @@ impl EditorState {
 
     /// Pop the top non-default tool, returning it if one was active.
     pub fn pop_tool(&mut self, snapshot: &Snapshot) -> Option<Box<dyn Tool>> {
+        self.point_history.clear();
         self.tools.pop(snapshot)
     }
 
@@ -156,8 +163,27 @@ impl EditorState {
                 _ => {}
             }
         }
+        let is_backspace = matches!(
+            input,
+            Input::Key { key: Key::Backspace, modifiers } if !modifiers.any()
+        );
         let prev_sel_rev = self.macro_selection_revision();
         let step = self.tools.on_input(input, snapshot);
+        if is_backspace {
+            let _ = self.point_history.pop();
+        } else if step.outcome != ToolOutcome::Continue {
+            self.point_history.clear();
+        } else {
+            match input {
+                Input::Point(point) => self.point_history.push(*point),
+                Input::PointerDown {
+                    point,
+                    button: MouseButton::Left,
+                    ..
+                } => self.point_history.push(*point),
+                _ => {}
+            }
+        }
         self.record_selection_if_changed(prev_sel_rev);
         self.record_commands(&step);
         step
@@ -214,12 +240,16 @@ impl EditorState {
     /// Cancel the active tool's current operation (or pop it if idle).
     pub fn cancel(&mut self, snapshot: &Snapshot) -> ToolStep {
         let step = self.tools.cancel(snapshot);
+        if step.outcome != ToolOutcome::Continue || !self.operation_in_progress() {
+            self.point_history.clear();
+        }
         self.record_commands(&step);
         step
     }
 
     /// Finish the active tool's current operation and pop it.
     pub fn finish(&mut self, snapshot: &Snapshot) -> ToolStep {
+        self.point_history.clear();
         let step = self.tools.finish(snapshot);
         self.record_commands(&step);
         step
@@ -227,7 +257,29 @@ impl EditorState {
 
     /// Remove the last point or segment of the active tool without cancelling it (`tool.back`).
     pub fn step_back(&mut self) -> ToolStep {
+        let _ = self.point_history.pop();
         self.tools.step_back()
+    }
+
+    /// Last confirmed point entered into the active tool, used as the reference for relative
+    /// and polar typed coordinates.
+    pub fn last_point(&self) -> Option<Point> {
+        self.point_history.last().copied()
+    }
+
+    /// Parse a typed coordinate (`X,Y`, `+DX,+DY`, or `R<ANGLE`) in the displayed coordinate
+    /// convention and feed the resolved point directly to the active tool as [`Input::Point`],
+    /// bypassing snapping (REQ_UI_066, ARCH_UI_007).
+    pub fn submit_typed_coord(
+        &mut self,
+        raw: &str,
+        display: &CoordDisplay,
+        snapshot: &Snapshot,
+    ) -> Result<(Point, ToolStep), String> {
+        let coord = crate::coord::parse_coord(raw, self.display_unit())?;
+        let point = coord.resolve(display, self.last_point())?;
+        let step = self.on_input(&Input::Point(point), snapshot);
+        Ok((point, step))
     }
 
     /// Whether the currently active tool has a confirmed point or segment that [`EditorState::step_back`] can remove.
