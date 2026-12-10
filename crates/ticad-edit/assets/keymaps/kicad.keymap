@@ -1,5 +1,8 @@
 # KiCad 10.0.8 default shortcut preset (generated from sources/kicad-map.csv)
 # Tool defaults win over colliding KDE standard shortcuts (UIG-138).
+# Known limitation: Keymap has no separate routing context, so routing-only keys
+# (V, W, Shift+W, /, ', \) are flattened into canvas and override KiCad's general
+# or drawing bindings for those keys (e.g. V -> route.via instead of layer.toggle_pair).
 preset kicad
 
 # Mapped KiCad board-editor shortcuts
@@ -46,7 +49,7 @@ bind canvas "/" route.toggle_posture
 bind canvas "Ctrl+N" board.new
 bind canvas "Ctrl+O" board.open
 bind canvas "Ctrl+S" board.save
-bind canvas "End" route.finish
+bind canvas "End" route.commit
 bind canvas "Ctrl+Z" edit.undo
 bind canvas "Ctrl+Y" edit.redo
 bind canvas "Ctrl+C" edit.copy
@@ -57,7 +60,6 @@ bind canvas "Delete" edit.delete_at
 bind canvas "Ctrl+F" find.text
 bind canvas "F3" find.next
 bind canvas "Shift+F3" find.previous
-bind canvas "F5" view.render
 bind canvas "Home" view.zoom_fit_board
 bind canvas "Ctrl+Home" view.zoom_fit_all
 bind canvas "F1" view.zoom_in

@@ -56,7 +56,7 @@ KiCad 10.0.8,general,all,pcbnew.Control.layerTop,PageUp,Switch to front copper l
 KiCad 10.0.8,general,all,pcbnew.Control.layerBottom,PageDown,Switch to back copper layer,canvas,layer.set B.Cu,mapped,
 KiCad 10.0.8,general,all,pcbnew.Control.layerNext,+,Switch to next layer,canvas,layer.next,mapped,
 KiCad 10.0.8,general,all,pcbnew.Control.layerPrev,-,Switch to previous layer,canvas,layer.prev,mapped,
-KiCad 10.0.8,general,all,pcbnew.Control.layerToggle,V,Toggle between active layer pair,-,no equivalent,no_equivalent,V in canvas is bound to route.via from routing context
+KiCad 10.0.8,general,all,pcbnew.Control.layerToggle,V,Toggle between active layer pair,-,no equivalent,no_equivalent,ticad has layer.toggle_pair but V in canvas is bound to route.via from routing context (no separate routing context)
 KiCad 10.0.8,general,all,pcbnew.Control.layerAlphaInc,},Increase active layer opacity,-,no equivalent,no_equivalent,ticad has no step-active-layer-opacity-up command
 KiCad 10.0.8,general,all,pcbnew.Control.layerAlphaDec,{,Decrease active layer opacity,-,no equivalent,no_equivalent,ticad has no step-active-layer-opacity-down command
 KiCad 10.0.8,general,all,pcbnew.Control.layerPairPresetCycle,Shift+V,Cycle preset layer pairs,-,no equivalent,no_equivalent,ticad has no cycle-preset-layer-pairs command
@@ -75,7 +75,7 @@ KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.SettingsDialog,Ctrl+<,Open int
 KiCad 10.0.8,length_tuning,all,pcbnew.LengthTuner.TuneSingleTrack,7,Tune length of a single track,-,no equivalent,no_equivalent,ticad has no interactive single-track length tuning command
 KiCad 10.0.8,length_tuning,all,pcbnew.LengthTuner.TuneDiffPair,8,Tune length of a differential pair,-,no equivalent,no_equivalent,ticad has no interactive diff-pair length tuning command
 KiCad 10.0.8,length_tuning,all,pcbnew.LengthTuner.TuneDiffPairSkew,9,Tune skew of a differential pair,-,no equivalent,no_equivalent,ticad has no interactive diff-pair skew tuning command
-KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.UndoLastSegment,Backspace,Step back one segment while routing,-,no equivalent,no_equivalent,Backspace in canvas is bound to tool.back from drawing context
+KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.UndoLastSegment,Backspace,Step back one segment while routing,canvas,tool.back,mapped,
 KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.ContinueFromEnd,Ctrl+E,Commit route and continue from nearest ratsnest end,-,no equivalent,no_equivalent,ticad has no continue-route-from-nearest-ratsnest-end command
 KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.AttemptFinish,F,Auto-complete current route to nearest ratsnest end,-,no equivalent,no_equivalent,ticad has no auto-complete-route command; F in canvas is edit.flip
 KiCad 10.0.8,routing,all,pcbnew.InteractiveRouter.RouteSelected,Shift+X,Route selected items from ratsnest anchor,-,no equivalent,no_equivalent,ticad has no route-selected-from-ratsnest command
@@ -121,7 +121,7 @@ KiCad 10.0.8,general,all,common.Control.open,Ctrl+O,Open an existing document,ca
 KiCad 10.0.8,general,all,common.Control.save,Ctrl+S,Save the active document,canvas,board.save,mapped,
 KiCad 10.0.8,general,all,common.Control.saveAs,Ctrl+Shift+S,Save the active document to a new path,-,no equivalent,no_equivalent,ticad has no save-as command distinct from board.save
 KiCad 10.0.8,general,all,common.Control.print,Ctrl+P,Print the active document,-,no equivalent,no_equivalent,ticad has no print command
-KiCad 10.0.8,drawing,all,common.Interactive.finish,End,Finish the active drawing or routing tool,canvas,route.finish,mapped,
+KiCad 10.0.8,drawing,all,common.Interactive.finish,End,Finish the active drawing or routing tool,canvas,route.commit,mapped,
 KiCad 10.0.8,general,all,common.Interactive.undo,Ctrl+Z,Undo the last action,canvas,edit.undo,mapped,
 KiCad 10.0.8,general,macos,common.Interactive.redo,Ctrl+Shift+Z,Redo the last undone action,-,no equivalent,no_equivalent,macOS-only variant; non-macos Ctrl+Y is used
 KiCad 10.0.8,general,non-macos,common.Interactive.redo,Ctrl+Y,Redo the last undone action,canvas,edit.redo,mapped,
@@ -142,7 +142,7 @@ KiCad 10.0.8,general,all,common.Interactive.find,Ctrl+F,Open find dialog,canvas,
 KiCad 10.0.8,general,all,common.Interactive.findNext,F3,Jump to next search match,canvas,find.next,mapped,
 KiCad 10.0.8,general,all,common.Interactive.findPrevious,Shift+F3,Jump to previous search match,canvas,find.previous,mapped,
 KiCad 10.0.8,general,macos,common.Control.zoomRedraw,Ctrl+R,Redraw and refresh the canvas,-,no equivalent,no_equivalent,macOS-only variant; non-macos F5 is used
-KiCad 10.0.8,general,non-macos,common.Control.zoomRedraw,F5,Redraw and refresh the canvas,canvas,view.render,mapped,
+KiCad 10.0.8,general,non-macos,common.Control.zoomRedraw,F5,Redraw and refresh the canvas,-,no equivalent,no_equivalent,ticad has no screen-redraw command (view.render renders a region image for agent queries)
 KiCad 10.0.8,general,macos,common.Control.zoomFitScreen,Ctrl+0,Zoom to fit the worksheet or edited board,-,no equivalent,no_equivalent,macOS-only variant; non-macos Home is used
 KiCad 10.0.8,general,non-macos,common.Control.zoomFitScreen,Home,Zoom to fit the worksheet or edited board,canvas,view.zoom_fit_board,mapped,
 KiCad 10.0.8,general,all,common.Control.zoomFitObjects,Ctrl+Home,Zoom to fit all objects on screen,canvas,view.zoom_fit_all,mapped,

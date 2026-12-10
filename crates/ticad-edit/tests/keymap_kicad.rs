@@ -207,8 +207,9 @@ fn kicad_preset_reproduces_defaults() {
                     pending_ids.insert(cmd_id.to_string());
                 }
                 if let Some(prev) = mapped_bindings.insert((ctx, seq), map.ticad_command.clone()) {
-                    panic!(
-                        "row {row_num} duplicate mapped binding [{ctx}] {seq}: '{prev}' vs '{}'",
+                    assert_eq!(
+                        prev, map.ticad_command,
+                        "row {row_num} conflicting mapped binding [{ctx}] {seq}: '{prev}' vs '{}'",
                         map.ticad_command
                     );
                 }
@@ -247,7 +248,8 @@ fn kicad_preset_reproduces_defaults() {
         report.unknown_commands
     );
 
-    // UIG-068: Default/preset bindings must not use Meta (Super).
+    // UIG-068: Default/preset bindings must not use Meta (Super), and must parse against the command's params.
+    let mut actual_bindings: BTreeMap<(Context, KeySequence), String> = BTreeMap::new();
     for (ctx, seq, cmd) in parsed.effective_bindings() {
         assert!(
             !seq.uses_meta(),
@@ -258,6 +260,21 @@ fn kicad_preset_reproduces_defaults() {
             catalog.contains(cmd_id),
             "kicad.keymap binding [{ctx}] {seq} -> '{cmd}' references unknown command '{cmd_id}'"
         );
+        match ticad_edit::tl::parse_line(&reg, cmd) {
+            Ok(Some((parsed_id, _))) => {
+                assert_eq!(
+                    parsed_id, cmd_id,
+                    "kicad.keymap binding [{ctx}] {seq} -> '{cmd}' must use canonical command ID '{parsed_id}'"
+                );
+            }
+            Ok(None) => panic!(
+                "kicad.keymap binding [{ctx}] {seq} -> '{cmd}' did not resolve to a registry command"
+            ),
+            Err(e) => panic!(
+                "kicad.keymap binding [{ctx}] {seq} -> '{cmd}' failed parameter validation: {e}"
+            ),
+        }
+        actual_bindings.insert((ctx, seq), cmd.to_string());
     }
 
     // Activate via keys.preset discovery.
@@ -296,8 +313,10 @@ fn kicad_preset_reproduces_defaults() {
     }
 
     // UIG-136: Unmapped ticad.keymap defaults are preserved unless they collide or are already bound by KiCad.
+    // Also verify kicad.keymap contains the exact set of mapped rows plus preserved ticad defaults.
     let ticad_text = std::fs::read_to_string(&ticad_preset_path).unwrap();
     let ticad_km = Keymap::from_text(&ticad_text).unwrap();
+    let mut expected_bindings = mapped_bindings.clone();
     for (ctx, seq, cmd) in ticad_km.effective_bindings() {
         if mapped_commands.contains(cmd) {
             continue;
@@ -314,6 +333,11 @@ fn kicad_preset_reproduces_defaults() {
                 Some(cmd),
                 "UIG-136: non-colliding ticad.keymap binding [{ctx}] {seq} -> '{cmd}' should be preserved"
             );
+            expected_bindings.insert((ctx, seq), cmd.to_string());
         }
     }
+    assert_eq!(
+        actual_bindings, expected_bindings,
+        "kicad.keymap must contain exactly the mapped rows from kicad-map.csv plus preserved ticad.keymap defaults"
+    );
 }
