@@ -159,6 +159,8 @@ pub struct ShellState {
     pub(crate) unsaved_cached: bool,
     pub(crate) manage_documents: bool,
     pub(crate) pending_document_opens: Vec<PathBuf>,
+    pub(crate) route_options_in_flight: u32,
+    pub(crate) last_route_options_error: Option<String>,
 }
 
 impl ShellState {
@@ -424,6 +426,8 @@ impl ShellState {
             unsaved_cached: false,
             manage_documents: false,
             pending_document_opens: Vec::new(),
+            route_options_in_flight: 0,
+            last_route_options_error: None,
         };
         state.refresh_unsaved();
         if let Some(status) = recovery_status {
@@ -1077,6 +1081,15 @@ impl ShellState {
                 self.messages.dismiss_key(crate::live::SAVE_OVERWRITE_WARNING_KEY);
                 self.messages.dismiss_key(crate::live::EXTERNAL_FILE_CHANGE_KEY);
                 self.refresh_unsaved();
+            }
+            "route.options" => {
+                self.route_options_in_flight = self.route_options_in_flight.saturating_sub(1);
+                if reply.is_error {
+                    self.status.set_transient(reply.text.clone());
+                    self.last_route_options_error = Some(reply.text.clone());
+                } else {
+                    self.refresh_unsaved();
+                }
             }
             _ => {
                 if !reply.is_error {

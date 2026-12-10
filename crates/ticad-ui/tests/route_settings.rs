@@ -5,8 +5,10 @@ mod common;
 use std::sync::{Arc, Mutex};
 use ticad_core::Snapshot;
 use ticad_edit::params::{ParamSpec, ParamType};
+use ticad_edit::prefs::{PrefValue, SettingDef};
 use ticad_edit::tool::{Input, Overlay, Schema, Tool, ToolStep};
-use ticad_engine::command::Value;
+use ticad_engine::command::{Params, Value};
+use ticad_engine::{ConflictMode, OptimiserEffort, ViaChoice};
 use ticad_ui::panels::route_settings::PANEL_ID;
 use ticad_ui::testkit::{AccessibleNode, UiTestKit};
 
@@ -59,6 +61,13 @@ fn empty_snap() -> Snapshot {
 fn redraw(kit: &mut UiTestKit) {
     kit.feed_event(egui::Event::PointerMoved(egui::pos2(0.0, 0.0)));
     kit.settle();
+}
+
+fn settle_async(kit: &mut UiTestKit) {
+    for _ in 0..10 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        redraw(kit);
+    }
 }
 
 fn find_combo_by_prefix(kit: &UiTestKit, prefix: &str) -> Option<AccessibleNode> {
@@ -166,6 +175,111 @@ fn req_rte_044_routing_settings_panel_exposes_options() {
         "UIG-093: Reset to Defaults button must be present"
     );
 
+    // 1b. With NO stub tool, edits go through `route.options` to the real engine.
+    select_combo_option(&mut kit, "Router mode:", "shove");
+    let shove_node_real = kit.find_by_name("Via shoving").expect("Via shoving");
+    kit.click_pos(shove_node_real.bounds.expect("bounds").center());
+    kit.settle();
+    select_combo_option(&mut kit, "Optimisation effort:", "high");
+    settle_async(&mut kit);
+
+    let eng_settings = kit.shell().state.handle.route_settings();
+    assert_eq!(
+        eng_settings.conflict_mode,
+        ConflictMode::Shove,
+        "mode=shove must update Engine.route_settings without a stub tool"
+    );
+    assert!(
+        !eng_settings.shove_vias,
+        "shove_vias=false must update Engine.route_settings without a stub tool"
+    );
+    assert_eq!(
+        eng_settings.optimiser_effort,
+        OptimiserEffort::High,
+        "optimiser=high must update Engine.route_settings without a stub tool"
+    );
+    let reply = kit
+        .shell()
+        .state
+        .handle
+        .invoke_wait("route.options", Params::new());
+    assert!(!reply.is_error, "route.options query failed: {}", reply.text);
+    assert!(
+        reply.text.contains("mode=shove")
+            && reply.text.contains("shove_vias=false")
+            && reply.text.contains("optimiser=high"),
+        "route.options reply should reflect edited settings: {}",
+        reply.text
+    );
+
+    // 1c. External engine commands (console / hotkey / MCP) update what the panel displays.
+    let mode_reply = kit
+        .shell()
+        .state
+        .handle
+        .invoke_wait("route.mode", Params::new().text("mode", "walkaround"));
+    assert!(!mode_reply.is_error, "route.mode failed: {}", mode_reply.text);
+    redraw(&mut kit);
+    let mode_combo = find_combo_by_prefix(&kit, "Router mode:").expect("Router mode combo");
+    assert!(
+        mode_combo
+            .name
+            .as_deref()
+            .is_some_and(|n| n.contains("walkaround")),
+        "panel should reflect external route.mode=walkaround, got {:?}",
+        mode_combo.name
+    );
+
+    let next_reply = kit
+        .shell()
+        .state
+        .handle
+        .invoke_wait("route.next_mode", Params::new());
+    assert!(!next_reply.is_error, "route.next_mode failed: {}", next_reply.text);
+    redraw(&mut kit);
+    let mode_combo = find_combo_by_prefix(&kit, "Router mode:").expect("Router mode combo");
+    assert!(
+        mode_combo.name.as_deref().is_some_and(|n| n.contains("shove")),
+        "panel should reflect route.next_mode -> shove, got {:?}",
+        mode_combo.name
+    );
+
+    // 1d. Invalid `route.options` edit leaves Engine.route_settings unchanged and surfaces feedback.
+    let geom_hdr = kit
+        .find_by_name("Corner & Sizing")
+        .expect("Corner & Sizing section header");
+    kit.click_pos(geom_hdr.bounds.expect("Corner & Sizing bounds").center());
+    kit.settle();
+    edit_text_field(&mut kit, "Via size", "0.3/0.6");
+    settle_async(&mut kit);
+    assert_eq!(
+        kit.shell().state.handle.route_settings().via_choice,
+        ViaChoice::Rule,
+        "invalid via edit must not alter Engine.route_settings"
+    );
+    let tree_names: Vec<_> = kit
+        .widget_tree()
+        .into_iter()
+        .filter_map(|n| n.name)
+        .collect();
+    assert!(
+        tree_names
+            .iter()
+            .any(|s| s.contains("via drill must be smaller than size")),
+        "panel should surface route.options error feedback for invalid via text"
+    );
+
+    // Reset back to defaults before testing the active-tool path.
+    let reset_btn = kit
+        .find_by_name("Reset to Defaults")
+        .expect("Reset to Defaults button");
+    kit.click_pos(reset_btn.bounds.expect("reset bounds").center());
+    kit.settle();
+    assert_eq!(
+        kit.shell().state.handle.route_settings().conflict_mode,
+        ConflictMode::Reject
+    );
+
     // 2. Push an active route tool declaring all six REQ_RTE_044 options plus an extra schema option.
     let route_schema = Schema::new()
         .with(
@@ -228,6 +342,7 @@ fn req_rte_044_routing_settings_panel_exposes_options() {
 
     select_combo_option(&mut kit, "Router mode:", "shove");
     select_combo_option(&mut kit, "Optimisation effort:", "high");
+    settle_async(&mut kit);
 
     // Expand the collapsed "Additional Options" section (UIG-104) to edit the part-B schema option.
     let other_hdr = kit
@@ -285,5 +400,44 @@ fn req_rte_044_routing_settings_panel_exposes_options() {
     assert!(
         events.contains(&("shove_vias".to_owned(), Value::Bool(true))),
         "Reset to Defaults should restore shove_vias=true: {events:?}"
+    );
+}
+
+#[test]
+fn route_settings_panel_displays_stored_router_pref() {
+    let mut kit = common::start_shell([1280, 800]);
+    if let Some(prefs) = kit.shell().state.prefs_handle().cloned() {
+        prefs
+            .register_schema(|schema| {
+                let _ = schema.register(SettingDef::new(
+                    "router.custom_pref_toggle",
+                    "Routing",
+                    "Custom pref toggle",
+                    "Test router preference",
+                    PrefValue::Bool(false),
+                ));
+            })
+            .expect("register router pref schema");
+        prefs
+            .set("router.custom_pref_toggle", PrefValue::Bool(true))
+            .expect("set router pref");
+    }
+
+    assert!(kit.shell_mut().workspace.show_panel(PANEL_ID));
+    kit.settle();
+
+    let other_hdr = kit
+        .find_by_name("Additional Options")
+        .expect("Additional Options section header");
+    kit.click_pos(other_hdr.bounds.expect("Additional Options bounds").center());
+    kit.settle();
+
+    let pref_node = kit
+        .find_by_name("custom_pref_toggle")
+        .expect("custom_pref_toggle pref should be visible");
+    assert_eq!(
+        pref_node.toggled,
+        Some(true),
+        "panel must display the stored router.* pref value (true), not its default (false)"
     );
 }

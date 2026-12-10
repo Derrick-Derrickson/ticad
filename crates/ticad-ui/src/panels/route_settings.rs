@@ -92,8 +92,11 @@ struct ResolvedOption {
 pub struct RouteSettingsPanel {
     title: String,
     field_states: BTreeMap<String, FieldState>,
-    values: BTreeMap<String, Value>,
+    tool_values: BTreeMap<String, Value>,
+    pending_engine_edits: BTreeMap<String, Value>,
     last_defaults: BTreeMap<String, Option<Value>>,
+    last_edited_field: Option<String>,
+    last_error: Option<String>,
 }
 
 impl Default for RouteSettingsPanel {
@@ -110,8 +113,11 @@ impl RouteSettingsPanel {
                 context: "Title of the Routing Settings panel"
             ),
             field_states: BTreeMap::new(),
-            values: BTreeMap::new(),
+            tool_values: BTreeMap::new(),
+            pending_engine_edits: BTreeMap::new(),
             last_defaults: BTreeMap::new(),
+            last_edited_field: None,
+            last_error: None,
         }
     }
 
@@ -213,6 +219,7 @@ impl RouteSettingsPanel {
             }
         }
 
+        let engine_settings = state.handle.route_settings();
         let mut out = Vec::with_capacity(ordered_names.len());
         for name in ordered_names {
             let tool_spec = tool_map.get(&name);
@@ -247,17 +254,23 @@ impl RouteSettingsPanel {
                 .clone()
                 .unwrap_or_else(|| fallback_default_value(&name, spec.ty));
 
-            // Sync cached value when the schema default changes (e.g. when a tool is pushed).
+            // Clear any cached tool-only edit when the schema default changes (e.g. a new tool is pushed).
             let default_key = Some(default_val.clone());
             if self.last_defaults.get(&name) != Some(&default_key) {
                 self.last_defaults.insert(name.clone(), default_key);
-                self.values.insert(name.clone(), default_val.clone());
+                self.tool_values.remove(&name);
             }
 
-            let current_val = if let Some(v) = self.values.get(&name) {
+            let current_val = if let Some(v) = self.pending_engine_edits.get(&name) {
                 v.clone()
+            } else if cmd_spec.is_some()
+                && let Some(v) = engine_value(&engine_settings, &name)
+            {
+                v
             } else if let Some(entry) = pref_entry {
                 value_from_pref(&entry.value)
+            } else if let Some(v) = self.tool_values.get(&name) {
+                v.clone()
             } else {
                 default_val.clone()
             };
@@ -399,6 +412,7 @@ impl RouteSettingsPanel {
         if edits.is_empty() {
             return;
         }
+        self.last_error = None;
         let unit = active_unit(state);
         let display_units = DisplayUnits::new(unit, 6);
         let snap = state
@@ -407,6 +421,7 @@ impl RouteSettingsPanel {
             .unwrap_or_else(|| Arc::new(Snapshot::new(0, Arc::new(ticad_model::Board::new()))));
 
         let mut route_cmd_params = Params::new();
+        let engine_settings = state.handle.route_settings();
 
         for (name, text) in edits {
             let Some(opt) = resolved.iter().find(|o| o.name == name) else {
@@ -414,18 +429,30 @@ impl RouteSettingsPanel {
             };
             let mut given = Params::new();
             given.0.insert(name.clone(), Value::Text(text.clone()));
-            let Ok(bound) = bind(
+            let bound = match bind(
                 "route.options",
                 std::slice::from_ref(&opt.spec),
                 &given,
                 &display_units,
-            ) else {
-                continue;
+            ) {
+                Ok(b) => b,
+                Err(err) => {
+                    let msg = err.to_string();
+                    self.field_states.entry(name.clone()).or_default().error = Some(msg.clone());
+                    self.last_error = Some(msg.clone());
+                    state.status.set_transient(msg);
+                    continue;
+                }
             };
             let Some(val) = bound.0.get(&name).cloned() else {
                 continue;
             };
-            self.values.insert(name.clone(), val.clone());
+            if let Some(fs) = self.field_states.get_mut(&name) {
+                fs.error = None;
+            }
+            if opt.source == OptionSource::ToolOnly {
+                self.tool_values.insert(name.clone(), val.clone());
+            }
 
             // 1. Forward to active route tool if one is active.
             if state.editor.active_tool().is_some_and(|t| t.id() == "route") {
@@ -443,6 +470,10 @@ impl RouteSettingsPanel {
                 opt.source,
                 OptionSource::CommandOnly | OptionSource::ToolAndCommand
             ) {
+                if engine_value(&engine_settings, &name).is_some() {
+                    self.pending_engine_edits.insert(name.clone(), val.clone());
+                }
+                self.last_edited_field = Some(name.clone());
                 route_cmd_params.0.insert(name.clone(), Value::Text(text.clone()));
             }
 
@@ -455,6 +486,7 @@ impl RouteSettingsPanel {
         }
 
         if !route_cmd_params.0.is_empty() {
+            state.route_options_in_flight += 1;
             state.send_command("route.options", route_cmd_params);
         }
     }
@@ -465,13 +497,17 @@ impl RouteSettingsPanel {
             .clone()
             .unwrap_or_else(|| Arc::new(Snapshot::new(0, Arc::new(ticad_model::Board::new()))));
         let mut route_cmd_params = Params::new();
+        let engine_settings = state.handle.route_settings();
+        self.last_error = None;
+        self.last_edited_field = None;
+        self.tool_values.clear();
+        self.pending_engine_edits.clear();
 
         for opt in resolved {
             if opt.source == OptionSource::Unregistered {
                 continue;
             }
             let def = opt.default_value.clone();
-            self.values.insert(opt.name.clone(), def.clone());
             self.field_states.remove(&opt.name);
 
             if state.editor.active_tool().is_some_and(|t| t.id() == "route") {
@@ -492,6 +528,9 @@ impl RouteSettingsPanel {
                 opt.source,
                 OptionSource::CommandOnly | OptionSource::ToolAndCommand
             ) {
+                if engine_value(&engine_settings, &opt.name).is_some() {
+                    self.pending_engine_edits.insert(opt.name.clone(), def.clone());
+                }
                 route_cmd_params
                     .0
                     .insert(opt.name.clone(), Value::Text(value_to_text(&def)));
@@ -503,6 +542,7 @@ impl RouteSettingsPanel {
         }
 
         if !route_cmd_params.0.is_empty() {
+            state.route_options_in_flight += 1;
             state.send_command("route.options", route_cmd_params);
         }
     }
@@ -518,6 +558,15 @@ impl Panel for RouteSettingsPanel {
     }
 
     fn ui(&mut self, ui: &mut Ui, state: &mut ShellState) {
+        if state.route_options_in_flight == 0 {
+            self.pending_engine_edits.clear();
+        }
+        if let Some(err) = state.last_route_options_error.take() {
+            self.last_error = Some(err.clone());
+            if let Some(field) = self.last_edited_field.take() {
+                self.field_states.entry(field).or_default().error = Some(err);
+            }
+        }
         let tokens = state.ui_tokens.clone();
         let resolved = self.collect_options(state);
 
@@ -576,6 +625,19 @@ impl Panel for RouteSettingsPanel {
                     }
 
                     ui.add_space(tokens.space_l);
+                    if let Some(err) = &self.last_error {
+                        let err_lbl = ui.label(
+                            RichText::new(err)
+                                .font(tokens.text_body.clone())
+                                .color(tokens.fg_negative),
+                        );
+                        crate::a11y::label_response(
+                            &err_lbl,
+                            egui::accesskit::Role::Label,
+                            err,
+                        );
+                        ui.add_space(tokens.space_s);
+                    }
                     ui.horizontal(|ui| {
                         let reset_label = tr!(
                             "route-settings-reset",
@@ -809,5 +871,41 @@ fn value_to_text(v: &Value) -> String {
         Value::Text(s) => s.clone(),
         Value::Length(nm) => format!("{:.6}mm", *nm as f64 / 1_000_000.0),
         Value::Angle(deg) => deg.to_string(),
+    }
+}
+
+fn format_mm_num(nm: i64) -> String {
+    let s = format!("{:.6}", nm as f64 / 1_000_000.0);
+    s.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+fn format_mm(nm: i64) -> String {
+    format!("{}mm", format_mm_num(nm))
+}
+
+fn engine_value(settings: &ticad_engine::RouteSettings, name: &str) -> Option<Value> {
+    match name {
+        "mode" => Some(Value::Text(settings.conflict_mode.as_str().to_owned())),
+        "corner" => Some(Value::Text(settings.corner_style.as_str().to_owned())),
+        "posture" => Some(Value::Text(settings.posture.as_str().to_owned())),
+        "optimiser" => Some(Value::Text(settings.optimiser_effort.as_str().to_owned())),
+        "shove_vias" => Some(Value::Bool(settings.shove_vias)),
+        "loop_removal" => Some(Value::Bool(settings.loop_removal)),
+        "neck_down" => Some(Value::Bool(settings.neck_down)),
+        "width" => Some(Value::Text(match settings.width_choice {
+            ticad_engine::WidthChoice::Rule => "rule".to_owned(),
+            ticad_engine::WidthChoice::Fixed(w) => format_mm(w),
+        })),
+        "via" => Some(Value::Text(match settings.via_choice {
+            ticad_engine::ViaChoice::Rule => "rule".to_owned(),
+            ticad_engine::ViaChoice::Fixed { size, drill } => {
+                format!("{}/{}", format_mm_num(size), format_mm(drill))
+            }
+        })),
+        "arc_radius" => Some(Value::Text(match settings.arc_radius {
+            None => "auto".to_owned(),
+            Some(r) => format_mm(r),
+        })),
+        _ => None,
     }
 }
