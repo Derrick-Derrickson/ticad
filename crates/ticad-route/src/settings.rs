@@ -193,9 +193,9 @@ pub enum ViaChoice {
 /// Effort level for live route optimisation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum OptimiserEffort {
+    #[default]
     Off,
     Low,
-    #[default]
     Medium,
     High,
 }
