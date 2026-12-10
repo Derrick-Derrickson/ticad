@@ -2924,3 +2924,38 @@ fn altium_board_keeps_its_coordinates() {
     let want = [-5 * mm, -30 * mm, 5 * mm, -30 * mm];
     assert!(got.iter().zip(want).all(|(g, w)| (g - w).abs() <= 2), "{got:?}");
 }
+
+/// Mechanical layers 17 and up are written as Altium writes them, `LAYER=MECHANICAL16` with
+/// the real layer in `LAYER_V7`, and come back to the same layer.
+#[test]
+fn altium_mechanical_layers_above_16_round_trip() {
+    let mm = 1_000_000i64;
+    let mut b = Board::new();
+    b.layers.push(layer_def(LayerId::F_CU, "signal"));
+    b.layers.push(layer_def(LayerId::B_CU, "signal"));
+    b.layers.push(layer_def(LayerId::user(1), "user"));
+    b.vars.user.insert("altium:layer.User.1".into(), "MECHANICAL20".into());
+    b.graphics.push(Graphic {
+        geom: GraphicGeom::Simple(Shape::Segment { a: Point::new(0, 0), b: Point::new(5 * mm, 0) }),
+        layer: LayerId::user(1),
+        width: 100_000,
+        filled: false,
+        net: NetId(0),
+        uuid: "mech20-line".into(),
+    });
+    let (bytes, _) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(text.contains("|LAYER=MECHANICAL16|LAYER_V7=MECHANICAL20|"), "track layer keys");
+    let doc = read_pcbdoc_bytes(&bytes).unwrap();
+    assert_eq!(doc.tracks.len(), 1);
+    assert_eq!(doc.tracks[0].common.layer, "MECHANICAL20");
+
+    let file = TempFile::new("mech20.PcbDoc");
+    std::fs::write(file.path(), &bytes).unwrap();
+    let (back, _) = AltiumImporter.import(file.path(), &ImportOptions::default()).unwrap();
+    let line = back.graphics.iter().find(|g| g.layer.0 >= LayerId::RESCUE.0).expect("line on a user layer");
+    assert_eq!(
+        back.vars.user.get(&format!("altium:layer.{}", line.layer.name())).map(String::as_str),
+        Some("MECHANICAL20")
+    );
+}

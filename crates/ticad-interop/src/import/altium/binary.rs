@@ -131,9 +131,13 @@ pub fn decode_common(data: &[u8], stream: &str) -> Result<(PrimitiveCommon, usiz
     let comp_idx = r.read_i16()?;
     let _unk1 = r.read_i16()?;
     let _unk2 = r.read_i16()?;
+    let layer = layer_id_to_name(layer_id);
+    // Everything on the keep-out layer is a keep-out; Altium's ASCII form has no keep-out flag
+    // there, so leave it out here too and both forms decode alike.
+    let flags = if layer == "KEEPOUT" { flags & !0x0200 } else { flags };
     Ok((
         PrimitiveCommon {
-            layer: layer_id_to_name(layer_id).to_owned(),
+            layer: layer.to_owned(),
             flags,
             net_index: opt_index(net_idx),
             polygon_index: opt_index(poly_idx),
@@ -143,9 +147,19 @@ pub fn decode_common(data: &[u8], stream: &str) -> Result<(PrimitiveCommon, usiz
     ))
 }
 
+/// The real layer of a primitive on mechanical layer 17 or above. The 8-bit layer byte only
+/// reaches MECHANICAL16, so Altium stores such primitives there and puts the real layer's V7 ID
+/// (`0x0102_0000 + n`) at `offset` in the record body, at the offsets KiCad's reader uses.
+fn v7_mechanical_layer(data: &[u8], offset: usize) -> Option<String> {
+    let bytes = data.get(offset..offset + 4)?;
+    let id = u32::from_le_bytes(bytes.try_into().ok()?);
+    let n = id.checked_sub(0x0102_0000)?;
+    (17..=1024).contains(&n).then(|| format!("MECHANICAL{n}"))
+}
+
 /// Decode an Arc primitive body (after the type byte and `u32` length).
 pub fn decode_arc(data: &[u8]) -> Result<AltiumArc, AltiumError> {
-    let (common, off) = decode_common(data, "Arcs6")?;
+    let (mut common, off) = decode_common(data, "Arcs6")?;
     let mut r = Reader::new("Arcs6", &data[off..]);
     let center_x_nm = altium_units_to_nm(r.read_i32()? as i64);
     let center_y_nm = altium_units_to_nm(r.read_i32()? as i64);
@@ -158,6 +172,9 @@ pub fn decode_arc(data: &[u8]) -> Result<AltiumArc, AltiumError> {
     } else {
         0
     };
+    if let Some(layer) = v7_mechanical_layer(data, 52) {
+        common.layer = layer;
+    }
     let properties = binary_primitive_properties("Arc", &common.layer, data);
     Ok(AltiumArc {
         common,
@@ -174,7 +191,7 @@ pub fn decode_arc(data: &[u8]) -> Result<AltiumArc, AltiumError> {
 
 /// Decode a Track primitive body (after the type byte and `u32` length).
 pub fn decode_track(data: &[u8]) -> Result<AltiumTrack, AltiumError> {
-    let (common, off) = decode_common(data, "Tracks6")?;
+    let (mut common, off) = decode_common(data, "Tracks6")?;
     let mut r = Reader::new("Tracks6", &data[off..]);
     let x1_nm = altium_units_to_nm(r.read_i32()? as i64);
     let y1_nm = altium_units_to_nm(r.read_i32()? as i64);
@@ -186,6 +203,9 @@ pub fn decode_track(data: &[u8]) -> Result<AltiumTrack, AltiumError> {
     } else {
         0
     };
+    if let Some(layer) = v7_mechanical_layer(data, 41) {
+        common.layer = layer;
+    }
     let properties = binary_primitive_properties("Track", &common.layer, data);
     Ok(AltiumTrack {
         common,
@@ -201,13 +221,16 @@ pub fn decode_track(data: &[u8]) -> Result<AltiumTrack, AltiumError> {
 
 /// Decode a Fill primitive body (after the type byte and `u32` length).
 pub fn decode_fill(data: &[u8]) -> Result<AltiumFill, AltiumError> {
-    let (common, off) = decode_common(data, "Fills6")?;
+    let (mut common, off) = decode_common(data, "Fills6")?;
     let mut r = Reader::new("Fills6", &data[off..]);
     let x1_nm = altium_units_to_nm(r.read_i32()? as i64);
     let y1_nm = altium_units_to_nm(r.read_i32()? as i64);
     let x2_nm = altium_units_to_nm(r.read_i32()? as i64);
     let y2_nm = altium_units_to_nm(r.read_i32()? as i64);
     let rotation_deg = r.read_f64()?;
+    if let Some(layer) = v7_mechanical_layer(data, 42) {
+        common.layer = layer;
+    }
     let properties = binary_primitive_properties("Fill", &common.layer, data);
     Ok(AltiumFill {
         common,
@@ -382,7 +405,10 @@ pub fn decode_text_record(
     let str_len = r.read_u32()? as usize;
     let str_bytes = r.read_bytes(str_len)?;
 
-    let (common, off) = decode_common(body, "Texts6")?;
+    let (mut common, off) = decode_common(body, "Texts6")?;
+    if let Some(layer) = v7_mechanical_layer(body, 226) {
+        common.layer = layer;
+    }
     let mut br = Reader::new("Texts6", &body[off..]);
     let x_nm = altium_units_to_nm(br.read_i32()? as i64);
     let y_nm = altium_units_to_nm(br.read_i32()? as i64);
@@ -438,7 +464,7 @@ pub fn decode_region(data: &[u8], stream: &str, shape_based: bool) -> Result<Alt
     let mut properties = parse_property_list(&decode_latin1(prop_bytes));
     properties.push(("RAW_BINARY_RECORD".to_owned(), encode_hex(data)));
 
-    if let Some(layer) = get_prop(&properties, "V7_LAYER") {
+    if let Some(layer) = get_prop(&properties, "V7_LAYER").or_else(|| get_prop(&properties, "LAYER_V7")) {
         common.layer = layer.to_owned();
     } else if let Some(layer) = get_prop(&properties, "LAYER") {
         common.layer = layer.to_owned();
@@ -954,6 +980,40 @@ mod tests {
         let cut = &raw[..raw.len() - 8];
         let region = decode_region(cut, "Regions6", false).expect("decode truncated region");
         assert_eq!(region.holes.len(), 1);
+    }
+
+    #[test]
+    fn primitives_on_mechanical_17_and_up_keep_their_layer() {
+        // The layer byte says MECHANICAL16 (72); the V7 layer ID after the fixed fields names the
+        // real layer. Offsets as in KiCad's reader: track 41, arc 52, fill 42, text 226.
+        let body = |len: usize, at: usize, v7: u32| {
+            let mut b = vec![0u8; len];
+            b[0] = 72;
+            b[at..at + 4].copy_from_slice(&v7.to_le_bytes());
+            b
+        };
+        let mech = |n: u32| 0x0102_0000 + n;
+        assert_eq!(decode_track(&body(46, 41, mech(17))).unwrap().common.layer, "MECHANICAL17");
+        assert_eq!(decode_arc(&body(57, 52, mech(25))).unwrap().common.layer, "MECHANICAL25");
+        assert_eq!(decode_fill(&body(47, 42, mech(32))).unwrap().common.layer, "MECHANICAL32");
+        let track = decode_track(&body(46, 41, mech(22))).unwrap();
+        assert_eq!(get_prop(&track.properties, "LAYER"), Some("MECHANICAL22"));
+        // Mechanical 1 to 16 and other layers are what the layer byte says.
+        assert_eq!(decode_track(&body(46, 41, mech(16))).unwrap().common.layer, "MECHANICAL16");
+        assert_eq!(decode_track(&body(46, 41, 0x0100_0001)).unwrap().common.layer, "MECHANICAL16");
+        // Older, shorter records have no V7 layer.
+        assert_eq!(decode_track(&body(36, 30, mech(17))).unwrap().common.layer, "MECHANICAL16");
+
+        let mut text = vec![0x05];
+        let tb = body(231, 226, mech(26));
+        text.extend_from_slice(&(tb.len() as u32).to_le_bytes());
+        text.extend_from_slice(&tb);
+        text.extend_from_slice(&2u32.to_le_bytes());
+        text.extend_from_slice(&[1, b'A']);
+        let (t, used) = decode_text_record(&text, &[]).unwrap();
+        assert_eq!(used, text.len());
+        assert_eq!(t.common.layer, "MECHANICAL26");
+        assert_eq!(t.text, "A");
     }
 
     #[test]

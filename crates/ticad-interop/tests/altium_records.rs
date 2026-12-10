@@ -931,3 +931,102 @@ fn altium_reader_maps_circuit_studio_storages() {
     let names: Vec<&str> = doc.nets.iter().filter_map(|n| get_prop(&n.properties, "NAME")).collect();
     assert_eq!(names, ["GND", "VCC"]);
 }
+
+/// hifive1 and fastino: primitives decode alike from the binary file and from Altium's own ASCII
+/// save (their nets, rules and components differ in Altium's save bookkeeping, so the property
+/// records are only compared on the boards in [`BOARDS`]).
+fn assert_same<T: PartialEq + std::fmt::Debug>(b: &[T], a: &[T], board: &str, kind: &str) {
+    assert_eq!(b.len(), a.len(), "{board} {kind} len");
+    if let Some(i) = (0..b.len()).find(|&i| b[i] != a[i]) {
+        panic!("{board} {kind}[{i}]: binary {:?}, ASCII {:?}", b[i], a[i]);
+    }
+}
+
+#[test]
+fn altium_binary_and_ascii_primitives_decode_alike_on_larger_boards() {
+    for board in ["hifive1", "fastino"] {
+        let dir = corpus_dir().join(board);
+        let read = |name: String| read_pcbdoc_bytes(&std::fs::read(dir.join(name)).expect("read board")).unwrap();
+        let bin = read(format!("{board}.PcbDoc"));
+        let asc = read(format!("{board}.altium-ascii.PcbDoc"));
+        // Altium moves the drill drawing legend when it saves fastino, so only its layer and
+        // width are compared.
+        let tracks = |d: &AltiumBoardDoc| -> Vec<_> {
+            d.tracks
+                .iter()
+                .map(|t| {
+                    let at = if t.common.layer == "DRILLDRAWING" { [0; 4] } else { [t.x1_nm, t.y1_nm, t.x2_nm, t.y2_nm] };
+                    (t.common.clone(), at, t.width_nm)
+                })
+                .collect()
+        };
+        assert_same(&tracks(&bin), &tracks(&asc), board, "tracks");
+        let arcs = |d: &AltiumBoardDoc| -> Vec<_> {
+            d.arcs.iter().map(|a| (a.common.clone(), a.center_x_nm, a.center_y_nm, a.radius_nm, a.width_nm)).collect()
+        };
+        assert_same(&arcs(&bin), &arcs(&asc), board, "arcs");
+        let pads = |d: &AltiumBoardDoc| -> Vec<_> {
+            d.pads.iter().map(|p| (p.common.clone(), p.name.clone(), p.x_nm, p.y_nm, p.hole_size_nm)).collect()
+        };
+        assert_same(&pads(&bin), &pads(&asc), board, "pads");
+        let vias = |d: &AltiumBoardDoc| -> Vec<_> {
+            d.vias.iter().map(|v| (v.common.clone(), v.x_nm, v.y_nm, v.diameter_nm, v.hole_size_nm)).collect()
+        };
+        assert_same(&vias(&bin), &vias(&asc), board, "vias");
+        let fills = |d: &AltiumBoardDoc| -> Vec<_> { d.fills.iter().map(|f| f.common.clone()).collect() };
+        assert_same(&fills(&bin), &fills(&asc), board, "fills");
+        let texts = |d: &AltiumBoardDoc| {
+            let mut v: Vec<_> = d
+                .texts
+                .iter()
+                .map(|t| {
+                    let at = if t.common.layer == "DRILLDRAWING" { [0; 2] } else { [t.x_nm, t.y_nm] };
+                    (t.common.clone(), t.text.clone(), at, t.height_nm)
+                })
+                .collect();
+            v.sort_by(|a, b| (&a.1, a.2, &a.0.layer).cmp(&(&b.1, b.2, &b.0.layer)));
+            v
+        };
+        assert_same(&texts(&bin), &texts(&asc), board, "texts");
+    }
+}
+
+/// fastino has tracks, arcs and texts on mechanical layers 17 to 32. The binary file keeps them
+/// on MECHANICAL16 with the real layer in a V7 layer ID; the reader must find the same layers
+/// as Altium's own ASCII save.
+#[test]
+fn altium_reader_finds_mechanical_layers_above_16() {
+    let dir = corpus_dir().join("fastino");
+    let read = |name: &str| read_pcbdoc_bytes(&std::fs::read(dir.join(name)).expect("read fastino")).unwrap();
+    let bin = read("fastino.PcbDoc");
+    let asc = read("fastino.altium-ascii.PcbDoc");
+    let layers = |d: &AltiumBoardDoc| {
+        let mut m: BTreeMap<String, usize> = BTreeMap::new();
+        let all = d.tracks.iter().map(|t| ("track", &t.common.layer))
+            .chain(d.arcs.iter().map(|a| ("arc", &a.common.layer)))
+            .chain(d.fills.iter().map(|f| ("fill", &f.common.layer)))
+            .chain(d.texts.iter().map(|t| ("text", &t.common.layer)));
+        for (kind, layer) in all {
+            *m.entry(format!("{kind} {layer}")).or_default() += 1;
+        }
+        m
+    };
+    let (b, a) = (layers(&bin), layers(&asc));
+    assert_eq!(b, a);
+    for (key, n) in [
+        ("track MECHANICAL17", 184),
+        ("track MECHANICAL22", 155),
+        ("track MECHANICAL25", 244),
+        ("track MECHANICAL27", 126),
+        ("arc MECHANICAL22", 7),
+        ("arc MECHANICAL25", 3),
+        ("text MECHANICAL22", 8),
+        ("text MECHANICAL26", 63),
+        ("text MECHANICAL32", 5),
+    ] {
+        assert_eq!(b.get(key), Some(&n), "{key}");
+    }
+    for (i, (t, u)) in bin.tracks.iter().zip(&asc.tracks).enumerate() {
+        assert_eq!(t.common.layer, u.common.layer, "track[{i}]");
+    }
+}

@@ -36,6 +36,7 @@ fn parse_flags(props: &PropertyList) -> u16 {
     let is_region = get_prop(props, "RECORD")
         .is_some_and(|r| r.eq_ignore_ascii_case("Region") || r.eq_ignore_ascii_case("ComponentBody"));
     let layer = get_prop(props, "V7_LAYER")
+        .or_else(|| get_prop(props, "LAYER_V7"))
         .or_else(|| get_prop(props, "LAYER"))
         .unwrap_or("UNKNOWN");
     if !is_region
@@ -58,7 +59,10 @@ fn canonical_ascii_layer(raw: &str) -> String {
 }
 
 fn parse_common(props: &PropertyList) -> PrimitiveCommon {
+    // Regions keep their real layer in V7_LAYER, other primitives on mechanical layer 17 and up
+    // in LAYER_V7 (LAYER says MECHANICAL16 there).
     let raw_layer = get_prop(props, "V7_LAYER")
+        .or_else(|| get_prop(props, "LAYER_V7"))
         .or_else(|| get_prop(props, "LAYER"))
         .unwrap_or("UNKNOWN");
     let layer = canonical_ascii_layer(raw_layer);
