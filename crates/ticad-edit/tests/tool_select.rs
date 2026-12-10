@@ -598,3 +598,65 @@ fn drag_unselected_with_remove_or_toggle_modifier_preserves_selection() {
         );
     }
 }
+
+#[test]
+fn select_tool_move_drag_exposes_move_context() {
+    let (_dir, _engine, snap) = open_corpus_copy("move_ctx");
+    let selection = Arc::new(Mutex::new(Selection::new()));
+    let appearance = AppearanceHandle::default();
+    let prefs = PrefsHandle::default();
+    let select = SelectTool::new(selection.clone(), appearance.clone(), prefs.clone());
+    prefs
+        .set(PREF_LEFT_DRAG_MODE, PrefValue::String("move".into()))
+        .unwrap();
+    let mut state = EditorState::with_default_tool(Box::new(select));
+
+    let fp = snap
+        .board
+        .footprints
+        .iter()
+        .find(|f| !f.locked)
+        .expect("corpus board has unlocked footprints")
+        .clone();
+    selection.lock().unwrap().replace([fp.uuid.clone()]);
+
+    assert!(state.move_context().is_none());
+
+    let start = fp.pos;
+    let dx = 2_500_000;
+    let dy = -1_500_000;
+    let mid = Point::new(start.x + dx, start.y + dy);
+
+    state.on_input(
+        &Input::PointerDown {
+            point: start,
+            button: MouseButton::Left,
+            modifiers: Modifiers::default(),
+        },
+        &snap,
+    );
+    state.on_input(
+        &Input::PointerMove {
+            point: mid,
+            modifiers: Modifiers::default(),
+        },
+        &snap,
+    );
+
+    let ctx = state
+        .move_context()
+        .expect("MoveDrag must expose MoveContext");
+    assert_eq!(ctx.footprints, vec![fp.uuid]);
+    assert_eq!(ctx.offset, Point::new(dx, dy));
+    assert!(ctx.track_ends.is_empty());
+
+    state.on_input(
+        &Input::PointerUp {
+            point: mid,
+            button: MouseButton::Left,
+            modifiers: Modifiers::default(),
+        },
+        &snap,
+    );
+    assert!(state.move_context().is_none());
+}

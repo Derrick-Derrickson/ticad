@@ -477,8 +477,14 @@ fn req_rte_163_ratsnest_drawn_by_shortest_total_length_and_updated_during_move()
     assert!(
         trk_move_segs
             .iter()
-            .any(|&s| approx_eq_pt(s.0, (18.0, 22.0)) || approx_eq_pt(s.1, (18.0, 22.0))),
-        "expected moved track end (18,22) in live ratsnest, got {trk_move_segs:?}"
+            .any(|&s| approx_eq_seg(s, ((18.0, 22.0), (15.0, 20.0)))),
+        "expected moved track end edge (18,22)-(15,20) in live ratsnest, got {trk_move_segs:?}"
+    );
+    assert!(
+        !trk_move_segs
+            .iter()
+            .any(|&s| approx_eq_seg(s, ((22.0, 20.0), (15.0, 20.0)))),
+        "expected stale edge (22,20)-(15,20) to be absent, got {trk_move_segs:?}"
     );
     // Sanity check: default live ratsnest cap is bounded well below 1000.
     const {

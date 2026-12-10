@@ -200,7 +200,7 @@ impl RatsnestViewHandle {
 }
 
 /// Register `view.ratsnest`, `view.ratsnest_toggle`, `view.ratsnest_style`, `view.ratsnest_net`,
-/// and `view.ratsnest_class`.
+/// `view.ratsnest_class`, `view.ratsnest_layer_colours`, and `view.ratsnest_local`.
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let handle = r.ratsnest();
 
@@ -353,6 +353,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         ParamSpec::required("visible", ParamType::Bool)
             .doc("Whether the net class's ratsnest is visible (on/off, true/false)."),
     ];
+    let h_class = handle.clone();
     r.register(
         class_cmd,
         Box::new(move |_: &mut Engine, p| {
@@ -361,11 +362,65 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 return Reply::error("view.ratsnest_class: class name must not be empty");
             }
             let visible = p.bool("visible").unwrap_or(true);
-            handle.set_class_visible(class, visible);
+            h_class.set_class_visible(class, visible);
             Reply::text(format!(
                 "ratsnest class {class} {}",
                 if visible { "on" } else { "off" }
             ))
+        }),
+    )?;
+
+    let mut layer_colours = CommandSpec::new(
+        "view.ratsnest_layer_colours",
+        "Colour ratsnest lines by layers",
+    );
+    layer_colours.description =
+        "Enable or disable colouring each ratsnest line by its start and end layers.".into();
+    layer_colours.keywords = vec![
+        "ratsnest".into(),
+        "airwire".into(),
+        "layer".into(),
+        "colour".into(),
+        "color".into(),
+    ];
+    layer_colours.menu = Some("View/Ratsnest".into());
+    layer_colours.example = Some("view.ratsnest_layer_colours on".into());
+    layer_colours.read_only = true;
+    layer_colours.params = vec![ParamSpec::required("enabled", ParamType::Bool)
+        .doc("Whether ratsnest lines are coloured by layers (on/off, true/false).")];
+    let h_layers = handle.clone();
+    r.register(
+        layer_colours,
+        Box::new(move |_: &mut Engine, p| {
+            let enabled = p.bool("enabled").unwrap_or(true);
+            h_layers.set_colour_by_layers(enabled);
+            let state = if enabled { "on" } else { "off" };
+            Reply::text(format!("ratsnest layer colours {state}"))
+        }),
+    )?;
+
+    let mut local_cmd =
+        CommandSpec::new("view.ratsnest_local", "Show local ratsnest for selection");
+    local_cmd.description =
+        "Show ratsnest lines only for the selected footprint or pad.".into();
+    local_cmd.keywords = vec![
+        "ratsnest".into(),
+        "airwire".into(),
+        "local".into(),
+        "selection".into(),
+    ];
+    local_cmd.menu = Some("View/Ratsnest".into());
+    local_cmd.example = Some("view.ratsnest_local on".into());
+    local_cmd.read_only = true;
+    local_cmd.params = vec![ParamSpec::required("enabled", ParamType::Bool)
+        .doc("Whether to show ratsnest only for the selected footprint or pad (on/off, true/false).")];
+    r.register(
+        local_cmd,
+        Box::new(move |_: &mut Engine, p| {
+            let enabled = p.bool("enabled").unwrap_or(true);
+            handle.set_local_only(enabled);
+            let state = if enabled { "on" } else { "off" };
+            Reply::text(format!("ratsnest local {state}"))
         }),
     )?;
 
@@ -440,5 +495,31 @@ mod tests {
         assert!(call(&reg, &mut eng, "view.ratsnest_style", &[("thickness", "0")]).is_error);
         assert!(call(&reg, &mut eng, "view.ratsnest_net", &[("net", ""), ("visible", "off")]).is_error);
         assert!(call(&reg, &mut eng, "view.ratsnest_class", &[("class", ""), ("visible", "off")]).is_error);
+
+        assert!(!h.get().colour_by_layers);
+        let r = call(
+            &reg,
+            &mut eng,
+            "view.ratsnest_layer_colours",
+            &[("enabled", "on")],
+        );
+        assert!(!r.is_error, "{}", r.text);
+        assert!(h.get().colour_by_layers);
+        let r = call(
+            &reg,
+            &mut eng,
+            "view.ratsnest_layer_colours",
+            &[("enabled", "off")],
+        );
+        assert!(!r.is_error, "{}", r.text);
+        assert!(!h.get().colour_by_layers);
+
+        assert!(!h.get().local_only);
+        let r = call(&reg, &mut eng, "view.ratsnest_local", &[("enabled", "on")]);
+        assert!(!r.is_error, "{}", r.text);
+        assert!(h.get().local_only);
+        let r = call(&reg, &mut eng, "view.ratsnest_local", &[("enabled", "off")]);
+        assert!(!r.is_error, "{}", r.text);
+        assert!(!h.get().local_only);
     }
 }

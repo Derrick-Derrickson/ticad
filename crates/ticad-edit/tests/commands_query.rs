@@ -491,6 +491,14 @@ fn commands_query_make_no_commit() {
             "view.ratsnest_class",
             Params::new().text("class", "Default").text("visible", "off"),
         ),
+        (
+            "view.ratsnest_layer_colours",
+            Params::new().text("enabled", "on"),
+        ),
+        (
+            "view.ratsnest_local",
+            Params::new().text("enabled", "on"),
+        ),
         ("view.flip", Params::new()),
         ("view.scrollbars", Params::new().text("state", "on")),
         ("view.rulers", Params::new().text("state", "on")),

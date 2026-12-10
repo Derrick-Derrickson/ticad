@@ -183,19 +183,9 @@ impl OverlayProvider for RatsnestLiveProvider {
         });
 
         if edges.len() > self.max_lines && self.max_lines > 0 {
-            edges.select_nth_unstable_by(self.max_lines, |a, b| {
-                a.length
-                    .total_cmp(&b.length)
-                    .then_with(|| a.net.0.cmp(&b.net.0))
-            });
+            edges.select_nth_unstable_by(self.max_lines, cmp_edge_canonical);
             edges.truncate(self.max_lines);
-            edges.sort_by(|a, b| {
-                a.length
-                    .total_cmp(&b.length)
-                    .then_with(|| a.net.0.cmp(&b.net.0))
-                    .then_with(|| a.a.x.cmp(&b.a.x))
-                    .then_with(|| a.a.y.cmp(&b.a.y))
-            });
+            edges.sort_by(cmp_edge_canonical);
         } else if self.max_lines == 0 {
             return;
         }
@@ -204,4 +194,14 @@ impl OverlayProvider for RatsnestLiveProvider {
             emit_ratsnest_edge(board, view, &settings, edge, bounds, out);
         }
     }
+}
+
+fn cmp_edge_canonical(a: &RatsnestEdge, b: &RatsnestEdge) -> std::cmp::Ordering {
+    a.length
+        .total_cmp(&b.length)
+        .then_with(|| a.net.0.cmp(&b.net.0))
+        .then_with(|| a.a.x.cmp(&b.a.x))
+        .then_with(|| a.a.y.cmp(&b.a.y))
+        .then_with(|| a.b.x.cmp(&b.b.x))
+        .then_with(|| a.b.y.cmp(&b.b.y))
 }
