@@ -3,10 +3,10 @@ Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X
 Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Zoom Fit,F2,Fit the entire design in the canvas view,canvas,view.zoom_fit_board,mapped,
 Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Show Element,F4,Display properties of a selected element,canvas,inspect.report,mapped,
 Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Redraw,F5,Refresh and redraw the board canvas,-,no equivalent,no_equivalent,ticad redraws the canvas automatically on input or change without a manual redraw command
-Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Done,F6,Complete the active command,-,no equivalent,no_equivalent,ticad has no generic complete-active-command registry command (route.commit only commits an active route)
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Done,F6,Complete the active command,-,no equivalent,no_equivalent,ticad has no generic complete-active-command registry command (route.finish and route.commit only apply to an active route)
 Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Next,F7,Advance to the next step or selection,-,no equivalent,no_equivalent,ticad has no generic next-step or cycle-selection command
 Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Oops,F8,Undo the last step within an active command,canvas,tool.back,mapped,
-Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Cancel,F9,Cancel the active command,-,no equivalent,no_equivalent,ticad has no generic cancel-active-command registry command (Esc cancels active tools in the UI)
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Cancel,F9,Cancel the active command,-,no equivalent,no_equivalent,ticad has no generic cancel-active-command registry command (route.abort only aborts an active route; Esc cancels active tools in the UI)
 Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Grid Toggle,F10,Toggle display of the design grid,canvas,view.grid,mapped,
 Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Zoom In,F11,Zoom in on the board canvas,canvas,view.zoom_in,mapped,
 Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Zoom Out,F12,Zoom out on the board canvas,canvas,view.zoom_out,mapped,
@@ -25,7 +25,7 @@ Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X
 Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,open,Ctrl+O,Open an existing board design,canvas,board.open,mapped,
 Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Property Edit,Shift+F2,Edit properties of selected objects,canvas,panel.show properties,mapped,
 Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Show Measure,Shift+F4,Measure distance between selected objects,canvas,inspect.distance,mapped,
-Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Copy,Shift+F5,Copy the selected objects,canvas,edit.copy,mapped,
+Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Copy,Shift+F5,Copy the selected objects,canvas,edit.duplicate,mapped,
 Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Move,Shift+F6,Move the selected objects,canvas,edit.move,mapped,
 Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Save_As Temp,Shift+F10,Save the design as a temporary file,-,no equivalent,no_equivalent,ticad has no save-as-temporary-file command
 Allegro PCB Editor (version not stated; EMA cheat sheet 2016; predates Allegro X),general,Zoom Previous,Shift+F11,Return to the previous zoom view,canvas,view.back,mapped,

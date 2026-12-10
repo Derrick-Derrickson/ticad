@@ -20,7 +20,7 @@ bind canvas "Ctrl+N" board.new
 bind canvas "Ctrl+O" board.open
 bind canvas "Shift+F2" "panel.show properties"
 bind canvas "Shift+F4" inspect.distance
-bind canvas "Shift+F5" edit.copy
+bind canvas "Shift+F5" edit.duplicate
 bind canvas "Shift+F6" edit.move
 bind canvas "Shift+F11" view.back
 bind canvas "Shift+F12" view.zoom_fit_all
@@ -36,6 +36,7 @@ bind canvas "Ctrl+F5" "panel.show layers"
 bind canvas "Ctrl+S" board.save
 bind canvas "Ctrl+Z" edit.undo
 bind canvas "Ctrl+Shift+Z" edit.redo
+bind canvas "Ctrl+C" edit.copy
 bind canvas "Ctrl+A" select.all
 bind canvas "Ctrl+0" "view.zoom 1:1"
 bind canvas "Alt+Right" view.forward
