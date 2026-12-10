@@ -3093,6 +3093,61 @@ fn altium_via_solder_mask_round_trip() {
     }
 }
 
+/// Altium radial dimensions (DIMENSIONKIND=3) give the radius of the arc their first
+/// reference names; they come in as ticad radius dimensions and go back as radial ones that
+/// name the same arc, with the leader ending where it did.
+#[test]
+fn altium_radial_dimensions_round_trip() {
+    use ticad_interop::import::altium::records::parse_ascii_coord_to_nm;
+    use ticad_model::annot::DimKind;
+    // (arc centre, arc radius, leader end relative to the centre), sorted.
+    type Radial = ((i64, i64), i64, (i64, i64));
+    let radials = |doc: &ticad_interop::import::altium::AltiumBoardDoc| -> Vec<Radial> {
+        let mut v: Vec<_> = doc
+            .dimensions
+            .iter()
+            .filter(|d| d.get("DIMENSIONKIND").map(str::trim) == Some("3"))
+            .map(|d| {
+                let nm = |k: &str| parse_ascii_coord_to_nm(d.get(k).unwrap()).unwrap();
+                assert_eq!(d.get("REFERENCE0OBJECTSTRING"), Some("Arc"));
+                let arc = &doc.arcs[d.get("REFERENCE0PRIM").unwrap().trim().parse::<usize>().unwrap()];
+                let c = (arc.center_x_nm, arc.center_y_nm);
+                assert_eq!((nm("REFERENCE0POINTX"), nm("REFERENCE0POINTY")), c, "reference 0 is the arc centre");
+                // To 0.1 um, as the file holds mils to four places.
+                let rel = |v: i64| (v as f64 / 100.0).round() as i64;
+                (c, arc.radius_nm, (rel(nm("REFERENCE1POINTX") - c.0), rel(nm("REFERENCE1POINTY") - c.1)))
+            })
+            .collect();
+        v.sort();
+        v
+    };
+    let src = std::fs::read(altium_corpus_dir().join("hifive1/hifive1.altium-ascii.PcbDoc")).unwrap();
+    let file = TempFile::new("hifive1_radial.PcbDoc");
+    std::fs::write(file.path(), &src).unwrap();
+    let (b, _) = AltiumImporter.import(file.path(), &ImportOptions::default()).unwrap();
+    let radius: Vec<_> = b.dimensions.iter().filter(|d| d.kind == DimKind::Radius).collect();
+    assert_eq!(radius.len(), 3, "hifive1 has three radial dimensions");
+    for d in &radius {
+        // The rim point is rounded to whole nanometres.
+        let [c, r] = d.last;
+        let len = ((r.x - c.x) as f64).hypot((r.y - c.y) as f64);
+        assert!((len - 1_016_000.0).abs() < 2.0, "40 mil radius, got {len}");
+    }
+    let (bytes, report) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+    assert!(!report.losses.iter().any(|l| l.item.starts_with("dimension:")), "{:?}", report.losses);
+    let orig = radials(&read_pcbdoc_bytes(&src).unwrap());
+    let back = radials(&read_pcbdoc_bytes(&bytes).unwrap());
+    assert_eq!(orig.len(), 3);
+    // The export moves the board to its own origin, so compare relative to the first centre.
+    let base = |v: &[Radial]| -> Vec<Radial> {
+        let o = v[0].0;
+        // ticad keeps arcs as three points, so an arc comes back a few nm off: compare to 0.1 um.
+        let q = |v: i64| (v as f64 / 100.0).round() as i64;
+        v.iter().map(|&(c, r, l)| ((q(c.0 - o.0), q(c.1 - o.1)), q(r), l)).collect()
+    };
+    assert_eq!(base(&back), base(&orig));
+}
+
 /// Pads keep their manual solder mask and paste expansions. Altium holds the expansion in
 /// CSE/CPE; its ASCII save leaves the *_MANUAL keys at 0mil, so those are not enough.
 #[test]

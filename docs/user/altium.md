@@ -52,7 +52,7 @@ Most of an Altium board comes back as it was:
   - A keep-out track or arc on a copper layer is imported as a keep-out area of the same shape, with the same restrictions, and comes back as the same track or arc.
   - Tracks and arcs on the Keep-Out layer are imported on the Margin layer and come back as keep-outs on the Keep-Out layer.
 - **Texts.** Designator and comment texts come back. A component's comment becomes the footprint value in ticad.
-- **Dimensions.** Linear dimensions come back. Altium redraws their lines, arrows and text itself.
+- **Dimensions.** Linear and radial dimensions come back. A radial dimension still names its arc, and its leader ends where it did. Altium redraws their lines, arrows and text itself.
 - **Differential pairs.** Altium's differential pairs are imported as ticad differential pairs and come back. Pairs that ticad infers from net names are not written.
 - **Rules.** Design rules come back under their Altium names, including rules ticad cannot translate (written back verbatim). ticad adds no default rules to a board that came from Altium.
   - A Clearance rule's per-object clearances (for example track to track, or anything to a hole) come back with it while its gap is unchanged. ticad's own DRC checks only the rule's gap, so it can report gaps that Altium allows.
@@ -64,9 +64,10 @@ Some things are lost or changed. The export report lists each of them:
   - The plane net is not kept.
   - Split lines and voids drawn on a plane become copper on the Mid layer, and split-plane polygons are poured as ordinary polygons that can overlap. Altium's DRC reports both. Delete them, or rebuild the planes in Altium.
 - **3D bodies.** Only component heights are kept, so Altium shows no 3D bodies.
-- **Dimensions.** Altium needs each end of a dimension to sit on the end of a track or line.
-  - A dimension whose ends are not on a track or line end is dropped.
-  - Angular, radial, leader and centre-mark dimensions are dropped.
+- **Dimensions.** Altium needs each end of a linear dimension to sit on the end of a track or line, and a radius dimension to sit on an arc.
+  - A linear dimension whose ends are not on a track or line end is dropped.
+  - A radius dimension whose centre and radius are not those of an arc is dropped.
+  - Angular, diameter, ordinate, leader and centre-mark dimensions are dropped.
 - **Component classes.** Component classes are stored on footprints. A class whose members are not on the board, such as a class made by the schematic, is dropped.
 - **Polygon pours.** A polygon that ticad refills is poured by ticad's own fill engine, so its poured regions differ from Altium's. Run **Repour All** in Altium if you need Altium's exact fill.
   - After changing the board near a pour, run `zone.fill_stale` before `export.altium` to refill only the pours that changed. `zone.fill_all` refills every pour, including those that still have Altium's own pour.

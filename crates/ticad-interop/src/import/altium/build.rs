@@ -445,7 +445,7 @@ pub fn build_board(
 
     // 15. Dimensions -> board.dimensions (or report).
     for (idx, dim) in doc.dimensions.iter().enumerate() {
-        import_dimension(dim, idx, &layer_map, &mut board, &mut report, &mut uuids, source);
+        import_dimension(dim, idx, &doc.arcs, &layer_map, &mut board, &mut report, &mut uuids, source);
     }
 
     // 16. Component bodies -> footprint heights (and report 3D shape approximation if non-empty).
@@ -2551,9 +2551,11 @@ fn import_text(
     report.imported_objects += 1;
 }
 
+#[allow(clippy::too_many_arguments)]
 fn import_dimension(
     dim: &AltiumPropertyRecord,
     idx: usize,
+    arcs: &[AltiumArc],
     layer_map: &LayerMap,
     board: &mut Board,
     report: &mut ImportReport,
@@ -2626,6 +2628,39 @@ fn import_dimension(
             layer,
             height,
             last: [p, q],
+            ..Default::default()
+        });
+        report.imported_objects += 1;
+        return;
+    }
+
+    // A radial dimension (DIMENSIONKIND=3) gives the radius of the Arc record its first
+    // reference names; the second reference point is the end of its leader. It comes in as a
+    // ticad radius from the arc centre to the rim point towards the leader, with the leader's
+    // length beyond the rim as `height` (ticad does not draw it; the export writes it back).
+    if dim.get("DIMENSIONKIND").map(str::trim) == Some("3")
+        && dim.get("REFERENCE0OBJECTSTRING").map(str::trim) == Some("Arc")
+        && let Some(arc) = dim
+            .get("REFERENCE0PRIM")
+            .and_then(|s| s.trim().parse::<usize>().ok())
+            .and_then(|i| arcs.get(i))
+    {
+        let centre = to_board_pt(arc.center_x_nm, arc.center_y_nm);
+        let leader = match (coord("REFERENCE1POINTX"), coord("REFERENCE1POINTY")) {
+            (Some(x), Some(y)) => to_board_pt(x, y),
+            _ => centre,
+        };
+        let (dx, dy) = ((leader.x - centre.x) as f64, (leader.y - centre.y) as f64);
+        let dist = dx.hypot(dy);
+        let (ux, uy) = if dist > 0.0 { (dx / dist, dy / dist) } else { (1.0, 0.0) };
+        let r = arc.radius_nm as f64;
+        let rim = Point::new(centre.x + (ux * r).round() as Nm, centre.y + (uy * r).round() as Nm);
+        board.dimensions.push(Dimension {
+            uuid: uuids.next(),
+            kind: DimKind::Radius,
+            layer,
+            height: (dist - r).round() as Nm,
+            last: [centre, rim],
             ..Default::default()
         });
         report.imported_objects += 1;
