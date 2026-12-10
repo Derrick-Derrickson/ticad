@@ -1,9 +1,11 @@
 //! Touchpad two-finger scroll pan and pinch-to-zoom handling
 //! (T2.128, REQ_UI_030, REQ_UI_031, UIG-085, UIG-086, ARCH_UI_005).
 //!
-//! Two-finger scroll events (`MouseWheelSource::Trackpad` / `MouseWheelSource::Momentum`)
-//! pan pixel-by-pixel, while mouse wheels (`Wheel` / `Unknown`) keep their wheel-zoom and
-//! modifier-pan behaviour. Pinch gestures (`egui::Event::Zoom`) zoom about the gesture centre.
+//! Two-finger scroll events (`MouseWheelSource::Trackpad` / `MouseWheelSource::Momentum`, or
+//! `MouseWheelSource::Unknown` with `MouseWheelUnit::Point` on Linux/Wayland/X11 and Windows)
+//! pan pixel-by-pixel when no modifier is held, while mouse wheels (`Wheel` / `Unknown` with
+//! `Line`/`Page`) and modified scrolls keep their wheel-zoom and modifier-pan behaviour. Pinch
+//! gestures (`egui::Event::Zoom`) zoom about the gesture centre.
 //! No gesture of three or more fingers is used (UIG-086).
 
 use crate::app::ShellState;
@@ -11,11 +13,25 @@ use ticad_edit::state::ViewState;
 use ticad_edit::touchpad::TouchpadSettings;
 use ticad_edit::view::{ScreenPoint, ViewportSize};
 
-/// True when `source` originates from a touchpad two-finger scroll (or its momentum tail).
-pub const fn is_touchpad_source(source: egui::MouseWheelSource) -> bool {
+/// True when a `MouseWheel` event originates from a touchpad two-finger scroll (or its
+/// momentum tail).
+///
+/// On macOS, `egui-winit` reports `Trackpad` / `Momentum`. On Linux and Windows, `egui-winit`
+/// leaves `source` as `Unknown`, while winit reports finger scrolling as pixel deltas that egui
+/// converts into `MouseWheelUnit::Point`.
+pub const fn is_touchpad_source(
+    source: egui::MouseWheelSource,
+    unit: egui::MouseWheelUnit,
+) -> bool {
     matches!(
-        source,
-        egui::MouseWheelSource::Trackpad | egui::MouseWheelSource::Momentum
+        (source, unit),
+        (
+            egui::MouseWheelSource::Trackpad | egui::MouseWheelSource::Momentum,
+            _
+        ) | (
+            egui::MouseWheelSource::Unknown,
+            egui::MouseWheelUnit::Point
+        )
     )
 }
 

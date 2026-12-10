@@ -566,6 +566,8 @@ fn commands_query_make_no_commit() {
         ),
         ("prefs.export", Params::new().text("file", &prefs_export_str)),
         ("prefs.import", Params::new().text("file", &prefs_export_str)),
+        ("prefs.undo", Params::new()),
+        ("prefs.redo", Params::new()),
         ("profile.save", Params::new().text("name", "query-saved-profile")),
         ("profile.switch", Params::new().text("name", "query-profile")),
         ("setup.get", Params::new().text("name", "sheet.size")),

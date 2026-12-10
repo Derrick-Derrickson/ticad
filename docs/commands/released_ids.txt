@@ -235,6 +235,8 @@ prefs.get
 prefs.import
 prefs.reset
 prefs.set
+prefs.undo
+prefs.redo
 profile.save
 profile.switch
 edit.copy

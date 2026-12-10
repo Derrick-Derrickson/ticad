@@ -134,6 +134,96 @@ fn req_ui_030_two_finger_scroll_pans() {
     );
 }
 
+#[test]
+fn touchpad_unknown_source_point_unit_pans_and_ctrl_scroll_zooms() {
+    let mut shell = HeadlessShell::new(None, [800, 600]).expect("headless shell starts");
+    let _dir = setup_canvas(&mut shell, "unknown-point");
+
+    let center_pos = canvas_center(&shell);
+    shell.step_input(
+        egui::Event::PointerMoved(center_pos),
+        Duration::from_millis(16),
+    );
+
+    // On Linux (Wayland/X11), egui-winit reports MouseWheelSource::Unknown with
+    // MouseWheelUnit::Point for two-finger touchpad scrolling.
+    let view_before = shell.shell.state.editor.view.clone();
+    let delta = egui::vec2(18.0, -12.0);
+    shell.step_input(
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(32),
+    );
+    let view_after = shell.shell.state.editor.view.clone();
+    assert_eq!(
+        view_after.nm_per_px, view_before.nm_per_px,
+        "Unknown + Point touchpad scroll must pan without zooming"
+    );
+    assert_eq!(
+        view_after.center,
+        view_before
+            .pan_screen(ScreenPoint::new(delta.x as f64, delta.y as f64))
+            .center,
+        "Unknown + Point touchpad scroll must pan pixel by pixel"
+    );
+
+    // Ctrl + two-finger scroll (Unknown + Point) zooms instead of panning (Linux zoom path).
+    shell.step_input(
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, 24.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::CTRL,
+        },
+        Duration::from_millis(48),
+    );
+    let view_ctrl_zoom = shell.shell.state.editor.view.clone();
+    assert!(
+        view_ctrl_zoom.nm_per_px < view_after.nm_per_px,
+        "Ctrl + Unknown/Point touchpad scroll must zoom in"
+    );
+
+    // Ctrl + Trackpad scroll also zooms out when delta.y < 0.
+    shell.step_input(
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -24.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Trackpad,
+            modifiers: egui::Modifiers::CTRL,
+        },
+        Duration::from_millis(64),
+    );
+    let view_ctrl_out = shell.shell.state.editor.view.clone();
+    assert!(
+        view_ctrl_out.nm_per_px > view_ctrl_zoom.nm_per_px,
+        "Ctrl + Trackpad negative scroll must zoom out"
+    );
+
+    // Unknown + Line is a mouse wheel, so unmodified scroll zooms.
+    shell.step_input(
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: egui::vec2(0.0, 2.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(80),
+    );
+    let view_line_wheel = shell.shell.state.editor.view.clone();
+    assert!(
+        view_line_wheel.nm_per_px < view_ctrl_out.nm_per_px,
+        "Unknown + Line must be treated as a mouse wheel and zoom"
+    );
+}
+
 // req: REQ_UI_031
 #[test]
 fn req_ui_031_pinch_zooms() {
@@ -225,11 +315,11 @@ fn req_ui_032_touchpad_defaults_command() {
         );
     }
 
-    // One undoable preferences change restores all pre-command values in a single undo step.
-    assert!(
-        prefs.undo().expect("undo prefs"),
-        "input.touchpad_defaults must be undoable in one step"
-    );
+    // One undoable preferences change restores all pre-command values in a single undo step
+    // via the user-facing `prefs.undo` / `prefs.redo` commands.
+    let undo_res = ticad_dsl::exec_line(&mut &shell.shell.state.handle, "prefs.undo")
+        .expect("exec prefs.undo");
+    assert!(!undo_res.reply.is_error, "prefs.undo failed: {}", undo_res.reply.text);
     for (k, v) in &non_defaults {
         assert_eq!(
             prefs.get(k).as_ref(),
@@ -239,7 +329,9 @@ fn req_ui_032_touchpad_defaults_command() {
     }
 
     // Redoing restores the touchpad defaults again.
-    assert!(prefs.redo().expect("redo prefs"));
+    let redo_res = ticad_dsl::exec_line(&mut &shell.shell.state.handle, "prefs.redo")
+        .expect("exec prefs.redo");
+    assert!(!redo_res.reply.is_error, "prefs.redo failed: {}", redo_res.reply.text);
     for (key, expected) in TOUCHPAD_DEFAULTS {
         assert_eq!(prefs.get(key), Some(expected.to_pref_value()));
     }

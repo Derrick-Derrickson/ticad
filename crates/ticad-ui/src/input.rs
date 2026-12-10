@@ -667,14 +667,24 @@ pub fn dispatch_canvas_pointer_and_wheel(
                         egui::MouseWheelUnit::Line => 24.0,
                         egui::MouseWheelUnit::Page => target_rect.height(),
                     };
-                    if crate::touchpad::is_touchpad_source(*source) {
+                    let mods = map_tool_modifiers(*ev_mods);
+                    if crate::touchpad::is_touchpad_source(*source, *unit) && !mods.any() {
                         if let Some(pan_px) =
                             crate::touchpad::touchpad_pan_delta(*delta, scale, touchpad_settings)
                         {
                             touchpad_pan_events.push(pan_px);
                         }
+                    } else if crate::touchpad::is_touchpad_source(*source, *unit)
+                        && mods.ctrl
+                        && !mods.shift
+                        && !mods.alt
+                    {
+                        zoom_scroll_y += delta.y * scale;
+                        zoom_anchor = Some((
+                            ev_hover.unwrap_or_else(|| target_rect.center()),
+                            target_rect,
+                        ));
                     } else {
-                        let mods = map_tool_modifiers(*ev_mods);
                         match pan_map.resolve_wheel_action(mods) {
                             Some(WheelAction::Zoom) => {
                                 zoom_scroll_y += delta.y * scale;
