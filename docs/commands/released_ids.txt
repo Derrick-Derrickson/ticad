@@ -286,11 +286,14 @@ select.filter_type
 select.footprint_items
 select.group
 select.inside_outline
+select.lasso
+select.line
 select.locked_selectable
 select.narrow
 select.net
 select.net_copper
 select.net_remove
+select.outside
 select.recall
 select.recall_add
 select.set

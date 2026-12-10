@@ -3,6 +3,7 @@
 pub mod place_mode;
 pub mod select;
 pub mod select_rect;
+pub mod select_shapes;
 pub mod steps;
 pub mod target;
 
