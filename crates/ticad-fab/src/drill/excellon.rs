@@ -3,10 +3,11 @@
 
 use std::fmt::Write as _;
 
-use crate::drill::{DrillHit, DrillTable, DrillTool};
+use crate::drill::spans::generate_drill_files;
+use crate::drill::{BackDrillInfo, DrillHit, DrillTable, DrillTool};
 use crate::framework::{Generator, OutputSink, Schema, SettingKind, Settings, Snapshot};
 use crate::origin::{relative_point, resolve_drill_origin, OutputOrigin};
-use ticad_geom::par::{par_items, NoCtx};
+use ticad_model::padstack::Face;
 use ticad_model::units::{fmt_mm, Nm, Point};
 use ticad_model::Board;
 
@@ -208,25 +209,7 @@ impl Generator for ExcellonGenerator {
         let parsed = ExcellonSettings::from_settings(settings)?;
         let origin = resolve_drill_origin(b, parsed.origin);
 
-        if parsed.merge_pth_npth {
-            let text = render_excellon(b, parsed.plated, origin, &parsed)?;
-            sink.push_text(format!("{name}.drl"), text);
-            return Ok(());
-        }
-
-        let jobs: Vec<bool> = match parsed.plated {
-            Some(p) => vec![p],
-            None => vec![true, false],
-        };
-        let rendered: Vec<Result<(String, String), String>> = par_items(&jobs, &NoCtx, |_, &plated, _| {
-            let suffix = if plated { "PTH" } else { "NPTH" };
-            let text = render_excellon(b, Some(plated), origin, &parsed)?;
-            Ok((format!("{name}-{suffix}.drl"), text))
-        })
-        .expect("no cancellation");
-
-        for item in rendered {
-            let (file, text) = item?;
+        for (file, text) in generate_drill_files(b, name, origin, &parsed)? {
             sink.push_text(file, text);
         }
         Ok(())
@@ -280,24 +263,34 @@ pub fn render_excellon(
         .filter(|tool| filter.is_none_or(|plated| tool.plated == plated))
         .collect();
 
+    let n_copper = b.copper_stack().len();
+    let file_function = match filter {
+        Some(true) => format!("Plated,1,{n_copper},PTH"),
+        Some(false) => format!("NonPlated,1,{n_copper},PTH"),
+        None => format!("MixedPlating,1,{n_copper}"),
+    };
+    render_excellon_tools(&tools, &file_function, filter.is_none(), None, origin, settings)
+}
+
+/// Render an Excellon drill file for an explicit slice of [`DrillTool`]s.
+pub(crate) fn render_excellon_tools(
+    tools: &[&DrillTool],
+    file_function: &str,
+    emit_aper_plating: bool,
+    span_comment: Option<&str>,
+    origin: Point,
+    settings: &ExcellonSettings,
+) -> Result<String, String> {
     let fmt = settings
         .coordinate_format
         .unwrap_or_else(|| CoordinateFormat::default_for(settings.units));
     let use_default_mm = settings.coordinate_format.is_none();
 
-    let n_copper = b.copper_stack().len();
     let mut s = String::new();
     s.push_str("M48\n; DRILL file {ticad} \n");
-    match filter {
-        Some(true) => {
-            let _ = writeln!(s, "; #@! TF.FileFunction,Plated,1,{n_copper},PTH");
-        }
-        Some(false) => {
-            let _ = writeln!(s, "; #@! TF.FileFunction,NonPlated,1,{n_copper},PTH");
-        }
-        None => {
-            let _ = writeln!(s, "; #@! TF.FileFunction,MixedPlating,1,{n_copper}");
-        }
+    let _ = writeln!(s, "; #@! TF.FileFunction,{file_function}");
+    if let Some(span) = span_comment {
+        let _ = writeln!(s, "; Span: {span}");
     }
     s.push_str("FMAT,2\n");
     let _ = writeln!(
@@ -305,22 +298,29 @@ pub fn render_excellon(
         "{}",
         header_format_line(settings.units, settings.zero_suppression, fmt)
     );
-    for tool in &tools {
-        if filter.is_none() {
+    for tool in tools {
+        if emit_aper_plating {
             let aper = if tool.plated { "Plated" } else { "NonPlated" };
             let _ = writeln!(s, "; #@! TA.AperFunction,{aper}");
         }
-        let _ = writeln!(
-            s,
-            "T{}C{}",
-            tool.number,
-            fmt_tool_diameter(tool.tool_size, settings.units)
-        );
+        if let Some(bd) = &tool.back_drill {
+            let _ = writeln!(s, "{}", format_backdrill_comment(tool.number, bd, settings.units));
+        }
+        let diam = fmt_tool_diameter(tool.tool_size, settings.units);
+        match tool.back_drill.as_ref().and_then(|bd| bd.depth) {
+            Some(depth) => {
+                let z = fmt_tool_diameter(depth, settings.units);
+                let _ = writeln!(s, "T{}C{diam}Z{z}", tool.number);
+            }
+            None => {
+                let _ = writeln!(s, "T{}C{diam}", tool.number);
+            }
+        }
     }
     s.push_str("%\nG90\nG05\n");
 
     let f = |n: Nm| fmt_coord(n, settings.units, settings.zero_suppression, fmt, use_default_mm);
-    for tool in &tools {
+    for tool in tools {
         let mut hits: Vec<&DrillHit> = tool.hits.iter().collect();
         hits.sort_by_key(|h| h.order);
         let _ = writeln!(s, "T{}", tool.number);
@@ -347,6 +347,28 @@ pub fn render_excellon(
     }
     s.push_str("M30\n");
     Ok(s)
+}
+
+fn format_backdrill_comment(tool_number: usize, bd: &BackDrillInfo, units: ExcellonUnits) -> String {
+    let face = match bd.face {
+        Face::Top => "Top",
+        Face::Bottom => "Bottom",
+    };
+    let unit_label = match units {
+        ExcellonUnits::Mm => "mm",
+        ExcellonUnits::Inch => "in",
+    };
+    let mut parts = vec![format!("face={face}")];
+    if let Some(layer) = &bd.stop_layer {
+        parts.push(format!("must-not-cut layer={layer}"));
+    }
+    if let Some(depth) = bd.depth {
+        parts.push(format!("depth={} {unit_label}", fmt_tool_diameter(depth, units)));
+    }
+    if let Some(stub) = bd.stub {
+        parts.push(format!("stub={} {unit_label}", fmt_tool_diameter(stub, units)));
+    }
+    format!("; Back-drill T{tool_number}: {}", parts.join(", "))
 }
 
 fn header_format_line(
