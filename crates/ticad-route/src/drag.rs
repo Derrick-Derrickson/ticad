@@ -100,6 +100,23 @@ pub fn drag(
     drag_with_cancel(snapshot, items, delta, mode, &|| false)
 }
 
+/// Drag a track corner (or pad-attached endpoint) to `pos + delta` without binary-search
+/// clamping. Used by component dragging so tracks always reach the moved pad or fail cleanly.
+pub(crate) fn drag_corner_exact(
+    snapshot: &Snapshot,
+    pos: Point,
+    layer: LayerId,
+    net: NetId,
+    delta: Point,
+    mode: DragMode,
+) -> Result<Vec<Op>, String> {
+    if delta == Point::ZERO {
+        return Ok(Vec::new());
+    }
+    let target = resolve_corner(&snapshot.board, pos, Some(layer), Some(net), true)?;
+    try_drag_at(snapshot, &target, delta, mode)
+}
+
 /// Like [`drag`], but checks `is_cancelled` before and between binary-search attempts so
 /// superseded interactive preview jobs stop promptly.
 pub fn drag_with_cancel(
@@ -250,50 +267,7 @@ fn resolve_target(b: &Board, item: &DragItem) -> Result<ResolvedTarget, String> 
             })
         }
         DragItem::Corner { pos, layer, net } => {
-            let matching: Vec<usize> = b
-                .tracks
-                .iter()
-                .enumerate()
-                .filter(|(_, t)| {
-                    layer.is_none_or(|l| t.layer == l)
-                        && net.is_none_or(|n| t.net == n)
-                        && (t.endpoints().0 == *pos || t.endpoints().1 == *pos)
-                })
-                .map(|(i, _)| i)
-                .collect();
-            if matching.is_empty() {
-                return Err(format!("no track corner at ({}, {})", pos.x, pos.y));
-            }
-            let t0 = &b.tracks[matching[0]];
-            let (t_net, t_layer) = (t0.net, t0.layer);
-            let same_nl: Vec<usize> = matching
-                .into_iter()
-                .filter(|&i| b.tracks[i].net == t_net && b.tracks[i].layer == t_layer)
-                .collect();
-            for &i in &same_nl {
-                if b.tracks[i].locked {
-                    return Err(format!(
-                        "cannot drag corner: attached track '{}' is locked",
-                        b.tracks[i].uuid
-                    ));
-                }
-                if !matches!(b.tracks[i].geom, TrackGeom::Segment { .. }) {
-                    return Err(format!(
-                        "cannot drag corner attached to arc track '{}'",
-                        b.tracks[i].uuid
-                    ));
-                }
-            }
-            if is_pad_or_via(b, t_net, t_layer, *pos) {
-                return Err("cannot drag corner anchored on a pad or via".into());
-            }
-            if same_nl.len() > 2 {
-                return Err("cannot drag a branch point where more than two tracks meet".into());
-            }
-            Ok(ResolvedTarget::Corner {
-                pos: *pos,
-                track_indices: same_nl,
-            })
+            resolve_corner(b, *pos, *layer, *net, false)
         }
         DragItem::Via(uuid) => {
             let Some(via_idx) = b.vias.iter().position(|v| &v.uuid == uuid) else {
@@ -332,6 +306,59 @@ fn resolve_target(b: &Board, item: &DragItem) -> Result<ResolvedTarget, String> 
             })
         }
     }
+}
+
+fn resolve_corner(
+    b: &Board,
+    pos: Point,
+    layer: Option<LayerId>,
+    net: Option<NetId>,
+    allow_pad_or_via: bool,
+) -> Result<ResolvedTarget, String> {
+    let matching: Vec<usize> = b
+        .tracks
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| {
+            layer.is_none_or(|l| t.layer == l)
+                && net.is_none_or(|n| t.net == n)
+                && (t.endpoints().0 == pos || t.endpoints().1 == pos)
+        })
+        .map(|(i, _)| i)
+        .collect();
+    if matching.is_empty() {
+        return Err(format!("no track corner at ({}, {})", pos.x, pos.y));
+    }
+    let t0 = &b.tracks[matching[0]];
+    let (t_net, t_layer) = (t0.net, t0.layer);
+    let same_nl: Vec<usize> = matching
+        .into_iter()
+        .filter(|&i| b.tracks[i].net == t_net && b.tracks[i].layer == t_layer)
+        .collect();
+    for &i in &same_nl {
+        if b.tracks[i].locked {
+            return Err(format!(
+                "cannot drag corner: attached track '{}' is locked",
+                b.tracks[i].uuid
+            ));
+        }
+        if !matches!(b.tracks[i].geom, TrackGeom::Segment { .. }) {
+            return Err(format!(
+                "cannot drag corner attached to arc track '{}'",
+                b.tracks[i].uuid
+            ));
+        }
+    }
+    if !allow_pad_or_via && is_pad_or_via(b, t_net, t_layer, pos) {
+        return Err("cannot drag corner anchored on a pad or via".into());
+    }
+    if same_nl.len() > 2 {
+        return Err("cannot drag a branch point where more than two tracks meet".into());
+    }
+    Ok(ResolvedTarget::Corner {
+        pos,
+        track_indices: same_nl,
+    })
 }
 
 fn line_intersect(p0: F, d0: F, p1: F, d1: F) -> Option<(F, f64)> {
