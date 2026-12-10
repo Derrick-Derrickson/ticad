@@ -6,7 +6,7 @@ use ticad_edit::commands::registry;
 use ticad_engine::command::Params;
 use ticad_model::numeric::LengthUnit;
 use ticad_model::Board;
-use ticad_ui::dialogs::board_setup::{BoardSetupDialog, BoardSetupPage};
+use ticad_ui::dialogs::board_setup::BoardSetupPage;
 use ticad_ui::widgets::{FieldKind, FieldValue, FormField, FormSection};
 
 const EXPECTED_PAGES: [&str; 8] = [
@@ -204,11 +204,50 @@ fn req_brd_060_single_board_setup_dialog_lists_all_pages() {
         "read-only reason naming missing command should be shown; tree={:?}",
         tree.iter().filter_map(|n| n.name.as_deref()).collect::<Vec<_>>()
     );
-    let field_node = tree
-        .iter()
-        .find(|n| n.name.as_deref() == Some("Test field:"))
-        .expect("read-only test field visible");
-    let _ = field_node;
+    let field_node = find_node(&kit, Role::Label, "Test field:");
+    let _ = field_node.bounds.expect("read-only test field bounds");
+    assert!(
+        !tree
+            .iter()
+            .any(|n| n.role == Role::TextInput && n.name.as_deref() == Some("Test field")),
+        "read-only field must not render an editable TextInput"
+    );
+    let value_node = find_node(&kit, Role::Label, "locked-value");
+    let value_center = value_node.bounds.expect("locked-value bounds").center();
+    click_pos(&mut kit, value_center);
+    kit.feed_events(vec![
+        egui::Event::Text("attempted-edit".to_owned()),
+        egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    kit.settle();
+    assert!(
+        !kit.shell().board_setup.has_pending_edits(),
+        "typing on a read-only page must not stage any edits"
+    );
+    assert_eq!(
+        kit.shell()
+            .board_setup
+            .pending_edit("test.readonly_field"),
+        None
+    );
+    assert!(
+        kit.widget_tree()
+            .iter()
+            .any(|n| n.name.as_deref() == Some("locked-value")),
+        "read-only value should remain unchanged"
+    );
+    assert!(
+        !kit.widget_tree()
+            .iter()
+            .any(|n| n.name.as_deref() == Some("attempted-edit")),
+        "read-only field must not accept typed text"
+    );
 }
 
 #[test]
@@ -366,6 +405,54 @@ fn board_setup_applies_as_one_commit() {
         .expect("get clearance after cancel")
         .text;
     assert_eq!(after_cancel, orig_clearance);
+}
 
-    let _ = BoardSetupDialog::new();
+#[test]
+fn board_setup_netclass_via_and_non_mm_units() {
+    let mut kit = common::start_with_corpus("pic_programmer/pic_programmer.kicad_pcb", [1280, 800]);
+    kit.render_initial();
+
+    let (orig_via_drill, orig_track_width) = {
+        let board = kit.shell().state.snapshot.as_ref().expect("snapshot").board.as_ref();
+        let default_nc = board.rules.netclasses().iter().find(|c| c.name == "Default");
+        (
+            default_nc.and_then(|c| c.via_drill).or(Some(board.rules.via_drill)),
+            default_nc.and_then(|c| c.track_width).or(Some(board.rules.track_width)),
+        )
+    };
+
+    kit.shell_mut().board_setup.open_page("net_classes");
+    // Stage a via_diameter edit (without via_drill), a non-mm clearance, and a cleared '-' field.
+    kit.shell_mut()
+        .board_setup
+        .stage_edit("netclass.Default.via_diameter", "40mil");
+    kit.shell_mut()
+        .board_setup
+        .stage_edit("netclass.Default.clearance", "0.0125in");
+    kit.shell_mut()
+        .board_setup
+        .stage_edit("netclass.Default.track_width", "-");
+    kit.feed_events(vec![]);
+    kit.settle();
+
+    kit.click_by_name("Save").expect("click Save button");
+    kit.feed_events(vec![]);
+    kit.settle();
+
+    assert!(
+        !kit.shell().board_setup.is_open(),
+        "Save should succeed and close Board Setup when netclass via/non-mm/`-` edits are staged"
+    );
+
+    let board = kit.shell().state.snapshot.as_ref().expect("snapshot").board.as_ref();
+    let default_nc = board
+        .rules
+        .netclasses()
+        .iter()
+        .find(|c| c.name == "Default")
+        .expect("Default netclass present");
+    assert_eq!(default_nc.via_diameter, Some(1_016_000)); // 40 mil = 1.016 mm
+    assert_eq!(default_nc.via_drill, orig_via_drill);
+    assert_eq!(default_nc.clearance, Some(317_500)); // 0.0125 in = 0.3175 mm
+    assert_eq!(default_nc.track_width, orig_track_width);
 }

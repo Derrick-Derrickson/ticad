@@ -18,7 +18,7 @@ use ticad_engine::setup::{
 use ticad_engine::Reply;
 use ticad_model::numeric::{parse_length, LengthUnit, UDEG_PER_DEG};
 use ticad_model::stack::StackKind;
-use ticad_model::{Board, Value, ValueType};
+use ticad_model::{fmt_mm, Board, Value, ValueType};
 
 use crate::app::ShellState;
 use crate::tokens::Tokens;
@@ -54,7 +54,12 @@ pub trait BoardSetupPage: Send + Sync {
     ) -> Vec<FormSection>;
 
     /// Build batch commands for any staged `pending` edits owned by this page.
-    fn build_commands(&self, _pending: &BTreeMap<String, String>) -> Vec<BatchCommand> {
+    fn build_commands(
+        &self,
+        _pending: &BTreeMap<String, String>,
+        _board: Option<&Board>,
+        _unit: LengthUnit,
+    ) -> Vec<BatchCommand> {
         Vec::new()
     }
 
@@ -207,6 +212,16 @@ impl BoardSetupDialog {
         self.last_error = None;
     }
 
+    /// Return the staged edit value for `key`, if any.
+    pub fn pending_edit(&self, key: &str) -> Option<&str> {
+        self.pending_edits.get(key).map(String::as_str)
+    }
+
+    /// Return whether any edits are currently staged.
+    pub fn has_pending_edits(&self) -> bool {
+        !self.pending_edits.is_empty()
+    }
+
     /// Return the missing `ARCH_EDIT_001` command IDs for `page` against `state`'s registry.
     pub fn missing_commands_for(&self, page: &dyn BoardSetupPage, state: &ShellState) -> Vec<&'static str> {
         let Some(dispatcher) = state.handle.dispatcher() else {
@@ -267,9 +282,11 @@ impl BoardSetupDialog {
             }
             return;
         }
+        let board = state.snapshot.as_ref().map(|s| s.board.as_ref());
+        let unit = state.editor.display_unit();
         let mut commands = Vec::new();
         for page in &self.pages {
-            commands.extend(page.build_commands(&self.pending_edits));
+            commands.extend(page.build_commands(&self.pending_edits, board, unit));
         }
         if commands.is_empty() {
             self.pending_edits.clear();
@@ -898,7 +915,12 @@ impl BoardSetupPage for LayerStackPage {
         ]
     }
 
-    fn build_commands(&self, pending: &BTreeMap<String, String>) -> Vec<BatchCommand> {
+    fn build_commands(
+        &self,
+        pending: &BTreeMap<String, String>,
+        _board: Option<&Board>,
+        _unit: LengthUnit,
+    ) -> Vec<BatchCommand> {
         build_setup_set_commands(pending, LAYER_STACK_PATHS)
     }
 
@@ -975,7 +997,12 @@ impl BoardSetupPage for LayersPage {
         ]
     }
 
-    fn build_commands(&self, pending: &BTreeMap<String, String>) -> Vec<BatchCommand> {
+    fn build_commands(
+        &self,
+        pending: &BTreeMap<String, String>,
+        _board: Option<&Board>,
+        _unit: LengthUnit,
+    ) -> Vec<BatchCommand> {
         build_setup_set_commands(pending, &["board.extents"])
     }
 
@@ -1054,7 +1081,12 @@ impl BoardSetupPage for TextGraphicsPage {
         ]
     }
 
-    fn build_commands(&self, pending: &BTreeMap<String, String>) -> Vec<BatchCommand> {
+    fn build_commands(
+        &self,
+        pending: &BTreeMap<String, String>,
+        _board: Option<&Board>,
+        _unit: LengthUnit,
+    ) -> Vec<BatchCommand> {
         build_setup_set_commands(pending, TEXT_GRAPHICS_PATHS)
     }
 
@@ -1144,7 +1176,12 @@ impl BoardSetupPage for DesignRulesPage {
         ]
     }
 
-    fn build_commands(&self, pending: &BTreeMap<String, String>) -> Vec<BatchCommand> {
+    fn build_commands(
+        &self,
+        pending: &BTreeMap<String, String>,
+        _board: Option<&Board>,
+        _unit: LengthUnit,
+    ) -> Vec<BatchCommand> {
         build_setup_set_commands(pending, DESIGN_RULES_PATHS)
     }
 
@@ -1183,22 +1220,22 @@ impl BoardSetupPage for NetClassesPage {
             let prefix = format!("netclass.{}.", nc.name);
             let clearance = pending
                 .get(&format!("{prefix}clearance"))
-                .and_then(|s| parse_length(s, LengthUnit::Mm).ok())
+                .and_then(|s| parse_length(s, unit).ok())
                 .map(Some)
                 .unwrap_or(nc.clearance);
             let track_width = pending
                 .get(&format!("{prefix}track_width"))
-                .and_then(|s| parse_length(s, LengthUnit::Mm).ok())
+                .and_then(|s| parse_length(s, unit).ok())
                 .map(Some)
                 .unwrap_or(nc.track_width);
             let via_diameter = pending
                 .get(&format!("{prefix}via_diameter"))
-                .and_then(|s| parse_length(s, LengthUnit::Mm).ok())
+                .and_then(|s| parse_length(s, unit).ok())
                 .map(Some)
                 .unwrap_or(nc.via_diameter);
             let via_drill = pending
                 .get(&format!("{prefix}via_drill"))
-                .and_then(|s| parse_length(s, LengthUnit::Mm).ok())
+                .and_then(|s| parse_length(s, unit).ok())
                 .map(Some)
                 .unwrap_or(nc.via_drill);
 
@@ -1237,8 +1274,33 @@ impl BoardSetupPage for NetClassesPage {
         sections
     }
 
-    fn build_commands(&self, pending: &BTreeMap<String, String>) -> Vec<BatchCommand> {
-        let mut per_class: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    fn build_commands(
+        &self,
+        pending: &BTreeMap<String, String>,
+        board: Option<&Board>,
+        unit: LengthUnit,
+    ) -> Vec<BatchCommand> {
+        #[derive(Default)]
+        struct ClassEdits<'a> {
+            clearance: Option<&'a str>,
+            track_width: Option<&'a str>,
+            via_diameter: Option<&'a str>,
+            via_drill: Option<&'a str>,
+        }
+
+        fn convert_len_mm(val: &str, unit: LengthUnit) -> Option<String> {
+            let trimmed = val.trim();
+            if trimmed == "-" || trimmed.is_empty() {
+                // `netclass.set` has no syntax to clear an optional field to `None`.
+                return None;
+            }
+            Some(match parse_length(trimmed, unit) {
+                Ok(nm) => fmt_mm(nm),
+                Err(_) => trimmed.to_owned(),
+            })
+        }
+
+        let mut per_class: BTreeMap<&str, ClassEdits<'_>> = BTreeMap::new();
         for (key, val) in pending {
             let Some(rest) = key.strip_prefix("netclass.") else {
                 continue;
@@ -1246,28 +1308,58 @@ impl BoardSetupPage for NetClassesPage {
             let Some((class_name, prop)) = rest.rsplit_once('.') else {
                 continue;
             };
-            let param_key = match prop {
-                "clearance" => "clearance",
-                "track_width" => "width",
-                "via_diameter" => "via_diameter",
-                "via_drill" => "via_drill",
-                _ => continue,
-            };
-            per_class
-                .entry(class_name.to_owned())
-                .or_default()
-                .push(format!("{param_key}={val}"));
+            let entry = per_class.entry(class_name).or_default();
+            match prop {
+                "clearance" => entry.clearance = Some(val.as_str()),
+                "track_width" => entry.track_width = Some(val.as_str()),
+                "via_diameter" => entry.via_diameter = Some(val.as_str()),
+                "via_drill" => entry.via_drill = Some(val.as_str()),
+                _ => {}
+            }
         }
-        per_class
-            .into_iter()
-            .map(|(name, args)| BatchCommand {
-                id: "netclass.set".to_owned(),
-                params: Params::new()
-                    .text("name", &name)
-                    .text("settings", &args.join(" ")),
-                error_context: Some(format!("netclass {name}")),
-            })
-            .collect()
+
+        let default_nc = board.and_then(|b| b.rules.netclasses().iter().find(|c| c.name == "Default"));
+        let mut commands = Vec::new();
+        for (name, edits) in per_class {
+            let mut args = Vec::new();
+            if let Some(mm) = edits.clearance.and_then(|v| convert_len_mm(v, unit)) {
+                args.push(format!("clearance={mm}"));
+            }
+            if let Some(mm) = edits.track_width.and_then(|v| convert_len_mm(v, unit)) {
+                args.push(format!("width={mm}"));
+            }
+
+            let dia_mm = edits.via_diameter.and_then(|v| convert_len_mm(v, unit));
+            let drill_mm = edits.via_drill.and_then(|v| convert_len_mm(v, unit));
+            if dia_mm.is_some() || drill_mm.is_some() {
+                let nc = board.and_then(|b| b.rules.netclasses().iter().find(|c| c.name == name));
+                let cur_dia = nc
+                    .and_then(|c| c.via_diameter)
+                    .or_else(|| default_nc.and_then(|c| c.via_diameter))
+                    .or_else(|| board.map(|b| b.rules.via_size));
+                let cur_drill = nc
+                    .and_then(|c| c.via_drill)
+                    .or_else(|| default_nc.and_then(|c| c.via_drill))
+                    .or_else(|| board.map(|b| b.rules.via_drill));
+                if let (Some(d), Some(h)) = (
+                    dia_mm.or_else(|| cur_dia.map(fmt_mm)),
+                    drill_mm.or_else(|| cur_drill.map(fmt_mm)),
+                ) {
+                    args.push(format!("via={d}/{h}"));
+                }
+            }
+
+            if !args.is_empty() {
+                commands.push(BatchCommand {
+                    id: "netclass.set".to_owned(),
+                    params: Params::new()
+                        .text("name", name)
+                        .text("settings", &args.join(" ")),
+                    error_context: Some(format!("netclass {name}")),
+                });
+            }
+        }
+        commands
     }
 }
 
@@ -1323,7 +1415,12 @@ impl BoardSetupPage for MaskPastePage {
         ]
     }
 
-    fn build_commands(&self, pending: &BTreeMap<String, String>) -> Vec<BatchCommand> {
+    fn build_commands(
+        &self,
+        pending: &BTreeMap<String, String>,
+        _board: Option<&Board>,
+        _unit: LengthUnit,
+    ) -> Vec<BatchCommand> {
         build_setup_set_commands(pending, MASK_PASTE_PATHS)
     }
 
@@ -1474,7 +1571,12 @@ impl BoardSetupPage for FormattingPage {
         ]
     }
 
-    fn build_commands(&self, pending: &BTreeMap<String, String>) -> Vec<BatchCommand> {
+    fn build_commands(
+        &self,
+        pending: &BTreeMap<String, String>,
+        _board: Option<&Board>,
+        _unit: LengthUnit,
+    ) -> Vec<BatchCommand> {
         build_setup_set_commands(pending, FORMATTING_PATHS)
     }
 
