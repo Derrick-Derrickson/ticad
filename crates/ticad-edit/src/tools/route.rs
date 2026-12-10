@@ -1,19 +1,20 @@
 //! Interactive canvas routing tool (`RouteTool`, T2.545, REQ_RTE_001, REQ_RTE_008, REQ_RTE_025).
 //!
 //! Begins a route session on a click on a pad, via, track end, or ratsnest line; dispatches
-//! cursor moves to a preview copy of the session on a worker thread (UIG-107); fixes segments
-//! on click; and translates tool keys into `route.next_mode`, `route.toggle_posture`,
-//! `route.via`, and `route.undo` registry commands so canvas routing matches `tl` and MCP.
+//! cursor moves and confirmed steps to a preview copy of the session on the [`Jobs`] scheduler
+//! (`JobClass::Interactive`, UIG-107); and translates tool actions into `route.*` registry commands
+//! so canvas routing matches `tl` and MCP without mutating tool state before command results are
+//! known.
 
 use crate::appearance::AppearanceHandle;
-use crate::overlays::route::{format_blocker_reason, item_bbox, RouteOverlayState};
+use crate::overlays::route::{build_route_tool_overlay, RouteOverlayState};
 use crate::pick::{pick, Filter};
 use crate::tool::{
-    Input, Key, Modifiers, MouseButton, Overlay, OverlayColor, OverlayPrimitive, Tool,
-    ToolCommand, ToolStep,
+    Input, Key, Modifiers, MouseButton, Overlay, Tool, ToolCommand, ToolStep,
 };
+use std::collections::VecDeque;
 use std::sync::{mpsc, Arc, Mutex};
-use std::thread::JoinHandle;
+use ticad_core::jobs::{JobClass, JobHandle, Jobs};
 use ticad_core::Snapshot;
 use ticad_engine::command::{Params, Value};
 use ticad_model::item::ItemKind;
@@ -26,16 +27,31 @@ pub const ROUTE_TOOL_ID: &str = "route";
 
 const DEFAULT_PICK_RADIUS_NM: Nm = 500_000;
 
-const PENDING_COLOR: OverlayColor = OverlayColor::rgba(255, 210, 70, 235);
-const PREVIEW_COLOR: OverlayColor = OverlayColor::rgba(120, 220, 255, 220);
-const CLEARANCE_COLOR: OverlayColor = OverlayColor::rgba(130, 170, 255, 130);
-const RATSNEST_COLOR: OverlayColor = OverlayColor::rgba(255, 185, 90, 190);
-const VIOLATION_COLOR: OverlayColor = OverlayColor::rgba(255, 175, 45, 240);
-const ERROR_COLOR: OverlayColor = OverlayColor::rgba(255, 75, 75, 245);
+enum JobResult {
+    Preview {
+        seq: u64,
+        result: Result<Vec<Track>, (Blocker, Point)>,
+    },
+    Step {
+        seq: u64,
+        route: Box<Route>,
+        outcome: Outcome,
+        head_ratsnest: Option<HeadRatsnest>,
+    },
+}
 
-struct PreviewJobResult {
-    seq: u64,
-    result: Result<Vec<Track>, (Blocker, Point)>,
+enum PendingOp {
+    Step(Point),
+    Via(LayerId),
+    Undo,
+    Commit,
+    Abort,
+}
+
+struct PendingBegin {
+    route: Route,
+    snapshot: Arc<Snapshot>,
+    head_ratsnest: Option<HeadRatsnest>,
 }
 
 struct RouteSession {
@@ -53,13 +69,20 @@ pub struct RouteTool {
     settings: RouteSettings,
     preferred_layer: Option<LayerId>,
     pick_radius: Nm,
+    pending_begin: Option<PendingBegin>,
+    pending_ops: VecDeque<PendingOp>,
     session: Option<RouteSession>,
+    jobs: Option<Arc<Jobs>>,
     next_seq: u64,
     latest_dispatched: u64,
     last_applied: u64,
-    tx: mpsc::Sender<PreviewJobResult>,
-    rx: Mutex<mpsc::Receiver<PreviewJobResult>>,
-    pending_handle: Mutex<Option<JoinHandle<()>>>,
+    next_step_seq: u64,
+    latest_step_dispatched: u64,
+    last_step_applied: u64,
+    tx: mpsc::Sender<JobResult>,
+    rx: Mutex<mpsc::Receiver<JobResult>>,
+    pending_preview: Mutex<Option<JobHandle<()>>>,
+    pending_step: Mutex<Option<JobHandle<()>>>,
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
@@ -83,15 +106,28 @@ impl RouteTool {
             settings,
             preferred_layer: None,
             pick_radius: DEFAULT_PICK_RADIUS_NM,
+            pending_begin: None,
+            pending_ops: VecDeque::new(),
             session: None,
+            jobs: None,
             next_seq: 0,
             latest_dispatched: 0,
             last_applied: 0,
+            next_step_seq: 0,
+            latest_step_dispatched: 0,
+            last_step_applied: 0,
             tx,
             rx: Mutex::new(rx),
-            pending_handle: Mutex::new(None),
+            pending_preview: Mutex::new(None),
+            pending_step: Mutex::new(None),
             wake: None,
         }
+    }
+
+    /// Attach a shared [`Jobs`] scheduler for interactive preview and step jobs.
+    pub fn with_jobs(mut self, jobs: Arc<Jobs>) -> Self {
+        self.jobs = Some(jobs);
+        self
     }
 
     /// Override the pick radius used when clicking a pad, via, track end, or ratsnest line.
@@ -145,13 +181,27 @@ impl RouteTool {
         })
     }
 
-    /// Wait for any in-flight background preview job to complete and apply its result.
+    /// Wait for any in-flight background preview or step job to complete and apply its result.
     pub fn wait_for_preview(&mut self) -> bool {
-        let handle = self.pending_handle.lock().unwrap().take();
-        if let Some(h) = handle {
-            let _ = h.join();
+        let step_h = self.pending_step.lock().unwrap().take();
+        if let Some(h) = step_h {
+            let _ = h.recv();
+        }
+        let preview_h = self.pending_preview.lock().unwrap().take();
+        if let Some(h) = preview_h {
+            let _ = h.recv();
         }
         self.poll()
+    }
+
+    fn ensure_jobs(&mut self) -> Arc<Jobs> {
+        if let Some(jobs) = &self.jobs {
+            Arc::clone(jobs)
+        } else {
+            let jobs = Arc::new(Jobs::new(1));
+            self.jobs = Some(Arc::clone(&jobs));
+            jobs
+        }
     }
 
     fn dispatch_preview(&mut self, target: Point) {
@@ -167,21 +217,105 @@ impl RouteTool {
         let route_copy = session.route.clone();
         let tx = self.tx.clone();
         let wake = self.wake.clone();
-        let handle = std::thread::spawn(move || {
+        let jobs = self.ensure_jobs();
+        let handle = jobs.spawn(JobClass::Interactive, "route.preview", move |ctx| {
+            if ctx.cancelled() {
+                return;
+            }
             let result = route_copy.preview(target);
-            let _ = tx.send(PreviewJobResult { seq, result });
+            if ctx.cancelled() {
+                return;
+            }
+            let _ = tx.send(JobResult::Preview { seq, result });
             if let Some(w) = wake {
                 w();
             }
         });
-        *self.pending_handle.lock().unwrap() = Some(handle);
+        *self.pending_preview.lock().unwrap() = Some(handle);
+    }
+
+    fn dispatch_step(&mut self, point: Point) {
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
+        self.next_step_seq = self.next_step_seq.saturating_add(1);
+        let seq = self.next_step_seq;
+        self.latest_step_dispatched = seq;
+
+        let mut route_copy = session.route.clone();
+        let tx = self.tx.clone();
+        let wake = self.wake.clone();
+        let jobs = self.ensure_jobs();
+        let handle = jobs.spawn(JobClass::Interactive, "route.step", move |ctx| {
+            if ctx.cancelled() {
+                return;
+            }
+            let outcome = route_copy.step(point);
+            let head_ratsnest = route_copy.head_ratsnest();
+            if ctx.cancelled() {
+                return;
+            }
+            let _ = tx.send(JobResult::Step {
+                seq,
+                route: Box::new(route_copy),
+                outcome,
+                head_ratsnest,
+            });
+            if let Some(w) = wake {
+                w();
+            }
+        });
+        *self.pending_step.lock().unwrap() = Some(handle);
+    }
+
+    fn dispatch_via(&mut self, target_layer: LayerId) {
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
+        self.next_step_seq = self.next_step_seq.saturating_add(1);
+        let seq = self.next_step_seq;
+        self.latest_step_dispatched = seq;
+
+        let mut route_copy = session.route.clone();
+        let snap = Arc::clone(&session.snapshot);
+        let tx = self.tx.clone();
+        let wake = self.wake.clone();
+        let jobs = self.ensure_jobs();
+        let handle = jobs.spawn(JobClass::Interactive, "route.step", move |ctx| {
+            if ctx.cancelled() {
+                return;
+            }
+            let outcome = if let Some(idx) = snap.index() {
+                route_copy.via(&snap.board, idx, target_layer)
+            } else {
+                route_copy.via_on_snapshot(target_layer)
+            };
+            let head_ratsnest = route_copy.head_ratsnest();
+            if ctx.cancelled() {
+                return;
+            }
+            let _ = tx.send(JobResult::Step {
+                seq,
+                route: Box::new(route_copy),
+                outcome,
+                head_ratsnest,
+            });
+            if let Some(w) = wake {
+                w();
+            }
+        });
+        *self.pending_step.lock().unwrap() = Some(handle);
     }
 
     fn clear_session(&mut self) {
         self.session = None;
-        // Advance last_applied so any in-flight preview result for the aborted/committed route is ignored.
+        self.pending_begin = None;
+        self.pending_ops.clear();
+        // Advance applied watermarks so any in-flight job for the aborted/committed route is ignored.
         self.last_applied = self.latest_dispatched;
-        let _ = self.pending_handle.lock().unwrap().take();
+        self.last_step_applied = self.latest_step_dispatched;
+        *self.pending_preview.lock().unwrap() = None;
+        *self.pending_step.lock().unwrap() = None;
     }
 
     fn begin_at(&mut self, point: Point, snapshot: &Snapshot) -> ToolStep {
@@ -314,13 +448,10 @@ impl RouteTool {
         params = params.text("layer", &layer_name);
 
         let head_ratsnest = route.head_ratsnest();
-        self.session = Some(RouteSession {
+        self.pending_begin = Some(PendingBegin {
             route,
             snapshot: snap_arc,
-            preview_tracks: Vec::new(),
-            rejection: None,
             head_ratsnest,
-            last_cursor: None,
         });
 
         let mut step = ToolStep::emit(ToolCommand::new("route.begin", params));
@@ -331,52 +462,37 @@ impl RouteTool {
     }
 
     fn click_segment(&mut self, point: Point) -> ToolStep {
-        let Some(session) = self.session.as_mut() else {
+        let Some(session) = self.session.as_ref() else {
             return ToolStep::cont();
         };
-        let before_len = session.route.tracks.len();
-        let outcome = session.route.step(point);
-        match outcome {
-            Outcome::Accepted { reached_pad, .. } => {
-                session.preview_tracks.clear();
-                session.rejection = None;
-                session.head_ratsnest = session.route.head_ratsnest();
-
-                let mut commands = Vec::new();
-                for tr in &session.route.tracks[before_len..] {
-                    let (_, end) = tr.endpoints();
-                    commands.push(ToolCommand::new(
-                        "route.to",
-                        Params::new()
-                            .with("x", Value::Length(end.x))
-                            .with("y", Value::Length(end.y)),
-                    ));
-                }
-
-                if reached_pad.is_some() {
-                    commands.push(ToolCommand::new("route.commit", Params::new()));
-                    self.clear_session();
-                }
-
-                let mut step = ToolStep {
-                    commands,
-                    outcome: crate::tool::ToolOutcome::Continue,
-                    status_hint: self.status_hint(),
-                };
-                if step.status_hint.is_none() {
-                    step.status_hint = self.status_hint();
-                }
-                step
+        let mut commands = Vec::new();
+        if session.last_cursor == Some(point)
+            && session.rejection.is_none()
+            && !session.preview_tracks.is_empty()
+        {
+            for tr in &session.preview_tracks {
+                let (_, end) = tr.endpoints();
+                self.pending_ops.push_back(PendingOp::Step(end));
+                commands.push(ToolCommand::new(
+                    "route.to",
+                    Params::new()
+                        .with("x", Value::Length(end.x))
+                        .with("y", Value::Length(end.y)),
+                ));
             }
-            Outcome::Rejected { blocker, furthest } => {
-                session.preview_tracks.clear();
-                session.rejection = Some((blocker, furthest));
-                let mut step = ToolStep::cont();
-                if let Some(hint) = self.status_hint() {
-                    step = step.with_hint(hint);
-                }
-                step
-            }
+        } else {
+            self.pending_ops.push_back(PendingOp::Step(point));
+            commands.push(ToolCommand::new(
+                "route.to",
+                Params::new()
+                    .with("x", Value::Length(point.x))
+                    .with("y", Value::Length(point.y)),
+            ));
+        }
+        ToolStep {
+            commands,
+            outcome: crate::tool::ToolOutcome::Continue,
+            status_hint: self.status_hint(),
         }
     }
 
@@ -386,17 +502,6 @@ impl RouteTool {
         }
         match key {
             Key::Char('w') | Key::Char('W') => {
-                let next = self.settings.conflict_mode.next();
-                self.settings.conflict_mode = next;
-                let mut re_preview = None;
-                if let Some(session) = self.session.as_mut() {
-                    session.route.set_conflict_mode(next);
-                    session.rejection = None;
-                    re_preview = session.last_cursor;
-                }
-                if let Some(pt) = re_preview {
-                    self.dispatch_preview(pt);
-                }
                 let mut step = ToolStep::emit(ToolCommand::new("route.next_mode", Params::new()));
                 if let Some(hint) = self.status_hint() {
                     step = step.with_hint(hint);
@@ -404,20 +509,6 @@ impl RouteTool {
                 step
             }
             Key::Char('/') => {
-                let mut re_preview = None;
-                if let Some(session) = self.session.as_mut() {
-                    let p = session.route.toggle_posture();
-                    self.settings.posture = p;
-                    re_preview = session.last_cursor;
-                } else {
-                    self.settings.posture = match self.settings.posture {
-                        Posture::Auto | Posture::StraightFirst => Posture::DiagonalFirst,
-                        Posture::DiagonalFirst => Posture::StraightFirst,
-                    };
-                }
-                if let Some(pt) = re_preview {
-                    self.dispatch_preview(pt);
-                }
                 let mut step =
                     ToolStep::emit(ToolCommand::new("route.toggle_posture", Params::new()));
                 if let Some(hint) = self.status_hint() {
@@ -430,22 +521,10 @@ impl RouteTool {
                     let session = self.session.as_ref().unwrap();
                     next_via_layer(&snapshot.board, session.route.layer)
                 };
-                self.insert_via(target_layer, snapshot)
+                self.insert_via(target_layer)
             }
             Key::Char('u') | Key::Char('U') if self.session.is_some() => {
-                let mut re_preview = None;
-                if let Some(session) = self.session.as_mut() {
-                    if session.route.pending_len() > 0 {
-                        session.route.undo(1);
-                    }
-                    session.preview_tracks.clear();
-                    session.rejection = None;
-                    session.head_ratsnest = session.route.head_ratsnest();
-                    re_preview = session.last_cursor;
-                }
-                if let Some(pt) = re_preview {
-                    self.dispatch_preview(pt);
-                }
+                self.pending_ops.push_back(PendingOp::Undo);
                 let mut step = ToolStep::emit(ToolCommand::new("route.undo", Params::new()));
                 if let Some(hint) = self.status_hint() {
                     step = step.with_hint(hint);
@@ -453,7 +532,7 @@ impl RouteTool {
                 step
             }
             Key::Enter | Key::Char('.') if self.session.is_some() => {
-                self.clear_session();
+                self.pending_ops.push_back(PendingOp::Commit);
                 let mut step = ToolStep::emit(ToolCommand::new("route.commit", Params::new()));
                 if let Some(hint) = self.status_hint() {
                     step = step.with_hint(hint);
@@ -464,35 +543,20 @@ impl RouteTool {
         }
     }
 
-    fn insert_via(&mut self, target_layer: LayerId, snapshot: &Snapshot) -> ToolStep {
-        let Some(session) = self.session.as_mut() else {
+    fn insert_via(&mut self, target_layer: LayerId) -> ToolStep {
+        if self.session.is_none() {
             return ToolStep::cont();
-        };
-        let outcome = if let Some(idx) = snapshot.index() {
-            session.route.via(&snapshot.board, idx, target_layer)
-        } else {
-            session.route.via_on_snapshot(target_layer)
-        };
-        match outcome {
-            Outcome::Accepted { .. } => {
-                session.preview_tracks.clear();
-                session.rejection = None;
-                session.head_ratsnest = session.route.head_ratsnest();
-                let layer_name = target_layer.name();
-                let mut step = ToolStep::emit(ToolCommand::new(
-                    "route.via",
-                    Params::new().text("layer", &layer_name),
-                ));
-                if let Some(hint) = self.status_hint() {
-                    step = step.with_hint(hint);
-                }
-                step
-            }
-            Outcome::Rejected { blocker, furthest } => {
-                session.rejection = Some((blocker, furthest));
-                ToolStep::cont()
-            }
         }
+        self.pending_ops.push_back(PendingOp::Via(target_layer));
+        let layer_name = target_layer.name();
+        let mut step = ToolStep::emit(ToolCommand::new(
+            "route.via",
+            Params::new().text("layer", &layer_name),
+        ));
+        if let Some(hint) = self.status_hint() {
+            step = step.with_hint(hint);
+        }
+        step
     }
 }
 
@@ -543,7 +607,7 @@ impl Tool for RouteTool {
             Input::Layer(layer) => {
                 self.preferred_layer = Some(*layer);
                 if self.session.as_ref().is_some_and(|s| s.route.layer != *layer) {
-                    self.insert_via(*layer, snapshot)
+                    self.insert_via(*layer)
                 } else {
                     ToolStep::cont()
                 }
@@ -553,101 +617,13 @@ impl Tool for RouteTool {
     }
 
     fn preview(&self) -> Overlay {
-        let mut overlay = Overlay::new();
         let Some(session) = self.session.as_ref() else {
-            return overlay;
+            return Overlay::new();
         };
-
-        // Remaining ratsnest from the route head.
-        if let Some(rat) = &session.head_ratsnest {
-            overlay.push(OverlayPrimitive::Line {
-                a: rat.from,
-                b: rat.to,
-                width_nm: 0,
-                color: RATSNEST_COLOR,
-            });
-        }
-
-        // Clearance envelope around pending and preview tracks.
-        let env_nm = (session.route.width / 2).saturating_add(session.route.clearance);
-        if env_nm > 0 {
-            for tr in session
-                .route
-                .tracks
-                .iter()
-                .chain(session.preview_tracks.iter())
-            {
-                let (a, b) = tr.endpoints();
-                overlay.push(OverlayPrimitive::Circle {
-                    center: b,
-                    radius: env_nm,
-                    filled: false,
-                    color: CLEARANCE_COLOR,
-                });
-                if a != b {
-                    overlay.push(OverlayPrimitive::Line {
-                        a,
-                        b,
-                        width_nm: tr.width.saturating_add(session.route.clearance.saturating_mul(2)),
-                        color: CLEARANCE_COLOR,
-                    });
-                }
-            }
-        }
-
-        // Pending (confirmed) tracks and vias.
-        for tr in &session.route.tracks {
-            push_track_primitive(&mut overlay, tr, PENDING_COLOR);
-        }
-        for via in &session.route.vias {
-            overlay.push(OverlayPrimitive::Circle {
-                center: via.pos,
-                radius: via.size / 2,
-                filled: false,
-                color: PENDING_COLOR,
-            });
-        }
-
-        // Live preview tracks.
-        for tr in &session.preview_tracks {
-            push_track_primitive(&mut overlay, tr, PREVIEW_COLOR);
-        }
-
-        // Ignore-mode violation markers.
-        for v in session.route.violations() {
-            overlay.push(OverlayPrimitive::Marker {
-                at: v.at,
-                label: Some(v.what),
-                color: VIOLATION_COLOR,
-            });
-        }
-
-        // Rejection blocker outline, furthest legal point marker, and reason text (UIG-059).
-        if let Some((blocker, furthest)) = &session.rejection {
-            if let Some(item_ref) = blocker.item
-                && let Some(bbox) = item_bbox(&session.snapshot.board, item_ref)
-                && !bbox.is_empty()
-            {
-                overlay.push(OverlayPrimitive::Rect {
-                    a: bbox.min,
-                    b: bbox.max,
-                    filled: false,
-                    color: ERROR_COLOR,
-                });
-            }
-            overlay.push(OverlayPrimitive::Marker {
-                at: *furthest,
-                label: None,
-                color: ERROR_COLOR,
-            });
-            overlay.push(OverlayPrimitive::Text {
-                at: blocker.at,
-                text: format_blocker_reason(blocker),
-                color: ERROR_COLOR,
-            });
-        }
-
-        overlay
+        let Some(state) = self.overlay_state() else {
+            return Overlay::new();
+        };
+        build_route_tool_overlay(&session.snapshot.board, &state)
     }
 
     fn step_back(&mut self) -> bool {
@@ -683,8 +659,8 @@ impl Tool for RouteTool {
     }
 
     fn cancel(&mut self) -> ToolStep {
-        if self.session.is_some() {
-            self.clear_session();
+        if self.session.is_some() || self.pending_begin.is_some() {
+            self.pending_ops.push_back(PendingOp::Abort);
             let mut step = ToolStep::emit(ToolCommand::new("route.abort", Params::new()));
             if let Some(hint) = self.status_hint() {
                 step = step.with_hint(hint);
@@ -710,60 +686,219 @@ impl Tool for RouteTool {
 
     fn poll(&mut self) -> bool {
         let mut applied = false;
-        let rx = self.rx.lock().unwrap();
-        while let Ok(msg) = rx.try_recv() {
-            if msg.seq > self.last_applied {
-                self.last_applied = msg.seq;
-                if let Some(session) = self.session.as_mut() {
-                    match msg.result {
-                        Ok(tracks) => {
-                            session.preview_tracks = tracks;
-                            session.rejection = None;
-                        }
-                        Err((blocker, furthest)) => {
-                            session.preview_tracks.clear();
-                            session.rejection = Some((blocker, furthest));
+        let mut re_preview = None;
+        {
+            let rx = self.rx.lock().unwrap();
+            while let Ok(msg) = rx.try_recv() {
+                match msg {
+                    JobResult::Preview { seq, result } => {
+                        if seq > self.last_applied {
+                            self.last_applied = seq;
+                            if let Some(session) = self.session.as_mut() {
+                                match result {
+                                    Ok(tracks) => {
+                                        session.preview_tracks = tracks;
+                                        session.rejection = None;
+                                    }
+                                    Err((blocker, furthest)) => {
+                                        session.rejection = Some((blocker, furthest));
+                                        session.preview_tracks = if furthest != session.route.head {
+                                            vec![Track {
+                                                geom: TrackGeom::Segment {
+                                                    a: session.route.head,
+                                                    b: furthest,
+                                                },
+                                                width: session.route.width,
+                                                layer: session.route.layer,
+                                                net: session.route.net,
+                                                locked: false,
+                                                uuid: String::new(),
+                                            }]
+                                        } else {
+                                            Vec::new()
+                                        };
+                                    }
+                                }
+                                applied = true;
+                            }
                         }
                     }
-                    applied = true;
+                    JobResult::Step {
+                        seq,
+                        route,
+                        outcome,
+                        head_ratsnest,
+                    } => {
+                        if seq > self.last_step_applied {
+                            self.last_step_applied = seq;
+                            if let Some(session) = self.session.as_mut() {
+                                match outcome {
+                                    Outcome::Accepted { .. } => {
+                                        session.route = *route;
+                                        session.preview_tracks.clear();
+                                        session.rejection = None;
+                                        session.head_ratsnest = head_ratsnest;
+                                        re_preview = session.last_cursor;
+                                    }
+                                    Outcome::Rejected { blocker, furthest } => {
+                                        session.rejection = Some((blocker, furthest));
+                                        session.preview_tracks = if furthest != session.route.head {
+                                            vec![Track {
+                                                geom: TrackGeom::Segment {
+                                                    a: session.route.head,
+                                                    b: furthest,
+                                                },
+                                                width: session.route.width,
+                                                layer: session.route.layer,
+                                                net: session.route.net,
+                                                locked: false,
+                                                uuid: String::new(),
+                                            }]
+                                        } else {
+                                            Vec::new()
+                                        };
+                                    }
+                                }
+                                applied = true;
+                            }
+                        }
+                    }
                 }
             }
         }
         if self.last_applied >= self.latest_dispatched {
-            let _ = self.pending_handle.lock().unwrap().take();
+            *self.pending_preview.lock().unwrap() = None;
+        }
+        if self.last_step_applied >= self.latest_step_dispatched {
+            *self.pending_step.lock().unwrap() = None;
+        }
+        if let Some(pt) = re_preview {
+            self.dispatch_preview(pt);
         }
         applied
     }
 
     fn has_pending_work(&self) -> bool {
         self.last_applied < self.latest_dispatched
+            || self.last_step_applied < self.latest_step_dispatched
     }
 
     fn set_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
         self.wake = Some(wake);
     }
-}
 
-fn push_track_primitive(overlay: &mut Overlay, tr: &Track, color: OverlayColor) {
-    match tr.geom {
-        TrackGeom::Segment { a, b } => {
-            overlay.push(OverlayPrimitive::Line {
-                a,
-                b,
-                width_nm: tr.width,
-                color,
-            });
+    fn set_jobs(&mut self, jobs: Arc<Jobs>) {
+        self.jobs = Some(jobs);
+    }
+
+    fn sync_route_settings(&mut self, settings: &RouteSettings) {
+        let changed = self.settings != *settings;
+        self.settings = settings.clone();
+        if let Some(pending) = self.pending_begin.as_mut() {
+            pending.route.set_conflict_mode(settings.conflict_mode);
+            pending.route.settings = settings.clone();
         }
-        TrackGeom::Arc { start, mid, end } => {
-            overlay.push(OverlayPrimitive::Arc {
-                start,
-                mid,
-                end,
-                width_nm: tr.width,
-                color,
-            });
+        let mut re_preview = None;
+        if let Some(session) = self.session.as_mut() {
+            session.route.set_conflict_mode(settings.conflict_mode);
+            session.route.settings = settings.clone();
+            if changed {
+                session.rejection = None;
+                re_preview = session.last_cursor;
+            }
+        }
+        if let Some(pt) = re_preview {
+            self.dispatch_preview(pt);
         }
     }
+
+    fn on_command_result(&mut self, cmd_id: &str, ok: bool, snapshot: Option<&Snapshot>) {
+        match cmd_id {
+            "route.begin" => {
+                let pending = self.pending_begin.take();
+                if ok && let Some(mut b) = pending {
+                    b.route.set_conflict_mode(self.settings.conflict_mode);
+                    b.route.settings = self.settings.clone();
+                    self.session = Some(RouteSession {
+                        route: b.route,
+                        snapshot: snapshot
+                            .map(|s| Arc::new(s.clone()))
+                            .unwrap_or(b.snapshot),
+                        preview_tracks: Vec::new(),
+                        rejection: None,
+                        head_ratsnest: b.head_ratsnest,
+                        last_cursor: None,
+                    });
+                }
+            }
+            "route.to" => {
+                let op = pop_matching(&mut self.pending_ops, |o| matches!(o, PendingOp::Step(_)));
+                if ok && let Some(PendingOp::Step(pt)) = op {
+                    if let Some(snap) = snapshot
+                        && let Some(session) = self.session.as_mut()
+                    {
+                        session.snapshot = Arc::new(snap.clone());
+                    }
+                    self.dispatch_step(pt);
+                }
+            }
+            "route.via" => {
+                let op = pop_matching(&mut self.pending_ops, |o| matches!(o, PendingOp::Via(_)));
+                if ok && let Some(PendingOp::Via(layer)) = op {
+                    if let Some(snap) = snapshot
+                        && let Some(session) = self.session.as_mut()
+                    {
+                        session.snapshot = Arc::new(snap.clone());
+                    }
+                    self.dispatch_via(layer);
+                }
+            }
+            "route.undo" => {
+                let _ = pop_matching(&mut self.pending_ops, |o| matches!(o, PendingOp::Undo));
+                if ok {
+                    let mut re_preview = None;
+                    if let Some(session) = self.session.as_mut() {
+                        if session.route.pending_len() > 0 {
+                            session.route.undo(1);
+                        }
+                        session.preview_tracks.clear();
+                        session.rejection = None;
+                        session.head_ratsnest = session.route.head_ratsnest();
+                        re_preview = session.last_cursor;
+                    }
+                    if let Some(pt) = re_preview {
+                        self.dispatch_preview(pt);
+                    }
+                }
+            }
+            "route.commit" => {
+                let _ = pop_matching(&mut self.pending_ops, |o| matches!(o, PendingOp::Commit));
+                if ok {
+                    self.clear_session();
+                }
+            }
+            "route.abort" => {
+                let _ = pop_matching(&mut self.pending_ops, |o| matches!(o, PendingOp::Abort));
+                if ok {
+                    self.clear_session();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
+    }
+}
+
+fn pop_matching<T>(queue: &mut VecDeque<T>, pred: impl Fn(&T) -> bool) -> Option<T> {
+    let pos = queue.iter().position(pred)?;
+    queue.remove(pos)
 }
 
 fn kind_filter(pads: bool, vias: bool, tracks: bool) -> Filter {

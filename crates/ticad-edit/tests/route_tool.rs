@@ -1,10 +1,12 @@
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
+use ticad_core::jobs::Jobs;
 use ticad_core::Snapshot;
 use ticad_edit::appearance::AppearanceHandle;
 use ticad_edit::commands::registry;
-use ticad_edit::overlays::route::{build_route_overlay, RouteOverlayState};
+use ticad_edit::overlays::route::build_route_overlay;
 use ticad_edit::tl;
 use ticad_edit::tools::route::{RouteTool, ROUTE_TOOL_ID};
 use ticad_edit::{
@@ -68,7 +70,10 @@ fn blank_image(w: u32, h: u32, rgb: [u8; 3]) -> Image {
 }
 
 fn pad_pos(snap: &Snapshot, spec: &str) -> Point {
-    let (fi, pi) = snap.board.find_pad(spec).unwrap_or_else(|| panic!("missing pad {spec}"));
+    let (fi, pi) = snap
+        .board
+        .find_pad(spec)
+        .unwrap_or_else(|| panic!("missing pad {spec}"));
     snap.board.footprints[fi].pads[pi].pos
 }
 
@@ -103,36 +108,69 @@ fn press_key(state: &mut EditorState, key: Key, snap: &Snapshot) -> ToolStep {
     )
 }
 
-fn run_commands(reg: &Registry, engine: &mut Engine, cmds: &[ToolCommand]) {
+fn active_route_tool(state: &EditorState) -> &RouteTool {
+    state
+        .tools
+        .active()
+        .and_then(|t| t.as_any())
+        .and_then(|a| a.downcast_ref::<RouteTool>())
+        .expect("active tool must be RouteTool")
+}
+
+fn wait_for_route_preview(state: &mut EditorState) {
+    if let Some(rt) = state
+        .tools
+        .active_mut()
+        .and_then(|t| t.as_any_mut())
+        .and_then(|a| a.downcast_mut::<RouteTool>())
+    {
+        rt.wait_for_preview();
+    }
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while state.tools.has_pending_work() && Instant::now() < deadline {
+        let _ = state.poll();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(
+        !state.tools.has_pending_work(),
+        "preview/step background job did not finish in time"
+    );
+}
+
+fn run_commands(
+    reg: &Registry,
+    engine: &mut Engine,
+    state: &mut EditorState,
+    cmds: &[ToolCommand],
+) {
     for cmd in cmds {
         let reply = reg.invoke(engine, &cmd.id, cmd.params.clone());
+        state.set_route_settings(engine.route_settings.clone());
+        state.on_command_result(&cmd.id, !reply.is_error, engine.snapshot().ok().as_deref());
         assert!(
             !reply.is_error,
             "command {} failed: {}",
             cmd.id, reply.text
         );
     }
+    wait_for_route_preview(state);
 }
 
-fn wait_for_route_preview(state: &mut EditorState) {
-    // Poll through the active tool until the background preview job completes.
-    for _ in 0..200 {
-        if !state.tools.active().is_some_and(Tool::has_pending_work) {
-            break;
-        }
-        let _ = state.tools.active_mut().map(Tool::poll);
-        std::thread::sleep(std::time::Duration::from_millis(2));
-    }
-    assert!(
-        !state.tools.active().is_some_and(Tool::has_pending_work),
-        "preview background job did not finish in time"
-    );
+fn setup_editor(engine: &Engine) -> (EditorState, Arc<Snapshot>) {
+    let snap: Arc<Snapshot> = engine.snapshot().unwrap();
+    let mut state = EditorState::with_default_tool(Box::new(SelectTool::default()));
+    state.attach_jobs(Arc::new(Jobs::new(2)));
+    state.set_route_settings(engine.route_settings.clone());
+    let route_tool = RouteTool::new(AppearanceHandle::default());
+    assert_eq!(route_tool.id(), ROUTE_TOOL_ID);
+    state.activate_tool(Box::new(route_tool), &snap);
+    (state, snap)
 }
 
 // req: REQ_RTE_001
 #[test]
 fn req_rte_001_canvas_route_from_pad_shows_rule_checked_live_preview() {
-    let engine = BoardBuilder::new()
+    let mut engine = BoardBuilder::new()
         .layers(2)
         .outline(0.0, 0.0, 60.0, 40.0)
         .smd2("U1", 10.0, 20.0)
@@ -143,12 +181,8 @@ fn req_rte_001_canvas_route_from_pad_shows_rule_checked_live_preview() {
         // Vertical GND obstacle track blocking direct path at x = 20 mm
         .track("GND", "F.Cu", 20.0, 14.0, 20.0, 26.0, 0.5)
         .build();
-    let snap: Arc<Snapshot> = engine.snapshot().unwrap();
-
-    let mut state = EditorState::with_default_tool(Box::new(SelectTool::default()));
-    let route_tool = RouteTool::new(AppearanceHandle::default());
-    assert_eq!(route_tool.id(), ROUTE_TOOL_ID);
-    state.activate_tool(Box::new(route_tool), &snap);
+    let reg = registry();
+    let (mut state, snap) = setup_editor(&engine);
     assert_eq!(state.tools.active_id(), Some(ROUTE_TOOL_ID));
     assert!(state.tools.status_hint().is_some());
 
@@ -157,6 +191,7 @@ fn req_rte_001_canvas_route_from_pad_shows_rule_checked_live_preview() {
     let step = click(&mut state, start_pt, &snap);
     assert_eq!(step.commands.len(), 1);
     assert_eq!(step.commands[0].id, "route.begin");
+    run_commands(&reg, &mut engine, &mut state, &step.commands);
     assert!(state.tools.operation_in_progress());
 
     // Move cursor to a clear point (9, 14): background preview job runs and returns legal segments.
@@ -173,7 +208,10 @@ fn req_rte_001_canvas_route_from_pad_shows_rule_checked_live_preview() {
         "expected live preview segment geometry for clear cursor move"
     );
     assert!(
-        !preview.primitives.iter().any(|p| matches!(p, OverlayPrimitive::Text { .. })),
+        !preview
+            .primitives
+            .iter()
+            .any(|p| matches!(p, OverlayPrimitive::Text { .. })),
         "clear preview should not show rejection reason: {:?}",
         preview.primitives
     );
@@ -181,26 +219,45 @@ fn req_rte_001_canvas_route_from_pad_shows_rule_checked_live_preview() {
     // Click to fix the clear corner at (9, 14), then move past the GND obstacle at x = 20 mm.
     let corner_step = click(&mut state, clear_pt, &snap);
     assert!(!corner_step.commands.is_empty());
+    run_commands(&reg, &mut engine, &mut state, &corner_step.commands);
+
     let blocked_pt = Point::mm(24.0, 15.0);
     move_to(&mut state, blocked_pt, &snap);
     wait_for_route_preview(&mut state);
 
     let blocked_preview = state.preview();
-    let has_reason = blocked_preview.primitives.iter().any(|p| {
-        matches!(p, OverlayPrimitive::Text { text, .. } if !text.is_empty())
+    let reason_text = blocked_preview.primitives.iter().find_map(|p| match p {
+        OverlayPrimitive::Text { text, .. } if !text.is_empty() => Some(text.as_str()),
+        _ => None,
     });
     assert!(
-        has_reason,
-        "blocked preview must name the blocking obstacle reason (UIG-059): {:?}",
+        reason_text.is_some_and(|t| t.contains("GND")),
+        "blocked preview must name the GND obstacle (UIG-059): {:?}",
         blocked_preview.primitives
     );
-    let has_furthest_marker = blocked_preview
+    let furthest_marker = blocked_preview.primitives.iter().find_map(|p| match p {
+        OverlayPrimitive::Marker {
+            at, label: None, ..
+        } => Some(*at),
+        _ => None,
+    });
+    assert!(
+        furthest_marker.is_some_and(|pt| to_mm(pt.x) < 20.0),
+        "blocked preview must mark the furthest legal point before x = 20 mm: {:?}",
+        blocked_preview.primitives
+    );
+    let has_blocker_rect = blocked_preview
         .primitives
         .iter()
-        .any(|p| matches!(p, OverlayPrimitive::Marker { .. }));
+        .any(|p| matches!(p, OverlayPrimitive::Rect { .. }));
     assert!(
-        has_furthest_marker,
-        "blocked preview must mark the furthest legal point"
+        has_blocker_rect,
+        "blocked preview must draw the blocker outline Rect: {:?}",
+        blocked_preview.primitives
+    );
+    assert!(
+        !active_route_tool(&state).preview_tracks().is_empty(),
+        "blocked preview must show the legal route segment up to the obstacle"
     );
 
     // Escape cancels the in-progress route while keeping the route tool active; second Escape pops.
@@ -208,6 +265,7 @@ fn req_rte_001_canvas_route_from_pad_shows_rule_checked_live_preview() {
     assert_eq!(esc1.outcome, ToolOutcome::Continue);
     assert_eq!(esc1.commands.len(), 1);
     assert_eq!(esc1.commands[0].id, "route.abort");
+    run_commands(&reg, &mut engine, &mut state, &esc1.commands);
     assert_eq!(state.tools.active_id(), Some(ROUTE_TOOL_ID));
     assert!(!state.tools.operation_in_progress());
 
@@ -229,43 +287,43 @@ fn req_rte_008_one_shortcut_cycles_conflict_mode_during_route() {
         .net("GND", &[("U3", "1"), ("U3", "2")])
         .track("GND", "F.Cu", 20.0, 14.0, 20.0, 26.0, 0.5)
         .build();
-    let snap: Arc<Snapshot> = engine.snapshot().unwrap();
     let reg = registry();
-
-    let mut state = EditorState::with_default_tool(Box::new(SelectTool::default()));
-    let route_tool = RouteTool::new(AppearanceHandle::default());
-    state.activate_tool(Box::new(route_tool), &snap);
+    let (mut state, snap) = setup_editor(&engine);
 
     let start_pt = pad_pos(&snap, "U1.1");
     let begin_step = click(&mut state, start_pt, &snap);
-    run_commands(&reg, &mut engine, &begin_step.commands);
+    run_commands(&reg, &mut engine, &mut state, &begin_step.commands);
 
     // One shortcut ('w') cycles conflict mode via `route.next_mode` while route is in progress.
     let initial_mode = engine.route_settings.conflict_mode;
     let step_w = press_key(&mut state, Key::Char('w'), &snap);
     assert_eq!(step_w.commands.len(), 1);
     assert_eq!(step_w.commands[0].id, "route.next_mode");
-    run_commands(&reg, &mut engine, &step_w.commands);
+    run_commands(&reg, &mut engine, &mut state, &step_w.commands);
     assert_ne!(
         engine.route_settings.conflict_mode, initial_mode,
         "one shortcut must switch the routing conflict mode"
+    );
+    assert_eq!(
+        active_route_tool(&state).conflict_mode(),
+        engine.route_settings.conflict_mode
     );
 
     // Also verify '/', 'v', 'u' invoke `route.toggle_posture`, `route.via`, `route.undo`.
     let step_posture = press_key(&mut state, Key::Char('/'), &snap);
     assert_eq!(step_posture.commands.len(), 1);
     assert_eq!(step_posture.commands[0].id, "route.toggle_posture");
-    run_commands(&reg, &mut engine, &step_posture.commands);
+    run_commands(&reg, &mut engine, &mut state, &step_posture.commands);
 
     let step_via = press_key(&mut state, Key::Char('v'), &snap);
     assert_eq!(step_via.commands.len(), 1);
     assert_eq!(step_via.commands[0].id, "route.via");
-    run_commands(&reg, &mut engine, &step_via.commands);
+    run_commands(&reg, &mut engine, &mut state, &step_via.commands);
 
     let step_undo = press_key(&mut state, Key::Char('u'), &snap);
     assert_eq!(step_undo.commands.len(), 1);
     assert_eq!(step_undo.commands[0].id, "route.undo");
-    run_commands(&reg, &mut engine, &step_undo.commands);
+    run_commands(&reg, &mut engine, &mut state, &step_undo.commands);
 
     // Cycle until Ignore mode is active, then route across the GND obstacle and check violation marks.
     for _ in 0..5 {
@@ -273,43 +331,39 @@ fn req_rte_008_one_shortcut_cycles_conflict_mode_during_route() {
             break;
         }
         let s = press_key(&mut state, Key::Char('w'), &snap);
-        run_commands(&reg, &mut engine, &s.commands);
+        run_commands(&reg, &mut engine, &mut state, &s.commands);
     }
     assert_eq!(engine.route_settings.conflict_mode, ConflictMode::Ignore);
+    assert_eq!(
+        active_route_tool(&state).conflict_mode(),
+        ConflictMode::Ignore
+    );
 
     let across_pt = Point::mm(24.0, to_mm(start_pt.y));
     let across_step = click(&mut state, across_pt, &snap);
     assert!(!across_step.commands.is_empty());
-    run_commands(&reg, &mut engine, &across_step.commands);
+    run_commands(&reg, &mut engine, &mut state, &across_step.commands);
 
-    let view = test_view((20.0, 20.0), (40.0, 30.0), (400, 300));
-    let mut overlay = OverlayList::new();
-    let overlay_state: RouteOverlayState = {
-        let rt = state
-            .tools
-            .active()
-            .unwrap()
-            .preview();
-        assert!(!rt.is_empty());
-        // Build via RouteOverlayState from engine's active route to verify violation marks.
-        let r = engine.route.as_ref().unwrap();
-        RouteOverlayState {
-            head: r.head,
-            layer: r.layer,
-            width_nm: r.width,
-            clearance_nm: r.clearance,
-            pending_tracks: r.tracks.clone(),
-            pending_vias: r.vias.clone(),
-            preview_tracks: Vec::new(),
-            rejection: None,
-            violations: r.violations(),
-            head_ratsnest: r.head_ratsnest(),
-        }
-    };
+    // Drive RouteTool directly: check both tool.preview() and tool.overlay_state().
+    let tool_preview = state.preview();
+    assert!(
+        tool_preview
+            .primitives
+            .iter()
+            .any(|p| matches!(p, OverlayPrimitive::Marker { label: Some(_), .. })),
+        "RouteTool::preview() must draw violation markers in Ignore mode"
+    );
+
+    let overlay_state = active_route_tool(&state)
+        .overlay_state()
+        .expect("RouteTool must expose overlay_state while routing");
     assert!(
         !overlay_state.violations.is_empty(),
         "Ignore mode must record clearance violations when crossing obstacle"
     );
+
+    let view = test_view((20.0, 20.0), (40.0, 30.0), (400, 300));
+    let mut overlay = OverlayList::new();
     build_route_overlay(&snap, &overlay_state, &view, &mut overlay);
     let has_violation_glyph = overlay.primitives.iter().any(|p| {
         matches!(
@@ -320,7 +374,10 @@ fn req_rte_008_one_shortcut_cycles_conflict_mode_during_route() {
             }
         )
     });
-    assert!(has_violation_glyph, "overlay must draw violation marks in Ignore mode");
+    assert!(
+        has_violation_glyph,
+        "overlay must draw violation marks in Ignore mode"
+    );
 }
 
 // req: REQ_RTE_025
@@ -333,41 +390,46 @@ fn req_rte_025_remaining_ratsnest_drawn_from_route_head() {
         .smd2("U2", 34.0, 15.0)
         .net("SIG", &[("U1", "1"), ("U2", "1")])
         .build();
-    let snap: Arc<Snapshot> = engine.snapshot().unwrap();
     let reg = registry();
-
-    let mut state = EditorState::with_default_tool(Box::new(SelectTool::default()));
-    state.activate_tool(Box::new(RouteTool::new(AppearanceHandle::default())), &snap);
+    let (mut state, snap) = setup_editor(&engine);
 
     let start_pt = pad_pos(&snap, "U1.1");
     let target_pt = pad_pos(&snap, "U2.1");
     let begin_step = click(&mut state, start_pt, &snap);
-    run_commands(&reg, &mut engine, &begin_step.commands);
+    run_commands(&reg, &mut engine, &mut state, &begin_step.commands);
 
     // Click an intermediate corner so the route head moves away from U1.1.
     let corner_pt = Point::mm(15.0, 22.0);
     let step_corner = click(&mut state, corner_pt, &snap);
     assert!(!step_corner.commands.is_empty());
-    run_commands(&reg, &mut engine, &step_corner.commands);
+    run_commands(&reg, &mut engine, &mut state, &step_corner.commands);
 
-    let r = engine.route.as_ref().unwrap();
-    assert_eq!(r.head, corner_pt);
-    let head_rat = r.head_ratsnest().expect("remaining ratsnest from head");
+    // Verify RouteTool::preview() draws the remaining ratsnest from the route head.
+    let tool_preview = state.preview();
+    assert!(
+        tool_preview.primitives.iter().any(|p| matches!(
+            p,
+            OverlayPrimitive::Line {
+                a,
+                b,
+                width_nm: 0,
+                ..
+            } if *a == corner_pt && *b == target_pt
+        )),
+        "RouteTool::preview() must draw remaining ratsnest from head ({corner_pt:?}) to {target_pt:?}: {:?}",
+        tool_preview.primitives
+    );
+
+    let overlay_state = active_route_tool(&state)
+        .overlay_state()
+        .expect("RouteTool must expose overlay_state while routing");
+    assert_eq!(overlay_state.head, corner_pt);
+    let head_rat = overlay_state
+        .head_ratsnest
+        .as_ref()
+        .expect("remaining ratsnest from head");
     assert_eq!(head_rat.from, corner_pt);
     assert_eq!(head_rat.to, target_pt);
-
-    let overlay_state = RouteOverlayState {
-        head: r.head,
-        layer: r.layer,
-        width_nm: r.width,
-        clearance_nm: r.clearance,
-        pending_tracks: r.tracks.clone(),
-        pending_vias: r.vias.clone(),
-        preview_tracks: Vec::new(),
-        rejection: None,
-        violations: r.violations(),
-        head_ratsnest: Some(head_rat),
-    };
 
     let view = test_view((20.0, 15.0), (40.0, 30.0), (400, 300));
     let mut list = OverlayList::new();
@@ -382,7 +444,10 @@ fn req_rte_025_remaining_ratsnest_drawn_from_route_head() {
             }
         )
     });
-    assert!(has_ratsnest_line, "overlay must include remaining ratsnest line from head");
+    assert!(
+        has_ratsnest_line,
+        "overlay must include remaining ratsnest line from head"
+    );
 
     // Screenshot assertion: draw overlay onto blank image and verify pixels along the ratsnest line.
     let bg = [20, 22, 26];
@@ -423,32 +488,36 @@ fn canvas_route_equals_same_route_by_tl() {
     engine_tl.open(&path_canvas).unwrap();
     let reg = registry();
 
-    // 1. Collect commands from RouteTool on EditorState.
-    let mut state = EditorState::with_default_tool(Box::new(SelectTool::default()));
-    state.activate_tool(Box::new(RouteTool::new(AppearanceHandle::default())), &snap);
+    let (mut state, _) = setup_editor(&engine_canvas);
 
     let p_start = pad_pos(&snap, "U1.1");
     let p_mid = Point::mm(18.0, 20.0);
     let p_end = pad_pos(&snap, "U2.1");
 
+    let mut all_cmds = Vec::new();
+    ticad_core::set_uuid_sequence(Some((0x5450_u64, 0)));
+
     let s1 = click(&mut state, p_start, &snap);
+    all_cmds.extend(s1.commands.clone());
+    run_commands(&reg, &mut engine_canvas, &mut state, &s1.commands);
+
     move_to(&mut state, p_mid, &snap);
     wait_for_route_preview(&mut state);
     let s2 = click(&mut state, p_mid, &snap);
+    all_cmds.extend(s2.commands.clone());
+    run_commands(&reg, &mut engine_canvas, &mut state, &s2.commands);
+
     move_to(&mut state, p_end, &snap);
     wait_for_route_preview(&mut state);
     let s3 = click(&mut state, p_end, &snap);
-    let mut all_cmds = Vec::new();
-    all_cmds.extend(s1.commands);
-    all_cmds.extend(s2.commands);
-    all_cmds.extend(s3.commands);
+    all_cmds.extend(s3.commands.clone());
+    run_commands(&reg, &mut engine_canvas, &mut state, &s3.commands);
+
     if state.tools.operation_in_progress() {
         let s4 = press_key(&mut state, Key::Enter, &snap);
-        all_cmds.extend(s4.commands);
+        all_cmds.extend(s4.commands.clone());
+        run_commands(&reg, &mut engine_canvas, &mut state, &s4.commands);
     }
-
-    ticad_core::set_uuid_sequence(Some((0x5450_u64, 0)));
-    run_commands(&reg, &mut engine_canvas, &all_cmds);
 
     // 2. Execute the exact same route using `tl` script lines with the same UUID seed.
     ticad_core::set_uuid_sequence(Some((0x5450_u64, 0)));
@@ -471,5 +540,77 @@ fn canvas_route_equals_same_route_by_tl() {
     assert_eq!(
         bytes_canvas, bytes_tl,
         "canvas route and tl route must produce byte-identical boards"
+    );
+}
+
+#[test]
+fn route_tool_syncs_engine_settings_and_ignores_rejected_step() {
+    let mut engine = BoardBuilder::new()
+        .layers(2)
+        .outline(0.0, 0.0, 60.0, 40.0)
+        .smd2("U1", 10.0, 20.0)
+        .smd2("U2", 30.0, 20.0)
+        .smd2("U3", 20.0, 20.0)
+        .net("SIG", &[("U1", "1"), ("U2", "1")])
+        .net("GND", &[("U3", "1"), ("U3", "2")])
+        .track("GND", "F.Cu", 20.0, 14.0, 20.0, 26.0, 0.5)
+        .build();
+    let reg = registry();
+
+    // Change engine mode & width before activating the tool: tool must inherit engine settings.
+    let mode_reply = reg.invoke(
+        &mut engine,
+        "route.mode",
+        ticad_engine::command::Params::new().text("mode", "walkaround"),
+    );
+    assert!(!mode_reply.is_error, "{}", mode_reply.text);
+    let width_reply = reg.invoke(
+        &mut engine,
+        "route.width",
+        ticad_engine::command::Params::new().text("value", "0.4mm"),
+    );
+    assert!(!width_reply.is_error, "{}", width_reply.text);
+
+    let (mut state, snap) = setup_editor(&engine);
+    assert_eq!(
+        active_route_tool(&state).conflict_mode(),
+        ConflictMode::Walkaround
+    );
+
+    let start_pt = pad_pos(&snap, "U1.1");
+    let begin_step = click(&mut state, start_pt, &snap);
+    run_commands(&reg, &mut engine, &mut state, &begin_step.commands);
+    assert_eq!(
+        active_route_tool(&state).route().unwrap().width,
+        ticad_model::mm_f64(0.4)
+    );
+
+    // Pressing 'w' must NOT mutate the tool's mode before the command result arrives.
+    let step_w = press_key(&mut state, Key::Char('w'), &snap);
+    assert_eq!(step_w.commands[0].id, "route.next_mode");
+    assert_eq!(
+        active_route_tool(&state).conflict_mode(),
+        ConflictMode::Walkaround,
+        "tool mode must not change before engine command result"
+    );
+    run_commands(&reg, &mut engine, &mut state, &step_w.commands);
+    assert_eq!(
+        active_route_tool(&state).conflict_mode(),
+        engine.route_settings.conflict_mode
+    );
+
+    // If an emitted `route.to` is rejected by the engine, the tool must not keep phantom tracks.
+    let tracks_before = active_route_tool(&state).route().unwrap().tracks.len();
+    let blocked_pt = Point::mm(24.0, 20.0);
+    let step_blocked = click(&mut state, blocked_pt, &snap);
+    assert_eq!(step_blocked.commands.len(), 1);
+    assert_eq!(step_blocked.commands[0].id, "route.to");
+    // Simulate engine rejection:
+    state.on_command_result("route.to", false, Some(&snap));
+    wait_for_route_preview(&mut state);
+    assert_eq!(
+        active_route_tool(&state).route().unwrap().tracks.len(),
+        tracks_before,
+        "rejected route.to must not leave phantom segments in RouteTool"
     );
 }

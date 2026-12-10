@@ -6,6 +6,10 @@
 
 use std::f64::consts::PI;
 
+use crate::tool::{
+    Overlay as ToolOverlay, OverlayColor as ToolOverlayColor,
+    OverlayPrimitive as ToolOverlayPrimitive,
+};
 use ticad_core::Snapshot;
 use ticad_geom::ItemRef;
 use ticad_model::geom::{arc_center, pad_bbox, track_bbox};
@@ -28,6 +32,13 @@ pub const ROUTE_RATSNEST_PATTERN: StrokePattern = StrokePattern::Dashed {
     dash_px: 6.0,
     gap_px: 4.0,
 };
+
+const PENDING_TOOL_COLOR: ToolOverlayColor = ToolOverlayColor::rgba(255, 210, 70, 235);
+const PREVIEW_TOOL_COLOR: ToolOverlayColor = ToolOverlayColor::rgba(120, 220, 255, 220);
+const CLEARANCE_TOOL_COLOR: ToolOverlayColor = ToolOverlayColor::rgba(130, 170, 255, 130);
+const RATSNEST_TOOL_COLOR: ToolOverlayColor = ToolOverlayColor::rgba(255, 185, 90, 190);
+const VIOLATION_TOOL_COLOR: ToolOverlayColor = ToolOverlayColor::rgba(255, 175, 45, 240);
+const ERROR_TOOL_COLOR: ToolOverlayColor = ToolOverlayColor::rgba(255, 75, 75, 245);
 
 /// Pure-data snapshot of an active route session for overlay rendering.
 #[derive(Clone, Debug)]
@@ -82,6 +93,15 @@ pub fn build_route_overlay_from_route(
     build_route_overlay(snapshot, &state, view, out);
 }
 
+/// Build the tool-preview [`ToolOverlay`] from a [`RouteOverlayState`] using the shared route
+/// overlay builder.
+pub fn build_route_tool_overlay(board: &Board, state: &RouteOverlayState) -> ToolOverlay {
+    let mut out = ToolOverlay::new();
+    let mut sink = ToolOverlaySink { out: &mut out };
+    emit_route_overlay(board, state, &mut sink);
+    out
+}
+
 /// Append pending route, clearance outline, rejection blocker, ignore-mode violation marks, and
 /// remaining head ratsnest primitives into `out`.
 pub fn build_route_overlay(
@@ -90,34 +110,110 @@ pub fn build_route_overlay(
     view: &View,
     out: &mut OverlayList,
 ) {
-    let mm_per_px = view.mm_per_px().abs();
+    let mut sink = RenderOverlaySink {
+        mm_per_px: view.mm_per_px().abs(),
+        out,
+    };
+    emit_route_overlay(&snapshot.board, state, &mut sink);
+}
 
+trait RouteOverlaySink {
+    fn ratsnest_line(&mut self, from: Point, to: Point);
+    fn clearance_envelope(&mut self, tr: &Track, clearance_nm: Nm);
+    fn track(&mut self, tr: &Track, is_preview: bool);
+    fn via(&mut self, via: &Via);
+    fn violation(&mut self, at: Point, what: &str);
+    fn blocker_bbox(&mut self, bbox: Rect);
+    fn furthest_legal_point(&mut self, at: Point);
+    fn blocker_reason(&mut self, at: Point, reason: String);
+}
+
+fn emit_route_overlay(board: &Board, state: &RouteOverlayState, sink: &mut impl RouteOverlaySink) {
     // 1. Remaining ratsnest from the route head (REQ_RTE_025).
     if let Some(rat) = &state.head_ratsnest {
-        out.line(
-            (to_mm(rat.from.x), to_mm(rat.from.y)),
-            (to_mm(rat.to.x), to_mm(rat.to.y)),
+        sink.ratsnest_line(rat.from, rat.to);
+    }
+
+    // 2. Clearance envelope around pending and preview tracks.
+    let half_env_nm = (state.width_nm / 2).saturating_add(state.clearance_nm);
+    if half_env_nm > 0 {
+        for tr in state.pending_tracks.iter().chain(state.preview_tracks.iter()) {
+            sink.clearance_envelope(tr, state.clearance_nm);
+        }
+    }
+
+    // 3. Pending (confirmed) tracks and vias.
+    for tr in &state.pending_tracks {
+        sink.track(tr, false);
+    }
+    for via in &state.pending_vias {
+        sink.via(via);
+    }
+
+    // 4. Live cursor preview tracks.
+    for tr in &state.preview_tracks {
+        sink.track(tr, true);
+    }
+
+    // 5. Ignore-mode violation marks.
+    for v in &state.violations {
+        sink.violation(v.at, &v.what);
+    }
+
+    // 6. Rejection blocker, furthest legal point, and one-line reason (UIG-059).
+    if let Some((blocker, furthest)) = &state.rejection {
+        if let Some(item_ref) = blocker.item
+            && let Some(bbox) = item_bbox(board, item_ref)
+            && !bbox.is_empty()
+        {
+            sink.blocker_bbox(bbox);
+        }
+        sink.furthest_legal_point(*furthest);
+        sink.blocker_reason(blocker.at, format_blocker_reason(blocker));
+    }
+}
+
+struct RenderOverlaySink<'a> {
+    mm_per_px: f64,
+    out: &'a mut OverlayList,
+}
+
+impl RouteOverlaySink for RenderOverlaySink<'_> {
+    fn ratsnest_line(&mut self, from: Point, to: Point) {
+        self.out.line(
+            (to_mm(from.x), to_mm(from.y)),
+            (to_mm(to.x), to_mm(to.y)),
             OverlayToken::Ratsnest.into(),
             1.2,
             ROUTE_RATSNEST_PATTERN,
         );
     }
 
-    // 2. Clearance envelope around pending and preview tracks.
-    let half_env_mm = to_mm((state.width_nm / 2).saturating_add(state.clearance_nm));
-    if half_env_mm > 0.0 {
-        for tr in state.pending_tracks.iter().chain(state.preview_tracks.iter()) {
-            emit_track_clearance(tr, state.clearance_nm, out);
-        }
+    fn clearance_envelope(&mut self, tr: &Track, clearance_nm: Nm) {
+        emit_track_clearance(tr, clearance_nm, self.out);
     }
 
-    // 3. Pending (confirmed) tracks and vias.
-    for tr in &state.pending_tracks {
-        emit_track(tr, mm_per_px, StrokePattern::Solid, OverlayToken::Highlight.into(), out);
+    fn track(&mut self, tr: &Track, is_preview: bool) {
+        let pattern = if is_preview {
+            StrokePattern::Dashed {
+                dash_px: 5.0,
+                gap_px: 3.0,
+            }
+        } else {
+            StrokePattern::Solid
+        };
+        emit_track(
+            tr,
+            self.mm_per_px,
+            pattern,
+            OverlayToken::Highlight.into(),
+            self.out,
+        );
     }
-    for via in &state.pending_vias {
+
+    fn via(&mut self, via: &Via) {
         let center = (to_mm(via.pos.x), to_mm(via.pos.y));
-        out.circle(
+        self.out.circle(
             center,
             to_mm(via.size / 2),
             Some(OverlayToken::Highlight.into()),
@@ -125,7 +221,7 @@ pub fn build_route_overlay(
             1.5,
             StrokePattern::Solid,
         );
-        out.circle(
+        self.out.circle(
             center,
             to_mm(via.drill / 2),
             Some(OverlayToken::Info.into()),
@@ -135,60 +231,47 @@ pub fn build_route_overlay(
         );
     }
 
-    // 4. Live cursor preview tracks.
-    let preview_pattern = StrokePattern::Dashed {
-        dash_px: 5.0,
-        gap_px: 3.0,
-    };
-    for tr in &state.preview_tracks {
-        emit_track(tr, mm_per_px, preview_pattern, OverlayToken::Highlight.into(), out);
-    }
-
-    // 5. Ignore-mode violation marks.
-    for v in &state.violations {
-        out.glyph_marker(
-            (to_mm(v.at.x), to_mm(v.at.y)),
+    fn violation(&mut self, at: Point, what: &str) {
+        self.out.glyph_marker(
+            (to_mm(at.x), to_mm(at.y)),
             GlyphKind::Diamond,
             OverlayToken::Warning.into(),
             ROUTE_GLYPH_SIZE_PX,
-            Some(v.what.clone()),
+            Some(what.to_string()),
         );
     }
 
-    // 6. Rejection blocker, furthest legal point, and one-line reason (UIG-059).
-    if let Some((blocker, furthest)) = &state.rejection {
-        if let Some(item_ref) = blocker.item
-            && let Some(bbox) = item_bbox(&snapshot.board, item_ref)
-            && !bbox.is_empty()
-        {
-            out.rect(
-                (to_mm(bbox.min.x), to_mm(bbox.min.y)),
-                (to_mm(bbox.max.x), to_mm(bbox.max.y)),
-                Some(OverlayToken::Error.into()),
-                None,
-                1.5,
-                StrokePattern::Solid,
-            );
-        }
+    fn blocker_bbox(&mut self, bbox: Rect) {
+        self.out.rect(
+            (to_mm(bbox.min.x), to_mm(bbox.min.y)),
+            (to_mm(bbox.max.x), to_mm(bbox.max.y)),
+            Some(OverlayToken::Error.into()),
+            None,
+            1.5,
+            StrokePattern::Solid,
+        );
+    }
 
-        out.glyph_marker(
-            (to_mm(furthest.x), to_mm(furthest.y)),
+    fn furthest_legal_point(&mut self, at: Point) {
+        self.out.glyph_marker(
+            (to_mm(at.x), to_mm(at.y)),
             GlyphKind::Cross,
             OverlayToken::Error.into(),
             ROUTE_GLYPH_SIZE_PX,
             None,
         );
+    }
 
-        let reason = format_blocker_reason(blocker);
-        out.glyph_marker(
-            (to_mm(blocker.at.x), to_mm(blocker.at.y)),
+    fn blocker_reason(&mut self, at: Point, reason: String) {
+        self.out.glyph_marker(
+            (to_mm(at.x), to_mm(at.y)),
             GlyphKind::Diamond,
             OverlayToken::Error.into(),
             ROUTE_GLYPH_SIZE_PX,
             None,
         );
-        out.text_label_anchored(
-            (to_mm(blocker.at.x), to_mm(blocker.at.y)),
+        self.out.text_label_anchored(
+            (to_mm(at.x), to_mm(at.y)),
             (10, -10),
             reason,
             OverlayToken::Error.into(),
@@ -196,6 +279,112 @@ pub fn build_route_overlay(
             1,
             LabelAnchor::BottomLeft,
         );
+    }
+}
+
+struct ToolOverlaySink<'a> {
+    out: &'a mut ToolOverlay,
+}
+
+impl RouteOverlaySink for ToolOverlaySink<'_> {
+    fn ratsnest_line(&mut self, from: Point, to: Point) {
+        self.out.push(ToolOverlayPrimitive::Line {
+            a: from,
+            b: to,
+            width_nm: 0,
+            color: RATSNEST_TOOL_COLOR,
+        });
+    }
+
+    fn clearance_envelope(&mut self, tr: &Track, clearance_nm: Nm) {
+        let env_nm = (tr.width / 2).saturating_add(clearance_nm);
+        if env_nm <= 0 {
+            return;
+        }
+        let (a, b) = tr.endpoints();
+        self.out.push(ToolOverlayPrimitive::Circle {
+            center: b,
+            radius: env_nm,
+            filled: false,
+            color: CLEARANCE_TOOL_COLOR,
+        });
+        if a != b {
+            self.out.push(ToolOverlayPrimitive::Line {
+                a,
+                b,
+                width_nm: tr.width.saturating_add(clearance_nm.saturating_mul(2)),
+                color: CLEARANCE_TOOL_COLOR,
+            });
+        }
+    }
+
+    fn track(&mut self, tr: &Track, is_preview: bool) {
+        let color = if is_preview {
+            PREVIEW_TOOL_COLOR
+        } else {
+            PENDING_TOOL_COLOR
+        };
+        match tr.geom {
+            TrackGeom::Segment { a, b } => {
+                self.out.push(ToolOverlayPrimitive::Line {
+                    a,
+                    b,
+                    width_nm: tr.width,
+                    color,
+                });
+            }
+            TrackGeom::Arc { start, mid, end } => {
+                self.out.push(ToolOverlayPrimitive::Arc {
+                    start,
+                    mid,
+                    end,
+                    width_nm: tr.width,
+                    color,
+                });
+            }
+        }
+    }
+
+    fn via(&mut self, via: &Via) {
+        self.out.push(ToolOverlayPrimitive::Circle {
+            center: via.pos,
+            radius: via.size / 2,
+            filled: false,
+            color: PENDING_TOOL_COLOR,
+        });
+    }
+
+    fn violation(&mut self, at: Point, what: &str) {
+        self.out.push(ToolOverlayPrimitive::Marker {
+            at,
+            label: Some(what.to_string()),
+            color: VIOLATION_TOOL_COLOR,
+        });
+    }
+
+    fn blocker_bbox(&mut self, bbox: Rect) {
+        self.out.push(ToolOverlayPrimitive::Rect {
+            a: bbox.min,
+            b: bbox.max,
+            filled: false,
+            color: ERROR_TOOL_COLOR,
+        });
+    }
+
+    fn furthest_legal_point(&mut self, at: Point) {
+        self.out.push(ToolOverlayPrimitive::Marker {
+            at,
+            label: None,
+            color: ERROR_TOOL_COLOR,
+        });
+    }
+
+    fn blocker_reason(&mut self, at: Point, reason: String) {
+        self.out.push(ToolOverlayPrimitive::Text {
+            at,
+            text: reason,
+            color: ERROR_TOOL_COLOR,
+        });
     }
 }
 

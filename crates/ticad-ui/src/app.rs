@@ -321,6 +321,8 @@ impl ShellState {
         editor.set_sheet_visible(view_handle.as_ref().is_some_and(ViewHandle::sheet));
         editor.set_grid_visible(view_handle.as_ref().is_none_or(ViewHandle::grid));
         editor.attach_wake(wake.clone());
+        editor.attach_jobs(handle.jobs());
+        editor.set_route_settings(handle.route_settings());
         status.journal_bytes = journal_size;
         status.rule_mode = editor.rule_mode();
         let last_units = units_handle
@@ -1097,6 +1099,8 @@ impl ShellState {
                 }
             }
         }
+        self.editor
+            .on_command_result(cmd, !reply.is_error, self.snapshot.as_deref());
     }
 
     /// Send a registry command to the commit thread without blocking the UI thread.
@@ -1331,6 +1335,11 @@ impl ShellState {
                     self.status.grid = None;
                 }
             }
+            changed = true;
+        }
+        let rs = self.handle.route_settings();
+        if rs != *self.editor.route_settings() {
+            self.editor.set_route_settings(rs);
             changed = true;
         }
         if crate::notifications::sync_stale_zones(self) {
