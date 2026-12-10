@@ -277,6 +277,50 @@ impl MoveTool {
         self.preview_cache.lock().unwrap().clone()
     }
 
+    /// Attach a footprint by UUID directly to the cursor for click-to-place positioning
+    /// (used by `place.pick` and `place.find`, REQ_BRD_086, REQ_BRD_087).
+    pub fn attach_footprint(
+        &mut self,
+        uuid: &str,
+        cursor: Option<Point>,
+        snapshot: &Snapshot,
+    ) -> Result<ToolStep, String> {
+        let fp = snapshot
+            .board
+            .footprints
+            .iter()
+            .find(|f| f.uuid == uuid)
+            .ok_or_else(|| format!("footprint '{uuid}' not found on board"))?;
+        let reference = fp.reference.clone();
+        let anchor = fp.pos;
+        let target = cursor.unwrap_or(anchor);
+        self.selection.lock().unwrap().replace([uuid.to_owned()]);
+        self.start_session(anchor, anchor, true, vec![uuid.to_owned()], snapshot);
+        if target != anchor {
+            let delta = target - anchor;
+            if let MovePhase::Moving(session) = &mut self.phase {
+                session.current_anchor = target;
+                for fp_prev in &mut session.moved_footprints {
+                    if let Some(orig) = session
+                        .working_board
+                        .footprints
+                        .iter()
+                        .find(|f| f.uuid == fp_prev.original_uuid)
+                    {
+                        fp_prev.footprint = shift_footprint(orig, delta);
+                        fp_prev.new_pos = fp_prev.footprint.pos;
+                        fp_prev.delta = delta;
+                    }
+                }
+            }
+            self.schedule_preview_job();
+            self.sync_preview_cache();
+        }
+        Ok(ToolStep::cont().with_hint(format!(
+            "Place {reference} · click to place · Esc cancel"
+        )))
+    }
+
     fn snap_point(&self, raw: Point, modifiers: Modifiers, snapshot: &Snapshot) -> Point {
         snap_point_with(&self.snapper, raw, modifiers, snapshot)
     }

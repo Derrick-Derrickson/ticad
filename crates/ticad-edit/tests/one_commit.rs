@@ -134,6 +134,17 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
     };
     match id {
         "place.move" => Params::new().text("reference", "U3").text("x", "140").text("y", "60"),
+        "place.find" => Params::new().text("reference", "U3").text("x", "140").text("y", "60"),
+        "place.pick" => {
+            let r = e.invoke(
+                "object.add",
+                Params::new()
+                    .text("kind", "footprint")
+                    .text("props", "Reference=UP1 Position=500mm 500mm"),
+            );
+            assert!(!r.is_error, "setup place.pick: {}", r.text);
+            Params::new().text("reference", "UP1").text("x", "140").text("y", "60")
+        }
         "check.enable" => Params::new().text("name", "copper_clearance").text("scope", "online").text("state", "off"),
         "check.severity" => Params::new().text("name", "track_width").text("severity", "warning"),
         "check.waive" => {
