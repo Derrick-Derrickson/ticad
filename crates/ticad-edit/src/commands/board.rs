@@ -68,7 +68,7 @@ pub fn register_board_prefs(schema: &mut PrefSchema) {
 pub fn register(reg: &mut Registry) -> Result<(), String> {
     let _ = reg.prefs().register_schema(register_board_prefs);
     let docs_open = reg.documents();
-    let mut s = spec("board.open", "Open board", "Open a KiCad .kicad_pcb board and return a summary (outline, layers, rules, unrouted count).");
+    let mut s = spec("board.open", "Open board", "Open a KiCad .kicad_pcb board and return a summary (outline, layers, rules, unrouted count). When a GUI is attached, queues opening or reloading the board in a document tab on the next UI poll and replies that the open was requested; call board.info once active for the summary.");
     s.keywords = ["open", "load", "file", "board", "pcb"].iter().map(|k| k.to_string()).collect();
     s.example = Some("board.open path=board.kicad_pcb".into());
     s.params = vec![ParamSpec::required("path", ParamType::Text).doc("Path to a .kicad_pcb file.")];

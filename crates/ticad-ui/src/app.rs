@@ -1018,6 +1018,7 @@ impl ShellState {
             match rx.try_recv() {
                 Ok(Ok(_)) => {
                     self.board_path = self.handle.path();
+                    self.refresh_unsaved();
                     if self.track_active_board
                         && let Some(p) = &self.board_path
                     {
@@ -1219,7 +1220,12 @@ impl ShellState {
             watch: self.watch_on_open,
             ..Default::default()
         };
-        let mut s = Self::new_with_wake(handle, live, self.wake.clone());
+        let mut s = Self::new_with_wake_and_resolver(
+            handle,
+            live,
+            self.wake.clone(),
+            self.theme_resolver.clone(),
+        );
         s.track_active_board = self.track_active_board;
         s.watch_on_open = self.watch_on_open;
         s.manage_documents = self.manage_documents;
@@ -1477,10 +1483,12 @@ impl Shell {
         self.documents.window_title()
     }
 
-    /// Open a board as a document (switching to it if already open, or adding a new document).
+    /// Open a board as a document (reloading in place if already open, or adding a new document).
     pub fn open_board(&mut self, path: PathBuf) {
         if let Some(idx) = self.documents.find_by_path(&path) {
             self.switch_document_index(idx);
+            self.state.pending_open = Some(self.state.handle.open_with_recovery_async(path, true));
+            self.sync_document_handles();
             return;
         }
         if self.documents.is_empty() {

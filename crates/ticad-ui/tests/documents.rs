@@ -528,3 +528,69 @@ fn confirm_close_save_keeps_board_open_on_readonly_error() {
     file_perms.set_readonly(false);
     let _ = std::fs::set_permissions(&board, file_perms);
 }
+
+#[test]
+fn second_board_open_same_path_reloads_in_place() {
+    let tmp = TempDir::new("reload_same");
+    let board = copy_corpus_dir("pic_programmer", "pic_programmer.kicad_pcb", &tmp.0);
+
+    let mut shell = HeadlessShell::new(Some(board.clone()), [1280, 800]).expect("start shell");
+    shell.render_initial();
+    assert_eq!(shell.shell.documents.len(), 1);
+
+    let u1_initial = shell
+        .shell
+        .state
+        .snapshot
+        .as_ref()
+        .unwrap()
+        .board
+        .footprints
+        .iter()
+        .find(|f| f.reference == "U1")
+        .unwrap()
+        .pos;
+
+    // Make an unsaved edit so U1 moves away from its on-disk position.
+    shell.shell.state.send_command(
+        "place.move",
+        Params::new()
+            .text("reference", "U1")
+            .text("x", "12.5")
+            .text("y", "30"),
+    );
+    pump_until(&mut shell, |s| s.shell.documents.active_is_unsaved());
+    assert!(shell.shell.documents.active_is_unsaved());
+
+    // Calling board.open on the already-open path must reload that document in place,
+    // discarding in-memory edits without opening a duplicate tab.
+    shell.shell.state.send_command(
+        "board.open",
+        Params::new().text("path", &board.to_string_lossy()),
+    );
+    pump_until(&mut shell, |s| {
+        !s.shell.documents.active_is_unsaved()
+            && s.shell
+                .state
+                .snapshot
+                .as_ref()
+                .and_then(|snap| snap.board.footprints.iter().find(|f| f.reference == "U1"))
+                .is_some_and(|u1| u1.pos == u1_initial)
+    });
+
+    assert_eq!(shell.shell.documents.len(), 1);
+    assert!(!shell.shell.documents.active_is_unsaved());
+    let u1_after = shell
+        .shell
+        .state
+        .snapshot
+        .as_ref()
+        .unwrap()
+        .board
+        .footprints
+        .iter()
+        .find(|f| f.reference == "U1")
+        .unwrap()
+        .pos;
+    assert_eq!(u1_after, u1_initial);
+}

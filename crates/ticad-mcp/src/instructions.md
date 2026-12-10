@@ -2,7 +2,7 @@ ticad is an AI-native PCB layout engine. Coordinates are millimetres; +x is righ
 (KiCad convention). Layers: "F.Cu" (top), "B.Cu" (bottom), "In1.Cu"..., or "L1".."Ln" in stack order.
 
 Workflow:
-1. board_open, then board_info / unrouted / net to understand the job.
+1. board_open, then board_info / unrouted / net to understand the job. (When a GUI is attached, board_open queues opening or reloading a document tab on the next UI poll and returns "board open requested"; call board_info once active for the summary.)
 2. view to look. Choose the region and the token budget: tiny budgets (16-64 tokens) for a quick local
    look, ~256-512 for a working area, 1500+ for a whole board. Every image has a grid labelled in
    absolute mm, and the text reply gives the exact transform, so you can read positions off it.
