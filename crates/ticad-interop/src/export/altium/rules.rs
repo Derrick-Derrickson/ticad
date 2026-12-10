@@ -418,6 +418,13 @@ impl RuleAlloc {
     }
 
     /// `changed`: the board's settings behind this kind changed since the Altium import.
+    /// Whether the board came from Altium with a board-wide rule of `kind` folded into its
+    /// settings. Such a rule goes back even at zero (a zero sliver or gap turns the check off),
+    /// or Altium would add its own default in its place.
+    fn imported_board_rule(&self, kind: &str) -> bool {
+        self.board_rule_names.contains_key(kind)
+    }
+
     fn start_board_default(&mut self, kind: &str, default_name: &str, changed: bool) -> Option<RecordBuilder> {
         // A board imported from Altium only gets the board-wide rules it came with: those
         // folded into board settings are written back under their own names, and no default
@@ -925,7 +932,7 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
         rec.finish(out);
         report.exported_objects += 1;
     }
-    if br.min_mask_web > 0
+    if (br.min_mask_web > 0 || alloc.imported_board_rule("MinimumSolderMaskSliver"))
         && let Some(mut rec) =
             alloc.start_board_default("MinimumSolderMaskSliver", "MinimumSolderMaskSliver", changed("MinimumSolderMaskSliver"))
     {
@@ -933,7 +940,7 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
         rec.finish(out);
         report.exported_objects += 1;
     }
-    if br.min_copper_edge_clearance > 0
+    if (br.min_copper_edge_clearance > 0 || alloc.imported_board_rule("BoardOutlineClearance"))
         && let Some(mut rec) =
             alloc.start_board_default("BoardOutlineClearance", "BoardOutlineClearance", changed("BoardOutlineClearance"))
     {
@@ -942,7 +949,7 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
         rec.finish(out);
         report.exported_objects += 1;
     }
-    if br.min_silk_clearance > 0
+    if (br.min_silk_clearance > 0 || alloc.imported_board_rule("SilkToSilkClearance"))
         && let Some(mut rec) =
             alloc.start_board_default("SilkToSilkClearance", "SilkToSilkClearance", changed("SilkToSilkClearance"))
     {
@@ -950,7 +957,7 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
         rec.finish(out);
         report.exported_objects += 1;
     }
-    if br.min_hole_to_hole > 0
+    if (br.min_hole_to_hole > 0 || alloc.imported_board_rule("HoleToHoleClearance"))
         && let Some(mut rec) =
             alloc.start_board_default("HoleToHoleClearance", "HoleToHoleClearance", changed("HoleToHoleClearance"))
     {

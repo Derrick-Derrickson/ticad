@@ -2602,6 +2602,49 @@ fn altium_export_no_duplicate_board_wide_rules() {
     assert_eq!(rules(&board, "Clearance"), ["Clearance"]);
 }
 
+/// Every rule of an Altium board comes back under its kind and name, and the board-wide
+/// minimums folded into ticad's settings keep their values even at zero (a zero sliver or gap
+/// turns the check off; without the rule Altium adds its own default, such as a 10 mil sliver).
+#[test]
+fn altium_rules_come_back_by_kind_and_name() {
+    use std::collections::BTreeSet;
+    use ticad_interop::import::altium::records::parse_ascii_coord_to_nm;
+    let minimums = [
+        ("MinimumSolderMaskSliver", "MINSOLDERMASKWIDTH"),
+        ("BoardOutlineClearance", "GAP"),
+        ("SilkToSilkClearance", "GAP"),
+        ("HoleToHoleClearance", "GAP"),
+    ];
+    let rules = |doc: &ticad_interop::import::altium::AltiumBoardDoc| -> BTreeSet<(String, String, Option<i64>)> {
+        doc.rules
+            .iter()
+            .map(|r| {
+                let kind = r.get("RULEKIND").unwrap_or("").to_owned();
+                let value = minimums
+                    .iter()
+                    .find(|(k, _)| *k == kind && r.get("SCOPE1EXPRESSION") == Some("All"))
+                    .and_then(|(_, key)| r.get(key))
+                    .map(|v| parse_ascii_coord_to_nm(v).unwrap());
+                (kind, r.get("NAME").unwrap_or("").to_owned(), value)
+            })
+            .collect()
+    };
+    let mut zero_sliver = false;
+    for board in ["issue13750", "issue24847", "openrex", "edp_adapter", "hifive1", "fastino"] {
+        let src = std::fs::read(altium_corpus_dir().join(format!("{board}/{board}.altium-ascii.PcbDoc"))).unwrap();
+        let file = TempFile::new(&format!("{board}_rules.PcbDoc"));
+        std::fs::write(file.path(), &src).unwrap();
+        let (b, _) = AltiumImporter.import(file.path(), &ImportOptions::default()).unwrap();
+        let (bytes, _) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+        let orig = rules(&read_pcbdoc_bytes(&src).unwrap());
+        let back = rules(&read_pcbdoc_bytes(&bytes).unwrap());
+        zero_sliver |= orig.iter().any(|r| r.0 == "MinimumSolderMaskSliver" && r.2 == Some(0));
+        let missing: Vec<_> = orig.difference(&back).collect();
+        assert!(missing.is_empty(), "{board}: rules not written back: {missing:?}");
+    }
+    assert!(zero_sliver, "a corpus board has a zero mask sliver rule");
+}
+
 /// The pour fragments of each Polygon, as (polygon index, hole count) in file order.
 fn pour_fragments(doc: &ticad_interop::import::altium::AltiumBoardDoc) -> Vec<(i32, usize)> {
     doc.regions

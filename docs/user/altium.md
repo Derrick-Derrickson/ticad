@@ -54,7 +54,7 @@ Most of an Altium board comes back as it was:
 - **Texts.** Designator and comment texts come back. A component's comment becomes the footprint value in ticad.
 - **Dimensions.** Linear and radial dimensions come back. A radial dimension still names its arc, and its leader ends where it did. Altium redraws their lines, arrows and text itself.
 - **Differential pairs.** Altium's differential pairs are imported as ticad differential pairs and come back. Pairs that ticad infers from net names are not written.
-- **Rules.** Design rules come back under their Altium names, including rules ticad cannot translate (written back verbatim). ticad adds no default rules to a board that came from Altium.
+- **Rules.** Design rules come back under their Altium names, including rules ticad cannot translate (written back verbatim). ticad adds no default rules to a board that came from Altium. A board-wide minimum set to zero, such as a 0 mil solder mask sliver, comes back at zero, so Altium does not add its own default in its place.
   - A Clearance rule's per-object clearances (for example track to track, or anything to a hole) come back with it while its gap is unchanged. ticad's own DRC checks only the rule's gap, so it can report gaps that Altium allows.
 
 Some things are lost or changed. The export report lists each of them:
