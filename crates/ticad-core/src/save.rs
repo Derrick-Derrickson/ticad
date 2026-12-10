@@ -579,7 +579,79 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
         let _ = ticad_model::netgroup::write(b, &mut root);
     }
     patch_setup_mask_paste(orig_board, b, &mut root);
+    if orig.child("layers").is_none() && root != *orig {
+        // Saved from a skeleton (a minimal file, or an imported board): KiCad needs the header
+        // sections the skeleton lacks, whatever the edits touched.
+        complete_header(b, &mut root);
+    }
+    order_new_header(orig, &mut root);
     root
+}
+
+/// KiCad's order of the header sections at the top of a board file, which precede every item.
+fn header_rank(head: &str) -> Option<u8> {
+    Some(match head {
+        "version" => 0,
+        "generator" => 1,
+        "generator_version" => 2,
+        "general" => 3,
+        "paper" => 4,
+        "title_block" => 5,
+        "layers" => 6,
+        "setup" => 7,
+        "property" => 8,
+        "net" => 9,
+        _ => return None,
+    })
+}
+
+/// Add the header sections a skeleton tree lacks: the layer table, `(general)` with the board
+/// thickness, and `(paper)`. KiCad rejects a board without its layer table.
+fn complete_header(b: &Board, root: &mut Sexpr) {
+    if root.child("layers").is_none() || root.child("layers").is_some_and(|ls| ls.args().is_empty()) {
+        let _ = ticad_model::layerdefs::write(b, root);
+    }
+    if root.child("paper").is_none() {
+        let _ = ticad_model::sheet::write(b, root);
+    }
+    if root.child("general").is_none()
+        && let Some(top) = root.as_list_mut()
+    {
+        // A stack without a dielectric is no board stack (a skeleton's): KiCad's default then.
+        let has_core = b.stack.layers.iter().any(|x| x.kind == ticad_model::stack::StackKind::Dielectric);
+        let t = if has_core { b.stack.total_thickness() } else { 1_600_000 };
+        top.push(l(vec![a("general"), l(vec![a("thickness"), a(fmt_mm(t))]), l(vec![a("legacy_teardrops"), a("no")])]));
+    }
+}
+
+/// Move the header sections the writers added (absent from `orig`, so appended after the items
+/// or wherever a writer put them) to their place in KiCad's order: KiCad reads the layer table
+/// before any item that names a layer and refuses a file that has it after them. Sections that
+/// were in `orig` stay where they were, so an unchanged board is written byte for byte.
+fn order_new_header(orig: &Sexpr, root: &mut Sexpr) {
+    let had: HashSet<&str> = orig.args().iter().filter_map(Sexpr::head).filter(|h| header_rank(h).is_some()).collect();
+    let Some(top) = root.as_list_mut() else { return };
+    let is_new = |n: &Sexpr| n.head().is_some_and(|h| header_rank(h).is_some() && !had.contains(h));
+    if !top.iter().skip(1).any(is_new) {
+        return;
+    }
+    let mut moved = Vec::new();
+    let mut i = 1;
+    while i < top.len() {
+        if is_new(&top[i]) {
+            moved.push(top.remove(i));
+        } else {
+            i += 1;
+        }
+    }
+    let rank = |n: &Sexpr| n.head().and_then(header_rank);
+    moved.sort_by_key(|n| rank(n));
+    for node in moved {
+        let r = rank(&node);
+        let lead_end = top.iter().skip(1).position(|n| rank(n).is_none()).map_or(top.len(), |p| p + 1);
+        let pos = (1..lead_end).rev().find(|&i| rank(&top[i]) <= r).map_or(1, |i| i + 1);
+        top.insert(pos, node);
+    }
 }
 
 fn patch_setup_mask_paste(orig: &Board, b: &Board, root: &mut Sexpr) {
