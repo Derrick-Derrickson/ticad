@@ -580,6 +580,7 @@ fn commands_query_make_no_commit() {
         ("window.tabs", Params::new()),
         ("window.tile", Params::new().text("orientation", "horizontal")),
         ("window.detach", Params::new()),
+        ("view.new", Params::new()),
         ("board.setup", Params::new()),
         ("edit.rotation_step", Params::new().text("angle", "45")),
         ("snap.angle", Params::new().text("mode", "45")),

@@ -21,6 +21,8 @@ pub struct DocumentSlot {
     pub id: DocumentId,
     pub path: Option<PathBuf>,
     pub unsaved: bool,
+    pub board_group_id: crate::multi_view::BoardGroupId,
+    pub view_ordinal: usize,
     pub(crate) state: Option<ShellState>,
 }
 
@@ -30,6 +32,11 @@ impl DocumentSlot {
         self.state
             .as_ref()
             .and_then(|st| st.snapshot.as_ref().map(|sn| sn.rev))
+    }
+
+    /// Read-only access to a parked (inactive) document slot's [`ShellState`], if parked.
+    pub fn parked_state(&self) -> Option<&ShellState> {
+        self.state.as_ref()
     }
 }
 
@@ -154,43 +161,74 @@ impl Documents {
         self.recent_boards.truncate(10);
     }
 
-    /// Allocate a new active slot for a board whose `ShellState` lives in `Shell::state`.
-    pub(crate) fn push_active_slot(&mut self, path: Option<PathBuf>, unsaved: bool) -> DocumentId {
+    /// Allocate a new active view slot belonging to `board_group_id`.
+    pub(crate) fn push_view_slot(
+        &mut self,
+        path: Option<PathBuf>,
+        unsaved: bool,
+        board_group_id: crate::multi_view::BoardGroupId,
+    ) -> DocumentId {
         let id = self.next_id;
         self.next_id += 1;
         if let Some(p) = &path {
             self.record_recent(p);
         }
+        let view_ordinal = self
+            .slots
+            .iter()
+            .filter(|s| s.board_group_id == board_group_id)
+            .map(|s| s.view_ordinal)
+            .max()
+            .unwrap_or(0)
+            + 1;
         self.slots.push(DocumentSlot {
             id,
             path,
             unsaved,
+            board_group_id,
+            view_ordinal,
             state: None,
         });
         self.active = Some(self.slots.len() - 1);
         id
     }
 
-    /// Park `old_active` into the currently active slot, then add a new active slot (whose
-    /// `ShellState` will live in `Shell::state`).
-    pub(crate) fn park_and_push_active(
+    /// Park `old_active` into the currently active slot, then add a new active view slot
+    /// belonging to `board_group_id`.
+    pub(crate) fn park_and_push_view_slot(
         &mut self,
         old_active: ShellState,
         path: Option<PathBuf>,
         unsaved: bool,
+        board_group_id: crate::multi_view::BoardGroupId,
     ) -> DocumentId {
         if let Some(idx) = self.active
             && let Some(slot) = self.slots.get_mut(idx)
         {
             slot.path = old_active.board_path.clone();
             slot.unsaved = old_active.is_unsaved();
+            slot.board_group_id = old_active.board_group_id;
             slot.state = Some(old_active);
         }
-        self.push_active_slot(path, unsaved)
+        self.push_view_slot(path, unsaved, board_group_id)
+    }
+
+    /// Number of open views sharing `board_group_id`.
+    pub fn count_board_views(&self, board_group_id: crate::multi_view::BoardGroupId) -> usize {
+        self.slots
+            .iter()
+            .filter(|s| s.board_group_id == board_group_id)
+            .count()
     }
 
     /// Keep the active slot's metadata synchronized with `Shell::state`.
-    pub(crate) fn sync_active(&mut self, path: Option<PathBuf>, unsaved: bool, has_board: bool) {
+    pub(crate) fn sync_active(
+        &mut self,
+        path: Option<PathBuf>,
+        unsaved: bool,
+        has_board: bool,
+        board_group_id: crate::multi_view::BoardGroupId,
+    ) {
         if let Some(idx) = self.active
             && idx < self.slots.len()
         {
@@ -207,7 +245,7 @@ impl Documents {
                 self.record_recent(&p);
             }
         } else if has_board {
-            self.push_active_slot(path, unsaved);
+            self.push_view_slot(path, unsaved, board_group_id);
         }
     }
 
@@ -335,37 +373,58 @@ impl Documents {
     }
 
     /// Display label for document at `index` per UIG-018:
-    /// file name only, except when two open boards share the same file name, in which case they
-    /// are disambiguated by their parent folder (`parent/filename`).
+    /// file name only, except when two distinct open boards share the same file name, in which
+    /// case they are disambiguated by their parent folder (`parent/filename`). Multiple views
+    /// of the same board append ` [<ordinal>]`.
     pub fn display_label(&self, index: usize) -> String {
         let Some(slot) = self.slots.get(index) else {
             return crate::tr!("doc-untitled", context: "Untitled document label");
         };
-        let Some(path) = &slot.path else {
-            return crate::tr!("doc-untitled", context: "Untitled document label");
-        };
-        let file_name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .map(ToOwned::to_owned)
-            .unwrap_or_else(|| path.display().to_string());
-
-        let mut counts: HashMap<&str, usize> = HashMap::new();
-        for s in &self.slots {
-            if let Some(name) = s.path.as_deref().and_then(|p| p.file_name()).and_then(|n| n.to_str()) {
-                *counts.entry(name).or_insert(0) += 1;
-            }
-        }
-        if counts.get(file_name.as_str()).copied().unwrap_or(0) > 1
-            && let Some(parent) = path
-                .parent()
-                .and_then(|p| p.file_name())
+        let multi_view = self.count_board_views(slot.board_group_id) > 1;
+        let base = if let Some(path) = &slot.path {
+            let file_name = path
+                .file_name()
                 .and_then(|n| n.to_str())
-                .filter(|s| !s.is_empty())
-        {
-            return format!("{parent}/{file_name}");
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| path.display().to_string());
+
+            let mut groups_by_name: HashMap<&str, Vec<crate::multi_view::BoardGroupId>> =
+                HashMap::new();
+            for s in &self.slots {
+                if let Some(name) = s
+                    .path
+                    .as_deref()
+                    .and_then(|p| p.file_name())
+                    .and_then(|n| n.to_str())
+                {
+                    let groups = groups_by_name.entry(name).or_default();
+                    if !groups.contains(&s.board_group_id) {
+                        groups.push(s.board_group_id);
+                    }
+                }
+            }
+            if groups_by_name
+                .get(file_name.as_str())
+                .is_some_and(|g| g.len() > 1)
+                && let Some(parent) = path
+                    .parent()
+                    .and_then(|p| p.file_name())
+                    .and_then(|n| n.to_str())
+                    .filter(|s| !s.is_empty())
+            {
+                format!("{parent}/{file_name}")
+            } else {
+                file_name
+            }
+        } else {
+            crate::tr!("doc-untitled", context: "Untitled document label")
+        };
+
+        if multi_view {
+            format!("{base} [{}]", slot.view_ordinal)
+        } else {
+            base
         }
-        file_name
     }
 
     /// All tab labels in tab order.

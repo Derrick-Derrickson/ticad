@@ -370,7 +370,8 @@ pub(crate) fn canvas_ui(
         let select_filter = state.editor.select_filter().get();
         let display_unit = state.editor.display_unit();
         let (hover_line, wait_card) = state.hover_tracker.with_lock(|tr| {
-            tr.update_pointer(
+            tr.update_pointer_for_canvas(
+                response.id,
                 snap,
                 &appearance,
                 &select_filter,

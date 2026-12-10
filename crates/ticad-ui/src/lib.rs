@@ -16,6 +16,7 @@ pub mod latency;
 mod live;
 pub use live::Live;
 pub mod menus;
+pub mod multi_view;
 pub mod notifications;
 pub mod osd;
 pub mod overlays;

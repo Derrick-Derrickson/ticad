@@ -117,7 +117,8 @@ pub struct ShellState {
     pub antialiasing: Antialiasing,
     pub(crate) appearance_mapper: crate::canvas::appearance_map::AppearanceMapper,
     pub(crate) appearance_handle: Option<ticad_edit::appearance::AppearanceHandle>,
-    last_appearance_rev: u64,
+    pub(crate) last_appearance_rev: u64,
+    pub(crate) board_group_id: crate::multi_view::BoardGroupId,
     pub journal_size: Option<u64>,
     last_autosave_check_ms: Option<u64>,
     pending_autosave: Option<Receiver<Result<bool, String>>>,
@@ -396,6 +397,7 @@ impl ShellState {
             appearance_mapper: crate::canvas::appearance_map::AppearanceMapper::new(),
             appearance_handle,
             last_appearance_rev: 0,
+            board_group_id: crate::multi_view::next_board_group_id(),
             journal_size,
             last_autosave_check_ms: None,
             pending_autosave: None,
@@ -588,7 +590,7 @@ impl ShellState {
             .unwrap_or_default()
     }
 
-    pub(crate) fn appearance_and_theme(
+    pub fn appearance_and_theme(
         &self,
     ) -> (
         ticad_edit::appearance::Appearance,
@@ -606,7 +608,11 @@ impl ShellState {
                 ticad_edit::canvas_theme::CanvasTheme::standard_dark(),
             );
         };
-        let appearance = reg.appearance().get();
+        let appearance = self
+            .appearance_handle
+            .as_ref()
+            .map(ticad_edit::appearance::AppearanceHandle::get)
+            .unwrap_or_else(|| reg.appearance().get());
         let theme = reg
             .theme_store()
             .resolve(appearance.theme_name())
@@ -616,12 +622,15 @@ impl ShellState {
 
     pub(crate) fn sync_appearance(&mut self) -> bool {
         let rev = self
-            .handle
-            .dispatcher()
-            .and_then(|d| {
-                d.as_any()
-                    .downcast_ref::<Registry>()
-                    .map(|r| r.appearance().revision())
+            .appearance_handle
+            .as_ref()
+            .map(ticad_edit::appearance::AppearanceHandle::revision)
+            .or_else(|| {
+                self.handle.dispatcher().and_then(|d| {
+                    d.as_any()
+                        .downcast_ref::<Registry>()
+                        .map(|r| r.appearance().revision())
+                })
             })
             .unwrap_or(0);
         if rev != self.last_appearance_rev {
@@ -1393,6 +1402,9 @@ impl ShellState {
         if self.sync_units_from_handle() {
             changed = true;
         }
+        if crate::multi_view::sync_shared_selection(self) {
+            changed = true;
+        }
         if self.pending_tool_back.swap(false, Ordering::AcqRel) {
             let _ = self.editor.step_back();
             changed = true;
@@ -1450,6 +1462,46 @@ impl ShellState {
         s.track_active_board = self.track_active_board;
         s.watch_on_open = self.watch_on_open;
         s.manage_documents = self.manage_documents;
+        s
+    }
+
+    /// Clone a new synchronised view of the same board, sharing `EngineHandle`, `Snapshot`,
+    /// `SelectionHandle`, and `HoverTrackerHandle`, with independent `View` and `Appearance`.
+    pub(crate) fn clone_synchronized_view(&self) -> Self {
+        let mut s = self.clone_shell_config_for_new_document(self.handle.clone());
+        s.board_group_id = self.board_group_id;
+        s.snapshot = self.snapshot.clone();
+        s.board_path = self.board_path.clone();
+        s.scene_cache = self.scene_cache.clone();
+        s.fitted = self.fitted;
+        s.hover_tracker = self.hover_tracker.clone();
+        let view_handle = self
+            .view_handle
+            .as_ref()
+            .map(ViewHandle::clone_independent);
+        let appearance_handle = self
+            .appearance_handle
+            .as_ref()
+            .map(ticad_edit::appearance::AppearanceHandle::clone_independent);
+        s.editor.view = self.editor.view.clone();
+        if let Some(vh) = &view_handle {
+            s.last_view_rev = vh.rev();
+        }
+        s.view_handle = view_handle;
+        if let Some(ah) = &appearance_handle {
+            s.last_appearance_rev = ah.revision();
+        }
+        s.appearance_handle = appearance_handle.clone();
+        s.overlays = crate::overlays::OverlayRegistry::with_shell_settings(
+            s.label_settings.clone(),
+            s.cursor_settings.clone(),
+            s.clearance_settings.clone(),
+            s.grid_settings.clone(),
+            s.hover_settings.clone(),
+            s.hover_tracker.clone(),
+            appearance_handle,
+        );
+        let _ = crate::multi_view::sync_shared_selection(&mut s);
         s
     }
 
@@ -1555,7 +1607,11 @@ impl Shell {
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.documents()));
         let mut documents = crate::documents::Documents::new();
         if state.board_path.is_some() || state.snapshot.is_some() || state.pending_open.is_some() {
-            documents.push_active_slot(state.board_path.clone(), state.is_unsaved());
+            documents.push_view_slot(
+                state.board_path.clone(),
+                state.is_unsaved(),
+                state.board_group_id,
+            );
         }
         if let Some(dh) = &documents_handle {
             dh.set_open_boards(documents.open_entries(), documents.active_index());
@@ -1747,16 +1803,20 @@ impl Shell {
         }
         if self.documents.is_empty() {
             self.state.pending_open = Some(self.state.handle.open_with_recovery_async(path.clone(), true));
-            self.documents.push_active_slot(Some(path), false);
+            self.documents
+                .push_view_slot(Some(path), false, self.state.board_group_id);
             self.sync_document_handles();
             return;
         }
         let engine = ticad_dsl::front_end_engine();
         let handle = EngineHandle::spawn(engine);
         let mut new_state = self.state.clone_shell_config_for_new_document(handle);
+        let new_group_id = new_state.board_group_id;
         new_state.pending_open = Some(new_state.handle.open_with_recovery_async(path.clone(), true));
+        crate::multi_view::detach_active_view_handles(&mut self.state);
         let old = std::mem::replace(&mut self.state, new_state);
-        self.documents.park_and_push_active(old, Some(path), false);
+        self.documents
+            .park_and_push_view_slot(old, Some(path), false, new_group_id);
         self.reattach_active_handles();
         self.sync_document_handles();
     }
@@ -1766,7 +1826,9 @@ impl Shell {
         if !self.documents.can_switch_to(idx) {
             return;
         }
+        crate::multi_view::detach_active_view_handles(&mut self.state);
         self.documents.swap_active_with(idx, &mut self.state);
+        crate::multi_view::attach_active_view_handles(&mut self.state);
         self.reattach_active_handles();
         self.sync_document_handles();
     }
@@ -1779,11 +1841,14 @@ impl Shell {
     }
 
     /// Request closing a document by ID. Prompts if unsaved unless `force` is true (UIG-004).
+    /// Closing one view when other views of the same board remain open skips the prompt.
     pub fn close_document_by_id(&mut self, id: crate::documents::DocumentId, force: bool) {
         let Some(idx) = self.documents.index_of_id(id) else {
             return;
         };
-        if !force && self.documents.request_close(idx).is_none() {
+        let group_id = self.documents.slots()[idx].board_group_id;
+        let is_last_view = self.documents.count_board_views(group_id) <= 1;
+        if !force && is_last_view && self.documents.request_close(idx).is_none() {
             return;
         }
         self.force_close_index(idx);
@@ -1791,6 +1856,7 @@ impl Shell {
 
     fn force_close_index(&mut self, idx: usize) {
         let (removed, next_state, was_active) = self.documents.remove_slot(idx);
+        let is_last_view = self.documents.count_board_views(removed.board_group_id) == 0;
         if was_active {
             let replacement = next_state.unwrap_or_else(|| {
                 let engine = ticad_dsl::front_end_engine();
@@ -1798,14 +1864,19 @@ impl Shell {
                 self.state.clone_shell_config_for_new_document(handle)
             });
             let old = std::mem::replace(&mut self.state, replacement);
-            if old.track_active_board
-                && let Some(p) = &old.board_path
-            {
-                crate::recovery::clear_open_board(old.recovery_state_dir.as_deref(), p);
+            crate::multi_view::attach_active_view_handles(&mut self.state);
+            if is_last_view {
+                if old.track_active_board
+                    && let Some(p) = &old.board_path
+                {
+                    crate::recovery::clear_open_board(old.recovery_state_dir.as_deref(), p);
+                }
+                let _ = old.handle.close_clean();
             }
-            let _ = old.handle.close_clean();
             self.reattach_active_handles();
-        } else if let Some(old) = removed.state {
+        } else if let Some(old) = removed.state
+            && is_last_view
+        {
             if old.track_active_board
                 && let Some(p) = &old.board_path
             {
@@ -1876,7 +1947,7 @@ impl Shell {
         self.documents.cancel_close();
     }
 
-    fn reattach_active_handles(&mut self) {
+    pub(crate) fn reattach_active_handles(&mut self) {
         if let Some(wh) = self
             .state
             .handle
@@ -1892,7 +1963,7 @@ impl Shell {
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.documents()));
     }
 
-    fn sync_document_handles(&self) {
+    pub(crate) fn sync_document_handles(&self) {
         let entries = self.documents.open_entries();
         let active = self.documents.active_index();
         if let Some(dh) = &self.documents_handle {
@@ -1931,6 +2002,7 @@ impl Shell {
             active_path,
             self.state.is_unsaved(),
             has_board,
+            self.state.board_group_id,
         );
 
         for slot in self.documents.slots_mut() {
@@ -2012,6 +2084,17 @@ impl Shell {
                                 crate::tr!("app-title", context: "Main window title")
                             );
                             self.view_arranger.detach(id, title, None);
+                            changed = true;
+                        }
+                    }
+                    ticad_edit::ViewArrangeRequest::NewView(target) => {
+                        let idx = match target {
+                            None => self.documents.active_index(),
+                            Some(q) => self.documents.find_by_query(&q),
+                        };
+                        if let Some(i) = idx
+                            && crate::multi_view::spawn_synchronized_view(self, i).is_some()
+                        {
                             changed = true;
                         }
                     }

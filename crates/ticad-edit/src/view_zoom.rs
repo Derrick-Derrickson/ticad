@@ -140,6 +140,21 @@ impl ViewHandle {
         Self::default()
     }
 
+    /// Create an independent [`ViewHandle`] initialized with a snapshot of this handle's state.
+    pub fn clone_independent(&self) -> Self {
+        let shared = self.0.lock().unwrap().clone();
+        Self(Arc::new(Mutex::new(shared)))
+    }
+
+    /// Copy all view state, history, and toggles from `other` into `self`.
+    pub fn copy_from(&self, other: &Self) {
+        if Arc::ptr_eq(&self.0, &other.0) {
+            return;
+        }
+        let shared = other.0.lock().unwrap().clone();
+        *self.0.lock().unwrap() = shared;
+    }
+
     /// Current [`ViewState`].
     pub fn state(&self) -> ViewState {
         self.0.lock().unwrap().state.clone()

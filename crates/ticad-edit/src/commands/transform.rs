@@ -159,6 +159,105 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
+    let sel_move_each = r.selection();
+    let units_move_each = r.units();
+    let mut s = CommandSpec::new("edit.move_each", "Move each selected item one after another");
+    s.description = "Move each selected object in turn to its corresponding target position in one command and one undo step.".into();
+    s.keywords = vec![
+        "move".into(),
+        "each".into(),
+        "individual".into(),
+        "sequential".into(),
+    ];
+    s.menu = Some("Edit/Move Individually".into());
+    s.mcp_name = Some("edit_move_each".into());
+    s.example = Some("edit.move_each \"+5,+0 +0,+5\" relative=true items=\"U1 U3\"".into());
+    s.context = Some(ctx.clone());
+    s.acts_on_selection = true;
+    s.params = vec![
+        ParamSpec::required("targets", ParamType::PointList)
+            .doc("Target coordinates [[x, y], ...] or 'x,y x,y ...' in mm, one per item in order."),
+        ParamSpec::optional("relative", ParamType::Bool, Value::Bool(false))
+            .doc("Treat unprefixed coordinates as relative offsets (default false)."),
+        ParamSpec::optional("mode", ParamType::Text, Value::Text("free".into()))
+            .doc("Placement mode: 'free' (default), 'push', or 'avoid'."),
+        ParamSpec::optional("items", ParamType::Text, Value::Text(String::new()))
+            .rest()
+            .doc("Optional space-separated object UUIDs or footprint references (defaults to the current selection)."),
+    ];
+    r.register(
+        s,
+        Box::new(move |e, p| {
+            let res = (|| {
+                let uuids = resolve_uuids(e, &sel_move_each, p.str("items").unwrap_or(""))?;
+                let targets_raw = p.str("targets").unwrap_or("");
+                let force_relative = p.bool("relative").unwrap_or(false);
+                let default_unit = units_move_each.get().unit;
+                let targets: Vec<MoveTarget> = targets_raw
+                    .split_whitespace()
+                    .map(|tok| parse_move_target_with_unit(tok, force_relative, default_unit))
+                    .collect::<Result<Vec<_>, _>>()?;
+                if targets.len() != uuids.len() {
+                    return Err(EngineError(format!(
+                        "expected {} target(s) for {} item(s), got {}",
+                        uuids.len(),
+                        uuids.len(),
+                        targets.len()
+                    )));
+                }
+                let mode = parse_place_mode(p.str("mode").unwrap_or("free"))?;
+                let snap = e.snapshot()?;
+                let mut all_ops = Vec::new();
+                let mut partly_outside = Vec::new();
+                if mode == PlaceMode::Free {
+                    for (uuid, target) in uuids.iter().zip(targets.iter()) {
+                        let (ops, po) =
+                            move_items_with_report(&snap, std::slice::from_ref(uuid), *target)?;
+                        all_ops.extend(ops);
+                        partly_outside.extend(po);
+                    }
+                } else {
+                    let mut working_board = (*snap.board).clone();
+                    for (uuid, target) in uuids.iter().zip(targets.iter()) {
+                        let working_snap =
+                            ticad_core::Snapshot::new(snap.rev, std::sync::Arc::new(working_board.clone()));
+                        let Some(fp_idx) = working_snap.board.footprints.by_uuid(uuid) else {
+                            return Err(EngineError(
+                                "push and avoid modes apply to footprints".into(),
+                            ));
+                        };
+                        let target_pos = match *target {
+                            MoveTarget::Absolute(pt) => pt,
+                            MoveTarget::Relative(d) => working_snap.board.footprints[fp_idx].pos + d,
+                        };
+                        let ops = resolve_move(&working_snap, uuid, target_pos, mode)?;
+                        for op in &ops {
+                            if let ticad_core::Op::Replace(ticad_model::item::Item::Footprint(fp)) =
+                                op
+                                && let Some(idx) = working_board.footprints.by_uuid(&fp.uuid)
+                            {
+                                working_board.footprints.replace(idx, fp.clone());
+                            }
+                        }
+                        all_ops.extend(ops);
+                    }
+                }
+                let n = all_ops.len();
+                e.apply(all_ops)?;
+                let mut msg = format!("moved {n} object(s)");
+                if !partly_outside.is_empty() {
+                    msg.push_str(&format!(
+                        "; {} item(s) partly outside stayed: {}",
+                        partly_outside.len(),
+                        partly_outside.join(", ")
+                    ));
+                }
+                Ok(msg)
+            })();
+            reply(res)
+        }),
+    )?;
+
     let sel_rot = r.selection();
     let prefs_rot = r.prefs();
     let mut s = CommandSpec::new("edit.rotate", "Rotate selection");
