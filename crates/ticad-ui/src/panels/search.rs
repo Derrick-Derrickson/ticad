@@ -1,0 +1,1090 @@
+//! Dockable Search panel: seven object-kind tabs (`Footprints`, `Nets`, `Text`, `Zones`,
+//! `Groups`, `Drills`, `Ratsnest`), each a virtualised, sortable, live-filtered [`ItemTable`]
+//! computed off the UI thread from the current board snapshot (T2.113, REQ_UI_162, REQ_UI_163,
+//! ARCH_UI_010, UIG-020, UIG-101, UIG-103).
+
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::JoinHandle;
+
+use egui::RichText;
+use ticad_core::Snapshot;
+use ticad_edit::registry::Registry;
+use ticad_model::numeric::LengthUnit;
+use ticad_model::{GraphicGeom, NetId, PadKind};
+
+use crate::app::{Shell, ShellState};
+use crate::panels::{DefaultPlacement, DockEdge, Panel};
+use crate::tokens::Tokens;
+use crate::tr;
+use crate::widgets::{
+    CellValue, ColumnKind, ItemTable, ItemTableState, TableColumn, TableModel, TableRow,
+};
+
+/// Stable panel identifier used in saved layouts and `panel.show search` (UIG-021).
+pub const PANEL_ID: &str = "search";
+
+/// The seven object-kind tabs required by REQ_UI_162.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SearchTab {
+    Footprints = 0,
+    Nets = 1,
+    Text = 2,
+    Zones = 3,
+    Groups = 4,
+    Drills = 5,
+    Ratsnest = 6,
+}
+
+impl SearchTab {
+    /// All seven tabs in display order.
+    pub const ALL: [SearchTab; 7] = [
+        SearchTab::Footprints,
+        SearchTab::Nets,
+        SearchTab::Text,
+        SearchTab::Zones,
+        SearchTab::Groups,
+        SearchTab::Drills,
+        SearchTab::Ratsnest,
+    ];
+
+    fn label(self) -> String {
+        match self {
+            Self::Footprints => tr!("search-tab-footprints", context: "Search panel tab: footprints"),
+            Self::Nets => tr!("search-tab-nets", context: "Search panel tab: nets"),
+            Self::Text => tr!("search-tab-text", context: "Search panel tab: text"),
+            Self::Zones => tr!("search-tab-zones", context: "Search panel tab: zones"),
+            Self::Groups => tr!("search-tab-groups", context: "Search panel tab: groups"),
+            Self::Drills => tr!("search-tab-drills", context: "Search panel tab: drills"),
+            Self::Ratsnest => tr!("search-tab-ratsnest", context: "Search panel tab: ratsnest"),
+        }
+    }
+
+    fn table_id_suffix(self) -> &'static str {
+        match self {
+            Self::Footprints => "search_table_footprints",
+            Self::Nets => "search_table_nets",
+            Self::Text => "search_table_text",
+            Self::Zones => "search_table_zones",
+            Self::Groups => "search_table_groups",
+            Self::Drills => "search_table_drills",
+            Self::Ratsnest => "search_table_ratsnest",
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct SearchKey {
+    snapshot_rev: u64,
+    board_ptr: usize,
+    connectivity_ptr: usize,
+    tab: SearchTab,
+    unit: LengthUnit,
+}
+
+#[derive(Clone, Debug)]
+struct ComputedSearch {
+    tab: SearchTab,
+    model: TableModel,
+    row_uuids: Vec<Option<String>>,
+}
+
+struct ComputeRequest {
+    request_gen: u64,
+    snapshot: Arc<Snapshot>,
+    tab: SearchTab,
+    unit: LengthUnit,
+    version: u64,
+    ctx: egui::Context,
+}
+
+struct ComputeResult {
+    request_gen: u64,
+    computed: ComputedSearch,
+}
+
+#[derive(Default)]
+struct WorkerQueue {
+    pending: Option<ComputeRequest>,
+    shutdown: bool,
+}
+
+struct SearchWorker {
+    queue: Arc<(Mutex<WorkerQueue>, Condvar)>,
+    active_gen: Arc<AtomicU64>,
+    rx: Receiver<ComputeResult>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl SearchWorker {
+    fn new() -> Self {
+        let queue = Arc::new((Mutex::new(WorkerQueue::default()), Condvar::new()));
+        let active_gen = Arc::new(AtomicU64::new(0));
+        let (tx, rx) = mpsc::channel();
+
+        let q = Arc::clone(&queue);
+        let gen_ref = Arc::clone(&active_gen);
+        let thread = std::thread::spawn(move || {
+            let (lock, cvar) = &*q;
+            loop {
+                let req = {
+                    let mut guard = lock.lock().unwrap();
+                    while guard.pending.is_none() && !guard.shutdown {
+                        guard = cvar.wait(guard).unwrap();
+                    }
+                    if guard.shutdown {
+                        return;
+                    }
+                    guard.pending.take()
+                };
+                let Some(req) = req else {
+                    continue;
+                };
+                if gen_ref.load(Ordering::Relaxed) != req.request_gen {
+                    continue;
+                }
+                let computed =
+                    build_search_table(&req.snapshot, req.tab, req.unit, req.version);
+                if gen_ref.load(Ordering::Relaxed) != req.request_gen {
+                    continue;
+                }
+                let _ = tx.send(ComputeResult {
+                    request_gen: req.request_gen,
+                    computed,
+                });
+                req.ctx.request_repaint();
+            }
+        });
+
+        Self {
+            queue,
+            active_gen,
+            rx,
+            thread: Some(thread),
+        }
+    }
+
+    fn submit(
+        &self,
+        snapshot: Arc<Snapshot>,
+        tab: SearchTab,
+        unit: LengthUnit,
+        version: u64,
+        ctx: egui::Context,
+    ) -> u64 {
+        let request_gen = self.active_gen.fetch_add(1, Ordering::Relaxed) + 1;
+        let (lock, cvar) = &*self.queue;
+        let mut guard = lock.lock().unwrap();
+        guard.pending = Some(ComputeRequest {
+            request_gen,
+            snapshot,
+            tab,
+            unit,
+            version,
+            ctx,
+        });
+        cvar.notify_one();
+        request_gen
+    }
+
+    fn poll(&self, expected_gen: u64) -> Option<ComputedSearch> {
+        let mut latest = None;
+        loop {
+            match self.rx.try_recv() {
+                Ok(res) if res.request_gen == expected_gen => {
+                    latest = Some(res.computed);
+                }
+                Ok(_) => {}
+                Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => break,
+            }
+        }
+        latest
+    }
+}
+
+impl Drop for SearchWorker {
+    fn drop(&mut self) {
+        let (lock, cvar) = &*self.queue;
+        if let Ok(mut guard) = lock.lock() {
+            guard.shutdown = true;
+            guard.pending = None;
+            cvar.notify_all();
+        }
+        if let Some(handle) = self.thread.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn format_number_clean(v: f64) -> String {
+    if !v.is_finite() {
+        return "-".to_owned();
+    }
+    let rounded = (v * 10_000.0).round() / 10_000.0;
+    let s = format!("{rounded:.4}");
+    let trimmed = s.trim_end_matches('0').trim_end_matches('.');
+    if trimmed == "-0" || trimmed.is_empty() {
+        "0".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn length_cell(nm: i64, unit: LengthUnit) -> CellValue {
+    let v = nm as f64 / unit.nm() as f64;
+    CellValue::Number {
+        value: v,
+        display: format_number_clean(v),
+    }
+}
+
+fn int_cell(n: usize) -> CellValue {
+    CellValue::Number {
+        value: n as f64,
+        display: n.to_string(),
+    }
+}
+
+fn float_cell(v: f64) -> CellValue {
+    CellValue::Number {
+        value: v,
+        display: format_number_clean(v),
+    }
+}
+
+fn col_text(id: &str, title: String, default_width: f32) -> TableColumn {
+    TableColumn {
+        id: id.to_owned(),
+        title,
+        unit: None,
+        kind: ColumnKind::Text,
+        editable: false,
+        default_width,
+    }
+}
+
+fn col_number(id: &str, title: String, unit: Option<String>, default_width: f32) -> TableColumn {
+    TableColumn {
+        id: id.to_owned(),
+        title,
+        unit,
+        kind: ColumnKind::Number,
+        editable: false,
+        default_width,
+    }
+}
+
+fn col_check(id: &str, title: String, default_width: f32) -> TableColumn {
+    TableColumn {
+        id: id.to_owned(),
+        title,
+        unit: None,
+        kind: ColumnKind::Check,
+        editable: false,
+        default_width,
+    }
+}
+
+fn build_search_table(
+    snapshot: &Snapshot,
+    tab: SearchTab,
+    unit: LengthUnit,
+    version: u64,
+) -> ComputedSearch {
+    match tab {
+        SearchTab::Footprints => build_footprints(snapshot, unit, version),
+        SearchTab::Nets => build_nets(snapshot, version),
+        SearchTab::Text => build_text(snapshot, unit, version),
+        SearchTab::Zones => build_zones(snapshot, version),
+        SearchTab::Groups => build_groups(snapshot, version),
+        SearchTab::Drills => build_drills(snapshot, unit, version),
+        SearchTab::Ratsnest => build_ratsnest(snapshot, unit, version),
+    }
+}
+
+fn build_footprints(snapshot: &Snapshot, unit: LengthUnit, version: u64) -> ComputedSearch {
+    let board = &snapshot.board;
+    let u = Some(unit.suffix().to_owned());
+    let columns = vec![
+        col_text("reference", tr!("search-col-reference", context: "Search column: reference"), 90.0),
+        col_text("value", tr!("search-col-value", context: "Search column: value"), 120.0),
+        col_text("footprint", tr!("search-col-footprint", context: "Search column: footprint library id"), 180.0),
+        col_text("layer", tr!("search-col-layer", context: "Search column: layer"), 75.0),
+        col_number("x", tr!("search-col-x", context: "Search column: X coordinate"), u.clone(), 85.0),
+        col_number("y", tr!("search-col-y", context: "Search column: Y coordinate"), u, 85.0),
+        col_number("rotation", tr!("search-col-rotation", context: "Search column: rotation angle"), Some("°".to_owned()), 75.0),
+        col_number("pads", tr!("search-col-pads", context: "Search column: pad count"), None, 60.0),
+    ];
+
+    let mut rows = Vec::with_capacity(board.footprints.len());
+    let mut row_uuids = Vec::with_capacity(board.footprints.len());
+    for (idx, fp) in board.footprints.iter().enumerate() {
+        rows.push(TableRow {
+            id: idx as u64 + 1,
+            cells: vec![
+                CellValue::Text(fp.reference.clone()),
+                CellValue::Text(fp.value.clone()),
+                CellValue::Text(fp.lib_id.clone()),
+                CellValue::Text(board.layer_name(fp.layer)),
+                length_cell(fp.pos.x, unit),
+                length_cell(fp.pos.y, unit),
+                float_cell(fp.angle),
+                int_cell(fp.pads.len()),
+            ],
+            editable_cells: None,
+        });
+        row_uuids.push(Some(fp.uuid.clone()));
+    }
+
+    ComputedSearch {
+        tab: SearchTab::Footprints,
+        model: TableModel {
+            version,
+            columns,
+            rows,
+            empty_message: tr!("search-empty-footprints", context: "Placeholder when no footprints exist"),
+        },
+        row_uuids,
+    }
+}
+
+fn build_nets(snapshot: &Snapshot, version: u64) -> ComputedSearch {
+    let board = &snapshot.board;
+    let columns = vec![
+        col_text("name", tr!("search-col-name", context: "Search column: name"), 160.0),
+        col_text("netclass", tr!("search-col-netclass", context: "Search column: net class"), 110.0),
+        col_number("pads", tr!("search-col-pads", context: "Search column: pad count"), None, 65.0),
+        col_number("vias", tr!("search-col-vias", context: "Search column: via count"), None, 65.0),
+        col_number("tracks", tr!("search-col-tracks", context: "Search column: track count"), None, 70.0),
+        col_number("unrouted", tr!("search-col-unrouted", context: "Search column: unrouted count"), None, 75.0),
+    ];
+
+    let mut pad_counts: HashMap<u32, usize> = HashMap::new();
+    for fp in &board.footprints {
+        for pad in &fp.pads {
+            if pad.net.0 != 0 {
+                *pad_counts.entry(pad.net.0).or_default() += 1;
+            }
+        }
+    }
+    let mut via_counts: HashMap<u32, usize> = HashMap::new();
+    for via in &board.vias {
+        if via.net.0 != 0 {
+            *via_counts.entry(via.net.0).or_default() += 1;
+        }
+    }
+    let mut track_counts: HashMap<u32, usize> = HashMap::new();
+    for track in &board.tracks {
+        if track.net.0 != 0 {
+            *track_counts.entry(track.net.0).or_default() += 1;
+        }
+    }
+    let mut unrouted_counts: HashMap<u32, usize> = HashMap::new();
+    if let Some(conn) = snapshot.resolved_connectivity() {
+        for edge in &conn.ratsnest {
+            *unrouted_counts.entry(edge.net.0).or_default() += 1;
+        }
+    }
+
+    let mut rows = Vec::new();
+    let mut row_uuids = Vec::new();
+    for (idx, net_name) in board.nets.iter().enumerate().skip(1) {
+        if net_name.is_empty() {
+            continue;
+        }
+        let net_id = NetId(idx as u32);
+        let class_name = board
+            .netclass_for(net_id)
+            .map_or_else(String::new, |c| c.name.clone());
+        rows.push(TableRow {
+            id: idx as u64,
+            cells: vec![
+                CellValue::Text(net_name.clone()),
+                CellValue::Text(class_name),
+                int_cell(pad_counts.get(&net_id.0).copied().unwrap_or(0)),
+                int_cell(via_counts.get(&net_id.0).copied().unwrap_or(0)),
+                int_cell(track_counts.get(&net_id.0).copied().unwrap_or(0)),
+                int_cell(unrouted_counts.get(&net_id.0).copied().unwrap_or(0)),
+            ],
+            editable_cells: None,
+        });
+        row_uuids.push(None);
+    }
+
+    ComputedSearch {
+        tab: SearchTab::Nets,
+        model: TableModel {
+            version,
+            columns,
+            rows,
+            empty_message: tr!("search-empty-nets", context: "Placeholder when no nets exist"),
+        },
+        row_uuids,
+    }
+}
+
+fn build_text(snapshot: &Snapshot, unit: LengthUnit, version: u64) -> ComputedSearch {
+    let board = &snapshot.board;
+    let u = Some(unit.suffix().to_owned());
+    let columns = vec![
+        col_text("text", tr!("search-col-text", context: "Search column: text content"), 200.0),
+        col_text("owner", tr!("search-col-owner", context: "Search column: text owner"), 100.0),
+        col_text("layer", tr!("search-col-layer", context: "Search column: layer"), 80.0),
+        col_number("x", tr!("search-col-x", context: "Search column: X coordinate"), u.clone(), 85.0),
+        col_number("y", tr!("search-col-y", context: "Search column: Y coordinate"), u.clone(), 85.0),
+        col_number("height", tr!("search-col-height", context: "Search column: text height"), u, 80.0),
+    ];
+
+    let board_owner = tr!("search-text-owner-board", context: "Owner label for board-level text");
+    let mut rows = Vec::new();
+    let mut row_uuids = Vec::new();
+    let mut next_id = 1u64;
+
+    for t in &board.texts {
+        rows.push(TableRow {
+            id: next_id,
+            cells: vec![
+                CellValue::Text(t.text.clone()),
+                CellValue::Text(board_owner.clone()),
+                CellValue::Text(board.layer_name(t.layer)),
+                length_cell(t.at.x, unit),
+                length_cell(t.at.y, unit),
+                length_cell(t.size.0, unit),
+            ],
+            editable_cells: None,
+        });
+        row_uuids.push((!t.uuid.is_empty()).then(|| t.uuid.clone()));
+        next_id += 1;
+    }
+
+    for fp in &board.footprints {
+        for g in &fp.graphics {
+            if let GraphicGeom::Text { item, .. } = &g.geom {
+                rows.push(TableRow {
+                    id: next_id,
+                    cells: vec![
+                        CellValue::Text(item.text.clone()),
+                        CellValue::Text(fp.reference.clone()),
+                        CellValue::Text(board.layer_name(item.layer)),
+                        length_cell(item.at.x, unit),
+                        length_cell(item.at.y, unit),
+                        length_cell(item.size.0, unit),
+                    ],
+                    editable_cells: None,
+                });
+                let uuid = if !item.uuid.is_empty() {
+                    Some(item.uuid.clone())
+                } else {
+                    Some(fp.uuid.clone())
+                };
+                row_uuids.push(uuid);
+                next_id += 1;
+            }
+        }
+    }
+
+    ComputedSearch {
+        tab: SearchTab::Text,
+        model: TableModel {
+            version,
+            columns,
+            rows,
+            empty_message: tr!("search-empty-text", context: "Placeholder when no text items exist"),
+        },
+        row_uuids,
+    }
+}
+
+fn build_zones(snapshot: &Snapshot, version: u64) -> ComputedSearch {
+    let board = &snapshot.board;
+    let columns = vec![
+        col_text("name", tr!("search-col-name", context: "Search column: name"), 140.0),
+        col_text("net", tr!("search-col-net", context: "Search column: net"), 120.0),
+        col_text("layers", tr!("search-col-layers", context: "Search column: layers"), 110.0),
+        col_number("priority", tr!("search-col-priority", context: "Search column: zone priority"), None, 70.0),
+        col_check("keepout", tr!("search-col-keepout", context: "Search column: keepout flag"), 70.0),
+        col_check("filled", tr!("search-col-filled", context: "Search column: filled flag"), 65.0),
+    ];
+
+    let mut rows = Vec::with_capacity(board.zones.len());
+    let mut row_uuids = Vec::with_capacity(board.zones.len());
+    for (idx, zone) in board.zones.iter().enumerate() {
+        let layers_str = zone
+            .layers
+            .iter()
+            .map(|l| board.layer_name(l))
+            .collect::<Vec<_>>()
+            .join(", ");
+        rows.push(TableRow {
+            id: idx as u64 + 1,
+            cells: vec![
+                CellValue::Text(zone.name.clone()),
+                CellValue::Text(board.net_name(zone.net).to_owned()),
+                CellValue::Text(layers_str),
+                int_cell(zone.priority as usize),
+                CellValue::Bool(zone.keepout.is_some()),
+                CellValue::Bool(zone.filled),
+            ],
+            editable_cells: None,
+        });
+        row_uuids.push(Some(zone.uuid.clone()));
+    }
+
+    ComputedSearch {
+        tab: SearchTab::Zones,
+        model: TableModel {
+            version,
+            columns,
+            rows,
+            empty_message: tr!("search-empty-zones", context: "Placeholder when no zones exist"),
+        },
+        row_uuids,
+    }
+}
+
+fn build_groups(snapshot: &Snapshot, version: u64) -> ComputedSearch {
+    let board = &snapshot.board;
+    let columns = vec![
+        col_text("name", tr!("search-col-name", context: "Search column: name"), 180.0),
+        col_number("members", tr!("search-col-members", context: "Search column: group member count"), None, 80.0),
+        col_text("uuid", tr!("search-col-uuid", context: "Search column: UUID"), 220.0),
+    ];
+
+    let mut rows = Vec::with_capacity(board.groups.len());
+    let mut row_uuids = Vec::with_capacity(board.groups.len());
+    for (idx, group) in board.groups.iter().enumerate() {
+        rows.push(TableRow {
+            id: idx as u64 + 1,
+            cells: vec![
+                CellValue::Text(group.name.clone()),
+                int_cell(group.members.len()),
+                CellValue::Text(group.uuid.clone()),
+            ],
+            editable_cells: None,
+        });
+        row_uuids.push(Some(group.uuid.clone()));
+    }
+
+    ComputedSearch {
+        tab: SearchTab::Groups,
+        model: TableModel {
+            version,
+            columns,
+            rows,
+            empty_message: tr!("search-empty-groups", context: "Placeholder when no groups exist"),
+        },
+        row_uuids,
+    }
+}
+
+fn build_drills(snapshot: &Snapshot, unit: LengthUnit, version: u64) -> ComputedSearch {
+    let board = &snapshot.board;
+    let u = Some(unit.suffix().to_owned());
+    let columns = vec![
+        col_text("source", tr!("search-col-source", context: "Search column: drill source"), 110.0),
+        col_text("kind", tr!("search-col-kind", context: "Search column: drill kind"), 110.0),
+        col_number("diameter", tr!("search-col-diameter", context: "Search column: drill diameter"), u.clone(), 90.0),
+        col_check("plated", tr!("search-col-plated", context: "Search column: plated flag"), 65.0),
+        col_text("net", tr!("search-col-net", context: "Search column: net"), 110.0),
+        col_number("x", tr!("search-col-x", context: "Search column: X coordinate"), u.clone(), 85.0),
+        col_number("y", tr!("search-col-y", context: "Search column: Y coordinate"), u, 85.0),
+    ];
+
+    let via_label = tr!("search-drill-via", context: "Drill kind/source label for a via");
+    let mut rows = Vec::new();
+    let mut row_uuids = Vec::new();
+    let mut next_id = 1u64;
+
+    for via in &board.vias {
+        rows.push(TableRow {
+            id: next_id,
+            cells: vec![
+                CellValue::Text(via_label.clone()),
+                CellValue::Text(via_label.clone()),
+                length_cell(via.drill, unit),
+                CellValue::Bool(true),
+                CellValue::Text(board.net_name(via.net).to_owned()),
+                length_cell(via.pos.x, unit),
+                length_cell(via.pos.y, unit),
+            ],
+            editable_cells: None,
+        });
+        row_uuids.push(Some(via.uuid.clone()));
+        next_id += 1;
+    }
+
+    for fp in &board.footprints {
+        for pad in &fp.pads {
+            let Some(drill) = &pad.drill else {
+                continue;
+            };
+            let source = if fp.reference.is_empty() {
+                pad.number.clone()
+            } else if pad.number.is_empty() {
+                fp.reference.clone()
+            } else {
+                format!("{}.{}", fp.reference, pad.number)
+            };
+            rows.push(TableRow {
+                id: next_id,
+                cells: vec![
+                    CellValue::Text(source),
+                    CellValue::Text(pad.kind.label().to_owned()),
+                    length_cell(drill.size.0, unit),
+                    CellValue::Bool(pad.kind != PadKind::NpThruHole),
+                    CellValue::Text(board.net_name(pad.net).to_owned()),
+                    length_cell(pad.pos.x, unit),
+                    length_cell(pad.pos.y, unit),
+                ],
+                editable_cells: None,
+            });
+            row_uuids.push(Some(pad.uuid.clone()));
+            next_id += 1;
+        }
+    }
+
+    ComputedSearch {
+        tab: SearchTab::Drills,
+        model: TableModel {
+            version,
+            columns,
+            rows,
+            empty_message: tr!("search-empty-drills", context: "Placeholder when no drills exist"),
+        },
+        row_uuids,
+    }
+}
+
+fn build_ratsnest(snapshot: &Snapshot, unit: LengthUnit, version: u64) -> ComputedSearch {
+    let board = &snapshot.board;
+    let u = Some(unit.suffix().to_owned());
+    let unit_nm = unit.nm() as f64;
+    let columns = vec![
+        col_text("net", tr!("search-col-net", context: "Search column: net"), 130.0),
+        col_number("length", tr!("search-col-length", context: "Search column: ratsnest edge length"), u.clone(), 90.0),
+        col_number("from_x", tr!("search-col-from-x", context: "Search column: start X"), u.clone(), 85.0),
+        col_number("from_y", tr!("search-col-from-y", context: "Search column: start Y"), u.clone(), 85.0),
+        col_number("to_x", tr!("search-col-to-x", context: "Search column: end X"), u.clone(), 85.0),
+        col_number("to_y", tr!("search-col-to-y", context: "Search column: end Y"), u, 85.0),
+    ];
+
+    let mut rows = Vec::new();
+    let mut row_uuids = Vec::new();
+    if let Some(conn) = snapshot.resolved_connectivity() {
+        rows.reserve(conn.ratsnest.len());
+        row_uuids.reserve(conn.ratsnest.len());
+        for (idx, edge) in conn.ratsnest.iter().enumerate() {
+            rows.push(TableRow {
+                id: idx as u64 + 1,
+                cells: vec![
+                    CellValue::Text(board.net_name(edge.net).to_owned()),
+                    float_cell(edge.length / unit_nm),
+                    length_cell(edge.a.x, unit),
+                    length_cell(edge.a.y, unit),
+                    length_cell(edge.b.x, unit),
+                    length_cell(edge.b.y, unit),
+                ],
+                editable_cells: None,
+            });
+            row_uuids.push(None);
+        }
+    }
+
+    ComputedSearch {
+        tab: SearchTab::Ratsnest,
+        model: TableModel {
+            version,
+            columns,
+            rows,
+            empty_message: tr!("search-empty-ratsnest", context: "Placeholder when no unrouted connections exist"),
+        },
+        row_uuids,
+    }
+}
+
+/// Dockable Search panel with seven object-kind tabs and live filtering (T2.113).
+pub struct SearchPanel {
+    title: String,
+    active_tab: SearchTab,
+    table_states: [ItemTableState; 7],
+    table_selection: HashSet<u64>,
+    worker: Option<SearchWorker>,
+    cached_key: Option<SearchKey>,
+    pending_gen: Option<u64>,
+    model_version: u64,
+    computed: Option<ComputedSearch>,
+}
+
+impl Default for SearchPanel {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SearchPanel {
+    pub fn new() -> Self {
+        let table_states = SearchTab::ALL
+            .map(|tab| ItemTableState::new(egui::Id::unique(tab.table_id_suffix())));
+        Self {
+            title: tr!("panel-search-title", context: "Title of the Search panel"),
+            active_tab: SearchTab::Footprints,
+            table_states,
+            table_selection: HashSet::new(),
+            worker: None,
+            cached_key: None,
+            pending_gen: None,
+            model_version: 0,
+            computed: None,
+        }
+    }
+
+    /// Default placement: hidden on the leading dock edge.
+    pub fn default_placement() -> DefaultPlacement {
+        DefaultPlacement::hidden(DockEdge::Leading)
+    }
+
+    /// Register the Search panel on `shell` with its default placement.
+    pub fn register(shell: &mut Shell) {
+        shell.add_panel_with_default(Box::new(Self::new()), Self::default_placement());
+    }
+
+    fn active_unit(state: &ShellState) -> LengthUnit {
+        state
+            .units_handle
+            .as_ref()
+            .map_or(LengthUnit::Mm, |u| u.get().unit)
+    }
+
+    fn draw_placeholder(ui: &mut egui::Ui, tokens: &Tokens, msg: &str) {
+        ui.centered_and_justified(|ui| {
+            let resp = ui.label(
+                RichText::new(msg)
+                    .font(tokens.text_body.clone())
+                    .color(tokens.fg_inactive),
+            );
+            crate::a11y::label_response(&resp, egui::accesskit::Role::Label, msg);
+        });
+    }
+
+    fn apply_cross_probe_selection(
+        state: &mut ShellState,
+        computed: &ComputedSearch,
+        selected_ids: &HashSet<u64>,
+    ) {
+        let uuids: Vec<String> = computed
+            .model
+            .rows
+            .iter()
+            .zip(computed.row_uuids.iter())
+            .filter_map(|(row, uuid)| {
+                if selected_ids.contains(&row.id) {
+                    uuid.clone()
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if uuids.is_empty() {
+            return;
+        }
+        state.editor.selection.replace(uuids.clone());
+        if let Some(disp) = state.handle.dispatcher()
+            && let Some(reg) = disp.as_any().downcast_ref::<Registry>()
+        {
+            reg.selection().replace(uuids);
+        }
+    }
+}
+
+impl Panel for SearchPanel {
+    fn id(&self) -> &str {
+        PANEL_ID
+    }
+
+    fn title(&self) -> &str {
+        &self.title
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState) {
+        let tokens = state.ui_tokens.clone();
+
+        // Tab bar: wraps cleanly so all 7 tabs remain visible and clickable at 200% scale (UIG-020).
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = tokens.space_s;
+            ui.spacing_mut().item_spacing.y = tokens.space_s;
+            for tab in SearchTab::ALL {
+                let label = tab.label();
+                let selected = self.active_tab == tab;
+                let resp = ui.selectable_label(selected, &label);
+                crate::a11y::label_response(&resp, egui::accesskit::Role::Tab, &label);
+                if resp.clicked() && !selected {
+                    self.active_tab = tab;
+                    self.table_selection.clear();
+                }
+            }
+        });
+        ui.add_space(tokens.space_s);
+
+        let Some(snapshot) = state.snapshot.as_ref().map(Arc::clone) else {
+            let msg = tr!(
+                "panel-search-empty",
+                context: "Placeholder when no board is open in the Search panel"
+            );
+            Self::draw_placeholder(ui, &tokens, &msg);
+            return;
+        };
+
+        let unit = Self::active_unit(state);
+        let connectivity_ptr = snapshot
+            .resolved_connectivity()
+            .map_or(0, |c| c as *const _ as usize);
+        let key = SearchKey {
+            snapshot_rev: snapshot.rev,
+            board_ptr: Arc::as_ptr(&snapshot.board) as usize,
+            connectivity_ptr,
+            tab: self.active_tab,
+            unit,
+        };
+
+        if self.cached_key.as_ref() != Some(&key) {
+            self.model_version += 1;
+            let worker = self.worker.get_or_insert_with(SearchWorker::new);
+            let req_gen = worker.submit(
+                snapshot,
+                self.active_tab,
+                unit,
+                self.model_version,
+                ui.ctx().clone(),
+            );
+            self.cached_key = Some(key);
+            self.pending_gen = Some(req_gen);
+        }
+
+        if let (Some(worker), Some(expected)) = (&self.worker, self.pending_gen)
+            && let Some(computed) = worker.poll(expected)
+        {
+            self.computed = Some(computed);
+            self.pending_gen = None;
+        }
+
+        let Some(computed) = self.computed.as_ref().filter(|c| c.tab == self.active_tab) else {
+            let msg = tr!(
+                "search-loading",
+                context: "Status text while search table is computing"
+            );
+            Self::draw_placeholder(ui, &tokens, &msg);
+            return;
+        };
+
+        let table_state = &mut self.table_states[self.active_tab as usize];
+        let out = ItemTable::show(
+            ui,
+            &tokens,
+            &computed.model,
+            table_state,
+            &self.table_selection,
+        );
+
+        if let Some(next_sel) = out.selection_change {
+            Self::apply_cross_probe_selection(state, computed, &next_sel);
+            self.table_selection = next_sel;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ticad_model::annot::TextItem;
+    use ticad_model::footprint::{Attrs, FootprintOverrides, Heights, MountType};
+    use ticad_model::group::Group;
+    use ticad_model::pad::{FabProperty, MaskPaste};
+    use ticad_model::padstack::Padstack;
+    use ticad_model::{
+        Board, Drill, Footprint, Graphic, LayerId, LayerSet, Pad, PadShape, Point, UnusedLayers,
+        Via, Zone, ZoneConnection,
+    };
+
+    fn sample_snapshot() -> Snapshot {
+        let mut board = Board::new();
+        let gnd = board.intern_net("GND");
+        let vcc = board.intern_net("VCC");
+
+        let mut fp = Footprint {
+            lib_id: "Package_QFP:LQFP-48".to_owned(),
+            reference: "U1".to_owned(),
+            value: "MCU".to_owned(),
+            pos: Point {
+                x: 10_000_000,
+                y: 20_000_000,
+            },
+            angle: 90.0,
+            layer: LayerId::F_CU,
+            locked: false,
+            pads: Vec::new(),
+            graphics: Vec::new(),
+            barcodes: Vec::new(),
+            mask_paste: MaskPaste::default(),
+            zones: Vec::new(),
+            private_layers: Vec::new(),
+            net_tie_groups: Vec::new(),
+            jumper_groups: Vec::new(),
+            attrs: Attrs {
+                mount: MountType::Smd,
+                ..Attrs::default()
+            },
+            description: String::new(),
+            keywords: String::new(),
+            datasheet: String::new(),
+            fields: Vec::new(),
+            component_class: Vec::new(),
+            heights: Heights::default(),
+            embed_orientation: None,
+            overrides: FootprintOverrides::default(),
+            sheet_path: String::new(),
+            symbol_path: String::new(),
+            uuid: "fp-u1".to_owned(),
+        };
+        fp.pads.push(Pad {
+            number: "1".to_owned(),
+            kind: PadKind::ThruHole,
+            shape: PadShape::Circle,
+            pos: Point {
+                x: 11_000_000,
+                y: 21_000_000,
+            },
+            angle: 0.0,
+            size: (1_500_000, 1_500_000),
+            drill: Some(Drill {
+                size: (800_000, 800_000),
+                offset: Point::ZERO,
+                info: Default::default(),
+            }),
+            layers: LayerSet::all_copper(),
+            net: gnd,
+            clearance: None,
+            mask_margin: None,
+            mask_paste: MaskPaste::default(),
+            unused: UnusedLayers::default(),
+            padstack: Padstack::default(),
+            zone_connect: None,
+            thermal_gap: None,
+            thermal_bridge_width: None,
+            thermal_bridge_angle: None,
+            pin_function: None,
+            pin_type: None,
+            pad_to_die: None,
+            fab_property: FabProperty::None,
+            uuid: "pad-u1-1".to_owned(),
+        });
+        fp.graphics.push(Graphic {
+            geom: GraphicGeom::Text {
+                item: TextItem {
+                    uuid: "fp-txt-1".to_owned(),
+                    text: "U1".to_owned(),
+                    at: Point {
+                        x: 10_000_000,
+                        y: 18_000_000,
+                    },
+                    layer: LayerId::F_SILKS,
+                    ..TextItem::default()
+                },
+                face: None,
+            },
+            layer: LayerId::F_SILKS,
+            width: 150_000,
+            filled: false,
+            net: NetId::NONE,
+            uuid: "fp-g-1".to_owned(),
+        });
+        board.footprints.push(fp);
+
+        board.vias.push(Via {
+            pos: Point {
+                x: 5_000_000,
+                y: 6_000_000,
+            },
+            size: 600_000,
+            drill: 300_000,
+            layers: (LayerId::F_CU, LayerId::B_CU),
+            net: vcc,
+            locked: false,
+            unused: UnusedLayers::default(),
+            padstack: Padstack::default(),
+            uuid: "via-1".to_owned(),
+            drill_info: Default::default(),
+        });
+
+        board.texts.push(TextItem {
+            uuid: "txt-1".to_owned(),
+            text: "REV A".to_owned(),
+            at: Point {
+                x: 1_000_000,
+                y: 2_000_000,
+            },
+            layer: LayerId::F_SILKS,
+            ..TextItem::default()
+        });
+
+        board.zones.push(Zone {
+            net: gnd,
+            layers: LayerSet::single(LayerId::B_CU),
+            name: "GND_POUR".to_owned(),
+            priority: 1,
+            outline: Vec::new(),
+            fills: Default::default(),
+            clearance: 0,
+            min_thickness: 0,
+            thermal_gap: 0,
+            thermal_bridge_width: 0,
+            keepout: None,
+            pad_connection: ZoneConnection::default(),
+            island_removal: 0,
+            min_island_area: 0.0,
+            filled: true,
+            teardrop: false,
+            smoothing: None,
+            uuid: "zone-1".to_owned(),
+        });
+
+        board.groups.push(Group {
+            name: "POWER".to_owned(),
+            uuid: "grp-1".to_owned(),
+            members: vec!["fp-u1".to_owned(), "via-1".to_owned()],
+        });
+
+        Snapshot::new(1, Arc::new(board))
+    }
+
+    #[test]
+    fn builds_all_seven_search_tabs_from_snapshot() {
+        let snap = sample_snapshot();
+
+        let fp = build_search_table(&snap, SearchTab::Footprints, LengthUnit::Mm, 1);
+        assert_eq!(fp.model.rows.len(), 1);
+        assert_eq!(fp.model.rows[0].cells[0].display_str(), "U1");
+
+        let nets = build_search_table(&snap, SearchTab::Nets, LengthUnit::Mm, 1);
+        assert_eq!(nets.model.rows.len(), 2);
+
+        let text = build_search_table(&snap, SearchTab::Text, LengthUnit::Mm, 1);
+        assert_eq!(text.model.rows.len(), 2);
+
+        let zones = build_search_table(&snap, SearchTab::Zones, LengthUnit::Mm, 1);
+        assert_eq!(zones.model.rows.len(), 1);
+        assert_eq!(zones.model.rows[0].cells[0].display_str(), "GND_POUR");
+
+        let groups = build_search_table(&snap, SearchTab::Groups, LengthUnit::Mm, 1);
+        assert_eq!(groups.model.rows.len(), 1);
+        assert_eq!(groups.model.rows[0].cells[0].display_str(), "POWER");
+
+        let drills = build_search_table(&snap, SearchTab::Drills, LengthUnit::Mm, 1);
+        assert_eq!(drills.model.rows.len(), 2);
+
+        let ratsnest = build_search_table(&snap, SearchTab::Ratsnest, LengthUnit::Mm, 1);
+        assert_eq!(ratsnest.model.rows.len(), 0);
+        assert!(!ratsnest.model.empty_message.is_empty());
+    }
+}

@@ -14,6 +14,7 @@ pub mod object_list;
 pub mod overview;
 pub mod properties;
 pub mod query_builder;
+pub mod search;
 pub mod select_filter;
 
 /// A dockable panel that later tasks register without editing `app.rs` or `workspace.rs` (ARCH_UI_002).
