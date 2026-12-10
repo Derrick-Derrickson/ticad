@@ -19,8 +19,9 @@ use ticad_render::{Image, View};
 use ticad_ui::overlays::OverlayProvider;
 use ticad_ui::overlays::hover::{
     HOVER_CARD_DELAY, HoverHighlightMode, HoverProvider, HoverSettings, HoverSettingsHandle,
-    HoverTracker, PREF_HOVER_CARD_ENABLED, PREF_HOVER_HIGHLIGHT_ENABLED,
-    PREF_HOVER_HIGHLIGHT_MODE, place_hover_card_pos, register_hover_prefs,
+    HoverTracker, HoverTrackerHandle, PREF_HOVER_CARD_ENABLED, PREF_HOVER_HIGHLIGHT_ENABLED,
+    PREF_HOVER_HIGHLIGHT_MODE, hover_card_rect, place_hover_card_anchor, place_hover_card_pos,
+    register_hover_prefs, show_hover_card,
 };
 
 fn mm(v: f64) -> Nm {
@@ -393,7 +394,7 @@ fn hover_status_summary_and_500ms_card_lifecycle() {
     assert!(!tracker.should_show_card(settings, t0 + Duration::from_millis(400)));
     // At 500 ms without movement: card opens and resolves rule values
     assert!(tracker.should_show_card(settings, t0 + HOVER_CARD_DELAY));
-    let rules = tracker.ensure_card_rules(&snap.board, LengthUnit::Mm);
+    let rules = tracker.ensure_card_rules(&snap, LengthUnit::Mm);
     assert!(
         rules.iter().any(|r| r.contains("0.2500 mm")),
         "hover card rules must include resolved clearance (0.2500 mm), got {rules:?}"
@@ -490,5 +491,264 @@ fn hover_net_mode_respects_max_net_items_budget() {
         out.len() <= 5,
         "net hover outline emission must be capped at max_net_items (5), got {}",
         out.len()
+    );
+}
+
+#[test]
+fn hover_card_anchor_grows_away_from_cursor_even_when_taller_than_estimate() {
+    let canvas = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(800.0, 600.0));
+    let hint_size = egui::vec2(260.0, 110.0);
+    // Real card can be much taller/wider than the 260x110 estimate when title wraps and
+    // clearance, netclass, and Locked lines are present.
+    let actual_tall = egui::vec2(300.0, 240.0);
+
+    for cursor in [
+        egui::pos2(100.0, 100.0),
+        egui::pos2(780.0, 100.0),
+        egui::pos2(100.0, 580.0),
+        egui::pos2(780.0, 580.0),
+        egui::pos2(400.0, 590.0),
+        egui::pos2(790.0, 300.0),
+    ] {
+        let placement = place_hover_card_anchor(cursor, hint_size, canvas);
+        let rect = hover_card_rect(placement, actual_tall);
+        assert!(
+            !rect.contains(cursor),
+            "tall/wide hover card {rect:?} must never cover cursor {cursor:?}"
+        );
+    }
+
+    // Headless egui pass with a long wrapped title + rules near the bottom-right corner
+    let mut board = Board::new();
+    board.layers.push(LayerDef {
+        id: LayerId::F_CU,
+        kind: "signal".to_owned(),
+        user_name: None,
+        function: None,
+    });
+    let long_net = board.intern_net("/hier/very/long/differential/net/name_p");
+    board.footprints.push(make_footprint("U12", (10.0, 10.0), long_net));
+    board.tracks.push(Track {
+        geom: TrackGeom::Segment {
+            a: Point::new(mm(10.0), mm(10.0)),
+            b: Point::new(mm(20.0), mm(10.0)),
+        },
+        width: mm(0.25),
+        layer: LayerId::F_CU,
+        net: long_net,
+        locked: true,
+        uuid: "trk-long".to_owned(),
+    });
+    let snap = build_snapshot(board);
+    let app = ticad_edit::appearance::Appearance::default();
+    let filter = ticad_edit::pick::Filter::all();
+    let mut tracker = HoverTracker::new();
+    let t0 = Instant::now();
+    let cursor = egui::pos2(780.0, 580.0);
+    tracker.update_pointer(
+        &snap,
+        &app,
+        &filter,
+        Some(Point::new(mm(15.0), mm(10.0))),
+        Some(cursor),
+        LengthUnit::Mm,
+        t0,
+    );
+    let settings = HoverSettings::default();
+    let tokens = ticad_ui::tokens::Tokens::dark();
+    let ctx = egui::Context::default();
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        show_hover_card(
+            ui.ctx(),
+            canvas,
+            &mut tracker,
+            &snap,
+            LengthUnit::Mm,
+            settings,
+            &tokens,
+            t0 + HOVER_CARD_DELAY,
+        );
+    });
+    output.textures_delta.clear();
+    let measured = tracker
+        .last_card_size
+        .expect("show_hover_card should record the rendered card size");
+    assert!(measured.x > 0.0 && measured.y > 0.0);
+    let placement = place_hover_card_anchor(cursor, measured, canvas);
+    let rendered_rect = hover_card_rect(placement, measured);
+    assert!(
+        !rendered_rect.contains(cursor),
+        "rendered card {rendered_rect:?} must not overlap cursor {cursor:?}"
+    );
+}
+
+#[test]
+fn hover_provider_respects_cleared_tracker_and_cached_none() {
+    let (board, _net_a, _net_b) = make_test_board();
+    let snap = build_snapshot(board);
+    let view = test_view((25.0, 30.0), (60.0, 60.0), (600, 600));
+    let settings = HoverSettingsHandle::default();
+    let tracker_handle = HoverTrackerHandle::new();
+    let app_handle = ticad_edit::appearance::AppearanceHandle::default();
+    let provider =
+        HoverProvider::with_shared(settings, tracker_handle.clone(), app_handle.clone());
+
+    let mut editor = EditorState::new();
+    // Editor cursor is over Track 1 (20, 20), but tracker is cleared (e.g. during pan drag or off canvas).
+    set_cursor(&mut editor, 20.0, 20.0);
+    tracker_handle.with_lock(|tr| tr.clear());
+
+    let mut out_cleared = OverlayList::new();
+    provider.build(&snap, &editor, &view, &mut out_cleared);
+    assert!(
+        out_cleared.is_empty(),
+        "cleared tracker (pan/off-canvas) must suppress hover outline even when editor.cursor is set"
+    );
+
+    // Cached 'no target' result at (snapshot.rev, cursor.raw) must be authoritative (no fallback pick).
+    tracker_handle.with_lock(|tr| {
+        tr.snapshot_rev = snap.rev;
+        tr.pointer_board = Some(Point::new(mm(20.0), mm(20.0)));
+        tr.target = None;
+    });
+    let mut out_cached_none = OverlayList::new();
+    provider.build(&snap, &editor, &view, &mut out_cached_none);
+    assert!(
+        out_cached_none.is_empty(),
+        "cached None target must be authoritative without running fallback pick"
+    );
+}
+
+#[test]
+fn hover_arc_track_reports_arc_length_not_chord_length() {
+    let mut board = Board::new();
+    board.layers.push(LayerDef {
+        id: LayerId::F_CU,
+        kind: "signal".to_owned(),
+        user_name: None,
+        function: None,
+    });
+    let net = board.intern_net("ARC_NET");
+    // Quarter-circle arc of radius 10 mm centered at (0, 0):
+    // start = (10, 0), mid = (10*cos(45°), 10*sin(45°)), end = (0, 10)
+    // Chord length = 14.1421 mm, Arc length = 10 * pi / 2 = 15.7080 mm.
+    let mid_coord = (10.0_f64 * std::f64::consts::FRAC_1_SQRT_2 * 1_000_000.0).round() as Nm;
+    board.tracks.push(Track {
+        geom: TrackGeom::Arc {
+            start: Point::new(mm(10.0), mm(0.0)),
+            mid: Point::new(mid_coord, mid_coord),
+            end: Point::new(mm(0.0), mm(10.0)),
+        },
+        width: mm(0.5),
+        layer: LayerId::F_CU,
+        net,
+        locked: false,
+        uuid: "arc-1".to_owned(),
+    });
+    let snap = build_snapshot(board);
+    let app = ticad_edit::appearance::Appearance::default();
+    let filter = ticad_edit::pick::Filter::all();
+    let mut tracker = HoverTracker::new();
+    tracker.update_pointer(
+        &snap,
+        &app,
+        &filter,
+        Some(Point::new(mid_coord, mid_coord)),
+        Some(egui::pos2(100.0, 100.0)),
+        LengthUnit::Mm,
+        Instant::now(),
+    );
+    let summary = tracker.summary.expect("arc track should be picked");
+    assert!(
+        summary.dimension.contains("15.7080 mm"),
+        "arc track L should report arc length (~15.7080 mm), got '{}'",
+        summary.dimension
+    );
+}
+
+#[test]
+fn hover_net_mode_favours_visible_items_over_offscreen_tracks() {
+    let mut board = Board::new();
+    board.layers.push(LayerDef {
+        id: LayerId::F_CU,
+        kind: "signal".to_owned(),
+        user_name: None,
+        function: None,
+    });
+    let net = board.intern_net("GND");
+    // 20 off-screen tracks at x = 500..510 mm
+    for i in 0..20 {
+        let y = 10.0 + i as f64;
+        board.tracks.push(Track {
+            geom: TrackGeom::Segment {
+                a: Point::new(mm(500.0), mm(y)),
+                b: Point::new(mm(510.0), mm(y)),
+            },
+            width: mm(0.2),
+            layer: LayerId::F_CU,
+            net,
+            locked: false,
+            uuid: format!("offscreen-trk-{i}"),
+        });
+    }
+    // Visible track and visible pad inside view centered at (20, 20), size (40, 40)
+    board.tracks.push(Track {
+        geom: TrackGeom::Segment {
+            a: Point::new(mm(10.0), mm(20.0)),
+            b: Point::new(mm(30.0), mm(20.0)),
+        },
+        width: mm(0.5),
+        layer: LayerId::F_CU,
+        net,
+        locked: false,
+        uuid: "visible-trk".to_owned(),
+    });
+    board.footprints.push(make_footprint("U1", (25.0, 25.0), net));
+
+    let snap = build_snapshot(board);
+    let view = test_view((20.0, 20.0), (40.0, 40.0), (400, 400));
+    let settings = HoverSettingsHandle::new(HoverSettings {
+        enabled: true,
+        mode: HoverHighlightMode::Net,
+        card_enabled: true,
+        max_net_items: 5,
+    });
+    let provider = HoverProvider::with_handle(settings);
+    let mut editor = EditorState::new();
+    set_cursor(&mut editor, 20.0, 20.0);
+
+    let mut out = OverlayList::new();
+    provider.build(&snap, &editor, &view, &mut out);
+    assert_eq!(
+        out.len(),
+        2,
+        "only the 2 visible net items (1 track + 1 pad) should be outlined, skipping 20 off-screen tracks"
+    );
+}
+
+#[test]
+fn hover_card_rules_reuse_snapshot_item_index() {
+    let (board, _net_a, _net_b) = make_test_board();
+    let idx = Arc::new(ticad_geom::ItemIndex::build(&board));
+    let snap = build_snapshot(board).with_part(
+        1,
+        ticad_core::snapshot::Part::Stage(ticad_engine::pipeline::index::KEY, idx),
+    );
+    let app = ticad_edit::appearance::Appearance::default();
+    let filter = ticad_edit::pick::Filter::all();
+    let mut tracker = HoverTracker::new();
+    tracker.update_pointer(
+        &snap,
+        &app,
+        &filter,
+        Some(Point::new(mm(20.0), mm(20.0))),
+        Some(egui::pos2(200.0, 200.0)),
+        LengthUnit::Mm,
+        Instant::now(),
+    );
+    let rules = tracker.ensure_card_rules(&snap, LengthUnit::Mm);
+    assert!(
+        rules.iter().any(|r| r.contains("0.2500 mm")),
+        "hover card rules via snapshot ItemIndex must include clearance (0.2500 mm), got {rules:?}"
     );
 }

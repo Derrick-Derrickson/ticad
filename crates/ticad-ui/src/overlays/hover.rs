@@ -229,6 +229,7 @@ pub struct HoverTracker {
     pub snapshot_rev: u64,
     pub summary: Option<HoverSummary>,
     pub card_rules: Option<Vec<String>>,
+    pub last_card_size: Option<egui::Vec2>,
 }
 
 impl Default for HoverTracker {
@@ -247,6 +248,7 @@ impl HoverTracker {
             snapshot_rev: 0,
             summary: None,
             card_rules: None,
+            last_card_size: None,
         }
     }
 
@@ -257,6 +259,7 @@ impl HoverTracker {
         self.pointer_screen = None;
         self.summary = None;
         self.card_rules = None;
+        self.last_card_size = None;
     }
 
     /// Update hover state for the current pointer position.
@@ -303,6 +306,9 @@ impl HoverTracker {
             next_target.as_ref().map(|c| c.id) != self.target.as_ref().map(|c| c.id);
         if target_changed || rev_changed {
             self.card_rules = None;
+            if target_changed {
+                self.last_card_size = None;
+            }
             self.summary = next_target
                 .as_ref()
                 .map(|c| summarize_candidate(&snapshot.board, c, unit));
@@ -332,12 +338,13 @@ impl HoverTracker {
     }
 
     /// Lazily compute and cache the applicable rule lines for the hovered object (`UIG-053`).
-    pub fn ensure_card_rules(&mut self, board: &Board, unit: LengthUnit) -> &[String] {
+    pub fn ensure_card_rules(&mut self, snapshot: &Snapshot, unit: LengthUnit) -> &[String] {
         if self.card_rules.is_none() {
+            let pointer_board = self.pointer_board;
             let rules = self
                 .target
                 .as_ref()
-                .map(|c| resolve_candidate_rules(board, c, unit))
+                .map(|c| resolve_candidate_rules(snapshot, c, pointer_board, unit))
                 .unwrap_or_default();
             self.card_rules = Some(rules);
         }
@@ -360,21 +367,82 @@ impl HoverTrackerHandle {
     }
 }
 
+/// Pivot-anchored placement for the hover card (`UIG-054`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HoverCardAnchor {
+    pub anchor: egui::Pos2,
+    pub pivot: egui::Align2,
+}
+
+/// Compute a pivot-anchored hover card placement inside `canvas_rect` so the card grows away
+/// from `cursor` regardless of its rendered width or height (`UIG-054`).
+pub fn place_hover_card_anchor(
+    cursor: egui::Pos2,
+    card_size_hint: egui::Vec2,
+    canvas_rect: egui::Rect,
+) -> HoverCardAnchor {
+    let flip_x = cursor.x + CARD_OFFSET_PX + card_size_hint.x > canvas_rect.right()
+        && (cursor.x - canvas_rect.left()) >= (canvas_rect.right() - cursor.x);
+    let flip_y = cursor.y + CARD_OFFSET_PX + card_size_hint.y > canvas_rect.bottom()
+        && (cursor.y - canvas_rect.top()) >= (canvas_rect.bottom() - cursor.y);
+
+    let (x, h_align) = if flip_x {
+        (
+            (cursor.x - CARD_OFFSET_PX).max(canvas_rect.left()),
+            egui::Align::RIGHT,
+        )
+    } else {
+        (
+            (cursor.x + CARD_OFFSET_PX).min(canvas_rect.right()),
+            egui::Align::LEFT,
+        )
+    };
+
+    let (y, v_align) = if flip_y {
+        (
+            (cursor.y - CARD_OFFSET_PX).max(canvas_rect.top()),
+            egui::Align::BOTTOM,
+        )
+    } else {
+        (
+            (cursor.y + CARD_OFFSET_PX).min(canvas_rect.bottom()),
+            egui::Align::TOP,
+        )
+    };
+
+    HoverCardAnchor {
+        anchor: egui::pos2(x, y),
+        pivot: egui::Align2([h_align, v_align]),
+    }
+}
+
+/// Compute the rendered rectangle of a pivot-anchored hover card given its `actual_size` (`UIG-054`).
+pub fn hover_card_rect(placement: HoverCardAnchor, actual_size: egui::Vec2) -> egui::Rect {
+    let min_x = match placement.pivot.x() {
+        egui::Align::LEFT => placement.anchor.x,
+        egui::Align::Center => placement.anchor.x - actual_size.x * 0.5,
+        egui::Align::RIGHT => placement.anchor.x - actual_size.x,
+    };
+    let min_y = match placement.pivot.y() {
+        egui::Align::TOP => placement.anchor.y,
+        egui::Align::Center => placement.anchor.y - actual_size.y * 0.5,
+        egui::Align::BOTTOM => placement.anchor.y - actual_size.y,
+    };
+    egui::Rect::from_min_size(egui::pos2(min_x, min_y), actual_size)
+}
+
 /// Compute a hover card top-left position inside `canvas_rect` that never covers `cursor` (`UIG-054`).
 pub fn place_hover_card_pos(
     cursor: egui::Pos2,
     card_size: egui::Vec2,
     canvas_rect: egui::Rect,
 ) -> egui::Pos2 {
-    let mut x = cursor.x + CARD_OFFSET_PX;
-    if x + card_size.x > canvas_rect.right() {
-        x = (cursor.x - CARD_OFFSET_PX - card_size.x).max(canvas_rect.left());
-    }
-    let mut y = cursor.y + CARD_OFFSET_PX;
-    if y + card_size.y > canvas_rect.bottom() {
-        y = (cursor.y - CARD_OFFSET_PX - card_size.y).max(canvas_rect.top());
-    }
-    egui::pos2(x, y)
+    let placement = place_hover_card_anchor(cursor, card_size, canvas_rect);
+    let rect = hover_card_rect(placement, card_size);
+    egui::pos2(
+        rect.min.x.max(canvas_rect.left()),
+        rect.min.y.max(canvas_rect.top()),
+    )
 }
 
 /// Draw the non-focusable hover card near `pointer_screen` when `HoverTracker::should_show_card`
@@ -384,7 +452,7 @@ pub fn show_hover_card(
     ctx: &egui::Context,
     canvas_rect: egui::Rect,
     tracker: &mut HoverTracker,
-    board: &Board,
+    snapshot: &Snapshot,
     unit: LengthUnit,
     settings: HoverSettings,
     tokens: &Tokens,
@@ -399,16 +467,16 @@ pub fn show_hover_card(
     let Some(summary) = tracker.summary.clone() else {
         return;
     };
-    let rules = tracker.ensure_card_rules(board, unit).to_vec();
-    let card_pos = place_hover_card_pos(
-        cursor,
-        egui::vec2(ESTIMATED_CARD_WIDTH_PX, ESTIMATED_CARD_HEIGHT_PX),
-        canvas_rect,
-    );
+    let rules = tracker.ensure_card_rules(snapshot, unit).to_vec();
+    let size_hint = tracker
+        .last_card_size
+        .unwrap_or_else(|| egui::vec2(ESTIMATED_CARD_WIDTH_PX, ESTIMATED_CARD_HEIGHT_PX));
+    let placement = place_hover_card_anchor(cursor, size_hint, canvas_rect);
 
-    egui::Area::new(egui::Id::unique("ticad_hover_card"))
+    let area_resp = egui::Area::new(egui::Id::unique("ticad_hover_card"))
         .order(egui::Order::Tooltip)
-        .fixed_pos(card_pos)
+        .pivot(placement.pivot)
+        .fixed_pos(placement.anchor)
         .interactable(false)
         .show(ctx, |ui| {
             egui::Frame::new()
@@ -457,6 +525,7 @@ pub fn show_hover_card(
                     }
                 });
         });
+    tracker.last_card_size = Some(area_resp.response.rect.size());
 }
 
 /// Canvas overlay provider that outlines the hovered object or its net (`REQ_UI_133`, `UIG-049`).
@@ -491,6 +560,24 @@ impl HoverProvider {
             appearance: Some(appearance),
         }
     }
+
+    fn fallback_pick(
+        &self,
+        snapshot: &Snapshot,
+        editor: &EditorState,
+        view: &View,
+        point: Point,
+    ) -> Option<Candidate> {
+        let app = self
+            .appearance
+            .as_ref()
+            .map(|a| a.get())
+            .unwrap_or_else(|| appearance_from_view(view));
+        let filter = editor.select_filter().get();
+        pick(point, DEFAULT_HOVER_PICK_RADIUS_NM, &filter, &app, snapshot)
+            .into_iter()
+            .next()
+    }
 }
 
 impl OverlayProvider for HoverProvider {
@@ -509,42 +596,41 @@ impl OverlayProvider for HoverProvider {
             return;
         };
 
-        let cached_target = self.tracker.as_ref().and_then(|t| {
-            t.with_lock(|tr| {
-                if tr.snapshot_rev == snapshot.rev && tr.pointer_board == Some(cursor.raw) {
-                    tr.target.clone()
-                } else {
-                    None
-                }
-            })
-        });
-
-        let candidate = match cached_target {
-            Some(c) => c,
-            None => {
-                let app = self
-                    .appearance
-                    .as_ref()
-                    .map(|a| a.get())
-                    .unwrap_or_else(|| appearance_from_view(view));
-                let filter = editor.select_filter().get();
-                let Some(c) = pick(
-                    cursor.raw,
-                    DEFAULT_HOVER_PICK_RADIUS_NM,
-                    &filter,
-                    &app,
-                    snapshot,
-                )
-                .into_iter()
-                .next() else {
-                    return;
-                };
-                c
+        let candidate = if let Some(t) = &self.tracker {
+            enum CachedPick {
+                Cleared,
+                Hit(Option<Candidate>),
+                Miss,
             }
+            let cached = t.with_lock(|tr| {
+                if tr.pointer_board.is_none() {
+                    CachedPick::Cleared
+                } else if tr.snapshot_rev == snapshot.rev && tr.pointer_board == Some(cursor.raw) {
+                    CachedPick::Hit(tr.target.clone())
+                } else {
+                    CachedPick::Miss
+                }
+            });
+            match cached {
+                CachedPick::Cleared | CachedPick::Hit(None) => return,
+                CachedPick::Hit(Some(c)) => c,
+                CachedPick::Miss => {
+                    let Some(c) = self.fallback_pick(snapshot, editor, view, cursor.raw) else {
+                        return;
+                    };
+                    c
+                }
+            }
+        } else {
+            let Some(c) = self.fallback_pick(snapshot, editor, view, cursor.raw) else {
+                return;
+            };
+            c
         };
 
         let color: OverlayColor = OverlayToken::Hover.into();
         let board = &snapshot.board;
+        let visible = view_visible_rect(view);
 
         match settings.mode {
             HoverHighlightMode::Object => {
@@ -554,7 +640,15 @@ impl OverlayProvider for HoverProvider {
                 if let Some(net) = item_net(board, candidate.id)
                     && net.0 != 0
                 {
-                    emit_net_outlines(board, net, settings.max_net_items, color, out);
+                    emit_net_outlines(
+                        board,
+                        net,
+                        cursor.raw,
+                        visible,
+                        settings.max_net_items,
+                        color,
+                        out,
+                    );
                 } else {
                     emit_item_outline(board, candidate.id, color, out);
                 }
@@ -588,64 +682,147 @@ fn item_net(board: &Board, id: ItemId) -> Option<NetId> {
     }
 }
 
+fn view_visible_rect(view: &View) -> Option<Rect> {
+    if !view.size_mm.0.is_finite()
+        || !view.size_mm.1.is_finite()
+        || view.size_mm.0 <= 0.0
+        || view.size_mm.1 <= 0.0
+    {
+        return None;
+    }
+    let hx = view.size_mm.0 * 0.5;
+    let hy = view.size_mm.1 * 0.5;
+    let min_x = ((view.center_mm.0 - hx) * 1_000_000.0).floor() as Nm;
+    let max_x = ((view.center_mm.0 + hx) * 1_000_000.0).ceil() as Nm;
+    let min_y = ((view.center_mm.1 - hy) * 1_000_000.0).floor() as Nm;
+    let max_y = ((view.center_mm.1 + hy) * 1_000_000.0).ceil() as Nm;
+    Some(Rect::from_points(
+        Point::new(min_x, min_y),
+        Point::new(max_x, max_y),
+    ))
+}
+
+fn rect_dist_sq(r: &Rect, p: Point) -> i128 {
+    let dx = if p.x < r.min.x {
+        (r.min.x - p.x) as i128
+    } else if p.x > r.max.x {
+        (p.x - r.max.x) as i128
+    } else {
+        0
+    };
+    let dy = if p.y < r.min.y {
+        (r.min.y - p.y) as i128
+    } else if p.y > r.max.y {
+        (p.y - r.max.y) as i128
+    } else {
+        0
+    };
+    dx * dx + dy * dy
+}
+
+fn zone_bbox(outline: &[Vec<Point>]) -> Rect {
+    let mut bb = Rect::EMPTY;
+    for ring in outline {
+        for pt in ring {
+            bb = bb.union(&Rect::from_points(*pt, *pt));
+        }
+    }
+    bb
+}
+
+enum NetOutlineItem<'a> {
+    Track(&'a Track),
+    Via(&'a ticad_model::board::Via),
+    Pad(&'a Pad),
+    Zone(&'a ticad_model::board::Zone),
+}
+
 fn emit_net_outlines(
     board: &Board,
     net: NetId,
+    cursor: Point,
+    visible: Option<Rect>,
     max_items: usize,
     color: OverlayColor,
     out: &mut OverlayList,
 ) {
-    let mut emitted = 0usize;
+    if max_items == 0 {
+        return;
+    }
+    let mut candidates: Vec<(i128, NetOutlineItem<'_>)> = Vec::new();
 
-    for (idx, t) in board.tracks.iter().enumerate() {
-        if emitted >= max_items {
-            return;
+    for t in &board.tracks {
+        if t.net != net {
+            continue;
         }
-        if t.net == net {
-            emit_track_outline(t, color, out);
-            let _ = idx;
-            emitted += 1;
+        let bb = track_bbox(t);
+        if visible.as_ref().is_some_and(|v| !bb.intersects(v)) {
+            continue;
         }
+        candidates.push((rect_dist_sq(&bb, cursor), NetOutlineItem::Track(t)));
     }
 
     for v in &board.vias {
-        if emitted >= max_items {
-            return;
+        if v.net != net {
+            continue;
         }
-        if v.net == net {
-            out.circle(
+        let r = v.size / 2;
+        let bb = Rect::from_points(
+            Point::new(v.pos.x - r, v.pos.y - r),
+            Point::new(v.pos.x + r, v.pos.y + r),
+        );
+        if visible.as_ref().is_some_and(|vis| !bb.intersects(vis)) {
+            continue;
+        }
+        candidates.push((rect_dist_sq(&bb, cursor), NetOutlineItem::Via(v)));
+    }
+
+    for fp in board.footprints.iter() {
+        for p in &fp.pads {
+            if p.net != net {
+                continue;
+            }
+            let bb = pad_bbox(p);
+            if visible.as_ref().is_some_and(|v| !bb.intersects(v)) {
+                continue;
+            }
+            candidates.push((rect_dist_sq(&bb, cursor), NetOutlineItem::Pad(p)));
+        }
+    }
+
+    for z in &board.zones {
+        if z.net != net || z.outline.is_empty() {
+            continue;
+        }
+        let bb = zone_bbox(&z.outline);
+        if visible.as_ref().is_some_and(|v| !bb.intersects(v)) {
+            continue;
+        }
+        candidates.push((rect_dist_sq(&bb, cursor), NetOutlineItem::Zone(z)));
+    }
+
+    if candidates.len() > max_items {
+        candidates.select_nth_unstable_by_key(max_items, |(d, _)| *d);
+        candidates.truncate(max_items);
+    }
+
+    for (_, item) in candidates {
+        match item {
+            NetOutlineItem::Track(t) => emit_track_outline(t, color, out),
+            NetOutlineItem::Via(v) => out.circle(
                 (to_mm(v.pos.x), to_mm(v.pos.y)),
                 to_mm(v.size) * 0.5,
                 Some(color),
                 None,
                 HOVER_STROKE_WIDTH_PX,
                 HOVER_STROKE_PATTERN,
-            );
-            emitted += 1;
-        }
-    }
-
-    for fp in board.footprints.iter() {
-        for p in &fp.pads {
-            if emitted >= max_items {
-                return;
+            ),
+            NetOutlineItem::Pad(p) => emit_pad_outline(p, color, out),
+            NetOutlineItem::Zone(z) => {
+                if let Some(ring) = z.outline.first() {
+                    emit_poly_outline(ring, color, out);
+                }
             }
-            if p.net == net {
-                emit_pad_outline(p, color, out);
-                emitted += 1;
-            }
-        }
-    }
-
-    for z in &board.zones {
-        if emitted >= max_items {
-            return;
-        }
-        if z.net == net
-            && let Some(ring) = z.outline.first()
-        {
-            emit_poly_outline(ring, color, out);
-            emitted += 1;
         }
     }
 }
@@ -775,6 +952,21 @@ fn emit_pad_outline(pad: &Pad, color: OverlayColor, out: &mut OverlayList) {
     );
 }
 
+fn arc_params(start: Point, mid: Point, end: Point) -> Option<(f64, f64, f64, f64, f64)> {
+    let (cx, cy, r) = arc_center(start, mid, end)?;
+    let a0 = (start.y as f64 - cy).atan2(start.x as f64 - cx);
+    let a1 = (end.y as f64 - cy).atan2(end.x as f64 - cx);
+    let cross = (mid.x as f64 - start.x as f64) * (end.y as f64 - start.y as f64)
+        - (mid.y as f64 - start.y as f64) * (end.x as f64 - start.x as f64);
+    let mut sweep = a1 - a0;
+    if cross >= 0.0 && sweep < 0.0 {
+        sweep += 2.0 * PI;
+    } else if cross < 0.0 && sweep > 0.0 {
+        sweep -= 2.0 * PI;
+    }
+    Some((cx, cy, r, a0, sweep))
+}
+
 fn emit_track_outline(track: &Track, color: OverlayColor, out: &mut OverlayList) {
     let half_w = to_mm(track.width) * 0.5;
     match track.geom {
@@ -814,21 +1006,7 @@ fn emit_track_outline(track: &Track, color: OverlayColor, out: &mut OverlayList)
             );
         }
         TrackGeom::Arc { start, mid, end } => {
-            if let Some((cx, cy, r)) = arc_center(start, mid, end) {
-                let mut a0 = (start.y as f64 - cy).atan2(start.x as f64 - cx);
-                let am = (mid.y as f64 - cy).atan2(mid.x as f64 - cx);
-                let mut a1 = (end.y as f64 - cy).atan2(end.x as f64 - cx);
-                let cross = (mid.x as f64 - start.x as f64) * (end.y as f64 - start.y as f64)
-                    - (mid.y as f64 - start.y as f64) * (end.x as f64 - start.x as f64);
-                let mut sweep = a1 - a0;
-                if cross >= 0.0 && sweep < 0.0 {
-                    sweep += 2.0 * PI;
-                } else if cross < 0.0 && sweep > 0.0 {
-                    sweep -= 2.0 * PI;
-                }
-                let _ = (am, a0, a1);
-                a1 = a0 + sweep;
-                let _ = a1;
+            if let Some((cx, cy, r, a0, sweep)) = arc_params(start, mid, end) {
                 let cx_mm = cx / 1_000_000.0;
                 let cy_mm = cy / 1_000_000.0;
                 let r_mm = r / 1_000_000.0;
@@ -837,8 +1015,6 @@ fn emit_track_outline(track: &Track, color: OverlayColor, out: &mut OverlayList)
                     let ang = a0 + sweep * (i as f64 / ARC_STEPS as f64);
                     pts.push((cx_mm + r_mm * ang.cos(), cy_mm + r_mm * ang.sin()));
                 }
-                a0 = 0.0;
-                let _ = a0;
                 out.polyline(
                     pts,
                     false,
@@ -906,10 +1082,14 @@ fn summarize_candidate(board: &Board, c: &Candidate, unit: LengthUnit) -> HoverS
                 TrackGeom::Segment { a, b } => {
                     ((b.x - a.x) as f64).hypot((b.y - a.y) as f64).round() as Nm
                 }
-                TrackGeom::Arc { start, end, .. } => {
-                    ((end.x - start.x) as f64)
-                        .hypot((end.y - start.y) as f64)
-                        .round() as Nm
+                TrackGeom::Arc { start, mid, end } => {
+                    if let Some((_, _, r, _, sweep)) = arc_params(start, mid, end) {
+                        (r * sweep.abs()).round() as Nm
+                    } else {
+                        ((end.x - start.x) as f64)
+                            .hypot((end.y - start.y) as f64)
+                            .round() as Nm
+                    }
                 }
             };
             HoverSummary {
@@ -1096,18 +1276,126 @@ fn candidate_matches_item_ref(board: &Board, id: ItemId, item_ref: ticad_geom::I
     }
 }
 
-fn resolve_candidate_rules(board: &Board, c: &Candidate, unit: LengthUnit) -> Vec<String> {
-    let mut lines = Vec::new();
-    let resolver = Resolver::new(board);
-    let idx = ticad_geom::CopperIndex::build(board);
+fn candidate_query_rect(board: &Board, c: &Candidate, pointer_board: Option<Point>) -> Rect {
+    if let Some(item) = board.item(c.id) {
+        let bb = match item {
+            Item::Track(t) => track_bbox(&t),
+            Item::Via(v) => {
+                let r = v.size / 2;
+                Rect::from_points(
+                    Point::new(v.pos.x - r, v.pos.y - r),
+                    Point::new(v.pos.x + r, v.pos.y + r),
+                )
+            }
+            Item::Pad(p) => pad_bbox(&p),
+            Item::Zone(z) => zone_bbox(&z.outline),
+            _ => Rect::EMPTY,
+        };
+        if !bb.is_empty() {
+            return bb.inflate(1);
+        }
+    }
+    let pt = pointer_board.unwrap_or(Point::new(0, 0));
+    Rect::from_points(pt, pt).inflate(DEFAULT_HOVER_PICK_RADIUS_NM)
+}
 
-    let copper_item = idx
-        .items
-        .iter()
-        .find(|it| candidate_matches_item_ref(board, c.id, it.item));
-    if let Some(cit) = copper_item {
-        let subj = copper_subject(cit);
-        let clr = resolver.clearance_bound(board, subj);
+fn find_copper_item<'a>(
+    board: &Board,
+    copper: &'a ticad_geom::CopperIndex,
+    item_index: Option<&ticad_geom::ItemIndex>,
+    c: &Candidate,
+    pointer_board: Option<Point>,
+) -> Option<&'a ticad_geom::CopperItem> {
+    let query_rect = candidate_query_rect(board, c, pointer_board);
+    if let Some(idx) = item_index {
+        let copper_count = idx.copper_count();
+        for item_idx in idx.query(c.layer, &query_rect) {
+            if (item_idx as usize) < copper_count {
+                let cit = &copper.items[item_idx as usize];
+                if candidate_matches_item_ref(board, c.id, cit.item) {
+                    return Some(cit);
+                }
+            }
+        }
+        return None;
+    }
+
+    let mut entries = Vec::new();
+    copper.query(c.layer, &query_rect, &mut entries);
+    for (item_idx, _) in entries {
+        if let Some(cit) = copper.items.get(item_idx as usize)
+            && candidate_matches_item_ref(board, c.id, cit.item)
+        {
+            return Some(cit);
+        }
+    }
+    None
+}
+
+fn direct_copper_ref(board: &Board, id: ItemId) -> Option<(ticad_geom::ItemRef, NetId)> {
+    match board.item(id)? {
+        Item::Track(t) => Some((ticad_geom::ItemRef::Track(id.index), t.net)),
+        Item::Via(v) => Some((ticad_geom::ItemRef::Via(id.index), v.net)),
+        Item::Zone(z) => Some((
+            ticad_geom::ItemRef::ZoneFill {
+                zone: id.index,
+                fill: 0,
+            },
+            z.net,
+        )),
+        Item::Pad(p) => {
+            for (fp_idx, fp) in board.footprints.iter().enumerate() {
+                if let Some(pad_idx) = fp.pads.iter().position(|cand| cand.uuid == p.uuid) {
+                    return Some((
+                        ticad_geom::ItemRef::Pad {
+                            fp: fp_idx as u32,
+                            pad: pad_idx as u32,
+                        },
+                        p.net,
+                    ));
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn resolve_candidate_rules(
+    snapshot: &Snapshot,
+    c: &Candidate,
+    pointer_board: Option<Point>,
+    unit: LengthUnit,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    let board = &snapshot.board;
+    let resolver = Resolver::new(board);
+
+    let item_index = snapshot
+        .stage(ticad_engine::pipeline::index::KEY)
+        .and_then(|v| v.clone().downcast::<ticad_geom::ItemIndex>().ok());
+    let copper_arc = item_index
+        .as_ref()
+        .map(|idx| idx.copper_arc())
+        .or_else(|| snapshot.index().cloned());
+
+    let clr_opt = if let Some(copper) = copper_arc.as_deref() {
+        find_copper_item(board, copper, item_index.as_deref(), c, pointer_board)
+            .map(|cit| resolver.clearance_bound(board, copper_subject(cit)))
+    } else {
+        direct_copper_ref(board, c.id).map(|(item_ref, net)| {
+            resolver.clearance_bound(
+                board,
+                ticad_rules::Subject {
+                    item: item_ref,
+                    net,
+                    prims: &[],
+                },
+            )
+        })
+    };
+
+    if let Some(clr) = clr_opt {
         let clr_str = format_length_readout(clr, unit);
         lines.push(crate::tr!(
             "hover-rule-clearance",

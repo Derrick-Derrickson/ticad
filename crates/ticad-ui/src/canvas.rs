@@ -418,7 +418,7 @@ pub(crate) fn canvas_ui(
                 ui.ctx(),
                 rect,
                 tr,
-                &snap.board,
+                snap,
                 display_unit,
                 hover_settings,
                 &state.ui_tokens,
