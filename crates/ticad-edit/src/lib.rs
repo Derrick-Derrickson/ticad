@@ -59,6 +59,7 @@ pub mod select_slots;
 pub mod select_structure;
 pub mod selection;
 pub mod snap;
+pub mod snap_align;
 pub mod snap_guides;
 pub mod snap_objects;
 pub mod state;
@@ -101,6 +102,7 @@ pub use select_filter::{SelectFilterHandle, PREF_LOCKED_SELECTABLE};
 pub use select_slots::{SelectionSlots, SelectionSlotsHandle};
 pub use selection::{Selection, SelectionChanged, SelectionFilter, SelectionHandle, SelectionListener};
 pub use snap::{SnapContext, SnapGuide, SnapKind, SnapResult, SnapSource, Snapper};
+pub use snap_align::{AlignmentGuideSource, AlignmentSnapConfig};
 pub use guides::{parse_typed_point, resolve_ref_point, GuideSnapSource};
 pub use kbd_cursor::{CursorClickHandle, CursorClickKind, CursorDirection};
 pub use snap_guides::{

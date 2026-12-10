@@ -170,6 +170,8 @@ pub struct SnapContext {
     pub active_layer: Option<LayerId>,
     /// Optional visible board rectangle for view-bounded snap sources (`REQ_UI_058`).
     pub view_rect: Option<Rect>,
+    /// Optional index of the moved footprint in `Board::footprints` (`REQ_BRD_098`).
+    pub moved_footprint: Option<usize>,
 }
 
 impl SnapContext {
@@ -182,6 +184,7 @@ impl SnapContext {
             reference_point: None,
             active_layer: None,
             view_rect: None,
+            moved_footprint: None,
         }
     }
 
@@ -194,6 +197,7 @@ impl SnapContext {
             reference_point: None,
             active_layer: None,
             view_rect: None,
+            moved_footprint: None,
         }
     }
 
@@ -210,6 +214,7 @@ impl SnapContext {
             reference_point: None,
             active_layer: None,
             view_rect: None,
+            moved_footprint: None,
         }
     }
 
@@ -240,6 +245,11 @@ impl SnapContext {
 
     pub const fn with_view_rect(mut self, view_rect: Rect) -> Self {
         self.view_rect = Some(view_rect);
+        self
+    }
+
+    pub const fn with_moved_footprint(mut self, footprint_index: usize) -> Self {
+        self.moved_footprint = Some(footprint_index);
         self
     }
 
