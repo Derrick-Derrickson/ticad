@@ -323,6 +323,13 @@ pub enum PropertyRecordKind {
     Unknown(String),
 }
 
+/// One `SmartUnions` record: its bytes as stored, and its properties.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AltiumSmartUnion {
+    pub raw: Vec<u8>,
+    pub properties: PropertyList,
+}
+
 /// A property-text record (`|KEY=VALUE|...`), used for Board6, Classes6, Nets6, etc.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AltiumPropertyRecord {
@@ -511,6 +518,9 @@ pub struct AltiumBoardDoc {
     /// Each union's name by union index, from the binary `UnionNames` stream (the ASCII form
     /// has no union records).
     pub union_names: std::collections::BTreeMap<u32, String>,
+    /// The binary `SmartUnions` records: settings of unions Altium maintains itself, such as
+    /// length tunings and drill tables (see [`super::unions`]).
+    pub smart_unions: Vec<AltiumSmartUnion>,
     pub unknown_records: Vec<UnknownRecord>,
 }
 
@@ -540,6 +550,7 @@ impl AltiumBoardDoc {
             board_regions: Vec::new(),
             component_bodies: Vec::new(),
             union_names: std::collections::BTreeMap::new(),
+            smart_unions: Vec::new(),
             unknown_records: Vec::new(),
         }
     }

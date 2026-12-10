@@ -408,6 +408,14 @@ pub fn write_pcbdoc_ascii(
     let offset = compute_workspace_offset(board);
     let unions = union_indices(board);
     let union_of = |uuid: &str| unions.get(uuid).copied().unwrap_or(0);
+    for g in board.generated.iter().filter(|g| g.kind == "tuning_pattern") {
+        if g.members.iter().any(|m| unions.contains_key(m)) {
+            report.approx_object(
+                format!("tuning_pattern:{}", g.uuid),
+                "tuning pattern exported as a union of its tracks: an ASCII PcbDoc cannot carry its length-tuning settings",
+            );
+        }
+    }
 
     // 1. Board records (header + origin + outline, V9 stack, legacy layer names) + cutouts.
     let cutout_regions = write_board_records(board, offset, &mut out, &mut report);

@@ -601,8 +601,16 @@ pub fn build_board(
     // Commit footprints to board.
     board.footprints = footprints.into_iter().collect();
 
-    // 16b. Unions -> groups of the items their primitives became.
-    super::unions::add_union_groups(&mut board, unions.0, &doc.union_names, || uuids.next());
+    // 16b. Unions -> tuning patterns (length tunings) or groups of the items their primitives
+    // became.
+    super::unions::add_unions(
+        &mut board,
+        unions.0,
+        &doc.union_names,
+        &doc.smart_unions,
+        |name| resolve_layer(&layer_map, name),
+        || uuids.next(),
+    );
 
     // 17. Ensure every LayerId referenced on the board exists in board.layers.
     ensure_referenced_layers(&mut board);

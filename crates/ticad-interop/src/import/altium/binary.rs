@@ -7,7 +7,7 @@
 use super::records::{
     altium_f64_to_nm, altium_units_to_nm, get_prop, layer_id_to_name, parse_ascii_coord_to_nm,
     parse_property_list, AltiumArc, AltiumBoardDoc, AltiumComponentBody, AltiumError,
-    AltiumFileFormat, AltiumFill, AltiumPad, AltiumPropertyRecord, AltiumRegion, AltiumText,
+    AltiumFileFormat, AltiumFill, AltiumPad, AltiumPropertyRecord, AltiumRegion, AltiumSmartUnion, AltiumText,
     AltiumTrack, AltiumVia, PrimitiveCommon, PropertyList, PropertyRecordKind, RegionArc, RegionVertex,
     UnknownRecord,
 };
@@ -934,6 +934,9 @@ pub fn decode_pcbdoc_binary(data: &[u8]) -> Result<AltiumBoardDoc, AltiumError> 
     if cfb.stream_exists("UnionNames/Data") {
         doc.union_names = decode_union_names(&cfb.read_stream("UnionNames/Data")?);
     }
+    if cfb.stream_exists("SmartUnions/Data") {
+        doc.smart_unions = decode_smart_unions(&cfb.read_stream("SmartUnions/Data")?);
+    }
 
     // Pads6 (multi-subrecord format)
     if cfb.stream_exists("Pads6/Data") {
@@ -976,6 +979,23 @@ pub fn decode_pcbdoc_binary(data: &[u8]) -> Result<AltiumBoardDoc, AltiumError> 
     }
 
     Ok(doc)
+}
+
+/// The `SmartUnions/Data` stream: per record a `u32` byte length, then a NUL-terminated
+/// Latin-1 property text (`|KEY=VALUE|...`), as in `Board6`. Its `Header` holds the record
+/// count. Records after a truncated one are dropped (they only cost settings, not items).
+/// What the records hold is described in [`super::unions`].
+pub fn decode_smart_unions(data: &[u8]) -> Vec<AltiumSmartUnion> {
+    let mut out = Vec::new();
+    let mut at = 0usize;
+    while let Some(len) = data.get(at..at + 4).map(|b| u32::from_le_bytes(b.try_into().expect("4 bytes")) as usize) {
+        let Some(raw) = data.get(at + 4..(at + 4).saturating_add(len)) else {
+            break;
+        };
+        out.push(AltiumSmartUnion { raw: raw.to_vec(), properties: parse_property_list(&decode_latin1(raw)) });
+        at += 4 + len;
+    }
+    out
 }
 
 /// The `UnionNames/Data` stream: a `u32` count, then per union its `u32` union index, the

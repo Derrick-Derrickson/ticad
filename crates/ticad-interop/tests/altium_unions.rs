@@ -6,9 +6,11 @@ use std::path::{Path, PathBuf};
 
 use ticad_interop::export::altium::write_pcbdoc_ascii;
 use ticad_interop::export::ExportOptions;
-use ticad_interop::import::altium::unions::ALTIUM_UNION_PREFIX;
+use base64::Engine as _;
+use ticad_interop::import::altium::unions::{ALTIUM_SMART_UNION_PREFIX, ALTIUM_UNION_PREFIX};
 use ticad_interop::import::altium::{read_pcbdoc_bytes, AltiumBoardDoc, AltiumImporter};
 use ticad_interop::import::{ImportOptions, Importer};
+use ticad_model::group::Generated;
 use ticad_model::Board;
 
 fn corpus(rel: &str) -> PathBuf {
@@ -106,13 +108,12 @@ fn partition(doc: &AltiumBoardDoc) -> BTreeSet<Vec<String>> {
         .collect()
 }
 
+/// The name and size of each union: groups and tuning patterns marked as Altium unions.
 fn union_groups(board: &Board) -> Vec<(String, usize)> {
-    let mut out: Vec<(String, usize)> = board
-        .groups
-        .iter()
-        .filter(|g| board.vars.user.contains_key(&format!("{ALTIUM_UNION_PREFIX}{}", g.uuid)))
-        .map(|g| (g.name.clone(), g.members.len()))
-        .collect();
+    let is_union = |uuid: &str| board.vars.user.contains_key(&format!("{ALTIUM_UNION_PREFIX}{uuid}"));
+    let groups = board.groups.iter().filter(|g| is_union(&g.uuid)).map(|g| (g.name.clone(), g.members.len()));
+    let tunings = board.generated.iter().filter(|g| is_union(&g.uuid)).map(|g| (g.name.clone(), g.members.len()));
+    let mut out: Vec<(String, usize)> = groups.chain(tunings).collect();
     out.sort();
     out
 }
@@ -170,9 +171,9 @@ fn edited_unions_stay_valid() {
         m
     };
     let before = union_numbers(&board);
-    let gi = board.groups.iter().position(|g| g.name == "Interactive Length Tunings 3").unwrap();
-    let members = board.groups[gi].members.clone();
-    let n = board.vars.user[&format!("{ALTIUM_UNION_PREFIX}{}", board.groups[gi].uuid)].parse::<u32>().unwrap();
+    let tuning = board.generated.iter().find(|g| g.name == "Interactive Length Tunings 3").unwrap();
+    let members = tuning.members.clone();
+    let n = board.vars.user[&format!("{ALTIUM_UNION_PREFIX}{}", tuning.uuid)].parse::<u32>().unwrap();
     assert_eq!(before.get(&n), Some(&members.len()));
 
     // A copy of a member is in no group, so in no union.
@@ -203,4 +204,55 @@ fn hifive1_drill_table_union_round_trips() {
     let want = partition(&read_pcbdoc_bytes(&std::fs::read(&reference).unwrap()).unwrap());
     assert_eq!(partition(&read_pcbdoc_bytes(&export(&board)).unwrap()), want);
     assert_eq!(union_groups(&import(&reference)), [("Union 2".to_owned(), 163)]);
+}
+
+/// The value of a generated object's parameter `head`, as text.
+fn param(g: &Generated, head: &str) -> String {
+    let p = g.params.iter().find(|p| p.head() == Some(head)).unwrap_or_else(|| panic!("no {head} in {}", g.name));
+    match p.args() {
+        [v] => v.as_str().map(str::to_owned).unwrap_or_else(|| ticad_sexpr::to_compact(v)),
+        args => args.iter().map(ticad_sexpr::to_compact).collect::<Vec<_>>().join(" "),
+    }
+}
+
+#[test]
+fn fastino_length_tunings_become_tuning_patterns() {
+    let tmp = TempDir::new("tunings");
+    let bytes = std::fs::read(tmp.copy("fastino/fastino.PcbDoc")).unwrap();
+    let doc = read_pcbdoc_bytes(&bytes).unwrap();
+    assert_eq!(doc.smart_unions.len(), 16, "15 length tunings and a drill table");
+    let board = import(&tmp.0.join("fastino.PcbDoc"));
+
+    let tunings: Vec<&Generated> = board.generated.iter().filter(|g| g.kind == "tuning_pattern").collect();
+    assert_eq!(tunings.len(), 15);
+    for t in &tunings {
+        // Every tuning holds the meander segments its record lists, as board tracks.
+        let raw = &board.vars.user[&format!("{ALTIUM_SMART_UNION_PREFIX}{}", t.uuid)];
+        let raw = base64::engine::general_purpose::STANDARD.decode(raw).unwrap();
+        let rec = doc.smart_unions.iter().find(|r| r.raw == raw).expect("raw record kept");
+        let segments = rec.properties.iter().filter(|(k, _)| k.starts_with("ACCLIST") && k.ends_with("X1")).count();
+        assert_eq!(t.members.len(), segments, "{}", t.name);
+        assert!(t.members.iter().all(|m| board.tracks.by_uuid(m).is_some()), "{}", t.name);
+        assert_eq!(param(t, "layer"), "B.Cu");
+        assert_eq!(param(t, "tuning_mode"), "single");
+        assert_eq!(param(t, "rounded"), "no");
+        assert_eq!(param(t, "last_track_width"), "0.185001");
+        assert_eq!(param(t, "max_amplitude"), "0.499999");
+    }
+
+    // CH_2_P: SX/SY 2288.4843,3417.4574 to EX/EY 2288.4843,3484.252 mil; target 15377462
+    // (1e-4 mil); gap 11.811 mil; miter 0.15; tolerance 500 mil.
+    let t = tunings.iter().find(|t| param(t, "last_netname") == "CH_2_P").unwrap();
+    assert_eq!(param(t, "base_line"), "(pts (xy 58.127501 -86.803418) (xy 58.127501 -88.500001))");
+    assert_eq!(param(t, "origin"), "(xy 58.127501 -86.803418)");
+    assert_eq!(param(t, "end"), "(xy 58.127501 -88.500001)");
+    assert_eq!(param(t, "target_length"), "39.058753");
+    assert_eq!(param(t, "target_length_min"), "26.358753");
+    assert_eq!(param(t, "min_spacing"), "0.485");
+    assert_eq!(param(t, "corner_radius_percent"), "30");
+    assert_eq!(param(t, "single_sided"), "no");
+
+    // The drill table stays a plain group, with its record kept.
+    let table = board.groups.iter().find(|g| g.name == "Drill Tables").unwrap();
+    assert!(board.vars.user.contains_key(&format!("{ALTIUM_SMART_UNION_PREFIX}{}", table.uuid)));
 }
