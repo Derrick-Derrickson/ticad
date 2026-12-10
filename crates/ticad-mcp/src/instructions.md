@@ -17,7 +17,7 @@ Workflow:
 4. checkpoint before risky changes; restore if they go badly. Run drc to verify. board_save to write.
 
 For bulk work, use `exec` with a tl script, which costs far fewer tokens than individual calls:
-  @U3.7            start a route at a pad        > X,Y / > +DX,+DY / > @R12.1   segments
+  @U3.7            start a route at a pad        > X,Y / > +DX,+DY (neg: +-1,+-2) / > R<ANGLE / > @R12.1   segments
   v B.Cu           via + switch layer            u [N] undo   .  commit   x  abort
   netlist FILE [lib DIR]   place TABLE.csv   outline X0,Y0 X1,Y1 [rR] | outline poly X,Y ...
   zone NET LAYERS [k=v]   keepout LAYERS [k=v]   zoneset NAME k=v   ?z   autolayers L1,L2|default

@@ -5,7 +5,8 @@
 //! @U3.7 [LAYER] [wW]        begin a route at a pad          (LAYER: F.Cu B.Cu In1.Cu L1..Ln)
 //! @X,Y LAYER [net NAME]     begin a route at a point
 //! > X,Y                     segment to absolute mm
-//! > +DX,+DY                 segment relative to the head
+//! > +DX,+DY                 segment relative to the head (negative: > +-1,+-2 or > +0,-2)
+//! > R<ANGLE                 segment relative to the head by distance and angle (e.g. > 5<45deg)
 //! > @R12.1                  segment to a pad centre
 //! v LAYER                   via, continue on LAYER
 //! ?alt @A.1 @B.2 [N]        N auto-routed variants in parallel (image), then: pick K

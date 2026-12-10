@@ -239,6 +239,13 @@ pub trait Tool: Send + Sync {
         false
     }
 
+    /// Last confirmed point in board coordinates (nanometres), used as the reference for
+    /// relative and polar typed coordinates. Tools that return `None` fall back to
+    /// `EditorState`'s tracked point history.
+    fn last_point(&self) -> Option<Point> {
+        None
+    }
+
     /// Current status bar hint line for the active tool (UIG-058).
     fn status_hint(&self) -> Option<String> {
         None
@@ -391,6 +398,11 @@ impl ToolStack {
     /// Whether the currently active tool has a confirmed point or segment that [`ToolStack::step_back`] can remove.
     pub fn can_step_back(&self) -> bool {
         self.active().is_some_and(Tool::can_step_back)
+    }
+
+    /// Last confirmed point reported by the active tool, if any.
+    pub fn last_point(&self) -> Option<Point> {
+        self.active().and_then(Tool::last_point)
     }
 
     /// Current status bar hint line from the active tool (UIG-058).
