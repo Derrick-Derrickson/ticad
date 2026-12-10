@@ -453,3 +453,25 @@ query-builder-history-heading = History
 query-builder-history-empty = No queries run yet.
 query-builder-bool-true = true
 query-builder-bool-false = false
+
+
+## Hover pre-highlight & hover card (T2.110)
+
+hover-status-short = { $kind } · { $layer } · { $dim }
+hover-status-full = { $kind }: { $refnet } · { $layer } · { $dim }
+hover-card-layer = Layer: { $layer }
+hover-card-dim = Size: { $dim }
+hover-rule-clearance = Clearance: { $clearance }
+hover-rule-netclass = Net class: { $netclass }
+hover-rule-locked = Locked
+hover-kind-track = Track
+hover-kind-via = Via
+hover-kind-pad = Pad
+hover-kind-footprint = Footprint
+hover-kind-zone = Copper zone
+hover-kind-area = Rule area
+hover-kind-text = Text
+hover-kind-graphic = Graphic
+hover-kind-dimension = Dimension
+hover-kind-barcode = Barcode
+hover-kind-object = Object

@@ -1,0 +1,1149 @@
+//! Hover pre-highlight overlay, status bar readout, and 500 ms hover card
+//! (REQ_UI_133, ARCH_UI_009, UIG-049, UIG-053, UIG-054).
+
+use super::OverlayProvider;
+use crate::tokens::Tokens;
+use std::f64::consts::PI;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use ticad_core::Snapshot;
+use ticad_edit::appearance::{Appearance, AppearanceHandle};
+use ticad_edit::inspect_report::{format_length_readout, format_size_readout};
+use ticad_edit::pick::{Candidate, Filter, pick};
+use ticad_edit::prefs::{PrefType, PrefValue, PrefsHandle, Schema, SettingDef};
+use ticad_edit::state::EditorState;
+use ticad_model::board::{Board, Track, TrackGeom};
+use ticad_model::geom::{arc_center, graphic_bbox, pad_bbox, track_bbox};
+use ticad_model::item::{Item, ItemId, ItemKind};
+use ticad_model::numeric::LengthUnit;
+use ticad_model::units::{Nm, Point};
+use ticad_model::{Footprint, LayerId, NetId, Pad, PadShape, Rect, to_mm};
+use ticad_render::View;
+use ticad_render::overlay::{OverlayColor, OverlayList, OverlayToken, StrokePattern};
+use ticad_render::scene::SceneLayer;
+use ticad_rules::Resolver;
+use ticad_rules::resolver::copper_subject;
+
+/// Preference path switching hover pre-highlight on and off (`REQ_UI_133`).
+pub const PREF_HOVER_HIGHLIGHT_ENABLED: &str = "display.hover.highlight";
+
+/// Preference path selecting whether hover pre-highlight outlines the object or its net (`REQ_UI_133`, `UIG-049`).
+pub const PREF_HOVER_HIGHLIGHT_MODE: &str = "display.hover.mode";
+
+/// Preference path switching the 500 ms hover card on and off (`UIG-053`).
+pub const PREF_HOVER_CARD_ENABLED: &str = "display.hover.card";
+
+/// Delay before the hover card appears when the pointer stays stationary (`UIG-053`).
+pub const HOVER_CARD_DELAY: Duration = Duration::from_millis(500);
+
+/// Pick radius used for hover pre-highlight, matching `SelectTool` (`0.5 mm`).
+pub const DEFAULT_HOVER_PICK_RADIUS_NM: Nm = 500_000;
+
+/// Maximum number of net items outlined per frame in `HoverHighlightMode::Net`.
+pub const DEFAULT_MAX_NET_OUTLINES: usize = 256;
+
+const HOVER_STROKE_WIDTH_PX: f32 = 2.0;
+const HOVER_STROKE_PATTERN: StrokePattern = StrokePattern::Solid;
+const CARD_OFFSET_PX: f32 = 16.0;
+const ESTIMATED_CARD_WIDTH_PX: f32 = 260.0;
+const ESTIMATED_CARD_HEIGHT_PX: f32 = 110.0;
+const ARC_STEPS: usize = 12;
+
+/// Whether hover pre-highlight outlines only the hovered object or its entire net (`REQ_UI_133`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HoverHighlightMode {
+    #[default]
+    Object,
+    Net,
+}
+
+impl HoverHighlightMode {
+    /// Parse a hover highlight mode string (`"object"` or `"net"`).
+    pub fn parse(s: &str) -> Result<Self, String> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "object" | "item" => Ok(Self::Object),
+            "net" => Ok(Self::Net),
+            other => Err(format!(
+                "unknown hover highlight mode '{other}' (expected object or net)"
+            )),
+        }
+    }
+
+    /// Canonical preference string for this mode.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Object => "object",
+            Self::Net => "net",
+        }
+    }
+}
+
+/// Register hover pre-highlight and hover card preferences into `schema`.
+pub fn register_hover_prefs(schema: &mut Schema) {
+    if schema.get(PREF_HOVER_HIGHLIGHT_ENABLED).is_none() {
+        let _ = schema.register(SettingDef::new(
+            PREF_HOVER_HIGHLIGHT_ENABLED,
+            "Display",
+            "Hover pre-highlight",
+            "Outline the object or net under the cursor before clicking.",
+            PrefValue::Bool(true),
+        ));
+    }
+    if schema.get(PREF_HOVER_HIGHLIGHT_MODE).is_none() {
+        let _ = schema.register(
+            SettingDef::new(
+                PREF_HOVER_HIGHLIGHT_MODE,
+                "Display",
+                "Hover pre-highlight mode",
+                "Highlight either the hovered object or its entire net.",
+                PrefValue::String(HoverHighlightMode::default().as_str().into()),
+            )
+            .with_type(PrefType::Enum(vec!["object".into(), "net".into()])),
+        );
+    }
+    if schema.get(PREF_HOVER_CARD_ENABLED).is_none() {
+        let _ = schema.register(SettingDef::new(
+            PREF_HOVER_CARD_ENABLED,
+            "Display",
+            "Hover info card",
+            "Show a hover card near the cursor after 500 ms with object and rule details.",
+            PrefValue::Bool(true),
+        ));
+    }
+}
+
+/// Live hover pre-highlight and hover card settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HoverSettings {
+    pub enabled: bool,
+    pub mode: HoverHighlightMode,
+    pub card_enabled: bool,
+    pub max_net_items: usize,
+}
+
+impl Default for HoverSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            mode: HoverHighlightMode::Object,
+            card_enabled: true,
+            max_net_items: DEFAULT_MAX_NET_OUTLINES,
+        }
+    }
+}
+
+impl HoverSettings {
+    /// Read hover settings from `prefs`, falling back to defaults for missing or invalid keys.
+    pub fn from_prefs(prefs: &PrefsHandle) -> Self {
+        let enabled = prefs
+            .get(PREF_HOVER_HIGHLIGHT_ENABLED)
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        let mode = prefs
+            .get(PREF_HOVER_HIGHLIGHT_MODE)
+            .and_then(|v| v.as_str().and_then(|s| HoverHighlightMode::parse(s).ok()))
+            .unwrap_or_default();
+        let card_enabled = prefs
+            .get(PREF_HOVER_CARD_ENABLED)
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        Self {
+            enabled,
+            mode,
+            card_enabled,
+            max_net_items: DEFAULT_MAX_NET_OUTLINES,
+        }
+    }
+}
+
+/// Thread-safe handle to live [`HoverSettings`] shared between the UI shell and [`HoverProvider`].
+#[derive(Clone, Debug, Default)]
+pub struct HoverSettingsHandle(Arc<Mutex<HoverSettings>>);
+
+impl HoverSettingsHandle {
+    pub fn new(settings: HoverSettings) -> Self {
+        Self(Arc::new(Mutex::new(settings)))
+    }
+
+    pub fn get(&self) -> HoverSettings {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn set(&self, settings: HoverSettings) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = settings;
+    }
+
+    /// Synchronise from `prefs`; returns `true` if any setting changed.
+    pub fn sync_from_prefs(&self, prefs: &PrefsHandle) -> bool {
+        let next = HoverSettings::from_prefs(prefs);
+        let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if *guard != next {
+            *guard = next;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// Concise hovered-object summary shown in the status bar and hover card (`UIG-053`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HoverSummary {
+    pub kind_label: String,
+    pub net_or_ref: String,
+    pub layer: String,
+    pub dimension: String,
+}
+
+impl HoverSummary {
+    /// Format a single-line status bar readout (`UIG-053`).
+    pub fn status_line(&self) -> String {
+        if self.net_or_ref.is_empty() {
+            crate::tr!(
+                "hover-status-short",
+                context: "Status bar readout for hovered object without reference or net",
+                kind = self.kind_label.as_str(),
+                layer = self.layer.as_str(),
+                dim = self.dimension.as_str()
+            )
+        } else {
+            crate::tr!(
+                "hover-status-full",
+                context: "Status bar readout for hovered object with reference or net",
+                kind = self.kind_label.as_str(),
+                refnet = self.net_or_ref.as_str(),
+                layer = self.layer.as_str(),
+                dim = self.dimension.as_str()
+            )
+        }
+    }
+}
+
+/// Per-frame hover pick, status summary, and 500 ms hover card timer (`UIG-053`, `UIG-054`).
+#[derive(Clone, Debug)]
+pub struct HoverTracker {
+    pub target: Option<Candidate>,
+    pub pointer_board: Option<Point>,
+    pub pointer_screen: Option<egui::Pos2>,
+    pub last_move_at: Instant,
+    pub snapshot_rev: u64,
+    pub summary: Option<HoverSummary>,
+    pub card_rules: Option<Vec<String>>,
+}
+
+impl Default for HoverTracker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl HoverTracker {
+    pub fn new() -> Self {
+        Self {
+            target: None,
+            pointer_board: None,
+            pointer_screen: None,
+            last_move_at: Instant::now(),
+            snapshot_rev: 0,
+            summary: None,
+            card_rules: None,
+        }
+    }
+
+    /// Clear hover state (e.g., when the pointer leaves the canvas).
+    pub fn clear(&mut self) {
+        self.target = None;
+        self.pointer_board = None;
+        self.pointer_screen = None;
+        self.summary = None;
+        self.card_rules = None;
+    }
+
+    /// Update hover state for the current pointer position.
+    ///
+    /// Runs at most one bounded spatial-index pick when the pointer moves or the snapshot/appearance
+    /// changes, keeping per-pointer-move cost well inside the 5 ms frame budget (`UIG-053`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_pointer(
+        &mut self,
+        snapshot: &Snapshot,
+        appearance: &Appearance,
+        filter: &Filter,
+        pointer_board: Option<Point>,
+        pointer_screen: Option<egui::Pos2>,
+        unit: LengthUnit,
+        now: Instant,
+    ) {
+        let Some(pt) = pointer_board else {
+            self.clear();
+            return;
+        };
+
+        let moved_board = self.pointer_board != Some(pt);
+        let moved_screen = self.pointer_screen != pointer_screen;
+        let rev_changed = self.snapshot_rev != snapshot.rev;
+
+        if !moved_board && !moved_screen && !rev_changed {
+            return;
+        }
+
+        if moved_board || moved_screen {
+            self.last_move_at = now;
+        }
+
+        self.pointer_board = Some(pt);
+        self.pointer_screen = pointer_screen;
+        self.snapshot_rev = snapshot.rev;
+
+        let next_target = pick(pt, DEFAULT_HOVER_PICK_RADIUS_NM, filter, appearance, snapshot)
+            .into_iter()
+            .next();
+
+        let target_changed =
+            next_target.as_ref().map(|c| c.id) != self.target.as_ref().map(|c| c.id);
+        if target_changed || rev_changed {
+            self.card_rules = None;
+            self.summary = next_target
+                .as_ref()
+                .map(|c| summarize_candidate(&snapshot.board, c, unit));
+            self.target = next_target;
+        }
+    }
+
+    /// Returns `true` when the hover card should be displayed at `now` (`UIG-053`, `UIG-054`).
+    pub fn should_show_card(&self, settings: HoverSettings, now: Instant) -> bool {
+        settings.card_enabled
+            && self.target.is_some()
+            && self.summary.is_some()
+            && now.saturating_duration_since(self.last_move_at) >= HOVER_CARD_DELAY
+    }
+
+    /// Remaining duration until the 500 ms hover card delay expires, if waiting.
+    pub fn time_until_card(&self, settings: HoverSettings, now: Instant) -> Option<Duration> {
+        if !settings.card_enabled || self.target.is_none() || self.summary.is_none() {
+            return None;
+        }
+        let elapsed = now.saturating_duration_since(self.last_move_at);
+        if elapsed >= HOVER_CARD_DELAY {
+            None
+        } else {
+            Some(HOVER_CARD_DELAY - elapsed)
+        }
+    }
+
+    /// Lazily compute and cache the applicable rule lines for the hovered object (`UIG-053`).
+    pub fn ensure_card_rules(&mut self, board: &Board, unit: LengthUnit) -> &[String] {
+        if self.card_rules.is_none() {
+            let rules = self
+                .target
+                .as_ref()
+                .map(|c| resolve_candidate_rules(board, c, unit))
+                .unwrap_or_default();
+            self.card_rules = Some(rules);
+        }
+        self.card_rules.as_deref().unwrap_or(&[])
+    }
+}
+
+/// Shared handle to [`HoverTracker`] for synchronizing canvas picking, status bar, and overlays.
+#[derive(Clone, Debug, Default)]
+pub struct HoverTrackerHandle(Arc<Mutex<HoverTracker>>);
+
+impl HoverTrackerHandle {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_lock<R>(&self, f: impl FnOnce(&mut HoverTracker) -> R) -> R {
+        let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        f(&mut guard)
+    }
+}
+
+/// Compute a hover card top-left position inside `canvas_rect` that never covers `cursor` (`UIG-054`).
+pub fn place_hover_card_pos(
+    cursor: egui::Pos2,
+    card_size: egui::Vec2,
+    canvas_rect: egui::Rect,
+) -> egui::Pos2 {
+    let mut x = cursor.x + CARD_OFFSET_PX;
+    if x + card_size.x > canvas_rect.right() {
+        x = (cursor.x - CARD_OFFSET_PX - card_size.x).max(canvas_rect.left());
+    }
+    let mut y = cursor.y + CARD_OFFSET_PX;
+    if y + card_size.y > canvas_rect.bottom() {
+        y = (cursor.y - CARD_OFFSET_PX - card_size.y).max(canvas_rect.top());
+    }
+    egui::pos2(x, y)
+}
+
+/// Draw the non-focusable hover card near `pointer_screen` when `HoverTracker::should_show_card`
+/// is true (`UIG-053`, `UIG-054`).
+#[allow(clippy::too_many_arguments)]
+pub fn show_hover_card(
+    ctx: &egui::Context,
+    canvas_rect: egui::Rect,
+    tracker: &mut HoverTracker,
+    board: &Board,
+    unit: LengthUnit,
+    settings: HoverSettings,
+    tokens: &Tokens,
+    now: Instant,
+) {
+    if !tracker.should_show_card(settings, now) {
+        return;
+    }
+    let Some(cursor) = tracker.pointer_screen else {
+        return;
+    };
+    let Some(summary) = tracker.summary.clone() else {
+        return;
+    };
+    let rules = tracker.ensure_card_rules(board, unit).to_vec();
+    let card_pos = place_hover_card_pos(
+        cursor,
+        egui::vec2(ESTIMATED_CARD_WIDTH_PX, ESTIMATED_CARD_HEIGHT_PX),
+        canvas_rect,
+    );
+
+    egui::Area::new(egui::Id::unique("ticad_hover_card"))
+        .order(egui::Order::Tooltip)
+        .fixed_pos(card_pos)
+        .interactable(false)
+        .show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(tokens.bg_tooltip)
+                .stroke(egui::Stroke::new(1.0, tokens.border_control))
+                .corner_radius(tokens.radius)
+                .inner_margin(tokens.space_m)
+                .show(ui, |ui| {
+                    ui.set_max_width(ESTIMATED_CARD_WIDTH_PX);
+                    let title = if summary.net_or_ref.is_empty() {
+                        summary.kind_label.clone()
+                    } else {
+                        format!("{} — {}", summary.kind_label, summary.net_or_ref)
+                    };
+                    ui.label(
+                        egui::RichText::new(title)
+                            .font(tokens.text_body.clone())
+                            .color(tokens.fg_text),
+                    );
+                    let layer_line = crate::tr!(
+                        "hover-card-layer",
+                        context: "Layer line in the hover card",
+                        layer = summary.layer.as_str()
+                    );
+                    ui.label(
+                        egui::RichText::new(layer_line)
+                            .font(tokens.text_small.clone())
+                            .color(tokens.fg_inactive),
+                    );
+                    let dim_line = crate::tr!(
+                        "hover-card-dim",
+                        context: "Dimension line in the hover card",
+                        dim = summary.dimension.as_str()
+                    );
+                    ui.label(
+                        egui::RichText::new(dim_line)
+                            .font(tokens.text_small.clone())
+                            .color(tokens.fg_inactive),
+                    );
+                    for rule in &rules {
+                        ui.label(
+                            egui::RichText::new(rule)
+                                .font(tokens.text_small.clone())
+                                .color(tokens.accent),
+                        );
+                    }
+                });
+        });
+}
+
+/// Canvas overlay provider that outlines the hovered object or its net (`REQ_UI_133`, `UIG-049`).
+#[derive(Clone, Debug, Default)]
+pub struct HoverProvider {
+    settings: HoverSettingsHandle,
+    tracker: Option<HoverTrackerHandle>,
+    appearance: Option<AppearanceHandle>,
+}
+
+impl HoverProvider {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_handle(settings: HoverSettingsHandle) -> Self {
+        Self {
+            settings,
+            tracker: None,
+            appearance: None,
+        }
+    }
+
+    pub fn with_shared(
+        settings: HoverSettingsHandle,
+        tracker: HoverTrackerHandle,
+        appearance: AppearanceHandle,
+    ) -> Self {
+        Self {
+            settings,
+            tracker: Some(tracker),
+            appearance: Some(appearance),
+        }
+    }
+}
+
+impl OverlayProvider for HoverProvider {
+    fn build(
+        &self,
+        snapshot: &Snapshot,
+        editor: &EditorState,
+        view: &View,
+        out: &mut OverlayList,
+    ) {
+        let settings = self.settings.get();
+        if !settings.enabled {
+            return;
+        }
+        let Some(cursor) = editor.cursor() else {
+            return;
+        };
+
+        let cached_target = self.tracker.as_ref().and_then(|t| {
+            t.with_lock(|tr| {
+                if tr.snapshot_rev == snapshot.rev && tr.pointer_board == Some(cursor.raw) {
+                    tr.target.clone()
+                } else {
+                    None
+                }
+            })
+        });
+
+        let candidate = match cached_target {
+            Some(c) => c,
+            None => {
+                let app = self
+                    .appearance
+                    .as_ref()
+                    .map(|a| a.get())
+                    .unwrap_or_else(|| appearance_from_view(view));
+                let filter = editor.select_filter().get();
+                let Some(c) = pick(
+                    cursor.raw,
+                    DEFAULT_HOVER_PICK_RADIUS_NM,
+                    &filter,
+                    &app,
+                    snapshot,
+                )
+                .into_iter()
+                .next() else {
+                    return;
+                };
+                c
+            }
+        };
+
+        let color: OverlayColor = OverlayToken::Hover.into();
+        let board = &snapshot.board;
+
+        match settings.mode {
+            HoverHighlightMode::Object => {
+                emit_item_outline(board, candidate.id, color, out);
+            }
+            HoverHighlightMode::Net => {
+                if let Some(net) = item_net(board, candidate.id)
+                    && net.0 != 0
+                {
+                    emit_net_outlines(board, net, settings.max_net_items, color, out);
+                } else {
+                    emit_item_outline(board, candidate.id, color, out);
+                }
+            }
+        }
+    }
+}
+
+fn appearance_from_view(view: &View) -> Appearance {
+    let mut app = Appearance::default();
+    if !view.layers.is_empty() {
+        for layer_id in ticad_model::LayerSet(u128::MAX).iter() {
+            app.set_layer_visible(layer_id, false);
+        }
+        for (sl, _) in &view.layers {
+            if let SceneLayer::Board(id) = sl {
+                app.set_layer_visible(*id, true);
+            }
+        }
+    }
+    app
+}
+
+fn item_net(board: &Board, id: ItemId) -> Option<NetId> {
+    match board.item(id)? {
+        Item::Track(t) => Some(t.net),
+        Item::Via(v) => Some(v.net),
+        Item::Pad(p) => Some(p.net),
+        Item::Zone(z) => Some(z.net),
+        _ => None,
+    }
+}
+
+fn emit_net_outlines(
+    board: &Board,
+    net: NetId,
+    max_items: usize,
+    color: OverlayColor,
+    out: &mut OverlayList,
+) {
+    let mut emitted = 0usize;
+
+    for (idx, t) in board.tracks.iter().enumerate() {
+        if emitted >= max_items {
+            return;
+        }
+        if t.net == net {
+            emit_track_outline(t, color, out);
+            let _ = idx;
+            emitted += 1;
+        }
+    }
+
+    for v in &board.vias {
+        if emitted >= max_items {
+            return;
+        }
+        if v.net == net {
+            out.circle(
+                (to_mm(v.pos.x), to_mm(v.pos.y)),
+                to_mm(v.size) * 0.5,
+                Some(color),
+                None,
+                HOVER_STROKE_WIDTH_PX,
+                HOVER_STROKE_PATTERN,
+            );
+            emitted += 1;
+        }
+    }
+
+    for fp in board.footprints.iter() {
+        for p in &fp.pads {
+            if emitted >= max_items {
+                return;
+            }
+            if p.net == net {
+                emit_pad_outline(p, color, out);
+                emitted += 1;
+            }
+        }
+    }
+
+    for z in &board.zones {
+        if emitted >= max_items {
+            return;
+        }
+        if z.net == net
+            && let Some(ring) = z.outline.first()
+        {
+            emit_poly_outline(ring, color, out);
+            emitted += 1;
+        }
+    }
+}
+
+fn emit_item_outline(board: &Board, id: ItemId, color: OverlayColor, out: &mut OverlayList) {
+    let Some(item) = board.item(id) else {
+        return;
+    };
+    match item {
+        Item::Track(t) => emit_track_outline(&t, color, out),
+        Item::Via(v) => out.circle(
+            (to_mm(v.pos.x), to_mm(v.pos.y)),
+            to_mm(v.size) * 0.5,
+            Some(color),
+            None,
+            HOVER_STROKE_WIDTH_PX,
+            HOVER_STROKE_PATTERN,
+        ),
+        Item::Pad(p) => emit_pad_outline(&p, color, out),
+        Item::Footprint(fp) => {
+            let bb = footprint_bbox(&fp);
+            if !bb.is_empty() {
+                emit_rect_outline(bb, color, out);
+            }
+        }
+        Item::Zone(z) => {
+            if let Some(ring) = z.outline.first() {
+                emit_poly_outline(ring, color, out);
+            }
+        }
+        Item::Area(a) => {
+            if let Some(area) = board.areas().into_iter().find(|cand| cand.uuid == a.uuid)
+                && let Some(ring) = area.outline.first()
+            {
+                emit_poly_outline(ring, color, out);
+            }
+        }
+        Item::Graphic(g) => emit_rect_outline(graphic_bbox(&g), color, out),
+        Item::Text(t) => {
+            let h = t.size.0.max(250_000);
+            let w = (t.text.chars().count().max(1) as i64) * h * 6 / 10;
+            let bb = Rect::from_points(
+                Point::new(t.at.x - w / 2, t.at.y - h / 2),
+                Point::new(t.at.x + w / 2, t.at.y + h / 2),
+            );
+            emit_rect_outline(bb, color, out);
+        }
+        Item::Dimension(d) => {
+            let layout = d.layout(board);
+            let mut bb = Rect::EMPTY;
+            for (a, b) in &layout.lines {
+                bb = bb.union(&Rect::from_points(*a, *b));
+            }
+            if !bb.is_empty() {
+                emit_rect_outline(bb, color, out);
+            }
+        }
+        Item::Barcode(b) => {
+            let r = (b.height / 2).max(250_000);
+            let bb = Rect::from_points(
+                Point::new(b.at.x - r, b.at.y - r),
+                Point::new(b.at.x + r, b.at.y + r),
+            );
+            emit_rect_outline(bb, color, out);
+        }
+        _ => {}
+    }
+}
+
+fn emit_rect_outline(bb: Rect, color: OverlayColor, out: &mut OverlayList) {
+    if bb.is_empty() {
+        return;
+    }
+    out.rect(
+        (to_mm(bb.min.x), to_mm(bb.min.y)),
+        (to_mm(bb.max.x), to_mm(bb.max.y)),
+        Some(color),
+        None,
+        HOVER_STROKE_WIDTH_PX,
+        HOVER_STROKE_PATTERN,
+    );
+}
+
+fn emit_poly_outline(pts: &[Point], color: OverlayColor, out: &mut OverlayList) {
+    if pts.len() < 2 {
+        return;
+    }
+    let pts_mm: Vec<(f64, f64)> = pts.iter().map(|p| (to_mm(p.x), to_mm(p.y))).collect();
+    out.polyline(
+        pts_mm,
+        true,
+        color,
+        HOVER_STROKE_WIDTH_PX,
+        HOVER_STROKE_PATTERN,
+    );
+}
+
+fn emit_pad_outline(pad: &Pad, color: OverlayColor, out: &mut OverlayList) {
+    if matches!(pad.shape, PadShape::Circle) {
+        let r = to_mm(pad.size.0.max(pad.size.1)) * 0.5;
+        out.circle(
+            (to_mm(pad.pos.x), to_mm(pad.pos.y)),
+            r,
+            Some(color),
+            None,
+            HOVER_STROKE_WIDTH_PX,
+            HOVER_STROKE_PATTERN,
+        );
+        return;
+    }
+    let hx = to_mm(pad.size.0) * 0.5;
+    let hy = to_mm(pad.size.1) * 0.5;
+    let cx = to_mm(pad.pos.x);
+    let cy = to_mm(pad.pos.y);
+    let rad = pad.angle.to_radians();
+    let (s, c) = rad.sin_cos();
+    let corners = [(-hx, -hy), (hx, -hy), (hx, hy), (-hx, hy)]
+        .into_iter()
+        .map(|(lx, ly)| (cx + lx * c - ly * s, cy + lx * s + ly * c))
+        .collect();
+    out.polyline(
+        corners,
+        true,
+        color,
+        HOVER_STROKE_WIDTH_PX,
+        HOVER_STROKE_PATTERN,
+    );
+}
+
+fn emit_track_outline(track: &Track, color: OverlayColor, out: &mut OverlayList) {
+    let half_w = to_mm(track.width) * 0.5;
+    match track.geom {
+        TrackGeom::Segment { a, b } => {
+            let ax = to_mm(a.x);
+            let ay = to_mm(a.y);
+            let bx = to_mm(b.x);
+            let by = to_mm(b.y);
+            let dx = bx - ax;
+            let dy = by - ay;
+            let len = dx.hypot(dy);
+            if len < 1e-6 {
+                out.circle(
+                    (ax, ay),
+                    half_w,
+                    Some(color),
+                    None,
+                    HOVER_STROKE_WIDTH_PX,
+                    HOVER_STROKE_PATTERN,
+                );
+                return;
+            }
+            let nx = -dy / len * half_w;
+            let ny = dx / len * half_w;
+            let pts = vec![
+                (ax + nx, ay + ny),
+                (bx + nx, by + ny),
+                (bx - nx, by - ny),
+                (ax - nx, ay - ny),
+            ];
+            out.polyline(
+                pts,
+                true,
+                color,
+                HOVER_STROKE_WIDTH_PX,
+                HOVER_STROKE_PATTERN,
+            );
+        }
+        TrackGeom::Arc { start, mid, end } => {
+            if let Some((cx, cy, r)) = arc_center(start, mid, end) {
+                let mut a0 = (start.y as f64 - cy).atan2(start.x as f64 - cx);
+                let am = (mid.y as f64 - cy).atan2(mid.x as f64 - cx);
+                let mut a1 = (end.y as f64 - cy).atan2(end.x as f64 - cx);
+                let cross = (mid.x as f64 - start.x as f64) * (end.y as f64 - start.y as f64)
+                    - (mid.y as f64 - start.y as f64) * (end.x as f64 - start.x as f64);
+                let mut sweep = a1 - a0;
+                if cross >= 0.0 && sweep < 0.0 {
+                    sweep += 2.0 * PI;
+                } else if cross < 0.0 && sweep > 0.0 {
+                    sweep -= 2.0 * PI;
+                }
+                let _ = (am, a0, a1);
+                a1 = a0 + sweep;
+                let _ = a1;
+                let cx_mm = cx / 1_000_000.0;
+                let cy_mm = cy / 1_000_000.0;
+                let r_mm = r / 1_000_000.0;
+                let mut pts = Vec::with_capacity(ARC_STEPS + 1);
+                for i in 0..=ARC_STEPS {
+                    let ang = a0 + sweep * (i as f64 / ARC_STEPS as f64);
+                    pts.push((cx_mm + r_mm * ang.cos(), cy_mm + r_mm * ang.sin()));
+                }
+                a0 = 0.0;
+                let _ = a0;
+                out.polyline(
+                    pts,
+                    false,
+                    color,
+                    HOVER_STROKE_WIDTH_PX,
+                    HOVER_STROKE_PATTERN,
+                );
+            } else {
+                let bb = track_bbox(track);
+                emit_rect_outline(bb, color, out);
+            }
+        }
+    }
+}
+
+fn footprint_bbox(fp: &Footprint) -> Rect {
+    let mut bb = Rect::EMPTY;
+    for p in &fp.pads {
+        bb = bb.union(&pad_bbox(p));
+    }
+    for g in &fp.graphics {
+        bb = bb.union(&graphic_bbox(g));
+    }
+    bb
+}
+
+fn net_display_name(board: &Board, net: NetId) -> String {
+    if net.0 == 0 {
+        return String::new();
+    }
+    let name = board.net_name(net);
+    if name.is_empty() {
+        format!("Net {}", net.0)
+    } else {
+        name.to_owned()
+    }
+}
+
+fn layer_pair_label(board: &Board, layers: &ticad_model::LayerSet, fallback: LayerId) -> String {
+    let _ = board;
+    let names: Vec<String> = layers.iter().map(|id| id.name()).collect();
+    match names.len() {
+        0 => fallback.name(),
+        1 => names[0].clone(),
+        _ => format!("{}–{}", names[0], names[names.len() - 1]),
+    }
+}
+
+fn summarize_candidate(board: &Board, c: &Candidate, unit: LengthUnit) -> HoverSummary {
+    let kind_label = item_kind_label(c.kind);
+    let layer = c.layer.name().to_owned();
+
+    let Some(item) = board.item(c.id) else {
+        return HoverSummary {
+            kind_label,
+            net_or_ref: String::new(),
+            layer,
+            dimension: String::new(),
+        };
+    };
+
+    match item {
+        Item::Track(t) => {
+            let len_nm = match t.geom {
+                TrackGeom::Segment { a, b } => {
+                    ((b.x - a.x) as f64).hypot((b.y - a.y) as f64).round() as Nm
+                }
+                TrackGeom::Arc { start, end, .. } => {
+                    ((end.x - start.x) as f64)
+                        .hypot((end.y - start.y) as f64)
+                        .round() as Nm
+                }
+            };
+            HoverSummary {
+                kind_label,
+                net_or_ref: net_display_name(board, t.net),
+                layer: t.layer.name().to_owned(),
+                dimension: format!(
+                    "W {} · L {}",
+                    format_length_readout(t.width, unit),
+                    format_length_readout(len_nm, unit)
+                ),
+            }
+        }
+        Item::Via(v) => HoverSummary {
+            kind_label,
+            net_or_ref: net_display_name(board, v.net),
+            layer: format!("{}–{}", v.layers.0.name(), v.layers.1.name()),
+            dimension: format!(
+                "Ø {} / {}",
+                format_length_readout(v.size, unit),
+                format_length_readout(v.drill, unit)
+            ),
+        },
+        Item::Pad(p) => {
+            let fp_ref = board
+                .footprints
+                .iter()
+                .find(|fp| fp.pads.iter().any(|cand| cand.uuid == p.uuid))
+                .map(|fp| fp.reference.as_str())
+                .unwrap_or("");
+            let net = net_display_name(board, p.net);
+            let net_or_ref = match (fp_ref.is_empty(), net.is_empty()) {
+                (false, false) => format!("{fp_ref}.{} ({net})", p.number),
+                (false, true) => format!("{fp_ref}.{}", p.number),
+                (true, false) => format!("{} ({net})", p.number),
+                (true, true) => p.number.clone(),
+            };
+            HoverSummary {
+                kind_label,
+                net_or_ref,
+                layer: layer_pair_label(board, &p.layers, c.layer),
+                dimension: format_size_readout(p.size.0, p.size.1, unit),
+            }
+        }
+        Item::Footprint(fp) => {
+            let bb = footprint_bbox(&fp);
+            let dim = if bb.is_empty() {
+                format!("{} pads", fp.pads.len())
+            } else {
+                format_size_readout(bb.width(), bb.height(), unit)
+            };
+            HoverSummary {
+                kind_label,
+                net_or_ref: fp.reference.clone(),
+                layer: fp.layer.name().to_owned(),
+                dimension: dim,
+            }
+        }
+        Item::Zone(z) => {
+            let mut bb = Rect::EMPTY;
+            for ring in &z.outline {
+                for pt in ring {
+                    bb = bb.union(&Rect::from_points(*pt, *pt));
+                }
+            }
+            HoverSummary {
+                kind_label,
+                net_or_ref: net_display_name(board, z.net),
+                layer: layer_pair_label(board, &z.layers, c.layer),
+                dimension: if bb.is_empty() {
+                    String::new()
+                } else {
+                    format_size_readout(bb.width(), bb.height(), unit)
+                },
+            }
+        }
+        Item::Area(a) => {
+            let area = board.areas().into_iter().find(|cand| cand.uuid == a.uuid);
+            let mut bb = Rect::EMPTY;
+            if let Some(ar) = &area {
+                for ring in &ar.outline {
+                    for pt in ring {
+                        bb = bb.union(&Rect::from_points(*pt, *pt));
+                    }
+                }
+            }
+            HoverSummary {
+                kind_label,
+                net_or_ref: area.as_ref().map(|ar| ar.name.clone()).unwrap_or_default(),
+                layer: area
+                    .as_ref()
+                    .map(|ar| layer_pair_label(board, &ar.layers, c.layer))
+                    .unwrap_or(layer),
+                dimension: if bb.is_empty() {
+                    String::new()
+                } else {
+                    format_size_readout(bb.width(), bb.height(), unit)
+                },
+            }
+        }
+        Item::Text(t) => HoverSummary {
+            kind_label,
+            net_or_ref: t.text.lines().next().unwrap_or("").to_owned(),
+            layer: t.layer.name().to_owned(),
+            dimension: format_length_readout(t.size.0, unit),
+        },
+        Item::Graphic(g) => {
+            let bb = graphic_bbox(&g);
+            HoverSummary {
+                kind_label,
+                net_or_ref: String::new(),
+                layer: g.layer.name().to_owned(),
+                dimension: format_size_readout(bb.width(), bb.height(), unit),
+            }
+        }
+        Item::Dimension(d) => {
+            let layout = d.layout(board);
+            HoverSummary {
+                kind_label,
+                net_or_ref: String::new(),
+                layer: d.layer.name().to_owned(),
+                dimension: layout
+                    .texts
+                    .first()
+                    .map(|(_, text)| text.clone())
+                    .unwrap_or_default(),
+            }
+        }
+        Item::Barcode(b) => HoverSummary {
+            kind_label,
+            net_or_ref: b.content.clone(),
+            layer: b.layer.name().to_owned(),
+            dimension: format_length_readout(b.height, unit),
+        },
+        _ => HoverSummary {
+            kind_label,
+            net_or_ref: String::new(),
+            layer,
+            dimension: String::new(),
+        },
+    }
+}
+
+fn item_kind_label(kind: ItemKind) -> String {
+    match kind {
+        ItemKind::Track => crate::tr!("hover-kind-track", context: "Hovered item kind: track"),
+        ItemKind::Via => crate::tr!("hover-kind-via", context: "Hovered item kind: via"),
+        ItemKind::Pad => crate::tr!("hover-kind-pad", context: "Hovered item kind: pad"),
+        ItemKind::Footprint => {
+            crate::tr!("hover-kind-footprint", context: "Hovered item kind: footprint")
+        }
+        ItemKind::Zone => crate::tr!("hover-kind-zone", context: "Hovered item kind: copper zone"),
+        ItemKind::Area => crate::tr!("hover-kind-area", context: "Hovered item kind: rule area"),
+        ItemKind::Text => crate::tr!("hover-kind-text", context: "Hovered item kind: text"),
+        ItemKind::Graphic => {
+            crate::tr!("hover-kind-graphic", context: "Hovered item kind: graphic")
+        }
+        ItemKind::Dimension => {
+            crate::tr!("hover-kind-dimension", context: "Hovered item kind: dimension")
+        }
+        ItemKind::Barcode => {
+            crate::tr!("hover-kind-barcode", context: "Hovered item kind: barcode")
+        }
+        _ => crate::tr!("hover-kind-object", context: "Hovered item kind: generic object"),
+    }
+}
+
+fn candidate_matches_item_ref(board: &Board, id: ItemId, item_ref: ticad_geom::ItemRef) -> bool {
+    match (id.kind, item_ref) {
+        (ItemKind::Track, ticad_geom::ItemRef::Track(i)) => i == id.index,
+        (ItemKind::Via, ticad_geom::ItemRef::Via(i)) => i == id.index,
+        (ItemKind::Zone, ticad_geom::ItemRef::ZoneFill { zone, .. }) => zone == id.index,
+        (ItemKind::Pad, ticad_geom::ItemRef::Pad { fp, pad }) => {
+            let Some(Item::Pad(target)) = board.item(id) else {
+                return false;
+            };
+            board
+                .footprints
+                .nth(fp as usize)
+                .and_then(|f| f.pads.get(pad as usize))
+                .is_some_and(|p| p.uuid == target.uuid)
+        }
+        _ => false,
+    }
+}
+
+fn resolve_candidate_rules(board: &Board, c: &Candidate, unit: LengthUnit) -> Vec<String> {
+    let mut lines = Vec::new();
+    let resolver = Resolver::new(board);
+    let idx = ticad_geom::CopperIndex::build(board);
+
+    let copper_item = idx
+        .items
+        .iter()
+        .find(|it| candidate_matches_item_ref(board, c.id, it.item));
+    if let Some(cit) = copper_item {
+        let subj = copper_subject(cit);
+        let clr = resolver.clearance_bound(board, subj);
+        let clr_str = format_length_readout(clr, unit);
+        lines.push(crate::tr!(
+            "hover-rule-clearance",
+            context: "Clearance rule value shown in hover card",
+            clearance = clr_str
+        ));
+    } else if matches!(
+        c.kind,
+        ItemKind::Track | ItemKind::Via | ItemKind::Pad | ItemKind::Zone
+    ) {
+        let clr_str = format_length_readout(board.rules.clearance, unit);
+        lines.push(crate::tr!(
+            "hover-rule-clearance",
+            context: "Clearance rule value shown in hover card",
+            clearance = clr_str
+        ));
+    }
+
+    if let Some(net) = item_net(board, c.id)
+        && net.0 != 0
+        && let Some(nc) = board.netclass_for(net)
+        && !nc.name.is_empty()
+    {
+        lines.push(crate::tr!(
+            "hover-rule-netclass",
+            context: "Netclass name shown in hover card",
+            netclass = nc.name.as_str()
+        ));
+    }
+
+    if c.locked {
+        lines.push(crate::tr!(
+            "hover-rule-locked",
+            context: "Locked indicator shown in hover card"
+        ));
+    }
+
+    lines
+}
