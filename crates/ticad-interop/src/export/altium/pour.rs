@@ -57,6 +57,8 @@ pub(super) struct GraphicRegion {
     pub pts: Vec<Point>,
     /// A filled circle `(centre, radius)`, written as four arc edges; `pts` is then unused.
     pub circle: Option<(Point, Nm)>,
+    /// A polygon cut-out (KIND=1) rather than copper or a graphic.
+    pub cutout: bool,
 }
 
 /// The zone was imported from an Altium copper Region or Fill: static copper that is
@@ -104,6 +106,7 @@ fn write_region_record(
     name: &str,
     is_board_cutout: bool,
     is_keepout: bool,
+    polygon_cutout: bool,
     pts: &[Point],
     circle: Option<(Point, Nm)>,
     offset: (Nm, Nm),
@@ -124,7 +127,7 @@ fn write_region_record(
     rec.bool("POLYGONOUTLINE", false);
     rec.bool("USERROUTED", true);
     rec.int("UNIONINDEX", 0);
-    rec.int("KIND", 0);
+    rec.int("KIND", i32::from(polygon_cutout));
     // Altium saves free and component regions as shape-based with SUBPOLYINDEX=-1 (pour
     // fragments, see `write_pour_fragment`, carry neither). Without ISSHAPEBASED Altium's
     // board clearance check reports copper regions as touching the board edge.
@@ -490,6 +493,22 @@ struct PouredRegion {
     holes: Vec<Vec<Point>>,
 }
 
+/// The Altium layers a zone goes to: MULTILAYER for all copper layers, else each of its
+/// copper layers.
+pub(super) fn zone_altium_layers(board: &Board, zone: &Zone, report: &mut ExportReport) -> Vec<String> {
+    if all_board_copper_in_set(board, &zone.layers) {
+        return vec!["MULTILAYER".to_owned()];
+    }
+    let mut out = Vec::new();
+    for lid in copper_layers_in_set(board, &zone.layers) {
+        match board_layer_to_altium_name(board, lid) {
+            Some(n) => out.push(n.to_owned()),
+            None => report.drop_object(format!("zone:{}", zone.uuid), format!("unmapped layer {}", lid.name())),
+        }
+    }
+    out
+}
+
 /// Write all board zones (copper polygons + poured regions, keep-outs, rule areas)
 /// and board cutout regions.
 #[allow(clippy::too_many_arguments)]
@@ -497,7 +516,7 @@ pub(super) fn write_zones_and_cutouts(
     board: &Board,
     offset: (Nm, Nm),
     net_map: &HashMap<NetId, usize>,
-    graphic_regions: Vec<GraphicRegion>,
+    mut graphic_regions: Vec<GraphicRegion>,
     cutout_regions: Vec<Vec<Point>>,
     text_boxes: &[(LayerId, Vec<Point>)],
     out: &mut Vec<u8>,
@@ -558,6 +577,16 @@ pub(super) fn write_zones_and_cutouts(
                     format!("zone:{}", zone.uuid),
                     "rule area has no active keep-out flags",
                 );
+                continue;
+            }
+            if ko.copperpour && !(ko.tracks || ko.vias || ko.pads || ko.footprints) {
+                // Keeps pours out only: an Altium polygon cut-out.
+                if zone.outline.len() > 1 {
+                    report.approx_object(format!("zone:{}", zone.uuid), "polygon cut-out interior holes omitted");
+                }
+                for layer_name in zone_altium_layers(board, zone, report) {
+                    graphic_regions.push(GraphicRegion { comp: None, net_idx: None, layer_name, pts: outline.clone(), circle: None, cutout: true });
+                }
                 continue;
             }
             if ko.footprints
@@ -748,7 +777,7 @@ pub(super) fn write_zones_and_cutouts(
 
     for (lname, net_idx, name, pts) in copper_regions {
         write_region_record(
-            region_idx, None, &lname, net_idx, &name, false, false, &pts, None, offset,
+            region_idx, None, &lname, net_idx, &name, false, false, false, &pts, None, offset,
             out, report,
         );
         region_idx += 1;
@@ -763,6 +792,7 @@ pub(super) fn write_zones_and_cutouts(
             "",
             false,
             false,
+            gr.cutout,
             &gr.pts,
             gr.circle,
             offset,
@@ -781,6 +811,7 @@ pub(super) fn write_zones_and_cutouts(
             &name,
             false,
             true,
+            false,
             &pts,
             None,
             offset,
@@ -798,6 +829,7 @@ pub(super) fn write_zones_and_cutouts(
             None,
             "",
             true,
+            false,
             false,
             &cutout,
             None,
