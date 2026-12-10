@@ -131,6 +131,9 @@ pub struct ShellState {
     pub(crate) disk_diverged: bool,
     pending_save_params: Option<Params>,
     pub(crate) external_change_msg_id: Option<u64>,
+    pub(crate) stale_zones_msg_id: Option<u64>,
+    pub(crate) stale_zones_count: usize,
+    pub(crate) stale_zones_dismissed: bool,
     wake: Arc<dyn Fn() + Send + Sync>,
     recovery_state_dir: Option<PathBuf>,
     track_active_board: bool,
@@ -352,6 +355,9 @@ impl ShellState {
             disk_diverged: false,
             pending_save_params: None,
             external_change_msg_id: None,
+            stale_zones_msg_id: None,
+            stale_zones_count: 0,
+            stale_zones_dismissed: false,
             wake,
             recovery_state_dir,
             track_active_board: false,
@@ -1034,15 +1040,25 @@ impl ShellState {
             (Some(a), Some(b)) => !Arc::ptr_eq(&a.board, &b.board),
             _ => false,
         };
-        if prev_rev != next_rev || board_changed || (self.snapshot.is_none() && latest.is_some()) {
+        let snap_ptr_changed = match (&self.snapshot, &latest) {
+            (Some(a), Some(b)) => !Arc::ptr_eq(a, b),
+            (None, None) => false,
+            _ => true,
+        };
+        if snap_ptr_changed {
             self.snapshot = latest;
             self.board_path = self.handle.path();
-            if let Some(snap) = &self.snapshot {
-                self.editor.sync_snapshot(snap);
-                self.status.grid = snap.board.grids.active_grid().map(|g| g.spacing_x);
-            } else {
-                self.status.grid = None;
+            if prev_rev != next_rev || board_changed || prev_rev.is_none() {
+                if let Some(snap) = &self.snapshot {
+                    self.editor.sync_snapshot(snap);
+                    self.status.grid = snap.board.grids.active_grid().map(|g| g.spacing_x);
+                } else {
+                    self.status.grid = None;
+                }
             }
+            changed = true;
+        }
+        if crate::notifications::sync_stale_zones(self) {
             changed = true;
         }
 
@@ -1725,6 +1741,7 @@ impl Shell {
                     let events = self.state.messages.show(ui, &self.state.ui_tokens);
                     for ev in &events {
                         crate::recovery::handle_message_event(&mut self.state, ev);
+                        crate::notifications::handle_message_event(&mut self.state, ev);
                     }
                     self.state.handle_message_events(events);
                 }

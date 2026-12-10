@@ -54,6 +54,15 @@ live-action-overwrite = Overwrite
 # Action button to cancel overwriting the externally modified file
 live-action-cancel = Cancel
 
+# Message bar warning when copper zone fills are out of date (REQ_UI_212)
+notif-zones-stale = { $count ->
+    [one] 1 copper zone fill is out of date.
+   *[other] { $count } copper zone fills are out of date.
+}
+
+# Action button on stale zone fills message bar to refill out-of-date zones
+notif-action-refill = Refill
+
 # Permanent status bar indicator when watching the open board file (UIG-024)
 status-live-watching = Watching { $file }
 
