@@ -1,6 +1,31 @@
+use std::path::PathBuf;
 use std::time::Duration;
 use ticad_ui::a11y;
 use ticad_ui::app::{DockSide, HeadlessShell, Panel, ShellState};
+
+struct TempBoard {
+    dir: PathBuf,
+}
+
+impl TempBoard {
+    fn open_in(shell: &mut HeadlessShell, tag: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("ticad-ui-a11y-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let pcb = dir.join("board.kicad_pcb");
+        let cmd = format!("board.new path=\"{}\"", pcb.display());
+        let r = ticad_dsl::exec_line(&mut &shell.shell.state.handle, &cmd).expect("exec board.new");
+        assert!(!r.reply.is_error, "board.new failed: {}", r.reply.text);
+        shell.shell.state.poll_changes();
+        Self { dir }
+    }
+}
+
+impl Drop for TempBoard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
 
 struct TestPanel {
     id: &'static str,
@@ -51,6 +76,7 @@ fn find_node_by_name<'a>(
 #[test]
 fn tab_order_reaches_every_shell_control() {
     let mut shell = HeadlessShell::new(None, [1280, 800]).expect("headless shell starts");
+    let _board = TempBoard::open_in(&mut shell, "tab-order");
     let mut cmd_text = String::new();
 
     shell.shell.set_menubar(Box::new(|ui, _state| {
@@ -152,6 +178,7 @@ fn tab_order_reaches_every_shell_control() {
 #[test]
 fn f6_cycles_regions() {
     let mut shell = HeadlessShell::new(None, [1280, 800]).expect("headless shell starts");
+    let _board = TempBoard::open_in(&mut shell, "f6-cycles");
     let mut cmd_text = String::new();
 
     shell.shell.add_panel(
@@ -198,6 +225,7 @@ fn f6_cycles_regions() {
 #[test]
 fn accesskit_tree_has_named_canvas() {
     let mut shell = HeadlessShell::new(None, [1280, 800]).expect("headless shell starts");
+    let _board = TempBoard::open_in(&mut shell, "accesskit-canvas");
     shell.render_initial();
 
     {
@@ -250,6 +278,7 @@ fn sample_rgba(rgba: &[u8], width: u32, height: u32, pos: egui::Pos2) -> [u8; 4]
 fn focus_ring_draws_outside_control_and_inside_canvas() {
     let size = [1280u32, 800u32];
     let mut shell = HeadlessShell::new(None, size).expect("headless shell starts");
+    let _board = TempBoard::open_in(&mut shell, "focus-ring");
     let btn_rect = std::sync::Arc::new(std::sync::Mutex::new(None));
     let btn_rect_slot = btn_rect.clone();
 

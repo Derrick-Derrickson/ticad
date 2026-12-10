@@ -1503,17 +1503,7 @@ impl Shell {
         if !self.documents.can_switch_to(idx) {
             return;
         }
-        let old = std::mem::replace(
-            &mut self.state,
-            ShellState::new_with_wake(
-                EngineHandle::spawn(ticad_dsl::front_end_engine()),
-                Live::default(),
-                Arc::new(|| {}),
-            ),
-        );
-        let next = self.documents.switch_to_index(idx, old);
-        let dummy = std::mem::replace(&mut self.state, next);
-        let _ = dummy.handle.close_clean();
+        self.documents.swap_active_with(idx, &mut self.state);
         self.reattach_active_handles();
         self.sync_document_handles();
     }
@@ -1575,14 +1565,38 @@ impl Shell {
             return;
         };
         self.documents.cancel_close();
-        if self.documents.active_index() == Some(idx) {
-            let _ = self.state.handle.invoke_wait("board.save", Params::new());
+        let (reply, still_unsaved) = if self.documents.active_index() == Some(idx) {
+            let reply = self.state.handle.invoke_wait("board.save", Params::new());
             self.state.refresh_unsaved();
+            (Some(reply), self.state.is_unsaved())
         } else if let Some(slot) = self.documents.slots_mut().get_mut(idx)
             && let Some(s) = &mut slot.state
         {
-            let _ = s.handle.invoke_wait("board.save", Params::new());
+            let reply = s.handle.invoke_wait("board.save", Params::new());
             s.refresh_unsaved();
+            let unsaved = s.is_unsaved();
+            slot.unsaved = unsaved;
+            (Some(reply), unsaved)
+        } else {
+            (None, false)
+        };
+        if let Some(r) = reply
+            && (r.is_error || still_unsaved)
+        {
+            let err_text = if r.is_error {
+                r.text
+            } else {
+                crate::tr!(
+                    "doc-save-failed-unsaved",
+                    context: "Fallback error when saving before close still leaves unsaved changes"
+                )
+            };
+            self.state.notify(crate::status::Message::error(crate::tr!(
+                "doc-save-before-close-failed",
+                context: "Error message bar shown when Save & Close fails",
+                error = err_text
+            )));
+            return;
         }
         self.close_document_by_id(conf.id, true);
     }
@@ -1666,8 +1680,26 @@ impl Shell {
         }
 
         self.sync_document_handles();
-        if let Some(dh) = self.documents_handle.clone() {
-            let (closes, switches) = dh.take_requests();
+        let mut handles = Vec::new();
+        if let Some(dh) = &self.documents_handle {
+            handles.push(dh.clone());
+        }
+        for slot in self.documents.slots() {
+            if let Some(s) = &slot.state
+                && let Some(dh) = s
+                    .handle
+                    .dispatcher()
+                    .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.documents()))
+            {
+                handles.push(dh);
+            }
+        }
+        for dh in handles {
+            let (opens, closes, switches) = dh.take_requests();
+            for p in opens {
+                self.open_board(p);
+                changed = true;
+            }
             for target in closes {
                 let idx = match target {
                     None => self.documents.active_index(),
@@ -3827,7 +3859,9 @@ impl HeadlessShell {
     /// Advance one idle tick with no input. Presents a frame only if a background change
     /// or scheduled egui repaint deadline arrived.
     pub fn step_idle(&mut self, time: Duration) -> bool {
-        if self.shell.state.poll_changes() || self.shell.poll_documents() {
+        let state_changed = self.shell.state.poll_changes();
+        let docs_changed = self.shell.poll_documents();
+        if state_changed || docs_changed {
             self.redraw.mark_change();
         }
         self.redraw.poll_scheduled_repaint(Instant::now());

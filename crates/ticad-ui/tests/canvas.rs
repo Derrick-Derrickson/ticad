@@ -340,6 +340,8 @@ fn canvas_tool_receives_board_coordinates() {
 fn canvas_shows_focus_frame_when_focused() {
     let size = [800u32, 600u32];
     let mut shell = HeadlessShell::new(None, size).expect("headless shell starts");
+    let (dir, pcb) = make_temp_board("focus-frame");
+    setup_board_via_tl(&mut shell, &pcb);
     shell.render_initial();
 
     let canvas_rect = shell.regions().canvas.expect("canvas region");
@@ -376,6 +378,7 @@ fn canvas_shows_focus_frame_when_focused() {
         edge_px, focus,
         "focused canvas must show 2px focus frame inside its edge"
     );
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // Infrastructure test, no requirement (T2.037: mouse wheel zoom acts on View only).
@@ -538,6 +541,8 @@ fn canvas_escape_reaches_tool_and_keeps_focus() {
 fn canvas_tab_moves_focus_off_canvas() {
     let size = [800u32, 600u32];
     let mut shell = HeadlessShell::new(None, size).expect("headless shell starts");
+    let (dir, pcb) = make_temp_board("tab-off");
+    setup_board_via_tl(&mut shell, &pcb);
     shell.render_initial();
 
     let canvas_rect = shell.regions().canvas.expect("canvas region");
@@ -600,6 +605,7 @@ fn canvas_tab_moves_focus_off_canvas() {
         after_edge_px, focus,
         "Tab must move focus off the canvas (no keyboard trap)"
     );
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // arch: ARCH_UI_005

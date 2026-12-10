@@ -463,3 +463,68 @@ fn unsaved_changes_confirmation_on_close() {
     pump_frames(&mut shell, 4);
     assert!(shell.shell.documents.is_empty());
 }
+
+// Infrastructure test, no requirement (UIG-004: Save & Close keeps board open and posts error if save fails).
+#[test]
+fn confirm_close_save_keeps_board_open_on_readonly_error() {
+    let tmp = TempDir::new("readonly_save");
+    let ro_dir = tmp.0.join("ro");
+    let board = copy_corpus_dir("pic_programmer", "pic_programmer.kicad_pcb", &ro_dir);
+
+    let mut shell = HeadlessShell::new(Some(board.clone()), [1280, 800]).expect("start shell");
+    shell.render_initial();
+
+    // Edit board so it has unsaved changes.
+    shell.shell.state.send_command(
+        "place.move",
+        Params::new()
+            .text("reference", "U1")
+            .text("x", "12.5")
+            .text("y", "30"),
+    );
+    pump_until(&mut shell, |s| s.shell.documents.active_is_unsaved());
+    assert!(shell.shell.documents.active_is_unsaved());
+
+    // Make the parent directory (and file) read-only so Save & Close fails even with atomic rename.
+    let mut file_perms = std::fs::metadata(&board).expect("stat board").permissions();
+    file_perms.set_readonly(true);
+    std::fs::set_permissions(&board, file_perms).expect("set board read-only");
+    let mut dir_perms = std::fs::metadata(&ro_dir).expect("stat ro_dir").permissions();
+    dir_perms.set_readonly(true);
+    std::fs::set_permissions(&ro_dir, dir_perms).expect("set ro_dir read-only");
+
+    shell
+        .shell
+        .state
+        .send_command("board.close", Params::new());
+    pump_until(&mut shell, |s| {
+        s.shell.documents.pending_close_confirmation().is_some()
+    });
+
+    shell.shell.confirm_close_save();
+    pump_frames(&mut shell, 2);
+
+    assert_eq!(
+        shell.shell.documents.len(),
+        1,
+        "board must stay open when Save & Close fails"
+    );
+    assert!(
+        shell.shell.documents.active_is_unsaved(),
+        "unsaved changes must not be discarded when Save & Close fails"
+    );
+    assert!(
+        !shell.shell.state.messages.is_empty(),
+        "error message bar must be posted when Save & Close fails"
+    );
+
+    // Restore write permission so TempDir cleanup succeeds cleanly.
+    let mut dir_perms = std::fs::metadata(&ro_dir).expect("stat ro_dir").permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    dir_perms.set_readonly(false);
+    let _ = std::fs::set_permissions(&ro_dir, dir_perms);
+    let mut file_perms = std::fs::metadata(&board).expect("stat board").permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    file_perms.set_readonly(false);
+    let _ = std::fs::set_permissions(&board, file_perms);
+}

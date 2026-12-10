@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use ticad_edit::prefs::PrefValue;
 use ticad_edit::registry::Registry;
 use ticad_engine::command::Params;
@@ -7,6 +8,30 @@ use ticad_ui::scale::{
     ScaleSetting, PREF_CANVAS_SCALE, PREF_FONT_SCALE, PREF_ICON_SCALE,
 };
 use ticad_ui::tokens::{Tokens, PT_TO_PX};
+
+struct TempBoard {
+    dir: PathBuf,
+}
+
+impl TempBoard {
+    fn open_in(shell: &mut HeadlessShell, tag: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("ticad-ui-scale-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let pcb = dir.join("board.kicad_pcb");
+        let cmd = format!("board.new path=\"{}\"", pcb.display());
+        let r = ticad_dsl::exec_line(&mut &shell.shell.state.handle, &cmd).expect("exec board.new");
+        assert!(!r.reply.is_error, "board.new failed: {}", r.reply.text);
+        shell.shell.state.poll_changes();
+        Self { dir }
+    }
+}
+
+impl Drop for TempBoard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
 
 fn set_pref_tl(shell: &mut HeadlessShell, path: &str, value: &str) {
     let mut params = Params::default();
@@ -27,6 +52,7 @@ fn set_pref_tl(shell: &mut HeadlessShell, path: &str, value: &str) {
 fn req_ui_004_native_resolution_on_high_dpi() {
     // 1x display: 1280x800 physical = 1280x800 logical.
     let mut shell_1x = HeadlessShell::new(None, [1280, 800]).expect("headless shell 1x");
+    let _board_1x = TempBoard::open_in(&mut shell_1x, "1x");
     shell_1x.set_scale_factor(1.0);
     shell_1x.render_initial();
     let canvas_rect_1x = shell_1x.regions().canvas.expect("canvas rect 1x");
@@ -34,6 +60,7 @@ fn req_ui_004_native_resolution_on_high_dpi() {
 
     // 2x display: 2560x1600 physical = 1280x800 logical (same logical window size).
     let mut shell_2x = HeadlessShell::new(None, [2560, 1600]).expect("headless shell 2x");
+    let _board_2x = TempBoard::open_in(&mut shell_2x, "2x");
     shell_2x.set_scale_factor(2.0);
     shell_2x.render_initial();
     let canvas_rect_2x = shell_2x.regions().canvas.expect("canvas rect 2x");
@@ -80,6 +107,7 @@ fn req_ui_004_native_resolution_on_high_dpi() {
 #[test]
 fn req_ui_005_canvas_and_icon_scale_override() {
     let mut shell = HeadlessShell::new(None, [2560, 1600]).expect("headless shell");
+    let _board = TempBoard::open_in(&mut shell, "override");
     shell.set_scale_factor(2.0);
     shell.render_initial();
     let auto_target = shell.canvas_target_size().expect("auto target");

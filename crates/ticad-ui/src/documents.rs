@@ -207,26 +207,23 @@ impl Documents {
         target_idx < self.slots.len() && self.active != Some(target_idx)
     }
 
-    /// Switch the active document to `target_idx`, parking `current_state` in the old active slot
-    /// and returning the new active slot's `ShellState`.
-    pub(crate) fn switch_to_index(
-        &mut self,
-        target_idx: usize,
-        current_state: ShellState,
-    ) -> ShellState {
-        if let Some(old_idx) = self.active
-            && let Some(old_slot) = self.slots.get_mut(old_idx)
-        {
-            old_slot.path = current_state.board_path.clone();
-            old_slot.unsaved = current_state.is_unsaved();
-            old_slot.state = Some(current_state);
-        }
+    /// Switch the active document to `target_idx` in place, parking `active_state` in the old
+    /// active slot and moving `target_idx`'s `ShellState` into `active_state` without spawning
+    /// any throwaway engine.
+    pub(crate) fn swap_active_with(&mut self, target_idx: usize, active_state: &mut ShellState) {
         let next_state = self.slots[target_idx]
             .state
             .take()
             .expect("inactive document slot missing ShellState");
+        let old_state = std::mem::replace(active_state, next_state);
+        if let Some(old_idx) = self.active
+            && let Some(old_slot) = self.slots.get_mut(old_idx)
+        {
+            old_slot.path = old_state.board_path.clone();
+            old_slot.unsaved = old_state.is_unsaved();
+            old_slot.state = Some(old_state);
+        }
         self.active = Some(target_idx);
-        next_state
     }
 
     /// Remove slot `idx` from the document list. If `idx` was active, returns the replacement

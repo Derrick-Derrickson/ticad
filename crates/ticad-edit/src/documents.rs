@@ -1,7 +1,7 @@
-//! Shared bridge between the command registry (`board.close`, `board.switch`) and the UI
-//! document manager (ARCH_UI_002, REQ_UI_192).
+//! Shared bridge between the command registry (`board.open`, `board.close`, `board.switch`)
+//! and the UI document manager (ARCH_UI_002, REQ_UI_192).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 /// Summary of an open board document for `board.close` and `board.switch`.
@@ -38,6 +38,7 @@ struct DocumentsBridge {
     attached: bool,
     boards: Vec<OpenBoardEntry>,
     active: Option<usize>,
+    pending_opens: Vec<PathBuf>,
     pending_closes: Vec<Option<String>>,
     pending_switches: Vec<String>,
 }
@@ -59,6 +60,17 @@ impl DocumentsHandle {
     /// Snapshot of open boards.
     pub fn open_boards(&self) -> Vec<OpenBoardEntry> {
         self.0.lock().unwrap().boards.clone()
+    }
+
+    /// Queue a `board.open` request when a UI document manager is attached.
+    /// Returns `true` if queued to the UI, or `false` if no UI document manager is attached.
+    pub fn request_open(&self, path: &Path) -> bool {
+        let mut guard = self.0.lock().unwrap();
+        if !guard.attached {
+            return false;
+        }
+        guard.pending_opens.push(path.to_path_buf());
+        true
     }
 
     /// Queue a `board.close` request when a UI document manager is attached.
@@ -98,11 +110,12 @@ impl DocumentsHandle {
         Ok(true)
     }
 
-    /// Drain pending `(closes, switches)` requests for the UI document manager to apply.
-    pub fn take_requests(&self) -> (Vec<Option<String>>, Vec<String>) {
+    /// Drain pending `(opens, closes, switches)` requests for the UI document manager to apply.
+    pub fn take_requests(&self) -> (Vec<PathBuf>, Vec<Option<String>>, Vec<String>) {
         let mut guard = self.0.lock().unwrap();
+        let opens = std::mem::take(&mut guard.pending_opens);
         let closes = std::mem::take(&mut guard.pending_closes);
         let switches = std::mem::take(&mut guard.pending_switches);
-        (closes, switches)
+        (opens, closes, switches)
     }
 }
