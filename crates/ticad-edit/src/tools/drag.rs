@@ -1,0 +1,664 @@
+//! Interactive canvas drag tool for track segments, corners, and vias
+//! (`DragTool`, REQ_RTE_078, ARCH_ROUTE_002, ARCH_UI_006).
+
+use crate::appearance::AppearanceHandle;
+use crate::params::{ParamSpec, ParamType};
+use crate::pick::{pick, Filter};
+use crate::selection::Selection;
+use crate::tool::{
+    Input, Key, Modifiers, MouseButton, Overlay, OverlayColor, OverlayPrimitive, Schema, Tool,
+    ToolCommand, ToolStep,
+};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread::JoinHandle;
+use ticad_core::{Op, Snapshot};
+use ticad_engine::command::{Params, Value};
+use ticad_engine::ConflictMode;
+use ticad_model::item::{Item, ItemKind};
+use ticad_model::units::{Nm, Point};
+use ticad_model::{Board, LayerId, NetId, Track, TrackGeom, Via};
+use ticad_route::drag::{drag, DragItem, DragMode};
+
+/// Stable tool identifier for the interactive drag tool.
+pub const DRAG_TOOL_ID: &str = "drag";
+
+const DEFAULT_PICK_RADIUS_NM: Nm = 500_000;
+const DEFAULT_CORNER_RADIUS_NM: Nm = 350_000;
+const PREVIEW_TRACK_COLOR: OverlayColor = OverlayColor::rgba(90, 200, 255, 220);
+const PREVIEW_GUIDE_COLOR: OverlayColor = OverlayColor::rgba(255, 200, 80, 180);
+const PREVIEW_ERROR_COLOR: OverlayColor = OverlayColor::rgba(235, 70, 70, 235);
+const PREVIEW_TEXT_COLOR: OverlayColor = OverlayColor::rgba(240, 240, 245, 240);
+
+/// Modifier key chosen in tool options to activate free-angle drag (UIG-088: never Alt).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FreeAngleModifier {
+    #[default]
+    Ctrl,
+    Shift,
+    CtrlShift,
+    None,
+}
+
+impl FreeAngleModifier {
+    /// Parse a modifier name from tool options. Returns `None` for unknown values or `"alt"` (UIG-088).
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "ctrl" | "control" => Some(Self::Ctrl),
+            "shift" => Some(Self::Shift),
+            "ctrl+shift" | "shift+ctrl" => Some(Self::CtrlShift),
+            "none" | "off" | "" => Some(Self::None),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ctrl => "ctrl",
+            Self::Shift => "shift",
+            Self::CtrlShift => "ctrl+shift",
+            Self::None => "none",
+        }
+    }
+
+    /// Whether `mods` activates free-angle mode. Never matches when `Alt` is held (UIG-088).
+    pub fn matches(self, mods: Modifiers) -> bool {
+        if mods.alt {
+            return false;
+        }
+        match self {
+            Self::Ctrl => mods.ctrl && !mods.shift,
+            Self::Shift => mods.shift && !mods.ctrl,
+            Self::CtrlShift => mods.ctrl && mods.shift,
+            Self::None => false,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+enum DragTarget {
+    Segment {
+        uuid: String,
+    },
+    Corner {
+        pos: Point,
+        layer: LayerId,
+        net: NetId,
+    },
+    Via {
+        uuid: String,
+        pos: Point,
+    },
+}
+
+impl DragTarget {
+    fn drag_item(&self) -> DragItem {
+        match self {
+            Self::Segment { uuid } => DragItem::segment(uuid),
+            Self::Corner { pos, layer, net } => DragItem::Corner {
+                pos: *pos,
+                layer: Some(*layer),
+                net: Some(*net),
+            },
+            Self::Via { pos, .. } => DragItem::corner(*pos),
+        }
+    }
+
+    fn command_item(&self) -> String {
+        match self {
+            Self::Segment { uuid } | Self::Via { uuid, .. } => uuid.clone(),
+            Self::Corner { pos, .. } => format_point_mm(*pos),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct DragOp {
+    target: DragTarget,
+    start: Point,
+    current: Point,
+    free_angle_held: bool,
+    preview_tracks: Vec<Track>,
+    preview_vias: Vec<Via>,
+    preview_error: Option<String>,
+}
+
+struct DragPreviewResult {
+    gen_id: u64,
+    tracks: Vec<Track>,
+    vias: Vec<Via>,
+    error: Option<String>,
+}
+
+struct PendingDragJob {
+    handle: JoinHandle<()>,
+    rx: Mutex<mpsc::Receiver<DragPreviewResult>>,
+}
+
+/// Interactive canvas drag tool for track segments, corners, and vias (`"drag"`).
+pub struct DragTool {
+    selection: Arc<Mutex<Selection>>,
+    appearance: AppearanceHandle,
+    pick_radius: Nm,
+    corner_radius: Nm,
+    free_angle_modifier: FreeAngleModifier,
+    free_angle: bool,
+    conflict_override: Option<ConflictMode>,
+    op: Option<DragOp>,
+    job_generation: Arc<AtomicU64>,
+    pending_job: Option<PendingDragJob>,
+    wake: Option<Arc<dyn Fn() + Send + Sync>>,
+}
+
+impl Default for DragTool {
+    fn default() -> Self {
+        Self::new(
+            Arc::new(Mutex::new(Selection::new())),
+            AppearanceHandle::default(),
+        )
+    }
+}
+
+impl DragTool {
+    /// Create a drag tool bound to shared `selection` and `appearance`.
+    pub fn new(selection: Arc<Mutex<Selection>>, appearance: AppearanceHandle) -> Self {
+        Self {
+            selection,
+            appearance,
+            pick_radius: DEFAULT_PICK_RADIUS_NM,
+            corner_radius: DEFAULT_CORNER_RADIUS_NM,
+            free_angle_modifier: FreeAngleModifier::default(),
+            free_angle: false,
+            conflict_override: None,
+            op: None,
+            job_generation: Arc::new(AtomicU64::new(0)),
+            pending_job: None,
+            wake: None,
+        }
+    }
+
+    pub fn with_pick_radius(mut self, radius: Nm) -> Self {
+        self.pick_radius = radius.max(0);
+        self
+    }
+
+    pub fn with_conflict_mode(mut self, mode: ConflictMode) -> Self {
+        self.conflict_override = Some(mode);
+        self
+    }
+
+    pub fn selection(&self) -> &Arc<Mutex<Selection>> {
+        &self.selection
+    }
+
+    pub fn free_angle_modifier(&self) -> FreeAngleModifier {
+        self.free_angle_modifier
+    }
+
+    fn effective_free_angle(&self, mods: Modifiers) -> bool {
+        self.free_angle || self.free_angle_modifier.matches(mods)
+    }
+
+    fn copper_filter() -> Filter {
+        let mut filter = Filter::all();
+        filter.footprints = false;
+        filter.pads = false;
+        filter.zones = false;
+        filter.rule_areas = false;
+        filter.text = false;
+        filter.graphics = false;
+        filter.dimensions = false;
+        filter.points = false;
+        filter.other = false;
+        filter.barcodes = false;
+        filter.tracks = true;
+        filter.vias = true;
+        filter
+    }
+
+    fn pick_target(&self, point: Point, snapshot: &Snapshot) -> Option<DragTarget> {
+        let app = self.appearance.get();
+        let filter = Self::copper_filter();
+        let candidates = pick(point, self.pick_radius, &filter, &app, snapshot);
+        let board = &snapshot.board;
+
+        for cand in candidates {
+            if cand.locked {
+                continue;
+            }
+            match cand.kind {
+                ItemKind::Via => {
+                    if let Some(via) = board.vias.iter().find(|v| v.uuid == cand.uuid && !v.locked)
+                    {
+                        return Some(DragTarget::Via {
+                            uuid: via.uuid.clone(),
+                            pos: via.pos,
+                        });
+                    }
+                }
+                ItemKind::Track => {
+                    if let Some(track) = board
+                        .tracks
+                        .iter()
+                        .find(|t| t.uuid == cand.uuid && !t.locked)
+                    {
+                        if !matches!(track.geom, TrackGeom::Segment { .. }) {
+                            continue;
+                        }
+                        let (a, b) = track.endpoints();
+                        let corner_r = self.corner_radius.max(track.width / 2);
+                        let nearest_end = [a, b]
+                            .into_iter()
+                            .filter(|&p| dist_sq(point, p) <= (corner_r as i128).pow(2))
+                            .min_by_key(|&p| dist_sq(point, p));
+                        if let Some(pos) = nearest_end
+                            && !is_pad_or_via(board, track.net, track.layer, pos)
+                        {
+                            return Some(DragTarget::Corner {
+                                pos,
+                                layer: track.layer,
+                                net: track.net,
+                            });
+                        }
+                        return Some(DragTarget::Segment {
+                            uuid: track.uuid.clone(),
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    fn spawn_preview_job(&mut self, snapshot: &Snapshot) {
+        let gen_id = self.job_generation.fetch_add(1, Ordering::AcqRel) + 1;
+        self.pending_job = None;
+
+        let Some(op) = &mut self.op else {
+            return;
+        };
+        let delta = Point::new(op.current.x - op.start.x, op.current.y - op.start.y);
+        if delta == Point::ZERO {
+            op.preview_tracks.clear();
+            op.preview_vias.clear();
+            op.preview_error = None;
+            return;
+        }
+
+        let item = op.target.drag_item();
+        let conflict = self.conflict_override.unwrap_or(ConflictMode::Shove);
+        let mode = DragMode::new(conflict, op.free_angle_held);
+        let snap = Arc::new(snapshot.clone());
+        let latest_gen = self.job_generation.clone();
+        let wake = self.wake.clone();
+        let (tx, rx) = mpsc::channel();
+
+        let handle = std::thread::spawn(move || {
+            if latest_gen.load(Ordering::Acquire) != gen_id {
+                return;
+            }
+            let (tracks, vias, error) = match drag(&snap, &[item], delta, mode) {
+                Ok(ops) => {
+                    let (t, v) = extract_preview_geometry(&ops);
+                    (t, v, None)
+                }
+                Err(err) => (Vec::new(), Vec::new(), Some(err)),
+            };
+            if latest_gen.load(Ordering::Acquire) == gen_id {
+                let _ = tx.send(DragPreviewResult {
+                    gen_id,
+                    tracks,
+                    vias,
+                    error,
+                });
+                if let Some(w) = wake {
+                    w();
+                }
+            }
+        });
+
+        self.pending_job = Some(PendingDragJob {
+            handle,
+            rx: Mutex::new(rx),
+        });
+    }
+
+    fn clear_operation(&mut self) {
+        self.job_generation.fetch_add(1, Ordering::AcqRel);
+        self.pending_job = None;
+        self.op = None;
+    }
+
+    fn handle_pointer_down(
+        &mut self,
+        point: Point,
+        modifiers: Modifiers,
+        snapshot: &Snapshot,
+    ) -> ToolStep {
+        let Some(target) = self.pick_target(point, snapshot) else {
+            return ToolStep::cont();
+        };
+        let free_angle_held = self.effective_free_angle(modifiers);
+        self.op = Some(DragOp {
+            target,
+            start: point,
+            current: point,
+            free_angle_held,
+            preview_tracks: Vec::new(),
+            preview_vias: Vec::new(),
+            preview_error: None,
+        });
+        ToolStep::cont()
+    }
+
+    fn handle_pointer_move(
+        &mut self,
+        point: Point,
+        modifiers: Modifiers,
+        snapshot: &Snapshot,
+    ) -> ToolStep {
+        let free_angle_held = self.effective_free_angle(modifiers);
+        let Some(op) = &mut self.op else {
+            return ToolStep::cont();
+        };
+        op.current = point;
+        op.free_angle_held = free_angle_held;
+        self.spawn_preview_job(snapshot);
+        ToolStep::cont()
+    }
+
+    fn handle_pointer_up(&mut self, point: Point, modifiers: Modifiers) -> ToolStep {
+        let free_angle_held = self.effective_free_angle(modifiers);
+        let Some(op) = self.op.take() else {
+            return ToolStep::cont();
+        };
+        self.job_generation.fetch_add(1, Ordering::AcqRel);
+        self.pending_job = None;
+
+        let delta = Point::new(point.x - op.start.x, point.y - op.start.y);
+        if delta == Point::ZERO {
+            return ToolStep::cont();
+        }
+
+        let mut params = Params::new()
+            .text("item", &op.target.command_item())
+            .text("delta", &format_point_mm(delta))
+            .with("free", Value::Bool(free_angle_held));
+        if let Some(mode) = self.conflict_override {
+            params = params.text("mode", mode.as_str());
+        }
+        ToolStep::emit(ToolCommand::new("route.drag", params))
+    }
+
+    fn handle_value(&mut self, name: &str, value: &Value) -> ToolStep {
+        match (name, value) {
+            ("free_angle_modifier", Value::Text(raw)) => {
+                if let Some(m) = FreeAngleModifier::parse(raw) {
+                    self.free_angle_modifier = m;
+                }
+            }
+            ("free_angle", Value::Bool(b)) => {
+                self.free_angle = *b;
+            }
+            ("mode", Value::Text(raw)) => {
+                if raw.trim().is_empty() {
+                    self.conflict_override = None;
+                } else if let Ok(mode) = ConflictMode::parse(raw) {
+                    self.conflict_override = Some(mode);
+                }
+            }
+            _ => {}
+        }
+        ToolStep::cont()
+    }
+}
+
+impl Tool for DragTool {
+    fn id(&self) -> &str {
+        DRAG_TOOL_ID
+    }
+
+    fn title(&self) -> &str {
+        "Drag"
+    }
+
+    fn on_input(&mut self, input: &Input, snapshot: &Snapshot) -> ToolStep {
+        match input {
+            Input::PointerDown {
+                point,
+                button: MouseButton::Left,
+                modifiers,
+            } => self.handle_pointer_down(*point, *modifiers, snapshot),
+            Input::PointerMove { point, modifiers } => {
+                self.handle_pointer_move(*point, *modifiers, snapshot)
+            }
+            Input::PointerUp {
+                point,
+                button: MouseButton::Left,
+                modifiers,
+            } => self.handle_pointer_up(*point, *modifiers),
+            Input::Key {
+                key: Key::Escape, ..
+            } => self.cancel(),
+            Input::Value { name, value } => self.handle_value(name, value),
+            _ => ToolStep::cont(),
+        }
+    }
+
+    fn preview(&self) -> Overlay {
+        let mut ov = Overlay::new();
+        let Some(op) = &self.op else {
+            return ov;
+        };
+
+        let delta = Point::new(op.current.x - op.start.x, op.current.y - op.start.y);
+        let track_color = if op.preview_error.is_some() {
+            PREVIEW_ERROR_COLOR
+        } else {
+            PREVIEW_TRACK_COLOR
+        };
+
+        if delta != Point::ZERO {
+            ov.push(OverlayPrimitive::Line {
+                a: op.start,
+                b: op.current,
+                width_nm: 0,
+                color: PREVIEW_GUIDE_COLOR,
+            });
+        }
+
+        for track in &op.preview_tracks {
+            match &track.geom {
+                TrackGeom::Segment { a, b } => {
+                    ov.push(OverlayPrimitive::Line {
+                        a: *a,
+                        b: *b,
+                        width_nm: track.width,
+                        color: track_color,
+                    });
+                }
+                TrackGeom::Arc { start, mid, end } => {
+                    ov.push(OverlayPrimitive::Arc {
+                        start: *start,
+                        mid: *mid,
+                        end: *end,
+                        width_nm: track.width,
+                        color: track_color,
+                    });
+                }
+            }
+        }
+
+        for via in &op.preview_vias {
+            ov.push(OverlayPrimitive::Circle {
+                center: via.pos,
+                radius: via.size / 2,
+                filled: false,
+                color: track_color,
+            });
+        }
+
+        if delta != Point::ZERO {
+            ov.push(OverlayPrimitive::Text {
+                at: op.current,
+                text: format_offset_readout(delta),
+                color: if op.preview_error.is_some() {
+                    PREVIEW_ERROR_COLOR
+                } else {
+                    PREVIEW_TEXT_COLOR
+                },
+            });
+        }
+
+        if let Some(err) = &op.preview_error {
+            ov.push(OverlayPrimitive::Marker {
+                at: op.current,
+                label: Some(err.clone()),
+                color: PREVIEW_ERROR_COLOR,
+            });
+        }
+
+        ov
+    }
+
+    fn options(&self) -> Schema {
+        Schema::new()
+            .with(
+                ParamSpec::optional(
+                    "free_angle_modifier",
+                    ParamType::Text,
+                    Value::Text(self.free_angle_modifier.as_str().into()),
+                )
+                .doc("Modifier key for free-angle drag: ctrl, shift, ctrl+shift, or none."),
+            )
+            .with(
+                ParamSpec::optional("free_angle", ParamType::Bool, Value::Bool(self.free_angle))
+                    .doc("Move the dragged corner freely without enforcing 45-degree geometry."),
+            )
+    }
+
+    fn status_hint(&self) -> Option<String> {
+        if let Some(op) = &self.op {
+            if let Some(err) = &op.preview_error {
+                return Some(err.clone());
+            }
+            Some(format!(
+                "Drag to position · {} free-angle · Esc cancel",
+                self.free_angle_modifier.as_str()
+            ))
+        } else {
+            Some("Click and drag a track segment, corner, or via · Esc exit".into())
+        }
+    }
+
+    fn cancel(&mut self) -> ToolStep {
+        if self.op.is_some() {
+            self.clear_operation();
+            ToolStep::cont().with_hint("Cancelled")
+        } else {
+            ToolStep::cancel()
+        }
+    }
+
+    fn operation_in_progress(&self) -> bool {
+        self.op.is_some()
+    }
+
+    fn poll(&mut self) -> bool {
+        let Some(pending) = self.pending_job.take() else {
+            return false;
+        };
+        let recv = pending.rx.lock().unwrap().try_recv();
+        match recv {
+            Ok(result) => {
+                let _ = pending.handle.join();
+                if result.gen_id != self.job_generation.load(Ordering::Acquire) {
+                    return false;
+                }
+                let Some(op) = &mut self.op else {
+                    return false;
+                };
+                op.preview_tracks = result.tracks;
+                op.preview_vias = result.vias;
+                op.preview_error = result.error;
+                true
+            }
+            Err(mpsc::TryRecvError::Empty) => {
+                self.pending_job = Some(pending);
+                false
+            }
+            Err(mpsc::TryRecvError::Disconnected) => false,
+        }
+    }
+
+    fn has_pending_work(&self) -> bool {
+        self.pending_job.is_some()
+    }
+
+    fn set_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
+        self.wake = Some(wake);
+    }
+}
+
+fn extract_preview_geometry(ops: &[Op]) -> (Vec<Track>, Vec<Via>) {
+    let mut tracks = Vec::new();
+    let mut vias = Vec::new();
+    for op in ops {
+        match op {
+            Op::AddTrack(t) | Op::Add(Item::Track(t)) | Op::Replace(Item::Track(t)) => {
+                tracks.push(t.clone());
+            }
+            Op::AddVia(v) | Op::Add(Item::Via(v)) | Op::Replace(Item::Via(v)) => {
+                vias.push(v.clone());
+            }
+            Op::Group(inner) => {
+                let (it, iv) = extract_preview_geometry(inner);
+                tracks.extend(it);
+                vias.extend(iv);
+            }
+            _ => {}
+        }
+    }
+    (tracks, vias)
+}
+
+fn dist_sq(a: Point, b: Point) -> i128 {
+    let dx = (a.x - b.x) as i128;
+    let dy = (a.y - b.y) as i128;
+    dx * dx + dy * dy
+}
+
+fn is_pad_or_via(board: &Board, net: NetId, layer: LayerId, pos: Point) -> bool {
+    board
+        .vias
+        .iter()
+        .any(|v| v.net == net && v.pos.dist(pos) <= (v.size / 2) as f64)
+        || board.footprints.iter().flat_map(|fp| fp.pads.iter()).any(|pd| {
+            pd.net == net
+                && pd.layers.contains(layer)
+                && ticad_model::geom::pad_bbox(pd).contains(pos)
+        })
+}
+
+fn format_nm_mm(nm: Nm) -> String {
+    let s = format!("{:.6}", nm as f64 / 1_000_000.0);
+    let trimmed = s.trim_end_matches('0').trim_end_matches('.');
+    if trimmed == "-0" || trimmed.is_empty() {
+        "0".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn format_point_mm(p: Point) -> String {
+    format!("{},{}", format_nm_mm(p.x), format_nm_mm(p.y))
+}
+
+fn format_offset_readout(delta: Point) -> String {
+    format!(
+        "ΔX {:+.2}, ΔY {:+.2} mm",
+        delta.x as f64 / 1_000_000.0,
+        delta.y as f64 / 1_000_000.0
+    )
+}
