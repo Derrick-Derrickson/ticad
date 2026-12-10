@@ -597,3 +597,58 @@ fn reroute_short_stub_sub_pad_nudge_is_not_redragged() {
         assert!(is_octilinear(a, end_b), "segment {:?}->{:?} should be 45/90 deg", a, end_b);
     }
 }
+
+#[test]
+fn reroute_two_footprints_with_different_deltas_and_single_joining_segment() {
+    let mut b = make_board();
+    let sig1 = NetId(1);
+    b.footprints.push(make_fp(
+        "U1",
+        pt(10.0, 10.0),
+        vec![pad(pt(10.0, 10.0), sig1, LayerId::F_CU, "1", "pad_u1_1")],
+        "fp_u1",
+    ));
+    b.footprints.push(make_fp(
+        "U2",
+        pt(20.0, 10.0),
+        vec![pad(pt(20.0, 10.0), sig1, LayerId::F_CU, "1", "pad_u2_1")],
+        "fp_u2",
+    ));
+    b.tracks.push(seg(
+        pt(10.0, 10.0),
+        pt(20.0, 10.0),
+        sig1,
+        LayerId::F_CU,
+        250_000,
+        false,
+        "t_join",
+    ));
+
+    assert_drc_clean(&b);
+    assert_eq!(ratsnest(&b).len(), 0);
+
+    let snap = Snapshot::new(0, Arc::new(b.clone()));
+    let delta_u1 = pt(0.0, 1.0);
+    let delta_u2 = pt(2.0, 0.0);
+    let res = drag_component(
+        &snap,
+        &[
+            ("fp_u1".to_string(), delta_u1),
+            ("fp_u2".to_string(), delta_u2),
+        ],
+        &HashSet::new(),
+        TrackMoveMode::Reroute,
+        ConflictMode::Shove,
+    )
+    .expect("different-delta two-footprint reroute succeeds");
+    assert!(res.warnings.is_empty(), "unexpected warnings: {:?}", res.warnings);
+
+    let all_ops = vec![move_fp_op(&b, "fp_u1", delta_u1), move_fp_op(&b, "fp_u2", delta_u2)]
+        .into_iter()
+        .chain(res.ops)
+        .collect::<Vec<_>>();
+    let next = apply_ops(&b, &all_ops);
+
+    assert_drc_clean(&next);
+    assert_eq!(ratsnest(&next).len(), 0, "net must remain connected when both footprints move by different deltas");
+}

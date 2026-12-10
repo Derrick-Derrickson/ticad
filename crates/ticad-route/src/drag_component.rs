@@ -129,6 +129,7 @@ pub fn drag_component(
     let orig_via_uuids: HashSet<String> = orig.vias.iter().map(|v| v.uuid.clone()).collect();
 
     let mut handled_tracks = already_moved_tracks.clone();
+    let mut dragged_dests: HashSet<(NetId, LayerId, Point)> = HashSet::new();
     let mut warnings = Vec::new();
     let mut acc = OpAccumulator::new(orig_track_uuids, orig_via_uuids);
 
@@ -141,8 +142,13 @@ pub fn drag_component(
                     return false;
                 }
                 let (a, b) = t.endpoints();
-                endpoint_delta(t.net, t.layer, a).is_some()
-                    || endpoint_delta(t.net, t.layer, b).is_some()
+                let da = (!dragged_dests.contains(&(t.net, t.layer, a)))
+                    .then(|| endpoint_delta(t.net, t.layer, a))
+                    .flatten();
+                let db = (!dragged_dests.contains(&(t.net, t.layer, b)))
+                    .then(|| endpoint_delta(t.net, t.layer, b))
+                    .flatten();
+                da.is_some() || db.is_some()
             })
             .cloned();
         let Some(t) = next_track else {
@@ -156,8 +162,12 @@ pub fn drag_component(
         }
 
         let (a, b) = t.endpoints();
-        let da = endpoint_delta(t.net, t.layer, a);
-        let db = endpoint_delta(t.net, t.layer, b);
+        let da = (!dragged_dests.contains(&(t.net, t.layer, a)))
+            .then(|| endpoint_delta(t.net, t.layer, a))
+            .flatten();
+        let db = (!dragged_dests.contains(&(t.net, t.layer, b)))
+            .then(|| endpoint_delta(t.net, t.layer, b))
+            .flatten();
 
         // Both ends moved by the same delta (e.g. a track between two pads of the same component):
         // translate rigidly so its shape (including arcs) is preserved.
@@ -180,13 +190,20 @@ pub fn drag_component(
 
         match drag_attached_endpoint(&work, snapshot.rev, drag_pos, t.layer, t.net, drag_delta, conflict) {
             Ok(drag_ops) => {
+                dragged_dests.insert((t.net, t.layer, drag_pos + drag_delta));
                 for op in &drag_ops {
                     ops::apply(&mut work, op.clone())
                         .map_err(|e| format!("component reroute op failed: {e}"))?;
                     if let Op::AddTrack(new_t) = op
                         && new_t.net == t.net
                     {
-                        handled_tracks.insert(new_t.uuid.clone());
+                        let (na, nb) = new_t.endpoints();
+                        let far_pad_moved_differently = [na, nb].into_iter().any(|p| {
+                            matches!(endpoint_delta(new_t.net, new_t.layer, p), Some(d) if d != drag_delta)
+                        });
+                        if !far_pad_moved_differently {
+                            handled_tracks.insert(new_t.uuid.clone());
+                        }
                     }
                 }
                 acc.extend(drag_ops);
