@@ -299,6 +299,10 @@ pub struct PrimitiveCommon {
     /// The polygon index is Altium's "board" value (-2): a track Altium keeps along the board
     /// edge on an internal plane for the plane's pull-back.
     pub plane_outline: bool,
+    /// The union (Altium's group of primitives, such as a tuned meander) the primitive is in;
+    /// 0 for none. ASCII `UNIONINDEX`; in binary records at a per-kind offset (see
+    /// [`crate::import::altium::binary`]).
+    pub union_index: u32,
 }
 
 /// Kind of property-text record.
@@ -504,6 +508,9 @@ pub struct AltiumBoardDoc {
     pub shape_based_regions: Vec<AltiumRegion>,
     pub board_regions: Vec<AltiumRegion>,
     pub component_bodies: Vec<AltiumComponentBody>,
+    /// Each union's name by union index, from the binary `UnionNames` stream (the ASCII form
+    /// has no union records).
+    pub union_names: std::collections::BTreeMap<u32, String>,
     pub unknown_records: Vec<UnknownRecord>,
 }
 
@@ -532,6 +539,7 @@ impl AltiumBoardDoc {
             shape_based_regions: Vec::new(),
             board_regions: Vec::new(),
             component_bodies: Vec::new(),
+            union_names: std::collections::BTreeMap::new(),
             unknown_records: Vec::new(),
         }
     }

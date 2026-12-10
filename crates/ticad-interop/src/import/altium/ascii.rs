@@ -83,6 +83,7 @@ fn parse_common(props: &PropertyList) -> PrimitiveCommon {
         polygon_index,
         component_index,
         plane_outline: get_prop(props, "POLYGON").is_some_and(|s| s.trim() == "-2"),
+        union_index: get_prop(props, "UNIONINDEX").and_then(|s| s.trim().parse().ok()).unwrap_or(0),
     }
 }
 
