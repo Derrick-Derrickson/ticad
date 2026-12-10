@@ -55,6 +55,7 @@ pub struct TransientMessage {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StatusBarEvent {
     CancelJob { key: String },
+    NextUnrouted,
 }
 
 /// Status bar fields state and renderer (ARCH_UI_013, UIG-015).
@@ -290,18 +291,11 @@ impl StatusBarState {
                 );
             }
 
-            // Unrouted count (ARCH_UI_013)
-            if let Some(unrouted) = self.unrouted_count {
-                let unrouted_text = crate::tr!(
-                    "status-unrouted",
-                    context: "Number of unrouted nets shown in the status bar",
-                    count = unrouted
-                );
-                ui.label(
-                    RichText::new(unrouted_text)
-                        .font(tokens.text_small.clone())
-                        .color(tokens.fg_inactive),
-                );
+            // Unrouted count (T2.118, ARCH_UI_013)
+            if let Some(unrouted) = self.unrouted_count
+                && crate::status_unrouted::show_unrouted_cell(ui, tokens, unrouted)
+            {
+                events.push(StatusBarEvent::NextUnrouted);
             }
 
             // Transient message (UIG-113 level 2) or active tool hint line (UIG-058)

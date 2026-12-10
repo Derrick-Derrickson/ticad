@@ -316,6 +316,9 @@ impl ShellState {
         status.units = last_units;
         status.grid = snapshot.as_ref().and_then(|s| s.board.grids.active_grid()).map(|g| g.spacing_x);
         status.grid_hidden = !editor.grid_visible();
+        status.unrouted_count = snapshot
+            .as_deref()
+            .and_then(crate::status_unrouted::unrouted_count_from_snapshot);
         let appearance_handle = handle.dispatcher().and_then(|d| {
             d.as_any()
                 .downcast_ref::<Registry>()
@@ -482,6 +485,9 @@ impl ShellState {
                 crate::status::StatusBarEvent::CancelJob { key } => {
                     self.handle.jobs().cancel(key);
                     self.progress.mark_cancelled(key, &mut self.status);
+                }
+                crate::status::StatusBarEvent::NextUnrouted => {
+                    crate::status_unrouted::on_unrouted_clicked(self);
                 }
             }
             self.status_events.push(event);
@@ -1141,6 +1147,9 @@ impl ShellState {
             changed = true;
         }
         if crate::notifications::sync_stale_zones(self) {
+            changed = true;
+        }
+        if crate::status_unrouted::sync_unrouted_count(self) {
             changed = true;
         }
 

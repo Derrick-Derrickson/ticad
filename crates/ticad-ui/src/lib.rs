@@ -26,6 +26,7 @@ pub mod progress;
 pub mod recovery;
 pub mod scale;
 pub mod status;
+pub mod status_unrouted;
 pub mod tokens;
 pub mod tool_options;
 pub mod widgets;
