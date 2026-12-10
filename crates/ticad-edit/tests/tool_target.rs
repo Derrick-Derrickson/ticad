@@ -407,6 +407,9 @@ fn all_acts_on_selection_commands_run_via_target_pick_tool() {
     for f in snap.board.footprints.iter().take(3) {
         assert!(sel3.add(f.uuid.clone()));
     }
+    // via.structure_define needs a via.
+    let mut sel_via = Selection::new();
+    assert!(sel_via.add(snap.board.vias.iter().next().expect("corpus board should have vias").uuid.clone()));
 
     let flagged: Vec<_> = reg.iter().filter(|s| s.acts_on_selection).collect();
     assert!(
@@ -450,6 +453,9 @@ fn all_acts_on_selection_commands_run_via_target_pick_tool() {
                     .collect();
                 params.0.insert("items".into(), Value::Text(two.join(" ")));
             }
+            "via.structure_define" => {
+                params.0.insert("name".into(), Value::Text("TEST_VIA".into()));
+            }
             "pads.unused_layers" => {
                 params.0.insert("mode".into(), Value::Text("remove_all".into()));
             }
@@ -457,6 +463,8 @@ fn all_acts_on_selection_commands_run_via_target_pick_tool() {
         }
         let spec_sel = if spec.id.starts_with("distribute.") {
             &sel3
+        } else if spec.id == "via.structure_define" {
+            &sel_via
         } else {
             &sel
         };
