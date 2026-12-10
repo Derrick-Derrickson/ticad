@@ -592,10 +592,10 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
 fn header_rank(head: &str) -> Option<u8> {
     Some(match head {
         "version" => 0,
-        "generator" => 1,
+        "generator" | "host" => 1,
         "generator_version" => 2,
         "general" => 3,
-        "paper" => 4,
+        "paper" | "page" => 4,
         "title_block" => 5,
         "layers" => 6,
         "setup" => 7,
