@@ -537,3 +537,63 @@ fn reroute_multi_pad_component_with_interacting_lines() {
     assert_drc_clean(&next);
     assert_eq!(ratsnest(&next).len(), 0, "both nets must remain connected");
 }
+
+#[test]
+fn reroute_short_stub_sub_pad_nudge_is_not_redragged() {
+    let mut b = make_board();
+    let sig1 = NetId(1);
+    let mut big_pad = pad(pt(10.0, 10.0), sig1, LayerId::F_CU, "1", "pad_u1_1");
+    big_pad.size = (1_500_000, 1_500_000); // 1.5 mm pad: bbox [9.25, 10.75] x [9.25, 10.75]
+    b.footprints.push(make_fp(
+        "U1",
+        pt(10.0, 10.0),
+        vec![big_pad],
+        "fp_u1",
+    ));
+    b.footprints.push(make_fp(
+        "U2",
+        pt(20.0, 10.0),
+        vec![pad(pt(20.0, 10.0), sig1, LayerId::F_CU, "1", "pad_u2_1")],
+        "fp_u2",
+    ));
+    // Stub ends just outside the 1.5 mm pad edge at (10.8, 10.0); a (0, 0.2) nudge places the
+    // 45-degree waypoint (10.6, 10.2) inside the original pad bbox.
+    b.tracks.push(seg(pt(10.0, 10.0), pt(10.8, 10.0), sig1, LayerId::F_CU, 250_000, false, "t_stub"));
+    b.tracks.push(seg(pt(10.8, 10.0), pt(20.0, 10.0), sig1, LayerId::F_CU, 250_000, false, "t_far"));
+
+    let snap = Snapshot::new(0, Arc::new(b.clone()));
+    let delta = pt(0.0, 0.2);
+    let res = drag_component(
+        &snap,
+        &[("fp_u1".to_string(), delta)],
+        &HashSet::new(),
+        TrackMoveMode::Reroute,
+        ConflictMode::Shove,
+    )
+    .expect("short-stub sub-pad nudge reroute succeeds");
+    assert!(res.warnings.is_empty(), "unexpected warnings: {:?}", res.warnings);
+
+    let mut all_ops = vec![move_fp_op(&b, "fp_u1", delta)];
+    all_ops.extend(res.ops);
+    let next = apply_ops(&b, &all_ops);
+
+    assert_drc_clean(&next);
+    assert_eq!(ratsnest(&next).len(), 0, "SIG1 must remain connected");
+    assert!(next.tracks.iter().any(|t| t.uuid == "t_far"));
+
+    let dest = pt(10.0, 10.2);
+    assert!(
+        next.tracks
+            .iter()
+            .any(|t| {
+                let (a, end_b) = t.endpoints();
+                a == dest || end_b == dest
+            }),
+        "expected a track endpoint at exact moved pad center (10.0, 10.2); got {:?}",
+        next.tracks.iter().map(|t| t.endpoints()).collect::<Vec<_>>()
+    );
+    for t in &next.tracks {
+        let (a, end_b) = t.endpoints();
+        assert!(is_octilinear(a, end_b), "segment {:?}->{:?} should be 45/90 deg", a, end_b);
+    }
+}

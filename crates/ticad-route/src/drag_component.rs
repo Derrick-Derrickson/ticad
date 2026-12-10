@@ -177,7 +177,6 @@ pub fn drag_component(
         } else {
             (b, db.expect("at least one endpoint delta is Some"))
         };
-        let dest = drag_pos + drag_delta;
 
         match drag_attached_endpoint(&work, snapshot.rev, drag_pos, t.layer, t.net, drag_delta, conflict) {
             Ok(drag_ops) => {
@@ -187,19 +186,7 @@ pub fn drag_component(
                     if let Op::AddTrack(new_t) = op
                         && new_t.net == t.net
                     {
-                        let (na, nb) = new_t.endpoints();
-                        let other = if na == dest {
-                            Some(nb)
-                        } else if nb == dest {
-                            Some(na)
-                        } else {
-                            None
-                        };
-                        if let Some(o) = other
-                            && endpoint_delta(new_t.net, new_t.layer, o).is_none()
-                        {
-                            handled_tracks.insert(new_t.uuid.clone());
-                        }
+                        handled_tracks.insert(new_t.uuid.clone());
                     }
                 }
                 acc.extend(drag_ops);
