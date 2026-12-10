@@ -4419,6 +4419,14 @@ impl Engine {
     }
 
     pub fn route_via(&mut self, layer: Option<&str>) -> R<Reply> {
+        self.route_via_with_structure(layer, None)
+    }
+
+    pub fn route_via_with_structure(
+        &mut self,
+        layer: Option<&str>,
+        structure: Option<&str>,
+    ) -> R<Reply> {
         let explicit = layer.map(str::trim).filter(|s| !s.is_empty());
         let l = match explicit {
             Some(name) => Some(self.layer(name)?),
@@ -4436,8 +4444,30 @@ impl Engine {
                 .toggle_target(r.layer)
                 .ok_or_else(|| EngineError("no target layer given and no layer pair is active".into()))?,
         };
-        let out = r.via(&s.board, idx, target);
+        let out = match structure.map(str::trim).filter(|n| !n.is_empty()) {
+            Some(name) => r.via_structure(&s.board, idx, target, name),
+            None => r.via(&s.board, idx, target),
+        };
         self.outcome_reply(out)
+    }
+
+    pub fn define_via_structure(&mut self, name: &str, selected_uuids: &[String]) -> R<String> {
+        let b = self.board()?;
+        let st = ticad_route::via_structure::define_from_selection(b, name, selected_uuids)
+            .map_err(EngineError)?;
+        let kind_label = match st.kind() {
+            ticad_model::via_structure::ViaStructureKind::Single => "single",
+            ticad_model::via_structure::ViaStructureKind::Pair => "pair",
+        };
+        let n_ret = st.return_vias.len();
+        let n_trk = st.tracks.len();
+        let n_void = st.voids.len();
+        let mut next = b.via_structures.clone();
+        next.insert(st);
+        self.apply(vec![Op::SetBoardPart(ticad_core::ops::BoardPart::ViaStructures(next))])?;
+        Ok(format!(
+            "defined {kind_label} via structure '{name}' ({n_ret} return via(s), {n_trk} track(s), {n_void} void(s))"
+        ))
     }
 
     fn outcome_reply(&mut self, out: Outcome) -> R<Reply> {

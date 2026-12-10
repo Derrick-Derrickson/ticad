@@ -33,6 +33,7 @@ pub mod sizes;
 pub mod stitch;
 pub mod via;
 pub mod via_in_pad;
+pub mod via_structure;
 pub mod walk;
 
 pub use endpoints::{head_ratsnest, snap_end, HeadRatsnest, SnapTarget, TrackSplit};
@@ -42,3 +43,4 @@ pub use session::*;
 pub use settings::*;
 pub use via::{via_for, Padstack};
 pub use via_in_pad::ViaInPadFill;
+pub use via_structure::{define_from_selection, place_single_via_structure};

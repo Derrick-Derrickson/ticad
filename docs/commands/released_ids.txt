@@ -367,6 +367,7 @@ via.place
 via.stitch
 via.stitch_edit
 via.stitch_remove
+via.structure_define
 plane.split
 thieving.add
 file.revert
