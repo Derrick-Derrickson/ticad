@@ -173,7 +173,7 @@ pub(crate) fn build_registry_with_macro(
     convert::register(&mut reg).expect("convert command family");
     variant::register(&mut reg).expect("variant command family");
     vertex::register(&mut reg).expect("vertex command family");
-    check::register(&mut reg).expect("check command family");
+    check::register_with_plugins(&mut reg, Arc::clone(plugins)).expect("check command family");
     fab_preset::register(&mut reg).expect("fab preset command family");
     check_config::register(&mut reg).expect("check config command family");
     waiver::register(&mut reg).expect("waiver command family");

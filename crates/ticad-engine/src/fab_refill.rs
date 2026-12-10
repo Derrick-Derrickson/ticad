@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use ticad_core::jobs::{JobClass, Jobs};
 use ticad_core::snapshot::Snapshot as CoreSnapshot;
-use ticad_fab::framework::{write_outputs_ctx, OutputDef, Registry, Snapshot as FabSnapshot};
+use ticad_fab::framework::{write_outputs_partial_ctx, Generator, OutputDef, Registry, Snapshot as FabSnapshot};
+use ticad_fab::plugin_export::register_toml_exporters;
 use ticad_model::{Board, Zone};
 use ticad_zone::job::{fill, out_of_date, ZoneId};
 
@@ -16,13 +17,16 @@ pub(crate) struct FabJobInput {
     pub dir: PathBuf,
     pub defs: Vec<OutputDef>,
     pub refill: bool,
+    pub config_path: Option<PathBuf>,
+    pub extra_generators: Vec<Arc<dyn Generator>>,
 }
 
 /// Result of a fabrication export job: the files written and any warnings about out-of-date or
-/// unfilled zones.
+/// unfilled zones, plus any per-generator errors.
 pub(crate) struct FabJobOutput {
     pub files: Vec<PathBuf>,
     pub warnings: Vec<String>,
+    pub errors: Vec<String>,
 }
 
 /// Run fabrication export as a foreground job with progress reporting.
@@ -33,7 +37,13 @@ pub(crate) struct FabJobOutput {
 /// copper zone left without fills in the generated snapshot is reported as not filled.
 pub(crate) fn run_fab_job(jobs: &Arc<Jobs>, input: FabJobInput) -> Result<FabJobOutput, String> {
     let stale: Vec<ZoneId> = out_of_date(&input.core_snap);
-    let registry = Registry::with_defaults();
+    let mut registry = Registry::with_defaults();
+    if let Some(p) = &input.config_path {
+        let _ = register_toml_exporters(p, &mut registry);
+    }
+    for g in input.extra_generators {
+        registry.register_arc(g);
+    }
     let seq = ticad_core::capture_uuid_sequence();
     let handle = jobs.spawn_titled(
         JobClass::Foreground,
@@ -56,7 +66,7 @@ pub(crate) fn run_fab_job(jobs: &Arc<Jobs>, input: FabJobInput) -> Result<FabJob
                 let warnings = collect_warnings(&board, &stale, input.refill);
                 let fab_snap = FabSnapshot::new(board, input.name);
                 let tasks = ctx.tasks();
-                let files = write_outputs_ctx(
+                let report = write_outputs_partial_ctx(
                     &fab_snap,
                     &input.dir,
                     &registry,
@@ -64,7 +74,11 @@ pub(crate) fn run_fab_job(jobs: &Arc<Jobs>, input: FabJobInput) -> Result<FabJob
                     &tasks,
                     None,
                 )?;
-                Ok(FabJobOutput { files, warnings })
+                Ok(FabJobOutput {
+                    files: report.files,
+                    warnings,
+                    errors: report.errors,
+                })
             })
         },
     );

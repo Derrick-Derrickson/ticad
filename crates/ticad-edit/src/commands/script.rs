@@ -27,12 +27,65 @@ static NEXT_SCAN: AtomicU64 = AtomicU64::new(1);
 pub struct PluginState {
     dirs: Vec<PathBuf>,
     last: Mutex<Vec<PluginInfo>>,
+    last_scan: AtomicU64,
 }
 
 impl PluginState {
     /// A state that searches exactly `dirs` (plus the project directory, when a board is open).
     pub fn new(dirs: Vec<PathBuf>) -> Arc<PluginState> {
-        Arc::new(PluginState { dirs, last: Mutex::new(Vec::new()) })
+        Arc::new(PluginState {
+            dirs,
+            last: Mutex::new(Vec::new()),
+            last_scan: AtomicU64::new(0),
+        })
+    }
+
+    /// Summary metadata for all Python exporters discovered in the last plugin scan.
+    pub fn exporter_infos(&self) -> Vec<ticad_fab::plugin_export::ExporterInfo> {
+        let last = self.last.lock().unwrap();
+        let mut out = Vec::new();
+        for info in last.iter() {
+            for exp in &info.exporters {
+                out.push(ticad_fab::plugin_export::ExporterInfo {
+                    id: exp.id.clone(),
+                    kind: ticad_fab::plugin_export::ExporterKind::Python,
+                    title: exp.title.clone(),
+                    description: exp.description.clone(),
+                    extension: exp.extension.clone(),
+                });
+            }
+        }
+        out
+    }
+
+    /// Fabrication [`Generator`](ticad_fab::framework::Generator) wrappers for all Python
+    /// exporters discovered in the last plugin scan.
+    pub fn exporter_generators(&self) -> Vec<Arc<dyn ticad_fab::framework::Generator>> {
+        let scan = self.last_scan.load(Ordering::Relaxed);
+        let last = self.last.lock().unwrap();
+        let mut out: Vec<Arc<dyn ticad_fab::framework::Generator>> = Vec::new();
+        for info in last.iter() {
+            for exp in &info.exporters {
+                let plugin_name = info.name.clone();
+                let generator = ticad_fab::plugin_export::PythonExporterGenerator::new(
+                    exp.id.clone(),
+                    exp.title.clone(),
+                    exp.description.clone(),
+                    exp.extension.clone(),
+                    Arc::new(move |id, json_data, default_filename| {
+                        ticad_script::plugin::run_exporter(
+                            scan,
+                            &plugin_name,
+                            id,
+                            json_data,
+                            default_filename,
+                        )
+                    }),
+                );
+                out.push(Arc::new(generator));
+            }
+        }
+        out
     }
 
     /// The plugin path of this user on this platform: the directories in `TICAD_PLUGIN_PATH`
@@ -169,6 +222,7 @@ pub fn register_plugins(state: &PluginState, reg: &mut Registry, project: Option
             }
         }
     }
+    state.last_scan.store(generation, Ordering::Relaxed);
     *state.last.lock().unwrap() = infos;
 }
 

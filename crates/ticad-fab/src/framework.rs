@@ -266,7 +266,7 @@ impl OutputSink {
 /// Interface shared by all fabrication output generators (ARCH_OUT_001).
 pub trait Generator: Send + Sync {
     /// Unique generator identifier (e.g. `"gerber"`, `"excellon"`, `"position"`, `"bom"`).
-    fn id(&self) -> &'static str;
+    fn id(&self) -> &str;
 
     /// Schema of accepted settings for this generator.
     fn settings(&self) -> Schema;
@@ -283,7 +283,7 @@ pub trait Generator: Send + Sync {
 /// Registry of available output generators, keyed by generator ID in deterministic order.
 #[derive(Default)]
 pub struct Registry {
-    generators: BTreeMap<&'static str, Arc<dyn Generator>>,
+    generators: BTreeMap<String, Arc<dyn Generator>>,
 }
 
 impl Registry {
@@ -301,8 +301,13 @@ impl Registry {
 
     /// Register a generator under its [`Generator::id`].
     pub fn register(&mut self, generator: impl Generator + 'static) {
-        let id = generator.id();
-        self.generators.insert(id, Arc::new(generator));
+        self.register_arc(Arc::new(generator));
+    }
+
+    /// Register a shared generator under its [`Generator::id`].
+    pub fn register_arc(&mut self, generator: Arc<dyn Generator>) {
+        let id = generator.id().to_owned();
+        self.generators.insert(id, generator);
     }
 
     /// Look up a generator by ID.
@@ -311,8 +316,8 @@ impl Registry {
     }
 
     /// Registered generator IDs in sorted order.
-    pub fn ids(&self) -> impl Iterator<Item = &'static str> + '_ {
-        self.generators.keys().copied()
+    pub fn ids(&self) -> impl Iterator<Item = &str> + '_ {
+        self.generators.keys().map(String::as_str)
     }
 }
 
@@ -680,6 +685,131 @@ pub(crate) fn validate_output_filename(name: &str) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// Result of writing outputs with best-effort error collection: all valid outputs are written
+/// even if one generator fails, and any failures are reported in `errors`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OutputWriteReport {
+    pub files: Vec<PathBuf>,
+    pub errors: Vec<String>,
+}
+
+/// Like [`write_outputs_ctx`], but if an individual generator fails, its error is recorded in
+/// [`OutputWriteReport::errors`] and all other valid outputs are still written.
+pub fn write_outputs_partial_ctx<C: ticad_model::par::TaskCtx>(
+    snapshot: &Snapshot,
+    dir: &Path,
+    registry: &Registry,
+    defs: &[OutputDef],
+    ctx: &C,
+    progress: Option<&(dyn Fn(usize, usize) + Send + Sync)>,
+) -> Result<OutputWriteReport, String> {
+    let total = defs.len();
+    if let Some(cb) = progress {
+        cb(0, total);
+    }
+
+    let resolved: Vec<(&Arc<dyn Generator>, &Settings)> = defs
+        .iter()
+        .map(|d| {
+            let generator = registry
+                .get(&d.generator)
+                .ok_or_else(|| format!("unknown generator `{}`", d.generator))?;
+            generator.settings().validate(&d.settings)?;
+            Ok((generator, &d.settings))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+
+    let (post, primary): (Vec<_>, Vec<_>) = resolved
+        .into_iter()
+        .partition(|(g, _)| g.id() == "gerber_job");
+
+    let done = AtomicUsize::new(0);
+    let sinks: Vec<(String, Result<OutputSink, String>)> =
+        par_items(&primary, ctx, |_, (generator, settings), _| {
+            let mut sink = OutputSink::new();
+            let res = generator.generate(snapshot, settings, &mut sink).map(|()| sink);
+            let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+            if let Some(cb) = progress {
+                cb(n, total);
+            }
+            (generator.id().to_owned(), res)
+        })
+        .map_err(|_| "fabrication export was cancelled".to_string())?;
+
+    let mut out = Vec::new();
+    let mut errors = Vec::new();
+    let mut seen = HashSet::new();
+
+    for (gen_id, res) in sinks {
+        match res {
+            Ok(sink) => {
+                for f in sink.into_files() {
+                    if let Err(e) = validate_output_filename(&f.name) {
+                        errors.push(format!("{gen_id}: {e}"));
+                        continue;
+                    }
+                    if !seen.insert(f.name.clone()) {
+                        errors.push(format!("duplicate fabrication file name {}", f.name));
+                        continue;
+                    }
+                    out.push(f);
+                }
+            }
+            Err(e) => errors.push(format!("{gen_id}: {e}")),
+        }
+    }
+
+    for (generator, settings) in post {
+        let mut job_sink = OutputSink::new();
+        for f in &out {
+            job_sink.push_bytes(f.name.clone(), f.bytes.clone());
+        }
+        let base_len = out.len();
+        match generator.generate(snapshot, settings, &mut job_sink) {
+            Ok(()) => {
+                for f in job_sink.into_files().into_iter().skip(base_len) {
+                    if let Err(e) = validate_output_filename(&f.name) {
+                        errors.push(format!("{}: {e}", generator.id()));
+                        continue;
+                    }
+                    if !seen.insert(f.name.clone()) {
+                        errors.push(format!("duplicate fabrication file name {}", f.name));
+                        continue;
+                    }
+                    out.push(f);
+                }
+            }
+            Err(e) => errors.push(format!("{}: {e}", generator.id())),
+        }
+        let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+        if let Some(cb) = progress {
+            cb(n, total);
+        }
+    }
+
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let written = par_items(&out, ctx, |_, f, _| {
+        let p = dir.join(&f.name);
+        if let Some(parent) = p.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        match crate::write_if_changed(&p, &f.bytes) {
+            Ok(()) => Ok(p),
+            Err(e) => Err(format!("{}: {e}", p.display())),
+        }
+    })
+    .map_err(|_| "fabrication export was cancelled".to_string())?;
+
+    let mut files = Vec::with_capacity(written.len());
+    for res in written {
+        match res {
+            Ok(p) => files.push(p),
+            Err(e) => errors.push(e),
+        }
+    }
+    Ok(OutputWriteReport { files, errors })
 }
 
 /// Like [`write_outputs`], scheduling tasks through `ctx`.

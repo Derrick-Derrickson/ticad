@@ -248,7 +248,7 @@ impl PlacementSettings {
 pub struct PositionGenerator;
 
 impl Generator for PositionGenerator {
-    fn id(&self) -> &'static str {
+    fn id(&self) -> &str {
         "position"
     }
 
@@ -318,7 +318,7 @@ impl Generator for PositionGenerator {
 pub struct PlacementGenerator;
 
 impl Generator for PlacementGenerator {
-    fn id(&self) -> &'static str {
+    fn id(&self) -> &str {
         "placement"
     }
 

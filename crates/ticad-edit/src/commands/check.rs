@@ -26,6 +26,13 @@ pub fn register_drc_prefs(schema: &mut PrefSchema) {
 }
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
+    register_with_plugins(r, crate::commands::script::PluginState::new(Vec::new()))
+}
+
+pub fn register_with_plugins(
+    r: &mut Registry,
+    plugins: std::sync::Arc<crate::commands::script::PluginState>,
+) -> Result<(), String> {
     let _ = r.prefs().register_schema(register_drc_prefs);
     let mut s = CommandSpec::new("check.drc", "Run DRC");
     s.description = "Run DRC (clearance, shorts, edge clearance, sizes, hole-to-hole, unconnected), optionally on a `region` X0,Y0,X1,Y1 in mm, listing at most `limit` violations.".into();
@@ -83,13 +90,26 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         ParamSpec::optional("refill", ParamType::Bool, Value::Bool(true)).doc("Refill out-of-date zones before generating outputs (default true)."),
     ];
     s.example = Some("fab.export out".into());
+    let export_plugins = std::sync::Arc::clone(&plugins);
     r.register(
         s,
-        Box::new(|e, p| {
+        Box::new(move |e, p| {
             let dir = std::path::PathBuf::from(p.str("path").unwrap_or(""));
             let refill = p.bool("refill").unwrap_or(true);
-            e.fab_export_reply(dir, refill)
+            e.fab_export_reply_with(dir, refill, export_plugins.exporter_generators())
         }),
+    )?;
+
+    let mut s = CommandSpec::new("fab.exporters", "List fabrication exporters");
+    s.description = "List user-installed fabrication exporters from plugins and ticad.toml.".into();
+    s.keywords = vec!["exporter".into(), "plugin".into(), "fabrication".into(), "list".into()];
+    s.menu = Some("File/Export fabrication outputs".into());
+    s.read_only = true;
+    s.example = Some("fab.exporters".into());
+    let list_plugins = std::sync::Arc::clone(&plugins);
+    r.register(
+        s,
+        Box::new(move |e, _| reply(e.fab_exporters(&list_plugins.exporter_infos()))),
     )?;
 
     let mut s = CommandSpec::new("check.integrity", "Check board integrity");

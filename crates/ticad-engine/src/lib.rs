@@ -2942,16 +2942,30 @@ impl Engine {
     /// live board, preserving MCP compatibility); when false, outputs are generated as is and
     /// out-of-date zones are reported as warnings.
     pub fn fab_export_with(&mut self, dir: &Path, refill: bool) -> R<String> {
-        let (input, user_count, from) = self.fab_parts(dir.to_path_buf(), refill)?;
+        let (input, user_count, from) = self.fab_parts(dir.to_path_buf(), refill, Vec::new())?;
         let jobs = self.jobs.clone().unwrap_or_else(shared_jobs);
         let out = fab_refill::run_fab_job(&jobs, input).map_err(EngineError)?;
-        Ok(fab_refill::format_reply(&out, dir, from.as_deref(), user_count))
+        let msg = fab_refill::format_reply(&out, dir, from.as_deref(), user_count);
+        if !out.errors.is_empty() {
+            return Err(EngineError(format!("{msg}\n{}", out.errors.join("\n"))));
+        }
+        Ok(msg)
     }
 
     /// `fab.export` as a command reply. The files are written off the commit thread as a
     /// foreground job with progress.
     pub fn fab_export_reply(&mut self, dir: std::path::PathBuf, refill: bool) -> Reply {
-        let (input, user_count, from) = match self.fab_parts(dir.clone(), refill) {
+        self.fab_export_reply_with(dir, refill, Vec::new())
+    }
+
+    /// `fab.export` with additional user-installed generators (such as Python plugin exporters).
+    pub fn fab_export_reply_with(
+        &mut self,
+        dir: std::path::PathBuf,
+        refill: bool,
+        extra_generators: Vec<Arc<dyn ticad_fab::framework::Generator>>,
+    ) -> Reply {
+        let (input, user_count, from) = match self.fab_parts(dir.clone(), refill, extra_generators) {
             Ok(p) => p,
             Err(e) => return Reply::error(e.0),
         };
@@ -2959,10 +2973,38 @@ impl Engine {
         self.run_or_defer_uninstalled(
             move || fab_refill::run_fab_job(&jobs, input),
             move |_e, out| match out {
-                Ok(res) => Reply::text(fab_refill::format_reply(&res, &dir, from.as_deref(), user_count)),
+                Ok(res) => {
+                    let msg = fab_refill::format_reply(&res, &dir, from.as_deref(), user_count);
+                    if res.errors.is_empty() {
+                        Reply::text(msg)
+                    } else {
+                        Reply::error(format!("{msg}\n{}", res.errors.join("\n")))
+                    }
+                }
                 Err(err) => Reply::error(err),
             },
         )
+    }
+
+    /// List user-installed exporters from `ticad.toml` and `extra` (such as Python plugins).
+    pub fn fab_exporters(
+        &self,
+        extra: &[ticad_fab::plugin_export::ExporterInfo],
+    ) -> R<String> {
+        let mut all: Vec<ticad_fab::plugin_export::ExporterInfo> = extra.to_vec();
+        if let Some(p) = self.active_fab_config_path() {
+            for spec in ticad_fab::plugin_export::load_exporters(&p).map_err(EngineError)? {
+                all.push(ticad_fab::plugin_export::ExternalExporterGenerator::new(spec).info());
+            }
+        }
+        all.sort_by(|a, b| a.id.cmp(&b.id));
+        if all.is_empty() {
+            return Ok("no user-installed exporters\n".into());
+        }
+        Ok(all
+            .into_iter()
+            .map(|e| format!("{}\t{}\t{}\n", e.id, e.kind.as_str(), e.title))
+            .collect())
     }
 
     /// What a fabrication export reads: a snapshot at the current revision (with zone staleness
@@ -2972,6 +3014,7 @@ impl Engine {
         &self,
         dir: std::path::PathBuf,
         refill: bool,
+        extra_generators: Vec<Arc<dyn ticad_fab::framework::Generator>>,
     ) -> R<(fab_refill::FabJobInput, usize, Option<std::path::PathBuf>)> {
         let s = self.s()?;
         if let Some(pipe) = s.pipeline() {
@@ -2983,7 +3026,13 @@ impl Engine {
             Some(p) => Some(p.clone()),
             None => s.path.as_deref().and_then(ticad_fab::outputs::project_config_path),
         };
-        let reg = ticad_fab::framework::Registry::with_defaults();
+        let mut reg = ticad_fab::framework::Registry::with_defaults();
+        if let Some(p) = &path {
+            ticad_fab::plugin_export::register_toml_exporters(p, &mut reg).map_err(EngineError)?;
+        }
+        for g in &extra_generators {
+            reg.register_arc(Arc::clone(g));
+        }
         let user_defs = match &path {
             Some(p) => ticad_fab::framework::load_outputs(p, &reg).map_err(EngineError)?,
             None => Vec::new(),
@@ -2996,6 +3045,8 @@ impl Engine {
             dir,
             defs,
             refill,
+            config_path: path.clone(),
+            extra_generators,
         };
         Ok((input, user_count, path))
     }

@@ -710,6 +710,7 @@ fn commands_query_make_no_commit() {
             "check.import_findings",
             Params::new().text("file", &findings_str),
         ),
+        ("fab.exporters", Params::new()),
         ("fab.preset_list", Params::new()),
         ("guide.list", Params::new()),
         ("cursor.left", Params::new()),
