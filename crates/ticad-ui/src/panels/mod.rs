@@ -8,6 +8,7 @@ pub mod eco_review;
 
 use crate::app::ShellState;
 
+pub mod history;
 pub mod history_versions;
 pub mod layers;
 pub mod object_list;

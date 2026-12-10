@@ -39,6 +39,11 @@ USAGE:
                                     (timed runs wait for a quiet machine; exit 3 = not measured;
                                     exit 1 = a bound missed); the pool defaults to the logical
                                     CPUs less two, left to the query and engine threads
+  ticad bench fps BOARD [--check] [--report FILE] [--out DIR] [--gpu NAME] [--frames N]
+                        [--size WxH] [--wait-quiet [S]]
+                                    scripted pan and zoom tour on BOARD in the real app; reports
+                                    frame times in stage-1 format; --check fails if p99 > 33.3 ms
+                                    (< 30 fps) or if any tour frame redraws geometry on the UI thread
   ticad exittest views|route [ARGS] live plan exit tests (Phase 2 vision, Phase 3 full re-route)
   ticad serve PORT BOARD            persistent engine on 127.0.0.1:PORT (tl over TCP)
   ticad send PORT < script.tl       run tl on a serve'd engine; views saved as PNG files
@@ -563,6 +568,89 @@ fn bench_latency(args: &[String]) {
     }
 }
 
+/// ticad bench fps BOARD [--check] [--report FILE] [--out DIR] [--gpu NAME] [--frames N] [--size WxH] [--wait-quiet [S]]
+fn bench_fps(args: &[String]) {
+    let Some(board) = args.first().filter(|a| !a.starts_with("--")) else {
+        eprintln!("usage: ticad bench fps BOARD [--check] [--report FILE] [--out DIR] [--gpu NAME] [--frames N] [--size WxH] [--wait-quiet [S]]");
+        std::process::exit(2)
+    };
+    let check = args.iter().any(|a| a == "--check");
+    let prefer_adapter = flag(args, "--gpu").or_else(|| std::env::var("TICAD_GPU").ok());
+    let frames = num_flag(args, "--frames")
+        .unwrap_or_else(|e| {
+            eprintln!("ticad bench fps: {e}");
+            std::process::exit(2)
+        })
+        .map_or(60usize, |v| (v as usize).max(2));
+    let pan_frames = frames / 2;
+    let zoom_frames = frames - pan_frames;
+    let size = match flag(args, "--size") {
+        Some(s) => {
+            let Some((w, h)) = s.split_once('x').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))) else {
+                eprintln!("ticad bench fps: --size: expected WxH, got `{s}`");
+                std::process::exit(2)
+            };
+            [w, h]
+        }
+        None => [1280, 720],
+    };
+
+    let mut wait_args = vec![];
+    let mut i = 0;
+    while i < args.len() {
+        if matches!(args[i].as_str(), "--report" | "--gpu" | "--frames" | "--size") {
+            i += 2;
+            continue;
+        }
+        if args[i] == "--check" {
+            i += 1;
+            continue;
+        }
+        wait_args.push(args[i].clone());
+        i += 1;
+    }
+
+    if !wait_args.iter().any(|a| a == "--wait-quiet") {
+        wait_args.push("--wait-quiet".into());
+    }
+
+    let cfg = ticad_ui::fps::FpsConfig {
+        size,
+        pan_frames,
+        zoom_frames,
+        prefer_adapter,
+        capture_keyframes: false,
+    };
+    let result = std::cell::RefCell::new(None);
+    let measure = || match ticad_ui::fps::run_tour(std::path::Path::new(board), &cfg) {
+        Ok(r) => *result.borrow_mut() = Some(r),
+        Err(e) => {
+            eprintln!("ticad bench fps: {e}");
+            std::process::exit(1)
+        }
+    };
+    let quiet_summary = with_quiet(&wait_args, measure);
+    let Some(res) = result.into_inner() else { std::process::exit(1) };
+    let text = res.report.to_text();
+    match flag(args, "--report") {
+        Some(out) => {
+            if let Err(e) = std::fs::write(&out, &text) {
+                eprintln!("ticad bench fps: {out}: {e}");
+                std::process::exit(1)
+            }
+        }
+        None => say!("{text}"),
+    }
+    sayln!("{}", res.report.summary());
+    if let Some(q) = quiet_summary {
+        sayln!("quiet: {q}");
+    }
+    if check && let Err(e) = res.report.check() {
+        eprintln!("ticad bench fps: check failed: {e}");
+        std::process::exit(1)
+    }
+}
+
 /// A numeric flag: absent is `Ok(None)`; a missing or unparseable value is an error, because the
 /// thresholds are recorded settings.
 fn num_flag(args: &[String], name: &str) -> Result<Option<f64>, String> {
@@ -701,6 +789,9 @@ fn bench(args: &[String]) {
     }
     if args.get(1).map(String::as_str) == Some("latency") {
         return bench_latency(&args[2..]);
+    }
+    if args.get(1).map(String::as_str) == Some("fps") {
+        return bench_fps(&args[2..]);
     }
     with_quiet(args, || bench_run(args));
 }

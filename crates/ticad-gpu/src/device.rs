@@ -311,11 +311,12 @@ fn selection_of(adapter: wgpu::Adapter) -> Selection {
     Selection { info: DeviceInfo::from_adapter(&adapter), key, adapter }
 }
 
-/// Choose an adapter. `prefer` is `Some("software")` to force the CPU adapter, any other
-/// `Some(text)` for the first adapter whose name contains it (case-insensitive), or `None`
-/// for the best hardware adapter. When nothing hardware is usable the software adapter is
-/// used; when no adapter exists at all the error says so. A name that matches no adapter is
-/// an error (a typo must not silently pick another GPU).
+/// Choose an adapter. `prefer` is `Some("software")` to force the CPU adapter, `Some(key)`
+/// matching [`physical_key`] (e.g. `pci:0000:01:00.0`), `Some(name)` for an exact
+/// case-insensitive name match (falling back to the first adapter whose name contains it),
+/// or `None` for the best hardware adapter. When nothing hardware is usable the software
+/// adapter is used; when no adapter exists at all the error says so. A name that matches no
+/// adapter is an error (a typo must not silently pick another GPU).
 pub fn select(prefer: Option<&str>) -> Result<Selection, DeviceError> {
     let _g = driver();
     let key = prefer.map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).unwrap_or_default();
@@ -334,11 +335,15 @@ async fn select_async(prefer: Option<&str>) -> Result<Selection, DeviceError> {
     let force_soft = want.as_deref() == Some(SOFTWARE);
     let mut adapter = None;
     if let Some(w) = &want {
-        let all = inst.enumerate_adapters(wgpu::Backends::all()).await;
+        let all: Vec<wgpu::Adapter> = inst.enumerate_adapters(wgpu::Backends::all()).await.into_iter().filter(supports_vulkan_1_2).collect();
         adapter = if force_soft {
-            all.into_iter().filter(supports_vulkan_1_2).find(|a| kind_of(&a.get_info()) == DeviceKind::Software)
+            all.into_iter().find(|a| kind_of(&a.get_info()) == DeviceKind::Software)
         } else {
-            all.into_iter().filter(supports_vulkan_1_2).find(|a| a.get_info().name.to_lowercase().contains(w.as_str()))
+            all.iter()
+                .find(|a| physical_key(&a.get_info()).to_lowercase() == *w)
+                .or_else(|| all.iter().find(|a| a.get_info().name.to_lowercase() == *w))
+                .or_else(|| all.iter().find(|a| a.get_info().name.to_lowercase().contains(w.as_str())))
+                .cloned()
         };
     }
     if want.is_some() && adapter.is_none() && !force_soft {
@@ -396,9 +401,9 @@ async fn select_async(prefer: Option<&str>) -> Result<Selection, DeviceError> {
     Ok(selection_of(adapter))
 }
 
-/// Cache identity of an adapter: backend, vendor, device id, name and driver.
+/// Cache identity of an adapter: backend, physical GPU key, name and driver.
 pub fn key_of(i: &wgpu::AdapterInfo) -> String {
-    format!("{:?}/{:04x}:{:04x}/{}/{}", i.backend, i.vendor, i.device, i.name, i.driver_info)
+    format!("{:?}/{}/{}/{}", i.backend, physical_key(i), i.name, i.driver_info)
 }
 
 /// Whether two adapter reports describe the same physical GPU, whichever backend reported them
@@ -520,6 +525,29 @@ mod tests {
         assert!(select(Some("no such adapter name xyz")).is_err());
         assert_eq!(kind_of_name("llvmpipe (LLVM 21.1.8, 256 bits)"), DeviceKind::Software);
         assert_eq!(kind_of_name("NVIDIA GeForce RTX 4070"), DeviceKind::Hardware);
+    }
+
+    #[test]
+    fn key_of_distinguishes_pci_bus_ids() {
+        let a = wgpu::AdapterInfo {
+            name: "NVIDIA GeForce RTX 4070 Ti".into(),
+            vendor: 0x10de,
+            device: 0x2782,
+            device_type: wgpu::DeviceType::DiscreteGpu,
+            device_pci_bus_id: "0000:01:00.0".into(),
+            driver: "NVIDIA".into(),
+            driver_info: "550.0".into(),
+            backend: wgpu::Backend::Vulkan,
+            subgroup_min_size: 32,
+            subgroup_max_size: 32,
+            transient_saves_memory: Some(false),
+            limit_bucket: None,
+        };
+        let mut b = a.clone();
+        b.device_pci_bus_id = "0000:02:00.0".into();
+        assert_ne!(key_of(&a), key_of(&b));
+        assert_ne!(physical_key(&a), physical_key(&b));
+        assert_eq!(physical_key(&a), "pci:0000:01:00.0");
     }
 
     #[test]
