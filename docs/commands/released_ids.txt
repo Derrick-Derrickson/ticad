@@ -4,12 +4,14 @@
 # Stage 1 command IDs, as recorded by the parity sweep (T1.147).
 area.add
 barcode.add
+board.close
 board.info
 board.new
 board.open
 board.outline
 board.save
 board.save_template
+board.switch
 check.clear_markers
 check.drc
 check.enable

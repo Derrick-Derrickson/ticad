@@ -67,13 +67,24 @@ pub fn register_board_prefs(schema: &mut PrefSchema) {
 
 pub fn register(reg: &mut Registry) -> Result<(), String> {
     let _ = reg.prefs().register_schema(register_board_prefs);
-    let mut s = spec("board.open", "Open board", "Open a KiCad .kicad_pcb board and return a summary (outline, layers, rules, unrouted count).");
+    let docs_open = reg.documents();
+    let mut s = spec("board.open", "Open board", "Open a KiCad .kicad_pcb board and return a summary (outline, layers, rules, unrouted count). When a GUI is attached, queues opening or reloading the board in a document tab on the next UI poll and replies that the open was requested; call board.info once active for the summary.");
     s.keywords = ["open", "load", "file", "board", "pcb"].iter().map(|k| k.to_string()).collect();
     s.example = Some("board.open path=board.kicad_pcb".into());
     s.params = vec![ParamSpec::required("path", ParamType::Text).doc("Path to a .kicad_pcb file.")];
     s.mcp_name = Some("board_open".into());
     s.menu = Some("File/Open".into());
-    reg.register(s, Box::new(|e: &mut Engine, p| reply(e.open(&PathBuf::from(p.str("path").unwrap_or_default())))))?;
+    reg.register(
+        s,
+        Box::new(move |e: &mut Engine, p| {
+            let path_str = p.str("path").unwrap_or_default();
+            let path = PathBuf::from(path_str);
+            if !path_str.is_empty() && docs_open.request_open(&path) {
+                return Reply::text(format!("board open requested {path_str}"));
+            }
+            reply(e.open(&path))
+        }),
+    )?;
 
     let mut s = spec("board.save", "Save board", "Save the board in KiCad format, losslessly for untouched items, overwriting the opened file when the path is empty.");
     s.keywords = ["save", "write", "file", "board"].iter().map(|k| k.to_string()).collect();
@@ -124,6 +135,44 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
                 Err(m) => return Reply::error(m),
             };
             reply(e.new_board_from(Path::new(p.str("path").unwrap_or_default()), template.as_deref(), rules.as_deref(), layers, &planes, outline))
+        }),
+    )?;
+
+    let docs_close = reg.documents();
+    let mut s = spec("board.close", "Close board", "Close the active board or a named open board.");
+    s.keywords = ["close", "board", "document", "tab"].iter().map(|k| k.to_string()).collect();
+    s.params = vec![ParamSpec::optional_keep("board", ParamType::Text).doc("Board name or path to close; omit to close the active board.")];
+    s.example = Some("board.close".into());
+    s.menu = Some("File/Close".into());
+    s.read_only = true;
+    reg.register(
+        s,
+        Box::new(move |_, p| {
+            let target = p.str("board").filter(|x| !x.is_empty());
+            match docs_close.request_close(target) {
+                Ok(true) => Reply::text("board close requested"),
+                Ok(false) => Reply::text("board close: no document manager attached"),
+                Err(e) => Reply::error(e),
+            }
+        }),
+    )?;
+
+    let docs_switch = reg.documents();
+    let mut s = spec("board.switch", "Switch board", "Switch the active view to another open board.");
+    s.keywords = ["switch", "board", "document", "tab"].iter().map(|k| k.to_string()).collect();
+    s.params = vec![ParamSpec::required("board", ParamType::Text).doc("Open board name or path to switch to.")];
+    s.example = Some("board.switch board=main".into());
+    s.menu = Some("File/Switch board".into());
+    s.read_only = true;
+    reg.register(
+        s,
+        Box::new(move |_, p| {
+            let target = p.str("board").unwrap_or_default();
+            match docs_switch.request_switch(target) {
+                Ok(true) => Reply::text(format!("board switch {}", target.trim())),
+                Ok(false) => Reply::text(format!("board switch {}: no document manager attached", target.trim())),
+                Err(e) => Reply::error(e),
+            }
         }),
     )?;
 

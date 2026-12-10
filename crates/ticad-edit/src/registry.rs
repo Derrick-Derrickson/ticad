@@ -4,6 +4,7 @@
 use crate::appearance::AppearanceHandle;
 use crate::canvas_theme_edit::ThemeStoreHandle;
 use crate::commands::find_text::FindStateHandle;
+use crate::documents::DocumentsHandle;
 use crate::keymap::KeymapHandle;
 use crate::keymap_preset::KeymapPresetStoreHandle;
 use crate::language::LanguageHandle;
@@ -136,6 +137,7 @@ pub struct Registry {
     language: LanguageHandle,
     vis_presets: VisPresetsHandle,
     workspace: WorkspaceHandle,
+    documents: DocumentsHandle,
     generation: u64,
     view: ViewHandle,
     selection: SelectionHandle,
@@ -172,6 +174,7 @@ impl Default for Registry {
             language: LanguageHandle::default(),
             vis_presets: VisPresetsHandle::default(),
             workspace: WorkspaceHandle::default(),
+            documents: DocumentsHandle::default(),
             generation: next_registry_gen(),
             view: ViewHandle::default(),
             selection: SelectionHandle::default(),
@@ -278,6 +281,11 @@ impl Registry {
     /// The workspace handle; clone into handlers that show panels or reset the layout.
     pub fn workspace(&self) -> WorkspaceHandle {
         self.workspace.clone()
+    }
+
+    /// The document manager handle; clone into handlers that close or switch open boards.
+    pub fn documents(&self) -> DocumentsHandle {
+        self.documents.clone()
     }
 
     /// Monotonic counter incremented whenever a command is registered.
