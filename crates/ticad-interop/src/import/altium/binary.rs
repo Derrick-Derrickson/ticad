@@ -320,8 +320,16 @@ pub fn decode_pad_record(data: &[u8]) -> Result<(AltiumPad, usize), AltiumError>
 
     let mut properties = binary_primitive_properties("Pad", &common.layer, &data[..r.pos]);
 
-    // Trailing body bytes: paste/solder mask expansion modes (CPEV at 101, CSEV at 102: 1=Rule, 2=Manual).
+    // Trailing body bytes: the paste and solder mask expansions (CPE at 86, CSE at 90, i32 in
+    // Altium units) and their modes (CPEV at 101, CSEV at 102: 1=Rule, 2=Manual), as in KiCad's
+    // APAD6 parser.
     if body.len() >= 103 {
+        let expansion = |at: usize| {
+            let v = i32::from_le_bytes(body[at..at + 4].try_into().expect("4 bytes"));
+            format!("{}mil", f64::from(v) / 10_000.0)
+        };
+        properties.push(("CPE".to_owned(), expansion(86)));
+        properties.push(("CSE".to_owned(), expansion(90)));
         match body[101] {
             1 => properties.push(("PASTEMASKEXPANSIONMODE".to_owned(), "Rule".to_owned())),
             2 => properties.push(("PASTEMASKEXPANSIONMODE".to_owned(), "Manual".to_owned())),

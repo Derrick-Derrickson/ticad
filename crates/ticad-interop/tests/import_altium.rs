@@ -614,10 +614,9 @@ fn altium_binary_and_ascii_pad_approximations_match() {
 
         let bin_pads = pad_approxs(&bin_report);
         let asc_pads = pad_approxs(&asc_report);
-        assert!(
-            !bin_pads.is_empty(),
-            "{base}: expected non-empty binary pad approximations"
-        );
+        // edp_adapter's and issue24847's only pad approximations were manual mask and paste
+        // expansions, which are imported now (altium_binary_and_ascii_pad_masks_decode_alike
+        // compares those); hifive1 still has the slot reports counted below.
         assert_eq!(
             bin_pads, asc_pads,
             "{base}: binary and ASCII pad approximations should match"

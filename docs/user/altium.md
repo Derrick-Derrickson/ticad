@@ -41,7 +41,7 @@ Most of an Altium board comes back as it was:
 
 - **Outline and origin.** The board shape and origin are written back exactly as drawn in Altium, arc edges included.
 - **Layers.** The copper layers keep their Altium names. Primitives stay on the mechanical or drill layer they came from, mechanical layers 17 to 32 included. Mechanical layer names ("Top Assembly", "Board Shape") become the names of the layers they map to and go back with them; a name used twice gets the layer number added. Exported mechanical layers are switched on, and those without a name are named after the ticad layer, for example "F.Fab".
-- **Copper.** Tracks, arcs, vias and pads come back one for one. Pads drawn on an overlay, paste, solder mask or other non-copper layer stay on that layer. Each side of a via stays tented or open. ticad has one solder mask expansion for all vias, so the open vias get back the most common expansion of the source board (for example 0.03 mm from the hole edge), and the import report says how many vias had another.
+- **Copper.** Tracks, arcs, vias and pads come back one for one. Pads drawn on an overlay, paste, solder mask or other non-copper layer stay on that layer. Each side of a via stays tented or open. ticad has one solder mask expansion for all vias, so the open vias get back the most common expansion of the source board (for example 0.03 mm from the hole edge), and the import report says how many vias had another. A pad with its own solder mask or paste expansion keeps it.
 - **Fills and regions.**
   - Altium Fills come back as Fills, rotation included.
   - Free and component Regions come back as Regions, arc edges included.

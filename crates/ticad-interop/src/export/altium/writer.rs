@@ -1953,6 +1953,20 @@ fn write_pad_record(
         rec.kv("BOTSHAPE", bs);
     }
 
+    // Altium takes a manual expansion from CPE/CSE (with CPEV/CSEV = 2); the *_MANUAL keys
+    // alone are not enough for it.
+    if paste_manual {
+        rec.int("CPEV", 2);
+    }
+    if mask_manual {
+        rec.int("CSEV", 2);
+    }
+    if paste_manual {
+        rec.mil("CPE", mp.paste_margin);
+    }
+    if mask_manual {
+        rec.mil("CSE", mp.mask_margin);
+    }
     rec.int("PADMODE", 0);
     rec.int("DRILLTYPE", 0);
     rec.int("HOLETYPE", if is_slot { 2 } else { 0 });

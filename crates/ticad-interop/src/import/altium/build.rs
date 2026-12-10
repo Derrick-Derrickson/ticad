@@ -1449,24 +1449,8 @@ fn build_pad(
             "per-layer pad hole offset (PADXOFFSET/PADYOFFSET) ignored",
         );
     }
-    if get_prop(&pad.properties, "SOLDERMASKEXPANSIONMODE")
-        .is_some_and(|m| m.eq_ignore_ascii_case("Manual"))
-    {
-        report.approx_object(
-            format!("pad:{}", pad.name),
-            loc(source, &format!("pad/{}", pad.name)),
-            "per-pad manual solder mask expansion ignored",
-        );
-    }
-    if get_prop(&pad.properties, "PASTEMASKEXPANSIONMODE")
-        .is_some_and(|m| m.eq_ignore_ascii_case("Manual"))
-    {
-        report.approx_object(
-            format!("pad:{}", pad.name),
-            loc(source, &format!("pad/{}", pad.name)),
-            "per-pad manual paste mask expansion ignored",
-        );
-    }
+    let mask_margin = manual_expansion(pad, "SOLDERMASKEXPANSIONMODE", "CSE", "SOLDERMASKEXPANSION_MANUAL");
+    let paste_margin = manual_expansion(pad, "PASTEMASKEXPANSIONMODE", "CPE", "PASTEMASKEXPANSION_MANUAL");
 
     let mut padstack = Padstack {
         uuid: uuids.next(),
@@ -1513,8 +1497,8 @@ fn build_pad(
         layers,
         net,
         clearance: None,
-        mask_margin: None,
-        mask_paste: MaskPaste::default(),
+        mask_margin,
+        mask_paste: MaskPaste { paste_margin, ..MaskPaste::default() },
         unused: UnusedLayers::default(),
         padstack,
         zone_connect: None,
@@ -1527,6 +1511,18 @@ fn build_pad(
         fab_property: Default::default(),
         uuid: uuids.next(),
     }
+}
+
+/// A pad's manual mask or paste expansion: the `value_key` (CSE, CPE) the binary form and
+/// Altium's ASCII save both carry, else the `*_MANUAL` key (which Altium's ASCII save leaves at
+/// 0mil whatever the expansion). `None` when the pad follows the rules.
+fn manual_expansion(pad: &AltiumPad, mode_key: &str, value_key: &str, manual_key: &str) -> Option<Nm> {
+    let get = |k: &str| get_prop(&pad.properties, k).map(str::trim);
+    if !get(mode_key).is_some_and(|m| m.eq_ignore_ascii_case("Manual")) {
+        return None;
+    }
+    let value = get(value_key).or_else(|| get(manual_key)).unwrap_or("0mil");
+    Some(parse_ascii_coord_to_nm(value).unwrap_or(0))
 }
 
 /// A via's solder mask expansion as [`ALTIUM_VIA_MASK`] text.

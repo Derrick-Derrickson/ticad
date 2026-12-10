@@ -3093,6 +3093,45 @@ fn altium_via_solder_mask_round_trip() {
     }
 }
 
+/// Pads keep their manual solder mask and paste expansions. Altium holds the expansion in
+/// CSE/CPE; its ASCII save leaves the *_MANUAL keys at 0mil, so those are not enough.
+#[test]
+fn altium_pad_mask_expansions_round_trip() {
+    let masks = |doc: &ticad_interop::import::altium::AltiumBoardDoc| -> Vec<(String, i64, String, i64)> {
+        let mut v: Vec<_> = doc
+            .pads
+            .iter()
+            .map(|p| {
+                let get = |k: &str| {
+                    p.properties.iter().find(|(key, _)| key == k).map(|(_, val)| val.trim().to_owned()).unwrap_or_default()
+                };
+                let nm = |mode: &str, k: &str| {
+                    if mode == "Manual" {
+                        (get(k).trim_end_matches("mil").parse::<f64>().unwrap() * 25_400.0 / 100.0).round() as i64
+                    } else {
+                        0
+                    }
+                };
+                let (sm, pm) = (get("SOLDERMASKEXPANSIONMODE"), get("PASTEMASKEXPANSIONMODE"));
+                let (cse, cpe) = (nm(&sm, "CSE"), nm(&pm, "CPE"));
+                (sm, cse, pm, cpe)
+            })
+            .collect();
+        v.sort();
+        v
+    };
+    for board in ["fastino", "hifive1"] {
+        let src = std::fs::read(altium_corpus_dir().join(format!("{board}/{board}.altium-ascii.PcbDoc"))).unwrap();
+        let file = TempFile::new(&format!("{board}_pad_masks.PcbDoc"));
+        std::fs::write(file.path(), &src).unwrap();
+        let (b, _) = AltiumImporter.import(file.path(), &ImportOptions::default()).unwrap();
+        let (bytes, _) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+        let orig = masks(&read_pcbdoc_bytes(&src).unwrap());
+        assert!(orig.iter().any(|m| m.0 == "Manual" && m.1 != 0), "{board}: manual pad mask expansions");
+        assert_eq!(masks(&read_pcbdoc_bytes(&bytes).unwrap()), orig, "{board} pad mask and paste expansions");
+    }
+}
+
 /// Altium polygon cut-out regions (KIND=1) keep pours out; they are not copper. They come in
 /// as pour-only rule areas (a component's in its footprint) and go back as cut-outs.
 #[test]
