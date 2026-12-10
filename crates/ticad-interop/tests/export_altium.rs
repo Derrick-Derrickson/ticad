@@ -2765,6 +2765,57 @@ fn altium_internal_planes_round_trip() {
 /// on it, it stays a signal (Mid) layer, as Altium planes cannot carry routing, and the export
 /// says so.
 #[test]
+fn altium_export_planes_with_copper_become_mid_layers() {
+    let mm = 1_000_000i64;
+    let mut b = Board::new();
+    let gnd = b.intern_net("GND");
+    b.stack.layers.clear();
+    b.layers.push(layer_def(LayerId::F_CU, "signal"));
+    // All three were Altium planes; In1 now carries a track and In2 a copper graphic, which
+    // a negative plane would turn into voids.
+    for n in 1..=3 {
+        b.layers.push(layer_def(LayerId::inner(n), "power"));
+        b.vars.user.insert(format!("altium:plane_net.In{n}.Cu"), "GND".into());
+    }
+    b.layers.push(layer_def(LayerId::B_CU, "signal"));
+    b.tracks.push(Track {
+        geom: TrackGeom::Segment { a: Point::new(0, 0), b: Point::new(5 * mm, 0) },
+        width: 200_000,
+        layer: LayerId::inner(1),
+        net: gnd,
+        locked: false,
+        uuid: "plane-track".into(),
+    });
+    b.graphics.push(Graphic {
+        geom: GraphicGeom::Simple(Shape::Segment { a: Point::new(0, mm), b: Point::new(5 * mm, mm) }),
+        layer: LayerId::inner(2),
+        width: 200_000,
+        filled: false,
+        net: gnd,
+        uuid: "plane-graphic".into(),
+    });
+    let (bytes, report) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+    let doc = read_pcbdoc_bytes(&bytes).unwrap();
+    let props = &doc.board[0].properties;
+    let get = |k: &str| props.iter().find(|(key, _)| key == k).map(|(_, v)| v.as_str());
+    let ids: Vec<u32> = (0..)
+        .map_while(|i| get(&format!("V9_STACK_LAYER{i}_LAYERID"))?.parse::<u32>().ok())
+        .filter(|id| (0x0100_0001..=0x0101_FFFF).contains(id))
+        .collect();
+    assert_eq!(ids, [0x0100_0001, 0x0100_0002, 0x0100_0003, 0x0101_0001, 0x0100_FFFF], "In1 and In2 are Mid layers");
+    let layers: Vec<&str> = doc.tracks.iter().map(|t| t.common.layer.as_str()).collect();
+    assert_eq!(layers, ["MID1", "MID2"], "the track and the graphic stay copper on their Mid layers");
+    for l in ["In1.Cu", "In2.Cu"] {
+        assert!(
+            report.losses.iter().any(|x| x.item == format!("layer:{l}") && x.reason.contains("has tracks or copper graphics")),
+            "{l} written as a Mid layer is reported: {:?}",
+            report.losses
+        );
+    }
+    assert!(report.losses.iter().all(|x| x.item != "layer:In3.Cu"), "the empty plane stays a plane");
+}
+
+#[test]
 fn altium_export_power_layers() {
     use ticad_model::board::{Keepout, Zone, ZoneConnection};
     let mm = 1_000_000i64;
