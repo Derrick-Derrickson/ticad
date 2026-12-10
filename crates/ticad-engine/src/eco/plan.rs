@@ -1087,6 +1087,7 @@ pub fn plan_update(snapshot: &Snapshot, nl: &Netlist, options: &PlanOptions) -> 
         if options.remove_extra_fields {
             for uf in f.user_fields() {
                 if options.fields.carries(&uf.name)
+                    && !uf.name.starts_with("altium:")
                     && !c.props.iter().any(|(k, _)| k.eq_ignore_ascii_case(&uf.name))
                 {
                     changes.push(Change {
@@ -1427,7 +1428,11 @@ pub fn plan_update(snapshot: &Snapshot, nl: &Netlist, options: &PlanOptions) -> 
 
 /// A footprint field holding the part's Altium schematic link (`altium:UNIQUEID`,
 /// `altium:SOURCE*`), kept when the footprint is replaced from a library.
+/// The fields that link a footprint imported from Altium to its schematic part: kept when the
+/// footprint is replaced from a library. The other `altium:*` fields describe the old footprint
+/// (its library, bodies, ...), so they go with it.
 fn is_altium_link_field(name: &str) -> bool {
-    name.strip_prefix("altium:")
-        .is_some_and(|k| k == "UNIQUEID" || k.starts_with("SOURCE"))
+    name.strip_prefix("altium:").is_some_and(|k| {
+        matches!(k, "UNIQUEID" | "SOURCEUNIQUEID" | "SOURCEHIERARCHICALPATH" | "SOURCEDESIGNATOR")
+    })
 }

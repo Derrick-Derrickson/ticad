@@ -998,7 +998,7 @@ pub fn write_pcbdoc_ascii(
         &mut report,
     );
 
-    // 11. Differential pairs, then the kept 3D bodies (Altium's own order).
+    // 11. The kept 3D bodies (last, as Altium writes them).
     identity::write_bodies(board, &fp_to_comp_idx, offset, &mut out, &mut report);
 
     Ok((out, report))

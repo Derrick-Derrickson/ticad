@@ -130,10 +130,11 @@ impl Pose {
 
     /// Map a point fixed to a footprint at `self` to the footprint at `to`.
     pub fn map_point(&self, p: Point, to: &Pose) -> Point {
-        let rel = Point::new(p.x - self.pos.x, p.y - self.pos.y).rotated(-self.angle);
-        let local = if self.back != to.back { Point::new(rel.x, -rel.y) } else { rel };
+        let rel = Point::new(p.x.saturating_sub(self.pos.x), p.y.saturating_sub(self.pos.y))
+            .rotated(-self.angle);
+        let local = if self.back != to.back { Point::new(rel.x, rel.y.saturating_neg()) } else { rel };
         let w = local.rotated(to.angle);
-        Point::new(to.pos.x + w.x, to.pos.y + w.y)
+        Point::new(to.pos.x.saturating_add(w.x), to.pos.y.saturating_add(w.y))
     }
 
     /// Map an angle (degrees, counter-clockwise) fixed to a footprint at `self` to the
@@ -214,10 +215,10 @@ pub fn move_body_record(
     let to_ticad = |x: &str, y: &str| -> Option<Point> {
         let ax = parse_ascii_coord_to_nm(x).ok()?;
         let ay = parse_ascii_coord_to_nm(y).ok()?;
-        Some(Point::new(ax, -ay))
+        Some(Point::new(ax, ay.saturating_neg()))
     };
     let to_altium = |p: Point| -> (String, String) {
-        (nm_to_mil(p.x + offset.0), nm_to_mil(-p.y + offset.1))
+        (nm_to_mil(p.x.saturating_add(offset.0)), nm_to_mil(p.y.saturating_neg().saturating_add(offset.1)))
     };
     let get = |props: &[(String, String)], key: &str| -> Option<String> {
         props.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| v.clone())
@@ -278,7 +279,31 @@ pub fn move_body_record(
             }
         }
     }
+    // Hole contours: H{h}VX{n} / H{h}VY{n} (straight vertices only).
+    let mut holes: Vec<String> = props
+        .iter()
+        .filter_map(|(k, _)| {
+            let rest = k.strip_prefix('H')?;
+            let (h, n) = rest.split_once("VX")?;
+            let digits = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
+            (digits(h) && digits(n)).then(|| format!("{h}VX{n}"))
+        })
+        .collect();
+    holes.sort();
+    holes.dedup();
+    for hn in &holes {
+        let (h, n) = hn.split_once("VX").unwrap_or_default();
+        move_pair(&mut props, &format!("H{h}VX{n}"), &format!("H{h}VY{n}"));
+    }
     move_pair(&mut props, "MODEL.2D.X", "MODEL.2D.Y");
+    // The texture centre is a board position when a texture is set (0,0 when unused).
+    let textured = get(&props, "TEXTURE").is_some_and(|t| !t.trim().is_empty())
+        || [get(&props, "TEXTURECENTERX"), get(&props, "TEXTURECENTERY")]
+            .iter()
+            .any(|v| v.as_deref().and_then(|v| parse_ascii_coord_to_nm(v).ok()).is_some_and(|c| c != 0));
+    if textured {
+        move_pair(&mut props, "TEXTURECENTERX", "TEXTURECENTERY");
+    }
     move_angle(&mut props, "TEXTUREROTATION", true);
     if has_model {
         move_angle(&mut props, "MODEL.3D.ROTZ", false);

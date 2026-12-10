@@ -323,3 +323,87 @@ fn a_copied_component_does_not_share_its_originals_link() {
     assert_eq!(links, 1, "only the original keeps the schematic link");
     assert!(report.losses.iter().any(|l| l.item == "component:C999"));
 }
+
+fn set_field(fp: &mut ticad_model::footprint::Footprint, name: &str, text: &str) {
+    match fp.fields.iter_mut().find(|f| f.name == name) {
+        Some(f) => f.text = text.to_owned(),
+        None => panic!("{} has no field {name}", fp.reference),
+    }
+}
+
+fn remove_field(fp: &mut ticad_model::footprint::Footprint, name: &str) {
+    fp.fields.retain(|f| f.name != name);
+}
+
+#[test]
+fn channels_sharing_a_schematic_part_all_keep_their_links() {
+    // A multi-channel design: one schematic part, placed once per channel. The channels share
+    // SOURCEUNIQUEID and differ in SOURCEHIERARCHICALPATH (and have their own UNIQUEIDs).
+    let (mut board, _) = import("edp_adapter/edp_adapter.altium-ascii.PcbDoc", "mc.PcbDoc");
+    let mut ch2 = board.footprints.iter().find(|f| f.reference == "C10C").unwrap().clone();
+    ch2.reference = "C10C_CH2".to_owned();
+    ch2.uuid = format!("{}-ch2", ch2.uuid);
+    set_field(&mut ch2, "altium:SOURCEHIERARCHICALPATH", "it6251_core_CH2");
+    set_field(&mut ch2, "altium:UNIQUEID", "CHANNEL2");
+    board.footprints.push(ch2);
+    // Without UNIQUEIDs the sheet path alone tells the channels apart.
+    let mut ch3 = board.footprints.iter().find(|f| f.reference == "C10C").unwrap().clone();
+    ch3.reference = "C10C_CH3".to_owned();
+    ch3.uuid = format!("{}-ch3", ch3.uuid);
+    set_field(&mut ch3, "altium:SOURCEHIERARCHICALPATH", "it6251_core_CH3");
+    remove_field(&mut ch3, "altium:UNIQUEID");
+    board.footprints.push(ch3);
+    let (out, report) = export(&board);
+    let linked = out
+        .components
+        .iter()
+        .filter(|c| c.get("SOURCEUNIQUEID") == Some("\\IMJRJHOQ"))
+        .count();
+    assert_eq!(linked, 3, "every channel keeps its link");
+    assert!(!report.losses.iter().any(|l| l.item.starts_with("component:C10C")), "{:?}", report.losses);
+}
+
+#[test]
+fn the_original_keeps_its_link_wherever_the_copy_sorts() {
+    let (mut board, _) = import("edp_adapter/edp_adapter.altium-ascii.PcbDoc", "first.PcbDoc");
+    let mut copy = board.footprints.iter().find(|f| f.reference == "C10C").unwrap().clone();
+    copy.reference = "C999".to_owned();
+    copy.uuid = format!("{}-copy", copy.uuid);
+    // The copy comes first in the board's order.
+    let rest: Vec<_> = board.footprints.iter().cloned().collect();
+    board.footprints.clear();
+    board.footprints.push(copy);
+    for fp in rest {
+        board.footprints.push(fp);
+    }
+    assert_eq!(board.footprints.nth(0).unwrap().reference, "C999");
+    let (out, report) = export(&board);
+    let linked = out
+        .components
+        .iter()
+        .filter(|c| c.get("SOURCEUNIQUEID") == Some("\\IMJRJHOQ"))
+        .count();
+    assert_eq!(linked, 1);
+    // The footprint still named by its Altium designator keeps the link; the copy loses it.
+    assert!(report.losses.iter().any(|l| l.item == "component:C999"));
+    assert!(!report.losses.iter().any(|l| l.item == "component:C10C"));
+}
+
+#[test]
+fn body_holes_move_with_their_footprint() {
+    use ticad_interop::import::altium::identity::move_body_record;
+    let body = "LAYER=MECHANICAL13|MAINCONTOURVERTEXCOUNT=4|KIND0=0|VX0=0mil|VY0=0mil|KIND1=0|VX1=100mil|VY1=0mil|\
+KIND2=0|VX2=100mil|VY2=100mil|KIND3=0|VX3=0mil|VY3=100mil|HOLECOUNT=1|HOLE0VERTEXCOUNT=3|\
+H0VX0=40mil|H0VY0=40mil|H0VX1=60mil|H0VY1=40mil|H0VX2=50mil|H0VY2=60mil|TEXTURE=|TEXTURECENTERX=0mil|TEXTURECENTERY=0mil";
+    let from = Pose { pos: Point::new(0, 0), angle: 0.0, back: false };
+    // Moved 1000 mil right in Altium (ticad x grows the same way).
+    let to = Pose { pos: Point::new(25_400_000, 0), angle: 0.0, back: false };
+    let (moved, _) = move_body_record(body, &from, &to, (0, 0));
+    let props: BTreeMap<String, String> = decode_props(&moved).into_iter().collect();
+    let mil = |k: &str| props[k].trim_end_matches("mil").parse::<f64>().unwrap();
+    assert!((mil("VX1") - 1100.0).abs() < 1e-3);
+    assert!((mil("H0VX0") - 1040.0).abs() < 1e-3, "{}", props["H0VX0"]);
+    assert!((mil("H0VY2") - 60.0).abs() < 1e-3);
+    // An unused texture centre stays at 0,0.
+    assert!(mil("TEXTURECENTERX").abs() < 1e-9);
+}

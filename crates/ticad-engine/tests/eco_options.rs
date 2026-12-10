@@ -591,6 +591,7 @@ fn replace_footprint_keeps_altium_schematic_link() {
         fp.set_prop("altium:SOURCEUNIQUEID", "\\IMJRJHOQ");
         fp.set_prop("altium:UNIQUEID", "KEQNDSFV");
         fp.set_prop("altium:body.0", "LAYER=MECHANICAL13|VX0=0mil|VY0=0mil");
+        fp.set_prop("altium:SOURCEFOOTPRINTLIBRARY", "Old.PcbLib");
     }
     let changed = parse_netlist(
         r#"(export (version "E")
@@ -623,4 +624,6 @@ fn replace_footprint_keeps_altium_schematic_link() {
     assert_eq!(new_fp.prop("altium:UNIQUEID"), Some("KEQNDSFV"));
     // The old drawing's 3D body does not fit the new footprint.
     assert_eq!(new_fp.prop("altium:body.0"), None);
+    // The old footprint's library is not the new one's.
+    assert_eq!(new_fp.prop("altium:SOURCEFOOTPRINTLIBRARY"), None);
 }

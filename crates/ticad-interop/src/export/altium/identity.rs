@@ -2,7 +2,7 @@
 //! [`crate::import::altium::identity`]), so that Altium's "Update PCB Document" matches the
 //! exported board to its schematic and the components keep their bodies.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use ticad_model::footprint::Footprint;
 use ticad_model::{Board, LayerId, Nm};
@@ -39,53 +39,66 @@ pub fn class_extras(board: &Board, kind: u8, name: &str) -> Option<Vec<(String, 
         .map(|t| decode_props(t))
 }
 
-/// The schematic link of a footprint: its `altium:SOURCEUNIQUEID`, if any.
-fn source_unique_id(fp: &Footprint) -> Option<&str> {
-    fp.field("altium:SOURCEUNIQUEID")
-        .map(|f| f.text.trim())
-        .filter(|t| !t.is_empty())
+fn field_text<'a>(fp: &'a Footprint, name: &str) -> Option<&'a str> {
+    fp.field(name).map(|f| f.text.trim()).filter(|t| !t.is_empty())
 }
 
-/// Footprints whose Altium identity the writer must not write: the second and later copies
-/// of a footprint with the same schematic link or UNIQUEID (a duplicated footprint carries its
-/// original's fields; two components with one link would confuse Altium's matching). Reports
-/// them, and every component Altium will find no schematic part for.
+/// The identity Altium matches a component by: its UNIQUEID when it has one, else its schematic
+/// link with the sheet path (multi-channel designs share a SOURCEUNIQUEID across channels, which
+/// differ in SOURCEHIERARCHICALPATH).
+fn identity_key(fp: &Footprint) -> Option<String> {
+    if let Some(u) = field_text(fp, "altium:UNIQUEID") {
+        return Some(format!("uid:{u}"));
+    }
+    let src = field_text(fp, "altium:SOURCEUNIQUEID")?;
+    let path = field_text(fp, "altium:SOURCEHIERARCHICALPATH").unwrap_or("");
+    Some(format!("src:{src}\u{1}{path}"))
+}
+
+/// Footprints whose Altium identity the writer must not write: all but one of the footprints
+/// that share an identity ([`identity_key`]; a duplicated footprint carries its original's
+/// fields, and two components with one identity would confuse Altium's matching). The one that
+/// keeps it is the footprint whose reference is still its Altium designator, else the first.
+/// Reports them, and every component Altium will find no schematic part for.
 pub fn check_identities(board: &Board, report: &mut ExportReport) -> Vec<bool> {
     let mut drop = vec![false; board.footprints.len()];
-    let mut seen_src: HashMap<&str, &str> = HashMap::new();
-    let mut seen_uid: HashMap<&str, &str> = HashMap::new();
-    let any_linked = board.footprints.iter().any(|fp| source_unique_id(fp).is_some());
+    let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    let any_linked = board
+        .footprints
+        .iter()
+        .any(|fp| field_text(fp, "altium:SOURCEUNIQUEID").is_some());
     for (i, fp) in board.footprints.iter().enumerate() {
         if fp.lib_id == "altium:free_pads" {
             continue;
         }
-        let uid = fp.field("altium:UNIQUEID").map(|f| f.text.trim()).filter(|t| !t.is_empty());
-        let src = source_unique_id(fp);
-        let dup = src.and_then(|s| seen_src.get(s)).or_else(|| uid.and_then(|u| seen_uid.get(u)));
-        if let Some(first) = dup {
-            drop[i] = true;
-            report.approx_object(
-                format!("component:{}", fp.reference),
-                format!(
-                    "has the same Altium identity as {first} (a copy); written as a new \
-                     component without a schematic link, so Altium's Update PCB will \
-                     propose removing it unless the schematic gets a part for it"
-                ),
-            );
-            continue;
-        }
-        if let Some(s) = src {
-            seen_src.insert(s, &fp.reference);
-        }
-        if let Some(u) = uid {
-            seen_uid.insert(u, &fp.reference);
-        }
-        if src.is_none() && any_linked {
+        if let Some(k) = identity_key(fp) {
+            groups.entry(k).or_default().push(i);
+        } else if any_linked {
             report.approx_object(
                 format!("component:{}", fp.reference),
                 "has no Altium schematic link (added in ticad or replaced from a library); \
                  Altium's Update PCB will propose removing it unless the schematic gets a \
                  part for it",
+            );
+        }
+    }
+    for members in groups.values().filter(|m| m.len() > 1) {
+        let fps = &board.footprints;
+        let owner = members
+            .iter()
+            .copied()
+            .find(|&i| field_text(&fps[i], "altium:SOURCEDESIGNATOR") == Some(fps[i].reference.as_str()))
+            .unwrap_or(members[0]);
+        for &i in members.iter().filter(|&&i| i != owner) {
+            drop[i] = true;
+            report.approx_object(
+                format!("component:{}", fps[i].reference),
+                format!(
+                    "has the same Altium identity as {} (a copy); written as a new \
+                     component without a schematic link, so Altium's Update PCB will \
+                     propose removing it unless the schematic gets a part for it",
+                    fps[owner].reference
+                ),
             );
         }
     }

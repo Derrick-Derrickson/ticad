@@ -248,8 +248,6 @@ pub fn build_board(
     let mut comp_classes: HashMap<String, Vec<String>> = HashMap::new();
     import_classes(doc, &mut board, &mut comp_classes, &mut report, source);
 
-    // 5a. Differential pairs -> explicit pairs.
-
     // 5b. Rules -> Board::rules + Board::custom_rules + ImportReport + verbatim untranslated rules.
     // Run before pads/fills/polygons/regions so board.rules defaults (e.g. clearance) are populated.
     import_rules(doc, &mut board, &mut report, source);
