@@ -112,6 +112,8 @@ pub enum BoardPart {
     Waivers(String),
     /// Named guide lines and snap/reference points (REQ_UI_060, REQ_UI_061, REQ_BRD_231).
     Guides(ticad_model::guides::GuideSet),
+    /// Named reusable via structures (T2.543).
+    ViaStructures(ticad_model::via_structure::ViaStructureSet),
 }
 
 impl BoardPart {
@@ -136,6 +138,7 @@ impl BoardPart {
             BoardPart::RouteLayerPairs(_) => "route_layer_pairs",
             BoardPart::Waivers(_) => "waivers",
             BoardPart::Guides(_) => "guides",
+            BoardPart::ViaStructures(_) => "via_structures",
         }
     }
 }
@@ -160,6 +163,7 @@ fn swap_board_part(b: &mut Board, part: BoardPart) -> BoardPart {
         BoardPart::RouteLayerPairs(p) => BoardPart::RouteLayerPairs(std::mem::replace(&mut b.route_layer_pairs, p)),
         BoardPart::Waivers(w) => BoardPart::Waivers(std::mem::replace(&mut b.waivers, w)),
         BoardPart::Guides(g) => BoardPart::Guides(std::mem::replace(&mut b.guides, g)),
+        BoardPart::ViaStructures(v) => BoardPart::ViaStructures(std::mem::replace(&mut b.via_structures, v)),
     }
 }
 

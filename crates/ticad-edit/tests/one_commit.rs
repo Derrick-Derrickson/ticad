@@ -769,6 +769,19 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
                 .unwrap_or_default();
             Params::new().text("group", &gname)
         }
+        "via.structure_define" => {
+            let _ = e.invoke("via.place", Params::new().text("at", "120,100"));
+            let via_uuid = e
+                .board()
+                .unwrap()
+                .vias
+                .iter()
+                .last()
+                .map(|v| v.uuid.clone())
+                .unwrap_or_default();
+            let _ = e.invoke("select.set", Params::new().text("items", &via_uuid));
+            Params::new().text("name", "HS_VIA")
+        }
         "plane.split" => {
             let (mid_x, min_y, max_y) = {
                 let b = e.board().unwrap();

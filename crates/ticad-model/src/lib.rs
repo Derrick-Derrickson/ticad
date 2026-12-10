@@ -44,6 +44,7 @@ pub mod text;
 pub mod units;
 pub mod uuids;
 pub mod variant;
+pub mod via_structure;
 pub mod waivers;
 
 pub use board::*;
