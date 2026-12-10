@@ -843,3 +843,7 @@ nets-group-name-hint = Group name
 nets-group-patterns-hint = Patterns (e.g. USB_*, VCC*)
 nets-group-add = Add
 nets-group-remove = Remove
+
+## Software renderer notice (T2.121)
+sw-renderer-reason-no-device = no Vulkan 1.2 device found
+sw-renderer-notice = Using software renderer ({ $reason }). Performance may be reduced.

@@ -10,6 +10,12 @@ pub use ticad_gpu::{
 };
 use wgpu::util::DeviceExt;
 
+/// Why the last automatic selection fell back to the software adapter after a hardware adapter
+/// failed to create a device, if any.
+pub fn fallback_reason() -> Option<String> {
+    ticad_gpu::device::fallback_reason()
+}
+
 pub(crate) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const U_STRIDE: u64 = 512;
 
