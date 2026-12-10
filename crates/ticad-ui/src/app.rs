@@ -3402,6 +3402,11 @@ impl HeadlessShell {
         &self.core.gpu.adapter_name
     }
 
+    /// Block until all submitted GPU work on this shell's device has completed.
+    pub fn wait_gpu(&self) {
+        let _ = self.core.gpu.device.poll(wgpu::PollType::wait_indefinitely());
+    }
+
     pub fn cached_layer_count(&self) -> usize {
         self.core.canvas.cached_layer_count()
     }
