@@ -40,7 +40,7 @@ ticad can import an Altium Designer `.PcbDoc` (binary or ASCII) or an Altium Cir
 Most of an Altium board comes back as it was:
 
 - **Outline and origin.** The board shape and origin are written back exactly as drawn in Altium, arc edges included.
-- **Layers.** The copper layers keep their Altium names. Primitives stay on the mechanical or drill layer they came from, mechanical layers 17 to 32 included.
+- **Layers.** The copper layers keep their Altium names. Primitives stay on the mechanical or drill layer they came from, mechanical layers 17 to 32 included. Mechanical layer names ("Top Assembly", "Board Shape") become the names of the layers they map to and go back with them; a name used twice gets the layer number added. Exported mechanical layers are switched on, and those without a name are named after the ticad layer, for example "F.Fab".
 - **Copper.** Tracks, arcs, vias and pads come back one for one. Pads drawn on an overlay, paste, solder mask or other non-copper layer stay on that layer.
 - **Fills and regions.**
   - Altium Fills come back as Fills, rotation included.

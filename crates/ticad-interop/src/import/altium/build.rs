@@ -524,6 +524,37 @@ fn canonical_altium_layer_function(name: &str, plane_idx: &mut u8) -> Option<Lay
     }
 }
 
+/// The names a board gives its mechanical layers, by layer number, leaving out Altium's
+/// default "Mechanical N". Legacy `LAYER{56+N}NAME` keys cover layers 1 to 16; the V7
+/// (`LAYERV7_k`) and V9 (`V9_CACHE_LAYERk_`) layer lists, read in that order, cover all of them.
+fn mechanical_layer_names(props: &PropertyList) -> BTreeMap<u32, String> {
+    const V7_MECHANICAL_BASE: u32 = 0x0102_0000;
+    let mut names = BTreeMap::new();
+    let get = |k: &str| props.iter().find(|(key, _)| key == k).map(|(_, v)| v.trim());
+    for n in 1..=16u32 {
+        if let Some(v) = get(&format!("LAYER{}NAME", 56 + n)) {
+            names.insert(n, v.to_owned());
+        }
+    }
+    for (prefix, sep) in [("LAYERV7_", ""), ("V9_CACHE_LAYER", "_")] {
+        for (key, value) in props.iter() {
+            let Some(idx) = key.strip_prefix(prefix).and_then(|r| r.strip_suffix(&format!("{sep}LAYERID"))) else {
+                continue;
+            };
+            let Some(n) = value.trim().parse::<u32>().ok().and_then(|id| id.checked_sub(V7_MECHANICAL_BASE)) else {
+                continue;
+            };
+            if (1..=1024).contains(&n)
+                && let Some(name) = get(&format!("{prefix}{idx}{sep}NAME"))
+            {
+                names.insert(n, name.to_owned());
+            }
+        }
+    }
+    names.retain(|n, name| !name.is_empty() && !name.eq_ignore_ascii_case(&format!("Mechanical {n}")));
+    names
+}
+
 fn build_layers_and_stack(
     doc: &AltiumBoardDoc,
     options: &ImportOptions,
@@ -691,12 +722,33 @@ fn build_layers_and_stack(
             );
         }
     }
+    // Altium's names for mechanical layers ("Top Assembly", "Board Shape", ...) become the
+    // user names of the layers they map to; the first source layer wins if several share one.
+    // Layer names must be unique, so a repeated name gets the layer number added.
+    let mech_names = doc.board.first().map(|b| mechanical_layer_names(&b.properties)).unwrap_or_default();
+    let mut user_names: BTreeMap<LayerId, String> = BTreeMap::new();
+    let mut mech_numbers: Vec<u32> = seen_names
+        .iter()
+        .filter_map(|name| name.strip_prefix("MECHANICAL")?.parse::<u32>().ok())
+        .collect();
+    mech_numbers.sort_unstable();
+    for n in mech_numbers {
+        let (Some(id), Some(user)) = (resolved.resolve(&format!("MECHANICAL{n}")), mech_names.get(&n)) else {
+            continue;
+        };
+        if id.is_copper() || user_names.contains_key(&id) {
+            continue;
+        }
+        let taken = |u: &str| user_names.values().any(|v| v.eq_ignore_ascii_case(u));
+        let unique = if taken(user) { format!("{user} (Mechanical {n})") } else { user.clone() };
+        user_names.insert(id, unique);
+    }
     for id in &defined {
         let kind = if id.is_copper() { "signal" } else { "user" };
         board.layers.push(LayerDef {
             id: *id,
             kind: kind.to_owned(),
-            user_name: None,
+            user_name: user_names.remove(id),
             function: None,
         });
     }

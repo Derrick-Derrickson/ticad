@@ -1393,6 +1393,7 @@ fn write_legacy_layers(board: &Board, stack: &[AltiumStackEntry], out: &mut Vec<
         rec.kv(&format!("LAYER{num}NAME"), &name);
         rec.bool(&format!("LAYER{num}MECHENABLED"), false);
     }
+    write_mechanical_layer_names(board, &mut rec);
     for (layer, key) in [(LayerId::F_MASK, "TOP"), (LayerId::B_MASK, "BOTTOM")] {
         if let Some(m) = stack.iter().find(|e| e.layer == Some(layer)) {
             rec.int(&format!("{key}TYPE"), 3);
@@ -1402,6 +1403,46 @@ fn write_legacy_layers(board: &Board, stack: &[AltiumStackEntry], out: &mut Vec<
         }
     }
     rec.finish(out);
+}
+
+/// Name and enable the mechanical layers the board's non-copper layers go to: `LAYER{56+N}`
+/// keys for layers 1 to 16 and the V7 layer list (`LAYERV7_k`) above that. A layer is named
+/// by its user name; failing that, a board imported from Altium keeps Altium's default name and
+/// any other board names it after the ticad layer ("F.Fab"), so it can be told apart in Altium.
+fn write_mechanical_layer_names(board: &Board, rec: &mut RecordBuilder) {
+    const V7_MECHANICAL_BASE: u32 = 0x0102_0000;
+    let from_altium = board.vars.user.keys().any(|k| k.starts_with("altium:"));
+    let mut named: Vec<u32> = Vec::new();
+    let mut v7 = 0u32;
+    for def in &board.layers {
+        if def.id.is_copper() {
+            continue;
+        }
+        let Some(n) = board_layer_to_altium_name(board, def.id)
+            .and_then(|a| a.strip_prefix("MECHANICAL"))
+            .and_then(|r| r.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        if named.contains(&n) {
+            continue;
+        }
+        named.push(n);
+        let name = def
+            .user_name
+            .clone()
+            .filter(|u| !u.trim().is_empty())
+            .unwrap_or_else(|| if from_altium { format!("Mechanical {n}") } else { def.id.name() });
+        if n <= 16 {
+            rec.kv(&format!("LAYER{}NAME", 56 + n), &name);
+            rec.bool(&format!("LAYER{}MECHENABLED", 56 + n), true);
+        } else {
+            rec.int(&format!("LAYERV7_{v7}LAYERID"), i64::from(V7_MECHANICAL_BASE + n));
+            rec.kv(&format!("LAYERV7_{v7}NAME"), &name);
+            rec.bool(&format!("LAYERV7_{v7}MECHENABLED"), true);
+            v7 += 1;
+        }
+    }
 }
 
 fn points_close(a: Point, b: Point, tol: Nm) -> bool {

@@ -2933,7 +2933,9 @@ fn altium_mechanical_layers_above_16_round_trip() {
     let mut b = Board::new();
     b.layers.push(layer_def(LayerId::F_CU, "signal"));
     b.layers.push(layer_def(LayerId::B_CU, "signal"));
-    b.layers.push(layer_def(LayerId::user(1), "user"));
+    let mut named = layer_def(LayerId::user(1), "user");
+    named.user_name = Some("Bottom Courtyard".into());
+    b.layers.push(named);
     b.vars.user.insert("altium:layer.User.1".into(), "MECHANICAL20".into());
     b.graphics.push(Graphic {
         geom: GraphicGeom::Simple(Shape::Segment { a: Point::new(0, 0), b: Point::new(5 * mm, 0) }),
@@ -2958,6 +2960,37 @@ fn altium_mechanical_layers_above_16_round_trip() {
         back.vars.user.get(&format!("altium:layer.{}", line.layer.name())).map(String::as_str),
         Some("MECHANICAL20")
     );
+    let def = back.layers.iter().find(|l| l.id == line.layer).unwrap();
+    assert_eq!(def.user_name.as_deref(), Some("Bottom Courtyard"), "layer name");
+}
+
+/// Mechanical layer names come in as layer user names and go back out, on layers 1 to 16
+/// and above.
+#[test]
+fn altium_mechanical_layer_names_round_trip() {
+    let src = std::fs::read(altium_corpus_dir().join("fastino/fastino.PcbDoc")).unwrap();
+    let file = TempFile::new("fastino_layers.PcbDoc");
+    std::fs::write(file.path(), &src).unwrap();
+    let (board, _) = AltiumImporter.import(file.path(), &ImportOptions::default()).unwrap();
+    let names = |b: &Board| -> std::collections::BTreeSet<String> {
+        b.layers.iter().filter_map(|l| l.user_name.clone()).collect()
+    };
+    let before = names(&board);
+    for want in ["Board Shape", "Top Designator", "Top Component Center", "Bottom Courtyard", "Bottom Designator"] {
+        assert!(before.contains(want), "{want} imported: {before:?}");
+    }
+    let (bytes, _) = write_pcbdoc_ascii(&board, &ExportOptions::default()).unwrap();
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(text.contains("|LAYER72NAME=Top Designator|LAYER72MECHENABLED=TRUE|"), "legacy mechanical 16");
+    assert!(text.contains("|LAYERV7_0LAYERID=16908305|LAYERV7_0NAME=Top Component Center|"), "V7 mechanical 17");
+    let out = TempFile::new("fastino_layers_out.PcbDoc");
+    std::fs::write(out.path(), &bytes).unwrap();
+    let (back, _) = AltiumImporter.import(out.path(), &ImportOptions::default()).unwrap();
+    // The board outline goes to Altium's board shape, not to mechanical 1, so "Board Shape"
+    // (the name of mechanical 1, imported as Edge.Cuts) has nothing to come back on.
+    let mut want = before.clone();
+    want.remove("Board Shape");
+    assert_eq!(names(&back), want);
 }
 
 /// Altium's per-object clearances (OBJECTCLEARANCES: track to track, anything to a hole, ...)
