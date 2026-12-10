@@ -1,6 +1,6 @@
 # Working with Altium Designer Boards
 
-ticad can import an Altium Designer `.PcbDoc` (binary or ASCII), let you lay out and save the board in ticad's native `.kicad_pcb` format, and export an Altium Designer ASCII `.PcbDoc` that opens in Altium Designer 20 or later with schematic component links intact.
+ticad can import an Altium Designer `.PcbDoc` (binary or ASCII) or an Altium CircuitStudio `.CSPcbDoc`, let you lay out and save the board in ticad's native `.kicad_pcb` format, and export an Altium Designer ASCII `.PcbDoc` that opens in Altium Designer 20 or later with schematic component links intact.
 
 ## Round-Trip Workflow
 
@@ -28,7 +28,7 @@ ticad can import an Altium Designer `.PcbDoc` (binary or ASCII), let you lay out
      ```
      export.altium path/to/board_out.PcbDoc
      ```
-   - ticad writes an Altium Designer ASCII `.PcbDoc` with the layer stack, board outline, components, pads, tracks, arcs, vias, polygons, net classes, design rules, and the preserved `UNIQUEID` and `SOURCE*` properties. If the board had negative coordinates in ticad, the exporter translates all coordinates into Altium's positive workspace.
+   - ticad writes an Altium Designer ASCII `.PcbDoc` with the layer stack, board outline, components, pads, tracks, arcs, vias, polygons, net classes, design rules, and the preserved `UNIQUEID` and `SOURCE*` properties. If a board made in ticad has negative coordinates, the exporter translates all coordinates into Altium's positive workspace. A board imported from Altium keeps its coordinates.
 
 5. **Open in Altium Designer and verify component links**
    - Open the exported `.PcbDoc` in Altium Designer 20 or later.
@@ -39,18 +39,20 @@ ticad can import an Altium Designer `.PcbDoc` (binary or ASCII), let you lay out
 
 Most of an Altium board comes back as it was:
 
-- **Outline and origin.** The board shape and origin are written back exactly as drawn in Altium.
+- **Outline and origin.** The board shape and origin are written back exactly as drawn in Altium, arc edges included.
 - **Layers.** The copper layers keep their Altium names. Primitives stay on the mechanical or drill layer they came from.
-- **Copper.** Tracks, arcs, vias and pads come back one for one. Pads drawn on an overlay or other non-copper layer stay on that layer.
+- **Copper.** Tracks, arcs, vias and pads come back one for one. Pads drawn on an overlay, paste, solder mask or other non-copper layer stay on that layer.
 - **Fills and regions.**
   - Altium Fills come back as Fills, rotation included.
   - Free and component Regions come back as Regions, arc edges included.
 - **Polygons.** Polygons come back with their pour settings.
+  - Altium's own pour is imported with each polygon. While you do not change the polygon or refill it, it goes back to Altium exactly as Altium poured it.
 - **Keep-outs.**
   - A keep-out track or arc on a copper layer is imported as a keep-out area of the same shape, with the same restrictions, and comes back as the same track or arc.
   - Tracks and arcs on the Keep-Out layer are imported on the Margin layer and come back as keep-outs on the Keep-Out layer.
 - **Texts.** Designator and comment texts come back. A component's comment becomes the footprint value in ticad.
 - **Dimensions.** Linear dimensions come back. Altium redraws their lines, arrows and text itself.
+- **Differential pairs.** Altium's differential pairs are imported as ticad differential pairs and come back. Pairs that ticad infers from net names are not written.
 - **Rules.** Design rules come back under their Altium names, including rules ticad cannot translate (written back verbatim). ticad adds no default rules to a board that came from Altium.
 
 Some things are lost or changed. The export report lists each of them:
@@ -64,11 +66,11 @@ Some things are lost or changed. The export report lists each of them:
   - A dimension whose ends are not on a track or line end is dropped.
   - Angular, radial, leader and centre-mark dimensions are dropped.
 - **Component classes.** Component classes are stored on footprints. A class whose members are not on the board, such as a class made by the schematic, is dropped.
-- **Polygon pours.** ticad pours polygons with its own fill engine, so the poured regions differ from Altium's. Run **Repour All** in Altium if you need its exact fill.
-  - Run `zone.fill_all` before `export.altium` so that the polygons are exported filled.
-  - Altium keeps pours a clearance away from keep-outs, where ticad fills up to them. The exported pours are cut back by the clearance that the rules give the polygon.
+- **Polygon pours.** A polygon that ticad refills is poured by ticad's own fill engine, so its poured regions differ from Altium's. Run **Repour All** in Altium if you need Altium's exact fill.
+  - After changing the board near a pour, run `zone.fill_stale` before `export.altium` to refill only the pours that changed. `zone.fill_all` refills every pour, including those that still have Altium's own pour.
+  - Altium keeps pours a clearance away from keep-outs, where ticad fills up to them. Pours that ticad filled are cut back by the clearance that the rules give the polygon.
   - Altium Fills and copper Regions are static copper that the pours keep clear of.
-- **Text on copper.** ticad draws Altium texts in its own font. The pour's knock-out around a copper text can be slightly smaller than the text Altium draws, and Altium's DRC then reports a clearance violation.
+- **Text on copper.** ticad draws Altium texts in its own font, which is narrower than Altium's. Pours that ticad filled are cut back from the box of each copper text in Altium's font, so they keep clear of the text but leave a little more space around it than Altium would.
 - **Changed keep-outs.** A keep-out area from an Altium keep-out track or arc whose shape you change in ticad is no longer that track or arc.
   - On the board, it is written as a keep-out Region.
   - In a footprint, it is dropped.

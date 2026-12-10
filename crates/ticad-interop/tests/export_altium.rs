@@ -2874,3 +2874,53 @@ fn altium_export_pour_clears_copper_text_in_altium_font() {
     assert!(near(hx0, 4_545_000) && near(hx1, 7_455_000), "hole x {hx0}..{hx1}");
     assert!(near(hy0, 4_545_000) && near(hy1, 6_455_000), "hole y {hy0}..{hy1}");
 }
+
+/// Explicit differential pairs go out as Altium DifferentialPair records and come back.
+#[test]
+fn altium_differential_pairs_round_trip() {
+    let mut b = Board::new();
+    for n in ["USB_DP", "USB_DM", "CLK_P", "CLK_N"] {
+        b.intern_net(n);
+    }
+    ticad_model::diffpair::define_pair(&mut b, "USB", "USB_DP", "USB_DM").unwrap();
+    let (bytes, _) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+    let doc = read_pcbdoc_bytes(&bytes).unwrap();
+    // Only the explicit pair: CLK_P/CLK_N is inferred by ticad, not part of the design.
+    assert_eq!(doc.differential_pairs.len(), 1);
+    let p = &doc.differential_pairs[0];
+    assert_eq!(
+        (p.get("NAME"), p.get("POSITIVENETNAME"), p.get("NEGATIVENETNAME")),
+        (Some("USB"), Some("USB_DP"), Some("USB_DM"))
+    );
+    let file = TempFile::new("diffpairs.PcbDoc");
+    std::fs::write(file.path(), &bytes).unwrap();
+    let (back, _) = AltiumImporter.import(file.path(), &ImportOptions::default()).unwrap();
+    assert_eq!(back.diff_pairs, b.diff_pairs);
+}
+
+/// A board from Altium keeps its coordinates, even where Altium had objects below or left of
+/// zero; a native board with negative coordinates is moved into the positive quadrant.
+#[test]
+fn altium_board_keeps_its_coordinates() {
+    let mm = 1_000_000i64;
+    let mut b = Board::new();
+    // Altium y is up: board y = 30 mm is Altium y = -30 mm.
+    b.tracks.push(Track {
+        geom: TrackGeom::Segment { a: Point::new(-5 * mm, 30 * mm), b: Point::new(5 * mm, 30 * mm) },
+        width: 200_000,
+        layer: LayerId::F_CU,
+        net: NetId(0),
+        locked: false,
+        uuid: "below-zero".into(),
+    });
+    assert_ne!(compute_workspace_offset(&b), (0, 0), "a native board is moved");
+    b.vars.user.insert("altium:board.ORIGINX".into(), "1000mil".into());
+    assert_eq!(compute_workspace_offset(&b), (0, 0));
+    let (bytes, _) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+    let doc = read_pcbdoc_bytes(&bytes).unwrap();
+    let t = &doc.tracks[0];
+    // Within Altium's 2.54 nm unit.
+    let got = [t.x1_nm, t.y1_nm, t.x2_nm, t.y2_nm];
+    let want = [-5 * mm, -30 * mm, 5 * mm, -30 * mm];
+    assert!(got.iter().zip(want).all(|(g, w)| (g - w).abs() <= 2), "{got:?}");
+}

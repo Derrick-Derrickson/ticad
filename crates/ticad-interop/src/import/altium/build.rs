@@ -207,6 +207,9 @@ pub fn build_board(
     let mut comp_classes: HashMap<String, Vec<String>> = HashMap::new();
     import_classes(doc, &mut board, &mut comp_classes, &mut report, source);
 
+    // 5a. Differential pairs -> explicit pairs.
+    import_diff_pairs(doc, &mut board, &mut report, source);
+
     // 5b. Rules -> Board::rules + Board::custom_rules + ImportReport + verbatim untranslated rules.
     // Run before pads/fills/polygons/regions so board.rules defaults (e.g. clearance) are populated.
     import_rules(doc, &mut board, &mut report, source);
@@ -1017,6 +1020,24 @@ fn push_outline_edges(
             net: NetId(0),
             uuid: uuids.next(),
         });
+    }
+}
+
+/// Altium's DifferentialPair records as explicit pairs (ticad keeps them in the design).
+fn import_diff_pairs(doc: &AltiumBoardDoc, board: &mut Board, report: &mut ImportReport, source: Option<&str>) {
+    for rec in &doc.differential_pairs {
+        let name = rec.get("NAME").unwrap_or("");
+        let pos = rec.get("POSITIVENETNAME").unwrap_or("");
+        let neg = rec.get("NEGATIVENETNAME").unwrap_or("");
+        if let Err(e) = ticad_model::diffpair::define_pair(board, name, pos, neg) {
+            report.drop_object(
+                format!("diffpair:{name}"),
+                loc(source, &format!("diffpair/{name}")),
+                format!("differential pair not kept: {e}"),
+            );
+        } else {
+            report.imported_objects += 1;
+        }
     }
 }
 

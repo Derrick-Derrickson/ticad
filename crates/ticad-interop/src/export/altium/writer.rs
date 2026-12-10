@@ -271,7 +271,14 @@ fn observe_geom(min_x: &mut Nm, min_y_up: &mut Nm, geom: &GraphicGeom) {
 
 /// Compute the deterministic `(dx, dy)` translation in Altium Y-up nanometres
 /// that places every coordinate of `board` inside Altium's positive workspace.
+///
+/// A board imported from Altium keeps its coordinates: Altium placed it, and objects outside
+/// the positive quadrant (some boards have mechanical drawings there) are where Altium had them.
+/// Moving it would move the board against its origin and sheet.
 pub fn compute_workspace_offset(board: &Board) -> (Nm, Nm) {
+    if board.vars.user.keys().any(|k| k.starts_with("altium:board.")) {
+        return (0, 0);
+    }
     let mut min_x = board.origins.aux.x;
     let mut min_y_up = board.origins.aux.y.saturating_neg();
 
@@ -381,6 +388,25 @@ pub fn write_pcbdoc_ascii(
 
     // 2b. Classes (Net & Component) and Design Rules (board, netclass, custom, verbatim).
     write_classes_and_rules(board, &mut out, &mut report);
+
+    // 2c. The board's explicit differential pairs (inferred pairs are ticad's, not the design's).
+    for (i, p) in board.diff_pairs.iter().enumerate() {
+        let mut rec = RecordBuilder::new("DifferentialPair");
+        rec.int("INDEXFORSAVE", i);
+        rec.bool("SELECTION", false);
+        rec.kv("LAYER", "TOP");
+        rec.bool("LOCKED", false);
+        rec.bool("POLYGONOUTLINE", false);
+        rec.bool("USERROUTED", true);
+        rec.int("UNIONINDEX", 0);
+        rec.kv("POSITIVENETNAME", &p.positive);
+        rec.kv("NEGATIVENETNAME", &p.negative);
+        rec.kv("NAME", &p.name);
+        rec.bool("GATHERCONTROL", false);
+        rec.kv("UNIQUEID", &deterministic_altium_unique_id(&format!("diffpair:{}", p.name)));
+        rec.finish(&mut out);
+        report.exported_objects += 1;
+    }
 
 
     // 3. Component records (in deterministic board.footprints order).
