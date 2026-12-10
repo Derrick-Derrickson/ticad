@@ -37,6 +37,14 @@ impl ColoursPage {
         Self::default()
     }
 
+    /// Reset the Colours page to the default built-in theme (`standard-dark`).
+    pub fn reset_to_default(&mut self, state: &mut ShellState) {
+        state.send_command("view.theme", Params::new().text("name", "standard-dark"));
+        self.hex_drafts.clear();
+        self.open_popup = None;
+        self.last_error = None;
+    }
+
     /// Draw the theme editor controls inside the Preferences Colours page.
     pub fn draw(&mut self, ui: &mut egui::Ui, state: &mut ShellState, tokens: &Tokens) {
         let (appearance, active_theme) = state.appearance_and_theme();
@@ -108,11 +116,12 @@ impl ColoursPage {
 
         if let Some(err) = &self.last_error {
             ui.add_space(tokens.space_s);
-            ui.label(
+            let err_resp = ui.label(
                 RichText::new(err)
                     .font(tokens.text_body.clone())
                     .color(tokens.fg_negative),
             );
+            crate::a11y::label_response(&err_resp, egui::accesskit::Role::Label, err);
         }
 
         self.draw_color_popup(ui, state, tokens, &active_name);
@@ -260,9 +269,18 @@ impl ColoursPage {
                 .add_enabled(!path_trimmed.is_empty(), egui::Button::new(import_label))
                 .clicked()
             {
-                state.send_command("theme.import", Params::new().text("file", &path_trimmed));
-                self.last_error = None;
-                self.hex_drafts.clear();
+                let reply = state
+                    .handle
+                    .invoke_read("theme.import", Params::new().text("file", &path_trimmed));
+                if reply.is_error {
+                    self.last_error = Some(reply.text);
+                } else {
+                    if let Some(imported_name) = reply.text.strip_prefix("imported theme ") {
+                        state.send_command("view.theme", Params::new().text("name", imported_name));
+                    }
+                    self.last_error = None;
+                    self.hex_drafts.clear();
+                }
             }
 
             let export_label = crate::tr!(
@@ -285,20 +303,11 @@ impl ColoursPage {
     }
 
     fn duplicate_theme(&mut self, state: &mut ShellState, new_name: &str, from_name: &str) {
-        state.send_command(
+        let reply = state.handle.invoke_read(
             "theme.new",
             Params::new().text("name", new_name).text("from", from_name),
         );
-        let exists = state
-            .handle
-            .dispatcher()
-            .and_then(|d| {
-                d.as_any()
-                    .downcast_ref::<Registry>()
-                    .map(|r| r.theme_store().resolve(new_name).is_some())
-            })
-            .unwrap_or(false);
-        if exists {
+        if !reply.is_error {
             state.send_command("view.theme", Params::new().text("name", new_name));
             self.new_theme_name.clear();
             self.hex_drafts.clear();
@@ -349,6 +358,11 @@ impl ColoursPage {
                 item = display_name.to_owned()
             );
             crate::a11y::label_response(&swatch_resp, egui::accesskit::Role::Button, swatch_a11y);
+            if let Some(popup) = self.open_popup.as_mut()
+                && popup.item_key == item_key
+            {
+                popup.anchor = swatch_rect;
+            }
             if swatch_resp.clicked() {
                 let already_open = self
                     .open_popup

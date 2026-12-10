@@ -145,7 +145,7 @@ impl PreferencesDialog {
         prefs: &PrefsHandle,
         tokens: &Tokens,
         unit: LengthUnit,
-        state: Option<&mut ShellState>,
+        mut state: Option<&mut ShellState>,
     ) {
         if !self.open {
             return;
@@ -333,8 +333,8 @@ impl PreferencesDialog {
                                                 ui.add_space(tokens.space_m);
                                             }
                                         }
-                                        if let Some(shell_state) = state
-                                            && self.selected_page == "Colours"
+                                        if self.selected_page == "Colours"
+                                            && let Some(shell_state) = state.as_deref_mut()
                                         {
                                             self.colours.draw(ui, shell_state, tokens);
                                         }
@@ -356,12 +356,14 @@ impl PreferencesDialog {
                 ui.separator();
                 ui.horizontal(|ui| {
                     let has_page_settings = !schema.page_settings(&self.selected_page).is_empty();
+                    let can_reset =
+                        has_page_settings || (self.selected_page == "Colours" && state.is_some());
                     let reset_label = crate::tr!(
                         "btn-prefs-reset-page",
                         context: "Button to reset the active preferences page to its defaults"
                     );
                     if ui
-                        .add_enabled(has_page_settings, egui::Button::new(reset_label))
+                        .add_enabled(can_reset, egui::Button::new(reset_label))
                         .clicked()
                     {
                         reset_clicked = true;
@@ -380,13 +382,21 @@ impl PreferencesDialog {
             });
 
         if reset_clicked {
-            match prefs.reset_page(&self.selected_page) {
-                Ok(_) => {
-                    self.form = PropertyForm::new("preferences_dialog");
-                    self.last_error = None;
-                }
-                Err(e) => {
-                    self.last_error = Some(e.to_string());
+            if self.selected_page == "Colours"
+                && let Some(shell_state) = state
+            {
+                self.colours.reset_to_default(shell_state);
+                self.last_error = None;
+            }
+            if !schema.page_settings(&self.selected_page).is_empty() {
+                match prefs.reset_page(&self.selected_page) {
+                    Ok(_) => {
+                        self.form = PropertyForm::new("preferences_dialog");
+                        self.last_error = None;
+                    }
+                    Err(e) => {
+                        self.last_error = Some(e.to_string());
+                    }
                 }
             }
         }

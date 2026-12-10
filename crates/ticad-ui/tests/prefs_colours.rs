@@ -126,6 +126,7 @@ fn req_ui_089_edit_theme_in_colours_page() {
     let temp = make_temp_dir("edit");
     let pcb_path = temp.0.join("board.kicad_pcb");
     let export_path = temp.0.join("exported-theme.toml");
+    let theme_name = format!("my-custom-dark-{}", std::process::id());
 
     let mut kit = common::start_shell([1280, 860]);
     exec(&kit, &format!("board.new path=\"{}\"", pcb_path.display()));
@@ -163,14 +164,14 @@ fn req_ui_089_edit_theme_in_colours_page() {
     // Duplicate standard-dark into a new user theme.
     let dup_input = find_node(&kit, Role::TextInput, "New theme name");
     click_pos(&mut kit, dup_input.bounds.unwrap().center());
-    replace_text_and_commit(&mut kit, "my-custom-dark");
+    replace_text_and_commit(&mut kit, &theme_name);
 
     let dup_btn = find_node(&kit, Role::Button, "Duplicate Theme");
     click_pos(&mut kit, dup_btn.bounds.unwrap().center());
 
     assert_eq!(
         current_theme_name(&kit),
-        "my-custom-dark",
+        theme_name,
         "Duplicating a theme should create and activate the user theme"
     );
 
@@ -179,7 +180,7 @@ fn req_ui_089_edit_theme_in_colours_page() {
     click_pos(&mut kit, fcu_hex.bounds.unwrap().center());
     replace_text_and_commit(&mut kit, "#12E034");
 
-    let edited_theme = resolve_theme(&kit, "my-custom-dark").expect("user theme exists");
+    let edited_theme = resolve_theme(&kit, &theme_name).expect("user theme exists");
     assert_eq!(edited_theme.layer_color(LayerId::F_CU).to_hex(), "#12E034");
 
     // Close preferences so the canvas track at (20, 10) is unobstructed, then sample pixel.
@@ -224,12 +225,51 @@ fn req_ui_089_edit_theme_in_colours_page() {
     let delete_btn = find_node(&kit, Role::Button, "Delete Theme");
     click_pos(&mut kit, delete_btn.bounds.unwrap().center());
     assert!(
-        resolve_theme(&kit, "my-custom-dark").is_none(),
+        resolve_theme(&kit, &theme_name).is_none(),
         "Delete Theme should remove the user theme"
     );
 
     let import_btn = find_node(&kit, Role::Button, "Import Theme");
     click_pos(&mut kit, import_btn.bounds.unwrap().center());
-    let reimported = resolve_theme(&kit, "my-custom-dark").expect("re-imported theme exists");
+    let reimported = resolve_theme(&kit, &theme_name).expect("re-imported theme exists");
     assert_eq!(reimported.layer_color(LayerId::F_CU).to_hex(), "#12E034");
+    assert_eq!(
+        current_theme_name(&kit),
+        theme_name,
+        "Import Theme should activate the imported theme"
+    );
+
+    // Duplicating with an existing theme name must fail and show an error on the page.
+    let dup_input = find_node(&kit, Role::TextInput, "New theme name");
+    click_pos(&mut kit, dup_input.bounds.unwrap().center());
+    replace_text_and_commit(&mut kit, "standard-dark");
+    let dup_btn = find_node(&kit, Role::Button, "Duplicate Theme");
+    click_pos(&mut kit, dup_btn.bounds.unwrap().center());
+    assert_eq!(
+        current_theme_name(&kit),
+        theme_name,
+        "Duplicate with an existing name must not switch themes"
+    );
+    let dup_err_found = kit.widget_tree().into_iter().any(|n| {
+        n.role == Role::Label
+            && n.name
+                .as_deref()
+                .is_some_and(|s| s.contains("Could not create theme") && s.contains("standard-dark"))
+    });
+    assert!(
+        dup_err_found,
+        "Duplicate with an existing name must show error on the Colours page"
+    );
+
+    // UIG-093: Reset Page to Defaults must be enabled on the Colours page and restore standard-dark.
+    let reset_btn = find_node(&kit, Role::Button, "Reset Page to Defaults");
+    click_pos(&mut kit, reset_btn.bounds.unwrap().center());
+    assert_eq!(
+        current_theme_name(&kit),
+        "standard-dark",
+        "Reset Page to Defaults on Colours page must restore standard-dark"
+    );
+
+    // Clean up the re-imported user theme file from the user config directory.
+    exec(&kit, &format!("theme.delete name=\"{theme_name}\""));
 }
