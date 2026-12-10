@@ -4,3 +4,4 @@ pub mod board_setup;
 pub mod preferences;
 pub mod prefs_colours;
 pub mod shortcuts;
+pub mod toolbars;

@@ -4031,6 +4031,7 @@ dependencies = [
  "ticad-edit",
  "ticad-engine",
  "ticad-geom",
+ "ticad-mcp",
  "ticad-model",
  "ticad-platform",
  "ticad-project",

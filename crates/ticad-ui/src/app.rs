@@ -159,6 +159,7 @@ pub struct ShellState {
     pub(crate) pending_eco_became_some: bool,
     pub(crate) open_preferences_requested: bool,
     pub(crate) open_shortcuts_requested: bool,
+    pub(crate) open_toolbars_requested: bool,
     pub(crate) unsaved_cached: bool,
     pub(crate) canvas_layer_id: Option<egui::LayerId>,
     pub(crate) manage_documents: bool,
@@ -437,6 +438,7 @@ impl ShellState {
             pending_eco_became_some: false,
             open_preferences_requested: false,
             open_shortcuts_requested: false,
+            open_toolbars_requested: false,
             unsaved_cached: false,
             canvas_layer_id: None,
             manage_documents: false,
@@ -861,7 +863,12 @@ impl ShellState {
     }
 
     fn is_ui_thread_view_command(&self, id: &str) -> bool {
-        if (!id.starts_with("view.") && !id.starts_with("cursor.")) || id == "view.render" {
+        if (!id.starts_with("view.")
+            && !id.starts_with("cursor.")
+            && !id.starts_with("ui.toolbar_")
+            && !id.starts_with("ui.menu_"))
+            || id == "view.render"
+        {
             return false;
         }
         self.handle
@@ -1558,6 +1565,7 @@ pub struct Shell {
     pub palette: crate::palette::CommandPalette,
     pub preferences: crate::dialogs::preferences::PreferencesDialog,
     pub shortcuts: crate::dialogs::shortcuts::ShortcutsDialog,
+    pub toolbars: crate::dialogs::toolbars::ToolbarsDialog,
     pub board_setup: crate::dialogs::board_setup::BoardSetupDialog,
     pub menus: crate::menus::MenuChrome,
     pub menubar_visible: bool,
@@ -1641,6 +1649,7 @@ impl Shell {
             palette: crate::palette::CommandPalette::new(),
             preferences: crate::dialogs::preferences::PreferencesDialog::new(),
             shortcuts: crate::dialogs::shortcuts::ShortcutsDialog::new(),
+            toolbars: crate::dialogs::toolbars::ToolbarsDialog::new(),
             board_setup: crate::dialogs::board_setup::BoardSetupDialog::new(),
             menus: crate::menus::MenuChrome::new(),
             menubar_visible: true,
@@ -1781,6 +1790,7 @@ impl Shell {
         for page_opt in handle.take_board_setup_requests() {
             self.preferences.close();
             self.shortcuts.close();
+            self.toolbars.close();
             match page_opt {
                 Some(page) => self.board_setup.open_page(&page),
                 None => self.board_setup.open(),
@@ -2239,12 +2249,20 @@ impl Shell {
         if std::mem::take(&mut self.state.open_preferences_requested) {
             self.board_setup.close();
             self.shortcuts.close();
+            self.toolbars.close();
             self.preferences.open();
         }
         if std::mem::take(&mut self.state.open_shortcuts_requested) {
             self.board_setup.close();
             self.preferences.close();
+            self.toolbars.close();
             self.shortcuts.open();
+        }
+        if std::mem::take(&mut self.state.open_toolbars_requested) {
+            self.board_setup.close();
+            self.preferences.close();
+            self.shortcuts.close();
+            self.toolbars.open();
         }
         self.frame_regions = FrameRegions::default();
         root.ctx().input(|i| {
@@ -2261,6 +2279,7 @@ impl Shell {
             || self.menus.is_context_menu_open()
             || self.preferences.is_open()
             || self.shortcuts.is_open()
+            || self.toolbars.is_open()
             || self.board_setup.is_open()
             || self.documents.pending_close_confirmation().is_some();
         crate::input::dispatch_key_events(
@@ -3347,6 +3366,7 @@ impl Core {
                 .draw(root.ctx(), &mut shell.state, &shell.regions);
             shell.preferences.draw(root.ctx(), &mut shell.state);
             shell.shortcuts.draw(root.ctx(), &mut shell.state);
+            shell.toolbars.draw(root.ctx(), &mut shell.state, &mut shell.menus);
             shell.board_setup.draw(root.ctx(), &mut shell.state);
             if let Some(act) = shell
                 .documents

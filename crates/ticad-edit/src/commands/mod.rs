@@ -68,6 +68,7 @@ pub mod stack_thickness;
 pub mod stitch;
 pub mod transform;
 pub mod ui;
+pub mod ui_customise;
 pub mod units;
 pub mod unused_pads;
 pub mod variant;
@@ -198,6 +199,7 @@ pub(crate) fn build_registry_with_macro(
     crate::ratsnest_view::register(&mut reg).expect("ratsnest view command family");
     crate::vis_presets::register(&mut reg).expect("visibility presets command family");
     ui::register(&mut reg).expect("ui command family");
+    ui_customise::register(&mut reg).expect("ui customise command family");
     stack::register(&mut reg).expect("stack command family");
     stack_symmetry::register(&mut reg).expect("stack symmetry command family");
     stack_template::register(&mut reg).expect("stack template command family");

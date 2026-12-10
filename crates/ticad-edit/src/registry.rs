@@ -115,6 +115,11 @@ impl CommandCatalogHandle {
             .cloned()
     }
 
+    pub fn specs(&self) -> Vec<CommandSpec> {
+        let cat = self.0.lock().unwrap();
+        cat.specs.values().cloned().collect()
+    }
+
     fn insert(&self, spec: &CommandSpec) {
         let mut cat = self.0.lock().unwrap();
         for a in &spec.aliases {

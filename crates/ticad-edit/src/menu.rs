@@ -247,7 +247,7 @@ impl Layout {
 }
 
 macro_rules! model {
-    ($name:ident, $kind:expr, $derive:ident) => {
+    ($name:ident, $kind:expr, $derive:ident, $derive_iter:ident) => {
         #[derive(Clone, Debug)]
         pub struct $name(Layout);
 
@@ -287,12 +287,32 @@ macro_rules! model {
                 m.refresh(registry);
                 Ok(m)
             }
+
+            /// Build from a slice of command specs (for handlers holding `CommandCatalogHandle`).
+            pub fn from_specs(specs: &[crate::registry::CommandSpec]) -> $name {
+                $name(Layout {
+                    kind: $kind,
+                    ops: vec![],
+                    tree: $derive_iter(specs.iter()),
+                })
+            }
+
+            /// Restore from the text form over a slice of command specs.
+            pub fn from_text_with_specs(
+                specs: &[crate::registry::CommandSpec],
+                text: &str,
+            ) -> Result<$name, String> {
+                let mut m = $name::from_specs(specs);
+                m.0.load(text)?;
+                m.0.rebuild($derive_iter(specs.iter()));
+                Ok(m)
+            }
         }
     };
 }
 
-fn default_menu(registry: &Registry) -> Vec<Node> {
-    let mut specs: Vec<_> = registry.iter().filter_map(|s| s.menu.as_ref().map(|m| (split_path(m), s))).collect();
+fn default_menu<'a>(specs_iter: impl Iterator<Item = &'a crate::registry::CommandSpec>) -> Vec<Node> {
+    let mut specs: Vec<_> = specs_iter.filter_map(|s| s.menu.as_ref().map(|m| (split_path(m), s))).collect();
     specs.sort_by(|a, b| (&a.0, &a.1.title, &a.1.id).cmp(&(&b.0, &b.1.title, &b.1.id)));
     let mut tree = vec![];
     for (path, s) in specs {
@@ -301,8 +321,8 @@ fn default_menu(registry: &Registry) -> Vec<Node> {
     tree
 }
 
-fn default_toolbar(registry: &Registry) -> Vec<Node> {
-    let mut specs: Vec<_> = registry.iter().filter_map(|s| s.toolbar.as_ref().map(|g| (g, s))).collect();
+fn default_toolbar<'a>(specs_iter: impl Iterator<Item = &'a crate::registry::CommandSpec>) -> Vec<Node> {
+    let mut specs: Vec<_> = specs_iter.filter_map(|s| s.toolbar.as_ref().map(|g| (g, s))).collect();
     specs.sort_by(|a, b| (a.0, &a.1.title, &a.1.id).cmp(&(b.0, &b.1.title, &b.1.id)));
     let mut tree = vec![];
     let mut seen = BTreeSet::new();
@@ -316,5 +336,13 @@ fn default_toolbar(registry: &Registry) -> Vec<Node> {
     tree
 }
 
-model!(MenuModel, "menu", default_menu);
-model!(ToolbarModel, "toolbar", default_toolbar);
+fn default_menu_reg(registry: &Registry) -> Vec<Node> {
+    default_menu(registry.iter())
+}
+
+fn default_toolbar_reg(registry: &Registry) -> Vec<Node> {
+    default_toolbar(registry.iter())
+}
+
+model!(MenuModel, "menu", default_menu_reg, default_menu);
+model!(ToolbarModel, "toolbar", default_toolbar_reg, default_toolbar);
