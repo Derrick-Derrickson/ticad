@@ -26,9 +26,17 @@ impl Drop for TempDir {
 fn copy_corpus_dir(rel_dir: &str, pcb_name: &str, dest_dir: &Path) -> PathBuf {
     let src_dir = common::workspace_root().join("corpus/boards").join(rel_dir);
     std::fs::create_dir_all(dest_dir).expect("create board dest dir");
+    // Only the board's own KiCad files: a corpus that other tests can write to (as on CI) may
+    // hold a recovery journal or lock file, and copying a journal makes the board open modified.
     for entry in std::fs::read_dir(&src_dir).expect("read corpus dir") {
         let entry = entry.expect("dir entry");
-        if entry.file_type().expect("file type").is_file() {
+        let kicad_file = entry
+            .path()
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| matches!(e, "kicad_pcb" | "kicad_pro" | "kicad_prl" | "kicad_dru"));
+        let hidden = entry.file_name().to_string_lossy().starts_with(['.', '~']);
+        if kicad_file && !hidden && entry.file_type().expect("file type").is_file() {
             std::fs::copy(entry.path(), dest_dir.join(entry.file_name())).expect("copy corpus file");
         }
     }
