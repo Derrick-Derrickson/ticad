@@ -4093,7 +4093,9 @@ impl Engine {
         };
         let snap = self.route_snapshot()?;
         let b = &snap.board;
-        let start = if let Some((x, y)) = parse_xy(from) {
+        let start = if let Some(pt) = ticad_model::guides::resolve_ref_point(b, from).map_err(EngineError)? {
+            Start::Point { at: pt, layer: layer.unwrap_or(LayerId::F_CU), net }
+        } else if let Some((x, y)) = parse_xy(from) {
             Start::Point { at: Point::mm(x, y), layer: layer.unwrap_or(LayerId::F_CU), net }
         } else {
             Start::Pad(from.trim_start_matches('@'))
@@ -4471,17 +4473,17 @@ impl Engine {
         let ix = self.item_index()?;
         let idx = ix.copper();
         let b = &self.session.as_ref().unwrap().board;
-        let (pt, layers) = match parse_xy(target) {
-            Some((x, y)) => {
-                let l = self.route.as_ref().map(|r| r.layer).unwrap_or(LayerId::F_CU);
-                (Point::mm(x, y), LayerSet::single(l))
-            }
-            None => {
-                let spec = target.trim_start_matches('@');
-                let (fi, pi) = b.find_pad(spec).ok_or_else(|| EngineError(format!("no pad '{spec}'")))?;
-                let p = &b.footprints[fi].pads[pi];
-                (p.pos, p.layers.copper())
-            }
+        let (pt, layers) = if let Some(pt) = ticad_model::guides::resolve_ref_point(b, target).map_err(EngineError)? {
+            let l = self.route.as_ref().map(|r| r.layer).unwrap_or(LayerId::F_CU);
+            (pt, LayerSet::single(l))
+        } else if let Some((x, y)) = parse_xy(target) {
+            let l = self.route.as_ref().map(|r| r.layer).unwrap_or(LayerId::F_CU);
+            (Point::mm(x, y), LayerSet::single(l))
+        } else {
+            let spec = target.trim_start_matches('@');
+            let (fi, pi) = b.find_pad(spec).ok_or_else(|| EngineError(format!("no pad '{spec}'")))?;
+            let p = &b.footprints[fi].pads[pi];
+            (p.pos, p.layers.copper())
         };
         let r = self.route.as_mut().ok_or_else(|| EngineError("no active route (route_begin first)".into()))?;
         let t = std::time::Instant::now();

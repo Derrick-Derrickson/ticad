@@ -20,6 +20,8 @@ pub enum Anchor {
     Vertex { uuid: String, index: u32 },
     /// Centre of a track arc, or of a graphic arc or circle.
     ArcCentre { uuid: String },
+    /// Named reference point on the board (`Board::guides.points`).
+    RefPoint { name: String },
 }
 
 impl Anchor {
@@ -27,6 +29,7 @@ impl Anchor {
     pub fn uuid(&self) -> &str {
         match self {
             Anchor::Pad { uuid } | Anchor::TrackEnd { uuid, .. } | Anchor::Vertex { uuid, .. } | Anchor::ArcCentre { uuid } => uuid,
+            Anchor::RefPoint { name } => name,
         }
     }
 
@@ -38,6 +41,7 @@ impl Anchor {
             Anchor::TrackEnd { uuid, end } => format!("t:{uuid}:{end}"),
             Anchor::Vertex { uuid, index } => format!("v:{uuid}:{index}"),
             Anchor::ArcCentre { uuid } => format!("c:{uuid}"),
+            Anchor::RefPoint { name } => format!("r:{name}"),
         }
     }
 
@@ -47,6 +51,7 @@ impl Anchor {
         match kind {
             "p" if !rest.is_empty() => Some(Anchor::Pad { uuid: rest.to_owned() }),
             "c" if !rest.is_empty() => Some(Anchor::ArcCentre { uuid: rest.to_owned() }),
+            "r" if !rest.is_empty() => Some(Anchor::RefPoint { name: rest.to_owned() }),
             "t" => {
                 let (uuid, end) = rest.rsplit_once(':')?;
                 let end: u8 = end.parse().ok().filter(|e| *e <= 1)?;
@@ -85,6 +90,7 @@ impl Anchor {
                     _ => None,
                 }
             }
+            Anchor::RefPoint { name } => b.guides.point(name).map(|p| p.pos),
         }
     }
 }

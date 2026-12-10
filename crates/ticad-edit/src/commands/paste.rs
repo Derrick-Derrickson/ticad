@@ -5,24 +5,7 @@ use crate::{CommandSpec, ParamSpec, ParamType, Registry};
 use ticad_engine::clipboard_paste::{paste, NetMode, PasteOptions, RefMode};
 use ticad_engine::command::Value;
 use ticad_engine::{Engine, EngineError};
-use ticad_model::units::{mm_f64, Point};
-
-fn parse_at(s: &str) -> Result<Point, EngineError> {
-    let parts: Vec<&str> = s.split(',').map(str::trim).collect();
-    if parts.len() != 2 {
-        return Err(EngineError("at: expected 'X,Y' in mm".into()));
-    }
-    let x = parts[0]
-        .parse::<f64>()
-        .map_err(|_| EngineError(format!("at: invalid x coordinate '{}'", parts[0])))?;
-    let y = parts[1]
-        .parse::<f64>()
-        .map_err(|_| EngineError(format!("at: invalid y coordinate '{}'", parts[1])))?;
-    if !x.is_finite() || !y.is_finite() {
-        return Err(EngineError("at: coordinates must be finite".into()));
-    }
-    Ok(Point::new(mm_f64(x), mm_f64(y)))
-}
+use ticad_model::numeric::LengthUnit;
 
 fn parse_ref_mode(s: &str) -> Result<RefMode, EngineError> {
     match s.trim() {
@@ -52,7 +35,12 @@ fn run_paste(
     nets: &str,
     original_location: bool,
 ) -> Result<String, EngineError> {
-    let at_pt = at.map(parse_at).transpose()?;
+    let at_pt = at
+        .map(|raw| {
+            let b = e.board()?;
+            crate::guides::parse_typed_point(b, raw, LengthUnit::Mm).map_err(EngineError)
+        })
+        .transpose()?;
     let options = PasteOptions {
         at: at_pt,
         refs: parse_ref_mode(refs)?,

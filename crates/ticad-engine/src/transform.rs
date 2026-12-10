@@ -225,6 +225,7 @@ fn anchor_owner_uuid(b: &Board, a: &Anchor) -> Option<String> {
                     .map(|f| f.uuid.clone())
             }
         }
+        Anchor::RefPoint { .. } => None,
     }
 }
 

@@ -212,6 +212,7 @@ pub(crate) fn build_registry_with_macro(
     crate::keymap_io::register(&mut reg).expect("keymap io command family");
     crate::keymap_preset::register(&mut reg).expect("keymap preset command");
     crate::grid::register(&mut reg).expect("grid command family");
+    crate::guides::register(&mut reg).expect("guide command family");
     crate::origin::register(&mut reg).expect("origin command family");
     crate::grid_switch::register(&mut reg).expect("grid switch command family");
     crate::grid_types::register(&mut reg).expect("grid types command family");

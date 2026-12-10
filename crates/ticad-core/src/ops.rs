@@ -110,6 +110,8 @@ pub enum BoardPart {
     RouteLayerPairs(ticad_model::layerdefs::RouteLayerPairs),
     /// DRC waivers (`ticad:waivers`, REQ_RUL_158..160).
     Waivers(String),
+    /// Named guide lines and snap/reference points (REQ_UI_060, REQ_UI_061, REQ_BRD_231).
+    Guides(ticad_model::guides::GuideSet),
 }
 
 impl BoardPart {
@@ -133,6 +135,7 @@ impl BoardPart {
             BoardPart::LibTexts(_) => "lib_texts",
             BoardPart::RouteLayerPairs(_) => "route_layer_pairs",
             BoardPart::Waivers(_) => "waivers",
+            BoardPart::Guides(_) => "guides",
         }
     }
 }
@@ -156,6 +159,7 @@ fn swap_board_part(b: &mut Board, part: BoardPart) -> BoardPart {
         BoardPart::LibTexts(t) => BoardPart::LibTexts(std::mem::replace(&mut b.lib_texts, t)),
         BoardPart::RouteLayerPairs(p) => BoardPart::RouteLayerPairs(std::mem::replace(&mut b.route_layer_pairs, p)),
         BoardPart::Waivers(w) => BoardPart::Waivers(std::mem::replace(&mut b.waivers, w)),
+        BoardPart::Guides(g) => BoardPart::Guides(std::mem::replace(&mut b.guides, g)),
     }
 }
 

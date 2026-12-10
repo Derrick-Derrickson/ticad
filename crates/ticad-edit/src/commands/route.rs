@@ -84,6 +84,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
                 text("pad").doc("Or a target pad \"R12.1\" (a straight segment to its centre)."),
                 len("dx").doc("Offset from the head in mm, used with dy."),
                 len("dy").doc("Offset from the head in mm, used with dx."),
+                text("at").doc("Or a target point 'X,Y' or 'ref:NAME'."),
             ],
             "Route/To",
             "route.to x=188.73 y=118",
@@ -91,6 +92,20 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         Box::new(|e, p| {
             if let Some(pad) = opt(p, "pad") {
                 return rp(e.route_to_pad(pad));
+            }
+            if let Some(at) = opt(p, "at") {
+                let board = match e.board() {
+                    Ok(b) => b,
+                    Err(err) => return rp(Err(err)),
+                };
+                return match crate::guides::parse_typed_point(
+                    board,
+                    at,
+                    ticad_model::numeric::LengthUnit::Mm,
+                ) {
+                    Ok(pt) => rp(e.route_to_pt(pt)),
+                    Err(msg) => Reply::error(msg),
+                };
             }
             match (p.length("x"), p.length("y"), p.length("dx"), p.length("dy")) {
                 (Some(x), Some(y), None, None) => rp(e.route_to(to_mm(x), to_mm(y))),
@@ -101,7 +116,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
                     }
                     None => Reply::error("no active route"),
                 },
-                _ => Reply::error("route.to needs x and y, dx and dy, or pad"),
+                _ => Reply::error("route.to needs x and y, dx and dy, pad, or at"),
             }
         }),
     )?;
