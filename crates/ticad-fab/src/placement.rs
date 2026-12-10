@@ -10,6 +10,7 @@ use crate::framework::{Generator, OutputSink, Schema, SettingKind, Settings, Sna
 use crate::legacy::{run_template_output, template_schema};
 use crate::natural_key;
 use crate::origin::{relative_point, resolve_placement_origin, OutputOrigin};
+use crate::placement_options::PlacementOptions;
 use crate::variant::{add_variant_settings, components_for_board, components_for_output, NotFittedMode, OutputComponent};
 use std::fmt::Write as _;
 use ticad_geom::par::{par_items, NoCtx};
@@ -160,7 +161,7 @@ impl PlacementColumn {
 }
 
 /// Parsed settings for [`PositionGenerator`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PlacementSettings {
     pub format: PlacementFormat,
     pub side: PlacementSide,
@@ -168,6 +169,7 @@ pub struct PlacementSettings {
     pub columns: Vec<PlacementColumn>,
     pub origin: OutputOrigin,
     pub name: Option<String>,
+    pub options: PlacementOptions,
 }
 
 impl Default for PlacementSettings {
@@ -179,6 +181,7 @@ impl Default for PlacementSettings {
             columns: default_columns(false),
             origin: OutputOrigin::Absolute,
             name: None,
+            options: PlacementOptions::default(),
         }
     }
 }
@@ -228,6 +231,7 @@ impl PlacementSettings {
             None => default_columns(include_fitted),
         };
         let name = settings.get_str("name").map(str::to_string);
+        let options = PlacementOptions::from_settings(settings)?;
         Ok(Self {
             format,
             side,
@@ -235,6 +239,7 @@ impl PlacementSettings {
             columns,
             origin,
             name,
+            options,
         })
     }
 }
@@ -248,7 +253,7 @@ impl Generator for PositionGenerator {
     }
 
     fn settings(&self) -> Schema {
-        add_variant_settings(
+        add_variant_settings(PlacementOptions::add_settings(
             Schema::new()
                 .field(
                     "origin",
@@ -276,7 +281,7 @@ impl Generator for PositionGenerator {
                     "Ordered list of columns: ref, val, package, x, y, rot, side, fitted",
                 )
                 .field("name", SettingKind::Text, "Optional output label"),
-        )
+        ))
     }
 
     fn generate(
@@ -363,21 +368,12 @@ pub(crate) fn position_csv_for_components(
     render_placement(components, origin, &settings, None, "All")
 }
 
-fn normalized_rot(angle: f64) -> f64 {
-    let mut rot = angle % 360.0;
-    if rot > 180.0 {
-        rot -= 360.0;
-    } else if rot <= -180.0 {
-        rot += 360.0;
-    }
-    rot
-}
-
 fn cell_value(
     comp: &OutputComponent,
     col: PlacementColumn,
     origin: Point,
     units: PlacementUnits,
+    options: &PlacementOptions,
     csv_quote: bool,
 ) -> String {
     let f = &comp.footprint;
@@ -397,13 +393,14 @@ fn cell_value(
         }
         PlacementColumn::PosX => {
             let rel = relative_point(f.pos, origin);
-            format!("{:.6}", units.convert(rel.x))
+            let x = options.effective_x_nm(rel.x, f.layer == LayerId::B_CU);
+            format!("{:.6}", units.convert(x))
         }
         PlacementColumn::PosY => {
             let rel = relative_point(f.pos, origin);
             format!("{:.6}", -units.convert(rel.y))
         }
-        PlacementColumn::Rot => format!("{:.6}", normalized_rot(f.angle)),
+        PlacementColumn::Rot => format!("{:.6}", options.effective_rotation(f)),
         PlacementColumn::Side => {
             if f.layer == LayerId::B_CU {
                 "bottom".to_owned()
@@ -430,7 +427,7 @@ fn render_placement(
 ) -> String {
     let mut fps: Vec<&OutputComponent> = components
         .iter()
-        .filter(|c| !c.exclude_from_pos_files)
+        .filter(|c| settings.options.filters.includes(c))
         .filter(|c| match bottom_filter {
             None => true,
             Some(want_bottom) => (c.footprint.layer == LayerId::B_CU) == want_bottom,
@@ -467,6 +464,7 @@ fn render_csv(
                     col,
                     origin,
                     settings.units,
+                    &settings.options,
                     col.is_quoted_text(),
                 ));
             }
@@ -503,7 +501,9 @@ fn render_fixed(
                 settings
                     .columns
                     .iter()
-                    .map(|&col| cell_value(comp, col, origin, settings.units, false))
+                    .map(|&col| {
+                        cell_value(comp, col, origin, settings.units, &settings.options, false)
+                    })
                     .collect()
             })
             .collect::<Vec<_>>()

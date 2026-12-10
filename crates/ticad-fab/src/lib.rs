@@ -18,6 +18,7 @@ pub mod legacy;
 pub mod origin;
 pub mod outputs;
 pub mod placement;
+pub mod placement_options;
 pub mod presets;
 pub mod variant;
 
