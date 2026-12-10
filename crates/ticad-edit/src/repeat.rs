@@ -1,7 +1,7 @@
 //! Repeat-last-command state and `edit.repeat` command specification (REQ_UI_211, ARCH_UI_006, ARCH_UI_003).
 
 use crate::{CommandSpec, Registry};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use ticad_engine::command::Params;
 use ticad_engine::Reply;
 
@@ -13,9 +13,9 @@ pub struct RecordedCommand {
 }
 
 /// Thread-safe storage for the most recent repeatable command invoked through a [`Registry`].
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct RepeatState {
-    last: Mutex<Option<RecordedCommand>>,
+    last: Arc<Mutex<Option<RecordedCommand>>>,
 }
 
 impl RepeatState {
@@ -42,6 +42,13 @@ impl RepeatState {
     pub fn clear(&self) {
         if let Ok(mut guard) = self.last.lock() {
             *guard = None;
+        }
+    }
+
+    /// Restore a previously saved recorded command.
+    pub fn restore(&self, saved: Option<RecordedCommand>) {
+        if let Ok(mut guard) = self.last.lock() {
+            *guard = saved;
         }
     }
 }

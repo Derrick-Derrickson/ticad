@@ -163,7 +163,7 @@ impl Drop for PropertyWorker {
     }
 }
 
-fn resolve_item_id(board: &Board, uuid: &str) -> Option<ticad_model::item::ItemId> {
+pub(crate) fn resolve_item_id(board: &Board, uuid: &str) -> Option<ticad_model::item::ItemId> {
     use ticad_model::item::ItemId;
     macro_rules! check_store {
         ($store:expr, $kind:expr) => {

@@ -19,6 +19,7 @@ pub mod guides;
 pub mod inspect_report;
 pub mod keymap;
 pub mod keymap_io;
+pub mod keymap_preset;
 pub mod language;
 pub mod layer_cmds;
 pub mod lint;

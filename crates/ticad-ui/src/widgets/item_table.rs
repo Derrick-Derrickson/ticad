@@ -432,6 +432,7 @@ impl ItemTable {
         let row_height = tokens.row;
         let total_entries = state.entries.len();
 
+        let mut focus_body = false;
         let scroll_out = egui::ScrollArea::vertical()
             .id_salt(state.id.with("scroll"))
             .auto_shrink([false, false])
@@ -483,10 +484,14 @@ impl ItemTable {
 
                 if let Some(key) = toggle_group_key {
                     state.toggle_group(&key);
+                    focus_body = true;
                 }
             });
 
         ui.interact(scroll_out.inner_rect, body_id, Sense::focusable_noninteractive());
+        if focus_body || output.selection_change.is_some() {
+            ui.ctx().memory_mut(|m| m.request_focus(body_id));
+        }
 
         output
     }
@@ -593,6 +598,9 @@ fn draw_header_row(
             _ => "",
         };
         let label = format!("{}{sort_suffix}", col.header_label());
+        resp.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label.clone())
+        });
         let text_rect = cell_rect.shrink2(Vec2::new(tokens.space_m, 0.0));
         let align = match col.kind {
             ColumnKind::Number => Align2::RIGHT_CENTER,

@@ -333,6 +333,7 @@ layer.toggle_pair
 keys.export
 keys.import
 keys.list
+keys.preset
 draw.line
 draw.arc
 draw.circle
