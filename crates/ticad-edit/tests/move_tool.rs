@@ -358,9 +358,9 @@ fn req_brd_107_vector_points_at_centroid_of_connections_while_moving() {
     );
     wait_for_move_jobs(&mut state);
 
-    // 1. Check headless Tool::preview() data.
+    // 1. Check headless Tool::preview() data (UIG-045: dashed segments + arrowhead, not a single solid line).
     let tool_preview = state.preview();
-    let has_vector_line = tool_preview.primitives.iter().any(|p| {
+    let has_single_solid_line = tool_preview.primitives.iter().any(|p| {
         matches!(
             p,
             ToolOverlayPrimitive::Line { a, b, .. }
@@ -368,9 +368,38 @@ fn req_brd_107_vector_points_at_centroid_of_connections_while_moving() {
         )
     });
     assert!(
-        has_vector_line,
-        "Tool::preview() must contain optimal-position vector from (15,15) to (39,20); got {:?}",
+        !has_single_solid_line,
+        "Tool::preview() must not emit a single solid Line from component to centroid (UIG-045)"
+    );
+    let dash_segments: Vec<_> = tool_preview
+        .primitives
+        .iter()
+        .filter(|p| {
+            matches!(
+                p,
+                ToolOverlayPrimitive::Line { a, b, .. }
+                    if *b != expected_centroid && (a.x >= Point::mm(15.0, 15.0).x && b.x <= expected_centroid.x)
+            )
+        })
+        .collect();
+    assert!(
+        dash_segments.len() >= 2,
+        "Tool::preview() must emit multiple dashed Line segments along the optimal-position vector; got {:?}",
         tool_preview.primitives
+    );
+    let arrowhead_wings = tool_preview
+        .primitives
+        .iter()
+        .filter(|p| {
+            matches!(
+                p,
+                ToolOverlayPrimitive::Line { a, .. } if *a == expected_centroid
+            )
+        })
+        .count();
+    assert_eq!(
+        arrowhead_wings, 2,
+        "Tool::preview() must emit two arrowhead wing lines at centroid"
     );
     let has_offset_text = tool_preview.primitives.iter().any(|p| {
         matches!(p, ToolOverlayPrimitive::Text { text, .. } if text.contains("5.00"))
@@ -607,5 +636,223 @@ fn bounded_centroid_handles_large_net() {
     assert!(
         bounded.x < full.x,
         "bounded centroid ({bounded:?}) should stop after max_samples rather than scanning all 40 pads ({full:?})"
+    );
+}
+
+#[test]
+fn set_wake_called_when_preview_job_finishes() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let engine = BoardBuilder::new()
+        .layers(2)
+        .outline(0.0, 0.0, 60.0, 60.0)
+        .smd2("U1", 10.0, 10.0)
+        .smd2("R1", 40.0, 10.0)
+        .net("N1", &[("U1", "1"), ("R1", "1")])
+        .build();
+    let snap = engine.snapshot().unwrap();
+    let u1 = snap.board.footprints.iter().find(|f| f.reference == "U1").unwrap();
+
+    let selection = Arc::new(Mutex::new(Selection::new()));
+    selection.lock().unwrap().replace([u1.uuid.clone()]);
+    let tool = MoveTool::new(selection, AppearanceHandle::default(), UnitsHandle::default());
+    let mut state = EditorState::with_default_tool(Box::new(tool));
+
+    let wake_count = Arc::new(AtomicUsize::new(0));
+    let wake_ref = wake_count.clone();
+    state.tools.set_wake(Arc::new(move || {
+        wake_ref.fetch_add(1, Ordering::SeqCst);
+    }));
+
+    let _ = state.on_input(
+        &Input::PointerDown {
+            point: Point::mm(10.0, 10.0),
+            button: MouseButton::Left,
+            modifiers: Modifiers::NONE,
+        },
+        &snap,
+    );
+    let _ = state.on_input(
+        &Input::PointerMove {
+            point: Point::mm(15.0, 15.0),
+            modifiers: Modifiers::NONE,
+        },
+        &snap,
+    );
+    wait_for_move_jobs(&mut state);
+
+    assert!(
+        wake_count.load(Ordering::SeqCst) >= 1,
+        "MoveTool must invoke the wake callback when its background preview job finishes"
+    );
+}
+
+#[test]
+fn move_each_keeps_recorded_placements_and_resolves_against_working_board() {
+    let mut engine = BoardBuilder::new()
+        .layers(2)
+        .outline(0.0, 0.0, 80.0, 80.0)
+        .smd2("U1", 10.0, 10.0)
+        .smd2("U2", 20.0, 10.0)
+        .build();
+    let reg = registry();
+    engine.set_dispatch(Arc::new(registry()));
+
+    let snap = engine.snapshot().unwrap();
+    let u1 = snap.board.footprints.iter().find(|f| f.reference == "U1").unwrap().uuid.clone();
+    let u2 = snap.board.footprints.iter().find(|f| f.reference == "U2").unwrap().uuid.clone();
+
+    let selection = Arc::new(Mutex::new(Selection::new()));
+    selection.lock().unwrap().replace([u1.clone(), u2.clone()]);
+
+    let tool = MoveTool::new(
+        selection,
+        AppearanceHandle::default(),
+        UnitsHandle::default(),
+    )
+    .with_move_each(true)
+    .with_mode(PlaceMode::Avoid);
+    let preview_handle = tool.preview_handle();
+    let mut state = EditorState::with_default_tool(Box::new(tool));
+
+    // Place U1 at (30, 30) -> delta (+20, +20).
+    let _ = state.on_input(
+        &Input::PointerDown {
+            point: Point::mm(10.0, 10.0),
+            button: MouseButton::Left,
+            modifiers: Modifiers::NONE,
+        },
+        &snap,
+    );
+    let _ = state.on_input(
+        &Input::PointerUp {
+            point: Point::mm(10.0, 10.0),
+            button: MouseButton::Left,
+            modifiers: Modifiers::NONE,
+        },
+        &snap,
+    );
+    let _ = state.on_input(
+        &Input::PointerMove {
+            point: Point::mm(30.0, 30.0),
+            modifiers: Modifiers::NONE,
+        },
+        &snap,
+    );
+    wait_for_move_jobs(&mut state);
+    let step1 = state.on_input(
+        &Input::PointerDown {
+            point: Point::mm(30.0, 30.0),
+            button: MouseButton::Left,
+            modifiers: Modifiers::NONE,
+        },
+        &snap,
+    );
+    assert!(step1.commands.is_empty());
+
+    // Now move U2 towards (30.5, 30.0) where U1 was just placed (not its original (10,10)!).
+    let _ = state.on_input(
+        &Input::PointerMove {
+            point: Point::mm(30.5, 30.0),
+            modifiers: Modifiers::NONE,
+        },
+        &snap,
+    );
+    wait_for_move_jobs(&mut state);
+
+    let pdata = preview_handle.lock().unwrap().clone().unwrap();
+    assert_eq!(
+        pdata.moved_footprints.len(),
+        2,
+        "preview must retain already-placed U1 alongside active U2"
+    );
+    let u1_prev = pdata
+        .moved_footprints
+        .iter()
+        .find(|p| p.original_uuid == u1)
+        .unwrap();
+    assert_eq!(
+        u1_prev.new_pos,
+        Point::mm(30.0, 30.0),
+        "already-placed U1 must stay at (30, 30) in preview"
+    );
+    let u2_prev = pdata
+        .moved_footprints
+        .iter()
+        .find(|p| p.original_uuid == u2)
+        .unwrap();
+    let preview_u2_pos = u2_prev.new_pos;
+    assert_ne!(
+        preview_u2_pos,
+        Point::mm(30.5, 30.0),
+        "avoid mode must resolve U2 against U1's placed position on the working board"
+    );
+
+    // Commit U2 and execute edit.move_each; committed positions must match preview.
+    let step2 = state.on_input(
+        &Input::PointerDown {
+            point: Point::mm(30.5, 30.0),
+            button: MouseButton::Left,
+            modifiers: Modifiers::NONE,
+        },
+        &snap,
+    );
+    assert_eq!(step2.commands.len(), 1);
+    assert_eq!(step2.commands[0].id, "edit.move_each");
+    apply_step_commands(&reg, &mut engine, &step2);
+
+    let after = engine.snapshot().unwrap();
+    assert_eq!(
+        after.board.footprints.iter().find(|f| f.uuid == u1).unwrap().pos,
+        Point::mm(30.0, 30.0)
+    );
+    assert_eq!(
+        after.board.footprints.iter().find(|f| f.uuid == u2).unwrap().pos,
+        preview_u2_pos
+    );
+}
+
+#[test]
+fn free_mode_courtyard_overlap_emits_hatch_in_tool_preview() {
+    let engine = BoardBuilder::new()
+        .layers(2)
+        .outline(0.0, 0.0, 60.0, 60.0)
+        .smd2("M1", 10.0, 10.0)
+        .smd2("M2", 16.0, 10.0)
+        .build();
+    let snap = engine.snapshot().unwrap();
+    let m1 = snap.board.footprints.iter().find(|f| f.reference == "M1").unwrap();
+
+    let selection = Arc::new(Mutex::new(Selection::new()));
+    selection.lock().unwrap().replace([m1.uuid.clone()]);
+    let tool = MoveTool::new(selection, AppearanceHandle::default(), UnitsHandle::default());
+    let mut state = EditorState::with_default_tool(Box::new(tool));
+
+    let _ = state.on_input(
+        &Input::PointerDown {
+            point: Point::mm(10.0, 10.0),
+            button: MouseButton::Left,
+            modifiers: Modifiers::NONE,
+        },
+        &snap,
+    );
+    let _ = state.on_input(
+        &Input::PointerMove {
+            point: Point::mm(15.5, 10.0),
+            modifiers: Modifiers::NONE,
+        },
+        &snap,
+    );
+    wait_for_move_jobs(&mut state);
+
+    let preview = state.preview();
+    let hatch_lines = preview
+        .primitives
+        .iter()
+        .filter(|p| matches!(p, ToolOverlayPrimitive::Line { .. }))
+        .count();
+    assert!(
+        hatch_lines >= 2,
+        "overlapping courtyard in Free mode must emit diagonal hatch lines in Tool::preview(); got {hatch_lines}"
     );
 }
