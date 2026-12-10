@@ -13,6 +13,7 @@ pub mod drag;
 pub mod endpoints;
 pub mod fence;
 pub mod finish;
+pub mod hug;
 pub mod layer_change;
 pub mod limits_net;
 pub mod limits_region;

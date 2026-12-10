@@ -984,6 +984,19 @@ impl Route {
         }
     }
 
+    fn hug_to(&self, b: &Board, idx: &CopperIndex, to: Point, use_snapshot: bool) -> crate::hug::Hugged {
+        let mut hug_settings = self.settings.clone();
+        hug_settings.posture = self.effective_posture();
+        let pending = crate::walk::Pending::from_route(self);
+        if use_snapshot
+            && let Some(snap) = &self.snapshot
+        {
+            crate::hug::around_or_push(snap, &pending, self.head, to, &hug_settings)
+        } else {
+            crate::hug::around_or_push_board(b, idx, &pending, self.head, to, &hug_settings)
+        }
+    }
+
     fn shove_options(&self) -> crate::shove::ShoveOptions {
         crate::shove::ShoveOptions {
             max_lines: 12,
@@ -1107,6 +1120,23 @@ impl Route {
                         at: walked.head,
                     }),
                     walked.head,
+                ))
+            };
+        }
+        if self.settings.conflict_mode == ConflictMode::HugAndPush {
+            let hugged = self.hug_to(b, idx, to, eff.is_none());
+            return if hugged.reached {
+                Ok(hugged.tracks)
+            } else {
+                Err((
+                    hugged.blocker.unwrap_or_else(|| Blocker {
+                        item: None,
+                        what: "blocked".into(),
+                        required: 0,
+                        actual: 0,
+                        at: hugged.head,
+                    }),
+                    hugged.head,
                 ))
             };
         }
@@ -1345,6 +1375,43 @@ impl Route {
                         at: walked.head,
                     }),
                     furthest: walked.head,
+                }
+            };
+        }
+        if self.settings.conflict_mode == ConflictMode::HugAndPush {
+            let hugged = self.hug_to(b, idx, to, eff.is_none());
+            return if hugged.reached {
+                let step_base = self.steps.len();
+                for pushed in hugged.shoves {
+                    if !pushed.removed.is_empty() || !pushed.removed_vias.is_empty() {
+                        self.step_shoves.push((step_base, pushed));
+                        self.shove_cache.invalidate();
+                    }
+                }
+                for tr in hugged.tracks {
+                    let next_head = match tr.geom {
+                        TrackGeom::Segment { b, .. } => b,
+                        TrackGeom::Arc { end, .. } => end,
+                    };
+                    self.tracks.push(tr);
+                    self.steps.push((false, self.head, self.layer));
+                    self.head = next_head;
+                }
+                self.finish_accepted_step(b, idx);
+                Outcome::Accepted {
+                    head: self.head,
+                    reached_pad: self.pad_at(b, self.head),
+                }
+            } else {
+                Outcome::Rejected {
+                    blocker: hugged.blocker.unwrap_or_else(|| Blocker {
+                        item: None,
+                        what: "blocked".into(),
+                        required: 0,
+                        actual: 0,
+                        at: hugged.head,
+                    }),
+                    furthest: hugged.head,
                 }
             };
         }

@@ -647,7 +647,7 @@ fn try_drag_at(
             verify_ops(snapshot, &ops_list, region.inflate(1_000_000), &watch)?;
             Ok(ops_list)
         }
-        ConflictMode::Walkaround => {
+        ConflictMode::Walkaround | ConflictMode::HugAndPush => {
             // Try direct geometry first; if blocked, walk around obstacles between endpoints.
             let mut direct_ops: Vec<Op> = removed_orig
                 .iter()
@@ -905,7 +905,7 @@ fn try_drag_via_at(
             verify_ops(snapshot, &ops_list, region.inflate(1_000_000), &watch)?;
             Ok(ops_list)
         }
-        ConflictMode::Walkaround => {
+        ConflictMode::Walkaround | ConflictMode::HugAndPush => {
             let mut direct_ops: Vec<Op> = removed_tracks
                 .iter()
                 .cloned()
