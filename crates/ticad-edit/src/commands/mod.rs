@@ -104,6 +104,9 @@ pub fn registry_from_environment() -> Registry {
     if let Some(dir) = crate::canvas_theme_edit::ThemeStore::default_themes_dir() {
         let _ = reg.theme_store().attach(dir);
     }
+    if let Some(dir) = crate::query_store::QueryStore::default_user_dir() {
+        let _ = reg.query_store().attach_user_dir(dir);
+    }
     reg
 }
 
@@ -220,6 +223,7 @@ pub(crate) fn build_registry_with_macro(
     crate::prefs::register(&mut reg).expect("prefs command family");
     crate::prefs_profiles::register(&mut reg).expect("prefs profiles command family");
     crate::query::register(&mut reg).expect("query selection command family");
+    crate::query_store::register(&mut reg).expect("query store command family");
     crate::rotation::register(&mut reg).expect("rotation command family");
     crate::select_slots::register(&mut reg).expect("selection slots command family");
     crate::select_filter::register(&mut reg).expect("select filter command family");

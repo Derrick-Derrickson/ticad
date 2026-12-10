@@ -394,7 +394,7 @@ fn eval_item(snap: &Snapshot, id: ItemId, expr: &RuleExpr, needs_prims: bool, re
     eval_non_ref(snap, id, expr).truthy()
 }
 
-fn item_uuids(board: &Board, ids: &[ItemId]) -> Vec<String> {
+pub(crate) fn item_uuids(board: &Board, ids: &[ItemId]) -> Vec<String> {
     let mut out = Vec::with_capacity(ids.len());
     for &id in ids {
         if let Some(item) = board.item(id) {
@@ -410,6 +410,7 @@ fn item_uuids(board: &Board, ids: &[ItemId]) -> Vec<String> {
 /// Register `select.query` and `filter.query` in the command registry.
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let sel_handle = r.selection();
+    let store_select = r.query_store();
     let mut select_spec = CommandSpec::new("select.query", "Select by query");
     select_spec.description = "Select all board objects matching a query expression.".into();
     select_spec.keywords = vec![
@@ -441,6 +442,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 Err(err) => return Reply::error(err.0),
             };
             let ids = q.run(&snap);
+            store_select.record_history(q.source());
             let uuids = item_uuids(&snap.board, &ids);
             let count = uuids.len();
             sel_handle.replace(uuids);
@@ -449,6 +451,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     let filter_handle = r.query_filter();
+    let store_filter = r.query_store();
     let mut filter_spec = CommandSpec::new("filter.query", "Filter by query");
     filter_spec.description = "Filter board objects using a query expression.".into();
     filter_spec.keywords = vec![
@@ -480,6 +483,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 Err(err) => return Reply::error(err.0),
             };
             let items = q.run(&snap);
+            store_filter.record_history(q.source());
             let uuids: HashSet<String> = item_uuids(&snap.board, &items).into_iter().collect();
             let count = items.len();
             filter_handle.set(Some(QueryFilter {

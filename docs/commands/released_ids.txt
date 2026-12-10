@@ -74,12 +74,16 @@ place.move
 place.table
 plugin.list
 plugin.reload
+query.delete
 query.footprint
+query.delete
 query.footprints
 query.layers
 query.net
 query.placement_score
 query.probe
+query.run
+query.save
 query.unrouted
 region.add
 region.bend_line
