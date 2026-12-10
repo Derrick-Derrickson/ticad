@@ -104,6 +104,31 @@ fn click_node(kit: &mut ticad_ui::testkit::UiTestKit, node: &AccessibleNode) {
     kit.settle();
 }
 
+fn width_col_index(kit: &ticad_ui::testkit::UiTestKit) -> usize {
+    let hdr = find_header(kit, "Width (mm)");
+    let hdr_b = hdr.bounds.expect("Width header bounds");
+    kit.widget_tree()
+        .into_iter()
+        .filter(|n| {
+            n.role == egui::accesskit::Role::Button
+                && n.bounds.is_some_and(|b| {
+                    (b.min.y - hdr_b.min.y).abs() < 2.0 && b.min.x < hdr_b.min.x
+                })
+        })
+        .count()
+}
+
+fn parse_row_width(row: &AccessibleNode, width_col: usize) -> f64 {
+    let name = row.name.as_deref().expect("row accessible name");
+    let cell = name
+        .split(" | ")
+        .nth(width_col)
+        .unwrap_or_else(|| panic!("missing column {width_col} in row '{name}'"));
+    cell.trim()
+        .parse::<f64>()
+        .unwrap_or_else(|e| panic!("failed to parse width from '{cell}' in '{name}': {e}"))
+}
+
 fn double_click_pos(kit: &mut ticad_ui::testkit::UiTestKit, pos: egui::Pos2) {
     kit.click_pos(pos);
     kit.click_pos(pos);
@@ -150,6 +175,7 @@ fn req_ui_154_object_list_sortable_columns() {
 
     let rows_before = row_nodes(&kit);
     assert_eq!(rows_before.len(), 2, "expected 2 selected track rows");
+    let width_col = width_col_index(&kit);
 
     // Click Width (mm) header -> ascending sort.
     let hdr = find_header(&kit, "Width (mm)");
@@ -159,6 +185,16 @@ fn req_ui_154_object_list_sortable_columns() {
         hdr_asc.name.as_deref().is_some_and(|s| s.contains('▲')),
         "expected ascending sort indicator on Width header, got {:?}",
         hdr_asc.name
+    );
+    let rows_asc = row_nodes(&kit);
+    assert_eq!(rows_asc.len(), 2);
+    let w_asc: Vec<f64> = rows_asc
+        .iter()
+        .map(|r| parse_row_width(r, width_col))
+        .collect();
+    assert!(
+        w_asc[0] < w_asc[1],
+        "expected ascending Width order after first header click, got {w_asc:?} ({rows_asc:?})"
     );
 
     // Click Width (mm) header again -> descending sort.
@@ -172,10 +208,13 @@ fn req_ui_154_object_list_sortable_columns() {
 
     let rows_desc = row_nodes(&kit);
     assert_eq!(rows_desc.len(), 2);
-    // Verify the two rows reversed order between asc and desc or match descending width.
-    assert_ne!(
-        rows_desc[0].name, rows_desc[1].name,
-        "distinct tracks must have distinct row labels"
+    let w_desc: Vec<f64> = rows_desc
+        .iter()
+        .map(|r| parse_row_width(r, width_col))
+        .collect();
+    assert!(
+        w_desc[0] > w_desc[1],
+        "expected descending Width order after second header click, got {w_desc:?} ({rows_desc:?})"
     );
 }
 
@@ -267,22 +306,29 @@ fn req_ui_156_copy_rows_and_paste_cells() {
     kit.feed_event(egui::Event::PointerMoved(egui::Pos2::ZERO));
     kit.settle();
 
-    let (t1_uuid, t1_orig, t2_uuid, t2_orig) = {
+    let (t1_uuid, t1_orig, t1_layer_orig, t2_uuid, t2_orig, t2_layer_orig) = {
         let snap = kit.shell().state.snapshot.as_ref().expect("snapshot");
         let mut iter = snap.board.tracks.iter();
         let t1 = iter.next().expect("track 1");
         let t2 = iter.next().expect("track 2");
-        (t1.uuid.clone(), t1.width, t2.uuid.clone(), t2.width)
+        (t1.uuid.clone(), t1.width, t1.layer, t2.uuid.clone(), t2.width, t2.layer)
     };
 
     set_selection(&kit, vec![t1_uuid.clone(), t2_uuid.clone()]);
     wait_for_node(&mut kit, "Width (mm)");
 
     let width_hdr = find_header(&kit, "Width (mm)");
+    let width_col = width_col_index(&kit);
     let rows = row_nodes(&kit);
     assert_eq!(rows.len(), 2, "expected 2 selected track rows");
+    let expected_row0_cells: Vec<&str> = rows[0]
+        .name
+        .as_deref()
+        .unwrap()
+        .split(" | ")
+        .collect();
 
-    // Click row 0 at the Width column, copy with Ctrl+C, then paste two values down across both rows.
+    // Click row 0 at Width (selects row 0) and copy with Ctrl+C.
     let wx = width_hdr.bounds.unwrap().center().x;
     kit.click_pos(egui::pos2(wx, rows[0].bounds.unwrap().center().y));
     kit.settle();
@@ -294,6 +340,24 @@ fn req_ui_156_copy_rows_and_paste_cells() {
         modifiers: egui::Modifiers::CTRL,
     });
     kit.settle();
+
+    // Verify clipboard holds the selected row as TSV with the expected cell values (UIG-102).
+    let copied = kit
+        .copied_text()
+        .expect("Ctrl+C must place TSV text on the clipboard");
+    let copied_lines: Vec<&str> = copied.lines().collect();
+    assert_eq!(
+        copied_lines.len(),
+        1,
+        "expected 1 TSV row in clipboard, got {copied:?}"
+    );
+    let copied_row0: Vec<&str> = copied_lines[0].split('\t').collect();
+    assert_eq!(copied_row0, expected_row0_cells);
+    assert_eq!(
+        copied_row0[width_col],
+        expected_row0_cells[width_col],
+        "copied TSV must include Width cell"
+    );
 
     let hist_before = history_len(&kit);
 
@@ -371,19 +435,146 @@ fn req_ui_156_copy_rows_and_paste_cells() {
         "failed paste must not add a commit"
     );
     let nodes = kit.widget_tree();
+    let err_label = nodes
+        .iter()
+        .find(|n| {
+            n.role == egui::accesskit::Role::Label
+                && n.name
+                    .as_deref()
+                    .is_some_and(|s| s.to_ascii_lowercase().contains("row 2") && s.contains("Width"))
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "failed paste error label must name row 2 and Width; labels={:?}",
+                nodes
+                    .iter()
+                    .filter(|n| n.role == egui::accesskit::Role::Label)
+                    .filter_map(|n| n.name.as_ref())
+                    .collect::<Vec<_>>()
+            )
+        });
     assert!(
-        nodes
-            .iter()
-            .any(|n| n.name.as_deref().is_some_and(|s| s.contains("Width"))),
-        "failed paste error must name the failing cell/column"
+        err_label
+            .name
+            .as_deref()
+            .is_some_and(|s| s.contains("not_a_number")),
+        "expected offending value in error label, got {:?}",
+        err_label.name
     );
+
+    // Atomic engine rollback: click row 0 at Layer and paste a valid layer for row 1
+    // followed by an unknown layer for row 2. Row 1's object.set succeeds, row 2's fails
+    // in the engine, and invoke_batch rolls back row 1.
+    let layer_hdr = find_header(&kit, "Layer");
+    let lx = layer_hdr.bounds.unwrap().center().x;
+    let rows_now = row_nodes(&kit);
+    kit.click_pos(egui::pos2(lx, rows_now[0].bounds.unwrap().center().y));
+    kit.settle();
+
+    let valid_new_layer = if t1_layer_orig == ticad_model::layer::LayerId::B_CU {
+        "F.Cu"
+    } else {
+        "B.Cu"
+    };
+    let hist_before_engine_err = history_len(&kit);
+    kit.feed_event(egui::Event::Paste(format!("{valid_new_layer}\nNoSuchLayer")));
+    for _ in 0..20 {
+        kit.step_frame();
+        kit.settle();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    {
+        let snap = kit.shell().state.snapshot.as_ref().expect("snapshot");
+        assert_eq!(
+            snap.board.tracks.iter().find(|t| t.uuid == t1_uuid).map(|t| t.layer),
+            Some(t1_layer_orig),
+            "atomic batch rollback must leave first row layer unchanged"
+        );
+        assert_eq!(
+            snap.board.tracks.iter().find(|t| t.uuid == t2_uuid).map(|t| t.layer),
+            Some(t2_layer_orig),
+            "atomic batch rollback must leave second row layer unchanged"
+        );
+    }
+    assert_eq!(
+        history_len(&kit),
+        hist_before_engine_err,
+        "atomic batch rollback must not add a commit"
+    );
+    let nodes = kit.widget_tree();
     assert!(
         nodes.iter().any(|n| {
-            n.name
-                .as_deref()
-                .is_some_and(|s| s.to_ascii_lowercase().contains("row 2") || s.contains("(2,"))
+            n.role == egui::accesskit::Role::Label
+                && n.name
+                    .as_deref()
+                    .is_some_and(|s| s.to_ascii_lowercase().contains("row 2") && s.contains("Layer"))
         }),
-        "failed paste error must name the failing cell row; names={:?}",
-        nodes.iter().filter_map(|n| n.name.as_ref()).collect::<Vec<_>>()
+        "atomic batch error label must name row 2 and Layer; labels={:?}",
+        nodes
+            .iter()
+            .filter(|n| n.role == egui::accesskit::Role::Label)
+            .filter_map(|n| n.name.as_ref())
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn object_list_paste_into_filter_field_changes_nothing() {
+    let mut kit = common::start_with_corpus("pic_programmer/pic_programmer.kicad_pcb", [1280, 800]);
+    open_object_list(&mut kit);
+    kit.feed_event(egui::Event::PointerMoved(egui::Pos2::ZERO));
+    kit.settle();
+
+    let (t1_uuid, t1_orig, t2_uuid, t2_orig) = {
+        let snap = kit.shell().state.snapshot.as_ref().expect("snapshot");
+        let mut iter = snap.board.tracks.iter();
+        let t1 = iter.next().expect("track 1");
+        let t2 = iter.next().expect("track 2");
+        (t1.uuid.clone(), t1.width, t2.uuid.clone(), t2.width)
+    };
+
+    set_selection(&kit, vec![t1_uuid.clone(), t2_uuid.clone()]);
+    wait_for_node(&mut kit, "Width (mm)");
+
+    let width_hdr = find_header(&kit, "Width (mm)");
+    let rows = row_nodes(&kit);
+    assert_eq!(rows.len(), 2);
+
+    // Focus the table body on the Width cell first.
+    let wx = width_hdr.bounds.unwrap().center().x;
+    kit.click_pos(egui::pos2(wx, rows[0].bounds.unwrap().center().y));
+    kit.settle();
+
+    // Now click the table's filter TextInput so it owns keyboard focus.
+    let filter_node = kit
+        .widget_tree()
+        .into_iter()
+        .find(|n| n.role == egui::accesskit::Role::TextInput && n.bounds.is_some())
+        .expect("Object List filter TextInput must be present");
+    click_node(&mut kit, &filter_node);
+
+    let hist_before = history_len(&kit);
+    kit.feed_event(egui::Event::Paste("0.5".to_owned()));
+    for _ in 0..10 {
+        kit.step_frame();
+        kit.settle();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    let snap = kit.shell().state.snapshot.as_ref().expect("snapshot");
+    assert_eq!(
+        snap.board.tracks.iter().find(|t| t.uuid == t1_uuid).map(|t| t.width),
+        Some(t1_orig),
+        "pasting into filter field must not modify track 1"
+    );
+    assert_eq!(
+        snap.board.tracks.iter().find(|t| t.uuid == t2_uuid).map(|t| t.width),
+        Some(t2_orig),
+        "pasting into filter field must not modify track 2"
+    );
+    assert_eq!(
+        history_len(&kit),
+        hist_before,
+        "pasting into filter field must not create a commit"
     );
 }

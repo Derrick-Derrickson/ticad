@@ -504,6 +504,11 @@ impl UiTestKit {
             .collect()
     }
 
+    /// Most recent text placed on the clipboard via `OutputCommand::CopyText`, if any.
+    pub fn copied_text(&self) -> Option<&str> {
+        self.headless.last_copied_text()
+    }
+
     /// Capture the full window screenshot as RGBA8.
     pub fn screenshot(&self) -> Screenshot {
         let rgba = self.headless.screenshot_rgba();

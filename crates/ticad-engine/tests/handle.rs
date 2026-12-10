@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 use ticad_engine::command::{Dispatch, Params};
-use ticad_engine::handle::EngineHandle;
+use ticad_engine::handle::{BatchCommand, EngineHandle};
 use ticad_engine::{Engine, Reply};
 
 const PCB: &str = r#"(kicad_pcb (version 20240108) (generator "test")
@@ -48,6 +48,15 @@ impl Dispatch for TestCommands {
                 s.replace_board(board);
                 Reply::text(format!("{n} rev {}", s.rev()))
             }
+            "set_version" => {
+                let v = params.int("v").unwrap_or(0) as u32;
+                let mut board = engine.board().expect("board open").clone();
+                board.version = v;
+                let s = engine.s_mut().expect("session open");
+                s.replace_board_undoable("set version", board);
+                Reply::text(format!("version {v}"))
+            }
+            "fail" => Reply::error(params.str("msg").unwrap_or("bad value")),
             "open" => match engine.open(Path::new(params.str("path").unwrap_or(""))) {
                 Ok(s) => Reply::text(s),
                 Err(e) => Reply::error(e.to_string()),
@@ -236,4 +245,84 @@ fn handle_changes_follow_board_open() {
     assert!(!h.invoke_wait("open", Params::new().text("path", &b.display().to_string())).is_error);
     assert!(!h.invoke_wait("commit", commit(3)).is_error);
     assert_eq!(ch.recv_timeout(WAIT).expect("change set of B").rev, 1);
+}
+
+fn batch_cmd(id: &str, params: Params, error_context: Option<&str>) -> BatchCommand {
+    BatchCommand {
+        id: id.to_string(),
+        params,
+        error_context: error_context.map(str::to_string),
+    }
+}
+
+#[test]
+fn handle_invoke_batch_commits_one_history_entry() {
+    let (e, _dir) = engine_on_new_board("batch-ok");
+    let h = EngineHandle::spawn(e);
+    let r = h
+        .invoke_batch(
+            "Batch update",
+            vec![
+                batch_cmd("set_version", Params::new().with("v", ticad_engine::command::Value::Int(42)), None),
+                batch_cmd("set_version", Params::new().with("v", ticad_engine::command::Value::Int(99)), None),
+            ],
+        )
+        .recv_timeout(WAIT)
+        .expect("batch reply");
+    assert!(!r.is_error, "{}", r.text);
+    assert_eq!(h.latest().unwrap().board.version, 99);
+    let hist = h.query(|e| e.s().unwrap().history()).unwrap();
+    assert_eq!(hist, vec!["Batch update".to_string()]);
+}
+
+#[test]
+fn handle_invoke_batch_rolls_back_on_error_with_context() {
+    let (e, _dir) = engine_on_new_board("batch-err");
+    let h = EngineHandle::spawn(e);
+    let initial_version = h.latest().unwrap().board.version;
+    let r = h
+        .invoke_batch(
+            "Failing batch",
+            vec![
+                batch_cmd("set_version", Params::new().with("v", ticad_engine::command::Value::Int(777)), None),
+                batch_cmd(
+                    "fail",
+                    Params::new().text("msg", "must be positive"),
+                    Some("row 2 (Width)"),
+                ),
+            ],
+        )
+        .recv_timeout(WAIT)
+        .expect("batch reply");
+    assert!(r.is_error);
+    assert!(r.text.contains("row 2 (Width)"), "{}", r.text);
+    assert!(r.text.contains("must be positive"), "{}", r.text);
+    assert_eq!(h.latest().unwrap().board.version, initial_version);
+    let hist = h.query(|e| e.s().unwrap().history()).unwrap();
+    assert!(hist.is_empty(), "expected no history entry, got {hist:?}");
+}
+
+#[test]
+fn handle_invoke_batch_rolls_back_on_panic() {
+    let (e, _dir) = engine_on_new_board("batch-panic");
+    let h = EngineHandle::spawn(e);
+    let initial_version = h.latest().unwrap().board.version;
+    let r = h
+        .invoke_batch(
+            "Panicking batch",
+            vec![
+                batch_cmd("set_version", Params::new().with("v", ticad_engine::command::Value::Int(888)), None),
+                batch_cmd("panic", Params::new(), None),
+            ],
+        )
+        .recv_timeout(WAIT)
+        .expect("batch reply");
+    assert!(r.is_error);
+    assert!(r.text.contains("boom"), "{}", r.text);
+    assert_eq!(h.latest().unwrap().board.version, initial_version);
+    let hist = h.query(|e| e.s().unwrap().history()).unwrap();
+    assert!(hist.is_empty(), "expected no history entry, got {hist:?}");
+    // Commit thread remains alive after a panic inside a batch.
+    let next = h.invoke_wait("commit", commit(1));
+    assert!(!next.is_error, "{}", next.text);
 }

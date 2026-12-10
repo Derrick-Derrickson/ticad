@@ -532,4 +532,6 @@ object-list-paste-no-target = [Şḗŀḗƈŧ ȧŧ ŀḗȧşŧ ǿƞḗ ƈḗŀŀ
 object-list-paste-readonly = [Ƈȧƞƞǿŧ ƥȧşŧḗ īƞŧǿ řḗȧƌ-ǿƞŀẏ ƈḗŀŀ ({ $cell }). ······················]
 object-list-paste-invalid = [Īƞṽȧŀīƌ ṽȧŀŭḗ '{ $value }' ƒǿř ƈḗŀŀ ({ $cell }). ······················]
 object-list-paste-out-of-range = [Ƥȧşŧḗ ŧȧřɠḗŧ ǿŭŧ ǿƒ ƀǿŭƞƌş ȧŧ ƈḗŀŀ ({ $cell }). ·······················]
+object-list-cell-name = [řǿẇ { $row } ({ $label }), { $column } ·········]
+object-list-cell-column-fallback = [řǿẇ { $row } ({ $label }), ƈǿŀŭḿƞ { $column } ·············]
 object-list-paste-commit-title = [Ƥȧşŧḗ ƈḗŀŀş ······]

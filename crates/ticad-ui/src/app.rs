@@ -2186,27 +2186,30 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                             && ui.input(|i| {
                                 i.pointer.button_released(egui::PointerButton::Secondary)
                             }));
-                    let text_focused = text_input_focused(ui.ctx());
-                    let focused_rect = if !text_focused {
-                        ui.ctx()
-                            .memory(|m| m.focused())
-                            .and_then(|fid| ui.ctx().read_response(fid))
-                            .map(|r| r.rect)
-                            .filter(|r| panel_rect.intersects(*r))
-                    } else {
-                        None
-                    };
-                    let panel_focused = resp.response.has_focus() || focused_rect.is_some();
                     if right_click {
                         let pos = ui
                             .input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos()))
                             .unwrap_or_else(|| panel_rect.center());
                         self.menus.open_panel_context_menu(pos, self.state);
-                    } else if panel_focused && consume_context_menu_hotkey(ui.ctx()) {
-                        let pos = focused_rect
-                            .map(|r| r.center())
-                            .unwrap_or_else(|| panel_rect.center());
-                        self.menus.open_panel_context_menu(pos, self.state);
+                    } else if !text_input_focused(ui.ctx())
+                        && ui.input(|i| {
+                            i.key_pressed(egui::Key::Menu)
+                                || (i.modifiers.shift && i.key_pressed(egui::Key::F10))
+                        })
+                    {
+                        let focused_rect = ui
+                            .ctx()
+                            .memory(|m| m.focused())
+                            .and_then(|fid| ui.ctx().read_response(fid))
+                            .map(|r| r.rect)
+                            .filter(|r| panel_rect.intersects(*r));
+                        let panel_focused = resp.response.has_focus() || focused_rect.is_some();
+                        if panel_focused && consume_context_menu_hotkey(ui.ctx()) {
+                            let pos = focused_rect
+                                .map(|r| r.center())
+                                .unwrap_or_else(|| panel_rect.center());
+                            self.menus.open_panel_context_menu(pos, self.state);
+                        }
                     }
                     let entry = (id.clone(), resp.response.id);
                     if self.is_bottom {
@@ -3160,6 +3163,7 @@ pub struct HeadlessShell {
     size: [u32; 2],
     scale_factor: f32,
     pending_events: Vec<egui::Event>,
+    last_copied_text: Option<String>,
 }
 
 impl HeadlessShell {
@@ -3290,6 +3294,7 @@ impl HeadlessShell {
             size,
             scale_factor: 1.0,
             pending_events: Vec::new(),
+            last_copied_text: None,
         })
     }
 
@@ -3517,13 +3522,22 @@ impl HeadlessShell {
             .or_default()
             .native_pixels_per_point = Some(ppp);
         let state_changed = self.shell.state.poll_changes();
-        let (_out, egui_next_repaint) =
+        let (out, egui_next_repaint) =
             self.core
                 .run(&mut self.shell, raw, &self.view, self.size);
+        for cmd in &out.commands {
+            if let egui::OutputCommand::CopyText(text) = cmd {
+                self.last_copied_text = Some(text.clone());
+            }
+        }
         self.shell.state.input.clear();
         self.shell.latency.on_presented();
         self.redraw
             .record_presented(self.core.canvas_dirty, egui_next_repaint, state_changed);
+    }
+
+    pub fn last_copied_text(&self) -> Option<&str> {
+        self.last_copied_text.as_deref()
     }
 
     pub fn screenshot_rgba(&self) -> Vec<u8> {

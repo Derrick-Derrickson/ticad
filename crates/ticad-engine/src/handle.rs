@@ -477,6 +477,7 @@ fn run(mut engine: Engine, rx: Receiver<Msg>, published: Arc<Published>) {
                 reply,
             } => {
                 let mark = engine.s_mut().ok().map(|s| s.begin_scope());
+                let batch_finish = engine.dispatcher().map(|d| d.batch_guard());
                 let mut out = Reply::text(String::new());
                 let mut failed = false;
                 for cmd in commands {
@@ -507,6 +508,9 @@ fn run(mut engine: Engine, rx: Receiver<Msg>, published: Arc<Published>) {
                     } else {
                         s.end_scope(&title);
                     }
+                }
+                if let Some(finish) = batch_finish {
+                    finish(!failed);
                 }
                 pump(&mut engine, &published, &mut subs);
                 let _ = reply.send(out);

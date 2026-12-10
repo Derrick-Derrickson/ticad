@@ -951,7 +951,13 @@ impl ObjectListPanel {
         for (row_idx, col_idx, raw_cell, display_row_num) in assignments {
             let target = &computed.row_targets[row_idx];
             let Some(col_meta) = computed.columns.get(col_idx) else {
-                let cell = format!("row {display_row_num} ({}), column {}", target.label, col_idx + 1);
+                let cell = tr!(
+                    "object-list-cell-column-fallback",
+                    context: "Fallback cell coordinate label when column is out of range",
+                    row = display_row_num,
+                    label = target.label.as_str(),
+                    column = col_idx + 1
+                );
                 self.error_message = Some(tr!(
                     "object-list-paste-out-of-range",
                     context: "Error when paste exceeds table columns",
@@ -959,7 +965,13 @@ impl ObjectListPanel {
                 ));
                 return;
             };
-            let cell_name = format!("row {display_row_num} ({}), {}", target.label, col_meta.title);
+            let cell_name = tr!(
+                "object-list-cell-name",
+                context: "Cell coordinate label in Object List error messages",
+                row = display_row_num,
+                label = target.label.as_str(),
+                column = col_meta.title.as_str()
+            );
 
             let editable = computed.model.rows[row_idx]
                 .editable_cells
@@ -1137,8 +1149,22 @@ impl Panel for ObjectListPanel {
             crate::a11y::label_response(&resp, egui::accesskit::Role::Label, err);
         }
 
-        // Check for paste event before ItemTable consumes/ignores it when not inline-editing.
-        let pasted_event = if self.table_state.editing.is_none() {
+        let table_model = computed.model.clone();
+        let out = ItemTable::show(
+            ui,
+            &tokens,
+            &table_model,
+            &mut self.table_state,
+            &self.table_selection,
+        );
+
+        let (body_has_focus, filter_has_focus) = ui.ctx().memory(|m| {
+            (
+                m.has_focus(self.table_state.body_id()),
+                m.has_focus(self.table_state.id.with("filter")),
+            )
+        });
+        let pasted_event = if self.table_state.editing.is_none() && body_has_focus && !filter_has_focus {
             ui.input(|i| {
                 i.events.iter().find_map(|e| match e {
                     egui::Event::Paste(text) => Some(text.clone()),
@@ -1148,15 +1174,6 @@ impl Panel for ObjectListPanel {
         } else {
             None
         };
-
-        let table_model = computed.model.clone();
-        let out = ItemTable::show(
-            ui,
-            &tokens,
-            &table_model,
-            &mut self.table_state,
-            &self.table_selection,
-        );
 
         if let Some(next_sel) = out.selection_change {
             self.table_selection = next_sel;

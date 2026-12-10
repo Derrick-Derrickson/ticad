@@ -530,4 +530,6 @@ object-list-paste-no-target = Select at least one cell or row before pasting.
 object-list-paste-readonly = Cannot paste into read-only cell ({ $cell }).
 object-list-paste-invalid = Invalid value '{ $value }' for cell ({ $cell }).
 object-list-paste-out-of-range = Paste target out of bounds at cell ({ $cell }).
+object-list-cell-name = row { $row } ({ $label }), { $column }
+object-list-cell-column-fallback = row { $row } ({ $label }), column { $column }
 object-list-paste-commit-title = Paste cells
