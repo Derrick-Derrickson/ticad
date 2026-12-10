@@ -181,6 +181,14 @@ fn binary_bodies_are_written_with_their_outlines() {
         .filter(|b| b.properties.iter().any(|(k, v)| k == "MODEL.EMBED" && v == "TRUE"))
         .count();
     assert_eq!(steps, 2);
+    // As Altium saves them: shape-based, and an embedded model named as in the Models stream.
+    for b in &out.component_bodies {
+        let get = |key: &str| b.properties.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
+        assert_eq!(get("ISSHAPEBASED"), Some("TRUE"));
+        if get("MODEL.EMBED") == Some("TRUE") {
+            assert!(get("MODEL.NAME").is_some_and(|n| !n.is_empty()), "embedded model has a name");
+        }
+    }
 }
 
 /// A body vertex in its footprint's own frame (Altium coordinates in, ticad frame out).
@@ -406,4 +414,35 @@ H0VX0=40mil|H0VY0=40mil|H0VX1=60mil|H0VY1=40mil|H0VX2=50mil|H0VY2=60mil|TEXTURE=
     assert!((mil("H0VY2") - 60.0).abs() < 1e-3);
     // An unused texture centre stays at 0,0.
     assert!(mil("TEXTURECENTERX").abs() < 1e-9);
+}
+
+/// Saving the imported board with its project files and opening it again changes nothing
+/// Altium counts: the reopened "Default" net class (KiCad's home for the board defaults, which
+/// the project file always holds) adds no rules, and an empty footprint text is kept.
+#[test]
+fn a_saved_and_reopened_board_exports_the_same_rules_and_texts() {
+    let (board, _) = import("edp_adapter/edp_adapter.PcbDoc", "reopen.PcbDoc");
+    let (direct, _) = export(&board);
+    let dir = std::env::temp_dir().join(format!("ticad_altium_eco_{}_reopen", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("reopen.kicad_pcb");
+    ticad_core::session::Session::from_board(board).save(Some(&path)).expect("save");
+    let reopened = ticad_core::session::Session::open(&path).expect("open saved board").board;
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(reopened.rules.netclasses().iter().any(|c| c.name == "Default" && c.clearance.is_some()));
+    let (out, _) = export(&reopened);
+
+    let rule_names = |d: &AltiumBoardDoc| {
+        let mut v: Vec<String> = d.rules.iter().filter_map(|r| r.get("NAME").map(str::to_owned)).collect();
+        v.sort();
+        v
+    };
+    assert_eq!(rule_names(&out), rule_names(&direct));
+    let texts = |d: &AltiumBoardDoc| {
+        let mut v: Vec<String> = d.texts.iter().map(|t| t.text.clone()).collect();
+        v.sort();
+        v
+    };
+    assert_eq!(texts(&out), texts(&direct));
+    assert!(direct.texts.iter().any(|t| t.text.is_empty()), "the source's empty text is exported");
 }

@@ -879,6 +879,34 @@ pub fn decode_pcbdoc_binary(data: &[u8]) -> Result<AltiumBoardDoc, AltiumError> 
         &mut doc.unknown_records,
         decode_component_body,
     )?;
+    // The body records name their 3D model only by MODELID; the name is in Models/Data (embedded
+    // models) and ModelsNoEmbed/Data. Altium's ASCII save writes it as MODEL.NAME.
+    let mut model_names: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    for storage in ["Models", "ModelsNoEmbed"] {
+        // A damaged model table only costs the names.
+        for m in decode_property_records(&cfb, storage, PropertyRecordKind::Unknown(storage.to_owned()), false)
+            .unwrap_or_default()
+        {
+            if let (Some(id), Some(name)) = (m.get("ID"), m.get("NAME")) {
+                model_names.insert(id.trim().to_ascii_uppercase(), name.trim_end_matches('\0').to_owned());
+            }
+        }
+    }
+    for body in &mut doc.component_bodies {
+        if get_prop(&body.properties, "MODEL.NAME").is_some() {
+            continue;
+        }
+        let name = get_prop(&body.properties, "MODELID")
+            .and_then(|id| model_names.get(&id.trim().to_ascii_uppercase()))
+            .cloned()
+            .unwrap_or_default();
+        let at = body
+            .properties
+            .iter()
+            .position(|(k, _)| k.eq_ignore_ascii_case("MODEL.EMBED"))
+            .map_or(body.properties.len(), |i| i + 1);
+        body.properties.insert(at, ("MODEL.NAME".to_owned(), name));
+    }
 
     // Pads6 (multi-subrecord format)
     if cfb.stream_exists("Pads6/Data") {

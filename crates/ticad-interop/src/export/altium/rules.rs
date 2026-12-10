@@ -810,7 +810,22 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
     // 2. NetClass-level constraints.
     for nc in board.rules.netclasses() {
         let scope = format!("InNetClass({})", quote_query(&nc.name));
-        if let Some(clr) = nc.clearance {
+        // KiCad's built-in "Default" class holds the board defaults (a saved board reads them
+        // back from it), which go out as the board-level rules below; only values that differ
+        // from them need a class rule.
+        let br = &board.rules;
+        let default = nc.name == "Default";
+        let clearance = nc.clearance.filter(|&v| !(default && v == br.clearance));
+        let track_width = nc.track_width.filter(|&v| !(default && v == br.track_width));
+        let (via_diameter, via_drill) = if default
+            && nc.via_diameter.is_none_or(|v| v == br.via_size)
+            && nc.via_drill.is_none_or(|v| v == br.via_drill)
+        {
+            (None, None)
+        } else {
+            (nc.via_diameter, nc.via_drill)
+        };
+        if let Some(clr) = clearance {
             let mut rec = alloc.start_rule(
                 "Clearance",
                 &format!("Clearance_{}", nc.name),
@@ -822,7 +837,7 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
             rec.finish(out);
             report.exported_objects += 1;
         }
-        if let Some(w) = nc.track_width {
+        if let Some(w) = track_width {
             let mut rec = alloc.start_rule(
                 "Width",
                 &format!("Width_{}", nc.name),
@@ -836,9 +851,9 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
             rec.finish(out);
             report.exported_objects += 1;
         }
-        if nc.via_diameter.is_some() || nc.via_drill.is_some() {
-            let dia = nc.via_diameter.unwrap_or(board.rules.via_size);
-            let drill = nc.via_drill.unwrap_or(board.rules.via_drill);
+        if via_diameter.is_some() || via_drill.is_some() {
+            let dia = via_diameter.unwrap_or(br.via_size);
+            let drill = via_drill.unwrap_or(br.via_drill);
             let mut rec = alloc.start_rule(
                 "RoutingVias",
                 &format!("RoutingVias_{}", nc.name),

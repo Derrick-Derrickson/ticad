@@ -160,28 +160,55 @@ pub fn body_record(body: &AltiumComponentBody) -> String {
             props.iter().filter(|(k, _)| !skip(k)).map(|(k, v)| (k.as_str(), v.as_str())),
         );
     }
-    // Binary: V7_LAYER is the layer; the outline is a vertex list without arcs.
+    // Binary: V7_LAYER is the layer; the outline is a vertex list without arcs. Write the record
+    // as Altium's own ASCII save does: the primitive keys, the shape (ISSHAPEBASED=TRUE with its
+    // contour), then the body keys. CAVITYHEIGHT and MODEL.SNAPCOUNT are binary-only keys.
+    let get = |k: &str| get_prop(props, k).map(|v| v.trim_end_matches('\0').to_owned());
     let mut kv: Vec<(String, String)> = Vec::new();
-    kv.push(("LAYER".to_owned(), body.common.layer.clone()));
+    let mut put = |k: &str, v: String| kv.push((k.to_owned(), v));
+    put("LAYER", body.common.layer.clone());
+    put("SELECTION", "FALSE".to_owned());
+    put("LOCKED", "FALSE".to_owned());
+    put("POLYGONOUTLINE", "FALSE".to_owned());
+    put("USERROUTED", "TRUE".to_owned());
+    put("UNIONINDEX", get("UNIONINDEX").unwrap_or_else(|| "0".to_owned()));
+    put("NAME", get("NAME").unwrap_or_else(|| " ".to_owned()));
+    put("KIND", get("KIND").unwrap_or_else(|| "0".to_owned()));
+    put("SUBPOLYINDEX", get("SUBPOLYINDEX").unwrap_or_else(|| "-1".to_owned()));
+    put("ARCRESOLUTION", get("ARCRESOLUTION").unwrap_or_else(|| "0.5mil".to_owned()));
+    put("ISSHAPEBASED", "TRUE".to_owned());
+    let zero_angle = crate::export::altium::records::format_altium_angle(0.0);
+    put("MAINCONTOURVERTEXCOUNT", body.outline.len().to_string());
+    for (i, v) in body.outline.iter().enumerate() {
+        put(&format!("KIND{i}"), "0".to_owned());
+        put(&format!("VX{i}"), nm_to_mil(v.x_nm));
+        put(&format!("VY{i}"), nm_to_mil(v.y_nm));
+        put(&format!("CX{i}"), "0mil".to_owned());
+        put(&format!("CY{i}"), "0mil".to_owned());
+        put(&format!("SA{i}"), zero_angle.clone());
+        put(&format!("EA{i}"), zero_angle.clone());
+        put(&format!("R{i}"), "0mil".to_owned());
+    }
+    put("HOLECOUNT", "0".to_owned());
+    const DONE: [&str; 13] = [
+        "LAYER", "V7_LAYER", "SELECTION", "LOCKED", "POLYGONOUTLINE", "USERROUTED", "UNIONINDEX",
+        "NAME", "KIND", "SUBPOLYINDEX", "ISSHAPEBASED", "CAVITYHEIGHT", "MODEL.SNAPCOUNT",
+    ];
+    let embedded = get("MODEL.EMBED").is_some_and(|v| v.eq_ignore_ascii_case("TRUE"));
+    // The binary has ARCRESOLUTION twice (primitive and body); the first is written above.
+    let mut arc_resolution_seen = false;
     for (k, v) in props {
-        if skip(k) || k.eq_ignore_ascii_case("V7_LAYER") {
+        if skip(k) || DONE.iter().any(|d| k.eq_ignore_ascii_case(d)) {
             continue;
         }
-        kv.push((k.clone(), v.trim_end_matches('\0').to_owned()));
+        if k.eq_ignore_ascii_case("ARCRESOLUTION") && !std::mem::replace(&mut arc_resolution_seen, true) {
+            continue;
+        }
+        put(k, v.trim_end_matches('\0').to_owned());
+        if k.eq_ignore_ascii_case("MODEL.MODELTYPE") && embedded && get("MODEL.MODELSOURCE").is_none() {
+            put("MODEL.MODELSOURCE", "Undefined".to_owned());
+        }
     }
-    let zero_angle = crate::export::altium::records::format_altium_angle(0.0);
-    kv.push(("MAINCONTOURVERTEXCOUNT".to_owned(), body.outline.len().to_string()));
-    for (i, v) in body.outline.iter().enumerate() {
-        kv.push((format!("KIND{i}"), "0".to_owned()));
-        kv.push((format!("VX{i}"), nm_to_mil(v.x_nm)));
-        kv.push((format!("VY{i}"), nm_to_mil(v.y_nm)));
-        kv.push((format!("CX{i}"), "0mil".to_owned()));
-        kv.push((format!("CY{i}"), "0mil".to_owned()));
-        kv.push((format!("SA{i}"), zero_angle.clone()));
-        kv.push((format!("EA{i}"), zero_angle.clone()));
-        kv.push((format!("R{i}"), "0mil".to_owned()));
-    }
-    kv.push(("HOLECOUNT".to_owned(), "0".to_owned()));
     encode_props(kv.iter().map(|(k, v)| (k.as_str(), v.as_str())))
 }
 
