@@ -203,8 +203,9 @@ fn req_ui_148_mixed_values_and_edit_applies_to_all_types() {
     kit.feed_event(egui::Event::PointerMoved(egui::Pos2::ZERO));
     kit.settle();
 
-    // Find a track and a via on different nets (or lock one) so a shared property is mixed.
-    let (track_uuid, via_uuid, orig_track_locked, orig_via_locked) = {
+    // Find a track, a via on a different net, and a third net distinct from both
+    // so a single edit changes both objects and one undo reverts both together.
+    let (track_uuid, via_uuid, orig_track_net, orig_via_net, target_net_id, target_net_name) = {
         let snap = kit.shell().state.snapshot.as_ref().expect("snapshot");
         let t = snap.board.tracks.iter().next().expect("track");
         let v = snap
@@ -212,39 +213,36 @@ fn req_ui_148_mixed_values_and_edit_applies_to_all_types() {
             .vias
             .iter()
             .find(|v| v.net != t.net)
-            .or_else(|| snap.board.vias.iter().next())
-            .expect("via");
-        (t.uuid.clone(), v.uuid.clone(), t.locked, v.locked)
+            .expect("via on a different net from track");
+        let (idx, name) = snap
+            .board
+            .nets
+            .iter()
+            .enumerate()
+            .find(|(i, n)| {
+                !n.is_empty() && *i as u32 != t.net.0 && *i as u32 != v.net.0
+            })
+            .expect("third non-empty net distinct from both track and via");
+        (
+            t.uuid.clone(),
+            v.uuid.clone(),
+            t.net,
+            v.net,
+            ticad_model::board::NetId(idx as u32),
+            name.clone(),
+        )
     };
 
-    // Lock the track only so `Locked` is guaranteed mixed across the two types, and `Net` is mixed if nets differ.
-    kit.shell_mut().state.send_command(
-        "object.set",
-        ticad_engine::command::Params::new()
-            .text("target", &track_uuid)
-            .text("props", "Locked=true"),
-    );
-    for _ in 0..30 {
-        kit.step_frame();
-        kit.settle();
-        let locked = kit
-            .shell()
-            .state
-            .snapshot
-            .as_ref()
-            .and_then(|s| s.board.tracks.iter().find(|t| t.uuid == track_uuid))
-            .map(|t| t.locked);
-        if locked == Some(true) {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-
     // Part A: Track + Via selected (multi-type selection).
+    // Deviation from plan note: Track exposes `Layer` (single LayerId) while Via exposes
+    // `Layers` ((LayerId, LayerId) pair), so the strict property intersection across
+    // Track + Via does not include `Layer`. We verify `(mixed)` on the shared `Net`
+    // property for Track + Via here, and also verify `(mixed)` on `Layer` across two
+    // tracks in Part B below.
     set_selection(&kit, vec![track_uuid.clone(), via_uuid.clone()]);
-    wait_for_panel_compute(&mut kit, "Locked:");
+    wait_for_panel_compute(&mut kit, "Net:");
 
-    // Shared property `Locked` differs -> must show `(mixed)` or mixed state; non-shared `Drill` must not appear.
+    // Non-shared `Drill` must not appear; shared `Net` differs and must show `(mixed)`.
     let nodes = kit.widget_tree();
     assert!(
         !nodes
@@ -253,9 +251,24 @@ fn req_ui_148_mixed_values_and_edit_applies_to_all_types() {
         "non-shared Via property Drill: must not appear when Track + Via are selected"
     );
 
-    // Toggle `Locked` checkbox so edit.set applies to BOTH Track and Via in one undo step.
-    let locked_cb = find_control_for_label(&kit, "Locked:", egui::accesskit::Role::CheckBox);
-    kit.click_pos(locked_cb.bounds.unwrap().center());
+    let net_combo = find_control_for_label(&kit, "Net:", egui::accesskit::Role::ComboBox);
+    assert!(
+        net_combo
+            .name
+            .as_deref()
+            .is_some_and(|s| s.contains("(mixed)")),
+        "differing Net across Track + Via must show (mixed), got: {:?}",
+        net_combo.name
+    );
+
+    // Change `Net` to `target_net_name` so edit.set updates BOTH Track and Via in one undo step.
+    let nbounds = net_combo.bounds.unwrap();
+    kit.click_pos(egui::pos2(nbounds.min.x + 12.0, nbounds.center().y));
+    kit.settle();
+    let net_opt = kit
+        .find_by_name(&target_net_name)
+        .unwrap_or_else(|| panic!("net option '{target_net_name}' in Net ComboBox popup"));
+    kit.click_pos(net_opt.bounds.expect("net option bounds").center());
     kit.settle();
 
     let mut both_updated = false;
@@ -263,19 +276,19 @@ fn req_ui_148_mixed_values_and_edit_applies_to_all_types() {
         kit.step_frame();
         kit.settle();
         let snap = kit.shell().state.snapshot.as_ref().expect("snapshot");
-        let t_locked = snap
+        let t_net = snap
             .board
             .tracks
             .iter()
             .find(|t| t.uuid == track_uuid)
-            .map(|t| t.locked);
-        let v_locked = snap
+            .map(|t| t.net);
+        let v_net = snap
             .board
             .vias
             .iter()
             .find(|v| v.uuid == via_uuid)
-            .map(|v| v.locked);
-        if t_locked == Some(true) && v_locked == Some(true) {
+            .map(|v| v.net);
+        if t_net == Some(target_net_id) && v_net == Some(target_net_id) {
             both_updated = true;
             break;
         }
@@ -283,44 +296,40 @@ fn req_ui_148_mixed_values_and_edit_applies_to_all_types() {
     }
     assert!(
         both_updated,
-        "editing shared Locked property must update both Track and Via via edit.set"
+        "editing shared Net property must update both Track and Via via edit.set"
     );
 
     // Undo once: both Track and Via must revert together in one undo step (UIG-097).
     kit.shell_mut()
         .state
         .send_command("edit.undo", ticad_engine::command::Params::new());
+    let mut both_reverted = false;
     for _ in 0..30 {
         kit.step_frame();
         kit.settle();
         let snap = kit.shell().state.snapshot.as_ref().expect("snapshot");
-        let t_locked = snap
+        let t_net = snap
             .board
             .tracks
             .iter()
             .find(|t| t.uuid == track_uuid)
-            .map(|t| t.locked);
-        let v_locked = snap
+            .map(|t| t.net);
+        let v_net = snap
             .board
             .vias
             .iter()
             .find(|v| v.uuid == via_uuid)
-            .map(|v| v.locked);
-        if t_locked == Some(true) && v_locked == Some(orig_via_locked) {
+            .map(|v| v.net);
+        if t_net == Some(orig_track_net) && v_net == Some(orig_via_net) {
+            both_reverted = true;
             break;
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    // Restore original track lock state.
-    if !orig_track_locked {
-        kit.shell_mut().state.send_command(
-            "object.set",
-            ticad_engine::command::Params::new()
-                .text("target", &track_uuid)
-                .text("props", "Locked=false"),
-        );
-        kit.settle();
-    }
+    assert!(
+        both_reverted,
+        "one edit.undo step must revert both Track and Via to their original nets"
+    );
 
     // Part B: Two tracks on different layers -> Layer shown as `(mixed)`, Width edit reaches both.
     let (t1_uuid, t2_uuid) = {

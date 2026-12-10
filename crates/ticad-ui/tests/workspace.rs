@@ -79,9 +79,9 @@ fn req_ui_189_dock_float_tab_hide_every_panel() {
     headless.render_initial();
 
     let ids: Vec<String> = headless.shell.registered_panel_ids().to_vec();
-    // 6 sample panels (including "layers", which replaces the built-in one) + built-in
-    // "versions", "overview", and "select_filter" panels registered in Shell::new.
-    assert_eq!(ids.len(), 9);
+    // 6 sample panels (including "layers" and "properties", which replace the built-in ones)
+    // + built-in "versions", "overview", "select_filter", and "query_builder" panels registered in Shell::new.
+    assert_eq!(ids.len(), 10);
 
     let edges = [
         DockEdge::Leading,

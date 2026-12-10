@@ -314,12 +314,12 @@ fn deg_to_udeg(deg: f64) -> Udeg {
     (deg * UDEG_PER_DEG as f64).round() as Udeg
 }
 
-fn unit_choice_str(unit: LengthUnit) -> &'static str {
+fn unit_choice_str(unit: LengthUnit) -> Option<&'static str> {
     match unit {
-        LengthUnit::Mm => "mm",
-        LengthUnit::Mil => "mil",
-        LengthUnit::In => "in",
-        LengthUnit::Um => "mm",
+        LengthUnit::Mm => Some("mm"),
+        LengthUnit::Mil => Some("mil"),
+        LengthUnit::In => Some("in"),
+        LengthUnit::Um => None,
     }
 }
 
@@ -328,14 +328,23 @@ pub fn build_board_sections(snapshot: &Snapshot, unit: LengthUnit) -> Vec<FormSe
     let board = &snapshot.board;
     let none_label = tr!("properties-board-none", context: "Fallback when no grid or board outline is present");
 
-    let units_field = FormField::new(
-        "board.units",
-        tr!("properties-board-units", context: "Board settings label: display units"),
-        FieldKind::Choice {
-            options: vec!["mm".into(), "mil".into(), "in".into()],
-        },
-        FieldValue::Text(unit_choice_str(unit).to_owned()),
-    );
+    let units_field = match unit_choice_str(unit) {
+        Some(choice) => FormField::new(
+            "board.units",
+            tr!("properties-board-units", context: "Board settings label: display units"),
+            FieldKind::Choice {
+                options: vec!["mm".into(), "mil".into(), "in".into()],
+            },
+            FieldValue::Text(choice.to_owned()),
+        ),
+        None => FormField::new(
+            "board.units",
+            tr!("properties-board-units", context: "Board settings label: display units"),
+            FieldKind::Text,
+            FieldValue::Text("µm".to_owned()),
+        )
+        .read_only(true),
+    };
 
     let grid_names: Vec<String> = board.grids.grids.iter().map(|g| g.name.clone()).collect();
     let active_grid = board.grids.active_grid();
@@ -627,6 +636,13 @@ impl Panel for PropertiesPanel {
         };
 
         if self.cached_key.as_ref() != Some(&key) {
+            if self
+                .cached_key
+                .as_ref()
+                .is_some_and(|prev| prev.uuids != key.uuids || prev.unit != key.unit)
+            {
+                self.cached_selection = None;
+            }
             let worker = self.worker.get_or_insert_with(PropertyWorker::new);
             let req_gen = worker.submit(snapshot, uuids, unit, ui.ctx().clone());
             self.cached_key = Some(key);
@@ -816,5 +832,18 @@ mod tests {
         assert!(names.contains(&"board.size"));
         assert!(names.contains(&"stat.tracks"));
         assert!(names.contains(&"stat.vias"));
+    }
+
+    #[test]
+    fn board_units_um_shows_real_unit_read_only() {
+        let snap = sample_snapshot();
+        let sections = build_board_sections(&snap, LengthUnit::Um);
+        let units = sections[0]
+            .fields
+            .iter()
+            .find(|f| f.name == "board.units")
+            .unwrap();
+        assert!(units.read_only);
+        assert_eq!(units.value, FieldValue::Text("µm".to_owned()));
     }
 }
