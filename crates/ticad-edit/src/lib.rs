@@ -49,6 +49,7 @@ pub mod select_slots;
 pub mod select_structure;
 pub mod selection;
 pub mod snap;
+pub mod snap_objects;
 pub mod state;
 pub mod theme;
 pub mod tl;
@@ -84,6 +85,7 @@ pub use select_filter::{SelectFilterHandle, PREF_LOCKED_SELECTABLE};
 pub use select_slots::{SelectionSlots, SelectionSlotsHandle};
 pub use selection::{Selection, SelectionChanged, SelectionFilter, SelectionHandle, SelectionListener};
 pub use snap::{SnapContext, SnapGuide, SnapKind, SnapResult, SnapSource, Snapper};
+pub use snap_objects::{HotspotKind, ObjectHotspotSource, ObjectSnapOptions, ObjectSnapScope};
 pub use state::{EditorState, RuleMode, ViewState};
 pub use theme::{ThemeHandle, ThemePreference};
 pub use tool::{

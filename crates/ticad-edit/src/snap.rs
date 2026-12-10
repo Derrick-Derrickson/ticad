@@ -10,6 +10,7 @@ use crate::prefs::{PrefType, PrefValue, PrefsHandle, Schema as PrefSchema, Setti
 use crate::tool::Modifiers;
 use ticad_core::Snapshot;
 use ticad_model::units::Point;
+use ticad_model::LayerId;
 
 /// Preference key for the modifier combination that temporarily suspends grid snapping (`REQ_UI_062`).
 pub const PREF_GRID_SUSPEND_MODIFIER: &str = "editor.snap_suspend_grid_modifier";
@@ -165,6 +166,8 @@ pub struct SnapContext {
     pub anchor: Option<Point>,
     /// Optional previous/reference point for segment-relative snap sources.
     pub reference_point: Option<Point>,
+    /// Optional active board layer for layer-scoped snap sources (`REQ_UI_057`).
+    pub active_layer: Option<LayerId>,
 }
 
 impl SnapContext {
@@ -175,6 +178,7 @@ impl SnapContext {
             modifiers,
             anchor: None,
             reference_point: None,
+            active_layer: None,
         }
     }
 
@@ -185,6 +189,7 @@ impl SnapContext {
             modifiers: Modifiers::NONE,
             anchor: None,
             reference_point: None,
+            active_layer: None,
         }
     }
 
@@ -199,6 +204,7 @@ impl SnapContext {
             modifiers,
             anchor: Some(anchor),
             reference_point: None,
+            active_layer: None,
         }
     }
 
@@ -219,6 +225,11 @@ impl SnapContext {
 
     pub const fn with_reference_point(mut self, reference_point: Point) -> Self {
         self.reference_point = Some(reference_point);
+        self
+    }
+
+    pub const fn with_active_layer(mut self, layer: LayerId) -> Self {
+        self.active_layer = Some(layer);
         self
     }
 
