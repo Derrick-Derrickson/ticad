@@ -5,14 +5,15 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::{
-    ALTIUM_BOARD_RULE_PREFIX, ALTIUM_FILL_ZONE_MARK, ALTIUM_LAYER_PREFIX, ALTIUM_PLANE_FILL_MARK, ALTIUM_PLANE_NET_PREFIX,
-    ALTIUM_PLANE_OUTLINE_MARK, ALTIUM_PLANE_PRIM_PREFIX, ALTIUM_PLANE_VOID_MARK, ALTIUM_PULLBACK_PREFIX, ALTIUM_REGION_GRAPHIC_PREFIX, ALTIUM_REGION_ZONE_PREFIX,
+    ALTIUM_BOARD_RULE_PREFIX, ALTIUM_CLEARANCE_KEYS_PREFIX, ALTIUM_FILL_ZONE_MARK, ALTIUM_LAYER_PREFIX, ALTIUM_PLANE_FILL_MARK,
+    ALTIUM_PLANE_NET_PREFIX, ALTIUM_PLANE_OUTLINE_MARK, ALTIUM_PLANE_PRIM_PREFIX, ALTIUM_PLANE_VOID_MARK, ALTIUM_PULLBACK_PREFIX,
+    ALTIUM_REGION_GRAPHIC_PREFIX, ALTIUM_REGION_ZONE_PREFIX, ALTIUM_VIA_MASK,
 };
 
 use ticad_model::annot::{DimKind, Dimension, HAlign, TextItem, TextStyle, VAlign};
 use ticad_model::footprint::{Field, Footprint, Height, Heights};
 use ticad_model::pad::{MaskPaste, Pad};
-use ticad_model::padstack::{LayerShape, Padstack, PadstackMode};
+use ticad_model::padstack::{LayerShape, Padstack, PadstackMode, Protection, SideProtection};
 use ticad_model::stack::{LayerStack, Slab, StackKind, StackLayer};
 use ticad_model::{
     Board, Drill, Graphic, GraphicGeom, Keepout, LayerDef, LayerId, LayerSet, NetClass, NetId, Nm,
@@ -24,7 +25,7 @@ use ticad_rules::scope::Expr;
 use super::records::{
     get_prop, layer_id_to_name, parse_ascii_coord_to_nm, AltiumArc, AltiumBoardDoc, AltiumFill,
     AltiumPad, AltiumPropertyRecord, AltiumRegion, AltiumText, AltiumTrack, AltiumVia,
-    PropertyList,
+    PropertyList, RegionArc, RegionVertex,
 };
 use super::keepout::{
     keepout_from_restrictions, KeepoutPrim, ALTIUM_KEEPOUT_PRIM_PREFIX, KEEPOUT_FLAG, RESTRICT_ALL, R_COPPER,
@@ -207,6 +208,9 @@ pub fn build_board(
     let mut comp_classes: HashMap<String, Vec<String>> = HashMap::new();
     import_classes(doc, &mut board, &mut comp_classes, &mut report, source);
 
+    // 5a. Differential pairs -> explicit pairs.
+    import_diff_pairs(doc, &mut board, &mut report, source);
+
     // 5b. Rules -> Board::rules + Board::custom_rules + ImportReport + verbatim untranslated rules.
     // Run before pads/fills/polygons/regions so board.rules defaults (e.g. clearance) are populated.
     import_rules(doc, &mut board, &mut report, source);
@@ -309,10 +313,30 @@ pub fn build_board(
     }
 
     // 8. Vias -> board.vias.
+    let mut via_masks: BTreeMap<String, usize> = BTreeMap::new();
     for via in &doc.vias {
         let net = resolve_net_idx(via.common.net_index);
-        board.vias.push(build_via(via, net, &layer_map, &mut uuids));
+        let v = build_via(via, net, &layer_map, &mut uuids);
+        let p = v.padstack.protection;
+        if [p.top, p.bottom].iter().flatten().any(|s| s.open) {
+            *via_masks.entry(via_mask_setting(via)).or_default() += 1;
+        }
+        board.vias.push(v);
         report.imported_objects += 1;
+    }
+    if let Some((setting, n)) = via_masks.iter().max_by_key(|(s, n)| (**n, std::cmp::Reverse(*s))) {
+        let others: usize = via_masks.values().sum::<usize>() - n;
+        if others > 0 {
+            report.approx_object(
+                "vias:solder_mask".to_owned(),
+                loc(source, "Vias6"),
+                format!(
+                    "{others} open via(s) have another solder mask expansion than the board's most common \
+                     ({setting}); ticad keeps one for all vias"
+                ),
+            );
+        }
+        board.vars.user.insert(ALTIUM_VIA_MASK.to_owned(), setting.clone());
     }
 
     // 9. Tracks -> board.tracks (free copper) or Graphic (non-copper / footprint).
@@ -362,8 +386,9 @@ pub fn build_board(
 
     // 12. Polygons -> Zone. Split planes on internal planes are zones too.
     let plane_settings = PlaneSettings::from_rules(&doc.rules);
+    let mut polygon_zones: Vec<Option<usize>> = Vec::with_capacity(doc.polygons.len());
     for (idx, poly) in doc.polygons.iter().enumerate() {
-        import_polygon(
+        let zone = import_polygon(
             poly,
             idx,
             &plane_settings,
@@ -375,7 +400,11 @@ pub fn build_board(
             &mut uuids,
             source,
         );
+        polygon_zones.push(zone);
     }
+    // 12b. Altium's own pour of each Polygon (its pour fragments) becomes the zone's fill, so
+    // the board shows and checks the copper Altium poured, and exports it unchanged.
+    import_pour_fills(doc, &polygon_zones, &layer_map, &mut board);
 
     order_split_planes(&mut board);
     let first_split = board
@@ -521,6 +550,37 @@ fn canonical_altium_layer_function(name: &str, inner: &BTreeMap<String, u8>) -> 
             None
         }
     }
+}
+
+/// The names a board gives its mechanical layers, by layer number, leaving out Altium's
+/// default "Mechanical N". Legacy `LAYER{56+N}NAME` keys cover layers 1 to 16; the V7
+/// (`LAYERV7_k`) and V9 (`V9_CACHE_LAYERk_`) layer lists, read in that order, cover all of them.
+fn mechanical_layer_names(props: &PropertyList) -> BTreeMap<u32, String> {
+    const V7_MECHANICAL_BASE: u32 = 0x0102_0000;
+    let mut names = BTreeMap::new();
+    let get = |k: &str| props.iter().find(|(key, _)| key == k).map(|(_, v)| v.trim());
+    for n in 1..=16u32 {
+        if let Some(v) = get(&format!("LAYER{}NAME", 56 + n)) {
+            names.insert(n, v.to_owned());
+        }
+    }
+    for (prefix, sep) in [("LAYERV7_", ""), ("V9_CACHE_LAYER", "_")] {
+        for (key, value) in props.iter() {
+            let Some(idx) = key.strip_prefix(prefix).and_then(|r| r.strip_suffix(&format!("{sep}LAYERID"))) else {
+                continue;
+            };
+            let Some(n) = value.trim().parse::<u32>().ok().and_then(|id| id.checked_sub(V7_MECHANICAL_BASE)) else {
+                continue;
+            };
+            if (1..=1024).contains(&n)
+                && let Some(name) = get(&format!("{prefix}{idx}{sep}NAME"))
+            {
+                names.insert(n, name.to_owned());
+            }
+        }
+    }
+    names.retain(|n, name| !name.is_empty() && !name.eq_ignore_ascii_case(&format!("Mechanical {n}")));
+    names
 }
 
 fn build_layers_and_stack(
@@ -700,6 +760,27 @@ fn build_layers_and_stack(
             );
         }
     }
+    // Altium's names for mechanical layers ("Top Assembly", "Board Shape", ...) become the
+    // user names of the layers they map to; the first source layer wins if several share one.
+    // Layer names must be unique, so a repeated name gets the layer number added.
+    let mech_names = doc.board.first().map(|b| mechanical_layer_names(&b.properties)).unwrap_or_default();
+    let mut user_names: BTreeMap<LayerId, String> = BTreeMap::new();
+    let mut mech_numbers: Vec<u32> = seen_names
+        .iter()
+        .filter_map(|name| name.strip_prefix("MECHANICAL")?.parse::<u32>().ok())
+        .collect();
+    mech_numbers.sort_unstable();
+    for n in mech_numbers {
+        let (Some(id), Some(user)) = (resolved.resolve(&format!("MECHANICAL{n}")), mech_names.get(&n)) else {
+            continue;
+        };
+        if id.is_copper() || user_names.contains_key(&id) {
+            continue;
+        }
+        let taken = |u: &str| user_names.values().any(|v| v.eq_ignore_ascii_case(u));
+        let unique = if taken(user) { format!("{user} (Mechanical {n})") } else { user.clone() };
+        user_names.insert(id, unique);
+    }
     for id in &defined {
         let kind = if planes.contains(id) {
             "power"
@@ -711,7 +792,7 @@ fn build_layers_and_stack(
         board.layers.push(LayerDef {
             id: *id,
             kind: kind.to_owned(),
-            user_name: None,
+            user_name: user_names.remove(id),
             function: None,
         });
     }
@@ -985,33 +1066,21 @@ fn import_board_regions(
                 verts.entry(vi).or_default().1 = Some(nm);
             }
         }
-        let pts: Vec<Point> = verts
-            .into_values()
-            .filter_map(|(x, y)| Some(to_board_pt(x?, y?)))
+        let arc_of = |vi: usize| -> Option<RegionArc> {
+            let p = |k: &str| get_prop(&brd.properties, &format!("{k}{vi}"));
+            if p("KIND").is_none_or(|k| k.trim() != "1") {
+                return None;
+            }
+            let c = |k: &str| p(k).and_then(|v| parse_ascii_coord_to_nm(v).ok());
+            let a = |k: &str| p(k).and_then(|v| v.trim().parse::<f64>().ok());
+            Some(RegionArc { cx_nm: c("CX")?, cy_nm: c("CY")?, radius_nm: c("R")?, start_deg: a("SA")?, end_deg: a("EA")? })
+        };
+        let verts: Vec<(RegionVertex, Option<RegionArc>)> = verts
+            .into_iter()
+            .filter_map(|(vi, (x, y))| Some((RegionVertex { x_nm: x?, y_nm: y? }, arc_of(vi))))
             .collect();
-        if pts.len() >= 3 {
-            if has_arc_vertices(&brd.properties) {
-                report.approx_object(
-                    "board_outline",
-                    loc(source, "board"),
-                    "board-record outline arc vertices (KIND!=0) reduced to straight segments",
-                );
-            }
-            for i in 0..pts.len() {
-                let a = pts[i];
-                let b = pts[(i + 1) % pts.len()];
-                if a == b {
-                    continue;
-                }
-                board.graphics.push(Graphic {
-                    geom: GraphicGeom::Simple(Shape::Segment { a, b }),
-                    layer: LayerId::EDGE_CUTS,
-                    width: 100_000,
-                    filled: false,
-                    net: NetId(0),
-                    uuid: uuids.next(),
-                });
-            }
+        if verts.len() >= 3 {
+            push_outline_edges(&verts, board, report, uuids, source, "board");
             added_outline = true;
             report.imported_objects += 1;
         }
@@ -1035,44 +1104,82 @@ fn import_board_regions(
         if region.outline.len() < 3 {
             continue;
         }
-        if has_arc_vertices(&region.properties) {
-            report.approx_object(
-                "board_outline",
-                loc(source, "board_region"),
-                "board region outline arc vertices (KIND!=0) reduced to straight segments",
-            );
-        }
-        let pts: Vec<Point> = region
+        let verts: Vec<(RegionVertex, Option<RegionArc>)> = region
             .outline
             .iter()
-            .map(|v| to_board_pt(v.x_nm, v.y_nm))
+            .enumerate()
+            .map(|(i, v)| (*v, region.arcs.get(i).copied().flatten()))
             .collect();
-        for i in 0..pts.len() {
-            let a = pts[i];
-            let b = pts[(i + 1) % pts.len()];
-            if a == b {
-                continue;
-            }
-            board.graphics.push(Graphic {
-                geom: GraphicGeom::Simple(Shape::Segment { a, b }),
-                layer: LayerId::EDGE_CUTS,
-                width: 100_000,
-                filled: false,
-                net: NetId(0),
-                uuid: uuids.next(),
-            });
-        }
+        push_outline_edges(&verts, board, report, uuids, source, "board_region");
         report.imported_objects += 1;
     }
 
 }
 
-fn has_arc_vertices(props: &PropertyList) -> bool {
-    props.iter().any(|(k, v)| {
-        k.strip_prefix("KIND")
-            .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
-            && v.trim() != "0"
-    })
+/// Add a closed board outline as Edge.Cuts lines and arcs. An arc vertex's edge runs from it to
+/// the next vertex along its circle (Altium stores the arc's CCW angles, whichever way the
+/// outline runs).
+fn push_outline_edges(
+    verts: &[(RegionVertex, Option<RegionArc>)],
+    board: &mut Board,
+    report: &mut ImportReport,
+    uuids: &mut UuidGen,
+    source: Option<&str>,
+    what: &str,
+) {
+    let n = verts.len();
+    for i in 0..n {
+        let (va, arc) = verts[i];
+        let vb = verts[(i + 1) % n].0;
+        let (a, b) = (to_board_pt(va.x_nm, va.y_nm), to_board_pt(vb.x_nm, vb.y_nm));
+        if a == b {
+            continue;
+        }
+        let geom = match arc.filter(|r| r.radius_nm > 0) {
+            Some(r) => {
+                let span = (r.end_deg - r.start_deg).rem_euclid(360.0);
+                let span = if span < 1e-9 { 360.0 } else { span };
+                let m = (r.start_deg + span / 2.0).to_radians();
+                let rr = r.radius_nm as f64;
+                let mid = to_board_pt(r.cx_nm + (rr * m.cos()).round() as i64, r.cy_nm + (rr * m.sin()).round() as i64);
+                Shape::Arc { start: a, mid, end: b }
+            }
+            None => Shape::Segment { a, b },
+        };
+        if arc.is_some() && matches!(geom, Shape::Segment { .. }) {
+            report.approx_object(
+                "board_outline",
+                loc(source, what),
+                "board outline arc with zero radius written as a straight segment",
+            );
+        }
+        board.graphics.push(Graphic {
+            geom: GraphicGeom::Simple(geom),
+            layer: LayerId::EDGE_CUTS,
+            width: 100_000,
+            filled: false,
+            net: NetId(0),
+            uuid: uuids.next(),
+        });
+    }
+}
+
+/// Altium's DifferentialPair records as explicit pairs (ticad keeps them in the design).
+fn import_diff_pairs(doc: &AltiumBoardDoc, board: &mut Board, report: &mut ImportReport, source: Option<&str>) {
+    for rec in &doc.differential_pairs {
+        let name = rec.get("NAME").unwrap_or("");
+        let pos = rec.get("POSITIVENETNAME").unwrap_or("");
+        let neg = rec.get("NEGATIVENETNAME").unwrap_or("");
+        if let Err(e) = ticad_model::diffpair::define_pair(board, name, pos, neg) {
+            report.drop_object(
+                format!("diffpair:{name}"),
+                loc(source, &format!("diffpair/{name}")),
+                format!("differential pair not kept: {e}"),
+            );
+        } else {
+            report.imported_objects += 1;
+        }
+    }
 }
 
 fn import_classes(
@@ -1483,6 +1590,18 @@ fn build_pad(
     }
 }
 
+/// A via's solder mask expansion as [`ALTIUM_VIA_MASK`] text.
+fn via_mask_setting(via: &AltiumVia) -> String {
+    let get = |k: &str| get_prop(&via.properties, k).map(str::trim);
+    let manual = get("SOLDERMASKEXPANSIONMODE").is_some_and(|m| m.eq_ignore_ascii_case("Manual"));
+    if !manual {
+        return "Rule".to_owned();
+    }
+    let expansion = get("CSE").or_else(|| get("SOLDERMASKEXPANSION_MANUAL")).unwrap_or("0mil");
+    let from_hole = get("SOLDERMASKEXPANSIONFROMHOLEEDGE").is_some_and(|v| v.eq_ignore_ascii_case("TRUE"));
+    format!("Manual|{expansion}|{}", if from_hole { "TRUE" } else { "FALSE" })
+}
+
 fn build_via(via: &AltiumVia, net: NetId, layer_map: &LayerMap, uuids: &mut UuidGen) -> Via {
     let start = resolve_layer(layer_map, &via.start_layer)
         .filter(|l| l.is_copper())
@@ -1505,7 +1624,11 @@ fn build_via(via: &AltiumVia, net: NetId, layer_map: &LayerMap, uuids: &mut Uuid
             extra: Vec::new(),
             back_drill: Default::default(),
             post_machining: Vec::new(),
-            protection: Default::default(),
+            // Altium tents each side of a via or leaves it open.
+            protection: Protection {
+                top: Some(SideProtection { open: via.common.flags & 0x0020 == 0, ..Default::default() }),
+                bottom: Some(SideProtection { open: via.common.flags & 0x0040 == 0, ..Default::default() }),
+            },
             test_point: None,
         },
         uuid: uuids.next(),
@@ -2089,7 +2212,7 @@ fn import_polygon(
     report: &mut ImportReport,
     uuids: &mut UuidGen,
     source: Option<&str>,
-) {
+) -> Option<usize> {
     let layer_str = poly.get("LAYER").unwrap_or("TOP");
     let Some(layer) = resolve_layer(layer_map, layer_str) else {
         report.drop_object(
@@ -2097,7 +2220,7 @@ fn import_polygon(
             loc(source, &format!("polygon/{idx}")),
             format!("unmapped layer '{layer_str}'"),
         );
-        return;
+        return None;
     };
 
     let mut verts: BTreeMap<usize, (Option<i64>, Option<i64>)> = BTreeMap::new();
@@ -2124,7 +2247,7 @@ fn import_polygon(
             loc(source, &format!("polygon/{idx}")),
             "polygon has fewer than 3 outline vertices",
         );
-        return;
+        return None;
     }
 
     let net = poly
@@ -2167,7 +2290,8 @@ fn import_polygon(
             uuid: uuids.next(),
         });
         report.imported_objects += 1;
-        return;
+        // Split planes carry no pour fragments: the plane zone stays unfilled.
+        return None;
     }
 
     let min_thickness = poly
@@ -2223,6 +2347,65 @@ fn import_polygon(
         uuid: uuids.next(),
     });
     report.imported_objects += 1;
+    Some(board.zones.len() - 1)
+}
+
+/// Attach each Polygon's pour fragments (Regions with a `POLYGON` index) to the zone imported
+/// from it as its fill, in fragment order, and record the fill's fingerprint so the writer
+/// knows it is still Altium's own pour.
+fn import_pour_fills(
+    doc: &AltiumBoardDoc,
+    polygon_zones: &[Option<usize>],
+    layer_map: &LayerMap,
+    board: &mut Board,
+) {
+    use ticad_geom::poly::{fracture, union, Polys, Rule};
+    use ticad_geom::P;
+    let is_pour = |r: &AltiumRegion| r.common.polygon_index.is_some_and(|pi| pi >= 0);
+    // A binary file keeps the pour fragments in Regions6; fall back to the shape-based copy.
+    let regions = if doc.regions.iter().any(is_pour) {
+        &doc.regions
+    } else {
+        &doc.shape_based_regions
+    };
+    let mut fills: BTreeMap<usize, Vec<(LayerId, Vec<Point>)>> = BTreeMap::new();
+    for region in regions.iter().filter(|r| is_pour(r) && r.outline.len() >= 3) {
+        let Some(pi) = region.common.polygon_index.and_then(|pi| usize::try_from(pi).ok()) else {
+            continue;
+        };
+        let Some(zi) = polygon_zones.get(pi).copied().flatten() else {
+            continue;
+        };
+        let Some(layer) = resolve_layer(layer_map, &region.common.layer) else {
+            continue;
+        };
+        if !board.zones[zi].layers.contains(layer) {
+            continue;
+        }
+        let ring = |vs: &[RegionVertex]| -> Vec<P> {
+            vs.iter()
+                .map(|v| {
+                    let p = to_board_pt(v.x_nm, v.y_nm);
+                    P::new(p.x as f64, p.y as f64)
+                })
+                .collect()
+        };
+        let mut rings = vec![ring(&region.outline)];
+        rings.extend(region.holes.iter().filter(|h| h.len() >= 3).map(|h| ring(h)));
+        let area = union(Polys::from(rings), Polys::new(), Rule::EvenOdd);
+        let out = fills.entry(zi).or_default();
+        for r in fracture(&area) {
+            out.push((layer, r.into_iter().map(|q| Point::new(q.x.round() as Nm, q.y.round() as Nm)).collect()));
+        }
+    }
+    for (zi, f) in fills {
+        let zone = &mut board.zones[zi];
+        zone.fills = Arc::new(f);
+        zone.filled = true;
+        let key = format!("{}{}", super::ALTIUM_POUR_FILL_PREFIX, zone.uuid);
+        let print = super::pour_fill_fingerprint(&zone.fills);
+        board.vars.user.insert(key, print);
+    }
 }
 
 /// Largest angle step when an arc edge of a region outline is turned into straight segments.
@@ -2886,6 +3069,24 @@ fn import_rules(
                 if let Some(gap) = gap {
                     if is_board_wide {
                         board_rules.clearance = gap;
+                    }
+                    // Altium's per-object clearances (track to track, anything to a hole, ...)
+                    // have no ticad equivalent; keep them for the writer.
+                    if let Some(objs) = rule.get("OBJECTCLEARANCES").filter(|v| !v.trim().is_empty()) {
+                        let mut value = gap.to_string();
+                        for key in ["GENERICCLEARANCE", "IGNOREPADTOPADCLEARANCEINFOOTPRINT"] {
+                            if let Some(v) = rule.get(key) {
+                                value.push_str(&format!("|{key}={v}"));
+                            }
+                        }
+                        value.push_str(&format!("|OBJECTCLEARANCES={objs}"));
+                        board.vars.user.insert(format!("{ALTIUM_CLEARANCE_KEYS_PREFIX}{name}"), value);
+                        report.approx_rule(
+                            format!("{kind}:{name}"),
+                            loc(source, &format!("rule/{name}")),
+                            "per-object clearances (OBJECTCLEARANCES) are kept for Altium export only; \
+                             ticad checks the rule's gap",
+                        );
                     }
                     custom_rules.push(Rule {
                         name,

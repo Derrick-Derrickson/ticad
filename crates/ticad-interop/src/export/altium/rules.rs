@@ -7,10 +7,13 @@ use super::records::{
     layer_to_altium_name, RecordBuilder,
 };
 use crate::export::ExportReport;
-use crate::import::altium::{board_default_values, plane_zone_settings, ALTIUM_PLANE_SETTINGS, ALTIUM_BOARD_DEFAULT_PREFIX, ALTIUM_BOARD_RULE_PREFIX};
+use crate::import::altium::{
+    board_default_values, plane_zone_settings, ALTIUM_BOARD_DEFAULT_PREFIX, ALTIUM_BOARD_RULE_PREFIX,
+    ALTIUM_CLEARANCE_KEYS_PREFIX, ALTIUM_PLANE_SETTINGS,
+};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use ticad_model::board::ZoneConnection;
-use ticad_model::{Board, LayerId};
+use ticad_model::{Board, LayerId, Nm};
 use ticad_rules::model::{LayerSel, MinOptMax, Rule, RuleKind, RuleSet};
 use ticad_rules::scope::Expr;
 
@@ -308,6 +311,9 @@ struct RuleAlloc {
     board_rule_names: HashMap<String, String>,
     /// The rules came from an Altium import.
     from_altium: bool,
+    /// Per-object clearances of imported Clearance rules, by rule name
+    /// ([`ALTIUM_CLEARANCE_KEYS_PREFIX`]).
+    clearance_keys: HashMap<String, String>,
 }
 
 impl RuleAlloc {
@@ -362,6 +368,7 @@ impl RuleAlloc {
             verbatim_kinds,
             from_altium: !verbatim_rules.is_empty() || !board_rule_names.is_empty(),
             board_rule_names,
+            clearance_keys: HashMap::new(),
         }
     }
 
@@ -550,6 +557,25 @@ fn write_merged_rule(
     report.exported_objects += 1;
 }
 
+/// Write a Clearance rule's `GAP`, and the per-object clearances the rule had in Altium while
+/// its gap is still the one imported.
+fn write_clearance_gap(rec: &mut RecordBuilder, alloc: &RuleAlloc, name: &str, gap: Nm, report: &mut ExportReport) {
+    rec.mil("GAP", gap);
+    let Some((then, keys)) = alloc.clearance_keys.get(name).and_then(|v| v.split_once('|')) else {
+        return;
+    };
+    if then.parse::<Nm>().ok() != Some(gap) {
+        report.approx_object(
+            format!("rule:{name}"),
+            "the rule's gap changed, so its Altium per-object clearances are left out",
+        );
+        return;
+    }
+    for (key, value) in keys.split('|').filter_map(|kv| kv.split_once('=')) {
+        rec.kv(key, value);
+    }
+}
+
 fn write_custom_rule(
     board: &Board,
     rule: &Rule,
@@ -574,7 +600,7 @@ fn write_custom_rule(
                 return;
             };
             let mut rec = alloc.start_rule("Clearance", &rule.name, &s1, &s2, rule.enabled);
-            rec.mil("GAP", gap);
+            write_clearance_gap(&mut rec, alloc, &rule.name, gap, report);
             rec.finish(out);
             report.exported_objects += 1;
         }
@@ -684,6 +710,12 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
         .filter_map(|(k, v)| Some((k.strip_prefix(ALTIUM_BOARD_RULE_PREFIX)?.to_owned(), v.clone())))
         .collect();
     let mut alloc = RuleAlloc::new(&verbatim_rules, board_rule_names);
+    alloc.clearance_keys = board
+        .vars
+        .user
+        .iter()
+        .filter_map(|(k, v)| Some((k.strip_prefix(ALTIUM_CLEARANCE_KEYS_PREFIX)?.to_owned(), v.clone())))
+        .collect();
     alloc.from_altium |= board.vars.user.keys().any(|k| k.starts_with(ALTIUM_BOARD_DEFAULT_PREFIX));
 
     // 1. Custom rules (higher priority in Altium: processed first -> lowest PRIORITY numbers).
@@ -853,7 +885,8 @@ pub fn write_classes_and_rules(board: &Board, out: &mut Vec<u8>, report: &mut Ex
         .collect();
     let changed = |kind: &str| changed.get(kind).copied().unwrap_or(true);
     if let Some(mut rec) = alloc.start_board_default("Clearance", "Clearance", changed("Clearance")) {
-        rec.mil("GAP", br.clearance);
+        let name = alloc.board_rule_names.get("Clearance").cloned().unwrap_or_else(|| "Clearance".to_owned());
+        write_clearance_gap(&mut rec, &alloc, &name, br.clearance, report);
         rec.finish(out);
         report.exported_objects += 1;
     }

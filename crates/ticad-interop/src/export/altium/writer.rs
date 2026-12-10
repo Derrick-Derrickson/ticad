@@ -10,7 +10,7 @@ use super::records::{
 use super::rules::write_classes_and_rules;
 use crate::export::{ExportError, ExportOptions, ExportReport, Exporter};
 use crate::import::altium::keepout::{keepout_prim_for_zone, KeepoutPrim, RESTRICT_ALL};
-use crate::import::altium::ALTIUM_REGION_GRAPHIC_PREFIX;
+use crate::import::altium::{ALTIUM_REGION_GRAPHIC_PREFIX, ALTIUM_VIA_MASK};
 use std::collections::HashMap;
 use std::path::Path;
 use ticad_model::pad::resolve_mask_paste;
@@ -227,6 +227,50 @@ struct TextData {
     italic: bool,
 }
 
+/// The HEIGHT a text is written with.
+fn altium_text_height(t: &TextData) -> Nm {
+    t.size.1.max(t.size.0).max(100_000)
+}
+
+/// The stroke WIDTH a text is written with.
+fn altium_text_width(t: &TextData) -> Nm {
+    t.thickness.max(50_000)
+}
+
+/// The box Altium gives a stroke-font text of `height` and stroke `width`, relative to its
+/// anchor (along the text, then up): a capital or digit advances one height and is two thirds
+/// of one wide, descenders reach a third of the height below the baseline, and the box takes a
+/// whole stroke width more on every side. As Altium's own `X1`..`Y2` for its default font,
+/// where narrower characters (lower case, punctuation) make Altium's box shorter.
+fn altium_stroke_text_extent(text: &str, height: Nm, width: Nm) -> (Nm, Nm, Nm, Nm) {
+    let n = text.chars().count().max(1) as Nm;
+    let descends = text.chars().any(|c| matches!(c, 'g' | 'j' | 'p' | 'q' | 'y' | ',' | ';'));
+    let below = if descends { height / 3 } else { 0 };
+    (-width, n * height - height / 3 + width, -width - below, height + width)
+}
+
+/// The board area a copper text covers in Altium, which pours must clear. Altium's stroke
+/// font is wider than ticad's, so a pour filled around ticad's glyphs runs into the text in
+/// Altium. The box is Altium's text box, one third of a character longer to cover its widest
+/// glyphs.
+fn altium_text_clear_box(t: &TextData) -> Vec<Point> {
+    let h = altium_text_height(t);
+    let (u0, u1, v0, v1) = altium_stroke_text_extent(&t.text, h, altium_text_width(t));
+    let (u0, u1) = if t.mirrored { (-(u1 + h / 3), -u0) } else { (u0, u1 + h / 3) };
+    let (sin, cos) = t.angle.to_radians().sin_cos();
+    // Altium's frame is y-up; the board's is y-down.
+    [(u0, v0), (u1, v0), (u1, v1), (u0, v1)]
+        .into_iter()
+        .map(|(u, v)| {
+            let (u, v) = (u as f64, v as f64);
+            Point::new(
+                t.at.x + (u * cos - v * sin).round() as Nm,
+                t.at.y - (u * sin + v * cos).round() as Nm,
+            )
+        })
+        .collect()
+}
+
 /// 1,000 mil margin (exact integer multiple of 1 mil = 25,400 nm) for shifting
 /// negative-coordinate native boards into Altium's positive workspace.
 const ALTIUM_WORKSPACE_MARGIN_NM: Nm = 25_400_000;
@@ -268,7 +312,14 @@ fn observe_geom(min_x: &mut Nm, min_y_up: &mut Nm, geom: &GraphicGeom) {
 
 /// Compute the deterministic `(dx, dy)` translation in Altium Y-up nanometres
 /// that places every coordinate of `board` inside Altium's positive workspace.
+///
+/// A board imported from Altium keeps its coordinates: Altium placed it, and objects outside
+/// the positive quadrant (some boards have mechanical drawings there) are where Altium had them.
+/// Moving it would move the board against its origin and sheet.
 pub fn compute_workspace_offset(board: &Board) -> (Nm, Nm) {
+    if board.vars.user.keys().any(|k| k.starts_with("altium:board.")) {
+        return (0, 0);
+    }
     let mut min_x = board.origins.aux.x;
     let mut min_y_up = board.origins.aux.y.saturating_neg();
 
@@ -379,6 +430,25 @@ pub fn write_pcbdoc_ascii(
 
     // 2b. Classes (Net & Component) and Design Rules (board, netclass, custom, verbatim).
     write_classes_and_rules(board, &mut out, &mut report);
+
+    // 2c. The board's explicit differential pairs (inferred pairs are ticad's, not the design's).
+    for (i, p) in board.diff_pairs.iter().enumerate() {
+        let mut rec = RecordBuilder::new("DifferentialPair");
+        rec.int("INDEXFORSAVE", i);
+        rec.bool("SELECTION", false);
+        rec.kv("LAYER", "TOP");
+        rec.bool("LOCKED", false);
+        rec.bool("POLYGONOUTLINE", false);
+        rec.bool("USERROUTED", true);
+        rec.int("UNIONINDEX", 0);
+        rec.kv("POSITIVENETNAME", &p.positive);
+        rec.kv("NEGATIVENETNAME", &p.negative);
+        rec.kv("NAME", &p.name);
+        rec.bool("GATHERCONTROL", false);
+        rec.kv("UNIQUEID", &deterministic_altium_unique_id(&format!("diffpair:{}", p.name)));
+        rec.finish(&mut out);
+        report.exported_objects += 1;
+    }
 
 
     // 3. Component records (in deterministic board.footprints order).
@@ -699,7 +769,7 @@ pub fn write_pcbdoc_ascii(
         rec.bool("POLYGONOUTLINE", false);
         rec.bool("USERROUTED", true);
         rec.int("UNIONINDEX", 0);
-        rec.kv("SOLDERMASKEXPANSIONMODE", "Rule");
+        write_via_mask(board, via, &mut rec);
         rec.kv("PASTEMASKEXPANSIONMODE", "None");
         rec.mil("X", vx);
         rec.mil("Y", vy);
@@ -766,6 +836,13 @@ pub fn write_pcbdoc_ascii(
     // their lines, arrows and text itself.
     write_dimensions(board, offset, &track_ends, &mut out, &mut report);
 
+    // Copper texts as Altium draws them, for the pours to clear.
+    let text_boxes: Vec<(LayerId, Vec<Point>)> = texts
+        .iter()
+        .filter(|t| t.layer.is_copper())
+        .map(|t| (t.layer, altium_text_clear_box(t)))
+        .collect();
+
     // 8. Texts
     for (idx, txt) in texts.into_iter().enumerate() {
         let Some(lname) = board_layer_to_altium_name(board, txt.layer) else {
@@ -776,10 +853,9 @@ pub fn write_pcbdoc_ascii(
             continue;
         };
         let (tx, ty) = from_board_pt_offset(txt.at, offset);
-        let height = txt.size.1.max(txt.size.0).max(100_000);
-        let char_count = txt.text.chars().count().max(1) as i64;
-        let est_w = char_count.saturating_mul(height).saturating_mul(6) / 10;
-        let (x1, y1, x2, y2) = (tx, ty, tx.saturating_add(est_w), ty.saturating_add(height));
+        let height = altium_text_height(&txt);
+        let (u0, u1, v0, v1) = altium_stroke_text_extent(&txt.text, height, altium_text_width(&txt));
+        let (x1, y1, x2, y2) = (tx + u0, ty + v0, tx + u1, ty + v1);
 
         let mut rec = RecordBuilder::new("Text");
         if let Some(ci) = txt.comp {
@@ -803,7 +879,7 @@ pub fn write_pcbdoc_ascii(
         rec.kv("FONT", "DEFAULT");
         rec.bool("MIRROR", txt.mirrored);
         rec.kv("TEXT", &txt.text);
-        rec.mil("WIDTH", txt.thickness.max(50_000));
+        rec.mil("WIDTH", altium_text_width(&txt));
         rec.bool("USETTFONTS", false);
         rec.bool("BOLD", txt.bold);
         rec.bool("ITALIC", txt.italic);
@@ -921,6 +997,7 @@ pub fn write_pcbdoc_ascii(
         &net_map,
         graphic_regions,
         cutout_regions,
+        &text_boxes,
         &mut out,
         &mut report,
     );
@@ -1399,6 +1476,7 @@ fn write_legacy_layers(board: &Board, stack: &[AltiumStackEntry], out: &mut Vec<
         rec.kv(&format!("LAYER{num}NAME"), &name);
         rec.bool(&format!("LAYER{num}MECHENABLED"), false);
     }
+    write_mechanical_layer_names(board, &mut rec);
     for (layer, key) in [(LayerId::F_MASK, "TOP"), (LayerId::B_MASK, "BOTTOM")] {
         if let Some(m) = stack.iter().find(|e| e.layer == Some(layer)) {
             rec.int(&format!("{key}TYPE"), 3);
@@ -1408,6 +1486,71 @@ fn write_legacy_layers(board: &Board, stack: &[AltiumStackEntry], out: &mut Vec<
         }
     }
     rec.finish(out);
+}
+
+/// Name and enable the mechanical layers the board's non-copper layers go to: `LAYER{56+N}`
+/// keys for layers 1 to 16 and the V7 layer list (`LAYERV7_k`) above that. A layer is named
+/// by its user name; failing that, a board imported from Altium keeps Altium's default name and
+/// any other board names it after the ticad layer ("F.Fab"), so it can be told apart in Altium.
+fn write_mechanical_layer_names(board: &Board, rec: &mut RecordBuilder) {
+    const V7_MECHANICAL_BASE: u32 = 0x0102_0000;
+    let from_altium = board.vars.user.keys().any(|k| k.starts_with("altium:"));
+    let mut named: Vec<u32> = Vec::new();
+    let mut v7 = 0u32;
+    for def in &board.layers {
+        if def.id.is_copper() {
+            continue;
+        }
+        let Some(n) = board_layer_to_altium_name(board, def.id)
+            .and_then(|a| a.strip_prefix("MECHANICAL"))
+            .and_then(|r| r.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        if named.contains(&n) {
+            continue;
+        }
+        named.push(n);
+        let name = def
+            .user_name
+            .clone()
+            .filter(|u| !u.trim().is_empty())
+            .unwrap_or_else(|| if from_altium { format!("Mechanical {n}") } else { def.id.name() });
+        if n <= 16 {
+            rec.kv(&format!("LAYER{}NAME", 56 + n), &name);
+            rec.bool(&format!("LAYER{}MECHENABLED", 56 + n), true);
+        } else {
+            rec.int(&format!("LAYERV7_{v7}LAYERID"), i64::from(V7_MECHANICAL_BASE + n));
+            rec.kv(&format!("LAYERV7_{v7}NAME"), &name);
+            rec.bool(&format!("LAYERV7_{v7}MECHENABLED"), true);
+            v7 += 1;
+        }
+    }
+}
+
+/// A via's solder mask: tented sides, and the board's via mask expansion as imported from
+/// Altium ([`ALTIUM_VIA_MASK`]), or the solder mask rule's.
+fn write_via_mask(board: &Board, via: &ticad_model::Via, rec: &mut RecordBuilder) {
+    let p = via.padstack.protection;
+    let tented = |s: Option<ticad_model::padstack::SideProtection>| s.is_some_and(|s| !s.open);
+    match board.vars.user.get(ALTIUM_VIA_MASK).map(|v| v.split('|').collect::<Vec<_>>()).as_deref() {
+        Some(["Manual", expansion, from_hole]) => {
+            rec.kv("SOLDERMASKEXPANSIONMODE", "Manual");
+            rec.kv("SOLDERMASKEXPANSION_MANUAL", expansion);
+            rec.int("CSEV", 2);
+            rec.kv("CSE", expansion);
+            if *from_hole == "TRUE" {
+                rec.bool("SOLDERMASKEXPANSIONFROMHOLEEDGE", true);
+            }
+        }
+        _ => rec.kv("SOLDERMASKEXPANSIONMODE", "Rule"),
+    }
+    if tented(p.top) {
+        rec.bool("TENTINGTOP", true);
+    }
+    if tented(p.bottom) {
+        rec.bool("TENTINGBOTTOM", true);
+    }
 }
 
 fn points_close(a: Point, b: Point, tol: Nm) -> bool {
@@ -1759,7 +1902,9 @@ fn pad_layer_name(board: &Board, fp: &Footprint, pad: &Pad, report: &mut ExportR
         .into_iter()
         .find(|&l| pad.layers.contains(l))
         .or_else(|| pad.layers.iter().find(|l| l.is_copper()))
-        .or_else(|| pad.layers.iter().find(|l| !mask_or_paste.contains(l)));
+        .or_else(|| pad.layers.iter().find(|l| !mask_or_paste.contains(l)))
+        // A pad with only paste or mask layers (an Altium TOPPASTE pad, say) stays on that layer.
+        .or_else(|| mask_or_paste.into_iter().find(|&l| pad.layers.contains(l)));
     match layer {
         Some(l) => board_layer_to_altium_name(board, l).unwrap_or_else(|| {
             report.approx_object(

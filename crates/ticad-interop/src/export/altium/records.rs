@@ -480,7 +480,17 @@ impl RecordBuilder {
     }
 
     /// Append a raw key/value pair.
+    ///
+    /// `LAYER` on mechanical layer 17 or above is written as Altium does: `LAYER=MECHANICAL16`
+    /// with the real layer in `LAYER_V7`.
     pub fn kv(&mut self, key: &str, val: &str) {
+        if key == "LAYER"
+            && let Some(n) = val.strip_prefix("MECHANICAL").and_then(|n| n.parse::<u32>().ok())
+            && n > 16
+        {
+            let _ = write!(self.buf, "|LAYER=MECHANICAL16|LAYER_V7={val}");
+            return;
+        }
         let clean = sanitize_altium_value(val);
         let _ = write!(self.buf, "|{key}={clean}");
     }

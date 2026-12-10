@@ -36,6 +36,7 @@ fn parse_flags(props: &PropertyList) -> u16 {
     let is_region = get_prop(props, "RECORD")
         .is_some_and(|r| r.eq_ignore_ascii_case("Region") || r.eq_ignore_ascii_case("ComponentBody"));
     let layer = get_prop(props, "V7_LAYER")
+        .or_else(|| get_prop(props, "LAYER_V7"))
         .or_else(|| get_prop(props, "LAYER"))
         .unwrap_or("UNKNOWN");
     if !is_region
@@ -58,7 +59,10 @@ fn canonical_ascii_layer(raw: &str) -> String {
 }
 
 fn parse_common(props: &PropertyList) -> PrimitiveCommon {
+    // Regions keep their real layer in V7_LAYER, other primitives on mechanical layer 17 and up
+    // in LAYER_V7 (LAYER says MECHANICAL16 there).
     let raw_layer = get_prop(props, "V7_LAYER")
+        .or_else(|| get_prop(props, "LAYER_V7"))
         .or_else(|| get_prop(props, "LAYER"))
         .unwrap_or("UNKNOWN");
     let layer = canonical_ascii_layer(raw_layer);
@@ -141,6 +145,28 @@ fn decode_ascii_outline(props: &PropertyList) -> Result<Vec<RegionVertex>, Altiu
         outline.push(RegionVertex { x_nm: vx, y_nm: vy });
     }
     Ok(outline)
+}
+
+/// Hole contours of an ASCII Region (`HOLECOUNT`, `HOLEnVERTEXCOUNT`, `HnVXi`/`HnVYi`).
+fn decode_ascii_holes(props: &PropertyList) -> Result<Vec<Vec<RegionVertex>>, AltiumError> {
+    let count = get_prop(props, "HOLECOUNT")
+        .and_then(|s| s.trim().parse::<usize>().ok())
+        .unwrap_or(0);
+    let mut holes = Vec::with_capacity(count.min(1024));
+    for h in 0..count {
+        let n = get_prop(props, &format!("HOLE{h}VERTEXCOUNT"))
+            .and_then(|s| s.trim().parse::<usize>().ok())
+            .unwrap_or(0);
+        let mut hole = Vec::with_capacity(n.min(1 << 16));
+        for i in 0..n {
+            hole.push(RegionVertex {
+                x_nm: required_coord(props, &format!("H{h}VX{i}"))?,
+                y_nm: required_coord(props, &format!("H{h}VY{i}"))?,
+            });
+        }
+        holes.push(hole);
+    }
+    Ok(holes)
 }
 
 /// Arc edges of an ASCII Region outline (`KINDn=1` with `CXn`/`CYn`/`Rn`/`SAn`/`EAn`).
@@ -357,6 +383,7 @@ pub fn decode_pcbdoc_ascii(data: &[u8]) -> Result<AltiumBoardDoc, AltiumError> {
             "Region" => {
                 let outline = decode_ascii_outline(&props)?;
                 let arcs = decode_ascii_outline_arcs(&props, outline.len())?;
+                let holes = decode_ascii_holes(&props)?;
                 doc.regions.push(AltiumRegion {
                     common: parse_common(&props),
                     name: get_prop(&props, "NAME").unwrap_or("").to_owned(),
@@ -372,6 +399,7 @@ pub fn decode_pcbdoc_ascii(data: &[u8]) -> Result<AltiumBoardDoc, AltiumError> {
                         .is_some_and(|s| s.eq_ignore_ascii_case("TRUE")),
                     outline,
                     arcs,
+                    holes,
                     properties: props,
                 });
             }
