@@ -84,7 +84,7 @@ impl Check for UnconnectedPinCheck {
     }
 
     fn run_in(&self, ctx: &Ctx<'_>, _scope: Region) -> Result<Vec<Violation>, Cancelled> {
-        unconnected_pin_in(ctx.board, ctx.index, ctx.task)
+        unconnected_pin_with_conn_in(ctx.board, ctx.index, ctx.conn, ctx.task)
     }
 }
 
@@ -317,9 +317,10 @@ pub(crate) fn via_dangling_in(
     })
 }
 
-pub(crate) fn unconnected_pin_in(
+fn unconnected_pin_with_conn_in(
     b: &Board,
     idx: &CopperIndex,
+    precomputed: Option<&ticad_conn::Connectivity>,
     ctx: &dyn TaskCtx,
 ) -> Result<Vec<Violation>, Cancelled> {
     if b.footprints.is_empty() {
@@ -340,10 +341,17 @@ pub(crate) fn unconnected_pin_in(
         return Ok(Vec::new());
     }
 
-    let conn = if ctx.scheduled() {
-        ticad_conn::compute_in(b, idx, ctx)?
-    } else {
-        ticad_conn::compute(b, idx)
+    let owned_conn;
+    let conn = match precomputed {
+        Some(c) => c,
+        None => {
+            owned_conn = if ctx.scheduled() {
+                ticad_conn::compute_in(b, idx, ctx)?
+            } else {
+                ticad_conn::compute(b, idx)
+            };
+            &owned_conn
+        }
     };
 
     let mut cluster_item: HashMap<u32, Option<ItemRef>> = HashMap::new();

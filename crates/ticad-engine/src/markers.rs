@@ -171,7 +171,12 @@ impl MarkerStore {
 
 /// Read the [`MarkerStore`] attached to `snap`, if any.
 pub fn from_snapshot(snap: &Snapshot) -> Option<Arc<MarkerStore>> {
-    snap.stage(KEY)?.clone().downcast::<MarkerStore>().ok()
+    if let Some(store) = snap.stage(KEY).and_then(|v| v.clone().downcast::<MarkerStore>().ok()) {
+        return Some(store);
+    }
+    snap.stage(crate::pipeline::drc::KEY)?
+        .downcast_ref::<crate::pipeline::drc::DrcOut>()
+        .map(|out| out.markers.clone())
 }
 
 #[cfg(test)]

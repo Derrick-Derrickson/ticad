@@ -28,12 +28,13 @@ pub struct Ctx<'a> {
     pub task: &'a dyn TaskCtx,
     pub library: Option<&'a LibraryComparison>,
     pub parity: Option<&'a NetlistParity>,
+    pub conn: Option<&'a ticad_conn::Connectivity>,
 }
 
 impl<'a> Ctx<'a> {
     /// Builds a context with no GPU broad phase and [`NoCtx`] as the task context.
     pub fn new(board: &'a Board, index: &'a CopperIndex, options: &'a DrcOptions) -> Self {
-        Self { board, index, options, gpu: None, task: &NoCtx, library: None, parity: None }
+        Self { board, index, options, gpu: None, task: &NoCtx, library: None, parity: None, conn: None }
     }
 
     /// Attaches an optional GPU broad-phase accelerator.
@@ -57,6 +58,12 @@ impl<'a> Ctx<'a> {
     /// Attaches precomputed netlist parity comparison data.
     pub fn with_parity(mut self, parity: Option<&'a NetlistParity>) -> Self {
         self.parity = parity;
+        self
+    }
+
+    /// Attaches precomputed connectivity data.
+    pub fn with_conn(mut self, conn: Option<&'a ticad_conn::Connectivity>) -> Self {
+        self.conn = conn;
         self
     }
 }

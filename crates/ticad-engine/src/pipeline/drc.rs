@@ -87,6 +87,10 @@ pub(crate) struct DrcOut {
     pub(crate) local: Vec<Found>,
     /// Every violation: `local` plus the whole-board checks.
     pub(crate) all: Vec<Found>,
+    /// Derived marker store for this run.
+    pub(crate) markers: Arc<crate::markers::MarkerStore>,
+    /// Generation of `DrcShared::markers` this store was derived from.
+    markers_gen: u64,
     /// Library comparison results when computed on the worker.
     pub(crate) library: Option<ticad_drc::checks::library::LibraryComparison>,
     /// Informational or error notice from netlist parity (e.g. no netlist imported, or corrupt
@@ -97,7 +101,17 @@ pub(crate) struct DrcOut {
 #[cfg(test)]
 impl DrcOut {
     pub(crate) fn for_test(rev: u64, all: Vec<Found>) -> Self {
-        Self { rev, epoch: 0, mode: ticad_drc::DrcMode::Batch, local: Vec::new(), all, library: None, parity_notice: None }
+        Self {
+            rev,
+            epoch: 0,
+            mode: ticad_drc::DrcMode::Batch,
+            local: Vec::new(),
+            all,
+            markers: Arc::new(crate::markers::MarkerStore::new()),
+            markers_gen: 0,
+            library: None,
+            parity_notice: None,
+        }
     }
 }
 
@@ -108,6 +122,7 @@ pub(crate) struct DrcShared {
     epoch: AtomicU64,
     last: Mutex<Option<Arc<DrcOut>>>,
     markers: Mutex<crate::markers::MarkerStore>,
+    markers_gen: AtomicU64,
 }
 
 impl DrcShared {
@@ -120,6 +135,7 @@ impl DrcShared {
     ) -> Arc<crate::markers::MarkerStore> {
         let mut store = self.markers.lock().unwrap();
         store.replace_run(region, covered_checks, new_markers);
+        self.markers_gen.fetch_add(1, Ordering::SeqCst);
         Arc::new(store.clone())
     }
 
@@ -130,6 +146,7 @@ impl DrcShared {
     ) -> Arc<crate::markers::MarkerStore> {
         let mut store = self.markers.lock().unwrap();
         store.replace_run(None, Some(&["external"]), new_markers);
+        self.markers_gen.fetch_add(1, Ordering::SeqCst);
         Arc::new(store.clone())
     }
 
@@ -137,12 +154,17 @@ impl DrcShared {
     pub(crate) fn clear_markers(&self) -> Arc<crate::markers::MarkerStore> {
         let mut store = self.markers.lock().unwrap();
         store.clear();
+        self.markers_gen.fetch_add(1, Ordering::SeqCst);
         Arc::new(store.clone())
     }
 
     /// Return a clone of the current marker store.
     pub(crate) fn markers(&self) -> Arc<crate::markers::MarkerStore> {
         Arc::new(self.markers.lock().unwrap().clone())
+    }
+
+    pub(crate) fn markers_gen(&self) -> u64 {
+        self.markers_gen.load(Ordering::SeqCst)
     }
     /// The rules changed: forget the cached result, and let runs that started before this call
     /// know they are stale (their results carry the old epoch and are never reused).
@@ -217,9 +239,24 @@ impl Stage for DrcStage {
             (Some(p), Some(r)) => Scope::incremental(p, r),
             _ => Scope::Board,
         };
+        let merged_rects = match &scope {
+            Scope::Incremental(_, r) => Some(r.clone()),
+            _ => None,
+        };
         let tasks = ctx.tasks();
+        let markers_gen = self.shared.markers_gen();
         let out = local_violations(&snap.board, ix.copper(), &bbox, scope, mode, None, &tasks)
-            .and_then(|local| finish(&snap.board, ix.copper(), &conn, &bbox, snap.rev, epoch, mode, None, None, None, local, &tasks));
+            .and_then(|local| {
+                let mut out = finish(&snap.board, ix.copper(), &conn, &bbox, snap.rev, epoch, mode, None, None, None, local, &tasks)?;
+                out.markers_gen = markers_gen;
+                out.markers = build_online_markers(
+                    prev.as_deref().filter(|p| p.markers_gen == markers_gen),
+                    merged_rects.as_deref(),
+                    &self.shared,
+                    &out.all,
+                );
+                Some(out)
+            });
         match out {
             Some(out) => Part::Stage(KEY, Arc::new(out)),
             // A superseded run. The pipeline discards its part (see `run_stage`), so this only
@@ -362,7 +399,64 @@ pub(crate) fn finish(
         sort_stable(&mut all);
     })
     .ok()?;
-    Some(DrcOut { rev, epoch, mode, local, all, library: library.cloned(), parity_notice: None })
+    Some(DrcOut {
+        rev,
+        epoch,
+        mode,
+        local,
+        all,
+        markers: Arc::new(crate::markers::MarkerStore::new()),
+        markers_gen: 0,
+        library: library.cloned(),
+        parity_notice: None,
+    })
+}
+
+fn build_online_markers(
+    prev: Option<&DrcOut>,
+    rects: Option<&[Rect]>,
+    shared: &DrcShared,
+    all: &[Found],
+) -> Arc<crate::markers::MarkerStore> {
+    let mut store = match (prev, rects) {
+        (Some(p), Some(dirty_rects)) => {
+            let mut s = (*p.markers).clone();
+            let reg = ticad_drc::check::Registry::default_checks();
+            let tile_checks: Vec<&'static str> = reg
+                .checks()
+                .iter()
+                .filter(|c| c.unit() == ticad_drc::check::Unit::Tile)
+                .map(|c| c.id())
+                .collect();
+            let global_checks: Vec<&'static str> = reg
+                .checks()
+                .iter()
+                .filter(|c| c.unit() != ticad_drc::check::Unit::Tile)
+                .map(|c| c.id())
+                .collect();
+            for r in dirty_rects {
+                s.replace_run(Some(*r), Some(&tile_checks), Vec::new());
+            }
+            s.replace_run(None, Some(&global_checks), Vec::new());
+            s.replace_run(
+                None,
+                None,
+                all.iter().map(crate::markers::Marker::from_found).collect(),
+            );
+            s
+        }
+        _ => {
+            let mut s = (*shared.markers()).clone();
+            s.replace_run(
+                None,
+                None,
+                all.iter().map(crate::markers::Marker::from_found).collect(),
+            );
+            s
+        }
+    };
+    let _ = &mut store;
+    Arc::new(store)
 }
 
 fn apply_waivers_to_found(b: &Board, items: &mut [Found]) {
@@ -388,8 +482,7 @@ fn sort_stable(v: &mut [Found]) {
     v.sort_by_cached_key(|f| (f.key(), f.pos.x, f.pos.y));
 }
 
-/// Copper clearance (each item pair once, as KiCad reports it) and copper-to-edge checks:
-/// the region-restricted part of DRC.
+/// Tile-scoped checks from the DRC check registry (`Unit::Tile`).
 fn local_checks(
     b: &Board,
     idx: &ticad_geom::CopperIndex,
@@ -398,29 +491,24 @@ fn local_checks(
     task: &dyn ticad_geom::par::TaskCtx,
 ) -> Result<Vec<ticad_drc::Violation>, ticad_geom::par::Cancelled> {
     let cfg = ticad_drc::DrcConfig::from_board(b);
-    let mut out = if cfg.is_enabled("copper_clearance", opt.mode) {
-        let mut cc = match gpu {
-            Some(bp) => ticad_geom::par::one_task(task, || ticad_drc::copper_clearance_gpu(b, idx, bp, opt))?,
-            None => ticad_drc::copper_clearance_in(b, idx, opt, ticad_drc::DRC_TILE, task)?,
-        };
-        let mut seen = HashSet::new();
-        cc.retain(|v| {
-            let mut k = v.items.clone();
-            k.sort();
-            seen.insert((v.kind, k))
-        });
-        cc
-    } else {
-        Vec::new()
-    };
-    if cfg.is_enabled("copper_edge_clearance", opt.mode) {
-        out.extend(ticad_drc::edge_clearance_in(b, idx, opt, task)?);
+    let drc_ctx = ticad_drc::check::Ctx::new(b, idx, opt)
+        .with_gpu(gpu)
+        .with_task(task);
+    let reg = ticad_drc::check::Registry::default_checks();
+    let mut out = Vec::new();
+    for check in reg.checks() {
+        if check.unit() == ticad_drc::check::Unit::Tile
+            && cfg.is_enabled(check.id(), opt.mode)
+            && check.enabled(&drc_ctx)
+        {
+            out.extend(check.run_in(&drc_ctx, opt.region)?);
+        }
     }
     ticad_drc::config::filter_and_stamp(b, opt.mode, &mut out);
     Ok(out)
 }
 
-/// Per-item sizes, hole-to-hole, library footprint checks, and unconnected items.
+/// Net-scoped and board-scoped checks from the DRC check registry (`Unit::Net` and `Unit::Board`).
 #[allow(clippy::too_many_arguments)]
 fn global_checks(
     b: &Board,
@@ -433,61 +521,47 @@ fn global_checks(
     task: &dyn ticad_geom::par::TaskCtx,
 ) -> Result<Vec<ticad_drc::Violation>, ticad_geom::par::Cancelled> {
     let cfg = ticad_drc::DrcConfig::from_board(b);
-    let mut out = ticad_drc::sizes_with_index_for_mode_in(b, idx, mode, task)?;
-    if cfg.is_enabled("hole_to_hole", mode) {
-        out.extend(ticad_drc::hole_to_hole_in(b, task)?);
-    }
-    if cfg.is_enabled("starved_thermal", mode) {
-        out.extend(ticad_geom::par::one_task(task, || ticad_drc::starved_thermals(b))?);
-    }
-    if cfg.is_enabled("silk_edge_clearance", mode) {
-        out.extend(ticad_drc::checks::edge::silk_edge_clearance_in(b, task)?);
-    }
-    if cfg.is_enabled("silk_over_copper", mode) {
-        out.extend(ticad_drc::silk::silk_over_copper_in(b, task)?);
-    }
-    if cfg.is_enabled("unconnected_items", mode) {
-        for e in &conn.ratsnest {
-            out.push(ticad_drc::Violation::new(
-                b,
-                "unconnected_items",
-                "unconnected items",
-                vec![e.a_item, e.b_item],
-                e.a,
-                None,
-                None,
-                Some(e.length as Nm),
-            ));
+    let opts = ticad_drc::DrcOptions {
+        region,
+        skip_unconnected: false,
+        mode,
+    };
+    let drc_ctx = ticad_drc::check::Ctx::new(b, idx, &opts)
+        .with_library(library)
+        .with_parity(parity)
+        .with_conn(Some(conn))
+        .with_task(task);
+    let reg = ticad_drc::check::Registry::default_checks();
+    let mut out = Vec::new();
+    for check in reg.checks() {
+        if check.unit() == ticad_drc::check::Unit::Tile {
+            continue;
         }
-    }
-    if let Some(cmp) = library {
-        let opts = ticad_drc::DrcOptions { region, skip_unconnected: false, mode };
-        let drc_ctx = ticad_drc::check::Ctx::new(b, idx, &opts)
-            .with_library(Some(cmp))
-            .with_task(task);
-        let reg = ticad_drc::check::Registry::default_checks();
-        for check in reg.checks() {
-            if check.id() == "lib_footprint_mismatch"
-                && cfg.is_enabled(check.id(), mode)
-                && check.enabled(&drc_ctx)
-            {
-                out.extend(check.run_in(&drc_ctx, region)?);
+        if check.id() == "unconnected_items" {
+            if cfg.is_enabled("unconnected_items", mode) {
+                for e in &conn.ratsnest {
+                    out.push(ticad_drc::Violation::new(
+                        b,
+                        "unconnected_items",
+                        "unconnected items",
+                        vec![e.a_item, e.b_item],
+                        e.a,
+                        None,
+                        None,
+                        Some(e.length as Nm),
+                    ));
+                }
             }
+            continue;
         }
-    }
-    if let Some(par) = parity {
-        let opts = ticad_drc::DrcOptions { region, skip_unconnected: false, mode };
-        let drc_ctx = ticad_drc::check::Ctx::new(b, idx, &opts)
-            .with_parity(Some(par))
-            .with_task(task);
-        let reg = ticad_drc::check::Registry::default_checks();
-        for check in reg.checks() {
-            if matches!(check.id(), "schematic_parity" | "footprint_net")
-                && cfg.is_enabled(check.id(), mode)
-                && check.enabled(&drc_ctx)
-            {
-                out.extend(check.run_in(&drc_ctx, region)?);
-            }
+        if check.id() == "lib_footprint_mismatch" && library.is_none() {
+            continue;
+        }
+        if matches!(check.id(), "schematic_parity" | "footprint_net") && parity.is_none() {
+            continue;
+        }
+        if cfg.is_enabled(check.id(), mode) && check.enabled(&drc_ctx) {
+            out.extend(check.run_in(&drc_ctx, region)?);
         }
     }
     ticad_drc::config::filter_and_stamp(b, mode, &mut out);
@@ -705,5 +779,93 @@ mod tests {
             assert!(t2.elapsed() < Duration::from_secs(10), "jobs did not drain");
             std::thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    #[test]
+    fn superseded_drc_stage_never_publishes_stale_markers() {
+        use ticad_core::ops::Op;
+        use ticad_model::{NetId, Track};
+
+        let jobs = Arc::new(Jobs::new(2));
+        let board = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/boards/pic_programmer/pic_programmer.kicad_pcb");
+        let mut s = Session::open(&board).unwrap();
+
+        let shared = Arc::new(DrcShared::default());
+        let started = Arc::new(AtomicBool::new(false));
+        let gate = Arc::new((Mutex::new(false), Condvar::new()));
+        let stages: Vec<Arc<dyn Stage>> =
+            crate::pipeline::engine_stages(shared.clone(), Default::default(), None, true)
+                .into_iter()
+                .map(|st| {
+                    if st.key() == KEY {
+                        Arc::new(Held {
+                            inner: st,
+                            started: started.clone(),
+                            gate: gate.clone(),
+                        }) as Arc<dyn Stage>
+                    } else {
+                        st
+                    }
+                })
+                .collect();
+        let pipe = Arc::new(Pipeline::new(jobs.clone(), s.latest(), stages).unwrap());
+        s.set_pipeline(pipe.clone());
+
+        // Let initial run start and wait at the gate, then open it so rev=0 completes.
+        let t0 = Instant::now();
+        while !started.load(Ordering::SeqCst) {
+            assert!(t0.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        *gate.0.lock().unwrap() = true;
+        gate.1.notify_all();
+        while !pipe.is_current() {
+            assert!(t0.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+
+        // Now close the gate again and commit a violation (rev=1).
+        *gate.0.lock().unwrap() = false;
+        started.store(false, Ordering::SeqCst);
+        let viol_uuid = "dddddddd-0000-0000-0000-000000000001".to_owned();
+        let track = {
+            let ref_t = &s.board.tracks[0];
+            Track {
+                geom: ref_t.geom.clone(),
+                width: ref_t.width,
+                layer: ref_t.layer,
+                net: NetId(if ref_t.net.0 == 1 { 2 } else { 1 }),
+                locked: false,
+                uuid: viol_uuid.clone(),
+            }
+        };
+        s.apply(vec![Op::AddTrack(track)]).unwrap();
+
+        let t1 = Instant::now();
+        while !started.load(Ordering::SeqCst) {
+            assert!(t1.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+
+        // Supersede rev=1 with rev=2 (removing the violating track) before rev=1 finishes!
+        s.apply(vec![Op::RemoveTrack { uuid: viol_uuid.clone() }])
+            .unwrap();
+        *gate.0.lock().unwrap() = true;
+        gate.1.notify_all();
+
+        let t2 = Instant::now();
+        while !pipe.is_current() {
+            assert!(t2.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let snap = s.latest().load();
+        let store = crate::markers::from_snapshot(&snap).expect("markers published for rev=2");
+        assert!(
+            store
+                .iter()
+                .all(|m| m.key.item_uuids.iter().all(|u| u != &viol_uuid)),
+            "superseded rev=1 leaked stale marker"
+        );
     }
 }
