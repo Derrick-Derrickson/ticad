@@ -1286,6 +1286,7 @@ impl Shell {
             menubar_restored_once: false,
             last_canvas_id: None,
         };
+        crate::panels::history::HistoryPanel::register(&mut shell);
         crate::panels::history_versions::VersionsPanel::register(&mut shell);
         crate::panels::layers::LayersPanel::register(&mut shell);
         crate::panels::object_list::ObjectListPanel::register(&mut shell);

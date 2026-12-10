@@ -94,6 +94,7 @@ fn tab_order_reaches_every_shell_control() {
         a11y::label_response(&r, egui::accesskit::Role::Button, "Units: mm");
     }));
 
+    shell.shell.hide_panel("history");
     shell.render_initial();
 
     let expected_order = [
@@ -167,6 +168,7 @@ fn f6_cycles_regions() {
         a11y::label_response(&r, egui::accesskit::Role::TextInput, "Command input");
     }));
 
+    shell.shell.hide_panel("history");
     shell.render_initial();
 
     let mut t = 100u64;
