@@ -54,6 +54,15 @@ live-action-overwrite = [Ǿṽḗřẇřīŧḗ ···]
 # Action button to cancel overwriting the externally modified file
 live-action-cancel = [Ƈȧƞċḗŀ ··]
 
+# Message bar warning when copper zone fills are out of date (REQ_UI_212)
+notif-zones-stale = { $count ->
+    [one] [1 ċǿƥƥḗř ẑǿƞḗ ƒīŀŀ īş ǿŭŧ ǿƒ ƌȧŧḗ. ·············]
+   *[other] [{ $count } ċǿƥƥḗř ẑǿƞḗ ƒīŀŀş ȧřḗ ǿŭŧ ǿƒ ƌȧŧḗ. ··············]
+}
+
+# Action button on stale zone fills message bar to refill out-of-date zones
+notif-action-refill = [Řḗƒīŀŀ ··]
+
 # Permanent status bar indicator when watching the open board file (UIG-024)
 status-live-watching = [Ẇȧŧċħīƞɠ { $file } ·····]
 
@@ -431,3 +440,30 @@ status-select-filter-types-count = [{ $count }/{ $total } ŧẏƥḗş ····�
 status-select-filter-side = [şīƌḗ { $side } ····]
 status-select-filter-layer = [ŀȧẏḗř { $layer } ·····]
 status-select-filter-no-locked = [ŭƞŀǿƈķḗƌ ǿƞŀẏ ······]
+
+## Query Builder panel (T2.109)
+panel-query-builder-title = [Ɋŭḗřẏ ··]
+panel-query-builder-empty = [Ƞǿ ƀǿȧřƌ ǿƥḗƞ. Ǿƥḗƞ ȧ ƀǿȧřƌ ŧǿ ƀŭīŀƌ ɋŭḗřīḗş. ·························]
+query-builder-group-all = [Ȧŀŀ ·]
+query-builder-group-any = [Ȧƞẏ ·]
+query-builder-match-label = [Ḿȧŧƈħ ··]
+query-builder-add-condition = [Ȧƌƌ Řǿẇ ···]
+query-builder-add-group = [Ȧƌƌ Ɠřǿŭƥ ····]
+query-builder-remove-row = [Řḗḿǿṽḗ ···]
+query-builder-property-label = [Ƥřǿƥḗřŧẏ ····]
+query-builder-operator-label = [Ǿƥḗřȧŧǿř ····]
+query-builder-value-label = [Ṽȧŀŭḗ ··]
+query-builder-value-required = [Ṽȧŀŭḗ īş řḗɋŭīřḗƌ. ·········]
+query-builder-empty-expr = [Ɇƞŧḗř ȧ ɋŭḗřẏ ḗẋƥřḗşşīǿƞ. ·············]
+query-builder-advanced-text-note = [Ɇẋƥřḗşşīǿƞ ŭşḗş şẏƞŧȧẋ ƞǿŧ şħǿẇƞ īƞ řǿẇş; ḗƌīŧ ŧḗẋŧ ƌīřḗƈŧŀẏ. ································]
+query-builder-expression-label = [Ɋŭḗřẏ ḗẋƥřḗşşīǿƞ ·········]
+query-builder-action-select = [Şḗŀḗƈŧ ···]
+query-builder-action-filter = [Ƒīŀŧḗř ···]
+query-builder-action-clear-filter = [Ƈŀḗȧř Ƒīŀŧḗř ·····]
+query-builder-action-save = [Şȧṽḗ ··]
+query-builder-save-unavailable = [Şȧṽīƞɠ ɋŭḗřīḗş īş ƞǿŧ ȧṽȧīŀȧƀŀḗ ẏḗŧ. ····················]
+query-builder-save-name-label = [Ƞȧḿḗ ··]
+query-builder-history-heading = [Ħīşŧǿřẏ ···]
+query-builder-history-empty = [Ƞǿ ɋŭḗřīḗş řŭƞ ẏḗŧ. ··········]
+query-builder-bool-true = [ŧřŭḗ ·]
+query-builder-bool-false = [ƒȧŀşḗ ··]
