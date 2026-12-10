@@ -1,0 +1,92 @@
+# Altium Designer shortcut preset (generated from assets/keymaps/sources/altium-map.csv)
+# Altium Designer bindings take precedence over KDE standard and ticad defaults (UIG-136, UIG-138).
+preset altium
+
+# Mapped Altium Designer defaults
+bind canvas "Ctrl+C" edit.copy
+bind canvas "Ctrl+V" edit.paste
+bind canvas "Delete" edit.delete_at
+bind canvas "Ctrl+Z" edit.undo
+bind canvas "Ctrl+Y" edit.redo
+bind canvas "Shift+F" select.similar
+bind canvas "Ctrl+A" select.all
+bind canvas "Ctrl+B" select.inside_outline
+bind canvas "Ctrl+H" select.connected
+bind canvas "Ctrl+1" "select.store 1"
+bind canvas "Alt+1" "select.recall 1"
+bind canvas "Ctrl+2" "select.store 2"
+bind canvas "Alt+2" "select.recall 2"
+bind canvas "Ctrl+3" "select.store 3"
+bind canvas "Alt+3" "select.recall 3"
+bind canvas "Ctrl+4" "select.store 4"
+bind canvas "Alt+4" "select.recall 4"
+bind canvas "Ctrl+5" "select.store 5"
+bind canvas "Alt+5" "select.recall 5"
+bind canvas "Ctrl+6" "select.store 6"
+bind canvas "Alt+6" "select.recall 6"
+bind canvas "Ctrl+7" "select.store 7"
+bind canvas "Alt+7" "select.recall 7"
+bind canvas "Ctrl+8" "select.store 8"
+bind canvas "Alt+8" "select.recall 8"
+bind canvas "Ctrl+Shift+L" align.left
+bind canvas "Ctrl+Shift+R" align.right
+bind canvas "Ctrl+Shift+H" distribute.horizontal
+bind canvas "Ctrl+Shift+T" align.top
+bind canvas "Ctrl+Shift+B" align.bottom
+bind canvas "Ctrl+Shift+V" distribute.vertical
+bind canvas "Ctrl+Shift+D" align.to_grid
+bind canvas "Ctrl+F" view.flip
+bind canvas "Ctrl+PgDn" view.zoom_fit_all
+bind canvas "PgUp" view.zoom_in
+bind canvas "PgDn" view.zoom_out
+bind canvas "Ctrl+PgUp" "view.zoom 400%"
+bind canvas "L" "panel.show layers"
+bind canvas "Shift+C" select.filter_reset
+bind canvas "F11" "panel.show properties"
+bind canvas "F12" "panel.show query_builder"
+bind canvas "Shift+F12" "panel.show object_list"
+bind canvas "+" layer.next
+bind canvas "-" layer.prev
+bind canvas "Shift+A" route.auto
+bind canvas "Ctrl+W" route.begin
+bind canvas "Backspace" tool.back
+bind canvas "Ctrl+Alt+G" route.optimise
+bind canvas "Q" view.toggle_units
+bind canvas "Ctrl+M" inspect.distance
+bind canvas "F1" keys.list
+bind canvas "Space" edit.rotate
+bind canvas "Shift+Space" "edit.rotate cw"
+bind canvas "Comma" "route.arc_radius -"
+bind canvas "." "route.arc_radius +"
+bind canvas "Shift+R" route.next_mode
+bind canvas "Shift+W" "route.width next"
+bind canvas "Shift+V" "route.via_size next"
+bind canvas "6" "route.via_type next"
+
+# Unmapped ticad defaults preserved without collision (UIG-136)
+bind canvas "Ctrl+N" board.new
+bind canvas "Ctrl+O" board.open
+bind canvas "Ctrl+S" board.save
+bind canvas "Ctrl+0" "view.zoom 1:1"
+bind canvas "Alt+Left" view.back
+bind canvas "Alt+Right" view.forward
+bind canvas "V" route.via
+bind canvas "End" route.finish
+bind canvas "Alt+L, F" "layer.set F.Cu"
+bind canvas "Alt+L, B" "layer.set B.Cu"
+bind canvas "Alt+L, 1" "layer.set F.Cu"
+bind canvas "Alt+L, 2" "layer.set In1.Cu"
+bind canvas "Alt+L, 3" "layer.set In2.Cu"
+bind canvas "Alt+L, 4" "layer.set In3.Cu"
+bind canvas "Alt+L, 5" "layer.set In4.Cu"
+bind canvas "Alt+L, 6" "layer.set In5.Cu"
+bind canvas "Alt+L, 7" "layer.set In6.Cu"
+bind canvas "Alt+L, 8" "layer.set In7.Cu"
+bind canvas "Alt+L, 9" "layer.set In8.Cu"
+bind canvas "M" edit.move
+bind canvas "G" route.drag
+bind canvas "F" edit.flip
+bind canvas "Ctrl+D" edit.duplicate
+bind canvas "B" zone.fill_all
+bind canvas "N" grid.next
+bind canvas "Shift+N" grid.prev
