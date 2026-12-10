@@ -104,7 +104,8 @@ pub use tool::{
     ToolCommand, ToolOutcome, ToolStack, ToolStep,
 };
 pub use tools::{
-    DragTool, FreeAngleModifier, LeftDragMode, PlaceModeTool, SelectTool, DRAG_TOOL_ID,
+    DragTool, DrawShape, DrawTarget, DrawTool, FreeAngleModifier, LeftDragMode, PlaceModeTool,
+    SelectTool, DRAG_TOOL_ID, DRAW_TOOL_ID,
 };
 pub use units::{DisplayUnits, UnitsHandle};
 pub use view::{ScreenPoint, ViewportSize};
