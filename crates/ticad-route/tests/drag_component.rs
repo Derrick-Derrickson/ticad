@@ -9,7 +9,8 @@ use ticad_drc::DrcOptions;
 use ticad_geom::CopperIndex;
 use ticad_model::item::Item;
 use ticad_model::{
-    Board, Footprint, LayerId, LayerSet, NetId, Pad, PadKind, PadShape, Point, Track, TrackGeom,
+    Board, Footprint, LayerDef, LayerId, LayerSet, NetId, Pad, PadKind, PadShape, Point, Track,
+    TrackGeom,
 };
 use ticad_route::drag_component::{drag_component, TrackMoveMode};
 use ticad_route::ConflictMode;
@@ -114,6 +115,28 @@ fn make_fp(ref_des: &str, pos: Point, pads: Vec<Pad>, uuid: &str) -> Footprint {
 
 fn make_board() -> Board {
     let mut b = Board::default();
+    for id in [LayerId::F_CU, LayerId::B_CU] {
+        b.layers.push(LayerDef {
+            id,
+            kind: "signal".into(),
+            user_name: None,
+            function: None,
+        });
+    }
+    for id in [
+        LayerId::F_MASK,
+        LayerId::B_MASK,
+        LayerId::F_PASTE,
+        LayerId::B_PASTE,
+        LayerId::EDGE_CUTS,
+    ] {
+        b.layers.push(LayerDef {
+            id,
+            kind: "user".into(),
+            user_name: None,
+            function: None,
+        });
+    }
     b.nets = Arc::new(vec![String::new(), "SIG1".to_string(), "SIG2".to_string()]);
     let rules = Arc::make_mut(&mut b.rules);
     rules.clearance = 200_000; // 0.2 mm
@@ -277,15 +300,17 @@ fn req_rte_082_component_moved_with_tracks_relegalised() {
         vec![pad(pt(30.0, 10.0), sig1, LayerId::F_CU, "1", "pad_u2_1")],
         "fp_u2",
     ));
-    // Fixed obstacle pad on SIG2 right where a naive stretched line (10,15)->(30,10) would cross.
+    // Fixed obstacle pad on SIG2: clear of the initial track on y=10, but directly on the
+    // planned 45-degree segment (25,15)->(10,15) when U1 moves to (10,15), forcing walkaround.
     b.footprints.push(make_fp(
         "U3",
-        pt(20.0, 12.5),
-        vec![pad(pt(20.0, 12.5), sig2, LayerId::F_CU, "1", "pad_u3_1")],
+        pt(17.5, 15.0),
+        vec![pad(pt(17.5, 15.0), sig2, LayerId::F_CU, "1", "pad_u3_1")],
         "fp_u3",
     ));
     b.tracks.push(seg(pt(10.0, 10.0), pt(30.0, 10.0), sig1, LayerId::F_CU, 250_000, false, "t1"));
 
+    assert_drc_clean(&b);
     assert_eq!(ratsnest(&b).len(), 0);
 
     let snap = Snapshot::new(0, Arc::new(b.clone()));
@@ -304,6 +329,11 @@ fn req_rte_082_component_moved_with_tracks_relegalised() {
     all_ops.extend(res.ops);
     let next = apply_ops(&b, &all_ops);
 
+    assert!(
+        next.tracks.len() > 2,
+        "expected walkaround detour (>2 segments) around U3, got {} tracks",
+        next.tracks.len()
+    );
     assert_drc_clean(&next);
     assert_eq!(ratsnest(&next).len(), 0, "same connectivity must be preserved");
 }
@@ -397,4 +427,113 @@ fn locked_attached_track_is_not_modified_and_reported() {
         let t = next.tracks.iter().find(|t| t.uuid == "t_locked").expect("locked track kept");
         assert_eq!(t.endpoints(), (pt(10.0, 10.0), pt(20.0, 10.0)));
     }
+}
+
+#[test]
+fn reroute_drags_only_pad_segment_and_preserves_rest_of_line() {
+    let mut b = make_board();
+    let sig1 = NetId(1);
+    b.footprints.push(make_fp(
+        "U1",
+        pt(10.0, 10.0),
+        vec![pad(pt(10.0, 10.0), sig1, LayerId::F_CU, "1", "pad_u1_1")],
+        "fp_u1",
+    ));
+    b.footprints.push(make_fp(
+        "U2",
+        pt(30.0, 15.0),
+        vec![pad(pt(30.0, 15.0), sig1, LayerId::F_CU, "1", "pad_u2_1")],
+        "fp_u2",
+    ));
+    // Hand-routed line with an intermediate segment and an arc far from U1.
+    b.tracks.push(seg(pt(10.0, 10.0), pt(15.0, 10.0), sig1, LayerId::F_CU, 250_000, false, "t_pad"));
+    b.tracks.push(seg(pt(15.0, 10.0), pt(20.0, 15.0), sig1, LayerId::F_CU, 250_000, false, "t_mid"));
+    b.tracks.push(Track {
+        geom: TrackGeom::Arc {
+            start: pt(20.0, 15.0),
+            mid: pt(22.5, 16.0),
+            end: pt(25.0, 15.0),
+        },
+        width: 250_000,
+        layer: LayerId::F_CU,
+        net: sig1,
+        locked: false,
+        uuid: "t_arc".to_string(),
+    });
+    b.tracks.push(seg(pt(25.0, 15.0), pt(30.0, 15.0), sig1, LayerId::F_CU, 250_000, false, "t_far"));
+
+    let snap = Snapshot::new(0, Arc::new(b.clone()));
+    let delta = pt(0.0, 0.5);
+    let res = drag_component(
+        &snap,
+        &[("fp_u1".to_string(), delta)],
+        &HashSet::new(),
+        TrackMoveMode::Reroute,
+        ConflictMode::Shove,
+    )
+    .expect("nudge reroute succeeds");
+    assert!(res.warnings.is_empty(), "unexpected warnings: {:?}", res.warnings);
+
+    let mut all_ops = vec![move_fp_op(&b, "fp_u1", delta)];
+    all_ops.extend(res.ops);
+    let next = apply_ops(&b, &all_ops);
+
+    assert_drc_clean(&next);
+    assert_eq!(ratsnest(&next).len(), 0);
+    // The rest of the hand-routed line (including the arc) must be preserved untouched.
+    assert!(next.tracks.iter().any(|t| t.uuid == "t_mid"));
+    assert!(next.tracks.iter().any(|t| t.uuid == "t_arc" && matches!(t.geom, TrackGeom::Arc { .. })));
+    assert!(next.tracks.iter().any(|t| t.uuid == "t_far"));
+}
+
+#[test]
+fn reroute_multi_pad_component_with_interacting_lines() {
+    let mut b = make_board();
+    let sig1 = NetId(1);
+    let sig2 = NetId(2);
+    b.footprints.push(make_fp(
+        "J1",
+        pt(10.0, 10.5),
+        vec![
+            pad(pt(10.0, 10.0), sig1, LayerId::F_CU, "1", "pad_j1_1"),
+            pad(pt(10.0, 11.5), sig2, LayerId::F_CU, "2", "pad_j1_2"),
+        ],
+        "fp_j1",
+    ));
+    b.footprints.push(make_fp(
+        "J2",
+        pt(30.0, 10.5),
+        vec![
+            pad(pt(30.0, 10.0), sig1, LayerId::F_CU, "1", "pad_j2_1"),
+            pad(pt(30.0, 11.5), sig2, LayerId::F_CU, "2", "pad_j2_2"),
+        ],
+        "fp_j2",
+    ));
+    // Parallel routes from J1 to J2 so moving J1 downward causes line 1 to interact with line 2.
+    b.tracks.push(seg(pt(10.0, 10.0), pt(15.0, 10.0), sig1, LayerId::F_CU, 250_000, false, "l1_a"));
+    b.tracks.push(seg(pt(15.0, 10.0), pt(30.0, 10.0), sig1, LayerId::F_CU, 250_000, false, "l1_b"));
+    b.tracks.push(seg(pt(10.0, 11.5), pt(15.0, 11.5), sig2, LayerId::F_CU, 250_000, false, "l2_a"));
+    b.tracks.push(seg(pt(15.0, 11.5), pt(30.0, 11.5), sig2, LayerId::F_CU, 250_000, false, "l2_b"));
+
+    assert_drc_clean(&b);
+    assert_eq!(ratsnest(&b).len(), 0);
+
+    let snap = Snapshot::new(0, Arc::new(b.clone()));
+    let delta = pt(0.0, 3.0);
+    let res = drag_component(
+        &snap,
+        &[("fp_j1".to_string(), delta)],
+        &HashSet::new(),
+        TrackMoveMode::Reroute,
+        ConflictMode::Shove,
+    )
+    .expect("multi-pad interacting reroute succeeds");
+    assert!(res.warnings.is_empty(), "unexpected warnings: {:?}", res.warnings);
+
+    let mut all_ops = vec![move_fp_op(&b, "fp_j1", delta)];
+    all_ops.extend(res.ops);
+    let next = apply_ops(&b, &all_ops);
+
+    assert_drc_clean(&next);
+    assert_eq!(ratsnest(&next).len(), 0, "both nets must remain connected");
 }

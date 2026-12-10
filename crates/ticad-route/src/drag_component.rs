@@ -3,17 +3,13 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use ticad_core::{new_uuid, ops, Op, Snapshot};
-use ticad_geom::{CopperIndex, ItemRef};
-use ticad_model::geom::{pad_bbox, track_bbox};
+use ticad_core::{ops, Op, Snapshot};
+use ticad_model::geom::pad_bbox;
 use ticad_model::item::Item;
-use ticad_model::{Board, LayerId, NetId, Point, Rect, Track, TrackGeom, Via};
+use ticad_model::{Board, LayerId, NetId, Point, Track, TrackGeom};
 
-use crate::line::{self, Line};
-use crate::session::plan_waypoints;
-use crate::settings::{ConflictMode, CornerStyle, Posture, RouteOptions, RouteSettings};
-use crate::shove;
-use crate::walk::{self, Pending};
+use crate::drag::{self, DragMode};
+use crate::settings::ConflictMode;
 
 /// How tracks attached to a moved component's pads are handled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -136,85 +132,94 @@ pub fn drag_component(
     let mut warnings = Vec::new();
     let mut acc = OpAccumulator::new(orig_track_uuids, orig_via_uuids);
 
-    for ti in 0..orig.tracks.len() {
-        let t = &orig.tracks[ti];
-        if handled_tracks.contains(&t.uuid) {
-            continue;
-        }
-        let (a, b) = t.endpoints();
-        let da = endpoint_delta(t.net, t.layer, a);
-        let db = endpoint_delta(t.net, t.layer, b);
-        if da.is_none() && db.is_none() {
-            continue;
-        }
+    loop {
+        let next_track = work
+            .tracks
+            .iter()
+            .find(|t| {
+                if handled_tracks.contains(&t.uuid) {
+                    return false;
+                }
+                let (a, b) = t.endpoints();
+                endpoint_delta(t.net, t.layer, a).is_some()
+                    || endpoint_delta(t.net, t.layer, b).is_some()
+            })
+            .cloned();
+        let Some(t) = next_track else {
+            break;
+        };
+
         if t.locked {
             handled_tracks.insert(t.uuid.clone());
             warnings.push(format!("track '{}' is locked; left in place", t.uuid));
             continue;
         }
 
-        let line = Line::assemble(orig, ti);
-        if line.tracks.is_empty() {
-            handled_tracks.insert(t.uuid.clone());
+        let (a, b) = t.endpoints();
+        let da = endpoint_delta(t.net, t.layer, a);
+        let db = endpoint_delta(t.net, t.layer, b);
+
+        // Both ends moved by the same delta (e.g. a track between two pads of the same component):
+        // translate rigidly so its shape (including arcs) is preserved.
+        if let Some(d) = da
+            && db == Some(d)
+        {
+            let op = Op::Replace(Item::Track(stretch_track(&t, d, d)));
+            ops::apply(&mut work, op.clone())
+                .map_err(|e| format!("component rigid track move failed: {e}"))?;
+            acc.push(op);
+            handled_tracks.insert(t.uuid);
             continue;
         }
-        let line_uuids: Vec<String> = line
-            .tracks
-            .iter()
-            .map(|&idx| orig.tracks[idx].uuid.clone())
-            .collect();
-        for u in &line_uuids {
-            handled_tracks.insert(u.clone());
-        }
 
-        let orig_start = line.pts[0];
-        let orig_end = *line.pts.last().unwrap();
-        let d_start = endpoint_delta(line.net, line.layer, orig_start).unwrap_or(Point::ZERO);
-        let d_end = endpoint_delta(line.net, line.layer, orig_end).unwrap_or(Point::ZERO);
-        if d_start == Point::ZERO && d_end == Point::ZERO {
-            continue;
-        }
-        let new_start = orig_start + d_start;
-        let new_end = orig_end + d_end;
-
-        let proto = orig.tracks[line.tracks[0]].clone();
-        let reroute_res = if new_start == new_end {
-            Err("moved pad coincides with far endpoint".to_string())
+        let (drag_pos, drag_delta) = if let Some(d) = da {
+            (a, d)
         } else {
-            try_reroute_line(&work, snapshot.rev, &line_uuids, &proto, new_start, new_end, conflict)
+            (b, db.expect("at least one endpoint delta is Some"))
         };
+        let dest = drag_pos + drag_delta;
 
-        match reroute_res {
-            Ok(line_ops) => {
-                for op in &line_ops {
+        match drag_attached_endpoint(&work, snapshot.rev, drag_pos, t.layer, t.net, drag_delta, conflict) {
+            Ok(drag_ops) => {
+                for op in &drag_ops {
                     ops::apply(&mut work, op.clone())
                         .map_err(|e| format!("component reroute op failed: {e}"))?;
-                }
-                acc.extend(line_ops);
-            }
-            Err(reason) => {
-                // Fallback: leave attached tracks stretched and report, never delete.
-                let mut stretched_any = false;
-                for &idx in &line.tracks {
-                    let lt = &orig.tracks[idx];
-                    let (la, lb) = lt.endpoints();
-                    let lda = endpoint_delta(lt.net, lt.layer, la).unwrap_or(Point::ZERO);
-                    let ldb = endpoint_delta(lt.net, lt.layer, lb).unwrap_or(Point::ZERO);
-                    if lda != Point::ZERO || ldb != Point::ZERO {
-                        let stretched = stretch_track(lt, lda, ldb);
-                        let op = Op::Replace(Item::Track(stretched));
-                        ops::apply(&mut work, op.clone())
-                            .map_err(|e| format!("component stretch fallback failed: {e}"))?;
-                        acc.push(op);
-                        stretched_any = true;
+                    if let Op::AddTrack(new_t) = op
+                        && new_t.net == t.net
+                    {
+                        let (na, nb) = new_t.endpoints();
+                        let other = if na == dest {
+                            Some(nb)
+                        } else if nb == dest {
+                            Some(na)
+                        } else {
+                            None
+                        };
+                        if let Some(o) = other
+                            && endpoint_delta(new_t.net, new_t.layer, o).is_none()
+                        {
+                            handled_tracks.insert(new_t.uuid.clone());
+                        }
                     }
                 }
-                if stretched_any {
-                    warnings.push(format!(
-                        "could not reroute track '{}' ({reason}); left stretched",
-                        t.uuid
-                    ));
-                }
+                acc.extend(drag_ops);
+            }
+            Err(reason) => {
+                // Fallback: leave attached track stretched and report, never delete.
+                handled_tracks.insert(t.uuid.clone());
+                let stretched = stretch_track(
+                    &t,
+                    da.unwrap_or(Point::ZERO),
+                    db.unwrap_or(Point::ZERO),
+                );
+                let op = Op::Replace(Item::Track(stretched));
+                ops::apply(&mut work, op.clone())
+                    .map_err(|e| format!("component stretch fallback failed: {e}"))?;
+                acc.push(op);
+                warnings.push(format!(
+                    "could not reroute track '{}' ({reason}); left stretched",
+                    t.uuid
+                ));
             }
         }
     }
@@ -223,6 +228,23 @@ pub fn drag_component(
         ops: acc.into_ops(),
         warnings,
     })
+}
+
+fn drag_attached_endpoint(
+    work: &Board,
+    rev: u64,
+    pos: Point,
+    layer: LayerId,
+    net: NetId,
+    delta: Point,
+    conflict: ConflictMode,
+) -> Result<Vec<Op>, String> {
+    let work_snap = Snapshot::new(rev, Arc::new(work.clone()));
+    let res = drag::drag_corner_exact(&work_snap, pos, layer, net, delta, DragMode::from(conflict));
+    if res.is_err() && matches!(conflict, ConflictMode::Shove | ConflictMode::HugAndPush) {
+        return drag::drag_corner_exact(&work_snap, pos, layer, net, delta, DragMode::walkaround());
+    }
+    res
 }
 
 fn stretch_track(t: &Track, da: Point, db: Point) -> Track {
@@ -248,234 +270,6 @@ fn stretch_track(t: &Track, da: Point, db: Point) -> Track {
         }
     };
     next
-}
-
-fn simplify_pts(pts: Vec<Point>) -> Vec<Point> {
-    let mut dedup: Vec<Point> = Vec::with_capacity(pts.len());
-    for p in pts {
-        if dedup.last() != Some(&p) {
-            dedup.push(p);
-        }
-    }
-    dedup
-}
-
-fn line_region(b: &Board, removed_uuids: &[String], new_tracks: &[Track]) -> Rect {
-    let mut region = Rect::EMPTY;
-    for u in removed_uuids {
-        if let Some(t) = b.tracks.iter().find(|t| &t.uuid == u) {
-            region = region.union(&track_bbox(t));
-        }
-    }
-    for t in new_tracks {
-        region = region.union(&track_bbox(t));
-    }
-    region.inflate(2_000_000)
-}
-
-fn verify_line_ops(
-    work_snap: &Snapshot,
-    ops_list: &[Op],
-    region: Rect,
-    watch_uuids: &HashSet<String>,
-) -> Result<(), String> {
-    let viols = line::verify(work_snap, ops_list, region)?;
-    if let Some(v) = viols
-        .iter()
-        .filter(|v| !v.items.iter().any(|i| matches!(i, ItemRef::ZoneFill { .. })))
-        .find(|v| v.item_uuids.iter().any(|u| watch_uuids.contains(u)))
-    {
-        return Err(v.describe());
-    }
-    Ok(())
-}
-
-fn try_reroute_line(
-    work: &Board,
-    rev: u64,
-    removed_uuids: &[String],
-    proto: &Track,
-    new_start: Point,
-    new_end: Point,
-    conflict: ConflictMode,
-) -> Result<Vec<Op>, String> {
-    let work_snap = Snapshot::new(rev, Arc::new(work.clone()));
-
-    let mut raw_pts = vec![new_start];
-    raw_pts.extend(plan_waypoints(
-        new_start,
-        new_end,
-        CornerStyle::Deg45,
-        Posture::Auto,
-    ));
-    let pts = simplify_pts(raw_pts);
-    if pts.len() < 2 {
-        return Err("empty reroute path".into());
-    }
-    let direct_tracks = line::reassemble(proto, &pts);
-    let region = line_region(work, removed_uuids, &direct_tracks);
-
-    // 1. Try direct 45-degree waypoints first (avoids unnecessary shoves).
-    let mut direct_ops: Vec<Op> = removed_uuids
-        .iter()
-        .cloned()
-        .map(|uuid| Op::RemoveTrack { uuid })
-        .collect();
-    let direct_watch: HashSet<String> = direct_tracks.iter().map(|t| t.uuid.clone()).collect();
-    direct_ops.extend(direct_tracks.iter().cloned().map(Op::AddTrack));
-    if verify_line_ops(&work_snap, &direct_ops, region, &direct_watch).is_ok() {
-        return Ok(direct_ops);
-    }
-
-    if conflict == ConflictMode::Reject || conflict == ConflictMode::Stop {
-        return Err("reroute path blocked".into());
-    }
-
-    // 2. Try push-and-shove if enabled.
-    if matches!(conflict, ConflictMode::Shove | ConflictMode::HugAndPush)
-        && let Ok(shoved_ops) = try_shove_line(work, &work_snap, removed_uuids, &direct_tracks, region)
-    {
-        return Ok(shoved_ops);
-    }
-
-    // 3. Fall back to walkaround (try both directions).
-    try_walk_line(work, &work_snap, removed_uuids, proto, new_start, new_end)
-        .or_else(|_| try_walk_line(work, &work_snap, removed_uuids, proto, new_end, new_start))
-}
-
-fn try_shove_line(
-    work: &Board,
-    work_snap: &Snapshot,
-    removed_uuids: &[String],
-    new_tracks: &[Track],
-    mut region: Rect,
-) -> Result<Vec<Op>, String> {
-    let orig_track_uuids: HashSet<String> = work.tracks.iter().map(|t| t.uuid.clone()).collect();
-    let orig_via_uuids: HashSet<String> = work.vias.iter().map(|v| v.uuid.clone()).collect();
-    let removed_set: HashSet<String> = removed_uuids.iter().cloned().collect();
-
-    let mut shove_board = work.clone();
-    shove_board.tracks.retain(|t| !removed_set.contains(&t.uuid));
-
-    let mut placed: Vec<Track> = Vec::new();
-    let mut all_removed_tracks: Vec<String> = removed_uuids.to_vec();
-    let mut all_removed_vias: Vec<String> = Vec::new();
-    let mut extra_tracks: Vec<Track> = Vec::new();
-    let mut extra_vias: Vec<Via> = Vec::new();
-
-    for seg in new_tracks {
-        let p = shove::push(&shove_board, &placed, &[], seg, 8)?;
-        for u in &p.removed {
-            shove_board.tracks.retain(|t| &t.uuid != u);
-            extra_tracks.retain(|t| &t.uuid != u);
-            if orig_track_uuids.contains(u) && !all_removed_tracks.contains(u) {
-                all_removed_tracks.push(u.clone());
-            }
-        }
-        for u in &p.removed_vias {
-            shove_board.vias.retain(|v| &v.uuid != u);
-            extra_vias.retain(|v| &v.uuid != u);
-            if orig_via_uuids.contains(u) && !all_removed_vias.contains(u) {
-                all_removed_vias.push(u.clone());
-            }
-        }
-        for t in p.added {
-            region = region.union(&track_bbox(&t));
-            shove_board.tracks.push(t.clone());
-            if let Some(pos) = extra_tracks.iter().position(|x| x.uuid == t.uuid) {
-                extra_tracks[pos] = t;
-            } else {
-                extra_tracks.push(t);
-            }
-        }
-        for v in p.added_vias {
-            shove_board.vias.push(v.clone());
-            if let Some(pos) = extra_vias.iter().position(|x| x.uuid == v.uuid) {
-                extra_vias[pos] = v;
-            } else {
-                extra_vias.push(v);
-            }
-        }
-        placed.push(seg.clone());
-    }
-
-    let mut ops_list: Vec<Op> = Vec::new();
-    for uuid in all_removed_tracks {
-        ops_list.push(Op::RemoveTrack { uuid });
-    }
-    for uuid in all_removed_vias {
-        ops_list.push(Op::RemoveVia { uuid });
-    }
-    let mut watch: HashSet<String> = HashSet::new();
-    for t in new_tracks {
-        watch.insert(t.uuid.clone());
-        ops_list.push(Op::AddTrack(t.clone()));
-    }
-    for t in extra_tracks {
-        watch.insert(t.uuid.clone());
-        ops_list.push(Op::AddTrack(t));
-    }
-    for v in extra_vias {
-        watch.insert(v.uuid.clone());
-        ops_list.push(Op::AddVia(v));
-    }
-    verify_line_ops(work_snap, &ops_list, region.inflate(1_000_000), &watch)?;
-    Ok(ops_list)
-}
-
-fn try_walk_line(
-    work: &Board,
-    work_snap: &Snapshot,
-    removed_uuids: &[String],
-    proto: &Track,
-    start: Point,
-    end: Point,
-) -> Result<Vec<Op>, String> {
-    let removed_set: HashSet<String> = removed_uuids.iter().cloned().collect();
-    let mut walk_board = work.clone();
-    walk_board.tracks.retain(|t| !removed_set.contains(&t.uuid));
-    let idx = CopperIndex::build(&walk_board);
-    let opts = RouteOptions::default();
-    let settings = RouteSettings {
-        conflict_mode: ConflictMode::Walkaround,
-        corner_style: CornerStyle::Deg45,
-        ..RouteSettings::default()
-    };
-    let pending = Pending {
-        net: proto.net,
-        layer: proto.layer,
-        width: proto.width,
-        tracks: &[],
-        vias: &[],
-        opts: &opts,
-    };
-    let res = walk::around_board(&walk_board, &idx, &pending, start, end, &settings);
-    if !res.reached {
-        return Err(res
-            .blocker
-            .map(|bl| bl.what)
-            .unwrap_or_else(|| "walkaround blocked".into()));
-    }
-
-    let mut region = line_region(work, removed_uuids, &res.tracks);
-    let mut walked_tracks: Vec<Track> = Vec::with_capacity(res.tracks.len());
-    for mut t in res.tracks {
-        if t.uuid.is_empty() {
-            t.uuid = new_uuid();
-        }
-        region = region.union(&track_bbox(&t));
-        walked_tracks.push(t);
-    }
-
-    let mut ops_list: Vec<Op> = removed_uuids
-        .iter()
-        .cloned()
-        .map(|uuid| Op::RemoveTrack { uuid })
-        .collect();
-    let watch: HashSet<String> = walked_tracks.iter().map(|t| t.uuid.clone()).collect();
-    ops_list.extend(walked_tracks.into_iter().map(Op::AddTrack));
-    verify_line_ops(work_snap, &ops_list, region.inflate(1_000_000), &watch)?;
-    Ok(ops_list)
 }
 
 /// Accumulates operations across multiple rerouted lines so that removing a track or via
@@ -510,6 +304,17 @@ impl OpAccumulator {
             Op::RemoveVia { uuid } if !self.orig_vias.contains(uuid) => {
                 self.ops
                     .retain(|o| !matches!(o, Op::AddVia(v) if &v.uuid == uuid));
+            }
+            Op::Replace(Item::Track(t)) if !self.orig_tracks.contains(&t.uuid) => {
+                if let Some(existing) = self
+                    .ops
+                    .iter_mut()
+                    .find(|o| matches!(o, Op::AddTrack(x) if x.uuid == t.uuid))
+                {
+                    *existing = Op::AddTrack(t.clone());
+                } else {
+                    self.ops.push(op);
+                }
             }
             _ => self.ops.push(op),
         }
