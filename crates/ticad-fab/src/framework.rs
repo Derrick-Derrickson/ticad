@@ -271,6 +271,12 @@ pub trait Generator: Send + Sync {
     /// Schema of accepted settings for this generator.
     fn settings(&self) -> Schema;
 
+    /// Whether this generator runs on its own dedicated thread or process and should be
+    /// scheduled outside the CPU worker pool (`par_items`).
+    fn runs_off_pool(&self) -> bool {
+        false
+    }
+
     /// Generate output files into `sink` from `snapshot` and `settings`.
     fn generate(
         &self,
@@ -299,15 +305,19 @@ impl Registry {
         r
     }
 
-    /// Register a generator under its [`Generator::id`].
-    pub fn register(&mut self, generator: impl Generator + 'static) {
-        self.register_arc(Arc::new(generator));
+    /// Register a generator under its [`Generator::id`], rejecting duplicate IDs.
+    pub fn register(&mut self, generator: impl Generator + 'static) -> Result<(), String> {
+        self.register_arc(Arc::new(generator))
     }
 
-    /// Register a shared generator under its [`Generator::id`].
-    pub fn register_arc(&mut self, generator: Arc<dyn Generator>) {
+    /// Register a shared generator under its [`Generator::id`], rejecting duplicate IDs.
+    pub fn register_arc(&mut self, generator: Arc<dyn Generator>) -> Result<(), String> {
         let id = generator.id().to_owned();
+        if self.generators.contains_key(&id) {
+            return Err(format!("duplicate generator id `{id}`"));
+        }
         self.generators.insert(id, generator);
+        Ok(())
     }
 
     /// Look up a generator by ID.
@@ -576,9 +586,12 @@ pub fn run_outputs_ctx<C: ticad_model::par::TaskCtx>(
         })
         .collect::<Result<Vec<_>, String>>()?;
 
-    let (post, primary): (Vec<_>, Vec<_>) = resolved
+    let (post, rest): (Vec<_>, Vec<_>) = resolved
         .into_iter()
         .partition(|(g, _)| g.id() == "gerber_job");
+    let (off_pool, primary): (Vec<_>, Vec<_>) = rest
+        .into_iter()
+        .partition(|(g, _)| g.runs_off_pool());
 
     let done = AtomicUsize::new(0);
     let sinks: Vec<Result<OutputSink, String>> = par_items(&primary, ctx, |_, (generator, settings), _| {
@@ -600,6 +613,21 @@ pub fn run_outputs_ctx<C: ticad_model::par::TaskCtx>(
                 return Err(format!("duplicate fabrication file name {}", f.name));
             }
             out.push(f);
+        }
+    }
+
+    for (generator, settings) in off_pool {
+        let mut sink = OutputSink::new();
+        generator.generate(snapshot, settings, &mut sink)?;
+        for f in sink.into_files() {
+            if !seen.insert(f.name.clone()) {
+                return Err(format!("duplicate fabrication file name {}", f.name));
+            }
+            out.push(f);
+        }
+        let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+        if let Some(cb) = progress {
+            cb(n, total);
         }
     }
 
@@ -721,9 +749,12 @@ pub fn write_outputs_partial_ctx<C: ticad_model::par::TaskCtx>(
         })
         .collect::<Result<Vec<_>, String>>()?;
 
-    let (post, primary): (Vec<_>, Vec<_>) = resolved
+    let (post, rest): (Vec<_>, Vec<_>) = resolved
         .into_iter()
         .partition(|(g, _)| g.id() == "gerber_job");
+    let (off_pool, primary): (Vec<_>, Vec<_>) = rest
+        .into_iter()
+        .partition(|(g, _)| g.runs_off_pool());
 
     let done = AtomicUsize::new(0);
     let sinks: Vec<(String, Result<OutputSink, String>)> =
@@ -758,6 +789,30 @@ pub fn write_outputs_partial_ctx<C: ticad_model::par::TaskCtx>(
                 }
             }
             Err(e) => errors.push(format!("{gen_id}: {e}")),
+        }
+    }
+
+    for (generator, settings) in off_pool {
+        let mut sink = OutputSink::new();
+        match generator.generate(snapshot, settings, &mut sink) {
+            Ok(()) => {
+                for f in sink.into_files() {
+                    if let Err(e) = validate_output_filename(&f.name) {
+                        errors.push(format!("{}: {e}", generator.id()));
+                        continue;
+                    }
+                    if !seen.insert(f.name.clone()) {
+                        errors.push(format!("duplicate fabrication file name {}", f.name));
+                        continue;
+                    }
+                    out.push(f);
+                }
+            }
+            Err(e) => errors.push(format!("{}: {e}", generator.id())),
+        }
+        let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+        if let Some(cb) = progress {
+            cb(n, total);
         }
     }
 

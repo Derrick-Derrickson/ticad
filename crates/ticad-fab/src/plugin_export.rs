@@ -403,6 +403,10 @@ impl Generator for ExternalExporterGenerator {
         exporter_schema()
     }
 
+    fn runs_off_pool(&self) -> bool {
+        true
+    }
+
     fn generate(
         &self,
         snapshot: &Snapshot,
@@ -522,6 +526,10 @@ impl Generator for PythonExporterGenerator {
         exporter_schema()
     }
 
+    fn runs_off_pool(&self) -> bool {
+        true
+    }
+
     fn generate(
         &self,
         snapshot: &Snapshot,
@@ -549,8 +557,9 @@ pub fn register_toml_exporters(
     let mut infos = Vec::with_capacity(specs.len());
     for spec in specs {
         let generator = ExternalExporterGenerator::new(spec);
-        infos.push(generator.info());
-        registry.register(generator);
+        let info = generator.info();
+        registry.register(generator)?;
+        infos.push(info);
     }
     Ok(infos)
 }

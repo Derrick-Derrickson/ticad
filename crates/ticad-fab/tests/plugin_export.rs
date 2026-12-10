@@ -120,9 +120,10 @@ def export_neutral(data):
     # Verify read-only data only: attempting to invoke a board command must fail.
     try:
         ticad.invoke("board.save")
-        raise RuntimeError("exporter should not have write access to board")
     except RuntimeError:
         pass
+    else:
+        raise AssertionError("exporter should not have write access to board")
     lines = []
     for c in data["components"]:
         lines.append(f"COMP {c['reference']} {c['value']} {c['side']} {c['x_mm']},{c['y_mm']}")
@@ -154,7 +155,7 @@ def export_neutral(data):
             ticad_script::plugin::run_exporter(9001, &plugin_name, id, json_data, default_filename)
         }),
     );
-    reg.register_arc(Arc::new(py_gen));
+    reg.register_arc(Arc::new(py_gen)).unwrap();
 
     // User selects both installed exporters via [[output]] definitions.
     let toml_both = format!(
@@ -268,4 +269,71 @@ extension = "ok"
         std::fs::read_to_string(out_dir.join("fail_test.ok")).unwrap(),
         "OK_OUTPUT"
     );
+}
+
+#[test]
+fn exporter_id_clashes_with_builtin_or_duplicate_are_rejected() {
+    let tmp = TempDir::new("clash");
+
+    for builtin in ["gerber", "gerber_job", "bom", "position", "excellon"] {
+        let toml_path = tmp.path().join(format!("clash_{builtin}.toml"));
+        std::fs::write(
+            &toml_path,
+            format!(
+                r#"[[exporter]]
+id = "{builtin}"
+program = "python3"
+"#
+            ),
+        )
+        .unwrap();
+        let mut reg = Registry::with_defaults();
+        let err = register_toml_exporters(&toml_path, &mut reg).unwrap_err();
+        assert!(
+            err.contains(builtin) && err.contains("duplicate"),
+            "expected duplicate error for `{builtin}`, got: {err}"
+        );
+    }
+
+    let dup_toml = tmp.path().join("dup.toml");
+    std::fs::write(
+        &dup_toml,
+        r#"[[exporter]]
+id = "custom_a"
+program = "python3"
+
+[[exporter]]
+id = "custom_a"
+program = "python3"
+"#,
+    )
+    .unwrap();
+    let mut reg = Registry::with_defaults();
+    let err = register_toml_exporters(&dup_toml, &mut reg).unwrap_err();
+    assert!(err.contains("custom_a") && err.contains("duplicate"), "got: {err}");
+
+    // Registering a Python exporter with a built-in or already-registered ID also fails.
+    let mut reg = Registry::with_defaults();
+    let toml_one = tmp.path().join("one.toml");
+    std::fs::write(
+        &toml_one,
+        r#"[[exporter]]
+id = "custom_ext"
+program = "python3"
+"#,
+    )
+    .unwrap();
+    register_toml_exporters(&toml_one, &mut reg).unwrap();
+
+    for clash_id in ["gerber", "custom_ext"] {
+        let py_gen = PythonExporterGenerator::new(
+            clash_id,
+            "Clash",
+            "",
+            "txt",
+            Arc::new(|_, _, _| Ok(Vec::new())),
+        );
+        let err = reg.register_arc(Arc::new(py_gen)).unwrap_err();
+        assert!(err.contains(clash_id) && err.contains("duplicate"), "got: {err}");
+    }
 }

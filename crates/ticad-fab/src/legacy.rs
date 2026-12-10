@@ -15,15 +15,15 @@ use serde::Deserialize;
 
 /// Register all built-in legacy generators on `registry`.
 pub fn register_defaults(registry: &mut Registry) {
-    registry.register(GerberGenerator);
-    registry.register(GerberX3Generator);
-    registry.register(GerberJobGenerator);
-    registry.register(ExcellonGenerator);
-    registry.register(DrillMapGenerator);
-    registry.register(DrillReportGenerator);
-    registry.register(PositionGenerator);
-    registry.register(BomGenerator);
-    registry.register(PlacementGenerator);
+    registry.register(GerberGenerator).expect("unique built-in id");
+    registry.register(GerberX3Generator).expect("unique built-in id");
+    registry.register(GerberJobGenerator).expect("unique built-in id");
+    registry.register(ExcellonGenerator).expect("unique built-in id");
+    registry.register(DrillMapGenerator).expect("unique built-in id");
+    registry.register(DrillReportGenerator).expect("unique built-in id");
+    registry.register(PositionGenerator).expect("unique built-in id");
+    registry.register(BomGenerator).expect("unique built-in id");
+    registry.register(PlacementGenerator).expect("unique built-in id");
 }
 
 pub(crate) fn template_schema() -> Schema {

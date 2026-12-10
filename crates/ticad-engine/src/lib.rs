@@ -3031,7 +3031,7 @@ impl Engine {
             ticad_fab::plugin_export::register_toml_exporters(p, &mut reg).map_err(EngineError)?;
         }
         for g in &extra_generators {
-            reg.register_arc(Arc::clone(g));
+            reg.register_arc(Arc::clone(g)).map_err(EngineError)?;
         }
         let user_defs = match &path {
             Some(p) => ticad_fab::framework::load_outputs(p, &reg).map_err(EngineError)?,
@@ -3045,8 +3045,7 @@ impl Engine {
             dir,
             defs,
             refill,
-            config_path: path.clone(),
-            extra_generators,
+            registry: reg,
         };
         Ok((input, user_count, path))
     }
