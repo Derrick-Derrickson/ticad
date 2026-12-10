@@ -29,6 +29,7 @@ pub struct PreferencesDialog {
     selected_page: String,
     search_query: String,
     form: PropertyForm,
+    colours: super::prefs_colours::ColoursPage,
     last_error: Option<String>,
 }
 
@@ -45,6 +46,7 @@ impl PreferencesDialog {
             selected_page: CANONICAL_PAGES[0].to_owned(),
             search_query: String::new(),
             form: PropertyForm::new("preferences_dialog"),
+            colours: super::prefs_colours::ColoursPage::new(),
             last_error: None,
         }
     }
@@ -87,7 +89,7 @@ impl PreferencesDialog {
             self.draw_unavailable(ctx, &tokens);
             return;
         };
-        self.draw_with_prefs(ctx, &prefs, &tokens, unit);
+        self.draw_inner(ctx, &prefs, &tokens, unit, Some(state));
     }
 
     fn draw_unavailable(&mut self, ctx: &egui::Context, tokens: &Tokens) {
@@ -133,6 +135,17 @@ impl PreferencesDialog {
         prefs: &PrefsHandle,
         tokens: &Tokens,
         unit: LengthUnit,
+    ) {
+        self.draw_inner(ctx, prefs, tokens, unit, None);
+    }
+
+    fn draw_inner(
+        &mut self,
+        ctx: &egui::Context,
+        prefs: &PrefsHandle,
+        tokens: &Tokens,
+        unit: LengthUnit,
+        mut state: Option<&mut ShellState>,
     ) {
         if !self.open {
             return;
@@ -283,6 +296,8 @@ impl PreferencesDialog {
                                 .id_salt(("prefs_page_scroll", &self.selected_page))
                                 .auto_shrink([false, false])
                                 .show(ui, |ui| {
+                                    let show_colours_editor =
+                                        self.selected_page == "Colours" && state.is_some();
                                     if visible_pages.is_empty() && !query.is_empty() {
                                         ui.label(
                                             RichText::new(crate::tr!(
@@ -292,7 +307,7 @@ impl PreferencesDialog {
                                             .font(tokens.text_body.clone())
                                             .color(tokens.fg_inactive),
                                         );
-                                    } else if page_defs.is_empty() {
+                                    } else if page_defs.is_empty() && !show_colours_editor {
                                         ui.label(
                                             RichText::new(crate::tr!(
                                                 "prefs-page-empty",
@@ -302,16 +317,26 @@ impl PreferencesDialog {
                                             .color(tokens.fg_inactive),
                                         );
                                     } else {
-                                        let sections =
-                                            FormSection::from_settings(&page_defs, &values);
-                                        let opts = PropertyFormOptions::dialog(unit);
-                                        let edits =
-                                            self.form.show(ui, &sections, tokens, &opts);
-                                        for edit in edits {
-                                            match prefs.set_from_str(&edit.name, &edit.value) {
-                                                Ok(_) => self.last_error = None,
-                                                Err(e) => self.last_error = Some(e.to_string()),
+                                        if !page_defs.is_empty() {
+                                            let sections =
+                                                FormSection::from_settings(&page_defs, &values);
+                                            let opts = PropertyFormOptions::dialog(unit);
+                                            let edits =
+                                                self.form.show(ui, &sections, tokens, &opts);
+                                            for edit in edits {
+                                                match prefs.set_from_str(&edit.name, &edit.value) {
+                                                    Ok(_) => self.last_error = None,
+                                                    Err(e) => self.last_error = Some(e.to_string()),
+                                                }
                                             }
+                                            if show_colours_editor {
+                                                ui.add_space(tokens.space_m);
+                                            }
+                                        }
+                                        if self.selected_page == "Colours"
+                                            && let Some(shell_state) = state.as_deref_mut()
+                                        {
+                                            self.colours.draw(ui, shell_state, tokens);
                                         }
                                     }
 
@@ -331,12 +356,14 @@ impl PreferencesDialog {
                 ui.separator();
                 ui.horizontal(|ui| {
                     let has_page_settings = !schema.page_settings(&self.selected_page).is_empty();
+                    let can_reset =
+                        has_page_settings || (self.selected_page == "Colours" && state.is_some());
                     let reset_label = crate::tr!(
                         "btn-prefs-reset-page",
                         context: "Button to reset the active preferences page to its defaults"
                     );
                     if ui
-                        .add_enabled(has_page_settings, egui::Button::new(reset_label))
+                        .add_enabled(can_reset, egui::Button::new(reset_label))
                         .clicked()
                     {
                         reset_clicked = true;
@@ -355,13 +382,21 @@ impl PreferencesDialog {
             });
 
         if reset_clicked {
-            match prefs.reset_page(&self.selected_page) {
-                Ok(_) => {
-                    self.form = PropertyForm::new("preferences_dialog");
-                    self.last_error = None;
-                }
-                Err(e) => {
-                    self.last_error = Some(e.to_string());
+            if self.selected_page == "Colours"
+                && let Some(shell_state) = state
+            {
+                self.colours.reset_to_default(shell_state);
+                self.last_error = None;
+            }
+            if !schema.page_settings(&self.selected_page).is_empty() {
+                match prefs.reset_page(&self.selected_page) {
+                    Ok(_) => {
+                        self.form = PropertyForm::new("preferences_dialog");
+                        self.last_error = None;
+                    }
+                    Err(e) => {
+                        self.last_error = Some(e.to_string());
+                    }
                 }
             }
         }
