@@ -587,6 +587,98 @@ impl Route {
                 }
             }
         }
+        // Check against pending other-net items and pending keepout zones (e.g. placed via structures).
+        if !self.vias.is_empty() || !self.tracks.is_empty() || !self.zones.is_empty() {
+            let stack = b.copper_stack();
+            let subj = ticad_rules::Subject {
+                item: me_item,
+                net,
+                prims: std::slice::from_ref(rule_prim),
+            };
+            for &l in layers {
+                for pv in &self.vias {
+                    if pv.net == net {
+                        continue;
+                    }
+                    let pv_layers = crate::via::span_layers_of(&stack, pv.layers);
+                    if !pv_layers.contains(&l) {
+                        continue;
+                    }
+                    let pv_prim = Prim::cap(pv.pos, pv.pos, pv.size / 2);
+                    let them = ticad_rules::Subject {
+                        item: ItemRef::Via(u32::MAX),
+                        net: pv.net,
+                        prims: std::slice::from_ref(&pv_prim),
+                    };
+                    let req = res.clearance(b, subj, them, Some(l));
+                    let g = gap(prim, &pv_prim);
+                    if g < req as f64 - ticad_drc::DRC_EPSILON {
+                        let deficit = req as f64 - g;
+                        if worst.as_ref().is_none_or(|w| deficit > w.0) {
+                            worst = Some((
+                                deficit,
+                                Blocker {
+                                    item: None,
+                                    what: format!("pending via ({}) on {l}", b.net_name(pv.net)),
+                                    required: req,
+                                    actual: g.max(0.0) as Nm,
+                                    at: pv.pos,
+                                },
+                            ));
+                        }
+                    }
+                }
+                for pt in &self.tracks {
+                    if pt.net == net || pt.layer != l {
+                        continue;
+                    }
+                    let pt_prim = match pt.geom {
+                        TrackGeom::Segment { a, b: tb } => Prim::cap(a, tb, pt.width / 2),
+                        TrackGeom::Arc { start, mid, end } => Prim::arc(start, mid, end, pt.width / 2),
+                    };
+                    let them = ticad_rules::Subject {
+                        item: ItemRef::Track(u32::MAX),
+                        net: pt.net,
+                        prims: std::slice::from_ref(&pt_prim),
+                    };
+                    let req = res.clearance(b, subj, them, Some(l));
+                    let g = gap(prim, &pt_prim);
+                    if g < req as f64 - ticad_drc::DRC_EPSILON {
+                        let deficit = req as f64 - g;
+                        if worst.as_ref().is_none_or(|w| deficit > w.0) {
+                            worst = Some((
+                                deficit,
+                                Blocker {
+                                    item: None,
+                                    what: format!("pending track ({}) on {l}", b.net_name(pt.net)),
+                                    required: req,
+                                    actual: g.max(0.0) as Nm,
+                                    at: pt.endpoints().0,
+                                },
+                            ));
+                        }
+                    }
+                }
+                for pz in &self.zones {
+                    let Some(k) = &pz.keepout else { continue };
+                    if !pz.layers.contains(l) || !(if is_via { k.vias } else { k.tracks }) {
+                        continue;
+                    }
+                    let Some(outer) = pz.outline.first().filter(|r| r.len() >= 3) else { continue };
+                    let outer_poly = Prim::Poly { pts: outer.iter().map(|p| P::from(*p)).collect() };
+                    if gap(prim, &outer_poly) <= 0.0 {
+                        let what = if is_via { "vias" } else { "tracks" };
+                        return Some(Blocker {
+                            item: None,
+                            what: format!("pending rule area on {l} (no {what} allowed)"),
+                            required: 0,
+                            actual: 0,
+                            at: outer[0],
+                        });
+                    }
+                }
+            }
+        }
         worst.map(|w| w.1)
     }
 
@@ -612,6 +704,59 @@ impl Route {
                 match it.item {
                     ItemRef::Track(t) if !b.tracks[t as usize].locked => out.push(t),
                     _ => return None,
+                }
+            }
+        }
+        // Pending other-net vias, tracks, and keepout zones are unmovable.
+        if !self.vias.is_empty() || !self.tracks.is_empty() || !self.zones.is_empty() {
+            let stack = b.copper_stack();
+            let subj = ticad_rules::Subject {
+                item: ItemRef::Track(u32::MAX),
+                net: self.net,
+                prims: std::slice::from_ref(prim),
+            };
+            for pv in &self.vias {
+                if pv.net == self.net || !crate::via::span_layers_of(&stack, pv.layers).contains(&l) {
+                    continue;
+                }
+                let pv_prim = Prim::cap(pv.pos, pv.pos, pv.size / 2);
+                let them = ticad_rules::Subject {
+                    item: ItemRef::Via(u32::MAX),
+                    net: pv.net,
+                    prims: std::slice::from_ref(&pv_prim),
+                };
+                let req = res.clearance(b, subj, them, Some(l));
+                if gap(prim, &pv_prim) < req as f64 - ticad_drc::DRC_EPSILON {
+                    return None;
+                }
+            }
+            for pt in &self.tracks {
+                if pt.net == self.net || pt.layer != l {
+                    continue;
+                }
+                let pt_prim = match pt.geom {
+                    TrackGeom::Segment { a, b: tb } => Prim::cap(a, tb, pt.width / 2),
+                    TrackGeom::Arc { start, mid, end } => Prim::arc(start, mid, end, pt.width / 2),
+                };
+                let them = ticad_rules::Subject {
+                    item: ItemRef::Track(u32::MAX),
+                    net: pt.net,
+                    prims: std::slice::from_ref(&pt_prim),
+                };
+                let req = res.clearance(b, subj, them, Some(l));
+                if gap(prim, &pt_prim) < req as f64 - ticad_drc::DRC_EPSILON {
+                    return None;
+                }
+            }
+            for pz in &self.zones {
+                let Some(k) = &pz.keepout else { continue };
+                if !pz.layers.contains(l) || !k.tracks {
+                    continue;
+                }
+                let Some(outer) = pz.outline.first().filter(|r| r.len() >= 3) else { continue };
+                let outer_poly = Prim::Poly { pts: outer.iter().map(|p| P::from(*p)).collect() };
+                if gap(prim, &outer_poly) <= 0.0 {
+                    return None;
                 }
             }
         }

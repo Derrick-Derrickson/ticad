@@ -2157,33 +2157,75 @@ impl Engine {
     fn delete_at_inner(&mut self, at: Point, layer: Option<LayerId>) -> R<String> {
         let b = self.board()?;
         let pp = P::from(at);
-        let mut ops = Vec::new();
+        let mut hit_uuids = Vec::new();
+        let mut what = Vec::new();
         for t in &b.tracks {
             if layer.is_some_and(|l| l != t.layer) {
                 continue;
             }
             let (a, e) = t.endpoints();
             if ticad_geom::prim::pt_seg(pp, a.into(), e.into()) <= t.width as f64 / 2.0 {
-                ops.push(Op::RemoveTrack { uuid: t.uuid.clone() });
+                hit_uuids.push(t.uuid.clone());
+                what.push(format!("track {} [{}]", t.layer, b.net_name(t.net)));
             }
         }
         for v in &b.vias {
             if v.pos.dist(at) <= v.size as f64 / 2.0 {
-                ops.push(Op::RemoveVia { uuid: v.uuid.clone() });
+                hit_uuids.push(v.uuid.clone());
+                what.push(format!("via [{}]", b.net_name(v.net)));
             }
         }
-        let what: Vec<String> = ops
-            .iter()
-            .filter_map(|o| match o {
-                Op::RemoveTrack { uuid } => b.tracks.by_uuid(uuid).and_then(|i| b.tracks.get(i)).map(|t| format!("track {} [{}]", t.layer, b.net_name(t.net))),
-                Op::RemoveVia { uuid } => b.vias.by_uuid(uuid).and_then(|i| b.vias.get(i)).map(|v| format!("via [{}]", b.net_name(v.net))),
-                _ => None,
-            })
-            .collect();
-        let n = ops.len();
-        if n == 0 {
+        if hit_uuids.is_empty() {
             return err(format!("no track/via at {at}"));
         }
+
+        // Expand any hit item belonging to a group so the whole group (e.g. a placed via
+        // structure) is removed together in one commit.
+        let mut seen = std::collections::HashSet::new();
+        let mut leaf_ops = Vec::new();
+        let mut group_ops = Vec::new();
+        let push_leaf = |uuid: String, leaf_ops: &mut Vec<Op>, seen: &mut std::collections::HashSet<String>| {
+            if !seen.insert(uuid.clone()) {
+                return;
+            }
+            if b.vias.by_uuid(&uuid).is_some() {
+                leaf_ops.push(Op::RemoveVia { uuid });
+            } else if b.tracks.by_uuid(&uuid).is_some() {
+                leaf_ops.push(Op::RemoveTrack { uuid });
+            } else if let Some(kind) = ItemKind::ALL.iter().copied().find(|&k| {
+                k != ItemKind::Group
+                    && ticad_core::ops::find_item(b, &ticad_core::ops::ItemRef::new(k, uuid.clone())).is_some()
+            }) {
+                leaf_ops.push(Op::Remove(ticad_core::ops::ItemRef::new(kind, uuid)));
+            }
+        };
+
+        for u in hit_uuids {
+            if let Some(mut gi) = b.group_of_uuid(&u) {
+                while let Some(parent) = b.group_of_uuid(&b.groups[gi].uuid) {
+                    gi = parent;
+                }
+                let root_uuid = b.groups[gi].uuid.clone();
+                for m in b.members_deep(gi) {
+                    if b.group_index_of_uuid(&m).is_some() {
+                        if seen.insert(m.clone()) {
+                            group_ops.push(Op::Remove(ticad_core::ops::ItemRef::new(ItemKind::Group, m)));
+                        }
+                    } else {
+                        push_leaf(m, &mut leaf_ops, &mut seen);
+                    }
+                }
+                if seen.insert(root_uuid.clone()) {
+                    group_ops.push(Op::Remove(ticad_core::ops::ItemRef::new(ItemKind::Group, root_uuid)));
+                }
+            } else {
+                push_leaf(u, &mut leaf_ops, &mut seen);
+            }
+        }
+
+        let mut ops = leaf_ops;
+        ops.extend(group_ops);
+        let n = ops.len();
         self.apply(ops)?;
         Ok(format!("deleted {n} item(s) at {at}: {}", what.join(", ")))
     }

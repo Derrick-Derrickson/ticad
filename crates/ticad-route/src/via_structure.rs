@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use ticad_core::new_uuid;
-use ticad_geom::{gap, CopperIndex, Prim};
+use ticad_geom::{gap, CopperIndex, ItemRef, Prim, P};
 use ticad_model::board::{Board, Zone};
 use ticad_model::group::Group;
 use ticad_model::via_structure::{
@@ -266,31 +266,48 @@ fn resolve_net(b: &Board, name: &str) -> Result<NetId, String> {
 }
 
 fn track_prim(t: &Track) -> Prim {
-    let (a, b) = t.endpoints();
-    Prim::cap(a, b, t.width / 2)
-}
-
-fn layers_overlap(a: &[LayerId], b: &[LayerId]) -> bool {
-    a.iter().any(|l| b.contains(l))
+    match t.geom {
+        TrackGeom::Segment { a, b } => Prim::cap(a, b, t.width / 2),
+        TrackGeom::Arc { start, mid, end } => Prim::arc(start, mid, end, t.width / 2),
+    }
 }
 
 struct PrimRef<'a> {
     prim: &'a Prim,
     layers: &'a [LayerId],
     net: NetId,
+    is_via: bool,
 }
 
 fn check_cross_clearance(
     b: &Board,
+    res: &ticad_rules::Resolver,
     a: PrimRef<'_>,
     c: PrimRef<'_>,
     what: &str,
     at: Point,
 ) -> Option<Blocker> {
-    if a.net == c.net || !layers_overlap(a.layers, c.layers) {
+    if a.net == c.net {
         return None;
     }
-    let req = b.rules.clearance.max(b.rules.min_clearance) as Nm;
+    let subj_a = ticad_rules::Subject {
+        item: if a.is_via { ItemRef::Via(u32::MAX) } else { ItemRef::Track(u32::MAX) },
+        net: a.net,
+        prims: std::slice::from_ref(a.prim),
+    };
+    let subj_c = ticad_rules::Subject {
+        item: if c.is_via { ItemRef::Via(u32::MAX) } else { ItemRef::Track(u32::MAX) },
+        net: c.net,
+        prims: std::slice::from_ref(c.prim),
+    };
+    let mut max_req: Option<Nm> = None;
+    for &l in a.layers {
+        if c.layers.contains(&l) {
+            let req = res.clearance(b, subj_a, subj_c, Some(l));
+            max_req = Some(max_req.map_or(req, |m| m.max(req)));
+        }
+    }
+    let req = max_req?;
     let g = gap(a.prim, c.prim);
     if g < req as f64 - ticad_drc::DRC_EPSILON {
         return Some(Blocker {
@@ -300,6 +317,118 @@ fn check_cross_clearance(
             actual: g.max(0.0) as Nm,
             at,
         });
+    }
+    None
+}
+
+fn check_void_zones(
+    b: &Board,
+    idx: &CopperIndex,
+    stack: &[LayerId],
+    route: &Route,
+    placed_vias: &[Via],
+    placed_tracks: &[Track],
+    placed_zones: &[Zone],
+) -> Option<Blocker> {
+    for z in placed_zones {
+        let Some(k) = &z.keepout else { continue };
+        let Some(outer) = z.outline.first().filter(|r| r.len() >= 3) else {
+            continue;
+        };
+        let poly = Prim::Poly {
+            pts: outer.iter().map(|p| P::from(*p)).collect(),
+        };
+        let bb = poly.bbox();
+        for l in z.layers.iter() {
+            // 1. Existing board copper under the keepout void.
+            for j in idx.query_items(l, &bb) {
+                let it = &idx.items[j as usize];
+                let forbidden = match it.item {
+                    ItemRef::Track(_) => k.tracks,
+                    ItemRef::Via(_) => k.vias,
+                    ItemRef::Pad { .. } => k.pads,
+                    ItemRef::ZoneFill { .. } => k.copperpour,
+                    _ => false,
+                };
+                if forbidden && idx.gap_prims_item(std::slice::from_ref(&poly), l, j, 0.0) <= 0.0 {
+                    return Some(Blocker {
+                        item: Some(it.item),
+                        what: format!(
+                            "anti-pad void forbids {} on {l}",
+                            ticad_drc::describe(b, it.item)
+                        ),
+                        required: 0,
+                        actual: 0,
+                        at: it.bbox.center(),
+                    });
+                }
+            }
+            // 2. Structure's own vias and tracks under the void.
+            if k.vias {
+                for via in placed_vias {
+                    if !crate::via::span_layers_of(stack, via.layers).contains(&l) {
+                        continue;
+                    }
+                    let via_prim = Prim::cap(via.pos, via.pos, via.size / 2);
+                    if gap(&via_prim, &poly) <= 0.0 {
+                        return Some(Blocker {
+                            item: None,
+                            what: format!("anti-pad void forbids structure via on {l}"),
+                            required: 0,
+                            actual: 0,
+                            at: via.pos,
+                        });
+                    }
+                }
+                for pv in &route.vias {
+                    if !crate::via::span_layers_of(stack, pv.layers).contains(&l) {
+                        continue;
+                    }
+                    let pv_prim = Prim::cap(pv.pos, pv.pos, pv.size / 2);
+                    if gap(&pv_prim, &poly) <= 0.0 {
+                        return Some(Blocker {
+                            item: None,
+                            what: format!("anti-pad void forbids pending via on {l}"),
+                            required: 0,
+                            actual: 0,
+                            at: pv.pos,
+                        });
+                    }
+                }
+            }
+            if k.tracks {
+                for trk in placed_tracks {
+                    if trk.layer != l {
+                        continue;
+                    }
+                    let trk_prim = track_prim(trk);
+                    if gap(&trk_prim, &poly) <= 0.0 {
+                        return Some(Blocker {
+                            item: None,
+                            what: format!("anti-pad void forbids structure track on {l}"),
+                            required: 0,
+                            actual: 0,
+                            at: trk.endpoints().0,
+                        });
+                    }
+                }
+                for pt in &route.tracks {
+                    if pt.layer != l {
+                        continue;
+                    }
+                    let pt_prim = track_prim(pt);
+                    if gap(&pt_prim, &poly) <= 0.0 {
+                        return Some(Blocker {
+                            item: None,
+                            what: format!("anti-pad void forbids pending track on {l}"),
+                            required: 0,
+                            actual: 0,
+                            at: pt.endpoints().0,
+                        });
+                    }
+                }
+            }
+        }
     }
     None
 }
@@ -328,8 +457,8 @@ pub fn place_single_via_structure(
         );
     }
 
+    let res = ticad_rules::Resolver::new(b);
     {
-        let res = ticad_rules::Resolver::new(b);
         let via_prim = Prim::cap(route.head, route.head, 1);
         if let Some(blocker) = crate::limits_region::check_permitted_layer(
             b,
@@ -476,8 +605,9 @@ pub fn place_single_via_structure(
             let other_layers = crate::via::span_layers_of(&stack, other.layers);
             if let Some(blocker) = check_cross_clearance(
                 b,
-                PrimRef { prim: &via_prim, layers: &via_layers, net: via.net },
-                PrimRef { prim: &other_prim, layers: &other_layers, net: other.net },
+                &res,
+                PrimRef { prim: &via_prim, layers: &via_layers, net: via.net, is_via: true },
+                PrimRef { prim: &other_prim, layers: &other_layers, net: other.net, is_via: true },
                 "via structure internal clearance",
                 via.pos,
             ) {
@@ -491,8 +621,9 @@ pub fn place_single_via_structure(
             let pt_prim = track_prim(pt);
             if let Some(blocker) = check_cross_clearance(
                 b,
-                PrimRef { prim: &via_prim, layers: &via_layers, net: via.net },
-                PrimRef { prim: &pt_prim, layers: &[pt.layer], net: pt.net },
+                &res,
+                PrimRef { prim: &via_prim, layers: &via_layers, net: via.net, is_via: true },
+                PrimRef { prim: &pt_prim, layers: &[pt.layer], net: pt.net, is_via: false },
                 "pending track",
                 via.pos,
             ) {
@@ -520,8 +651,9 @@ pub fn place_single_via_structure(
             let via_layers = crate::via::span_layers_of(&stack, via.layers);
             if let Some(blocker) = check_cross_clearance(
                 b,
-                PrimRef { prim: &trk_prim, layers: &[trk.layer], net: trk.net },
-                PrimRef { prim: &via_prim, layers: &via_layers, net: via.net },
+                &res,
+                PrimRef { prim: &trk_prim, layers: &[trk.layer], net: trk.net, is_via: false },
+                PrimRef { prim: &via_prim, layers: &via_layers, net: via.net, is_via: true },
                 "via structure internal clearance",
                 via.pos,
             ) {
@@ -538,8 +670,9 @@ pub fn place_single_via_structure(
             let other_prim = track_prim(other);
             if let Some(blocker) = check_cross_clearance(
                 b,
-                PrimRef { prim: &trk_prim, layers: &[trk.layer], net: trk.net },
-                PrimRef { prim: &other_prim, layers: &[other.layer], net: other.net },
+                &res,
+                PrimRef { prim: &trk_prim, layers: &[trk.layer], net: trk.net, is_via: false },
+                PrimRef { prim: &other_prim, layers: &[other.layer], net: other.net, is_via: false },
                 "via structure internal clearance",
                 trk.endpoints().0,
             ) {
@@ -553,8 +686,9 @@ pub fn place_single_via_structure(
             let pt_prim = track_prim(pt);
             if let Some(blocker) = check_cross_clearance(
                 b,
-                PrimRef { prim: &trk_prim, layers: &[trk.layer], net: trk.net },
-                PrimRef { prim: &pt_prim, layers: &[pt.layer], net: pt.net },
+                &res,
+                PrimRef { prim: &trk_prim, layers: &[trk.layer], net: trk.net, is_via: false },
+                PrimRef { prim: &pt_prim, layers: &[pt.layer], net: pt.net, is_via: false },
                 "pending track",
                 trk.endpoints().0,
             ) {
@@ -564,6 +698,22 @@ pub fn place_single_via_structure(
                 };
             }
         }
+    }
+
+    // Check every anti-pad void zone against existing copper, structure items, and pending items.
+    if let Some(blocker) = check_void_zones(
+        b,
+        idx,
+        &stack,
+        route,
+        &placed_vias,
+        &placed_tracks,
+        &placed_zones,
+    ) {
+        return Outcome::Rejected {
+            blocker,
+            furthest: route.head,
+        };
     }
 
     // All checks passed: commit the whole structure as one group onto the pending route.

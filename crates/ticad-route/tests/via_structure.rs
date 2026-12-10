@@ -387,3 +387,225 @@ fn structure_refused_whole_when_one_part_violates() {
     assert!(route.groups.is_empty(), "no group should be created on rejection");
     assert_eq!(route.layer, LayerId::F_CU, "layer should remain unchanged on rejection");
 }
+
+#[test]
+fn route_continuing_into_own_return_via_is_rejected() {
+    let (mut engine, _path) = make_board();
+    let sel_uuids = add_sample_structure_items(&mut engine);
+
+    engine
+        .define_via_structure("HS_VIA", &sel_uuids)
+        .expect("define via structure");
+
+    let b = engine.board().unwrap();
+    let idx = CopperIndex::build(b);
+    let mut route = Route::begin(
+        b,
+        &idx,
+        Start::Point {
+            at: Point::mm(30.0, 30.0),
+            layer: LayerId::F_CU,
+            net: Some("SIG"),
+        },
+        None,
+        None,
+    )
+    .expect("begin route");
+
+    // Place HS_VIA at (30, 30): GND return via ret1 is at (31.5, 30.0).
+    let out = route.via_structure(b, &idx, LayerId::B_CU, "HS_VIA");
+    assert!(matches!(out, Outcome::Accepted { .. }), "expected structure placement: {out:?}");
+
+    // Continuing straight into the pending GND return via at (31.5, 30.0) must be rejected.
+    let step = route.to(b, &idx, Point::mm(35.0, 30.0));
+    assert!(
+        matches!(step, Outcome::Rejected { .. }),
+        "route.to through pending return via must be rejected, got {step:?}"
+    );
+
+    // Walkaround mode must not produce a straight-through segment over (31.5, 30.0).
+    route.set_conflict_mode(ticad_route::ConflictMode::Walkaround);
+    let walked = route.to(b, &idx, Point::mm(35.0, 30.0));
+    if let Outcome::Accepted { .. } = walked {
+        let gnd = b.net("GND").unwrap();
+        let ret_pos = Point::mm(31.5, 30.0);
+        for t in &route.tracks {
+            if t.net != gnd && t.layer == LayerId::B_CU {
+                let (a, tb) = t.endpoints();
+                let g = ticad_geom::gap(
+                    &ticad_geom::Prim::cap(a, tb, t.width / 2),
+                    &ticad_geom::Prim::cap(ret_pos, ret_pos, mm_f64(0.25)),
+                );
+                assert!(
+                    g >= b.rules.clearance as f64 - 1.0,
+                    "walkaround track violated pending return via clearance: gap={g}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn structure_refused_when_antipad_void_forbids_existing_or_own_copper() {
+    let in1 = LayerId::from_name("In1.Cu").expect("In1.Cu");
+
+    // Case 1: Void forbids tracks on In1.Cu and an existing track on OTHER net runs under it.
+    {
+        let (mut engine, _path) = make_board();
+        let mut sel = add_sample_structure_items(&mut engine);
+        let void_uuid = sel.pop().unwrap();
+        let mut b_edit = engine.board().unwrap().clone();
+        let z_id = b_edit.zones.by_uuid(&void_uuid).unwrap();
+        b_edit.zones.get_mut(z_id).unwrap().keepout = Some(Keepout {
+            tracks: true,
+            copperpour: true,
+            ..Default::default()
+        });
+        let other_net = b_edit.net("OTHER").unwrap();
+        let existing_in1 = Track {
+            geom: TrackGeom::Segment {
+                a: Point::mm(28.0, 30.0),
+                b: Point::mm(32.0, 30.0),
+            },
+            width: mm_f64(0.25),
+            layer: in1,
+            net: other_net,
+            locked: false,
+            uuid: "other-in1-track".into(),
+        };
+        let void_zone_updated = b_edit.zones.get(z_id).unwrap().clone();
+        engine
+            .apply(vec![
+                Op::Remove(ItemRef::new(ticad_model::ItemKind::Zone, void_uuid.clone())),
+                Op::Add(ticad_model::item::Item::Zone(void_zone_updated)),
+                Op::AddTrack(existing_in1),
+            ])
+            .expect("update void and add In1.Cu track");
+        sel.push(void_uuid);
+        engine
+            .define_via_structure("HS_VOID_TRK", &sel)
+            .expect("define structure");
+
+        let b = engine.board().unwrap();
+        let idx = CopperIndex::build(b);
+        let mut route = Route::begin(
+            b,
+            &idx,
+            Start::Point {
+                at: Point::mm(30.0, 30.0),
+                layer: LayerId::F_CU,
+                net: Some("SIG"),
+            },
+            None,
+            None,
+        )
+        .unwrap();
+        let out = route.via_structure(b, &idx, LayerId::B_CU, "HS_VOID_TRK");
+        assert!(
+            matches!(out, Outcome::Rejected { .. }),
+            "expected rejection when void forbids existing track under it, got {out:?}"
+        );
+    }
+
+    // Case 2: Void forbids vias on In1.Cu and covers the structure's own signal via.
+    {
+        let (mut engine, _path) = make_board();
+        let mut sel = add_sample_structure_items(&mut engine);
+        let void_uuid = sel.pop().unwrap();
+        let mut void_zone = {
+            let b = engine.board().unwrap();
+            let z_id = b.zones.by_uuid(&void_uuid).unwrap();
+            b.zones.get(z_id).unwrap().clone()
+        };
+        void_zone.keepout = Some(Keepout {
+            vias: true,
+            copperpour: true,
+            ..Default::default()
+        });
+        engine
+            .apply(vec![
+                Op::Remove(ItemRef::new(ticad_model::ItemKind::Zone, void_uuid.clone())),
+                Op::Add(ticad_model::item::Item::Zone(void_zone)),
+            ])
+            .expect("update void keepout");
+        sel.push(void_uuid);
+        engine
+            .define_via_structure("HS_VOID_VIA", &sel)
+            .expect("define structure");
+
+        let b = engine.board().unwrap();
+        let idx = CopperIndex::build(b);
+        let mut route = Route::begin(
+            b,
+            &idx,
+            Start::Point {
+                at: Point::mm(30.0, 30.0),
+                layer: LayerId::F_CU,
+                net: Some("SIG"),
+            },
+            None,
+            None,
+        )
+        .unwrap();
+        let out = route.via_structure(b, &idx, LayerId::B_CU, "HS_VOID_VIA");
+        assert!(
+            matches!(out, Outcome::Rejected { .. }),
+            "expected rejection when void forbids structure's own via, got {out:?}"
+        );
+    }
+}
+
+#[test]
+fn structure_uses_resolver_netclass_clearance_between_signal_and_return() {
+    let (mut engine, _path) = make_board();
+    let sel_uuids = add_sample_structure_items(&mut engine);
+    engine
+        .define_via_structure("HS_VIA", &sel_uuids)
+        .expect("define via structure");
+
+    // Set a netclass requiring 2.0 mm clearance for SIG (ret1 is 1.5 mm away).
+    // Global b.rules.clearance remains small (0.2 mm).
+    let hs_class = ticad_model::NetClass {
+        name: "HS".into(),
+        clearance: Some(mm_f64(2.0)),
+        track_width: None,
+        via_diameter: None,
+        via_drill: None,
+        diff_pair_gap: None,
+        microvia_diameter: None,
+        microvia_drill: None,
+        diff_pair_width: None,
+        diff_pair_via_gap: None,
+        priority: None,
+        patterns: Vec::new(),
+    };
+    let mut net_to_class = std::collections::HashMap::new();
+    net_to_class.insert("SIG".to_owned(), vec![0]);
+    engine
+        .apply(vec![Op::SetNetclasses {
+            classes: vec![hs_class],
+            net_to_class,
+        }])
+        .expect("set netclass");
+
+    let b = engine.board().unwrap();
+    let idx = CopperIndex::build(b);
+    let mut route = Route::begin(
+        b,
+        &idx,
+        Start::Point {
+            at: Point::mm(30.0, 30.0),
+            layer: LayerId::F_CU,
+            net: Some("SIG"),
+        },
+        None,
+        None,
+    )
+    .unwrap();
+
+    let out = route.via_structure(b, &idx, LayerId::B_CU, "HS_VIA");
+    assert!(
+        matches!(out, Outcome::Rejected { .. }),
+        "expected Resolver custom-rule clearance (2.0mm > 1.5mm) to reject structure, got {out:?}"
+    );
+}
