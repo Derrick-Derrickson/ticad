@@ -186,6 +186,50 @@ struct TextData {
     italic: bool,
 }
 
+/// The HEIGHT a text is written with.
+fn altium_text_height(t: &TextData) -> Nm {
+    t.size.1.max(t.size.0).max(100_000)
+}
+
+/// The stroke WIDTH a text is written with.
+fn altium_text_width(t: &TextData) -> Nm {
+    t.thickness.max(50_000)
+}
+
+/// The box Altium gives a stroke-font text of `height` and stroke `width`, relative to its
+/// anchor (along the text, then up): a capital or digit advances one height and is two thirds
+/// of one wide, descenders reach a third of the height below the baseline, and the box takes a
+/// whole stroke width more on every side. As Altium's own `X1`..`Y2` for its default font,
+/// where narrower characters (lower case, punctuation) make Altium's box shorter.
+fn altium_stroke_text_extent(text: &str, height: Nm, width: Nm) -> (Nm, Nm, Nm, Nm) {
+    let n = text.chars().count().max(1) as Nm;
+    let descends = text.chars().any(|c| matches!(c, 'g' | 'j' | 'p' | 'q' | 'y' | ',' | ';'));
+    let below = if descends { height / 3 } else { 0 };
+    (-width, n * height - height / 3 + width, -width - below, height + width)
+}
+
+/// The board area a copper text covers in Altium, which pours must clear. Altium's stroke
+/// font is wider than ticad's, so a pour filled around ticad's glyphs runs into the text in
+/// Altium. The box is Altium's text box, one third of a character longer to cover its widest
+/// glyphs.
+fn altium_text_clear_box(t: &TextData) -> Vec<Point> {
+    let h = altium_text_height(t);
+    let (u0, u1, v0, v1) = altium_stroke_text_extent(&t.text, h, altium_text_width(t));
+    let (u0, u1) = if t.mirrored { (-(u1 + h / 3), -u0) } else { (u0, u1 + h / 3) };
+    let (sin, cos) = t.angle.to_radians().sin_cos();
+    // Altium's frame is y-up; the board's is y-down.
+    [(u0, v0), (u1, v0), (u1, v1), (u0, v1)]
+        .into_iter()
+        .map(|(u, v)| {
+            let (u, v) = (u as f64, v as f64);
+            Point::new(
+                t.at.x + (u * cos - v * sin).round() as Nm,
+                t.at.y - (u * sin + v * cos).round() as Nm,
+            )
+        })
+        .collect()
+}
+
 /// 1,000 mil margin (exact integer multiple of 1 mil = 25,400 nm) for shifting
 /// negative-coordinate native boards into Altium's positive workspace.
 const ALTIUM_WORKSPACE_MARGIN_NM: Nm = 25_400_000;
@@ -707,6 +751,13 @@ pub fn write_pcbdoc_ascii(
     // their lines, arrows and text itself.
     write_dimensions(board, offset, &track_ends, &mut out, &mut report);
 
+    // Copper texts as Altium draws them, for the pours to clear.
+    let text_boxes: Vec<(LayerId, Vec<Point>)> = texts
+        .iter()
+        .filter(|t| t.layer.is_copper())
+        .map(|t| (t.layer, altium_text_clear_box(t)))
+        .collect();
+
     // 8. Texts
     for (idx, txt) in texts.into_iter().enumerate() {
         let Some(lname) = board_layer_to_altium_name(board, txt.layer) else {
@@ -717,10 +768,9 @@ pub fn write_pcbdoc_ascii(
             continue;
         };
         let (tx, ty) = from_board_pt_offset(txt.at, offset);
-        let height = txt.size.1.max(txt.size.0).max(100_000);
-        let char_count = txt.text.chars().count().max(1) as i64;
-        let est_w = char_count.saturating_mul(height).saturating_mul(6) / 10;
-        let (x1, y1, x2, y2) = (tx, ty, tx.saturating_add(est_w), ty.saturating_add(height));
+        let height = altium_text_height(&txt);
+        let (u0, u1, v0, v1) = altium_stroke_text_extent(&txt.text, height, altium_text_width(&txt));
+        let (x1, y1, x2, y2) = (tx + u0, ty + v0, tx + u1, ty + v1);
 
         let mut rec = RecordBuilder::new("Text");
         if let Some(ci) = txt.comp {
@@ -744,7 +794,7 @@ pub fn write_pcbdoc_ascii(
         rec.kv("FONT", "DEFAULT");
         rec.bool("MIRROR", txt.mirrored);
         rec.kv("TEXT", &txt.text);
-        rec.mil("WIDTH", txt.thickness.max(50_000));
+        rec.mil("WIDTH", altium_text_width(&txt));
         rec.bool("USETTFONTS", false);
         rec.bool("BOLD", txt.bold);
         rec.bool("ITALIC", txt.italic);
@@ -862,6 +912,7 @@ pub fn write_pcbdoc_ascii(
         &net_map,
         graphic_regions,
         cutout_regions,
+        &text_boxes,
         &mut out,
         &mut report,
     );

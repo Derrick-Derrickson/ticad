@@ -2787,3 +2787,90 @@ fn altium_export_paste_only_pad_keeps_its_layer() {
         ]
     );
 }
+
+/// Altium's stroke font is wider than ticad's: a pour filled around ticad's glyphs is cut back
+/// from the text as Altium draws it, and the text box is written as Altium computes it.
+#[test]
+fn altium_export_pour_clears_copper_text_in_altium_font() {
+    use ticad_interop::import::altium::records::parse_ascii_coord_to_nm;
+    use ticad_model::board::{Zone, ZoneConnection};
+    let mm = 1_000_000i64;
+    let mut b = Board::default();
+    Arc::make_mut(&mut b.nets).push("GND".to_owned());
+    Arc::make_mut(&mut b.rules).clearance = 200_000;
+    let sq = |x0: i64, y0: i64, x1: i64, y1: i64| {
+        vec![Point::new(x0, y0), Point::new(x1, y0), Point::new(x1, y1), Point::new(x0, y1)]
+    };
+    b.zones.push(Zone {
+        net: NetId(1),
+        layers: LayerSet::single(LayerId::F_CU),
+        name: String::new(),
+        priority: 0,
+        outline: vec![sq(0, 0, 20 * mm, 15 * mm)],
+        // As if ticad's narrower glyphs needed no knockout at all.
+        fills: Arc::new(vec![(LayerId::F_CU, sq(0, 0, 20 * mm, 15 * mm))]),
+        clearance: 300_000,
+        min_thickness: 200_000,
+        thermal_gap: 400_000,
+        thermal_bridge_width: 350_000,
+        keepout: None,
+        pad_connection: ZoneConnection::Thermal,
+        island_removal: 0,
+        min_island_area: 0.0,
+        filled: true,
+        teardrop: false,
+        smoothing: None,
+        uuid: "pour".to_owned(),
+    });
+    b.texts.push(TextItem {
+        uuid: "cu-text".into(),
+        text: "22".into(),
+        at: Point::new(5 * mm, 10 * mm),
+        angle: 0.0,
+        layer: LayerId::F_CU,
+        size: (mm, mm),
+        thickness: 150_000,
+        h: HAlign::Left,
+        v: VAlign::Bottom,
+        style: TextStyle::default(),
+        frame: None,
+        font: None,
+        outline: None,
+    });
+    let (bytes, report) = write_pcbdoc_ascii(&b, &ExportOptions::default()).unwrap();
+    assert!(
+        report.losses.iter().any(|l| l.item == "zone:pour" && l.reason.contains("texts")),
+        "the cut is reported: {:?}",
+        report.losses
+    );
+    let doc = read_pcbdoc_bytes(&bytes).unwrap();
+    let nm = |v: &str| parse_ascii_coord_to_nm(v).unwrap();
+
+    // The text record's box: two characters advance 2 mm less a third of a glyph cell, plus a
+    // stroke width each side; one height plus a stroke width above and below.
+    let t = doc.texts.iter().find(|t| t.text == "22").expect("text");
+    let tget = |k: &str| t.properties.iter().find(|(key, _)| key == k).map(|(_, v)| nm(v)).unwrap();
+    let (w, h) = (tget("X2") - tget("X1"), tget("Y2") - tget("Y1"));
+    assert!((w - (2 * mm - mm / 3 + 300_000)).abs() < 100, "box width {w}");
+    assert!((h - (mm + 300_000)).abs() < 100, "box height {h}");
+
+    // The pour's hole clears that box (one third of a cell longer) by the zone clearance.
+    let r = drawn_regions(&doc)
+        .into_iter()
+        .find(|r| r.properties.iter().any(|(k, _)| k == "POLYGON"))
+        .expect("pour fragment");
+    let get = |k: &str| r.properties.iter().find(|(key, _)| key == k).map(|(_, v)| v.as_str());
+    assert_eq!(get("HOLECOUNT"), Some("1"));
+    let n: usize = get("HOLE0VERTEXCOUNT").unwrap().parse().unwrap();
+    let xs: Vec<i64> = (0..n).map(|i| nm(get(&format!("H0VX{i}")).unwrap())).collect();
+    let ys: Vec<i64> = (0..n).map(|i| nm(get(&format!("H0VY{i}")).unwrap())).collect();
+    let ox = r.outline.iter().map(|v| v.x_nm).min().unwrap();
+    let oy = r.outline.iter().map(|v| v.y_nm).min().unwrap();
+    let span = |v: &[i64], o: i64| (*v.iter().min().unwrap() - o, *v.iter().max().unwrap() - o);
+    let ((hx0, hx1), (hy0, hy1)) = (span(&xs, ox), span(&ys, oy));
+    // x: 5 - 0.15 .. 5 + 2 + 0.15 mm, then the clearance and a 5 um margin. Altium y is up and
+    // the pour spans 0..15 mm, so the text's 8.85..10.15 mm is 4.85..6.15 mm from its bottom.
+    let near = |v: i64, want: i64| (v - want).abs() <= 2_000;
+    assert!(near(hx0, 4_545_000) && near(hx1, 7_455_000), "hole x {hx0}..{hx1}");
+    assert!(near(hy0, 4_545_000) && near(hy1, 6_455_000), "hole y {hy0}..{hy1}");
+}

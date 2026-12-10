@@ -306,11 +306,17 @@ fn unfracture(ring: &[Point], cut: &ticad_geom::poly::Polys) -> (Vec<Fragment>, 
     (parts, removed)
 }
 
-/// The areas a pour on `layer` must stay clear of in Altium: copper-pour keep-outs on the
-/// layer, grown by the clearance `clearance` gives. Altium keeps pours a clearance away from
+/// The areas a pour on `layer` must stay clear of in Altium: copper-pour keep-outs and the
+/// copper texts (`text_boxes`, as Altium draws them) on the layer, grown by the clearance
+/// `clearance` gives. Altium keeps pours a clearance away from
 /// keep-outs, where ticad (like KiCad) fills up to the keep-out itself; Altium's DRC flags that
 /// as a violation.
-fn keepout_clearance(board: &Board, layer: LayerId, clearance: impl FnOnce() -> Nm) -> ticad_geom::poly::Polys {
+fn keepout_clearance(
+    board: &Board,
+    layer: LayerId,
+    text_boxes: &[(LayerId, Vec<Point>)],
+    clearance: impl FnOnce() -> Nm,
+) -> ticad_geom::poly::Polys {
     use ticad_geom::poly::{offset, union, Join, Polys, Rule};
     use ticad_geom::P;
     let on_board = board.footprints.iter().flat_map(|fp| fp.zones.iter().map(|z| fp.zone_on_board(z)));
@@ -347,6 +353,11 @@ fn keepout_clearance(board: &Board, layer: LayerId, clearance: impl FnOnce() -> 
                 }
             }
         }
+    }
+    // Copper texts, as Altium draws them.
+    for (_, pts) in text_boxes.iter().filter(|(l, _)| *l == layer) {
+        let ring: Vec<P> = pts.iter().map(|q| P::new(q.x as f64, q.y as f64)).collect();
+        area = union(area, Polys::from(vec![ring]), Rule::NonZero);
     }
     if area.is_empty() {
         return area;
@@ -434,12 +445,14 @@ struct PouredRegion {
 
 /// Write all board zones (copper polygons + poured regions, keep-outs, rule areas)
 /// and board cutout regions.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn write_zones_and_cutouts(
     board: &Board,
     offset: (Nm, Nm),
     net_map: &HashMap<NetId, usize>,
     graphic_regions: Vec<GraphicRegion>,
     cutout_regions: Vec<Vec<Point>>,
+    text_boxes: &[(LayerId, Vec<Point>)],
     out: &mut Vec<u8>,
     report: &mut ExportReport,
 ) {
@@ -615,7 +628,7 @@ pub(super) fn write_zones_and_cutouts(
             let cut = if is_altium_pour(board, zone) {
                 ticad_geom::poly::Polys::new()
             } else {
-                keepout_clearance(board, lid, || {
+                keepout_clearance(board, lid, text_boxes, || {
                 let res = resolver.get_or_insert_with(|| ticad_rules::Resolver::new(board));
                 let pour = Subject { item: ItemRef::ZoneFill { zone: zone_idx as u32, fill: 0 }, net: zone.net, prims: &[] };
                 let other = Subject { item: ItemRef::ZoneFill { zone: zone_idx as u32, fill: 0 }, net: NetId(0), prims: &[] };
@@ -645,7 +658,7 @@ pub(super) fn write_zones_and_cutouts(
                 report.approx_object(
                     format!("zone:{}", zone.uuid),
                     format!(
-                        "pour on {lname} cut back {:.4} mm^2 to clear keep-outs, as Altium does",
+                        "pour on {lname} cut back {:.4} mm^2 to clear keep-outs and texts, as Altium does",
                         removed / 1e12
                     ),
                 );
