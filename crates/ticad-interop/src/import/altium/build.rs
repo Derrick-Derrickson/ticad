@@ -5,8 +5,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::{
-    ALTIUM_BOARD_RULE_PREFIX, ALTIUM_FILL_ZONE_MARK, ALTIUM_LAYER_PREFIX, ALTIUM_REGION_GRAPHIC_PREFIX,
-    ALTIUM_REGION_ZONE_PREFIX,
+    ALTIUM_BOARD_RULE_PREFIX, ALTIUM_FILL_ZONE_MARK, ALTIUM_LAYER_PREFIX, ALTIUM_PLANE_FILL_MARK, ALTIUM_PLANE_NET_PREFIX,
+    ALTIUM_PLANE_OUTLINE_MARK, ALTIUM_PLANE_PRIM_PREFIX, ALTIUM_PLANE_VOID_MARK, ALTIUM_PULLBACK_PREFIX, ALTIUM_REGION_GRAPHIC_PREFIX, ALTIUM_REGION_ZONE_PREFIX,
 };
 
 use ticad_model::annot::{DimKind, Dimension, HAlign, TextItem, TextStyle, VAlign};
@@ -27,7 +27,7 @@ use super::records::{
     PropertyList,
 };
 use super::keepout::{
-    keepout_from_restrictions, KeepoutPrim, ALTIUM_KEEPOUT_PRIM_PREFIX, KEEPOUT_FLAG, RESTRICT_ALL,
+    keepout_from_restrictions, KeepoutPrim, ALTIUM_KEEPOUT_PRIM_PREFIX, KEEPOUT_FLAG, RESTRICT_ALL, R_COPPER,
 };
 use super::{read_pcbdoc_bytes, CFB_MAGIC};
 use crate::import::layermap::{auto_map, ForeignLayer, LayerFunction, LayerMap};
@@ -360,11 +360,13 @@ pub fn build_board(
         );
     }
 
-    // 12. Polygons -> Zone.
+    // 12. Polygons -> Zone. Split planes on internal planes are zones too.
+    let plane_settings = PlaneSettings::from_rules(&doc.rules);
     for (idx, poly) in doc.polygons.iter().enumerate() {
         import_polygon(
             poly,
             idx,
+            &plane_settings,
             &resolve_net_idx,
             &resolve_net_name,
             &layer_map,
@@ -373,6 +375,16 @@ pub fn build_board(
             &mut uuids,
             source,
         );
+    }
+
+    order_split_planes(&mut board);
+    let first_split = board
+        .zones
+        .iter()
+        .find(|z| z.keepout.is_none() && z.layers.iter().any(|l| board.layers.iter().any(|d| d.id == l && d.kind == "power")))
+        .map(super::plane_zone_settings);
+    if let Some(text) = first_split {
+        board.vars.user.insert(super::ALTIUM_PLANE_SETTINGS.to_owned(), text);
     }
 
     // 13. Regions (excluding BoardRegion). A binary PcbDoc stores every region twice, in
@@ -484,7 +496,9 @@ fn board_wide_rule_kinds(rules: &[AltiumPropertyRecord]) -> BTreeSet<&str> {
         .collect()
 }
 
-fn canonical_altium_layer_function(name: &str, plane_idx: &mut u8) -> Option<LayerFunction> {
+/// The ticad layer function of an Altium layer. `inner` gives the inner copper slot of each
+/// Mid layer and internal plane (`MID2`, `INTERNALPLANE1`), in stack order.
+fn canonical_altium_layer_function(name: &str, inner: &BTreeMap<String, u8>) -> Option<LayerFunction> {
     let upper = name.trim().to_ascii_uppercase();
     match upper.as_str() {
         "TOP" => Some(LayerFunction::TopCopper),
@@ -498,15 +512,8 @@ fn canonical_altium_layer_function(name: &str, plane_idx: &mut u8) -> Option<Lay
         "KEEPOUT" => Some(LayerFunction::Margin),
         "DRILLGUIDE" | "DRILLDRAWING" => Some(LayerFunction::Drawings),
         _ => {
-            if let Some(rest) = upper.strip_prefix("MID")
-                && let Ok(n) = rest.parse::<u8>()
-                && (1..=30).contains(&n)
-            {
+            if let Some(&n) = inner.get(&upper) {
                 return Some(LayerFunction::InnerCopper(n));
-            }
-            if upper.starts_with("INTERNALPLANE") {
-                *plane_idx = plane_idx.saturating_add(1);
-                return Some(LayerFunction::InnerCopper(*plane_idx));
             }
             if upper.starts_with("MECHANICAL") {
                 return Some(LayerFunction::Mechanical);
@@ -540,7 +547,7 @@ fn build_layers_and_stack(
 
     // Collect layer names used by primitives.
     let mut push_layer = |l: &str| {
-        let up = l.trim().to_ascii_uppercase();
+        let up = canonical_layer_name(l);
         if !up.is_empty() && up != "UNKNOWN" && up != "MULTILAYER" {
             seen_names.insert(up);
         }
@@ -604,6 +611,7 @@ fn build_layers_and_stack(
                     "DIELCONST" => entry.diel_const = v.parse::<f64>().ok(),
                     "DIELMATERIAL" => entry.diel_material = v.clone(),
                     "DIELTYPE" => entry.diel_type = v.parse::<u8>().ok(),
+                    "PULLBACKDISTANCE" => entry.pullback_nm = parse_ascii_coord_to_nm(v).ok(),
                     _ => {}
                 }
             }
@@ -620,18 +628,11 @@ fn build_layers_and_stack(
         }
     }
 
-    // Determine highest MID index so INTERNALPLANE layers get distinct InnerCopper slots.
-    let max_mid = seen_names
-        .iter()
-        .filter_map(|n| n.strip_prefix("MID")?.parse::<u8>().ok())
-        .max()
-        .unwrap_or(0);
-    let mut plane_idx = max_mid;
-
+    let inner = inner_copper_slots(&seen_names, &v9_layers);
     let mut foreign_layers = Vec::new();
     for name in &seen_names {
         let mut fl = ForeignLayer::new(name);
-        if let Some(func) = canonical_altium_layer_function(name, &mut plane_idx) {
+        if let Some(func) = canonical_altium_layer_function(name, &inner) {
             fl = fl.with_function(func);
         }
         foreign_layers.push(fl);
@@ -646,18 +647,34 @@ fn build_layers_and_stack(
 
     // Populate board.layers for standard + mapped layers.
     let mut defined: BTreeSet<LayerId> = BTreeSet::new();
+    let mut planes: BTreeSet<LayerId> = BTreeSet::new();
     defined.insert(LayerId::F_CU);
     defined.insert(LayerId::B_CU);
     defined.insert(LayerId::EDGE_CUTS);
     for name in &seen_names {
         if let Some(id) = resolved.resolve(name) {
-            if name.starts_with("INTERNALPLANE") {
+            if let Some(n) = name.strip_prefix("INTERNALPLANE")
+                && id.is_copper()
+            {
+                planes.insert(id);
+                // The plane's net as Altium recorded it for its own plane number; the key is
+                // the ticad layer, so the writer finds it whatever the plane is renumbered to.
+                let net = doc
+                    .board
+                    .first()
+                    .and_then(|b| b.get(&format!("PLANE{n}NETNAME")))
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .unwrap_or("(No Net)");
+                board.vars.user.insert(format!("{ALTIUM_PLANE_NET_PREFIX}{}", id.name()), net.to_owned());
                 report.approx_object(
                     format!("layer:{name}"),
                     loc(source, &format!("layer/{name}")),
                     format!(
-                        "internal plane imported as signal copper {}: the plane net and negative \
-                         plane primitives (split lines, voids) are not modelled",
+                        "internal plane imported as power copper layer {}: each split plane is a \
+                         zone of its net, and the split lines and voids drawn on the plane are \
+                         copper keep-outs; the zones come in unfilled, so fill zones to pour \
+                         the plane",
                         id.name()
                     ),
                 );
@@ -684,7 +701,13 @@ fn build_layers_and_stack(
         }
     }
     for id in &defined {
-        let kind = if id.is_copper() { "signal" } else { "user" };
+        let kind = if planes.contains(id) {
+            "power"
+        } else if id.is_copper() {
+            "signal"
+        } else {
+            "user"
+        };
         board.layers.push(LayerDef {
             id: *id,
             kind: kind.to_owned(),
@@ -723,6 +746,11 @@ fn build_layers_and_stack(
                 && let Some(def) = board.layers.iter_mut().find(|l| l.id == id)
             {
                 def.user_name = Some(entry.name.trim().to_owned());
+            }
+            if let Some(id) = resolved.resolve(cname).filter(|id| planes.contains(id))
+                && let Some(pb) = entry.pullback_nm
+            {
+                board.vars.user.insert(format!("{ALTIUM_PULLBACK_PREFIX}{}", id.name()), pb.to_string());
             }
             let kname = resolved
                 .resolve(cname)
@@ -802,6 +830,34 @@ fn build_layers_and_stack(
     (resolved, stack_layers, layer_summary_parts.join(";"))
 }
 
+/// Mid layer or internal plane number of an Altium layer name (`MID3` -> 3, `INTERNALPLANE2`
+/// -> 2), with whether it is a plane.
+fn altium_inner_copper(name: &str) -> Option<(bool, u8)> {
+    if let Some(n) = name.strip_prefix("MID").and_then(|r| r.parse::<u8>().ok()) {
+        return (1..=30).contains(&n).then_some((false, n));
+    }
+    let n = name.strip_prefix("INTERNALPLANE")?.parse::<u8>().ok()?;
+    (1..=16).contains(&n).then_some((true, n))
+}
+
+/// The inner copper slot (`In<n>.Cu`) of each Altium Mid layer and internal plane: in the
+/// order of the V9 layer stack, as ticad numbers inner layers from the top. Layers that only
+/// primitives use come after the stack's, Mid layers before planes, each by number.
+fn inner_copper_slots(seen_names: &BTreeSet<String>, v9_layers: &BTreeMap<u32, V9StackEntry>) -> BTreeMap<String, u8> {
+    let mut order: Vec<String> = v9_layers
+        .values()
+        .filter_map(|e| v7_layer_id_to_canonical_name(e.layer_id?))
+        .filter(|n| altium_inner_copper(n).is_some())
+        .collect();
+    let mut rest: Vec<&String> = seen_names
+        .iter()
+        .filter(|n| altium_inner_copper(n).is_some() && !order.contains(n))
+        .collect();
+    rest.sort_by_key(|n| altium_inner_copper(n));
+    order.extend(rest.into_iter().cloned());
+    order.into_iter().zip(1..=30u8).collect()
+}
+
 #[derive(Default)]
 struct V9StackEntry {
     name: String,
@@ -811,6 +867,8 @@ struct V9StackEntry {
     diel_const: Option<f64>,
     diel_material: String,
     diel_type: Option<u8>,
+    /// How far an internal plane stops short of the board edge.
+    pullback_nm: Option<Nm>,
 }
 
 fn v7_layer_id_to_canonical_name(lid: u32) -> Option<String> {
@@ -845,8 +903,18 @@ fn v7_layer_id_to_canonical_name(lid: u32) -> Option<String> {
 }
 
 fn resolve_layer(map: &LayerMap, name: &str) -> Option<LayerId> {
-    let up = name.trim().to_ascii_uppercase();
+    let up = canonical_layer_name(name);
     map.resolve(&up).or_else(|| map.resolve(name.trim()))
+}
+
+/// An Altium layer name as the layer map knows it: upper case, with the "PLANEn" that
+/// polygon records keep (primitives are canonicalised when read) as "INTERNALPLANEn".
+fn canonical_layer_name(name: &str) -> String {
+    let up = name.trim().to_ascii_uppercase();
+    match up.strip_prefix("PLANE").and_then(|n| n.parse::<u8>().ok()) {
+        Some(n @ 1..=16) => format!("INTERNALPLANE{n}"),
+        _ => up,
+    }
 }
 
 fn ensure_referenced_layers(board: &mut Board) {
@@ -1468,15 +1536,19 @@ fn import_track(
     let b = to_board_pt(trk.x2_nm, trk.y2_nm);
     let width = trk.width_nm.max(0);
 
-    if trk.common.flags & KEEPOUT_FLAG != 0 && layer.is_copper() {
-        let prim = KeepoutPrim::Track {
-            a,
-            b,
-            width,
-            restrictions: keepout_restrictions_or_all(&trk.properties, TRACK_RESTRICTIONS_OFFSET, "track", report, source),
+    let plane = is_altium_plane(&trk.common.layer) && layer.is_copper();
+    if (trk.common.flags & KEEPOUT_FLAG != 0 || plane) && layer.is_copper() {
+        let restrictions = if plane {
+            R_COPPER
+        } else {
+            keepout_restrictions_or_all(&trk.properties, TRACK_RESTRICTIONS_OFFSET, "track", report, source)
         };
+        let prim = KeepoutPrim::Track { a, b, width, restrictions };
         let fp = trk.common.component_index.and_then(|ci| usize::try_from(ci).ok());
-        import_keepout_prim(prim, layer, fp, board, footprints, report, uuids, source);
+        let uuid = import_keepout_prim(prim, layer, fp, board, footprints, report, uuids, source);
+        if plane && let Some(uuid) = uuid {
+            mark_plane_prim(board, &uuid, if trk.common.plane_outline { ALTIUM_PLANE_OUTLINE_MARK } else { ALTIUM_PLANE_VOID_MARK });
+        }
         return;
     }
 
@@ -1563,8 +1635,48 @@ fn keepout_restrictions_or_all(
     })
 }
 
+/// The Altium layer is an internal plane (`INTERNALPLANE<n>`), where primitives are voids.
+fn is_altium_plane(layer: &str) -> bool {
+    // Primitives carry the canonical "INTERNALPLANEn"; polygon records keep the file's
+    // "PLANEn" (or a display name such as "Internal Plane n").
+    let up: String = layer.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_ascii_uppercase();
+    let rest = up.strip_prefix("INTERNALPLANE").or_else(|| up.strip_prefix("PLANE"));
+    rest.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Record that the keep-out zone `uuid` is a void drawn on an Altium internal plane (`mark`:
+/// see [`ALTIUM_PLANE_PRIM_PREFIX`]).
+fn mark_plane_prim(board: &mut Board, uuid: &str, mark: &str) {
+    board.vars.user.insert(format!("{ALTIUM_PLANE_PRIM_PREFIX}{uuid}"), mark.to_owned());
+}
+
+/// A copper keep-out zone for a void on an Altium internal plane.
+fn plane_void_zone(layer: LayerId, outline: Vec<Vec<Point>>, uuid: String) -> Zone {
+    Zone {
+        net: NetId(0),
+        layers: LayerSet::single(layer),
+        name: String::new(),
+        priority: 0,
+        outline,
+        fills: Arc::new(Vec::new()),
+        clearance: 0,
+        min_thickness: 0,
+        thermal_gap: 0,
+        thermal_bridge_width: 0,
+        keepout: Some(keepout_from_restrictions(R_COPPER)),
+        pad_connection: ZoneConnection::None,
+        island_removal: 0,
+        min_island_area: 0.0,
+        filled: false,
+        teardrop: false,
+        smoothing: None,
+        uuid,
+    }
+}
+
 /// An Altium keep-out track or arc on copper becomes a keep-out area of its stroked shape, on
 /// the board or in its footprint, with the primitive kept in a board var for the export.
+/// Returns the zone's uuid.
 #[allow(clippy::too_many_arguments)]
 fn import_keepout_prim(
     prim: KeepoutPrim,
@@ -1575,7 +1687,7 @@ fn import_keepout_prim(
     report: &mut ImportReport,
     uuids: &mut UuidGen,
     source: Option<&str>,
-) {
+) -> Option<String> {
     let outline = prim.outline();
     if outline.is_empty() {
         report.drop_object(
@@ -1583,11 +1695,12 @@ fn import_keepout_prim(
             loc(source, "keepout"),
             "keep-out track or arc with no width covers no area",
         );
-        return;
+        return None;
     }
     let mut layers = LayerSet::EMPTY;
     layers.insert(layer);
     let uuid = uuids.next();
+    let ret = uuid.clone();
     board.vars.user.insert(format!("{ALTIUM_KEEPOUT_PRIM_PREFIX}{uuid}"), prim.encode());
     let zone = Zone {
         net: NetId(0),
@@ -1609,6 +1722,13 @@ fn import_keepout_prim(
         smoothing: None,
         uuid,
     };
+    push_owned_zone(zone, footprint, board, footprints);
+    report.imported_objects += 1;
+    Some(ret)
+}
+
+/// Add `zone` (in board coordinates) to footprint `footprint` when it has one, else to the board.
+fn push_owned_zone(zone: Zone, footprint: Option<usize>, board: &mut Board, footprints: &mut [Footprint]) {
     match footprint.and_then(|ci| footprints.get_mut(ci)) {
         Some(fp) => {
             // Footprint zones are in the footprint's own frame.
@@ -1625,7 +1745,6 @@ fn import_keepout_prim(
             board.zones.push(zone);
         }
     }
-    report.imported_objects += 1;
 }
 
 fn arc_point(center: Point, radius: Nm, angle_deg: f64) -> Point {
@@ -1660,17 +1779,26 @@ fn import_arc(
     let sweep = (arc.end_angle_deg - arc.start_angle_deg).rem_euclid(360.0);
     let is_full_circle = sweep < 1e-4 || (360.0 - sweep) < 1e-4;
 
-    if arc.common.flags & KEEPOUT_FLAG != 0 && layer.is_copper() {
+    let plane = is_altium_plane(&arc.common.layer) && layer.is_copper();
+    if (arc.common.flags & KEEPOUT_FLAG != 0 || plane) && layer.is_copper() {
+        let restrictions = if plane {
+            R_COPPER
+        } else {
+            keepout_restrictions_or_all(&arc.properties, ARC_RESTRICTIONS_OFFSET, "arc", report, source)
+        };
         let prim = KeepoutPrim::Arc {
             center,
             radius: r,
             start_deg: arc.start_angle_deg,
             end_deg: arc.end_angle_deg,
             width,
-            restrictions: keepout_restrictions_or_all(&arc.properties, ARC_RESTRICTIONS_OFFSET, "arc", report, source),
+            restrictions,
         };
         let fp = arc.common.component_index.and_then(|ci| usize::try_from(ci).ok());
-        import_keepout_prim(prim, layer, fp, board, footprints, report, uuids, source);
+        let uuid = import_keepout_prim(prim, layer, fp, board, footprints, report, uuids, source);
+        if plane && let Some(uuid) = uuid {
+            mark_plane_prim(board, &uuid, if arc.common.plane_outline { ALTIUM_PLANE_OUTLINE_MARK } else { ALTIUM_PLANE_VOID_MARK });
+        }
         return;
     }
 
@@ -1791,6 +1919,15 @@ fn import_fill(
     };
     let corners = fill_corners(fill);
 
+    if layer.is_copper() && is_altium_plane(&fill.common.layer) {
+        let uuid = uuids.next();
+        mark_plane_prim(board, &uuid, ALTIUM_PLANE_FILL_MARK);
+        let fp = fill.common.component_index.and_then(|ci| usize::try_from(ci).ok());
+        push_owned_zone(plane_void_zone(layer, vec![corners], uuid), fp, board, footprints);
+        report.imported_objects += 1;
+        return;
+    }
+
     if let Some(ci) = fill.common.component_index
         && ci >= 0
         && (ci as usize) < footprints.len()
@@ -1850,10 +1987,101 @@ fn import_fill(
     report.imported_objects += 1;
 }
 
+/// How split-plane zones connect and keep clear, from the board-wide PlaneConnect and
+/// PlaneClearance rules (Altium's defaults without them).
+struct PlaneSettings {
+    clearance: Nm,
+    connection: ZoneConnection,
+    thermal_gap: Nm,
+    spoke_width: Nm,
+}
+
+impl PlaneSettings {
+    fn from_rules(rules: &[AltiumPropertyRecord]) -> Self {
+        let mut s = PlaneSettings {
+            clearance: 508_000,
+            connection: ZoneConnection::Thermal,
+            thermal_gap: 254_000,
+            spoke_width: 254_000,
+        };
+        // The highest-priority (lowest PRIORITY) enabled board-wide rule of each kind wins.
+        let board_wide = |kind: &str| {
+            rules
+                .iter()
+                .filter(|r| r.get("RULEKIND").is_some_and(|k| k.trim() == kind))
+                .filter(|r| r.get("ENABLED").is_none_or(|v| !v.eq_ignore_ascii_case("FALSE")))
+                .filter(|r| {
+                    ["SCOPE1EXPRESSION", "SCOPE2EXPRESSION"]
+                        .iter()
+                        .all(|k| r.get(k).is_none_or(|v| v.trim().eq_ignore_ascii_case("All")))
+                })
+                .min_by_key(|r| r.get("PRIORITY").and_then(|p| p.trim().parse::<u32>().ok()).unwrap_or(u32::MAX))
+        };
+        let nm = |r: &AltiumPropertyRecord, key: &str| r.get(key).and_then(|v| parse_ascii_coord_to_nm(v).ok());
+        if let Some(r) = board_wide("PlaneClearance")
+            && let Some(c) = nm(r, "CLEARANCE")
+        {
+            s.clearance = c;
+        }
+        if let Some(r) = board_wide("PlaneConnect") {
+            let style = r.get("PLANECONNECTSTYLE").unwrap_or("Relief").trim();
+            s.connection = if style.eq_ignore_ascii_case("Direct") {
+                ZoneConnection::Full
+            } else if style.eq_ignore_ascii_case("NoConnect") {
+                ZoneConnection::None
+            } else {
+                ZoneConnection::Thermal
+            };
+            s.thermal_gap = nm(r, "RELIEFAIRGAP").unwrap_or(s.thermal_gap);
+            s.spoke_width = nm(r, "RELIEFCONDUCTORWIDTH").unwrap_or(s.spoke_width);
+        }
+        s
+    }
+}
+
+/// Altium nests split planes: a split drawn inside another takes its area from it. Give each
+/// split-plane zone a priority one above every split on its layer whose bounding box
+/// contains its own, so inner splits win in ticad's fill.
+fn order_split_planes(board: &mut Board) {
+    type Bbox = (Nm, Nm, Nm, Nm);
+    let planes: BTreeSet<LayerId> = board.layers.iter().filter(|l| l.kind == "power").map(|l| l.id).collect();
+    let bbox = |z: &Zone| -> Option<Bbox> {
+        let pts = z.outline.first()?;
+        let (mut x0, mut y0, mut x1, mut y1) = (Nm::MAX, Nm::MAX, Nm::MIN, Nm::MIN);
+        for p in pts {
+            x0 = x0.min(p.x);
+            y0 = y0.min(p.y);
+            x1 = x1.max(p.x);
+            y1 = y1.max(p.y);
+        }
+        Some((x0, y0, x1, y1))
+    };
+    let splits: Vec<(usize, LayerId, Bbox)> = board
+        .zones
+        .iter()
+        .enumerate()
+        .filter(|(_, z)| z.keepout.is_none())
+        .filter_map(|(i, z)| {
+            let l = z.layers.iter().next()?;
+            (z.layers == LayerSet::single(l) && planes.contains(&l)).then_some((i, l, bbox(z)?))
+        })
+        .collect();
+    for &(i, layer, b) in &splits {
+        let depth = splits
+            .iter()
+            .filter(|&&(j, l, o)| {
+                j != i && l == layer && o.0 <= b.0 && o.1 <= b.1 && o.2 >= b.2 && o.3 >= b.3 && o != b
+            })
+            .count();
+        board.zones[i].priority = depth as u32;
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn import_polygon(
     poly: &AltiumPropertyRecord,
     idx: usize,
+    plane: &PlaneSettings,
     resolve_net_idx: &dyn Fn(Option<i16>) -> NetId,
     resolve_net_name: &dyn Fn(&str) -> NetId,
     layer_map: &LayerMap,
@@ -1913,6 +2141,34 @@ fn import_polygon(
     let name = poly.get("NAME").unwrap_or("").to_owned();
     let mut ls = LayerSet::EMPTY;
     ls.insert(layer);
+
+    if is_altium_plane(layer_str) && layer.is_copper() {
+        // A split plane: the plane's copper of one net within the outline. Altium draws the
+        // plane copper itself; ticad pours it as a zone. The priorities that let an inner
+        // split cut into the one around it are set once all polygons are in.
+        board.zones.push(Zone {
+            net,
+            layers: ls,
+            name,
+            priority: 0,
+            outline: vec![pts],
+            fills: Arc::new(Vec::new()),
+            clearance: plane.clearance.max(board.rules.clearance),
+            min_thickness: 100_000,
+            thermal_gap: plane.thermal_gap,
+            thermal_bridge_width: plane.spoke_width,
+            keepout: None,
+            pad_connection: plane.connection,
+            island_removal: 1,
+            min_island_area: 0.0,
+            filled: false,
+            teardrop: false,
+            smoothing: None,
+            uuid: uuids.next(),
+        });
+        report.imported_objects += 1;
+        return;
+    }
 
     let min_thickness = poly
         .get("NECKWIDTHTHRESHOLD")
@@ -2103,6 +2359,14 @@ fn import_region(
         Some((center, radius)) => GraphicGeom::Simple(Shape::Circle { center, radius }),
         None => GraphicGeom::Poly(pts),
     };
+    if layer.is_copper() && !region.is_keepout && is_altium_plane(&region.common.layer) {
+        let uuid = uuids.next();
+        mark_plane_prim(board, &uuid, ALTIUM_PLANE_VOID_MARK);
+        let fp = region.common.component_index.and_then(|ci| usize::try_from(ci).ok());
+        push_owned_zone(plane_void_zone(layer, vec![pts], uuid), fp, board, footprints);
+        report.imported_objects += 1;
+        return;
+    }
     if let Some(ci) = region.common.component_index
         && ci >= 0
         && (ci as usize) < footprints.len()
@@ -2222,6 +2486,16 @@ fn import_text(
     let pos = to_board_pt(txt.x_nm, txt.y_nm);
     let height = txt.height_nm.max(100_000);
     let thickness = txt.stroke_width_nm.max(50_000);
+    if is_altium_plane(&txt.common.layer) {
+        report.approx_object(
+            format!("text:{}", txt.text),
+            loc(source, "text"),
+            format!(
+                "text on internal plane {} is copper text in ticad; Altium cuts it out of the plane",
+                layer.name()
+            ),
+        );
+    }
 
     if let Some(ci) = txt.common.component_index
         && ci >= 0

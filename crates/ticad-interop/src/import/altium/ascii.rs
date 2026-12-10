@@ -78,6 +78,7 @@ fn parse_common(props: &PropertyList) -> PrimitiveCommon {
         net_index,
         polygon_index,
         component_index,
+        plane_outline: get_prop(props, "POLYGON").is_some_and(|s| s.trim() == "-2"),
     }
 }
 

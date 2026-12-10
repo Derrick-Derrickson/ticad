@@ -3,6 +3,7 @@
 use super::records::{
     deterministic_altium_unique_id, deterministic_guid, from_board_pt_offset, board_layer_to_altium_name, RecordBuilder,
 };
+use super::plane::{plane_number, plane_void};
 use crate::export::ExportReport;
 use crate::import::altium::keepout::{keepout_prim_for_zone, KeepoutPrim, RESTRICT_ALL};
 use crate::import::altium::{ALTIUM_FILL_ZONE_MARK, ALTIUM_REGION_ZONE_PREFIX};
@@ -266,6 +267,52 @@ fn write_polygon_record(
     report.exported_objects += 1;
 }
 
+/// Write a `|RECORD=Polygon|...` split plane of `zone` on an internal plane, with the keys
+/// Altium itself writes for one.
+#[allow(clippy::too_many_arguments)]
+fn write_split_plane_record(
+    poly_idx: usize,
+    name: &str,
+    layer_name: &str,
+    net_idx: Option<usize>,
+    pts: &[Point],
+    offset: (Nm, Nm),
+    out: &mut Vec<u8>,
+    report: &mut ExportReport,
+) {
+    let mut rec = RecordBuilder::new("Polygon");
+    rec.int("ID", poly_idx);
+    if let Some(ni) = net_idx {
+        rec.int("NET", ni);
+    }
+    rec.int("INDEXFORSAVE", poly_idx);
+    rec.bool("SELECTION", false);
+    rec.kv("LAYER", layer_name);
+    rec.bool("LOCKED", false);
+    rec.bool("POLYGONOUTLINE", false);
+    rec.bool("USERROUTED", true);
+    rec.int("UNIONINDEX", 0);
+    rec.bool("PRIMITIVELOCK", true);
+    rec.kv("POLYGONTYPE", "Split Plane");
+    if !name.is_empty() {
+        rec.kv("NAME", name);
+    }
+    let closed = pts.first().filter(|first| pts.last() != Some(first));
+    for (vi, pt) in pts.iter().chain(closed).enumerate() {
+        let (vx, vy) = from_board_pt_offset(*pt, offset);
+        rec.int(&format!("KIND{vi}"), 0);
+        rec.mil(&format!("VX{vi}"), vx);
+        rec.mil(&format!("VY{vi}"), vy);
+        rec.mil(&format!("CX{vi}"), 0);
+        rec.mil(&format!("CY{vi}"), 0);
+        rec.angle(&format!("SA{vi}"), 0.0);
+        rec.angle(&format!("EA{vi}"), 0.0);
+        rec.mil(&format!("R{vi}"), 0);
+    }
+    rec.finish(out);
+    report.exported_objects += 1;
+}
+
 /// Split a fill ring in KiCad's fractured form (holes joined to the outline by zero-width
 /// cuts) back into outlines with holes. Altium's board-outline clearance check fails on the
 /// cuts' touching vertices, so pour fragments are written with real holes. `cut` is taken out
@@ -454,8 +501,9 @@ pub(super) fn write_zones_and_cutouts(
 
     let mut resolver: Option<ticad_rules::Resolver> = None;
     for (zone_idx, zone) in board.zones.iter().enumerate() {
-        if keepout_prim_for_zone(board, zone).is_some() {
-            // Written back as the Altium keep-out track or arc it came from.
+        if keepout_prim_for_zone(board, zone).is_some() || plane_void(board, zone).is_some() {
+            // Written back as the Altium keep-out track or arc it came from, or as the
+            // primitive a void on an internal plane is.
             continue;
         }
         let Some(outline) = zone.outline.first().filter(|pts| pts.len() >= 3) else {
@@ -580,6 +628,13 @@ pub(super) fn write_zones_and_cutouts(
                 );
                 continue;
             };
+            if plane_number(board, lid).is_some() {
+                // A split plane: Altium works out the plane copper itself.
+                write_split_plane_record(
+                    poly_idx, &zone.name, lname, net_idx, outline, offset, out, report);
+                poly_idx += 1;
+                continue;
+            }
             let current_poly = poly_idx;
             write_polygon_record(
                 current_poly,
