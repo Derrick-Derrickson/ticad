@@ -3,6 +3,7 @@
 //! Each generator delegates directly to the stage 1 writers so output bytes and file ordering
 //! remain byte-for-byte identical.
 
+pub use crate::assembly_html::AssemblyHtmlGenerator;
 pub use crate::bom::BomGenerator;
 pub use crate::drill::excellon::ExcellonGenerator;
 pub use crate::drill::{DrillMapGenerator, DrillReportGenerator};
@@ -23,6 +24,7 @@ pub fn register_defaults(registry: &mut Registry) {
     registry.register(DrillReportGenerator);
     registry.register(PositionGenerator);
     registry.register(BomGenerator);
+    registry.register(AssemblyHtmlGenerator);
     registry.register(PlacementGenerator);
 }
 
