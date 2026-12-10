@@ -1074,6 +1074,12 @@ impl PrefsHandle {
         Ok(())
     }
 
+    /// Return a cloned snapshot of the registered schema and current values.
+    pub fn snapshot(&self) -> (Schema, BTreeMap<String, PrefValue>) {
+        let prefs = self.0.prefs.lock().unwrap();
+        (prefs.schema().clone(), prefs.values.clone())
+    }
+
     pub fn get(&self, path: &str) -> Option<PrefValue> {
         self.0.prefs.lock().unwrap().get(path).cloned()
     }

@@ -512,3 +512,15 @@ properties-stat-nets = [Ƞḗŧş ··]
 properties-stat-graphics = [Ɠřȧƥħīƈş ····]
 properties-stat-texts = [Ŧḗẋŧ īŧḗḿş ·····]
 properties-stat-dimensions = [Ɗīḿḗƞşīǿƞş ·····]
+
+
+## Preferences dialog (T2.125)
+menu-configure-ticad = [Ƈǿƞƒīɠŭřḗ ŧīƈȧƌ… ······]
+dialog-preferences-title = [Ƈǿƞƒīɠŭřḗ ŧīƈȧƌ ·····]
+prefs-search-label = [Şḗȧřƈħ ƥřḗƒḗřḗƞƈḗş ······]
+prefs-search-hint = [Şḗȧřƈħ şḗŧŧīƞɠş… ·····]
+prefs-search-no-matches = [Ƞǿ ḿȧŧƈħīƞɠ şḗŧŧīƞɠş. ·······]
+prefs-page-empty = [Ƞǿ şḗŧŧīƞɠş řḗɠīşŧḗřḗƌ ǿƞ ŧħīş ƥȧɠḗ. ·············]
+prefs-unavailable = [Ƥřḗƒḗřḗƞƈḗş şŧǿřḗ īş ŭƞȧṽȧīŀȧƀŀḗ. ···········]
+btn-prefs-reset-page = [Řḗşḗŧ Ƥȧɠḗ ŧǿ Ɗḗƒȧŭŀŧş ········]
+btn-prefs-close = [Ƈŀǿşḗ ··]

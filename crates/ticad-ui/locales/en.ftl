@@ -510,3 +510,15 @@ properties-stat-nets = Nets
 properties-stat-graphics = Graphics
 properties-stat-texts = Text items
 properties-stat-dimensions = Dimensions
+
+
+## Preferences dialog (T2.125)
+menu-configure-ticad = Configure ticad…
+dialog-preferences-title = Configure ticad
+prefs-search-label = Search preferences
+prefs-search-hint = Search settings…
+prefs-search-no-matches = No matching settings.
+prefs-page-empty = No settings registered on this page.
+prefs-unavailable = Preferences store is unavailable.
+btn-prefs-reset-page = Reset Page to Defaults
+btn-prefs-close = Close

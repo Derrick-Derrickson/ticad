@@ -147,6 +147,7 @@ pub struct ShellState {
     last_pending_eco_gen: u64,
     last_has_pending_eco: bool,
     pub(crate) pending_eco_became_some: bool,
+    pub(crate) open_preferences_requested: bool,
 }
 
 impl ShellState {
@@ -394,6 +395,7 @@ impl ShellState {
             last_pending_eco_gen: 0,
             last_has_pending_eco: false,
             pending_eco_became_some: false,
+            open_preferences_requested: false,
         };
         if let Some(status) = recovery_status {
             crate::recovery::post_recovery_message(&mut state, &status);
@@ -1215,6 +1217,7 @@ pub struct Shell {
     pub(crate) frame_regions: FrameRegions,
     pub latency: ShellLatency,
     pub palette: crate::palette::CommandPalette,
+    pub preferences: crate::dialogs::preferences::PreferencesDialog,
     pub menus: crate::menus::MenuChrome,
     pub menubar_visible: bool,
     prev_menubar_visible: bool,
@@ -1276,6 +1279,7 @@ impl Shell {
             frame_regions: FrameRegions::default(),
             latency,
             palette: crate::palette::CommandPalette::new(),
+            preferences: crate::dialogs::preferences::PreferencesDialog::new(),
             menus: crate::menus::MenuChrome::new(),
             menubar_visible: true,
             prev_menubar_visible: true,
@@ -1490,6 +1494,9 @@ impl Shell {
             self.workspace
                 .show_panel(crate::panels::eco_review::ECO_REVIEW_PANEL_ID);
         }
+        if std::mem::take(&mut self.state.open_preferences_requested) {
+            self.preferences.open();
+        }
         self.frame_regions = FrameRegions::default();
         root.ctx().input(|i| {
             if let Some(focused) = i.viewport().focused {
@@ -1501,7 +1508,9 @@ impl Shell {
                 }
             }
         });
-        let suppress_keys = self.palette.is_open() || self.menus.is_context_menu_open();
+        let suppress_keys = self.palette.is_open()
+            || self.menus.is_context_menu_open()
+            || self.preferences.is_open();
         crate::input::dispatch_key_events(
             root.ctx(),
             &mut self.state,
@@ -2416,7 +2425,7 @@ impl Core {
         if std::mem::take(&mut shell.state.theme_dirty) {
             shell.state.ui_tokens.apply(&self.egui_ctx);
         }
-        if !shell.palette.is_open() {
+        if !shell.palette.is_open() && !shell.preferences.is_open() {
             self.focus.preprocess_input(&self.egui_ctx, &mut raw);
         }
         let canvas_tex = self.canvas.texture();
@@ -2458,6 +2467,7 @@ impl Core {
             shell
                 .palette
                 .draw(root.ctx(), &mut shell.state, &shell.regions);
+            shell.preferences.draw(root.ctx(), &mut shell.state);
             self.focus.paint_focus_ring(
                 root.ctx(),
                 &shell.state.ui_tokens,
