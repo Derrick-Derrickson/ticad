@@ -10,14 +10,14 @@ use std::time::Duration;
 use ticad_core::snapshot::{Part, Snapshot};
 use ticad_drc::{Severity, ViolationKey};
 use ticad_edit::violation_view::{
-    effective_row_severity, SnapshotViolationSource, ViolationRow, ViolationSource,
+    effective_row_severity, SeverityFilter, SnapshotViolationSource, ViolationRow, ViolationSource,
 };
 use ticad_engine::pipeline::zones::{Stale, KEY as ZONES_KEY};
 use ticad_model::units::{Point, Rect};
 use ticad_model::LayerId;
 use ticad_ui::notifications::stale_zone_count;
 use ticad_ui::panels::design_status::{DesignStatusPanel, PANEL_ID};
-use ticad_ui::panels::violations::PANEL_ID as VIOLATIONS_PANEL_ID;
+use ticad_ui::panels::violations::{ViolationsPanel, PANEL_ID as VIOLATIONS_PANEL_ID};
 use ticad_ui::panels::{DockEdge, Panel};
 use ticad_ui::status_unrouted::unrouted_count_from_snapshot;
 use ticad_ui::testkit::AccessibleNode;
@@ -200,6 +200,175 @@ fn req_rul_183_summary_of_unrouted_drc_counts_stale_zones_waived() {
         kit.shell().workspace.is_panel_visible(VIOLATIONS_PANEL_ID),
         "clicking DRC count link must open the Violations panel"
     );
+    let violations_panel = kit
+        .shell()
+        .workspace
+        .panel::<ViolationsPanel>(VIOLATIONS_PANEL_ID)
+        .expect("ViolationsPanel must be registered");
+    assert_eq!(
+        *violations_panel.severity_filter(),
+        SeverityFilter {
+            show_errors: true,
+            show_warnings: false,
+            show_ignored: false,
+            show_waived: false,
+        },
+        "clicking Errors link must filter ViolationsPanel to errors only"
+    );
+}
+
+#[test]
+fn design_status_shows_not_run_placeholder_when_rev_above_zero_without_drc() {
+    let mut kit = common::start_with_corpus("interf_u/interf_u.kicad_pcb", [1200, 800]);
+
+    let bbox = kit
+        .shell()
+        .state
+        .snapshot
+        .as_ref()
+        .map(|s| s.board.bbox())
+        .expect("interf_u bbox");
+    let cx = (bbox.min.x + bbox.max.x) as f64 / 2_000_000.0;
+    let cy = (bbox.min.y + bbox.max.y) as f64 / 2_000_000.0;
+    let edit_reply = ticad_dsl::exec_line(
+        &mut &kit.shell().state.handle,
+        &format!("via.place at={cx:.2},{cy:.2}"),
+    )
+    .expect("exec via.place");
+    assert!(
+        !edit_reply.reply.is_error,
+        "via.place failed: {}",
+        edit_reply.reply.text
+    );
+    kit.shell_mut().state.poll_changes();
+    kit.settle();
+
+    assert!(
+        kit.shell()
+            .state
+            .snapshot
+            .as_ref()
+            .is_some_and(|s| s.rev > 0),
+        "board rev should be above 0 after edit"
+    );
+
+    open_design_status_panel(&mut kit);
+    wait_for_node(&mut kit, "DRC has not been run. Run DRC to check the board.");
+    let summary = kit
+        .shell()
+        .workspace
+        .panel::<DesignStatusPanel>(PANEL_ID)
+        .and_then(|p| p.summary())
+        .expect("summary available");
+    assert!(!summary.drc_has_run);
+    assert!(!summary.drc_stale);
+}
+
+#[test]
+fn design_status_shows_waived_count_before_drc_runs() {
+    struct TempFile(std::path::PathBuf);
+    impl Drop for TempFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    let temp_path = std::env::temp_dir().join(format!(
+        "ticad_design_status_waived_{}.kicad_pcb",
+        std::process::id()
+    ));
+    let _guard = TempFile(temp_path.clone());
+
+    {
+        let prep_kit = common::start_with_corpus("interf_u/interf_u.kicad_pcb", [1200, 800]);
+        let r1 = ticad_dsl::exec_line(&mut &prep_kit.shell().state.handle, "check.drc")
+            .expect("exec check.drc");
+        assert!(!r1.reply.is_error, "check.drc failed: {}", r1.reply.text);
+        let r2 = ticad_dsl::exec_line(&mut &prep_kit.shell().state.handle, "check.waive 0 accepted")
+            .expect("exec check.waive");
+        assert!(!r2.reply.is_error, "check.waive failed: {}", r2.reply.text);
+        let r3 = ticad_dsl::exec_line(
+            &mut &prep_kit.shell().state.handle,
+            &format!("board.save path=\"{}\"", temp_path.display()),
+        )
+        .expect("exec board.save");
+        assert!(!r3.reply.is_error, "board.save failed: {}", r3.reply.text);
+    }
+
+    let mut kit = ticad_ui::testkit::UiTestKit::new(Some(&temp_path), [1200, 800])
+        .expect("open saved board with waiver");
+    open_design_status_panel(&mut kit);
+    wait_for_node(&mut kit, "DRC has not been run. Run DRC to check the board.");
+    wait_for_node(&mut kit, "Waived items: 1");
+}
+
+#[test]
+fn design_status_links_apply_matching_violations_filter() {
+    let rows = vec![
+        make_row("clearance", "min_clearance", Severity::Error, "u1", false),
+        make_row("silk", "silk_over_pad", Severity::Warning, "u2", false),
+        make_row("courtyard", "courtyard_overlap", Severity::Error, "u3", true),
+    ];
+
+    let mut kit = common::start_with_corpus("interf_u/interf_u.kicad_pcb", [1200, 800]);
+    let panel = DesignStatusPanel::with_source(Box::new(ScriptedViolationSource { rows }));
+    kit.shell_mut()
+        .add_panel_with_default(Box::new(panel), DesignStatusPanel::default_placement());
+
+    open_design_status_panel(&mut kit);
+
+    let warn_link = wait_for_node(&mut kit, "Warnings: 1");
+    kit.click_pos(warn_link.bounds.expect("bounds").center());
+    for _ in 0..20 {
+        kit.shell_mut().state.poll_changes();
+        kit.settle();
+        let vp = kit
+            .shell()
+            .workspace
+            .panel::<ViolationsPanel>(VIOLATIONS_PANEL_ID)
+            .expect("ViolationsPanel");
+        if !vp.severity_filter().show_errors && vp.severity_filter().show_warnings {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let vp = kit
+        .shell()
+        .workspace
+        .panel::<ViolationsPanel>(VIOLATIONS_PANEL_ID)
+        .expect("ViolationsPanel");
+    assert_eq!(
+        *vp.severity_filter(),
+        SeverityFilter {
+            show_errors: false,
+            show_warnings: true,
+            show_ignored: false,
+            show_waived: false,
+        }
+    );
+
+    open_design_status_panel(&mut kit);
+    let waived_link = wait_for_node(&mut kit, "Waived items: 1");
+    kit.click_pos(waived_link.bounds.expect("bounds").center());
+    for _ in 0..20 {
+        kit.shell_mut().state.poll_changes();
+        kit.settle();
+        let vp = kit
+            .shell()
+            .workspace
+            .panel::<ViolationsPanel>(VIOLATIONS_PANEL_ID)
+            .expect("ViolationsPanel");
+        if vp.severity_filter().show_waived {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let vp = kit
+        .shell()
+        .workspace
+        .panel::<ViolationsPanel>(VIOLATIONS_PANEL_ID)
+        .expect("ViolationsPanel");
+    assert_eq!(*vp.severity_filter(), SeverityFilter::default());
 }
 
 #[test]

@@ -10,7 +10,9 @@ use std::sync::Arc;
 use egui::RichText;
 use ticad_core::Snapshot;
 use ticad_drc::Severity;
-use ticad_edit::violation_view::{effective_row_severity, SnapshotViolationSource, ViolationSource};
+use ticad_edit::violation_view::{
+    effective_row_severity, SeverityFilter, SnapshotViolationSource, ViolationSource,
+};
 use ticad_engine::command::{Params, Value};
 
 use crate::app::{Shell, ShellState};
@@ -127,6 +129,10 @@ impl DesignStatusPanel {
             }
         }
 
+        if !drc_has_run {
+            waived_items = ticad_model::waivers::kicad_exclusions(&snapshot.board.waivers).len();
+        }
+
         DesignStatusSummary {
             unrouted_connections: unrouted_count_from_snapshot(snapshot),
             drc_errors,
@@ -146,7 +152,7 @@ impl DesignStatusPanel {
         if drc_present {
             self.last_drc_rev = Some(snapshot.rev);
         }
-        let drc_stale = !drc_present && (self.last_drc_rev.is_some() || snapshot.rev > 0);
+        let drc_stale = !drc_present && self.last_drc_rev.is_some();
 
         let conn_ptr = snapshot
             .resolved_connectivity()
@@ -301,7 +307,15 @@ impl Panel for DesignStatusPanel {
                         tokens.fg_link
                     };
                     if status_link(ui, &tokens, &err_label, err_color) {
-                        show_panel_command(state, crate::panels::violations::PANEL_ID);
+                        open_violations_filtered(
+                            state,
+                            SeverityFilter {
+                                show_errors: true,
+                                show_warnings: false,
+                                show_ignored: false,
+                                show_waived: false,
+                            },
+                        );
                     }
 
                     let warn_label = tr!(
@@ -315,7 +329,15 @@ impl Panel for DesignStatusPanel {
                         tokens.fg_link
                     };
                     if status_link(ui, &tokens, &warn_label, warn_color) {
-                        show_panel_command(state, crate::panels::violations::PANEL_ID);
+                        open_violations_filtered(
+                            state,
+                            SeverityFilter {
+                                show_errors: false,
+                                show_warnings: true,
+                                show_ignored: false,
+                                show_waived: false,
+                            },
+                        );
                     }
 
                     let ign_label = tr!(
@@ -324,17 +346,25 @@ impl Panel for DesignStatusPanel {
                         count = summary.drc_ignored
                     );
                     if status_link(ui, &tokens, &ign_label, tokens.fg_link) {
-                        show_panel_command(state, crate::panels::violations::PANEL_ID);
+                        open_violations_filtered(
+                            state,
+                            SeverityFilter {
+                                show_errors: false,
+                                show_warnings: false,
+                                show_ignored: true,
+                                show_waived: false,
+                            },
+                        );
                     }
+                }
 
-                    let waived_label = tr!(
-                        "design-status-waived",
-                        context: "Waived DRC items count link in Design Status panel",
-                        count = summary.waived_items
-                    );
-                    if status_link(ui, &tokens, &waived_label, tokens.fg_link) {
-                        show_panel_command(state, crate::panels::violations::PANEL_ID);
-                    }
+                let waived_label = tr!(
+                    "design-status-waived",
+                    context: "Waived DRC items count link in Design Status panel",
+                    count = summary.waived_items
+                );
+                if status_link(ui, &tokens, &waived_label, tokens.fg_link) {
+                    open_violations_filtered(state, SeverityFilter::default());
                 }
 
                 ui.add_space(tokens.space_m);
@@ -399,4 +429,9 @@ fn show_panel_command(state: &mut ShellState, panel_id: &str) {
     let mut map = BTreeMap::new();
     map.insert("id".to_owned(), Value::Text(panel_id.to_owned()));
     state.send_command("panel.show", Params(map));
+}
+
+fn open_violations_filtered(state: &mut ShellState, filter: SeverityFilter) {
+    state.pending_violations_filter = Some(filter);
+    show_panel_command(state, crate::panels::violations::PANEL_ID);
 }

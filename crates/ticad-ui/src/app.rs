@@ -112,6 +112,7 @@ pub struct ShellState {
     pub(crate) net_report_handle: Option<ticad_edit::net_rows::NetReportHandle>,
     pub(crate) violation_nav_handle: Option<ticad_edit::violation_view::ViolationNavHandle>,
     pub(crate) pending_open_rule: Option<String>,
+    pub(crate) pending_violations_filter: Option<ticad_edit::violation_view::SeverityFilter>,
     pub(crate) panel_context_menu_handled: bool,
     last_units: ticad_model::numeric::LengthUnit,
     pub(crate) view_handle: Option<ViewHandle>,
@@ -419,6 +420,7 @@ impl ShellState {
             net_report_handle,
             violation_nav_handle,
             pending_open_rule: None,
+            pending_violations_filter: None,
             panel_context_menu_handled: false,
             last_units,
             view_handle,
@@ -2118,6 +2120,15 @@ impl Shell {
             let snap = self.state.snapshot.clone();
             self.board_setup
                 .open_rule(&rule, snap.as_ref().map(|s| &*s.board));
+        }
+        if let Some(filter) = self.state.pending_violations_filter.take()
+            && let Some(panel) = self
+                .workspace
+                .panel_mut::<crate::panels::violations::ViolationsPanel>(
+                    crate::panels::violations::PANEL_ID,
+                )
+        {
+            panel.set_severity_filter(filter);
         }
     }
 
