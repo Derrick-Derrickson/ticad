@@ -3,6 +3,7 @@
 use crate::app::{RegionRects, ShellState};
 use crate::palette_goto::{draw_goto_row, GotoRow, PaletteGotoState};
 use crate::tokens::Tokens;
+use egui::text::{CCursor, CCursorRange};
 use ticad_edit::params::bind;
 use ticad_edit::tl::usage;
 use ticad_edit::{CommandSpec, ParamSpec, ParamType, Registry};
@@ -806,17 +807,23 @@ impl CommandPalette {
             );
         }
 
-        let edit_resp = ui.add(
-            egui::TextEdit::singleline(&mut step.values[step.current])
-                .id(egui::Id::unique(("command_palette_param", step.current)))
-                .desired_width(f32::INFINITY)
-                .font(tokens.text_body.clone()),
-        );
+        let param_id = egui::Id::unique(("command_palette_param", step.current));
+        let mut output = egui::TextEdit::singleline(&mut step.values[step.current])
+            .id(param_id)
+            .desired_width(f32::INFINITY)
+            .font(tokens.text_body.clone())
+            .show(ui);
         if step.focus_requested {
-            edit_resp.request_focus();
+            output.response.request_focus();
+            let len = step.values[step.current].chars().count();
+            output
+                .state
+                .cursor
+                .set_char_range(Some(CCursorRange::two(CCursor::new(0), CCursor::new(len))));
+            output.state.store(ui.ctx(), param_id);
             step.focus_requested = false;
         }
-        if edit_resp.changed() {
+        if output.response.changed() {
             step.error = None;
         }
 
