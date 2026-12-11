@@ -13,6 +13,7 @@ pub mod history;
 pub mod history_versions;
 pub mod layers;
 pub mod nets;
+pub mod nets_actions;
 pub mod object_list;
 pub mod overview;
 pub mod properties;
@@ -34,6 +35,11 @@ pub trait Panel {
 
     /// Optional downcast hook for typed panel inspection.
     fn as_any(&self) -> Option<&dyn std::any::Any> {
+        None
+    }
+
+    /// Optional mutable downcast hook for typed panel inspection.
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
         None
     }
 }
