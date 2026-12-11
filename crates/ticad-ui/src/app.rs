@@ -113,6 +113,7 @@ pub struct ShellState {
     pub(crate) view_handle: Option<ViewHandle>,
     pub(crate) last_view_rev: u64,
     pub input: crate::input::InputRouter,
+    pub gesture_recorder: ticad_edit::gesture::StrokeRecorder,
     pub scale: DisplayScale,
     pub antialiasing: Antialiasing,
     pub(crate) appearance_mapper: crate::canvas::appearance_map::AppearanceMapper,
@@ -406,6 +407,7 @@ impl ShellState {
             view_handle,
             last_view_rev: 0,
             input: crate::input::InputRouter::new(),
+            gesture_recorder: ticad_edit::gesture::StrokeRecorder::new(),
             scale,
             antialiasing,
             appearance_mapper: crate::canvas::appearance_map::AppearanceMapper::new(),
@@ -772,6 +774,14 @@ impl ShellState {
         self.prefs_handle
             .as_ref()
             .map(MousePanMap::from_prefs)
+            .unwrap_or_default()
+    }
+
+    /// Read the active mouse stroke gesture settings from preferences.
+    pub fn gesture_settings(&self) -> ticad_edit::gesture::GestureSettings {
+        self.prefs_handle
+            .as_ref()
+            .map(ticad_edit::gesture::GestureSettings::from_prefs)
             .unwrap_or_default()
     }
 
