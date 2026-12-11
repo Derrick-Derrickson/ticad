@@ -63,7 +63,7 @@ fn req_ui_139_two_point_distance_dx_dy_angle() {
     assert_eq!(state.active_tool_id(), Some(MEASURE_TOOL_ID));
 
     // Pick first point at (1.0, 2.0) mm and second at (4.0, 6.0) mm -> 3-4-5 triangle:
-    // dx = 3.0000 mm, dy = 4.0000 mm, distance = 5.0000 mm, angle = atan2(4, 3) = 53.1°
+    // dx = 3.0000 mm, dy = 4.0000 mm, distance = 5.0000 mm, angle = atan2(-4, 3) = -53.1°
     let s1 = state.on_input(&Input::Point(Point::mm(1.0, 2.0)), &snap);
     assert!(s1.commands.is_empty());
     assert_eq!(s1.outcome, ToolOutcome::Continue);
@@ -104,7 +104,7 @@ fn req_ui_139_two_point_distance_dx_dy_angle() {
         texts.iter().any(|t| t.contains("5.0000 mm")
             && t.contains("3.0000 mm")
             && t.contains("4.0000 mm")
-            && t.contains("53.1°")),
+            && t.contains("-53.1°")),
         "canvas readout must show distance, dx, dy, angle per UIG-124/126, got {texts:?}"
     );
 
@@ -113,7 +113,7 @@ fn req_ui_139_two_point_distance_dx_dy_angle() {
         hint.contains("5.0000 mm")
             && hint.contains("3.0000 mm")
             && hint.contains("4.0000 mm")
-            && hint.contains("53.1°"),
+            && hint.contains("-53.1°"),
         "status bar readout must show distance, dx, dy, angle per UIG-124/126, got {hint}"
     );
 
@@ -280,8 +280,8 @@ fn req_rul_184_point_object_and_track_gap_measurement() {
     let _ = click(&mut state, &snap, 4.5, 0.0);
     let obj_hint = state.status_hint().expect("object gap status expected");
     assert!(
-        obj_hint.contains("Min gap:") && obj_hint.contains(" mm"),
-        "expected object-to-object minimum gap readout, got {obj_hint}"
+        obj_hint.contains("Min gap:") && obj_hint.contains("2.0000 mm"),
+        "expected object-to-object minimum gap of 2.0000 mm, got {obj_hint}"
     );
 
     // Board remains unmodified.

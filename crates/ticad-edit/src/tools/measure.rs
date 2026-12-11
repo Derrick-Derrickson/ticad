@@ -87,7 +87,7 @@ impl PointMeasurement {
         let angle_deg = if dx_nm == 0 && dy_nm == 0 {
             0.0
         } else {
-            (dy_nm as f64).atan2(dx_nm as f64).to_degrees()
+            (-dy_nm as f64).atan2(dx_nm as f64).to_degrees()
         };
         Self {
             a,
@@ -583,10 +583,10 @@ mod tests {
         assert_eq!(m.dx_nm, 3_000_000);
         assert_eq!(m.dy_nm, -4_000_000);
         assert_eq!(m.distance_rounded_nm, 5_000_000);
-        assert!((m.angle_deg - (-53.13010235415598)).abs() < 1e-9);
+        assert!((m.angle_deg - 53.13010235415598).abs() < 1e-9);
 
         let mm = m.format_readout(LengthUnit::Mm);
-        assert!(mm.contains("5.0000 mm") && mm.contains("-4.0000 mm") && mm.contains("-53.1°"));
+        assert!(mm.contains("5.0000 mm") && mm.contains("-4.0000 mm") && mm.contains(" 53.1°"));
 
         let mil = m.format_readout(LengthUnit::Mil);
         assert!(mil.contains("196.85 mil"));
