@@ -87,6 +87,8 @@ pub struct EditorState {
     sheet_visible: bool,
     grid_visible: bool,
     regional_grids: RegionalGridList,
+    tool_state_sender: Option<ticad_engine::journal_writer::ToolStateSender>,
+    last_persisted_tool_state: Option<crate::tool_state::ToolState>,
 }
 
 impl Default for EditorState {
@@ -111,6 +113,8 @@ impl Default for EditorState {
             sheet_visible: false,
             grid_visible: crate::view_zoom::DEFAULT_GRID_VISIBLE,
             regional_grids: RegionalGridList::default(),
+            tool_state_sender: None,
+            last_persisted_tool_state: None,
         }
     }
 }
@@ -133,6 +137,7 @@ impl EditorState {
         self.point_history.clear();
         let step = self.tools.push(tool, snapshot);
         self.record_commands(&step);
+        self.sync_tool_state(false, step.outcome);
         step
     }
 
@@ -141,13 +146,56 @@ impl EditorState {
         self.point_history.clear();
         let step = self.tools.replace_top(tool, snapshot);
         self.record_commands(&step);
+        self.sync_tool_state(false, step.outcome);
         step
     }
 
     /// Pop the top non-default tool, returning it if one was active.
     pub fn pop_tool(&mut self, snapshot: &Snapshot) -> Option<Box<dyn Tool>> {
         self.point_history.clear();
-        self.tools.pop(snapshot)
+        let popped = self.tools.pop(snapshot);
+        if popped.is_some() {
+            self.sync_tool_state(false, ToolOutcome::Cancel);
+        }
+        popped
+    }
+
+    /// Attach a non-blocking journal writer sender for persisting in-progress tool state (T2.581).
+    pub fn attach_tool_state_sender(
+        &mut self,
+        sender: ticad_engine::journal_writer::ToolStateSender,
+    ) {
+        self.tool_state_sender = Some(sender);
+    }
+
+    /// Detach the journal writer sender.
+    pub fn detach_tool_state_sender(&mut self) {
+        self.tool_state_sender = None;
+        self.last_persisted_tool_state = None;
+    }
+
+    fn sync_tool_state(&mut self, is_pointer_move: bool, outcome: ToolOutcome) {
+        if is_pointer_move && outcome == ToolOutcome::Continue {
+            return;
+        }
+        let current = self.tools.persist();
+        match current {
+            None => {
+                if self.last_persisted_tool_state.take().is_some()
+                    && let Some(sender) = &self.tool_state_sender
+                {
+                    sender.clear();
+                }
+            }
+            Some(state) => {
+                if self.last_persisted_tool_state.as_ref() != Some(&state) {
+                    self.last_persisted_tool_state = Some(state.clone());
+                    if let Some(sender) = &self.tool_state_sender {
+                        sender.send_deferred(move || crate::tool_state::encode_tool_state(&state));
+                    }
+                }
+            }
+        }
     }
 
     /// Dispatch an abstract input event to the active tool.
@@ -187,6 +235,7 @@ impl EditorState {
         }
         self.record_selection_if_changed(prev_sel_rev);
         self.record_commands(&step);
+        self.sync_tool_state(matches!(input, Input::PointerMove { .. }), step.outcome);
         step
     }
 
@@ -245,6 +294,7 @@ impl EditorState {
             self.point_history.clear();
         }
         self.record_commands(&step);
+        self.sync_tool_state(false, step.outcome);
         step
     }
 
@@ -253,13 +303,16 @@ impl EditorState {
         self.point_history.clear();
         let step = self.tools.finish(snapshot);
         self.record_commands(&step);
+        self.sync_tool_state(false, step.outcome);
         step
     }
 
     /// Remove the last point or segment of the active tool without cancelling it (`tool.back`).
     pub fn step_back(&mut self) -> ToolStep {
         let _ = self.point_history.pop();
-        self.tools.step_back()
+        let step = self.tools.step_back();
+        self.sync_tool_state(false, step.outcome);
+        step
     }
 
     /// Last confirmed point entered into the active tool, used as the reference for relative

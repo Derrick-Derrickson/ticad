@@ -27,6 +27,7 @@ enum CtrlMsg {
         tool: String,
         steps: Vec<u8>,
     },
+    ToolStateDeferred(Box<dyn FnOnce() -> (String, Vec<u8>) + Send>),
     Tick(Option<Sender<()>>),
     Flush(Sender<()>),
     Compact {
@@ -36,6 +37,36 @@ enum CtrlMsg {
     },
     CleanClose(Sender<Result<(), String>>),
     Shutdown(Sender<()>),
+}
+
+/// Lock-free, non-blocking handle for sending in-progress tool state to the journal writer
+/// thread (T2.581, UIG-107). Encoding happens on the background writer thread.
+#[derive(Clone)]
+pub struct ToolStateSender {
+    tx: Sender<CtrlMsg>,
+}
+
+impl ToolStateSender {
+    /// Send a pre-encoded `(tool, steps)` record.
+    pub fn send_encoded(&self, tool: String, steps: Vec<u8>) {
+        let _ = self.tx.send(CtrlMsg::ToolState { tool, steps });
+    }
+
+    /// Send a closure that encodes the tool state on the background journal writer thread.
+    pub fn send_deferred<F>(&self, encode: F)
+    where
+        F: FnOnce() -> (String, Vec<u8>) + Send + 'static,
+    {
+        let _ = self.tx.send(CtrlMsg::ToolStateDeferred(Box::new(encode)));
+    }
+
+    /// Write an empty tool-state record (e.g. on tool commit or cancel).
+    pub fn clear(&self) {
+        let _ = self.tx.send(CtrlMsg::ToolState {
+            tool: String::new(),
+            steps: Vec::new(),
+        });
+    }
 }
 
 /// Handle to the background `ticad-journal` service thread.
@@ -245,6 +276,26 @@ impl JournalWriter {
         if let Some(tx) = &self.ctrl_tx {
             let _ = tx.send(CtrlMsg::ToolState { tool, steps });
         }
+    }
+
+    /// Record an in-progress tool state using a closure that encodes on the writer thread (T2.581, UIG-107).
+    pub fn send_tool_state_deferred<F>(&self, encode: F)
+    where
+        F: FnOnce() -> (String, Vec<u8>) + Send + 'static,
+    {
+        if let Some(tx) = &self.ctrl_tx {
+            let _ = tx.send(CtrlMsg::ToolStateDeferred(Box::new(encode)));
+        }
+    }
+
+    /// Write an empty tool-state record to clear any prior in-progress tool state (T2.581).
+    pub fn clear_tool_state(&self) {
+        self.send_tool_state(String::new(), Vec::new());
+    }
+
+    /// Obtain a cloneable non-blocking sender for in-progress tool state (T2.581).
+    pub fn tool_state_sender(&self) -> Option<ToolStateSender> {
+        self.ctrl_tx.as_ref().map(|tx| ToolStateSender { tx: tx.clone() })
     }
 
     /// Advance the writer's group-commit check against the current clock and wait until
@@ -503,6 +554,16 @@ fn run_writer_loop(
         match msg {
             CtrlMsg::Wake => {}
             CtrlMsg::ToolState { tool, steps } => {
+                let now = clock();
+                let rec = RecordPayload::ToolState {
+                    timestamp_ms: now,
+                    tool,
+                    steps,
+                };
+                state.append_record(*current_hash, *current_rev, &rec, now);
+            }
+            CtrlMsg::ToolStateDeferred(encode) => {
+                let (tool, steps) = encode();
                 let now = clock();
                 let rec = RecordPayload::ToolState {
                     timestamp_ms: now,
@@ -787,7 +848,11 @@ pub fn replay_journal_on_session(
                 tool,
                 steps,
             } => {
-                last_tool_state = Some((tool, steps));
+                if tool.is_empty() && steps.is_empty() {
+                    last_tool_state = None;
+                } else {
+                    last_tool_state = Some((tool, steps));
+                }
                 last_timestamp_ms = Some(timestamp_ms);
             }
         }
@@ -865,7 +930,11 @@ pub fn replay_journal_on_board(
                 commits_replayed += 1;
             }
             RecordPayload::ToolState { tool, steps, .. } => {
-                last_tool_state = Some((tool, steps));
+                if tool.is_empty() && steps.is_empty() {
+                    last_tool_state = None;
+                } else {
+                    last_tool_state = Some((tool, steps));
+                }
             }
         }
     }

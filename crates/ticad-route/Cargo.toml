@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 rayon = "1"
+serde = { version = "1", features = ["derive"] }
 ticad-model = { path = "../ticad-model" }
 ticad-geom = { path = "../ticad-geom" }
 ticad-sexpr = { path = "../ticad-sexpr" }

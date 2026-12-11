@@ -3948,6 +3948,7 @@ name = "ticad-route"
 version = "0.3.0"
 dependencies = [
  "rayon",
+ "serde",
  "ticad-conn",
  "ticad-core",
  "ticad-drc",
