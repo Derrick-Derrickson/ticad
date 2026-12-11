@@ -7,16 +7,16 @@
 //! Gerber Layer Format Specification. Round holes are flashed (`D03`) and slots are
 //! written as draws (`D02` + `D01`) with a round aperture of the slot's minor diameter.
 
-use crate::drill::spans::{group_by_span, span_file_function, span_file_stem, SpanKind};
+use crate::drill::spans::{SpanKind, group_by_span, span_file_function, span_file_stem};
 use crate::drill::{DrillHit, DrillSpan, DrillTable, DrillTool, HoleOrigin};
 use crate::framework::{Generator, OutputSink, Schema, SettingKind, Settings, Snapshot};
 use crate::gerber::settings::{GerberSettings, GerberUnits};
-use crate::gerber::writer::{write_ops_gerber, Op};
-use crate::origin::{relative_point, resolve_drill_origin, OutputOrigin};
-use ticad_geom::par::{par_items, NoCtx};
+use crate::gerber::writer::{Op, write_ops_gerber};
+use crate::origin::{OutputOrigin, relative_point, resolve_drill_origin};
+use ticad_geom::par::{NoCtx, par_items};
+use ticad_model::Board;
 use ticad_model::layer::LayerId;
 use ticad_model::units::{Nm, Point};
-use ticad_model::Board;
 
 /// Settings for [`GerberDrillGenerator`].
 #[derive(Clone, Debug, PartialEq)]
@@ -85,12 +85,12 @@ impl GerberDrillSettings {
             let (int_s, dec_s) = cf.split_once(sep).ok_or_else(|| {
                 format!("invalid coordinate_format `{cf}`: expected `<int>.<dec>`")
             })?;
-            let int_d: u8 = int_s.parse().map_err(|_| {
-                format!("invalid integer digit count in coordinate_format `{cf}`")
-            })?;
-            let dec_d: u8 = dec_s.parse().map_err(|_| {
-                format!("invalid decimal digit count in coordinate_format `{cf}`")
-            })?;
+            let int_d: u8 = int_s
+                .parse()
+                .map_err(|_| format!("invalid integer digit count in coordinate_format `{cf}`"))?;
+            let dec_d: u8 = dec_s
+                .parse()
+                .map_err(|_| format!("invalid decimal digit count in coordinate_format `{cf}`"))?;
             if !(1..=6).contains(&int_d) || !(1..=6).contains(&dec_d) {
                 return Err(format!(
                     "coordinate_format `{cf}` digit counts must each be between 1 and 6"
@@ -213,9 +213,35 @@ fn gerber_drill_file_function(
     kind: SpanKind,
     plated_filter: Option<bool>,
 ) -> String {
+    let copper = board.copper_stack();
+    let n_copper = copper.len();
     if kind == SpanKind::Through && plated_filter == Some(false) {
-        let n_copper = board.copper_stack().len();
         return format!("NonPlated,1,{n_copper},NPTH");
+    }
+    if matches!(kind, SpanKind::Micro | SpanKind::BackDrill) {
+        let outer_top = copper.first().copied().unwrap_or(LayerId::F_CU);
+        let outer_bottom = copper.last().copied().unwrap_or(LayerId::B_CU);
+        let is_outer = |layer: LayerId| layer == outer_top || layer == outer_bottom;
+        let blind_or_buried = if is_outer(span.start) || is_outer(span.end) {
+            "Blind"
+        } else {
+            "Buried"
+        };
+        let idx = |layer: LayerId| -> usize {
+            copper
+                .iter()
+                .position(|&l| l == layer)
+                .map(|i| i + 1)
+                .unwrap_or(1)
+        };
+        let from_idx = idx(span.start);
+        let to_idx = idx(span.end);
+        let plating = if kind == SpanKind::BackDrill {
+            "NonPlated"
+        } else {
+            "Plated"
+        };
+        return format!("{plating},{from_idx},{to_idx},{blind_or_buried}");
     }
     span_file_function(board, span, kind, plated_filter)
 }
@@ -392,4 +418,93 @@ pub fn generate_gerber_drill_files(
     .expect("no cancellation");
 
     rendered.into_iter().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ticad_model::board::LayerDef;
+
+    fn four_layer_stack_board() -> Board {
+        let mut board = Board::new();
+        let in1 = LayerId::from_name("In1.Cu").unwrap();
+        let in2 = LayerId::from_name("In2.Cu").unwrap();
+        for id in [LayerId::F_CU, in1, in2, LayerId::B_CU] {
+            board.layers.push(LayerDef {
+                id,
+                kind: "signal".into(),
+                user_name: None,
+                function: None,
+            });
+        }
+        board
+    }
+
+    #[test]
+    fn gerber_drill_file_function_maps_micro_and_backdrill_to_blind_or_buried() {
+        let board = four_layer_stack_board();
+        let in1 = LayerId::from_name("In1.Cu").unwrap();
+        let in2 = LayerId::from_name("In2.Cu").unwrap();
+
+        assert_eq!(
+            gerber_drill_file_function(
+                &board,
+                DrillSpan {
+                    start: LayerId::F_CU,
+                    end: in1
+                },
+                SpanKind::Micro,
+                Some(true),
+            ),
+            "Plated,1,2,Blind"
+        );
+        assert_eq!(
+            gerber_drill_file_function(
+                &board,
+                DrillSpan {
+                    start: in1,
+                    end: in2
+                },
+                SpanKind::Micro,
+                Some(true),
+            ),
+            "Plated,2,3,Buried"
+        );
+        assert_eq!(
+            gerber_drill_file_function(
+                &board,
+                DrillSpan {
+                    start: in2,
+                    end: LayerId::B_CU
+                },
+                SpanKind::BackDrill,
+                Some(false),
+            ),
+            "NonPlated,3,4,Blind"
+        );
+        assert_eq!(
+            gerber_drill_file_function(
+                &board,
+                DrillSpan {
+                    start: in1,
+                    end: in2
+                },
+                SpanKind::BackDrill,
+                Some(false),
+            ),
+            "NonPlated,2,3,Buried"
+        );
+        assert_eq!(
+            gerber_drill_file_function(
+                &board,
+                DrillSpan {
+                    start: LayerId::F_CU,
+                    end: LayerId::B_CU
+                },
+                SpanKind::Through,
+                Some(false),
+            ),
+            "NonPlated,1,4,NPTH"
+        );
+    }
 }

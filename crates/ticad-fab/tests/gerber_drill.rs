@@ -5,10 +5,10 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use ticad_fab::drill::excellon::ExcellonSettings;
 use ticad_fab::drill::gerber_drill::{
-    generate_gerber_drill_files, GerberDrillGenerator, GerberDrillSettings,
+    GerberDrillGenerator, GerberDrillSettings, generate_gerber_drill_files,
 };
 use ticad_fab::drill::spans::generate_drill_files;
-use ticad_fab::framework::{run_outputs, OutputDef, Registry, Settings, Snapshot};
+use ticad_fab::framework::{OutputDef, Registry, Settings, Snapshot, run_outputs};
 use ticad_fab::gerber_read::read_flashes;
 use ticad_model::board::{
     Board, Drill, DrillInfo, Footprint, LayerDef, NetId, Pad, PadKind, PadShape, Via,
@@ -168,6 +168,20 @@ fn four_layer_board() -> Board {
         uuid: "via-through".into(),
     });
 
+    // Micro via (F.Cu - In1.Cu).
+    b.vias.push(Via {
+        pos: Point::new(35_000_000, 26_000_000),
+        size: 300_000,
+        drill: 150_000,
+        layers: (LayerId::F_CU, in1_id),
+        net: NetId::NONE,
+        drill_info: DrillInfo::default(),
+        padstack: Padstack::default(),
+        locked: false,
+        unused: Default::default(),
+        uuid: "via-micro".into(),
+    });
+
     // Blind via with back-drill from bottom stopping at In2.Cu.
     let bd_padstack = Padstack {
         back_drill: BackDrill {
@@ -218,21 +232,33 @@ fn parse_excellon_positions(src: &str) -> Vec<(f64, f64)> {
             in_body = true;
             continue;
         }
-        if !in_body || line.starts_with(';') || line.starts_with('T') || line == "G90" || line == "G05" || line == "M30" {
+        if !in_body
+            || line.starts_with(';')
+            || line.starts_with('T')
+            || line == "G90"
+            || line == "G05"
+            || line == "M30"
+        {
             continue;
         }
         if line.contains("G85") {
             // Slot: X..Y..G85X..Y..
             if let Some((a, b)) = line.split_once("G85") {
                 for part in [a, b] {
-                    if let (Some(x), Some(y)) = (parse_excellon_coord(part, 'X'), parse_excellon_coord(part, 'Y')) {
+                    if let (Some(x), Some(y)) = (
+                        parse_excellon_coord(part, 'X'),
+                        parse_excellon_coord(part, 'Y'),
+                    ) {
                         out.push((x, y));
                     }
                 }
             }
             continue;
         }
-        if let (Some(x), Some(y)) = (parse_excellon_coord(line, 'X'), parse_excellon_coord(line, 'Y')) {
+        if let (Some(x), Some(y)) = (
+            parse_excellon_coord(line, 'X'),
+            parse_excellon_coord(line, 'Y'),
+        ) {
             out.push((x, y));
         }
     }
@@ -251,13 +277,16 @@ fn parse_excellon_coord(line: &str, key: char) -> Option<f64> {
 /// Parse all `(x_mm, y_mm)` draw endpoints (`D01`/`D02`) from a 4.6 mm Gerber file.
 fn parse_gerber_draws(src: &str) -> Vec<(f64, f64)> {
     let mut out = Vec::new();
-    for raw in src.split(['*', '\n']).map(str::trim).filter(|s| !s.is_empty()) {
+    for raw in src
+        .split(['*', '\n'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         if raw.starts_with('%') || raw.starts_with("G04") {
             continue;
         }
         if (raw.contains("D01") || raw.contains("D02"))
-            && let (Some(x), Some(y)) =
-                (parse_gerber_coord(raw, 'X'), parse_gerber_coord(raw, 'Y'))
+            && let (Some(x), Some(y)) = (parse_gerber_coord(raw, 'X'), parse_gerber_coord(raw, 'Y'))
         {
             out.push((x / 1_000_000.0, y / 1_000_000.0));
         }
@@ -276,8 +305,8 @@ fn parse_gerber_coord(line: &str, key: char) -> Option<f64> {
 
 // req: REQ_OUT_019
 #[test]
-fn req_out_019_drill_and_route_data_as_gerber_x2_with_plated_non_plated_via_component_and_backdrill_attributes(
-) {
+fn req_out_019_drill_and_route_data_as_gerber_x2_with_plated_non_plated_via_component_and_backdrill_attributes()
+ {
     let board = four_layer_board();
     let files = generate_gerber_drill_files(
         &board,
@@ -331,6 +360,16 @@ fn req_out_019_drill_and_route_data_as_gerber_x2_with_plated_non_plated_via_comp
         "expected MechanicalDrill AperFunction in NPTH file:\n{npth}"
     );
 
+    // Micro-via span is mapped to Plated Blind (since F.Cu is outer) and ViaDrill.
+    let micro = by_name
+        .get("board-F_Cu-In1_Cu-drl.gbr")
+        .expect("missing micro-via span gerber drill file");
+    assert!(
+        micro.contains("%TF.FileFunction,Plated,1,2,Blind*%"),
+        "expected Plated Blind FileFunction for micro-via:\n{micro}"
+    );
+    assert!(micro.contains("%TA.AperFunction,ViaDrill*%"));
+
     // Blind and buried spans are separate files with Plated FileFunction and ViaDrill.
     let blind = by_name
         .get("board-F_Cu-In2_Cu-drl.gbr")
@@ -344,13 +383,13 @@ fn req_out_019_drill_and_route_data_as_gerber_x2_with_plated_non_plated_via_comp
     assert!(buried.contains("%TF.FileFunction,Plated,2,3,Buried*%"));
     assert!(buried.contains("%TA.AperFunction,ViaDrill*%"));
 
-    // Back-drill file carries NonPlated,...,Backdrill FileFunction and BackDrill AperFunction.
+    // Back-drill file carries NonPlated Blind/Buried FileFunction and BackDrill AperFunction.
     let bd = by_name
         .get("board-In2_Cu-B_Cu-backdrill-drl.gbr")
         .expect("missing backdrill gerber drill file");
     assert!(
-        bd.contains("%TF.FileFunction,NonPlated,3,4,Backdrill*%"),
-        "expected Backdrill FileFunction:\n{bd}"
+        bd.contains("%TF.FileFunction,NonPlated,3,4,Blind*%"),
+        "expected NonPlated Blind FileFunction:\n{bd}"
     );
     assert!(
         bd.contains("%TA.AperFunction,BackDrill*%"),
