@@ -16,6 +16,7 @@ use ticad_edit::net_rows::{
     build_net_rows, match_user_group, NetColumn, NetRow, UserNetGroup, NET_CONSTRAINT_KINDS,
 };
 use ticad_model::numeric::LengthUnit;
+use ticad_model::NetId;
 use ticad_rules::model::RuleKind;
 
 use crate::app::{Shell, ShellState};
@@ -24,6 +25,7 @@ use crate::tokens::Tokens;
 use crate::tr;
 use crate::widgets::{
     CellValue, ColumnKind, ItemTable, ItemTableState, RowId, TableColumn, TableModel, TableRow,
+    TableRowTarget, TableSync,
 };
 
 /// Stable panel identifier used in saved layouts and `panel.show nets` (UIG-021).
@@ -415,6 +417,7 @@ pub struct NetsPanel {
     title: String,
     table_state: ItemTableState,
     table_selection: HashSet<RowId>,
+    table_sync: TableSync,
     worker: Option<NetsWorker>,
     cached_key: Option<NetsKey>,
     pending_gen: Option<u64>,
@@ -442,6 +445,7 @@ impl NetsPanel {
             title: tr!("panel-nets-title", context: "Title of the Nets panel"),
             table_state: ItemTableState::new(egui::Id::unique("nets_panel_table")),
             table_selection: HashSet::new(),
+            table_sync: TableSync::new(),
             worker: None,
             cached_key: None,
             pending_gen: None,
@@ -840,6 +844,18 @@ impl Panel for NetsPanel {
         let available_classes = computed.available_classes.clone();
         self.draw_controls(ui, &tokens, &available_classes, model.rows.len());
 
+        self.table_sync.sync_from_editor(
+            &state.editor,
+            &model,
+            &mut self.table_state,
+            &mut self.table_selection,
+            |row_id| {
+                u32::try_from(row_id)
+                    .ok()
+                    .map(|id| TableRowTarget::Net(NetId(id)))
+            },
+        );
+
         let out = ItemTable::show(
             ui,
             &tokens,
@@ -848,7 +864,18 @@ impl Panel for NetsPanel {
             &self.table_selection,
         );
         if let Some(next_sel) = out.selection_change {
-            self.table_selection = next_sel;
+            self.table_sync.apply_to_shell(
+                state,
+                next_sel,
+                &mut self.table_selection,
+                false,
+                true,
+                |row_id| {
+                    u32::try_from(row_id)
+                        .ok()
+                        .map(|id| TableRowTarget::Net(NetId(id)))
+                },
+            );
         }
     }
 }

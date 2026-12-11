@@ -291,6 +291,7 @@ impl ShellState {
             let _ = ph.register_schema(crate::overlays::hover::register_hover_prefs);
             let _ = ph.register_schema(crate::status_fields::register_status_prefs);
             let _ = ph.register_schema(crate::session_restore::register_session_prefs);
+            let _ = ph.register_schema(crate::widgets::table_sync::register_table_sync_prefs);
             if let Some(dir) = &recovery_state_dir {
                 let _ = ph.attach(dir.join("prefs.toml"));
             } else if attach_default_prefs
