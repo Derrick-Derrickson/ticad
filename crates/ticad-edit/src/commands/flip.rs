@@ -15,7 +15,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     };
 
     let sel_flip = r.selection();
-    let mut s = CommandSpec::new("edit.flip", "Flip selection to opposite side");
+    let mut s = CommandSpec::new("edit.flip", "Flip Selection to Opposite Side");
     s.description = "Flip the selected components and free items to the opposite board side, mirroring geometry about the chosen axis and swapping paired layers.".into();
     s.keywords = vec![
         "flip".into(),
@@ -53,7 +53,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     let sel_swap = r.selection();
-    let mut s = CommandSpec::new("component.swap", "Swap two components");
+    let mut s = CommandSpec::new("component.swap", "Swap Two Components");
     s.description = "Exchange the positions, orientations, and board sides of two selected components.".into();
     s.keywords = vec![
         "swap".into(),

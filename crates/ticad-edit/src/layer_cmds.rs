@@ -236,7 +236,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let prefs = r.prefs();
     let layer_change = r.layer_change();
 
-    let mut set_cmd = CommandSpec::new("layer.set", "Set active layer");
+    let mut set_cmd = CommandSpec::new("layer.set", "Set Active Layer");
     set_cmd.description = "Make the named layer the active layer for drawing and routing.".into();
     set_cmd.keywords = vec![
         "layer".into(),
@@ -267,7 +267,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut next_cmd = CommandSpec::new("layer.next", "Next layer");
+    let mut next_cmd = CommandSpec::new("layer.next", "Next Layer");
     next_cmd.description = "Make the next layer in the board stack the active layer.".into();
     next_cmd.keywords = vec![
         "layer".into(),
@@ -293,7 +293,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut prev_cmd = CommandSpec::new("layer.prev", "Previous layer");
+    let mut prev_cmd = CommandSpec::new("layer.prev", "Previous Layer");
     prev_cmd.description = "Make the previous layer in the board stack the active layer.".into();
     prev_cmd.keywords = vec![
         "layer".into(),
@@ -320,7 +320,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut pair_cmd = CommandSpec::new("layer.toggle_pair", "Toggle layer pair");
+    let mut pair_cmd = CommandSpec::new("layer.toggle_pair", "Toggle Layer Pair");
     pair_cmd.description =
         "Switch the active layer to the other layer of its current layer pair.".into();
     pair_cmd.keywords = vec![
@@ -349,7 +349,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut show_cmd = CommandSpec::new("layer.show", "Show or hide layer");
+    let mut show_cmd = CommandSpec::new("layer.show", "Show or Hide Layer");
     show_cmd.description = "Show or hide the named board layer.".into();
     show_cmd.keywords = vec![
         "layer".into(),

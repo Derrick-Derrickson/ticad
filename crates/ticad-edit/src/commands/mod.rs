@@ -40,6 +40,7 @@ pub mod layer_content;
 pub mod layers;
 pub mod lock;
 pub mod markers;
+pub mod menus_part_b;
 pub mod paste;
 pub mod pattern;
 pub mod place_pick;
@@ -256,6 +257,7 @@ pub(crate) fn build_registry_with_macro(
     crate::tools::steps::register(&mut reg).expect("tool steps command family");
     crate::macro_rec::register(&mut reg).expect("macro command family");
     script::register(&mut reg, plugins.clone()).expect("script command family");
+    menus_part_b::apply(&mut reg);
     script::register_plugins(plugins, &mut reg, project);
     reg
 }

@@ -6,7 +6,7 @@ use crate::{CommandSpec, ParamSpec, ParamType, Registry};
 use ticad_engine::{Engine, Reply};
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
-    let mut s = CommandSpec::new("thieving.add", "Add copper thieving");
+    let mut s = CommandSpec::new("thieving.add", "Add Copper Thieving");
     s.description = "Generate non-functional copper thieving (dots, squares, or lines) in the empty parts of an area on a copper layer, clear of other copper and the board edge; one undo step.".into();
     s.keywords = vec![
         "thieving".into(),

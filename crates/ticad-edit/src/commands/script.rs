@@ -193,7 +193,7 @@ fn list_text(state: &PluginState) -> String {
 
 /// Registers `plugin.list`, `plugin.reload` and `script.run`.
 pub fn register(r: &mut Registry, state: Arc<PluginState>) -> Result<(), String> {
-    let mut list = CommandSpec::new("plugin.list", "List plugins");
+    let mut list = CommandSpec::new("plugin.list", "List Plugins");
     list.description = "List the plugins found on the plugin path with their status and commands.".into();
     list.keywords = vec!["plugin".into(), "list".into(), "extension".into()];
     list.menu = Some("Tools/Plugins/List plugins".into());
@@ -202,7 +202,7 @@ pub fn register(r: &mut Registry, state: Arc<PluginState>) -> Result<(), String>
     let list_state = state.clone();
     r.register(list, Box::new(move |_, _| Reply::text(list_text(&list_state))))?;
 
-    let mut reload = CommandSpec::new("plugin.reload", "Reload plugins");
+    let mut reload = CommandSpec::new("plugin.reload", "Reload Plugins");
     reload.description = "Reload the plugins without restarting: new plugins load, changed ones are read again and removed ones leave.".into();
     reload.keywords = vec!["plugin".into(), "reload".into(), "refresh".into()];
     reload.menu = Some("Tools/Plugins/Reload plugins".into());
@@ -225,7 +225,7 @@ pub fn register(r: &mut Registry, state: Arc<PluginState>) -> Result<(), String>
         }),
     )?;
 
-    let mut run = CommandSpec::new("script.run", "Run script file");
+    let mut run = CommandSpec::new("script.run", "Run Script File");
     run.description = "Run a Python script file against the open board; its printed output is the reply.".into();
     run.keywords = vec!["script".into(), "python".into(), "run".into()];
     run.menu = Some("Tools/Run script".into());

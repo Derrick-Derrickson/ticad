@@ -13,7 +13,7 @@ fn split_list(raw: &str) -> Vec<String> {
 }
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
-    let mut s = CommandSpec::new("plane.split", "Split plane");
+    let mut s = CommandSpec::new("plane.split", "Split Plane");
     s.description = "Split a copper plane layer along graphic split lines into positive copper zones separated by a gap, regenerating when a split line moves; one undo step.".into();
     s.keywords = vec![
         "plane".into(),

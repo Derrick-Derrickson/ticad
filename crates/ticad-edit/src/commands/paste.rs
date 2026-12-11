@@ -52,7 +52,7 @@ fn run_paste(
 }
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
-    let mut s = CommandSpec::new("edit.paste", "Paste objects from clipboard");
+    let mut s = CommandSpec::new("edit.paste", "Paste Objects from Clipboard");
     s.description = "Paste board objects from clipboard text at a point or their original location, keeping or resetting references and nets.".into();
     s.keywords = vec!["paste".into(), "clipboard".into(), "special".into()];
     s.menu = Some("Edit/Paste".into());

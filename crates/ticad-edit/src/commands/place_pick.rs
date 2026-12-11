@@ -87,7 +87,7 @@ fn fail_status(view: &crate::view_zoom::ViewHandle, msg: impl Into<String>) -> R
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
     // place.unplaced
-    let mut s = CommandSpec::new("place.unplaced", "List unplaced components");
+    let mut s = CommandSpec::new("place.unplaced", "List Unplaced Components");
     s.description =
         "List components not yet placed on the board and footprint additions from a pending netlist plan."
             .into();
@@ -132,7 +132,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let sel_pick = r.selection();
     let view_pick = r.view();
     let attach_pick = r.place_attach();
-    let mut s = CommandSpec::new("place.pick", "Pick unplaced component");
+    let mut s = CommandSpec::new("place.pick", "Pick Unplaced Component");
     s.description =
         "Attach an unplaced component or pending netlist addition to the cursor in the move tool."
             .into();
@@ -257,7 +257,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let sel_find = r.selection();
     let view_find = r.view();
     let attach_find = r.place_attach();
-    let mut s = CommandSpec::new("place.find", "Find and move component");
+    let mut s = CommandSpec::new("place.find", "Find and Move Component");
     s.description =
         "Find a placed component by reference designator and attach it to the cursor at the target position."
             .into();

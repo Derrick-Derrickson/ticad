@@ -45,7 +45,7 @@ fn set_unit(units: &UnitsHandle, unit: LengthUnit, precision: Option<i64>) -> Re
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let units = r.units();
 
-    let mut set = CommandSpec::new("view.units", "Set display units");
+    let mut set = CommandSpec::new("view.units", "Set Display Units");
     set.description = "Set the display unit for lengths to mm, mil or in; stored geometry is unchanged.".into();
     set.keywords = vec!["units".into(), "mm".into(), "mil".into(), "inch".into(), "display".into()];
     set.menu = Some("View/Units".into());
@@ -62,7 +62,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut toggle = CommandSpec::new("view.toggle_units", "Toggle display units");
+    let mut toggle = CommandSpec::new("view.toggle_units", "Toggle Display Units");
     toggle.description = "Cycle the display unit for lengths through mm, mil and in.".into();
     toggle.keywords = vec!["units".into(), "toggle".into(), "mm".into(), "mil".into(), "inch".into()];
     toggle.menu = Some("View/Toggle units".into());

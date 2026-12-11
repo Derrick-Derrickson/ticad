@@ -68,7 +68,7 @@ fn set_severity(e: &mut Engine, name: &str, sev_raw: &str) -> Result<String, Eng
 }
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
-    let mut s = CommandSpec::new("check.enable", "Enable or disable DRC check");
+    let mut s = CommandSpec::new("check.enable", "Enable or Disable DRC Check");
     s.description = "Enable or disable a DRC check type or design rule separately for online or batch runs.".into();
     s.keywords = vec!["drc".into(), "check".into(), "enable".into(), "disable".into(), "online".into(), "batch".into()];
     s.menu = Some("Tools/DRC Check Enable".into());
@@ -91,7 +91,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut s = CommandSpec::new("check.severity", "Set DRC severity");
+    let mut s = CommandSpec::new("check.severity", "Set DRC Severity");
     s.description = "Assign error, warning, or ignore severity to a DRC violation type or custom design rule.".into();
     s.keywords = vec!["drc".into(), "severity".into(), "warning".into(), "ignore".into(), "error".into()];
     s.menu = Some("Tools/DRC Severity".into());

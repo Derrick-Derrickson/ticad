@@ -80,7 +80,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
 
     let sel_move = r.selection();
     let units_move = r.units();
-    let mut s = CommandSpec::new("edit.move", "Move selection numerically");
+    let mut s = CommandSpec::new("edit.move", "Move Selection Numerically");
     s.description = "Move the selected objects to an absolute position (X,Y or R<ANGLE) or by a relative offset (+DX,+DY or +R<ANGLE).".into();
     s.keywords = vec![
         "move".into(),
@@ -203,7 +203,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
 
     let sel_move_each = r.selection();
     let units_move_each = r.units();
-    let mut s = CommandSpec::new("edit.move_each", "Move each selected item one after another");
+    let mut s = CommandSpec::new("edit.move_each", "Move Each Selected Item One After Another");
     s.description = "Move each selected object in turn to its corresponding target position in one command and one undo step.".into();
     s.keywords = vec![
         "move".into(),
@@ -304,7 +304,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
 
     let sel_rot = r.selection();
     let prefs_rot = r.prefs();
-    let mut s = CommandSpec::new("edit.rotate", "Rotate selection");
+    let mut s = CommandSpec::new("edit.rotate", "Rotate Selection");
     s.description = "Rotate the selected objects clockwise or counter-clockwise by the configured rotation increment.".into();
     s.keywords = vec![
         "rotate".into(),
@@ -347,7 +347,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     let sel_rot_by = r.selection();
-    let mut s = CommandSpec::new("edit.rotate_by", "Rotate selection by angle");
+    let mut s = CommandSpec::new("edit.rotate_by", "Rotate Selection by Angle");
     s.description = "Rotate the selected objects by an entered angle in degrees about each item's own origin or the selection centre.".into();
     s.keywords = vec![
         "rotate".into(),

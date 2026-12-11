@@ -50,7 +50,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         ..Default::default()
     };
 
-    let mut s = CommandSpec::new("edit.lock", "Lock objects");
+    let mut s = CommandSpec::new("edit.lock", "Lock Objects");
     s.description = "Lock one or more objects (by UUID, footprint reference, or pad reference) against moving, reshaping, or deletion.".into();
     s.keywords = vec!["lock".into(), "fix".into(), "protect".into()];
     s.menu = Some("Edit/Lock".into());
@@ -63,7 +63,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.params = vec![items_param()];
     r.register(s, Box::new(|e, p| reply(set_lock(e, p.str("items").unwrap_or(""), true))))?;
 
-    let mut s = CommandSpec::new("edit.unlock", "Unlock objects");
+    let mut s = CommandSpec::new("edit.unlock", "Unlock Objects");
     s.description = "Unlock one or more locked objects (by UUID, footprint reference, or pad reference) so they can be edited again.".into();
     s.keywords = vec!["unlock".into(), "unfix".into()];
     s.menu = Some("Edit/Unlock".into());

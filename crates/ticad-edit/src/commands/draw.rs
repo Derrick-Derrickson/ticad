@@ -41,7 +41,7 @@ fn point_param(name: &str, doc: &str) -> ParamSpec {
 }
 
 pub fn register(reg: &mut Registry) -> Result<(), String> {
-    let mut s = CommandSpec::new("draw.line", "Draw line");
+    let mut s = CommandSpec::new("draw.line", "Draw Line");
     s.description = "Draw a straight graphic line on any layer.".into();
     s.keywords = ["draw", "line", "segment", "outline", "graphic"]
         .iter()
@@ -71,7 +71,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut s = CommandSpec::new("draw.arc", "Draw arc");
+    let mut s = CommandSpec::new("draw.arc", "Draw Arc");
     s.description = "Draw a circular graphic arc through start, mid, and end points on any layer.".into();
     s.keywords = ["draw", "arc", "curve", "outline", "graphic"]
         .iter()
@@ -106,7 +106,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut s = CommandSpec::new("draw.circle", "Draw circle");
+    let mut s = CommandSpec::new("draw.circle", "Draw Circle");
     s.description = "Draw a graphic circle on any layer.".into();
     s.keywords = ["draw", "circle", "ring", "outline", "graphic"]
         .iter()
@@ -137,7 +137,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut s = CommandSpec::new("draw.rect", "Draw rectangle");
+    let mut s = CommandSpec::new("draw.rect", "Draw Rectangle");
     s.description = "Draw a graphic rectangle on any layer.".into();
     s.keywords = ["draw", "rect", "rectangle", "box", "outline", "graphic"]
         .iter()
@@ -167,7 +167,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut s = CommandSpec::new("draw.polygon", "Draw polygon");
+    let mut s = CommandSpec::new("draw.polygon", "Draw Polygon");
     s.description = "Draw a closed graphic polygon on any layer.".into();
     s.keywords = ["draw", "polygon", "poly", "outline", "graphic"]
         .iter()
@@ -198,7 +198,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut s = CommandSpec::new("draw.bezier", "Draw Bezier curve");
+    let mut s = CommandSpec::new("draw.bezier", "Draw Bezier Curve");
     s.description = "Draw a cubic Bezier curve on any layer.".into();
     s.keywords = ["draw", "bezier", "curve", "spline", "outline", "graphic"]
         .iter()

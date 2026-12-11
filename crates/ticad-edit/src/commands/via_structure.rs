@@ -8,7 +8,7 @@ use ticad_engine::command::Value;
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let sel = r.selection();
-    let mut s = CommandSpec::new("via.structure_define", "Define via structure");
+    let mut s = CommandSpec::new("via.structure_define", "Define Via Structure");
     s.description = "Define a named reusable via structure from the current selection (a signal via or via pair with optional return-path vias, short tracks and anti-pad voids) and store it with the board.".into();
     s.keywords = vec![
         "via".into(),

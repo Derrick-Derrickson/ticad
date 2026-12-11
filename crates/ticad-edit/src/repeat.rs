@@ -72,7 +72,7 @@ pub fn is_repeatable(id: &str) -> bool {
 
 /// Register the `edit.repeat` command in `r`.
 pub fn register(r: &mut Registry) -> Result<(), String> {
-    let mut s = CommandSpec::new("edit.repeat", "Repeat last command");
+    let mut s = CommandSpec::new("edit.repeat", "Repeat Last Command");
     s.description = "Invoke the last repeatable command again with its previous parameters.".into();
     s.keywords = vec!["repeat".into(), "again".into(), "last".into()];
     s.menu = Some("Edit/Repeat".into());

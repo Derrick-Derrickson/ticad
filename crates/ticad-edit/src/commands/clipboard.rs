@@ -118,7 +118,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         ..Default::default()
     };
 
-    let mut s = CommandSpec::new("edit.copy", "Copy objects as board text");
+    let mut s = CommandSpec::new("edit.copy", "Copy Objects as Board Text");
     s.description = "Return the selected objects as deterministic board-file text for the clipboard.".into();
     s.keywords = vec!["copy".into(), "clipboard".into(), "yank".into()];
     s.menu = Some("Edit/Copy".into());
@@ -131,7 +131,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.params = vec![copy_items_param];
     r.register(s, Box::new(|e, p| reply(copy_board_text(e, p.str("items").unwrap_or("")))))?;
 
-    let mut s = CommandSpec::new("edit.copy_data", "Copy object data as text");
+    let mut s = CommandSpec::new("edit.copy_data", "Copy Object Data as Text");
     s.description = "Return the selected objects' properties as tab-separated text through reflection.".into();
     s.keywords = vec!["copy".into(), "data".into(), "properties".into(), "text".into(), "tsv".into()];
     s.menu = Some("Edit/Copy Data as Text".into());

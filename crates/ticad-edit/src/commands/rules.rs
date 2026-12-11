@@ -475,7 +475,7 @@ fn matched_check(e: &Engine, group: &str, values: &str) -> Result<String, String
 }
 
 pub fn register(reg: &mut Registry) -> Result<(), String> {
-    let mut s = CommandSpec::new("rules.export", "Export rules");
+    let mut s = CommandSpec::new("rules.export", "Export Rules");
     s.description = "Write the complete rule set, or only the rules and net classes that the words in `select` name (a rule name, a rule kind, a net class or a net group), to the rules file `file` together with the net classes they depend on.".into();
     s.menu = Some("File/Export rules".into());
     s.keywords = ["rules", "export", "subset", "netclass", "copy"]
@@ -495,7 +495,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut s = CommandSpec::new("rules.import", "Import rules");
+    let mut s = CommandSpec::new("rules.import", "Import Rules");
     s.description = "Read the rules file `file` into the open board as one undoable commit, keeping the board's own rules on a name clash unless `mode` is replace, and listing clashes and missing net classes or groups in the reply.".into();
     s.menu = Some("File/Import rules".into());
     s.keywords = ["rules", "import", "subset", "netclass", "paste"]
@@ -517,7 +517,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
             ))
         }),
     )?;
-    let mut s = CommandSpec::new("rules.explain_clearance", "Explain clearance");
+    let mut s = CommandSpec::new("rules.explain_clearance", "Explain Clearance");
     s.description = "Explain the clearance between copper items `a` and `b` on each shared layer, with the value, its source, the precedence levels in order and the rules considered with why each lost.".into();
     s.menu = Some("Tools/Inspect".into());
     s.keywords = ["clearance", "explain", "rule", "inspect", "why", "resolution"].iter().map(|k| k.to_string()).collect();
@@ -536,7 +536,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut s = CommandSpec::new("rules.explain_item", "Explain rules of an item");
+    let mut s = CommandSpec::new("rules.explain_item", "Explain Rules of an Item");
     s.description = "List every design rule that applies to one copper object, with its resolved minimum, preferred and maximum value, the rule or default that set each and the custom rules considered for it.".into();
     s.menu = Some("Tools/Inspect".into());
     s.keywords = ["rules", "explain", "item", "constraints", "inspect", "applicable"].iter().map(|k| k.to_string()).collect();
@@ -555,7 +555,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut s = CommandSpec::new("rules.precedence", "Show rule precedence");
+    let mut s = CommandSpec::new("rules.precedence", "Show Rule Precedence");
     s.description = "Print the order in which clearance rules take precedence, highest first, from the object override down to the board minimum.".into();
     s.menu = Some("Tools/Inspect".into());
     s.keywords = ["precedence", "order", "priority", "rules", "explain"].iter().map(|k| k.to_string()).collect();
@@ -575,7 +575,7 @@ fn register_edits(reg: &mut Registry) -> Result<(), String> {
     let req = |name: &str| ParamSpec::required(name, ParamType::Text);
     let opt = |name: &str, d: &str| ParamSpec::optional(name, ParamType::Text, Value::Text(d.into()));
 
-    let mut s = CommandSpec::new("rule.add", "Add a rule");
+    let mut s = CommandSpec::new("rule.add", "Add a Rule");
     s.description = "Add the rule `name` of kind `kind` (clearance, track_width, diff_pair_gap and so on) with the scopes `scope_a` and `scope_b` (`-` for none; both must hold) and the values `values` (min=0.2 opt=0.3 max=0.5 in mm, or a bare number for the minimum), as one undoable edit of the rule file.".into();
     s.menu = Some("Edit/Rules/Add rule".into());
     s.keywords = ["rule", "add", "clearance", "constraint"].iter().map(|k| k.to_string()).collect();
@@ -584,7 +584,7 @@ fn register_edits(reg: &mut Registry) -> Result<(), String> {
     // Placement kinds: `rule.add top_only allowed_side Reference=='U1' - top` (or `- 0 90 180 270`).
     reg.register(s, Box::new(|e: &mut Engine, p| done(rule_add(e, &arg(p, "name"), &arg(p, "kind"), p.str("scope_a").unwrap_or("-"), p.str("scope_b").unwrap_or("-"), &arg(p, "values")))))?;
 
-    let mut s = CommandSpec::new("rule.remove", "Remove a rule");
+    let mut s = CommandSpec::new("rule.remove", "Remove a Rule");
     s.description = "Remove the rule `name` from the rule file as one undoable edit.".into();
     s.menu = Some("Edit/Rules/Remove rule".into());
     s.keywords = ["rule", "remove", "delete"].iter().map(|k| k.to_string()).collect();
@@ -592,7 +592,7 @@ fn register_edits(reg: &mut Registry) -> Result<(), String> {
     s.example = Some("rule.remove fine_pitch".into());
     reg.register(s, Box::new(|e: &mut Engine, p| done(rule_remove(e, &arg(p, "name")))))?;
 
-    let mut s = CommandSpec::new("rule.enable", "Enable or disable a rule");
+    let mut s = CommandSpec::new("rule.enable", "Enable or Disable a Rule");
     s.description = "Set the rule `name` enabled (`on`) or disabled (`off`) in the rule file.".into();
     s.menu = Some("Edit/Rules/Enable rule".into());
     s.keywords = ["rule", "enable", "disable"].iter().map(|k| k.to_string()).collect();
@@ -600,7 +600,7 @@ fn register_edits(reg: &mut Registry) -> Result<(), String> {
     s.example = Some("rule.enable fine_pitch off".into());
     reg.register(s, Box::new(|e: &mut Engine, p| done(rule_enable(e, &arg(p, "name"), p.str("state").unwrap_or("on")))))?;
 
-    let mut s = CommandSpec::new("netclass.assign", "Assign nets to a net class");
+    let mut s = CommandSpec::new("netclass.assign", "Assign Nets to a Net Class");
     s.description = "Add the net class `class` to every net whose name matches `pattern` (a wildcard or a whole-name regular expression), keeping the classes those nets are already in, and create the class when it is missing.".into();
     s.menu = Some("Edit/Net class/Assign pattern".into());
     s.keywords = ["netclass", "assign", "pattern", "class"].iter().map(|k| k.to_string()).collect();
@@ -608,7 +608,7 @@ fn register_edits(reg: &mut Registry) -> Result<(), String> {
     s.example = Some("netclass.assign /DATA-* Bus".into());
     reg.register(s, Box::new(|e: &mut Engine, p| done(netclass_assign(e, &arg(p, "pattern"), &arg(p, "class")))))?;
 
-    let mut s = CommandSpec::new("diffpair.define", "Define a differential pair");
+    let mut s = CommandSpec::new("diffpair.define", "Define a Differential Pair");
     s.description = "Define the differential pair `name` from a positive net and a negative net (any two nets).".into();
     s.menu = Some("Edit/Differential pair".into());
     s.keywords = ["diff", "pair", "differential"].iter().map(|k| k.to_string()).collect();
@@ -616,7 +616,7 @@ fn register_edits(reg: &mut Registry) -> Result<(), String> {
     s.example = Some("diffpair.define USB /USB_P /USB_N".into());
     reg.register(s, Box::new(|e: &mut Engine, p| done(diffpair_define(e, &arg(p, "name"), &arg(p, "positive"), &arg(p, "negative")))))?;
 
-    let mut s = CommandSpec::new("pinpair.define", "Define a pin pair");
+    let mut s = CommandSpec::new("pinpair.define", "Define a Pin Pair");
     s.description = "Define the pin pair `name` on net `net` between the pads `from` and `to`, each written REF.PAD (for example U1.7).".into();
     s.menu = Some("Edit/Pin pair".into());
     s.keywords = ["pin", "pair", "pinpair"].iter().map(|k| k.to_string()).collect();
@@ -624,7 +624,7 @@ fn register_edits(reg: &mut Registry) -> Result<(), String> {
     s.example = Some("pinpair.define clk_pads CLK U1.7 R3.1".into());
     reg.register(s, Box::new(|e: &mut Engine, p| done(pinpair_define(e, &arg(p, "name"), &arg(p, "net"), &arg(p, "from"), &arg(p, "to")))))?;
 
-    let mut s = CommandSpec::new("ruleset.define", "Define a rule set");
+    let mut s = CommandSpec::new("ruleset.define", "Define a Rule Set");
     s.description = "Define the named rule set `name` from `values`, words like `clearance=0.2 track_width=0.3` (also via_diameter and via_drill, in mm), for nets and net classes to use once assigned with ruleset.assign.".into();
     s.menu = Some("Edit/Rules/Define rule set".into());
     s.keywords = ["rule", "set", "ruleset", "define"].iter().map(|k| k.to_string()).collect();
@@ -632,7 +632,7 @@ fn register_edits(reg: &mut Registry) -> Result<(), String> {
     s.example = Some("ruleset.define fine \"clearance=0.15 track_width=0.15\"".into());
     reg.register(s, Box::new(|e: &mut Engine, p| done(ruleset_define(e, &arg(p, "name"), &arg(p, "values")))))?;
 
-    let mut s = CommandSpec::new("ruleset.assign", "Assign a rule set to a net or net class");
+    let mut s = CommandSpec::new("ruleset.assign", "Assign a Rule Set to a Net or Net Class");
     s.description = "Assign the rule set `set` to `target`, written net:NAME or class:NAME, replacing the set that target had (`-` as the set removes the assignment), by reference so that editing the set changes every assignee.".into();
     s.menu = Some("Edit/Rules/Assign rule set".into());
     s.keywords = ["rule", "set", "ruleset", "assign"].iter().map(|k| k.to_string()).collect();
@@ -640,7 +640,7 @@ fn register_edits(reg: &mut Registry) -> Result<(), String> {
     s.example = Some("ruleset.assign fine class:Default".into());
     reg.register(s, Box::new(|e: &mut Engine, p| done(ruleset_assign(e, &arg(p, "set"), &arg(p, "target")))))?;
 
-    let mut s = CommandSpec::new("netgroup.define", "Define a net group");
+    let mut s = CommandSpec::new("netgroup.define", "Define a Net Group");
     s.description = "Define the net group `name` from the comma-separated members `members`, each a net name or a differential pair name.".into();
     s.menu = Some("Edit/Net group".into());
     s.keywords = ["net", "group", "match", "length"].iter().map(|k| k.to_string()).collect();
@@ -648,7 +648,7 @@ fn register_edits(reg: &mut Registry) -> Result<(), String> {
     s.example = Some("netgroup.define DDR_DQ /DQ0,/DQ1,/DQ2".into());
     reg.register(s, Box::new(|e: &mut Engine, p| done(netgroup_define(e, &arg(p, "name"), &arg(p, "members")))))?;
 
-    let mut s = CommandSpec::new("clearance.set_pair", "Set a clearance between object types");
+    let mut s = CommandSpec::new("clearance.set_pair", "Set a Clearance Between Object Types");
     s.description = "Set the clearance between the object types `a` and `b` (track, smd_pad, th_pad, via, zone, hole, text or board_outline) to `mm`, replacing the value that pair had; the order of `a` and `b` does not matter.".into();
     s.menu = Some("Edit/Rules/Clearance pairs".into());
     s.keywords = ["clearance", "pair", "matrix", "object", "type", "rule"].iter().map(|k| k.to_string()).collect();
@@ -662,7 +662,7 @@ fn register_edits(reg: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut s = CommandSpec::new("clearance.clear_pair", "Clear a clearance between object types");
+    let mut s = CommandSpec::new("clearance.clear_pair", "Clear a Clearance Between Object Types");
     s.description = "Remove the clearance set between the object types `a` and `b`, so that the board default applies to that pair again.".into();
     s.menu = Some("Edit/Rules/Clearance pairs".into());
     s.keywords = ["clearance", "pair", "matrix", "clear", "remove", "rule"].iter().map(|k| k.to_string()).collect();
@@ -670,7 +670,7 @@ fn register_edits(reg: &mut Registry) -> Result<(), String> {
     s.example = Some("clearance.clear_pair via track".into());
     reg.register(s, Box::new(|e: &mut Engine, p| done(clearance_clear_pair(e, &arg(p, "a"), &arg(p, "b")))))?;
 
-    let mut s = CommandSpec::new("matched.set", "Set a matched group");
+    let mut s = CommandSpec::new("matched.set", "Set a Matched Group");
     s.description = "Define or change the matched group of the net group `group`: `measure` is length or delay, `reference` is longest or a value the members are held to, and `tolerance` is the allowed difference (mm for a length, ps for a delay).".into();
     s.menu = Some("Edit/Net group/Matched group".into());
     s.keywords = ["matched", "group", "length", "delay", "skew", "tolerance", "match"].iter().map(|k| k.to_string()).collect();
@@ -681,7 +681,7 @@ fn register_edits(reg: &mut Registry) -> Result<(), String> {
         Box::new(|e: &mut Engine, p| done(matched_set(e, &arg(p, "group"), &arg(p, "measure"), &arg(p, "reference"), &arg(p, "tolerance")))),
     )?;
 
-    let mut s = CommandSpec::new("matched.delete", "Delete a matched group");
+    let mut s = CommandSpec::new("matched.delete", "Delete a Matched Group");
     s.description = "Delete the matched group of the net group `group`; the net group itself is kept.".into();
     s.menu = Some("Edit/Net group/Matched group".into());
     s.keywords = ["matched", "group", "delete", "remove", "tolerance"].iter().map(|k| k.to_string()).collect();
@@ -689,7 +689,7 @@ fn register_edits(reg: &mut Registry) -> Result<(), String> {
     s.example = Some("matched.delete DDR_DQ".into());
     reg.register(s, Box::new(|e: &mut Engine, p| done(matched_delete(e, &arg(p, "group")))))?;
 
-    let mut s = CommandSpec::new("matched.check", "Check values against a matched group");
+    let mut s = CommandSpec::new("matched.check", "Check Values Against a Matched Group");
     s.description = "Report, for each comma-separated value (mm for a length group, ps for a delay group), whether it lies within the tolerance of the matched group `group`.".into();
     s.menu = Some("Tools/Inspect".into());
     s.keywords = ["matched", "group", "check", "tolerance", "length", "skew"].iter().map(|k| k.to_string()).collect();

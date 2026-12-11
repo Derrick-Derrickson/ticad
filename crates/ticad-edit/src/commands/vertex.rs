@@ -45,7 +45,7 @@ const INDEX_DOC: &str = "0-based vertex index; v[0] is the start of the first Ed
 const EDGE_DOC: &str = "0-based edge index (edge i runs v[i] to v[(i+1)%N]); v[0] is the start of the first Edge.Cuts graphic in storage order (following its direction), TL of a rect (TL, TR, BR, BL), or the first stored point of a zone/poly.";
 
 pub fn register(reg: &mut Registry) -> Result<(), String> {
-    let mut s = CommandSpec::new("vertex.move", "Move polygon vertex");
+    let mut s = CommandSpec::new("vertex.move", "Move Polygon Vertex");
     s.description = "Move vertex INDEX of ITEM (outline, zone, rule area, or graphic polygon) to X,Y mm, preserving ring order from v[0] (first outline graphic start, rect TL, or first stored point).".into();
     s.keywords = ["vertex", "move", "outline", "zone", "polygon"].iter().map(|k| k.to_string()).collect();
     s.menu = Some("Edit/Vertex/Move".into());
@@ -72,7 +72,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut s = CommandSpec::new("vertex.add", "Add polygon vertex");
+    let mut s = CommandSpec::new("vertex.add", "Add Polygon Vertex");
     s.description = "Insert a new vertex at X,Y mm on EDGE of ITEM (outline, zone, rule area, or graphic polygon), where edge i runs v[i] to v[(i+1)%N] from v[0] (first outline graphic start, rect TL, or first stored point).".into();
     s.keywords = ["vertex", "add", "insert", "outline", "zone", "polygon"].iter().map(|k| k.to_string()).collect();
     s.menu = Some("Edit/Vertex/Add".into());
@@ -99,7 +99,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut s = CommandSpec::new("vertex.delete", "Delete polygon vertex");
+    let mut s = CommandSpec::new("vertex.delete", "Delete Polygon Vertex");
     s.description = "Delete vertex INDEX of ITEM (refused below 3 vertices or adjacent to an arc), preserving ring order from v[0] (first outline graphic start, rect TL, or first stored point).".into();
     s.keywords = ["vertex", "delete", "remove", "outline", "zone", "polygon"].iter().map(|k| k.to_string()).collect();
     s.menu = Some("Edit/Vertex/Delete".into());
@@ -121,7 +121,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut s = CommandSpec::new("edge.move", "Move polygon edge");
+    let mut s = CommandSpec::new("edge.move", "Move Polygon Edge");
     s.description = "Translate both endpoints of EDGE of ITEM by DX,DY mm, where edge i runs v[i] to v[(i+1)%N] from v[0] (first outline graphic start, rect TL, or first stored point).".into();
     s.keywords = ["edge", "move", "translate", "outline", "zone", "polygon"].iter().map(|k| k.to_string()).collect();
     s.menu = Some("Edit/Edge/Move".into());
@@ -148,7 +148,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut s = CommandSpec::new("edge.to_arc", "Convert edge to arc");
+    let mut s = CommandSpec::new("edge.to_arc", "Convert Edge to Arc");
     s.description = "Convert EDGE of ITEM into a circular arc with sagitta HEIGHT mm (0 straightens an outline arc), where edge i runs v[i] to v[(i+1)%N] from v[0] (first outline graphic start, rect TL, or first stored point).".into();
     s.keywords = ["edge", "arc", "curve", "outline", "zone", "polygon"].iter().map(|k| k.to_string()).collect();
     s.menu = Some("Edit/Edge/To Arc".into());

@@ -7,7 +7,7 @@ use ticad_engine::transform::{parse_move_target_with_unit, MoveTarget};
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let units = r.units();
-    let mut s = CommandSpec::new("room.move", "Move room and contents");
+    let mut s = CommandSpec::new("room.move", "Move Room and Contents");
     s.description = "Move a room by DX,DY together with its bound components and the tracks and vias wholly inside it in one undo step.".into();
     s.keywords = vec![
         "room".into(),

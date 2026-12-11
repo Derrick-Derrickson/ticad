@@ -9,7 +9,7 @@ use ticad_engine::Engine;
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let sel_fill = r.selection();
-    let mut s = CommandSpec::new("zone.fill", "Fill selected zones");
+    let mut s = CommandSpec::new("zone.fill", "Fill Selected Zones");
     s.description = "Fill the selected copper zones, marking them active for automatic refill.".into();
     s.keywords = vec!["zone".into(), "fill".into(), "pour".into(), "selected".into()];
     s.menu = Some("Edit/Zone/Fill selected".into());
@@ -35,7 +35,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut s = CommandSpec::new("zone.unfill_all", "Unfill all zones");
+    let mut s = CommandSpec::new("zone.unfill_all", "Unfill All Zones");
     s.description = "Remove copper fills from all zones while keeping their outlines, and mark them unfilled so automatic refill leaves them alone.".into();
     s.keywords = vec!["zone".into(), "unfill".into(), "shelve".into(), "clear".into()];
     s.menu = Some("Edit/Zone/Unfill all".into());
@@ -44,7 +44,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     r.register(s, Box::new(|e: &mut Engine, _| reply(e.unfill_all())))?;
 
     let sel_unfill = r.selection();
-    let mut s = CommandSpec::new("zone.unfill", "Unfill selected zones");
+    let mut s = CommandSpec::new("zone.unfill", "Unfill Selected Zones");
     s.description = "Remove copper fills from the selected zones while keeping their outlines, and mark them unfilled so automatic refill leaves them alone.".into();
     s.keywords = vec!["zone".into(), "unfill".into(), "shelve".into(), "selected".into()];
     s.menu = Some("Edit/Zone/Unfill selected".into());
