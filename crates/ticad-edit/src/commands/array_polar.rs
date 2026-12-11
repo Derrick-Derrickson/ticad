@@ -13,7 +13,7 @@ use ticad_engine::EngineError;
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let sel = r.selection();
     let units = r.units();
-    let mut s = CommandSpec::new("array.polar", "Circular array");
+    let mut s = CommandSpec::new("array.polar", "Create Circular Array");
     s.description = "Duplicate or arrange the selected objects around a centre point with a user-set angle step, count, and start angle.".into();
     s.keywords = vec![
         "array".into(),

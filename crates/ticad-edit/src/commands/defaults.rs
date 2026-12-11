@@ -7,7 +7,7 @@ use ticad_engine::command::Params;
 use ticad_engine::Engine;
 
 pub fn register(reg: &mut Registry) -> Result<(), String> {
-    let mut s = CommandSpec::new("setup.sizes", "Manage predefined sizes");
+    let mut s = CommandSpec::new("setup.sizes", "Manage Predefined Sizes");
     s.description = "Add, remove, or list the board's predefined track widths, via sizes, and differential-pair dimensions.".into();
     s.menu = Some("Setup/Design".into());
     s.keywords = ["setup", "sizes", "track", "via", "diffpair", "predefined"]

@@ -313,7 +313,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "stack.insert_layer",
-            "Insert stack layer",
+            "Insert Stack Layer",
             "Insert a layer of kind copper, dielectric, solder_mask, silkscreen, paste or finish with the given thickness at position `at` (0 is the top); copper layers must be named as board layers.",
             vec![text("name"), text("kind"), ParamSpec::required("thickness", ParamType::Length).unit("mm"), ParamSpec::optional("at", ParamType::Int, Value::Int(0))],
             "stack.insert_layer In1.Cu copper 0.035mm 1",
@@ -325,7 +325,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "stack.remove_layer",
-            "Remove stack layer",
+            "Remove Stack Layer",
             "Remove a stack layer, which is refused with the count while objects (tracks, vias, zones, graphics, pads) are on it.",
             vec![text("name")],
             "stack.remove_layer In2.Cu",
@@ -335,7 +335,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "stack.move_layer",
-            "Move stack layer",
+            "Move Stack Layer",
             "Move a stack layer to position `to` (0 is the top).",
             vec![text("name"), ParamSpec::required("to", ParamType::Int)],
             "stack.move_layer In1.Cu 2",
@@ -345,7 +345,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "stack.set_material",
-            "Set layer material",
+            "Set Layer Material",
             "Select a material from the materials library file `library` into a stack layer: its name, permittivity, loss tangent and copper weight.",
             vec![text("name"), text("material"), text("library")],
             "stack.set_material dielectric1 \"Generic FR-4\" examples/materials/generic.toml",
@@ -357,7 +357,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "stack.add_span",
-            "Add via span",
+            "Add Via Span",
             "Permit a via span `name` of `kind` (through, blind, buried, micro, stacked_micro, staggered_micro) between two copper stack layers.",
             vec![text("name"), text("kind"), text("from"), text("to")],
             "stack.add_span blind1 blind F.Cu In1.Cu",
@@ -369,7 +369,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "layer.rename",
-            "Rename layer",
+            "Rename Layer",
             "Give a board layer a user name that the user interface and the outputs show, and clear it with an empty name.",
             vec![text("layer"), ParamSpec::optional("name", ParamType::Text, Value::Text(String::new()))],
             "layer.rename F.Cu Top",
@@ -379,7 +379,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "layer.add_user",
-            "Add user layer",
+            "Add User Layer",
             "Add the next free mechanical user layer with a name and a function.",
             vec![text("name"), text("function")],
             "layer.add_user Courtyard courtyard",
@@ -389,7 +389,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "region.add",
-            "Add region",
+            "Add Region",
             "Add a named rigid or flex region with the rectangle `rect` [x0, y0, x1, y1] in mm, which takes a copy of the board stack and may not overlap another region.",
             vec![text("name"), text("kind"), ParamSpec::required("rect", ParamType::NumList)],
             "region.add flex_tail flex 10,10,40,30",
@@ -399,7 +399,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "region.bend_line",
-            "Add bend line",
+            "Add Bend Line",
             "Add a bend line in the flex region `region` (name or UUID): the line `line` [x0, y0, x1, y1] in mm, the bend angle in degrees, the radius and the fold sequence.",
             vec![
                 text("region"),
@@ -424,7 +424,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "stack.set_copper_count",
-            "Set copper layer count",
+            "Set Copper Layer Count",
             "Set the number of copper layers (1 to 32); raising inserts inner copper and dielectric layers, and lowering removes inner layers or moves their items to `move_to`.",
             vec![
                 ParamSpec::required("count", ParamType::Int).doc("Number of copper layers (1 to 32)."),
@@ -442,7 +442,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "stack.set_layer_type",
-            "Set copper layer type",
+            "Set Copper Layer Type",
             "Set a copper layer's type to signal, plane, mixed or jumper.",
             vec![
                 text("layer").doc("Copper layer name."),

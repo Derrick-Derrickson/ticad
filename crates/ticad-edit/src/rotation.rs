@@ -132,7 +132,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let prefs = r.prefs();
     let _ = prefs.register_schema(register_rotation_prefs);
 
-    let mut cmd = CommandSpec::new("edit.rotation_step", "Set rotation increment");
+    let mut cmd = CommandSpec::new("edit.rotation_step", "Set Rotation Increment");
     cmd.description =
         "Set the default angular increment in degrees for placement and/or graphics rotate commands."
             .into();

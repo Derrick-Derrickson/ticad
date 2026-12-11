@@ -27,7 +27,7 @@ fn field_param_opt() -> ParamSpec {
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let units = r.units();
 
-    let mut s = CommandSpec::new("text.move", "Move component text");
+    let mut s = CommandSpec::new("text.move", "Move Component Text");
     s.description = "Move a component's reference or value text to a board position or by a relative offset independently of the component.".into();
     s.keywords = vec![
         "text".into(),
@@ -64,7 +64,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut s = CommandSpec::new("text.rotate", "Rotate component text");
+    let mut s = CommandSpec::new("text.rotate", "Rotate Component Text");
     s.description = "Rotate a component's reference or value text to an absolute angle independently of the component.".into();
     s.keywords = vec![
         "text".into(),
@@ -98,7 +98,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut s = CommandSpec::new("text.resize", "Resize component text");
+    let mut s = CommandSpec::new("text.resize", "Resize Component Text");
     s.description = "Resize a component's reference or value text height, width, and optional stroke thickness independently of the component.".into();
     s.keywords = vec![
         "text".into(),
@@ -152,14 +152,14 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     for (id, title, desc, example, visible) in [
         (
             "text.show",
-            "Show component text",
+            "Show Component Text",
             "Show a component's reference and/or value text independently of the component.",
             "text.show R1 reference",
             true,
         ),
         (
             "text.hide",
-            "Hide component text",
+            "Hide Component Text",
             "Hide a component's reference and/or value text independently of the component.",
             "text.hide R1 value",
             false,
@@ -197,7 +197,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         )?;
     }
 
-    let mut s = CommandSpec::new("text.reset", "Reset component text");
+    let mut s = CommandSpec::new("text.reset", "Reset Component Text");
     s.description = "Reset a component's reference and/or value text to its stored library position, rotation, size, and visibility.".into();
     s.keywords = vec![
         "text".into(),
@@ -226,7 +226,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut s = CommandSpec::new("text.assembly", "Ensure assembly designator");
+    let mut s = CommandSpec::new("text.assembly", "Ensure Assembly Designator");
     s.description = "Create or update the fabrication-layer assembly designator at the component centre, sized to fit, for one component or all components.".into();
     s.keywords = vec![
         "text".into(),

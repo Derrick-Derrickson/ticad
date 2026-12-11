@@ -6,7 +6,7 @@ use crate::{CommandSpec, ParamSpec, ParamType, Registry};
 use ticad_engine::command::Value;
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
-    let mut s = CommandSpec::new("check.waive", "Waive DRC violation");
+    let mut s = CommandSpec::new("check.waive", "Waive DRC Violation");
     s.description = "Waive an individual DRC violation (by ViolationKey or #index from check.drc) with a comment, recording author and timestamp in the board as one undoable commit.".into();
     s.keywords = vec!["drc".into(), "waive".into(), "exclude".into(), "ignore".into(), "comment".into()];
     s.menu = Some("Tools/Waive DRC Violation".into());
@@ -26,7 +26,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut s = CommandSpec::new("check.waive_rule", "Waive DRC rule violations");
+    let mut s = CommandSpec::new("check.waive_rule", "Waive DRC Rule Violations");
     s.description = "Waive all current open DRC violations of one design rule (by rule name or check type) with a comment as one undoable commit.".into();
     s.keywords = vec!["drc".into(), "waive".into(), "rule".into(), "exclude".into(), "bulk".into()];
     s.menu = Some("Tools/Waive DRC Rule".into());

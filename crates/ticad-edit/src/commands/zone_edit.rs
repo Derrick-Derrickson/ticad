@@ -29,7 +29,7 @@ pub(crate) fn resolve_selectors(
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let sel_merge = r.selection();
-    let mut s = CommandSpec::new("zone.merge", "Merge overlapping zones");
+    let mut s = CommandSpec::new("zone.merge", "Merge Overlapping Zones");
     s.description = "Merge selected overlapping zones of the same net and layers into one zone with the union outline and the first zone's settings.".into();
     s.keywords = vec!["zone".into(), "merge".into(), "union".into(), "pour".into()];
     s.menu = Some("Edit/Zone/Merge".into());
@@ -56,7 +56,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     let sel_dup = r.selection();
-    let mut s = CommandSpec::new("zone.duplicate", "Duplicate zone to layers");
+    let mut s = CommandSpec::new("zone.duplicate", "Duplicate Zone to Layers");
     s.description = "Duplicate the selected zone onto other layers, optionally assigning a different net.".into();
     s.keywords = vec!["zone".into(), "duplicate".into(), "copy".into(), "layer".into()];
     s.menu = Some("Edit/Zone/Duplicate to layers".into());

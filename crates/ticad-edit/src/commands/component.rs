@@ -38,7 +38,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         ..Default::default()
     };
 
-    let mut s = CommandSpec::new("component.explode", "Explode component");
+    let mut s = CommandSpec::new("component.explode", "Explode Component");
     s.description = "Replace a placed footprint with free pads, graphics, and text at the same board positions while keeping pad nets.".into();
     s.keywords = vec!["explode".into(), "component".into(), "footprint".into(), "primitives".into()];
     s.menu = Some("Edit/Component/Explode".into());
@@ -51,7 +51,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     ];
     r.register(s, Box::new(|e, p| reply(explode(e, p.str("reference").unwrap_or("")))))?;
 
-    let mut s = CommandSpec::new("component.absorb", "Add primitives to component");
+    let mut s = CommandSpec::new("component.absorb", "Add Primitives to Component");
     s.description = "Add selected free primitives (free pads, graphics, and text) into the named footprint in its local coordinates.".into();
     s.keywords = vec!["absorb".into(), "component".into(), "footprint".into(), "primitives".into()];
     s.menu = Some("Edit/Component/Add primitives".into());

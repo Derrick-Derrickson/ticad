@@ -67,7 +67,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "layer.pair",
-            "Pair layers",
+            "Pair Layers",
             "Pair two board layers, a front and a back one, so a flipped footprint moves its items to the other layer of the pair; the pair replaces any pair either layer was in, and a layer cannot pair with itself.",
             vec![ParamSpec::required("a", ParamType::Text), ParamSpec::required("b", ParamType::Text)],
             "layer.pair F.Fab B.Fab",
@@ -78,7 +78,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "origin.set",
-            "Set origin",
+            "Set Origin",
             "Set the grid, auxiliary or drill origin `origin` to the point (`x`, `y`), where moving an origin moves no item and the absolute origin is fixed and cannot be set.",
             vec![ParamSpec::required("origin", ParamType::Text), ParamSpec::required("x", ParamType::Length).unit("mm"), ParamSpec::required("y", ParamType::Length).unit("mm")],
             "origin.set grid 10 20",

@@ -23,6 +23,7 @@ ticad-route = { path = "../ticad-route" }
 rayon = "1"
 
 [dev-dependencies]
+ticad-dsl = { path = "../ticad-dsl" }
 ticad-mcp = { path = "../ticad-mcp" }
 ticad-testkit = { path = "../ticad-testkit" }
 ticad-sexpr = { path = "../ticad-sexpr" }

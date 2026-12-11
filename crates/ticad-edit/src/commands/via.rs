@@ -42,7 +42,7 @@ fn strip_leading_net(s: &str) -> Option<&str> {
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let units = r.units();
-    let mut s = CommandSpec::new("via.place", "Place free via");
+    let mut s = CommandSpec::new("via.place", "Place Free Via");
     s.description = "Place a free-standing via at a position, inheriting the net of the highest-priority enclosing zone when no net is given.".into();
     s.keywords = vec![
         "via".into(),

@@ -30,7 +30,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "layer.move_content",
-            "Move layer content",
+            "Move Layer Content",
             "Move every unlocked track, zone, graphic and text from layer `from` to layer `to` in one commit; vias and pads keep their spans.",
             vec![
                 ParamSpec::required("from", ParamType::Text),
@@ -48,7 +48,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "layer.swap_content",
-            "Swap layer content",
+            "Swap Layer Content",
             "Swap every unlocked track, zone, graphic and text between layers `a` and `b` in one commit; vias and pads keep their spans.",
             vec![
                 ParamSpec::required("a", ParamType::Text),

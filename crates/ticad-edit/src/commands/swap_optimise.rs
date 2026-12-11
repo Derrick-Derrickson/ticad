@@ -61,7 +61,7 @@ fn resolve_target_refs(
 
 pub fn register(reg: &mut Registry) -> Result<(), String> {
     let sel = reg.selection();
-    let mut s = CommandSpec::new("swap.optimise", "Optimise pin and gate swaps");
+    let mut s = CommandSpec::new("swap.optimise", "Optimise Pin and Gate Swaps");
     s.description = "Automatically swap equivalent pins and gates on the chosen components to shorten total ratsnest length, leaving pads with routed copper alone unless routed=yes.".into();
     s.keywords = ["swap", "optimise", "optimize", "pin", "gate", "ratsnest"]
         .iter()

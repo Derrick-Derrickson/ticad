@@ -71,7 +71,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut s = CommandSpec::new("fab.export", "Export fabrication outputs");
+    let mut s = CommandSpec::new("fab.export", "Export Fabrication Outputs");
     s.description = "Export fabrication outputs into a directory: Gerber X2 per layer, Excellon drill files, the position file, and any BOM or placement outputs defined by [[output]] templates in ticad.toml next to the board.".into();
     s.keywords = vec!["gerber".into(), "drill".into(), "manufacturing".into()];
     s.menu = Some("File/Export fabrication outputs".into());
@@ -92,7 +92,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut s = CommandSpec::new("check.integrity", "Check board integrity");
+    let mut s = CommandSpec::new("check.integrity", "Check Board Integrity");
     s.description = "List the board's integrity findings (duplicate uuids, items on layers the board does not define, orphaned nets, variant entries and net groups that name missing things), numbered for `check.repair`.".into();
     s.keywords = vec!["integrity".into(), "check".into(), "orphan".into(), "duplicate".into()];
     s.menu = Some("Tools/Check integrity".into());
@@ -100,7 +100,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.example = Some("check.integrity".into());
     r.register(s, Box::new(|e, _| reply(integrity_list(e))))?;
 
-    let mut s = CommandSpec::new("check.repair", "Repair integrity findings");
+    let mut s = CommandSpec::new("check.repair", "Repair Integrity Findings");
     s.description = "Repair the integrity findings numbered by `check.integrity` (all when `findings` is empty) as one commit that one undo reverses, with `layer=<name>` moving items on a missing layer there or `layer=remove` deleting them, and report every change and any finding left unrepaired.".into();
     s.keywords = vec!["integrity".into(), "repair".into(), "fix".into()];
     s.menu = Some("Tools/Repair integrity".into());

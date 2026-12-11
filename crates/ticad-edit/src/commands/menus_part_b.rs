@@ -9,134 +9,132 @@ use crate::tools::{
 };
 use ticad_engine::command::Value;
 use ticad_engine::Engine;
-
-/// A Part B parity test case for `every_part_b_command_runs_through_tl_and_mcp`.
-pub struct ParityCase {
-    pub id: &'static str,
-    pub pre: &'static [&'static str],
-    pub params: &'static [(&'static str, &'static str)],
-    pub tl_line: &'static str,
-    pub expect_steps: i64,
-}
+use ticad_model::layerdefs::RouteLayerPairs;
+use ticad_route::{RouteSettings, ViaChoice, WidthChoice};
 
 /// Part B commands that require an open board and report `"No board is open"` when none is open.
 pub const PART_B_BOARD_COMMANDS: &[&str] = &[
     "edit.move",
-    "edit.rotate",
+    "Edit.rotate",
     "edit.flip",
-    "edit.duplicate",
+    "Edit.duplicate",
     "edit.lock",
-    "edit.unlock",
+    "Edit.unlock",
     "route.begin",
-    "route.drag",
-    "route.mode",
-    "route.next_mode",
-    "route.toggle_posture",
-    "route.width",
-    "route.via_size",
-    "route.layer_pair",
-    "route.use_pair",
+    "Route.drag",
     "route.optimise",
-    "place.move",
+    "Place.move",
     "place.flip",
-    "place.pick",
+    "Place.pick",
     "place.find",
-    "place.unplaced",
+    "Place.unplaced",
     "zone.add",
-    "zone.fill_all",
+    "Zone.fill_all",
     "zone.fill_stale",
-    "check.drc",
+    "Check.drc",
     "check.integrity",
-    "fab.export",
+    "Fab.export",
 ];
 
-/// Representative Part B commands exercised through registry, tl, and MCP.
-pub const PART_B_PARITY_CASES: &[ParityCase] = &[
-    ParityCase {
-        id: "edit.lock",
-        pre: &[],
-        params: &[("items", "U1")],
-        tl_line: "edit.lock U1",
-        expect_steps: 1,
-    },
-    ParityCase {
-        id: "edit.unlock",
-        pre: &["edit.lock U1"],
-        params: &[("items", "U1")],
-        tl_line: "edit.unlock U1",
-        expect_steps: 1,
-    },
-    ParityCase {
-        id: "route.mode",
-        pre: &[],
-        params: &[("mode", "walkaround")],
-        tl_line: "route.mode walkaround",
-        expect_steps: 0,
-    },
-    ParityCase {
-        id: "route.next_mode",
-        pre: &[],
-        params: &[],
-        tl_line: "route.next_mode",
-        expect_steps: 0,
-    },
-    ParityCase {
-        id: "route.toggle_posture",
-        pre: &[],
-        params: &[],
-        tl_line: "route.toggle_posture",
-        expect_steps: 0,
-    },
-    ParityCase {
-        id: "route.width",
-        pre: &[],
-        params: &[("value", "0.25mm")],
-        tl_line: "route.width 0.25mm",
-        expect_steps: 0,
-    },
-    ParityCase {
-        id: "place.unplaced",
-        pre: &[],
-        params: &[],
-        tl_line: "place.unplaced",
-        expect_steps: 0,
-    },
-    ParityCase {
-        id: "check.drc",
-        pre: &[],
-        params: &[],
-        tl_line: "check.drc",
-        expect_steps: 0,
-    },
-];
+fn option_from_spec(
+    reg: &Registry,
+    cmd_id: &str,
+    param_name: &str,
+    out_name: &str,
+    default: String,
+    fallback_doc: &str,
+) -> ParamSpec {
+    let base = reg
+        .get(cmd_id)
+        .and_then(|s| s.params.iter().find(|p| p.name == param_name));
+    let ty = base.map_or(ParamType::Text, |p| p.ty);
+    let doc = base
+        .map(|p| p.doc.as_str())
+        .filter(|d| !d.is_empty())
+        .unwrap_or(fallback_doc);
+    let mut spec = ParamSpec::optional(out_name, ty, Value::Text(default)).doc(doc);
+    if let Some(unit) = base.and_then(|p| p.unit.as_deref()) {
+        spec = spec.unit(unit);
+    }
+    spec
+}
+
+fn format_width_choice(w: WidthChoice) -> String {
+    match w {
+        WidthChoice::Rule => "rule".into(),
+        WidthChoice::Fixed(nm) => format!("{}mm", nm as f64 / 1_000_000.0),
+    }
+}
+
+fn format_via_choice(v: ViaChoice) -> String {
+    match v {
+        ViaChoice::Rule => "rule".into(),
+        ViaChoice::Fixed { size, drill } => {
+            format!("{}/{}", size as f64 / 1_000_000.0, drill as f64 / 1_000_000.0)
+        }
+    }
+}
+
+/// Tool options schema for the interactive Route tool (UIG-012), derived from
+/// `RouteSettings` and the `route.options` / `route.use_pair` command schemas.
+pub fn route_tool_options_from(settings: &RouteSettings, reg: &Registry) -> Schema {
+    let default_pair = RouteLayerPairs::default().active.unwrap_or_default();
+    Schema::new()
+        .with(option_from_spec(
+            reg,
+            "route.options",
+            "width",
+            "width",
+            format_width_choice(settings.width_choice),
+            "Track width: \"rule\" (from netclass) or a length in mm.",
+        ))
+        .with(option_from_spec(
+            reg,
+            "route.options",
+            "via",
+            "via_size",
+            format_via_choice(settings.via_choice),
+            "Via size/drill: \"rule\" (from netclass) or \"<size>/<drill>\" in mm.",
+        ))
+        .with(option_from_spec(
+            reg,
+            "route.use_pair",
+            "name",
+            "layer_pair",
+            default_pair,
+            "Active copper layer pair toggled when dropping a via.",
+        ))
+        .with(option_from_spec(
+            reg,
+            "route.options",
+            "mode",
+            "mode",
+            settings.conflict_mode.as_str().into(),
+            "Conflict mode.",
+        ))
+        .with(option_from_spec(
+            reg,
+            "route.options",
+            "corner",
+            "corner",
+            settings.corner_style.as_str().into(),
+            "Corner style.",
+        ))
+        .with(option_from_spec(
+            reg,
+            "route.options",
+            "posture",
+            "posture",
+            settings.posture.as_str().into(),
+            "Two-segment posture.",
+        ))
+}
 
 /// Tool options schema for the interactive Route tool (UIG-012).
 pub fn route_tool_options() -> Schema {
-    Schema::new()
-        .with(
-            ParamSpec::optional("width", ParamType::Text, Value::Text("rule".into()))
-                .doc("Track width: 'rule' for netclass width, or a length such as 0.25mm."),
-        )
-        .with(
-            ParamSpec::optional("via_size", ParamType::Text, Value::Text("rule".into()))
-                .doc("Via size: 'rule' for netclass via, or 'diameter/drill' such as 0.6/0.3."),
-        )
-        .with(
-            ParamSpec::optional("layer_pair", ParamType::Text, Value::Text("F.Cu/B.Cu".into()))
-                .doc("Active copper layer pair toggled when dropping a via."),
-        )
-        .with(
-            ParamSpec::optional("mode", ParamType::Text, Value::Text("shove".into()))
-                .doc("Conflict resolution mode: shove, walkaround, or ignore."),
-        )
-        .with(
-            ParamSpec::optional("corner", ParamType::Text, Value::Text("45".into()))
-                .doc("Corner style: 45, 90, or arc."),
-        )
-        .with(
-            ParamSpec::optional("posture", ParamType::Text, Value::Text("straight_first".into()))
-                .doc("Corner posture: straight_first or angled_first."),
-        )
+    let engine = Engine::new();
+    let reg = super::registry();
+    route_tool_options_from(&engine.route_settings, &reg)
 }
 
 /// Tool options schema for the interactive Drag tool.
@@ -173,15 +171,6 @@ fn require_board(e: &Engine) -> Result<(), String> {
     }
 }
 
-fn require_active_route(e: &Engine) -> Result<(), String> {
-    require_board(e)?;
-    if e.route.is_none() {
-        Err("No route is in progress".into())
-    } else {
-        Ok(())
-    }
-}
-
 const DEFAULT_BINDINGS: &[(&str, &[&str])] = &[
     ("board.new", &["Ctrl+N"]),
     ("board.open", &["Ctrl+O"]),
@@ -210,31 +199,6 @@ const DEFAULT_BINDINGS: &[(&str, &[&str])] = &[
     ("view.zoom_in", &["Ctrl++", "Ctrl+="]),
     ("view.zoom_out", &["Ctrl+-"]),
     ("zone.fill_all", &["B"]),
-];
-
-const TITLE_OVERRIDES: &[(&str, &str)] = &[
-    ("edit.lock", "Lock Objects"),
-    ("edit.unlock", "Unlock Objects"),
-    ("route.drag", "Drag Segment or Corner"),
-    ("route.layer_pair", "Define Layer Pair"),
-    ("route.mode", "Set Conflict Mode"),
-    ("route.next_mode", "Cycle Conflict Mode"),
-    ("route.optimise", "Optimise Routes"),
-    ("route.toggle_posture", "Toggle Corner Posture"),
-    ("route.use_pair", "Use Layer Pair"),
-    ("route.via_size", "Set Via Size"),
-    ("route.via_type", "Set Via Type"),
-    ("route.width", "Set Track Width"),
-];
-
-const ACTIVE_ROUTE_COMMANDS: &[&str] = &[
-    "route.auto",
-    "route.commit",
-    "route.follow",
-    "route.shove",
-    "route.to",
-    "route.undo",
-    "route.via",
 ];
 
 fn icon_for(id: &str) -> Option<&'static str> {
@@ -286,12 +250,6 @@ pub(crate) fn apply(reg: &mut Registry) {
         });
     }
 
-    for &(id, title) in TITLE_OVERRIDES {
-        reg.update_spec(id, |spec| {
-            spec.title = title.to_owned();
-        });
-    }
-
     let ids: Vec<String> = reg.iter().map(|s| s.id.clone()).collect();
     for id in ids {
         if let Some(icon) = icon_for(&id) {
@@ -306,12 +264,6 @@ pub(crate) fn apply(reg: &mut Registry) {
     for &id in PART_B_BOARD_COMMANDS {
         if !reg.has_enabled(id) {
             reg.set_enabled(id, Box::new(require_board));
-        }
-    }
-
-    for &id in ACTIVE_ROUTE_COMMANDS {
-        if !reg.has_enabled(id) {
-            reg.set_enabled(id, Box::new(require_active_route));
         }
     }
 }

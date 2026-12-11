@@ -31,7 +31,7 @@ fn spec(
 pub fn register(reg: &mut Registry) -> Result<(), String> {
     let mut save = spec(
         "stack.save_template",
-        "Save stack template",
+        "Save Stack Template",
         "Save the current layer stack (layers, materials, thicknesses, dielectric constants and permitted via spans) as a TOML template file.",
         vec![ParamSpec::required("file", ParamType::Text).doc("Path to the stack template TOML file to write.")],
         "stack.save_template stack.toml",
@@ -47,7 +47,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "stack.load_template",
-            "Load stack template",
+            "Load Stack Template",
             "Replace the board's layer stack from a TOML template file in one commit; refused if it would remove a copper layer that holds items.",
             vec![ParamSpec::required("file", ParamType::Text).doc("Path to the stack template TOML file to load.")],
             "stack.load_template stack.toml",

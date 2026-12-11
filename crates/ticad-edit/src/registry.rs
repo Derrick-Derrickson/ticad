@@ -457,7 +457,6 @@ impl Registry {
     }
 
     /// Whether an already-registered command has an explicit enabled-check predicate.
-    #[allow(dead_code)]
     pub(crate) fn has_enabled(&self, id: &str) -> bool {
         self.entries.get(id).is_some_and(|e| e.enabled.is_some())
     }

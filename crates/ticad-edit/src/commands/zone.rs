@@ -76,7 +76,7 @@ fn add(e: &mut Engine, net: Option<&str>, p: &Params) -> Reply {
 }
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
-    let mut s = CommandSpec::new("zone.add", "Add copper zone");
+    let mut s = CommandSpec::new("zone.add", "Add Copper Zone");
     s.description = "Add a copper zone of `net` (without a net, a rule area) on `layers` (comma-separated), bounded by `rect` x0,y0,x1,y1 or `points` x,y x,y ... in mm or by the board outline, with `settings` as bare key=value words (clearance=0.2 min=0.25 priority=1 thermal=0.5,0.5 connect=thermal|solid|none islands=remove|keep|AREA name=N, for rule areas tracks=no vias=yes pads=yes pour=no footprints=yes), filled at once; one undo step.".into();
     s.keywords = vec!["pour".into(), "copper".into(), "plane".into()];
     s.menu = Some("Edit/Add zone".into());
@@ -87,7 +87,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.example = Some("zone GND F.Cu 100,100 110,110 clearance=0.3".into());
     r.register(s, Box::new(|e, p| add(e, Some(p.str("net").unwrap_or("")).filter(|n| !n.is_empty()), p)))?;
 
-    let mut s = CommandSpec::new("zone.keepout", "Add rule area");
+    let mut s = CommandSpec::new("zone.keepout", "Add Rule Area");
     s.description = "Add a rule area (keepout) on `layers`, bounded by `rect`, `points` or the board outline, with `settings` as bare key=value words (tracks=no vias=yes pads=yes fill=no|pour=no footprints=yes name=N), the same form as `area.add keepout` with the same parameters.".into();
     s.keywords = vec!["rule area".into(), "keep out".into()];
     s.menu = Some("Edit/Add rule area".into());
@@ -97,7 +97,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.example = Some("keepout F.Cu tracks=no".into());
     r.register(s, Box::new(|e, p| super::area::add_kind(e, "keepout", p)))?;
 
-    let mut s = CommandSpec::new("zone.set", "Change zone settings");
+    let mut s = CommandSpec::new("zone.set", "Change Zone Settings");
     s.description = "Change settings of zones and rule areas selected by name, NET, NET@LAYER or uuid prefix (see zone_list), given as bare key=value words as for zone_add, then refill.".into();
     s.keywords = vec!["zone".into(), "clearance".into(), "priority".into()];
     s.menu = Some("Edit/Zone settings".into());
@@ -117,7 +117,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut s = CommandSpec::new("zone.list", "List zones");
+    let mut s = CommandSpec::new("zone.list", "List Zones");
     s.description = "List the zones and rule areas with their settings.".into();
     s.keywords = vec!["zones".into(), "list".into(), "rule areas".into()];
     s.menu = Some("Edit/List zones".into());
@@ -126,7 +126,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.example = Some("zone.list".into());
     r.register(s, Box::new(|e, _| reply(e.zones_text())))?;
 
-    let mut s = CommandSpec::new("zone.fill_all", "Refill all zones");
+    let mut s = CommandSpec::new("zone.fill_all", "Refill All Zones");
     s.description = "Refill all copper zones (native filler), which is needed after routing because stale fills cause false shorts.".into();
     s.keywords = vec!["fill".into(), "pour".into()];
     s.menu = Some("Edit/Refill zones".into());
@@ -135,7 +135,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.example = Some("zone.fill_all".into());
     r.register(s, Box::new(|e, _| e.fill_all_reply()))?;
 
-    let mut s = CommandSpec::new("zone.fill_stale", "Refill out-of-date zones");
+    let mut s = CommandSpec::new("zone.fill_stale", "Refill Out-of-Date Zones");
     s.description = "Refill only the zones that are out of date (listed in the DRC warning), leaving the others as they are in one undo step.".into();
     s.keywords = vec!["fill".into(), "pour".into(), "stale".into()];
     s.menu = Some("Edit/Refill stale zones".into());
@@ -143,7 +143,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.example = Some("zone.fill_stale".into());
     r.register(s, Box::new(|e, _| reply(e.fill_stale_zones())))?;
 
-    let mut s = CommandSpec::new("netclass.set", "Set net class");
+    let mut s = CommandSpec::new("netclass.set", "Set Net Class");
     s.description = "Create or change a netclass in the project file and re-read the rules, with `settings` as bare key=value words (clearance=0.15 width=0.25 via=0.6/0.3 nets=GND,+3V3,/USB* also=/I2C_.*, net patterns being wildcards or whole-name regular expressions).".into();
     s.keywords = vec!["netclass".into(), "width".into(), "clearance".into()];
     s.menu = Some("Edit/Net class".into());

@@ -142,7 +142,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     register_align_edge(
         r,
         "align.left",
-        "Align left",
+        "Align Left",
         "Align selected objects to their leftmost extent or to an anchor object's left edge (using courtyard where present).",
         "Edit/Align/Align Left",
         "align_left",
@@ -151,7 +151,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     register_align_edge(
         r,
         "align.right",
-        "Align right",
+        "Align Right",
         "Align selected objects to their rightmost extent or to an anchor object's right edge (using courtyard where present).",
         "Edit/Align/Align Right",
         "align_right",
@@ -160,7 +160,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     register_align_edge(
         r,
         "align.top",
-        "Align top",
+        "Align Top",
         "Align selected objects to their topmost extent or to an anchor object's top edge (using courtyard where present).",
         "Edit/Align/Align Top",
         "align_top",
@@ -169,7 +169,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     register_align_edge(
         r,
         "align.bottom",
-        "Align bottom",
+        "Align Bottom",
         "Align selected objects to their bottommost extent or to an anchor object's bottom edge (using courtyard where present).",
         "Edit/Align/Align Bottom",
         "align_bottom",
@@ -178,7 +178,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     register_align_edge(
         r,
         "align.centre_x",
-        "Align centres horizontally",
+        "Align Centres Horizontally",
         "Align selected objects on a vertical line through their horizontal centre or an anchor object's horizontal centre (using courtyard where present).",
         "Edit/Align/Align Centre X",
         "align_centre_x",
@@ -187,7 +187,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     register_align_edge(
         r,
         "align.centre_y",
-        "Align centres vertically",
+        "Align Centres Vertically",
         "Align selected objects on a horizontal line through their vertical centre or an anchor object's vertical centre (using courtyard where present).",
         "Edit/Align/Align Centre Y",
         "align_centre_y",
@@ -197,7 +197,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     register_distribute_axis(
         r,
         "distribute.horizontal",
-        "Distribute horizontally",
+        "Distribute Horizontally",
         "Distribute three or more selected objects horizontally with equal centre spacing or equal gaps, leaving the end objects unmoved (using courtyard where present).",
         "Edit/Align/Distribute Horizontally",
         "distribute_horizontal",
@@ -206,7 +206,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     register_distribute_axis(
         r,
         "distribute.vertical",
-        "Distribute vertically",
+        "Distribute Vertically",
         "Distribute three or more selected objects vertically with equal centre spacing or equal gaps, leaving the end objects unmoved (using courtyard where present).",
         "Edit/Align/Distribute Vertically",
         "distribute_vertical",
@@ -214,7 +214,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     let sel_grid = r.selection();
-    let mut s = CommandSpec::new("align.to_grid", "Move to placement grid");
+    let mut s = CommandSpec::new("align.to_grid", "Move to Placement Grid");
     s.description = "Snap the origins of all selected components onto the nearest point of the placement grid in one commit.".into();
     s.keywords = vec![
         "align".into(),

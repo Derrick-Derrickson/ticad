@@ -20,7 +20,7 @@ fn embed(
 }
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
-    let mut s = CommandSpec::new("component.embed", "Embed component in cavity");
+    let mut s = CommandSpec::new("component.embed", "Embed Component in Cavity");
     s.description = "Place a component on an internal copper layer inside a cavity of the height defined for that layer, with up or down orientation.".into();
     s.keywords = vec![
         "embed".into(),

@@ -39,7 +39,7 @@ fn parse_layers(raw: &str) -> Vec<String> {
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let sel_zone = r.selection();
-    let mut s = CommandSpec::new("convert.to_zone", "Convert selection to zone");
+    let mut s = CommandSpec::new("convert.to_zone", "Convert Selection to Zone");
     s.description = "Convert selected closed graphics or rule areas into filled copper zones on `net` and `layers`.".into();
     s.keywords = vec!["convert".into(), "zone".into(), "pour".into(), "graphic".into(), "polygon".into()];
     s.menu = Some("Edit/Convert/To Zone".into());
@@ -70,7 +70,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     let sel_area = r.selection();
-    let mut s = CommandSpec::new("convert.to_rule_area", "Convert selection to rule area");
+    let mut s = CommandSpec::new("convert.to_rule_area", "Convert Selection to Rule Area");
     s.description = "Convert selected closed graphics or zones into rule areas on `layers` with keep-out `flags`.".into();
     s.keywords = vec!["convert".into(), "rule area".into(), "keepout".into(), "graphic".into()];
     s.menu = Some("Edit/Convert/To Rule Area".into());
@@ -105,7 +105,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     let sel_gfx = r.selection();
-    let mut s = CommandSpec::new("convert.to_graphics", "Convert selection to graphics");
+    let mut s = CommandSpec::new("convert.to_graphics", "Convert Selection to Graphics");
     s.description = "Convert selected zones or rule areas back into closed polygon graphics on `layer`.".into();
     s.keywords = vec!["convert".into(), "graphics".into(), "zone".into(), "rule area".into(), "polygon".into()];
     s.menu = Some("Edit/Convert/To Graphics".into());
