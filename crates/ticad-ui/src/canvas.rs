@@ -440,6 +440,23 @@ pub(crate) fn canvas_ui(
         slot(ui.painter(), rect, ppp, state);
     }
 
+    if state.gesture_recorder.is_active() {
+        let pts: Vec<egui::Pos2> = state
+            .gesture_recorder
+            .points()
+            .iter()
+            .map(|p| egui::pos2(rect.min.x + p.x as f32, rect.min.y + p.y as f32))
+            .collect();
+        if pts.len() >= 2 {
+            let painter = ui.painter().with_clip_rect(rect);
+            painter.circle_filled(pts[0], 4.0, state.ui_tokens.accent);
+            painter.add(egui::Shape::line(
+                pts,
+                egui::Stroke::new(2.5, state.ui_tokens.accent),
+            ));
+        }
+    }
+
     state
         .osd
         .draw(ui.painter(), rect, ui.ctx(), &state.ui_tokens);
