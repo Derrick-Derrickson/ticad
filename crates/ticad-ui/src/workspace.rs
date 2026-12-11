@@ -572,6 +572,14 @@ impl Workspace {
         true
     }
 
+    /// Look up a registered panel by ID and downcast to `P`.
+    pub fn panel<P: Panel + 'static>(&self, id: &str) -> Option<&P> {
+        self.panels
+            .get(id)
+            .and_then(|p| p.as_any())
+            .and_then(|a| a.downcast_ref::<P>())
+    }
+
     /// Show and focus panel `id`, restoring its last dock/float location (or default edge).
     pub fn show_panel(&mut self, id: &str) -> bool {
         if !self.panels.contains_key(id) {

@@ -26,6 +26,15 @@ pub struct PaletteRow {
     pub score: u32,
 }
 
+#[derive(Clone, Debug)]
+struct CachedRowMeta {
+    title: String,
+    menu: Option<String>,
+    bindings: Vec<String>,
+    tl_form: String,
+    icon: Option<String>,
+}
+
 /// Active parameter-stepping state when running a command with parameters (UIG-079).
 #[derive(Clone, Debug)]
 pub struct ParamStepping {
@@ -107,6 +116,9 @@ pub struct CommandPalette {
     goto: PaletteGotoState,
     recent: Vec<String>,
     last_rect: Option<egui::Rect>,
+    catalog: std::collections::HashMap<String, CachedRowMeta>,
+    catalog_locale: String,
+    catalog_reg_ptr: usize,
 }
 
 impl Default for CommandPalette {
@@ -130,6 +142,9 @@ impl CommandPalette {
             goto: PaletteGotoState::new(),
             recent: Vec::new(),
             last_rect: None,
+            catalog: std::collections::HashMap::new(),
+            catalog_locale: String::new(),
+            catalog_reg_ptr: 0,
         }
     }
 
@@ -212,6 +227,11 @@ impl CommandPalette {
         self.recent.truncate(MAX_RECENT);
     }
 
+    /// Pre-build the command catalog off the frame hot path.
+    pub fn warm(&mut self, state: &ShellState) {
+        self.refresh_matches_with_ctx(state, None);
+    }
+
     /// Recompute `matches` from the registry and latest snapshot on the calling thread.
     pub fn refresh_matches(&mut self, state: &ShellState) {
         self.refresh_matches_with_ctx(state, None);
@@ -235,53 +255,97 @@ impl CommandPalette {
         self.goto.clear();
         let query = &self.query;
         let recent = &self.recent;
-        let rows = state.handle.read(|engine| {
-            let dispatcher = engine.dispatcher();
-            let Some(reg) = dispatcher
-                .as_ref()
-                .and_then(|d| d.as_any().downcast_ref::<Registry>())
-            else {
-                return Vec::new();
-            };
-            let mut raw = ticad_edit::palette::search(reg, query, engine);
-            let mut out: Vec<PaletteRow> = raw
-                .drain(..)
-                .filter_map(|m| {
-                    let spec = reg.get(&m.id)?;
-                    Some(PaletteRow {
-                        id: m.id,
+        let active_locale = crate::i18n::locale();
+        let dispatcher = state.handle.dispatcher();
+        let reg_arc = dispatcher.as_ref().and_then(|d| {
+            d.as_any()
+                .downcast_ref::<Registry>()
+                .map(|_| d.clone())
+        });
+        let Some(reg_disp) = reg_arc else {
+            self.matches.clear();
+            return;
+        };
+        let Some(reg) = reg_disp.as_any().downcast_ref::<Registry>() else {
+            self.matches.clear();
+            return;
+        };
+        let reg_ptr = std::sync::Arc::as_ptr(&reg_disp) as *const () as usize;
+
+        if self.catalog.is_empty()
+            || self.catalog_locale != active_locale
+            || self.catalog_reg_ptr != reg_ptr
+        {
+            self.catalog.clear();
+            for (spec, _) in ticad_edit::palette::search_specs(reg, "") {
+                self.catalog.insert(
+                    spec.id.clone(),
+                    CachedRowMeta {
                         title: crate::i18n::command_title(spec),
                         menu: spec.menu.clone(),
                         bindings: spec.bindings.clone(),
                         tl_form: usage(spec),
                         icon: spec.icon.clone(),
-                        enabled: m.enabled,
-                        disabled_reason: m.disabled_reason,
-                        score: m.score,
-                    })
-                })
-                .collect();
+                    },
+                );
+            }
+            self.catalog_locale = active_locale;
+            self.catalog_reg_ptr = reg_ptr;
+        }
 
-            // UIG-077 & UIG-078: enabled first, disabled last; higher score first;
-            // recently used first on ties and empty query; then alphabetical by ID.
-            out.sort_by(|a, b| {
-                b.enabled
-                    .cmp(&a.enabled)
-                    .then_with(|| b.score.cmp(&a.score))
-                    .then_with(|| {
-                        let ra = recent.iter().position(|r| r == &a.id);
-                        let rb = recent.iter().position(|r| r == &b.id);
-                        match (ra, rb) {
-                            (Some(ia), Some(ib)) => ia.cmp(&ib),
-                            (Some(_), None) => std::cmp::Ordering::Less,
-                            (None, Some(_)) => std::cmp::Ordering::Greater,
-                            (None, None) => std::cmp::Ordering::Equal,
-                        }
-                    })
-                    .then_with(|| a.id.cmp(&b.id))
-            });
-            out
+        let raw = state
+            .handle
+            .read(|engine| ticad_edit::palette::search(reg, query, engine));
+
+        let mut out: Vec<PaletteRow> = raw
+            .into_iter()
+            .filter_map(|m| {
+                let meta = match self.catalog.get(&m.id) {
+                    Some(existing) => existing,
+                    None => {
+                        let spec = reg.get(&m.id)?;
+                        self.catalog.entry(m.id.clone()).or_insert_with(|| CachedRowMeta {
+                            title: crate::i18n::command_title(spec),
+                            menu: spec.menu.clone(),
+                            bindings: spec.bindings.clone(),
+                            tl_form: usage(spec),
+                            icon: spec.icon.clone(),
+                        })
+                    }
+                };
+                Some(PaletteRow {
+                    id: m.id,
+                    title: meta.title.clone(),
+                    menu: meta.menu.clone(),
+                    bindings: meta.bindings.clone(),
+                    tl_form: meta.tl_form.clone(),
+                    icon: meta.icon.clone(),
+                    enabled: m.enabled,
+                    disabled_reason: m.disabled_reason,
+                    score: m.score,
+                })
+            })
+            .collect();
+
+        // UIG-077 & UIG-078: enabled first, disabled last; higher score first;
+        // recently used first on ties and empty query; then alphabetical by ID.
+        out.sort_by(|a, b| {
+            b.enabled
+                .cmp(&a.enabled)
+                .then_with(|| b.score.cmp(&a.score))
+                .then_with(|| {
+                    let ra = recent.iter().position(|r| r == &a.id);
+                    let rb = recent.iter().position(|r| r == &b.id);
+                    match (ra, rb) {
+                        (Some(ia), Some(ib)) => ia.cmp(&ib),
+                        (Some(_), None) => std::cmp::Ordering::Less,
+                        (None, Some(_)) => std::cmp::Ordering::Greater,
+                        (None, None) => std::cmp::Ordering::Equal,
+                    }
+                })
+                .then_with(|| a.id.cmp(&b.id))
         });
+        let rows = out;
 
         self.matches = rows;
         self.last_query = Some(self.query.clone());
@@ -1085,5 +1149,72 @@ mod tests {
         p.record_recent("b.two");
         p.record_recent("a.one");
         assert_eq!(p.recent(), ["a.one", "b.two"]);
+    }
+
+    #[test]
+    fn enabled_state_updates_when_non_rev_state_changes() {
+        let state = ShellState::new(
+            ticad_engine::handle::EngineHandle::spawn(ticad_dsl::front_end_engine()),
+            crate::Live::default(),
+        );
+        let disp = state.handle.dispatcher().expect("dispatcher");
+        let reg = disp.as_any().downcast_ref::<Registry>().expect("registry");
+
+        let mut p = CommandPalette::new();
+        p.warm(&state);
+        p.open_with("cursor.click");
+        p.refresh_matches(&state);
+        let row_before = p
+            .matches()
+            .iter()
+            .find(|r| r.id == "cursor.click")
+            .expect("cursor.click row");
+        assert!(!row_before.enabled, "cursor.click disabled without handler");
+
+        // Install cursor_click handler without changing snapshot rev.
+        reg.cursor_click().set_handler(|_| true);
+        p.refresh_matches(&state);
+        let row_after = p
+            .matches()
+            .iter()
+            .find(|r| r.id == "cursor.click")
+            .expect("cursor.click row");
+        assert!(row_after.enabled, "cursor.click must reflect live enabled state");
+    }
+
+    #[test]
+    fn catalog_refreshes_when_dispatcher_changes() {
+        let mut reg1 = Registry::new();
+        let mut spec1 = ticad_edit::registry::CommandSpec::new("test.first", "First Command");
+        spec1.read_only = true;
+        let _ = reg1.register(spec1, Box::new(|_, _| ticad_engine::Reply::text("ok")));
+        let mut eng1 = ticad_engine::Engine::new();
+        eng1.set_dispatch(std::sync::Arc::new(reg1));
+        let mut state = ShellState::new(
+            ticad_engine::handle::EngineHandle::spawn(eng1),
+            crate::Live::default(),
+        );
+
+        let mut p = CommandPalette::new();
+        p.warm(&state);
+
+        // Replace dispatcher with a registry containing a new command.
+        let mut reg2 = Registry::new();
+        let mut spec1 = ticad_edit::registry::CommandSpec::new("test.first", "First Command");
+        spec1.read_only = true;
+        let _ = reg2.register(spec1, Box::new(|_, _| ticad_engine::Reply::text("ok")));
+        let mut spec2 = ticad_edit::registry::CommandSpec::new("test.second", "Second Command");
+        spec2.read_only = true;
+        let _ = reg2.register(spec2, Box::new(|_, _| ticad_engine::Reply::text("ok")));
+        let mut eng2 = ticad_engine::Engine::new();
+        eng2.set_dispatch(std::sync::Arc::new(reg2));
+        state.handle = ticad_engine::handle::EngineHandle::spawn(eng2);
+
+        p.open_with("test.second");
+        p.refresh_matches(&state);
+        assert!(
+            p.matches().iter().any(|r| r.id == "test.second"),
+            "newly registered command must not be dropped by stale catalog"
+        );
     }
 }

@@ -16,8 +16,10 @@ ticad-edit = { path = "../ticad-edit" }
 ticad-agent = { path = "../ticad-agent" }
 ticad-core = { path = "../ticad-core" }
 ticad-conn = { path = "../ticad-conn" }
+ticad-drc = { path = "../ticad-drc" }
 ticad-geom = { path = "../ticad-geom" }
 ticad-rules = { path = "../ticad-rules" }
+ticad-zone = { path = "../ticad-zone" }
 ticad-project = { path = "../ticad-project" }
 ticad-platform = { path = "../ticad-platform" }
 wgpu = "30"
