@@ -109,6 +109,7 @@ pub struct ShellState {
     pub(crate) console_echo: Option<ticad_edit::ConsoleEchoHandle>,
     pub(crate) keymap_handle: Option<KeymapHandle>,
     pub(crate) units_handle: Option<UnitsHandle>,
+    pub(crate) net_report_handle: Option<ticad_edit::net_rows::NetReportHandle>,
     last_units: ticad_model::numeric::LengthUnit,
     pub(crate) view_handle: Option<ViewHandle>,
     pub(crate) last_view_rev: u64,
@@ -244,6 +245,9 @@ impl ShellState {
         let units_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.units()));
+        let net_report_handle = handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.net_report()));
         let view_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.view()));
@@ -406,6 +410,7 @@ impl ShellState {
             console_echo,
             keymap_handle,
             units_handle,
+            net_report_handle,
             last_units,
             view_handle,
             last_view_rev: 0,

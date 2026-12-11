@@ -501,6 +501,21 @@ impl NetsPanel {
         self.user_groups = groups;
     }
 
+    /// Set the table filter text (used by tests and programmatic filtering).
+    pub fn set_filter_text(&mut self, text: impl Into<String>) {
+        self.table_state.filter = text.into();
+    }
+
+    /// Current computed table model, if available.
+    pub fn current_model(&self) -> Option<Arc<TableModel>> {
+        self.computed.as_ref().map(|c| Arc::clone(&c.model))
+    }
+
+    /// Current table UI state (sort, filter, group_by, projected entries).
+    pub fn table_state(&self) -> &ItemTableState {
+        &self.table_state
+    }
+
     fn active_unit(state: &ShellState) -> LengthUnit {
         state
             .units_handle
@@ -780,6 +795,14 @@ impl Panel for NetsPanel {
         &self.title
     }
 
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState) {
         let tokens = state.ui_tokens.clone();
 
@@ -792,6 +815,7 @@ impl Panel for NetsPanel {
             return;
         };
 
+        let snap_rev = snapshot.rev;
         let unit = Self::active_unit(state);
         let conn_ptr = snapshot
             .resolved_connectivity()
@@ -862,6 +886,12 @@ impl Panel for NetsPanel {
             &model,
             &mut self.table_state,
             &self.table_selection,
+        );
+        crate::panels::nets_actions::sync_net_report_bridge(
+            state,
+            &model,
+            &self.table_state,
+            snap_rev,
         );
         if let Some(next_sel) = out.selection_change {
             self.table_sync.apply_to_shell(

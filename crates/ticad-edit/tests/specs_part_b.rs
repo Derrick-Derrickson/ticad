@@ -211,6 +211,7 @@ const FIXTURE_CASES: &[FixtureCase] = &[
     FixtureCase { id: "group.remove", pre: &["group.create pair {U1UUID} {R3UUID}"], line: Some("group.remove pair {R3UUID}") },
     FixtureCase { id: "history.jump", pre: &["place.move U1 x=12.5 y=30 rotation=90"], line: Some("history.jump 1") },
     FixtureCase { id: "netgroup.define", pre: &[], line: Some("netgroup.define DDR_DQ /DATA-RB7,/CLOCK-RB6") },
+    FixtureCase { id: "net.report", pre: &[], line: Some("net.report {DIR}/net_report.csv") },
     FixtureCase { id: "netlist.apply", pre: &["netlist.plan {DIR}/board.net"], line: None },
     FixtureCase { id: "netlist.export", pre: &[], line: Some("netlist.export {DIR}/exported.net") },
     FixtureCase { id: "netlist.import", pre: &[], line: Some("netlist.import {DIR}/board.net") },

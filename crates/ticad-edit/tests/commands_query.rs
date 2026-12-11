@@ -432,6 +432,8 @@ fn commands_query_make_no_commit() {
     let findings_str = findings_path.to_string_lossy().into_owned();
     let altium_out_path = std::env::temp_dir().join(format!("ticad_cq_altium_{}.PcbDoc", std::process::id()));
     let altium_out_str = altium_out_path.to_string_lossy().into_owned();
+    let net_report_path = std::env::temp_dir().join(format!("ticad_cq_net_report_{}.csv", std::process::id()));
+    let net_report_str = net_report_path.to_string_lossy().into_owned();
     let calls: Vec<(&str, Params)> = vec![
         ("query.footprints", Params::new()),
         ("query.footprint", Params::new().text("reference", "U3")),
@@ -741,6 +743,7 @@ fn commands_query_make_no_commit() {
         ("ui.menu_remove", Params::new().text("command", "view.toggle_units")),
         ("ui.menu_reset", Params::new()),
         ("net.colour", Params::new().text("target", "GND").text("colour", "clear")),
+        ("net.report", Params::new().text("file", &net_report_str)),
         ("inspect.next_unrouted", Params::new()),
         ("inspect.prev_unrouted", Params::new()),
     ];
@@ -778,4 +781,5 @@ fn commands_query_make_no_commit() {
     );
     let _ = std::fs::remove_file(&findings_path);
     let _ = std::fs::remove_file(&altium_out_path);
+    let _ = std::fs::remove_file(&net_report_path);
 }

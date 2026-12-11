@@ -20,6 +20,7 @@ use crate::prefs_profiles::ProfileStoreHandle;
 use crate::query::QueryFilterHandle;
 use crate::query_store::QueryStoreHandle;
 use crate::net_colours::NetColoursHandle;
+use crate::net_rows::NetReportHandle;
 use crate::next_unrouted::NextUnroutedHandle;
 use crate::ratsnest_view::RatsnestViewHandle;
 use crate::select_connected::SelectConnectedHandle;
@@ -168,6 +169,7 @@ pub struct Registry {
     find_state: FindStateHandle,
     ratsnest: RatsnestViewHandle,
     net_colours: NetColoursHandle,
+    net_report: NetReportHandle,
     next_unrouted: NextUnroutedHandle,
     console_echo: ConsoleEchoHandle,
 }
@@ -214,6 +216,7 @@ impl Default for Registry {
             find_state: FindStateHandle::default(),
             ratsnest: RatsnestViewHandle::default(),
             net_colours: NetColoursHandle::default(),
+            net_report: NetReportHandle::default(),
             next_unrouted: NextUnroutedHandle::default(),
             console_echo: ConsoleEchoHandle::default(),
         }
@@ -373,6 +376,11 @@ impl Registry {
     /// The design-level net and net class colour assignments handle.
     pub fn net_colours(&self) -> NetColoursHandle {
         self.net_colours.clone()
+    }
+
+    /// The net report handle; shares the visible Nets panel table with `net.report`.
+    pub fn net_report(&self) -> NetReportHandle {
+        self.net_report.clone()
     }
 
     /// The tool step-back handle; clone into `tool.back` or attach an active tool stack.

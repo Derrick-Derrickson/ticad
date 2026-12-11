@@ -55,6 +55,7 @@ layer.pair
 layer.rename
 leader.add
 net.colour
+net.report
 netclass.assign
 netclass.set
 netgroup.define

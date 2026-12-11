@@ -2,20 +2,27 @@
 //! (T2.114, REQ_RUL_177, ARCH_UI_010; groundwork for REQ_UI_103).
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use ticad_conn::Connectivity;
+use ticad_engine::command::Value;
+use ticad_engine::Reply;
+use ticad_geom::ItemRef;
 use ticad_model::board::{glob_match, Board, NetId};
 use ticad_model::netclass::classes_of_net;
 use ticad_model::numeric::{format_length, LengthUnit};
 use ticad_model::units::Nm;
-use ticad_geom::ItemRef;
 use ticad_rules::model::{MinOptMax, RuleKind};
 use ticad_rules::resolver::Resolver;
 use ticad_rules::scope::Subject;
 
 use crate::inspect_report::format_length_readout;
+use crate::params::{ParamSpec, ParamType};
 use crate::props::track_length;
+use crate::registry::{CommandSpec, Registry};
 
 /// Columns of the Nets panel table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -435,6 +442,342 @@ pub fn project_net_rows(
             out
         }
     }
+}
+
+/// Output format for `net.report` (T2.155, REQ_RUL_179).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NetReportFormat {
+    Csv,
+    Text,
+}
+
+impl NetReportFormat {
+    /// Resolve format from an optional explicit format string or fall back to the file extension.
+    pub fn resolve(path: &Path, explicit: Option<&str>) -> Result<Self, String> {
+        let trimmed = explicit.map(str::trim).unwrap_or("");
+        if !trimmed.is_empty() {
+            return match trimmed.to_ascii_lowercase().as_str() {
+                "csv" => Ok(Self::Csv),
+                "text" | "txt" => Ok(Self::Text),
+                other => Err(format!(
+                    "net.report: unknown format '{other}'; expected csv or text"
+                )),
+            };
+        }
+        let is_csv = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("csv"));
+        Ok(if is_csv { Self::Csv } else { Self::Text })
+    }
+}
+
+/// Column metadata in a visible net report table.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NetReportColumn {
+    pub header: String,
+    pub is_number: bool,
+}
+
+/// One entry in the visible net report table (either a group header or a data row).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NetReportEntry {
+    Group { key: String, count: usize },
+    Row(Vec<String>),
+}
+
+/// Snapshot of the visible Nets panel table (columns, filter, grouping, and order).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NetReportTable {
+    pub snapshot_rev: u64,
+    pub columns: Vec<NetReportColumn>,
+    pub entries: Vec<NetReportEntry>,
+}
+
+/// Shared bridge between `NetsPanel` (UI) and `net.report` (command registry).
+///
+/// When a Nets panel is open for the current board revision, `net.report` exports its exact
+/// visible table; otherwise it builds the default net table from the engine's board snapshot.
+#[derive(Clone, Debug, Default)]
+pub struct NetReportHandle(Arc<Mutex<Option<NetReportTable>>>);
+
+impl NetReportHandle {
+    /// Publish the current visible table from the Nets panel.
+    pub fn set(&self, table: NetReportTable) {
+        *self.0.lock().unwrap() = Some(table);
+    }
+
+    /// Clear the published table (e.g. when no board is open).
+    pub fn clear(&self) {
+        *self.0.lock().unwrap() = None;
+    }
+
+    /// Read the currently published visible table, if any.
+    pub fn get(&self) -> Option<NetReportTable> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+fn unit_label(unit: LengthUnit) -> &'static str {
+    match unit {
+        LengthUnit::Mm => "mm",
+        LengthUnit::Mil => "mil",
+        LengthUnit::In => "in",
+        LengthUnit::Um => "µm",
+    }
+}
+
+/// Build the default ungrouped, name-ordered net report table when no Nets panel is attached.
+/// Numbers follow UIG-125 (`.` decimal mark, no digit grouping, ASCII `-`).
+pub fn build_default_net_report_table(
+    board: &Board,
+    conn: Option<&Connectivity>,
+    unit: LengthUnit,
+    snapshot_rev: u64,
+) -> NetReportTable {
+    let mut rows = build_net_rows(board, conn, None, unit);
+    rows.sort_by(|a, b| cmp_rows(a, b, NetColumn::Name));
+    let columns = vec![
+        NetReportColumn {
+            header: "Net Name".into(),
+            is_number: false,
+        },
+        NetReportColumn {
+            header: "Net Class".into(),
+            is_number: false,
+        },
+        NetReportColumn {
+            header: "Pads".into(),
+            is_number: true,
+        },
+        NetReportColumn {
+            header: "Vias".into(),
+            is_number: true,
+        },
+        NetReportColumn {
+            header: format!("Routed Length ({})", unit_label(unit)),
+            is_number: true,
+        },
+        NetReportColumn {
+            header: "Unrouted".into(),
+            is_number: true,
+        },
+    ];
+    let entries = rows
+        .into_iter()
+        .map(|r| {
+            NetReportEntry::Row(vec![
+                r.name,
+                r.net_class,
+                r.pad_count.to_string(),
+                r.via_count.to_string(),
+                format_length_readout(r.routed_length_nm, unit),
+                r.unrouted_count.to_string(),
+            ])
+        })
+        .collect();
+    NetReportTable {
+        snapshot_rev,
+        columns,
+        entries,
+    }
+}
+
+fn csv_escape(field: &str) -> String {
+    if field.contains([',', '"', '\n', '\r']) {
+        let escaped = field.replace('"', "\"\"");
+        format!("\"{escaped}\"")
+    } else {
+        field.to_owned()
+    }
+}
+
+fn push_csv_row(out: &mut String, cells: &[String]) {
+    for (idx, cell) in cells.iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        out.push_str(&csv_escape(cell));
+    }
+    out.push('\n');
+}
+
+/// Format `table` as CSV or aligned plain text (REQ_RUL_179).
+pub fn format_net_report(table: &NetReportTable, format: NetReportFormat) -> String {
+    match format {
+        NetReportFormat::Csv => {
+            let mut out = String::new();
+            let headers: Vec<String> = table.columns.iter().map(|c| c.header.clone()).collect();
+            push_csv_row(&mut out, &headers);
+            let col_count = table.columns.len().max(1);
+            for entry in &table.entries {
+                match entry {
+                    NetReportEntry::Group { key, count } => {
+                        let mut cells = vec![String::new(); col_count];
+                        cells[0] = format!("{key} ({count})");
+                        push_csv_row(&mut out, &cells);
+                    }
+                    NetReportEntry::Row(cells) => push_csv_row(&mut out, cells),
+                }
+            }
+            out
+        }
+        NetReportFormat::Text => {
+            let mut widths: Vec<usize> = table
+                .columns
+                .iter()
+                .map(|c| c.header.chars().count())
+                .collect();
+            for entry in &table.entries {
+                if let NetReportEntry::Row(cells) = entry {
+                    for (idx, cell) in cells.iter().enumerate() {
+                        if let Some(w) = widths.get_mut(idx) {
+                            *w = (*w).max(cell.chars().count());
+                        }
+                    }
+                }
+            }
+
+            let mut out = String::new();
+            // Header row
+            for (idx, col) in table.columns.iter().enumerate() {
+                if idx > 0 {
+                    out.push_str("  ");
+                }
+                let w = widths[idx];
+                let _ = write!(out, "{:<w$}", col.header);
+            }
+            out.push('\n');
+            // Separator row
+            for (idx, &w) in widths.iter().enumerate() {
+                if idx > 0 {
+                    out.push_str("  ");
+                }
+                for _ in 0..w {
+                    out.push('-');
+                }
+            }
+            out.push('\n');
+
+            for entry in &table.entries {
+                match entry {
+                    NetReportEntry::Group { key, count } => {
+                        let _ = writeln!(out, "[{key} ({count})]");
+                    }
+                    NetReportEntry::Row(cells) => {
+                        for (idx, cell) in cells.iter().enumerate() {
+                            if idx > 0 {
+                                out.push_str("  ");
+                            }
+                            let w = widths.get(idx).copied().unwrap_or(0);
+                            let is_num = table.columns.get(idx).is_some_and(|c| c.is_number);
+                            if is_num {
+                                let _ = write!(out, "{cell:>w$}");
+                            } else {
+                                let _ = write!(out, "{cell:<w$}");
+                            }
+                        }
+                        out.push('\n');
+                    }
+                }
+            }
+            out
+        }
+    }
+}
+
+/// Write `table` to `path` in the requested (or extension-inferred) format, returning row count.
+pub fn write_net_report(
+    table: &NetReportTable,
+    path: &Path,
+    format: Option<NetReportFormat>,
+) -> Result<usize, String> {
+    let fmt = match format {
+        Some(f) => f,
+        None => NetReportFormat::resolve(path, None)?,
+    };
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|err| format!("net.report: {}: {err}", path.display()))?;
+    }
+    let content = format_net_report(table, fmt);
+    std::fs::write(path, content)
+        .map_err(|err| format!("net.report: {}: {err}", path.display()))?;
+    let row_count = table
+        .entries
+        .iter()
+        .filter(|e| matches!(e, NetReportEntry::Row(_)))
+        .count();
+    Ok(row_count)
+}
+
+/// Register the `net.report` command on `r` (T2.155, REQ_RUL_179).
+pub fn register_report(r: &mut Registry) -> Result<(), String> {
+    let report_handle = r.net_report();
+    let units_handle = r.units();
+    let mut s = CommandSpec::new("net.report", "Export Net Report");
+    s.description =
+        "Export the net inspector list as shown (columns, filter, grouping, and order) to a CSV or text report file."
+            .into();
+    s.keywords = vec![
+        "net".into(),
+        "report".into(),
+        "export".into(),
+        "csv".into(),
+        "text".into(),
+        "inspector".into(),
+    ];
+    s.menu = Some("File/Export".into());
+    s.example = Some("net.report net_report.csv".into());
+    s.read_only = true;
+    s.params = vec![
+        ParamSpec::required("file", ParamType::Text)
+            .doc("Output report file path (.csv for CSV, otherwise plain text)."),
+        ParamSpec::optional("format", ParamType::Text, Value::Text(String::new()))
+            .doc("Optional format override: csv or text (defaults to file extension)."),
+    ];
+
+    r.register(
+        s,
+        Box::new(move |e, p| {
+            let file = p.str("file").unwrap_or("").trim();
+            if file.is_empty() {
+                return Reply::error("net.report: file path must not be empty");
+            }
+            let path = Path::new(file);
+            let fmt = match NetReportFormat::resolve(path, p.str("format")) {
+                Ok(f) => f,
+                Err(err) => return Reply::error(err),
+            };
+            let snap = match e.snapshot() {
+                Ok(s) => s,
+                Err(err) => return Reply::error(err.0),
+            };
+            let table = match report_handle.get() {
+                Some(t) if t.snapshot_rev == snap.rev => t,
+                _ => {
+                    let unit = units_handle.get().unit;
+                    build_default_net_report_table(
+                        &snap.board,
+                        snap.resolved_connectivity(),
+                        unit,
+                        snap.rev,
+                    )
+                }
+            };
+            match write_net_report(&table, path, Some(fmt)) {
+                Ok(count) => Reply::text(format!(
+                    "exported {count} net row(s) to {}",
+                    path.display()
+                )),
+                Err(err) => Reply::error(err),
+            }
+        }),
+    )?;
+
+    Ok(())
 }
 
 #[cfg(test)]
