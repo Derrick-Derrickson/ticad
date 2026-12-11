@@ -201,7 +201,7 @@ impl Engine {
         let (all_ops, fill_msg) = self.with_zone_fills(ops, need_fill)?;
         self.s_mut()?.apply(all_ops).map_err(|e| EngineError(e.0))?;
         self.scene = None;
-        self.route = None;
+        self.discard_route();
         self.invalidate_drc();
 
         let fill_suffix = if need_fill {
@@ -312,7 +312,7 @@ impl Engine {
         let (all_ops, fill_msg) = self.with_zone_fills(ops, need_fill)?;
         self.s_mut()?.apply(all_ops).map_err(|e| EngineError(e.0))?;
         self.scene = None;
-        self.route = None;
+        self.discard_route();
         self.invalidate_drc();
 
         let fill_suffix = if need_fill {

@@ -120,7 +120,7 @@ impl Engine {
         if !ops.is_empty() {
             self.apply(ops)?;
             self.scene = None;
-            self.route = None;
+            self.discard_route();
             self.invalidate_drc();
         }
 

@@ -1050,7 +1050,7 @@ impl Engine {
         };
         self.apply(ops)?;
         self.scene = None;
-        self.route = None;
+        self.discard_route();
         self.invalidate_drc();
         let b = self.board()?;
         let bodies = ticad_route::board_bodies(b);
@@ -1642,7 +1642,7 @@ impl Engine {
         }
         self.apply_ops_with_thieving_regen(group)?;
         self.scene = None;
-        self.route = None;
+        self.discard_route();
         self.invalidate_drc();
         let what = match net {
             Some(n) => format!("zone [{n}]"),
@@ -1701,7 +1701,7 @@ impl Engine {
         let (group, fill_msg) = self.with_zone_fills(ops, true)?;
         self.apply_ops_with_thieving_regen(group)?;
         self.scene = None;
-        self.route = None;
+        self.discard_route();
         self.invalidate_drc();
         Ok(format!("added cut-out ({} corners) on {layer}; {fill_msg}. One undo step.", polygon.len()))
     }
@@ -1754,7 +1754,7 @@ impl Engine {
         };
         self.apply_ops_with_thieving_regen(group)?;
         self.scene = None;
-        self.route = None;
+        self.discard_route();
         self.invalidate_drc();
         let extra = dup_note.map(|n| format!(" ({n})")).unwrap_or_default();
         Ok(format!("updated {} zone(s) matching '{sel}'; {fill}{extra}. One undo step.", uuids.len()))
@@ -1910,7 +1910,7 @@ impl Engine {
         let (group, fill) = self.with_zone_fills(ops, true)?;
         self.s_mut()?.apply(group).map_err(|e| EngineError(e.0))?;
         self.scene = None;
-        self.route = None;
+        self.discard_route();
         self.invalidate_drc();
         Ok(format!("reordered zone '{sel}'; {fill}. One undo step."))
     }

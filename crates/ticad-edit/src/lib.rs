@@ -66,6 +66,7 @@ pub mod state;
 pub mod theme;
 pub mod tl;
 pub mod tool;
+pub mod tool_state;
 pub mod tools;
 pub mod touchpad;
 pub mod units;
@@ -115,6 +116,10 @@ pub use theme::{ThemeHandle, ThemePreference};
 pub use tool::{
     Input, Key, Modifiers, MouseButton, Overlay, OverlayColor, OverlayPrimitive, Schema, Tool,
     ToolCommand, ToolOutcome, ToolStack, ToolStep,
+};
+pub use tool_state::{
+    decode_tool_state, encode_tool_state, DragTargetState, DragToolState, DrawToolState,
+    MoveToolState, ToolState,
 };
 pub use tools::{
     DragTool, DrawShape, DrawTarget, DrawTool, FreeAngleModifier, LeftDragMode, MoveTool,

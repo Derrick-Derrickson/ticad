@@ -523,6 +523,7 @@ fn options(e: &mut Engine, p: &Params) -> Reply {
         if let Some(po) = parsed_posture {
             r.set_posture(po);
         }
+        e.persist_route_to_journal();
     }
     let layers_note = match opt(p, "auto_layers") {
         Some(l) => match e.set_auto_layers(Some(l)) {

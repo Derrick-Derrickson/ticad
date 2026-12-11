@@ -1090,6 +1090,97 @@ impl Tool for MoveTool {
     fn set_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
         self.wake = Some(wake);
     }
+
+    fn persist(&self) -> Option<crate::tool_state::ToolState> {
+        let MovePhase::Moving(session) = &self.phase else {
+            return None;
+        };
+        let offset = session.current_anchor - session.anchor;
+        let mode = match self.mode {
+            PlaceMode::Free => "free",
+            PlaceMode::Push => "push",
+            PlaceMode::Avoid => "avoid",
+        };
+        Some(crate::tool_state::ToolState::Move(
+            crate::tool_state::MoveToolState {
+                item_uuids: session.uuids.clone(),
+                anchor: [session.anchor.x, session.anchor.y],
+                offset: [offset.x, offset.y],
+                mode: mode.to_owned(),
+                move_each: self.move_each,
+                active_index: session.active_index,
+                recorded_deltas: session
+                    .recorded_deltas
+                    .iter()
+                    .map(|p| [p.x, p.y])
+                    .collect(),
+            },
+        ))
+    }
+
+    fn resume(
+        &mut self,
+        state: crate::tool_state::ToolState,
+        snapshot: &Snapshot,
+    ) -> Result<(), String> {
+        let crate::tool_state::ToolState::Move(m) = state else {
+            return Err("expected Move tool state".into());
+        };
+        if m.item_uuids.is_empty() {
+            return Err("move state has no item UUIDs".into());
+        }
+        let any_exists = m.item_uuids.iter().any(|u| {
+            let b = &snapshot.board;
+            b.footprints.iter().any(|x| x.uuid == *u)
+                || b.tracks.iter().any(|x| x.uuid == *u)
+                || b.vias.iter().any(|x| x.uuid == *u)
+                || b.zones.iter().any(|x| x.uuid == *u)
+                || b.graphics.iter().any(|x| x.uuid == *u)
+                || b.texts.iter().any(|x| x.uuid == *u)
+        });
+        if !any_exists {
+            return Err("none of the moved item UUIDs exist on the board".into());
+        }
+        if let Ok(mode) = parse_place_mode(&m.mode) {
+            self.mode = mode;
+        }
+        self.move_each = m.move_each;
+        let anchor = Point::new(m.anchor[0], m.anchor[1]);
+        let offset = Point::new(m.offset[0], m.offset[1]);
+        let current_anchor = anchor + offset;
+        let snap_arc = Arc::new(snapshot.clone());
+        let working_board = (*snap_arc.board).clone();
+        let active_uuids = if self.move_each && m.active_index < m.item_uuids.len() {
+            vec![m.item_uuids[m.active_index].clone()]
+        } else {
+            m.item_uuids.clone()
+        };
+        let (moved_footprints, non_footprint_uuids) =
+            build_initial_previews(&working_board, &active_uuids, offset);
+        let session = MoveSession {
+            anchor,
+            grab_point: anchor,
+            current_anchor,
+            dragged: offset != Point::ZERO,
+            click_place: true,
+            uuids: m.item_uuids,
+            active_index: m.active_index,
+            recorded_deltas: m
+                .recorded_deltas
+                .into_iter()
+                .map(|[x, y]| Point::new(x, y))
+                .collect(),
+            working_board,
+            placed_footprints: Vec::new(),
+            centroids: HashMap::new(),
+            moved_footprints,
+            non_footprint_uuids,
+            snapshot: snap_arc,
+        };
+        self.phase = MovePhase::Moving(Box::new(session));
+        self.sync_preview_cache();
+        Ok(())
+    }
 }
 
 fn upsert_moved_preview(list: &mut Vec<MovedFootprintPreview>, item: MovedFootprintPreview) {

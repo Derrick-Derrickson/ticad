@@ -771,6 +771,60 @@ impl Tool for DrawTool {
     fn operation_in_progress(&self) -> bool {
         !self.points.is_empty()
     }
+
+    fn persist(&self) -> Option<crate::tool_state::ToolState> {
+        if self.points.is_empty() {
+            return None;
+        }
+        Some(crate::tool_state::ToolState::Draw(
+            crate::tool_state::DrawToolState {
+                shape: self.shape.as_str().to_owned(),
+                target: self.target.as_str().to_owned(),
+                layer_override: self.layer_override.map(|l| l.name().to_owned()),
+                width_nm: self.width_nm,
+                zone_net: self.zone_net.clone(),
+                zone_layers: self
+                    .zone_layers
+                    .iter()
+                    .map(|l| l.name().to_owned())
+                    .collect(),
+                zone_settings: self.zone_settings.clone(),
+                points: self.points.iter().map(|p| [p.x, p.y]).collect(),
+            },
+        ))
+    }
+
+    fn resume(
+        &mut self,
+        state: crate::tool_state::ToolState,
+        _snapshot: &Snapshot,
+    ) -> Result<(), String> {
+        let crate::tool_state::ToolState::Draw(d) = state else {
+            return Err("expected Draw tool state".into());
+        };
+        if let Some(s) = DrawShape::parse(&d.shape) {
+            self.shape = s;
+        }
+        if let Some(t) = DrawTarget::parse(&d.target) {
+            self.target = t;
+        }
+        self.layer_override = d
+            .layer_override
+            .as_deref()
+            .and_then(LayerId::from_name);
+        self.width_nm = d.width_nm;
+        self.zone_net = d.zone_net;
+        self.zone_layers = d
+            .zone_layers
+            .iter()
+            .filter_map(|s| LayerId::from_name(s))
+            .collect();
+        self.zone_settings = d.zone_settings;
+        self.points = d.points.into_iter().map(|[x, y]| Point::new(x, y)).collect();
+        self.cursor = self.points.last().copied();
+        self.status_override = None;
+        Ok(())
+    }
 }
 
 fn format_nm_mm(nm: Nm) -> String {

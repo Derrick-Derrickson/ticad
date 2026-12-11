@@ -608,6 +608,83 @@ impl Tool for DragTool {
     fn set_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
         self.wake = Some(wake);
     }
+
+    fn persist(&self) -> Option<crate::tool_state::ToolState> {
+        let op = self.op.as_ref()?;
+        let target = match &op.target {
+            DragTarget::Segment { uuid } => {
+                crate::tool_state::DragTargetState::Segment { uuid: uuid.clone() }
+            }
+            DragTarget::Via { uuid } => {
+                crate::tool_state::DragTargetState::Via { uuid: uuid.clone() }
+            }
+            DragTarget::Corner { pos, layer, net } => {
+                crate::tool_state::DragTargetState::Corner {
+                    pos: [pos.x, pos.y],
+                    layer: layer.name().to_owned(),
+                    net_id: net.0,
+                }
+            }
+        };
+        Some(crate::tool_state::ToolState::Drag(
+            crate::tool_state::DragToolState {
+                target,
+                anchor: [op.start.x, op.start.y],
+                offset: [op.current.x - op.start.x, op.current.y - op.start.y],
+                free_angle: self.free_angle,
+                free_angle_modifier: self.free_angle_modifier.as_str().to_owned(),
+            },
+        ))
+    }
+
+    fn resume(
+        &mut self,
+        state: crate::tool_state::ToolState,
+        snapshot: &Snapshot,
+    ) -> Result<(), String> {
+        let crate::tool_state::ToolState::Drag(d) = state else {
+            return Err("expected Drag tool state".into());
+        };
+        let target = match d.target {
+            crate::tool_state::DragTargetState::Segment { uuid } => {
+                if !snapshot.board.tracks.iter().any(|t| t.uuid == uuid) {
+                    return Err(format!("drag segment '{uuid}' no longer exists"));
+                }
+                DragTarget::Segment { uuid }
+            }
+            crate::tool_state::DragTargetState::Via { uuid } => {
+                if !snapshot.board.vias.iter().any(|v| v.uuid == uuid) {
+                    return Err(format!("drag via '{uuid}' no longer exists"));
+                }
+                DragTarget::Via { uuid }
+            }
+            crate::tool_state::DragTargetState::Corner { pos, layer, net_id } => {
+                let layer = LayerId::from_name(&layer)
+                    .ok_or_else(|| format!("unknown drag corner layer '{layer}'"))?;
+                DragTarget::Corner {
+                    pos: Point::new(pos[0], pos[1]),
+                    layer,
+                    net: NetId(net_id),
+                }
+            }
+        };
+        self.free_angle = d.free_angle;
+        if let Some(m) = FreeAngleModifier::parse(&d.free_angle_modifier) {
+            self.free_angle_modifier = m;
+        }
+        let start = Point::new(d.anchor[0], d.anchor[1]);
+        let current = Point::new(start.x + d.offset[0], start.y + d.offset[1]);
+        self.op = Some(DragOp {
+            target,
+            start,
+            current,
+            free_angle_held: false,
+            preview_tracks: Vec::new(),
+            preview_vias: Vec::new(),
+            preview_error: None,
+        });
+        Ok(())
+    }
 }
 
 fn extract_preview_geometry(ops: &[Op]) -> (Vec<Track>, Vec<Via>) {

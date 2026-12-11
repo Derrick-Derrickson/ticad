@@ -29,6 +29,7 @@ pub mod optimise;
 pub mod pad_entry;
 pub mod posture;
 pub mod session;
+pub mod session_state;
 pub mod settings;
 pub mod shove;
 pub mod sizes;
@@ -42,6 +43,7 @@ pub use endpoints::{head_ratsnest, snap_end, HeadRatsnest, SnapTarget, TrackSpli
 pub use microvia::{chain_members, microvia_chain, remove_chain_ops, MicroviaChain, MicroviaStyle};
 pub use posture::infer_posture;
 pub use session::*;
+pub use session_state::*;
 pub use settings::*;
 pub use via::{via_for, Padstack};
 pub use via_in_pad::ViaInPadFill;

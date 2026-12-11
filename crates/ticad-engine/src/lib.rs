@@ -875,7 +875,7 @@ impl Engine {
             s.mark_saved();
         }
         self.scene = None;
-        self.route = None;
+        self.discard_route();
         self.sync_route_sizes();
         self.group_scope.clear();
         self.clear_pending_eco();
@@ -1003,6 +1003,39 @@ impl Engine {
             .map(journal_writer::JournalWriter::size_bytes_atomic)
     }
 
+    /// Non-blocking sender for in-progress tool state records (T2.581).
+    pub fn tool_state_sender(&self) -> Option<journal_writer::ToolStateSender> {
+        self.journal
+            .as_ref()
+            .and_then(journal_writer::JournalWriter::tool_state_sender)
+    }
+
+    pub fn persist_route_to_journal(&self) {
+        #[derive(serde::Serialize)]
+        enum RouteToolEnvelope {
+            Route(ticad_route::session_state::RouteSessionState),
+        }
+        if let (Some(jw), Some(route), Ok(b)) = (&self.journal, &self.route, self.board()) {
+            let state = route.persist(b);
+            jw.send_tool_state_deferred(move || {
+                let bytes = serde_json::to_vec(&RouteToolEnvelope::Route(state)).unwrap_or_default();
+                ("route".to_owned(), bytes)
+            });
+        }
+    }
+
+    fn clear_tool_state_in_journal(&self) {
+        if let Some(jw) = &self.journal {
+            jw.clear_tool_state();
+        }
+    }
+
+    pub(crate) fn discard_route(&mut self) {
+        if self.route.take().is_some() {
+            self.clear_tool_state_in_journal();
+        }
+    }
+
     /// Outcome of checking/replaying the recovery journal on the last `open` call.
     pub fn recovery_status(&self) -> Option<&RecoveryStatus> {
         self.recovery_status.as_ref()
@@ -1074,7 +1107,7 @@ impl Engine {
         self.pipeline = Some(p);
         self.session = Some(s);
         self.scene = None;
-        self.route = None;
+        self.discard_route();
         self.sync_route_sizes();
         self.drc_baseline = None;
         {
@@ -3413,7 +3446,7 @@ impl Engine {
     }
     pub fn restore(&mut self, name: &str) -> R<String> {
         self.s_mut()?.restore(name).map_err(|e| EngineError(e.0))?;
-        self.route = None;
+        self.discard_route();
         self.sync_route_sizes();
         Ok(format!("restored '{name}'"))
     }
@@ -4258,6 +4291,9 @@ impl Engine {
     }
 
     fn route_reply(&mut self, msg: String, is_error: bool) -> R<Reply> {
+        if !is_error {
+            self.persist_route_to_journal();
+        }
         if self.route_image.terse && !is_error {
             let Some(h) = self.route.as_ref().map(|r| r.head) else { return Ok(Reply { text: String::new(), png: None, warning: None, indicator: None, is_error }) };
             if !self.route_image.enabled {
@@ -4751,6 +4787,7 @@ impl Engine {
             self.route = Some(r);
             return Err(e);
         }
+        self.clear_tool_state_in_journal();
         let conn = self.connectivity()?;
         let rem = conn.ratsnest.iter().filter(|e| e.net == net).count();
         let total = conn.ratsnest.len();
@@ -4760,7 +4797,10 @@ impl Engine {
 
     pub fn route_abort(&mut self) -> R<String> {
         Ok(match self.route.take() {
-            Some(r) => format!("route aborted ({} pending steps discarded)", r.pending_len()),
+            Some(r) => {
+                self.clear_tool_state_in_journal();
+                format!("route aborted ({} pending steps discarded)", r.pending_len())
+            }
             None => "no active route".into(),
         })
     }

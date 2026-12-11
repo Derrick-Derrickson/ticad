@@ -2447,6 +2447,119 @@ impl Route {
             self.head = self.tracks.last().unwrap().endpoints().1;
         }
     }
+
+    /// Capture the current route session state as plain serialisable data referencing board
+    /// objects by UUID/name (T2.581, REQ_UI_180).
+    pub fn persist(&self, b: &Board) -> crate::session_state::RouteSessionState {
+        use crate::session_state::{
+            RouteSegmentState, RouteSessionState, RouteSettingsState, RouteStepState, RouteViaState,
+        };
+        RouteSessionState {
+            net_id: self.net.0,
+            net_name: b.net_name(self.net).to_owned(),
+            layer: self.layer.name().to_owned(),
+            start: [self.start.x, self.start.y],
+            start_pad: self.start_pad.clone(),
+            start_track_uuid: self.start_split.as_ref().map(|s| s.remove_uuid.clone()),
+            head: [self.head.x, self.head.y],
+            width: self.width,
+            clearance: self.clearance,
+            via_size: self.via_size,
+            via_drill: self.via_drill,
+            segments: self.tracks.iter().map(RouteSegmentState::from_track).collect(),
+            vias: self.vias.iter().map(RouteViaState::from_via).collect(),
+            steps: self
+                .steps
+                .iter()
+                .map(|&(is_via, pt, l)| RouteStepState {
+                    is_via,
+                    point: [pt.x, pt.y],
+                    layer: l.name().to_owned(),
+                })
+                .collect(),
+            settings: RouteSettingsState::from_settings(&self.settings, &self.opts),
+        }
+    }
+
+    /// Resume a route session from a persisted [`crate::session_state::RouteSessionState`] against
+    /// `snap` (T2.581, REQ_UI_180).
+    pub fn resume(
+        state: crate::session_state::RouteSessionState,
+        snap: Arc<Snapshot>,
+    ) -> Result<Route, RouteError> {
+        let layer = LayerId::from_name(&state.layer)
+            .ok_or_else(|| RouteError(format!("unknown layer '{}'", state.layer)))?;
+        let (settings, opts) = state.settings.to_settings(&snap.board);
+        let start_pt = Point::new(state.start[0], state.start[1]);
+
+        let mut route = {
+            let b = &snap.board;
+            let net_opt = if state.net_name.is_empty() {
+                None
+            } else if b.net(&state.net_name).is_some() {
+                Some(state.net_name.as_str())
+            } else {
+                None
+            };
+            if let Some(ref pad) = state.start_pad
+                && b.find_pad(pad).is_some()
+            {
+                Self::begin_on(
+                    snap.clone(),
+                    Start::Pad(pad),
+                    None,
+                    state.settings.width_nm,
+                    settings,
+                )?
+            } else if let Some(ref trk_uuid) = state.start_track_uuid
+                && let Some(idx) = b.tracks.iter().position(|t| t.uuid == *trk_uuid)
+            {
+                Self::begin_on(
+                    snap.clone(),
+                    Start::Track { index: idx, at: start_pt },
+                    None,
+                    state.settings.width_nm,
+                    settings,
+                )?
+            } else {
+                Self::begin_on(
+                    snap.clone(),
+                    Start::Point { at: start_pt, layer, net: net_opt },
+                    Some(layer),
+                    state.settings.width_nm,
+                    settings,
+                )?
+            }
+        };
+
+        route.layer = layer;
+        route.head = Point::new(state.head[0], state.head[1]);
+        route.width = state.width;
+        route.clearance = state.clearance;
+        route.via_size = state.via_size;
+        route.via_drill = state.via_drill;
+        route.opts = opts;
+        route.trail = vec![route.head];
+
+        let mut tracks = Vec::with_capacity(state.segments.len());
+        for seg in &state.segments {
+            tracks.push(seg.to_track(route.net).map_err(RouteError)?);
+        }
+        let mut vias = Vec::with_capacity(state.vias.len());
+        for via in &state.vias {
+            vias.push(via.to_via(route.net).map_err(RouteError)?);
+        }
+        let mut steps = Vec::with_capacity(state.steps.len());
+        for st in &state.steps {
+            let l = LayerId::from_name(&st.layer)
+                .ok_or_else(|| RouteError(format!("unknown step layer '{}'", st.layer)))?;
+            steps.push((st.is_via, Point::new(st.point[0], st.point[1]), l));
+        }
+        route.tracks = tracks;
+        route.vias = vias;
+        route.steps = steps;
+        Ok(route)
+    }
 }
 
 /// All closed board bodies on `Edge.Cuts` (outer contour with holes).
