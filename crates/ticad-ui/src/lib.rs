@@ -5,6 +5,7 @@
 pub mod a11y;
 pub mod app;
 pub mod canvas;
+pub mod cmdline;
 pub mod dialogs;
 pub mod documents;
 pub mod drc_prefill;

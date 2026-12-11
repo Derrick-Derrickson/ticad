@@ -962,3 +962,8 @@ toolbars-btn-reset = Reset to Defaults
 toolbars-btn-close = Close
 toolbars-submenu-item = [{ $name }]
 toolbars-command-entry = { $title } ({ $id })
+
+## Command line
+cmdline-prompt = >
+cmdline-hint = Type a tl command or coordinate (X,Y, +dx,+dy, len<angle)…
+cmdline-no-board = Open a board before entering coordinates.

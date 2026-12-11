@@ -83,7 +83,7 @@ pub struct ShellState {
     pub snapshot: Option<Arc<Snapshot>>,
     pub board_path: Option<PathBuf>,
     changes_rx: Option<Receiver<Arc<ChangeSet>>>,
-    pending_replies: Vec<(String, bool, Receiver<Reply>)>,
+    pending_replies: Vec<(String, bool, bool, Receiver<Reply>)>,
     pub log: Vec<String>,
     pub(crate) remote: Vec<Remote>,
     pub(crate) scene_cache: Option<(u64, Arc<ticad_model::Board>, Arc<GpuScene>)>,
@@ -129,6 +129,7 @@ pub struct ShellState {
     pub osd: crate::osd::OsdState,
     pub messages: crate::status::MessageBar,
     pub drc_prefill: crate::drc_prefill::DrcPrefillDialog,
+    pub cmdline: crate::cmdline::CommandLineState,
     synced_jobs: bool,
     status_events: Vec<crate::status::StatusBarEvent>,
     message_events: Vec<crate::status::MessageBarEvent>,
@@ -418,6 +419,7 @@ impl ShellState {
             status,
             progress: crate::progress::ProgressTracker::new(),
             drc_prefill: crate::drc_prefill::DrcPrefillDialog::new(),
+            cmdline: crate::cmdline::CommandLineState::new(),
             window_focused: true,
             osd: crate::osd::OsdState::default(),
             messages: crate::status::MessageBar::new(),
@@ -503,7 +505,7 @@ impl ShellState {
                         crate::live::ACTION_FILE_CHANGE_RELOAD => {
                             self.messages.dismiss(*id);
                             self.external_change_msg_id = None;
-                            self.send_command_inner("file.revert", Params::new(), true, false);
+                            self.send_command_inner("file.revert", Params::new(), true, false, false);
                         }
                         crate::live::ACTION_FILE_CHANGE_KEEP => {
                             self.messages.dismiss(*id);
@@ -514,7 +516,7 @@ impl ShellState {
                             self.messages.dismiss(*id);
                             self.disk_diverged = false;
                             let params = self.pending_save_params.take().unwrap_or_default();
-                            self.send_command_inner("board.save", params, false, false);
+                            self.send_command_inner("board.save", params, false, false, false);
                         }
                         crate::live::ACTION_SAVE_OVERWRITE_CANCEL => {
                             self.messages.dismiss(*id);
@@ -1150,13 +1152,18 @@ impl ShellState {
     /// Read-only view commands are answered synchronously on the UI thread so they never
     /// enter the commit queue and take effect in the same frame (ARCH_UI_005).
     pub fn send_command(&mut self, id: &str, params: Params) {
-        self.send_command_inner(id, params, true, false);
+        self.send_command_inner(id, params, true, false, false);
+    }
+
+    /// Send a registry command invoked from the main-window command line.
+    pub fn send_command_from_cmdline(&mut self, id: &str, params: Params) {
+        self.send_command_inner(id, params, true, false, true);
     }
 
     /// Send a registry command invoked by a hotkey; if the reply declares an indicator,
     /// show it on the canvas OSD (REQ_UI_078, UIG-062).
     pub fn send_command_from_hotkey(&mut self, id: &str, params: Params) {
-        self.send_command_inner(id, params, true, true);
+        self.send_command_inner(id, params, true, true, false);
     }
 
     fn send_command_inner(
@@ -1165,6 +1172,7 @@ impl ShellState {
         mut params: Params,
         check_overwrite: bool,
         from_hotkey: bool,
+        from_cmdline: bool,
     ) {
         if id == "check.drc" && params.bool("refill").is_none() {
             let stale_count = self
@@ -1232,6 +1240,13 @@ impl ShellState {
                 }
                 self.log.push(reply.text.clone());
             }
+            if from_cmdline {
+                if reply.is_error {
+                    self.cmdline.set_error(reply.text.clone());
+                } else {
+                    self.cmdline.clear_error();
+                }
+            }
             if from_hotkey
                 && !reply.is_error
                 && let Some(indicator) = &reply.indicator
@@ -1245,8 +1260,13 @@ impl ShellState {
             return;
         }
         self.progress.note_pending_command(id);
-        let rx = self.handle.invoke(id, params);
-        self.pending_replies.push((id.to_owned(), from_hotkey, rx));
+        let rx = if from_cmdline {
+            self.handle.invoke_tl(id, params)
+        } else {
+            self.handle.invoke(id, params)
+        };
+        self.pending_replies
+            .push((id.to_owned(), from_hotkey, from_cmdline, rx));
     }
 
     /// Poll for commit-thread snapshot updates, command replies, and remote updates.
@@ -1307,11 +1327,18 @@ impl ShellState {
         }
 
         let mut remaining = Vec::with_capacity(self.pending_replies.len());
-        for (cmd, from_hotkey, rx) in std::mem::take(&mut self.pending_replies) {
+        for (cmd, from_hotkey, from_cmdline, rx) in std::mem::take(&mut self.pending_replies) {
             match rx.try_recv() {
                 Ok(reply) => {
                     if !reply.text.is_empty() {
                         self.log.push(reply.text.clone());
+                    }
+                    if from_cmdline {
+                        if reply.is_error {
+                            self.cmdline.set_error(reply.text.clone());
+                        } else {
+                            self.cmdline.clear_error();
+                        }
                     }
                     if from_hotkey
                         && !reply.is_error
@@ -1328,8 +1355,13 @@ impl ShellState {
                     self.handle_command_reply(&cmd, &reply);
                     changed = true;
                 }
-                Err(std::sync::mpsc::TryRecvError::Empty) => remaining.push((cmd, from_hotkey, rx)),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    remaining.push((cmd, from_hotkey, from_cmdline, rx));
+                }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    if from_cmdline {
+                        self.cmdline.set_error("commit thread stopped");
+                    }
                     self.progress.finish_pending_command(
                         &cmd,
                         true,
@@ -2575,6 +2607,8 @@ impl Shell {
                 let inner = ui.scope(|ui| {
                     if let Some(slot) = &mut self.command_line_slot {
                         slot(ui, &mut self.state);
+                    } else {
+                        crate::cmdline::show(ui, &mut self.state);
                     }
                 });
                 crate::a11y::label_response(
@@ -3380,7 +3414,11 @@ impl Core {
             && !shell.preferences.is_open()
             && !shell.board_setup.is_open()
         {
-            self.focus.preprocess_input(&self.egui_ctx, &mut raw);
+            self.focus.preprocess_input(
+                &self.egui_ctx,
+                &mut raw,
+                crate::cmdline::wants_tab(&shell.state),
+            );
         }
         let canvas_tex = self.canvas.texture();
         let extra_textures: HashMap<crate::documents::DocumentId, (egui::TextureId, (u32, u32))> =
