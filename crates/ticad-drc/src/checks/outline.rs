@@ -4,7 +4,7 @@
 use ticad_geom::contour::{chain, DefectKind};
 use ticad_geom::par::{Cancelled, TaskCtx};
 use ticad_geom::ItemRef;
-use ticad_model::{Board, GraphicGeom, LayerId, Point};
+use ticad_model::{Board, GraphicGeom, LayerId, Point, Shape};
 
 use crate::check::{Check, Ctx, Region, Registry, Unit};
 use crate::{par_chunks, Violation};
@@ -170,11 +170,12 @@ pub(crate) fn invalid_outline(b: &Board, scope: Region) -> Vec<Violation> {
                 DefectKind::SelfIntersection => "self-intersecting board outline",
                 DefectKind::Overlap => "overlapping segments in board outline",
             };
+            let items = edge_items_at(b, pos);
             out.push(Violation::new(
                 b,
                 "invalid_outline",
                 rule,
-                Vec::new(),
+                items,
                 pos,
                 Some(LayerId::EDGE_CUTS),
                 None,
@@ -195,4 +196,51 @@ pub(crate) fn invalid_outline(b: &Board, scope: Region) -> Vec<Violation> {
     }
 
     out
+}
+
+fn pt_seg_dist(p: Point, a: Point, b: Point) -> f64 {
+    let dx = (b.x - a.x) as f64;
+    let dy = (b.y - a.y) as f64;
+    let len2 = dx * dx + dy * dy;
+    if len2 <= 0.0 {
+        return p.dist(a);
+    }
+    let t = (((p.x - a.x) as f64 * dx + (p.y - a.y) as f64 * dy) / len2).clamp(0.0, 1.0);
+    let px = a.x as f64 + t * dx;
+    let py = a.y as f64 + t * dy;
+    ((p.x as f64 - px).powi(2) + (p.y as f64 - py).powi(2)).sqrt()
+}
+
+fn edge_items_at(b: &Board, pos: Point) -> Vec<ItemRef> {
+    const TOL_NM: f64 = 10_000.0;
+    let mut items = Vec::new();
+    for (i, g) in b.graphics.iter().enumerate() {
+        if g.layer != LayerId::EDGE_CUTS {
+            continue;
+        }
+        let hit = match &g.geom {
+            GraphicGeom::Simple(Shape::Segment { a, b }) => pt_seg_dist(pos, *a, *b) <= TOL_NM,
+            GraphicGeom::Simple(Shape::Arc { start, end, .. }) => {
+                start.dist(pos) <= TOL_NM || end.dist(pos) <= TOL_NM
+            }
+            GraphicGeom::Simple(Shape::Circle { center, radius }) => {
+                (center.dist(pos) - *radius as f64).abs() <= TOL_NM
+            }
+            GraphicGeom::Simple(Shape::Rect { a, b }) => {
+                let min_x = a.x.min(b.x) as f64 - TOL_NM;
+                let max_x = a.x.max(b.x) as f64 + TOL_NM;
+                let min_y = a.y.min(b.y) as f64 - TOL_NM;
+                let max_y = a.y.max(b.y) as f64 + TOL_NM;
+                let px = pos.x as f64;
+                let py = pos.y as f64;
+                px >= min_x && px <= max_x && py >= min_y && py <= max_y
+            }
+            GraphicGeom::Poly(pts) => pts.iter().any(|p| p.dist(pos) <= TOL_NM),
+            GraphicGeom::Text { .. } => false,
+        };
+        if hit {
+            items.push(ItemRef::Graphic(i as u32));
+        }
+    }
+    items
 }

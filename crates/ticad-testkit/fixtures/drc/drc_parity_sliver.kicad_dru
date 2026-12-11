@@ -1,0 +1,2 @@
+(version 1)
+(rule "min_sliver" (severity error) (constraint copper_sliver (min 0.2mm)))
