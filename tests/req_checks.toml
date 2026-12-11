@@ -28,3 +28,6 @@ command = "cargo build --release -j 3 -p ticad-drc --example drc_json && python3
 
 [REQ_RUL_047]
 command = "cargo build --release -j 3 -p ticad-drc --example drc_json && python3 scripts/compare-drc.py"
+
+# Stage 2 end-to-end gate scenario (T2.579, infrastructure):
+#   cargo test --release -p ticad --test stage2_layout
