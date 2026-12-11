@@ -62,7 +62,17 @@ fn read_opt(p: &Path) -> Result<Option<String>, ProjectError> {
 }
 
 /// Write `text` to `path` through a temporary file in the same directory and a rename, so a
-/// crash leaves the old file or the new one, never a truncated one.
+/// power loss or crash leaves the old file or the new one, never a truncated or empty file.
+///
+/// Power-loss durability rests on strict fsync ordering:
+/// 1. Write all bytes to a sibling temporary file in the same directory.
+/// 2. `sync_all` the temporary file so its data blocks and inode metadata (size, extents) are on
+///    stable storage *before* the target directory entry can point to it. A power cut before this
+///    step leaves the original `path` untouched and an orphaned temp file.
+/// 3. `rename(&tmp, path)` atomically updates the directory entry. A power cut before the
+///    directory sync either keeps the old `path` or exposes the already-synced new file.
+/// 4. `ticad_platform::sync_dir(parent)` flushes the directory entry so the new file name is
+///    durable on disk before returning.
 fn write_atomic(path: &Path, text: &str) -> Result<(), ProjectError> {
     let io = |e| ProjectError::Io(path.to_owned(), e);
     let mut tmp = path.as_os_str().to_owned();
@@ -74,7 +84,12 @@ fn write_atomic(path: &Path, text: &str) -> Result<(), ProjectError> {
         let mut f = std::fs::File::create(&tmp)?;
         f.write_all(text.as_bytes())?;
         f.sync_all()?;
-        std::fs::rename(&tmp, path)
+        std::fs::rename(&tmp, path)?;
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        ticad_platform::sync_dir(parent)
     })();
     if res.is_err() {
         let _ = std::fs::remove_file(&tmp);

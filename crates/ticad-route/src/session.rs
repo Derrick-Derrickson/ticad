@@ -2448,6 +2448,11 @@ impl Route {
         }
     }
 
+    /// Fixed track segments currently committed in this in-progress route session.
+    pub fn fixed_tracks(&self) -> &[Track] {
+        &self.tracks
+    }
+
     /// Capture the current route session state as plain serialisable data referencing board
     /// objects by UUID/name (T2.581, REQ_UI_180).
     pub fn persist(&self, b: &Board) -> crate::session_state::RouteSessionState {
@@ -2499,11 +2504,17 @@ impl Route {
             } else if b.net(&state.net_name).is_some() {
                 Some(state.net_name.as_str())
             } else {
-                None
+                return Err(RouteError(format!(
+                    "route net '{}' no longer exists",
+                    state.net_name
+                )));
             };
-            if let Some(ref pad) = state.start_pad
-                && b.find_pad(pad).is_some()
-            {
+            if let Some(ref pad) = state.start_pad {
+                if b.find_pad(pad).is_none() {
+                    return Err(RouteError(format!(
+                        "route start pad '{pad}' no longer exists"
+                    )));
+                }
                 Self::begin_on(
                     snap.clone(),
                     Start::Pad(pad),
@@ -2511,9 +2522,16 @@ impl Route {
                     state.settings.width_nm,
                     settings,
                 )?
-            } else if let Some(ref trk_uuid) = state.start_track_uuid
-                && let Some(idx) = b.tracks.iter().position(|t| t.uuid == *trk_uuid)
-            {
+            } else if let Some(ref trk_uuid) = state.start_track_uuid {
+                let idx = b
+                    .tracks
+                    .iter()
+                    .position(|t| t.uuid == *trk_uuid)
+                    .ok_or_else(|| {
+                        RouteError(format!(
+                            "route start track '{trk_uuid}' no longer exists"
+                        ))
+                    })?;
                 Self::begin_on(
                     snap.clone(),
                     Start::Track { index: idx, at: start_pt },

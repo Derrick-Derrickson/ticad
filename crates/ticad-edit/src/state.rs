@@ -166,6 +166,30 @@ impl EditorState {
         popped
     }
 
+    /// Capture the active tool's in-progress state, if any.
+    pub fn persist_tool_state(&self) -> Option<crate::tool_state::ToolState> {
+        self.tools.persist()
+    }
+
+    /// Activate `tool` and restore its in-progress `state` against `snapshot` via `Tool::resume`.
+    /// If `Tool::resume` fails, `tool` is popped and the error is returned without altering the
+    /// default tool.
+    pub fn resume_tool(
+        &mut self,
+        tool: Box<dyn Tool>,
+        state: crate::tool_state::ToolState,
+        snapshot: &Snapshot,
+    ) -> Result<(), String> {
+        self.point_history.clear();
+        let _ = self.tools.replace_top(tool, snapshot);
+        if let Err(err) = self.tools.resume(state.clone(), snapshot) {
+            let _ = self.tools.pop(snapshot);
+            return Err(err);
+        }
+        self.last_persisted_tool_state = Some(state);
+        Ok(())
+    }
+
     /// Attach a non-blocking journal writer sender for persisting in-progress tool state (T2.581).
     pub fn attach_tool_state_sender(
         &mut self,

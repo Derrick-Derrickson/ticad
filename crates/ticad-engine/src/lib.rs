@@ -559,6 +559,9 @@ impl Engine {
         let has_records = ticad_project::Journal::has_recoverable_records(path);
 
         if recover && has_records {
+            if std::env::var_os("TICAD_LOG_REPLAY").is_some() {
+                eprintln!("TICAD_REPLAY_START");
+            }
             let j_board_path = path.to_path_buf();
             let j_bytes = board_bytes.clone();
             let j_fs = self.journal_fs.clone();
@@ -699,6 +702,7 @@ impl Engine {
         if let Some(n) = journal_note {
             notes.push(n);
         }
+        self.resume_route_from_recovery(&mut notes);
         {
             let b = &self.s()?.board;
             let mut count: std::collections::BTreeMap<&str, usize> = Default::default();
@@ -1033,6 +1037,69 @@ impl Engine {
     pub(crate) fn discard_route(&mut self) {
         if self.route.take().is_some() {
             self.clear_tool_state_in_journal();
+        }
+    }
+
+    /// Whether a route session is currently active on this engine (including one resumed from a
+    /// recovery journal).
+    pub fn has_active_route(&self) -> bool {
+        self.route.is_some()
+    }
+
+    /// Number of fixed segments in the active route session, if any.
+    pub fn active_route_segment_count(&self) -> Option<usize> {
+        self.route.as_ref().map(|r| r.fixed_tracks().len())
+    }
+
+    /// Fixed segment endpoints and widths `(start, end, width_nm)` in the active route session.
+    pub fn active_route_segments(
+        &self,
+    ) -> Vec<(ticad_model::Point, ticad_model::Point, ticad_model::Nm)> {
+        self.route
+            .as_ref()
+            .map(|r| {
+                r.fixed_tracks()
+                    .iter()
+                    .map(|t| match t.geom {
+                        ticad_model::TrackGeom::Segment { a, b } => (a, b, t.width),
+                        ticad_model::TrackGeom::Arc { start, end, .. } => (start, end, t.width),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn resume_route_from_recovery(&mut self, notes: &mut Vec<String>) {
+        #[derive(serde::Deserialize)]
+        enum RouteToolEnvelope {
+            Route(ticad_route::session_state::RouteSessionState),
+        }
+        let Some(RecoveryStatus::Recovered {
+            last_tool_state: Some((tool, steps)),
+            ..
+        }) = &self.recovery_status
+        else {
+            return;
+        };
+        if tool != "route" {
+            return;
+        }
+        let Ok(RouteToolEnvelope::Route(route_state)) = serde_json::from_slice(steps) else {
+            notes.push("Dropped unreadable route state from recovery journal; board restored".to_owned());
+            return;
+        };
+        let Ok(snap) = self.snapshot() else {
+            return;
+        };
+        match ticad_route::Route::resume(route_state, snap) {
+            Ok(route) => {
+                self.route = Some(route);
+                notes.push("Resumed in-progress route session".to_owned());
+            }
+            Err(e) => {
+                self.route = None;
+                notes.push(format!("Dropped stale route state ({e}); board restored"));
+            }
         }
     }
 

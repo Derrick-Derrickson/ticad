@@ -21,3 +21,4 @@ rayon = "1"
 
 [dev-dependencies]
 ticad-project = { path = "../../crates/ticad-project" }
+ticad-testkit = { path = "../../crates/ticad-testkit" }

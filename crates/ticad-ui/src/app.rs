@@ -475,6 +475,7 @@ impl ShellState {
         state.refresh_unsaved();
         if let Some(status) = recovery_status {
             crate::recovery::post_recovery_message(&mut state, &status);
+            crate::recovery_resume::resume_after_recovery(&mut state, &status);
         }
         state.sync_cursor_click_handler();
         state.sync_cursor_move_handler();
@@ -1503,6 +1504,7 @@ impl ShellState {
                     }
                     if let Some(status) = self.handle.recovery_status() {
                         crate::recovery::post_recovery_message(self, &status);
+                        crate::recovery_resume::resume_after_recovery(self, &status);
                     }
                     if self.watch_on_open
                         && !self
@@ -4542,6 +4544,39 @@ pub fn run_live(board: Option<PathBuf>, live: Live) -> Result<(), Box<dyn std::e
     let mut app = App::with_live_and_wake(board, live, wake);
     el.run_app(&mut app)?;
     Ok(())
+}
+
+/// Run the GUI headlessly on the software (lavapipe) adapter, optionally serving `tl` over TCP.
+///
+/// Prints `TICAD_GUI_STATE active_tool=<id|none>` to stdout on startup and whenever the active
+/// tool changes, so child-process crash-recovery tests can verify GUI tool resumption without a
+/// display server.
+pub fn run_headless_live(
+    board: Option<PathBuf>,
+    live: Live,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use std::io::Write as _;
+    let mut shell =
+        HeadlessShell::new_with_live_and_adapter(board, [1280, 800], live, Some("software"))?;
+    let start = Instant::now();
+    let report = |tool: Option<&str>| {
+        let name = tool.unwrap_or("none");
+        println!("TICAD_GUI_STATE active_tool={name}");
+        let _ = std::io::stdout().flush();
+    };
+    let mut last_tool = shell.shell.state.editor.active_tool_id().map(str::to_owned);
+    report(last_tool.as_deref());
+    loop {
+        if !shell.step_if_woken(start.elapsed()) {
+            let _ = shell.step_idle(start.elapsed());
+        }
+        let cur = shell.shell.state.editor.active_tool_id().map(str::to_owned);
+        if cur != last_tool {
+            report(cur.as_deref());
+            last_tool = cur;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// Headless shell driver for lavapipe UI tests and `snapshot`.

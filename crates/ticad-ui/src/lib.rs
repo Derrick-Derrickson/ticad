@@ -27,6 +27,7 @@ pub mod panels;
 pub mod present;
 pub mod progress;
 pub mod recovery;
+pub mod recovery_resume;
 pub mod scale;
 pub mod session_restore;
 pub mod status;
@@ -43,4 +44,4 @@ pub mod workspace_store;
 #[cfg(feature = "testkit")]
 pub mod testkit;
 
-pub use app::{run, run_live, snapshot, App};
+pub use app::{run, run_headless_live, run_live, snapshot, App};
