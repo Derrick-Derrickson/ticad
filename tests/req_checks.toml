@@ -20,9 +20,9 @@ command = "scripts/scale_check.sh"
 # The stage 2 task that implements each requirement adds a tagged acceptance test or a check that
 # covers the whole statement.
 
-# DRC parity with kicad-cli, item level (T1.154): 0 missed and 0 false positives on every corpus
-# golden. REQ_RUL_086 is the silk_over_copper column, REQ_RUL_047 the edge clearance columns
-# (copper_edge_clearance, silk_edge_clearance).
+# DRC parity with kicad-cli, item level (T1.154, extended to Part B checks in T2.576): 0 missed
+# and 0 false positives (outside documented deliberate differences) on corpus goldens and fixture boards.
+# REQ_RUL_086 is silk_over_copper, REQ_RUL_047 is copper_edge_clearance / silk_edge_clearance.
 [REQ_RUL_086]
 command = "cargo build --release -j 3 -p ticad-drc --example drc_json && python3 scripts/compare-drc.py"
 
