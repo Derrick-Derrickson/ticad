@@ -127,24 +127,58 @@ impl Registry {
 
     /// Runs all enabled checks through `ctx.task`, returning `Err(Cancelled)` if cancelled.
     pub fn run_in(&self, ctx: &Ctx<'_>, scope: Region) -> Result<Vec<Violation>, Cancelled> {
-        let cfg = crate::config::DrcConfig::from_board(ctx.board);
-        let enabled: Vec<&dyn Check> = self
-            .checks
-            .iter()
-            .map(|c| c.as_ref())
-            .filter(|c| c.enabled(ctx) && cfg.is_enabled(c.id(), ctx.options.mode))
-            .collect();
+        let enabled = self.enabled_checks(ctx);
         let parts: Vec<Vec<Violation>> = if ctx.task.scheduled() {
+            // Tile/Net checks fan out internally across workers; run them one at a time so each
+            // gets the pool, then fan out coarse Unit::Board checks in parallel.
             let mut out = Vec::with_capacity(enabled.len());
+            let mut board_checks = Vec::new();
             for check in enabled {
-                out.push(check.run_in(ctx, scope)?);
+                match check.unit() {
+                    Unit::Tile | Unit::Net => out.push(check.run_in(ctx, scope)?),
+                    Unit::Board => board_checks.push(check),
+                }
+            }
+            if !board_checks.is_empty() {
+                let board_parts =
+                    par_items(&board_checks, ctx.task, |_, check, _| check.run_in(ctx, scope))?;
+                for part in board_parts {
+                    out.push(part?);
+                }
             }
             out
         } else {
             let results = par_items(&enabled, ctx.task, |_, check, _| check.run_in(ctx, scope))?;
             results.into_iter().collect::<Result<Vec<_>, Cancelled>>()?
         };
+        Self::finish_run(ctx, scope, parts)
+    }
 
+    /// Runs all enabled checks sequentially in registration order (the pre-tuning scheduled order).
+    #[doc(hidden)]
+    pub fn run_sequential(&self, ctx: &Ctx<'_>, scope: Region) -> Result<Vec<Violation>, Cancelled> {
+        let enabled = self.enabled_checks(ctx);
+        let mut parts = Vec::with_capacity(enabled.len());
+        for check in enabled {
+            parts.push(check.run_in(ctx, scope)?);
+        }
+        Self::finish_run(ctx, scope, parts)
+    }
+
+    fn enabled_checks(&self, ctx: &Ctx<'_>) -> Vec<&dyn Check> {
+        let cfg = crate::config::DrcConfig::from_board(ctx.board);
+        self.checks
+            .iter()
+            .map(|c| c.as_ref())
+            .filter(|c| c.enabled(ctx) && cfg.is_enabled(c.id(), ctx.options.mode))
+            .collect()
+    }
+
+    fn finish_run(
+        ctx: &Ctx<'_>,
+        scope: Region,
+        parts: Vec<Vec<Violation>>,
+    ) -> Result<Vec<Violation>, Cancelled> {
         let mut out = one_task(ctx.task, move || {
             let mut out: Vec<Violation> = parts.into_iter().flatten().collect();
             crate::config::filter_and_stamp(ctx.board, ctx.options.mode, &mut out);
