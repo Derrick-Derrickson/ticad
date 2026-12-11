@@ -437,6 +437,31 @@ impl Registry {
         Ok(())
     }
 
+    /// Update the `CommandSpec` of an already-registered command, refreshing its palette entry and
+    /// catalog snapshot.
+    pub(crate) fn update_spec(&mut self, id: &str, f: impl FnOnce(&mut CommandSpec)) {
+        if let Some(entry) = self.entries.get_mut(id) {
+            f(&mut entry.spec);
+            entry.palette = crate::palette::PaletteEntry::new(&entry.spec);
+            self.catalog.insert(&entry.spec);
+            self.generation = next_registry_gen();
+        }
+    }
+
+    /// Set or replace the enabled-check predicate of an already-registered command.
+    pub(crate) fn set_enabled(&mut self, id: &str, enabled: Enabled) {
+        if let Some(entry) = self.entries.get_mut(id) {
+            entry.enabled = Some(enabled);
+            self.generation = next_registry_gen();
+        }
+    }
+
+    /// Whether an already-registered command has an explicit enabled-check predicate.
+    #[allow(dead_code)]
+    pub(crate) fn has_enabled(&self, id: &str) -> bool {
+        self.entries.get(id).is_some_and(|e| e.enabled.is_some())
+    }
+
     fn resolve(&self, id: &str) -> Option<&Entry> {
         self.entries.get(id).or_else(|| self.aliases.get(id).and_then(|c| self.entries.get(c)))
     }
