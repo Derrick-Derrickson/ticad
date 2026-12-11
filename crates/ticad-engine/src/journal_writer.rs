@@ -531,6 +531,30 @@ impl<'a> WriterState<'a> {
         }
     }
 
+    fn record_tool_state(
+        &mut self,
+        board_hash: [u8; 32],
+        start_rev: u64,
+        tool: String,
+        steps: Vec<u8>,
+        now: u64,
+    ) {
+        if tool.is_empty() && steps.is_empty() {
+            self.last_tool_state = None;
+            if self.journal.is_none() {
+                return;
+            }
+        } else {
+            self.last_tool_state = Some((tool.clone(), steps.clone()));
+        }
+        let rec = RecordPayload::ToolState {
+            timestamp_ms: now,
+            tool,
+            steps,
+        };
+        self.append_record(board_hash, start_rev, &rec, now);
+    }
+
     fn flush_if_due(&mut self, now: u64, batch_window_ms: u64) {
         if let Some(t0) = self.pending_since
             && now.saturating_sub(t0) >= batch_window_ms
@@ -602,33 +626,11 @@ fn run_writer_loop(
         match msg {
             CtrlMsg::Wake => {}
             CtrlMsg::ToolState { tool, steps } => {
-                if tool.is_empty() && steps.is_empty() {
-                    state.last_tool_state = None;
-                } else {
-                    state.last_tool_state = Some((tool.clone(), steps.clone()));
-                }
-                let now = clock();
-                let rec = RecordPayload::ToolState {
-                    timestamp_ms: now,
-                    tool,
-                    steps,
-                };
-                state.append_record(*current_hash, *current_rev, &rec, now);
+                state.record_tool_state(*current_hash, *current_rev, tool, steps, clock());
             }
             CtrlMsg::ToolStateDeferred(encode) => {
                 let (tool, steps) = encode();
-                if tool.is_empty() && steps.is_empty() {
-                    state.last_tool_state = None;
-                } else {
-                    state.last_tool_state = Some((tool.clone(), steps.clone()));
-                }
-                let now = clock();
-                let rec = RecordPayload::ToolState {
-                    timestamp_ms: now,
-                    tool,
-                    steps,
-                };
-                state.append_record(*current_hash, *current_rev, &rec, now);
+                state.record_tool_state(*current_hash, *current_rev, tool, steps, clock());
             }
             CtrlMsg::Tick(ack) => {
                 drain_changes(state, *current_hash, *current_rev, disconnected);
@@ -681,17 +683,6 @@ fn run_writer_loop(
                         .map_err(|e| e.to_string())
                 };
                 state.size_shared.store(0, Ordering::Relaxed);
-                if res.is_ok()
-                    && let Some((tool, steps)) = state.last_tool_state.clone()
-                {
-                    let now = clock();
-                    let rec = RecordPayload::ToolState {
-                        timestamp_ms: now,
-                        tool,
-                        steps,
-                    };
-                    state.append_record(*current_hash, *current_rev, &rec, now);
-                }
                 let _ = ack.send(res);
                 return true;
             }

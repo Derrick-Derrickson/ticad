@@ -547,3 +547,36 @@ fn tool_state_cleared_on_restore_and_persists_route_options() {
         t.is_empty() && b.is_empty()
     });
 }
+
+#[test]
+fn clean_close_and_reopen_mid_route_leave_no_journal() {
+    // 1. close_clean while a route is active must remove the journal and not recreate it.
+    {
+        let (_dir, board_path, mut engine, saved_bytes) = open_saved_board_in_temp("clean_close_route");
+        engine.route_begin("R1.2", Some("F.Cu"), None, None).expect("route_begin");
+        engine.route_to(16.0, 20.0).expect("route_to");
+        wait_for_tool_state(&board_path, &saved_bytes, Duration::from_secs(1), |t, _| t == "route");
+        assert!(Journal::path_for_board(&board_path).exists());
+
+        engine.close_clean().expect("close_clean");
+        assert!(
+            !Journal::path_for_board(&board_path).exists(),
+            "journal must not exist after close_clean with active route"
+        );
+    }
+
+    // 2. Reopening the same path while a route is active must not leave a journal behind.
+    {
+        let (_dir, board_path, mut engine, saved_bytes) = open_saved_board_in_temp("reopen_route");
+        engine.route_begin("R1.2", Some("F.Cu"), None, None).expect("route_begin");
+        engine.route_to(16.0, 20.0).expect("route_to");
+        wait_for_tool_state(&board_path, &saved_bytes, Duration::from_secs(1), |t, _| t == "route");
+        assert!(Journal::path_for_board(&board_path).exists());
+
+        engine.open(&board_path).expect("reopen same path");
+        assert!(
+            !Journal::path_for_board(&board_path).exists(),
+            "journal must not exist after reopening the same path with active route"
+        );
+    }
+}
