@@ -204,6 +204,7 @@ pub(crate) fn build_registry_with_macro(
     crate::appearance_cmds::register(&mut reg).expect("appearance command family");
     crate::appearance_opacity::register(&mut reg).expect("appearance opacity command");
     crate::emphasis::register(&mut reg).expect("emphasis command family");
+    crate::filter_display::register(&mut reg).expect("filter display command family");
     crate::ratsnest_view::register(&mut reg).expect("ratsnest view command family");
     crate::net_colours::register(&mut reg).expect("net colours command family");
     crate::vis_presets::register(&mut reg).expect("visibility presets command family");
