@@ -1,5 +1,7 @@
 //! ticad command-line entry point.
 
+mod drc_cmd;
+
 use std::path::PathBuf;
 use ticad_engine::command::Params;
 use ticad_engine::{Engine, Outline};
@@ -10,7 +12,7 @@ ticad — AI-native PCB layout
 USAGE:
   ticad mcp [BOARD] [--http ADDR]   serve MCP over stdio, or streamable HTTP at ADDR/mcp
   ticad info BOARD                  board summary
-  ticad drc BOARD                   run native DRC
+  ticad drc BOARD [OPTIONS]         run native DRC (--severity, --refill, --parity, --format, --output, --threads; exit 0=clean, 1=violations, 2=error)
   ticad view BOARD OUT.png [TOKENS] [X Y W H]
                                     render a view
   ticad exec BOARD SCRIPT [OUT]     run a ticad-language script (- = stdin), optionally save OUT;
@@ -164,7 +166,7 @@ fn main() {
         }
         // Test hook, not in USAGE: the worker-thread count of the pool (`--threads N`).
         Some("debug") if args.get(1).map(String::as_str) == Some("threads") => sayln!("{}", ticad_engine::run_in_pool(rayon::current_num_threads)),
-        Some("drc") if args.len() >= 2 => say!("{}", open_with(&args[1], recover, false).drc(None, 1000).unwrap()),
+        Some("drc") => std::process::exit(drc_cmd::run(&args[1..], recover)),
         Some("view") if args.len() >= 3 => {
             let mut e = open(&args[1], recover);
             let tokens = args.get(3).and_then(|t| t.parse().ok());

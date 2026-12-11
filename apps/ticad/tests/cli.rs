@@ -207,7 +207,7 @@ fn persistent(seen: &std::collections::HashMap<u32, usize>, min_polls: usize) ->
     seen.values().filter(|&&n| n >= min_polls).count()
 }
 
-fn run_bounded(mut cmd: Command, threads: usize, check_cpu: bool, label: &str) {
+fn run_bounded(mut cmd: Command, threads: usize, check_cpu: bool, allow_drc_violations: bool, label: &str) {
     let start = Instant::now();
     let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("run ticad");
     let pid = child.id();
@@ -250,7 +250,12 @@ fn run_bounded(mut cmd: Command, threads: usize, check_cpu: bool, label: &str) {
     let status = child.wait().expect("wait for ticad");
     let _stdout = out_reader.join().expect("stdout reader");
     let stderr = err_reader.join().expect("stderr reader");
-    assert!(status.success(), "{label} failed: {}", String::from_utf8_lossy(&stderr));
+    let ok = if allow_drc_violations {
+        matches!(status.code(), Some(0 | 1))
+    } else {
+        status.success()
+    };
+    assert!(ok, "{label} failed ({status}): {}", String::from_utf8_lossy(&stderr));
 
     if check_cpu {
         assert!(wall > 0.0 && cpu / wall <= 1.15, "{label}: cpu {cpu:.2} s over wall {wall:.2} s");
@@ -275,11 +280,11 @@ fn req_ui_294_cli_thread_limit_bounds_cpu() {
 
     let mut cmd = ticad();
     cmd.env("TICAD_DRC", "cpu").args(["--threads", "1", "drc", b]);
-    run_bounded(cmd, 1, true, "--threads 1 drc");
+    run_bounded(cmd, 1, true, true, "--threads 1 drc");
 
     let mut cmd = ticad();
     cmd.env("TICAD_THREADS", "1").env("TICAD_DRC", "cpu").args(["drc", b]);
-    run_bounded(cmd, 1, true, "TICAD_THREADS=1 drc");
+    run_bounded(cmd, 1, true, true, "TICAD_THREADS=1 drc");
 
     // `diff` reaches `ticad_conn::ratsnest` (whose MST uses `par_iter`); with `TICAD_THREADS=1`
     // and no `--threads`, it must still run on the job pool without spawning a global rayon pool.
@@ -287,7 +292,7 @@ fn req_ui_294_cli_thread_limit_bounds_cpu() {
     std::fs::write(&script, "checkpoint.save one\ndiff one\n").unwrap();
     let mut cmd = ticad();
     cmd.env("TICAD_THREADS", "1").args(["exec", b, script.to_str().unwrap()]);
-    run_bounded(cmd, 1, false, "TICAD_THREADS=1 exec diff");
+    run_bounded(cmd, 1, false, false, "TICAD_THREADS=1 exec diff");
 }
 
 #[test]
