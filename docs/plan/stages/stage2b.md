@@ -2849,7 +2849,7 @@ MCP) gives three identical boards with 0 DRC errors.
   in review that its test asserts the requirement's statement and not only that code runs. Record
   the performance numbers measured on the GPU machine for REQ_RUL_150 and REQ_RUL_151 and the
   requirements met in a reduced form (see Gate).
-- Tests: stage_gate_part_b_reports_321_pass; no_part_b_requirement_test_is_ignored_or_empty.
+- Tests: stage_gate_part_b_reports_312_pass; no_part_b_requirement_test_is_ignored_or_empty.
 - Review focus: a test that cannot fail does not count; each reduced-form requirement names the
   later-stage task that completes it.
 

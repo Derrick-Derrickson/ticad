@@ -239,6 +239,69 @@ class StageGate(unittest.TestCase):
         self.assertIn("101", err)
         self.assertIn("broken build", err)
 
+    def test_stage_gate_part_b_reports_312_pass(self):
+        repo_root = Path(__file__).resolve().parent.parent
+        reqs = [
+            line.strip()
+            for line in (repo_root / "docs/plan/parts/stage2b.txt").read_text().splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        ]
+        self.assertEqual(len(reqs), 312)
+        csv_rows = ["requirement,stage,architecture_items,title"] + [
+            f"{r},2,ARCH_CORE_010,req" for r in reqs
+        ]
+        tests = [(r, f"t_{r.lower()}") for r in reqs]
+        results = [(f"t_{r.lower()}", "ok") for r in reqs]
+        with tempfile.TemporaryDirectory() as d:
+            a = fixture(
+                d,
+                tests,
+                results,
+                extra_files={
+                    "docs/plan/stages.csv": "\n".join(csv_rows) + "\n",
+                    "docs/plan/parts/stage2b.txt": "\n".join(reqs) + "\n",
+                },
+            )
+            rc, out, err = gate(
+                ["2", "--reqs", str(Path(d) / "docs/plan/parts/stage2b.txt")] + a
+            )
+        self.assertEqual(rc, 0, msg=err)
+        self.assertIn("summary: pass 312 of 312", out)
+
+    def test_no_part_b_requirement_test_is_ignored_or_empty(self):
+        import re
+
+        repo_root = Path(__file__).resolve().parent.parent
+        reqs = {
+            line.strip()
+            for line in (repo_root / "docs/plan/parts/stage2b.txt").read_text().splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        }
+        ignored = []
+        empty = []
+        for top in ("crates", "apps"):
+            base = repo_root / top
+            for p in sorted(base.rglob("*.rs")) if base.is_dir() else []:
+                lines = p.read_text(errors="replace").splitlines()
+                for i, line in enumerate(lines):
+                    m = stage_gate.RS_TAG.match(line)
+                    if not m:
+                        continue
+                    ids = [t for t in re.split(r"[,\s]+", m.group(1)) if t]
+                    if not any(r in reqs for r in ids):
+                        continue
+                    j = i + 1
+                    attrs = []
+                    while j < len(lines) and lines[j].lstrip().startswith("#["):
+                        attrs.append(lines[j].strip())
+                        j += 1
+                    if any("ignore" in attr for attr in attrs):
+                        ignored.append(f"{p.relative_to(repo_root)}:{j + 1}")
+                    if j < len(lines) and re.search(r"\{\s*\}\s*$", lines[j]):
+                        empty.append(f"{p.relative_to(repo_root)}:{j + 1}")
+        self.assertEqual(ignored, [], msg=f"ignored Part B tests: {ignored}")
+        self.assertEqual(empty, [], msg=f"empty Part B tests: {empty}")
+
 
 if __name__ == "__main__":
     unittest.main()

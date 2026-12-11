@@ -1,0 +1,57 @@
+T2.580 Part B Gate & Requirement-Test Audit (2026-12-11)
+========================================================
+
+Machine: Intel Core i7-8086K (6 physical cores / 12 logical CPUs), 3x NVIDIA GeForce RTX 4070 / 4070 Ti.
+Branch: plan/T2.580 (merged with verified at 69ed992e).
+
+1. Performance Measurements (REQ_RUL_150, REQ_RUL_151)
+------------------------------------------------------
+
+REQ_RUL_151 (batch DRC of 100,000 objects within 10 s):
+  Command:
+    CI=1 cargo test --release -j 4 -p ticad-drc --test perf_batch req_rul_151_batch_drc_of_100000_objects_within_10_seconds -- --nocapture
+  Result: 0.583 s (4 threads, 100,000 objects: 10,000 footprints, 20,000 pads, 3,333 vias, 66,667 tracks) — within 10.0 s bound.
+  Note: Without CI=1, perf_batch.rs::machine_quiet() uses QuietSpec::default() (which gates GPU load) and reported "not measured: machine busy" on this shared GPU machine; compare bench/scale-report.txt (0.626 s at 4 threads, 0.465 s at 6 threads on 200,000 tracks under --quiet-gpu 101).
+
+REQ_RUL_150 (online DRC within 200 ms on 50,000 tracks):
+  Result: NOT MEASURED — task T2.558 (Incremental online DRC) is not yet merged on verified.
+
+2. Part B Requirement-Test Audit (docs/plan/parts/stage2b.txt: 312 requirements)
+--------------------------------------------------------------------------------
+
+- Count reconciliation: docs/plan/parts/stage2b.txt lists 312 requirements (T2.580's Tests line had a 321 typo, corrected to 312).
+- Tagged coverage: 297 of 312 requirements have // req: tags (345 tagged Rust test functions in Part B).
+  - 0 tagged Part B tests have #[ignore].
+  - 0 tagged Part B tests have empty bodies.
+  - All 345 tagged Part B tests were audited and verified to contain assertions, panics, or assertion-bearing helper calls.
+- Missing (15 of 312):
+  REQ_BRD_059, REQ_OUT_012, REQ_OUT_013, REQ_OUT_014, REQ_OUT_019, REQ_OUT_023, REQ_OUT_024,
+  REQ_OUT_041, REQ_RTE_080, REQ_RTE_081, REQ_RUL_150, REQ_RUL_161, REQ_RUL_162, REQ_RUL_163,
+  REQ_RUL_166
+  Reason: their 8 implementing tasks (T2.541, T2.556, T2.557, T2.558, T2.564, T2.566, T2.567, T2.572) are not yet merged on verified.
+- Non-Rust checks registered in tests/req_checks.toml:
+  - REQ_RUL_047, REQ_RUL_086, REQ_RUL_167: scripts/compare-drc.py (0 missed, 0 false positives across 24 boards).
+  - REQ_OUT_066: scripts/parity-checks.sh pos (byte-identical with kicad-cli on pic_programmer, ecc83-pp, interf_u).
+  - REQ_RTE_004: scripts/parity-checks.sh replay (26/26 connections routed, 0 DRC errors, 0 rejected edits).
+  - REQ_UI_253, REQ_UI_281: scripts/gpu_bench.sh.
+
+3. Requirements Met in a Reduced Form (Completed by Later-Stage Tasks)
+----------------------------------------------------------------------
+
+Groundwork kept in Part B; requirement moved to later stage for full completion:
+- REQ_LIB_166  -> T4.190 (stage 4: cross-select over the inter-process API; groundwork: selection model and select.* commands)
+- REQ_LIB_167  -> T4.190 (stage 4: cross-select over the inter-process API; groundwork: selection model and select.* commands)
+- REQ_OUT_026  -> T4.213 (stage 4: PDF/DXF/SVG drill map from primitive list; groundwork: Gerber drill map in T2.568)
+- REQ_OUT_075  -> T4.214 (stage 4: PDF BOM from plot back-end; groundwork: CSV/XLSX/HTML BOM rows in T2.570)
+- REQ_OUT_081  -> T4.215 (stage 4: full output component filtering; groundwork: components_for_output in T2.532, T2.560)
+- REQ_RTE_115  -> T3.192 (stage 3: via-pair / differential via structures; groundwork: via structures for single vias in T2.543)
+- REQ_RTE_016  -> T3.065 (stage 3: full net-class/rule routing integration; groundwork: width/clearance/via size lookup in T2.474)
+- REQ_RTE_174  -> T3.191 (stage 3: reference-plane routing; moved whole to sit on reference-plane model)
+- REQ_BRD_017  -> T4.088 (stage 4: full multi-body board features; groundwork: board bodies in DRC/zone/fab in T2.426)
+
+Requirements kept and tested in Part B whose implementation is refined in a later stage:
+- REQ_RUL_113  -> T3.098 (stage 3 replaces library comparison function; stage 2 checks differing library source in T2.522)
+- REQ_RUL_114  -> T3.098 (stage 3 replaces library comparison function; stage 2 checks missing library source in T2.522)
+- REQ_BRD_102  -> T3.006 (stage 3 puts courtyards in spatial index; stage 2 uses stage 1 courtyard polygons in T2.446)
+- REQ_BRD_103  -> T3.006 (stage 3 puts courtyards in spatial index; stage 2 uses stage 1 courtyard polygons in T2.446)
+- REQ_RUL_073  -> T3.067 (stage 3 generates fanouts; stage 2 implements and tests the fanout check in T2.511)
