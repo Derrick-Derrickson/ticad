@@ -6,6 +6,7 @@
 use super::format::GerberFormat;
 use crate::compose::parse_layer;
 use crate::framework::{Schema, SettingKind, Settings};
+use std::collections::BTreeMap;
 use ticad_model::LayerId;
 
 /// Coordinate units for Gerber output (T2.562).
@@ -56,8 +57,12 @@ pub struct GerberSettings {
     pub subtract_mask_from_legend: bool,
     /// Whether to include vias on plotted layers (T2.564).
     pub include_vias: bool,
+    /// Per-layer overrides for including vias (T2.564).
+    pub include_vias_layers: BTreeMap<LayerId, bool>,
     /// Whether to include non-plated through-holes on plotted layers (T2.564).
     pub include_npth: bool,
+    /// Per-layer overrides for including non-plated through-holes (T2.564).
+    pub include_npth_layers: BTreeMap<LayerId, bool>,
     /// Optional override for via tenting on mask layers (T2.564).
     pub tent_vias: Option<bool>,
 }
@@ -79,7 +84,9 @@ impl Default for GerberSettings {
             naming: GerberNaming::Standard,
             subtract_mask_from_legend: false,
             include_vias: true,
+            include_vias_layers: BTreeMap::new(),
             include_npth: true,
+            include_npth_layers: BTreeMap::new(),
             tent_vias: None,
         }
     }
@@ -142,8 +149,57 @@ impl GerberSettings {
         if let Some(macros) = settings.get_bool("aperture_macros") {
             out.aperture_macros = macros;
         }
+        if let Some(sub) = settings.get_bool("subtract_mask_from_legend") {
+            out.subtract_mask_from_legend = sub;
+        }
+        if let Some(val) = settings.get("include_vias") {
+            parse_layer_bool_setting(
+                val,
+                "include_vias",
+                &mut out.include_vias,
+                &mut out.include_vias_layers,
+            )?;
+        }
+        if let Some(val) = settings.get("include_npth") {
+            parse_layer_bool_setting(
+                val,
+                "include_npth",
+                &mut out.include_npth,
+                &mut out.include_npth_layers,
+            )?;
+        }
+        if let Some(tent) = settings.get_bool("tent_vias") {
+            out.tent_vias = Some(tent);
+        }
         GerberFormat::from_settings(&out)?;
         Ok(out)
+    }
+}
+
+fn parse_layer_bool_setting(
+    value: &toml::Value,
+    field: &str,
+    global: &mut bool,
+    per_layer: &mut BTreeMap<LayerId, bool>,
+) -> Result<(), String> {
+    match value {
+        toml::Value::Boolean(b) => {
+            *global = *b;
+            Ok(())
+        }
+        toml::Value::Table(map) => {
+            for (k, v) in map {
+                let layer = parse_layer(k)?;
+                let b = v.as_bool().ok_or_else(|| {
+                    format!("setting `{field}.{k}` expects a boolean")
+                })?;
+                per_layer.insert(layer, b);
+            }
+            Ok(())
+        }
+        _ => Err(format!(
+            "setting `{field}` expects a boolean or a table of `layer = bool`"
+        )),
     }
 }
 
@@ -233,5 +289,25 @@ pub fn gerber_schema() -> Schema {
             "aperture_macros",
             SettingKind::Bool,
             "Use aperture macros for rounded, rotated, and custom pads (default true)",
+        )
+        .field(
+            "subtract_mask_from_legend",
+            SettingKind::Bool,
+            "Subtract solder mask openings from legend (silkscreen) layers (default false)",
+        )
+        .field(
+            "include_vias",
+            SettingKind::Any,
+            "Include vias on plotted layers: boolean or per-layer { layer = bool } map (default true)",
+        )
+        .field(
+            "include_npth",
+            SettingKind::Any,
+            "Include non-plated through-holes on plotted layers: boolean or per-layer { layer = bool } map (default true)",
+        )
+        .field(
+            "tent_vias",
+            SettingKind::Bool,
+            "Override via tenting on solder mask layers (default follows board and via settings)",
         )
 }
