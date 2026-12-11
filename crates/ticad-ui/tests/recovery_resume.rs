@@ -109,6 +109,45 @@ fn req_ui_181_edit_in_progress_resumed_for_route_draw_and_move() {
             msg.text
         );
 
+        // Preview draws the resumed route's fixed segments on the canvas.
+        let preview = shell.shell.state.editor.preview();
+        assert!(
+            !preview.is_empty(),
+            "resumed route preview must draw its fixed segments"
+        );
+        let hint_before = shell
+            .shell
+            .state
+            .editor
+            .active_tool()
+            .and_then(|t| t.status_hint())
+            .expect("status hint");
+        assert!(
+            hint_before.contains("1 segment(s)"),
+            "expected 1 segment(s) in status hint, got: {hint_before}"
+        );
+
+        // A rejected route.to click must not inflate the status hint's segment count.
+        let snap = shell.shell.state.snapshot.clone().expect("snapshot");
+        let click_step = shell.shell.state.editor.on_input(
+            &Input::Point(ticad_model::Point::mm(-50.0, -50.0)),
+            &snap,
+        );
+        for cmd in click_step.commands {
+            let _ = shell.shell.state.handle.invoke_wait(&cmd.id, cmd.params);
+        }
+        let hint_after = shell
+            .shell
+            .state
+            .editor
+            .active_tool()
+            .and_then(|t| t.status_hint())
+            .expect("status hint");
+        assert!(
+            hint_after.contains("1 segment(s)"),
+            "rejected route.to must not inflate segment count, got: {hint_after}"
+        );
+
         // Escape cancels the resumed route as usual.
         let snap = shell.shell.state.snapshot.clone().expect("snapshot");
         let step = shell.shell.state.editor.on_input(

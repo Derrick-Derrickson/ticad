@@ -356,9 +356,13 @@ impl Journal {
         Ok(())
     }
 
-    /// Compact the journal after a successful board save: write a fresh header with
-    /// `new_board_hash` and `new_rev` to a temporary file, sync it, rename it over the journal,
-    /// sync the directory, and reopen for append.
+    /// Compact the journal after a successful board save:
+    /// 1. Write a fresh header (`new_board_hash`, `new_rev`) to a sibling temporary file, flush
+    ///    and `sync` it so the new journal header is on stable storage before replacing the old
+    ///    journal (a power cut before rename leaves the old journal intact for recovery).
+    /// 2. `rename_and_sync` atomically renames the temporary file over the journal and calls
+    ///    `sync_dir` on the parent directory so the new journal entry is durable.
+    /// 3. Reopen the compacted journal for append.
     pub fn compact(&mut self, new_board_hash: [u8; 32], new_rev: u64) -> Result<(), JournalError> {
         let tmp_name = format!(
             ".{}.tmp",

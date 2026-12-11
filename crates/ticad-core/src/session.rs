@@ -1453,6 +1453,13 @@ fn label(inv: &[Op]) -> String {
     }
 }
 
+/// Atomically write `bytes` to `path` using strict fsync ordering for power-loss safety:
+/// 1. Write and flush all bytes to a sibling temporary file in the same directory.
+/// 2. `sync_file` flushes the temporary file's data and inode metadata to stable storage before
+///    the directory entry is updated, preventing zero-length or torn files on power loss.
+/// 3. `rename(&tmp, path)` atomically swaps the directory entry so readers see either the old
+///    complete file or the new complete file.
+/// 4. `sync_dir(parent)` persists the updated directory entry before returning.
 fn write_atomic_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));

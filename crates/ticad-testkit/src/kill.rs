@@ -1,9 +1,9 @@
 //! Forced-kill (`SIGKILL`) test kit for crash-recovery testing (T2.582, REQ_UI_180, REQ_UI_181).
 //!
-//! Spawns a `ticad` child process (`ticad serve`, `ticad mcp`, or `ticad gui`), drives a scripted
-//! session while recording each action and its timestamp to a side-channel log, sends `SIGKILL`
-//! strictly by child handle (`Child::kill`), and provides helpers to verify the 1-second durability
-//! bound against the recovery journal.
+//! Spawns a `ticad` child process (`ticad serve` headless or `ticad gui --headless` on lavapipe),
+//! drives a scripted session while recording each action and its timestamp to a side-channel log,
+//! sends `SIGKILL` strictly by child handle (`Child::kill`), and provides helpers to verify the
+//! 1-second durability bound against the recovery journal.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
@@ -145,8 +145,10 @@ impl KillChild {
         })
     }
 
-    /// Spawn `ticad serve PORT BOARD` and wait until its TCP port accepts connections.
-    pub fn spawn_serve(
+    /// Spawn `ticad serve PORT BOARD` without waiting for the TCP port to accept connections.
+    ///
+    /// Useful for killing the child *during* startup / journal replay.
+    pub fn spawn_serve_nowait(
         bin: &Path,
         port: u16,
         board: &Path,
@@ -160,9 +162,86 @@ impl KillChild {
         args.push("serve");
         args.push(&port_s);
         args.push(&board_s);
-        let child = Self::spawn(bin, &args, &[], log_path)?;
+        Self::spawn(bin, &args, &[], log_path)
+    }
+
+    /// Spawn `ticad serve PORT BOARD` and wait until its TCP port accepts connections.
+    pub fn spawn_serve(
+        bin: &Path,
+        port: u16,
+        board: &Path,
+        extra_args: &[&str],
+        log_path: PathBuf,
+    ) -> Result<Self, String> {
+        let child = Self::spawn_serve_nowait(bin, port, board, extra_args, log_path)?;
         wait_for_tcp_port(port, Duration::from_secs(10))?;
         Ok(child)
+    }
+
+    /// Spawn `ticad gui BOARD --serve PORT --headless` on lavapipe and wait until its TCP port
+    /// accepts connections.
+    pub fn spawn_gui(
+        bin: &Path,
+        port: u16,
+        board: &Path,
+        extra_args: &[&str],
+        log_path: PathBuf,
+    ) -> Result<Self, String> {
+        let port_s = port.to_string();
+        let board_s = board.display().to_string();
+        let mut args: Vec<&str> = Vec::with_capacity(extra_args.len() + 5);
+        args.push("gui");
+        args.push(&board_s);
+        args.push("--serve");
+        args.push(&port_s);
+        args.push("--headless");
+        args.extend_from_slice(extra_args);
+        let lvp = "/usr/share/vulkan/icd.d/lvp_icd.json";
+        let mut envs: Vec<(&str, &str)> = Vec::new();
+        if std::env::var_os("VK_ICD_FILENAMES").is_none() && Path::new(lvp).exists() {
+            envs.push(("VK_ICD_FILENAMES", lvp));
+        }
+        let child = Self::spawn(bin, &args, &envs, log_path)?;
+        wait_for_tcp_port(port, Duration::from_secs(15))?;
+        Ok(child)
+    }
+
+    /// Read lines from the child's stdout until one contains `needle` or `timeout` elapses.
+    pub fn wait_for_stdout_line(
+        &mut self,
+        needle: &str,
+        timeout: Duration,
+    ) -> Result<String, String> {
+        let stdout = self
+            .child
+            .as_mut()
+            .and_then(|c| c.stdout.take())
+            .ok_or_else(|| "child stdout unavailable".to_owned())?;
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        std::thread::spawn(move || {
+            let reader = BufReader::new(stdout);
+            for line in reader.lines().map_while(Result::ok) {
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let deadline = Instant::now() + timeout;
+        loop {
+            let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
+                return Err(format!("timed out waiting for stdout line '{needle}'"));
+            };
+            match rx.recv_timeout(rem) {
+                Ok(line) if line.contains(needle) => return Ok(line),
+                Ok(_) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    return Err(format!("timed out waiting for stdout line '{needle}'"));
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(format!("child stdout closed before '{needle}'"));
+                }
+            }
+        }
     }
 
     /// Record an action in both the in-memory list and the side-channel log file.

@@ -338,14 +338,20 @@ fn main() {
             }
         }
         Some("gui") => {
-            // ticad gui [BOARD] [--serve PORT] [--attach PORT] [--no-watch] [--no-recover] [--latency-report FILE] [--latency-overlay]
+            // ticad gui [BOARD] [--serve PORT] [--attach PORT] [--headless] [--no-watch] [--no-recover] [--latency-report FILE] [--latency-overlay]
+            let headless = args.iter().any(|a| a == "--headless");
             let board = args.iter().enumerate().skip(1).find(|(i, a)| !a.starts_with("--") && !matches!(args[i - 1].as_str(), "--serve" | "--attach" | "--latency-report")).map(|(_, a)| PathBuf::from(a));
             let live = ticad_ui::Live { serve: flag(&args, "--serve"), attach: flag(&args, "--attach"), watch: !args.iter().any(|a| a == "--no-watch"), latency_report: flag(&args, "--latency-report").map(PathBuf::from), latency_overlay: args.iter().any(|a| a == "--latency-overlay"), no_recover, reopen_recovered: true, state_dir: None };
             if live.attach.is_none() && board.is_none() && live.serve.is_some() {
                 eprintln!("ticad gui --serve needs a BOARD");
                 std::process::exit(1);
             }
-            if let Err(err) = ticad_ui::run_live(board, live) {
+            let res = if headless {
+                ticad_ui::run_headless_live(board, live)
+            } else {
+                ticad_ui::run_live(board, live)
+            };
+            if let Err(err) = res {
                 eprintln!("ticad gui: {err}");
                 std::process::exit(1);
             }

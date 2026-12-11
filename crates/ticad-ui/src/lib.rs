@@ -44,4 +44,4 @@ pub mod workspace_store;
 #[cfg(feature = "testkit")]
 pub mod testkit;
 
-pub use app::{run, run_live, snapshot, App};
+pub use app::{run, run_headless_live, run_live, snapshot, App};

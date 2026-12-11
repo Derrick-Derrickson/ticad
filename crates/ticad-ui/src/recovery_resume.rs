@@ -5,13 +5,16 @@ use std::sync::{Arc, Mutex};
 
 use ticad_core::Snapshot;
 use ticad_edit::appearance::AppearanceHandle;
-use ticad_edit::tool_state::{decode_tool_state, ToolState};
+use ticad_edit::tool_state::{decode_tool_state, RouteSegmentGeom, ToolState};
 use ticad_edit::tools::{DragTool, DrawTool, MoveTool};
 use ticad_edit::{
-    Input, Key, MouseButton, Overlay, Registry, Selection, Tool, ToolCommand, ToolStep, UnitsHandle,
+    Input, Key, MouseButton, Overlay, OverlayColor, OverlayPrimitive, Registry, Selection, Tool,
+    ToolCommand, ToolStep, UnitsHandle,
 };
 use ticad_engine::command::{Params, Value};
+use ticad_engine::handle::EngineHandle;
 use ticad_engine::RecoveryStatus;
+use ticad_model::{Nm, Point};
 
 use crate::app::ShellState;
 use crate::status::Message;
@@ -29,7 +32,25 @@ pub const KEY_RECOVERY_DROPPED: &str = "recovery.dropped_tool";
 struct ResumedRouteTool {
     net_name: String,
     layer: String,
-    segment_count: usize,
+    handle: Option<EngineHandle>,
+    fallback_segments: Vec<(Point, Point, Nm)>,
+}
+
+impl ResumedRouteTool {
+    fn with_handle(handle: EngineHandle) -> Self {
+        Self {
+            handle: Some(handle),
+            ..Default::default()
+        }
+    }
+
+    fn current_segments(&self) -> Vec<(Point, Point, Nm)> {
+        if let Some(h) = &self.handle {
+            h.active_route_segments().as_ref().clone()
+        } else {
+            self.fallback_segments.clone()
+        }
+    }
 }
 
 impl Tool for ResumedRouteTool {
@@ -46,9 +67,10 @@ impl Tool for ResumedRouteTool {
     }
 
     fn status_hint(&self) -> Option<String> {
+        let count = self.current_segments().len();
         Some(format!(
             "Routing {} on {} ({} segment(s)) — click to add segment, Enter to commit, Esc to cancel",
-            self.net_name, self.layer, self.segment_count
+            self.net_name, self.layer, count
         ))
     }
 
@@ -59,15 +81,12 @@ impl Tool for ResumedRouteTool {
                 point: pt,
                 button: MouseButton::Left,
                 ..
-            } => {
-                self.segment_count += 1;
-                ToolStep::cont().with_command(ToolCommand::new(
-                    "route.to",
-                    Params::new()
-                        .with("x", Value::Length(pt.x))
-                        .with("y", Value::Length(pt.y)),
-                ))
-            }
+            } => ToolStep::cont().with_command(ToolCommand::new(
+                "route.to",
+                Params::new()
+                    .with("x", Value::Length(pt.x))
+                    .with("y", Value::Length(pt.y)),
+            )),
             Input::Key {
                 key: Key::Enter,
                 modifiers,
@@ -79,7 +98,6 @@ impl Tool for ResumedRouteTool {
                 key: Key::Backspace,
                 modifiers,
             } if !modifiers.any() => {
-                self.segment_count = self.segment_count.saturating_sub(1);
                 ToolStep::cont().with_command(ToolCommand::new("route.undo", Params::new()))
             }
             _ => ToolStep::cont(),
@@ -95,7 +113,17 @@ impl Tool for ResumedRouteTool {
     }
 
     fn preview(&self) -> Overlay {
-        Overlay::default()
+        let mut overlay = Overlay::new();
+        let color = OverlayColor::rgb(220, 60, 60);
+        for (a, b, width_nm) in self.current_segments() {
+            overlay.push(OverlayPrimitive::Line {
+                a,
+                b,
+                width_nm,
+                color,
+            });
+        }
+        overlay
     }
 
     fn resume(&mut self, state: ToolState, _snapshot: &Snapshot) -> Result<(), String> {
@@ -104,7 +132,21 @@ impl Tool for ResumedRouteTool {
         };
         self.net_name = rs.net_name;
         self.layer = rs.layer;
-        self.segment_count = rs.segments.len();
+        self.fallback_segments = rs
+            .segments
+            .into_iter()
+            .map(|s| {
+                let (a, b) = match s.geom {
+                    RouteSegmentGeom::Segment { a, b } => {
+                        (Point::new(a[0], a[1]), Point::new(b[0], b[1]))
+                    }
+                    RouteSegmentGeom::Arc { start, end, .. } => {
+                        (Point::new(start[0], start[1]), Point::new(end[0], end[1]))
+                    }
+                };
+                (a, b, s.width)
+            })
+            .collect();
         Ok(())
     }
 }
@@ -206,7 +248,7 @@ pub fn resume_after_recovery(state: &mut ShellState, status: &RecoveryStatus) {
                 post_dropped(state, "route", "route objects no longer exist on the board");
                 return;
             }
-            let route_tool = Box::new(ResumedRouteTool::default());
+            let route_tool = Box::new(ResumedRouteTool::with_handle(state.handle.clone()));
             match state.editor.resume_tool(route_tool, decoded, &snap) {
                 Ok(()) => post_resumed(state, "route"),
                 Err(reason) => post_dropped(state, "route", &reason),

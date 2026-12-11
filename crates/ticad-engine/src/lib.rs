@@ -1043,6 +1043,29 @@ impl Engine {
         self.route.is_some()
     }
 
+    /// Number of fixed segments in the active route session, if any.
+    pub fn active_route_segment_count(&self) -> Option<usize> {
+        self.route.as_ref().map(|r| r.fixed_tracks().len())
+    }
+
+    /// Fixed segment endpoints and widths `(start, end, width_nm)` in the active route session.
+    pub fn active_route_segments(
+        &self,
+    ) -> Vec<(ticad_model::Point, ticad_model::Point, ticad_model::Nm)> {
+        self.route
+            .as_ref()
+            .map(|r| {
+                r.fixed_tracks()
+                    .iter()
+                    .map(|t| match t.geom {
+                        ticad_model::TrackGeom::Segment { a, b } => (a, b, t.width),
+                        ticad_model::TrackGeom::Arc { start, end, .. } => (start, end, t.width),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     fn resume_route_from_recovery(&mut self, notes: &mut Vec<String>) {
         #[derive(serde::Deserialize)]
         enum RouteToolEnvelope {

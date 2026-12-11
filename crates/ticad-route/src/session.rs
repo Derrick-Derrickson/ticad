@@ -2448,6 +2448,11 @@ impl Route {
         }
     }
 
+    /// Fixed track segments currently committed in this in-progress route session.
+    pub fn fixed_tracks(&self) -> &[Track] {
+        &self.tracks
+    }
+
     /// Capture the current route session state as plain serialisable data referencing board
     /// objects by UUID/name (T2.581, REQ_UI_180).
     pub fn persist(&self, b: &Board) -> crate::session_state::RouteSessionState {
