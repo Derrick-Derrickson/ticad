@@ -17,3 +17,5 @@ serde_json = "1"
 
 [dev-dependencies]
 ticad-conn = { path = "../ticad-conn" }
+ticad-agent = { path = "../ticad-agent" }
+ticad-core = { path = "../ticad-core" }
