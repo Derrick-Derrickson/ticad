@@ -405,7 +405,8 @@ fn emit_prim_outline(prim: &Prim, color: OverlayColor, out: &mut OverlayList) {
     }
 }
 
-fn collect_markers(snapshot: &Snapshot) -> Cow<'_, [Marker]> {
+/// Collect all violation markers from the snapshot's [`MarkerStore`] or fallback DRC violations.
+pub fn collect_markers(snapshot: &Snapshot) -> Cow<'_, [Marker]> {
     if let Some(store) = markers_from_snapshot(snapshot) {
         return Cow::Owned(store.iter().cloned().collect());
     }

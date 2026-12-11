@@ -904,6 +904,11 @@ pub fn dispatch_canvas_pointer_and_wheel(
                         };
                         crate::status_fields::sync_cursor_fields(state, snapped_point);
                         let input = if *pressed {
+                            if mb == MouseButton::Left
+                                && state.editor.active_tool_id() == Some("select")
+                            {
+                                state.pick_menu.note_pointer_down(point, *pos, mods);
+                            }
                             Input::PointerDown {
                                 point,
                                 button: mb,
@@ -920,6 +925,42 @@ pub fn dispatch_canvas_pointer_and_wheel(
                             let step = state.editor.on_input(&input, snap);
                             state.sync_tool_back_handler();
                             commands.extend(step.commands);
+                            if !*pressed
+                                && mb == MouseButton::Left
+                                && let Some((down_pt, _, down_mods)) =
+                                    state.pick_menu.take_pointer_down()
+                                && state.editor.active_tool_id() == Some("select")
+                            {
+                                let dx = (point.x - down_pt.x) as i128;
+                                let dy = (point.y - down_pt.y) as i128;
+                                let drag_t = 100_000i128;
+                                if dx * dx + dy * dy < drag_t * drag_t {
+                                    let pick_radius = (aimed.view.nm_per_px * 6.0)
+                                        .round()
+                                        .clamp(50_000.0, 500_000.0)
+                                        as ticad_model::Nm;
+                                    let (appearance, _) = state.appearance_and_theme();
+                                    let candidates = ticad_edit::pick::pick(
+                                        point,
+                                        pick_radius,
+                                        &state.editor.select_filter().get(),
+                                        &appearance,
+                                        snap,
+                                    );
+                                    let ambiguous =
+                                        crate::canvas::pick_menu::disambiguation_candidates(
+                                            &candidates,
+                                        );
+                                    if ambiguous.len() > 1 {
+                                        state.pick_menu.open_overlap(
+                                            *pos,
+                                            &ambiguous,
+                                            &snap.board,
+                                            down_mods,
+                                        );
+                                    }
+                                }
+                            }
                         }
                     }
                 }
