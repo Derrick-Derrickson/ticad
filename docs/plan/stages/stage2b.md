@@ -2841,7 +2841,8 @@ MCP) gives three identical boards with 0 DRC errors.
 #### T2.580 Part B requirement-test audit [S]
 - Requirements: none (infrastructure)
 - Architecture: ARCH_CORE_010
-- Depends on: T2.578, T2.575, T2.576, T2.573, T2.574, T2.577, T2.582
+- Depends on: T2.578, T2.575, T2.576, T2.573, T2.574, T2.577, T2.582, T2.541, T2.556, T2.557,
+  T2.558, T2.564, T2.566, T2.567, T2.572
 - Files: tests/req_checks.toml, bench/stage2b-gate.txt (new)
 - Do: Run `scripts/stage_gate.py` restricted to the requirements of `docs/plan/parts/stage2b.txt`
   and bring it to all pass: add the missing `// req:` tags, register the non-Rust checks (kicad

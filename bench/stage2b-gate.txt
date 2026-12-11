@@ -3,6 +3,10 @@ T2.580 Part B Gate & Requirement-Test Audit (2026-12-11)
 
 Machine: Intel Core i7-8086K (6 physical cores / 12 logical CPUs), 3x NVIDIA GeForce RTX 4070 / 4070 Ti.
 Branch: plan/T2.580 (merged with verified at 69ed992e).
+Status: BLOCKED on unmerged Depends tasks (T2.541, T2.556, T2.557, T2.558, T2.564, T2.566, T2.567, T2.572).
+  The gate is NOT at all-pass yet (297/312 covered, 15 missing, REQ_RUL_150 not measured). Once those
+  8 dependency tasks merge on verified, re-run REQ_RUL_150 on the GPU machine and run
+  `python3 scripts/stage_gate.py 2 --reqs docs/plan/parts/stage2b.txt` to record 312/312 pass.
 
 1. Performance Measurements (REQ_RUL_150, REQ_RUL_151)
 ------------------------------------------------------
@@ -31,9 +35,9 @@ REQ_RUL_150 (online DRC within 200 ms on 50,000 tracks):
   Reason: their 8 implementing tasks (T2.541, T2.556, T2.557, T2.558, T2.564, T2.566, T2.567, T2.572) are not yet merged on verified.
 - Non-Rust checks registered in tests/req_checks.toml:
   - REQ_RUL_047, REQ_RUL_086, REQ_RUL_167: scripts/compare-drc.py (0 missed, 0 false positives across 24 boards).
-  - REQ_OUT_066: scripts/parity-checks.sh pos (byte-identical with kicad-cli on pic_programmer, ecc83-pp, interf_u).
-  - REQ_RTE_004: scripts/parity-checks.sh replay (26/26 connections routed, 0 DRC errors, 0 rejected edits).
   - REQ_UI_253, REQ_UI_281: scripts/gpu_bench.sh.
+  (Note: REQ_OUT_066 and REQ_RTE_004 are covered by // req: tagged Rust tests; scripts/parity-checks.sh
+  pos and replay are separate partial CI parity checks and are deliberately not mapped in req_checks.toml.)
 
 3. Requirements Met in a Reduced Form (Completed by Later-Stage Tasks)
 ----------------------------------------------------------------------

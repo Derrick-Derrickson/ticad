@@ -240,33 +240,81 @@ class StageGate(unittest.TestCase):
         self.assertIn("broken build", err)
 
     def test_stage_gate_part_b_reports_312_pass(self):
+        import tomllib
+
         repo_root = Path(__file__).resolve().parent.parent
+        reqs_path = repo_root / "docs/plan/parts/stage2b.txt"
         reqs = [
             line.strip()
-            for line in (repo_root / "docs/plan/parts/stage2b.txt").read_text().splitlines()
+            for line in reqs_path.read_text().splitlines()
             if line.strip() and not line.strip().startswith("#")
         ]
         self.assertEqual(len(reqs), 312)
-        csv_rows = ["requirement,stage,architecture_items,title"] + [
-            f"{r},2,ARCH_CORE_010,req" for r in reqs
-        ]
-        tests = [(r, f"t_{r.lower()}") for r in reqs]
-        results = [(f"t_{r.lower()}", "ok") for r in reqs]
-        with tempfile.TemporaryDirectory() as d:
-            a = fixture(
-                d,
-                tests,
-                results,
-                extra_files={
-                    "docs/plan/stages.csv": "\n".join(csv_rows) + "\n",
-                    "docs/plan/parts/stage2b.txt": "\n".join(reqs) + "\n",
-                },
-            )
-            rc, out, err = gate(
-                ["2", "--reqs", str(Path(d) / "docs/plan/parts/stage2b.txt")] + a
-            )
+        stages = stage_gate.load_stages(repo_root / "docs/plan/stages.csv")
+        rust_tags, py_tags = stage_gate.scan_tags(repo_root, stages)
+        covered = {rid for ids in rust_tags.values() for rid in ids}
+        covered.update(rid for ids in py_tags.values() for rid in ids)
+        ck = repo_root / "tests/req_checks.toml"
+        if ck.is_file():
+            covered.update(tomllib.loads(ck.read_text()).keys())
+        missing = [r for r in reqs if r not in covered]
+        self.assertEqual(
+            missing,
+            [],
+            msg=f"{len(missing)} Part B requirements have no tagged test or req_checks.toml entry: {missing}",
+        )
+        rc, out, err = gate(["2", "--reqs", str(reqs_path), "--list", "--root", str(repo_root)])
         self.assertEqual(rc, 0, msg=err)
-        self.assertIn("summary: pass 312 of 312", out)
+        self.assertEqual(len(out.strip().splitlines()), 312)
+
+    @staticmethod
+    def _extract_fn_body(lines, start_idx):
+        """Return the text inside the outer `{ ... }` of a Rust fn starting at `start_idx`."""
+        text = "\n".join(lines[start_idx:])
+        i = 0
+        n = len(text)
+        depth = 0
+        body_start = None
+        while i < n:
+            ch = text[i]
+            if ch == "/" and i + 1 < n and text[i + 1] == "/":
+                nl = text.find("\n", i)
+                i = n if nl == -1 else nl + 1
+                continue
+            if ch == "/" and i + 1 < n and text[i + 1] == "*":
+                end = text.find("*/", i + 2)
+                i = n if end == -1 else end + 2
+                continue
+            if ch == '"':
+                i += 1
+                while i < n:
+                    if text[i] == "\\" and i + 1 < n:
+                        i += 2
+                        continue
+                    if text[i] == '"':
+                        i += 1
+                        break
+                    i += 1
+                continue
+            if ch == "{":
+                if depth == 0:
+                    body_start = i + 1
+                depth += 1
+            elif ch == "}":
+                if depth > 0:
+                    depth -= 1
+                    if depth == 0 and body_start is not None:
+                        return text[body_start:i]
+            i += 1
+        return None
+
+    @staticmethod
+    def _strip_comments_and_ws(code):
+        import re
+
+        code = re.sub(r"//[^\n]*", "", code)
+        code = re.sub(r"/\*.*?\*/", "", code, flags=re.DOTALL)
+        return re.sub(r"\s+", "", code)
 
     def test_no_part_b_requirement_test_is_ignored_or_empty(self):
         import re
@@ -297,7 +345,8 @@ class StageGate(unittest.TestCase):
                         j += 1
                     if any("ignore" in attr for attr in attrs):
                         ignored.append(f"{p.relative_to(repo_root)}:{j + 1}")
-                    if j < len(lines) and re.search(r"\{\s*\}\s*$", lines[j]):
+                    body = self._extract_fn_body(lines, j) if j < len(lines) else None
+                    if body is not None and not self._strip_comments_and_ws(body):
                         empty.append(f"{p.relative_to(repo_root)}:{j + 1}")
         self.assertEqual(ignored, [], msg=f"ignored Part B tests: {ignored}")
         self.assertEqual(empty, [], msg=f"empty Part B tests: {empty}")

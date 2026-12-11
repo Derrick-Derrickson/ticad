@@ -13,12 +13,21 @@
 [REQ_UI_293]
 command = "scripts/scale_check.sh"
 
-# Parity checks with kicad-cli and route-mode replay (T2.580):
-[REQ_OUT_066]
-command = "cargo build --release -j 3 -p ticad && scripts/parity-checks.sh pos"
+# The existing parity checks (scripts/parity-checks.sh replay|pos) run as separate CI steps and
+# are deliberately NOT mapped here: each demonstrates only part of a stage 2 requirement
+# (REQ_RTE_004 push-and-shove, REQ_OUT_066 pick-and-place export formats), and the gate reports a
+# requirement with a passing check and no tagged test as pass. Both REQ_RTE_004 and REQ_OUT_066
+# have // req: tagged Rust tests covering their full statements.
 
-[REQ_RTE_004]
-command = "cargo build --release -j 3 -p ticad && scripts/parity-checks.sh replay"
+# DRC parity with kicad-cli, item level (T1.154, extended to Part B checks in T2.576): 0 missed
+# and 0 false positives (outside documented deliberate differences) on corpus goldens and fixture boards.
+# REQ_RUL_086 is silk_over_copper, REQ_RUL_047 is copper_edge_clearance / silk_edge_clearance,
+# and REQ_RUL_167 is the headless DRC command.
+[REQ_RUL_086]
+command = "cargo build --release -j 3 -p ticad-drc --example drc_json && python3 scripts/compare-drc.py"
+
+[REQ_RUL_047]
+command = "cargo build --release -j 3 -p ticad-drc --example drc_json && python3 scripts/compare-drc.py"
 
 [REQ_RUL_167]
 command = "cargo build --release -j 3 -p ticad-drc --example drc_json && python3 scripts/compare-drc.py"
@@ -29,12 +38,6 @@ command = "cargo build --release -j 3 -p ticad && scripts/gpu_bench.sh"
 
 [REQ_UI_281]
 command = "cargo build --release -j 3 -p ticad && scripts/gpu_bench.sh"
-
-# Note on Part B (docs/plan/parts/stage2b.txt) missing requirements:
-# REQ_BRD_059, REQ_OUT_012, REQ_OUT_013, REQ_OUT_014, REQ_OUT_019, REQ_OUT_023, REQ_OUT_024,
-# REQ_OUT_041, REQ_RTE_080, REQ_RTE_081, REQ_RUL_150, REQ_RUL_161, REQ_RUL_162, REQ_RUL_163,
-# REQ_RUL_166 have no // req: tag or check entry because their implementing tasks (T2.541,
-# T2.556, T2.557, T2.558, T2.564, T2.566, T2.567, T2.572) are not yet merged on verified.
 
 # Stage 2 end-to-end gate scenario (T2.579, infrastructure):
 #   cargo test --release -p ticad --test stage2_layout
