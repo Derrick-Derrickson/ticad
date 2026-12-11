@@ -281,3 +281,13 @@ pub fn silk_edge_clearance_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violat
         out
     })
 }
+
+/// All closed board bodies on `Edge.Cuts` (outer contour with its holes).
+pub fn board_bodies(b: &Board) -> Vec<ticad_geom::contour::Body> {
+    ticad_geom::contour::chain(b).bodies
+}
+
+/// First closed board body's outer contour on `Edge.Cuts` (first-body only; use [`board_bodies`] for multi-body boards).
+pub fn board_outline_poly(b: &Board) -> Option<Vec<ticad_geom::prim::P>> {
+    board_bodies(b).into_iter().next().map(|body| body.outer)
+}

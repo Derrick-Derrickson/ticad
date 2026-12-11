@@ -7,7 +7,7 @@
 //! [`position_csv`] and [`position_csv_with_origin`].
 
 use crate::framework::{Generator, OutputSink, Schema, SettingKind, Settings, Snapshot};
-use crate::legacy::{run_template_output, template_schema};
+use crate::outputs::{run_template_output, template_schema};
 use crate::natural_key;
 use crate::origin::{relative_point, resolve_placement_origin, OutputOrigin};
 use crate::placement_options::PlacementOptions;
