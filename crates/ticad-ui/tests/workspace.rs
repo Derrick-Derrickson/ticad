@@ -233,6 +233,14 @@ fn req_ui_191_reset_panel_layout() {
 fn default_layout_canvas_keeps_at_least_60_percent() {
     for size in [[1500u32, 950], [1280, 800]] {
         let mut headless = HeadlessShell::new(None, size).expect("headless shell starts");
+        // Without a GPU (CI's lavapipe) the software-renderer notice and status
+        // indicator are showing; this test measures the dock layout, so clear both.
+        headless
+            .shell
+            .state
+            .messages
+            .dismiss_key(ticad_ui::sw_notice::KEY_SOFTWARE_RENDERER);
+        headless.shell.state.status.software_renderer = false;
         register_sample_panels(&mut headless.shell);
         headless.render_initial();
 

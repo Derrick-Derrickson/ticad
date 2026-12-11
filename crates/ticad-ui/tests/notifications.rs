@@ -132,7 +132,7 @@ fn req_ui_212_non_modal_bars_for_stale_fill_and_changed_file() {
     let mut t_ms = 100u64;
 
     assert!(
-        shell.shell.state.messages.is_empty(),
+        no_messages_but_gpu_notice(&shell.shell.state.messages),
         "no notification bars on fresh filled board"
     );
 
@@ -253,4 +253,12 @@ fn req_ui_212_non_modal_bars_for_stale_fill_and_changed_file() {
 
     let _ = shell.shell.state.handle.close_clean();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// True when the message bar holds nothing but the software-renderer notice, which headless
+/// runs without a GPU (CI's lavapipe) always show.
+fn no_messages_but_gpu_notice(bar: &ticad_ui::status::MessageBar) -> bool {
+    bar.messages()
+        .iter()
+        .all(|m| m.key.as_deref() == Some(ticad_ui::sw_notice::KEY_SOFTWARE_RENDERER))
 }

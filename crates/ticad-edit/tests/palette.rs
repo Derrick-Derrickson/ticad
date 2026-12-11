@@ -247,9 +247,11 @@ fn palette_search_edge_cases_and_tiebreaking() {
     }
 
     let ids: Vec<String> = search(&r, "trace", &e).into_iter().map(|m| m.id).collect();
+    // A one-typo whole word (Trkce) is stronger evidence than letters scattered through the
+    // title (T-r-a-c-e), so it ranks above the subsequence match.
     assert_eq!(
         ids,
-        ["z.exact", "a.prefix", "b.substr", "c.subseq", "d.typo"]
+        ["z.exact", "a.prefix", "b.substr", "d.typo", "c.subseq"]
     );
     assert_eq!(search(&r, "   ", &e).len(), 5);
     assert_eq!(

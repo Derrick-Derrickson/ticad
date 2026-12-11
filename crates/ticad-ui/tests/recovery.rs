@@ -282,6 +282,12 @@ fn no_restore_and_no_message_after_clean_exit() {
     };
     let mut shell =
         HeadlessShell::new_with_live(Some(board_path.clone()), [1280, 800], live).expect("reopen");
+    // Without a GPU (CI's lavapipe) the software-renderer notice is showing; clear it first.
+    shell
+        .shell
+        .state
+        .messages
+        .dismiss_key(ticad_ui::sw_notice::KEY_SOFTWARE_RENDERER);
     shell.render_initial();
 
     assert!(

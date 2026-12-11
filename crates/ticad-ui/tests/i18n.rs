@@ -27,6 +27,12 @@ fn switch_language_at_run_time() {
     let _guard = LOCALE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     set_locale("en");
     let mut shell = HeadlessShell::new(None, [1280, 800]).expect("headless shell starts");
+    // Without a GPU (CI's lavapipe) the software-renderer notice is showing; clear it first.
+    shell
+        .shell
+        .state
+        .messages
+        .dismiss_key(ticad_ui::sw_notice::KEY_SOFTWARE_RENDERER);
 
     let reg = registry();
     let theme_spec = reg.get("ui.theme").expect("ui.theme registered").clone();
