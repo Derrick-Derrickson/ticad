@@ -653,6 +653,8 @@ fn commands_query_make_no_commit() {
         ("stack.thickness", Params::new()),
         ("drc.online_mode", Params::new().text("mode", "block")),
         ("drc.under_cursor", Params::new()),
+        ("drc.next", Params::new()),
+        ("drc.prev", Params::new()),
         ("macro.record", Params::new()),
         ("macro.stop", Params::new()),
         (

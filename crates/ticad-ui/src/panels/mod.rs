@@ -22,6 +22,7 @@ pub mod route_settings;
 pub mod search;
 pub mod select_filter;
 pub mod violations;
+pub mod violations_actions;
 
 /// A dockable panel that later tasks register without editing `app.rs` or `workspace.rs` (ARCH_UI_002).
 pub trait Panel {

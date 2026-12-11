@@ -11,13 +11,18 @@ use ticad_drc::Severity;
 use ticad_edit::view::ViewportSize;
 use ticad_edit::view_fit::{fit_margin_from_prefs, DEFAULT_FIT_MARGIN};
 use ticad_edit::violation_view::{
-    filter_violations, frame_violation_view, group_key, select_violation_objects, SeverityFilter,
-    SnapshotViolationSource, ViolationGroupBy, ViolationRow, ViolationSource,
+    effective_row_severity, filter_violations, frame_violation_view, group_key,
+    select_violation_objects, SeverityFilter, SnapshotViolationSource, ViolationGroupBy,
+    ViolationRow, ViolationSource,
 };
 use ticad_model::numeric::LengthUnit;
 use ticad_model::units::Nm;
 
 use crate::app::{Shell, ShellState};
+use crate::panels::violations_actions::{
+    draw_context_menu, draw_nav_buttons, sync_violation_nav_bridge, ViolationContextMenu,
+    ViolationNavCacheKey,
+};
 use crate::panels::{DefaultPlacement, DockEdge, Panel};
 use crate::tokens::Tokens;
 use crate::tr;
@@ -75,6 +80,8 @@ pub struct ViolationsPanel {
     model: TableModel,
     rows: Vec<ViolationRow>,
     last_selection_rev: u64,
+    nav_cache_key: Option<ViolationNavCacheKey>,
+    context_menu: Option<ViolationContextMenu>,
 }
 
 impl Default for ViolationsPanel {
@@ -108,6 +115,8 @@ impl ViolationsPanel {
             model: TableModel::default(),
             rows: Vec::new(),
             last_selection_rev: 0,
+            nav_cache_key: None,
+            context_menu: None,
         }
     }
 
@@ -173,7 +182,16 @@ impl ViolationsPanel {
         self.cached_key = Some(key);
         self.model_version = self.model_version.wrapping_add(1);
 
-        let all_rows = self.source.violations(snapshot);
+        let all_rows: Vec<ViolationRow> = self
+            .source
+            .violations(snapshot)
+            .into_iter()
+            .filter_map(|mut row| {
+                let sev = effective_row_severity(&row, &snapshot.board)?;
+                row.severity = sev;
+                Some(row)
+            })
+            .collect();
         let total_count = all_rows.len();
         let filtered = filter_violations(&all_rows, &self.severity_filter, "");
         self.rows = filtered;
@@ -188,7 +206,7 @@ impl ViolationsPanel {
         true
     }
 
-    fn draw_controls(&mut self, ui: &mut egui::Ui, tokens: &Tokens) {
+    fn draw_controls(&mut self, ui: &mut egui::Ui, tokens: &Tokens, state: &mut ShellState) {
         ui.horizontal_wrapped(|ui| {
             let err_lbl = format!(
                 "◆ {}",
@@ -307,6 +325,9 @@ impl ViolationsPanel {
             if let Some(mode) = next_mode {
                 self.set_group_mode(mode);
             }
+
+            ui.separator();
+            draw_nav_buttons(ui, tokens, state);
         });
     }
 
@@ -405,7 +426,7 @@ impl Panel for ViolationsPanel {
 
         let rebuilt = self.rebuild_if_needed(&snapshot, unit);
         self.sync_from_editor(state, rebuilt);
-        self.draw_controls(ui, &tokens);
+        self.draw_controls(ui, &tokens, state);
 
         let output = ItemTable::show(
             ui,
@@ -423,9 +444,26 @@ impl Panel for ViolationsPanel {
             self.apply_selection_to_shell(state, &snapshot, sel);
         }
 
+        if let Some((row_id, pos)) = output.context_menu_row
+            && let Some(row) = self.rows.get(row_id as usize).cloned()
+        {
+            self.context_menu = Some(ViolationContextMenu { row, pos });
+            state.panel_context_menu_handled = true;
+        }
+
         if let Some(tsv) = output.copied_tsv {
             ui.ctx().copy_text(tsv);
         }
+
+        sync_violation_nav_bridge(
+            state,
+            &snapshot,
+            self.model_version,
+            &self.rows,
+            &self.table_state,
+            &mut self.nav_cache_key,
+        );
+        draw_context_menu(ui.ctx(), &tokens, state, &snapshot, &mut self.context_menu);
     }
 
     fn as_any(&self) -> Option<&dyn std::any::Any> {

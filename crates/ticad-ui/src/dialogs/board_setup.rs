@@ -92,6 +92,9 @@ pub trait BoardSetupPage: Send + Sync {
         _validation_error: &mut Option<String>,
     ) {
     }
+
+    /// Focus/select a specific rule by name when opening Board Setup from a violation (T2.159).
+    fn focus_rule(&mut self, _rule: &str, _board: &Board) {}
 }
 
 /// Central Board Setup dialog ("Configure Board Setup").
@@ -104,6 +107,7 @@ pub struct BoardSetupDialog {
     form: PropertyForm,
     pending_batch: Option<(Receiver<Reply>, bool)>,
     last_error: Option<String>,
+    focused_rule: Option<String>,
 }
 
 impl std::fmt::Debug for BoardSetupDialog {
@@ -134,6 +138,7 @@ impl BoardSetupDialog {
             form: PropertyForm::new("board_setup_dialog"),
             pending_batch: None,
             last_error: None,
+            focused_rule: None,
         };
         dialog.register_default_pages();
         if let Some(first) = dialog.pages.first() {
@@ -178,6 +183,11 @@ impl BoardSetupDialog {
         &self.selected_page_id
     }
 
+    /// Rule name focused by [`Self::open_rule`], if any.
+    pub fn focused_rule(&self) -> Option<&str> {
+        self.focused_rule.as_deref()
+    }
+
     pub fn search_query(&self) -> &str {
         &self.search_query
     }
@@ -219,11 +229,25 @@ impl BoardSetupDialog {
         }
     }
 
+    /// Open the dialog at the Design Rules page and focus `rule` (T2.159, REQ_RUL_165).
+    pub fn open_rule(&mut self, rule: &str, board: Option<&Board>) {
+        self.open_page("design_rules");
+        let trimmed = rule.trim();
+        self.focused_rule = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+        if let Some(b) = board
+            && !trimmed.is_empty()
+            && let Some(page) = self.pages.iter_mut().find(|p| p.id() == "design_rules")
+        {
+            page.focus_rule(trimmed, b);
+        }
+    }
+
     pub fn close(&mut self) {
         self.open = false;
         self.pending_edits.clear();
         self.pending_batch = None;
         self.last_error = None;
+        self.focused_rule = None;
         self.form = PropertyForm::new("board_setup_dialog");
     }
 

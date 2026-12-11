@@ -110,6 +110,9 @@ pub struct ShellState {
     pub(crate) keymap_handle: Option<KeymapHandle>,
     pub(crate) units_handle: Option<UnitsHandle>,
     pub(crate) net_report_handle: Option<ticad_edit::net_rows::NetReportHandle>,
+    pub(crate) violation_nav_handle: Option<ticad_edit::violation_view::ViolationNavHandle>,
+    pub(crate) pending_open_rule: Option<String>,
+    pub(crate) panel_context_menu_handled: bool,
     last_units: ticad_model::numeric::LengthUnit,
     pub(crate) view_handle: Option<ViewHandle>,
     pub(crate) last_view_rev: u64,
@@ -248,6 +251,9 @@ impl ShellState {
         let net_report_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.net_report()));
+        let violation_nav_handle = handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.violation_nav()));
         let view_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.view()));
@@ -411,6 +417,9 @@ impl ShellState {
             keymap_handle,
             units_handle,
             net_report_handle,
+            violation_nav_handle,
+            pending_open_rule: None,
+            panel_context_menu_handled: false,
             last_units,
             view_handle,
             last_view_rev: 0,
@@ -903,6 +912,9 @@ impl ShellState {
     }
 
     fn is_ui_thread_view_command(&self, id: &str) -> bool {
+        if id == "drc.next" || id == "drc.prev" {
+            return true;
+        }
         if (!id.starts_with("view.")
             && !id.starts_with("cursor.")
             && !id.starts_with("ui.toolbar_")
@@ -1451,7 +1463,7 @@ impl ShellState {
         if self.is_ui_thread_view_command(id) {
             let reply = self.handle.invoke_read(id, params);
             if !reply.text.is_empty() {
-                if reply.is_error {
+                if reply.is_error || id == "drc.next" || id == "drc.prev" {
                     self.status.set_transient(reply.text.clone());
                 }
                 self.log.push(reply.text.clone());
@@ -1470,6 +1482,7 @@ impl ShellState {
                 self.osd.show(indicator.clone());
             }
             self.sync_view_from_handle();
+            let _ = crate::multi_view::sync_shared_selection(self);
             self.sync_units_from_handle();
             let _ = self.drain_pending_cursor_moves();
             let _ = self.drain_pending_cursor_clicks();
@@ -2096,6 +2109,14 @@ impl Shell {
                 Some(page) => self.board_setup.open_page(&page),
                 None => self.board_setup.open(),
             }
+        }
+        if let Some(rule) = self.state.pending_open_rule.take() {
+            self.preferences.close();
+            self.shortcuts.close();
+            self.toolbars.close();
+            let snap = self.state.snapshot.clone();
+            self.board_setup
+                .open_rule(&rule, snap.as_ref().map(|s| &*s.board));
         }
     }
 
@@ -3411,12 +3432,14 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                             && ui.input(|i| {
                                 i.pointer.button_released(egui::PointerButton::Secondary)
                             }));
-                    if right_click {
+                    let handled_by_panel = std::mem::take(&mut self.state.panel_context_menu_handled);
+                    if !handled_by_panel && right_click {
                         let pos = ui
                             .input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos()))
                             .unwrap_or_else(|| panel_rect.center());
                         self.menus.open_panel_context_menu(pos, self.state);
-                    } else if !text_input_focused(ui.ctx())
+                    } else if !handled_by_panel
+                        && !text_input_focused(ui.ctx())
                         && ui.input(|i| {
                             i.key_pressed(egui::Key::Menu)
                                 || (i.modifiers.shift && i.key_pressed(egui::Key::F10))

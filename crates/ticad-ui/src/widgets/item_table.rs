@@ -189,6 +189,7 @@ pub struct TableOutput {
     pub edited_cell: Option<CellEdit>,
     pub copied_tsv: Option<String>,
     pub activated_row: Option<RowId>,
+    pub context_menu_row: Option<(RowId, Pos2)>,
 }
 
 /// Persistent UI state and cached projection for an [`ItemTable`].
@@ -897,6 +898,13 @@ fn draw_item_row(
         } else {
             output.activated_row = Some(row.id);
         }
+    }
+
+    if resp.secondary_clicked() {
+        ui.ctx().memory_mut(|m| m.request_focus(state.body_id()));
+        state.focused_row = Some(entry_idx);
+        let pos = resp.interact_pointer_pos().unwrap_or(rect.center());
+        output.context_menu_row = Some((row.id, pos));
     }
 }
 
