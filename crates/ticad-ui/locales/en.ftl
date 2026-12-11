@@ -240,6 +240,12 @@ recovery-failed-msg = Recovery journal at { $path } could not be applied ({ $rea
 recovery-compare-msg = Changes vs saved board: { $diff }
 recovery-compare-failed = Could not compare with saved board: { $reason }
 recovery-discard-failed = Could not discard recovered changes: { $reason }
+recovery-resumed-tool-msg = Resumed in-progress { $tool } from recovery journal (Esc to cancel).
+recovery-dropped-tool-msg = Dropped stale { $tool } state from recovery journal ({ $reason }); board restored.
+recovery-tool-route = route
+recovery-tool-draw = draw
+recovery-tool-move = move
+recovery-tool-drag = drag
 
 ## Netlist changes review panel (T2.552)
 

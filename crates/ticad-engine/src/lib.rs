@@ -699,6 +699,7 @@ impl Engine {
         if let Some(n) = journal_note {
             notes.push(n);
         }
+        self.resume_route_from_recovery(&mut notes);
         {
             let b = &self.s()?.board;
             let mut count: std::collections::BTreeMap<&str, usize> = Default::default();
@@ -1033,6 +1034,46 @@ impl Engine {
     pub(crate) fn discard_route(&mut self) {
         if self.route.take().is_some() {
             self.clear_tool_state_in_journal();
+        }
+    }
+
+    /// Whether a route session is currently active on this engine (including one resumed from a
+    /// recovery journal).
+    pub fn has_active_route(&self) -> bool {
+        self.route.is_some()
+    }
+
+    fn resume_route_from_recovery(&mut self, notes: &mut Vec<String>) {
+        #[derive(serde::Deserialize)]
+        enum RouteToolEnvelope {
+            Route(ticad_route::session_state::RouteSessionState),
+        }
+        let Some(RecoveryStatus::Recovered {
+            last_tool_state: Some((tool, steps)),
+            ..
+        }) = &self.recovery_status
+        else {
+            return;
+        };
+        if tool != "route" {
+            return;
+        }
+        let Ok(RouteToolEnvelope::Route(route_state)) = serde_json::from_slice(steps) else {
+            notes.push("Dropped unreadable route state from recovery journal; board restored".to_owned());
+            return;
+        };
+        let Ok(snap) = self.snapshot() else {
+            return;
+        };
+        match ticad_route::Route::resume(route_state, snap) {
+            Ok(route) => {
+                self.route = Some(route);
+                notes.push("Resumed in-progress route session".to_owned());
+            }
+            Err(e) => {
+                self.route = None;
+                notes.push(format!("Dropped stale route state ({e}); board restored"));
+            }
         }
     }
 

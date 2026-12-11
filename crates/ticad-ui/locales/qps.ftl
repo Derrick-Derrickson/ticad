@@ -242,6 +242,12 @@ recovery-failed-msg = [Řḗƈǿṽḗřẏ ĵǿŭřƞȧŀ ȧŧ { $path } ƈǿŭ
 recovery-compare-msg = [Ƈħȧƞɠḗş ṽş şȧṽḗƌ ƀǿȧřƌ: { $diff } ··········]
 recovery-compare-failed = [Ƈǿŭŀƌ ƞǿŧ ƈǿḿƥȧřḗ ẇīŧħ şȧṽḗƌ ƀǿȧřƌ: { $reason } ···········]
 recovery-discard-failed = [Ƈǿŭŀƌ ƞǿŧ ƌīşƈȧřƌ řḗƈǿṽḗřḗƌ ƈħȧƞɠḗş: { $reason } ···········]
+recovery-resumed-tool-msg = [Řḗşŭḿḗƌ īƞ-ƥřǿɠřḗşş { $tool } ƒřǿḿ řḗƈǿṽḗřẏ ĵǿŭřƞȧŀ (Ḗşƈ ŧǿ ƈȧƞƈḗŀ). ················]
+recovery-dropped-tool-msg = [Ḓřǿƥƥḗƌ şŧȧŀḗ { $tool } şŧȧŧḗ ƒřǿḿ řḗƈǿṽḗřẏ ĵǿŭřƞȧŀ ({ $reason }); ƀǿȧřƌ řḗşŧǿřḗƌ. ················]
+recovery-tool-route = [řǿŭŧḗ ···]
+recovery-tool-draw = [ƌřȧẇ ····]
+recovery-tool-move = [ḿǿṽḗ ····]
+recovery-tool-drag = [ƌřȧɠ ····]
 
 ## Netlist changes review panel (T2.552)
 

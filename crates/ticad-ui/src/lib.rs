@@ -27,6 +27,7 @@ pub mod panels;
 pub mod present;
 pub mod progress;
 pub mod recovery;
+pub mod recovery_resume;
 pub mod scale;
 pub mod session_restore;
 pub mod status;

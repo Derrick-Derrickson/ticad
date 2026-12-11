@@ -469,6 +469,7 @@ impl ShellState {
         state.refresh_unsaved();
         if let Some(status) = recovery_status {
             crate::recovery::post_recovery_message(&mut state, &status);
+            crate::recovery_resume::resume_after_recovery(&mut state, &status);
         }
         state.sync_cursor_click_handler();
         state.sync_cursor_move_handler();
@@ -1497,6 +1498,7 @@ impl ShellState {
                     }
                     if let Some(status) = self.handle.recovery_status() {
                         crate::recovery::post_recovery_message(self, &status);
+                        crate::recovery_resume::resume_after_recovery(self, &status);
                     }
                     if self.watch_on_open
                         && !self

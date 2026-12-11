@@ -345,6 +345,11 @@ impl EngineHandle {
         self.query(|e| e.recovery_status().cloned()).flatten()
     }
 
+    /// Whether a route session is currently active on the underlying engine.
+    pub fn has_active_route(&self) -> bool {
+        self.query(Engine::has_active_route).unwrap_or(false)
+    }
+
     /// Discard recovered changes (keeping the journal as a dated file) and reopen the saved board.
     pub fn discard_recovered(&self) -> Result<String, String> {
         let (tx, rx) = mpsc::channel();

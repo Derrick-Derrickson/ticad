@@ -9,6 +9,7 @@
 
 pub mod boards;
 pub mod drc;
+pub mod kill;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
