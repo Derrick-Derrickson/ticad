@@ -9,6 +9,7 @@ pub mod plan;
 pub mod record;
 pub mod rules;
 pub mod swap;
+pub mod swap_optimise;
 
 pub use back_annotation::{
     append_swap_op, back_annotation, back_annotation_swaps_only, BackAnnotationChange,

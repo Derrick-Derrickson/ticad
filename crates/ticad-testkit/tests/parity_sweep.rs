@@ -133,6 +133,7 @@ const CASES: &[Case] = &[
     Case { id: "ruleset.assign", pre: &["ruleset.define fine \"clearance=0.15 track_width=0.15\"", "netclass.assign * Default"], line: None },
     Case { id: "setup.import", pre: &[], line: Some("setup.import {BOARD} netclasses,defaults") },
     Case { id: "swap.gates", pre: &["netlist.import {DIR}/swap.net"], line: Some("swap.gates U1 A B") },
+    Case { id: "swap.optimise", pre: &["netlist.import {DIR}/swap.net"], line: Some("swap.optimise all") },
     Case { id: "swap.pins", pre: &["netlist.import {DIR}/swap.net"], line: Some("swap.pins U1.1 U1.2") },
     Case { id: "outline.from_selection", pre: &["draw.rect Dwgs.User 0,0 20,10", "select.all_on_layer Dwgs.User"], line: Some("outline.from_selection") },
     Case { id: "shape.intersect", pre: &["outline.cutout rect=120,110,125,115", "select.all_on_layer Edge.Cuts"], line: Some("shape.intersect") },

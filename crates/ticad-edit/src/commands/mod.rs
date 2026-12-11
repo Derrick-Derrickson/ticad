@@ -68,6 +68,7 @@ pub mod stack_template;
 pub mod stack_thickness;
 pub mod stitch;
 pub mod swap;
+pub mod swap_optimise;
 pub mod transform;
 pub mod ui;
 pub mod ui_customise;
@@ -139,6 +140,7 @@ pub(crate) fn build_registry_with_macro(
     draw::register(&mut reg).expect("draw command family");
     netlist::register(&mut reg).expect("netlist ECO command family");
     swap::register(&mut reg).expect("pin and gate swap command family");
+    swap_optimise::register(&mut reg).expect("automatic swap optimisation command");
     annot::register(&mut reg).expect("annotation command family");
     edit::register(&mut reg).expect("edit command family");
     duplicate::register(&mut reg).expect("duplicate command family");
