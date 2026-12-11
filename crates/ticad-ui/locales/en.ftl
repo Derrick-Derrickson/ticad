@@ -1019,5 +1019,6 @@ violations-col-location = Location
 violations-col-waived = Waived
 violations-col-group = Group
 violations-empty-no-board = Open a board and run DRC to view violations.
-violations-empty-none = No violations. Run DRC to check the board.
+violations-empty-not-run = DRC has not been run. Run DRC to list violations.
+violations-empty-none = No violations.
 violations-empty-filtered = No violations match the selected severity filter.

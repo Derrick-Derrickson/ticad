@@ -55,6 +55,8 @@ impl ViolationsGroupMode {
 struct ViolationsCacheKey {
     board_ptr: usize,
     snapshot_rev: u64,
+    markers_ptr: usize,
+    violations_ptr: usize,
     unit: LengthUnit,
     group_mode: ViolationsGroupMode,
     severity_filter: SeverityFilter,
@@ -147,16 +149,26 @@ impl ViolationsPanel {
         &self.table_state
     }
 
-    fn rebuild_if_needed(&mut self, snapshot: &Snapshot, unit: LengthUnit) {
+    /// Currently selected table row IDs.
+    pub fn table_selection(&self) -> &HashSet<RowId> {
+        &self.table_selection
+    }
+
+    fn rebuild_if_needed(&mut self, snapshot: &Snapshot, unit: LengthUnit) -> bool {
+        let markers_store = ticad_engine::markers::from_snapshot(snapshot);
+        let violations_arc = snapshot.violations();
+        let drc_has_run = markers_store.is_some() || violations_arc.is_some();
         let key = ViolationsCacheKey {
             board_ptr: Arc::as_ptr(&snapshot.board) as usize,
             snapshot_rev: snapshot.rev,
+            markers_ptr: markers_store.as_ref().map_or(0, |a| Arc::as_ptr(a) as usize),
+            violations_ptr: violations_arc.map_or(0, |a| Arc::as_ptr(a) as usize),
             unit,
             group_mode: self.group_mode,
             severity_filter: self.severity_filter,
         };
         if self.cached_key.as_ref() == Some(&key) {
-            return;
+            return false;
         }
         self.cached_key = Some(key);
         self.model_version = self.model_version.wrapping_add(1);
@@ -168,12 +180,12 @@ impl ViolationsPanel {
         self.model = build_table_model(
             &self.rows,
             total_count,
+            drc_has_run,
             unit,
             self.group_mode,
             self.model_version,
         );
-        self.table_selection
-            .retain(|&id| (id as usize) < self.rows.len());
+        true
     }
 
     fn draw_controls(&mut self, ui: &mut egui::Ui, tokens: &Tokens) {
@@ -298,9 +310,9 @@ impl ViolationsPanel {
         });
     }
 
-    fn sync_from_editor(&mut self, state: &ShellState) {
+    fn sync_from_editor(&mut self, state: &ShellState, force: bool) {
         let sel_rev = state.editor.selection.revision();
-        if sel_rev == self.last_selection_rev {
+        if !force && sel_rev == self.last_selection_rev {
             return;
         }
         self.last_selection_rev = sel_rev;
@@ -391,8 +403,8 @@ impl Panel for ViolationsPanel {
             return;
         };
 
-        self.rebuild_if_needed(&snapshot, unit);
-        self.sync_from_editor(state);
+        let rebuilt = self.rebuild_if_needed(&snapshot, unit);
+        self.sync_from_editor(state, rebuilt);
         self.draw_controls(ui, &tokens);
 
         let output = ItemTable::show(
@@ -518,6 +530,7 @@ fn group_mode_label(mode: ViolationsGroupMode) -> String {
 fn build_table_model(
     rows: &[ViolationRow],
     total_count: usize,
+    drc_has_run: bool,
     unit: LengthUnit,
     group_mode: ViolationsGroupMode,
     version: u64,
@@ -630,10 +643,17 @@ fn build_table_model(
         .collect();
 
     let empty_message = if total_count == 0 {
-        tr!(
-            "violations-empty-none",
-            context: "Empty state placeholder in Violations panel when no violations exist"
-        )
+        if !drc_has_run {
+            tr!(
+                "violations-empty-not-run",
+                context: "Empty state placeholder in Violations panel when DRC has not been run yet"
+            )
+        } else {
+            tr!(
+                "violations-empty-none",
+                context: "Empty state placeholder in Violations panel when DRC ran and found no violations"
+            )
+        }
     } else {
         tr!(
             "violations-empty-filtered",

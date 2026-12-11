@@ -91,6 +91,28 @@ fn wait_for_node(kit: &mut ticad_ui::testkit::UiTestKit, expected: &str) -> Acce
     panic!("timed out waiting for '{expected}' in Violations panel; visible names: {names:?}");
 }
 
+fn group_header_nodes(kit: &ticad_ui::testkit::UiTestKit) -> Vec<AccessibleNode> {
+    let mut headers: Vec<AccessibleNode> = kit
+        .widget_tree()
+        .into_iter()
+        .filter(|n| {
+            n.role == egui::accesskit::Role::Button
+                && n.name
+                    .as_deref()
+                    .is_some_and(|s| s.starts_with("▾ ") || s.starts_with("▸ "))
+                && n.bounds.is_some()
+        })
+        .collect();
+    headers.sort_by(|a, b| {
+        a.bounds
+            .unwrap()
+            .min
+            .y
+            .total_cmp(&b.bounds.unwrap().min.y)
+    });
+    headers
+}
+
 fn row_nodes(kit: &ticad_ui::testkit::UiTestKit) -> Vec<AccessibleNode> {
     let mut rows: Vec<AccessibleNode> = kit
         .widget_tree()
@@ -165,37 +187,93 @@ fn req_rul_154_violations_grouped_by_type_and_rule_filtered_by_severity() {
         .add_panel_with_default(Box::new(custom_panel), ViolationsPanel::default_placement());
     open_violations_panel(&mut kit);
 
-    // Default grouping is TypeAndRule: we should see group headers for both type+rule combinations
-    // and rows with severity glyphs + text.
-    wait_for_node(&mut kit, "clearance");
-    let visible_names: Vec<String> = kit
-        .widget_tree()
-        .into_iter()
-        .filter_map(|n| n.name)
-        .collect();
-    assert!(
-        visible_names
-            .iter()
-            .any(|n| n.contains("clearance") && n.contains("Clearance")),
-        "expected group for clearance + Clearance; got {visible_names:?}"
-    );
-    assert!(
-        visible_names
-            .iter()
-            .any(|n| n.contains("clearance") && n.contains("HighVoltage")),
-        "expected group for clearance + HighVoltage; got {visible_names:?}"
-    );
-    assert!(
-        visible_names
-            .iter()
-            .any(|n| n.contains("track_width") && n.contains("MinTrackWidth")),
-        "expected group for track_width + MinTrackWidth; got {visible_names:?}"
-    );
+    // Default grouping is TypeAndRule: we should see separate group header nodes for each
+    // type+rule combination, with the corresponding rows positioned under each header.
+    wait_for_node(&mut kit, "clearance — Clearance");
+    let headers = group_header_nodes(&kit);
+    let header_names: Vec<&str> = headers.iter().filter_map(|n| n.name.as_deref()).collect();
     assert_eq!(
-        row_nodes(&kit).len(),
-        4,
-        "all 4 violations should be visible initially"
+        header_names,
+        vec![
+            "▾ clearance — Clearance (1)",
+            "▾ clearance — HighVoltage (1)",
+            "▾ silk_overlap — SilkOverPad (1)",
+            "▾ track_width — MinTrackWidth (1)",
+        ],
+        "expected separate group header nodes for each type/rule pair"
     );
+
+    let rows = row_nodes(&kit);
+    assert_eq!(rows.len(), 4, "all 4 violations should be visible initially");
+    for (idx, (header, row)) in headers.iter().zip(rows.iter()).enumerate() {
+        let hy = header.bounds.unwrap().min.y;
+        let ry = row.bounds.unwrap().min.y;
+        assert!(
+            hy < ry,
+            "group header {idx} ({:?}) must appear above its row ({:?})",
+            header.name,
+            row.name
+        );
+        if let Some(next_header) = headers.get(idx + 1) {
+            assert!(
+                ry < next_header.bounds.unwrap().min.y,
+                "row {idx} ({:?}) must appear above next group header ({:?})",
+                row.name,
+                next_header.name
+            );
+        }
+    }
+
+    // Switch grouping mode to Type and verify group headers regroup accordingly.
+    kit.shell_mut()
+        .workspace
+        .panel_mut::<ViolationsPanel>(PANEL_ID)
+        .expect("Violations panel")
+        .set_group_mode(ViolationsGroupMode::Type);
+    kit.settle();
+    wait_for_node(&mut kit, "▾ clearance (2)");
+    let type_headers = group_header_nodes(&kit);
+    let type_header_names: Vec<&str> = type_headers
+        .iter()
+        .filter_map(|n| n.name.as_deref())
+        .collect();
+    assert_eq!(
+        type_header_names,
+        vec![
+            "▾ clearance (2)",
+            "▾ silk_overlap (1)",
+            "▾ track_width (1)",
+        ],
+        "switching to Type grouping must merge clearance rules into one header"
+    );
+    let type_rows = row_nodes(&kit);
+    assert!(
+        type_rows[0].bounds.unwrap().min.y > type_headers[0].bounds.unwrap().min.y
+            && type_rows[1].bounds.unwrap().min.y > type_headers[0].bounds.unwrap().min.y
+            && type_rows[1].bounds.unwrap().min.y < type_headers[1].bounds.unwrap().min.y,
+        "both clearance rows must sit under the 'clearance (2)' group header"
+    );
+
+    // Switch grouping mode to None and verify group headers disappear.
+    kit.shell_mut()
+        .workspace
+        .panel_mut::<ViolationsPanel>(PANEL_ID)
+        .expect("Violations panel")
+        .set_group_mode(ViolationsGroupMode::None);
+    kit.feed_event(egui::Event::PointerMoved(egui::Pos2::ZERO));
+    kit.settle();
+    assert!(
+        group_header_nodes(&kit).is_empty(),
+        "grouping None must not render group header nodes"
+    );
+
+    // Restore TypeAndRule grouping before testing severity filters.
+    kit.shell_mut()
+        .workspace
+        .panel_mut::<ViolationsPanel>(PANEL_ID)
+        .expect("Violations panel")
+        .set_group_mode(ViolationsGroupMode::TypeAndRule);
+    kit.settle();
 
     // Filter out Warnings and Ignored so only Errors remain.
     let warn_btn = wait_for_node(&mut kit, "Warnings");
@@ -269,20 +347,170 @@ fn req_rul_155_select_violation_zooms_and_highlights() {
     assert!(!rows.is_empty(), "Violations panel should display rows");
     let first_row = &rows[0];
     let first_name = first_row.name.clone().unwrap_or_default();
+    let parts: Vec<&str> = first_name.split(" | ").collect();
+    assert!(
+        parts.len() >= 5,
+        "expected row accessible name with ' | ' columns, got '{first_name}'"
+    );
+    let matched_row = source_rows
+        .iter()
+        .find(|r| {
+            let objects_text = if r.objects.is_empty() {
+                r.object_uuids.join(", ")
+            } else {
+                r.objects.join(", ")
+            };
+            let loc_text = format!(
+                "{:.2}, {:.2}",
+                r.location.x as f64 / 1_000_000.0,
+                r.location.y as f64 / 1_000_000.0
+            );
+            r.kind == parts[0]
+                && r.rule == parts[1]
+                && objects_text == parts[3]
+                && loc_text == parts[4]
+        })
+        .unwrap_or_else(|| {
+            panic!("clicked row '{first_name}' must match a violation in SnapshotViolationSource")
+        });
+
     kit.click_pos(first_row.bounds.unwrap().center());
     kit.settle();
 
-    // Verify selection/highlight updated with the violation's objects/marker.
+    // Verify selection/highlight holds the clicked violation's marker selection_id and object UUIDs.
     let selection = &kit.shell().state.editor.selection;
     assert!(
-        !selection.is_empty(),
-        "selecting violation row '{first_name}' must select/highlight its objects or marker"
+        selection.contains(&matched_row.selection_id),
+        "selecting violation row '{first_name}' must select marker {}",
+        matched_row.selection_id
     );
+    for uuid in &matched_row.object_uuids {
+        if !uuid.is_empty() {
+            assert!(
+                selection.contains(uuid),
+                "selecting violation row '{first_name}' must select object UUID {uuid}"
+            );
+        }
+    }
 
-    // Verify the canvas view zoomed/framed to the violation.
+    // Verify the canvas view zoomed/framed so the visible world rectangle contains the violation.
     let view_after = kit.shell().state.editor.view.clone();
     assert_ne!(
         view_before, view_after,
         "selecting violation row '{first_name}' must zoom/frame the canvas view"
+    );
+    let viewport = kit
+        .shell()
+        .state
+        .view_handle()
+        .map(|vh| vh.context().0)
+        .filter(|vp| vp.width > 0.0 && vp.height > 0.0)
+        .unwrap_or_else(|| ticad_edit::view::ViewportSize::new(1280.0, 800.0));
+    let visible = view_after.visible_board_bounds(viewport);
+    if matched_row.bounds.iter().any(|b| !b.is_empty()) {
+        for b in &matched_row.bounds {
+            if !b.is_empty() {
+                assert!(
+                    visible.min.x <= b.min.x
+                        && visible.max.x >= b.max.x
+                        && visible.min.y <= b.min.y
+                        && visible.max.y >= b.max.y,
+                    "visible world rect {visible:?} must contain violation bounds {b:?}"
+                );
+            }
+        }
+    } else {
+        assert!(
+            visible.contains(matched_row.location),
+            "visible world rect {visible:?} must contain violation location {:?}",
+            matched_row.location
+        );
+    }
+}
+
+#[test]
+fn violations_panel_refreshes_when_drc_runs_while_open() {
+    let mut kit = common::start_with_corpus("interf_u/interf_u.kicad_pcb", [1200, 800]);
+
+    // Open Violations panel before DRC has ever run.
+    open_violations_panel(&mut kit);
+    wait_for_node(&mut kit, "DRC has not been run.");
+    assert!(
+        row_nodes(&kit).is_empty(),
+        "no violation rows should exist before DRC runs"
+    );
+
+    // Run DRC while the panel is already open.
+    let reply = ticad_dsl::exec_line(&mut &kit.shell().state.handle, "check.drc")
+        .expect("exec check.drc");
+    assert!(!reply.reply.is_error, "check.drc failed: {}", reply.reply.text);
+    kit.shell_mut().state.poll_changes();
+    kit.settle();
+
+    // The already-open panel must refresh and display the new DRC rows.
+    wait_for_node(&mut kit, " | ");
+    assert!(
+        !row_nodes(&kit).is_empty(),
+        "already-open Violations panel must show rows after check.drc runs"
+    );
+}
+
+#[test]
+fn violations_panel_selection_does_not_drift_on_rebuild() {
+    let mut kit = common::start_with_corpus("interf_u/interf_u.kicad_pcb", [1200, 800]);
+
+    let scripted = ScriptedViolationSource {
+        rows: vec![
+            make_row(
+                "clearance",
+                "Clearance",
+                Severity::Warning,
+                vec!["R1 pad 1"],
+                vec!["u-warn-drift"],
+                Point::mm(10.0, 20.0),
+                false,
+            ),
+            make_row(
+                "track_width",
+                "MinTrackWidth",
+                Severity::Error,
+                vec!["track F.Cu"],
+                vec!["u-err-drift"],
+                Point::mm(30.0, 40.0),
+                false,
+            ),
+        ],
+    };
+
+    kit.shell_mut().add_panel_with_default(
+        Box::new(ViolationsPanel::with_source(Box::new(scripted))),
+        ViolationsPanel::default_placement(),
+    );
+    open_violations_panel(&mut kit);
+    wait_for_node(&mut kit, "clearance | Clearance");
+
+    // Select row 0 (Warning: clearance / Clearance).
+    let rows_before = row_nodes(&kit);
+    assert_eq!(rows_before.len(), 2);
+    kit.click_pos(rows_before[0].bounds.unwrap().center());
+    kit.settle();
+    assert!(kit.shell().state.editor.selection.contains("u-warn-drift"));
+
+    // Filter out Warnings so the Error row moves into index 0.
+    let warn_btn = wait_for_node(&mut kit, "Warnings");
+    kit.click_pos(warn_btn.bounds.unwrap().center());
+    kit.settle();
+
+    let rows_after = row_nodes(&kit);
+    assert_eq!(rows_after.len(), 1);
+    let panel = kit
+        .shell()
+        .workspace
+        .panel::<ViolationsPanel>(PANEL_ID)
+        .expect("Violations panel");
+    assert!(
+        panel.table_selection().is_empty(),
+        "table_selection must not drift to the new row at index 0 when the selected row is filtered out; got {:?}",
+        panel.table_selection()
     );
 }
