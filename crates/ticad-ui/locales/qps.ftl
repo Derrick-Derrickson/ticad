@@ -973,3 +973,4 @@ cmdline-no-board = [Ǿƥḗƞ ȧ ƀǿȧřƌ ƀḗƒǿřḗ ḗƞŧḗřīƞɠ ƈ
 ## Mouse stroke gestures
 gesture-matched = [Ɠḗşŧŭřḗ { $pattern }: { $command } ···]
 gesture-unknown = [Ŭƞķƞǿẇƞ ɠḗşŧŭřḗ: { $pattern } ····]
+gesture-cancelled = [Şŧřǿķḗ ɠḗşŧŭřḗ ƈȧƞƈḗŀŀḗƌ ···]

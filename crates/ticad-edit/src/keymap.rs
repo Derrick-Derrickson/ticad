@@ -800,26 +800,6 @@ impl Keymap {
         cleared
     }
 
-    /// Bind `(ctx, pattern)` to `cmd` as a preset/base default gesture (not a user override).
-    pub fn bind_gesture_default(
-        &mut self,
-        ctx: Context,
-        pattern: StrokePattern,
-        cmd: impl Into<String>,
-    ) {
-        let cmd = cmd.into();
-        if cmd.trim().is_empty() || self.effective_gestures.contains_key(&(ctx, pattern.clone())) {
-            return;
-        }
-        self.preset_gestures.insert((ctx, pattern.clone()), cmd.clone());
-        if !self.overrides_gesture_unbind.contains(&(ctx, pattern.clone()))
-            && !self.overrides_gesture_bind.contains_key(&(ctx, pattern.clone()))
-        {
-            self.effective_gestures.insert((ctx, pattern), cmd);
-            self.generation = next_keymap_gen();
-        }
-    }
-
     /// Bind `(ctx, pattern)` to `cmd` as a user override.
     #[allow(clippy::result_large_err)]
     pub fn bind_gesture(

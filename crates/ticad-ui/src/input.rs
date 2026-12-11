@@ -592,6 +592,14 @@ fn finish_gesture_and_dispatch(state: &mut ShellState) {
     }
 }
 
+fn cancel_gesture_with_status(state: &mut ShellState) {
+    state.gesture_recorder.cancel();
+    state.status.set_transient(crate::tr!(
+        "gesture-cancelled",
+        context: "Status bar message when an active mouse stroke gesture is cancelled"
+    ));
+}
+
 /// Dispatch pointer and wheel events over the canvas, using press-time stamped state
 /// (`InputRouter`) when available or stamping current frame events (UIG-140).
 #[allow(clippy::too_many_arguments)]
@@ -844,6 +852,16 @@ pub fn dispatch_canvas_pointer_and_wheel(
                 } else {
                     target_rect.contains(*pos) && pointer_on_canvas
                 };
+                if !*pressed
+                    && state.gesture_recorder.is_active()
+                    && let Some(raw_mb) = map_raw_button(*button)
+                    && state.gesture_recorder.button() == Some(raw_mb)
+                {
+                    state
+                        .gesture_recorder
+                        .push(to_screen_point(*pos, target_rect));
+                    finish_gesture_and_dispatch(state);
+                }
                 if on_target {
                     saw_on_target_pointer = true;
                     state.kbd_cursor_active = false;
@@ -854,23 +872,15 @@ pub fn dispatch_canvas_pointer_and_wheel(
                         response.request_focus();
                     }
                     let mods = map_tool_modifiers(*ev_mods);
-                    if let Some(raw_mb) = map_raw_button(*button)
+                    if *pressed
+                        && let Some(raw_mb) = map_raw_button(*button)
                         && gesture_settings.enabled
                         && gesture_settings.button.matches(raw_mb)
                         && !pan_map.is_pan_drag_button(raw_mb)
                     {
-                        if *pressed {
-                            state
-                                .gesture_recorder
-                                .begin(raw_mb, to_screen_point(*pos, target_rect));
-                        } else if state.gesture_recorder.is_active()
-                            && state.gesture_recorder.button() == Some(raw_mb)
-                        {
-                            state
-                                .gesture_recorder
-                                .push(to_screen_point(*pos, target_rect));
-                            finish_gesture_and_dispatch(state);
-                        }
+                        state
+                            .gesture_recorder
+                            .begin(raw_mb, to_screen_point(*pos, target_rect));
                     }
                     if let Some(mb) = map_button(*button)
                         && !pan_map.is_pan_drag_button(mb)
@@ -915,6 +925,17 @@ pub fn dispatch_canvas_pointer_and_wheel(
                 }
             }
         }
+    }
+
+    let pointer_gone_or_unfocused = !state.window_focused
+        || events.iter().any(|ev| {
+            matches!(
+                ev,
+                egui::Event::PointerGone | egui::Event::WindowFocused(false)
+            )
+        });
+    if pointer_gone_or_unfocused && state.gesture_recorder.is_active() {
+        cancel_gesture_with_status(state);
     }
 
     if zoom_scroll_y != 0.0

@@ -971,3 +971,4 @@ cmdline-no-board = Open a board before entering coordinates.
 ## Mouse stroke gestures
 gesture-matched = Gesture { $pattern }: { $command }
 gesture-unknown = Unknown gesture: { $pattern }
+gesture-cancelled = Stroke gesture cancelled

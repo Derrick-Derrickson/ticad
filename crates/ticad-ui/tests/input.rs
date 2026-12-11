@@ -956,3 +956,119 @@ fn stroke_gesture_draws_in_progress_and_updates_status_bar() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn stroke_gesture_released_outside_canvas_finishes_and_pointer_gone_cancels() {
+    let (dir, pcb) = make_temp_board("stroke_gesture_outside_release");
+    let mut shell = HeadlessShell::new(None, [800, 600]).unwrap();
+    setup_board(&mut shell, &pcb);
+
+    // Bind "E" stroke in Canvas context to view.toggle_units.
+    let pat = ticad_edit::gesture::StrokePattern::parse("E").unwrap();
+    {
+        let reg = shell
+            .shell
+            .state
+            .handle
+            .dispatcher()
+            .and_then(|d| {
+                d.as_any()
+                    .downcast_ref::<ticad_edit::Registry>()
+                    .map(|r| r.keymap())
+            })
+            .expect("keymap");
+        reg.lock()
+            .bind_gesture(Context::Canvas, pat, "view.toggle_units")
+            .unwrap();
+    }
+
+    shell.render_initial();
+    let canvas_rect = shell.shell.regions.canvas.expect("canvas rect");
+    let start = canvas_rect.center();
+    let outside = egui::pos2(canvas_rect.max.x + 80.0, start.y);
+    assert!(!canvas_rect.contains(outside));
+
+    let initial_units = shell.shell.state.status.units;
+
+    // Frame 1: press right button on canvas and drag east.
+    let mid = start + egui::vec2(60.0, 0.0);
+    shell.step_inputs(
+        vec![
+            egui::Event::PointerButton {
+                pos: start,
+                button: egui::PointerButton::Secondary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerMoved(mid),
+        ],
+        Duration::from_millis(16),
+    );
+    assert!(shell.shell.state.gesture_recorder.is_active());
+
+    // Frame 2: drag outside the canvas rect and release outside.
+    shell.step_inputs(
+        vec![
+            egui::Event::PointerMoved(outside),
+            egui::Event::PointerButton {
+                pos: outside,
+                button: egui::PointerButton::Secondary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+        Duration::from_millis(16),
+    );
+    assert!(
+        !shell.shell.state.gesture_recorder.is_active(),
+        "gesture recorder must not stay stuck after releasing outside canvas"
+    );
+    assert_ne!(shell.shell.state.status.units, initial_units);
+    let msg = shell
+        .shell
+        .state
+        .status
+        .transient
+        .as_ref()
+        .map(|t| t.text.clone())
+        .unwrap_or_default();
+    assert!(
+        msg.contains("E"),
+        "status bar should report the finished gesture on outside release, got: {msg:?}"
+    );
+
+    // Press right button on canvas, drag, then emit PointerGone in the next frame: stroke cancels and says so.
+    let p1 = start + egui::vec2(60.0, 0.0);
+    shell.step_inputs(
+        vec![
+            egui::Event::PointerButton {
+                pos: start,
+                button: egui::PointerButton::Secondary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerMoved(p1),
+        ],
+        Duration::from_millis(16),
+    );
+    assert!(shell.shell.state.gesture_recorder.is_active());
+    shell.step_inputs(vec![egui::Event::PointerGone], Duration::from_millis(16));
+    assert!(
+        !shell.shell.state.gesture_recorder.is_active(),
+        "gesture recorder must cancel on PointerGone"
+    );
+    let cancel_msg = shell
+        .shell
+        .state
+        .status
+        .transient
+        .as_ref()
+        .map(|t| t.text.clone())
+        .unwrap_or_default();
+    assert!(
+        !cancel_msg.is_empty(),
+        "status bar should report gesture cancellation on PointerGone"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

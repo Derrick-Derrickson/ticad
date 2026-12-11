@@ -391,20 +391,18 @@ pub enum GestureButton {
     #[default]
     Right,
     Middle,
-    Left,
     None,
 }
 
 impl GestureButton {
     /// All selectable gesture button options.
-    pub const ALL: &[Self] = &[Self::Right, Self::Middle, Self::Left, Self::None];
+    pub const ALL: &[Self] = &[Self::Right, Self::Middle, Self::None];
 
     /// Canonical preference string for this button.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Right => "right",
             Self::Middle => "middle",
-            Self::Left => "left",
             Self::None => "none",
         }
     }
@@ -414,7 +412,6 @@ impl GestureButton {
         match s.trim().to_ascii_lowercase().as_str() {
             "right" => Some(Self::Right),
             "middle" => Some(Self::Middle),
-            "left" => Some(Self::Left),
             "none" => Some(Self::None),
             _ => None,
         }
@@ -424,9 +421,7 @@ impl GestureButton {
     pub const fn matches(self, button: MouseButton) -> bool {
         matches!(
             (self, button),
-            (Self::Right, MouseButton::Right)
-                | (Self::Middle, MouseButton::Middle)
-                | (Self::Left, MouseButton::Left)
+            (Self::Right, MouseButton::Right) | (Self::Middle, MouseButton::Middle)
         )
     }
 }
@@ -481,7 +476,7 @@ pub fn register_gesture_prefs(schema: &mut PrefSchema) {
                 PREF_GESTURE_BUTTON,
                 "Input",
                 "Stroke gesture button",
-                "Mouse button held on the canvas to draw a stroke gesture (right, middle, left, or none).",
+                "Mouse button held on the canvas to draw a stroke gesture (right, middle, or none).",
                 PrefValue::String(GestureButton::default().as_str().into()),
             )
             .with_type(PrefType::Enum(
