@@ -299,6 +299,7 @@ impl Registry {
         r.register(crate::gerber::GerberX3Generator);
         r.register(crate::gerber::GerberJobGenerator);
         r.register(crate::drill::excellon::ExcellonGenerator);
+        r.register(crate::drill::GerberDrillGenerator);
         r.register(crate::drill::DrillMapGenerator);
         r.register(crate::drill::DrillReportGenerator);
         r.register(crate::placement::PositionGenerator);
