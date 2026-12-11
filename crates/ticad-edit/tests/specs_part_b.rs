@@ -158,10 +158,14 @@ fn every_part_b_command_has_menu_location_and_description() {
 
     // Board-requiring Part B commands report a disabled reason when no board is open.
     for id in menus_part_b::PART_B_BOARD_COMMANDS {
+        if reg.get(id).is_none() {
+            errors.push(format!("{id}: command not found in registry"));
+            continue;
+        }
         let res = reg.enabled(id, &empty_engine);
-        if !matches!(res, Err(ref msg) if !msg.trim().is_empty()) {
+        if !matches!(res, Err(ref msg) if msg.contains("No board is open")) {
             errors.push(format!(
-                "{id}: expected disabled reason when no board is open, got {res:?}"
+                "{id}: expected disabled reason containing \"No board is open\" when no board is open, got {res:?}"
             ));
         }
     }
