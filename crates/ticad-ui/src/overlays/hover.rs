@@ -1268,7 +1268,7 @@ fn summarize_candidate(board: &Board, c: &Candidate, unit: LengthUnit) -> HoverS
     }
 }
 
-fn item_kind_label(kind: ItemKind) -> String {
+pub(crate) fn item_kind_label(kind: ItemKind) -> String {
     match kind {
         ItemKind::Track => crate::tr!("hover-kind-track", context: "Hovered item kind: track"),
         ItemKind::Via => crate::tr!("hover-kind-via", context: "Hovered item kind: via"),

@@ -984,3 +984,7 @@ pick-menu-action-zoom = Zoom
 pick-menu-action-inspect = Inspect
 pick-menu-hint-overlap = ↑/↓ preview · Enter select · Esc close
 pick-menu-hint-under-cursor = ↑/↓ item · ←/→ action · Enter run · Esc close
+pick-menu-item-locked = locked
+pick-menu-sev-error = ERR
+pick-menu-sev-warning = WARN
+pick-menu-sev-ignore = IGN

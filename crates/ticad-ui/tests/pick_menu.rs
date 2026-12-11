@@ -133,12 +133,16 @@ fn req_ui_108_candidate_list_with_hover_preview() {
     );
 
     // Verify pop-up is positioned as a transient overlay that never covers the cursor (UIG-054).
-    if let Some(popup_rect) = shell.shell.state.pick_menu.popup_rect() {
-        assert!(
-            !popup_rect.contains(click_pos),
-            "transient pop-up {popup_rect:?} must never cover cursor {click_pos:?}"
-        );
-    }
+    let popup_rect = shell
+        .shell
+        .state
+        .pick_menu
+        .popup_rect()
+        .expect("overlap chooser pop-up must record its screen rect");
+    assert!(
+        !popup_rect.contains(click_pos),
+        "transient pop-up {popup_rect:?} must never cover cursor {click_pos:?}"
+    );
 
     // Hover / keyboard-navigate to the second candidate and verify hover preview changes.
     let snap = shell.shell.state.snapshot.clone().expect("snapshot");
@@ -214,40 +218,52 @@ fn req_ui_134_objects_under_cursor_popup_actions() {
         entries.len()
     );
 
-    // Action 1: Select the second object.
+    // Action 1: Select the second object via keyboard navigation (ArrowDown + Enter).
     let target_uuid = entries[1].uuid.clone();
-    shell.shell.state.trigger_pick_menu_object_select(&target_uuid);
-    step_frame(&mut shell);
+    step_ev(&mut shell, key_event(egui::Key::ArrowDown));
+    step_ev(&mut shell, key_event(egui::Key::Enter));
+    assert!(
+        !shell.shell.state.pick_menu.is_open(),
+        "Enter must close the objects-under-cursor pop-up after Select"
+    );
     assert_eq!(
         shell.shell.state.editor.selection.items(),
         &[target_uuid],
-        "Select action must select the chosen object"
+        "Select action via Enter must select the chosen object"
     );
 
-    // Re-open and test Action 2: Zoom to an object.
+    // Re-open and test Action 2: Zoom to an object via ArrowRight + Enter.
     shell.shell.state.send_command("inspect.under_cursor", Params::new());
     step_frame(&mut shell);
     let view_before = shell.shell.state.editor.view.clone();
     // Pan away first so Zoom measurably changes the view.
     shell.shell.state.editor.view = view_before.pan_screen(ScreenPoint::new(120.0, 80.0));
     let view_panned = shell.shell.state.editor.view.clone();
-    shell.shell.state.trigger_pick_menu_object_zoom(&entries[0].uuid);
-    step_frame(&mut shell);
+    step_ev(&mut shell, key_event(egui::Key::ArrowRight));
+    step_ev(&mut shell, key_event(egui::Key::Enter));
+    assert!(
+        !shell.shell.state.pick_menu.is_open(),
+        "Enter must close the objects-under-cursor pop-up after Zoom"
+    );
     let view_after_zoom = shell.shell.state.editor.view.clone();
     assert_ne!(
         view_after_zoom.center, view_panned.center,
-        "Zoom action must center/frame the chosen object"
+        "Zoom action via ArrowRight + Enter must center/frame the chosen object"
     );
 
-    // Re-open and test Action 3: Inspect an object.
+    // Re-open and test Action 3: Inspect an object via ArrowLeft (wraps Select -> Inspect) + Enter.
     shell.shell.state.send_command("inspect.under_cursor", Params::new());
     step_frame(&mut shell);
     let log_len_before = shell.shell.state.log.len();
-    shell.shell.state.trigger_pick_menu_object_inspect(&entries[0].uuid);
-    step_frame(&mut shell);
+    step_ev(&mut shell, key_event(egui::Key::ArrowLeft));
+    step_ev(&mut shell, key_event(egui::Key::Enter));
+    assert!(
+        !shell.shell.state.pick_menu.is_open(),
+        "Enter must close the objects-under-cursor pop-up after Inspect"
+    );
     assert!(
         shell.shell.state.log.len() > log_len_before,
-        "Inspect action must produce an inspection report in the log"
+        "Inspect action via ArrowLeft + Enter must produce an inspection report in the log"
     );
 
     // Escape closes the pop-up cleanly.
@@ -323,16 +339,22 @@ fn req_ui_135_violations_under_cursor_popup_actions() {
         to_mm(marker_pt.y)
     );
 
-    // Action 1: Select violation marker.
-    shell.shell.state.trigger_pick_menu_violation_select(&expected_sel_id);
-    step_frame(&mut shell);
+    // Action 1: Select violation marker via Enter (focused_action defaults to Select).
+    let _ = (&marker_key_str, &v_entries);
+    step_ev(&mut shell, key_event(egui::Key::Enter));
+    assert!(
+        !shell.shell.state.pick_menu.is_open(),
+        "Enter must close the violations-under-cursor pop-up after Select"
+    );
     assert_eq!(
         shell.shell.state.editor.selection.items(),
         &[expected_sel_id],
-        "Select action must select the violation marker"
+        "Select action via Enter must select the violation marker"
     );
 
-    // Action 2: Zoom to violation.
+    // Re-open and test Action 2: Zoom to violation via ArrowRight + Enter.
+    shell.shell.state.send_command("drc.under_cursor", Params::new());
+    step_frame(&mut shell);
     let view_panned = shell
         .shell
         .state
@@ -340,20 +362,30 @@ fn req_ui_135_violations_under_cursor_popup_actions() {
         .view
         .pan_screen(ScreenPoint::new(150.0, 90.0));
     shell.shell.state.editor.view = view_panned.clone();
-    shell.shell.state.trigger_pick_menu_violation_zoom(&marker_key_str);
-    step_frame(&mut shell);
+    step_ev(&mut shell, key_event(egui::Key::ArrowRight));
+    step_ev(&mut shell, key_event(egui::Key::Enter));
+    assert!(
+        !shell.shell.state.pick_menu.is_open(),
+        "Enter must close the violations-under-cursor pop-up after Zoom"
+    );
     assert_ne!(
         shell.shell.state.editor.view.center, view_panned.center,
-        "Zoom action must center/frame the violation"
+        "Zoom action via ArrowRight + Enter must center/frame the violation"
     );
 
-    // Action 3: Inspect violation.
-    let log_len_before = shell.shell.state.log.len();
-    shell.shell.state.trigger_pick_menu_violation_inspect(&v_entries[0].key);
+    // Re-open and test Action 3: Inspect violation via ArrowLeft + Enter.
+    shell.shell.state.send_command("drc.under_cursor", Params::new());
     step_frame(&mut shell);
+    let log_len_before = shell.shell.state.log.len();
+    step_ev(&mut shell, key_event(egui::Key::ArrowLeft));
+    step_ev(&mut shell, key_event(egui::Key::Enter));
+    assert!(
+        !shell.shell.state.pick_menu.is_open(),
+        "Enter must close the violations-under-cursor pop-up after Inspect"
+    );
     assert!(
         shell.shell.state.log.len() > log_len_before,
-        "Inspect action must log the violation details"
+        "Inspect action via ArrowLeft + Enter must log the violation details"
     );
 
     // Escape closes the pop-up cleanly.
@@ -364,5 +396,139 @@ fn req_ui_135_violations_under_cursor_popup_actions() {
     assert!(
         !shell.shell.state.pick_menu.is_open(),
         "Escape must close the violations-under-cursor pop-up"
+    );
+}
+
+#[test]
+fn plain_click_on_pad_or_track_over_zone_skips_chooser_and_keeps_shortcuts() {
+    let tmp = TempDirGuard::new("no_false_overlap");
+    let pcb = tmp.path().join("board.kicad_pcb");
+    std::fs::write(
+        &pcb,
+        r#"(kicad_pcb (version 20240108) (generator "ticad-test")
+  (general (thickness 1.6))
+  (layers
+    (0 "F.Cu" signal)
+    (31 "B.Cu" signal)
+    (44 "Edge.Cuts" user)
+  )
+  (net 0 "")
+  (net 1 "GND")
+  (net 2 "VCC")
+  (gr_rect (start 0 0) (end 40 30) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts") (uuid "edge-1"))
+  (footprint "Lib:R" (layer "F.Cu") (uuid "fp-1") (at 10 10)
+    (property "Reference" "R1" (at 0 0) (layer "F.SilkS"))
+    (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "GND") (uuid "pad-1"))
+    (pad "2" smd rect (at 3 0) (size 1 1) (layers "F.Cu") (net 2 "VCC") (uuid "pad-2")))
+  (segment (start 5 20) (end 30 20) (width 0.5) (layer "F.Cu") (net 2) (uuid "trk-vcc"))
+  (zone (net 1) (net_name "GND") (layer "F.Cu") (uuid "zone-gnd") (name "Z_GND")
+    (connect_pads (clearance 0.2))
+    (min_thickness 0.2)
+    (fill yes (thermal_gap 0.3) (thermal_bridge_width 0.4))
+    (polygon (pts (xy 2 2) (xy 38 2) (xy 38 28) (xy 2 28))))
+)
+"#,
+    )
+    .expect("write pad/zone board");
+    let mut shell =
+        HeadlessShell::new(Some(pcb.clone()), [900, 650]).expect("headless shell starts");
+    {
+        let km_handle = shell
+            .shell
+            .state
+            .keymap_handle()
+            .expect("keymap handle");
+        let mut km = km_handle.lock();
+        km.bind(
+            ticad_edit::keymap::Context::Canvas,
+            ticad_edit::keymap::KeySequence::parse("M").unwrap(),
+            "view.toggle_units",
+        )
+        .expect("bind M");
+    }
+    let r = ticad_dsl::exec_line(&mut &shell.shell.state.handle, "zone.fill Z_GND")
+        .expect("exec zone.fill");
+    assert!(!r.reply.is_error, "zone.fill failed: {}", r.reply.text);
+    shell.shell.state.poll_changes();
+
+    shell.render_initial();
+    let canvas_rect = shell.regions().canvas.expect("canvas region");
+
+    // 1. Plain click on footprint pad-1: must NOT open overlap chooser, must select pad-1,
+    // and canvas shortcut 'M' must work immediately.
+    let pad_pos = board_to_egui_pos(&shell, canvas_rect, Point::mm(10.0, 10.0));
+    step_ev(&mut shell, egui::Event::PointerMoved(pad_pos));
+    step_ev(
+        &mut shell,
+        egui::Event::PointerButton {
+            pos: pad_pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+    );
+    step_ev(
+        &mut shell,
+        egui::Event::PointerButton {
+            pos: pad_pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+    );
+    step_frame(&mut shell);
+    assert!(
+        !shell.shell.state.pick_menu.is_open(),
+        "plain click on a footprint pad must not open the overlap chooser"
+    );
+    assert_eq!(
+        shell.shell.state.editor.selection.items(),
+        &["pad-1".to_string()],
+        "plain click on a pad must select the pad"
+    );
+    let units_before = shell.shell.state.status.units;
+    step_ev(&mut shell, key_event(egui::Key::M));
+    assert_ne!(
+        shell.shell.state.status.units, units_before,
+        "canvas shortcut (M) after clicking a pad must work instead of being swallowed"
+    );
+
+    // 2. Plain click on track over filled zone: must NOT open overlap chooser, must select track,
+    // and canvas shortcut 'M' must work immediately.
+    let trk_pos = board_to_egui_pos(&shell, canvas_rect, Point::mm(20.0, 20.0));
+    step_ev(&mut shell, egui::Event::PointerMoved(trk_pos));
+    step_ev(
+        &mut shell,
+        egui::Event::PointerButton {
+            pos: trk_pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+    );
+    step_ev(
+        &mut shell,
+        egui::Event::PointerButton {
+            pos: trk_pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+    );
+    step_frame(&mut shell);
+    assert!(
+        !shell.shell.state.pick_menu.is_open(),
+        "plain click on a track over a filled zone must not open the overlap chooser"
+    );
+    assert_eq!(
+        shell.shell.state.editor.selection.items(),
+        &["trk-vcc".to_string()],
+        "plain click on a track over a zone must select the track"
+    );
+    let units_before_trk = shell.shell.state.status.units;
+    step_ev(&mut shell, key_event(egui::Key::M));
+    assert_ne!(
+        shell.shell.state.status.units, units_before_trk,
+        "canvas shortcut (M) after clicking a track over a zone must work"
     );
 }

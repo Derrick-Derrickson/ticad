@@ -1162,10 +1162,12 @@ impl ShellState {
         }
     }
 
-    fn open_under_cursor_popup(&mut self, id: &str, params: &Params) {
-        let Some(snap) = self.snapshot.clone() else {
-            return;
-        };
+    fn open_under_cursor_popup(
+        &mut self,
+        id: &str,
+        params: &Params,
+    ) -> Option<ticad_model::units::Point> {
+        let snap = self.snapshot.clone()?;
         let point = match (params.length("x"), params.length("y")) {
             (Some(x), Some(y)) => ticad_model::units::Point::new(x, y),
             _ => self
@@ -1202,6 +1204,7 @@ impl ShellState {
             self.pick_menu
                 .open_violations_under_cursor(screen_pos, &markers);
         }
+        Some(point)
     }
 
     pub(crate) fn apply_pick_menu_actions(
@@ -1411,8 +1414,18 @@ impl ShellState {
             }
         }
         if id == "inspect.under_cursor" || id == "drc.under_cursor" {
-            self.open_under_cursor_popup(id, &params);
-            let reply = self.handle.invoke_read(id, params);
+            let resolved_params = if let Some(point) = self.open_under_cursor_popup(id, &params)
+                && params.get("x").is_none()
+                && params.get("y").is_none()
+            {
+                params
+                    .clone()
+                    .with("x", ticad_engine::command::Value::Length(point.x))
+                    .with("y", ticad_engine::command::Value::Length(point.y))
+            } else {
+                params
+            };
+            let reply = self.handle.invoke_read(id, resolved_params);
             if !reply.text.is_empty() {
                 if reply.is_error {
                     self.status.set_transient(reply.text.clone());

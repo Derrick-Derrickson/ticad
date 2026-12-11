@@ -132,9 +132,18 @@ impl ViolationEntry {
         let selection_id = marker_selection_id(&m.key);
         let goto_target = m.key.to_string();
         let sev = match m.severity {
-            Severity::Error => "ERR",
-            Severity::Warning => "WARN",
-            Severity::Ignore => "IGN",
+            Severity::Error => crate::tr!(
+                "pick-menu-sev-error",
+                context: "Short severity tag for DRC error in pick menu"
+            ),
+            Severity::Warning => crate::tr!(
+                "pick-menu-sev-warning",
+                context: "Short severity tag for DRC warning in pick menu"
+            ),
+            Severity::Ignore => crate::tr!(
+                "pick-menu-sev-ignore",
+                context: "Short severity tag for ignored DRC violation in pick menu"
+            ),
         };
         let label = if m.rule.is_empty() {
             format!("[{sev}] {}", m.kind)
@@ -918,23 +927,27 @@ fn describe_item(
 ) -> (String, String) {
     let mut details = vec![layer_name.to_owned()];
     if locked {
-        details.push("locked".to_owned());
+        details.push(crate::tr!(
+            "pick-menu-item-locked",
+            context: "Detail tag for a locked item in the pick menu"
+        ));
     }
+    let kind_label = crate::overlays::hover::item_kind_label(kind);
     let label = match board.item(id) {
         Some(Item::Track(t)) => {
             let n = net_name(board, t.net);
             if n.is_empty() {
-                "Track".to_owned()
+                kind_label
             } else {
-                format!("Track {n}")
+                format!("{kind_label} {n}")
             }
         }
         Some(Item::Via(v)) => {
             let n = net_name(board, v.net);
             if n.is_empty() {
-                "Via".to_owned()
+                kind_label
             } else {
-                format!("Via {n}")
+                format!("{kind_label} {n}")
             }
         }
         Some(Item::Pad(p)) => {
@@ -949,27 +962,59 @@ fn describe_item(
                 details.push(n);
             }
             if fp_ref.is_empty() {
-                format!("Pad {}", p.number)
+                format!("{kind_label} {}", p.number)
             } else {
-                format!("Pad {fp_ref}.{}", p.number)
+                format!("{kind_label} {fp_ref}.{}", p.number)
             }
         }
         Some(Item::Footprint(fp)) => {
             if !fp.value.is_empty() {
                 details.push(fp.value.clone());
             }
-            format!("Footprint {}", fp.reference)
+            format!("{kind_label} {}", fp.reference)
         }
         Some(Item::Zone(z)) => {
             let n = net_name(board, z.net);
             if n.is_empty() {
-                "Zone".to_owned()
+                kind_label
             } else {
-                format!("Zone {n}")
+                format!("{kind_label} {n}")
             }
         }
-        Some(Item::Text(t)) => format!("Text \"{}\"", t.text),
-        _ => format!("{kind:?}"),
+        Some(Item::Text(t)) => format!("{kind_label} \"{}\"", t.text),
+        _ => kind_label,
     };
     (label, details.join(" · "))
+}
+
+/// Filter `pick()` results to only genuinely ambiguous candidates in the same top ranking group.
+///
+/// Drops container items (footprints, zones, rule areas) behind foreground items (pads, vias,
+/// tracks, text, etc.), drops zones/rule areas behind footprints, and drops locked items behind
+/// unlocked items so plain clicks on a pad or a track over a pour do not open the overlap chooser.
+pub fn disambiguation_candidates(candidates: &[Candidate]) -> Vec<Candidate> {
+    let Some(top) = candidates.first() else {
+        return Vec::new();
+    };
+    let top_group = ambiguity_group(top.kind);
+    candidates
+        .iter()
+        .filter(|c| c.locked == top.locked && ambiguity_group(c.kind) == top_group)
+        .cloned()
+        .collect()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AmbiguityGroup {
+    Foreground,
+    Footprint,
+    Region,
+}
+
+fn ambiguity_group(kind: ItemKind) -> AmbiguityGroup {
+    match kind {
+        ItemKind::Footprint => AmbiguityGroup::Footprint,
+        ItemKind::Zone | ItemKind::Area => AmbiguityGroup::Region,
+        _ => AmbiguityGroup::Foreground,
+    }
 }
