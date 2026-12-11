@@ -46,7 +46,13 @@ fn open_corpus_copy(name: &str) -> (TempDir, Engine, Registry) {
     (tmp, engine, reg)
 }
 
-fn first_track_and_via(engine: &Engine) -> (ItemId, Point, ItemId, Point) {
+struct ItemInfo {
+    id: ItemId,
+    uuid: String,
+    pos: Point,
+}
+
+fn first_track_and_via(engine: &Engine) -> (ItemInfo, ItemInfo) {
     let snap = engine.snapshot().expect("snapshot");
     let (track_idx, track) = snap
         .board
@@ -67,10 +73,16 @@ fn first_track_and_via(engine: &Engine) -> (ItemId, Point, ItemId, Point) {
         .next()
         .expect("board has at least one via");
     (
-        ItemId::new(ItemKind::Track, track_idx as u32),
-        track_mid,
-        ItemId::new(ItemKind::Via, via_idx as u32),
-        via.pos,
+        ItemInfo {
+            id: ItemId::new(ItemKind::Track, track_idx as u32),
+            uuid: track.uuid.clone(),
+            pos: track_mid,
+        },
+        ItemInfo {
+            id: ItemId::new(ItemKind::Via, via_idx as u32),
+            uuid: via.uuid.clone(),
+            pos: via.pos,
+        },
     )
 }
 
@@ -78,7 +90,7 @@ fn first_track_and_via(engine: &Engine) -> (ItemId, Point, ItemId, Point) {
 #[test]
 fn req_ui_130_mask_dim_or_highlight_non_matching() {
     let (_tmp, mut engine, reg) = open_corpus_copy("pic_programmer");
-    let (track_id, track_pt, via_id, via_pt) = first_track_and_via(&engine);
+    let (track, via) = first_track_and_via(&engine);
 
     let r = reg.dispatch(&mut engine, "filter.query", Params::new().text("expr", "Type == 'Via'"));
     assert!(!r.is_error, "filter.query failed: {}", r.text);
@@ -94,17 +106,17 @@ fn req_ui_130_mask_dim_or_highlight_non_matching() {
     let snap = engine.snapshot().expect("snapshot");
     let app = reg.appearance().get();
     assert_eq!(app.filter_display_mode(), FilterDisplayMode::Mask);
-    assert!(app.is_item_masked(track_id));
-    assert!(!app.is_item_masked(via_id));
+    assert!(app.is_item_masked(&track.uuid));
+    assert!(!app.is_item_masked(&via.uuid));
 
-    let picked_at_track = pick(track_pt, 500_000, &Filter::all(), &app, &snap);
+    let picked_at_track = pick(track.pos, 500_000, &Filter::all(), &app, &snap);
     assert!(
-        !picked_at_track.iter().any(|c| c.id == track_id),
+        !picked_at_track.iter().any(|c| c.id == track.id),
         "masked track must not be pickable"
     );
-    let picked_at_via = pick(via_pt, 500_000, &Filter::all(), &app, &snap);
+    let picked_at_via = pick(via.pos, 500_000, &Filter::all(), &app, &snap);
     assert!(
-        picked_at_via.iter().any(|c| c.id == via_id),
+        picked_at_via.iter().any(|c| c.id == via.id),
         "matching via must remain pickable in mask mode"
     );
 
@@ -118,13 +130,13 @@ fn req_ui_130_mask_dim_or_highlight_non_matching() {
 
     let app = reg.appearance().get();
     assert_eq!(app.filter_display_mode(), FilterDisplayMode::Dim);
-    assert!(!app.is_item_masked(track_id));
-    assert!(app.is_item_dimmed(track_id));
-    assert!(!app.is_item_dimmed(via_id));
+    assert!(!app.is_item_masked(&track.uuid));
+    assert!(app.is_item_dimmed(&track.uuid));
+    assert!(!app.is_item_dimmed(&via.uuid));
 
-    let picked_at_track = pick(track_pt, 500_000, &Filter::all(), &app, &snap);
+    let picked_at_track = pick(track.pos, 500_000, &Filter::all(), &app, &snap);
     assert!(
-        picked_at_track.iter().any(|c| c.id == track_id),
+        picked_at_track.iter().any(|c| c.id == track.id),
         "dimmed track must still be pickable"
     );
 
@@ -138,13 +150,13 @@ fn req_ui_130_mask_dim_or_highlight_non_matching() {
 
     let app = reg.appearance().get();
     assert_eq!(app.filter_display_mode(), FilterDisplayMode::Highlight);
-    assert!(app.is_item_highlighted(via_id));
-    assert!(!app.is_item_highlighted(track_id));
-    assert!(!app.is_item_masked(track_id));
+    assert!(app.is_item_highlighted(&via.uuid));
+    assert!(!app.is_item_highlighted(&track.uuid));
+    assert!(!app.is_item_masked(&track.uuid));
 
-    let picked_at_track = pick(track_pt, 500_000, &Filter::all(), &app, &snap);
+    let picked_at_track = pick(track.pos, 500_000, &Filter::all(), &app, &snap);
     assert!(
-        picked_at_track.iter().any(|c| c.id == track_id),
+        picked_at_track.iter().any(|c| c.id == track.id),
         "non-matching track must remain pickable in highlight mode"
     );
 }
@@ -201,7 +213,7 @@ fn req_ui_131_intensity_adjustable() {
 #[test]
 fn req_ui_132_clear_filter_display() {
     let (_tmp, mut engine, reg) = open_corpus_copy("pic_programmer");
-    let (track_id, track_pt, via_id, _) = first_track_and_via(&engine);
+    let (track, via) = first_track_and_via(&engine);
 
     let r = reg.dispatch(&mut engine, "filter.query", Params::new().text("expr", "Type == 'Via'"));
     assert!(!r.is_error, "filter.query failed: {}", r.text);
@@ -215,11 +227,11 @@ fn req_ui_132_clear_filter_display() {
     let snap = engine.snapshot().expect("snapshot");
     let app = reg.appearance().get();
     assert!(app.has_active_filter());
-    assert!(app.is_item_masked(track_id));
+    assert!(app.is_item_masked(&track.uuid));
     assert!(
-        !pick(track_pt, 500_000, &Filter::all(), &app, &snap)
+        !pick(track.pos, 500_000, &Filter::all(), &app, &snap)
             .iter()
-            .any(|c| c.id == track_id)
+            .any(|c| c.id == track.id)
     );
 
     let r = reg.dispatch(&mut engine, "filter.clear", Params::new());
@@ -228,14 +240,59 @@ fn req_ui_132_clear_filter_display() {
     assert!(reg.query_filter().get().is_none());
     let app = reg.appearance().get();
     assert!(!app.has_active_filter());
-    assert!(!app.is_item_masked(track_id));
-    assert!(!app.is_item_dimmed(track_id));
-    assert!(!app.is_item_highlighted(via_id));
+    assert!(!app.is_item_masked(&track.uuid));
+    assert!(!app.is_item_dimmed(&track.uuid));
+    assert!(!app.is_item_highlighted(&via.uuid));
     assert!((app.filter_non_matching_opacity_factor() - 1.0).abs() < 1e-6);
 
-    let picked_at_track = pick(track_pt, 500_000, &Filter::all(), &app, &snap);
+    let picked_at_track = pick(track.pos, 500_000, &Filter::all(), &app, &snap);
     assert!(
-        picked_at_track.iter().any(|c| c.id == track_id),
+        picked_at_track.iter().any(|c| c.id == track.id),
         "previously masked track must be pickable again after filter.clear"
+    );
+}
+
+#[test]
+fn mask_stays_accurate_after_deleting_item() {
+    let (_tmp, mut engine, reg) = open_corpus_copy("pic_programmer");
+    let (track, _) = first_track_and_via(&engine);
+    let snap0 = engine.snapshot().expect("snapshot");
+    assert!(snap0.board.vias.len() >= 2, "need at least 2 vias");
+    let via0_uuid = snap0.board.vias[0].uuid.clone();
+    let via1_uuid = snap0.board.vias[1].uuid.clone();
+    let via1_pos = snap0.board.vias[1].pos;
+
+    let r = reg.dispatch(&mut engine, "filter.query", Params::new().text("expr", "Type == 'Via'"));
+    assert!(!r.is_error, "filter.query failed: {}", r.text);
+    let r = reg.dispatch(
+        &mut engine,
+        "filter.display_mode",
+        Params::new().text("mode", "mask"),
+    );
+    assert!(!r.is_error, "filter.display_mode mask failed: {}", r.text);
+
+    // Delete via 0; via 1 shifts from index 1 to index 0.
+    let r = reg.dispatch(
+        &mut engine,
+        "object.remove",
+        Params::new().text("target", &via0_uuid),
+    );
+    assert!(!r.is_error, "object.remove failed: {}", r.text);
+
+    let snap1 = engine.snapshot().expect("snapshot after delete");
+    assert_eq!(snap1.board.vias[0].uuid, via1_uuid);
+    let app = reg.appearance().get();
+    assert!(!app.is_item_masked(&via1_uuid));
+    assert!(app.is_item_masked(&track.uuid));
+
+    let picked_at_via1 = pick(via1_pos, 500_000, &Filter::all(), &app, &snap1);
+    assert!(
+        picked_at_via1.iter().any(|c| c.uuid == via1_uuid),
+        "remaining matching via must stay pickable after earlier via deletion"
+    );
+    let picked_at_track = pick(track.pos, 500_000, &Filter::all(), &app, &snap1);
+    assert!(
+        !picked_at_track.iter().any(|c| c.uuid == track.uuid),
+        "masked track must remain unpickable after via deletion"
     );
 }

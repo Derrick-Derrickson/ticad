@@ -4,7 +4,6 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use ticad_model::item::ItemId;
 use ticad_model::LayerId;
 
 /// Object classes that can be shown/hidden, dimmed, or switched between filled and outline modes.
@@ -269,7 +268,7 @@ pub struct Appearance {
     #[serde(default = "default_filter_display_intensity")]
     filter_display_intensity: f32,
     #[serde(skip)]
-    filter_matched_items: Option<Arc<BTreeSet<ItemId>>>,
+    filter_matched_uuids: Option<Arc<BTreeSet<String>>>,
 }
 
 impl Default for Appearance {
@@ -293,7 +292,7 @@ impl Default for Appearance {
             net_class_colors: BTreeMap::new(),
             filter_display_mode: FilterDisplayMode::Dim,
             filter_display_intensity: default_filter_display_intensity(),
-            filter_matched_items: None,
+            filter_matched_uuids: None,
         }
     }
 }
@@ -502,58 +501,58 @@ impl Appearance {
         self.bump_if(changed)
     }
 
-    /// Set or clear the active filter's matched items. Returns `true` if changed.
-    pub fn set_filter_matched_items(&mut self, items: Option<BTreeSet<ItemId>>) -> bool {
-        let next = items.map(Arc::new);
-        let changed = self.filter_matched_items != next;
+    /// Set or clear the active filter's matched item UUIDs. Returns `true` if changed.
+    pub fn set_filter_matched_uuids(&mut self, uuids: Option<BTreeSet<String>>) -> bool {
+        let next = uuids.map(Arc::new);
+        let changed = self.filter_matched_uuids != next;
         if changed {
-            self.filter_matched_items = next;
+            self.filter_matched_uuids = next;
         }
         self.bump_if(changed)
     }
 
     /// Clear any active filter display (`filter.clear`). Returns `true` if an active filter was present.
     pub fn clear_filter_display(&mut self) -> bool {
-        self.set_filter_matched_items(None)
+        self.set_filter_matched_uuids(None)
     }
 
     /// Whether a filter result is currently active.
     pub fn has_active_filter(&self) -> bool {
-        self.filter_matched_items.is_some()
+        self.filter_matched_uuids.is_some()
     }
 
-    /// Whether `id` is masked (non-matching under [`FilterDisplayMode::Mask`]) and therefore not pickable.
-    pub fn is_item_masked(&self, id: ItemId) -> bool {
+    /// Whether `uuid` is masked (non-matching under [`FilterDisplayMode::Mask`]) and therefore not pickable.
+    pub fn is_item_masked(&self, uuid: &str) -> bool {
         self.filter_display_mode == FilterDisplayMode::Mask
             && self
-                .filter_matched_items
+                .filter_matched_uuids
                 .as_ref()
-                .is_some_and(|set| !set.contains(&id))
+                .is_some_and(|set| !set.contains(uuid))
     }
 
-    /// Whether `id` is dimmed (non-matching under [`FilterDisplayMode::Dim`] or [`FilterDisplayMode::Mask`]).
-    pub fn is_item_dimmed(&self, id: ItemId) -> bool {
+    /// Whether `uuid` is dimmed (non-matching under [`FilterDisplayMode::Dim`] or [`FilterDisplayMode::Mask`]).
+    pub fn is_item_dimmed(&self, uuid: &str) -> bool {
         matches!(
             self.filter_display_mode,
             FilterDisplayMode::Dim | FilterDisplayMode::Mask
         ) && self
-            .filter_matched_items
+            .filter_matched_uuids
             .as_ref()
-            .is_some_and(|set| !set.contains(&id))
+            .is_some_and(|set| !set.contains(uuid))
     }
 
-    /// Whether `id` is highlighted (matching under [`FilterDisplayMode::Highlight`]).
-    pub fn is_item_highlighted(&self, id: ItemId) -> bool {
+    /// Whether `uuid` is highlighted (matching under [`FilterDisplayMode::Highlight`]).
+    pub fn is_item_highlighted(&self, uuid: &str) -> bool {
         self.filter_display_mode == FilterDisplayMode::Highlight
             && self
-                .filter_matched_items
+                .filter_matched_uuids
                 .as_ref()
-                .is_some_and(|set| set.contains(&id))
+                .is_some_and(|set| set.contains(uuid))
     }
 
     /// Opacity multiplier (`0.0..=1.0`) for objects that do not match the active filter.
     pub fn filter_non_matching_opacity_factor(&self) -> f32 {
-        if self.filter_matched_items.is_none() {
+        if self.filter_matched_uuids.is_none() {
             return 1.0;
         }
         match self.filter_display_mode {
@@ -867,9 +866,9 @@ impl AppearanceHandle {
             .set_filter_display_intensity(intensity)
     }
 
-    /// Set or clear the active filter's matched items; returns `true` if changed.
-    pub fn set_filter_matched_items(&self, items: Option<BTreeSet<ItemId>>) -> bool {
-        self.0.lock().unwrap().set_filter_matched_items(items)
+    /// Set or clear the active filter's matched item UUIDs; returns `true` if changed.
+    pub fn set_filter_matched_uuids(&self, uuids: Option<BTreeSet<String>>) -> bool {
+        self.0.lock().unwrap().set_filter_matched_uuids(uuids)
     }
 
     /// Clear any active filter display; returns `true` if an active filter was present.

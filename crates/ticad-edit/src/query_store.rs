@@ -513,7 +513,6 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let store_run = r.query_store();
     let sel_run = r.selection();
     let filter_run = r.query_filter();
-    let appearance_run = r.appearance();
     r.register(
         spec(
             "query.run",
@@ -567,15 +566,12 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             let uuids = item_uuids(&snap.board, &items);
             let count = uuids.len();
             if mode == "filter" {
-                let matched: std::collections::BTreeSet<ticad_model::item::ItemId> =
-                    items.iter().copied().collect();
                 let uuid_set: HashSet<String> = uuids.into_iter().collect();
                 filter_run.set(Some(QueryFilter {
                     expr: q.source().to_owned(),
                     items,
                     uuids: uuid_set,
                 }));
-                appearance_run.set_filter_matched_items(Some(matched));
                 Reply::text(format!("filtered {count} object(s)"))
             } else {
                 sel_run.replace(uuids);

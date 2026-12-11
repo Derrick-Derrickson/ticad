@@ -567,7 +567,7 @@ fn insert_candidate(
     appearance: &Appearance,
     map: &mut BTreeMap<ItemId, Candidate>,
 ) {
-    if appearance.is_item_masked(id) {
+    if appearance.is_item_masked(&uuid) {
         return;
     }
     let locked = is_locked(board, &uuid);

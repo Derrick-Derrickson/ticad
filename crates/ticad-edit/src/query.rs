@@ -4,6 +4,7 @@
 //! and `ItemRef`-backed evaluation, with local evaluation only for non-`ItemRef` items such as
 //! footprints. Evaluation is chunked over the worker pool and deterministic in order.
 
+use crate::appearance::AppearanceHandle;
 use crate::params::{ParamSpec, ParamType};
 use crate::props;
 use crate::registry::{CommandSpec, Registry};
@@ -46,15 +47,32 @@ impl QueryFilter {
 
 /// Shared, switchable handle to the active query filter updated by `filter.query`.
 #[derive(Clone, Debug, Default)]
-pub struct QueryFilterHandle(Arc<Mutex<Option<QueryFilter>>>);
+pub struct QueryFilterHandle {
+    inner: Arc<Mutex<Option<QueryFilter>>>,
+    appearance: Option<AppearanceHandle>,
+}
 
 impl QueryFilterHandle {
+    /// Create a handle that synchronises active filter UUIDs with `appearance`.
+    pub fn with_appearance(appearance: AppearanceHandle) -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(None)),
+            appearance: Some(appearance),
+        }
+    }
+
     pub fn get(&self) -> Option<QueryFilter> {
-        self.0.lock().unwrap().clone()
+        self.inner.lock().unwrap().clone()
     }
 
     pub fn set(&self, filter: Option<QueryFilter>) {
-        *self.0.lock().unwrap() = filter;
+        let uuids = filter
+            .as_ref()
+            .map(|f| f.uuids.iter().cloned().collect::<BTreeSet<String>>());
+        *self.inner.lock().unwrap() = filter;
+        if let Some(app) = &self.appearance {
+            app.set_filter_matched_uuids(uuids);
+        }
     }
 
     pub fn clear(&self) {
@@ -451,7 +469,6 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     let filter_handle = r.query_filter();
-    let filter_appearance = r.appearance();
     let store_filter = r.query_store();
     let mut filter_spec = CommandSpec::new("filter.query", "Filter by query");
     filter_spec.description = "Filter board objects using a query expression.".into();
@@ -485,7 +502,6 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             };
             let items = q.run(&snap);
             store_filter.record_history(q.source());
-            let matched: BTreeSet<ItemId> = items.iter().copied().collect();
             let uuids: HashSet<String> = item_uuids(&snap.board, &items).into_iter().collect();
             let count = items.len();
             filter_handle.set(Some(QueryFilter {
@@ -493,7 +509,6 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 items,
                 uuids,
             }));
-            filter_appearance.set_filter_matched_items(Some(matched));
             Reply::text(format!("filtered {count} object(s)"))
         }),
     )?;
