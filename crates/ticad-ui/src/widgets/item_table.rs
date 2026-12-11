@@ -718,6 +718,7 @@ fn draw_group_row(
 
     let glyph = if collapsed { "▸" } else { "▾" };
     let text = format!("{glyph} {key} ({count})");
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), text.clone()));
     painter.text(
         Pos2::new(rect.left() + tokens.space_l, rect.center().y),
         Align2::LEFT_CENTER,
@@ -1209,10 +1210,11 @@ fn draw_empty_state(
     };
 
     let avail = ui.available_size();
-    let (rect, _) = ui.allocate_exact_size(
+    let (rect, resp) = ui.allocate_exact_size(
         Vec2::new(avail.x.max(1.0), (tokens.row * 3.0).min(avail.y.max(tokens.row))),
         Sense::hover(),
     );
+    crate::a11y::label_response(&resp, egui::accesskit::Role::Label, msg.clone());
     ui.painter_at(rect).text(
         rect.center(),
         Align2::CENTER_CENTER,

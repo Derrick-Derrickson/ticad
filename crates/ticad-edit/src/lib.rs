@@ -81,6 +81,7 @@ pub mod view_flip;
 pub mod view_history;
 pub mod view_pan;
 pub mod view_zoom;
+pub mod violation_view;
 pub mod vis_presets;
 pub mod workspace;
 
