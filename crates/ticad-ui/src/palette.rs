@@ -26,6 +26,15 @@ pub struct PaletteRow {
     pub score: u32,
 }
 
+#[derive(Clone, Debug)]
+struct CachedRowMeta {
+    title: String,
+    menu: Option<String>,
+    bindings: Vec<String>,
+    tl_form: String,
+    icon: Option<String>,
+}
+
 /// Active parameter-stepping state when running a command with parameters (UIG-079).
 #[derive(Clone, Debug)]
 pub struct ParamStepping {
@@ -107,6 +116,10 @@ pub struct CommandPalette {
     goto: PaletteGotoState,
     recent: Vec<String>,
     last_rect: Option<egui::Rect>,
+    catalog: std::collections::HashMap<String, CachedRowMeta>,
+    catalog_locale: String,
+    enabled_cache: std::collections::HashMap<String, (bool, Option<String>)>,
+    enabled_cache_key: Option<(Option<u64>, bool)>,
 }
 
 impl Default for CommandPalette {
@@ -130,6 +143,10 @@ impl CommandPalette {
             goto: PaletteGotoState::new(),
             recent: Vec::new(),
             last_rect: None,
+            catalog: std::collections::HashMap::new(),
+            catalog_locale: String::new(),
+            enabled_cache: std::collections::HashMap::new(),
+            enabled_cache_key: None,
         }
     }
 
@@ -212,6 +229,11 @@ impl CommandPalette {
         self.recent.truncate(MAX_RECENT);
     }
 
+    /// Pre-build the command catalog and enabled-state cache off the frame hot path.
+    pub fn warm(&mut self, state: &ShellState) {
+        self.refresh_matches_with_ctx(state, None);
+    }
+
     /// Recompute `matches` from the registry and latest snapshot on the calling thread.
     pub fn refresh_matches(&mut self, state: &ShellState) {
         self.refresh_matches_with_ctx(state, None);
@@ -235,53 +257,96 @@ impl CommandPalette {
         self.goto.clear();
         let query = &self.query;
         let recent = &self.recent;
-        let rows = state.handle.read(|engine| {
-            let dispatcher = engine.dispatcher();
-            let Some(reg) = dispatcher
-                .as_ref()
-                .and_then(|d| d.as_any().downcast_ref::<Registry>())
-            else {
-                return Vec::new();
-            };
-            let mut raw = ticad_edit::palette::search(reg, query, engine);
-            let mut out: Vec<PaletteRow> = raw
-                .drain(..)
-                .filter_map(|m| {
-                    let spec = reg.get(&m.id)?;
-                    Some(PaletteRow {
-                        id: m.id,
+        let snap_rev = state.snapshot.as_ref().map(|s| s.rev);
+        let can_step_back = palette_can_step_back(state);
+        let active_locale = crate::i18n::locale();
+        let dispatcher = state.handle.dispatcher();
+        let reg_arc = dispatcher.as_ref().and_then(|d| {
+            d.as_any()
+                .downcast_ref::<Registry>()
+                .map(|_| d.clone())
+        });
+        let Some(reg_disp) = reg_arc else {
+            self.matches.clear();
+            return;
+        };
+        let Some(reg) = reg_disp.as_any().downcast_ref::<Registry>() else {
+            self.matches.clear();
+            return;
+        };
+
+        if self.catalog.is_empty() || self.catalog_locale != active_locale {
+            self.catalog.clear();
+            for (spec, _) in ticad_edit::palette::search_specs(reg, "") {
+                self.catalog.insert(
+                    spec.id.clone(),
+                    CachedRowMeta {
                         title: crate::i18n::command_title(spec),
                         menu: spec.menu.clone(),
                         bindings: spec.bindings.clone(),
                         tl_form: usage(spec),
                         icon: spec.icon.clone(),
-                        enabled: m.enabled,
-                        disabled_reason: m.disabled_reason,
-                        score: m.score,
-                    })
-                })
-                .collect();
+                    },
+                );
+            }
+            self.catalog_locale = active_locale;
+        }
 
-            // UIG-077 & UIG-078: enabled first, disabled last; higher score first;
-            // recently used first on ties and empty query; then alphabetical by ID.
-            out.sort_by(|a, b| {
-                b.enabled
-                    .cmp(&a.enabled)
-                    .then_with(|| b.score.cmp(&a.score))
-                    .then_with(|| {
-                        let ra = recent.iter().position(|r| r == &a.id);
-                        let rb = recent.iter().position(|r| r == &b.id);
-                        match (ra, rb) {
-                            (Some(ia), Some(ib)) => ia.cmp(&ib),
-                            (Some(_), None) => std::cmp::Ordering::Less,
-                            (None, Some(_)) => std::cmp::Ordering::Greater,
-                            (None, None) => std::cmp::Ordering::Equal,
-                        }
-                    })
-                    .then_with(|| a.id.cmp(&b.id))
+        let cache_key = (snap_rev, can_step_back);
+        if self.enabled_cache_key != Some(cache_key) {
+            let new_enabled = state.handle.read(|engine| {
+                let mut map = std::collections::HashMap::new();
+                for m in ticad_edit::palette::search(reg, "", engine) {
+                    map.insert(m.id, (m.enabled, m.disabled_reason));
+                }
+                map
             });
-            out
+            self.enabled_cache = new_enabled;
+            self.enabled_cache_key = Some(cache_key);
+        }
+
+        let mut out: Vec<PaletteRow> = ticad_edit::palette::search_specs(reg, query)
+            .into_iter()
+            .filter_map(|(spec, score)| {
+                let meta = self.catalog.get(&spec.id)?;
+                let (enabled, disabled_reason) = self
+                    .enabled_cache
+                    .get(&spec.id)
+                    .cloned()
+                    .unwrap_or((true, None));
+                Some(PaletteRow {
+                    id: spec.id.clone(),
+                    title: meta.title.clone(),
+                    menu: meta.menu.clone(),
+                    bindings: meta.bindings.clone(),
+                    tl_form: meta.tl_form.clone(),
+                    icon: meta.icon.clone(),
+                    enabled,
+                    disabled_reason,
+                    score,
+                })
+            })
+            .collect();
+
+        // UIG-077 & UIG-078: enabled first, disabled last; higher score first;
+        // recently used first on ties and empty query; then alphabetical by ID.
+        out.sort_by(|a, b| {
+            b.enabled
+                .cmp(&a.enabled)
+                .then_with(|| b.score.cmp(&a.score))
+                .then_with(|| {
+                    let ra = recent.iter().position(|r| r == &a.id);
+                    let rb = recent.iter().position(|r| r == &b.id);
+                    match (ra, rb) {
+                        (Some(ia), Some(ib)) => ia.cmp(&ib),
+                        (Some(_), None) => std::cmp::Ordering::Less,
+                        (None, Some(_)) => std::cmp::Ordering::Greater,
+                        (None, None) => std::cmp::Ordering::Equal,
+                    }
+                })
+                .then_with(|| a.id.cmp(&b.id))
         });
+        let rows = out;
 
         self.matches = rows;
         self.last_query = Some(self.query.clone());

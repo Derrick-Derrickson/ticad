@@ -1725,6 +1725,7 @@ impl Shell {
             menubar_restored_once: false,
             last_canvas_id: None,
         };
+        shell.palette.warm(&shell.state);
         crate::panels::console::ConsolePanel::register(&mut shell);
         crate::panels::history::HistoryPanel::register(&mut shell);
         crate::panels::history_versions::VersionsPanel::register(&mut shell);
@@ -3326,6 +3327,8 @@ pub(crate) struct Core {
     focus: FocusManager,
     pub(crate) last_accesskit_update: Option<egui::accesskit::TreeUpdate>,
     pub(crate) last_viewport_outputs: BTreeMap<egui::ViewportId, egui::ViewportOutput>,
+    pub(crate) last_frame_timings: crate::latency::FrameTimings,
+    pub(crate) max_frame_timings: crate::latency::FrameTimings,
 }
 
 fn collect_shape_texts(
@@ -3386,6 +3389,8 @@ impl Core {
             focus: FocusManager::default(),
             last_accesskit_update: None,
             last_viewport_outputs: BTreeMap::new(),
+            last_frame_timings: crate::latency::FrameTimings::default(),
+            max_frame_timings: crate::latency::FrameTimings::default(),
         }
     }
 
@@ -3408,6 +3413,7 @@ impl Core {
         winit_host: Option<WinitHostArgs<'_>>,
     ) -> (egui::PlatformOutput, Option<Instant>) {
         let t0 = Instant::now();
+        let t_sync = Instant::now();
         shell.state.sync_theme();
         shell.state.sync_language();
         shell.state.sync_scale(self.egui_ctx.pixels_per_point());
@@ -3420,6 +3426,8 @@ impl Core {
         if std::mem::take(&mut shell.state.theme_dirty) {
             shell.state.ui_tokens.apply(&self.egui_ctx);
         }
+        let sync_ns = t_sync.elapsed().as_nanos() as u64;
+        let t_input = Instant::now();
         if !shell.palette.is_open()
             && !shell.preferences.is_open()
             && !shell.board_setup.is_open()
@@ -3430,6 +3438,7 @@ impl Core {
                 crate::cmdline::wants_tab(&shell.state),
             );
         }
+        let input_ns = t_input.elapsed().as_nanos() as u64;
         let canvas_tex = self.canvas.texture();
         let extra_textures: HashMap<crate::documents::DocumentId, (egui::TextureId, (u32, u32))> =
             self.extra_canvases
@@ -3459,6 +3468,7 @@ impl Core {
         });
 
         HEADLESS_VIEWPORT_OUTPUTS.with(|cell| cell.borrow_mut().clear());
+        let t_ui = Instant::now();
         let mut out = self.egui_ctx.clone().run_ui(raw, |root| {
             let open_palette = root.ctx().input_mut(|i| {
                 i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::P)
@@ -3500,13 +3510,17 @@ impl Core {
             }
         });
         drop(_host_guard);
+        let ui_ns = t_ui.elapsed().as_nanos() as u64;
         if let Some(update) = out.platform_output.accesskit_update.take() {
             self.focus
                 .update_from_accesskit(&shell.frame_regions, &update);
             self.last_accesskit_update = Some(update);
         }
 
+        let t_scene = Instant::now();
         let scene = shell.state.scene_for_draw(&self.gpu);
+        let scene_ns = t_scene.elapsed().as_nanos() as u64;
+        let t_canvas = Instant::now();
         let snap_rev = shell.state.snapshot.as_ref().map(|s| s.rev);
         let (view_ref, comp_ref, app_rev) = match view_for_draw.as_ref() {
             Some((v, c, rev)) => (Some(v), Some(c), *rev),
@@ -3556,6 +3570,7 @@ impl Core {
                 }
             }
         }
+        let canvas_ns = t_canvas.elapsed().as_nanos() as u64;
 
         self.last_frame_texts.clear();
         self.last_frame_text_rects.clear();
@@ -3577,6 +3592,7 @@ impl Core {
             }
         });
 
+        let t_egui_render = Instant::now();
         render_egui_to_view(
             &self.gpu,
             &mut self.egui_renderer,
@@ -3585,6 +3601,20 @@ impl Core {
             target_view,
             size,
         );
+        let egui_render_ns = t_egui_render.elapsed().as_nanos() as u64;
+        let total_ns = t0.elapsed().as_nanos() as u64;
+        let timings = crate::latency::FrameTimings {
+            poll_ns: 0,
+            sync_ns,
+            input_ns,
+            ui_ns,
+            scene_ns,
+            canvas_ns,
+            egui_render_ns,
+            total_ns,
+        };
+        self.last_frame_timings = timings;
+        self.max_frame_timings = crate::latency::FrameTimings::max_of(self.max_frame_timings, timings);
         shell.state.frame_ms = shell.state.frame_ms * 0.9 + t0.elapsed().as_secs_f32() * 100.0;
         let next_repaint = out
             .viewport_output
@@ -4680,6 +4710,21 @@ impl HeadlessShell {
         self.redraw.mark_change();
     }
 
+    /// Most recent frame's per-section UI-thread timings.
+    pub fn last_frame_timings(&self) -> crate::latency::FrameTimings {
+        self.core.last_frame_timings
+    }
+
+    /// Element-wise maximum of per-section UI-thread timings since startup or last reset.
+    pub fn max_frame_timings(&self) -> crate::latency::FrameTimings {
+        self.core.max_frame_timings
+    }
+
+    /// Reset the accumulated maximum per-section UI-thread timings.
+    pub fn reset_max_frame_timings(&mut self) {
+        self.core.max_frame_timings = crate::latency::FrameTimings::default();
+    }
+
     fn draw_frame(&mut self, events: Vec<egui::Event>, time: Duration) {
         let mut all_events = std::mem::take(&mut self.pending_events);
         all_events.extend(events);
@@ -4697,13 +4742,24 @@ impl HeadlessShell {
             .entry(egui::ViewportId::ROOT)
             .or_default()
             .native_pixels_per_point = Some(ppp);
+        let t_poll = Instant::now();
         let mut state_changed = self.shell.state.poll_changes();
         if self.shell.poll_documents() {
             state_changed = true;
         }
+        let poll_ns = t_poll.elapsed().as_nanos() as u64;
         let (out, egui_next_repaint) =
             self.core
                 .run(&mut self.shell, raw, &self.view, self.size);
+        self.core.last_frame_timings.poll_ns = poll_ns;
+        self.core.last_frame_timings.total_ns =
+            self.core.last_frame_timings.total_ns.saturating_add(poll_ns);
+        self.core.max_frame_timings.poll_ns = self.core.max_frame_timings.poll_ns.max(poll_ns);
+        self.core.max_frame_timings.total_ns = self
+            .core
+            .max_frame_timings
+            .total_ns
+            .max(self.core.last_frame_timings.total_ns);
         for cmd in &out.commands {
             if let egui::OutputCommand::CopyText(text) = cmd {
                 self.last_copied_text = Some(text.clone());

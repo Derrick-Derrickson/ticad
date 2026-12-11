@@ -33,12 +33,13 @@ USAGE:
                                     own physical core; --max-serial F (timed runs only) fails any
                                     operation whose fitted serial fraction exceeds F or any result
                                     that differs from the one-thread result
-  ticad bench latency BOARD [--threads N] [--queries N] [--report FILE] [--wait-quiet [S]]
+  ticad bench latency BOARD [--gui] [--threads N] [--queries N] [--rounds N] [--gpu NAME] [--size WxH] [--report FILE] [--out DIR] [--wait-quiet [S]]
                                     snapshot answers (probe, pick) and interactive job start while
-                                    DRC and zone fill saturate the pool; the report is the maximum
-                                    (timed runs wait for a quiet machine; exit 3 = not measured;
-                                    exit 1 = a bound missed); the pool defaults to the logical
-                                    CPUs less two, left to the query and engine threads
+                                    DRC and zone fill saturate the pool; with --gui, injects all
+                                    input classes into the real app idle and under load (<= 5 ms on GPU);
+                                    the report is the maximum (timed runs wait for a quiet machine;
+                                    exit 3 = not measured; exit 1 = a bound missed); the pool defaults
+                                    to the logical CPUs less two, left to the query and engine threads
   ticad bench fps BOARD [--check] [--report FILE] [--out DIR] [--gpu NAME] [--frames N]
                         [--size WxH] [--wait-quiet [S]]
                                     scripted pan and zoom tour on BOARD in the real app; reports
@@ -504,15 +505,16 @@ fn bench_scale(args: &[String]) {
         }
 }
 
-/// ticad bench latency BOARD [--threads N] [--queries N] [--report FILE] [--out DIR] [--wait-quiet [S]]
+/// ticad bench latency BOARD [--gui] [--threads N] [--queries N] [--rounds N] [--gpu NAME] [--size WxH] [--report FILE] [--out DIR] [--wait-quiet [S]]
 /// Always timed: waits for a quiet machine and repeats a void run (see `with_quiet`). The report
 /// (`ticad-report 1 latency`) goes to FILE, or to stdout; the summary goes to stdout after it.
 /// `--out DIR` receives `quiet.json`; without it the samples go to stderr.
 fn bench_latency(args: &[String]) {
     let Some(board) = args.first().filter(|a| !a.starts_with("--")) else {
-        eprintln!("usage: ticad bench latency BOARD [--threads N] [--queries N] [--report FILE] [--out DIR] [--wait-quiet [S]]");
+        eprintln!("usage: ticad bench latency BOARD [--gui] [--threads N] [--queries N] [--rounds N] [--gpu NAME] [--size WxH] [--report FILE] [--out DIR] [--wait-quiet [S]]");
         std::process::exit(2)
     };
+    let gui = args.iter().any(|a| a == "--gui");
     let count = |name: &str, default: usize| -> usize {
         num_flag(args, name)
             .unwrap_or_else(|e| {
@@ -525,13 +527,29 @@ fn bench_latency(args: &[String]) {
     // The default leaves CPUs for the threads outside the pool (see `LATENCY_RESERVED_CPUS`).
     let threads = count("--threads", ticad_agent::scale::latency_threads(cores));
     let queries = count("--queries", 200);
-    // `--report FILE` is the latency report, not the quiet-run directory: keep it out of the
-    // quiet-wait arguments so `write_quiet` never reads it.
+    let rounds = count("--rounds", 3);
+    let prefer_adapter = flag(args, "--gpu").or_else(|| std::env::var("TICAD_GPU").ok());
+    let size = match flag(args, "--size") {
+        Some(s) => {
+            let Some((w, h)) = s.split_once('x').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))) else {
+                eprintln!("ticad bench latency: --size: expected WxH, got `{s}`");
+                std::process::exit(2)
+            };
+            [w, h]
+        }
+        None => [1280, 720],
+    };
+    // `--report FILE` is the latency report, not the quiet-run directory: keep it and GUI-only
+    // flags out of the quiet-wait arguments so `with_quiet` never misparses them.
     let mut wait_args = vec![];
     let mut i = 0;
     while i < args.len() {
-        if args[i] == "--report" {
+        if matches!(args[i].as_str(), "--report" | "--gpu" | "--size" | "--rounds") {
             i += 2;
+            continue;
+        }
+        if args[i] == "--gui" {
+            i += 1;
             continue;
         }
         wait_args.push(args[i].clone());
@@ -539,6 +557,40 @@ fn bench_latency(args: &[String]) {
     }
     if !wait_args.iter().any(|a| a == "--wait-quiet") {
         wait_args.push("--wait-quiet".into());
+    }
+    if gui {
+        let cfg = ticad_ui::latency::GuiLatencyConfig {
+            size,
+            prefer_adapter,
+            threads,
+            rounds,
+        };
+        let result = std::cell::RefCell::new(None);
+        let measure = || match ticad_ui::latency::run_gui_latency(Some(std::path::Path::new(board)), &cfg) {
+            Ok(r) => *result.borrow_mut() = Some(r),
+            Err(e) => {
+                eprintln!("ticad bench latency: {e}");
+                std::process::exit(1)
+            }
+        };
+        with_quiet(&wait_args, measure);
+        let Some(run) = result.into_inner() else { std::process::exit(1) };
+        let text = run.combined.to_text();
+        match flag(args, "--report") {
+            Some(out) => {
+                if let Err(e) = std::fs::write(&out, &text) {
+                    eprintln!("ticad bench latency: {out}: {e}");
+                    std::process::exit(1)
+                }
+            }
+            None => say!("{text}"),
+        }
+        sayln!("{}", run.summary());
+        if let Err(e) = run.check().and_then(|()| run.check_ui_thread_1ms()) {
+            eprintln!("ticad bench latency: bound missed: {e}");
+            std::process::exit(1)
+        }
+        return;
     }
     let result = std::cell::RefCell::new(None);
     let measure = || match ticad_agent::scale::measure_latency(std::path::Path::new(board), threads, queries) {

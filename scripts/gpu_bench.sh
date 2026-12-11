@@ -45,8 +45,28 @@ run_for_gpu() {
         cat "$gpu_out/fps-report.txt"
     fi
     case "$rc" in
-        0) return 0 ;;
+        0) ;;
         3) echo "gpu bench ($label): NOT MEASURED (machine not quiet within the wait)" >&2; exit 77 ;;
+        *) exit "$rc" ;;
+    esac
+
+    # REQ_UI_281 GUI input latency check (T2.150): <= 5 ms across all input classes, idle and under load.
+    rc=0
+    if [ -n "$gpu_name" ]; then
+        "$TICAD" bench latency "$BOARD" --gui --gpu "$gpu_name" \
+            --wait-quiet "$WAIT_S" --require-gpu --settle 20 --quiet-attempts 5 \
+            --report "$gpu_out/latency-report.txt" --out "$gpu_out" || rc=$?
+    else
+        "$TICAD" bench latency "$BOARD" --gui \
+            --wait-quiet "$WAIT_S" --require-gpu --settle 20 --quiet-attempts 5 \
+            --report "$gpu_out/latency-report.txt" --out "$gpu_out" || rc=$?
+    fi
+    if [ -f "$gpu_out/latency-report.txt" ]; then
+        cat "$gpu_out/latency-report.txt"
+    fi
+    case "$rc" in
+        0) return 0 ;;
+        3) echo "gpu latency ($label): NOT MEASURED (machine not quiet within the wait)" >&2; exit 77 ;;
         *) exit "$rc" ;;
     esac
 }

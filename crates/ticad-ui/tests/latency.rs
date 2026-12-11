@@ -78,3 +78,130 @@ fn latency_probe_ignores_sentinel_id() {
     assert_eq!(p.report().events, 0);
     assert_eq!(p.report().max_ns, 0);
 }
+
+// req: REQ_UI_281
+#[test]
+fn req_ui_281_visible_response_within_5_ms() {
+    use ticad_ui::latency::{run_gui_latency, GuiLatencyConfig, ALL_INPUT_CLASSES};
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .find(|p| p.join("corpus/boards").exists())
+        .expect("workspace root with corpus/boards");
+    let board = root.join("corpus/boards/pic_programmer/pic_programmer.kicad_pcb");
+    let tmp = std::env::temp_dir().join(format!(
+        "ticad-ui-req281-{}.kicad_pcb",
+        std::process::id()
+    ));
+    std::fs::copy(&board, &tmp).expect("copy corpus board");
+
+    let cfg = GuiLatencyConfig {
+        threads: 2,
+        rounds: 2,
+        ..Default::default()
+    };
+    let res = run_gui_latency(Some(&tmp), &cfg);
+    let _ = std::fs::remove_file(&tmp);
+
+    let res = res.expect("run_gui_latency succeeds");
+    assert_eq!(
+        res.classes_covered.len(),
+        ALL_INPUT_CLASSES.len(),
+        "all input classes must be covered"
+    );
+    assert!(
+        res.load_tasks_completed > 0,
+        "DRC and zone fill load must run during loaded phase"
+    );
+    assert!(res.idle.events > 0, "idle phase must record events");
+    assert!(res.loaded.events > 0, "loaded phase must record events");
+    assert!(res.combined.max_ns > 0, "max latency must be positive");
+    // On a hardware GPU, assert the strict 5 ms maximum bound (UIG-106).
+    // Lavapipe/software runs verify event coverage and load execution only.
+    res.check().expect("REQ_UI_281 5 ms bound on hardware GPU");
+}
+
+// Infrastructure test, no requirement (T2.150: all 8 input classes covered and recorded).
+#[test]
+fn latency_events_all_classes_covered() {
+    use ticad_ui::latency::{run_gui_latency, GuiLatencyConfig, InputClass, ALL_INPUT_CLASSES};
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .find(|p| p.join("corpus/boards").exists())
+        .expect("workspace root with corpus/boards");
+    let board = root.join("corpus/boards/ecc83/ecc83-pp.kicad_pcb");
+    let tmp = std::env::temp_dir().join(format!(
+        "ticad-ui-classes-{}.kicad_pcb",
+        std::process::id()
+    ));
+    std::fs::copy(&board, &tmp).expect("copy corpus board");
+
+    let cfg = GuiLatencyConfig {
+        threads: 1,
+        rounds: 1,
+        ..Default::default()
+    };
+    let res = run_gui_latency(Some(&tmp), &cfg);
+    let _ = std::fs::remove_file(&tmp);
+
+    let res = res.expect("run_gui_latency succeeds");
+    for class in ALL_INPUT_CLASSES {
+        assert!(
+            res.classes_covered.contains(&class),
+            "missing input class {class:?} in {:?}",
+            res.classes_covered
+        );
+    }
+    assert!(
+        res.classes_covered.contains(&InputClass::PointerMove)
+            && res.classes_covered.contains(&InputClass::Click)
+            && res.classes_covered.contains(&InputClass::Drag)
+            && res.classes_covered.contains(&InputClass::Wheel)
+            && res.classes_covered.contains(&InputClass::Key)
+            && res.classes_covered.contains(&InputClass::PaletteKeystroke)
+            && res.classes_covered.contains(&InputClass::PanelEdit)
+            && res.classes_covered.contains(&InputClass::CommandStart)
+    );
+    assert!(res.idle.events >= ALL_INPUT_CLASSES.len() as u64);
+    assert!(res.loaded.events >= ALL_INPUT_CLASSES.len() as u64);
+}
+
+// Infrastructure test, no requirement (T2.150 / UIG-107: instrumented UI-thread frame sections <= 1 ms on GPU).
+#[test]
+fn ui_thread_no_call_over_1_ms() {
+    use ticad_ui::latency::{run_gui_latency, GuiLatencyConfig};
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .find(|p| p.join("corpus/boards").exists())
+        .expect("workspace root with corpus/boards");
+    let board = root.join("corpus/boards/pic_programmer/pic_programmer.kicad_pcb");
+    let tmp = std::env::temp_dir().join(format!(
+        "ticad-ui-1ms-{}.kicad_pcb",
+        std::process::id()
+    ));
+    std::fs::copy(&board, &tmp).expect("copy corpus board");
+
+    let cfg = GuiLatencyConfig {
+        threads: 2,
+        rounds: 2,
+        ..Default::default()
+    };
+    let res = run_gui_latency(Some(&tmp), &cfg);
+    let _ = std::fs::remove_file(&tmp);
+
+    let res = res.expect("run_gui_latency succeeds");
+    let sections = res.max_frame_timings.sections();
+    assert_eq!(sections.len(), 7);
+    assert!(
+        res.max_frame_timings.total_ns > 0,
+        "instrumented frame timings must be recorded"
+    );
+    assert!(
+        sections.iter().any(|(_, ns)| *ns > 0),
+        "at least one instrumented frame section must be non-zero"
+    );
+    res.check_ui_thread_1ms()
+        .expect("UIG-107 UI-thread sections <= 1 ms on hardware GPU");
+}
