@@ -965,5 +965,5 @@ toolbars-command-entry = { $title } ({ $id })
 
 ## Command line
 cmdline-prompt = >
-cmdline-hint = Type a tl command or coordinate (X,Y, +dx,+dy, r<angle)…
+cmdline-hint = Type a tl command or coordinate (X,Y, +dx,+dy, len<angle)…
 cmdline-no-board = Open a board before entering coordinates.

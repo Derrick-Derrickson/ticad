@@ -3414,7 +3414,11 @@ impl Core {
             && !shell.preferences.is_open()
             && !shell.board_setup.is_open()
         {
-            self.focus.preprocess_input(&self.egui_ctx, &mut raw);
+            self.focus.preprocess_input(
+                &self.egui_ctx,
+                &mut raw,
+                crate::cmdline::wants_tab(&shell.state),
+            );
         }
         let canvas_tex = self.canvas.texture();
         let extra_textures: HashMap<crate::documents::DocumentId, (egui::TextureId, (u32, u32))> =

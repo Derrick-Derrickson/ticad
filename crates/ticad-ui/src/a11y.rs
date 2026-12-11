@@ -59,7 +59,12 @@ impl FocusManager {
 
     /// Inspect raw input events before `egui` processes them, handling `Tab`/`Shift+Tab`
     /// in reading order and `F6`/`Shift+F6` between regions, and updating focus-ring visibility.
-    pub fn preprocess_input(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+    pub fn preprocess_input(
+        &mut self,
+        ctx: &egui::Context,
+        raw: &mut egui::RawInput,
+        cmdline_wants_tab: bool,
+    ) {
         let mut requested_target: Option<NodeId> = None;
         let mut consumed_indices = Vec::new();
         let current = ctx.memory(|m| m.focused()).map(|id| id.accesskit_id());
@@ -84,7 +89,8 @@ impl FocusManager {
                     } else if *key == egui::Key::Tab
                         && (!modifiers.any() || modifiers.shift_only())
                         && !current.is_some_and(|id| self.multiline_inputs.contains(&id))
-                        && !(modifiers.is_none()
+                        && !(cmdline_wants_tab
+                            && modifiers.is_none()
                             && current == Some(crate::cmdline::cmdline_input_id().accesskit_id()))
                     {
                         if let Some(target) = self.next_tab_target(current, modifiers.shift)

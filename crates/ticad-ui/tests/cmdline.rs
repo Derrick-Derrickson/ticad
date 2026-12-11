@@ -49,14 +49,17 @@ fn wait_for_rev_gt(kit: &mut UiTestKit, prev_rev: u64) -> u64 {
 }
 
 #[track_caller]
-fn wait_for_widget_text(kit: &mut UiTestKit, needle: &str) {
+fn wait_for_console_widget_text(kit: &mut UiTestKit, needle: &str) {
+    let bottom_dock = kit
+        .regions()
+        .bottom_dock
+        .expect("bottom_dock region present");
     for _ in 0..300 {
         kit.step_frames(2);
-        if kit
-            .widget_tree()
-            .iter()
-            .any(|n| n.name.as_deref().is_some_and(|name| name.contains(needle)))
-        {
+        if kit.widget_tree().iter().any(|n| {
+            n.name.as_deref().is_some_and(|name| name.contains(needle))
+                && n.bounds.is_some_and(|b| bottom_dock.intersects(b))
+        }) {
             kit.settle();
             return;
         }
@@ -65,9 +68,10 @@ fn wait_for_widget_text(kit: &mut UiTestKit, needle: &str) {
     let names: Vec<_> = kit
         .widget_tree()
         .iter()
+        .filter(|n| n.bounds.is_some_and(|b| bottom_dock.intersects(b)))
         .filter_map(|n| n.name.clone())
         .collect();
-    panic!("timed out waiting for widget text {needle:?}; widget names={names:?}");
+    panic!("timed out waiting for Console widget text {needle:?}; bottom_dock names={names:?}");
 }
 
 struct RecordingTool {
@@ -191,9 +195,42 @@ fn req_ui_199_command_line_accepts_commands_and_coordinates() {
         kit.shell().state.cmdline.inline_error().is_some(),
         "expected inline error for unknown command"
     );
-    wait_for_widget_text(&mut kit, "unknown command");
+    let disp = kit
+        .shell()
+        .state
+        .handle
+        .dispatcher()
+        .expect("dispatcher");
+    let echo = disp
+        .as_any()
+        .downcast_ref::<ticad_edit::Registry>()
+        .expect("Registry")
+        .console_echo();
+    assert!(
+        echo.entries()
+            .iter()
+            .any(|e| e.is_error && e.long_line == "no.such.command" && e.reply_text.contains("unknown command")),
+        "expected unknown command error in console_echo: {:?}",
+        echo.entries()
+    );
+    wait_for_console_widget_text(&mut kit, "unknown command");
+
+    // Empty command line must not trap Tab focus (UIG-130).
+    focus_cmdline(&mut kit);
+    assert_eq!(
+        kit.focused_node().and_then(|n| n.name),
+        Some("Command line".to_owned())
+    );
+    kit.feed_event(key_press(egui::Key::Tab, egui::Modifiers::NONE));
+    kit.step_frames(2);
+    assert_ne!(
+        kit.focused_node().and_then(|n| n.name).as_deref(),
+        Some("Command line"),
+        "Tab on empty command line must move focus out"
+    );
 
     // 4. While a tool is active, typed coordinates (absolute, relative, polar) feed the tool (UIG-083).
+    // Relative coordinate before any point is picked fails and echoes both inline and to Console.
     let recorded = Arc::new(Mutex::new(Vec::new()));
     let snap = kit.shell().state.snapshot.clone().expect("board snapshot");
     kit.shell_mut().state.editor.activate_tool(
@@ -202,7 +239,27 @@ fn req_ui_199_command_line_accepts_commands_and_coordinates() {
         }),
         &snap,
     );
-    // Toggle units back to mm if needed, or use explicit mm suffixes.
+    focus_cmdline(&mut kit);
+    type_text(&mut kit, "+5mm,-2mm");
+    kit.feed_event(key_press(egui::Key::Enter, egui::Modifiers::NONE));
+    kit.step_frames(2);
+    let coord_err = kit
+        .shell()
+        .state
+        .cmdline
+        .inline_error()
+        .expect("expected inline error for relative coord without prior point")
+        .to_owned();
+    assert!(
+        echo.entries()
+            .iter()
+            .any(|e| e.is_error && e.long_line == "+5mm,-2mm" && e.reply_text == coord_err),
+        "expected typed coordinate error in console_echo: {:?}",
+        echo.entries()
+    );
+
+    // Clear buffer and enter absolute, relative, and polar coordinates.
+    kit.shell_mut().state.cmdline.set_buffer("");
     focus_cmdline(&mut kit);
     type_text(&mut kit, "10mm,20mm");
     kit.feed_event(key_press(egui::Key::Enter, egui::Modifiers::NONE));
@@ -281,5 +338,5 @@ fn req_ui_279_tl_line_runs_on_enter() {
         ui_board_text, ref_board_text,
         "command line tl execution must match ticad exec identically"
     );
-    wait_for_widget_text(&mut kit, "place.move U3 130 60");
+    wait_for_console_widget_text(&mut kit, "place.move U3 130 60");
 }

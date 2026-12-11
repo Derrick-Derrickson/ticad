@@ -967,5 +967,5 @@ toolbars-command-entry = [{ $title } ({ $id })]
 
 ## Command line
 cmdline-prompt = [>]
-cmdline-hint = [Ŧẏƥḗ ȧ ŧŀ ƈǿḿḿȧƞƌ ǿř ƈǿǿřƌīƞȧŧḗ (Ẋ,Ẏ, +ƌẋ,+ƌẏ, ř<ȧƞɠŀḗ)… ·····]
+cmdline-hint = [Ŧẏƥḗ ȧ ŧŀ ƈǿḿḿȧƞƌ ǿř ƈǿǿřƌīƞȧŧḗ (Ẋ,Ẏ, +ƌẋ,+ƌẏ, ŀḗƞ<ȧƞɠŀḗ)… ·····]
 cmdline-no-board = [Ǿƥḗƞ ȧ ƀǿȧřƌ ƀḗƒǿřḗ ḗƞŧḗřīƞɠ ƈǿǿřƌīƞȧŧḗş. ····]

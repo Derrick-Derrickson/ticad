@@ -155,6 +155,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut ShellState) {
     let id = cmdline_input_id();
     let has_focus = ui.ctx().memory(|m| m.has_focus(id));
 
+    let tab_completion_active = wants_tab(state);
     let mut tab_pressed = false;
     let mut up_pressed = false;
     let mut down_pressed = false;
@@ -165,7 +166,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut ShellState) {
             m.set_focus_lock_filter(
                 id,
                 egui::EventFilter {
-                    tab: true,
+                    tab: tab_completion_active,
                     horizontal_arrows: true,
                     vertical_arrows: true,
                     escape: true,
@@ -173,7 +174,8 @@ pub fn show(ui: &mut egui::Ui, state: &mut ShellState) {
             );
         });
         ui.input_mut(|i| {
-            tab_pressed = i.consume_key(egui::Modifiers::NONE, egui::Key::Tab);
+            tab_pressed =
+                tab_completion_active && i.consume_key(egui::Modifiers::NONE, egui::Key::Tab);
             up_pressed = i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp);
             down_pressed = i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown);
             esc_pressed = i.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
@@ -242,11 +244,12 @@ pub fn show(ui: &mut egui::Ui, state: &mut ShellState) {
             if output.response.gained_focus() {
                 ui.ctx().request_repaint();
             }
+            let lock_tab = wants_tab(state);
             ui.memory_mut(|m| {
                 m.set_focus_lock_filter(
                     id,
                     egui::EventFilter {
-                        tab: true,
+                        tab: lock_tab,
                         horizontal_arrows: true,
                         vertical_arrows: true,
                         escape: true,
@@ -276,6 +279,22 @@ pub fn show(ui: &mut egui::Ui, state: &mut ShellState) {
     }
 }
 
+fn set_and_echo_error(state: &mut ShellState, raw: &str, err: impl Into<String>) {
+    let err = err.into();
+    state.cmdline.set_error(err.clone());
+    if let Some(echo) = &state.console_echo {
+        echo.record(ConsoleEchoRecord {
+            command_id: String::new(),
+            long_line: raw.to_owned(),
+            short_line: None,
+            read_only: false,
+            reply_text: err,
+            warning: None,
+            is_error: true,
+        });
+    }
+}
+
 fn submit_current_line(state: &mut ShellState) {
     let raw = state.cmdline.buffer.trim().to_owned();
     if raw.is_empty() {
@@ -288,10 +307,14 @@ fn submit_current_line(state: &mut ShellState) {
         && ticad_edit::coord::parse_coord(&raw, state.editor.display_unit()).is_ok()
     {
         let Some(snap) = state.snapshot.clone() else {
-            state.cmdline.set_error(tr!(
-                "cmdline-no-board",
-                context: "Command line error when entering a coordinate with no open board"
-            ));
+            set_and_echo_error(
+                state,
+                &raw,
+                tr!(
+                    "cmdline-no-board",
+                    context: "Command line error when entering a coordinate with no open board"
+                ),
+            );
             return;
         };
         let display = crate::status_fields::coord_display_for_state(state);
@@ -306,7 +329,7 @@ fn submit_current_line(state: &mut ShellState) {
                 }
             }
             Err(err) => {
-                state.cmdline.set_error(err);
+                set_and_echo_error(state, &raw, err);
             }
         }
         return;
@@ -329,24 +352,28 @@ fn submit_current_line(state: &mut ShellState) {
                 state.cmdline.clear_error();
                 state.send_command_from_cmdline(&id, params);
             } else if res.reply.is_error {
-                let err = res.reply.text;
-                state.cmdline.set_error(err.clone());
-                if let Some(echo) = &state.console_echo {
-                    echo.record(ConsoleEchoRecord {
-                        command_id: String::new(),
-                        long_line: raw,
-                        short_line: None,
-                        read_only: false,
-                        reply_text: err,
-                        warning: None,
-                        is_error: true,
-                    });
-                }
+                set_and_echo_error(state, &raw, res.reply.text);
             } else {
                 state.cmdline.clear_error();
             }
         }
     }
+}
+
+pub(crate) fn wants_tab(state: &ShellState) -> bool {
+    if state.cmdline.buffer.trim().is_empty() {
+        return false;
+    }
+    if state
+        .cmdline
+        .completion
+        .as_ref()
+        .is_some_and(|c| !c.matches.is_empty())
+    {
+        return true;
+    }
+    let (_prefix_start, token, is_first_token) = split_last_token(&state.cmdline.buffer);
+    !collect_completions(state, token, is_first_token).is_empty()
 }
 
 fn apply_tab_completion(state: &mut ShellState) {
