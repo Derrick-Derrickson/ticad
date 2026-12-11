@@ -1952,6 +1952,7 @@ impl Shell {
         };
         shell.palette.warm(&shell.state);
         crate::panels::console::ConsolePanel::register(&mut shell);
+        crate::panels::design_status::DesignStatusPanel::register(&mut shell);
         crate::panels::history::HistoryPanel::register(&mut shell);
         crate::panels::history_versions::VersionsPanel::register(&mut shell);
         crate::panels::layers::LayersPanel::register(&mut shell);

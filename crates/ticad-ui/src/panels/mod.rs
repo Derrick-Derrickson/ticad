@@ -5,6 +5,7 @@
 //! or `workspace.rs`.
 
 pub mod console;
+pub mod design_status;
 pub mod eco_review;
 
 use crate::app::ShellState;
