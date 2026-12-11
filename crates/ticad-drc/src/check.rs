@@ -135,9 +135,22 @@ impl Registry {
             .filter(|c| c.enabled(ctx) && cfg.is_enabled(c.id(), ctx.options.mode))
             .collect();
         let parts: Vec<Vec<Violation>> = if ctx.task.scheduled() {
+            // Tile/Net checks fan out internally across workers; run them one at a time so each
+            // gets the pool, then fan out coarse Unit::Board checks in parallel.
             let mut out = Vec::with_capacity(enabled.len());
+            let mut board_checks = Vec::new();
             for check in enabled {
-                out.push(check.run_in(ctx, scope)?);
+                match check.unit() {
+                    Unit::Tile | Unit::Net => out.push(check.run_in(ctx, scope)?),
+                    Unit::Board => board_checks.push(check),
+                }
+            }
+            if !board_checks.is_empty() {
+                let board_parts =
+                    par_items(&board_checks, ctx.task, |_, check, _| check.run_in(ctx, scope))?;
+                for part in board_parts {
+                    out.push(part?);
+                }
             }
             out
         } else {
