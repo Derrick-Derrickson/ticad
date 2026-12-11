@@ -6,7 +6,6 @@ use ticad_agent::refboard::{self, RefSpec};
 use ticad_render::gpu::{hardware_adapters, DeviceKind};
 use ticad_ui::latency::{
     run_gui_latency, FrameTimings, GuiLatencyConfig, GuiLatencyResult, LatencyProbe, LatencyReport,
-    ALL_INPUT_CLASSES,
 };
 
 static MEASURE: Mutex<()> = Mutex::new(());
@@ -84,25 +83,27 @@ fn quiet_spec() -> QuietSpec {
     }
 }
 
-fn run_guarded_if_gpu<T>(mut f: impl FnMut() -> T) -> Option<T> {
+fn run_guarded_if_gpu<T>(mut f: impl FnMut() -> T) -> (bool, T) {
     if hardware_adapters().is_empty() {
-        return Some(f());
+        return (true, f());
     }
     let spec = quiet_spec();
+    let mut last = None;
     for _attempt in 1..=3 {
         if !quiet::wait(&spec).is_quiet() {
             eprintln!("not measured: machine busy");
-            return None;
+            return (false, last.unwrap_or_else(&mut f));
         }
         let guard = quiet::guard(&spec);
         let res = f();
         if !guard.finish().is_void() {
-            return Some(res);
+            return (true, res);
         }
+        last = Some(res);
         eprintln!("void run: foreign load rose during measurement, retrying");
     }
     eprintln!("not measured: every attempt voided by foreign load");
-    None
+    (false, last.unwrap_or_else(f))
 }
 
 // Infrastructure test, no requirement (UIG-106 headline figure).
@@ -195,7 +196,7 @@ fn req_ui_281_visible_response_within_5_ms() {
         ..Default::default()
     };
 
-    let Some(results) = run_guarded_if_gpu(|| {
+    let (measured, results) = run_guarded_if_gpu(|| {
         boards
             .iter()
             .map(|b| {
@@ -203,22 +204,20 @@ fn req_ui_281_visible_response_within_5_ms() {
                     .unwrap_or_else(|e| panic!("run_gui_latency failed on {}: {e}", b.display()))
             })
             .collect::<Vec<GuiLatencyResult>>()
-    }) else {
-        return;
-    };
+    });
 
     let mut max_ns = 0u64;
     let mut max_board = String::new();
     let mut saw_hw = false;
     for res in &results {
-        assert_eq!(
-            res.classes_covered.len(),
-            ALL_INPUT_CLASSES.len(),
-            "all input classes must be covered on {}",
+        let missing = res.missing_classes();
+        assert!(
+            missing.is_empty(),
+            "all input classes must be covered on {} (missing: {missing:?})",
             res.board
         );
         assert!(
-            res.load_tasks_completed > 0,
+            res.load_tasks_overlapped > 0,
             "DRC and zone fill load must overlap input injection on {}",
             res.board
         );
@@ -233,8 +232,12 @@ fn req_ui_281_visible_response_within_5_ms() {
             "max latency must be positive on {}",
             res.board
         );
-        res.check()
-            .unwrap_or_else(|e| panic!("REQ_UI_281 bound missed on {}: {e}", res.board));
+        res.check_non_timing()
+            .unwrap_or_else(|e| panic!("REQ_UI_281 non-timing check failed on {}: {e}", res.board));
+        if measured {
+            res.check_timing()
+                .unwrap_or_else(|e| panic!("REQ_UI_281 bound missed on {}: {e}", res.board));
+        }
         if res.kind != DeviceKind::Software {
             saw_hw = true;
         }
@@ -243,7 +246,7 @@ fn req_ui_281_visible_response_within_5_ms() {
             max_board = res.board.clone();
         }
     }
-    if saw_hw {
+    if measured && saw_hw {
         assert!(
             max_ns <= 5_000_000,
             "REQ_UI_281 max across {} boards was {:.3} ms on {max_board} (bound 5.000 ms)",
@@ -317,9 +320,7 @@ fn ui_thread_no_call_over_1_ms() {
         rounds: 2,
         ..Default::default()
     };
-    let Some(res) = run_guarded_if_gpu(|| run_gui_latency(Some(&tmp), &cfg)) else {
-        return;
-    };
+    let (measured, res) = run_guarded_if_gpu(|| run_gui_latency(Some(&tmp), &cfg));
 
     let res = res.expect("run_gui_latency succeeds");
     let sections = res.max_frame_timings.sections();
@@ -333,6 +334,8 @@ fn ui_thread_no_call_over_1_ms() {
         "at least one instrumented frame section must be non-zero"
     );
     let _ = FrameTimings::UI_SECTION_BUDGET_NS;
-    res.check_ui_thread_1ms()
-        .expect("UIG-107 UI-thread sections <= 1 ms on hardware GPU");
+    if measured {
+        res.check_ui_thread_1ms()
+            .expect("UIG-107 UI-thread sections <= 1 ms on hardware GPU");
+    }
 }

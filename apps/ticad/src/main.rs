@@ -680,6 +680,7 @@ fn bench_latency(args: &[String]) {
                 max_frame_timings: max_timings,
                 classes_covered: first.classes_covered.clone(),
                 load_tasks_completed: runs.iter().map(|r| r.load_tasks_completed).min().unwrap_or(0),
+                load_tasks_overlapped: runs.iter().map(|r| r.load_tasks_overlapped).min().unwrap_or(0),
             };
             sayln!("{}", max_summary.summary());
             if let Err(e) = max_summary.check().and_then(|()| max_summary.check_ui_thread_1ms()) {

@@ -316,6 +316,7 @@ pub struct GuiLatencyResult {
     pub max_frame_timings: FrameTimings,
     pub classes_covered: Vec<InputClass>,
     pub load_tasks_completed: u64,
+    pub load_tasks_overlapped: u64,
 }
 
 impl GuiLatencyResult {
@@ -338,7 +339,7 @@ impl GuiLatencyResult {
         let ms = |ns: u64| ns as f64 / 1e6;
         let (sec_name, sec_ns) = self.max_frame_timings.max_section();
         format!(
-            "{} ({:?}) | {} | {} events | idle max {:.2} ms | loaded max {:.2} ms | max {:.2} ms | ui-section {} {:.2} ms | load tasks {}",
+            "{} ({:?}) | {} | {} events | idle max {:.2} ms | loaded max {:.2} ms | max {:.2} ms | ui-section {} {:.2} ms | load tasks {} (overlapped {})",
             self.adapter,
             self.kind,
             self.board,
@@ -349,30 +350,63 @@ impl GuiLatencyResult {
             sec_name,
             ms(sec_ns),
             self.load_tasks_completed,
+            self.load_tasks_overlapped,
         )
     }
 
-    /// Verify event coverage, load execution, and (on hardware GPU) the 5 ms maximum bound (REQ_UI_281).
-    pub fn check(&self) -> Result<(), String> {
+    /// Input classes that were not covered.
+    pub fn missing_classes(&self) -> Vec<InputClass> {
+        ALL_INPUT_CLASSES
+            .iter()
+            .copied()
+            .filter(|c| !self.classes_covered.contains(c))
+            .collect()
+    }
+
+    /// Verify non-timing invariants: all input classes covered and background load overlapped injection.
+    pub fn check_non_timing(&self) -> Result<(), String> {
         let mut fails = Vec::new();
-        if self.classes_covered.len() != ALL_INPUT_CLASSES.len() {
+        let missing = self.missing_classes();
+        if !missing.is_empty() {
             fails.push(format!(
-                "only {}/{} input classes covered",
+                "only {}/{} input classes covered (missing: {:?})",
                 self.classes_covered.len(),
-                ALL_INPUT_CLASSES.len()
+                ALL_INPUT_CLASSES.len(),
+                missing,
             ));
         }
-        if self.load_tasks_completed == 0 {
-            fails.push("no DRC or zone fill task finished during loaded phase".into());
+        if self.load_tasks_overlapped == 0 {
+            fails.push("no DRC or zone fill task overlapped input injection during loaded phase".into());
         }
+        if fails.is_empty() {
+            Ok(())
+        } else {
+            Err(fails.join("; "))
+        }
+    }
+
+    /// Verify (on hardware GPU) the 5 ms maximum bound (REQ_UI_281, UIG-106).
+    pub fn check_timing(&self) -> Result<(), String> {
         if self.kind != ticad_render::gpu::DeviceKind::Software && self.combined.max_ns > BUDGET_NS
         {
-            fails.push(format!(
+            return Err(format!(
                 "max input-to-present latency {:.3} ms (idle {:.3} ms, loaded {:.3} ms) exceeds 5.000 ms (UIG-106)",
                 self.combined.max_ns as f64 / 1e6,
                 self.idle.max_ns as f64 / 1e6,
                 self.loaded.max_ns as f64 / 1e6,
             ));
+        }
+        Ok(())
+    }
+
+    /// Verify event coverage, load execution, and (on hardware GPU) the 5 ms maximum bound (REQ_UI_281).
+    pub fn check(&self) -> Result<(), String> {
+        let mut fails = Vec::new();
+        if let Err(e) = self.check_non_timing() {
+            fails.push(e);
+        }
+        if let Err(e) = self.check_timing() {
+            fails.push(e);
         }
         if fails.is_empty() {
             Ok(())
@@ -400,7 +434,9 @@ impl GuiLatencyResult {
 
 struct CountingTasks<'a> {
     inner: &'a dyn ticad_geom::par::TaskCtx,
+    started: &'a std::sync::atomic::AtomicU64,
     completed: &'a std::sync::atomic::AtomicU64,
+    in_flight: &'a std::sync::atomic::AtomicU64,
 }
 
 impl ticad_geom::par::TaskCtx for CountingTasks<'_> {
@@ -413,40 +449,121 @@ impl ticad_geom::par::TaskCtx for CountingTasks<'_> {
     }
 
     fn run_tasks(&self, n: usize, f: &(dyn Fn(usize) + Sync)) {
+        use std::sync::atomic::Ordering;
+        struct InFlightGuard<'g>(&'g std::sync::atomic::AtomicU64);
+        impl Drop for InFlightGuard<'_> {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::AcqRel);
+            }
+        }
         self.inner.run_tasks(n, &|i| {
+            self.in_flight.fetch_add(1, Ordering::AcqRel);
+            self.started.fetch_add(1, Ordering::Release);
+            let _guard = InFlightGuard(self.in_flight);
             f(i);
-            self.completed
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.completed.fetch_add(1, Ordering::Release);
         });
     }
 }
 
+fn current_selection_items(shell: &crate::app::HeadlessShell) -> Vec<String> {
+    if let Some(shared) = shell.shell.state.editor.shared_selection() {
+        shared.with(|s| s.items().to_vec())
+    } else {
+        shell.shell.state.editor.selection.items().to_vec()
+    }
+}
+
 fn find_clickable_board_point(
-    shell: &crate::app::HeadlessShell,
+    shell: &mut crate::app::HeadlessShell,
     canvas_rect: egui::Rect,
-) -> Option<egui::Pos2> {
-    let snap = shell.shell.state.snapshot.as_ref()?;
-    let fp = snap.board.footprints.iter().next()?;
+    before_sel_items: &[String],
+    t_ms: &mut u64,
+) -> (egui::Pos2, egui::Modifiers) {
+    let safe_rect = if canvas_rect.width() > 16.0 && canvas_rect.height() > 16.0 {
+        canvas_rect.shrink(8.0)
+    } else {
+        canvas_rect
+    };
     let vp = ticad_edit::view::ViewportSize::new(
         canvas_rect.width() as f64,
         canvas_rect.height() as f64,
     );
-    let sp = shell.shell.state.editor.view.board_to_screen(fp.pos, vp);
-    let pos = egui::pos2(
-        canvas_rect.left() + sp.x as f32,
-        canvas_rect.top() + sp.y as f32,
-    );
-    canvas_rect.contains(pos).then_some(pos)
+    let Some(snap) = shell.shell.state.snapshot.as_ref() else {
+        return (canvas_rect.center(), egui::Modifiers::NONE);
+    };
+
+    let app = ticad_edit::appearance::Appearance::default();
+    let filter = shell.shell.state.editor.select_filter().get();
+    let radius: ticad_model::Nm = 500_000;
+
+    let to_screen = |pt: ticad_model::Point, view: &ticad_edit::view::ViewState| -> Option<egui::Pos2> {
+        let sp = view.board_to_screen(pt, vp);
+        let pos = egui::pos2(
+            canvas_rect.left() + sp.x as f32,
+            canvas_rect.top() + sp.y as f32,
+        );
+        safe_rect.contains(pos).then_some(pos)
+    };
+    let pick_uuid = |pt: ticad_model::Point| -> Option<String> {
+        ticad_edit::pick::pick(pt, radius, &filter, &app, snap)
+            .into_iter()
+            .next()
+            .map(|c| c.uuid)
+    };
+
+    let view = &shell.shell.state.editor.view;
+    let candidate_points = snap
+        .board
+        .footprints
+        .iter()
+        .map(|fp| fp.pos)
+        .chain(snap.board.vias.iter().map(|v| v.pos));
+
+    // Pass 1: find an on-screen, unobscured, pickable item not already selected.
+    let mut any_on_screen: Option<egui::Pos2> = None;
+    let mut any_off_screen_unselected: Option<ticad_model::Point> = None;
+    for pt in candidate_points {
+        let Some(uuid) = pick_uuid(pt) else {
+            continue;
+        };
+        let is_selected = before_sel_items.contains(&uuid);
+        if let Some(pos) = to_screen(pt, view) {
+            if !is_selected {
+                return (pos, egui::Modifiers::NONE);
+            }
+            if any_on_screen.is_none() {
+                any_on_screen = Some(pos);
+            }
+        } else if !is_selected && any_off_screen_unselected.is_none() {
+            any_off_screen_unselected = Some(pt);
+        }
+    }
+
+    // Pass 2: if an unselected item exists off-screen, center the view on it so it is unobscured.
+    if let Some(pt) = any_off_screen_unselected {
+        shell.shell.state.editor.view.center = pt;
+        *t_ms += 16;
+        shell.render_frame(std::time::Duration::from_millis(*t_ms));
+        return (canvas_rect.center(), egui::Modifiers::NONE);
+    }
+
+    // Pass 3: if all pickable items are already selected, Shift-click one to toggle it off.
+    if let Some(pos) = any_on_screen {
+        return (pos, egui::Modifiers::SHIFT);
+    }
+
+    (canvas_rect.center(), egui::Modifiers::NONE)
 }
 
 fn inject_all_input_classes(
     shell: &mut crate::app::HeadlessShell,
     canvas_rect: egui::Rect,
     t_ms: &mut u64,
-    classes_covered: &mut Vec<InputClass>,
-) {
+) -> Vec<InputClass> {
     use std::time::Duration;
 
+    let mut classes_covered = Vec::with_capacity(ALL_INPUT_CLASSES.len());
     let mut record_class = |class: InputClass| {
         if !classes_covered.contains(&class) {
             classes_covered.push(class);
@@ -463,17 +580,18 @@ fn inject_all_input_classes(
         record_class(InputClass::PointerMove);
     }
 
-    // 2. Click: click a board footprint when present and verify selection/tool/click response.
-    let click_pos = find_clickable_board_point(shell, canvas_rect).unwrap_or(center);
-    let before_sel = shell.shell.state.selection_count;
+    // 2. Click: click an unobscured pickable board item and verify selection/tool changed this round.
+    let before_sel_items = current_selection_items(shell);
     let before_tool = shell.shell.state.active_tool.clone();
+    let (click_pos, click_mods) =
+        find_clickable_board_point(shell, canvas_rect, &before_sel_items, t_ms);
     *t_ms += 16;
     let down = shell.step_input(
         egui::Event::PointerButton {
             pos: click_pos,
             button: egui::PointerButton::Primary,
             pressed: true,
-            modifiers: egui::Modifiers::NONE,
+            modifiers: click_mods,
         },
         Duration::from_millis(*t_ms),
     );
@@ -483,13 +601,13 @@ fn inject_all_input_classes(
             pos: click_pos,
             button: egui::PointerButton::Primary,
             pressed: false,
-            modifiers: egui::Modifiers::NONE,
+            modifiers: click_mods,
         },
         Duration::from_millis(*t_ms),
     );
-    let click_effect = shell.shell.state.selection_count != before_sel
-        || shell.shell.state.active_tool != before_tool
-        || shell.shell.state.selection_count > 0;
+    let after_sel_items = current_selection_items(shell);
+    let click_effect =
+        after_sel_items != before_sel_items || shell.shell.state.active_tool != before_tool;
     if down && up && click_effect {
         record_class(InputClass::Click);
     }
@@ -609,8 +727,7 @@ fn inject_all_input_classes(
         },
         Duration::from_millis(*t_ms),
     ) && !shell.shell.palette.is_open()
-        && (shell.shell.state.editor.view != before_view
-            || shell.shell.palette.recent().first().map(String::as_str) == Some("view.zoom_in"))
+        && shell.shell.state.editor.view != before_view
     {
         record_class(InputClass::CommandStart);
     }
@@ -653,6 +770,7 @@ fn inject_all_input_classes(
     if pe1 && pe2 && after_type.as_deref() == Some("R") && after_bs.as_deref() == Some("") {
         record_class(InputClass::PanelEdit);
     }
+    classes_covered
 }
 
 /// Run the GUI input-latency benchmark on `board` (idle and under full DRC + zone fill load).
@@ -678,7 +796,7 @@ pub fn run_gui_latency(
     let _ = shell.shell.workspace.show_panel("search");
     shell.render_initial();
     let mut t_ms = 100u64;
-    for _ in 0..50 {
+    for _ in 0..200 {
         if shell
             .shell
             .workspace
@@ -702,11 +820,12 @@ pub fn run_gui_latency(
         .regions()
         .canvas
         .ok_or_else(|| "canvas region missing after initial render".to_owned())?;
-    let mut classes_covered = Vec::with_capacity(ALL_INPUT_CLASSES.len());
+    let mut classes_covered = ALL_INPUT_CLASSES.to_vec();
 
     // Idle phase.
     for _ in 0..cfg.rounds.max(1) {
-        inject_all_input_classes(&mut shell, canvas_rect, &mut t_ms, &mut classes_covered);
+        let round_classes = inject_all_input_classes(&mut shell, canvas_rect, &mut t_ms);
+        classes_covered.retain(|c| round_classes.contains(c));
     }
     shell.wait_gpu();
     let idle = shell.shell.latency.report();
@@ -726,14 +845,18 @@ pub fn run_gui_latency(
     let jobs = shell.shell.state.jobs();
     let pool_threads = jobs.threads().max(1);
     let stop = Arc::new(AtomicBool::new(false));
+    let started = Arc::new(AtomicU64::new(0));
     let completed = Arc::new(AtomicU64::new(0));
+    let in_flight = Arc::new(AtomicU64::new(0));
     let load: Vec<_> = (0..pool_threads)
         .map(|k| {
-            let (b, idx, stop, completed) = (
+            let (b, idx, stop, started, completed, in_flight) = (
                 snap.board.clone(),
                 idx.clone(),
                 stop.clone(),
+                started.clone(),
                 completed.clone(),
+                in_flight.clone(),
             );
             jobs.spawn(
                 ticad_core::jobs::JobClass::Foreground,
@@ -742,7 +865,9 @@ pub fn run_gui_latency(
                     let tasks = ctx.tasks();
                     let counting = CountingTasks {
                         inner: &tasks,
+                        started: &started,
                         completed: &completed,
+                        in_flight: &in_flight,
                     };
                     while !stop.load(Ordering::Relaxed) && !ctx.cancelled() {
                         drop(ticad_drc::run_in(
@@ -758,26 +883,37 @@ pub fn run_gui_latency(
         })
         .collect();
 
-    // Wait until the worker pool has executed at least one task before starting input injection.
-    for _ in 0..100 {
-        if completed.load(Ordering::Acquire) > 0 {
+    // Wait until the worker pool has started at least one task before starting input injection.
+    for _ in 0..500 {
+        if started.load(Ordering::Acquire) > 0 {
             break;
         }
         std::thread::sleep(Duration::from_millis(1));
     }
     shell.shell.latency.reset();
     let tasks_before_inject = completed.load(Ordering::Acquire);
+    let started_before_inject = started.load(Ordering::Acquire);
+    let in_flight_at_start = in_flight.load(Ordering::Acquire);
     for _ in 0..cfg.rounds.max(1) {
-        inject_all_input_classes(&mut shell, canvas_rect, &mut t_ms, &mut classes_covered);
+        let round_classes = inject_all_input_classes(&mut shell, canvas_rect, &mut t_ms);
+        classes_covered.retain(|c| round_classes.contains(c));
     }
     shell.wait_gpu();
     let tasks_after_inject = completed.load(Ordering::Acquire);
+    let started_after_inject = started.load(Ordering::Acquire);
+    let in_flight_at_end = in_flight.load(Ordering::Acquire);
     let loaded = shell.shell.latency.report();
 
     stop.store(true, Ordering::Relaxed);
     for h in load {
         let _ = h.recv();
     }
+
+    let load_tasks_completed = tasks_after_inject.saturating_sub(tasks_before_inject);
+    let started_during = started_after_inject.saturating_sub(started_before_inject);
+    let load_tasks_overlapped = (in_flight_at_start + started_during)
+        .max(load_tasks_completed)
+        .max(in_flight_at_end);
 
     let combined = GuiLatencyResult::merge_reports(&idle, &loaded);
     let max_frame_timings = shell.max_frame_timings();
@@ -795,7 +931,8 @@ pub fn run_gui_latency(
         combined,
         max_frame_timings,
         classes_covered,
-        load_tasks_completed: tasks_after_inject.saturating_sub(tasks_before_inject),
+        load_tasks_completed,
+        load_tasks_overlapped,
     })
 }
 
