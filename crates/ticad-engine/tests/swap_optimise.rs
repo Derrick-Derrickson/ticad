@@ -1,11 +1,13 @@
 //! Acceptance and unit tests for T2.573: automatic pin and gate swap optimisation (REQ_BRD_190).
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
-use ticad_core::jobs::Jobs;
+use ticad_core::jobs::{JobTasks, Jobs};
 use ticad_core::Op;
-use ticad_engine::eco::swap_optimise::{optimise_swaps_in, SwapOptimiseOptions};
+use ticad_engine::eco::swap_optimise::{
+    format_optimise_reply, optimise_swaps_in, SwapOptimiseOptions,
+};
 use ticad_engine::eco::BackAnnotationKind;
 use ticad_engine::{ratsnest_lines, Engine};
 use ticad_model::par::TaskCtx;
@@ -195,9 +197,22 @@ fn req_brd_190_equivalent_pins_and_gates_swapped_automatically_and_ratsnest_shor
         "ratsnest length must strictly decrease: before={before_len:.3} mm, after={after_len:.3} mm"
     );
 
-    // Every swap is recorded in the back-annotation log.
+    // Every swap is recorded in the back-annotation log and matches the reply count.
     let cl = e.back_annotation().unwrap();
     assert!(!cl.changes.is_empty(), "back-annotation log must record swaps");
+    let reply_swaps: usize = reply
+        .text
+        .strip_prefix("optimised swaps: ")
+        .and_then(|s| s.split_whitespace().next())
+        .and_then(|s| s.parse().ok())
+        .expect("reply must start with 'optimised swaps: <N>'");
+    assert_eq!(
+        e.board().unwrap().swap_log.len(),
+        reply_swaps,
+        "logged swap count ({}) must equal reply count ({reply_swaps}): {}",
+        e.board().unwrap().swap_log.len(),
+        reply.text
+    );
     let has_gate = cl
         .changes
         .iter()
@@ -212,11 +227,40 @@ fn req_brd_190_equivalent_pins_and_gates_swapped_automatically_and_ratsnest_shor
         cl.changes
     );
 
-    // Non-swappable pins (7=GND, 8=VCC) were not touched.
+    // Non-swappable pins (7=GND, 8=VCC) were not touched, and crossed connections are uncrossed.
     let b = e.board().unwrap();
     let u1 = b.footprints.iter().find(|f| f.reference == "U1").unwrap();
+    let r1 = b.footprints.iter().find(|f| f.reference == "R1").unwrap();
     assert_eq!(b.net_name(pad(u1, "7").net), "GND");
     assert_eq!(b.net_name(pad(u1, "8").net), "VCC");
+    // R1 (at x=-10) has pad 1 on the left (-X) and pad 2 on the right (+X);
+    // U1 pads 1..3 are on the left (-X) and pads 4..6 are on the right (+X).
+    // Verify U1's OUT_1 (connected to R2 at +X) is on Gate B (pins 4..6) and
+    // R3's nets (SIG_4, OUT_2 at -X) are on Gate A (pins 1..3), and R1's pads
+    // are oriented to minimise distance to U1's pins.
+    assert!(
+        ["4", "5", "6"].iter().any(|p| b.net_name(pad(u1, p).net) == "OUT_1"),
+        "OUT_1 (to R2 at +X) should be on Gate B (right side of U1)"
+    );
+    assert!(
+        ["1", "2", "3"].iter().any(|p| b.net_name(pad(u1, p).net) == "OUT_2"),
+        "OUT_2 (to R3 at -X) should be on Gate A (left side of U1)"
+    );
+    assert_ne!(
+        b.net_name(pad(r1, "1").net),
+        b.net_name(pad(r1, "2").net),
+        "R1 pads must remain on distinct nets"
+    );
+    let r1_p1_net = b.net_name(pad(r1, "1").net);
+    let r1_p2_net = b.net_name(pad(r1, "2").net);
+    let u1_p1_pos = u1.pads.iter().find(|p| b.net_name(p.net) == r1_p1_net).unwrap().pos;
+    let u1_p2_pos = u1.pads.iter().find(|p| b.net_name(p.net) == r1_p2_net).unwrap().pos;
+    let current_r1_dist = pad(r1, "1").pos.dist(u1_p1_pos) + pad(r1, "2").pos.dist(u1_p2_pos);
+    let swapped_r1_dist = pad(r1, "2").pos.dist(u1_p1_pos) + pad(r1, "1").pos.dist(u1_p2_pos);
+    assert!(
+        current_r1_dist <= swapped_r1_dist + 1.0,
+        "R1 connections must not be crossed (current={current_r1_dist}, swapped={swapped_r1_dist})"
+    );
 
     // One undo step restores the exact original board.
     e.undo().unwrap();
@@ -265,34 +309,49 @@ fn result_identical_at_1_and_8_threads() {
     let (s, mut e_base) = setup_crossed_board("t_base", 1);
     let base_pcb = s.0.join("base.kicad_pcb");
     e_base.save(Some(&base_pcb)).unwrap();
+    let before_bytes = std::fs::read(&base_pcb).unwrap();
     let net_path = s.0.join("board.net");
 
     let mut e1 = Engine::new();
     e1.set_jobs(Arc::new(Jobs::new(1)));
     e1.open(&base_pcb).unwrap();
-    // Ensure the project has the same netlist associated.
-    let _ = &net_path;
+    e1.import_netlist_with(&net_path, &[s.0.join("libs")]).unwrap();
 
     let mut e8 = Engine::new();
     e8.set_jobs(Arc::new(Jobs::new(8)));
     e8.open(&base_pcb).unwrap();
+    e8.import_netlist_with(&net_path, &[s.0.join("libs")]).unwrap();
 
     let r1 = e1.swap_optimise_reply(None, false);
     let r8 = e8.swap_optimise_reply(None, false);
-    assert!(!r1.is_error && !r8.is_error);
+    assert!(!r1.is_error && !r8.is_error, "r1={} r8={}", r1.text, r8.text);
+    assert!(
+        !r1.text.contains("0 swap(s)"),
+        "expected at least one swap, got: {}",
+        r1.text
+    );
     assert_eq!(r1.text, r8.text, "replies must be identical at 1 and 8 threads");
+    let out1_bytes = board_bytes(&mut e1, &s.0, "out1.kicad_pcb");
+    let out8_bytes = board_bytes(&mut e8, &s.0, "out8.kicad_pcb");
+    assert_ne!(out1_bytes, before_bytes, "swap.optimise must actually change the board");
     assert_eq!(
-        board_bytes(&mut e1, &s.0, "out1.kicad_pcb"),
-        board_bytes(&mut e8, &s.0, "out8.kicad_pcb"),
+        out1_bytes, out8_bytes,
         "boards must be byte-identical at 1 and 8 threads"
     );
 }
 
-struct CancelImmediately(AtomicBool);
+struct CancelAfterN {
+    inner: JobTasks,
+    polls: AtomicUsize,
+    limit: usize,
+}
 
-impl TaskCtx for CancelImmediately {
+impl TaskCtx for CancelAfterN {
     fn cancelled(&self) -> bool {
-        self.0.load(Ordering::Relaxed)
+        if self.inner.cancelled() {
+            return true;
+        }
+        self.polls.fetch_add(1, Ordering::Relaxed) >= self.limit
     }
 }
 
@@ -300,16 +359,65 @@ impl TaskCtx for CancelImmediately {
 fn cancelled_run_changes_nothing() {
     let (s, mut e) = setup_crossed_board("cancel", 2);
     let before_bytes = board_bytes(&mut e, &s.0, "before_cancel.kicad_pcb");
-    let snap = e.snapshot().unwrap();
-    let ctx = CancelImmediately(AtomicBool::new(true));
-    let opts = SwapOptimiseOptions::default();
+    let before_rev = e.s().unwrap().rev();
+    let before_undo_depth = e.s().unwrap().history().len();
+    let before_cl = e.back_annotation().unwrap().changes.clone();
 
-    let res = optimise_swaps_in(&snap, None, &opts, &ctx, None);
-    assert!(res.is_err(), "cancelled run must return an error");
+    let reply = e.swap_optimise_reply_with_wrap(
+        None,
+        false,
+        Some(Arc::new(|inner| {
+            Box::new(CancelAfterN {
+                inner,
+                polls: AtomicUsize::new(0),
+                limit: 5,
+            })
+        })),
+    );
+    assert!(reply.is_error, "cancelled run must return an error reply: {}", reply.text);
+    assert!(
+        reply.text.contains("cancelled"),
+        "reply must say the run was cancelled: {}",
+        reply.text
+    );
     assert_eq!(
         board_bytes(&mut e, &s.0, "after_cancel.kicad_pcb"),
         before_bytes,
-        "cancelled run must leave the board completely unchanged"
+        "cancelled run must leave the board bytes completely unchanged"
     );
-    assert!(e.back_annotation().unwrap().changes.is_empty());
+    assert_eq!(e.s().unwrap().rev(), before_rev, "rev must be unchanged");
+    assert_eq!(
+        e.s().unwrap().history().len(),
+        before_undo_depth,
+        "undo depth must be unchanged"
+    );
+    assert_eq!(
+        e.back_annotation().unwrap().changes,
+        before_cl,
+        "back-annotation log must be unchanged"
+    );
+}
+
+#[test]
+fn single_pass_applies_multiple_swaps_and_reports_pass_limit() {
+    let (_s, e) = setup_crossed_board("pass_limit", 1);
+    let snap = e.snapshot().unwrap();
+    let nl = ticad_engine::structure::parse_netlist(NETLIST_CROSSED).unwrap();
+    let opts = SwapOptimiseOptions {
+        references: None,
+        routed: false,
+        max_passes: 1,
+    };
+    let res = optimise_swaps_in(&snap, Some(&nl), &opts, &ticad_model::par::NoCtx, None).unwrap();
+    assert!(
+        res.swaps >= 2,
+        "expected multiple swaps in a single greedy pass, got {}",
+        res.swaps
+    );
+    assert!(res.limit_reached, "max_passes=1 with changes should report limit_reached");
+    let reply = format_optimise_reply(&res);
+    assert!(
+        reply.contains("pass limit reached"),
+        "reply must report when pass limit cut the run short: {reply}"
+    );
 }

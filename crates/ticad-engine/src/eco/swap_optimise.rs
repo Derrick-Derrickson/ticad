@@ -22,7 +22,6 @@ use crate::{shared_jobs, text_reply, Engine, Reply};
 pub const DEFAULT_MAX_PASSES: usize = 16;
 
 const MIN_IMPROVEMENT_NM: f64 = 1.0;
-const TIE_EPS_NM: f64 = 1e-6;
 
 /// Options for automatic pin and gate swap optimisation (`swap.optimise`).
 #[derive(Clone, Debug, Default)]
@@ -42,6 +41,7 @@ pub struct SwapOptimiseResult {
     pub swaps: usize,
     pub length_before_nm: f64,
     pub length_after_nm: f64,
+    pub limit_reached: bool,
     pub warnings: Vec<String>,
 }
 
@@ -72,6 +72,9 @@ pub fn format_optimise_reply(res: &SwapOptimiseResult) -> String {
         fmt_len_mm(res.length_before_nm),
         fmt_len_mm(res.length_after_nm),
     );
+    if res.limit_reached {
+        msg.push_str("; pass limit reached");
+    }
     for w in &res.warnings {
         msg.push_str("; ");
         msg.push_str(w);
@@ -324,6 +327,7 @@ pub fn optimise_swaps_in(
     let mut all_ops: Vec<Op> = Vec::new();
     let mut swaps = 0usize;
     let mut warnings: Vec<String> = Vec::new();
+    let mut limit_reached = false;
 
     for pass in 0..max_passes {
         if ctx.cancelled() {
@@ -338,13 +342,12 @@ pub fn optimise_swaps_in(
             break;
         }
 
-        let base_snap = Snapshot::new(snapshot.rev, Arc::new(board.clone()));
-        let mut best: Option<(f64, CandidateKey, Vec<Op>, String)> = None;
-
+        let mut pass_changed = false;
         for key in candidates {
             if ctx.cancelled() {
                 return Err("cancelled".into());
             }
+            let base_snap = Snapshot::new(snapshot.rev, Arc::new(board.clone()));
             let Ok((ops, msg)) = plan_candidate(&base_snap, netlist, &key) else {
                 continue;
             };
@@ -361,38 +364,29 @@ pub fn optimise_swaps_in(
             }
             let cand_idx = CopperIndex::build(&cand_board);
             let cand_len = total_ratsnest_length(&cand_board, &cand_idx, ctx)?;
-
-            let is_better = match &best {
-                None => true,
-                Some((best_len, best_key, _, _)) => {
-                    cand_len < *best_len - TIE_EPS_NM
-                        || ((cand_len - *best_len).abs() <= TIE_EPS_NM && key < *best_key)
+            if cand_len < current_len - MIN_IMPROVEMENT_NM {
+                for op in &ops {
+                    if !matches!(op, Op::SetBoardPart(BoardPart::SwapLog(_))) {
+                        all_ops.push(op.clone());
+                    }
                 }
-            };
-            if is_better {
-                best = Some((cand_len, key, ops, msg));
+                if let Some(warn_idx) = msg.find("warning:") {
+                    warnings.push(msg[warn_idx..].to_owned());
+                }
+                board = cand_board;
+                idx = cand_idx;
+                current_len = cand_len;
+                swaps += 1;
+                pass_changed = true;
             }
         }
 
-        let Some((best_len, _, best_ops, best_msg)) = best else {
-            break;
-        };
-        if best_len >= current_len - MIN_IMPROVEMENT_NM {
+        if !pass_changed {
             break;
         }
-
-        for op in &best_ops {
-            apply_op(&mut board, op.clone()).map_err(|e| e.0)?;
-            if !matches!(op, Op::SetBoardPart(BoardPart::SwapLog(_))) {
-                all_ops.push(op.clone());
-            }
+        if pass + 1 == max_passes {
+            limit_reached = true;
         }
-        if let Some(warn_idx) = best_msg.find("warning:") {
-            warnings.push(best_msg[warn_idx..].to_owned());
-        }
-        idx = CopperIndex::build(&board);
-        current_len = best_len;
-        swaps += 1;
     }
 
     if let Some(cb) = progress {
@@ -408,14 +402,31 @@ pub fn optimise_swaps_in(
         swaps,
         length_before_nm,
         length_after_nm: current_len,
+        limit_reached,
         warnings,
     })
 }
+
+/// Wrapper for `JobTasks` passed to `swap.optimise` foreground jobs (used in tests for
+/// deterministic cancellation).
+#[doc(hidden)]
+pub type SwapTaskWrap =
+    Arc<dyn Fn(ticad_core::jobs::JobTasks) -> Box<dyn TaskCtx + Send + Sync> + Send + Sync>;
 
 impl Engine {
     /// Optimise equivalent pin and gate swaps on the chosen components as a foreground job on a
     /// branch, landing all swaps as one commit with every swap in the back-annotation log.
     pub fn swap_optimise_reply(&mut self, references: Option<&[String]>, routed: bool) -> Reply {
+        self.swap_optimise_reply_with_wrap(references, routed, None)
+    }
+
+    #[doc(hidden)]
+    pub fn swap_optimise_reply_with_wrap(
+        &mut self,
+        references: Option<&[String]>,
+        routed: bool,
+        wrap: Option<SwapTaskWrap>,
+    ) -> Reply {
         let s = match self.s() {
             Ok(s) => s,
             Err(e) => return Reply::error(e.0),
@@ -441,11 +452,16 @@ impl Engine {
                     "Optimise pin and gate swaps",
                     move |ctx| {
                         let tasks = ctx.tasks();
+                        let wrapped = wrap.as_ref().map(|w| w(tasks.clone()));
+                        let task_ctx: &dyn TaskCtx = match &wrapped {
+                            Some(w) => &**w,
+                            None => &tasks,
+                        };
                         optimise_swaps_in(
                             &snap,
                             netlist.as_ref(),
                             &opts,
-                            &tasks,
+                            task_ctx,
                             Some(&|done, total| ctx.progress(done, total)),
                         )
                     },
