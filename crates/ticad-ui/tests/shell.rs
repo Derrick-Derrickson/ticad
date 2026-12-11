@@ -381,3 +381,83 @@ fn shell_poll_and_journal_size_never_block_on_busy_commit_thread() {
     blocker.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn shell_wires_tool_state_sender_for_editor_tools() {
+    let dir = std::env::temp_dir().join(format!(
+        "ticad_shell_tool_state_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let board = dir.join("demo.kicad_pcb");
+    std::fs::write(&board, "(kicad_pcb)\n").unwrap();
+    let saved_bytes = std::fs::read(&board).unwrap();
+
+    let mut engine = ticad_dsl::front_end_engine();
+    engine.open(&board).unwrap();
+    let handle = ticad_engine::handle::EngineHandle::spawn(engine);
+    let mut state = ticad_ui::app::ShellState::new(handle.clone(), ticad_ui::Live::default());
+    let snap = state.snapshot.clone().expect("snapshot");
+
+    let draw = ticad_edit::tools::draw::DrawTool::new(
+        ticad_edit::appearance::AppearanceHandle::default(),
+    )
+    .with_shape(ticad_edit::tools::draw::DrawShape::Polygon);
+    state.editor.push_tool(Box::new(draw), &snap);
+    state.editor.on_input(
+        &ticad_edit::Input::Point(ticad_model::units::Point::mm(2.0, 3.0)),
+        &snap,
+    );
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    let mut found = false;
+    while std::time::Instant::now() < deadline {
+        handle.flush_journal();
+        if let Ok(Some((_, records))) =
+            ticad_project::Journal::read_records(&board, ticad_project::board_hash(&saved_bytes))
+            && records.iter().any(|r| {
+                matches!(r, ticad_project::RecordPayload::ToolState { tool, .. } if tool == "draw")
+            })
+        {
+            found = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(found, "expected DrawTool state to reach journal via ShellState wiring");
+
+    // Recreate the journal writer via reopen and verify sync_tool_state_sender re-attaches it.
+    let board2 = dir.join("demo2.kicad_pcb");
+    std::fs::write(&board2, "(kicad_pcb)\n").unwrap();
+    let saved_bytes2 = std::fs::read(&board2).unwrap();
+    let rx = handle.open_with_recovery_async(board2.clone(), true);
+    let _ = rx.recv().unwrap().unwrap();
+    let _ = state.poll_changes();
+    let snap2 = handle.latest().expect("latest");
+    state.editor.on_input(
+        &ticad_edit::Input::Point(ticad_model::units::Point::mm(5.0, 6.0)),
+        &snap2,
+    );
+
+    let deadline2 = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    let mut found2 = false;
+    while std::time::Instant::now() < deadline2 {
+        handle.flush_journal();
+        if let Ok(Some((_, records))) =
+            ticad_project::Journal::read_records(&board2, ticad_project::board_hash(&saved_bytes2))
+            && records.iter().any(|r| {
+                matches!(r, ticad_project::RecordPayload::ToolState { tool, .. } if tool == "draw")
+            })
+        {
+            found2 = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(found2, "expected DrawTool state to reach new journal after board reopen");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

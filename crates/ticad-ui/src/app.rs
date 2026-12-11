@@ -342,6 +342,9 @@ impl ShellState {
         editor.set_sheet_visible(view_handle.as_ref().is_some_and(ViewHandle::sheet));
         editor.set_grid_visible(view_handle.as_ref().is_none_or(ViewHandle::grid));
         editor.attach_wake(wake.clone());
+        if let Some(sender) = handle.tool_state_sender() {
+            editor.attach_tool_state_sender(sender);
+        }
         status.journal_bytes = journal_size;
         status.rule_mode = editor.rule_mode();
         let last_units = units_handle
@@ -1255,6 +1258,8 @@ impl ShellState {
             match rx.try_recv() {
                 Ok(Ok(_)) => {
                     self.board_path = self.handle.path();
+                    self.editor
+                        .sync_tool_state_sender(self.handle.tool_state_sender());
                     self.refresh_unsaved();
                     if self.track_active_board
                         && let Some(p) = &self.board_path
@@ -1442,6 +1447,8 @@ impl ShellState {
         self.sync_tool_back_handler();
         self.sync_cursor_click_handler();
         self.sync_cursor_move_handler();
+        self.editor
+            .sync_tool_state_sender(self.handle.tool_state_sender());
 
         let rule_mode = self.editor.rule_mode();
         if self.status.rule_mode != rule_mode {
@@ -2009,6 +2016,9 @@ impl Shell {
             .handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.documents()));
+        self.state
+            .editor
+            .sync_tool_state_sender(self.state.handle.tool_state_sender());
     }
 
     pub(crate) fn sync_document_handles(&self) {

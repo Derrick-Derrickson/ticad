@@ -120,6 +120,8 @@ struct Published {
     jobs: ArcSwap<ticad_core::jobs::Jobs>,
     /// Shared atomic size in bytes of the active recovery journal (None: no active journal).
     journal_size: ArcSwapOption<AtomicU64>,
+    /// Lock-free sender for in-progress tool state to the active recovery journal writer.
+    tool_state_sender: ArcSwapOption<crate::journal_writer::ToolStateSender>,
     /// Last planned netlist ECO awaiting `netlist.apply`, if any.
     pending_eco: ArcSwapOption<crate::eco::Eco>,
     /// Generation counter for `pending_eco`, bumped only when it changes.
@@ -139,6 +141,7 @@ impl EngineHandle {
             path: ArcSwapOption::new(engine.board_path().map(Arc::new)),
             jobs: ArcSwap::from(engine.jobs()),
             journal_size: ArcSwapOption::new(engine.journal_size_atomic()),
+            tool_state_sender: ArcSwapOption::new(engine.tool_state_sender().map(Arc::new)),
             pending_eco: ArcSwapOption::new(engine.pending_eco.clone()),
             pending_eco_gen: AtomicU64::new(engine.pending_eco_gen),
             unsaved: std::sync::atomic::AtomicBool::new(engine.s().is_ok_and(|s| s.unsaved())),
@@ -293,6 +296,14 @@ impl EngineHandle {
             .map(|a| a.load(Ordering::Relaxed))
     }
 
+    /// Lock-free handle for sending in-progress tool state to the active recovery journal writer.
+    pub fn tool_state_sender(&self) -> Option<crate::journal_writer::ToolStateSender> {
+        self.published
+            .tool_state_sender
+            .load_full()
+            .map(|s| (*s).clone())
+    }
+
     /// Flush all pending commits to the recovery journal and fsync.
     pub fn flush_journal(&self) {
         let _ = self.query(|e| e.flush_journal());
@@ -417,6 +428,20 @@ fn pump(engine: &mut Engine, published: &Published, subs: &mut Vec<Sub>) {
     published.path.store(engine.board_path().map(Arc::new));
     published.jobs.store(engine.jobs());
     published.journal_size.store(engine.journal_size_atomic());
+    let current_tss = engine.tool_state_sender();
+    let tss_changed = {
+        let prev_tss = published.tool_state_sender.load();
+        match (prev_tss.as_deref(), current_tss.as_ref()) {
+            (None, None) => false,
+            (Some(a), Some(b)) => !a.same_channel(b),
+            _ => true,
+        }
+    };
+    if tss_changed {
+        published
+            .tool_state_sender
+            .store(current_tss.map(Arc::new));
+    }
     published
         .unsaved
         .store(engine.s().is_ok_and(|s| s.unsaved()), Ordering::Relaxed);

@@ -92,7 +92,7 @@ impl RouteSettingsState {
     }
 
     pub fn to_settings(&self, board: &Board) -> (RouteSettings, RouteOptions) {
-        let mut settings = RouteSettings {
+        let settings = RouteSettings {
             conflict_mode: ConflictMode::parse(&self.conflict_mode).unwrap_or_default(),
             corner_style: CornerStyle::parse(&self.corner_style).unwrap_or_default(),
             posture: Posture::parse(&self.posture).unwrap_or_default(),
@@ -117,9 +117,6 @@ impl RouteSettingsState {
             predefined_sizes: board.sizes.clone(),
             ..RouteSettings::default()
         };
-        if let Some(w) = self.width_nm {
-            settings.width_choice = WidthChoice::Fixed(w);
-        }
         let opts = RouteOptions {
             zones_are_obstacles: self.zones_are_obstacles,
             check_edges: self.check_edges,

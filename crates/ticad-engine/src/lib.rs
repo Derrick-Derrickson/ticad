@@ -875,7 +875,7 @@ impl Engine {
             s.mark_saved();
         }
         self.scene = None;
-        self.route = None;
+        self.discard_route();
         self.sync_route_sizes();
         self.group_scope.clear();
         self.clear_pending_eco();
@@ -1010,7 +1010,7 @@ impl Engine {
             .and_then(journal_writer::JournalWriter::tool_state_sender)
     }
 
-    fn persist_route_to_journal(&self) {
+    pub fn persist_route_to_journal(&self) {
         #[derive(serde::Serialize)]
         enum RouteToolEnvelope {
             Route(ticad_route::session_state::RouteSessionState),
@@ -1027,6 +1027,12 @@ impl Engine {
     fn clear_tool_state_in_journal(&self) {
         if let Some(jw) = &self.journal {
             jw.clear_tool_state();
+        }
+    }
+
+    pub(crate) fn discard_route(&mut self) {
+        if self.route.take().is_some() {
+            self.clear_tool_state_in_journal();
         }
     }
 
@@ -1101,7 +1107,7 @@ impl Engine {
         self.pipeline = Some(p);
         self.session = Some(s);
         self.scene = None;
-        self.route = None;
+        self.discard_route();
         self.sync_route_sizes();
         self.drc_baseline = None;
         {
@@ -3440,7 +3446,7 @@ impl Engine {
     }
     pub fn restore(&mut self, name: &str) -> R<String> {
         self.s_mut()?.restore(name).map_err(|e| EngineError(e.0))?;
-        self.route = None;
+        self.discard_route();
         self.sync_route_sizes();
         Ok(format!("restored '{name}'"))
     }

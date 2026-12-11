@@ -166,6 +166,24 @@ impl EditorState {
         sender: ticad_engine::journal_writer::ToolStateSender,
     ) {
         self.tool_state_sender = Some(sender);
+        self.last_persisted_tool_state = None;
+    }
+
+    /// Synchronize the journal writer sender, resetting deduplication state whenever the
+    /// underlying journal writer channel changes (e.g., on board open, switch, or reload).
+    pub fn sync_tool_state_sender(
+        &mut self,
+        sender: Option<ticad_engine::journal_writer::ToolStateSender>,
+    ) {
+        let changed = match (&self.tool_state_sender, &sender) {
+            (None, None) => false,
+            (Some(a), Some(b)) => !a.same_channel(b),
+            _ => true,
+        };
+        if changed {
+            self.tool_state_sender = sender;
+            self.last_persisted_tool_state = None;
+        }
     }
 
     /// Detach the journal writer sender.

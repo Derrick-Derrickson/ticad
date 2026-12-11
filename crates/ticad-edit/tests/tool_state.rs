@@ -10,11 +10,12 @@ use ticad_edit::tools::drag::DragTool;
 use ticad_edit::tools::draw::{DrawShape, DrawTarget, DrawTool};
 use ticad_edit::tools::move_tool::MoveTool;
 use ticad_edit::{EditorState, Input, Key, Modifiers, MouseButton, Selection, Tool, UnitsHandle};
-use ticad_engine::command::Value;
+use ticad_engine::command::{Dispatch, Value};
 use ticad_engine::journal_writer::replay_journal_on_board;
 use ticad_engine::Engine;
 use ticad_model::units::Point;
 use ticad_project::{board_hash, Journal, RecordPayload};
+use ticad_route::session_state::RouteSegmentGeom;
 use ticad_route::{ConflictMode, CornerStyle, Route, Start};
 use ticad_testkit::boards::BoardBuilder;
 
@@ -162,6 +163,25 @@ fn req_ui_180_partly_routed_track_in_journal_within_1_second() {
             assert_eq!(state.segments.len(), 3);
             assert_eq!(state.vias.len(), 1);
             assert_eq!(state.layer, "B.Cu");
+            assert_eq!(state.head, [28_000_000, 20_000_000]);
+            assert_eq!(state.segments[0].layer, "F.Cu");
+            assert_eq!(state.segments[1].layer, "F.Cu");
+            assert_eq!(state.segments[2].layer, "B.Cu");
+            assert_eq!(
+                state.segments[1].geom,
+                RouteSegmentGeom::Segment {
+                    a: [16_000_000, 20_000_000],
+                    b: [22_000_000, 20_000_000],
+                }
+            );
+            assert_eq!(
+                state.segments[2].geom,
+                RouteSegmentGeom::Segment {
+                    a: [22_000_000, 20_000_000],
+                    b: [28_000_000, 20_000_000],
+                }
+            );
+            assert_eq!(state.vias[0].pos, [22_000_000, 20_000_000]);
         }
         other => panic!("expected Route state, got {other:?}"),
     }
@@ -464,4 +484,66 @@ fn persist_costs_under_budget_on_ui_thread() {
         "persist() took {:?} per call, exceeding 1 ms UI-thread budget",
         elapsed_per_call
     );
+}
+
+#[test]
+fn tool_state_survives_save_mid_route() {
+    let (_dir, board_path, mut engine, saved_bytes) = open_saved_board_in_temp("save_mid_route");
+    engine.route_begin("R1.2", Some("F.Cu"), None, None).expect("route_begin");
+    engine.route_to(16.0, 20.0).expect("route_to");
+    wait_for_tool_state(&board_path, &saved_bytes, Duration::from_secs(1), |t, b| {
+        t == "route"
+            && matches!(
+                decode_tool_state(t, b),
+                Ok(Some(ToolState::Route(ref s))) if s.segments.len() == 1
+            )
+    });
+
+    // Save mid-route (compacts the journal against the newly saved board hash).
+    engine.save(None).expect("save mid-route");
+    let new_saved_bytes = fs::read(&board_path).expect("read saved board");
+    let (tool, bytes) = wait_for_tool_state(&board_path, &new_saved_bytes, Duration::from_secs(1), |t, b| {
+        t == "route"
+            && matches!(
+                decode_tool_state(t, b),
+                Ok(Some(ToolState::Route(ref s))) if s.segments.len() == 1
+            )
+    });
+    assert_eq!(tool, "route");
+    assert!(matches!(
+        decode_tool_state(&tool, &bytes),
+        Ok(Some(ToolState::Route(ref s)))
+            if s.segments.len() == 1 && s.head == [16_000_000, 20_000_000]
+    ));
+
+    engine.route_abort().expect("route_abort");
+}
+
+#[test]
+fn tool_state_cleared_on_restore_and_persists_route_options() {
+    let (_dir, board_path, mut engine, saved_bytes) = open_saved_board_in_temp("restore_mid_route");
+    engine.checkpoint("before_route").expect("checkpoint");
+    engine.route_begin("R1.2", Some("F.Cu"), None, None).expect("route_begin");
+    engine.route_to(16.0, 20.0).expect("route_to");
+    wait_for_tool_state(&board_path, &saved_bytes, Duration::from_secs(1), |t, _| t == "route");
+
+    // Changing route.options while a route is active persists the updated settings.
+    let reg = ticad_edit::commands::registry();
+    let mut params = ticad_engine::command::Params::new();
+    params.0.insert("corner".into(), Value::Text("90".into()));
+    let reply = reg.dispatch(&mut engine, "route.options", params);
+    assert!(!reply.is_error, "route.options failed: {}", reply.text);
+    wait_for_tool_state(&board_path, &saved_bytes, Duration::from_secs(1), |t, b| {
+        t == "route"
+            && matches!(
+                decode_tool_state(t, b),
+                Ok(Some(ToolState::Route(ref s))) if s.settings.corner_style == "90"
+            )
+    });
+
+    // Restoring the checkpoint discards the active route and writes an empty tool-state record.
+    engine.restore("before_route").expect("restore");
+    wait_for_tool_state(&board_path, &saved_bytes, Duration::from_secs(1), |t, b| {
+        t.is_empty() && b.is_empty()
+    });
 }
