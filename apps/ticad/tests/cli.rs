@@ -283,6 +283,10 @@ fn req_ui_294_cli_thread_limit_bounds_cpu() {
     run_bounded(cmd, 1, true, true, "--threads 1 drc");
 
     let mut cmd = ticad();
+    cmd.env("TICAD_DRC", "cpu").args(["drc", b, "--threads", "1"]);
+    run_bounded(cmd, 1, true, true, "drc --threads 1");
+
+    let mut cmd = ticad();
     cmd.env("TICAD_THREADS", "1").env("TICAD_DRC", "cpu").args(["drc", b]);
     run_bounded(cmd, 1, true, true, "TICAD_THREADS=1 drc");
 

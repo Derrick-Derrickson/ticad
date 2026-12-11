@@ -235,14 +235,30 @@ pub fn run(args: &[String], recover: bool) -> i32 {
         }
     }
 
-    let drc_reply = engine.invoke("check.drc", Params::new().text("limit", "1000"));
-    if drc_reply.is_error {
-        eprintln!("ticad drc: {}", drc_reply.text);
-        return 2;
-    }
-    if let Some(warn) = &drc_reply.warning {
-        eprintln!("{warn}");
-    }
+    let default_text = opts.format == ReportFormat::Text && opts.severity == SeverityFilter::All;
+    let default_report = if default_text {
+        let text = match engine.drc(None, 1000) {
+            Ok(s) => s,
+            Err(err) => {
+                eprintln!("ticad drc: {err}");
+                return 2;
+            }
+        };
+        if let Ok(Some(warn)) = engine.drc_warning() {
+            eprintln!("{warn}");
+        }
+        Some(text)
+    } else {
+        let drc_reply = engine.invoke("check.drc", Params::new().text("limit", "1000"));
+        if drc_reply.is_error {
+            eprintln!("ticad drc: {}", drc_reply.text);
+            return 2;
+        }
+        if let Some(warn) = &drc_reply.warning {
+            eprintln!("{warn}");
+        }
+        None
+    };
 
     let store = match engine.markers() {
         Ok(s) => s,
@@ -263,13 +279,10 @@ pub fn run(args: &[String], recover: bool) -> i32 {
         .count();
 
     let report = match opts.format {
-        ReportFormat::Text => {
-            if opts.severity == SeverityFilter::All {
-                drc_reply.text
-            } else {
-                format_filtered_text(&selected, opts.severity)
-            }
-        }
+        ReportFormat::Text => match default_report {
+            Some(text) => text,
+            None => format_filtered_text(&selected, opts.severity),
+        },
         ReportFormat::Json => format_json(&opts, &selected),
         ReportFormat::Html => format_html(&opts, &selected),
     };

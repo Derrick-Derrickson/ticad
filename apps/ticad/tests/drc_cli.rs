@@ -518,13 +518,24 @@ fn existing_invocation_prints_the_same_report() {
     assert_eq!(cli_out.status.code(), Some(1));
     let cli_text = stdout(&cli_out);
 
-    let reg_out = run_ticad(&["run", board.to_str().unwrap(), "check.drc", "limit=1000"]);
-    assert!(reg_out.status.success());
-    let reg_text = stdout(&reg_out);
+    let mut engine = ticad_dsl::front_end_engine();
+    engine.set_online_drc(false);
+    engine.open(&board).expect("open board in engine");
+    let engine_text = engine.drc(None, 1000).expect("Engine::drc");
+
+    let header = cli_text.lines().next().unwrap_or("");
+    assert!(
+        header.contains("| info: schematic_parity: no netlist imported"),
+        "default `ticad drc` header must keep parity notice:\n{header}"
+    );
+    assert!(
+        cli_text.lines().any(|l| l.starts_with("#0 ")),
+        "expected #0 violation line in:\n{cli_text}"
+    );
 
     assert_eq!(
         normalize_drc_text(&cli_text),
-        normalize_drc_text(&reg_text),
-        "default `ticad drc` output must match `check.drc` report:\nCLI:\n{cli_text}\nREG:\n{reg_text}"
+        normalize_drc_text(&engine_text),
+        "default `ticad drc` output must match `Engine::drc` report:\nCLI:\n{cli_text}\nENGINE:\n{engine_text}"
     );
 }
