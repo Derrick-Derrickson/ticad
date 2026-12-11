@@ -909,7 +909,7 @@ impl Engine {
         Ok(msg)
     }
 
-    fn last_parsed_netlist(&self) -> R<Option<Netlist>> {
+    pub(crate) fn last_parsed_netlist(&self) -> R<Option<Netlist>> {
         let last_nl = self
             .s()
             .ok()

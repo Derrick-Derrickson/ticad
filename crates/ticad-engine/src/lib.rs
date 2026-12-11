@@ -323,7 +323,7 @@ impl Engine {
 
     /// Like [`Engine::run_or_defer`], but runs `work` on the calling or helper thread instead of
     /// installing onto the job pool. Used when `work` queues and waits on its own scheduler job.
-    fn run_or_defer_uninstalled<T: Send + 'static>(&mut self, work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(&mut Engine, T) -> Reply + Send + 'static) -> Reply {
+    pub(crate) fn run_or_defer_uninstalled<T: Send + 'static>(&mut self, work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(&mut Engine, T) -> Reply + Send + 'static) -> Reply {
         self.run_or_defer_with(false, work, done)
     }
 
@@ -5143,7 +5143,7 @@ pub fn ratsnest_lines(b: &Board) -> Vec<(Point, Point)> {
 /// are refilled even when unchanged, so their marks clear). With `only_stale`, only the zones in
 /// `stale` are refilled. Also the fill's report line.
 /// A command's text result as a reply.
-fn text_reply(r: R<String>) -> Reply {
+pub(crate) fn text_reply(r: R<String>) -> Reply {
     match r {
         Ok(s) => Reply::text(s),
         Err(e) => Reply::error(e.0),
