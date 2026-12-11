@@ -1030,3 +1030,21 @@ violations-ctx-set-error = Set Severity: Error
 violations-ctx-set-warning = Set Severity: Warning
 violations-ctx-set-ignore = Set Severity: Ignore
 violations-ctx-open-rule = Open Rule
+
+## Design Status panel
+panel-design-status-title = Design Status
+design-status-empty-no-board = Open a board to view design status.
+design-status-section-connectivity = Connectivity
+design-status-section-drc = Design Rule Check
+design-status-section-zones = Copper Zones
+design-status-unrouted = Unrouted connections: { $count }
+design-status-unrouted-unknown = Unrouted connections: —
+design-status-drc-errors = Errors: { $count }
+design-status-drc-warnings = Warnings: { $count }
+design-status-drc-ignored = Ignored: { $count }
+design-status-waived = Waived items: { $count }
+design-status-stale-zones = Out-of-date zones: { $count }
+design-status-drc-not-run = DRC has not been run. Run DRC to check the board.
+design-status-drc-stale = DRC not run since last change
+design-status-run-drc = Run DRC
+design-status-refill-zones = Refill Out-of-Date Zones

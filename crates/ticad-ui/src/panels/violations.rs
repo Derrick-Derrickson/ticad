@@ -153,6 +153,12 @@ impl ViolationsPanel {
         &self.severity_filter
     }
 
+    /// Replace the active severity and waiver filter and mark the table cache dirty.
+    pub fn set_severity_filter(&mut self, filter: SeverityFilter) {
+        self.severity_filter = filter;
+        self.cached_key = None;
+    }
+
     /// Current table UI state.
     pub fn table_state(&self) -> &ItemTableState {
         &self.table_state
