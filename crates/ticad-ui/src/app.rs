@@ -109,6 +109,7 @@ pub struct ShellState {
     pub(crate) console_echo: Option<ticad_edit::ConsoleEchoHandle>,
     pub(crate) keymap_handle: Option<KeymapHandle>,
     pub(crate) units_handle: Option<UnitsHandle>,
+    pub(crate) net_report_handle: Option<ticad_edit::net_rows::NetReportHandle>,
     last_units: ticad_model::numeric::LengthUnit,
     pub(crate) view_handle: Option<ViewHandle>,
     pub(crate) last_view_rev: u64,
@@ -244,6 +245,9 @@ impl ShellState {
         let units_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.units()));
+        let net_report_handle = handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.net_report()));
         let view_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.view()));
@@ -406,6 +410,7 @@ impl ShellState {
             console_echo,
             keymap_handle,
             units_handle,
+            net_report_handle,
             last_units,
             view_handle,
             last_view_rev: 0,
@@ -1616,6 +1621,11 @@ impl ShellState {
             self.snapshot = latest;
             self.board_path = self.handle.path();
             self.refresh_unsaved();
+            if (board_changed || self.snapshot.is_none())
+                && let Some(h) = &self.net_report_handle
+            {
+                h.clear();
+            }
             if prev_rev != next_rev || board_changed || prev_rev.is_none() {
                 if let Some(snap) = &self.snapshot {
                     self.editor.sync_snapshot(snap);
@@ -2979,6 +2989,11 @@ impl Shell {
         }
         if let Some(action) = bottom_placeholder_action.or(placeholder_action) {
             self.apply_placeholder_action(action);
+        }
+        if !self.workspace.is_panel_visible(crate::panels::nets::PANEL_ID)
+            && let Some(h) = &self.state.net_report_handle
+        {
+            h.clear();
         }
         if self.regions.dock_area.is_none() {
             self.regions.dock_area = Some(dock_resp.response.rect);
