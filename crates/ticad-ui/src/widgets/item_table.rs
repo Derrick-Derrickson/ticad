@@ -205,6 +205,7 @@ pub struct ItemTableState {
     pub editing: Option<ActiveEdit>,
     anchor_row: Option<RowId>,
     last_rendered_range: Range<usize>,
+    pending_scroll_to_row: Option<RowId>,
     // Projection cache keys:
     cached_version: Option<u64>,
     cached_row_count: usize,
@@ -229,6 +230,7 @@ impl ItemTableState {
             editing: None,
             anchor_row: None,
             last_rendered_range: 0..0,
+            pending_scroll_to_row: None,
             cached_version: None,
             cached_row_count: 0,
             cached_filter: String::new(),
@@ -252,6 +254,27 @@ impl ItemTableState {
     /// Range of `entries` laid out in the most recent frame.
     pub fn last_rendered_range(&self) -> Range<usize> {
         self.last_rendered_range.clone()
+    }
+
+    /// Request that the table scroll to bring `row_id` into view on the next render.
+    pub fn scroll_to_row(&mut self, row_id: RowId) {
+        self.pending_scroll_to_row = Some(row_id);
+    }
+
+    /// Pending row scroll target, if any.
+    pub fn pending_scroll_to_row(&self) -> Option<RowId> {
+        self.pending_scroll_to_row
+    }
+
+    /// Return the index in `self.entries()` corresponding to `row_id`, if currently visible
+    /// under the active filter and group expansion.
+    pub fn entry_index_for_row(&self, model: &TableModel, row_id: RowId) -> Option<usize> {
+        self.entries.iter().position(|entry| match entry {
+            DisplayEntry::Row { row_idx } => {
+                model.rows.get(*row_idx).is_some_and(|r| r.id == row_id)
+            }
+            DisplayEntry::Group { .. } => false,
+        })
     }
 
     /// Toggle whether a group header is collapsed.
@@ -432,10 +455,26 @@ impl ItemTable {
         let row_height = tokens.row;
         let total_entries = state.entries.len();
 
-        let mut focus_body = false;
-        let scroll_out = egui::ScrollArea::vertical()
+        let mut scroll_area = egui::ScrollArea::vertical()
             .id_salt(state.id.with("scroll"))
-            .auto_shrink([false, false])
+            .auto_shrink([false, false]);
+        if let Some(target_row) = state.pending_scroll_to_row.take()
+            && let Some(entry_idx) = state.entry_index_for_row(model, target_row)
+        {
+            let already_visible = !state.last_rendered_range.is_empty()
+                && entry_idx >= state.last_rendered_range.start
+                && entry_idx < state.last_rendered_range.end;
+            if !already_visible {
+                let viewport_h = ui.available_height().max(row_height);
+                let step = row_height + ui.spacing().item_spacing.y;
+                let target_y = entry_idx as f32 * step;
+                let offset = (target_y - (viewport_h - row_height) * 0.5).max(0.0);
+                scroll_area = scroll_area.vertical_scroll_offset(offset);
+            }
+        }
+
+        let mut focus_body = false;
+        let scroll_out = scroll_area
             .show_rows(ui, row_height, total_entries, |ui, row_range| {
                 state.last_rendered_range = row_range.clone();
                 let mut toggle_group_key: Option<String> = None;

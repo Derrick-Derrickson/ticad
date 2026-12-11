@@ -11,7 +11,6 @@ use std::thread::JoinHandle;
 
 use egui::RichText;
 use ticad_core::Snapshot;
-use ticad_edit::registry::Registry;
 use ticad_model::numeric::LengthUnit;
 use ticad_model::{GraphicGeom, NetId, PadKind};
 
@@ -20,7 +19,8 @@ use crate::panels::{DefaultPlacement, DockEdge, Panel};
 use crate::tokens::Tokens;
 use crate::tr;
 use crate::widgets::{
-    CellValue, ColumnKind, ItemTable, ItemTableState, TableColumn, TableModel, TableRow,
+    CellValue, ColumnKind, ItemTable, ItemTableState, RowId, TableColumn, TableModel, TableRow,
+    TableRowTarget, TableSync,
 };
 
 /// Stable panel identifier used in saved layouts and `panel.show search` (UIG-021).
@@ -710,6 +710,7 @@ pub struct SearchPanel {
     active_tab: SearchTab,
     table_states: [ItemTableState; 7],
     table_selection: HashSet<u64>,
+    table_sync: TableSync,
     worker: Option<SearchWorker>,
     cached_key: Option<SearchKey>,
     pending_gen: Option<u64>,
@@ -732,6 +733,7 @@ impl SearchPanel {
             active_tab: SearchTab::Footprints,
             table_states,
             table_selection: HashSet::new(),
+            table_sync: TableSync::new(),
             worker: None,
             cached_key: None,
             pending_gen: None,
@@ -785,33 +787,20 @@ impl SearchPanel {
         });
     }
 
-    fn apply_cross_probe_selection(
-        state: &mut ShellState,
-        computed: &ComputedSearch,
-        selected_ids: &HashSet<u64>,
-    ) {
-        let uuids: Vec<String> = computed
+    fn target_for_row(computed: &ComputedSearch, row_id: RowId) -> Option<TableRowTarget> {
+        if computed.tab == SearchTab::Nets {
+            return u32::try_from(row_id)
+                .ok()
+                .map(|id| TableRowTarget::Net(NetId(id)));
+        }
+        computed
             .model
             .rows
             .iter()
-            .zip(computed.row_uuids.iter())
-            .filter_map(|(row, uuid)| {
-                if selected_ids.contains(&row.id) {
-                    uuid.clone()
-                } else {
-                    None
-                }
-            })
-            .collect();
-        if uuids.is_empty() {
-            return;
-        }
-        state.editor.selection.replace(uuids.clone());
-        if let Some(disp) = state.handle.dispatcher()
-            && let Some(reg) = disp.as_any().downcast_ref::<Registry>()
-        {
-            reg.selection().replace(uuids);
-        }
+            .position(|r| r.id == row_id)
+            .and_then(|idx| computed.row_uuids.get(idx))
+            .and_then(|uuid| uuid.as_ref())
+            .map(|uuid| TableRowTarget::Object(uuid.clone()))
     }
 }
 
@@ -900,6 +889,14 @@ impl Panel for SearchPanel {
         };
 
         let table_state = &mut self.table_states[self.active_tab as usize];
+        self.table_sync.sync_from_editor(
+            &state.editor,
+            &computed.model,
+            table_state,
+            &mut self.table_selection,
+            |row_id| Self::target_for_row(computed, row_id),
+        );
+
         let out = ItemTable::show(
             ui,
             &tokens,
@@ -909,8 +906,15 @@ impl Panel for SearchPanel {
         );
 
         if let Some(next_sel) = out.selection_change {
-            Self::apply_cross_probe_selection(state, computed, &next_sel);
-            self.table_selection = next_sel;
+            let is_nets = computed.tab == SearchTab::Nets;
+            self.table_sync.apply_to_shell(
+                state,
+                next_sel,
+                &mut self.table_selection,
+                !is_nets,
+                is_nets,
+                |row_id| Self::target_for_row(computed, row_id),
+            );
         }
     }
 }

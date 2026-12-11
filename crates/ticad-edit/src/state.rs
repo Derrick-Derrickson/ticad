@@ -17,9 +17,11 @@ use crate::tool::{
 };
 pub use crate::units::UnitsHandle;
 pub use crate::view::ViewState;
+use std::collections::BTreeSet;
 use ticad_core::Snapshot;
 use ticad_model::numeric::LengthUnit;
 use ticad_model::units::Point;
+use ticad_model::NetId;
 
 /// Interactive rule-enforcement mode during routing, moving, and placement (REQ_RUL_172).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -71,6 +73,8 @@ pub struct EditorState {
     pub view: ViewState,
     pub selection: Selection,
     pub select_slots: SelectionSlots,
+    highlighted_nets: BTreeSet<NetId>,
+    highlight_revision: u64,
     pub tools: ToolStack,
     pub snapper: Snapper,
     online_drc: OnlineDrcHandle,
@@ -97,6 +101,8 @@ impl Default for EditorState {
             view: ViewState::default(),
             selection: Selection::default(),
             select_slots: SelectionSlots::default(),
+            highlighted_nets: BTreeSet::new(),
+            highlight_revision: 0,
             tools: ToolStack::default(),
             snapper: Snapper::default(),
             online_drc: OnlineDrcHandle::default(),
@@ -437,6 +443,43 @@ impl EditorState {
     /// Return the attached shared [`SelectionHandle`], if any.
     pub fn shared_selection(&self) -> Option<&SelectionHandle> {
         self.shared_selection.as_ref()
+    }
+
+    /// Currently highlighted nets on the canvas (ARCH_UI_009).
+    pub fn highlighted_nets(&self) -> &BTreeSet<NetId> {
+        &self.highlighted_nets
+    }
+
+    /// Monotonic revision incremented whenever [`Self::highlighted_nets`] changes.
+    pub fn highlight_revision(&self) -> u64 {
+        self.highlight_revision
+    }
+
+    /// Returns `true` when `net` is currently highlighted on the canvas.
+    pub fn is_net_highlighted(&self, net: NetId) -> bool {
+        !net.is_none() && self.highlighted_nets.contains(&net)
+    }
+
+    /// Replace the set of highlighted nets (ignoring `NetId::NONE`).
+    /// Returns `true` if the set changed.
+    pub fn set_highlighted_nets(&mut self, nets: impl IntoIterator<Item = NetId>) -> bool {
+        let next: BTreeSet<NetId> = nets.into_iter().filter(|n| !n.is_none()).collect();
+        if next == self.highlighted_nets {
+            return false;
+        }
+        self.highlighted_nets = next;
+        self.highlight_revision += 1;
+        true
+    }
+
+    /// Clear all highlighted nets. Returns `true` if any net was highlighted.
+    pub fn clear_highlighted_nets(&mut self) -> bool {
+        if self.highlighted_nets.is_empty() {
+            return false;
+        }
+        self.highlighted_nets.clear();
+        self.highlight_revision += 1;
+        true
     }
 
     /// Shared handle for the macro recorder.

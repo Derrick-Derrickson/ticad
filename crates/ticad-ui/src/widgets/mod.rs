@@ -3,6 +3,7 @@
 pub mod fields;
 pub mod item_table;
 pub mod property_form;
+pub mod table_sync;
 
 pub use fields::{
     eval_angle_expr, eval_float_expr, eval_int_expr, eval_length_expr, format_angle_field,
@@ -14,3 +15,7 @@ pub use item_table::{
     SortDirection, SortSpec, TableColumn, TableModel, TableModelSlot, TableOutput, TableRow,
 };
 pub use property_form::{FormEdit, FormField, FormSection, PropertyForm, PropertyFormOptions};
+pub use table_sync::{
+    register_table_sync_prefs, zoom_on_list_selection_from_prefs, SyncOutcome, TableRowTarget,
+    TableSync, PREF_ZOOM_ON_LIST_SELECTION,
+};

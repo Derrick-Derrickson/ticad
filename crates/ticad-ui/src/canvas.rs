@@ -333,6 +333,14 @@ pub(crate) fn canvas_ui(
         view.layers = mapped.layers.clone();
         view.background = mapped.composite.background;
         view.antialiasing = state.antialiasing;
+        let highlighted_nets = state.editor.highlighted_nets();
+        if !highlighted_nets.is_empty() {
+            for &net_id in highlighted_nets {
+                view.nets.set_highlighted(net_id.0, true);
+            }
+            view.nets.set_highlight_color(Some([1.0, 1.0, 1.0, 1.0]));
+            view.nets.set_dim_intensity(0.4);
+        }
         composite_for_draw = Some(mapped.composite.clone());
         view
     });
