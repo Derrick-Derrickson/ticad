@@ -174,3 +174,28 @@ pub fn call_engine(reg: &Registry, engine: &mut Engine, name: &str, args: Option
     };
     crate::to_result(Ok(reply)).ok()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::answers_from_snapshot;
+    use ticad_edit::CommandSpec;
+
+    #[test]
+    fn netlist_plan_stays_on_commit_thread_despite_read_only() {
+        let mut plan = CommandSpec::new("netlist.plan", "Plan netlist ECO");
+        plan.read_only = true;
+        assert!(!answers_from_snapshot(&plan));
+
+        let mut render = CommandSpec::new("view.render", "Render view");
+        render.read_only = true;
+        assert!(!answers_from_snapshot(&render));
+
+        let mut reload = CommandSpec::new("plugin.reload", "Reload plugins");
+        reload.read_only = true;
+        assert!(!answers_from_snapshot(&reload));
+
+        let mut query = CommandSpec::new("query.board", "Query board");
+        query.read_only = true;
+        assert!(answers_from_snapshot(&query));
+    }
+}

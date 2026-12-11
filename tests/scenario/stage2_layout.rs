@@ -1,5 +1,15 @@
 //! Stage 2 end-to-end gate scenario (T2.579): one corpus board's netlist and footprints laid
 //! out from nothing three ways (GUI via UiTestKit on lavapipe, tl script, MCP tool calls).
+//!
+//! Known UI coverage gaps (tracked in follow-up task T2.583):
+//! - The app has no interactive route tool yet (only `ResumedRouteTool` for crash recovery), so
+//!   the GUI leg uses a test-local `RouteCanvasTool` pushed via `editor.push_tool`.
+//! - `DrawTool` and `MoveTool` are pushed directly onto `editor` (not activated via toolbar,
+//!   menu, or hotkey), `DrawTool` options are fed via `on_input(Input::Value)`, `MoveTool`
+//!   selections are constructed as `Selection` objects rather than clicked, `BoardSetupDialog`
+//!   edits are staged via `board_setup.stage_edit(...)` rather than dialog widgets, and the view
+//!   is positioned by writing `view.center` / `nm_per_px`. None of these calls `Registry::invoke`,
+//!   and the Console echo matches `stage2_layout.tl` line for line.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -169,8 +179,10 @@ fn prepare_ecc83_inputs(dir: &Path) {
     std::fs::write(dir.join("board.net"), net_text).expect("write board.net");
 }
 
-/// Interactive canvas route tool for driving `route.to` via pointer clicks (with magnetic pad
-/// snap and 0.1 mm grid snap) and `route.commit` via Enter.
+/// Test-local interactive canvas route tool for driving `route.to` via pointer clicks (with
+/// 0.6 mm magnetic pad snap and 0.1 mm grid snap) and `route.commit` via Enter.
+///
+/// The application does not yet provide an interactive route tool (tracked in T2.583).
 struct RouteCanvasTool;
 
 impl RouteCanvasTool {
@@ -716,89 +728,98 @@ fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     out
 }
 
-fn run_leg_child(exe: &Path, leg: &str, dir: &Path) -> LegOutput {
+fn run_leg_child(exe: &Path, leg: &str, dir: &Path) -> Result<LegOutput, String> {
     prepare_ecc83_inputs(dir);
     let out = Command::new(exe)
         .args(["--exact", "stage2_layout_child", "--nocapture", "--test-threads=1"])
         .env(LEG_ENV, leg)
         .env(DIR_ENV, dir)
         .output()
-        .expect("run child leg");
-    assert!(
-        out.status.success(),
-        "leg {leg} failed:\n{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let meta: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(dir.join("meta.json")).expect("read meta.json"),
-    )
-    .expect("parse meta.json");
-    LegOutput {
+        .map_err(|e| format!("run child leg {leg}: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "leg {leg} failed:\n{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    let meta_str = std::fs::read_to_string(dir.join("meta.json"))
+        .map_err(|e| format!("read meta.json for {leg}: {e}"))?;
+    let meta: serde_json::Value =
+        serde_json::from_str(&meta_str).map_err(|e| format!("parse meta.json for {leg}: {e}"))?;
+    Ok(LegOutput {
         files: tree(dir),
         drc_reply: meta["drc_reply"].as_str().unwrap_or("").to_string(),
         unrouted: meta["unrouted"].as_u64().unwrap_or(u64::MAX) as usize,
         extra: meta["extra"].clone(),
+    })
+}
+
+fn run_scenario_once() -> Result<ScenarioOutcome, String> {
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let root = ScratchDir(std::env::temp_dir().join(format!(
+        "ticad_stage2_{}_{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    )));
+    std::fs::create_dir_all(&root.0).map_err(|e| format!("create scratch dir: {e}"))?;
+    let exe = std::env::current_exe().map_err(|e| format!("test binary: {e}"))?;
+
+    let gui_dir = root.0.join("gui");
+    let tl_dir = root.0.join("tl");
+    let mcp_dir = root.0.join("mcp");
+    std::fs::create_dir_all(&gui_dir).map_err(|e| format!("create gui dir: {e}"))?;
+    std::fs::create_dir_all(&tl_dir).map_err(|e| format!("create tl dir: {e}"))?;
+    std::fs::create_dir_all(&mcp_dir).map_err(|e| format!("create mcp dir: {e}"))?;
+
+    let gui = run_leg_child(&exe, "gui", &gui_dir)?;
+    let tl = run_leg_child(&exe, "tl", &tl_dir)?;
+    let mcp = run_leg_child(&exe, "mcp", &mcp_dir)?;
+
+    // Run kicad-cli DRC on the saved board in tl_dir.
+    let drc_out = root.0.join("kicad-drc.json");
+    let status = Command::new("kicad-cli")
+        .args(["pcb", "drc", "--format", "json", "--units", "mm", "-o"])
+        .arg(&drc_out)
+        .arg(tl_dir.join("board.kicad_pcb"))
+        .status()
+        .map_err(|e| format!("run kicad-cli: {e}"))?;
+    if !status.success() {
+        return Err(format!("kicad-cli pcb drc failed with status {status}"));
     }
+    let drc_text = std::fs::read_to_string(&drc_out)
+        .map_err(|e| format!("read kicad drc: {e}"))?;
+    let drc_json: serde_json::Value =
+        serde_json::from_str(&drc_text).map_err(|e| format!("parse kicad drc json: {e}"))?;
+    let kicad_errors = drc_json["violations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|v| v["severity"] == "error")
+        .map(|v| format!("{}: {}", v["type"], v["description"]))
+        .collect();
+    let kicad_unconnected = drc_json["unconnected_items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|u| u["description"].as_str().unwrap_or("").to_string())
+        .collect();
+
+    Ok(ScenarioOutcome {
+        gui,
+        tl,
+        mcp,
+        kicad_errors,
+        kicad_unconnected,
+    })
 }
 
 fn scenario_outcome() -> &'static ScenarioOutcome {
-    static OUTCOME: OnceLock<ScenarioOutcome> = OnceLock::new();
-    OUTCOME.get_or_init(|| {
-        static N: AtomicUsize = AtomicUsize::new(0);
-        let root = ScratchDir(std::env::temp_dir().join(format!(
-            "ticad_stage2_{}_{}",
-            std::process::id(),
-            N.fetch_add(1, Ordering::Relaxed)
-        )));
-        std::fs::create_dir_all(&root.0).expect("create scratch dir");
-        let exe = std::env::current_exe().expect("test binary");
-
-        let gui_dir = root.0.join("gui");
-        let tl_dir = root.0.join("tl");
-        let mcp_dir = root.0.join("mcp");
-        std::fs::create_dir_all(&gui_dir).unwrap();
-        std::fs::create_dir_all(&tl_dir).unwrap();
-        std::fs::create_dir_all(&mcp_dir).unwrap();
-
-        let gui = run_leg_child(&exe, "gui", &gui_dir);
-        let tl = run_leg_child(&exe, "tl", &tl_dir);
-        let mcp = run_leg_child(&exe, "mcp", &mcp_dir);
-
-        // Run kicad-cli DRC on the saved board in tl_dir.
-        let drc_out = root.0.join("kicad-drc.json");
-        let status = Command::new("kicad-cli")
-            .args(["pcb", "drc", "--format", "json", "--units", "mm", "-o"])
-            .arg(&drc_out)
-            .arg(tl_dir.join("board.kicad_pcb"))
-            .status()
-            .expect("run kicad-cli");
-        assert!(status.success(), "kicad-cli pcb drc failed");
-        let drc_json: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&drc_out).expect("read kicad drc"))
-                .expect("parse kicad drc json");
-        let kicad_errors = drc_json["violations"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|v| v["severity"] == "error")
-            .map(|v| format!("{}: {}", v["type"], v["description"]))
-            .collect();
-        let kicad_unconnected = drc_json["unconnected_items"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|u| u["description"].as_str().unwrap_or("").to_string())
-            .collect();
-
-        ScenarioOutcome {
-            gui,
-            tl,
-            mcp,
-            kicad_errors,
-            kicad_unconnected,
-        }
-    })
+    static OUTCOME: OnceLock<Result<ScenarioOutcome, String>> = OnceLock::new();
+    match OUTCOME.get_or_init(run_scenario_once) {
+        Ok(out) => out,
+        Err(msg) => panic!("{msg}"),
+    }
 }
 
 #[test]
