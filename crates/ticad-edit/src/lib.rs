@@ -117,9 +117,9 @@ pub use tool::{
     ToolCommand, ToolOutcome, ToolStack, ToolStep,
 };
 pub use tools::{
-    DragTool, DrawShape, DrawTarget, DrawTool, FreeAngleModifier, LeftDragMode, MoveTool,
-    PlaceModeTool, SelectTool, VertexTool, DRAG_TOOL_ID, DRAW_TOOL_ID, MOVE_TOOL_ID,
-    VERTEX_TOOL_ID,
+    DragTool, DrawShape, DrawTarget, DrawTool, FreeAngleModifier, LeftDragMode, MeasureMode,
+    MeasureTool, MoveTool, ObjectMeasurement, PlaceModeTool, PointMeasurement, SelectTool,
+    VertexTool, DRAG_TOOL_ID, DRAW_TOOL_ID, MEASURE_TOOL_ID, MOVE_TOOL_ID, VERTEX_TOOL_ID,
 };
 pub use units::{DisplayUnits, UnitsHandle};
 pub use view::{ScreenPoint, ViewportSize};
