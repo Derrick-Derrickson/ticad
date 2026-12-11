@@ -13,7 +13,11 @@ fn main() {
         } else {
             x.items.iter().filter_map(|i| ticad_drc::item_uuid(&b, *i)).map(|u| format!("\"{u}\"")).collect()
         };
-        out.push(format!("{{\"type\":\"{}\",\"items\":[{}]}}", x.kind, ids.join(",")));
+        let layer = x
+            .layer
+            .map(|l| format!(",\"layer\":\"{}\"", b.layer_name(l)))
+            .unwrap_or_default();
+        out.push(format!("{{\"type\":\"{}\",\"items\":[{}]{layer}}}", x.kind, ids.join(",")));
     }
     println!("{{\"ms\":{ms},\"violations\":[{}]}}", out.join(","));
 }

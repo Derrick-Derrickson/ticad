@@ -9,8 +9,10 @@ We compare at item level per violation type:
 import glob
 import json
 import os
+import re
 import subprocess
 import sys
+from collections import Counter
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXE = os.path.join(
@@ -47,7 +49,6 @@ CHECK_MAP = {
     "footprint_type_mismatch": ["footprint_type_mismatch"],
     "padstack": ["padstack"],
     "item_on_disabled_layer": ["item_on_disabled_layer"],
-    "zones_intersect": ["zones_intersect"],
     "connection_width": ["connection_width"],
     "text_on_edge_cuts": ["text_on_edge_cuts"],
     "invalid_outline": ["invalid_outline"],
@@ -94,6 +95,7 @@ KICAD_LACKS = {
     "microvia_stack": "KiCad lacks a microvia-stack DRC check",
     "same_net_spacing": "KiCad merges same-net clearance into clearance",
     "inter_layer_clearance": "KiCad lacks an inter-layer copper clearance DRC check",
+    "zones_intersect": "KiCad checks same-net zone overlaps; ticad REQ_RUL_048 checks different-net same-priority zone overlaps (disjoint by spec)",
 }
 
 # Known per-item silkscreen differences, each investigated against KiCad's own geometry:
@@ -114,13 +116,9 @@ KNOWN = {
 # (kind, board) -> (expected_miss, expected_fp, reason).
 # Any deviation from (expected_miss, expected_fp) fails the parity check.
 DELIBERATE_DIFFERENCES = {
-    ("zones_intersect", "One-Air-Max"): (
-        1, 0,
-        "ticad skips same-net zone overlaps (zone_overlap.rs) because same-net zones merge during pour",
-    ),
-    ("zones_intersect", "vme-wren"): (
-        12, 0,
-        "ticad skips same-net zone overlaps (zone_overlap.rs) because same-net zones merge during pour",
+    ("copper_sliver", "drc_parity_sliver"): (
+        0, 8,
+        "ticad's morphological sliver/notch check flags 8 acute-angle notches at thermal-relief spoke corners around pad 73666b5b in addition to the zone wedge; KiCad only flags the wedge",
     ),
     ("text_height", "CM5_MINIMA_3"): (
         27, 0,
@@ -160,7 +158,7 @@ DELIBERATE_DIFFERENCES = {
     ),
     ("solder_mask_bridge", "CM5_MINIMA_3"): (
         0, 8,
-        "ticad flags 8 extra pad-to-pad/graphic mask opening pairs on CM5_MINIMA_3 (0 missed)",
+        "ticad flags 4 np_thru_hole mounting-hole pad pairs across F.Mask/B.Mask (8 total); KiCad skips solder_mask_bridge on NPTH pads",
     ),
     ("solder_mask_bridge", "One-Air-Max"): (
         1, 0,
@@ -176,7 +174,7 @@ DELIBERATE_DIFFERENCES = {
     ),
     ("solder_mask_bridge", "jetson-agx-thor-baseboard"): (
         0, 12,
-        "ticad flags 12 extra pad-to-pad/graphic mask opening pairs on jetson-agx-thor-baseboard (0 missed)",
+        "ticad flags 12 pairs between U30 SMD pads and *.Cu-only thru-hole pads (no *.Mask layer); KiCad skips pads without mask openings",
     ),
     ("solder_mask_bridge", "tinytapeout-demo"): (
         0, 8,
@@ -282,11 +280,23 @@ def main():
             tv = [set(v["items"]) for v in t["violations"] if v["type"] in ttypes[kind]]
             kitems = set().union(*kv) if kv else set()
             titems = set().union(*tv) if tv else set()
-            # KiCad emits copper_sliver with empty items ([]) and only pos/layer, so match by presence.
+            # KiCad emits copper_sliver with empty items ([]) and only pos/layer in description; compare counts per layer.
             if kind == "copper_sliver" and kv and all(not s for s in kv):
-                miss = 0 if tv else len(kv)
-                fp = 0 if kv else len(tv)
-                matched = bool(kv and tv)
+                k_layers = Counter(
+                    m.group(1)
+                    for v in k.get("violations", [])
+                    if v["type"] == kind
+                    and (m := re.search(r"\(([^)]+)\)\s*$", v.get("description", "")))
+                )
+                t_layers = Counter(
+                    v.get("layer", "")
+                    for v in t["violations"]
+                    if v["type"] in ttypes[kind]
+                )
+                all_layers = set(k_layers) | set(t_layers)
+                miss = sum(max(0, k_layers[l] - t_layers[l]) for l in all_layers)
+                fp = sum(max(0, t_layers[l] - k_layers[l]) for l in all_layers)
+                matched = any(k_layers[l] > 0 and t_layers[l] > 0 for l in k_layers)
             else:
                 miss = sum(1 for s in kv if not (s & titems))
                 # KiCad stops reporting a type at ERROR_LIMIT (199): then only misses are meaningful.
@@ -306,8 +316,7 @@ def main():
             else:
                 b_miss += miss
                 b_fp += fp
-            # zones_intersect is disjoint by spec (KiCad checks same-net; ticad REQ_RUL_048 checks different-net).
-            if (kv and tv and matched) or (kind == "zones_intersect" and kv):
+            if kv and tv and matched:
                 exercised[kind] += 1
 
         tot_k += b_k
