@@ -280,6 +280,9 @@ view.preset_import
 view.preset_list
 view.preset_save
 select.query
+filter.clear
+filter.display_mode
+filter.intensity
 filter.query
 panel.show
 workspace.reset
