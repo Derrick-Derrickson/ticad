@@ -862,7 +862,7 @@ fn emit_net_outlines(
     }
 }
 
-fn emit_item_outline(board: &Board, id: ItemId, color: OverlayColor, out: &mut OverlayList) {
+pub(crate) fn emit_item_outline(board: &Board, id: ItemId, color: OverlayColor, out: &mut OverlayList) {
     let Some(item) = board.item(id) else {
         return;
     };
@@ -927,7 +927,7 @@ fn emit_item_outline(board: &Board, id: ItemId, color: OverlayColor, out: &mut O
     }
 }
 
-fn emit_rect_outline(bb: Rect, color: OverlayColor, out: &mut OverlayList) {
+pub(crate) fn emit_rect_outline(bb: Rect, color: OverlayColor, out: &mut OverlayList) {
     if bb.is_empty() {
         return;
     }

@@ -324,6 +324,7 @@ component.embed
 component.explode
 route.drag
 drc.online_mode
+drc.under_cursor
 macro.record
 macro.stop
 macro.save
@@ -331,6 +332,7 @@ macro.play
 inspect.distance
 inspect.report
 inspect.report_copy
+inspect.under_cursor
 layer.move_content
 layer.swap_content
 shape.merge

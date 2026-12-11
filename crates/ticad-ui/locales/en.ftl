@@ -972,3 +972,15 @@ cmdline-no-board = Open a board before entering coordinates.
 gesture-matched = Gesture { $pattern }: { $command }
 gesture-unknown = Unknown gesture: { $pattern }
 gesture-cancelled = Stroke gesture cancelled
+
+## Overlap chooser and under-cursor pop-ups
+pick-menu-overlap-title = Clarify Selection
+pick-menu-objects-title = Objects Under Cursor
+pick-menu-violations-title = Violations Under Cursor
+pick-menu-no-objects = No objects under cursor.
+pick-menu-no-violations = No violations under cursor.
+pick-menu-action-select = Select
+pick-menu-action-zoom = Zoom
+pick-menu-action-inspect = Inspect
+pick-menu-hint-overlap = ↑/↓ preview · Enter select · Esc close
+pick-menu-hint-under-cursor = ↑/↓ item · ←/→ action · Enter run · Esc close

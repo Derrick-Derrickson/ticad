@@ -164,6 +164,8 @@ pub struct ShellState {
     pub(crate) open_toolbars_requested: bool,
     pub(crate) unsaved_cached: bool,
     pub(crate) canvas_layer_id: Option<egui::LayerId>,
+    pub(crate) last_canvas_rect: Option<egui::Rect>,
+    pub pick_menu: crate::canvas::pick_menu::PickMenuState,
     pub(crate) manage_documents: bool,
     pub(crate) pending_document_opens: Vec<PathBuf>,
     pub(crate) route_options_in_flight: u32,
@@ -457,6 +459,8 @@ impl ShellState {
             open_toolbars_requested: false,
             unsaved_cached: false,
             canvas_layer_id: None,
+            last_canvas_rect: None,
+            pick_menu: crate::canvas::pick_menu::PickMenuState::new(),
             manage_documents: false,
             pending_document_opens: Vec::new(),
             route_options_in_flight: 0,
@@ -1158,6 +1162,170 @@ impl ShellState {
         }
     }
 
+    fn open_under_cursor_popup(&mut self, id: &str, params: &Params) {
+        let Some(snap) = self.snapshot.clone() else {
+            return;
+        };
+        let point = match (params.length("x"), params.length("y")) {
+            (Some(x), Some(y)) => ticad_model::units::Point::new(x, y),
+            _ => self
+                .editor
+                .cursor()
+                .map(|c| c.raw)
+                .unwrap_or(self.editor.view.center),
+        };
+        let screen_pos = if let Some(rect) = self.last_canvas_rect {
+            let vp = ticad_edit::view::ViewportSize::new(rect.width() as f64, rect.height() as f64);
+            let sp = self.editor.view.board_to_screen(point, vp);
+            egui::pos2(rect.min.x + sp.x as f32, rect.min.y + sp.y as f32)
+        } else {
+            egui::pos2(200.0, 200.0)
+        };
+        if id == "inspect.under_cursor" {
+            let (appearance, _) = self.appearance_and_theme();
+            let candidates = ticad_edit::pick::pick(
+                point,
+                crate::canvas::pick_menu::UNDER_CURSOR_RADIUS_NM,
+                &self.editor.select_filter().get(),
+                &appearance,
+                &snap,
+            );
+            self.pick_menu
+                .open_objects_under_cursor(screen_pos, &candidates, &snap.board);
+        } else if id == "drc.under_cursor" {
+            use crate::canvas::pick_menu::ViolationSource;
+            let markers = crate::canvas::pick_menu::SnapshotViolationSource.violations_at(
+                &snap,
+                point,
+                crate::canvas::pick_menu::UNDER_CURSOR_RADIUS_NM,
+            );
+            self.pick_menu
+                .open_violations_under_cursor(screen_pos, &markers);
+        }
+    }
+
+    pub(crate) fn apply_pick_menu_actions(
+        &mut self,
+        actions: Vec<crate::canvas::pick_menu::PickMenuAction>,
+    ) {
+        use crate::canvas::pick_menu::PickMenuAction;
+        for action in actions {
+            match action {
+                PickMenuAction::SelectObject { uuid, modifiers } => {
+                    if modifiers.shift {
+                        self.editor.selection.add(uuid);
+                    } else if modifiers.ctrl {
+                        self.editor.selection.toggle(uuid);
+                    } else {
+                        self.editor.selection.replace([uuid]);
+                    }
+                    let items = self.editor.selection.items().to_vec();
+                    if let Some(sh) = self.editor.shared_selection() {
+                        sh.replace(items.clone());
+                    }
+                    let _ = self
+                        .handle
+                        .invoke_read("select.set", Params::new().text("items", &items.join(" ")));
+                }
+                PickMenuAction::ZoomObject { uuid } => {
+                    self.trigger_pick_menu_object_zoom(&uuid);
+                }
+                PickMenuAction::InspectObject { uuid } => {
+                    self.trigger_pick_menu_object_inspect(&uuid);
+                }
+                PickMenuAction::SelectViolation { selection_id } => {
+                    self.trigger_pick_menu_violation_select(&selection_id);
+                }
+                PickMenuAction::ZoomViolation { goto_target } => {
+                    self.trigger_pick_menu_violation_zoom(&goto_target);
+                }
+                PickMenuAction::InspectViolation { key } => {
+                    self.trigger_pick_menu_violation_inspect(&key);
+                }
+            }
+        }
+    }
+
+    pub fn trigger_pick_menu_object_select(&mut self, uuid: &str) {
+        self.editor.selection.replace([uuid.to_owned()]);
+        if let Some(sh) = self.editor.shared_selection() {
+            sh.replace(self.editor.selection.items().to_vec());
+        }
+        let _ = self
+            .handle
+            .invoke_read("select.set", Params::new().text("items", uuid));
+        self.pick_menu.close();
+    }
+
+    pub fn trigger_pick_menu_object_zoom(&mut self, uuid: &str) {
+        self.editor.selection.replace([uuid.to_owned()]);
+        if let Some(sh) = self.editor.shared_selection() {
+            sh.replace(self.editor.selection.items().to_vec());
+        }
+        let _ = self
+            .handle
+            .invoke_read("select.set", Params::new().text("items", uuid));
+        self.send_command("view.zoom_fit_selection", Params::new());
+        self.pick_menu.close();
+    }
+
+    pub fn trigger_pick_menu_object_inspect(&mut self, uuid: &str) {
+        self.editor.selection.replace([uuid.to_owned()]);
+        if let Some(sh) = self.editor.shared_selection() {
+            sh.replace(self.editor.selection.items().to_vec());
+        }
+        let reply = self
+            .handle
+            .invoke_read("inspect.report", Params::new().text("item", uuid));
+        if !reply.text.is_empty() {
+            if reply.is_error {
+                self.status.set_transient(reply.text.clone());
+            }
+            self.log.push(reply.text);
+        }
+        self.pick_menu.close();
+    }
+
+    pub fn trigger_pick_menu_violation_select(&mut self, selection_id: &str) {
+        self.editor.selection.replace([selection_id.to_owned()]);
+        if let Some(sh) = self.editor.shared_selection() {
+            sh.replace(self.editor.selection.items().to_vec());
+        }
+        self.pick_menu.close();
+    }
+
+    pub fn trigger_pick_menu_violation_zoom(&mut self, goto_target: &str) {
+        self.send_command("view.goto", Params::new().text("target", goto_target));
+        self.pick_menu.close();
+    }
+
+    pub fn trigger_pick_menu_violation_inspect(&mut self, key: &ticad_drc::ViolationKey) {
+        let sel_id = ticad_edit::overlays::markers::marker_selection_id(key);
+        self.editor.selection.replace([sel_id]);
+        if let Some(sh) = self.editor.shared_selection() {
+            sh.replace(self.editor.selection.items().to_vec());
+        }
+        let summary = if let Some(snap) = self.snapshot.as_ref() {
+            ticad_edit::overlays::markers::collect_markers(snap)
+                .iter()
+                .find(|m| &m.key == key)
+                .map(|m| {
+                    let entry = crate::canvas::pick_menu::ViolationEntry::from_marker(m);
+                    if entry.detail.is_empty() {
+                        entry.label
+                    } else {
+                        format!("{} — {}", entry.label, entry.detail)
+                    }
+                })
+                .unwrap_or_else(|| key.to_string())
+        } else {
+            key.to_string()
+        };
+        self.status.set_transient(summary.clone());
+        self.log.push(summary);
+        self.pick_menu.close();
+    }
+
     /// Send a registry command to the commit thread without blocking the UI thread.
     /// Read-only view commands are answered synchronously on the UI thread so they never
     /// enter the commit queue and take effect in the same frame (ARCH_UI_005).
@@ -1241,6 +1409,24 @@ impl ShellState {
                 self.notify(msg);
                 return;
             }
+        }
+        if id == "inspect.under_cursor" || id == "drc.under_cursor" {
+            self.open_under_cursor_popup(id, &params);
+            let reply = self.handle.invoke_read(id, params);
+            if !reply.text.is_empty() {
+                if reply.is_error {
+                    self.status.set_transient(reply.text.clone());
+                }
+                self.log.push(reply.text.clone());
+            }
+            if from_cmdline {
+                if reply.is_error {
+                    self.cmdline.set_error(reply.text.clone());
+                } else {
+                    self.cmdline.clear_error();
+                }
+            }
+            return;
         }
         if self.is_ui_thread_view_command(id) {
             let reply = self.handle.invoke_read(id, params);
@@ -2386,7 +2572,8 @@ impl Shell {
             || self.shortcuts.is_open()
             || self.toolbars.is_open()
             || self.board_setup.is_open()
-            || self.documents.pending_close_confirmation().is_some();
+            || self.documents.pending_close_confirmation().is_some()
+            || self.state.pick_menu.is_open();
         crate::input::dispatch_key_events(
             root.ctx(),
             &mut self.state,
@@ -2789,6 +2976,13 @@ impl Shell {
         self.regions.canvas = canvas_rect;
         if self.frame_regions.canvas.is_some() {
             self.last_canvas_id = self.frame_regions.canvas;
+        }
+        if let Some(cr) = canvas_rect {
+            let actions = self
+                .state
+                .pick_menu
+                .show(root.ctx(), cr, &self.state.ui_tokens);
+            self.state.apply_pick_menu_actions(actions);
         }
 
         self.workspace
