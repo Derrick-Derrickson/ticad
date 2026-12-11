@@ -20,6 +20,7 @@ use crate::prefs_profiles::ProfileStoreHandle;
 use crate::query::QueryFilterHandle;
 use crate::query_store::QueryStoreHandle;
 use crate::net_colours::NetColoursHandle;
+use crate::next_unrouted::NextUnroutedHandle;
 use crate::ratsnest_view::RatsnestViewHandle;
 use crate::select_connected::SelectConnectedHandle;
 use crate::select_filter::SelectFilterHandle;
@@ -167,6 +168,7 @@ pub struct Registry {
     find_state: FindStateHandle,
     ratsnest: RatsnestViewHandle,
     net_colours: NetColoursHandle,
+    next_unrouted: NextUnroutedHandle,
     console_echo: ConsoleEchoHandle,
 }
 
@@ -212,6 +214,7 @@ impl Default for Registry {
             find_state: FindStateHandle::default(),
             ratsnest: RatsnestViewHandle::default(),
             net_colours: NetColoursHandle::default(),
+            next_unrouted: NextUnroutedHandle::default(),
             console_echo: ConsoleEchoHandle::default(),
         }
     }
@@ -410,6 +413,11 @@ impl Registry {
     /// The command echo log handle; clone into the Console panel to observe every invoked command.
     pub fn console_echo(&self) -> ConsoleEchoHandle {
         self.console_echo.clone()
+    }
+
+    /// The unrouted-connection navigation handle; tracks cursor and highlighted endpoints.
+    pub fn next_unrouted(&self) -> NextUnroutedHandle {
+        self.next_unrouted.clone()
     }
 
     pub(crate) fn set_macro_rec(&mut self, handle: MacroHandle) {

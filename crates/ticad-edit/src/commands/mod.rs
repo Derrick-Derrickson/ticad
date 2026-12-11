@@ -253,6 +253,7 @@ pub(crate) fn build_registry_with_macro(
     crate::online_drc::register(&mut reg).expect("online DRC command family");
     crate::measure_objects::register(&mut reg).expect("measure objects command");
     crate::inspect_report::register(&mut reg).expect("inspect report command family");
+    crate::next_unrouted::register(&mut reg).expect("next unrouted command family");
     crate::tools::steps::register(&mut reg).expect("tool steps command family");
     crate::macro_rec::register(&mut reg).expect("macro command family");
     script::register(&mut reg, plugins.clone()).expect("script command family");

@@ -336,6 +336,8 @@ inspect.distance
 inspect.report
 inspect.report_copy
 inspect.under_cursor
+inspect.next_unrouted
+inspect.prev_unrouted
 layer.move_content
 layer.swap_content
 shape.merge
