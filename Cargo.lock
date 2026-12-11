@@ -3666,6 +3666,7 @@ dependencies = [
  "ticad-platform",
  "ticad-project",
  "ticad-render",
+ "ticad-testkit",
  "ticad-ui",
  "tokio",
 ]
@@ -4044,6 +4045,7 @@ dependencies = [
  "ticad-project",
  "ticad-render",
  "ticad-rules",
+ "ticad-testkit",
  "ticad-ui",
  "ticad-zone",
  "tiny-skia",

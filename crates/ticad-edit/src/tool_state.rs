@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 use ticad_model::units::Nm;
-use ticad_route::session_state::RouteSessionState;
+pub use ticad_route::session_state::{RouteSegmentGeom, RouteSessionState};
 
 /// Serialisable state of an in-progress [`crate::tools::DrawTool`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -219,7 +219,16 @@ pub fn handle_recovery_action(state: &mut ShellState, action_id: &str) -> bool {
                 Ok(_) => {
                     state.messages.dismiss_key(KEY_RECOVERY_RESTORED);
                     state.messages.dismiss_key(KEY_RECOVERY_COMPARE);
+                    state
+                        .messages
+                        .dismiss_key(crate::recovery_resume::KEY_RECOVERY_RESUMED);
+                    state
+                        .messages
+                        .dismiss_key(crate::recovery_resume::KEY_RECOVERY_DROPPED);
                     state.snapshot = state.handle.latest();
+                    if let Some(snap) = &state.snapshot {
+                        let _ = state.editor.pop_tool(snap);
+                    }
                     state.journal_size = state.handle.journal_size();
                     state.status.journal_bytes = state.journal_size;
                     state.scene_cache = None;

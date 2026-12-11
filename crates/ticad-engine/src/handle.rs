@@ -130,6 +130,8 @@ struct Published {
     unsaved: std::sync::atomic::AtomicBool,
     /// Current interactive routing settings (`Engine.route_settings`).
     route_settings: ArcSwap<ticad_route::RouteSettings>,
+    /// Fixed segments of the active route session (`(start, end, width_nm)`).
+    active_route_segments: ArcSwap<Vec<(ticad_model::Point, ticad_model::Point, ticad_model::Nm)>>,
 }
 
 impl EngineHandle {
@@ -146,6 +148,7 @@ impl EngineHandle {
             pending_eco_gen: AtomicU64::new(engine.pending_eco_gen),
             unsaved: std::sync::atomic::AtomicBool::new(engine.s().is_ok_and(|s| s.unsaved())),
             route_settings: ArcSwap::from(Arc::new(engine.route_settings.clone())),
+            active_route_segments: ArcSwap::from(Arc::new(engine.active_route_segments())),
         });
         let (tx, rx) = mpsc::channel();
         let shared = published.clone();
@@ -169,6 +172,13 @@ impl EngineHandle {
     /// The engine's current interactive routing settings (`Engine.route_settings`).
     pub fn route_settings(&self) -> ticad_route::RouteSettings {
         (**self.published.route_settings.load()).clone()
+    }
+
+    /// Fixed segments of the active route session (`(start, end, width_nm)`), lock-free.
+    pub fn active_route_segments(
+        &self,
+    ) -> Arc<Vec<(ticad_model::Point, ticad_model::Point, ticad_model::Nm)>> {
+        self.published.active_route_segments.load_full()
     }
 
     /// Queue the command `id` with `params`. The reply arrives on the returned receiver, after
@@ -345,6 +355,11 @@ impl EngineHandle {
         self.query(|e| e.recovery_status().cloned()).flatten()
     }
 
+    /// Whether a route session is currently active on the underlying engine.
+    pub fn has_active_route(&self) -> bool {
+        self.query(Engine::has_active_route).unwrap_or(false)
+    }
+
     /// Discard recovered changes (keeping the journal as a dated file) and reopen the saved board.
     pub fn discard_recovered(&self) -> Result<String, String> {
         let (tx, rx) = mpsc::channel();
@@ -455,6 +470,12 @@ fn pump(engine: &mut Engine, published: &Published, subs: &mut Vec<Sub>) {
         published
             .route_settings
             .store(Arc::new(engine.route_settings.clone()));
+    }
+    let next_route_segs = engine.active_route_segments();
+    if **published.active_route_segments.load() != next_route_segs {
+        published
+            .active_route_segments
+            .store(Arc::new(next_route_segs));
     }
     subs.retain_mut(|sub| {
         while let Ok(cs) = sub.feed.try_recv() {

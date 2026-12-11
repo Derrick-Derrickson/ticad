@@ -338,14 +338,20 @@ fn main() {
             }
         }
         Some("gui") => {
-            // ticad gui [BOARD] [--serve PORT] [--attach PORT] [--no-watch] [--no-recover] [--latency-report FILE] [--latency-overlay]
+            // ticad gui [BOARD] [--serve PORT] [--attach PORT] [--headless] [--no-watch] [--no-recover] [--latency-report FILE] [--latency-overlay]
+            let headless = args.iter().any(|a| a == "--headless");
             let board = args.iter().enumerate().skip(1).find(|(i, a)| !a.starts_with("--") && !matches!(args[i - 1].as_str(), "--serve" | "--attach" | "--latency-report")).map(|(_, a)| PathBuf::from(a));
             let live = ticad_ui::Live { serve: flag(&args, "--serve"), attach: flag(&args, "--attach"), watch: !args.iter().any(|a| a == "--no-watch"), latency_report: flag(&args, "--latency-report").map(PathBuf::from), latency_overlay: args.iter().any(|a| a == "--latency-overlay"), no_recover, reopen_recovered: true, state_dir: None };
             if live.attach.is_none() && board.is_none() && live.serve.is_some() {
                 eprintln!("ticad gui --serve needs a BOARD");
                 std::process::exit(1);
             }
-            if let Err(err) = ticad_ui::run_live(board, live) {
+            let res = if headless {
+                ticad_ui::run_headless_live(board, live)
+            } else {
+                ticad_ui::run_live(board, live)
+            };
+            if let Err(err) = res {
                 eprintln!("ticad gui: {err}");
                 std::process::exit(1);
             }
@@ -1049,13 +1055,24 @@ fn exittest(args: &[String]) {
 fn serve(port: &str, board: &str) {
     // The board lives on its commit thread; each request is answered through the handle.
     let h = std::sync::Arc::new(ticad_engine::handle::EngineHandle::spawn(open(board, true)));
-    let st = std::sync::Arc::new(ticad_dsl::serve::ServeState::new(port));
-    eprintln!("ticad serve: {board} on 127.0.0.1:{port}  (watch it live: ticad gui --attach {port})");
-    if let Err(err) = ticad_dsl::serve::listen(port, move |text| {
+    let listener = match std::net::TcpListener::bind(format!("127.0.0.1:{port}")) {
+        Ok(l) => l,
+        Err(err) => {
+            eprintln!("ticad serve: 127.0.0.1:{port}: {err}");
+            std::process::exit(1);
+        }
+    };
+    let actual_port = listener
+        .local_addr()
+        .map(|a| a.port().to_string())
+        .unwrap_or_else(|_| port.to_owned());
+    let st = std::sync::Arc::new(ticad_dsl::serve::ServeState::new(&actual_port));
+    eprintln!("ticad serve: {board} on 127.0.0.1:{actual_port}  (watch it live: ticad gui --attach {actual_port})");
+    if let Err(err) = ticad_dsl::serve::listen_bound(listener, move |text| {
         let mut target: &ticad_engine::handle::EngineHandle = &h;
         ticad_dsl::serve::handle(&mut target, &st, &text)
     }) {
-        eprintln!("ticad serve: 127.0.0.1:{port}: {err}");
+        eprintln!("ticad serve: 127.0.0.1:{actual_port}: {err}");
         std::process::exit(1);
     }
 }
