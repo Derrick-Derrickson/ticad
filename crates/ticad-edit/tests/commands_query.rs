@@ -741,6 +741,8 @@ fn commands_query_make_no_commit() {
         ("ui.menu_remove", Params::new().text("command", "view.toggle_units")),
         ("ui.menu_reset", Params::new()),
         ("net.colour", Params::new().text("target", "GND").text("colour", "clear")),
+        ("inspect.next_unrouted", Params::new()),
+        ("inspect.prev_unrouted", Params::new()),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();
