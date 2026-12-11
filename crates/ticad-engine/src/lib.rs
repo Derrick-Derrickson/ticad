@@ -2668,12 +2668,20 @@ impl Engine {
             Ok(s) => s,
             Err(e) => return Reply::error(e.0),
         };
-        let drag_item = if let Some((x, y)) = parse_xy_mm(item_trimmed) {
-            ticad_route::drag::DragItem::corner(Point::mm(x, y))
-        } else if snap.board.vias.iter().any(|v| v.uuid == item_trimmed) {
-            ticad_route::drag::DragItem::via(item_trimmed)
+        let drag_items: Vec<ticad_route::drag::DragItem> = if let Some((x, y)) = parse_xy_mm(item_trimmed) {
+            vec![ticad_route::drag::DragItem::corner(Point::mm(x, y))]
         } else {
-            ticad_route::drag::DragItem::segment(item_trimmed)
+            item_trimmed
+                .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
+                .filter(|s| !s.is_empty())
+                .map(|tok| {
+                    if snap.board.vias.iter().any(|v| v.uuid == tok) {
+                        ticad_route::drag::DragItem::via(tok)
+                    } else {
+                        ticad_route::drag::DragItem::segment(tok)
+                    }
+                })
+                .collect()
         };
         let rev = snap.rev;
         let conflict = conflict_override.unwrap_or(self.route_settings.conflict_mode);
@@ -2683,7 +2691,7 @@ impl Engine {
         self.run_or_defer(
             move || {
                 route_job_uuids(caller, rev, || {
-                    ticad_route::drag::drag(&snap, &[drag_item], delta_pt, drag_mode)
+                    ticad_route::drag::drag(&snap, &drag_items, delta_pt, drag_mode)
                 })
             },
             move |e, ops| {
