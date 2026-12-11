@@ -1113,3 +1113,223 @@ pub(crate) fn write_ops_gerber(
     s.push_str("M02*\n");
     Ok(s)
 }
+
+#[cfg(test)]
+mod grow_tests {
+    use super::*;
+    use std::borrow::Cow;
+    use ticad_model::padstack::{LayerShape, Padstack, PadstackMode};
+    use ticad_rules::openings::{grow_pad_checked, grow_prim, grow_shape};
+
+    const MM: Nm = 1_000_000;
+
+    fn square_pad(shape: PadShape, size: (Nm, Nm)) -> Pad {
+        Pad {
+            mask_paste: Default::default(),
+            number: "1".into(),
+            kind: PadKind::Smd,
+            shape,
+            pos: Point::new(0, 0),
+            angle: 0.0,
+            size,
+            drill: None,
+            layers: LayerSet::EMPTY,
+            net: NetId(1),
+            clearance: None,
+            mask_margin: None,
+            unused: UnusedLayers::default(),
+            padstack: Default::default(),
+            zone_connect: None,
+            thermal_gap: None,
+            thermal_bridge_width: None,
+            thermal_bridge_angle: None,
+            pin_function: None,
+            pin_type: None,
+            pad_to_die: None,
+            fab_property: Default::default(),
+            uuid: "p".into(),
+        }
+    }
+
+    fn grow_pad<'a>(p: &'a Pad, layer: LayerId, d: Nm) -> Cow<'a, Pad> {
+        grow_pad_checked(p, layer, d).expect("non-empty pad in test")
+    }
+
+    fn close(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-9
+    }
+
+    #[test]
+    fn rounded_corner_keeps_its_radius_plus_the_margin() {
+        let (shape, size) = grow_shape(&PadShape::RoundRect { rratio: 0.125 }, (2 * MM, MM), MM / 10);
+        assert_eq!(size, (2_200_000, 1_200_000));
+        let PadShape::RoundRect { rratio } = shape else { panic!("shape kept") };
+        assert!(close(rratio, 0.225 / 1.2), "{rratio}");
+    }
+
+    #[test]
+    fn sharp_corners_stay_sharp_and_absolute_radius_grows() {
+        let (shape, size) = grow_shape(&PadShape::Rect, (MM, MM), MM / 10);
+        assert_eq!((shape, size), (PadShape::Rect, (1_200_000, 1_200_000)));
+        let (shape, _) = grow_shape(&PadShape::RoundRectAbs { radius: 100_000 }, (MM, MM), 50_000);
+        assert_eq!(shape, PadShape::RoundRectAbs { radius: 150_000 });
+        let (shape, _) = grow_shape(&PadShape::RoundRectAbs { radius: 100_000 }, (MM, MM), -200_000);
+        assert_eq!(shape, PadShape::RoundRectAbs { radius: 0 }, "a shrink below zero is sharp");
+    }
+
+    #[test]
+    fn chamfer_leg_grows_by_the_offset_of_its_cut() {
+        let (shape, size) = grow_shape(&PadShape::ChamferedRect { rratio: 0.0, chamfer_ratio: 0.2, corners: 15 }, (MM, MM), MM / 10);
+        assert_eq!(size, (1_200_000, 1_200_000));
+        let PadShape::ChamferedRect { rratio, chamfer_ratio, corners } = shape else { panic!("shape kept") };
+        assert_eq!((rratio, corners), (0.0, 15));
+        let leg = 200_000.0 + 100_000.0 * (2.0 - std::f64::consts::SQRT_2);
+        assert!(close(chamfer_ratio, leg / 1.2e6), "{chamfer_ratio}");
+    }
+
+    #[test]
+    fn custom_outline_and_polygon_grow_as_their_offset() {
+        let outline = |geom: GraphicGeom, width: Nm, filled: bool| Graphic {
+            geom,
+            layer: LayerId::F_CU,
+            width,
+            filled,
+            net: NetId::NONE,
+            uuid: "g".into(),
+        };
+        let seg = outline(GraphicGeom::Simple(Shape::Segment { a: Point::new(0, 0), b: Point::new(MM, 0) }), 200_000, false);
+        let g = grow_prim(&seg, 100_000);
+        assert_eq!(g.len(), 1);
+        assert_eq!(g[0].width, 400_000);
+        let rect = outline(GraphicGeom::Simple(Shape::Rect { a: Point::new(0, 0), b: Point::new(MM, MM) }), 0, true);
+        let g = grow_prim(&rect, 100_000);
+        assert!(!g.is_empty());
+        let pts: Vec<Point> = g.iter().flat_map(|x| match &x.geom {
+            GraphicGeom::Poly(p) => p.clone(),
+            _ => vec![],
+        }).collect();
+        let minx = pts.iter().map(|p| p.x).min().unwrap();
+        let maxy = pts.iter().map(|p| p.y).max().unwrap();
+        assert_eq!((minx, maxy), (-100_000, MM + 100_000));
+        let circle = outline(GraphicGeom::Simple(Shape::Circle { center: Point::new(0, 0), radius: 500_000 }), 0, true);
+        match &grow_prim(&circle, 100_000)[0].geom {
+            GraphicGeom::Simple(Shape::Circle { radius, .. }) => assert_eq!(*radius, 600_000),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn custom_pad_outline_grows_in_the_shape_and_its_primitives() {
+        let prim = Graphic {
+            geom: GraphicGeom::Simple(Shape::Segment { a: Point::new(0, 0), b: Point::new(MM, 0) }),
+            layer: LayerId::F_CU,
+            width: 200_000,
+            filled: false,
+            net: NetId::NONE,
+            uuid: "g".into(),
+        };
+        let pad = square_pad(PadShape::Custom { anchor_circle: false, prims: vec![prim] }, (MM, MM));
+        let grown = grow_pad(&pad, LayerId::F_MASK, MM / 10);
+        assert_eq!(grown.size, (1_200_000, 1_200_000), "the anchor grows");
+        let PadShape::Custom { prims, .. } = &grown.shape else { panic!("custom kept") };
+        assert_eq!(prims[0].width, 400_000, "the primitive grows too");
+    }
+
+    #[test]
+    fn mask_and_paste_follow_the_shape_of_their_copper_layer() {
+        let mut pad = square_pad(PadShape::Rect, (MM, MM));
+        pad.padstack = Padstack {
+            uuid: String::new(),
+            mode: PadstackMode::Custom,
+            layers: vec![(LayerId::F_CU, LayerShape { shape: PadShape::Circle, size: (2 * MM, 2 * MM) })],
+            extra: vec![],
+            back_drill: Default::default(),
+            post_machining: vec![],
+            protection: Default::default(),
+            test_point: None,
+        };
+        let front = grow_pad(&pad, copper_of(LayerId::F_MASK), 0);
+        assert_eq!((front.shape.clone(), front.size), (PadShape::Circle, (2 * MM, 2 * MM)));
+        let grown = grow_pad(&pad, copper_of(LayerId::F_PASTE), MM / 10);
+        assert_eq!((grown.shape.clone(), grown.size), (PadShape::Circle, (2_200_000, 2_200_000)));
+        let back = grow_pad(&pad, copper_of(LayerId::B_MASK), 0);
+        assert_eq!((back.shape.clone(), back.size), (PadShape::Rect, (MM, MM)));
+    }
+}
+
+#[cfg(test)]
+mod barcode_plot_tests {
+    use super::*;
+    use crate::gerber::gerber_layer;
+    use ticad_geom::prim::Prim;
+    use ticad_geom::{CopperIndex, ItemRef};
+    use ticad_model::annot::{Barcode, BarcodeKind};
+
+    fn board(inverted: bool) -> Board {
+        let mut b = Board::new();
+        b.layers.push(LayerDef { id: LayerId::F_CU, kind: "signal".into(), user_name: None, function: None });
+        b.barcodes.push(Barcode {
+            uuid: "bc".into(),
+            kind: BarcodeKind::QrCode,
+            content: "SN-1".into(),
+            layer: LayerId::F_CU,
+            inverted,
+            ..Default::default()
+        });
+        b
+    }
+
+    fn plotted(b: &Board) -> Vec<Vec<(i64, i64)>> {
+        let mut ops = Vec::new();
+        for w in &work_items(b) {
+            work_ops(
+                w,
+                b,
+                None,
+                LayerId::F_CU,
+                &[],
+                &crate::gerber::GerberSettings::default(),
+                &mut ops,
+            );
+        }
+        let mut rings: Vec<Vec<(i64, i64)>> = ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::Region { pts } => Some(pts.iter().map(|p| (p.x, p.y)).collect()),
+                _ => None,
+            })
+            .collect();
+        rings.sort();
+        rings
+    }
+
+    fn drc_rings(b: &Board) -> Vec<Vec<(i64, i64)>> {
+        let idx = CopperIndex::build(b);
+        let mut rings: Vec<Vec<(i64, i64)>> = idx
+            .items
+            .iter()
+            .filter(|it| matches!(it.item, ItemRef::Barcode(_) | ItemRef::FpBarcode { .. }))
+            .flat_map(|it| it.prims.iter())
+            .filter_map(|p| match p {
+                Prim::Poly { pts } => Some(pts.iter().map(|q| (q.x.round() as i64, q.y.round() as i64)).collect()),
+                _ => None,
+            })
+            .collect();
+        rings.sort();
+        rings
+    }
+
+    // req: REQ_OUT_126
+    #[test]
+    fn copper_qr_plotted_regions_are_the_drc_cells() {
+        for inverted in [false, true] {
+            let b = board(inverted);
+            let plot = plotted(&b);
+            let drc = drc_rings(&b);
+            assert!(!drc.is_empty(), "the copper index holds the barcode (inverted {inverted})");
+            assert_eq!(plot, drc, "plotted regions equal the DRC cells (inverted {inverted})");
+            let gbr = gerber_layer(&b, LayerId::F_CU, "b");
+            assert_eq!(gbr.matches("G36*").count(), drc.len(), "one Gerber region per DRC cell (inverted {inverted})");
+        }
+    }
+}

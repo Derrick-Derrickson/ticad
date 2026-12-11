@@ -1,12 +1,70 @@
 //! DRC check trait, context, and registry (ARCH_DRC_001).
 
 use ticad_geom::par::{one_task, par_items, Cancelled, NoCtx, TaskCtx};
-use ticad_geom::CopperIndex;
-use ticad_model::{Board, Rect};
+use ticad_geom::{CopperIndex, Prim};
+use ticad_model::{Board, Nm, Point, Rect};
 
 use crate::checks::library::LibraryComparison;
 use crate::checks::parity::NetlistParity;
-use crate::{sort_violations_in, DrcOptions, Violation};
+use crate::config::DrcMode;
+use crate::{sort_violations_in, waiver, Violation};
+
+/// KiCad's DRC epsilon (ADVANCED_CFG m_DRCEpsilon = 0.5 µm): violations must exceed this.
+pub const DRC_EPSILON: f64 = 500.0;
+
+/// Edge of the square tiles the pairwise checks are scheduled in (nm, 5 mm).
+pub const DRC_TILE: Nm = 5_000_000;
+
+#[derive(Default, Clone, Debug)]
+pub struct DrcOptions {
+    pub skip_unconnected: bool,
+    /// Restrict copper checks to items intersecting this region.
+    pub region: Option<Rect>,
+    /// Whether this run is an online (interactive) or batch check.
+    pub mode: DrcMode,
+}
+
+/// Maps `f` over `items` as one task per item through `par_items` (results in item order). The
+/// fan-out of every kernel in this crate goes through these three helpers, never the pool.
+pub(crate) fn fan<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    par_items(items, &NoCtx, |_, t, _| f(t)).expect("no cancellation")
+}
+
+/// `fan` for tasks that yield at most one result each, flattened in item order.
+pub(crate) fn fan_some<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> Option<R> + Sync) -> Vec<R> {
+    fan(items, f).into_iter().flatten().collect()
+}
+
+/// `fan` for tasks that yield a list each, concatenated in item order.
+pub(crate) fn fan_vecs<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> Vec<R> + Sync) -> Vec<R> {
+    fan(items, f).into_iter().flatten().collect()
+}
+
+/// Maps `f` over contiguous index ranges of `0..len` (size `chunk`) through `ctx`, flattening in order.
+#[track_caller]
+pub(crate) fn par_chunks<R: Send>(
+    len: usize,
+    chunk: usize,
+    ctx: &dyn TaskCtx,
+    f: impl Fn(std::ops::Range<usize>) -> Vec<R> + Sync,
+) -> Result<Vec<R>, Cancelled> {
+    if len == 0 {
+        return Ok(Vec::new());
+    }
+    let ranges: Vec<std::ops::Range<usize>> = (0..len).step_by(chunk).map(|s| s..(s + chunk).min(len)).collect();
+    let parts = par_items(&ranges, ctx, |_, r, _| f(r.clone()))?;
+    Ok(parts.into_iter().flatten().collect())
+}
+
+pub(crate) fn anchor(prims: &[Prim]) -> Point {
+    match prims.first() {
+        Some(p) => {
+            let (a, b) = p.ends();
+            Point::new(((a.x + b.x) / 2.0) as i64, ((a.y + b.y) / 2.0) as i64)
+        }
+        None => Point::ZERO,
+    }
+}
 
 /// Spatial scope for a check run: `None` means the whole board.
 pub type Region = Option<Rect>;
@@ -191,4 +249,110 @@ impl Registry {
         sort_violations_in(ctx.board, &mut out, ctx.task)?;
         Ok(out)
     }
+
+    /// Runs only the checks whose IDs are in `ids` and that are enabled for `ctx`, without
+    /// post-filtering or sorting.
+    pub fn run_selected_in(
+        &self,
+        ids: &[&str],
+        ctx: &Ctx<'_>,
+        scope: Region,
+    ) -> Result<Vec<Violation>, Cancelled> {
+        let cfg = crate::config::DrcConfig::from_board(ctx.board);
+        let mut out = Vec::new();
+        for id in ids {
+            let Some(check) = self.checks.iter().find(|c| c.id() == *id) else {
+                continue;
+            };
+            if check.enabled(ctx) && cfg.is_enabled(check.id(), ctx.options.mode) {
+                out.extend(check.run_in(ctx, scope)?);
+            }
+        }
+        Ok(out)
+    }
+}
+
+pub fn run(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<Violation> {
+    run_with(b, idx, opt, None)
+}
+
+/// Full DRC including the spatial index build.
+pub fn run_board(b: &Board, opt: &DrcOptions) -> Vec<Violation> {
+    let idx = CopperIndex::build(b);
+    run(b, &idx, opt)
+}
+
+/// Full DRC; the copper-clearance search runs on the GPU when `gpu` is given.
+pub fn run_with(b: &Board, idx: &CopperIndex, opt: &DrcOptions, gpu: Option<&ticad_gpu::CapsuleBroadphase>) -> Vec<Violation> {
+    run_core(b, idx, opt, gpu, None, &NoCtx).expect("no cancellation")
+}
+
+/// Full DRC with precomputed library comparison results; the copper-clearance search runs on the
+/// GPU when `gpu` is given.
+pub fn run_with_library(
+    b: &Board,
+    idx: &CopperIndex,
+    opt: &DrcOptions,
+    gpu: Option<&ticad_gpu::CapsuleBroadphase>,
+    library: Option<&LibraryComparison>,
+) -> Vec<Violation> {
+    run_core(b, idx, opt, gpu, library, &NoCtx).expect("no cancellation")
+}
+
+/// Full DRC (CPU) whose tile and rule tasks run through `ctx`: a scheduler's job runs each one
+/// as a task of its scope, so an interactive job waits for at most one of them (ARCH_CORE_004,
+/// T1.158). The result is the one `run` gives, whatever the context. Returns `Err(Cancelled)` if
+/// the context cancels the run before every task ran.
+pub fn run_in(b: &Board, idx: &CopperIndex, opt: &DrcOptions, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
+    run_core(b, idx, opt, None, None, ctx)
+}
+
+fn run_core(
+    b: &Board,
+    idx: &CopperIndex,
+    opt: &DrcOptions,
+    gpu: Option<&ticad_gpu::CapsuleBroadphase>,
+    library: Option<&LibraryComparison>,
+    ctx: &dyn TaskCtx,
+) -> Result<Vec<Violation>, Cancelled> {
+    let c = Ctx::new(b, idx, opt)
+        .with_gpu(gpu)
+        .with_library(library)
+        .with_task(ctx);
+    let mut violations = Registry::default_checks().run_in(&c, opt.region)?;
+    waiver::apply_waivers(b, &mut violations);
+    Ok(violations)
+}
+
+pub fn sizes(b: &Board) -> Vec<Violation> {
+    let idx = CopperIndex::build(b);
+    sizes_with_index(b, &idx)
+}
+
+/// Runs per-item size, annular ring, drill size, and aspect ratio checks using a prebuilt
+/// [`CopperIndex`].
+pub fn sizes_with_index(b: &Board, idx: &CopperIndex) -> Vec<Violation> {
+    sizes_with_index_for_mode(b, idx, DrcMode::Batch)
+}
+
+/// Runs enabled per-item size, annular ring, drill size, and aspect ratio checks for `mode`.
+pub fn sizes_with_index_for_mode(b: &Board, idx: &CopperIndex, mode: DrcMode) -> Vec<Violation> {
+    sizes_with_index_for_mode_in(b, idx, mode, &NoCtx).expect("no cancellation")
+}
+
+/// Runs enabled per-item size, annular ring, drill size, and aspect ratio checks for `mode`
+/// through `ctx`.
+pub fn sizes_with_index_for_mode_in(
+    b: &Board,
+    idx: &CopperIndex,
+    mode: DrcMode,
+    ctx: &dyn TaskCtx,
+) -> Result<Vec<Violation>, Cancelled> {
+    let opt = DrcOptions { mode, ..Default::default() };
+    let drc_ctx = Ctx::new(b, idx, &opt).with_task(ctx);
+    Registry::default_checks().run_selected_in(
+        &["track_width", "sizes", "annular_width", "drill_out_of_range", "aspect_ratio"],
+        &drc_ctx,
+        None,
+    )
 }

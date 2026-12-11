@@ -5,9 +5,8 @@
 //! and renders CSV following [`Quote`] rules.
 
 use crate::framework::{Generator, OutputSink, Schema, SettingKind, Settings, Snapshot};
-use crate::legacy::template_schema;
 use crate::natural_key;
-use crate::outputs::{cell, dummy, parse, render, Ctx, OutputSpec, Quote, Seg};
+use crate::outputs::{cell, dummy, parse, render, template_schema, Ctx, OutputSpec, Quote, Seg};
 use crate::variant::{components_for_output, OutputComponent};
 use serde::Deserialize;
 use ticad_model::units::Point;

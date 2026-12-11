@@ -118,3 +118,34 @@ columns = [["Qty", "{qty}"], ["Refs", "{refs}"]]
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn fab_bytes_identical_before_and_after_on_corpus() {
+    let reg = Registry::with_defaults();
+    let defs = default_outputs();
+    let dir = std::env::temp_dir().join(format!("ticad-fab-t2577-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for (path, name) in corpus_boards() {
+        let (board, _) = ticad_model::load(&path).unwrap();
+        let expected: Vec<OutputFile> = fab_files(&board, &name)
+            .into_iter()
+            .map(|f| OutputFile {
+                name: f.name,
+                bytes: f.text.into_bytes(),
+            })
+            .collect();
+        let snap = Snapshot::new(Arc::new(board.clone()), name.clone());
+        let got = run_outputs(&snap, &reg, &defs, None).unwrap();
+        assert_eq!(got, expected, "{name}: fab_files vs run_outputs mismatch");
+
+        let board_dir = dir.join(&name);
+        let written = ticad_fab::write_fab(&board, &board_dir, &name).unwrap();
+        assert_eq!(written.len(), expected.len(), "{name}: written file count mismatch");
+        for (path, exp) in written.iter().zip(expected.iter()) {
+            assert_eq!(path.file_name().unwrap().to_string_lossy(), exp.name);
+            let bytes = std::fs::read(path).unwrap();
+            assert_eq!(bytes, exp.bytes, "{name}/{}: written bytes mismatch", exp.name);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
