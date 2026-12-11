@@ -266,6 +266,11 @@ class StageGate(unittest.TestCase):
         rc, out, err = gate(["2", "--reqs", str(reqs_path), "--list", "--root", str(repo_root)])
         self.assertEqual(rc, 0, msg=err)
         self.assertEqual(len(out.strip().splitlines()), 312)
+        gate_report = (repo_root / "bench/stage2b-gate.txt").read_text()
+        self.assertNotIn("Status: BLOCKED", gate_report)
+        self.assertNotIn("NOT at all-pass", gate_report)
+        self.assertNotIn("NOT MEASURED", gate_report)
+        self.assertIn("summary: pass 312 of 312", gate_report)
 
     @staticmethod
     def _extract_fn_body(lines, start_idx):
@@ -282,9 +287,33 @@ class StageGate(unittest.TestCase):
                 i = n if nl == -1 else nl + 1
                 continue
             if ch == "/" and i + 1 < n and text[i + 1] == "*":
-                end = text.find("*/", i + 2)
-                i = n if end == -1 else end + 2
+                i += 2
+                cdepth = 1
+                while i < n and cdepth > 0:
+                    if text[i] == "/" and i + 1 < n and text[i + 1] == "*":
+                        cdepth += 1
+                        i += 2
+                    elif text[i] == "*" and i + 1 < n and text[i + 1] == "/":
+                        cdepth -= 1
+                        i += 2
+                    else:
+                        i += 1
                 continue
+            # Raw strings: r"...", r#"..."#, br"...", cr#"..."#, but not raw idents r#foo.
+            if (ch == "r" or (ch in ("b", "c") and i + 1 < n and text[i + 1] == "r")) and (
+                i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")
+            ):
+                j = i + (2 if ch in ("b", "c") else 1)
+                hashes = 0
+                while j < n and text[j] == "#":
+                    hashes += 1
+                    j += 1
+                if j < n and text[j] == '"':
+                    i = j + 1
+                    closing = '"' + ("#" * hashes)
+                    end = text.find(closing, i)
+                    i = n if end == -1 else end + len(closing)
+                    continue
             if ch == '"':
                 i += 1
                 while i < n:
@@ -296,6 +325,23 @@ class StageGate(unittest.TestCase):
                         break
                     i += 1
                 continue
+            # Char / byte literals ('{', '}', '\'', '\u{7b}'), but not lifetimes ('a, 'static).
+            if ch == "'" and i + 1 < n:
+                if text[i + 1] == "\\":
+                    i += 2
+                    if i < n:
+                        i += 1
+                    while i < n and text[i] != "'":
+                        if text[i] == "\\" and i + 1 < n:
+                            i += 2
+                        else:
+                            i += 1
+                    if i < n:
+                        i += 1
+                    continue
+                if i + 2 < n and text[i + 2] == "'" and text[i + 1] != "'":
+                    i += 3
+                    continue
             if ch == "{":
                 if depth == 0:
                     body_start = i + 1
@@ -316,6 +362,51 @@ class StageGate(unittest.TestCase):
         code = re.sub(r"/\*.*?\*/", "", code, flags=re.DOTALL)
         return re.sub(r"\s+", "", code)
 
+    @classmethod
+    def _has_assertion(cls, body, attrs, lines, depth=0):
+        import re
+
+        if any("should_panic" in attr for attr in attrs):
+            return True
+        code = re.sub(r"//[^\n]*", "", body)
+        code = re.sub(r"/\*.*?\*/", "", code, flags=re.DOTALL)
+        if re.search(
+            r"\b(?:assert|assert_eq|assert_ne|debug_assert|debug_assert_eq|debug_assert_ne|panic|unreachable)\s*!",
+            code,
+        ):
+            return True
+        if depth >= 2:
+            return False
+        # Check same-file helper functions called from this body.
+        called = set(re.findall(r"\b([a-z_][a-zA-Z0-9_]*)\s*\(", code))
+        if not called:
+            return False
+        for idx, line in enumerate(lines):
+            fm = stage_gate.RS_FN.match(line)
+            if fm and fm.group(1) in called:
+                helper_body = cls._extract_fn_body(lines, idx)
+                if helper_body is not None and cls._has_assertion(helper_body, [], lines, depth + 1):
+                    return True
+        return False
+
+    def test_extract_fn_body_handles_chars_raw_strings_lifetimes_and_comments(self):
+        src = [
+            "fn f<'a>(_x: &'a str) {",
+            "    let a = '{';",
+            "    let b = '}';",
+            "    let c = '\\'';",
+            '    let r1 = r#"} "{"#;',
+            '    let r2 = r##"a"#b}c"##;',
+            "    /* outer { /* inner } */ } */",
+            "    assert!(a != b && c != r1.chars().next().unwrap() && !r2.is_empty());",
+            "}",
+            "fn after() {}",
+        ]
+        body = self._extract_fn_body(src, 0)
+        self.assertIsNotNone(body)
+        self.assertIn("assert!", body)
+        self.assertNotIn("fn after", body)
+
     def test_no_part_b_requirement_test_is_ignored_or_empty(self):
         import re
 
@@ -327,6 +418,7 @@ class StageGate(unittest.TestCase):
         }
         ignored = []
         empty = []
+        no_assert = []
         for top in ("crates", "apps"):
             base = repo_root / top
             for p in sorted(base.rglob("*.rs")) if base.is_dir() else []:
@@ -346,10 +438,14 @@ class StageGate(unittest.TestCase):
                     if any("ignore" in attr for attr in attrs):
                         ignored.append(f"{p.relative_to(repo_root)}:{j + 1}")
                     body = self._extract_fn_body(lines, j) if j < len(lines) else None
-                    if body is not None and not self._strip_comments_and_ws(body):
-                        empty.append(f"{p.relative_to(repo_root)}:{j + 1}")
+                    if body is not None:
+                        if not self._strip_comments_and_ws(body):
+                            empty.append(f"{p.relative_to(repo_root)}:{j + 1}")
+                        elif not self._has_assertion(body, attrs, lines):
+                            no_assert.append(f"{p.relative_to(repo_root)}:{j + 1}")
         self.assertEqual(ignored, [], msg=f"ignored Part B tests: {ignored}")
         self.assertEqual(empty, [], msg=f"empty Part B tests: {empty}")
+        self.assertEqual(no_assert, [], msg=f"Part B tests without assertions: {no_assert}")
 
 
 if __name__ == "__main__":

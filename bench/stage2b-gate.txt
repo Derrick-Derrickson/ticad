@@ -2,7 +2,7 @@ T2.580 Part B Gate & Requirement-Test Audit (2026-12-11)
 ========================================================
 
 Machine: Intel Core i7-8086K (6 physical cores / 12 logical CPUs), 3x NVIDIA GeForce RTX 4070 / 4070 Ti.
-Branch: plan/T2.580 (merged with verified at 69ed992e).
+Branch: plan/T2.580 (merged with verified at 94cad60f).
 Status: BLOCKED on unmerged Depends tasks (T2.541, T2.556, T2.557, T2.558, T2.564, T2.566, T2.567, T2.572).
   The gate is NOT at all-pass yet (297/312 covered, 15 missing, REQ_RUL_150 not measured). Once those
   8 dependency tasks merge on verified, re-run REQ_RUL_150 on the GPU machine and run
