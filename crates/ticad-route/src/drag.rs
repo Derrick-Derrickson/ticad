@@ -126,11 +126,23 @@ pub fn drag_with_cancel(
     mode: DragMode,
     is_cancelled: &dyn Fn() -> bool,
 ) -> Result<Vec<Op>, String> {
-    if items.len() != 1 {
-        return Err(format!(
-            "drag expects exactly one segment, corner, or via, got {}",
-            items.len()
-        ));
+    let mut unique: Vec<DragItem> = Vec::with_capacity(items.len());
+    for item in items {
+        if !unique.contains(item) {
+            unique.push(item.clone());
+        }
+    }
+    if unique.is_empty() {
+        return Err("drag expects at least one segment, corner, or via, got 0".into());
+    }
+    if unique.len() >= 2 {
+        return crate::drag_multi::drag_multi_with_cancel(
+            snapshot,
+            &unique,
+            delta,
+            mode,
+            is_cancelled,
+        );
     }
     if delta == Point::ZERO {
         return Ok(Vec::new());
@@ -140,12 +152,26 @@ pub fn drag_with_cancel(
     }
 
     let b = &*snapshot.board;
-    let target = resolve_target(b, &items[0])?;
+    let target = resolve_target(b, &unique[0])?;
 
-    match try_drag_at(snapshot, &target, delta, mode) {
+    clamp_drag(
+        delta,
+        mode.conflict == ConflictMode::Reject,
+        is_cancelled,
+        |d| try_drag_at(snapshot, &target, d, mode),
+    )
+}
+
+pub(crate) fn clamp_drag(
+    delta: Point,
+    reject_on_err: bool,
+    is_cancelled: &dyn Fn() -> bool,
+    mut attempt: impl FnMut(Point) -> Result<Vec<Op>, String>,
+) -> Result<Vec<Op>, String> {
+    match attempt(delta) {
         Ok(ops) => Ok(ops),
         Err(err) => {
-            if mode.conflict == ConflictMode::Reject {
+            if reject_on_err {
                 return Err(err);
             }
             // Binary-search for the last legal position along `delta`.
@@ -165,7 +191,7 @@ pub fn drag_with_cancel(
                     lo = mid;
                     continue;
                 }
-                if let Ok(ops) = try_drag_at(snapshot, &target, d, mode) {
+                if let Ok(ops) = attempt(d) {
                     best = Some(ops);
                     lo = mid;
                 } else {
@@ -198,7 +224,7 @@ enum ResolvedTarget {
     },
 }
 
-fn is_pad_or_via(b: &Board, net: NetId, layer: LayerId, p: Point) -> bool {
+pub(crate) fn is_pad_or_via(b: &Board, net: NetId, layer: LayerId, p: Point) -> bool {
     b.vias
         .iter()
         .any(|v| v.net == net && v.pos.dist(p) <= (v.size / 2) as f64)
@@ -209,7 +235,7 @@ fn is_pad_or_via(b: &Board, net: NetId, layer: LayerId, p: Point) -> bool {
         })
 }
 
-fn tracks_at_point(b: &Board, net: NetId, layer: LayerId, p: Point) -> Vec<usize> {
+pub(crate) fn tracks_at_point(b: &Board, net: NetId, layer: LayerId, p: Point) -> Vec<usize> {
     b.tracks
         .iter()
         .enumerate()
@@ -277,12 +303,16 @@ fn resolve_target(b: &Board, item: &DragItem) -> Result<ResolvedTarget, String> 
             if via.locked {
                 return Err(format!("cannot drag locked via '{uuid}'"));
             }
+            let stack = b.copper_stack();
+            let span = ticad_geom::index::via_layers(&stack, via);
             let track_indices: Vec<usize> = b
                 .tracks
                 .iter()
                 .enumerate()
                 .filter(|(_, t)| {
-                    t.net == via.net && (t.endpoints().0 == via.pos || t.endpoints().1 == via.pos)
+                    t.net == via.net
+                        && span.contains(t.layer)
+                        && (t.endpoints().0 == via.pos || t.endpoints().1 == via.pos)
                 })
                 .map(|(i, _)| i)
                 .collect();
@@ -361,7 +391,7 @@ fn resolve_corner(
     })
 }
 
-fn line_intersect(p0: F, d0: F, p1: F, d1: F) -> Option<(F, f64)> {
+pub(crate) fn line_intersect(p0: F, d0: F, p1: F, d1: F) -> Option<(F, f64)> {
     let den = d0.0 * d1.1 - d0.1 * d1.0;
     if den.abs() < 1e-6 {
         return None;
@@ -372,7 +402,7 @@ fn line_intersect(p0: F, d0: F, p1: F, d1: F) -> Option<(F, f64)> {
     Some((hit, t0))
 }
 
-fn simplify_polyline(pts: Vec<Point>, keep_collinear: bool) -> Vec<Point> {
+pub(crate) fn simplify_polyline(pts: Vec<Point>, keep_collinear: bool) -> Vec<Point> {
     let mut dedup: Vec<Point> = Vec::with_capacity(pts.len());
     for p in pts {
         if dedup.last() != Some(&p) {
@@ -745,11 +775,21 @@ fn try_drag_at(
     }
 }
 
-fn verify_ops(
+pub(crate) fn verify_ops(
     snapshot: &Snapshot,
     ops_list: &[Op],
     region: Rect,
     watch_uuids: &HashSet<String>,
+) -> Result<(), String> {
+    verify_ops_with_nets(snapshot, ops_list, region, watch_uuids, &[])
+}
+
+pub(crate) fn verify_ops_with_nets(
+    snapshot: &Snapshot,
+    ops_list: &[Op],
+    region: Rect,
+    watch_uuids: &HashSet<String>,
+    preserve_nets: &[NetId],
 ) -> Result<(), String> {
     let viols = line::verify(snapshot, ops_list, region)?;
     if let Some(v) = viols
@@ -759,10 +799,29 @@ fn verify_ops(
     {
         return Err(v.describe());
     }
+    if !preserve_nets.is_empty() {
+        let mut after = (*snapshot.board).clone();
+        for op in ops_list {
+            ticad_core::ops::apply(&mut after, op.clone())
+                .map_err(|e| format!("kernel operation failed: {e}"))?;
+        }
+        let before_rn = ticad_conn::ratsnest(&snapshot.board);
+        let after_rn = ticad_conn::ratsnest(&after);
+        for &net in preserve_nets {
+            let b_cnt = before_rn.iter().filter(|e| e.net == net).count();
+            let a_cnt = after_rn.iter().filter(|e| e.net == net).count();
+            if a_cnt > b_cnt {
+                return Err(format!(
+                    "drag would break a required connection or layer transition on [{}]",
+                    snapshot.board.net_name(net)
+                ));
+            }
+        }
+    }
     Ok(())
 }
 
-fn via_bbox(v: &Via) -> Rect {
+pub(crate) fn via_bbox(v: &Via) -> Rect {
     let r = v.size / 2;
     Rect::from_points(
         Point::new(v.pos.x - r, v.pos.y - r),
@@ -848,14 +907,10 @@ fn try_drag_via_at(
             }
             ops_list.push(Op::AddVia(moved_via));
             ops_list.extend(new_tracks.into_iter().map(Op::AddTrack));
-            verify_ops(snapshot, &ops_list, region, &watch)?;
+            verify_ops_with_nets(snapshot, &ops_list, region, &watch, &[orig_via.net])?;
             Ok(ops_list)
         }
         ConflictMode::Shove => {
-            let orig_track_uuids: HashSet<String> =
-                b.tracks.iter().map(|t| t.uuid.clone()).collect();
-            let orig_via_uuids: HashSet<String> =
-                b.vias.iter().map(|v| v.uuid.clone()).collect();
             let removed_track_set: HashSet<String> = removed_tracks.iter().cloned().collect();
             let removed_via_set: HashSet<String> = removed_vias.iter().cloned().collect();
 
@@ -863,48 +918,35 @@ fn try_drag_via_at(
             work.tracks.retain(|t| !removed_track_set.contains(&t.uuid));
             work.vias.retain(|v| !removed_via_set.contains(&v.uuid));
 
-            let mut placed: Vec<Track> = Vec::new();
-            let pending_vias = vec![moved_via.clone()];
-            let mut all_removed_tracks: Vec<String> = removed_tracks;
-            let mut all_removed_vias: Vec<String> = removed_vias;
-            let mut extra_tracks: Vec<Track> = Vec::new();
-            let mut extra_vias: Vec<Via> = Vec::new();
+            let p = shove::push_movers(
+                &work,
+                &[],
+                &[],
+                &new_tracks,
+                std::slice::from_ref(&moved_via),
+                shove::ShoveOptions {
+                    max_lines: 8,
+                    shove_vias: true,
+                },
+            )?;
 
-            for seg in &new_tracks {
-                let p = shove::push(&work, &placed, &pending_vias, seg, 8)?;
-                for u in &p.removed {
-                    work.tracks.retain(|t| &t.uuid != u);
-                    extra_tracks.retain(|t| &t.uuid != u);
-                    if orig_track_uuids.contains(u) && !all_removed_tracks.contains(u) {
-                        all_removed_tracks.push(u.clone());
-                    }
+            let mut all_removed_tracks = removed_tracks;
+            for u in p.removed {
+                if !all_removed_tracks.contains(&u) {
+                    all_removed_tracks.push(u);
                 }
-                for u in &p.removed_vias {
-                    work.vias.retain(|v| &v.uuid != u);
-                    extra_vias.retain(|v| &v.uuid != u);
-                    if orig_via_uuids.contains(u) && !all_removed_vias.contains(u) {
-                        all_removed_vias.push(u.clone());
-                    }
+            }
+            let mut all_removed_vias = removed_vias;
+            for u in p.removed_vias {
+                if !all_removed_vias.contains(&u) {
+                    all_removed_vias.push(u);
                 }
-                for t in p.added {
-                    region = region.union(&ticad_model::geom::track_bbox(&t));
-                    work.tracks.push(t.clone());
-                    if let Some(pos) = extra_tracks.iter().position(|x| x.uuid == t.uuid) {
-                        extra_tracks[pos] = t;
-                    } else {
-                        extra_tracks.push(t);
-                    }
-                }
-                for v in p.added_vias {
-                    region = region.union(&via_bbox(&v));
-                    work.vias.push(v.clone());
-                    if let Some(pos) = extra_vias.iter().position(|x| x.uuid == v.uuid) {
-                        extra_vias[pos] = v;
-                    } else {
-                        extra_vias.push(v);
-                    }
-                }
-                placed.push(seg.clone());
+            }
+            for t in &p.added {
+                region = region.union(&ticad_model::geom::track_bbox(t));
+            }
+            for v in &p.added_vias {
+                region = region.union(&via_bbox(v));
             }
 
             let mut ops_list: Vec<Op> = Vec::new();
@@ -921,15 +963,21 @@ fn try_drag_via_at(
                 watch.insert(t.uuid.clone());
                 ops_list.push(Op::AddTrack(t));
             }
-            for t in extra_tracks {
+            for t in p.added {
                 watch.insert(t.uuid.clone());
                 ops_list.push(Op::AddTrack(t));
             }
-            for v in extra_vias {
+            for v in p.added_vias {
                 watch.insert(v.uuid.clone());
                 ops_list.push(Op::AddVia(v));
             }
-            verify_ops(snapshot, &ops_list, region.inflate(1_000_000), &watch)?;
+            verify_ops_with_nets(
+                snapshot,
+                &ops_list,
+                region.inflate(1_000_000),
+                &watch,
+                &[orig_via.net],
+            )?;
             Ok(ops_list)
         }
         ConflictMode::Walkaround | ConflictMode::HugAndPush => {
@@ -1015,7 +1063,13 @@ fn try_drag_via_at(
             watch.insert(moved_via.uuid.clone());
             ops_list.push(Op::AddVia(moved_via));
             ops_list.extend(walked_tracks.into_iter().map(Op::AddTrack));
-            verify_ops(snapshot, &ops_list, region.inflate(1_000_000), &watch)?;
+            verify_ops_with_nets(
+                snapshot,
+                &ops_list,
+                region.inflate(1_000_000),
+                &watch,
+                &[orig_via.net],
+            )?;
             Ok(ops_list)
         }
     }
