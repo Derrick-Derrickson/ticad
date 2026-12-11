@@ -84,6 +84,8 @@ impl FocusManager {
                     } else if *key == egui::Key::Tab
                         && (!modifiers.any() || modifiers.shift_only())
                         && !current.is_some_and(|id| self.multiline_inputs.contains(&id))
+                        && !(modifiers.is_none()
+                            && current == Some(crate::cmdline::cmdline_input_id().accesskit_id()))
                     {
                         if let Some(target) = self.next_tab_target(current, modifiers.shift)
                             && Some(target) != current

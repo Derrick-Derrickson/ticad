@@ -964,3 +964,8 @@ toolbars-btn-reset = [Řḗşḗŧ ŧǿ Ɗḗƒȧŭŀŧş ······]
 toolbars-btn-close = [Ƈŀǿşḗ ·]
 toolbars-submenu-item = [[{ $name }]]
 toolbars-command-entry = [{ $title } ({ $id })]
+
+## Command line
+cmdline-prompt = [>]
+cmdline-hint = [Ŧẏƥḗ ȧ ŧŀ ƈǿḿḿȧƞƌ ǿř ƈǿǿřƌīƞȧŧḗ (Ẋ,Ẏ, +ƌẋ,+ƌẏ, ř<ȧƞɠŀḗ)… ·····]
+cmdline-no-board = [Ǿƥḗƞ ȧ ƀǿȧřƌ ƀḗƒǿřḗ ḗƞŧḗřīƞɠ ƈǿǿřƌīƞȧŧḗş. ····]
