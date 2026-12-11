@@ -987,19 +987,20 @@ fn describe_item(
     (label, details.join(" · "))
 }
 
-/// Filter `pick()` results to only genuinely ambiguous candidates in the same top ranking group.
+/// Filter `pick()` results to only genuinely ambiguous candidates in the same top ranking tier.
 ///
-/// Drops container items (footprints, zones, rule areas) behind foreground items (pads, vias,
-/// tracks, text, etc.), drops zones/rule areas behind footprints, and drops locked items behind
-/// unlocked items so plain clicks on a pad or a track over a pour do not open the overlap chooser.
+/// Compares `locked`, container group (`Foreground` vs `Footprint` vs `Region`), `on_active_layer`,
+/// and `foreground_rank` (`Pad`/`Via` vs other foreground items), matching [`ticad_edit::pick::pick`]
+/// so a pad or via beats tracks ending on it, active-layer items beat other-layer items, and
+/// foreground items beat footprints/zones/rule areas.
 pub fn disambiguation_candidates(candidates: &[Candidate]) -> Vec<Candidate> {
     let Some(top) = candidates.first() else {
         return Vec::new();
     };
-    let top_group = ambiguity_group(top.kind);
+    let top_key = top_tier_key(top);
     candidates
         .iter()
-        .filter(|c| c.locked == top.locked && ambiguity_group(c.kind) == top_group)
+        .filter(|c| top_tier_key(c) == top_key)
         .cloned()
         .collect()
 }
@@ -1017,4 +1018,20 @@ fn ambiguity_group(kind: ItemKind) -> AmbiguityGroup {
         ItemKind::Zone | ItemKind::Area => AmbiguityGroup::Region,
         _ => AmbiguityGroup::Foreground,
     }
+}
+
+fn foreground_rank(kind: ItemKind) -> u8 {
+    match kind {
+        ItemKind::Pad | ItemKind::Via => 0,
+        _ => 1,
+    }
+}
+
+fn top_tier_key(c: &Candidate) -> (bool, AmbiguityGroup, bool, u8) {
+    (
+        c.locked,
+        ambiguity_group(c.kind),
+        !c.on_active_layer,
+        foreground_rank(c.kind),
+    )
 }

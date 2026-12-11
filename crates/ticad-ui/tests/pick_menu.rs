@@ -68,9 +68,8 @@ fn write_overlapping_board(pcb: &Path) {
   (net 1 "GND")
   (net 2 "VCC")
   (gr_rect (start 0 0) (end 40 30) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts") (uuid "edge-1"))
-  (segment (start 10 15) (end 30 15) (width 0.5) (layer "F.Cu") (net 1) (uuid "trk-fcu"))
-  (segment (start 20 5) (end 20 25) (width 0.5) (layer "B.Cu") (net 2) (uuid "trk-bcu"))
-  (via (at 20 15) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net 1) (uuid "via-1"))
+  (segment (start 10 15) (end 30 15) (width 0.5) (layer "F.Cu") (net 1) (uuid "trk-fcu-1"))
+  (segment (start 20 5) (end 20 25) (width 0.5) (layer "F.Cu") (net 2) (uuid "trk-fcu-2"))
 )
 "#,
     )
@@ -315,7 +314,6 @@ fn req_ui_135_violations_under_cursor_popup_actions() {
     let markers = ticad_engine::markers::from_snapshot(&snap).expect("marker store on snapshot");
     let first_marker = markers.iter().next().expect("at least one DRC marker");
     let marker_pt = first_marker.pos;
-    let marker_key_str = first_marker.key.to_string();
     let expected_sel_id = ticad_edit::overlays::markers::marker_selection_id(&first_marker.key);
     let cursor_pos = board_to_egui_pos(&shell, canvas_rect, marker_pt);
 
@@ -340,7 +338,6 @@ fn req_ui_135_violations_under_cursor_popup_actions() {
     );
 
     // Action 1: Select violation marker via Enter (focused_action defaults to Select).
-    let _ = (&marker_key_str, &v_entries);
     step_ev(&mut shell, key_event(egui::Key::Enter));
     assert!(
         !shell.shell.state.pick_menu.is_open(),
@@ -530,5 +527,129 @@ fn plain_click_on_pad_or_track_over_zone_skips_chooser_and_keeps_shortcuts() {
     assert_ne!(
         shell.shell.state.status.units, units_before_trk,
         "canvas shortcut (M) after clicking a track over a zone must work"
+    );
+}
+
+#[test]
+fn plain_click_on_via_or_routed_pad_skips_chooser_and_keeps_shortcuts() {
+    let tmp = TempDirGuard::new("via_and_routed_pad");
+    let pcb = tmp.path().join("board.kicad_pcb");
+    std::fs::write(
+        &pcb,
+        r#"(kicad_pcb (version 20240108) (generator "ticad-test")
+  (general (thickness 1.6))
+  (layers
+    (0 "F.Cu" signal)
+    (31 "B.Cu" signal)
+    (44 "Edge.Cuts" user)
+  )
+  (net 0 "")
+  (net 1 "GND")
+  (gr_rect (start 0 0) (end 40 30) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts") (uuid "edge-1"))
+  (footprint "Lib:R" (layer "F.Cu") (uuid "fp-1") (at 10 10)
+    (property "Reference" "R1" (at 0 0) (layer "F.SilkS"))
+    (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "GND") (uuid "pad-1")))
+  (segment (start 10 10) (end 25 10) (width 0.4) (layer "F.Cu") (net 1) (uuid "trk-1"))
+  (via (at 25 10) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net 1) (uuid "via-1"))
+)
+"#,
+    )
+    .expect("write via/routed-pad board");
+    let mut shell =
+        HeadlessShell::new(Some(pcb.clone()), [900, 650]).expect("headless shell starts");
+    {
+        let km_handle = shell
+            .shell
+            .state
+            .keymap_handle()
+            .expect("keymap handle");
+        let mut km = km_handle.lock();
+        km.bind(
+            ticad_edit::keymap::Context::Canvas,
+            ticad_edit::keymap::KeySequence::parse("M").unwrap(),
+            "view.toggle_units",
+        )
+        .expect("bind M");
+    }
+
+    shell.render_initial();
+    let canvas_rect = shell.regions().canvas.expect("canvas region");
+
+    // 1. Plain click on a routed pad (track ending at its centre): must NOT open chooser,
+    // must select the pad, and 'M' must work immediately.
+    let pad_pos = board_to_egui_pos(&shell, canvas_rect, Point::mm(10.0, 10.0));
+    step_ev(&mut shell, egui::Event::PointerMoved(pad_pos));
+    step_ev(
+        &mut shell,
+        egui::Event::PointerButton {
+            pos: pad_pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+    );
+    step_ev(
+        &mut shell,
+        egui::Event::PointerButton {
+            pos: pad_pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+    );
+    step_frame(&mut shell);
+    assert!(
+        !shell.shell.state.pick_menu.is_open(),
+        "plain click on a routed pad must not open the overlap chooser"
+    );
+    assert_eq!(
+        shell.shell.state.editor.selection.items(),
+        &["pad-1".to_string()],
+        "plain click on a routed pad must select the pad"
+    );
+    let units_before_pad = shell.shell.state.status.units;
+    step_ev(&mut shell, key_event(egui::Key::M));
+    assert_ne!(
+        shell.shell.state.status.units, units_before_pad,
+        "canvas shortcut (M) after clicking a routed pad must work"
+    );
+
+    // 2. Plain click on a via (track ending at its centre): must NOT open chooser,
+    // must select the via, and 'M' must work immediately.
+    let via_pos = board_to_egui_pos(&shell, canvas_rect, Point::mm(25.0, 10.0));
+    step_ev(&mut shell, egui::Event::PointerMoved(via_pos));
+    step_ev(
+        &mut shell,
+        egui::Event::PointerButton {
+            pos: via_pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+    );
+    step_ev(
+        &mut shell,
+        egui::Event::PointerButton {
+            pos: via_pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+    );
+    step_frame(&mut shell);
+    assert!(
+        !shell.shell.state.pick_menu.is_open(),
+        "plain click on a via with a track ending on it must not open the overlap chooser"
+    );
+    assert_eq!(
+        shell.shell.state.editor.selection.items(),
+        &["via-1".to_string()],
+        "plain click on a via must select the via"
+    );
+    let units_before_via = shell.shell.state.status.units;
+    step_ev(&mut shell, key_event(egui::Key::M));
+    assert_ne!(
+        shell.shell.state.status.units, units_before_via,
+        "canvas shortcut (M) after clicking a via must work"
     );
 }
