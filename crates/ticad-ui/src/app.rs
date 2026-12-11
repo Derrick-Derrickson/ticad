@@ -1621,6 +1621,11 @@ impl ShellState {
             self.snapshot = latest;
             self.board_path = self.handle.path();
             self.refresh_unsaved();
+            if (board_changed || self.snapshot.is_none())
+                && let Some(h) = &self.net_report_handle
+            {
+                h.clear();
+            }
             if prev_rev != next_rev || board_changed || prev_rev.is_none() {
                 if let Some(snap) = &self.snapshot {
                     self.editor.sync_snapshot(snap);
@@ -2984,6 +2989,11 @@ impl Shell {
         }
         if let Some(action) = bottom_placeholder_action.or(placeholder_action) {
             self.apply_placeholder_action(action);
+        }
+        if !self.workspace.is_panel_visible(crate::panels::nets::PANEL_ID)
+            && let Some(h) = &self.state.net_report_handle
+        {
+            h.clear();
         }
         if self.regions.dock_area.is_none() {
             self.regions.dock_area = Some(dock_resp.response.rect);

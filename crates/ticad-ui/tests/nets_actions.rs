@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use ticad_dsl::generated::parse_line;
-use ticad_edit::net_rows::{NetColumn, NetReportFormat};
+use ticad_edit::net_rows::{NetColumn, NetReportEntry, NetReportFormat};
 use ticad_engine::Engine;
 use ticad_model::NetId;
 use ticad_ui::panels::nets::{NetsGroupMode, NetsPanel, PANEL_ID};
@@ -193,6 +193,16 @@ fn req_rul_179_net_list_export() {
     open_nets_panel(&mut kit);
     let _header = wait_for_node(&mut kit, "Net Name");
 
+    let unfiltered_row_count = {
+        let snap = kit.shell().state.snapshot.as_ref().unwrap();
+        snap.board
+            .nets
+            .iter()
+            .filter(|n| !n.is_empty())
+            .count()
+    };
+    assert!(unfiltered_row_count > 1, "corpus board must have multiple nets");
+
     // Configure filter, grouping, and sort in the Nets panel so the exported file must reflect
     // the exact visible table (columns, filter, grouping, and order).
     {
@@ -204,7 +214,25 @@ fn req_rul_179_net_list_export() {
         panel.set_group_mode(NetsGroupMode::Column(NetColumn::NetClass));
         panel.set_filter_text("GND");
     }
+    let _filtered_row = wait_for_node(&mut kit, "GND | Default");
     kit.settle();
+
+    // Read the rendered widget rows (accessible " | " row names in top-to-bottom order) and
+    // rendered column headers directly from the widget tree.
+    let rendered_row_strings: Vec<String> = row_nodes(&kit)
+        .into_iter()
+        .map(|n| n.name.unwrap())
+        .collect();
+    assert!(
+        !rendered_row_strings.is_empty(),
+        "rendered Nets panel must show matching rows"
+    );
+    let tree_names: Vec<String> = kit
+        .widget_tree()
+        .into_iter()
+        .filter(|n| n.bounds.is_some())
+        .filter_map(|n| n.name)
+        .collect();
 
     // Capture the visible table directly from the panel.
     let visible_table = {
@@ -215,12 +243,46 @@ fn req_rul_179_net_list_export() {
             .expect("NetsPanel downcast");
         let snap = kit.shell().state.snapshot.as_ref().unwrap();
         let model = panel.current_model().expect("computed model");
-        table_to_net_report(&model, panel.table_state(), snap.rev)
+        table_to_net_report(
+            &model,
+            panel.table_state(),
+            snap,
+            kit.shell().state.board_path.clone(),
+        )
     };
     assert!(
         !visible_table.entries.is_empty(),
         "visible table must have entries after filtering"
     );
+    let group_count = visible_table
+        .entries
+        .iter()
+        .filter(|e| matches!(e, NetReportEntry::Group { .. }))
+        .count();
+    assert!(
+        group_count >= 1,
+        "grouped export must contain at least one NetReportEntry::Group"
+    );
+    let filtered_rows: Vec<&Vec<String>> = visible_table
+        .entries
+        .iter()
+        .filter_map(|e| match e {
+            NetReportEntry::Row(cells) => Some(cells),
+            NetReportEntry::Group { .. } => None,
+        })
+        .collect();
+    assert!(
+        !filtered_rows.is_empty() && filtered_rows.len() < unfiltered_row_count,
+        "filtered row count ({}) must be > 0 and < unfiltered count ({unfiltered_row_count})",
+        filtered_rows.len()
+    );
+    for cells in &filtered_rows {
+        assert!(
+            cells[0].to_ascii_uppercase().contains("GND"),
+            "every exported row name '{}' must match the 'GND' filter",
+            cells[0]
+        );
+    }
 
     let expected_csv = format_net_report_from_table(&visible_table, NetReportFormat::Csv);
     let expected_txt = format_net_report_from_table(&visible_table, NetReportFormat::Text);
@@ -233,12 +295,53 @@ fn req_rul_179_net_list_export() {
         "exported CSV file must equal the visible table"
     );
 
+    // Verify CSV headers and data rows match the rendered widget tree (not just internal state).
+    let mut csv_lines = actual_csv.lines();
+    let header_line = csv_lines.next().expect("CSV header line");
+    let expected_headers: Vec<&str> = header_line.split(',').collect();
+    assert_eq!(expected_headers.len(), 6);
+    for h in &expected_headers {
+        assert!(
+            tree_names.iter().any(|n| n.contains(h)),
+            "CSV header '{h}' must be present in rendered widget tree"
+        );
+    }
+    let mut csv_group_lines = 0usize;
+    let mut csv_rendered_rows = Vec::new();
+    for line in csv_lines {
+        let cols: Vec<&str> = line.split(',').collect();
+        if cols.len() == 6 && cols[1..].iter().all(|c| c.is_empty()) {
+            csv_group_lines += 1;
+        } else {
+            assert_eq!(cols.len(), 6);
+            assert!(
+                cols[0].to_ascii_uppercase().contains("GND"),
+                "CSV row name '{}' must match filter",
+                cols[0]
+            );
+            csv_rendered_rows.push(cols.join(" | "));
+        }
+    }
+    assert_eq!(csv_group_lines, group_count);
+    assert_eq!(
+        csv_rendered_rows, rendered_row_strings,
+        "exported CSV row order and cells must match the rendered widget rows"
+    );
+
     export_net_report(&visible_table, &txt_path, Some(NetReportFormat::Text)).expect("TXT export");
     let actual_txt = std::fs::read_to_string(&txt_path).unwrap();
     assert_eq!(
         actual_txt, expected_txt,
         "exported text file must equal the visible table"
     );
+    for entry in &visible_table.entries {
+        if let NetReportEntry::Group { key, count } = entry {
+            assert!(
+                actual_txt.contains(&format!("[{key} ({count})]")),
+                "text export must contain group header [{key} ({count})]"
+            );
+        }
+    }
 
     // 2. Export via `net.report FILE` through tl / registry command, and verify identical output.
     let tl_csv_path = dir.0.join("nets_tl.csv");
@@ -271,4 +374,47 @@ fn req_rul_179_net_list_export() {
         assert_eq!(cols.len(), 6);
         assert!(cols[4].contains('.') && cols[4].ends_with(" mm"));
     }
+}
+
+#[test]
+fn net_report_after_hiding_panel_and_opening_other_board_uses_new_board() {
+    let dir = TempDir::new("switch_board");
+    let mut kit = common::start_with_corpus("ecc83/ecc83-pp.kicad_pcb", [1400, 900]);
+    open_nets_panel(&mut kit);
+    let _header = wait_for_node(&mut kit, "Net Name");
+
+    // Hide the Nets panel, then open a different board at the same initial revision and
+    // immediately run `net.report` before the panel's next frame.
+    assert!(kit.shell_mut().workspace.hide_panel(PANEL_ID));
+    kit.settle();
+
+    let other_board = dir.0.join("other_board.kicad_pcb");
+    std::fs::write(
+        &other_board,
+        "(kicad_pcb (version 20240108) (generator \"ticad-test\")\n\
+         (general (thickness 1.6))\n\
+         (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal))\n\
+         (net 0 \"\")\n\
+         (net 1 \"OTHER_BOARD_NET\")\n\
+         )\n",
+    )
+    .unwrap();
+
+    run_command(
+        &mut kit,
+        &format!("board.open \"{}\"", other_board.display()),
+    );
+    kit.settle();
+    let out_csv = dir.0.join("after_switch.csv");
+    run_command(&mut kit, &format!("net.report \"{}\"", out_csv.display()));
+
+    let csv = std::fs::read_to_string(&out_csv).unwrap();
+    assert!(
+        csv.contains("OTHER_BOARD_NET"),
+        "net.report after board.open must export the new board's nets, got:\n{csv}"
+    );
+    assert!(
+        !csv.contains("GND"),
+        "net.report must not export stale nets from the previous board, got:\n{csv}"
+    );
 }

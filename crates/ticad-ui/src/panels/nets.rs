@@ -423,6 +423,7 @@ pub struct NetsPanel {
     pending_gen: Option<u64>,
     model_version: u64,
     computed: Option<ComputedNets>,
+    report_cache_key: Option<crate::panels::nets_actions::NetReportCacheKey>,
     group_mode: NetsGroupMode,
     selected_constraint: RuleKind,
     user_groups: Vec<UserNetGroup>,
@@ -451,6 +452,7 @@ impl NetsPanel {
             pending_gen: None,
             model_version: 0,
             computed: None,
+            report_cache_key: None,
             group_mode: NetsGroupMode::None,
             selected_constraint: RuleKind::Clearance,
             user_groups: Vec::new(),
@@ -807,6 +809,10 @@ impl Panel for NetsPanel {
         let tokens = state.ui_tokens.clone();
 
         let Some(snapshot) = state.snapshot.as_ref().map(Arc::clone) else {
+            if let Some(h) = &state.net_report_handle {
+                h.clear();
+            }
+            self.report_cache_key = None;
             let msg = tr!(
                 "panel-nets-no-board",
                 context: "Placeholder when no board is open in the Nets panel"
@@ -815,7 +821,6 @@ impl Panel for NetsPanel {
             return;
         };
 
-        let snap_rev = snapshot.rev;
         let unit = Self::active_unit(state);
         let conn_ptr = snapshot
             .resolved_connectivity()
@@ -835,7 +840,7 @@ impl Panel for NetsPanel {
             self.model_version += 1;
             let worker = self.worker.get_or_insert_with(NetsWorker::new);
             let req_gen = worker.submit(
-                snapshot,
+                Arc::clone(&snapshot),
                 unit,
                 self.group_mode.clone(),
                 self.user_groups.clone(),
@@ -891,7 +896,8 @@ impl Panel for NetsPanel {
             state,
             &model,
             &self.table_state,
-            snap_rev,
+            &snapshot,
+            &mut self.report_cache_key,
         );
         if let Some(next_sel) = out.selection_change {
             self.table_sync.apply_to_shell(

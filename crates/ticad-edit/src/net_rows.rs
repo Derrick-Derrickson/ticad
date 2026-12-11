@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
@@ -490,13 +490,15 @@ pub enum NetReportEntry {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NetReportTable {
     pub snapshot_rev: u64,
+    pub board_path: Option<PathBuf>,
+    pub board_ptr: usize,
     pub columns: Vec<NetReportColumn>,
     pub entries: Vec<NetReportEntry>,
 }
 
 /// Shared bridge between `NetsPanel` (UI) and `net.report` (command registry).
 ///
-/// When a Nets panel is open for the current board revision, `net.report` exports its exact
+/// When a Nets panel is open for the current board and revision, `net.report` exports its exact
 /// visible table; otherwise it builds the default net table from the engine's board snapshot.
 #[derive(Clone, Debug, Default)]
 pub struct NetReportHandle(Arc<Mutex<Option<NetReportTable>>>);
@@ -507,9 +509,14 @@ impl NetReportHandle {
         *self.0.lock().unwrap() = Some(table);
     }
 
-    /// Clear the published table (e.g. when no board is open).
+    /// Clear the published table (e.g. when no board is open or the panel is hidden).
     pub fn clear(&self) {
         *self.0.lock().unwrap() = None;
+    }
+
+    /// Returns `true` if a table is currently published.
+    pub fn has_table(&self) -> bool {
+        self.0.lock().unwrap().is_some()
     }
 
     /// Read the currently published visible table, if any.
@@ -534,7 +541,9 @@ pub fn build_default_net_report_table(
     conn: Option<&Connectivity>,
     unit: LengthUnit,
     snapshot_rev: u64,
+    board_path: Option<PathBuf>,
 ) -> NetReportTable {
+    let board_ptr = (board as *const Board) as usize;
     let mut rows = build_net_rows(board, conn, None, unit);
     rows.sort_by(|a, b| cmp_rows(a, b, NetColumn::Name));
     let columns = vec![
@@ -578,6 +587,8 @@ pub fn build_default_net_report_table(
         .collect();
     NetReportTable {
         snapshot_rev,
+        board_path,
+        board_ptr,
         columns,
         entries,
     }
@@ -755,8 +766,16 @@ pub fn register_report(r: &mut Registry) -> Result<(), String> {
                 Ok(s) => s,
                 Err(err) => return Reply::error(err.0),
             };
+            let snap_board_ptr = Arc::as_ptr(&snap.board) as usize;
+            let snap_board_path = e.board_path();
             let table = match report_handle.get() {
-                Some(t) if t.snapshot_rev == snap.rev => t,
+                Some(t)
+                    if t.snapshot_rev == snap.rev
+                        && t.board_ptr == snap_board_ptr
+                        && t.board_path == snap_board_path =>
+                {
+                    t
+                }
                 _ => {
                     let unit = units_handle.get().unit;
                     build_default_net_report_table(
@@ -764,6 +783,7 @@ pub fn register_report(r: &mut Registry) -> Result<(), String> {
                         snap.resolved_connectivity(),
                         unit,
                         snap.rev,
+                        snap_board_path,
                     )
                 }
             };
@@ -800,5 +820,47 @@ mod tests {
         let b = Board::new();
         let rows = build_net_rows(&b, None, None, LengthUnit::Mm);
         assert!(rows.is_empty());
+    }
+
+    #[test]
+    fn net_report_ignores_stale_bridge_from_different_board_at_same_rev() {
+        let mut reg = Registry::new();
+        register_report(&mut reg).unwrap();
+        let handle = reg.net_report();
+
+        let dir = std::env::temp_dir().join(format!("ticad_net_report_stale_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let out_csv = dir.join("out.csv");
+
+        let mut engine = ticad_engine::Engine::new();
+        engine
+            .new_board(&dir.join("board.kicad_pcb"), 2, &[], None)
+            .unwrap();
+        let snap = engine.snapshot().unwrap();
+
+        // Publish a fake table with the same snapshot_rev but a different board_ptr / path.
+        handle.set(NetReportTable {
+            snapshot_rev: snap.rev,
+            board_path: Some(dir.join("other.kicad_pcb")),
+            board_ptr: (Arc::as_ptr(&snap.board) as usize).wrapping_add(1),
+            columns: vec![NetReportColumn {
+                header: "Stale".into(),
+                is_number: false,
+            }],
+            entries: vec![NetReportEntry::Row(vec!["STALE_NET".into()])],
+        });
+
+        let mut params = ticad_engine::command::Params::default();
+        params
+            .0
+            .insert("file".into(), Value::Text(out_csv.display().to_string()));
+        let reply = reg.invoke(&mut engine, "net.report", params);
+        assert!(!reply.is_error, "net.report failed: {}", reply.text);
+
+        let csv = std::fs::read_to_string(&out_csv).unwrap();
+        assert!(!csv.contains("STALE_NET"), "must not use stale table from another board");
+        assert!(csv.starts_with("Net Name,Net Class,Pads,Vias,Routed Length (mm),Unrouted\n"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
