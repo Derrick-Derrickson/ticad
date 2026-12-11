@@ -862,7 +862,7 @@ fn emit_net_outlines(
     }
 }
 
-fn emit_item_outline(board: &Board, id: ItemId, color: OverlayColor, out: &mut OverlayList) {
+pub(crate) fn emit_item_outline(board: &Board, id: ItemId, color: OverlayColor, out: &mut OverlayList) {
     let Some(item) = board.item(id) else {
         return;
     };
@@ -927,7 +927,7 @@ fn emit_item_outline(board: &Board, id: ItemId, color: OverlayColor, out: &mut O
     }
 }
 
-fn emit_rect_outline(bb: Rect, color: OverlayColor, out: &mut OverlayList) {
+pub(crate) fn emit_rect_outline(bb: Rect, color: OverlayColor, out: &mut OverlayList) {
     if bb.is_empty() {
         return;
     }
@@ -1268,7 +1268,7 @@ fn summarize_candidate(board: &Board, c: &Candidate, unit: LengthUnit) -> HoverS
     }
 }
 
-fn item_kind_label(kind: ItemKind) -> String {
+pub(crate) fn item_kind_label(kind: ItemKind) -> String {
     match kind {
         ItemKind::Track => crate::tr!("hover-kind-track", context: "Hovered item kind: track"),
         ItemKind::Via => crate::tr!("hover-kind-via", context: "Hovered item kind: via"),

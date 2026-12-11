@@ -3,6 +3,7 @@
 //! ARCH_REND_002).
 
 pub mod appearance_map;
+pub mod pick_menu;
 pub mod scrollbars;
 
 use crate::app::{CanvasOverlaySlot, ShellState};
@@ -180,6 +181,7 @@ pub(crate) fn canvas_ui(
 ) -> CanvasFrameOutput {
     let outer_rect = ui.available_rect_before_wrap();
     state.canvas_layer_id = Some(ui.layer_id());
+    state.last_canvas_rect = Some(outer_rect);
     if state.editor.poll() {
         ui.ctx().request_repaint();
     }
@@ -396,7 +398,8 @@ pub(crate) fn canvas_ui(
             v,
             &state.grid_settings.get(),
         );
-        let assembled = state.overlays.assemble(snap, &state.editor, v);
+        let mut assembled = state.overlays.assemble(snap, &state.editor, v);
+        state.pick_menu.preview_overlay(&snap.board, &mut assembled);
         if !assembled.is_empty() {
             let theme = match state.ui_tokens.mode {
                 crate::tokens::ThemeMode::Dark => OverlayTheme::Dark,

@@ -462,6 +462,128 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
+    let view_obj = r.view();
+    let appearance_obj = r.appearance();
+    let filter_obj = r.select_filter();
+    let mut under_cursor_spec = CommandSpec::new("inspect.under_cursor", "Objects under cursor");
+    under_cursor_spec.description =
+        "Open a pop-up listing all objects under the cursor with select, zoom and inspect actions."
+            .into();
+    under_cursor_spec.keywords = vec![
+        "inspect".into(),
+        "cursor".into(),
+        "objects".into(),
+        "under".into(),
+        "popup".into(),
+    ];
+    under_cursor_spec.menu = Some("Tools/Inspect".into());
+    under_cursor_spec.example = Some("inspect.under_cursor".into());
+    under_cursor_spec.read_only = true;
+    under_cursor_spec.params = vec![
+        ParamSpec::optional_keep("x", ParamType::Length)
+            .unit("mm")
+            .doc("Optional board X coordinate (defaults to cursor)."),
+        ParamSpec::optional_keep("y", ParamType::Length)
+            .unit("mm")
+            .doc("Optional board Y coordinate (defaults to cursor)."),
+    ];
+    r.register(
+        under_cursor_spec,
+        Box::new(move |e: &mut Engine, p| {
+            let point = match (p.length("x"), p.length("y")) {
+                (Some(x), Some(y)) => Point::new(x, y),
+                (None, None) => view_obj
+                    .kbd_cursor()
+                    .unwrap_or_else(|| view_obj.state().center),
+                _ => {
+                    return Reply::error(
+                        "inspect.under_cursor: provide both x and y or omit both",
+                    );
+                }
+            };
+            let snap = match e.snapshot() {
+                Ok(s) => s,
+                Err(err) => return Reply::error(format!("inspect.under_cursor: {}", err.0)),
+            };
+            let candidates = crate::pick::pick(
+                point,
+                500_000,
+                &filter_obj.get(),
+                &appearance_obj.get(),
+                &snap,
+            );
+            if candidates.is_empty() {
+                Reply::text("no objects under cursor")
+            } else {
+                let ids: Vec<&str> = candidates.iter().map(|c| c.uuid.as_str()).collect();
+                Reply::text(format!(
+                    "{} objects under cursor: {}",
+                    candidates.len(),
+                    ids.join(", ")
+                ))
+            }
+        }),
+    )?;
+
+    let view_drc = r.view();
+    let mut drc_under_cursor_spec =
+        CommandSpec::new("drc.under_cursor", "Violations under cursor");
+    drc_under_cursor_spec.description =
+        "Open a pop-up listing all rule violations under the cursor with select, zoom and inspect actions."
+            .into();
+    drc_under_cursor_spec.keywords = vec![
+        "drc".into(),
+        "violation".into(),
+        "cursor".into(),
+        "under".into(),
+        "popup".into(),
+    ];
+    drc_under_cursor_spec.menu = Some("Tools/Inspect".into());
+    drc_under_cursor_spec.example = Some("drc.under_cursor".into());
+    drc_under_cursor_spec.read_only = true;
+    drc_under_cursor_spec.params = vec![
+        ParamSpec::optional_keep("x", ParamType::Length)
+            .unit("mm")
+            .doc("Optional board X coordinate (defaults to cursor)."),
+        ParamSpec::optional_keep("y", ParamType::Length)
+            .unit("mm")
+            .doc("Optional board Y coordinate (defaults to cursor)."),
+    ];
+    r.register(
+        drc_under_cursor_spec,
+        Box::new(move |e: &mut Engine, p| {
+            let point = match (p.length("x"), p.length("y")) {
+                (Some(x), Some(y)) => Point::new(x, y),
+                (None, None) => view_drc
+                    .kbd_cursor()
+                    .unwrap_or_else(|| view_drc.state().center),
+                _ => {
+                    return Reply::error("drc.under_cursor: provide both x and y or omit both");
+                }
+            };
+            let snap = match e.snapshot() {
+                Ok(s) => s,
+                Err(err) => return Reply::error(format!("drc.under_cursor: {}", err.0)),
+            };
+            let region = ticad_model::Rect::from_points(point, point).inflate(500_000);
+            let markers = crate::overlays::markers::collect_markers(&snap);
+            let matching: Vec<String> = markers
+                .iter()
+                .filter(|m| m.in_region(&region))
+                .map(|m| m.key.to_string())
+                .collect();
+            if matching.is_empty() {
+                Reply::text("no violations under cursor")
+            } else {
+                Reply::text(format!(
+                    "{} violations under cursor: {}",
+                    matching.len(),
+                    matching.join(", ")
+                ))
+            }
+        }),
+    )?;
+
     Ok(())
 }
 

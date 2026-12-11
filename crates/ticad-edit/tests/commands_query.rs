@@ -647,6 +647,7 @@ fn commands_query_make_no_commit() {
         ),
         ("stack.thickness", Params::new()),
         ("drc.online_mode", Params::new().text("mode", "block")),
+        ("drc.under_cursor", Params::new()),
         ("macro.record", Params::new()),
         ("macro.stop", Params::new()),
         (
@@ -665,6 +666,7 @@ fn commands_query_make_no_commit() {
         ),
         ("inspect.report", Params::new().text("item", &obj_a)),
         ("inspect.report_copy", Params::new().text("item", &obj_a)),
+        ("inspect.under_cursor", Params::new()),
         ("layer.set", Params::new().text("name", "F.Cu")),
         (
             "view.opacity",

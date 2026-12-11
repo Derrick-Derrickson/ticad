@@ -194,6 +194,8 @@ const CASES: &[Case] = &[
     Case { id: "inspect.distance", pre: &[], line: Some("inspect.distance {U1UUID} {R3UUID}") },
     Case { id: "inspect.report", pre: &[], line: Some("inspect.report {U1UUID}") },
     Case { id: "inspect.report_copy", pre: &[], line: Some("inspect.report_copy {U1UUID}") },
+    Case { id: "inspect.under_cursor", pre: &[], line: Some("inspect.under_cursor 10mm 10mm") },
+    Case { id: "drc.under_cursor", pre: &[], line: Some("drc.under_cursor 10mm 10mm") },
     Case { id: "select.connected", pre: &["select.set {T0}"], line: None },
     Case { id: "select.net", pre: &[], line: Some("select.net {NP}") },
     Case { id: "select.net_copper", pre: &[], line: Some("select.net_copper {NP}") },
