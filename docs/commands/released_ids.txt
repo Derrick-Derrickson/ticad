@@ -329,6 +329,8 @@ component.explode
 route.drag
 drc.online_mode
 drc.under_cursor
+drc.next
+drc.prev
 macro.record
 macro.stop
 macro.save

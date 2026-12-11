@@ -3,15 +3,18 @@
 //! REQ_RUL_154, REQ_RUL_155, ARCH_UI_017).
 
 use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
 
 use ticad_core::Snapshot;
 use ticad_drc::{Severity, Violation, ViolationKey, ViolationState};
 use ticad_engine::markers::{from_snapshot as markers_from_snapshot, Marker};
-use ticad_model::{LayerId, Nm, Point, Rect};
+use ticad_engine::Reply;
+use ticad_model::{Board, LayerId, Nm, Point, Rect};
 
 use crate::overlays::markers::marker_selection_id;
-use crate::selection::Selection;
+use crate::selection::{Selection, SelectionHandle};
 use crate::state::{EditorState, ViewState};
+use crate::ViewHandle;
 use crate::view::ViewportSize;
 use crate::view_fit::{selection_bounds, DEFAULT_FIT_MARGIN};
 
@@ -307,6 +310,133 @@ pub fn frame_violation_view_default(
     frame_violation_view(view, rows, snapshot, viewport, DEFAULT_FIT_MARGIN)
 }
 
+type ViolationNavSnapshot = (u64, Vec<ViolationRow>);
+
+/// Thread-safe handle sharing the Violations panel's current ordered rows with
+/// `drc.next` and `drc.prev` (T2.159, REQ_RUL_157).
+#[derive(Clone, Debug, Default)]
+pub struct ViolationNavHandle {
+    inner: Arc<Mutex<Option<ViolationNavSnapshot>>>,
+}
+
+impl ViolationNavHandle {
+    /// Publish the panel's visible violation rows in display order for `snapshot_rev`.
+    pub fn set(&self, snapshot_rev: u64, rows: Vec<ViolationRow>) {
+        *self.inner.lock().unwrap() = Some((snapshot_rev, rows));
+    }
+
+    /// Clear any published panel order (e.g. when the panel is closed or no board is open).
+    pub fn clear(&self) {
+        *self.inner.lock().unwrap() = None;
+    }
+
+    /// Return the published panel rows if they match `snapshot_rev`.
+    pub fn rows_for(&self, snapshot_rev: u64) -> Option<Vec<ViolationRow>> {
+        self.inner
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|(rev, _)| *rev == snapshot_rev)
+            .map(|(_, rows)| rows.clone())
+    }
+}
+
+/// Resolve the effective severity of `row` against `board.custom_rules`,
+/// `board.rules.ignored`, and `board.rules.rule_severities` (T2.159, REQ_RUL_164).
+///
+/// Returns `None` when the violation type or rule is currently set to `ignore` and
+/// should be hidden.
+pub fn effective_row_severity(row: &ViolationRow, board: &Board) -> Option<Severity> {
+    if !board.custom_rules.trim().is_empty() {
+        let rules = ticad_rules::RuleSet::parse(&board.custom_rules);
+        if let Some(rule) = rules.iter().find(|r| r.name == row.rule) {
+            return match rule.severity {
+                Severity::Ignore => None,
+                sev => Some(sev),
+            };
+        }
+    }
+    if board.rules.ignored.iter().any(|k| k == &row.kind) {
+        return None;
+    }
+    if let Some(sev_str) = board.rules.rule_severities.get(&row.kind) {
+        return match ticad_drc::config::parse_severity(sev_str) {
+            Some(Severity::Ignore) => None,
+            Some(sev) => Some(sev),
+            None => Some(row.severity),
+        };
+    }
+    Some(row.severity)
+}
+
+/// Return the target name to pass to `check.severity` for `row` on `board`
+/// (custom rule name if `row.rule` exists in `board.custom_rules`, otherwise `row.kind`).
+pub fn severity_command_target(row: &ViolationRow, board: &Board) -> String {
+    if !board.custom_rules.trim().is_empty() {
+        let rules = ticad_rules::RuleSet::parse(&board.custom_rules);
+        if rules.iter().any(|r| r.name == row.rule) {
+            return row.rule.clone();
+        }
+    }
+    row.kind.clone()
+}
+
+/// Step to the next (`forward == true`) or previous (`forward == false`) violation in `rows`,
+/// updating `selection` and `view` (T2.159, REQ_RUL_157).
+///
+/// Wraps around at the ends and reports wrapping in the returned [`Reply`].
+pub fn step_violation(
+    rows: &[ViolationRow],
+    selection: &SelectionHandle,
+    view: &ViewHandle,
+    snapshot: &Snapshot,
+    forward: bool,
+) -> Reply {
+    if rows.is_empty() {
+        return Reply::text("no violations");
+    }
+
+    let sel = selection.items();
+    let current = rows.iter().position(|r| sel.contains(&r.selection_id));
+    let (next_idx, wrapped) = match (forward, current) {
+        (true, Some(i)) if i + 1 < rows.len() => (i + 1, false),
+        (true, Some(_)) => (0, true),
+        (true, None) => (0, false),
+        (false, Some(0)) => (rows.len() - 1, true),
+        (false, Some(i)) => (i - 1, false),
+        (false, None) => (rows.len() - 1, false),
+    };
+
+    let row = &rows[next_idx];
+    let mut ids = BTreeSet::new();
+    ids.insert(row.selection_id.clone());
+    for uuid in &row.object_uuids {
+        if !uuid.is_empty() {
+            ids.insert(uuid.clone());
+        }
+    }
+    selection.replace(ids);
+
+    let vp = view.context().0;
+    let viewport = if vp.width > 0.0 && vp.height > 0.0 {
+        vp
+    } else {
+        ViewportSize::new(1280.0, 800.0)
+    };
+    if let Some(next_view) = frame_violation_view_default(&view.state(), &[row], snapshot, viewport) {
+        view.set_state(next_view);
+    }
+
+    let suffix = if wrapped { " (wrapped)" } else { "" };
+    Reply::text(format!(
+        "violation {}/{}{suffix}: {} ({})",
+        next_idx + 1,
+        rows.len(),
+        row.kind,
+        row.rule
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -422,5 +552,38 @@ mod tests {
         )
         .expect("framed view");
         assert_ne!(view, framed);
+    }
+
+    #[test]
+    fn step_violation_wraps_and_updates_selection() {
+        let snap = Snapshot::new(1, Arc::new(Board::default()));
+        let rows = vec![
+            sample_row("clearance", "Clearance", Severity::Error, false),
+            ViolationRow {
+                selection_id: "marker:second".into(),
+                object_uuids: vec!["u2".into()],
+                ..sample_row("track_width", "MinWidth", Severity::Warning, false)
+            },
+        ];
+        let sel = SelectionHandle::default();
+        let view = ViewHandle::default();
+
+        let r1 = step_violation(&rows, &sel, &view, &snap, true);
+        assert!(r1.text.contains("1/2"));
+        assert!(!r1.text.contains("wrapped"));
+        assert!(sel.items().contains(&rows[0].selection_id));
+
+        let r2 = step_violation(&rows, &sel, &view, &snap, true);
+        assert!(r2.text.contains("2/2"));
+        assert!(!r2.text.contains("wrapped"));
+        assert!(sel.items().contains(&rows[1].selection_id));
+
+        let r3 = step_violation(&rows, &sel, &view, &snap, true);
+        assert!(r3.text.contains("1/2 (wrapped)"));
+        assert!(sel.items().contains(&rows[0].selection_id));
+
+        let r4 = step_violation(&rows, &sel, &view, &snap, false);
+        assert!(r4.text.contains("2/2 (wrapped)"));
+        assert!(sel.items().contains(&rows[1].selection_id));
     }
 }

@@ -21,6 +21,7 @@ use crate::query::QueryFilterHandle;
 use crate::query_store::QueryStoreHandle;
 use crate::net_colours::NetColoursHandle;
 use crate::net_rows::NetReportHandle;
+use crate::violation_view::ViolationNavHandle;
 use crate::next_unrouted::NextUnroutedHandle;
 use crate::ratsnest_view::RatsnestViewHandle;
 use crate::select_connected::SelectConnectedHandle;
@@ -170,6 +171,7 @@ pub struct Registry {
     ratsnest: RatsnestViewHandle,
     net_colours: NetColoursHandle,
     net_report: NetReportHandle,
+    violation_nav: ViolationNavHandle,
     next_unrouted: NextUnroutedHandle,
     console_echo: ConsoleEchoHandle,
 }
@@ -217,6 +219,7 @@ impl Default for Registry {
             ratsnest: RatsnestViewHandle::default(),
             net_colours: NetColoursHandle::default(),
             net_report: NetReportHandle::default(),
+            violation_nav: ViolationNavHandle::default(),
             next_unrouted: NextUnroutedHandle::default(),
             console_echo: ConsoleEchoHandle::default(),
         }
@@ -381,6 +384,11 @@ impl Registry {
     /// The net report handle; shares the visible Nets panel table with `net.report`.
     pub fn net_report(&self) -> NetReportHandle {
         self.net_report.clone()
+    }
+
+    /// The violation navigation handle; shares the visible Violations panel order with `drc.next` and `drc.prev`.
+    pub fn violation_nav(&self) -> ViolationNavHandle {
+        self.violation_nav.clone()
     }
 
     /// The tool step-back handle; clone into `tool.back` or attach an active tool stack.
