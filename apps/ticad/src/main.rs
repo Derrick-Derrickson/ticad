@@ -35,7 +35,7 @@ USAGE:
                                     own physical core; --max-serial F (timed runs only) fails any
                                     operation whose fitted serial fraction exceeds F or any result
                                     that differs from the one-thread result
-  ticad bench latency BOARD [--gui] [--threads N] [--queries N] [--rounds N] [--gpu NAME] [--size WxH] [--report FILE] [--out DIR] [--wait-quiet [S]]
+  ticad bench latency BOARD... [--gui] [--corpus DIR] [--threads N] [--queries N] [--rounds N] [--gpu NAME] [--size WxH] [--report FILE] [--out DIR] [--wait-quiet [S]]
                                     snapshot answers (probe, pick) and interactive job start while
                                     DRC and zone fill saturate the pool; with --gui, injects all
                                     input classes into the real app idle and under load (<= 5 ms on GPU);
@@ -507,16 +507,88 @@ fn bench_scale(args: &[String]) {
         }
 }
 
-/// ticad bench latency BOARD [--gui] [--threads N] [--queries N] [--rounds N] [--gpu NAME] [--size WxH] [--report FILE] [--out DIR] [--wait-quiet [S]]
+fn collect_pcb_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_pcb_files(&path, out);
+        } else if path.extension().and_then(|e| e.to_str()) == Some("kicad_pcb") {
+            out.push(path);
+        }
+    }
+}
+
+/// ticad bench latency BOARD... [--gui] [--corpus DIR] [--threads N] [--queries N] [--rounds N] [--gpu NAME] [--size WxH] [--report FILE] [--out DIR] [--wait-quiet [S]]
 /// Always timed: waits for a quiet machine and repeats a void run (see `with_quiet`). The report
 /// (`ticad-report 1 latency`) goes to FILE, or to stdout; the summary goes to stdout after it.
 /// `--out DIR` receives `quiet.json`; without it the samples go to stderr.
 fn bench_latency(args: &[String]) {
-    let Some(board) = args.first().filter(|a| !a.starts_with("--")) else {
-        eprintln!("usage: ticad bench latency BOARD [--gui] [--threads N] [--queries N] [--rounds N] [--gpu NAME] [--size WxH] [--report FILE] [--out DIR] [--wait-quiet [S]]");
-        std::process::exit(2)
-    };
     let gui = args.iter().any(|a| a == "--gui");
+    let mut boards: Vec<std::path::PathBuf> = Vec::new();
+    let mut wait_args = vec![];
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        if matches!(
+            a.as_str(),
+            "--report" | "--gpu" | "--size" | "--rounds" | "--corpus"
+        ) {
+            i += 2;
+            continue;
+        }
+        if a == "--gui" {
+            i += 1;
+            continue;
+        }
+        if matches!(
+            a.as_str(),
+            "--threads"
+                | "--queries"
+                | "--out"
+                | "--quiet-cpu"
+                | "--quiet-gpu"
+                | "--settle"
+                | "--quiet-attempts"
+                | "--quiet-interval"
+        ) {
+            wait_args.push(a.clone());
+            if let Some(v) = args.get(i + 1) {
+                wait_args.push(v.clone());
+            }
+            i += 2;
+            continue;
+        }
+        if a == "--wait-quiet" {
+            wait_args.push(a.clone());
+            if let Some(v) = args.get(i + 1).filter(|v| !v.starts_with("--")) {
+                wait_args.push(v.clone());
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        if a.starts_with("--") {
+            wait_args.push(a.clone());
+            i += 1;
+            continue;
+        }
+        boards.push(std::path::PathBuf::from(a));
+        i += 1;
+    }
+    if let Some(corpus_dir) = flag(args, "--corpus") {
+        let mut corpus_boards = Vec::new();
+        collect_pcb_files(std::path::Path::new(&corpus_dir), &mut corpus_boards);
+        corpus_boards.sort();
+        boards.extend(corpus_boards);
+    }
+    if boards.is_empty() {
+        eprintln!("usage: ticad bench latency BOARD... [--gui] [--corpus DIR] [--threads N] [--queries N] [--rounds N] [--gpu NAME] [--size WxH] [--report FILE] [--out DIR] [--wait-quiet [S]]");
+        std::process::exit(2)
+    }
     let count = |name: &str, default: usize| -> usize {
         num_flag(args, name)
             .unwrap_or_else(|e| {
@@ -541,22 +613,6 @@ fn bench_latency(args: &[String]) {
         }
         None => [1280, 720],
     };
-    // `--report FILE` is the latency report, not the quiet-run directory: keep it and GUI-only
-    // flags out of the quiet-wait arguments so `with_quiet` never misparses them.
-    let mut wait_args = vec![];
-    let mut i = 0;
-    while i < args.len() {
-        if matches!(args[i].as_str(), "--report" | "--gpu" | "--size" | "--rounds") {
-            i += 2;
-            continue;
-        }
-        if args[i] == "--gui" {
-            i += 1;
-            continue;
-        }
-        wait_args.push(args[i].clone());
-        i += 1;
-    }
     if !wait_args.iter().any(|a| a == "--wait-quiet") {
         wait_args.push("--wait-quiet".into());
     }
@@ -567,17 +623,36 @@ fn bench_latency(args: &[String]) {
             threads,
             rounds,
         };
-        let result = std::cell::RefCell::new(None);
-        let measure = || match ticad_ui::latency::run_gui_latency(Some(std::path::Path::new(board)), &cfg) {
-            Ok(r) => *result.borrow_mut() = Some(r),
-            Err(e) => {
-                eprintln!("ticad bench latency: {e}");
-                std::process::exit(1)
+        let results = std::cell::RefCell::new(Vec::new());
+        let measure = || {
+            let mut batch = Vec::with_capacity(boards.len());
+            for board in &boards {
+                match ticad_ui::latency::run_gui_latency(Some(board), &cfg) {
+                    Ok(r) => batch.push(r),
+                    Err(e) => {
+                        eprintln!("ticad bench latency: {}: {e}", board.display());
+                        std::process::exit(1)
+                    }
+                }
             }
+            *results.borrow_mut() = batch;
         };
         with_quiet(&wait_args, measure);
-        let Some(run) = result.into_inner() else { std::process::exit(1) };
-        let text = run.combined.to_text();
+        let runs = results.into_inner();
+        let Some(first) = runs.first() else {
+            std::process::exit(1)
+        };
+        let mut combined_idle = first.idle.clone();
+        let mut combined_loaded = first.loaded.clone();
+        let mut combined_all = first.combined.clone();
+        let mut max_timings = first.max_frame_timings;
+        for r in runs.iter().skip(1) {
+            combined_idle = ticad_ui::latency::GuiLatencyResult::merge_reports(&combined_idle, &r.idle);
+            combined_loaded = ticad_ui::latency::GuiLatencyResult::merge_reports(&combined_loaded, &r.loaded);
+            combined_all = ticad_ui::latency::GuiLatencyResult::merge_reports(&combined_all, &r.combined);
+            max_timings = ticad_ui::latency::FrameTimings::max_of(max_timings, r.max_frame_timings);
+        }
+        let text = combined_all.to_text();
         match flag(args, "--report") {
             Some(out) => {
                 if let Err(e) = std::fs::write(&out, &text) {
@@ -587,15 +662,36 @@ fn bench_latency(args: &[String]) {
             }
             None => say!("{text}"),
         }
-        sayln!("{}", run.summary());
-        if let Err(e) = run.check().and_then(|()| run.check_ui_thread_1ms()) {
-            eprintln!("ticad bench latency: bound missed: {e}");
-            std::process::exit(1)
+        for r in &runs {
+            sayln!("{}", r.summary());
+            if let Err(e) = r.check().and_then(|()| r.check_ui_thread_1ms()) {
+                eprintln!("ticad bench latency: {} bound missed: {e}", r.board);
+                std::process::exit(1)
+            }
+        }
+        if runs.len() > 1 {
+            let max_summary = ticad_ui::latency::GuiLatencyResult {
+                board: format!("{} boards (max)", runs.len()),
+                adapter: first.adapter.clone(),
+                kind: first.kind,
+                idle: combined_idle,
+                loaded: combined_loaded,
+                combined: combined_all,
+                max_frame_timings: max_timings,
+                classes_covered: first.classes_covered.clone(),
+                load_tasks_completed: runs.iter().map(|r| r.load_tasks_completed).min().unwrap_or(0),
+            };
+            sayln!("{}", max_summary.summary());
+            if let Err(e) = max_summary.check().and_then(|()| max_summary.check_ui_thread_1ms()) {
+                eprintln!("ticad bench latency: combined bound missed: {e}");
+                std::process::exit(1)
+            }
         }
         return;
     }
+    let board = &boards[0];
     let result = std::cell::RefCell::new(None);
-    let measure = || match ticad_agent::scale::measure_latency(std::path::Path::new(board), threads, queries) {
+    let measure = || match ticad_agent::scale::measure_latency(board, threads, queries) {
         Ok(r) => *result.borrow_mut() = Some(r),
         Err(e) => {
             eprintln!("ticad bench latency: {e}");

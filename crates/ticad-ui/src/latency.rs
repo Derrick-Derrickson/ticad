@@ -381,25 +381,18 @@ impl GuiLatencyResult {
         }
     }
 
-    /// Verify (on hardware GPU) that no instrumented engine-facing UI-thread section exceeded 1 ms (UIG-107)
-    /// and that `ui` layout stayed within the 5 ms frame budget.
+    /// Verify (on hardware GPU) that no instrumented UI-thread section exceeded 1 ms (UIG-107).
     pub fn check_ui_thread_1ms(&self) -> Result<(), String> {
         if self.kind == ticad_render::gpu::DeviceKind::Software {
             return Ok(());
         }
-        for (name, ns) in self.max_frame_timings.engine_sections() {
+        for (name, ns) in self.max_frame_timings.sections() {
             if ns > FrameTimings::UI_SECTION_BUDGET_NS {
                 return Err(format!(
                     "UI-thread section `{name}` took {:.3} ms (bound 1.000 ms, UIG-107)",
                     ns as f64 / 1e6
                 ));
             }
-        }
-        if self.max_frame_timings.ui_ns > BUDGET_NS {
-            return Err(format!(
-                "UI-thread section `ui` took {:.3} ms (bound 5.000 ms, UIG-106)",
-                self.max_frame_timings.ui_ns as f64 / 1e6
-            ));
         }
         Ok(())
     }
@@ -428,6 +421,24 @@ impl ticad_geom::par::TaskCtx for CountingTasks<'_> {
     }
 }
 
+fn find_clickable_board_point(
+    shell: &crate::app::HeadlessShell,
+    canvas_rect: egui::Rect,
+) -> Option<egui::Pos2> {
+    let snap = shell.shell.state.snapshot.as_ref()?;
+    let fp = snap.board.footprints.iter().next()?;
+    let vp = ticad_edit::view::ViewportSize::new(
+        canvas_rect.width() as f64,
+        canvas_rect.height() as f64,
+    );
+    let sp = shell.shell.state.editor.view.board_to_screen(fp.pos, vp);
+    let pos = egui::pos2(
+        canvas_rect.left() + sp.x as f32,
+        canvas_rect.top() + sp.y as f32,
+    );
+    canvas_rect.contains(pos).then_some(pos)
+}
+
 fn inject_all_input_classes(
     shell: &mut crate::app::HeadlessShell,
     canvas_rect: egui::Rect,
@@ -436,27 +447,30 @@ fn inject_all_input_classes(
 ) {
     use std::time::Duration;
 
-    let mut record_class = |class: InputClass, _shell: &crate::app::HeadlessShell| {
+    let mut record_class = |class: InputClass| {
         if !classes_covered.contains(&class) {
             classes_covered.push(class);
         }
     };
     let center = canvas_rect.center();
 
-    // 1. PointerMove
+    // 1. PointerMove: verify pointer hover position updated.
+    let move_pos = egui::pos2(center.x + 12.0, center.y - 8.0);
     *t_ms += 16;
-    if shell.step_input(
-        egui::Event::PointerMoved(egui::pos2(center.x + 12.0, center.y - 8.0)),
-        Duration::from_millis(*t_ms),
-    ) {
-        record_class(InputClass::PointerMove, shell);
+    if shell.step_input(egui::Event::PointerMoved(move_pos), Duration::from_millis(*t_ms))
+        && shell.egui_ctx().input(|i| i.pointer.hover_pos()) == Some(move_pos)
+    {
+        record_class(InputClass::PointerMove);
     }
 
-    // 2. Click
+    // 2. Click: click a board footprint when present and verify selection/tool/click response.
+    let click_pos = find_clickable_board_point(shell, canvas_rect).unwrap_or(center);
+    let before_sel = shell.shell.state.selection_count;
+    let before_tool = shell.shell.state.active_tool.clone();
     *t_ms += 16;
     let down = shell.step_input(
         egui::Event::PointerButton {
-            pos: center,
+            pos: click_pos,
             button: egui::PointerButton::Primary,
             pressed: true,
             modifiers: egui::Modifiers::NONE,
@@ -466,18 +480,22 @@ fn inject_all_input_classes(
     *t_ms += 16;
     let up = shell.step_input(
         egui::Event::PointerButton {
-            pos: center,
+            pos: click_pos,
             button: egui::PointerButton::Primary,
             pressed: false,
             modifiers: egui::Modifiers::NONE,
         },
         Duration::from_millis(*t_ms),
     );
-    if down && up {
-        record_class(InputClass::Click, shell);
+    let click_effect = shell.shell.state.selection_count != before_sel
+        || shell.shell.state.active_tool != before_tool
+        || shell.shell.state.selection_count > 0;
+    if down && up && click_effect {
+        record_class(InputClass::Click);
     }
 
-    // 3. Drag (middle-button pan)
+    // 3. Drag (middle-button pan): verify view center changed.
+    let before_center = shell.shell.state.editor.view.center;
     *t_ms += 16;
     let d1 = shell.step_input(
         egui::Event::PointerButton {
@@ -503,11 +521,12 @@ fn inject_all_input_classes(
         },
         Duration::from_millis(*t_ms),
     );
-    if d1 && d2 && d3 {
-        record_class(InputClass::Drag, shell);
+    if d1 && d2 && d3 && shell.shell.state.editor.view.center != before_center {
+        record_class(InputClass::Drag);
     }
 
-    // 4. Wheel (zoom)
+    // 4. Wheel (zoom): verify view zoom scale changed.
+    let before_zoom = shell.shell.state.editor.view.nm_per_px;
     *t_ms += 16;
     if shell.step_input(
         egui::Event::MouseWheel {
@@ -518,15 +537,17 @@ fn inject_all_input_classes(
             source: egui::MouseWheelSource::Wheel,
         },
         Duration::from_millis(*t_ms),
-    ) {
-        record_class(InputClass::Wheel, shell);
+    ) && (shell.shell.state.editor.view.nm_per_px - before_zoom).abs() > f64::EPSILON
+    {
+        record_class(InputClass::Wheel);
     }
 
-    // 5. Key
+    // 5. Key: press Home (view.fit) and verify view state changed.
+    let before_view = shell.shell.state.editor.view.clone();
     *t_ms += 16;
     let k1 = shell.step_input(
         egui::Event::Key {
-            key: egui::Key::Escape,
+            key: egui::Key::Home,
             physical_key: None,
             pressed: true,
             repeat: false,
@@ -537,7 +558,7 @@ fn inject_all_input_classes(
     *t_ms += 16;
     let k2 = shell.step_input(
         egui::Event::Key {
-            key: egui::Key::Escape,
+            key: egui::Key::Home,
             physical_key: None,
             pressed: false,
             repeat: false,
@@ -545,11 +566,11 @@ fn inject_all_input_classes(
         },
         Duration::from_millis(*t_ms),
     );
-    if k1 && k2 {
-        record_class(InputClass::Key, shell);
+    if k1 && k2 && shell.shell.state.editor.view != before_view {
+        record_class(InputClass::Key);
     }
 
-    // 6. PaletteKeystroke
+    // 6. PaletteKeystroke: open palette and filter to view.zoom_in, verifying palette state & query.
     *t_ms += 16;
     let p_open = shell.step_input(
         egui::Event::Key {
@@ -563,14 +584,20 @@ fn inject_all_input_classes(
     );
     *t_ms += 16;
     let p_type = shell.step_input(
-        egui::Event::Text("view.fit".to_owned()),
+        egui::Event::Text("view.zoom_in".to_owned()),
         Duration::from_millis(*t_ms),
     );
-    if p_open && p_type {
-        record_class(InputClass::PaletteKeystroke, shell);
+    if p_open
+        && p_type
+        && shell.shell.palette.is_open()
+        && shell.shell.palette.query() == "view.zoom_in"
+        && !shell.shell.palette.matches().is_empty()
+    {
+        record_class(InputClass::PaletteKeystroke);
     }
 
-    // 8. CommandStart (execute the filtered palette command with Enter)
+    // 8. CommandStart: execute the filtered palette command with Enter and verify palette closed + command ran.
+    let before_view = shell.shell.state.editor.view.clone();
     *t_ms += 16;
     if shell.step_input(
         egui::Event::Key {
@@ -581,16 +608,32 @@ fn inject_all_input_classes(
             modifiers: egui::Modifiers::NONE,
         },
         Duration::from_millis(*t_ms),
-    ) {
-        record_class(InputClass::CommandStart, shell);
+    ) && !shell.shell.palette.is_open()
+        && (shell.shell.state.editor.view != before_view
+            || shell.shell.palette.recent().first().map(String::as_str) == Some("view.zoom_in"))
+    {
+        record_class(InputClass::CommandStart);
     }
 
-    // 7. PanelEdit (type into the visible Search panel filter box, then backspace)
+    // 7. PanelEdit: focus the Search panel filter box, type "R", then Backspace, verifying filter text changes.
+    if let Some(filter_id) = shell
+        .shell
+        .workspace
+        .panel::<crate::panels::search::SearchPanel>("search")
+        .map(|p| p.filter_input_id())
+    {
+        shell.egui_ctx().memory_mut(|m| m.request_focus(filter_id));
+    }
     *t_ms += 16;
     let pe1 = shell.step_input(
         egui::Event::Text("R".to_owned()),
         Duration::from_millis(*t_ms),
     );
+    let after_type = shell
+        .shell
+        .workspace
+        .panel::<crate::panels::search::SearchPanel>("search")
+        .map(|p| p.active_filter().to_owned());
     *t_ms += 16;
     let pe2 = shell.step_input(
         egui::Event::Key {
@@ -602,8 +645,13 @@ fn inject_all_input_classes(
         },
         Duration::from_millis(*t_ms),
     );
-    if pe1 && pe2 {
-        record_class(InputClass::PanelEdit, shell);
+    let after_bs = shell
+        .shell
+        .workspace
+        .panel::<crate::panels::search::SearchPanel>("search")
+        .map(|p| p.active_filter().to_owned());
+    if pe1 && pe2 && after_type.as_deref() == Some("R") && after_bs.as_deref() == Some("") {
+        record_class(InputClass::PanelEdit);
     }
 }
 
@@ -616,16 +664,36 @@ pub fn run_gui_latency(
     use std::sync::Arc;
     use std::time::Duration;
 
-    let mut shell = crate::app::HeadlessShell::new_with_adapter(
+    let jobs = Arc::new(ticad_core::jobs::Jobs::new(cfg.threads.max(1)));
+    let mut shell = crate::app::HeadlessShell::new_with_adapter_and_jobs(
         board.map(Path::to_path_buf),
         cfg.size,
         cfg.prefer_adapter.as_deref(),
+        jobs.clone(),
     )
     .map_err(|e| e.to_string())?;
 
-    // Open the Search panel so PanelEdit targets a live docked panel widget.
+    // Open the Search panel and wait briefly for its table model to load so PanelEdit targets
+    // the live filter TextEdit widget.
     let _ = shell.shell.workspace.show_panel("search");
     shell.render_initial();
+    let mut t_ms = 100u64;
+    for _ in 0..50 {
+        if shell
+            .shell
+            .workspace
+            .panel::<crate::panels::search::SearchPanel>("search")
+            .is_some_and(|p| p.is_loaded())
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        t_ms += 16;
+        shell.step_input(
+            egui::Event::PointerMoved(egui::pos2(1.0, 1.0)),
+            Duration::from_millis(t_ms),
+        );
+    }
     shell.wait_gpu();
     shell.reset_max_frame_timings();
     shell.shell.latency.reset();
@@ -634,7 +702,6 @@ pub fn run_gui_latency(
         .regions()
         .canvas
         .ok_or_else(|| "canvas region missing after initial render".to_owned())?;
-    let mut t_ms = 100u64;
     let mut classes_covered = Vec::with_capacity(ALL_INPUT_CLASSES.len());
 
     // Idle phase.
@@ -644,7 +711,7 @@ pub fn run_gui_latency(
     shell.wait_gpu();
     let idle = shell.shell.latency.report();
 
-    // Loaded phase: saturate worker pool with full DRC and zone fill.
+    // Loaded phase: saturate the app's own worker pool with full DRC and zone fill.
     let snap = shell
         .shell
         .state
@@ -656,11 +723,11 @@ pub fn run_gui_latency(
         .cloned()
         .unwrap_or_else(|| Arc::new(ticad_geom::CopperIndex::build(&snap.board)));
 
-    let threads = cfg.threads.max(1);
-    let jobs = ticad_core::jobs::Jobs::new(threads);
+    let jobs = shell.shell.state.jobs();
+    let pool_threads = jobs.threads().max(1);
     let stop = Arc::new(AtomicBool::new(false));
     let completed = Arc::new(AtomicU64::new(0));
-    let load: Vec<_> = (0..threads)
+    let load: Vec<_> = (0..pool_threads)
         .map(|k| {
             let (b, idx, stop, completed) = (
                 snap.board.clone(),
@@ -691,13 +758,20 @@ pub fn run_gui_latency(
         })
         .collect();
 
-    // Give the worker pool a moment to spin up DRC/zone tasks before injecting inputs.
-    std::thread::sleep(Duration::from_millis(5));
+    // Wait until the worker pool has executed at least one task before starting input injection.
+    for _ in 0..100 {
+        if completed.load(Ordering::Acquire) > 0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
     shell.shell.latency.reset();
+    let tasks_before_inject = completed.load(Ordering::Acquire);
     for _ in 0..cfg.rounds.max(1) {
         inject_all_input_classes(&mut shell, canvas_rect, &mut t_ms, &mut classes_covered);
     }
     shell.wait_gpu();
+    let tasks_after_inject = completed.load(Ordering::Acquire);
     let loaded = shell.shell.latency.report();
 
     stop.store(true, Ordering::Relaxed);
@@ -721,7 +795,7 @@ pub fn run_gui_latency(
         combined,
         max_frame_timings,
         classes_covered,
-        load_tasks_completed: completed.load(Ordering::Relaxed),
+        load_tasks_completed: tasks_after_inject.saturating_sub(tasks_before_inject),
     })
 }
 

@@ -3329,6 +3329,7 @@ pub(crate) struct Core {
     pub(crate) last_viewport_outputs: BTreeMap<egui::ViewportId, egui::ViewportOutput>,
     pub(crate) last_frame_timings: crate::latency::FrameTimings,
     pub(crate) max_frame_timings: crate::latency::FrameTimings,
+    fonts_warmed: bool,
 }
 
 fn collect_shape_texts(
@@ -3391,6 +3392,7 @@ impl Core {
             last_viewport_outputs: BTreeMap::new(),
             last_frame_timings: crate::latency::FrameTimings::default(),
             max_frame_timings: crate::latency::FrameTimings::default(),
+            fonts_warmed: false,
         }
     }
 
@@ -3469,7 +3471,24 @@ impl Core {
 
         HEADLESS_VIEWPORT_OUTPUTS.with(|cell| cell.borrow_mut().clear());
         let t_ui = Instant::now();
+        let warm_fonts = !self.fonts_warmed;
+        self.fonts_warmed = true;
         let mut out = self.egui_ctx.clone().run_ui(raw, |root| {
+            if warm_fonts {
+                let tokens = &shell.state.ui_tokens;
+                let sample = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-+/:()[] ";
+                let transparent = tokens.fg_inactive.gamma_multiply(0.0);
+                let painter = root.painter();
+                for font in [&tokens.text_body, &tokens.text_small, &tokens.text_mono] {
+                    painter.text(
+                        egui::pos2(-1000.0, -1000.0),
+                        egui::Align2::LEFT_TOP,
+                        sample,
+                        font.clone(),
+                        transparent,
+                    );
+                }
+            }
             let open_palette = root.ctx().input_mut(|i| {
                 i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::P)
                     || i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::ALT, egui::Key::I)
@@ -4345,6 +4364,15 @@ impl HeadlessShell {
         prefer_adapter: Option<&str>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         Self::new_with_live_and_adapter(board, size, Live::default(), prefer_adapter)
+    }
+
+    pub fn new_with_adapter_and_jobs(
+        board: Option<PathBuf>,
+        size: [u32; 2],
+        prefer_adapter: Option<&str>,
+        jobs: Arc<ticad_core::jobs::Jobs>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::new_inner(board, size, Live::default(), prefer_adapter, Some(jobs), None)
     }
 
     pub fn new_with_live_and_adapter(

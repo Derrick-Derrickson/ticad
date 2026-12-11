@@ -50,14 +50,15 @@ run_for_gpu() {
         *) exit "$rc" ;;
     esac
 
-    # REQ_UI_281 GUI input latency check (T2.150): <= 5 ms across all input classes, idle and under load.
+    # REQ_UI_281 GUI input latency check (T2.150): <= 5 ms across all input classes, idle and under load
+    # on the corpus boards and the stage 1 reference board.
     rc=0
     if [ -n "$gpu_name" ]; then
-        "$TICAD" bench latency "$BOARD" --gui --gpu "$gpu_name" \
+        "$TICAD" bench latency "$BOARD" --corpus corpus/boards --gui --gpu "$gpu_name" \
             --wait-quiet "$WAIT_S" --require-gpu --settle 20 --quiet-attempts 5 \
             --report "$gpu_out/latency-report.txt" --out "$gpu_out" || rc=$?
     else
-        "$TICAD" bench latency "$BOARD" --gui \
+        "$TICAD" bench latency "$BOARD" --corpus corpus/boards --gui \
             --wait-quiet "$WAIT_S" --require-gpu --settle 20 --quiet-attempts 5 \
             --report "$gpu_out/latency-report.txt" --out "$gpu_out" || rc=$?
     fi

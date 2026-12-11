@@ -31,6 +31,11 @@ pub trait Panel {
 
     /// Draw the panel's contents.
     fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState);
+
+    /// Optional downcast hook for typed panel inspection.
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        None
+    }
 }
 
 /// Which edge (or center) of the workspace a panel is docked to.

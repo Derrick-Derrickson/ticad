@@ -118,8 +118,7 @@ pub struct CommandPalette {
     last_rect: Option<egui::Rect>,
     catalog: std::collections::HashMap<String, CachedRowMeta>,
     catalog_locale: String,
-    enabled_cache: std::collections::HashMap<String, (bool, Option<String>)>,
-    enabled_cache_key: Option<(Option<u64>, bool)>,
+    catalog_reg_ptr: usize,
 }
 
 impl Default for CommandPalette {
@@ -145,8 +144,7 @@ impl CommandPalette {
             last_rect: None,
             catalog: std::collections::HashMap::new(),
             catalog_locale: String::new(),
-            enabled_cache: std::collections::HashMap::new(),
-            enabled_cache_key: None,
+            catalog_reg_ptr: 0,
         }
     }
 
@@ -229,7 +227,7 @@ impl CommandPalette {
         self.recent.truncate(MAX_RECENT);
     }
 
-    /// Pre-build the command catalog and enabled-state cache off the frame hot path.
+    /// Pre-build the command catalog off the frame hot path.
     pub fn warm(&mut self, state: &ShellState) {
         self.refresh_matches_with_ctx(state, None);
     }
@@ -257,8 +255,6 @@ impl CommandPalette {
         self.goto.clear();
         let query = &self.query;
         let recent = &self.recent;
-        let snap_rev = state.snapshot.as_ref().map(|s| s.rev);
-        let can_step_back = palette_can_step_back(state);
         let active_locale = crate::i18n::locale();
         let dispatcher = state.handle.dispatcher();
         let reg_arc = dispatcher.as_ref().and_then(|d| {
@@ -274,8 +270,12 @@ impl CommandPalette {
             self.matches.clear();
             return;
         };
+        let reg_ptr = std::sync::Arc::as_ptr(&reg_disp) as *const () as usize;
 
-        if self.catalog.is_empty() || self.catalog_locale != active_locale {
+        if self.catalog.is_empty()
+            || self.catalog_locale != active_locale
+            || self.catalog_reg_ptr != reg_ptr
+        {
             self.catalog.clear();
             for (spec, _) in ticad_edit::palette::search_specs(reg, "") {
                 self.catalog.insert(
@@ -290,40 +290,39 @@ impl CommandPalette {
                 );
             }
             self.catalog_locale = active_locale;
+            self.catalog_reg_ptr = reg_ptr;
         }
 
-        let cache_key = (snap_rev, can_step_back);
-        if self.enabled_cache_key != Some(cache_key) {
-            let new_enabled = state.handle.read(|engine| {
-                let mut map = std::collections::HashMap::new();
-                for m in ticad_edit::palette::search(reg, "", engine) {
-                    map.insert(m.id, (m.enabled, m.disabled_reason));
-                }
-                map
-            });
-            self.enabled_cache = new_enabled;
-            self.enabled_cache_key = Some(cache_key);
-        }
+        let raw = state
+            .handle
+            .read(|engine| ticad_edit::palette::search(reg, query, engine));
 
-        let mut out: Vec<PaletteRow> = ticad_edit::palette::search_specs(reg, query)
+        let mut out: Vec<PaletteRow> = raw
             .into_iter()
-            .filter_map(|(spec, score)| {
-                let meta = self.catalog.get(&spec.id)?;
-                let (enabled, disabled_reason) = self
-                    .enabled_cache
-                    .get(&spec.id)
-                    .cloned()
-                    .unwrap_or((true, None));
+            .filter_map(|m| {
+                let meta = match self.catalog.get(&m.id) {
+                    Some(existing) => existing,
+                    None => {
+                        let spec = reg.get(&m.id)?;
+                        self.catalog.entry(m.id.clone()).or_insert_with(|| CachedRowMeta {
+                            title: crate::i18n::command_title(spec),
+                            menu: spec.menu.clone(),
+                            bindings: spec.bindings.clone(),
+                            tl_form: usage(spec),
+                            icon: spec.icon.clone(),
+                        })
+                    }
+                };
                 Some(PaletteRow {
-                    id: spec.id.clone(),
+                    id: m.id,
                     title: meta.title.clone(),
                     menu: meta.menu.clone(),
                     bindings: meta.bindings.clone(),
                     tl_form: meta.tl_form.clone(),
                     icon: meta.icon.clone(),
-                    enabled,
-                    disabled_reason,
-                    score,
+                    enabled: m.enabled,
+                    disabled_reason: m.disabled_reason,
+                    score: m.score,
                 })
             })
             .collect();
@@ -1150,5 +1149,72 @@ mod tests {
         p.record_recent("b.two");
         p.record_recent("a.one");
         assert_eq!(p.recent(), ["a.one", "b.two"]);
+    }
+
+    #[test]
+    fn enabled_state_updates_when_non_rev_state_changes() {
+        let state = ShellState::new(
+            ticad_engine::handle::EngineHandle::spawn(ticad_dsl::front_end_engine()),
+            crate::Live::default(),
+        );
+        let disp = state.handle.dispatcher().expect("dispatcher");
+        let reg = disp.as_any().downcast_ref::<Registry>().expect("registry");
+
+        let mut p = CommandPalette::new();
+        p.warm(&state);
+        p.open_with("cursor.click");
+        p.refresh_matches(&state);
+        let row_before = p
+            .matches()
+            .iter()
+            .find(|r| r.id == "cursor.click")
+            .expect("cursor.click row");
+        assert!(!row_before.enabled, "cursor.click disabled without handler");
+
+        // Install cursor_click handler without changing snapshot rev.
+        reg.cursor_click().set_handler(|_| true);
+        p.refresh_matches(&state);
+        let row_after = p
+            .matches()
+            .iter()
+            .find(|r| r.id == "cursor.click")
+            .expect("cursor.click row");
+        assert!(row_after.enabled, "cursor.click must reflect live enabled state");
+    }
+
+    #[test]
+    fn catalog_refreshes_when_dispatcher_changes() {
+        let mut reg1 = Registry::new();
+        let mut spec1 = ticad_edit::registry::CommandSpec::new("test.first", "First Command");
+        spec1.read_only = true;
+        let _ = reg1.register(spec1, Box::new(|_, _| ticad_engine::Reply::text("ok")));
+        let mut eng1 = ticad_engine::Engine::new();
+        eng1.set_dispatch(std::sync::Arc::new(reg1));
+        let mut state = ShellState::new(
+            ticad_engine::handle::EngineHandle::spawn(eng1),
+            crate::Live::default(),
+        );
+
+        let mut p = CommandPalette::new();
+        p.warm(&state);
+
+        // Replace dispatcher with a registry containing a new command.
+        let mut reg2 = Registry::new();
+        let mut spec1 = ticad_edit::registry::CommandSpec::new("test.first", "First Command");
+        spec1.read_only = true;
+        let _ = reg2.register(spec1, Box::new(|_, _| ticad_engine::Reply::text("ok")));
+        let mut spec2 = ticad_edit::registry::CommandSpec::new("test.second", "Second Command");
+        spec2.read_only = true;
+        let _ = reg2.register(spec2, Box::new(|_, _| ticad_engine::Reply::text("ok")));
+        let mut eng2 = ticad_engine::Engine::new();
+        eng2.set_dispatch(std::sync::Arc::new(reg2));
+        state.handle = ticad_engine::handle::EngineHandle::spawn(eng2);
+
+        p.open_with("test.second");
+        p.refresh_matches(&state);
+        assert!(
+            p.matches().iter().any(|r| r.id == "test.second"),
+            "newly registered command must not be dropped by stale catalog"
+        );
     }
 }

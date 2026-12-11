@@ -750,6 +750,23 @@ impl SearchPanel {
         shell.add_panel_with_default(Box::new(Self::new()), Self::default_placement());
     }
 
+    /// True once the active tab's table model has finished computing.
+    pub fn is_loaded(&self) -> bool {
+        self.computed
+            .as_ref()
+            .is_some_and(|c| c.tab == self.active_tab)
+    }
+
+    /// Current filter text in the active tab's table.
+    pub fn active_filter(&self) -> &str {
+        &self.table_states[self.active_tab as usize].filter
+    }
+
+    /// egui widget ID of the active tab's filter input box.
+    pub fn filter_input_id(&self) -> egui::Id {
+        self.table_states[self.active_tab as usize].id.with("filter")
+    }
+
     fn active_unit(state: &ShellState) -> LengthUnit {
         state
             .units_handle
@@ -805,6 +822,10 @@ impl Panel for SearchPanel {
 
     fn title(&self) -> &str {
         &self.title
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState) {
