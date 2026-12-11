@@ -559,6 +559,9 @@ impl Engine {
         let has_records = ticad_project::Journal::has_recoverable_records(path);
 
         if recover && has_records {
+            if std::env::var_os("TICAD_LOG_REPLAY").is_some() {
+                eprintln!("TICAD_REPLAY_START");
+            }
             let j_board_path = path.to_path_buf();
             let j_bytes = board_bytes.clone();
             let j_fs = self.journal_fs.clone();

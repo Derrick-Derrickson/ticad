@@ -115,12 +115,11 @@ fn copy_corpus_saturation_board(dir: &Path) -> (PathBuf, Vec<u8>, String, i64, f
 fn run_one_seeded_kill(seed: u64, saturate_pool: bool) {
     let dir = TempDir::new(&format!("seed_{seed}"));
     let log_path = dir.path().join("actions.log");
-    let port = pick_free_port();
     let bin = ticad_bin();
     let mut rng = SeededRng::new(seed ^ 0x517c_c1b7_2722_0a95);
 
     if saturate_pool {
-        // Use a large corpus board temp copy so zone.fill (18 zones) + check.drc genuinely
+        // Use a large corpus board temp copy so zone.fill_all + check.drc genuinely
         // saturate the worker pool while commit + routing + SIGKILL happen.
         let (
             board_path,
@@ -130,31 +129,33 @@ fn run_one_seeded_kill(seed: u64, saturate_pool: bool) {
             move_target_y_mm,
             pad_spec,
         ) = copy_corpus_saturation_board(dir.path());
-        let mut child = KillChild::spawn_serve(&bin, port, &board_path, &[], log_path)
-            .expect("spawn ticad serve on corpus copy");
+        let (mut child, port) =
+            KillChild::spawn_serve_ephemeral(&bin, &board_path, &[], log_path)
+                .expect("spawn ticad serve on corpus copy");
 
         let fill_done = Arc::new(AtomicBool::new(false));
         let drc_done = Arc::new(AtomicBool::new(false));
+        let stop_sat = Arc::new(AtomicBool::new(false));
         let port_s = port.to_string();
-        let fill_thread = {
+        let spawn_sat = |cmd: &'static str, done: Arc<AtomicBool>| {
             let port_s = port_s.clone();
-            let done = fill_done.clone();
+            let stop_sat = stop_sat.clone();
             std::thread::spawn(move || {
-                let _ = ticad_dsl::serve::request(&port_s, "zone.fill");
+                let mut replies = Vec::new();
+                while !stop_sat.load(Ordering::Acquire) {
+                    match ticad_dsl::serve::request(&port_s, cmd) {
+                        Ok(reply) if !reply.is_empty() => replies.push(reply),
+                        _ => break,
+                    }
+                }
                 done.store(true, Ordering::Release);
+                replies
             })
         };
-        let drc_thread = {
-            let done = drc_done.clone();
-            std::thread::spawn(move || {
-                let _ = ticad_dsl::serve::request(&port_s, "check.drc");
-                done.store(true, Ordering::Release);
-            })
-        };
+        let fill_thread = spawn_sat("zone.fill_all", fill_done.clone());
+        let drc_thread = spawn_sat("check.drc", drc_done.clone());
         // Give the background requests a moment to enter the pool.
         std::thread::sleep(Duration::from_millis(25));
-        let in_flight_at_start =
-            !fill_done.load(Ordering::Acquire) || !drc_done.load(Ordering::Acquire);
 
         let move_x_mm = move_target_x_nm as f64 / 1_000_000.0;
         let commit_reply = child
@@ -201,13 +202,28 @@ fn run_one_seeded_kill(seed: u64, saturate_pool: bool) {
         let in_flight_at_kill =
             !fill_done.load(Ordering::Acquire) || !drc_done.load(Ordering::Acquire);
         assert!(
-            in_flight_at_start || in_flight_at_kill,
-            "seed {seed}: expected zone.fill or check.drc to be in flight on the pool"
+            in_flight_at_kill,
+            "seed {seed}: expected zone.fill_all or check.drc to still be in flight at SIGKILL"
         );
 
         let report = child.kill_now().expect("SIGKILL child");
-        let _ = fill_thread.join();
-        let _ = drc_thread.join();
+        stop_sat.store(true, Ordering::Release);
+        for fill_reply in fill_thread.join().expect("join fill_thread") {
+            assert!(
+                !fill_reply.starts_with("ERR")
+                    && !fill_reply.contains("error")
+                    && !fill_reply.contains("REJECT"),
+                "seed {seed}: zone.fill_all failed: {fill_reply}"
+            );
+        }
+        for drc_reply in drc_thread.join().expect("join drc_thread") {
+            assert!(
+                !drc_reply.starts_with("ERR")
+                    && !drc_reply.contains("error")
+                    && !drc_reply.contains("REJECT"),
+                "seed {seed}: check.drc failed: {drc_reply}"
+            );
+        }
         assert!(!report.status.success());
         assert_eq!(fs::read(&board_path).expect("read board"), saved_bytes);
 
@@ -240,7 +256,7 @@ fn run_one_seeded_kill(seed: u64, saturate_pool: bool) {
     }
 
     let (board_path, saved_bytes) = build_routable_board(dir.path());
-    let mut child = KillChild::spawn_serve(&bin, port, &board_path, &[], log_path)
+    let (mut child, port) = KillChild::spawn_serve_ephemeral(&bin, &board_path, &[], log_path)
         .expect("spawn ticad serve");
 
     let commit_reply = child
@@ -420,12 +436,12 @@ fn run_one_seeded_kill(seed: u64, saturate_pool: bool) {
 // req: REQ_UI_180, REQ_UI_181
 #[test]
 fn req_ui_180_req_ui_181_kill_9_mid_route_loses_nothing_older_than_1_second() {
-    // 200 seeded instants run across 16 worker threads: every seed spawns a real `ticad serve`
+    // 200 seeded instants run across 4 worker threads: every seed spawns a real `ticad serve`
     // child, drives commits + routing (with pool saturation on every 20th seed using a corpus
     // board copy, plus in-flight step kills, between-step kills, and >1 s kills), sends SIGKILL
     // by handle, and verifies both the 1 s bound and restored board/route state.
     let total_seeds: u64 = 200;
-    let workers: u64 = 16;
+    let workers: u64 = 4;
     std::thread::scope(|s| {
         for w in 0..workers {
             s.spawn(move || {
@@ -541,10 +557,9 @@ fn kill_during_save_leaves_old_or_new_board_never_a_partial_file() {
     let expected_new_bytes = fs::read(&expected_path).expect("read expected new bytes");
 
     let log_path = dir.path().join("actions.log");
-    let port = pick_free_port();
     let bin = ticad_bin();
 
-    let mut child = KillChild::spawn_serve(&bin, port, &board_path, &[], log_path)
+    let (mut child, port) = KillChild::spawn_serve_ephemeral(&bin, &board_path, &[], log_path)
         .expect("spawn ticad serve");
 
     child
@@ -581,10 +596,9 @@ fn kill_during_journal_compaction_loses_nothing() {
     let dir = TempDir::new("kill_compaction");
     let (board_path, _old_bytes) = build_routable_board(dir.path());
     let log_path = dir.path().join("actions.log");
-    let port = pick_free_port();
     let bin = ticad_bin();
 
-    let mut child = KillChild::spawn_serve(&bin, port, &board_path, &[], log_path)
+    let (mut child, port) = KillChild::spawn_serve_ephemeral(&bin, &board_path, &[], log_path)
         .expect("spawn ticad serve");
 
     child
@@ -627,21 +641,32 @@ fn kill_during_replay_then_restart_restores_again() {
     let dir = TempDir::new("kill_replay");
     let (board_path, saved_bytes) = build_routable_board(dir.path());
     let log_path1 = dir.path().join("actions1.log");
-    let port1 = pick_free_port();
     let bin = ticad_bin();
 
-    // Session 1: make a commit and a partly routed track, wait >1s, then SIGKILL.
+    // Session 1: make several commits and a partly routed track, wait >1s, then SIGKILL.
     {
-        let mut child1 = KillChild::spawn_serve(&bin, port1, &board_path, &[], log_path1)
-            .expect("spawn session 1");
+        let (mut child1, port1) =
+            KillChild::spawn_serve_ephemeral(&bin, &board_path, &[], log_path1)
+                .expect("spawn session 1");
+        for step in 0..10 {
+            let x = 51 + (step % 4);
+            child1
+                .send_tl_action(
+                    port1,
+                    ActionKind::Commit,
+                    format!("move_r2_{step}"),
+                    &format!("place.move R2 x={x} y=20"),
+                )
+                .expect("move R2");
+        }
         child1
             .send_tl_action(
                 port1,
                 ActionKind::Commit,
-                "move_r2",
+                "move_r2_final",
                 "place.move R2 x=54 y=20",
             )
-            .expect("move R2");
+            .expect("move R2 final");
         child1
             .send_tl_action(
                 port1,
@@ -662,13 +687,25 @@ fn kill_during_replay_then_restart_restores_again() {
         child1.kill_now().expect("kill session 1");
     }
 
-    // Session 2: spawn without waiting for the TCP port so SIGKILL lands during startup / replay.
-    for offset_ms in [5, 15] {
+    // Session 2: wait for the TICAD_REPLAY_START stderr marker so SIGKILL is guaranteed to land
+    // after journal replay has started, then kill at two offsets.
+    for offset_ms in [0, 2] {
         let log_path2 = dir.path().join(format!("actions2_{offset_ms}.log"));
-        let port2 = pick_free_port();
-        let child2 = KillChild::spawn_serve_nowait(&bin, port2, &board_path, &[], log_path2)
-            .expect("spawn session 2");
-        std::thread::sleep(Duration::from_millis(offset_ms));
+        let mut child2 = KillChild::spawn_serve_nowait_env(
+            &bin,
+            0,
+            &board_path,
+            &[],
+            &[("TICAD_LOG_REPLAY", "1")],
+            log_path2,
+        )
+        .expect("spawn session 2");
+        child2
+            .wait_for_stderr_line("TICAD_REPLAY_START", Duration::from_secs(10))
+            .expect("wait for replay start marker");
+        if offset_ms > 0 {
+            std::thread::sleep(Duration::from_millis(offset_ms));
+        }
         child2.kill_now().expect("kill session 2 during replay");
     }
 
@@ -705,11 +742,10 @@ fn headless_tl_route_session_resumed_after_kill() {
     let dir = TempDir::new("headless_tl_route");
     let (board_path, _saved_bytes) = build_routable_board(dir.path());
     let log_path1 = dir.path().join("actions1.log");
-    let port1 = pick_free_port();
     let bin = ticad_bin();
 
     // Session 1: start routing R1.2 -> (18, 20), wait >1s for journal sync, then SIGKILL.
-    let mut child1 = KillChild::spawn_serve(&bin, port1, &board_path, &[], log_path1)
+    let (mut child1, port1) = KillChild::spawn_serve_ephemeral(&bin, &board_path, &[], log_path1)
         .expect("spawn session 1");
     child1
         .send_tl_action(
@@ -734,8 +770,7 @@ fn headless_tl_route_session_resumed_after_kill() {
     // Session 2: start a fresh `ticad serve` on the same board; continue routing with route.to
     // and route.commit without calling route.begin again!
     let log_path2 = dir.path().join("actions2.log");
-    let port2 = pick_free_port();
-    let mut child2 = KillChild::spawn_serve(&bin, port2, &board_path, &[], log_path2)
+    let (mut child2, port2) = KillChild::spawn_serve_ephemeral(&bin, &board_path, &[], log_path2)
         .expect("spawn session 2");
 
     let r2 = child2
@@ -774,7 +809,7 @@ fn headless_tl_route_session_resumed_after_kill() {
 #[ignore = "gate soak test: run via scripts/kill_recovery_soak.sh"]
 fn soak_script_runs_1000_kills_without_loss() {
     let total_seeds: u64 = 1_000;
-    let workers: u64 = 16;
+    let workers: u64 = 4;
     std::thread::scope(|s| {
         for w in 0..workers {
             s.spawn(move || {

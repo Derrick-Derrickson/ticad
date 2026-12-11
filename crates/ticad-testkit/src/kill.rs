@@ -6,10 +6,11 @@
 //! 1-second durability bound against the recovery journal.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Current wall-clock time in milliseconds since the Unix epoch (matches journal timestamps).
@@ -105,6 +106,49 @@ pub fn wait_for_tcp_port(port: u16, timeout: Duration) -> Result<(), String> {
     }
 }
 
+fn spawn_pipe_drainer<R: Read + Send + 'static>(pipe: Option<R>) -> Option<Receiver<String>> {
+    let pipe = pipe?;
+    let (tx, rx) = mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        let reader = BufReader::new(pipe);
+        for line in reader.lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    Some(rx)
+}
+
+fn wait_for_line(
+    rx: Option<&Receiver<String>>,
+    stream_name: &str,
+    needle: &str,
+    timeout: Duration,
+) -> Result<String, String> {
+    let rx = rx.ok_or_else(|| format!("child {stream_name} unavailable"))?;
+    let deadline = Instant::now() + timeout;
+    loop {
+        let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
+            return Err(format!(
+                "timed out waiting for {stream_name} line '{needle}'"
+            ));
+        };
+        match rx.recv_timeout(rem) {
+            Ok(line) if line.contains(needle) => return Ok(line),
+            Ok(_) => {}
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                return Err(format!(
+                    "timed out waiting for {stream_name} line '{needle}'"
+                ));
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(format!("child {stream_name} closed before '{needle}'"));
+            }
+        }
+    }
+}
+
 /// Managed `ticad` child process with side-channel action logging and safe `SIGKILL` by handle.
 ///
 /// Dropping a `KillChild` kills and reaps the child if it has not already been waited on, so no
@@ -113,10 +157,15 @@ pub struct KillChild {
     child: Option<Child>,
     log_path: PathBuf,
     actions: Vec<ActionLogEntry>,
+    stdout_rx: Option<Receiver<String>>,
+    stderr_rx: Option<Receiver<String>>,
 }
 
 impl KillChild {
     /// Spawn `bin` with `args` and `envs`, logging side-channel actions to `log_path`.
+    ///
+    /// Both `stdout` and `stderr` are drained continuously on background threads so a verbose
+    /// child can never block on a full OS pipe buffer.
     pub fn spawn(
         bin: &Path,
         args: &[&str],
@@ -135,13 +184,17 @@ impl KillChild {
         for (k, v) in envs {
             cmd.env(k, v);
         }
-        let child = cmd
+        let mut child = cmd
             .spawn()
             .map_err(|e| format!("spawn {}: {e}", bin.display()))?;
+        let stdout_rx = spawn_pipe_drainer(child.stdout.take());
+        let stderr_rx = spawn_pipe_drainer(child.stderr.take());
         Ok(Self {
             child: Some(child),
             log_path,
             actions: Vec::new(),
+            stdout_rx,
+            stderr_rx,
         })
     }
 
@@ -155,6 +208,18 @@ impl KillChild {
         extra_args: &[&str],
         log_path: PathBuf,
     ) -> Result<Self, String> {
+        Self::spawn_serve_nowait_env(bin, port, board, extra_args, &[], log_path)
+    }
+
+    /// Spawn `ticad serve PORT BOARD` with extra environment variables, without waiting for TCP.
+    pub fn spawn_serve_nowait_env(
+        bin: &Path,
+        port: u16,
+        board: &Path,
+        extra_args: &[&str],
+        envs: &[(&str, &str)],
+        log_path: PathBuf,
+    ) -> Result<Self, String> {
         let port_s = port.to_string();
         let board_s = board.display().to_string();
         let mut args: Vec<&str> = Vec::with_capacity(extra_args.len() + 3);
@@ -162,7 +227,35 @@ impl KillChild {
         args.push("serve");
         args.push(&port_s);
         args.push(&board_s);
-        Self::spawn(bin, &args, &[], log_path)
+        Self::spawn(bin, &args, envs, log_path)
+    }
+
+    /// Spawn `ticad serve 0 BOARD` so the OS atomically assigns a unique free port, read the
+    /// bound port from the child's own `ticad serve: ... on 127.0.0.1:PORT` stderr line, and
+    /// verify the child is alive and accepting connections.
+    pub fn spawn_serve_ephemeral(
+        bin: &Path,
+        board: &Path,
+        extra_args: &[&str],
+        log_path: PathBuf,
+    ) -> Result<(Self, u16), String> {
+        let mut child = Self::spawn_serve_nowait(bin, 0, board, extra_args, log_path)?;
+        let line = child.wait_for_stderr_line("on 127.0.0.1:", Duration::from_secs(10))?;
+        let after = line
+            .split("on 127.0.0.1:")
+            .nth(1)
+            .ok_or_else(|| format!("malformed serve stderr line: {line}"))?;
+        let port_str: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+        let port: u16 = port_str
+            .parse()
+            .map_err(|e| format!("parse bound port from '{line}': {e}"))?;
+        wait_for_tcp_port(port, Duration::from_secs(10))?;
+        if let Some(status) = child.try_wait()? {
+            return Err(format!(
+                "ticad serve exited unexpectedly ({status}) after binding port {port}"
+            ));
+        }
+        Ok((child, port))
     }
 
     /// Spawn `ticad serve PORT BOARD` and wait until its TCP port accepts connections.
@@ -173,8 +266,13 @@ impl KillChild {
         extra_args: &[&str],
         log_path: PathBuf,
     ) -> Result<Self, String> {
-        let child = Self::spawn_serve_nowait(bin, port, board, extra_args, log_path)?;
+        let mut child = Self::spawn_serve_nowait(bin, port, board, extra_args, log_path)?;
         wait_for_tcp_port(port, Duration::from_secs(10))?;
+        if let Some(status) = child.try_wait()? {
+            return Err(format!(
+                "ticad serve exited unexpectedly ({status}) on port {port}"
+            ));
+        }
         Ok(child)
     }
 
@@ -201,8 +299,13 @@ impl KillChild {
         if std::env::var_os("VK_ICD_FILENAMES").is_none() && Path::new(lvp).exists() {
             envs.push(("VK_ICD_FILENAMES", lvp));
         }
-        let child = Self::spawn(bin, &args, &envs, log_path)?;
+        let mut child = Self::spawn(bin, &args, &envs, log_path)?;
         wait_for_tcp_port(port, Duration::from_secs(15))?;
+        if let Some(status) = child.try_wait()? {
+            return Err(format!(
+                "ticad gui exited unexpectedly ({status}) on port {port}"
+            ));
+        }
         Ok(child)
     }
 
@@ -212,36 +315,16 @@ impl KillChild {
         needle: &str,
         timeout: Duration,
     ) -> Result<String, String> {
-        let stdout = self
-            .child
-            .as_mut()
-            .and_then(|c| c.stdout.take())
-            .ok_or_else(|| "child stdout unavailable".to_owned())?;
-        let (tx, rx) = std::sync::mpsc::channel::<String>();
-        std::thread::spawn(move || {
-            let reader = BufReader::new(stdout);
-            for line in reader.lines().map_while(Result::ok) {
-                if tx.send(line).is_err() {
-                    break;
-                }
-            }
-        });
-        let deadline = Instant::now() + timeout;
-        loop {
-            let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
-                return Err(format!("timed out waiting for stdout line '{needle}'"));
-            };
-            match rx.recv_timeout(rem) {
-                Ok(line) if line.contains(needle) => return Ok(line),
-                Ok(_) => {}
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                    return Err(format!("timed out waiting for stdout line '{needle}'"));
-                }
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                    return Err(format!("child stdout closed before '{needle}'"));
-                }
-            }
-        }
+        wait_for_line(self.stdout_rx.as_ref(), "stdout", needle, timeout)
+    }
+
+    /// Read lines from the child's stderr until one contains `needle` or `timeout` elapses.
+    pub fn wait_for_stderr_line(
+        &mut self,
+        needle: &str,
+        timeout: Duration,
+    ) -> Result<String, String> {
+        wait_for_line(self.stderr_rx.as_ref(), "stderr", needle, timeout)
     }
 
     /// Record an action in both the in-memory list and the side-channel log file.
