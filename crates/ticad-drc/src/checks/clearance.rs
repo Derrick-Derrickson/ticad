@@ -786,3 +786,13 @@ pub fn copper_clearance_in(
     })?;
     cpu_pairs(b, idx, &res, conn.as_ref(), max_clear, opt, false, tile, ctx)
 }
+
+/// Convenience for callers without geometry (no area conditions): required clearance.
+pub fn pair_clearance(b: &Board, a: ItemRef, an: NetId, c: ItemRef, cn: NetId) -> Nm {
+    Resolver::new(b).clearance(
+        b,
+        rules::Subject { item: a, net: an, prims: &[] },
+        rules::Subject { item: c, net: cn, prims: &[] },
+        None,
+    )
+}

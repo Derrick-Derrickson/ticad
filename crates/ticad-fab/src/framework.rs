@@ -292,10 +292,19 @@ impl Registry {
         Self::default()
     }
 
-    /// A registry populated with the built-in legacy generators.
+    /// A registry populated with the built-in generators.
     pub fn with_defaults() -> Self {
         let mut r = Self::new();
-        crate::legacy::register_defaults(&mut r);
+        r.register(crate::gerber::GerberGenerator);
+        r.register(crate::gerber::GerberX3Generator);
+        r.register(crate::gerber::GerberJobGenerator);
+        r.register(crate::drill::excellon::ExcellonGenerator);
+        r.register(crate::drill::DrillMapGenerator);
+        r.register(crate::drill::DrillReportGenerator);
+        r.register(crate::placement::PositionGenerator);
+        r.register(crate::bom::BomGenerator);
+        r.register(crate::assembly_html::AssemblyHtmlGenerator);
+        r.register(crate::placement::PlacementGenerator);
         r
     }
 
@@ -701,11 +710,100 @@ pub fn write_outputs_ctx<C: ticad_model::par::TaskCtx>(
         if let Some(parent) = p.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         }
-        match crate::write_if_changed(&p, &f.bytes) {
+        match write_if_changed(&p, &f.bytes) {
             Ok(()) => Ok(p),
             Err(e) => Err(format!("{}: {e}", p.display())),
         }
     })
     .map_err(|_| "fabrication export was cancelled".to_string())?;
     written.into_iter().collect()
+}
+
+/// Natural order for references: R2 before R10.
+pub(crate) fn natural_key(s: &str) -> Vec<(String, u64)> {
+    let mut out = Vec::new();
+    let mut text = String::new();
+    let mut num = String::new();
+    for c in s.chars() {
+        if c.is_ascii_digit() {
+            num.push(c);
+        } else {
+            if !num.is_empty() {
+                out.push((std::mem::take(&mut text), num.parse().unwrap_or(0)));
+                num.clear();
+            }
+            text.push(c);
+        }
+    }
+    out.push((text, num.parse().unwrap_or(0)));
+    out
+}
+
+/// One file of the fabrication set, rendered in memory.
+pub struct FabFile {
+    pub name: String,
+    pub text: String,
+}
+
+/// The whole fabrication set as text, in the order `write_fab` lists it, produced through the
+/// generator registry.
+pub fn fab_files(b: &Board, name: &str) -> Vec<FabFile> {
+    let snap = Snapshot::new(Arc::new(b.clone()), name.to_string());
+    let reg = Registry::with_defaults();
+    let defs = default_outputs();
+    run_outputs(&snap, &reg, &defs, None)
+        .expect("default fabrication outputs")
+        .into_iter()
+        .map(|f| FabFile {
+            name: f.name,
+            text: String::from_utf8(f.bytes).expect("default fabrication output is UTF-8"),
+        })
+        .collect()
+}
+
+/// Gerbers, drill files and the KiCad-format position file, then the user-defined outputs of
+/// `outputs` (BOMs, placement lists; see [`outputs`](crate::outputs)).
+pub fn write_fab(b: &Board, dir: &Path, name: &str) -> std::io::Result<Vec<PathBuf>> {
+    write_fab_with(b, dir, name, &[]).map_err(std::io::Error::other)
+}
+
+pub fn write_fab_with(
+    b: &Board,
+    dir: &Path,
+    name: &str,
+    outputs: &[crate::outputs::OutputSpec],
+) -> Result<Vec<PathBuf>, String> {
+    let io = |e: std::io::Error| e.to_string();
+    let mut out = write_fab_core(b, dir, name).map_err(io)?;
+    for spec in outputs {
+        let (file, text) = crate::outputs::render_output(b, name, spec)?;
+        let p = dir.join(file);
+        write_if_changed(&p, text.as_bytes()).map_err(|e| format!("{}: {e}", p.display()))?;
+        out.push(p);
+    }
+    Ok(out)
+}
+
+fn write_fab_core(b: &Board, dir: &Path, name: &str) -> std::io::Result<Vec<PathBuf>> {
+    std::fs::create_dir_all(dir)?;
+    let files = fab_files(b, name);
+    let mut seen = HashSet::new();
+    if let Some(dup) = files.iter().find(|f| !seen.insert(f.name.as_str())) {
+        return Err(std::io::Error::other(format!("duplicate fabrication file name {}", dup.name)));
+    }
+    let written = par_items(&files, &NoCtx, |_, f, _| {
+        let p = dir.join(&f.name);
+        write_if_changed(&p, f.text.as_bytes()).map(|()| p)
+    })
+    .expect("no cancellation");
+    written.into_iter().collect()
+}
+
+/// Writes `bytes` unless the file already holds exactly those bytes, so an unchanged output keeps
+/// its timestamp and downstream tools see no change.
+pub(crate) fn write_if_changed(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if std::fs::read(p).is_ok_and(|old| old == bytes) {
+        return Ok(());
+    }
+    std::fs::write(p, bytes)
 }
