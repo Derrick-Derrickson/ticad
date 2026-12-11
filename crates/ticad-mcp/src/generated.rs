@@ -140,10 +140,14 @@ pub fn to_params(spec: &CommandSpec, args: Option<&JsonObject>) -> Result<Params
 
 /// Whether the command can be answered from a snapshot: it is declared read-only and uses no
 /// state of the live engine beyond the board. `view.render` draws with the engine's GPU, scene and
-/// active route, and `plugin.reload` replaces the engine's registry, so both stay on the commit
-/// thread.
+/// active route, `plugin.reload` replaces the engine's registry, and `netlist.plan` stores the
+/// planned ECO on the live engine for `netlist.apply`, so those stay on the commit thread.
 fn answers_from_snapshot(spec: &CommandSpec) -> bool {
-    spec.read_only && !matches!(spec.id.as_str(), "view.render" | "plugin.reload")
+    spec.read_only
+        && !matches!(
+            spec.id.as_str(),
+            "view.render" | "plugin.reload" | "netlist.plan"
+        )
 }
 
 /// Run the command behind tool `name` on `handle`, and wait for its reply (read-only commands are answered from the newest snapshot, the rest on the commit thread);

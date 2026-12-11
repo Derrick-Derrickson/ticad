@@ -3654,9 +3654,11 @@ dependencies = [
 name = "ticad"
 version = "0.3.0"
 dependencies = [
+ "egui",
  "rayon",
  "serde_json",
  "ticad-agent",
+ "ticad-core",
  "ticad-drc",
  "ticad-dsl",
  "ticad-edit",
@@ -3666,6 +3668,7 @@ dependencies = [
  "ticad-platform",
  "ticad-project",
  "ticad-render",
+ "ticad-sexpr",
  "ticad-testkit",
  "ticad-ui",
  "tokio",

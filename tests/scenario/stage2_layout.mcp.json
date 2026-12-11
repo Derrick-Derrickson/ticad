@@ -1,0 +1,709 @@
+[
+  {
+    "tool": "board_new",
+    "arguments": {
+      "layers": "2",
+      "outline": "",
+      "path": "board.kicad_pcb",
+      "planes": "",
+      "rules": "",
+      "template": ""
+    }
+  },
+  {
+    "tool": "draw_rect",
+    "arguments": {
+      "end": "80,60",
+      "layer": "Edge.Cuts",
+      "start": "0,0"
+    }
+  },
+  {
+    "tool": "board_setup",
+    "arguments": {}
+  },
+  {
+    "tool": "stack_set_layer_type",
+    "arguments": {
+      "kind": "mixed",
+      "layer": "B.Cu"
+    }
+  },
+  {
+    "tool": "netlist_plan",
+    "arguments": {
+      "apply_design_blocks": "false",
+      "libs": "lib",
+      "match_by_reference": "true",
+      "override_locks": "false",
+      "path": "board.net",
+      "remove_extra": "false",
+      "remove_extra_fields": "false",
+      "replace_footprints": "false",
+      "transfer_groups": "false",
+      "update_fields": "true"
+    }
+  },
+  {
+    "tool": "netlist_apply",
+    "arguments": {}
+  },
+  {
+    "tool": "edit_move",
+    "arguments": {
+      "items": "74696361-6473-3239-0000-000000000003",
+      "mode": "free",
+      "relative": "true",
+      "target": "-82.000000mm,-19.000000mm",
+      "tracks": "leave"
+    }
+  },
+  {
+    "tool": "edit_move",
+    "arguments": {
+      "items": "74696361-6473-3239-0000-000000000004",
+      "mode": "free",
+      "relative": "true",
+      "target": "-21.000000mm,-19.000000mm",
+      "tracks": "leave"
+    }
+  },
+  {
+    "tool": "edit_move",
+    "arguments": {
+      "items": "74696361-6473-3239-0000-000000000005",
+      "mode": "free",
+      "relative": "true",
+      "target": "-28.000000mm,29.000000mm",
+      "tracks": "leave"
+    }
+  },
+  {
+    "tool": "edit_move",
+    "arguments": {
+      "items": "74696361-6473-3239-0000-00000000000f",
+      "mode": "free",
+      "relative": "true",
+      "target": "-104.000000mm,29.000000mm",
+      "tracks": "leave"
+    }
+  },
+  {
+    "tool": "edit_move",
+    "arguments": {
+      "items": "74696361-6473-3239-0000-00000000000d",
+      "mode": "free",
+      "relative": "true",
+      "target": "-56.000000mm,19.000000mm",
+      "tracks": "leave"
+    }
+  },
+  {
+    "tool": "edit_move",
+    "arguments": {
+      "items": "74696361-6473-3239-0000-000000000001",
+      "mode": "free",
+      "relative": "true",
+      "target": "-126.000000mm,9.000000mm",
+      "tracks": "leave"
+    }
+  },
+  {
+    "tool": "edit_rotate",
+    "arguments": {
+      "about": "origin",
+      "direction": "ccw",
+      "items": "74696361-6473-3239-0000-000000000001"
+    }
+  },
+  {
+    "tool": "edit_move",
+    "arguments": {
+      "items": "74696361-6473-3239-0000-000000000002",
+      "mode": "free",
+      "relative": "true",
+      "target": "-87.000000mm,20.000000mm",
+      "tracks": "leave"
+    }
+  },
+  {
+    "tool": "edit_rotate",
+    "arguments": {
+      "about": "origin",
+      "direction": "ccw",
+      "items": "74696361-6473-3239-0000-000000000002"
+    }
+  },
+  {
+    "tool": "edit_move",
+    "arguments": {
+      "items": "74696361-6473-3239-0000-000000000006",
+      "mode": "free",
+      "relative": "true",
+      "target": "-101.000000mm,2.000000mm",
+      "tracks": "leave"
+    }
+  },
+  {
+    "tool": "edit_rotate",
+    "arguments": {
+      "about": "origin",
+      "direction": "cw",
+      "items": "74696361-6473-3239-0000-000000000006"
+    }
+  },
+  {
+    "tool": "edit_move",
+    "arguments": {
+      "items": "74696361-6473-3239-0000-000000000007",
+      "mode": "free",
+      "relative": "true",
+      "target": "-86.000000mm,-12.000000mm",
+      "tracks": "leave"
+    }
+  },
+  {
+    "tool": "edit_rotate",
+    "arguments": {
+      "about": "origin",
+      "direction": "ccw",
+      "items": "74696361-6473-3239-0000-000000000007"
+    }
+  },
+  {
+    "tool": "edit_rotate",
+    "arguments": {
+      "about": "origin",
+      "direction": "ccw",
+      "items": "74696361-6473-3239-0000-000000000007"
+    }
+  },
+  {
+    "tool": "edit_move",
+    "arguments": {
+      "items": "74696361-6473-3239-0000-00000000000c",
+      "mode": "free",
+      "relative": "true",
+      "target": "-124.000000mm,20.000000mm",
+      "tracks": "leave"
+    }
+  },
+  {
+    "tool": "edit_rotate",
+    "arguments": {
+      "about": "origin",
+      "direction": "ccw",
+      "items": "74696361-6473-3239-0000-00000000000c"
+    }
+  },
+  {
+    "tool": "edit_rotate",
+    "arguments": {
+      "about": "origin",
+      "direction": "ccw",
+      "items": "74696361-6473-3239-0000-00000000000c"
+    }
+  },
+  {
+    "tool": "edit_move",
+    "arguments": {
+      "items": "74696361-6473-3239-0000-000000000008",
+      "mode": "free",
+      "relative": "true",
+      "target": "-97.000000mm,10.000000mm",
+      "tracks": "leave"
+    }
+  },
+  {
+    "tool": "edit_rotate",
+    "arguments": {
+      "about": "origin",
+      "direction": "cw",
+      "items": "74696361-6473-3239-0000-000000000008"
+    }
+  },
+  {
+    "tool": "edit_move",
+    "arguments": {
+      "items": "74696361-6473-3239-0000-00000000000e",
+      "mode": "free",
+      "relative": "true",
+      "target": "-42.000000mm,18.000000mm",
+      "tracks": "leave"
+    }
+  },
+  {
+    "tool": "edit_rotate",
+    "arguments": {
+      "about": "origin",
+      "direction": "ccw",
+      "items": "74696361-6473-3239-0000-00000000000e"
+    }
+  },
+  {
+    "tool": "edit_move",
+    "arguments": {
+      "items": "74696361-6473-3239-0000-000000000009",
+      "mode": "free",
+      "relative": "true",
+      "target": "-110.000000mm,26.000000mm",
+      "tracks": "leave"
+    }
+  },
+  {
+    "tool": "edit_rotate",
+    "arguments": {
+      "about": "origin",
+      "direction": "cw",
+      "items": "74696361-6473-3239-0000-000000000009"
+    }
+  },
+  {
+    "tool": "edit_move",
+    "arguments": {
+      "items": "74696361-6473-3239-0000-00000000000a",
+      "mode": "free",
+      "relative": "true",
+      "target": "-121.000000mm,10.000000mm",
+      "tracks": "leave"
+    }
+  },
+  {
+    "tool": "edit_rotate",
+    "arguments": {
+      "about": "origin",
+      "direction": "cw",
+      "items": "74696361-6473-3239-0000-00000000000a"
+    }
+  },
+  {
+    "tool": "edit_move",
+    "arguments": {
+      "items": "74696361-6473-3239-0000-00000000000b",
+      "mode": "free",
+      "relative": "true",
+      "target": "-105.000000mm,44.000000mm",
+      "tracks": "leave"
+    }
+  },
+  {
+    "tool": "zone_add",
+    "arguments": {
+      "layers": "B.Cu",
+      "net": "GND",
+      "rect": "1,1,79,59",
+      "settings": ""
+    }
+  },
+  {
+    "tool": "route_layer_pair",
+    "arguments": {
+      "a": "F.Cu",
+      "b": "B.Cu",
+      "name": "sig"
+    }
+  },
+  {
+    "tool": "route_use_pair",
+    "arguments": {
+      "name": "sig"
+    }
+  },
+  {
+    "tool": "route_mode",
+    "arguments": {
+      "mode": "walkaround"
+    }
+  },
+  {
+    "tool": "route_begin",
+    "arguments": {
+      "from": "P3.1"
+    }
+  },
+  {
+    "tool": "route_to",
+    "arguments": {
+      "x": "18",
+      "y": "14"
+    }
+  },
+  {
+    "tool": "route_to",
+    "arguments": {
+      "x": "30.275",
+      "y": "14.225"
+    }
+  },
+  {
+    "tool": "route_commit",
+    "arguments": {}
+  },
+  {
+    "tool": "route_begin",
+    "arguments": {
+      "from": "C1.1"
+    }
+  },
+  {
+    "tool": "route_to",
+    "arguments": {
+      "x": "36.5",
+      "y": "20"
+    }
+  },
+  {
+    "tool": "route_to",
+    "arguments": {
+      "x": "36.215",
+      "y": "24.815"
+    }
+  },
+  {
+    "tool": "route_commit",
+    "arguments": {}
+  },
+  {
+    "tool": "route_begin",
+    "arguments": {
+      "from": "P2.1"
+    }
+  },
+  {
+    "tool": "route_to",
+    "arguments": {
+      "x": "16",
+      "y": "32"
+    }
+  },
+  {
+    "tool": "route_to",
+    "arguments": {
+      "x": "16",
+      "y": "44"
+    }
+  },
+  {
+    "tool": "route_to",
+    "arguments": {
+      "x": "20.415",
+      "y": "43.725"
+    }
+  },
+  {
+    "tool": "route_commit",
+    "arguments": {}
+  },
+  {
+    "tool": "route_begin",
+    "arguments": {
+      "from": "R3.1"
+    }
+  },
+  {
+    "tool": "route_to",
+    "arguments": {
+      "x": "27.725",
+      "y": "43.725"
+    }
+  },
+  {
+    "tool": "route_commit",
+    "arguments": {}
+  },
+  {
+    "tool": "route_begin",
+    "arguments": {
+      "from": "C2.2"
+    }
+  },
+  {
+    "tool": "route_to",
+    "arguments": {
+      "x": "28",
+      "y": "34"
+    }
+  },
+  {
+    "tool": "route_to",
+    "arguments": {
+      "x": "21.875",
+      "y": "33.345"
+    }
+  },
+  {
+    "tool": "route_commit",
+    "arguments": {}
+  },
+  {
+    "tool": "route_begin",
+    "arguments": {
+      "from": "R1.2"
+    }
+  },
+  {
+    "tool": "route_to",
+    "arguments": {
+      "x": "28",
+      "y": "31.8"
+    }
+  },
+  {
+    "tool": "route_to",
+    "arguments": {
+      "x": "34.065",
+      "y": "31.355"
+    }
+  },
+  {
+    "tool": "route_commit",
+    "arguments": {}
+  },
+  {
+    "tool": "route_begin",
+    "arguments": {
+      "from": "U1.2"
+    }
+  },
+  {
+    "tool": "route_to",
+    "arguments": {
+      "x": "52",
+      "y": "34"
+    }
+  },
+  {
+    "tool": "route_via",
+    "arguments": {}
+  },
+  {
+    "tool": "route_to",
+    "arguments": {
+      "x": "58.185",
+      "y": "33.725"
+    }
+  },
+  {
+    "tool": "route_commit",
+    "arguments": {}
+  },
+  {
+    "tool": "route_begin",
+    "arguments": {
+      "from": "R4.1"
+    }
+  },
+  {
+    "tool": "route_to",
+    "arguments": {
+      "x": "63",
+      "y": "34"
+    }
+  },
+  {
+    "tool": "route_to",
+    "arguments": {
+      "x": "63",
+      "y": "19"
+    }
+  },
+  {
+    "tool": "route_to",
+    "arguments": {
+      "x": "68.075",
+      "y": "19.225"
+    }
+  },
+  {
+    "tool": "route_commit",
+    "arguments": {}
+  },
+  {
+    "tool": "route_next_mode",
+    "arguments": {}
+  },
+  {
+    "tool": "route_begin",
+    "arguments": {
+      "from": "P4.1"
+    }
+  },
+  {
+    "tool": "route_to",
+    "arguments": {
+      "x": "36.5",
+      "y": "42"
+    }
+  },
+  {
+    "tool": "route_to",
+    "arguments": {
+      "x": "36.215",
+      "y": "34.325"
+    }
+  },
+  {
+    "tool": "route_commit",
+    "arguments": {}
+  },
+  {
+    "tool": "route_begin",
+    "arguments": {
+      "from": "P4.2"
+    }
+  },
+  {
+    "tool": "route_to",
+    "arguments": {
+      "x": "50",
+      "y": "45"
+    }
+  },
+  {
+    "tool": "route_via",
+    "arguments": {}
+  },
+  {
+    "tool": "route_to",
+    "arguments": {
+      "x": "50",
+      "y": "25"
+    }
+  },
+  {
+    "tool": "route_to",
+    "arguments": {
+      "x": "43.125",
+      "y": "24.815"
+    }
+  },
+  {
+    "tool": "route_commit",
+    "arguments": {}
+  },
+  {
+    "tool": "route_begin",
+    "arguments": {
+      "from": "U1.4"
+    }
+  },
+  {
+    "tool": "route_to",
+    "arguments": {
+      "x": "39.675",
+      "y": "23.675"
+    }
+  },
+  {
+    "tool": "route_commit",
+    "arguments": {}
+  },
+  {
+    "tool": "route_begin",
+    "arguments": {
+      "from": "R1.1"
+    }
+  },
+  {
+    "tool": "route_to",
+    "arguments": {
+      "x": "28",
+      "y": "28"
+    }
+  },
+  {
+    "tool": "route_to",
+    "arguments": {
+      "x": "34.065",
+      "y": "27.745"
+    }
+  },
+  {
+    "tool": "route_commit",
+    "arguments": {}
+  },
+  {
+    "tool": "route_begin",
+    "arguments": {
+      "from": "U1.7"
+    }
+  },
+  {
+    "tool": "route_to",
+    "arguments": {
+      "x": "38",
+      "y": "28"
+    }
+  },
+  {
+    "tool": "route_via",
+    "arguments": {}
+  },
+  {
+    "tool": "route_to",
+    "arguments": {
+      "x": "41",
+      "y": "34.8"
+    }
+  },
+  {
+    "tool": "route_to",
+    "arguments": {
+      "x": "43.125",
+      "y": "34.325"
+    }
+  },
+  {
+    "tool": "route_commit",
+    "arguments": {}
+  },
+  {
+    "tool": "route_begin",
+    "arguments": {
+      "from": "R2.1"
+    }
+  },
+  {
+    "tool": "route_to",
+    "arguments": {
+      "x": "45.6",
+      "y": "20"
+    }
+  },
+  {
+    "tool": "route_to",
+    "arguments": {
+      "x": "45.275",
+      "y": "27.745"
+    }
+  },
+  {
+    "tool": "route_commit",
+    "arguments": {}
+  },
+  {
+    "tool": "zones_fill",
+    "arguments": {}
+  },
+  {
+    "tool": "drc",
+    "arguments": {
+      "limit": "30",
+      "refill": "false",
+      "report": "all"
+    }
+  },
+  {
+    "tool": "fab_export",
+    "arguments": {
+      "path": "fab",
+      "refill": "true"
+    }
+  },
+  {
+    "tool": "board_save",
+    "arguments": {
+      "path": "board.kicad_pcb"
+    }
+  }
+]
