@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use ticad_model::LayerId;
 
 /// Object classes that can be shown/hidden, dimmed, or switched between filled and outline modes.
@@ -68,6 +69,21 @@ pub enum EmphasisMode {
     Normal,
     Dim,
     Hide,
+}
+
+/// Display mode for objects that do not match an active filter or query (REQ_UI_130).
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum FilterDisplayMode {
+    /// Non-matching objects are masked (dimmed and not pickable/editable).
+    Mask,
+    /// Non-matching objects are dimmed (still pickable/editable).
+    #[default]
+    Dim,
+    /// Matching objects are highlighted; non-matching objects remain normal and pickable.
+    Highlight,
 }
 
 /// Zone fill display mode.
@@ -202,6 +218,10 @@ fn default_emphasis_dim_factor() -> f32 {
     0.25
 }
 
+fn default_filter_display_intensity() -> f32 {
+    0.75
+}
+
 fn default_theme_name() -> String {
     "standard-dark".to_owned()
 }
@@ -243,6 +263,12 @@ pub struct Appearance {
     net_colors: BTreeMap<String, Color>,
     #[serde(default)]
     net_class_colors: BTreeMap<String, Color>,
+    #[serde(default)]
+    filter_display_mode: FilterDisplayMode,
+    #[serde(default = "default_filter_display_intensity")]
+    filter_display_intensity: f32,
+    #[serde(skip)]
+    filter_matched_uuids: Option<Arc<BTreeSet<String>>>,
 }
 
 impl Default for Appearance {
@@ -264,6 +290,9 @@ impl Default for Appearance {
             layer_colors: BTreeMap::new(),
             net_colors: BTreeMap::new(),
             net_class_colors: BTreeMap::new(),
+            filter_display_mode: FilterDisplayMode::Dim,
+            filter_display_intensity: default_filter_display_intensity(),
+            filter_matched_uuids: None,
         }
     }
 }
@@ -438,6 +467,100 @@ impl Appearance {
             self.emphasis_dim_factor = clamped;
         }
         self.bump_if(changed)
+    }
+
+    /// Filter result display mode (`mask`, `dim`, or `highlight`).
+    pub fn filter_display_mode(&self) -> FilterDisplayMode {
+        self.filter_display_mode
+    }
+
+    /// Set filter result display mode. Returns `true` if changed.
+    pub fn set_filter_display_mode(&mut self, mode: FilterDisplayMode) -> bool {
+        let changed = self.filter_display_mode != mode;
+        if changed {
+            self.filter_display_mode = mode;
+        }
+        self.bump_if(changed)
+    }
+
+    /// Intensity of the mask or dim applied to non-matching objects (`0.0..=1.0`).
+    pub fn filter_display_intensity(&self) -> f32 {
+        self.filter_display_intensity
+    }
+
+    /// Set filter display intensity (clamped to `0.0..=1.0`; `NaN` is ignored). Returns `true` if changed.
+    pub fn set_filter_display_intensity(&mut self, intensity: f32) -> bool {
+        if intensity.is_nan() {
+            return false;
+        }
+        let clamped = intensity.clamp(0.0, 1.0);
+        let changed = self.filter_display_intensity.to_bits() != clamped.to_bits();
+        if changed {
+            self.filter_display_intensity = clamped;
+        }
+        self.bump_if(changed)
+    }
+
+    /// Set or clear the active filter's matched item UUIDs. Returns `true` if changed.
+    pub fn set_filter_matched_uuids(&mut self, uuids: Option<BTreeSet<String>>) -> bool {
+        let next = uuids.map(Arc::new);
+        let changed = self.filter_matched_uuids != next;
+        if changed {
+            self.filter_matched_uuids = next;
+        }
+        self.bump_if(changed)
+    }
+
+    /// Clear any active filter display (`filter.clear`). Returns `true` if an active filter was present.
+    pub fn clear_filter_display(&mut self) -> bool {
+        self.set_filter_matched_uuids(None)
+    }
+
+    /// Whether a filter result is currently active.
+    pub fn has_active_filter(&self) -> bool {
+        self.filter_matched_uuids.is_some()
+    }
+
+    /// Whether `uuid` is masked (non-matching under [`FilterDisplayMode::Mask`]) and therefore not pickable.
+    pub fn is_item_masked(&self, uuid: &str) -> bool {
+        self.filter_display_mode == FilterDisplayMode::Mask
+            && self
+                .filter_matched_uuids
+                .as_ref()
+                .is_some_and(|set| !set.contains(uuid))
+    }
+
+    /// Whether `uuid` is dimmed (non-matching under [`FilterDisplayMode::Dim`] or [`FilterDisplayMode::Mask`]).
+    pub fn is_item_dimmed(&self, uuid: &str) -> bool {
+        matches!(
+            self.filter_display_mode,
+            FilterDisplayMode::Dim | FilterDisplayMode::Mask
+        ) && self
+            .filter_matched_uuids
+            .as_ref()
+            .is_some_and(|set| !set.contains(uuid))
+    }
+
+    /// Whether `uuid` is highlighted (matching under [`FilterDisplayMode::Highlight`]).
+    pub fn is_item_highlighted(&self, uuid: &str) -> bool {
+        self.filter_display_mode == FilterDisplayMode::Highlight
+            && self
+                .filter_matched_uuids
+                .as_ref()
+                .is_some_and(|set| set.contains(uuid))
+    }
+
+    /// Opacity multiplier (`0.0..=1.0`) for objects that do not match the active filter.
+    pub fn filter_non_matching_opacity_factor(&self) -> f32 {
+        if self.filter_matched_uuids.is_none() {
+            return 1.0;
+        }
+        match self.filter_display_mode {
+            FilterDisplayMode::Mask | FilterDisplayMode::Dim => {
+                (1.0 - self.filter_display_intensity).clamp(0.0, 1.0)
+            }
+            FilterDisplayMode::Highlight => 1.0,
+        }
     }
 
     /// Zone display mode.
@@ -718,6 +841,39 @@ impl AppearanceHandle {
     /// Set zone outline hatch style; returns `true` if changed.
     pub fn set_zone_hatch(&self, hatch: ZoneHatchStyle) -> bool {
         self.0.lock().unwrap().set_zone_hatch(hatch)
+    }
+
+    /// Filter result display mode.
+    pub fn filter_display_mode(&self) -> FilterDisplayMode {
+        self.0.lock().unwrap().filter_display_mode()
+    }
+
+    /// Set filter result display mode; returns `true` if changed.
+    pub fn set_filter_display_mode(&self, mode: FilterDisplayMode) -> bool {
+        self.0.lock().unwrap().set_filter_display_mode(mode)
+    }
+
+    /// Intensity of the mask or dim applied to non-matching objects (`0.0..=1.0`).
+    pub fn filter_display_intensity(&self) -> f32 {
+        self.0.lock().unwrap().filter_display_intensity()
+    }
+
+    /// Set filter display intensity; returns `true` if changed.
+    pub fn set_filter_display_intensity(&self, intensity: f32) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .set_filter_display_intensity(intensity)
+    }
+
+    /// Set or clear the active filter's matched item UUIDs; returns `true` if changed.
+    pub fn set_filter_matched_uuids(&self, uuids: Option<BTreeSet<String>>) -> bool {
+        self.0.lock().unwrap().set_filter_matched_uuids(uuids)
+    }
+
+    /// Clear any active filter display; returns `true` if an active filter was present.
+    pub fn clear_filter_display(&self) -> bool {
+        self.0.lock().unwrap().clear_filter_display()
     }
 }
 

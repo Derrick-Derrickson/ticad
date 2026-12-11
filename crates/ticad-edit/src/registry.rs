@@ -174,13 +174,15 @@ impl Default for Registry {
     fn default() -> Self {
         let prefs = PrefsHandle::default();
         let select_filter = SelectFilterHandle::with_prefs(prefs.clone());
+        let appearance = AppearanceHandle::default();
+        let query_filter = QueryFilterHandle::with_appearance(appearance.clone());
         Self {
             entries: BTreeMap::new(),
             aliases: BTreeMap::new(),
             catalog: CommandCatalogHandle::default(),
             units: UnitsHandle::default(),
             repeat: crate::repeat::RepeatState::default(),
-            appearance: AppearanceHandle::default(),
+            appearance,
             theme_store: ThemeStoreHandle::default(),
             keymap: KeymapHandle::default(),
             keymap_presets: KeymapPresetStoreHandle::default(),
@@ -197,7 +199,7 @@ impl Default for Registry {
             select_connected: SelectConnectedHandle::default(),
             select_filter,
             select_slots: SelectionSlotsHandle::default(),
-            query_filter: QueryFilterHandle::default(),
+            query_filter,
             query_store: QueryStoreHandle::default(),
             online_drc: OnlineDrcHandle::default(),
             tool_back: ToolBackHandle::default(),
