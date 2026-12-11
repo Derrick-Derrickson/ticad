@@ -418,3 +418,52 @@ fn net_report_after_hiding_panel_and_opening_other_board_uses_new_board() {
         "net.report must not export stale nets from the previous board, got:\n{csv}"
     );
 }
+
+#[test]
+fn net_report_while_panel_visible_across_board_switch_before_worker_finishes() {
+    let dir = TempDir::new("visible_switch_board");
+    let small_board = dir.0.join("small_board.kicad_pcb");
+    std::fs::write(
+        &small_board,
+        "(kicad_pcb (version 20240108) (generator \"ticad-test\")\n\
+         (general (thickness 1.6))\n\
+         (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal))\n\
+         (net 0 \"\")\n\
+         (net 1 \"SMALL_BOARD_ONLY_NET\")\n\
+         )\n",
+    )
+    .unwrap();
+
+    let mut kit = common::start_shell([1400, 900]);
+    run_command(
+        &mut kit,
+        &format!("board.open \"{}\"", small_board.display()),
+    );
+    open_nets_panel(&mut kit);
+    let _ = wait_for_node(&mut kit, "SMALL_BOARD_ONLY_NET");
+
+    // Copy a larger corpus board so switching to it keeps the Nets panel worker pending
+    // across the first frame after `board.open`.
+    let ecc83_copy = dir.0.join("ecc83-pp.kicad_pcb");
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/boards/ecc83/ecc83-pp.kicad_pcb");
+    std::fs::copy(&src, &ecc83_copy).unwrap();
+
+    run_command(&mut kit, &format!("board.open \"{}\"", ecc83_copy.display()));
+    // Step a single frame with the Nets panel still visible: `NetsPanel::ui` submits
+    // the new worker job while `self.computed` still holds `SMALL_BOARD_ONLY_NET`.
+    kit.step_frame();
+
+    let out_csv = dir.0.join("visible_switch.csv");
+    run_command(&mut kit, &format!("net.report \"{}\"", out_csv.display()));
+
+    let csv = std::fs::read_to_string(&out_csv).unwrap();
+    assert!(
+        csv.contains("GND"),
+        "net.report across visible board switch must export the new board's nets, got:\n{csv}"
+    );
+    assert!(
+        !csv.contains("SMALL_BOARD_ONLY_NET"),
+        "net.report must not publish stale nets from the previous board while worker is pending, got:\n{csv}"
+    );
+}

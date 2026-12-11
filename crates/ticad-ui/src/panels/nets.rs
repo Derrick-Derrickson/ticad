@@ -892,13 +892,22 @@ impl Panel for NetsPanel {
             &mut self.table_state,
             &self.table_selection,
         );
-        crate::panels::nets_actions::sync_net_report_bridge(
-            state,
-            &model,
-            &self.table_state,
-            &snapshot,
-            &mut self.report_cache_key,
-        );
+        if self.pending_gen.is_some() {
+            // Do not publish a stale model tagged with the new snapshot while the worker
+            // is still computing the updated table.
+            if let Some(h) = &state.net_report_handle {
+                h.clear();
+            }
+            self.report_cache_key = None;
+        } else {
+            crate::panels::nets_actions::sync_net_report_bridge(
+                state,
+                &model,
+                &self.table_state,
+                &snapshot,
+                &mut self.report_cache_key,
+            );
+        }
         if let Some(next_sel) = out.selection_change {
             self.table_sync.apply_to_shell(
                 state,
