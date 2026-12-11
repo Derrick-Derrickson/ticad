@@ -542,6 +542,56 @@ fn map_button(b: egui::PointerButton) -> Option<MouseButton> {
     }
 }
 
+fn map_raw_button(b: egui::PointerButton) -> Option<MouseButton> {
+    match b {
+        egui::PointerButton::Primary => Some(MouseButton::Left),
+        egui::PointerButton::Secondary => Some(MouseButton::Right),
+        egui::PointerButton::Middle => Some(MouseButton::Middle),
+        _ => None,
+    }
+}
+
+fn finish_gesture_and_dispatch(state: &mut ShellState) {
+    let Some(km_handle) = state.keymap_handle.clone() else {
+        state.gesture_recorder.cancel();
+        return;
+    };
+    let outcome = {
+        let km = km_handle.lock();
+        ticad_edit::gesture::finish_and_resolve(&mut state.gesture_recorder, &km, Context::Canvas)
+    };
+    match outcome {
+        ticad_edit::gesture::GestureOutcome::Matched { pattern, command } => {
+            let cmd_name = state
+                .handle
+                .dispatcher()
+                .and_then(|d| {
+                    d.as_any()
+                        .downcast_ref::<Registry>()
+                        .and_then(|r| r.get(&command).map(|s| s.title.clone()))
+                })
+                .unwrap_or_else(|| command.clone());
+            let pat_str = pattern.to_string();
+            state.status.set_transient(crate::tr!(
+                "gesture-matched",
+                context: "Status bar message when a mouse stroke gesture matches a command",
+                pattern = pat_str.as_str(),
+                command = cmd_name.as_str()
+            ));
+            invoke_bound_command(state, &command);
+        }
+        ticad_edit::gesture::GestureOutcome::Unknown { pattern } => {
+            let pat_str = pattern.to_string();
+            state.status.set_transient(crate::tr!(
+                "gesture-unknown",
+                context: "Status bar message when a mouse stroke gesture has no bound command",
+                pattern = pat_str.as_str()
+            ));
+        }
+        ticad_edit::gesture::GestureOutcome::TooShort => {}
+    }
+}
+
 /// Dispatch pointer and wheel events over the canvas, using press-time stamped state
 /// (`InputRouter`) when available or stamping current frame events (UIG-140).
 #[allow(clippy::too_many_arguments)]
@@ -634,6 +684,7 @@ pub fn dispatch_canvas_pointer_and_wheel(
     }
 
     let touchpad_settings = crate::touchpad::touchpad_settings(state);
+    let gesture_settings = state.gesture_settings();
     let mut zoom_scroll_y = 0.0f32;
     let mut zoom_anchor: Option<(egui::Pos2, egui::Rect)> = None;
     let mut pan_wheel_events: Vec<(f64, ToolModifiers)> = Vec::new();
@@ -759,6 +810,11 @@ pub fn dispatch_canvas_pointer_and_wheel(
                     };
                     crate::status_fields::sync_cursor_fields(state, snapped_point);
                 }
+                if state.gesture_recorder.is_active() {
+                    state
+                        .gesture_recorder
+                        .push(to_screen_point(*pos, target_rect));
+                }
                 if !pan_drag_active && (on_target || response.dragged()) {
                     let point = aimed
                         .view
@@ -798,6 +854,24 @@ pub fn dispatch_canvas_pointer_and_wheel(
                         response.request_focus();
                     }
                     let mods = map_tool_modifiers(*ev_mods);
+                    if let Some(raw_mb) = map_raw_button(*button)
+                        && gesture_settings.enabled
+                        && gesture_settings.button.matches(raw_mb)
+                        && !pan_map.is_pan_drag_button(raw_mb)
+                    {
+                        if *pressed {
+                            state
+                                .gesture_recorder
+                                .begin(raw_mb, to_screen_point(*pos, target_rect));
+                        } else if state.gesture_recorder.is_active()
+                            && state.gesture_recorder.button() == Some(raw_mb)
+                        {
+                            state
+                                .gesture_recorder
+                                .push(to_screen_point(*pos, target_rect));
+                            finish_gesture_and_dispatch(state);
+                        }
+                    }
                     if let Some(mb) = map_button(*button)
                         && !pan_map.is_pan_drag_button(mb)
                     {

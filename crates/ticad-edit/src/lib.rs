@@ -12,6 +12,7 @@ pub mod context;
 pub mod coord;
 pub mod documents;
 pub mod emphasis;
+pub mod gesture;
 pub mod grid;
 pub mod grid_polar;
 pub mod grid_region;

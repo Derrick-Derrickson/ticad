@@ -967,3 +967,7 @@ toolbars-command-entry = { $title } ({ $id })
 cmdline-prompt = >
 cmdline-hint = Type a tl command or coordinate (X,Y, +dx,+dy, len<angle)…
 cmdline-no-board = Open a board before entering coordinates.
+
+## Mouse stroke gestures
+gesture-matched = Gesture { $pattern }: { $command }
+gesture-unknown = Unknown gesture: { $pattern }

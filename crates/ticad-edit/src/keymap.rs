@@ -3,6 +3,7 @@
 //! sequences of up to four presses, detects prefix/duplicate conflicts, and loads/saves
 //! a named preset plus user overrides.
 
+use crate::gesture::StrokePattern;
 use crate::params::{ParamSpec, ParamType};
 use crate::registry::{CommandSpec, Registry};
 use std::collections::{BTreeMap, BTreeSet};
@@ -526,6 +527,10 @@ pub struct Keymap {
     overrides_bind: BTreeMap<(Context, KeySequence), String>,
     overrides_unbind: BTreeSet<(Context, KeySequence)>,
     effective: BTreeMap<(Context, KeySequence), String>,
+    preset_gestures: BTreeMap<(Context, StrokePattern), String>,
+    overrides_gesture_bind: BTreeMap<(Context, StrokePattern), String>,
+    overrides_gesture_unbind: BTreeSet<(Context, StrokePattern)>,
+    effective_gestures: BTreeMap<(Context, StrokePattern), String>,
     pending: KeySequence,
     pending_context: Option<Context>,
     last_press: Option<Instant>,
@@ -567,6 +572,10 @@ impl Keymap {
             overrides_bind: BTreeMap::new(),
             overrides_unbind: BTreeSet::new(),
             effective,
+            preset_gestures: BTreeMap::new(),
+            overrides_gesture_bind: BTreeMap::new(),
+            overrides_gesture_unbind: BTreeSet::new(),
+            effective_gestures: BTreeMap::new(),
             pending: KeySequence::empty(),
             pending_context: None,
             last_press: None,
@@ -774,15 +783,101 @@ impl Keymap {
     ///
     /// Returns the number of user overrides cleared.
     pub fn reset_all(&mut self) -> usize {
-        let cleared = self.overrides_bind.len() + self.overrides_unbind.len();
+        let cleared = self.overrides_bind.len()
+            + self.overrides_unbind.len()
+            + self.overrides_gesture_bind.len()
+            + self.overrides_gesture_unbind.len();
         if cleared == 0 {
             return 0;
         }
         self.overrides_bind.clear();
         self.overrides_unbind.clear();
         self.effective = self.preset_bindings.clone();
+        self.overrides_gesture_bind.clear();
+        self.overrides_gesture_unbind.clear();
+        self.effective_gestures = self.preset_gestures.clone();
         self.generation = next_keymap_gen();
         cleared
+    }
+
+    /// Bind `(ctx, pattern)` to `cmd` as a preset/base default gesture (not a user override).
+    pub fn bind_gesture_default(
+        &mut self,
+        ctx: Context,
+        pattern: StrokePattern,
+        cmd: impl Into<String>,
+    ) {
+        let cmd = cmd.into();
+        if cmd.trim().is_empty() || self.effective_gestures.contains_key(&(ctx, pattern.clone())) {
+            return;
+        }
+        self.preset_gestures.insert((ctx, pattern.clone()), cmd.clone());
+        if !self.overrides_gesture_unbind.contains(&(ctx, pattern.clone()))
+            && !self.overrides_gesture_bind.contains_key(&(ctx, pattern.clone()))
+        {
+            self.effective_gestures.insert((ctx, pattern), cmd);
+            self.generation = next_keymap_gen();
+        }
+    }
+
+    /// Bind `(ctx, pattern)` to `cmd` as a user override.
+    #[allow(clippy::result_large_err)]
+    pub fn bind_gesture(
+        &mut self,
+        ctx: Context,
+        pattern: StrokePattern,
+        cmd: impl Into<String>,
+    ) -> Result<(), BindError> {
+        let cmd = cmd.into();
+        if cmd.trim().is_empty() {
+            return Err(BindError::InvalidCommand("command ID cannot be empty".into()));
+        }
+        self.overrides_gesture_unbind.remove(&(ctx, pattern.clone()));
+        if self.preset_gestures.get(&(ctx, pattern.clone())) == Some(&cmd) {
+            self.overrides_gesture_bind.remove(&(ctx, pattern.clone()));
+        } else {
+            self.overrides_gesture_bind.insert((ctx, pattern.clone()), cmd.clone());
+        }
+        self.effective_gestures.insert((ctx, pattern), cmd);
+        self.generation = next_keymap_gen();
+        Ok(())
+    }
+
+    /// Remove any gesture binding for `(ctx, pattern)`. Returns `true` if a binding existed.
+    pub fn unbind_gesture(&mut self, ctx: Context, pattern: StrokePattern) -> bool {
+        let key = (ctx, pattern);
+        let existed = self.effective_gestures.remove(&key).is_some();
+        self.overrides_gesture_bind.remove(&key);
+        if self.preset_gestures.contains_key(&key) {
+            self.overrides_gesture_unbind.insert(key);
+        }
+        if existed {
+            self.generation = next_keymap_gen();
+        }
+        existed
+    }
+
+    /// Resolve a recognised mouse stroke `pattern` in `context` to a bound command ID.
+    pub fn resolve_gesture(&self, pattern: &StrokePattern, context: Context) -> Option<&str> {
+        self.effective_gestures
+            .get(&(context, pattern.clone()))
+            .map(String::as_str)
+    }
+
+    /// All gesture patterns bound to `cmd` in `ctx`.
+    pub fn gesture_bindings_for(&self, ctx: Context, cmd: &str) -> Vec<StrokePattern> {
+        self.effective_gestures
+            .iter()
+            .filter(|((c, _), v)| *c == ctx && v.as_str() == cmd)
+            .map(|((_, pat), _)| pat.clone())
+            .collect()
+    }
+
+    /// Iterate over all effective gesture bindings `(context, pattern, command_id)`.
+    pub fn effective_gesture_bindings(&self) -> impl Iterator<Item = (Context, &StrokePattern, &str)> {
+        self.effective_gestures
+            .iter()
+            .map(|((ctx, pat), cmd)| (*ctx, pat, cmd.as_str()))
     }
 
     /// All sequences bound to `cmd` in `ctx`.
@@ -912,6 +1007,21 @@ impl Keymap {
         for ((ctx, seq), cmd) in &self.overrides_bind {
             out.push_str(&format!("bind {} \"{}\" {}\n", ctx, escape_quoted(&seq.to_string()), cmd));
         }
+        for (ctx, pat) in &self.overrides_gesture_unbind {
+            out.push_str(&format!(
+                "unbind_gesture {} \"{}\"\n",
+                ctx,
+                escape_quoted(&pat.to_string())
+            ));
+        }
+        for ((ctx, pat), cmd) in &self.overrides_gesture_bind {
+            out.push_str(&format!(
+                "bind_gesture {} \"{}\" {}\n",
+                ctx,
+                escape_quoted(&pat.to_string()),
+                cmd
+            ));
+        }
         out
     }
 
@@ -939,13 +1049,25 @@ impl Keymap {
         // Apply all unbinds before binds so a user override that replaces a preset
         // binding with a longer/shorter sequence does not hit a transient prefix conflict.
         for entry in &entries {
-            if let TextEntry::Unbind(ctx, seq) = entry {
-                km.unbind(*ctx, *seq);
+            match entry {
+                TextEntry::Unbind(ctx, seq) => {
+                    km.unbind(*ctx, *seq);
+                }
+                TextEntry::UnbindGesture(ctx, pat) => {
+                    km.unbind_gesture(*ctx, pat.clone());
+                }
+                _ => {}
             }
         }
         for entry in entries {
-            if let TextEntry::Bind(ctx, seq, cmd) = entry {
-                km.rebind(ctx, seq, cmd).map_err(|e| e.to_string())?;
+            match entry {
+                TextEntry::Bind(ctx, seq, cmd) => {
+                    km.rebind(ctx, seq, cmd).map_err(|e| e.to_string())?;
+                }
+                TextEntry::BindGesture(ctx, pat, cmd) => {
+                    km.bind_gesture(ctx, pat, cmd).map_err(|e| e.to_string())?;
+                }
+                _ => {}
             }
         }
         Ok(km)
@@ -970,6 +1092,8 @@ pub(crate) enum TextEntry {
     Preset(String),
     Bind(Context, KeySequence, String),
     Unbind(Context, KeySequence),
+    BindGesture(Context, StrokePattern, String),
+    UnbindGesture(Context, StrokePattern),
 }
 
 pub(crate) fn parse_text_entries(text: &str) -> Result<Vec<TextEntry>, String> {
@@ -1006,6 +1130,29 @@ pub(crate) fn parse_text_entries(text: &str) -> Result<Vec<TextEntry>, String> {
                 let ctx = Context::parse(&tokens[1]).map_err(|e| format!("line {}: {e}", line_no + 1))?;
                 let seq = KeySequence::parse(&tokens[2]).map_err(|e| format!("line {}: {e}", line_no + 1))?;
                 entries.push(TextEntry::Unbind(ctx, seq));
+            }
+            "bind_gesture" => {
+                if tokens.len() < 4 {
+                    return Err(format!(
+                        "line {}: expected 'bind_gesture <context> <pattern> <command>'",
+                        line_no + 1
+                    ));
+                }
+                let ctx = Context::parse(&tokens[1]).map_err(|e| format!("line {}: {e}", line_no + 1))?;
+                let pat = StrokePattern::parse(&tokens[2]).map_err(|e| format!("line {}: {e}", line_no + 1))?;
+                let cmd = if tokens.len() == 4 { tokens[3].clone() } else { tokens[3..].join(" ") };
+                entries.push(TextEntry::BindGesture(ctx, pat, cmd));
+            }
+            "unbind_gesture" => {
+                if tokens.len() != 3 {
+                    return Err(format!(
+                        "line {}: expected 'unbind_gesture <context> <pattern>'",
+                        line_no + 1
+                    ));
+                }
+                let ctx = Context::parse(&tokens[1]).map_err(|e| format!("line {}: {e}", line_no + 1))?;
+                let pat = StrokePattern::parse(&tokens[2]).map_err(|e| format!("line {}: {e}", line_no + 1))?;
+                entries.push(TextEntry::UnbindGesture(ctx, pat));
             }
             other => return Err(format!("line {}: unknown directive '{other}'", line_no + 1)),
         }

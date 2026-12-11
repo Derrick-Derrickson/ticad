@@ -969,3 +969,7 @@ toolbars-command-entry = [{ $title } ({ $id })]
 cmdline-prompt = [>]
 cmdline-hint = [Ŧẏƥḗ ȧ ŧŀ ƈǿḿḿȧƞƌ ǿř ƈǿǿřƌīƞȧŧḗ (Ẋ,Ẏ, +ƌẋ,+ƌẏ, ŀḗƞ<ȧƞɠŀḗ)… ·····]
 cmdline-no-board = [Ǿƥḗƞ ȧ ƀǿȧřƌ ƀḗƒǿřḗ ḗƞŧḗřīƞɠ ƈǿǿřƌīƞȧŧḗş. ····]
+
+## Mouse stroke gestures
+gesture-matched = [Ɠḗşŧŭřḗ { $pattern }: { $command } ···]
+gesture-unknown = [Ŭƞķƞǿẇƞ ɠḗşŧŭřḗ: { $pattern } ····]

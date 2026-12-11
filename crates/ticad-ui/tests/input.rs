@@ -840,3 +840,119 @@ fn keyboard_cursor_steps_build_across_frames_with_resting_pointer() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn stroke_gesture_draws_in_progress_and_updates_status_bar() {
+    let (dir, pcb) = make_temp_board("stroke_gesture_ui");
+    let mut shell = HeadlessShell::new(None, [800, 600]).unwrap();
+    setup_board(&mut shell, &pcb);
+
+    // Bind "E-S" stroke in Canvas context to view.toggle_units.
+    let pat = ticad_edit::gesture::StrokePattern::parse("E-S").unwrap();
+    {
+        let reg = shell
+            .shell
+            .state
+            .handle
+            .dispatcher()
+            .and_then(|d| {
+                d.as_any()
+                    .downcast_ref::<ticad_edit::Registry>()
+                    .map(|r| r.keymap())
+            })
+            .expect("keymap");
+        reg.lock()
+            .bind_gesture(Context::Canvas, pat, "view.toggle_units")
+            .unwrap();
+    }
+
+    shell.render_initial();
+    let canvas_rect = shell.shell.regions.canvas.expect("canvas rect");
+    let p0 = canvas_rect.center() - egui::vec2(60.0, 40.0);
+    let p1 = p0 + egui::vec2(90.0, 0.0);
+    let p2 = p1 + egui::vec2(0.0, 80.0);
+
+    let initial_units = shell.shell.state.status.units;
+
+    // Press right button and drag along E: stroke is active and drawn in progress.
+    shell.step_inputs(
+        vec![
+            egui::Event::PointerButton {
+                pos: p0,
+                button: egui::PointerButton::Secondary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerMoved(p1),
+        ],
+        Duration::from_millis(16),
+    );
+    assert!(shell.shell.state.gesture_recorder.is_active());
+    assert!(shell.shell.state.gesture_recorder.points().len() >= 2);
+
+    // Continue down along S and release: matched command runs and is named in status bar.
+    shell.step_inputs(
+        vec![
+            egui::Event::PointerMoved(p2),
+            egui::Event::PointerButton {
+                pos: p2,
+                button: egui::PointerButton::Secondary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+        Duration::from_millis(16),
+    );
+    assert!(!shell.shell.state.gesture_recorder.is_active());
+    assert_ne!(shell.shell.state.status.units, initial_units);
+    let msg = shell
+        .shell
+        .state
+        .status
+        .transient
+        .as_ref()
+        .map(|t| t.text.clone())
+        .unwrap_or_default();
+    assert!(
+        msg.contains("E-S"),
+        "status bar should name the matched pattern, got: {msg:?}"
+    );
+
+    // Unknown stroke ("W"): does nothing and says so in the status bar.
+    let units_after_match = shell.shell.state.status.units;
+    let q0 = canvas_rect.center() + egui::vec2(40.0, 0.0);
+    let q1 = q0 - egui::vec2(90.0, 0.0);
+    shell.step_inputs(
+        vec![
+            egui::Event::PointerButton {
+                pos: q0,
+                button: egui::PointerButton::Secondary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerMoved(q1),
+            egui::Event::PointerButton {
+                pos: q1,
+                button: egui::PointerButton::Secondary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+        Duration::from_millis(16),
+    );
+    assert_eq!(shell.shell.state.status.units, units_after_match);
+    let unknown_msg = shell
+        .shell
+        .state
+        .status
+        .transient
+        .as_ref()
+        .map(|t| t.text.clone())
+        .unwrap_or_default();
+    assert!(
+        unknown_msg.contains("W"),
+        "status bar should name the unknown gesture, got: {unknown_msg:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
