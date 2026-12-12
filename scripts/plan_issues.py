@@ -8,6 +8,11 @@ Usage (from the repository root, with an authenticated `gh`):
   scripts/plan_issues.py sync              close issues of merged tasks; refresh the "ready" label
   scripts/plan_issues.py claimed           print the IDs of tasks someone has claimed (assigned, or
                                            an open pull request closes the issue): agents skip them
+  scripts/plan_issues.py project           create the "ticad plan" project board if needed, add every
+                                           open task to it and set its Status: Todo, In progress
+                                           (assigned or maintainer-owned), In review (an open pull
+                                           request closes it), Done (closed). The board is made
+                                           public. Run it after merges: it is not automatic
 
 A task is done when a commit subject on the checked-out branch (or $PLAN_REF) starts with its ID ("T3.101 ..."
 or "Merge T3.101"). An issue is found again by the task ID at the start of its title, so every
@@ -159,7 +164,7 @@ def existing_issues():
 CLAIMED_QUERY = """
 query($owner: String!, $name: String!, $after: String) {
   repository(owner: $owner, name: $name) {
-    issues(labels: ["plan task"], states: OPEN, first: 100, after: $after) {
+    issues(labels: ["plan task"], states: [OPEN, CLOSED], first: 100, after: $after) {
       pageInfo { hasNextPage endCursor }
       nodes {
         title
@@ -186,6 +191,125 @@ def claimed_ids():
         if not page["pageInfo"]["hasNextPage"]:
             return out
         after = page["pageInfo"]["endCursor"]
+
+
+PROJECT_TITLE = "ticad plan"
+STATUS_OPTIONS = [  # (name, colour, description); GitHub's default Status field, plus In review
+    ("Todo", "GRAY", "Free to pick up"),
+    ("In progress", "YELLOW", "Claimed: assigned, or being done by the maintainers"),
+    ("In review", "BLUE", "A pull request is open"),
+    ("Done", "GREEN", "Merged"),
+]
+PROJECT_PAUSE_S = 1.0
+
+
+def gql(query, **variables):
+    args = ["api", "graphql", "-f", f"query={query}"]
+    for k, v in variables.items():
+        args += ["-F" if isinstance(v, int) else "-f", f"{k}={v}"]
+    return gh_json(*args)["data"]
+
+
+def ensure_project(rp):
+    owner, name = rp.split("/")
+    d = gql("""query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
+        id owner { id ... on User { projectsV2(first: 100) { nodes { id title url public } } }
+                       ... on Organization { projectsV2(first: 100) { nodes { id title url public } } } } } }""",
+            owner=owner, name=name)["repository"]
+    for p in d["owner"]["projectsV2"]["nodes"]:
+        if p["title"] == PROJECT_TITLE:
+            return make_public(p)
+    p = gql("""mutation($owner: ID!, $repo: ID!, $title: String!) { createProjectV2(input: {
+        ownerId: $owner, repositoryId: $repo, title: $title }) { projectV2 { id title url } } }""",
+            owner=d["owner"]["id"], repo=d["id"], title=PROJECT_TITLE)["createProjectV2"]["projectV2"]
+    print("created project", p["url"])
+    return make_public(p)
+
+
+def make_public(p):
+    """Contributors are sent to the board to find a free task, so it must be visible to them."""
+    if not p.get("public"):
+        gql("""mutation($p: ID!) { updateProjectV2(input: { projectId: $p, public: true }) {
+            projectV2 { id } } }""", p=p["id"])
+        print("made project public", p["url"])
+    return p
+
+
+def status_field(project_id):
+    fields = gql("""query($id: ID!) { node(id: $id) { ... on ProjectV2 { fields(first: 50) { nodes {
+        ... on ProjectV2SingleSelectField { id name options { id name } } } } } } }""",
+                 id=project_id)["node"]["fields"]["nodes"]
+    f = next(f for f in fields if f and f.get("name") == "Status")
+    if [o["name"] for o in f["options"]] != [n for n, _, _ in STATUS_OPTIONS]:
+        opts = ", ".join(f'{{name: {json.dumps(n)}, color: {c}, description: {json.dumps(d)}}}'
+                         for n, c, d in STATUS_OPTIONS)
+        f = gql(f"""mutation($field: ID!) {{ updateProjectV2Field(input: {{ fieldId: $field,
+            singleSelectOptions: [{opts}] }}) {{ projectV2Field {{ ... on ProjectV2SingleSelectField {{
+            id name options {{ id name }} }} }} }} }}""", field=f["id"])["updateProjectV2Field"]["projectV2Field"]
+        print("status options", [o["name"] for o in f["options"]])
+    return f["id"], {o["name"]: o["id"] for o in f["options"]}
+
+
+PROJECT_ISSUES_QUERY = """
+query($owner: String!, $name: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    issues(labels: ["plan task"], states: [OPEN, CLOSED], first: 100, after: $after) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        id number title state
+        assignees { totalCount }
+        labels(first: 30) { nodes { name } }
+        closedByPullRequestsReferences(first: 1, includeClosedPrs: false) { totalCount }
+        projectItems(first: 10) { nodes { id project { id } fieldValueByName(name: "Status") {
+          ... on ProjectV2ItemFieldSingleSelectValue { name } } } }
+      }
+    }
+  }
+}"""
+
+
+def wanted_status(n):
+    if n["state"] == "CLOSED":
+        return "Done"
+    if n["closedByPullRequestsReferences"]["totalCount"]:
+        return "In review"
+    if n["assignees"]["totalCount"] or any(l["name"] == "in progress: maintainer" for l in n["labels"]["nodes"]):
+        return "In progress"
+    return "Todo"
+
+
+def sync_project(rp):
+    p = ensure_project(rp)
+    field, options = status_field(p["id"])
+    owner, name = rp.split("/")
+    after, added, moved = None, 0, 0
+    while True:
+        v = {"owner": owner, "name": name}
+        if after:
+            v["after"] = after
+        page = gql(PROJECT_ISSUES_QUERY, **v)["repository"]["issues"]
+        for n in page["nodes"]:
+            item = next((i for i in n["projectItems"]["nodes"] if i["project"]["id"] == p["id"]), None)
+            if item is None and n["state"] == "CLOSED":
+                continue  # a task closed before it reached the board stays off it
+            if item is None:
+                item_id = gql("""mutation($p: ID!, $c: ID!) { addProjectV2ItemById(input: {
+                    projectId: $p, contentId: $c }) { item { id } } }""", p=p["id"], c=n["id"])["addProjectV2ItemById"]["item"]["id"]
+                have, added = None, added + 1
+                time.sleep(PROJECT_PAUSE_S)
+            else:
+                item_id, have = item["id"], (item["fieldValueByName"] or {}).get("name")
+            want = wanted_status(n)
+            if have != want:
+                gql("""mutation($p: ID!, $i: ID!, $f: ID!, $o: String!) { updateProjectV2ItemFieldValue(
+                    input: { projectId: $p, itemId: $i, fieldId: $f, value: { singleSelectOptionId: $o } }) {
+                    projectV2Item { id } } }""", p=p["id"], i=item_id, f=field, o=options[want])
+                moved += 1
+                time.sleep(PROJECT_PAUSE_S)
+        if not page["pageInfo"]["hasNextPage"]:
+            break
+        after = page["pageInfo"]["endCursor"]
+    print(f"project {p['url']}: {added} added, {moved} status changes")
 
 
 def topo(tasks):
@@ -236,6 +360,9 @@ def main():
     if cmd == "labels":
         ensure_labels(open_tasks)
         return
+    if cmd == "project":
+        sync_project(repo())
+        return
     have = existing_issues()
     to_create = [t for t in topo(open_tasks) if t["id"] not in have]
     to_close = [(tid, i) for tid, i in have.items() if tid in done and i["state"] == "OPEN"]
@@ -280,7 +407,10 @@ def main():
             ready = all(d in done for d in t["depends"])
             has = any(l["name"] == "ready" for l in i["labels"])
             if ready != has:
-                sh("gh", "issue", "edit", str(i["number"]), "--add-label" if ready else "--remove-label", "ready")
+                if ready:
+                    sh("gh", "api", "-X", "POST", f"repos/{rp}/issues/{i['number']}/labels", "-f", "labels[]=ready")
+                else:
+                    sh("gh", "api", "-X", "DELETE", f"repos/{rp}/issues/{i['number']}/labels/ready")
                 print("ready" if ready else "not ready", tid)
         return
     sys.exit(__doc__)
