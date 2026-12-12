@@ -48,7 +48,12 @@ fn find_widget_containing(kit: &UiTestKit, needle: &str) -> egui::Pos2 {
         .into_iter()
         .find(|n| n.name.as_deref().is_some_and(|name| name.contains(needle)))
         .and_then(|n| n.bounds)
-        .map(|b| b.center())
+        // Rows scrolled partly out of the bottom dock are drawn clipped; aim at the visible part,
+        // or the click lands on whatever sits below the dock (the command line).
+        .map(|b| match kit.regions().bottom_dock {
+            Some(dock) if dock.intersects(b) => b.intersect(dock).center(),
+            _ => b.center(),
+        })
         .unwrap_or_else(|| {
             let names: Vec<_> = kit
                 .widget_tree()
@@ -179,7 +184,16 @@ fn req_ui_177_undo_history_shown_as_list() {
     kit.step_frames(2);
     let second_row_pos = find_widget_containing(&kit, &entries[3].title);
     kit.click_pos(second_row_pos);
-    wait_for_history_text(&mut kit, "(undone)");
+    // The clicked row becomes current; entry #5's "(undone)" row may scroll out of the clip.
+    let jumped = (0..80).any(|_| {
+        kit.step_frames(2);
+        kit.widget_tree().iter().any(|n| {
+            n.name
+                .as_deref()
+                .is_some_and(|name| name.contains(&entries[3].title) && name.ends_with("(current)"))
+        })
+    });
+    assert!(jumped, "clicking entry #4 should make it the current history row");
     kit.settle();
 
     // Board state is restored to entry #4 (U3 at x=145) and the canvas reflects it.

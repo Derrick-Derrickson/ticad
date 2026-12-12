@@ -100,7 +100,7 @@ pub fn draw_nav_buttons(ui: &mut egui::Ui, tokens: &Tokens, state: &mut ShellSta
     );
 
     let prev_resp = ui
-        .button(RichText::new(prev_glyph).font(tokens.text_body.clone()))
+        .add(egui::Button::new(RichText::new(prev_glyph).font(tokens.text_body.clone())).min_size(egui::vec2(24.0, 24.0)))
         .on_hover_text(prev_lbl.clone());
     crate::a11y::label_response(&prev_resp, egui::accesskit::Role::Button, &prev_lbl);
     if prev_resp.clicked() {
@@ -108,7 +108,7 @@ pub fn draw_nav_buttons(ui: &mut egui::Ui, tokens: &Tokens, state: &mut ShellSta
     }
 
     let next_resp = ui
-        .button(RichText::new(next_glyph).font(tokens.text_body.clone()))
+        .add(egui::Button::new(RichText::new(next_glyph).font(tokens.text_body.clone())).min_size(egui::vec2(24.0, 24.0)))
         .on_hover_text(next_lbl.clone());
     crate::a11y::label_response(&next_resp, egui::accesskit::Role::Button, &next_lbl);
     if next_resp.clicked() {

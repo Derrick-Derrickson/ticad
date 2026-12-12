@@ -94,7 +94,7 @@ fn key_sequence_shows_pending_then_runs() {
     let (dir, pcb) = make_temp_board("pending-seq");
     setup_board(&mut shell, &pcb);
 
-    // Bind a two-key sequence G, U -> view.toggle_units in Canvas context.
+    // Bind a two-key sequence J, U -> view.toggle_units in Canvas context.
     {
         let km_handle = shell
             .shell
@@ -104,10 +104,10 @@ fn key_sequence_shows_pending_then_runs() {
         let mut km = km_handle.lock();
         km.bind(
             Context::Canvas,
-            KeySequence::parse("G, U").unwrap(),
+            KeySequence::parse("J, U").unwrap(),
             "view.toggle_units",
         )
-        .expect("bind G, U");
+        .expect("bind J, U");
     }
 
     shell.render_initial();
@@ -138,7 +138,7 @@ fn key_sequence_shows_pending_then_runs() {
 
     // First key 'G' -> pending sequence and next keys shown in the status bar in the same frame.
     shell.step_input(
-        key_event(egui::Key::G, egui::Modifiers::NONE),
+        key_event(egui::Key::J, egui::Modifiers::NONE),
         Duration::from_millis(48),
     );
     let pending = shell
@@ -149,7 +149,7 @@ fn key_sequence_shows_pending_then_runs() {
         .as_deref()
         .expect("pending_keys must be set after first key of sequence");
     assert!(
-        pending.contains('G') && pending.contains("U") && pending.contains("view.toggle_units"),
+        pending.contains('J') && pending.contains("U") && pending.contains("view.toggle_units"),
         "pending status must show prefix and next keys with command, got: {pending}"
     );
     assert_eq!(
@@ -173,9 +173,9 @@ fn key_sequence_shows_pending_then_runs() {
         "completed key sequence must run view.toggle_units"
     );
 
-    // Pressing 'G' then Escape cancels the pending sequence without running the command.
+    // Pressing 'J' then Escape cancels the pending sequence without running the command.
     shell.step_input(
-        key_event(egui::Key::G, egui::Modifiers::NONE),
+        key_event(egui::Key::J, egui::Modifiers::NONE),
         Duration::from_millis(80),
     );
     assert!(shell.shell.state.status.pending_keys.is_some());

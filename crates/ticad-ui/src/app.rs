@@ -2858,9 +2858,12 @@ impl Shell {
         self.frame_regions.status_bar = Some(r.inner);
 
         // 5. Command line immediately above the status bar (UIG-007, UIG-014)
+        // No vertical margin or separator: the input is already a full 24 px target (UIG-032), and
+        // any extra height comes out of the canvas (canvas at least 60 % of the default layout).
         let r = egui::Panel::bottom("command_line")
             .min_size(command_line_h)
-            .frame(bar_frame(view_fill))
+            .show_separator_line(false)
+            .frame(bar_frame(view_fill).inner_margin(egui::Margin::symmetric(6, 0)))
             .show(root, |ui| {
                 let inner = ui.scope(|ui| {
                     if let Some(slot) = &mut self.command_line_slot {

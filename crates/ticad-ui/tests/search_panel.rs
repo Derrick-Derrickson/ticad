@@ -257,7 +257,7 @@ fn req_ui_163_rows_filter_as_user_types() {
     let filter_input = kit
         .widget_tree()
         .into_iter()
-        .find(|n| n.role == egui::accesskit::Role::TextInput && n.bounds.is_some())
+        .find(|n| n.role == egui::accesskit::Role::TextInput && n.bounds.is_some() && n.name.as_deref() != Some("Command line"))
         .expect("table filter TextInput must be present");
     let center = filter_input.bounds.unwrap().center();
     kit.click_pos(center);

@@ -65,7 +65,10 @@ fn wait_for_model_version(kit: &mut UiTestKit, slot: &TableModelSlot, min_versio
 fn find_filter_input_pos(kit: &UiTestKit) -> egui::Pos2 {
     kit.widget_tree()
         .into_iter()
-        .find(|n| n.role == egui::accesskit::Role::TextInput)
+        .find(|n| {
+            n.role == egui::accesskit::Role::TextInput
+                && n.name.as_deref() != Some("Command line")
+        })
         .and_then(|n| n.bounds)
         .map(|b| b.center())
         .expect("table filter TextInput should exist")

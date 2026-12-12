@@ -438,10 +438,10 @@ fn plain_click_on_pad_or_track_over_zone_skips_chooser_and_keeps_shortcuts() {
         let mut km = km_handle.lock();
         km.bind(
             ticad_edit::keymap::Context::Canvas,
-            ticad_edit::keymap::KeySequence::parse("M").unwrap(),
+            ticad_edit::keymap::KeySequence::parse("K").unwrap(),
             "view.toggle_units",
         )
-        .expect("bind M");
+        .expect("bind K");
     }
     let r = ticad_dsl::exec_line(&mut &shell.shell.state.handle, "zone.fill Z_GND")
         .expect("exec zone.fill");
@@ -484,7 +484,7 @@ fn plain_click_on_pad_or_track_over_zone_skips_chooser_and_keeps_shortcuts() {
         "plain click on a pad must select the pad"
     );
     let units_before = shell.shell.state.status.units;
-    step_ev(&mut shell, key_event(egui::Key::M));
+    step_ev(&mut shell, key_event(egui::Key::K));
     assert_ne!(
         shell.shell.state.status.units, units_before,
         "canvas shortcut (M) after clicking a pad must work instead of being swallowed"
@@ -523,7 +523,7 @@ fn plain_click_on_pad_or_track_over_zone_skips_chooser_and_keeps_shortcuts() {
         "plain click on a track over a zone must select the track"
     );
     let units_before_trk = shell.shell.state.status.units;
-    step_ev(&mut shell, key_event(egui::Key::M));
+    step_ev(&mut shell, key_event(egui::Key::K));
     assert_ne!(
         shell.shell.state.status.units, units_before_trk,
         "canvas shortcut (M) after clicking a track over a zone must work"
@@ -566,10 +566,10 @@ fn plain_click_on_via_or_routed_pad_skips_chooser_and_keeps_shortcuts() {
         let mut km = km_handle.lock();
         km.bind(
             ticad_edit::keymap::Context::Canvas,
-            ticad_edit::keymap::KeySequence::parse("M").unwrap(),
+            ticad_edit::keymap::KeySequence::parse("K").unwrap(),
             "view.toggle_units",
         )
-        .expect("bind M");
+        .expect("bind K");
     }
 
     shell.render_initial();
@@ -608,7 +608,7 @@ fn plain_click_on_via_or_routed_pad_skips_chooser_and_keeps_shortcuts() {
         "plain click on a routed pad must select the pad"
     );
     let units_before_pad = shell.shell.state.status.units;
-    step_ev(&mut shell, key_event(egui::Key::M));
+    step_ev(&mut shell, key_event(egui::Key::K));
     assert_ne!(
         shell.shell.state.status.units, units_before_pad,
         "canvas shortcut (M) after clicking a routed pad must work"
@@ -647,7 +647,7 @@ fn plain_click_on_via_or_routed_pad_skips_chooser_and_keeps_shortcuts() {
         "plain click on a via must select the via"
     );
     let units_before_via = shell.shell.state.status.units;
-    step_ev(&mut shell, key_event(egui::Key::M));
+    step_ev(&mut shell, key_event(egui::Key::K));
     assert_ne!(
         shell.shell.state.status.units, units_before_via,
         "canvas shortcut (M) after clicking a via must work"

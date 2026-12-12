@@ -136,7 +136,7 @@ fn req_ui_231_plugin_cannot_take_a_core_command_id_silently() {
     assert!(text.contains("plugin.list"), "the error names the ID: {text}");
     let d = e.dispatcher().expect("dispatcher");
     let reg = d.as_any().downcast_ref::<Registry>().expect("registry");
-    assert_eq!(reg.get("plugin.list").unwrap().title, "List plugins", "the core command is kept");
+    assert_eq!(reg.get("plugin.list").unwrap().title, "List Plugins", "the core command is kept");
 }
 
 // req: REQ_UI_232

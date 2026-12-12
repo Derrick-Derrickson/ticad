@@ -76,28 +76,6 @@ fn wait_for_unrouted(
     shell.visible_strings().join("\n")
 }
 
-fn wait_for_command_reply(shell: &mut HeadlessShell, cmd_id: &str, timeout: Duration, t_ms: &mut u64) {
-    let deadline = Instant::now() + timeout;
-    while Instant::now() < deadline {
-        shell.shell.state.poll_changes();
-        if shell
-            .shell
-            .state
-            .log
-            .iter()
-            .any(|line| line.contains(cmd_id))
-        {
-            return;
-        }
-        *t_ms += 25;
-        shell.step_input(
-            egui::Event::PointerMoved(egui::pos2(10.0, 10.0)),
-            Duration::from_millis(*t_ms),
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
 fn click_at(shell: &mut HeadlessShell, pos: egui::Pos2, t_ms: &mut u64) {
     *t_ms += 20;
     shell.step_input(egui::Event::PointerMoved(pos), Duration::from_millis(*t_ms));
@@ -199,15 +177,20 @@ fn clicking_unrouted_status_dispatches_next_unrouted() {
         "expected StatusBarEvent::NextUnrouted, got {events:?}"
     );
 
-    // Clicking must attempt to invoke `inspect.next_unrouted` (logged even before T2.153 registers it).
-    wait_for_command_reply(&mut shell, "inspect.next_unrouted", Duration::from_secs(2), &mut t_ms);
+    // Clicking must invoke `inspect.next_unrouted`. Since T2.153 registered it, the log holds its
+    // reply ("Unrouted 1/2: ...") rather than an unknown-command error naming the ID.
+    let ran = |line: &String| line.contains("inspect.next_unrouted") || line.starts_with("Unrouted 1/2");
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline && !shell.shell.state.log.iter().any(ran) {
+        shell.shell.state.poll_changes();
+        t_ms += 25;
+        shell.step_input(
+            egui::Event::PointerMoved(egui::pos2(10.0, 10.0)),
+            Duration::from_millis(t_ms),
+        );
+    }
     assert!(
-        shell
-            .shell
-            .state
-            .log
-            .iter()
-            .any(|line| line.contains("inspect.next_unrouted")),
+        shell.shell.state.log.iter().any(ran),
         "expected inspect.next_unrouted command invocation in log: {:?}",
         shell.shell.state.log
     );

@@ -71,7 +71,8 @@ fn switch_language_at_run_time() {
         en_strings.len(),
         "visible string count changed: en={en_strings:?} qps={qps_strings:?}"
     );
-    for (en, qps) in en_strings.iter().zip(qps_strings.iter()) {
+    // Skip empty strings: the command line's empty input has no text to translate.
+    for (en, qps) in en_strings.iter().zip(qps_strings.iter()).filter(|(en, _)| !en.is_empty()) {
         assert_ne!(en, qps, "visible string did not change in pseudo-locale: {en:?}");
         assert!(
             qps.chars().count() > en.chars().count(),

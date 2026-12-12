@@ -38,9 +38,10 @@ fn one_key_cycles_unit_systems() {
     e.save(Some(&before)).unwrap();
     let rev = e.s_mut().unwrap().rev();
 
-    // The command is a single unmodified key, and no other command in the registry uses it.
+    // The command has a single unmodified key, and no other command in the registry uses it
+    // (the ticad preset also binds Ctrl+U).
     let spec = r.get("view.toggle_units").expect("view.toggle_units is registered");
-    assert_eq!(spec.bindings, ["Q"]);
+    assert_eq!(spec.bindings.first().map(String::as_str), Some("Q"));
     for other in r.iter().filter(|s| s.id != spec.id) {
         assert!(!other.bindings.iter().any(|b| b == "Q"), "{} also binds Q", other.id);
     }

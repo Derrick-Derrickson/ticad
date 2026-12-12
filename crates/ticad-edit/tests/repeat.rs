@@ -63,7 +63,8 @@ fn req_ui_211_repeat_last_command() {
 
     // edit.repeat declares a default non-clashing hotkey and exposes it in the palette.
     let spec = reg_a.get("edit.repeat").expect("edit.repeat registered");
-    assert_eq!(spec.bindings, ["Ctrl+."]);
+    // The ticad preset also binds "."; Ctrl+. stays the first (displayed) binding.
+    assert_eq!(spec.bindings.first().map(String::as_str), Some("Ctrl+."));
     for other in reg_a.iter().filter(|s| s.id != "edit.repeat") {
         assert!(!other.bindings.iter().any(|b| b == "Ctrl+."), "{} also binds Ctrl+.", other.id);
     }

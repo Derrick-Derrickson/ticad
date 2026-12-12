@@ -316,7 +316,7 @@ fn req_ui_193_views_as_tabs_tiles_and_windows() {
         "main window should display the most recent attached board (C) instead of detached B"
     );
 
-    // Send key events through the detached viewport's own input path: bind G, U on board B's
+    // Send key events through the detached viewport's own input path: bind J, U on board B's
     // keymap, send 'G' to enter a pending sequence, then send Escape to cancel it.
     {
         let km_handle = shell
@@ -327,16 +327,16 @@ fn req_ui_193_views_as_tabs_tiles_and_windows() {
         let mut km = km_handle.lock();
         km.bind(
             Context::Canvas,
-            KeySequence::parse("G, U").unwrap(),
+            KeySequence::parse("J, U").unwrap(),
             "view.toggle_units",
         )
-        .expect("bind G, U");
+        .expect("bind J, U");
     }
     shell.queue_child_viewport_inputs(
         vp_id,
         vec![egui::Event::Key {
-            key: egui::Key::G,
-            physical_key: Some(egui::Key::G),
+            key: egui::Key::J,
+            physical_key: Some(egui::Key::J),
             pressed: true,
             repeat: false,
             modifiers: egui::Modifiers::NONE,

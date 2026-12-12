@@ -97,7 +97,7 @@ fn type_into_search(kit: &mut ticad_ui::testkit::UiTestKit, text: &str) {
     let input = kit
         .widget_tree()
         .into_iter()
-        .find(|n| n.role == Role::TextInput && n.bounds.is_some())
+        .find(|n| n.role == Role::TextInput && n.bounds.is_some() && n.name.as_deref() != Some("Command line"))
         .expect("search input");
     let center = input.bounds.unwrap().center();
     kit.click_pos(center);

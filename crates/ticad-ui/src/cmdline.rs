@@ -209,6 +209,9 @@ pub fn show(ui: &mut egui::Ui, state: &mut ShellState) {
         context: "Prompt prefix in the main-window command line"
     );
     let mut submitted = false;
+    // One 24 px row: still a full hit target (UIG-032), and the bar's height comes out of the
+    // canvas, which must keep at least 60 % of the default layout.
+    ui.spacing_mut().interact_size.y = 24.0;
     ui.horizontal(|ui| {
         ui.label(
             egui::RichText::new(prompt)
@@ -220,6 +223,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut ShellState) {
             .font(tokens.text_mono.clone())
             .hint_text(hint)
             .desired_width(f32::INFINITY)
+            .margin(egui::Margin::symmetric(4, 0))
             .frame(egui::Frame::NONE);
         let output = edit.show(ui);
         crate::a11y::label_response(&output.response, egui::accesskit::Role::TextInput, a11y_label);
