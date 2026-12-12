@@ -19,6 +19,7 @@ check.enable
 check.export_findings
 check.import_findings
 check.integrity
+check.report
 check.severity
 check.unwaive
 check.waive
@@ -405,6 +406,7 @@ file.history_list
 file.history_restore
 pads.unused_layers
 layer.show
+view.cursor_readout
 guide.add
 guide.rename
 guide.move
@@ -435,4 +437,8 @@ ui.menu_move
 ui.menu_reset
 swap.pins
 swap.gates
+highlight.net
+highlight.toggle
+highlight.clear
+highlight.dim
 swap.optimise

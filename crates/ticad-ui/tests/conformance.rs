@@ -180,11 +180,32 @@ impl ScreenCatalogue {
             deactivate: |_| {},
         });
 
-        // Registered tools (stage 2a)
+        // Registered tools (stage 2a; move, route and draw from T2.583)
         entries.push(ScreenEntry {
             id: "select",
             kind: ScreenKind::Tool,
             title: "Select",
+            activate: |_| {},
+            deactivate: |_| {},
+        });
+        entries.push(ScreenEntry {
+            id: "move",
+            kind: ScreenKind::Tool,
+            title: "Move",
+            activate: |_| {},
+            deactivate: |_| {},
+        });
+        entries.push(ScreenEntry {
+            id: "route",
+            kind: ScreenKind::Tool,
+            title: "Route",
+            activate: |_| {},
+            deactivate: |_| {},
+        });
+        entries.push(ScreenEntry {
+            id: "draw",
+            kind: ScreenKind::Tool,
+            title: "Draw",
             activate: |_| {},
             deactivate: |_| {},
         });

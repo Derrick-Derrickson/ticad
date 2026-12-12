@@ -217,3 +217,73 @@ fn map_tool_key_forwards_char_keys_when_unbound() {
     assert_eq!(map_tool_key(egui::Key::U), Some(ToolKey::Char('u')));
     assert_eq!(map_tool_key(egui::Key::Period), Some(ToolKey::Char('.')));
 }
+
+fn click_in_toolbox(kit: &mut UiTestKit, name: &str) {
+    let toolbox = kit.regions().toolbox.expect("toolbox region");
+    let node = kit
+        .find_all_by_name(name)
+        .into_iter()
+        .find(|n| n.bounds.is_some_and(|b| toolbox.intersects(b)))
+        .unwrap_or_else(|| panic!("missing '{name}' in toolbox {toolbox:?}"));
+    let bounds = node.bounds.expect("toolbox button bounds");
+    kit.click_pos(bounds.center());
+}
+
+#[test]
+fn interactive_route_tool_activates_from_ui() {
+    let dir = TempDir::new("activate_ui");
+    let pcb_path = dir.0.join("board.kicad_pcb");
+    let mut eng = BoardBuilder::new()
+        .layers(2)
+        .outline(0.0, 0.0, 50.0, 40.0)
+        .smd2("U1", 10.0, 20.0)
+        .smd2("U2", 35.0, 20.0)
+        .net("SIG", &[("U1", "1"), ("U2", "1")])
+        .build();
+    eng.save(Some(&pcb_path)).unwrap();
+
+    let mut kit = UiTestKit::with_corpus_board(&pcb_path, [1280, 800])
+        .expect("headless UiTestKit opens board");
+    kit.render_initial();
+
+    // Toolbox contains Select, Move, Route, Draw and clicking Route activates RouteTool.
+    assert_eq!(kit.shell().state.editor.active_tool_id(), Some("select"));
+    click_in_toolbox(&mut kit, "Route");
+    settle_async(&mut kit);
+    assert_eq!(
+        kit.shell().state.editor.active_tool_id(),
+        Some("route"),
+        "clicking Route in toolbox must activate RouteTool"
+    );
+
+    // Clicking Draw in toolbox activates DrawTool.
+    click_in_toolbox(&mut kit, "Draw");
+    settle_async(&mut kit);
+    assert_eq!(
+        kit.shell().state.editor.active_tool_id(),
+        Some("draw"),
+        "clicking Draw in toolbox must activate DrawTool"
+    );
+
+    // Clicking Move in toolbox activates MoveTool.
+    click_in_toolbox(&mut kit, "Move");
+    settle_async(&mut kit);
+    assert_eq!(
+        kit.shell().state.editor.active_tool_id(),
+        Some("move"),
+        "clicking Move in toolbox must activate MoveTool"
+    );
+
+    // Pressing 'X' on the canvas activates RouteTool via keymap.
+    click_in_toolbox(&mut kit, "Select");
+    settle_async(&mut kit);
+    assert_eq!(kit.shell().state.editor.active_tool_id(), Some("select"));
+    let rect = kit.regions().canvas.expect("canvas rect");
+    kit.click_pos(rect.center());
+    press_canvas_key(&mut kit, egui::Key::X);
+    assert_eq!(
+        kit.shell().state.editor.active_tool_id(),
+        Some("route"),
+        "pressing X on canvas must activate RouteTool"
+    );
+}

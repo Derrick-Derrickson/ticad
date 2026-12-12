@@ -22,6 +22,7 @@ pub mod grid_types;
 pub mod goto;
 pub mod group_scope;
 pub mod guides;
+pub mod highlight;
 pub mod inspect_report;
 pub mod kbd_cursor;
 pub mod keymap;
@@ -111,6 +112,7 @@ pub use selection::{Selection, SelectionChanged, SelectionFilter, SelectionHandl
 pub use snap::{SnapContext, SnapGuide, SnapKind, SnapResult, SnapSource, Snapper};
 pub use snap_align::{AlignmentGuideSource, AlignmentSnapConfig};
 pub use guides::{parse_typed_point, resolve_ref_point, GuideSnapSource};
+pub use highlight::{Highlight, HighlightHandle, HighlightMode};
 pub use kbd_cursor::{CursorClickHandle, CursorClickKind, CursorDirection};
 pub use snap_guides::{
     build_alignment_guides_overlay, AlignmentGuideOptions, DynamicGuideSource,

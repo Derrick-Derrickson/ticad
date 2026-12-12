@@ -364,6 +364,16 @@ pub(crate) fn canvas_ui(
         ui.ctx().set_cursor_icon(egui::CursorIcon::None);
     }
     if let (Some(snap), Some(v)) = (state.snapshot.as_ref(), view.as_ref()) {
+        let readout_cursor = if hover_pos.is_some() && ui.rect_contains_pointer(rect) {
+            state.status.cursor
+        } else {
+            None
+        };
+        state.cursor_readout.set_cursor(readout_cursor);
+        state.cursor_readout.set_units(state.status.units);
+        state
+            .cursor_readout
+            .set_canvas_scale(state.scale.effective_canvas_scale());
         let now = std::time::Instant::now();
         let hover_settings = state.hover_settings.get();
         let pointer_on_canvas = ui.rect_contains_pointer(rect) && !pan_drag_active;
@@ -1293,6 +1303,89 @@ mod tests {
         assert!((overlay_stroke_width_pt(0.5, 2.0, 2.0) - 0.5).abs() < 1e-6);
         assert!((overlay_label_font_pt(1) - 12.0).abs() < 1e-6);
         assert!((overlay_label_font_pt(2) - 16.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn readout_cursor_clears_when_pointer_leaves_canvas() {
+        let dir =
+            std::env::temp_dir().join(format!("ticad_canvas_readout_leave_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("test.kicad_pcb");
+        let mut engine = ticad_dsl::front_end_engine();
+        engine.new_board(&path, 2, &[], None).expect("new board");
+        let handle = ticad_engine::handle::EngineHandle::spawn(engine);
+        let snap = handle.latest().expect("snapshot");
+        let mut state = ShellState::new(handle.clone(), crate::Live::default());
+        state.snapshot = Some(snap);
+        state.status.cursor = Some(Point::mm(10.0, 10.0));
+        state.cursor_readout.set_cursor(state.status.cursor);
+
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(400.0, 400.0));
+        let ctx = egui::Context::default();
+
+        // Pointer outside the canvas rect -> readout cursor must be cleared to None.
+        let raw_outside = egui::RawInput {
+            screen_rect: Some(rect),
+            events: vec![egui::Event::PointerMoved(egui::pos2(500.0, 500.0))],
+            ..Default::default()
+        };
+        let mut slot = None;
+        let mut out = ctx.run_ui(raw_outside, |ui| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| {
+                    canvas_ui(ui, &mut state, None, &mut slot);
+                });
+        });
+        out.textures_delta.clear();
+        assert_eq!(
+            state.cursor_readout.get().cursor,
+            None,
+            "readout cursor must clear when pointer is outside canvas"
+        );
+
+        // Pointer inside the canvas rect -> readout cursor is populated.
+        let raw_inside = egui::RawInput {
+            screen_rect: Some(rect),
+            events: vec![egui::Event::PointerMoved(egui::pos2(200.0, 200.0))],
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw_inside, |ui| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| {
+                    canvas_ui(ui, &mut state, None, &mut slot);
+                });
+        });
+        out.textures_delta.clear();
+        assert!(
+            state.cursor_readout.get().cursor.is_some(),
+            "readout cursor must be set when pointer hovers canvas"
+        );
+
+        // Pointer leaves window (PointerGone) -> readout cursor clears again.
+        let raw_gone = egui::RawInput {
+            screen_rect: Some(rect),
+            events: vec![egui::Event::PointerGone],
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw_gone, |ui| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| {
+                    canvas_ui(ui, &mut state, None, &mut slot);
+                });
+        });
+        out.textures_delta.clear();
+        assert_eq!(
+            state.cursor_readout.get().cursor,
+            None,
+            "readout cursor must clear on PointerGone"
+        );
+
+        drop(handle);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

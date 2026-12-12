@@ -296,6 +296,19 @@
     }
   },
   {
+    "tool": "grid_add",
+    "arguments": {
+      "name": "route",
+      "x": 0.1
+    }
+  },
+  {
+    "tool": "grid_set",
+    "arguments": {
+      "name": "route"
+    }
+  },
+  {
     "tool": "route_layer_pair",
     "arguments": {
       "a": "F.Cu",
@@ -324,8 +337,8 @@
   {
     "tool": "route_to",
     "arguments": {
-      "x": "18",
-      "y": "14"
+      "x": "17.925",
+      "y": "13.975"
     }
   },
   {

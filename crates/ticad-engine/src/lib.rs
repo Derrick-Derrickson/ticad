@@ -3849,6 +3849,72 @@ impl Engine {
         Ok(format!("exported {count} finding(s) to {}", path.display()))
     }
 
+    /// Run DRC on the open board and write a report in `format` (text, HTML, or JSON) to `path` (REQ_RUL_166).
+    pub fn write_drc_report(&mut self, path: &Path, format: ticad_drc::ReportFormat) -> R<String> {
+        let snap = self.route_snapshot()?;
+        let t = std::time::Instant::now();
+        let (out, note) = if self.jobs.is_some() {
+            self.check_snapshot(&snap, None, true)?
+        } else {
+            let check = pipeline::drc::Check {
+                snap: snap.clone(),
+                board_path: self.s()?.path.clone(),
+                region: None,
+                from: None,
+                epoch: self.drc_shared.epoch(),
+                search: None,
+                diff: None,
+            };
+            check
+                .run(&ticad_geom::par::NoCtx)
+                .ok_or_else(|| EngineError("the DRC check failed".into()))?
+        };
+        let existing_text = if format == ticad_drc::ReportFormat::Text {
+            Some(self.drc_report_with(
+                &snap,
+                None,
+                usize::MAX,
+                ticad_drc::ReportMode::All,
+                out.clone(),
+                note,
+                t.elapsed(),
+            )?)
+        } else {
+            None
+        };
+        let ordered = self.ordered_drc_found(&out);
+        let violations: Vec<ticad_drc::ReportViolation> = ordered
+            .into_iter()
+            .map(|f| ticad_drc::ReportViolation {
+                key: f.violation_key.to_string(),
+                kind: f.kind.to_owned(),
+                rule: f.rule.clone(),
+                severity: f.severity,
+                state: f.state,
+                pos: f.pos,
+                layer: f.layer,
+                required: f.required,
+                actual: f.actual,
+                items: f.items.clone(),
+                item_uuids: f.violation_key.item_uuids.clone(),
+            })
+            .collect();
+        let mut results = ticad_drc::DrcResults::new(&snap.board, &violations);
+        if let Some(ref existing) = existing_text {
+            results = results.with_existing_text(existing);
+        }
+        let body = ticad_drc::report(&results, format);
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| EngineError(format!("creating directory {}: {e}", parent.display())))?;
+        }
+        std::fs::write(path, body)
+            .map_err(|e| EngineError(format!("writing {}: {e}", path.display())))?;
+        Ok(format!("wrote {} DRC report to {}", format.as_str(), path.display()))
+    }
+
     /// Waive one open violation (identified by `ViolationKey` string or `#N`/`N` index) with
     /// `comment`, as one undoable commit (REQ_RUL_158).
     pub fn waive_violation(&mut self, violation: &str, comment: &str) -> R<String> {
@@ -4434,31 +4500,10 @@ impl Engine {
         let mut r = Route::begin_on(snap.clone(), start, layer, width.map(mm_f64), self.route_settings.clone()).map_err(|e| EngineError(e.0))?;
         // With no explicit layer, prefer one shared with the nearest unrouted target pad
         // (e.g. a THT start pad going to an SMD pad on the bottom).
-        if layer.is_none()
-            && let Some(spec) = r.start_pad.clone() {
-                let (fi, pi) = b.find_pad(&spec).unwrap();
-                let start_layers = b.footprints[fi].pads[pi].layers.copper();
-                let mut best: Option<(f64, LayerId)> = None;
-                for e in self.connectivity()?.ratsnest.iter().filter(|e| e.net == r.net) {
-                    for (pt, it) in [(e.a, e.a_item), (e.b, e.b_item)] {
-                        if pt == r.start {
-                            continue;
-                        }
-                        if let ItemRef::Pad { fp, pad } = it {
-                            let tl = b.footprints[fp as usize].pads[pad as usize].layers.copper().intersect(start_layers);
-                            if let Some(l) = tl.iter().next() {
-                                let d = pt.dist(r.start);
-                                if best.is_none_or(|b| d < b.0) {
-                                    best = Some((d, if tl.contains(r.layer) { r.layer } else { l }));
-                                }
-                            }
-                        }
-                    }
-                }
-                if let Some((_, l)) = best {
-                    r.layer = l;
-                }
-            }
+        if layer.is_none() && r.start_pad.is_some() {
+            let conn = self.connectivity()?;
+            r.prefer_shared_start_layer(&conn);
+        }
         let msg = format!(
             "route started at {} on {} net [{}] width {} via {}/{}{}",
             r.head,

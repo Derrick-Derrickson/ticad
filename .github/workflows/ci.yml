@@ -1,27 +1,23 @@
 name: ci
 
-# On every pull request, and by hand (stage gates). Pushes to main do not run it: there are too
-# many; before every push, run the same checks locally: the full release suite, these lints and
-# clippy with CI's Rust version.
+# The test, clippy, stage-gate and scale-identity jobs. A pull request runs them through
+# pr-ci.yml when the maintainer adds the `run-ci` label (the required checks are then named
+# "ci / test" and so on); they can also be run by hand (Actions > ci > Run workflow, or
+# gh workflow run ci.yml). There is no job-level condition here on purpose: a job skipped by a
+# condition reports success, which would satisfy a required check without running.
 on:
-  pull_request:
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
-
-# A new push to a pull request cancels its older run.
-concurrency:
-  group: ci-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
   stage-gate:
-    # Requirement gate report. Runs on every push to main and on every pull request (no path filter; that is the intended
-    # meaning of "every push": a branch without a pull request is not gated). Report only
+    # Requirement gate report. Runs whenever CI runs (no path filter, so it is never skipped). Report only
     # until the stage ends; then drop `--list` for the enforcing run. A malformed `req:` tag makes
     # stage_gate.py exit 2, which fails this job.
     runs-on: ubuntu-24.04
@@ -123,8 +119,8 @@ jobs:
           retention-days: 30
 
   scale-identity:
-    # Identity of results at 1, 2 and 8 threads on the reference board (T1.130). Runs on every push and
-    # pull request on a hosted runner. No timing here: the speed-up is measured by scale.yml.
+    # Identity of results at 1, 2 and 8 threads on the reference board (T1.130). Runs whenever CI runs,
+    # on a hosted runner. No timing here: the speed-up is measured by scale.yml.
     # The reference board is generated outside the repository and cached by its generator's source.
     runs-on: ubuntu-24.04
     timeout-minutes: 60
