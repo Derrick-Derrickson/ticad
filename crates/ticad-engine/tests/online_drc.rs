@@ -184,7 +184,7 @@ fn measure_50k_edit(e: &mut Engine) -> Duration {
         let snap = e.snapshot().unwrap();
         if snap.rev == rev
             && e.online_drc_keys().is_some()
-            && let Some(store) = markers::from_snapshot(&snap)
+            && let Some(store) = markers::online_from_snapshot(&snap)
         {
             break store;
         }
@@ -574,7 +574,7 @@ fn online_markers_visible_through_consumer_path() {
 
     let _ = wait_online(&e);
     let snap = e.snapshot().unwrap();
-    let from_snap = markers::from_snapshot(&snap).expect("consumer from_snapshot must see online markers");
+    let from_snap = markers::any_from_snapshot(&snap).expect("consumer any_from_snapshot must see online markers");
     let from_engine = e.markers().unwrap();
     assert_eq!(from_snap, from_engine);
     assert!(

@@ -829,6 +829,11 @@ fn draw_item_row(
                         cb_rect,
                         egui::Checkbox::without_text(&mut val),
                     );
+                    crate::a11y::label_response(
+                        &cb_resp,
+                        egui::accesskit::Role::CheckBox,
+                        &col.title,
+                    );
                     if editable && cb_resp.changed() {
                         output.edited_cell = Some(CellEdit {
                             row_id: row.id,

@@ -3782,7 +3782,7 @@ impl Engine {
     /// Return the current DRC violation marker store (from the latest snapshot when attached).
     pub fn markers(&self) -> R<Arc<markers::MarkerStore>> {
         let snap = self.snapshot()?;
-        if let Some(store) = markers::from_snapshot(&snap) {
+        if let Some(store) = markers::any_from_snapshot(&snap) {
             return Ok(store);
         }
         Ok(self.drc_shared.markers())
