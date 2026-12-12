@@ -12,9 +12,10 @@ open a pull request.
    or `crate: …`. Size S is one module and roughly 300 changed lines or fewer; size M is one
    crate and roughly 800 lines or fewer.
 2. Skip issues labelled `in progress: maintainer`, assigned to someone, or with a linked pull
-   request: someone is already on them.
-3. Comment on the issue to claim it. A maintainer assigns it to you. If you stop, say so in a
-   comment so someone else can take it.
+   request: someone is already on them. The [project board](../../projects) shows the same:
+   only tasks in **Todo** are free.
+3. Comment on the issue to claim it. A maintainer assigns it to you, and the task moves to
+   **In progress**. If you stop, say so in a comment so someone else can take it.
 
 Questions about a task are welcome on its issue before you start.
 
@@ -55,8 +56,23 @@ python3 scripts/platform_lint.py
 python3 scripts/uig_lint.py
 ```
 
-Tests that change a corpus board work on a temporary copy of it. CI runs the whole suite, the
-parity checks against KiCad and the stage gate on every pull request.
+Tests that change a corpus board work on a temporary copy of it.
+
+## Pull requests and review
+
+Open the pull request from a branch named after the task (`plan/T3.101`), titled with the task ID
+and name, with `Closes #<issue>` in the description (the template has the fields). It moves the
+task to **In review**. The maintainer's own work goes through the same path.
+
+1. **Review.** An automated review checks the change against the task's **Review focus** and
+   asks for fixes in the pull request.
+2. **CI.** CI does not start by itself: once the review is happy, the maintainer adds the
+   `run-ci` label. It runs the whole suite (GPU tests on software Vulkan), the parity checks
+   against KiCad, clippy and the stage gate.
+3. **Approval and merge.** Only the maintainer approves (see `.github/CODEOWNERS`), and only
+   with CI green. Merging closes the issue and the task moves to **Done**.
+
+Keep the branch up to date with `main` if it falls behind; push fixes to the same branch.
 
 ## Pull requests
 

@@ -35,18 +35,29 @@ def run_scale_step(run, stub_rc):
         return proc, text
 
 
+RUN_CI_IF = "github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-ci'"
+
+
 class CiWiring(unittest.TestCase):
+    def test_every_job_waits_for_run_ci(self):
+        wf = workflow()
+        on = wf.get("on", wf.get(True))
+        self.assertEqual(on["pull_request"], {"types": ["labeled"]})
+        for name, job in wf["jobs"].items():
+            self.assertEqual(job.get("if"), RUN_CI_IF, f"job {name} must run only for run-ci or by hand")
+
     def test_gate_ci_report_is_uploaded(self):
         wf = workflow()
         on = wf.get("on", wf.get(True))
-        # CI runs by hand (stage gates); the same checks run locally before every push.
+        # CI runs when the maintainer adds the run-ci label to a pull request, or by hand.
         self.assertIn("workflow_dispatch", on)
         for ev, cfg in on.items():
             cfg = cfg or {}
             self.assertNotIn("paths", cfg, "a path filter could skip the gate")
             self.assertNotIn("paths-ignore", cfg)
         job = wf["jobs"]["stage-gate"]
-        self.assertNotIn("if", job)
+        # The gate runs whenever CI runs (run-ci label or by hand), with no other condition.
+        self.assertEqual(job.get("if"), RUN_CI_IF)
         self.assertFalse(job.get("continue-on-error", False), "a malformed tag must fail the job")
         steps = job["steps"]
         gate = [s for s in steps if "scripts/stage_gate.py" in s.get("run", "")]

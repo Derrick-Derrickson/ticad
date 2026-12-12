@@ -1,18 +1,19 @@
 name: ci
 
-# On every pull request, and by hand (stage gates). Pushes to main do not run it: there are too
-# many; before every push, run the same checks locally: the full release suite, these lints and
-# clippy with CI's Rust version.
+# Only when the maintainer asks: adding the `run-ci` label to a pull request (only people with
+# triage or write access can), or by hand (Actions > ci > Run workflow, or gh workflow run ci.yml).
+# To run it again on a pull request, remove the label and add it back.
 on:
   pull_request:
+    types: [labeled]
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# A new push to a pull request cancels its older run.
+# Adding `run-ci` again cancels the older run; other labels (their runs are skipped) never do.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  group: ci-${{ github.event.pull_request.number || github.run_id }}-${{ github.event.label.name }}
   cancel-in-progress: true
 
 env:
@@ -20,6 +21,7 @@ env:
 
 jobs:
   stage-gate:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-ci'
     # Requirement gate report. Runs on every push to main and on every pull request (no path filter; that is the intended
     # meaning of "every push": a branch without a pull request is not gated). Report only
     # until the stage ends; then drop `--list` for the enforcing run. A malformed `req:` tag makes
@@ -43,6 +45,7 @@ jobs:
           retention-days: 30
 
   test:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-ci'
     # Build, unit/integration tests (GPU tests run on Mesa's software Vulkan, lavapipe),
     # the offline routing replay, and item-level DRC parity against kicad-cli.
     runs-on: ubuntu-24.04
@@ -123,6 +126,7 @@ jobs:
           retention-days: 30
 
   scale-identity:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-ci'
     # Identity of results at 1, 2 and 8 threads on the reference board (T1.130). Runs on every push and
     # pull request on a hosted runner. No timing here: the speed-up is measured by scale.yml.
     # The reference board is generated outside the repository and cached by its generator's source.
@@ -148,6 +152,7 @@ jobs:
         run: target/release/ticad bench scale "${{ runner.temp }}/refboard.kicad_pcb" --identity-only --threads 1,2,8 --check
 
   clippy:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-ci'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
