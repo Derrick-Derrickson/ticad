@@ -752,6 +752,7 @@ fn commands_query_make_no_commit() {
         ("ui.menu_move", Params::new().text("command", "view.toggle_units").text("path", "View").with("index", ticad_engine::command::Value::Int(0))),
         ("ui.menu_remove", Params::new().text("command", "view.toggle_units")),
         ("ui.menu_reset", Params::new()),
+        ("check.waivers", Params::new()),
         ("net.colour", Params::new().text("target", "GND").text("colour", "clear")),
         ("highlight.net", Params::new().text("names", "GND")),
         ("highlight.toggle", Params::new()),

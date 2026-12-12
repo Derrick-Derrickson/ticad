@@ -3955,6 +3955,7 @@ impl Engine {
         let author = self.user_author.clone();
         let board = self.board()?;
         let mut waivers = ticad_drc::waiver::parse_waivers(&board.waivers);
+        ticad_drc::waiver::upgrade_legacy_waivers(board, &mut waivers);
         let w = ticad_drc::waiver::Waiver::from_violation(board, v, comment.to_owned(), author, ts);
         let key_str = v.key().to_string();
         ticad_drc::waiver::merge_waiver(&mut waivers, w);
@@ -3984,6 +3985,7 @@ impl Engine {
         let author = self.user_author.clone();
         let board = self.board()?;
         let mut waivers = ticad_drc::waiver::parse_waivers(&board.waivers);
+        ticad_drc::waiver::upgrade_legacy_waivers(board, &mut waivers);
         let count = matching.len();
         for v in matching {
             let w = ticad_drc::waiver::Waiver::from_violation(board, v, comment.to_owned(), author.clone(), ts);
@@ -3994,6 +3996,36 @@ impl Engine {
         self.s_mut()?.apply_named(&format!("waive rule {rule}"), vec![op]).map_err(|e| EngineError(e.0))?;
         self.invalidate_drc();
         Ok(format!("waived {count} violation(s) of rule '{rule}'"))
+    }
+
+    /// Return structured waiver review data for the violation browser (REQ_RUL_161, REQ_RUL_163).
+    pub fn waiver_review(&self) -> R<ticad_drc::waiver_state::WaiverReviewList> {
+        let board = self.board()?;
+        Ok(ticad_drc::waiver_state::review_waivers(board))
+    }
+
+    /// Format the waiver review list as text for `check.waivers` (REQ_RUL_161).
+    pub fn list_waivers_reply(&self) -> R<String> {
+        let list = self.waiver_review()?;
+        Ok(ticad_drc::waiver_state::format_waivers_list(&list))
+    }
+
+    /// Reverse one waiver (identified by `ViolationKey` string or `#N`/`N` index in `check.waivers`),
+    /// as one undoable commit (REQ_RUL_162).
+    pub fn unwaive_violation(&mut self, violation: &str) -> R<String> {
+        let board = self.board()?;
+        let mut waivers = ticad_drc::waiver::parse_waivers(&board.waivers);
+        let removed = ticad_drc::waiver_state::remove_waiver_by_target(&mut waivers, violation)
+            .map_err(EngineError)?;
+        ticad_drc::waiver::upgrade_legacy_waivers(board, &mut waivers);
+        let key_str = ticad_drc::waiver_state::waiver_key_string(&removed);
+        let encoded = ticad_drc::waiver::encode_waivers(&waivers);
+        let op = ticad_core::Op::SetBoardPart(ticad_core::ops::BoardPart::Waivers(encoded));
+        self.s_mut()?
+            .apply_named("unwaive violation", vec![op])
+            .map_err(|e| EngineError(e.0))?;
+        self.invalidate_drc();
+        Ok(format!("unwaived {key_str}"))
     }
 
     /// The newest snapshot of the open board.
@@ -4100,6 +4132,7 @@ impl Engine {
         } else {
             Default::default()
         };
+        let waivers = ticad_drc::waiver::parse_waivers(&snap.board.waivers);
         for (i, x) in v.iter().filter(|x| x.kind != "unconnected_items").take(limit).enumerate() {
             let has_changed_override = if x.severity == ticad_drc::Severity::Warning {
                 if let Some(cur) = snap
@@ -4121,7 +4154,19 @@ impl Engine {
                 false
             };
             let sev = if has_changed_override { " [warning]" } else { "" };
-            let waived_tag = if x.state == ticad_drc::ViolationState::Waived { " [waived]" } else { "" };
+            let waived_tag = if x.state == ticad_drc::ViolationState::Waived {
+                " [waived]".to_owned()
+            } else if let Some(old_comment) =
+                ticad_drc::waiver_state::invalidated_comment_for(&waivers, &snap.board, &x.violation_key)
+            {
+                if old_comment.is_empty() {
+                    " [waiver invalidated]".to_owned()
+                } else {
+                    format!(" [waiver invalidated: {old_comment:?}]")
+                }
+            } else {
+                String::new()
+            };
             let _ = writeln!(
                 o,
                 "#{i}{}{}{} {} @{}{}{} :: {}",

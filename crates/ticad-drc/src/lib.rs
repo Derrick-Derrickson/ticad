@@ -16,6 +16,7 @@ pub mod report;
 pub mod rules;
 pub mod violation;
 pub mod waiver;
+pub mod waiver_state;
 
 pub use batch::{parse_report_mode, ReportMode};
 pub use report::{parse_report_format, report, DrcResults, ReportFormat, ReportViolation};
