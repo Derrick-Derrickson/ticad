@@ -4,11 +4,12 @@
 //! and `ItemRef`-backed evaluation, with local evaluation only for non-`ItemRef` items such as
 //! footprints. Evaluation is chunked over the worker pool and deterministic in order.
 
+use crate::appearance::AppearanceHandle;
 use crate::params::{ParamSpec, ParamType};
 use crate::props;
 use crate::registry::{CommandSpec, Registry};
 use rayon::prelude::*;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::{Arc, Mutex};
 use ticad_core::Snapshot;
 use ticad_engine::{Engine, Reply};
@@ -46,15 +47,32 @@ impl QueryFilter {
 
 /// Shared, switchable handle to the active query filter updated by `filter.query`.
 #[derive(Clone, Debug, Default)]
-pub struct QueryFilterHandle(Arc<Mutex<Option<QueryFilter>>>);
+pub struct QueryFilterHandle {
+    inner: Arc<Mutex<Option<QueryFilter>>>,
+    appearance: Option<AppearanceHandle>,
+}
 
 impl QueryFilterHandle {
+    /// Create a handle that synchronises active filter UUIDs with `appearance`.
+    pub fn with_appearance(appearance: AppearanceHandle) -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(None)),
+            appearance: Some(appearance),
+        }
+    }
+
     pub fn get(&self) -> Option<QueryFilter> {
-        self.0.lock().unwrap().clone()
+        self.inner.lock().unwrap().clone()
     }
 
     pub fn set(&self, filter: Option<QueryFilter>) {
-        *self.0.lock().unwrap() = filter;
+        let uuids = filter
+            .as_ref()
+            .map(|f| f.uuids.iter().cloned().collect::<BTreeSet<String>>());
+        *self.inner.lock().unwrap() = filter;
+        if let Some(app) = &self.appearance {
+            app.set_filter_matched_uuids(uuids);
+        }
     }
 
     pub fn clear(&self) {

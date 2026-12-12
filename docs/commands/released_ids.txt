@@ -37,6 +37,7 @@ edit.rip_net
 edit.undo
 export.altium
 fab.export
+fab.exporters
 fab.preset_list
 fab.preset_load
 fab.preset_save
@@ -55,6 +56,8 @@ layer.add_user
 layer.pair
 layer.rename
 leader.add
+net.colour
+net.report
 netclass.assign
 netclass.set
 netgroup.define
@@ -280,6 +283,9 @@ view.preset_import
 view.preset_list
 view.preset_save
 select.query
+filter.clear
+filter.display_mode
+filter.intensity
 filter.query
 panel.show
 workspace.reset
@@ -324,6 +330,9 @@ component.embed
 component.explode
 route.drag
 drc.online_mode
+drc.under_cursor
+drc.next
+drc.prev
 macro.record
 macro.stop
 macro.save
@@ -331,6 +340,9 @@ macro.play
 inspect.distance
 inspect.report
 inspect.report_copy
+inspect.under_cursor
+inspect.next_unrouted
+inspect.prev_unrouted
 layer.move_content
 layer.swap_content
 shape.merge
@@ -422,3 +434,8 @@ ui.menu_move
 ui.menu_reset
 swap.pins
 swap.gates
+highlight.net
+highlight.toggle
+highlight.clear
+highlight.dim
+swap.optimise

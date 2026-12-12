@@ -34,6 +34,12 @@ impl Tool for StubRouteTool {
 fn message_bar_shows_and_dismisses() {
     let mut shell = HeadlessShell::new(None, [1024, 640]).expect("headless shell starts");
     shell.render_initial();
+    // Without a GPU (CI's lavapipe) the software-renderer notice is showing; this test is about the bar itself, so start from an empty one.
+    shell
+        .shell
+        .state
+        .messages
+        .dismiss_key(ticad_ui::sw_notice::KEY_SOFTWARE_RENDERER);
     assert!(shell.shell.state.messages.is_empty());
 
     let info_id = shell.shell.state.notify(

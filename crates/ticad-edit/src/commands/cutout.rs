@@ -27,7 +27,7 @@ fn parse_xy_for(e: &Engine, s: &str, label: &str) -> Result<(f64, f64), String> 
 }
 
 pub fn register(reg: &mut Registry) -> Result<(), String> {
-    let mut s = CommandSpec::new("outline.cutout", "Add board cut-out");
+    let mut s = CommandSpec::new("outline.cutout", "Add Board Cut-Out");
     s.description = "Add a closed internal cut-out (rectangle, circle, or polygon) on Edge.Cuts inside an existing board body.".into();
     s.keywords = ["outline", "cutout", "hole", "edge", "board"].iter().map(|k| k.to_string()).collect();
     s.menu = Some("Edit/Board Outline/Cut-out".into());
@@ -68,7 +68,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut s = CommandSpec::new("outline.slot", "Add routed slot");
+    let mut s = CommandSpec::new("outline.slot", "Add Routed Slot");
     s.description = "Add a plated or unplated routed slot from START to END with the given width.".into();
     s.keywords = ["outline", "slot", "routed", "plated", "unplated"].iter().map(|k| k.to_string()).collect();
     s.menu = Some("Edit/Board Outline/Slot".into());

@@ -1,0 +1,311 @@
+{
+    "$schema": "https://schemas.kicad.org/drc.v1.json",
+    "coordinate_units": "mm",
+    "date": "2026-12-11T03:09:53",
+    "ignored_checks": [
+        {
+            "description": "Footprint has no courtyard defined",
+            "key": "missing_courtyard"
+        },
+        {
+            "description": "Track endpoint not centered on via",
+            "key": "track_not_centered_on_via"
+        },
+        {
+            "description": "Tuning profile track geometries",
+            "key": "tuning_profile_track_geometries"
+        },
+        {
+            "description": "Footprint doesn't match symbol's footprint filters",
+            "key": "footprint_filters_mismatch"
+        },
+        {
+            "description": "Footprint component type doesn't match footprint pads",
+            "key": "footprint_type_mismatch"
+        }
+    ],
+    "included_severities": [
+        "error",
+        "warning"
+    ],
+    "kicad_version": "10.0.8",
+    "schematic_parity": [],
+    "source": "drc_parity_basic.kicad_pcb",
+    "unconnected_items": [
+        {
+            "description": "Missing connection between items",
+            "items": [
+                {
+                    "description": "Track [GND] on F.Cu, length 10.0000 mm",
+                    "pos": {
+                        "x": 30.42,
+                        "y": 25.0
+                    },
+                    "uuid": "a0000000-0000-0000-0000-000000000023"
+                },
+                {
+                    "description": "Track [GND] on F.Cu, length 5.0000 mm",
+                    "pos": {
+                        "x": 40.0,
+                        "y": 20.0
+                    },
+                    "uuid": "a0000000-0000-0000-0000-000000000024"
+                }
+            ],
+            "severity": "error",
+            "type": "unconnected_items"
+        },
+        {
+            "description": "Missing connection between items",
+            "items": [
+                {
+                    "description": "Track [GND] on F.Cu, length 10.0000 mm",
+                    "pos": {
+                        "x": 30.42,
+                        "y": 25.0
+                    },
+                    "uuid": "a0000000-0000-0000-0000-000000000023"
+                },
+                {
+                    "description": "Track [GND] on F.Cu, length 10.0000 mm",
+                    "pos": {
+                        "x": 10.0,
+                        "y": 20.0
+                    },
+                    "uuid": "a0000000-0000-0000-0000-000000000021"
+                }
+            ],
+            "severity": "error",
+            "type": "unconnected_items"
+        },
+        {
+            "description": "Missing connection between items",
+            "items": [
+                {
+                    "description": "Track [GND] on F.Cu, length 2.0000 mm",
+                    "pos": {
+                        "x": 58.0,
+                        "y": 20.0
+                    },
+                    "uuid": "a0000000-0000-0000-0000-000000000025"
+                },
+                {
+                    "description": "Pad 8 [GND] of J1 on F.Cu",
+                    "pos": {
+                        "x": 45.0,
+                        "y": 20.0
+                    },
+                    "uuid": "a0000000-0000-0000-0000-000000000019"
+                }
+            ],
+            "severity": "error",
+            "type": "unconnected_items"
+        }
+    ],
+    "violations": [
+        {
+            "description": "Via diameter (rule 'min_via_d' min diameter 0.5000 mm; actual 0.4500 mm)",
+            "items": [
+                {
+                    "description": "Via [GND] on F.Cu - B.Cu",
+                    "pos": {
+                        "x": 60.0,
+                        "y": 20.0
+                    },
+                    "uuid": "a0000000-0000-0000-0000-000000000031"
+                }
+            ],
+            "severity": "error",
+            "type": "via_diameter"
+        },
+        {
+            "description": "Track width (rule 'min_track_w' min width 0.2000 mm; actual 0.1000 mm)",
+            "items": [
+                {
+                    "description": "Track [GND] on F.Cu, length 5.0000 mm",
+                    "pos": {
+                        "x": 40.0,
+                        "y": 20.0
+                    },
+                    "uuid": "a0000000-0000-0000-0000-000000000024"
+                }
+            ],
+            "severity": "error",
+            "type": "track_width"
+        },
+        {
+            "description": "Unresolved text variable",
+            "items": [
+                {
+                    "description": "PCB text '${MISSING_VAR}' on F.Silkscreen",
+                    "pos": {
+                        "x": 40.0,
+                        "y": 60.0
+                    },
+                    "uuid": "a0000000-0000-0000-0000-000000000043"
+                }
+            ],
+            "severity": "error",
+            "type": "unresolved_variable"
+        },
+        {
+            "description": "Hole size out of range (board setup constraints min hole 0.3000 mm; actual 0.2000 mm)",
+            "items": [
+                {
+                    "description": "Via [GND] on F.Cu - B.Cu",
+                    "pos": {
+                        "x": 60.0,
+                        "y": 20.0
+                    },
+                    "uuid": "a0000000-0000-0000-0000-000000000031"
+                }
+            ],
+            "severity": "error",
+            "type": "drill_out_of_range"
+        },
+        {
+            "description": "Tracks crossing",
+            "items": [
+                {
+                    "description": "Track [GND] on F.Cu, length 10.0000 mm",
+                    "pos": {
+                        "x": 10.0,
+                        "y": 20.0
+                    },
+                    "uuid": "a0000000-0000-0000-0000-000000000021"
+                },
+                {
+                    "description": "Track [VCC] on F.Cu, length 10.0000 mm",
+                    "pos": {
+                        "x": 15.0,
+                        "y": 15.0
+                    },
+                    "uuid": "a0000000-0000-0000-0000-000000000022"
+                }
+            ],
+            "severity": "error",
+            "type": "tracks_crossing"
+        },
+        {
+            "description": "Hole clearance violation (rule 'hole_clr' clearance 0.2500 mm; actual 0.0950 mm)",
+            "items": [
+                {
+                    "description": "Track [GND] on F.Cu, length 10.0000 mm",
+                    "pos": {
+                        "x": 30.42,
+                        "y": 25.0
+                    },
+                    "uuid": "a0000000-0000-0000-0000-000000000023"
+                },
+                {
+                    "description": "NPTH pad of J1",
+                    "pos": {
+                        "x": 30.0,
+                        "y": 30.0
+                    },
+                    "uuid": "a0000000-0000-0000-0000-000000000015"
+                }
+            ],
+            "severity": "error",
+            "type": "hole_clearance"
+        },
+        {
+            "description": "Items not allowed",
+            "items": [
+                {
+                    "description": "Track [GND] on F.Cu, length 5.0000 mm",
+                    "pos": {
+                        "x": 40.0,
+                        "y": 20.0
+                    },
+                    "uuid": "a0000000-0000-0000-0000-000000000024"
+                }
+            ],
+            "severity": "error",
+            "type": "items_not_allowed"
+        },
+        {
+            "description": "Text or graphic on Edge.Cuts layer",
+            "items": [
+                {
+                    "description": "PCB text 'EDGE' on Edge.Cuts",
+                    "pos": {
+                        "x": 25.0,
+                        "y": 60.0
+                    },
+                    "uuid": "a0000000-0000-0000-0000-000000000042"
+                }
+            ],
+            "severity": "error",
+            "type": "text_on_edge_cuts"
+        },
+        {
+            "description": "Mirrored text on front layer",
+            "items": [
+                {
+                    "description": "PCB text 'MIR' on F.Silkscreen",
+                    "pos": {
+                        "x": 10.0,
+                        "y": 60.0
+                    },
+                    "uuid": "a0000000-0000-0000-0000-000000000041"
+                }
+            ],
+            "severity": "warning",
+            "type": "mirrored_text_on_front_layer"
+        },
+        {
+            "description": "Text thickness out of range (rule 'min_text_t' min thickness 0.3000 mm; actual 0.1500 mm)",
+            "items": [
+                {
+                    "description": "PCB text 'MIR' on F.Silkscreen",
+                    "pos": {
+                        "x": 10.0,
+                        "y": 60.0
+                    },
+                    "uuid": "a0000000-0000-0000-0000-000000000041"
+                }
+            ],
+            "severity": "warning",
+            "type": "text_thickness"
+        },
+        {
+            "description": "Text height out of range (rule 'min_text_h' min height 1.5000 mm; actual 1.0000 mm)",
+            "items": [
+                {
+                    "description": "PCB text 'MIR' on F.Silkscreen",
+                    "pos": {
+                        "x": 10.0,
+                        "y": 60.0
+                    },
+                    "uuid": "a0000000-0000-0000-0000-000000000041"
+                }
+            ],
+            "severity": "warning",
+            "type": "text_height"
+        },
+        {
+            "description": "Drilled hole too close to other hole (rule 'hole_to_hole' min 0.3000 mm; actual 0.2000 mm)",
+            "items": [
+                {
+                    "description": "Via [GND] on F.Cu - B.Cu",
+                    "pos": {
+                        "x": 60.0,
+                        "y": 20.0
+                    },
+                    "uuid": "a0000000-0000-0000-0000-000000000031"
+                },
+                {
+                    "description": "Via [GND] on F.Cu - B.Cu",
+                    "pos": {
+                        "x": 60.45,
+                        "y": 20.0
+                    },
+                    "uuid": "a0000000-0000-0000-0000-000000000032"
+                }
+            ],
+            "severity": "warning",
+            "type": "hole_to_hole"
+        }
+    ]
+}

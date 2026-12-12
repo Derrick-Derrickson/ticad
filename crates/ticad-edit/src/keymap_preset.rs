@@ -160,7 +160,9 @@ pub fn load_preset_file(path: &Path) -> Result<(String, Vec<PresetBinding>), Str
         match entry {
             TextEntry::Preset(name) => preset_name = Some(name),
             TextEntry::Bind(ctx, seq, cmd) => bindings.push((ctx, seq, cmd)),
-            TextEntry::Unbind(_, _) => {}
+            TextEntry::Unbind(_, _)
+            | TextEntry::BindGesture(_, _, _)
+            | TextEntry::UnbindGesture(_, _) => {}
         }
     }
     let name = preset_name.unwrap_or_else(|| {

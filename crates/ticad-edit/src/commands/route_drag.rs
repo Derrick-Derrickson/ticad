@@ -6,7 +6,7 @@ use ticad_engine::command::Value;
 use ticad_engine::{ConflictMode, Reply};
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
-    let mut s = CommandSpec::new("route.drag", "Drag segment or corner");
+    let mut s = CommandSpec::new("route.drag", "Drag Segment or Corner");
     s.description = "Drag a track segment or corner by (dx, dy) mm while keeping 45/90-degree neighbours attached with shove or walkaround, or freely in free-angle mode.".into();
     s.keywords = vec!["route".into(), "drag".into(), "shove".into(), "slide".into(), "corner".into()];
     s.menu = Some("Route/Drag".into());

@@ -83,7 +83,7 @@ pub struct ShellState {
     pub snapshot: Option<Arc<Snapshot>>,
     pub board_path: Option<PathBuf>,
     changes_rx: Option<Receiver<Arc<ChangeSet>>>,
-    pending_replies: Vec<(String, bool, Receiver<Reply>)>,
+    pending_replies: Vec<(String, bool, bool, Receiver<Reply>)>,
     pub log: Vec<String>,
     pub(crate) remote: Vec<Remote>,
     pub(crate) scene_cache: Option<(u64, Arc<ticad_model::Board>, Arc<GpuScene>)>,
@@ -109,10 +109,16 @@ pub struct ShellState {
     pub(crate) console_echo: Option<ticad_edit::ConsoleEchoHandle>,
     pub(crate) keymap_handle: Option<KeymapHandle>,
     pub(crate) units_handle: Option<UnitsHandle>,
+    pub(crate) net_report_handle: Option<ticad_edit::net_rows::NetReportHandle>,
+    pub(crate) violation_nav_handle: Option<ticad_edit::violation_view::ViolationNavHandle>,
+    pub(crate) pending_open_rule: Option<String>,
+    pub(crate) pending_violations_filter: Option<ticad_edit::violation_view::SeverityFilter>,
+    pub(crate) panel_context_menu_handled: bool,
     last_units: ticad_model::numeric::LengthUnit,
     pub(crate) view_handle: Option<ViewHandle>,
     pub(crate) last_view_rev: u64,
     pub input: crate::input::InputRouter,
+    pub gesture_recorder: ticad_edit::gesture::StrokeRecorder,
     pub scale: DisplayScale,
     pub antialiasing: Antialiasing,
     pub(crate) appearance_mapper: crate::canvas::appearance_map::AppearanceMapper,
@@ -129,6 +135,7 @@ pub struct ShellState {
     pub osd: crate::osd::OsdState,
     pub messages: crate::status::MessageBar,
     pub drc_prefill: crate::drc_prefill::DrcPrefillDialog,
+    pub cmdline: crate::cmdline::CommandLineState,
     synced_jobs: bool,
     status_events: Vec<crate::status::StatusBarEvent>,
     message_events: Vec<crate::status::MessageBarEvent>,
@@ -162,6 +169,8 @@ pub struct ShellState {
     pub(crate) open_toolbars_requested: bool,
     pub(crate) unsaved_cached: bool,
     pub(crate) canvas_layer_id: Option<egui::LayerId>,
+    pub(crate) last_canvas_rect: Option<egui::Rect>,
+    pub pick_menu: crate::canvas::pick_menu::PickMenuState,
     pub(crate) manage_documents: bool,
     pub(crate) pending_document_opens: Vec<PathBuf>,
     pub(crate) route_options_in_flight: u32,
@@ -240,6 +249,12 @@ impl ShellState {
         let units_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.units()));
+        let net_report_handle = handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.net_report()));
+        let violation_nav_handle = handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.violation_nav()));
         let view_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.view()));
@@ -287,6 +302,7 @@ impl ShellState {
             let _ = ph.register_schema(crate::overlays::hover::register_hover_prefs);
             let _ = ph.register_schema(crate::status_fields::register_status_prefs);
             let _ = ph.register_schema(crate::session_restore::register_session_prefs);
+            let _ = ph.register_schema(crate::widgets::table_sync::register_table_sync_prefs);
             if let Some(dir) = &recovery_state_dir {
                 let _ = ph.attach(dir.join("prefs.toml"));
             } else if attach_default_prefs
@@ -342,6 +358,11 @@ impl ShellState {
         editor.set_sheet_visible(view_handle.as_ref().is_some_and(ViewHandle::sheet));
         editor.set_grid_visible(view_handle.as_ref().is_none_or(ViewHandle::grid));
         editor.attach_wake(wake.clone());
+        editor.attach_jobs(handle.jobs());
+        editor.set_route_settings(handle.route_settings());
+        if let Some(sender) = handle.tool_state_sender() {
+            editor.attach_tool_state_sender(sender);
+        }
         status.journal_bytes = journal_size;
         status.rule_mode = editor.rule_mode();
         let last_units = units_handle
@@ -398,10 +419,16 @@ impl ShellState {
             console_echo,
             keymap_handle,
             units_handle,
+            net_report_handle,
+            violation_nav_handle,
+            pending_open_rule: None,
+            pending_violations_filter: None,
+            panel_context_menu_handled: false,
             last_units,
             view_handle,
             last_view_rev: 0,
             input: crate::input::InputRouter::new(),
+            gesture_recorder: ticad_edit::gesture::StrokeRecorder::new(),
             scale,
             antialiasing,
             appearance_mapper: crate::canvas::appearance_map::AppearanceMapper::new(),
@@ -415,6 +442,7 @@ impl ShellState {
             status,
             progress: crate::progress::ProgressTracker::new(),
             drc_prefill: crate::drc_prefill::DrcPrefillDialog::new(),
+            cmdline: crate::cmdline::CommandLineState::new(),
             window_focused: true,
             osd: crate::osd::OsdState::default(),
             messages: crate::status::MessageBar::new(),
@@ -450,6 +478,8 @@ impl ShellState {
             open_toolbars_requested: false,
             unsaved_cached: false,
             canvas_layer_id: None,
+            last_canvas_rect: None,
+            pick_menu: crate::canvas::pick_menu::PickMenuState::new(),
             manage_documents: false,
             pending_document_opens: Vec::new(),
             route_options_in_flight: 0,
@@ -458,6 +488,7 @@ impl ShellState {
         state.refresh_unsaved();
         if let Some(status) = recovery_status {
             crate::recovery::post_recovery_message(&mut state, &status);
+            crate::recovery_resume::resume_after_recovery(&mut state, &status);
         }
         state.sync_cursor_click_handler();
         state.sync_cursor_move_handler();
@@ -500,7 +531,7 @@ impl ShellState {
                         crate::live::ACTION_FILE_CHANGE_RELOAD => {
                             self.messages.dismiss(*id);
                             self.external_change_msg_id = None;
-                            self.send_command_inner("file.revert", Params::new(), true, false);
+                            self.send_command_inner("file.revert", Params::new(), true, false, false);
                         }
                         crate::live::ACTION_FILE_CHANGE_KEEP => {
                             self.messages.dismiss(*id);
@@ -511,7 +542,7 @@ impl ShellState {
                             self.messages.dismiss(*id);
                             self.disk_diverged = false;
                             let params = self.pending_save_params.take().unwrap_or_default();
-                            self.send_command_inner("board.save", params, false, false);
+                            self.send_command_inner("board.save", params, false, false, false);
                         }
                         crate::live::ACTION_SAVE_OVERWRITE_CANCEL => {
                             self.messages.dismiss(*id);
@@ -770,6 +801,14 @@ impl ShellState {
             .unwrap_or_default()
     }
 
+    /// Read the active mouse stroke gesture settings from preferences.
+    pub fn gesture_settings(&self) -> ticad_edit::gesture::GestureSettings {
+        self.prefs_handle
+            .as_ref()
+            .map(ticad_edit::gesture::GestureSettings::from_prefs)
+            .unwrap_or_default()
+    }
+
     /// Shared view handle for synchronous view commands and history.
     pub fn view_handle(&self) -> Option<&ViewHandle> {
         self.view_handle.as_ref()
@@ -877,6 +916,9 @@ impl ShellState {
     }
 
     fn is_ui_thread_view_command(&self, id: &str) -> bool {
+        if id == "drc.next" || id == "drc.prev" {
+            return true;
+        }
         if (!id.starts_with("view.")
             && !id.starts_with("cursor.")
             && !id.starts_with("ui.toolbar_")
@@ -1141,19 +1183,300 @@ impl ShellState {
                 }
             }
         }
+        self.editor
+            .on_command_result(cmd, !reply.is_error, self.snapshot.as_deref());
+        let active_route = self.handle.active_route();
+        self.editor
+            .sync_route(active_route.as_deref(), self.snapshot.as_deref());
+    }
+
+    fn open_under_cursor_popup(
+        &mut self,
+        id: &str,
+        params: &Params,
+    ) -> Option<ticad_model::units::Point> {
+        let snap = self.snapshot.clone()?;
+        let point = match (params.length("x"), params.length("y")) {
+            (Some(x), Some(y)) => ticad_model::units::Point::new(x, y),
+            _ => self
+                .editor
+                .cursor()
+                .map(|c| c.raw)
+                .unwrap_or(self.editor.view.center),
+        };
+        let screen_pos = if let Some(rect) = self.last_canvas_rect {
+            let vp = ticad_edit::view::ViewportSize::new(rect.width() as f64, rect.height() as f64);
+            let sp = self.editor.view.board_to_screen(point, vp);
+            egui::pos2(rect.min.x + sp.x as f32, rect.min.y + sp.y as f32)
+        } else {
+            egui::pos2(200.0, 200.0)
+        };
+        if id == "inspect.under_cursor" {
+            let (appearance, _) = self.appearance_and_theme();
+            let candidates = ticad_edit::pick::pick(
+                point,
+                crate::canvas::pick_menu::UNDER_CURSOR_RADIUS_NM,
+                &self.editor.select_filter().get(),
+                &appearance,
+                &snap,
+            );
+            self.pick_menu
+                .open_objects_under_cursor(screen_pos, &candidates, &snap.board);
+        } else if id == "drc.under_cursor" {
+            use crate::canvas::pick_menu::ViolationSource;
+            let markers = crate::canvas::pick_menu::SnapshotViolationSource.violations_at(
+                &snap,
+                point,
+                crate::canvas::pick_menu::UNDER_CURSOR_RADIUS_NM,
+            );
+            self.pick_menu
+                .open_violations_under_cursor(screen_pos, &markers);
+        }
+        Some(point)
+    }
+
+    pub(crate) fn apply_pick_menu_actions(
+        &mut self,
+        actions: Vec<crate::canvas::pick_menu::PickMenuAction>,
+    ) {
+        use crate::canvas::pick_menu::PickMenuAction;
+        for action in actions {
+            match action {
+                PickMenuAction::SelectObject { uuid, modifiers } => {
+                    if modifiers.shift {
+                        self.editor.selection.add(uuid);
+                    } else if modifiers.ctrl {
+                        self.editor.selection.toggle(uuid);
+                    } else {
+                        self.editor.selection.replace([uuid]);
+                    }
+                    let items = self.editor.selection.items().to_vec();
+                    if let Some(sh) = self.editor.shared_selection() {
+                        sh.replace(items.clone());
+                    }
+                    let _ = self
+                        .handle
+                        .invoke_read("select.set", Params::new().text("items", &items.join(" ")));
+                }
+                PickMenuAction::ZoomObject { uuid } => {
+                    self.trigger_pick_menu_object_zoom(&uuid);
+                }
+                PickMenuAction::InspectObject { uuid } => {
+                    self.trigger_pick_menu_object_inspect(&uuid);
+                }
+                PickMenuAction::SelectViolation { selection_id } => {
+                    self.trigger_pick_menu_violation_select(&selection_id);
+                }
+                PickMenuAction::ZoomViolation { goto_target } => {
+                    self.trigger_pick_menu_violation_zoom(&goto_target);
+                }
+                PickMenuAction::InspectViolation { key } => {
+                    self.trigger_pick_menu_violation_inspect(&key);
+                }
+            }
+        }
+    }
+
+    pub fn trigger_pick_menu_object_select(&mut self, uuid: &str) {
+        self.editor.selection.replace([uuid.to_owned()]);
+        if let Some(sh) = self.editor.shared_selection() {
+            sh.replace(self.editor.selection.items().to_vec());
+        }
+        let _ = self
+            .handle
+            .invoke_read("select.set", Params::new().text("items", uuid));
+        self.pick_menu.close();
+    }
+
+    pub fn trigger_pick_menu_object_zoom(&mut self, uuid: &str) {
+        self.editor.selection.replace([uuid.to_owned()]);
+        if let Some(sh) = self.editor.shared_selection() {
+            sh.replace(self.editor.selection.items().to_vec());
+        }
+        let _ = self
+            .handle
+            .invoke_read("select.set", Params::new().text("items", uuid));
+        self.send_command("view.zoom_fit_selection", Params::new());
+        self.pick_menu.close();
+    }
+
+    pub fn trigger_pick_menu_object_inspect(&mut self, uuid: &str) {
+        self.editor.selection.replace([uuid.to_owned()]);
+        if let Some(sh) = self.editor.shared_selection() {
+            sh.replace(self.editor.selection.items().to_vec());
+        }
+        let reply = self
+            .handle
+            .invoke_read("inspect.report", Params::new().text("item", uuid));
+        if !reply.text.is_empty() {
+            if reply.is_error {
+                self.status.set_transient(reply.text.clone());
+            }
+            self.log.push(reply.text);
+        }
+        self.pick_menu.close();
+    }
+
+    pub fn trigger_pick_menu_violation_select(&mut self, selection_id: &str) {
+        self.editor.selection.replace([selection_id.to_owned()]);
+        if let Some(sh) = self.editor.shared_selection() {
+            sh.replace(self.editor.selection.items().to_vec());
+        }
+        self.pick_menu.close();
+    }
+
+    pub fn trigger_pick_menu_violation_zoom(&mut self, goto_target: &str) {
+        self.send_command("view.goto", Params::new().text("target", goto_target));
+        self.pick_menu.close();
+    }
+
+    pub fn trigger_pick_menu_violation_inspect(&mut self, key: &ticad_drc::ViolationKey) {
+        let sel_id = ticad_edit::overlays::markers::marker_selection_id(key);
+        self.editor.selection.replace([sel_id]);
+        if let Some(sh) = self.editor.shared_selection() {
+            sh.replace(self.editor.selection.items().to_vec());
+        }
+        let summary = if let Some(snap) = self.snapshot.as_ref() {
+            ticad_edit::overlays::markers::collect_markers(snap)
+                .iter()
+                .find(|m| &m.key == key)
+                .map(|m| {
+                    let entry = crate::canvas::pick_menu::ViolationEntry::from_marker(m);
+                    if entry.detail.is_empty() {
+                        entry.label
+                    } else {
+                        format!("{} — {}", entry.label, entry.detail)
+                    }
+                })
+                .unwrap_or_else(|| key.to_string())
+        } else {
+            key.to_string()
+        };
+        self.status.set_transient(summary.clone());
+        self.log.push(summary);
+        self.pick_menu.close();
+    }
+
+    /// Activate an interactive canvas tool (`select`, `move`, `route`, or `draw`) via `EditorState::activate_tool`.
+    pub fn activate_interactive_tool(&mut self, tool_id: &str) -> bool {
+        let Some(snap) = self.snapshot.clone() else {
+            return false;
+        };
+        let (selection, appearance, units) = if let Some(d) = self.handle.dispatcher()
+            && let Some(reg) = d.as_any().downcast_ref::<Registry>()
+        {
+            (
+                reg.selection().inner().clone(),
+                reg.appearance(),
+                reg.units(),
+            )
+        } else {
+            (
+                self.editor
+                    .shared_selection()
+                    .map(|s| s.inner().clone())
+                    .unwrap_or_else(|| {
+                        Arc::new(std::sync::Mutex::new(self.editor.selection.clone()))
+                    }),
+                ticad_edit::appearance::AppearanceHandle::default(),
+                ticad_edit::units::UnitsHandle::default(),
+            )
+        };
+        match tool_id {
+            "select" => {
+                while self
+                    .editor
+                    .active_tool_id()
+                    .is_some_and(|id| id != "select")
+                {
+                    if self.editor.pop_tool(&snap).is_none() {
+                        break;
+                    }
+                }
+                self.active_tool = crate::tr!("tool-select", context: "Default active tool name");
+                true
+            }
+            "move" => {
+                let snapper = self.tool_snapper(&appearance, false);
+                let tool = ticad_edit::tools::MoveTool::new(selection, appearance, units)
+                    .with_snapper(snapper);
+                let step = self.editor.activate_tool(Box::new(tool), &snap);
+                self.sync_tool_back_handler();
+                self.active_tool = crate::tr!("tool-move", context: "Toolbox move tool name");
+                for cmd in step.commands {
+                    self.send_command(&cmd.id, cmd.params);
+                }
+                true
+            }
+            "route" => {
+                let snapper = self.tool_snapper(&appearance, true);
+                let tool = ticad_edit::tools::RouteTool::new(appearance).with_snapper(snapper);
+                let step = self.editor.activate_tool(Box::new(tool), &snap);
+                if let Some(active_route) = self.handle.active_route() {
+                    self.editor.sync_route(Some(&active_route), Some(&snap));
+                }
+                self.sync_tool_back_handler();
+                self.active_tool = crate::tr!("tool-route", context: "Toolbox route tool name");
+                for cmd in step.commands {
+                    self.send_command(&cmd.id, cmd.params);
+                }
+                true
+            }
+            "draw" => {
+                let snapper = self.tool_snapper(&appearance, false);
+                let tool = ticad_edit::tools::DrawTool::new(appearance)
+                    .with_units(units)
+                    .with_snapper(snapper);
+                let step = self.editor.activate_tool(Box::new(tool), &snap);
+                self.sync_tool_back_handler();
+                self.active_tool = crate::tr!("tool-draw", context: "Toolbox draw tool name");
+                for cmd in step.commands {
+                    self.send_command(&cmd.id, cmd.params);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn tool_snapper(
+        &self,
+        appearance: &ticad_edit::appearance::AppearanceHandle,
+        include_hotspots: bool,
+    ) -> Arc<ticad_edit::snap::Snapper> {
+        let mut snapper = match &self.prefs_handle {
+            Some(prefs) => ticad_edit::snap::Snapper::with_prefs(prefs.clone()),
+            None => ticad_edit::snap::Snapper::new(),
+        };
+        if include_hotspots {
+            let source = match &self.prefs_handle {
+                Some(prefs) => ticad_edit::snap_objects::ObjectHotspotSource::with_prefs(
+                    prefs.clone(),
+                ),
+                None => ticad_edit::snap_objects::ObjectHotspotSource::new(),
+            }
+            .with_appearance(appearance.clone());
+            snapper.add_source(Box::new(source));
+        }
+        Arc::new(snapper)
     }
 
     /// Send a registry command to the commit thread without blocking the UI thread.
     /// Read-only view commands are answered synchronously on the UI thread so they never
     /// enter the commit queue and take effect in the same frame (ARCH_UI_005).
     pub fn send_command(&mut self, id: &str, params: Params) {
-        self.send_command_inner(id, params, true, false);
+        self.send_command_inner(id, params, true, false, false);
+    }
+
+    /// Send a registry command invoked from the main-window command line.
+    pub fn send_command_from_cmdline(&mut self, id: &str, params: Params) {
+        self.send_command_inner(id, params, true, false, true);
     }
 
     /// Send a registry command invoked by a hotkey; if the reply declares an indicator,
     /// show it on the canvas OSD (REQ_UI_078, UIG-062).
     pub fn send_command_from_hotkey(&mut self, id: &str, params: Params) {
-        self.send_command_inner(id, params, true, true);
+        self.send_command_inner(id, params, true, true, false);
     }
 
     fn send_command_inner(
@@ -1162,7 +1485,16 @@ impl ShellState {
         mut params: Params,
         check_overwrite: bool,
         from_hotkey: bool,
+        from_cmdline: bool,
     ) {
+        if id == "route.begin" && params.0.is_empty() && !from_cmdline {
+            let _ = self.activate_interactive_tool("route");
+            return;
+        }
+        if id == "edit.move" && params.0.is_empty() && from_hotkey {
+            let _ = self.activate_interactive_tool("move");
+            return;
+        }
         if id == "check.drc" && params.bool("refill").is_none() {
             let stale_count = self
                 .snapshot
@@ -1221,13 +1553,48 @@ impl ShellState {
                 return;
             }
         }
-        if self.is_ui_thread_view_command(id) {
-            let reply = self.handle.invoke_read(id, params);
+        if id == "inspect.under_cursor" || id == "drc.under_cursor" {
+            let resolved_params = if let Some(point) = self.open_under_cursor_popup(id, &params)
+                && params.get("x").is_none()
+                && params.get("y").is_none()
+            {
+                params
+                    .clone()
+                    .with("x", ticad_engine::command::Value::Length(point.x))
+                    .with("y", ticad_engine::command::Value::Length(point.y))
+            } else {
+                params
+            };
+            let reply = self.handle.invoke_read(id, resolved_params);
             if !reply.text.is_empty() {
                 if reply.is_error {
                     self.status.set_transient(reply.text.clone());
                 }
                 self.log.push(reply.text.clone());
+            }
+            if from_cmdline {
+                if reply.is_error {
+                    self.cmdline.set_error(reply.text.clone());
+                } else {
+                    self.cmdline.clear_error();
+                }
+            }
+            return;
+        }
+        if self.is_ui_thread_view_command(id) {
+            let reply = self.handle.invoke_read(id, params);
+            if !reply.text.is_empty() {
+                if reply.is_error || id == "drc.next" || id == "drc.prev" {
+                    self.status.set_transient(reply.text.clone());
+                }
+                self.log.push(reply.text.clone());
+            }
+            if from_cmdline {
+                if reply.is_error {
+                    self.cmdline.set_error(reply.text.clone());
+                } else {
+                    self.cmdline.clear_error();
+                }
             }
             if from_hotkey
                 && !reply.is_error
@@ -1236,14 +1603,20 @@ impl ShellState {
                 self.osd.show(indicator.clone());
             }
             self.sync_view_from_handle();
+            let _ = crate::multi_view::sync_shared_selection(self);
             self.sync_units_from_handle();
             let _ = self.drain_pending_cursor_moves();
             let _ = self.drain_pending_cursor_clicks();
             return;
         }
         self.progress.note_pending_command(id);
-        let rx = self.handle.invoke(id, params);
-        self.pending_replies.push((id.to_owned(), from_hotkey, rx));
+        let rx = if from_cmdline {
+            self.handle.invoke_tl(id, params)
+        } else {
+            self.handle.invoke(id, params)
+        };
+        self.pending_replies
+            .push((id.to_owned(), from_hotkey, from_cmdline, rx));
     }
 
     /// Poll for commit-thread snapshot updates, command replies, and remote updates.
@@ -1255,6 +1628,8 @@ impl ShellState {
             match rx.try_recv() {
                 Ok(Ok(_)) => {
                     self.board_path = self.handle.path();
+                    self.editor
+                        .sync_tool_state_sender(self.handle.tool_state_sender());
                     self.refresh_unsaved();
                     if self.track_active_board
                         && let Some(p) = &self.board_path
@@ -1263,6 +1638,7 @@ impl ShellState {
                     }
                     if let Some(status) = self.handle.recovery_status() {
                         crate::recovery::post_recovery_message(self, &status);
+                        crate::recovery_resume::resume_after_recovery(self, &status);
                     }
                     if self.watch_on_open
                         && !self
@@ -1302,11 +1678,18 @@ impl ShellState {
         }
 
         let mut remaining = Vec::with_capacity(self.pending_replies.len());
-        for (cmd, from_hotkey, rx) in std::mem::take(&mut self.pending_replies) {
+        for (cmd, from_hotkey, from_cmdline, rx) in std::mem::take(&mut self.pending_replies) {
             match rx.try_recv() {
                 Ok(reply) => {
                     if !reply.text.is_empty() {
                         self.log.push(reply.text.clone());
+                    }
+                    if from_cmdline {
+                        if reply.is_error {
+                            self.cmdline.set_error(reply.text.clone());
+                        } else {
+                            self.cmdline.clear_error();
+                        }
                     }
                     if from_hotkey
                         && !reply.is_error
@@ -1323,8 +1706,13 @@ impl ShellState {
                     self.handle_command_reply(&cmd, &reply);
                     changed = true;
                 }
-                Err(std::sync::mpsc::TryRecvError::Empty) => remaining.push((cmd, from_hotkey, rx)),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    remaining.push((cmd, from_hotkey, from_cmdline, rx));
+                }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    if from_cmdline {
+                        self.cmdline.set_error("commit thread stopped");
+                    }
                     self.progress.finish_pending_command(
                         &cmd,
                         true,
@@ -1367,6 +1755,11 @@ impl ShellState {
             self.snapshot = latest;
             self.board_path = self.handle.path();
             self.refresh_unsaved();
+            if (board_changed || self.snapshot.is_none())
+                && let Some(h) = &self.net_report_handle
+            {
+                h.clear();
+            }
             if prev_rev != next_rev || board_changed || prev_rev.is_none() {
                 if let Some(snap) = &self.snapshot {
                     self.editor.sync_snapshot(snap);
@@ -1377,6 +1770,14 @@ impl ShellState {
             }
             changed = true;
         }
+        let rs = self.handle.route_settings();
+        if rs != *self.editor.route_settings() {
+            self.editor.set_route_settings(rs);
+            changed = true;
+        }
+        let active_route = self.handle.active_route();
+        self.editor
+            .sync_route(active_route.as_deref(), self.snapshot.as_deref());
         if crate::notifications::sync_stale_zones(self) {
             changed = true;
         }
@@ -1442,6 +1843,8 @@ impl ShellState {
         self.sync_tool_back_handler();
         self.sync_cursor_click_handler();
         self.sync_cursor_move_handler();
+        self.editor
+            .sync_tool_state_sender(self.handle.tool_state_sender());
 
         let rule_mode = self.editor.rule_mode();
         if self.status.rule_mode != rule_mode {
@@ -1676,7 +2079,9 @@ impl Shell {
             menubar_restored_once: false,
             last_canvas_id: None,
         };
+        shell.palette.warm(&shell.state);
         crate::panels::console::ConsolePanel::register(&mut shell);
+        crate::panels::design_status::DesignStatusPanel::register(&mut shell);
         crate::panels::history::HistoryPanel::register(&mut shell);
         crate::panels::history_versions::VersionsPanel::register(&mut shell);
         crate::panels::layers::LayersPanel::register(&mut shell);
@@ -1688,6 +2093,7 @@ impl Shell {
         crate::panels::route_settings::RouteSettingsPanel::register(&mut shell);
         crate::panels::search::SearchPanel::register(&mut shell);
         crate::panels::select_filter::SelectFilterPanel::register(&mut shell);
+        crate::panels::violations::ViolationsPanel::register(&mut shell);
         shell.restore_workspace_layout();
         shell
     }
@@ -1833,6 +2239,23 @@ impl Shell {
                 Some(page) => self.board_setup.open_page(&page),
                 None => self.board_setup.open(),
             }
+        }
+        if let Some(rule) = self.state.pending_open_rule.take() {
+            self.preferences.close();
+            self.shortcuts.close();
+            self.toolbars.close();
+            let snap = self.state.snapshot.clone();
+            self.board_setup
+                .open_rule(&rule, snap.as_ref().map(|s| &*s.board));
+        }
+        if let Some(filter) = self.state.pending_violations_filter.take()
+            && let Some(panel) = self
+                .workspace
+                .panel_mut::<crate::panels::violations::ViolationsPanel>(
+                    crate::panels::violations::PANEL_ID,
+                )
+        {
+            panel.set_severity_filter(filter);
         }
     }
 
@@ -2009,6 +2432,9 @@ impl Shell {
             .handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.documents()));
+        self.state
+            .editor
+            .sync_tool_state_sender(self.state.handle.tool_state_sender());
     }
 
     pub(crate) fn sync_document_handles(&self) {
@@ -2333,7 +2759,8 @@ impl Shell {
             || self.shortcuts.is_open()
             || self.toolbars.is_open()
             || self.board_setup.is_open()
-            || self.documents.pending_close_confirmation().is_some();
+            || self.documents.pending_close_confirmation().is_some()
+            || self.state.pick_menu.is_open();
         crate::input::dispatch_key_events(
             root.ctx(),
             &mut self.state,
@@ -2558,13 +2985,18 @@ impl Shell {
         self.frame_regions.status_bar = Some(r.inner);
 
         // 5. Command line immediately above the status bar (UIG-007, UIG-014)
+        // No vertical margin or separator: the input is already a full 24 px target (UIG-032), and
+        // any extra height comes out of the canvas (canvas at least 60 % of the default layout).
         let r = egui::Panel::bottom("command_line")
             .min_size(command_line_h)
-            .frame(bar_frame(view_fill))
+            .show_separator_line(false)
+            .frame(bar_frame(view_fill).inner_margin(egui::Margin::symmetric(6, 0)))
             .show(root, |ui| {
                 let inner = ui.scope(|ui| {
                     if let Some(slot) = &mut self.command_line_slot {
                         slot(ui, &mut self.state);
+                    } else {
+                        crate::cmdline::show(ui, &mut self.state);
                     }
                 });
                 crate::a11y::label_response(
@@ -2722,6 +3154,11 @@ impl Shell {
         if let Some(action) = bottom_placeholder_action.or(placeholder_action) {
             self.apply_placeholder_action(action);
         }
+        if !self.workspace.is_panel_visible(crate::panels::nets::PANEL_ID)
+            && let Some(h) = &self.state.net_report_handle
+        {
+            h.clear();
+        }
         if self.regions.dock_area.is_none() {
             self.regions.dock_area = Some(dock_resp.response.rect);
         }
@@ -2734,6 +3171,13 @@ impl Shell {
         self.regions.canvas = canvas_rect;
         if self.frame_regions.canvas.is_some() {
             self.last_canvas_id = self.frame_regions.canvas;
+        }
+        if let Some(cr) = canvas_rect {
+            let actions = self
+                .state
+                .pick_menu
+                .show(root.ctx(), cr, &self.state.ui_tokens);
+            self.state.apply_pick_menu_actions(actions);
         }
 
         self.workspace
@@ -3130,12 +3574,14 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                             && ui.input(|i| {
                                 i.pointer.button_released(egui::PointerButton::Secondary)
                             }));
-                    if right_click {
+                    let handled_by_panel = std::mem::take(&mut self.state.panel_context_menu_handled);
+                    if !handled_by_panel && right_click {
                         let pos = ui
                             .input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos()))
                             .unwrap_or_else(|| panel_rect.center());
                         self.menus.open_panel_context_menu(pos, self.state);
-                    } else if !text_input_focused(ui.ctx())
+                    } else if !handled_by_panel
+                        && !text_input_focused(ui.ctx())
                         && ui.input(|i| {
                             i.key_pressed(egui::Key::Menu)
                                 || (i.modifiers.shift && i.key_pressed(egui::Key::F10))
@@ -3272,6 +3718,9 @@ pub(crate) struct Core {
     focus: FocusManager,
     pub(crate) last_accesskit_update: Option<egui::accesskit::TreeUpdate>,
     pub(crate) last_viewport_outputs: BTreeMap<egui::ViewportId, egui::ViewportOutput>,
+    pub(crate) last_frame_timings: crate::latency::FrameTimings,
+    pub(crate) max_frame_timings: crate::latency::FrameTimings,
+    fonts_warmed: bool,
 }
 
 fn collect_shape_texts(
@@ -3332,6 +3781,9 @@ impl Core {
             focus: FocusManager::default(),
             last_accesskit_update: None,
             last_viewport_outputs: BTreeMap::new(),
+            last_frame_timings: crate::latency::FrameTimings::default(),
+            max_frame_timings: crate::latency::FrameTimings::default(),
+            fonts_warmed: false,
         }
     }
 
@@ -3354,6 +3806,7 @@ impl Core {
         winit_host: Option<WinitHostArgs<'_>>,
     ) -> (egui::PlatformOutput, Option<Instant>) {
         let t0 = Instant::now();
+        let t_sync = Instant::now();
         shell.state.sync_theme();
         shell.state.sync_language();
         shell.state.sync_scale(self.egui_ctx.pixels_per_point());
@@ -3366,12 +3819,19 @@ impl Core {
         if std::mem::take(&mut shell.state.theme_dirty) {
             shell.state.ui_tokens.apply(&self.egui_ctx);
         }
+        let sync_ns = t_sync.elapsed().as_nanos() as u64;
+        let t_input = Instant::now();
         if !shell.palette.is_open()
             && !shell.preferences.is_open()
             && !shell.board_setup.is_open()
         {
-            self.focus.preprocess_input(&self.egui_ctx, &mut raw);
+            self.focus.preprocess_input(
+                &self.egui_ctx,
+                &mut raw,
+                crate::cmdline::wants_tab(&shell.state),
+            );
         }
+        let input_ns = t_input.elapsed().as_nanos() as u64;
         let canvas_tex = self.canvas.texture();
         let extra_textures: HashMap<crate::documents::DocumentId, (egui::TextureId, (u32, u32))> =
             self.extra_canvases
@@ -3401,7 +3861,25 @@ impl Core {
         });
 
         HEADLESS_VIEWPORT_OUTPUTS.with(|cell| cell.borrow_mut().clear());
+        let t_ui = Instant::now();
+        let warm_fonts = !self.fonts_warmed;
+        self.fonts_warmed = true;
         let mut out = self.egui_ctx.clone().run_ui(raw, |root| {
+            if warm_fonts {
+                let tokens = &shell.state.ui_tokens;
+                let sample = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-+/:()[] ";
+                let transparent = tokens.fg_inactive.gamma_multiply(0.0);
+                let painter = root.painter();
+                for font in [&tokens.text_body, &tokens.text_small, &tokens.text_mono] {
+                    painter.text(
+                        egui::pos2(-1000.0, -1000.0),
+                        egui::Align2::LEFT_TOP,
+                        sample,
+                        font.clone(),
+                        transparent,
+                    );
+                }
+            }
             let open_palette = root.ctx().input_mut(|i| {
                 i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::P)
                     || i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::ALT, egui::Key::I)
@@ -3442,13 +3920,17 @@ impl Core {
             }
         });
         drop(_host_guard);
+        let ui_ns = t_ui.elapsed().as_nanos() as u64;
         if let Some(update) = out.platform_output.accesskit_update.take() {
             self.focus
                 .update_from_accesskit(&shell.frame_regions, &update);
             self.last_accesskit_update = Some(update);
         }
 
+        let t_scene = Instant::now();
         let scene = shell.state.scene_for_draw(&self.gpu);
+        let scene_ns = t_scene.elapsed().as_nanos() as u64;
+        let t_canvas = Instant::now();
         let snap_rev = shell.state.snapshot.as_ref().map(|s| s.rev);
         let (view_ref, comp_ref, app_rev) = match view_for_draw.as_ref() {
             Some((v, c, rev)) => (Some(v), Some(c), *rev),
@@ -3498,6 +3980,7 @@ impl Core {
                 }
             }
         }
+        let canvas_ns = t_canvas.elapsed().as_nanos() as u64;
 
         self.last_frame_texts.clear();
         self.last_frame_text_rects.clear();
@@ -3519,6 +4002,7 @@ impl Core {
             }
         });
 
+        let t_egui_render = Instant::now();
         render_egui_to_view(
             &self.gpu,
             &mut self.egui_renderer,
@@ -3527,6 +4011,20 @@ impl Core {
             target_view,
             size,
         );
+        let egui_render_ns = t_egui_render.elapsed().as_nanos() as u64;
+        let total_ns = t0.elapsed().as_nanos() as u64;
+        let timings = crate::latency::FrameTimings {
+            poll_ns: 0,
+            sync_ns,
+            input_ns,
+            ui_ns,
+            scene_ns,
+            canvas_ns,
+            egui_render_ns,
+            total_ns,
+        };
+        self.last_frame_timings = timings;
+        self.max_frame_timings = crate::latency::FrameTimings::max_of(self.max_frame_timings, timings);
         shell.state.frame_ms = shell.state.frame_ms * 0.9 + t0.elapsed().as_secs_f32() * 100.0;
         let next_repaint = out
             .viewport_output
@@ -4224,6 +4722,39 @@ pub fn run_live(board: Option<PathBuf>, live: Live) -> Result<(), Box<dyn std::e
     Ok(())
 }
 
+/// Run the GUI headlessly on the software (lavapipe) adapter, optionally serving `tl` over TCP.
+///
+/// Prints `TICAD_GUI_STATE active_tool=<id|none>` to stdout on startup and whenever the active
+/// tool changes, so child-process crash-recovery tests can verify GUI tool resumption without a
+/// display server.
+pub fn run_headless_live(
+    board: Option<PathBuf>,
+    live: Live,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use std::io::Write as _;
+    let mut shell =
+        HeadlessShell::new_with_live_and_adapter(board, [1280, 800], live, Some("software"))?;
+    let start = Instant::now();
+    let report = |tool: Option<&str>| {
+        let name = tool.unwrap_or("none");
+        println!("TICAD_GUI_STATE active_tool={name}");
+        let _ = std::io::stdout().flush();
+    };
+    let mut last_tool = shell.shell.state.editor.active_tool_id().map(str::to_owned);
+    report(last_tool.as_deref());
+    loop {
+        if !shell.step_if_woken(start.elapsed()) {
+            let _ = shell.step_idle(start.elapsed());
+        }
+        let cur = shell.shell.state.editor.active_tool_id().map(str::to_owned);
+        if cur != last_tool {
+            report(cur.as_deref());
+            last_tool = cur;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// Headless shell driver for lavapipe UI tests and `snapshot`.
 pub struct HeadlessShell {
     core: Core,
@@ -4257,6 +4788,15 @@ impl HeadlessShell {
         prefer_adapter: Option<&str>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         Self::new_with_live_and_adapter(board, size, Live::default(), prefer_adapter)
+    }
+
+    pub fn new_with_adapter_and_jobs(
+        board: Option<PathBuf>,
+        size: [u32; 2],
+        prefer_adapter: Option<&str>,
+        jobs: Arc<ticad_core::jobs::Jobs>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::new_inner(board, size, Live::default(), prefer_adapter, Some(jobs), None)
     }
 
     pub fn new_with_live_and_adapter(
@@ -4622,6 +5162,21 @@ impl HeadlessShell {
         self.redraw.mark_change();
     }
 
+    /// Most recent frame's per-section UI-thread timings.
+    pub fn last_frame_timings(&self) -> crate::latency::FrameTimings {
+        self.core.last_frame_timings
+    }
+
+    /// Element-wise maximum of per-section UI-thread timings since startup or last reset.
+    pub fn max_frame_timings(&self) -> crate::latency::FrameTimings {
+        self.core.max_frame_timings
+    }
+
+    /// Reset the accumulated maximum per-section UI-thread timings.
+    pub fn reset_max_frame_timings(&mut self) {
+        self.core.max_frame_timings = crate::latency::FrameTimings::default();
+    }
+
     fn draw_frame(&mut self, events: Vec<egui::Event>, time: Duration) {
         let mut all_events = std::mem::take(&mut self.pending_events);
         all_events.extend(events);
@@ -4639,13 +5194,24 @@ impl HeadlessShell {
             .entry(egui::ViewportId::ROOT)
             .or_default()
             .native_pixels_per_point = Some(ppp);
+        let t_poll = Instant::now();
         let mut state_changed = self.shell.state.poll_changes();
         if self.shell.poll_documents() {
             state_changed = true;
         }
+        let poll_ns = t_poll.elapsed().as_nanos() as u64;
         let (out, egui_next_repaint) =
             self.core
                 .run(&mut self.shell, raw, &self.view, self.size);
+        self.core.last_frame_timings.poll_ns = poll_ns;
+        self.core.last_frame_timings.total_ns =
+            self.core.last_frame_timings.total_ns.saturating_add(poll_ns);
+        self.core.max_frame_timings.poll_ns = self.core.max_frame_timings.poll_ns.max(poll_ns);
+        self.core.max_frame_timings.total_ns = self
+            .core
+            .max_frame_timings
+            .total_ns
+            .max(self.core.last_frame_timings.total_ns);
         for cmd in &out.commands {
             if let egui::OutputCommand::CopyText(text) = cmd {
                 self.last_copied_text = Some(text.clone());

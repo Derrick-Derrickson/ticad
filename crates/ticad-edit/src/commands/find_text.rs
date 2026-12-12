@@ -91,7 +91,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     {
         let fs = find_state.clone();
         let vw = view.clone();
-        let mut s = CommandSpec::new("find.text", "Find text");
+        let mut s = CommandSpec::new("find.text", "Find Text");
         s.description =
             "Find text in footprint references, values, fields, and free text.".into();
         s.keywords = vec![
@@ -145,14 +145,14 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     for (id, title, desc, mcp, forward) in [
         (
             "find.next",
-            "Find next",
+            "Find Next",
             "Step to the next text search match and centre the view on it.",
             "find_next",
             true,
         ),
         (
             "find.previous",
-            "Find previous",
+            "Find Previous",
             "Step to the previous text search match and centre the view on it.",
             "find_previous",
             false,
@@ -185,7 +185,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
 
     {
         let fs = find_state.clone();
-        let mut s = CommandSpec::new("find.replace", "Replace current text match");
+        let mut s = CommandSpec::new("find.replace", "Replace Current Text Match");
         s.description = "Replace the matched text of the current search match.".into();
         s.keywords = vec!["find".into(), "replace".into(), "text".into(), "match".into()];
         s.menu = Some("Edit/Replace Text".into());
@@ -220,7 +220,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
 
     {
         let fs = find_state;
-        let mut s = CommandSpec::new("find.replace_all", "Replace all text matches");
+        let mut s = CommandSpec::new("find.replace_all", "Replace All Text Matches");
         s.description = "Replace the matched text across all current search matches.".into();
         s.keywords = vec![
             "find".into(),

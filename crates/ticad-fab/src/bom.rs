@@ -5,9 +5,8 @@
 //! and renders CSV following [`Quote`] rules.
 
 use crate::framework::{Generator, OutputSink, Schema, SettingKind, Settings, Snapshot};
-use crate::legacy::template_schema;
 use crate::natural_key;
-use crate::outputs::{cell, dummy, parse, render, Ctx, OutputSpec, Quote, Seg};
+use crate::outputs::{cell, dummy, parse, render, template_schema, Ctx, OutputSpec, Quote, Seg};
 use crate::variant::{components_for_output, OutputComponent};
 use serde::Deserialize;
 use ticad_model::units::Point;
@@ -22,11 +21,18 @@ pub struct BomTable {
     pub rows: Vec<Vec<String>>,
 }
 
+/// A rendered BOM table together with the natural-sorted component references for each row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BomRowsWithRefs {
+    pub table: BomTable,
+    pub row_refs: Vec<Vec<String>>,
+}
+
 /// Template-driven BOM CSV generator (`"bom"`).
 pub struct BomGenerator;
 
 impl Generator for BomGenerator {
-    fn id(&self) -> &'static str {
+    fn id(&self) -> &str {
         "bom"
     }
 
@@ -68,13 +74,29 @@ pub fn build_rows(snapshot: &Snapshot, settings: &Settings) -> Result<BomTable, 
     Ok(table)
 }
 
+/// Build a [`BomTable`] together with each row's sorted component reference list.
+pub fn build_rows_with_component_refs(
+    snapshot: &Snapshot,
+    settings: &Settings,
+) -> Result<BomRowsWithRefs, String> {
+    let spec = spec_from_settings(settings)?;
+    let view = components_for_output(snapshot, settings)?;
+    let (table, row_refs) = build_rows_from_components(&snapshot.name, &view, &spec)?;
+    Ok(BomRowsWithRefs { table, row_refs })
+}
+
 fn build_rows_with_refs(
     snapshot: &Snapshot,
     settings: &Settings,
     spec: &OutputSpec,
 ) -> Result<(BomTable, Vec<String>), String> {
     let view = components_for_output(snapshot, settings)?;
-    build_rows_from_components(&snapshot.name, &view, spec)
+    let (table, row_refs) = build_rows_from_components(&snapshot.name, &view, spec)?;
+    let first_refs = row_refs
+        .into_iter()
+        .map(|refs| refs.into_iter().next().unwrap_or_default())
+        .collect();
+    Ok((table, first_refs))
 }
 
 pub(crate) fn render_bom_csv_from_components(
@@ -82,7 +104,11 @@ pub(crate) fn render_bom_csv_from_components(
     view: &[OutputComponent],
     spec: &OutputSpec,
 ) -> Result<(String, String), String> {
-    let (table, first_refs) = build_rows_from_components(board_name, view, spec)?;
+    let (table, row_refs) = build_rows_from_components(board_name, view, spec)?;
+    let first_refs: Vec<String> = row_refs
+        .into_iter()
+        .map(|refs| refs.into_iter().next().unwrap_or_default())
+        .collect();
     let text = write_csv_with_context(&table, &spec.separator, spec.quote, &first_refs)?;
     Ok((table.file, text))
 }
@@ -91,7 +117,7 @@ pub(crate) fn build_rows_from_components(
     board_name: &str,
     view: &[OutputComponent],
     spec: &OutputSpec,
-) -> Result<(BomTable, Vec<String>), String> {
+) -> Result<(BomTable, Vec<Vec<String>>), String> {
     let cols: Vec<(String, Vec<Seg>)> = spec
         .columns
         .iter()
@@ -179,7 +205,7 @@ pub(crate) fn build_rows_from_components(
 
     struct KeyedRow {
         sort_key: Vec<(String, u64)>,
-        first_ref: String,
+        refs: Vec<String>,
         cells: Vec<String>,
     }
 
@@ -228,9 +254,10 @@ pub(crate) fn build_rows_from_components(
         };
         let cells: Vec<String> = cols.iter().map(|(_, t)| render(t, &c)).collect();
         let sort_key = natural_key(&render(&sort, &c));
+        let refs: Vec<String> = v.iter().map(|f| f.reference.clone()).collect();
         keyed_rows.push(KeyedRow {
             sort_key,
-            first_ref: v[0].reference.clone(),
+            refs,
             cells,
         });
     }
@@ -239,9 +266,9 @@ pub(crate) fn build_rows_from_components(
 
     let headers: Vec<String> = cols.into_iter().map(|(h, _)| h).collect();
     let mut rows = Vec::with_capacity(keyed_rows.len());
-    let mut first_refs = Vec::with_capacity(keyed_rows.len());
+    let mut row_refs = Vec::with_capacity(keyed_rows.len());
     for row in keyed_rows {
-        first_refs.push(row.first_ref);
+        row_refs.push(row.refs);
         rows.push(row.cells);
     }
 
@@ -251,7 +278,7 @@ pub(crate) fn build_rows_from_components(
             headers,
             rows,
         },
-        first_refs,
+        row_refs,
     ))
 }
 

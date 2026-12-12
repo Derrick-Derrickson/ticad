@@ -126,7 +126,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         (redo, Box::new(|e: &mut Engine, _| reply(e.redo()))),
         (
             {
-                let mut s = spec("checkpoint.save", "Save checkpoint", "Save a named checkpoint of the board (cheap; use to try alternatives).", &["ck", "checkpoint"], "ck", "checkpoint", true);
+                let mut s = spec("checkpoint.save", "Save Checkpoint", "Save a named checkpoint of the board (cheap; use to try alternatives).", &["ck", "checkpoint"], "ck", "checkpoint", true);
                 s.menu = Some("Edit/Checkpoint/Save".into());
                 s.example = Some("ck before_swap".into());
                 s
@@ -135,7 +135,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         ),
         (
             {
-                let mut s = spec("checkpoint.restore", "Restore checkpoint", "Restore a named checkpoint.", &["rs", "restore"], "rs", "restore", true);
+                let mut s = spec("checkpoint.restore", "Restore Checkpoint", "Restore a named checkpoint.", &["rs", "restore"], "rs", "restore", true);
                 s.menu = Some("Edit/Checkpoint/Restore".into());
                 s.example = Some("rs before_swap".into());
                 s
@@ -144,7 +144,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         ),
         (
             {
-                let mut s = spec("checkpoint.diff", "Diff against checkpoint", "Compare the current board against a checkpoint.", &["diff"], "diff", "diff", true);
+                let mut s = spec("checkpoint.diff", "Diff Against Checkpoint", "Compare the current board against a checkpoint.", &["diff"], "diff", "diff", true);
                 s.menu = Some("Edit/Checkpoint/Diff".into());
                 s.example = Some("diff before_swap".into());
                 s
@@ -154,21 +154,21 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     ];
     let mut more: Vec<(CommandSpec, Handler)> = Vec::new();
     {
-        let mut s = spec("history.list", "History list", "List the undo history, newest first, with each entry's ID, title and user and a line marking the current position, and only the newest `limit` entries when given (undone entries included).", &["hist", "history_list"], "hist", "history_list", false);
+        let mut s = spec("history.list", "List History", "List the undo history, newest first, with each entry's ID, title and user and a line marking the current position, and only the newest `limit` entries when given (undone entries included).", &["hist", "history_list"], "hist", "history_list", false);
         s.menu = Some("Edit/History/List".into());
         s.example = Some("hist 10".into());
         s.params = vec![ParamSpec::optional_keep("limit", ParamType::Int)];
         more.push((s, Box::new(|e: &mut Engine, p| reply(list(e, p)))));
     }
     {
-        let mut s = spec("history.jump", "Jump in history", "Move the board to the state after the history entry with this ID (as listed by history.list), undoing or redoing as needed without making a new entry.", &["hjump", "history_jump"], "hjump", "history_jump", false);
+        let mut s = spec("history.jump", "Jump in History", "Move the board to the state after the history entry with this ID (as listed by history.list), undoing or redoing as needed without making a new entry.", &["hjump", "history_jump"], "hjump", "history_jump", false);
         s.menu = Some("Edit/History/Jump".into());
         s.example = Some("hjump 12".into());
         s.params = vec![ParamSpec::required("entry", ParamType::Int)];
         more.push((s, Box::new(|e: &mut Engine, p| reply(jump(e, p)))));
     }
     {
-        let mut s = spec("history.depth", "Undo depth", "Show, or set with `n`, the number of undo steps kept, dropping the oldest entries beyond it (a raised depth applies to new commits only).", &["hdepth", "history_depth"], "hdepth", "history_depth", false);
+        let mut s = spec("history.depth", "Set Undo Depth", "Show, or set with `n`, the number of undo steps kept, dropping the oldest entries beyond it (a raised depth applies to new commits only).", &["hdepth", "history_depth"], "hdepth", "history_depth", false);
         s.menu = Some("Edit/History/Depth".into());
         s.example = Some("hdepth 50".into());
         s.params = vec![ParamSpec::optional_keep("n", ParamType::Int)];

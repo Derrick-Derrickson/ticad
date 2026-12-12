@@ -310,9 +310,46 @@ pub trait Tool: Send + Sync {
     /// Install a wakeup callback invoked when background work completes.
     fn set_wake(&mut self, _wake: Arc<dyn Fn() + Send + Sync>) {}
 
+    /// Attach the shared background job scheduler (`Jobs`).
+    fn set_jobs(&mut self, _jobs: Arc<ticad_core::jobs::Jobs>) {}
+
+    /// Refresh interactive routing settings from the engine.
+    fn sync_route_settings(&mut self, _settings: &ticad_route::RouteSettings) {}
+
+    /// Synchronize the tool's route session from the engine's authoritative `Route` state.
+    fn sync_route(&mut self, _route: Option<&ticad_route::Route>, _snapshot: Option<&Snapshot>) {}
+
+    /// Notify the tool of a completed command emitted by a prior step.
+    fn on_command_result(&mut self, _cmd_id: &str, _ok: bool, _snapshot: Option<&Snapshot>) {}
+
+    /// Downcast helper for tests and tool-specific inspection.
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        None
+    }
+
+    /// Mutable downcast helper for tests and tool-specific control.
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        None
+    }
+
     /// Live move context while a move or drag operation is in progress.
     fn move_context(&self) -> Option<MoveContext> {
         None
+    }
+
+    /// Capture any in-progress edit state as plain serialisable data for the recovery journal.
+    /// Must be a bounded copy with no encoding or I/O (UIG-107).
+    fn persist(&self) -> Option<crate::tool_state::ToolState> {
+        None
+    }
+
+    /// Restore an in-progress edit from a persisted [`crate::tool_state::ToolState`] against `snapshot`.
+    fn resume(
+        &mut self,
+        _state: crate::tool_state::ToolState,
+        _snapshot: &Snapshot,
+    ) -> Result<(), String> {
+        Err(format!("tool '{}' does not support resume", self.id()))
     }
 }
 
@@ -322,6 +359,8 @@ pub struct ToolStack {
     default: Option<Box<dyn Tool>>,
     stack: Vec<Box<dyn Tool>>,
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
+    jobs: Option<Arc<ticad_core::jobs::Jobs>>,
+    route_settings: Option<ticad_route::RouteSettings>,
 }
 
 impl ToolStack {
@@ -331,13 +370,25 @@ impl ToolStack {
 
     /// Create a stack with a default base tool returned to whenever no other tool is active.
     pub fn with_default(default: Box<dyn Tool>) -> Self {
-        Self { default: Some(default), stack: Vec::new(), wake: None }
+        Self {
+            default: Some(default),
+            stack: Vec::new(),
+            wake: None,
+            jobs: None,
+            route_settings: None,
+        }
     }
 
     /// Push a sub-tool onto the stack and activate it.
     pub fn push(&mut self, mut tool: Box<dyn Tool>, snapshot: &Snapshot) -> ToolStep {
         if let Some(wake) = &self.wake {
             tool.set_wake(Arc::clone(wake));
+        }
+        if let Some(jobs) = &self.jobs {
+            tool.set_jobs(Arc::clone(jobs));
+        }
+        if let Some(settings) = &self.route_settings {
+            tool.sync_route_settings(settings);
         }
         let step = tool.activate(snapshot);
         self.stack.push(tool);
@@ -392,6 +443,23 @@ impl ToolStack {
     /// Live move context from the active tool, if a move or drag is in progress.
     pub fn move_context(&self) -> Option<MoveContext> {
         self.active().and_then(Tool::move_context)
+    }
+
+    /// Capture the active tool's in-progress state, if any.
+    pub fn persist(&self) -> Option<crate::tool_state::ToolState> {
+        self.active().and_then(Tool::persist)
+    }
+
+    /// Resume the active tool from a persisted [`crate::tool_state::ToolState`].
+    pub fn resume(
+        &mut self,
+        state: crate::tool_state::ToolState,
+        snapshot: &Snapshot,
+    ) -> Result<(), String> {
+        let tool = self
+            .active_mut()
+            .ok_or_else(|| "no active tool to resume".to_owned())?;
+        tool.resume(state, snapshot)
     }
 
     /// Dispatch an input event to the active tool, handling Escape cancel and Backspace step-back.
@@ -483,6 +551,42 @@ impl ToolStack {
             tool.set_wake(Arc::clone(&wake));
         }
         self.wake = Some(wake);
+    }
+
+    /// Attach a shared background job scheduler on the default, active, and future pushed tools.
+    pub fn set_jobs(&mut self, jobs: Arc<ticad_core::jobs::Jobs>) {
+        if let Some(default) = &mut self.default {
+            default.set_jobs(Arc::clone(&jobs));
+        }
+        for tool in &mut self.stack {
+            tool.set_jobs(Arc::clone(&jobs));
+        }
+        self.jobs = Some(jobs);
+    }
+
+    /// Forward updated routing settings to the default, active, and future pushed tools.
+    pub fn sync_route_settings(&mut self, settings: &ticad_route::RouteSettings) {
+        if let Some(default) = &mut self.default {
+            default.sync_route_settings(settings);
+        }
+        for tool in &mut self.stack {
+            tool.sync_route_settings(settings);
+        }
+        self.route_settings = Some(settings.clone());
+    }
+
+    /// Notify the active tool of a completed command result.
+    pub fn on_command_result(&mut self, cmd_id: &str, ok: bool, snapshot: Option<&Snapshot>) {
+        if let Some(tool) = self.active_mut() {
+            tool.on_command_result(cmd_id, ok, snapshot);
+        }
+    }
+
+    /// Synchronize the active tool's route session from the engine's authoritative `Route` state.
+    pub fn sync_route(&mut self, route: Option<&ticad_route::Route>, snapshot: Option<&Snapshot>) {
+        if let Some(tool) = self.active_mut() {
+            tool.sync_route(route, snapshot);
+        }
     }
 
     /// Poll all tools in the stack for completed background work.

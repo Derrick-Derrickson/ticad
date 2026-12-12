@@ -19,7 +19,7 @@ const DEFAULT_GUID: &str = "00000000-0000-0000-0000-000000000000";
 pub struct GerberJobGenerator;
 
 impl Generator for GerberJobGenerator {
-    fn id(&self) -> &'static str {
+    fn id(&self) -> &str {
         "gerber_job"
     }
 

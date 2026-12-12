@@ -3,11 +3,13 @@
 
 use crate::appearance::AppearanceHandle;
 use crate::params::{ParamSpec, ParamType};
+use crate::snap::{SnapContext, Snapper};
 use crate::tool::{
-    Input, Key, MouseButton, Overlay, OverlayColor, OverlayPrimitive, Schema, Tool, ToolCommand,
-    ToolStep,
+    Input, Key, Modifiers, MouseButton, Overlay, OverlayColor, OverlayPrimitive, Schema, Tool,
+    ToolCommand, ToolStep,
 };
 use crate::units::UnitsHandle;
+use std::sync::Arc;
 use ticad_core::Snapshot;
 use ticad_engine::command::{Params, Value};
 use ticad_model::units::{Nm, Point};
@@ -99,6 +101,7 @@ impl DrawTarget {
 pub struct DrawTool {
     appearance: AppearanceHandle,
     units: UnitsHandle,
+    snapper: Option<Arc<Snapper>>,
     shape: DrawShape,
     target: DrawTarget,
     layer_override: Option<LayerId>,
@@ -123,6 +126,7 @@ impl DrawTool {
         Self {
             appearance,
             units: UnitsHandle::default(),
+            snapper: None,
             shape: DrawShape::default(),
             target: DrawTarget::default(),
             layer_override: None,
@@ -139,6 +143,18 @@ impl DrawTool {
     pub fn with_units(mut self, units: UnitsHandle) -> Self {
         self.units = units;
         self
+    }
+
+    pub fn with_snapper(mut self, snapper: Arc<Snapper>) -> Self {
+        self.snapper = Some(snapper);
+        self
+    }
+
+    fn snap_point(&self, point: Point, modifiers: Modifiers, snapshot: &Snapshot) -> Point {
+        match &self.snapper {
+            Some(snapper) => snapper.snap(point, &SnapContext::cursor(modifiers), snapshot).point,
+            None => point,
+        }
     }
 
     pub fn with_shape(mut self, shape: DrawShape) -> Self {
@@ -478,26 +494,29 @@ impl Tool for DrawTool {
         "Draw"
     }
 
-    fn on_input(&mut self, input: &Input, _snapshot: &Snapshot) -> ToolStep {
+    fn on_input(&mut self, input: &Input, snapshot: &Snapshot) -> ToolStep {
         match input {
-            Input::PointerMove { point, .. } => {
-                self.cursor = Some(*point);
+            Input::PointerMove { point, modifiers } => {
+                let pt = self.snap_point(*point, *modifiers, snapshot);
+                self.cursor = Some(pt);
                 self.status_override = None;
                 ToolStep::cont()
             }
             Input::PointerDown {
                 point,
                 button: MouseButton::Left,
-                ..
+                modifiers,
             } => {
-                self.cursor = Some(*point);
+                let pt = self.snap_point(*point, *modifiers, snapshot);
+                self.cursor = Some(pt);
                 self.status_override = None;
-                self.add_point(*point)
+                self.add_point(pt)
             }
             Input::Point(point) => {
-                self.cursor = Some(*point);
+                let pt = self.snap_point(*point, Modifiers::default(), snapshot);
+                self.cursor = Some(pt);
                 self.status_override = None;
-                self.add_point(*point)
+                self.add_point(pt)
             }
             Input::Key {
                 key: Key::Enter,
@@ -770,6 +789,60 @@ impl Tool for DrawTool {
 
     fn operation_in_progress(&self) -> bool {
         !self.points.is_empty()
+    }
+
+    fn persist(&self) -> Option<crate::tool_state::ToolState> {
+        if self.points.is_empty() {
+            return None;
+        }
+        Some(crate::tool_state::ToolState::Draw(
+            crate::tool_state::DrawToolState {
+                shape: self.shape.as_str().to_owned(),
+                target: self.target.as_str().to_owned(),
+                layer_override: self.layer_override.map(|l| l.name().to_owned()),
+                width_nm: self.width_nm,
+                zone_net: self.zone_net.clone(),
+                zone_layers: self
+                    .zone_layers
+                    .iter()
+                    .map(|l| l.name().to_owned())
+                    .collect(),
+                zone_settings: self.zone_settings.clone(),
+                points: self.points.iter().map(|p| [p.x, p.y]).collect(),
+            },
+        ))
+    }
+
+    fn resume(
+        &mut self,
+        state: crate::tool_state::ToolState,
+        _snapshot: &Snapshot,
+    ) -> Result<(), String> {
+        let crate::tool_state::ToolState::Draw(d) = state else {
+            return Err("expected Draw tool state".into());
+        };
+        if let Some(s) = DrawShape::parse(&d.shape) {
+            self.shape = s;
+        }
+        if let Some(t) = DrawTarget::parse(&d.target) {
+            self.target = t;
+        }
+        self.layer_override = d
+            .layer_override
+            .as_deref()
+            .and_then(LayerId::from_name);
+        self.width_nm = d.width_nm;
+        self.zone_net = d.zone_net;
+        self.zone_layers = d
+            .zone_layers
+            .iter()
+            .filter_map(|s| LayerId::from_name(s))
+            .collect();
+        self.zone_settings = d.zone_settings;
+        self.points = d.points.into_iter().map(|[x, y]| Point::new(x, y)).collect();
+        self.cursor = self.points.last().copied();
+        self.status_override = None;
+        Ok(())
     }
 }
 

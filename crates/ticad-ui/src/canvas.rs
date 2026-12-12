@@ -3,6 +3,7 @@
 //! ARCH_REND_002).
 
 pub mod appearance_map;
+pub mod pick_menu;
 pub mod scrollbars;
 
 use crate::app::{CanvasOverlaySlot, ShellState};
@@ -180,6 +181,7 @@ pub(crate) fn canvas_ui(
 ) -> CanvasFrameOutput {
     let outer_rect = ui.available_rect_before_wrap();
     state.canvas_layer_id = Some(ui.layer_id());
+    state.last_canvas_rect = Some(outer_rect);
     if state.editor.poll() {
         ui.ctx().request_repaint();
     }
@@ -331,6 +333,14 @@ pub(crate) fn canvas_ui(
         view.layers = mapped.layers.clone();
         view.background = mapped.composite.background;
         view.antialiasing = state.antialiasing;
+        let highlighted_nets = state.editor.highlighted_nets();
+        if !highlighted_nets.is_empty() {
+            for &net_id in highlighted_nets {
+                view.nets.set_highlighted(net_id.0, true);
+            }
+            view.nets.set_highlight_color(Some([1.0, 1.0, 1.0, 1.0]));
+            view.nets.set_dim_intensity(0.4);
+        }
         composite_for_draw = Some(mapped.composite.clone());
         view
     });
@@ -396,7 +406,8 @@ pub(crate) fn canvas_ui(
             v,
             &state.grid_settings.get(),
         );
-        let assembled = state.overlays.assemble(snap, &state.editor, v);
+        let mut assembled = state.overlays.assemble(snap, &state.editor, v);
+        state.pick_menu.preview_overlay(&snap.board, &mut assembled);
         if !assembled.is_empty() {
             let theme = match state.ui_tokens.mode {
                 crate::tokens::ThemeMode::Dark => OverlayTheme::Dark,
@@ -438,6 +449,23 @@ pub(crate) fn canvas_ui(
     }
     if let Some(slot) = overlay_slot {
         slot(ui.painter(), rect, ppp, state);
+    }
+
+    if state.gesture_recorder.is_active() {
+        let pts: Vec<egui::Pos2> = state
+            .gesture_recorder
+            .points()
+            .iter()
+            .map(|p| egui::pos2(rect.min.x + p.x as f32, rect.min.y + p.y as f32))
+            .collect();
+        if pts.len() >= 2 {
+            let painter = ui.painter().with_clip_rect(rect);
+            painter.circle_filled(pts[0], 4.0, state.ui_tokens.accent);
+            painter.add(egui::Shape::line(
+                pts,
+                egui::Stroke::new(2.5, state.ui_tokens.accent),
+            ));
+        }
     }
 
     state

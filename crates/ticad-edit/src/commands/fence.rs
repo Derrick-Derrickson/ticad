@@ -6,7 +6,7 @@ use ticad_engine::command::Value;
 use ticad_engine::Reply;
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
-    let mut s = CommandSpec::new("via.fence", "Fence route with ground vias");
+    let mut s = CommandSpec::new("via.fence", "Fence Route with Ground Vias");
     s.description = "Place rows of ground vias along both sides of a selected route or net at a set offset and pitch.".into();
     s.keywords = vec![
         "via".into(),

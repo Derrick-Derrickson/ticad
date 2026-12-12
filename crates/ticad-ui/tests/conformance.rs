@@ -66,6 +66,7 @@ impl ScreenCatalogue {
         // Registered dockable panels (stage 2a)
         let panel_specs: &[(&str, &str)] = &[
             ("console", "Console"),
+            ("design_status", "Design Status"),
             ("history", "History"),
             ("versions", "Versions"),
             ("layers", "Layers"),
@@ -78,6 +79,7 @@ impl ScreenCatalogue {
             ("search", "Search"),
             ("select_filter", "Selection Filter"),
             ("netlist_changes", "Netlist Changes"),
+            ("violations", "Violations"),
         ];
         for &(id, title) in panel_specs {
             entries.push(ScreenEntry {
@@ -86,6 +88,7 @@ impl ScreenCatalogue {
                 title,
                 activate: match id {
                     "console" => |s| { s.shell.workspace.show_panel("console"); },
+                    "design_status" => |s| { s.shell.workspace.show_panel("design_status"); },
                     "history" => |s| { s.shell.workspace.show_panel("history"); },
                     "versions" => |s| { s.shell.workspace.show_panel("versions"); },
                     "layers" => |s| { s.shell.workspace.show_panel("layers"); },
@@ -98,6 +101,7 @@ impl ScreenCatalogue {
                     "search" => |s| { s.shell.workspace.show_panel("search"); },
                     "select_filter" => |s| { s.shell.workspace.show_panel("select_filter"); },
                     "netlist_changes" => |s| { s.shell.workspace.show_panel("netlist_changes"); },
+                    "violations" => |s| { s.shell.workspace.show_panel("violations"); },
                     _ => unreachable!(),
                 },
                 deactivate: |s| {

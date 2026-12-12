@@ -174,7 +174,7 @@ fn osd_works_for_ratsnest_and_outline_toggles_by_hotkey() {
         guard
             .bind(
                 Context::Canvas,
-                KeySequence::parse("Ctrl+O").expect("valid key sequence"),
+                KeySequence::parse("Ctrl+J").expect("valid key sequence"),
                 "view.fill track outline",
             )
             .expect("bind view.fill");
@@ -224,7 +224,7 @@ fn osd_works_for_ratsnest_and_outline_toggles_by_hotkey() {
 
     shell.step_input(
         egui::Event::Key {
-            key: egui::Key::O,
+            key: egui::Key::J,
             physical_key: None,
             pressed: true,
             repeat: false,

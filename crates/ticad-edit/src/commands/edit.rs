@@ -17,7 +17,7 @@ fn coord(name: &str) -> ParamSpec {
 }
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
-    let mut s = CommandSpec::new("place.move", "Move or rotate a footprint");
+    let mut s = CommandSpec::new("place.move", "Move or Rotate a Footprint");
     s.description = "Move and/or rotate a footprint to an absolute position (lengths, bare numbers in the display unit) and rotation (degrees), keeping any of x, y or rotation that is left out."
         .into();
     s.keywords = vec!["move".into(), "rotate".into(), "place".into()];
@@ -57,7 +57,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut s = CommandSpec::new("place.flip", "Flip a footprint to the other side");
+    let mut s = CommandSpec::new("place.flip", "Flip a Footprint to the Other Side");
     s.description = "Flip a footprint to the other side, moving its pads, graphics, texts and fields to the paired layers and mirroring \
 them about the footprint origin, with `axis` top-bottom (mirror y, the angle becomes minus the angle; the default) or left-right \
 (mirror x, the angle becomes 180 minus the angle)."
@@ -85,7 +85,7 @@ them about the footprint origin, with `axis` top-bottom (mirror y, the angle bec
         }),
     )?;
 
-    let mut s = CommandSpec::new("place.table", "Place footprints from a table");
+    let mut s = CommandSpec::new("place.table", "Place Footprints from a Table");
     s.description = "Place footprints from a CSV/TSV table with columns ref, x, y and optionally rot (or rotation) and side \
 (KiCad .pos CSV works too)."
         .into();
@@ -98,7 +98,7 @@ them about the footprint origin, with `axis` top-bottom (mirror y, the angle bec
     s.params = vec![ParamSpec::required("path", ParamType::Text).doc("Path to the table: CSV or TSV with a header row naming ref, x, y and optionally rot (or rotation) and side; a KiCad .pos file works too.")];
     r.register(s, Box::new(|e, p| reply(e.place_table(std::path::Path::new(p.str("path").unwrap_or(""))))))?;
 
-    let mut s = CommandSpec::new("edit.delete_at", "Delete tracks and vias at a point");
+    let mut s = CommandSpec::new("edit.delete_at", "Delete Tracks and Vias at a Point");
     s.description = "Delete tracks and vias under a point, where `layer` is needed when copper of several layers or nets crosses there (or \"all\")."
         .into();
     s.keywords = vec!["delete".into(), "track".into(), "via".into()];
@@ -132,7 +132,7 @@ them about the footprint origin, with `axis` top-bottom (mirror y, the angle bec
         }),
     )?;
 
-    let mut s = CommandSpec::new("edit.rip_net", "Rip up a net");
+    let mut s = CommandSpec::new("edit.rip_net", "Rip Up a Net");
     s.description = "Rip up (delete) all tracks and vias of a net.".into();
     s.keywords = vec!["rip".into(), "unroute".into(), "net".into()];
     s.menu = Some("Edit/Rip up net".into());

@@ -157,7 +157,7 @@ fn view(e: &mut Engine, p: &Params) -> Result<Reply, EngineError> {
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let mut add = |q: Q, h: Handler| r.register(q.0, h);
     add(
-        Q::new("query.footprints", "List footprints", "List footprints (ref, value, position, rotation and side), optionally filtered by reference, value or library ID substring.")
+        Q::new("query.footprints", "List Footprints", "List footprints (ref, value, position, rotation and side), optionally filtered by reference, value or library ID substring.")
             .alias("footprints")
             .tl("?f")
             .mcp("footprints")
@@ -171,7 +171,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         Box::new(|e, p| text(e.footprints(opt(p.str("filter").unwrap()), p.int("limit").unwrap().max(0) as usize))),
     )?;
     add(
-        Q::new("query.footprint", "Footprint details", "Show one footprint with every pad's absolute position, layers and net.")
+        Q::new("query.footprint", "Footprint Details", "Show one footprint with every pad's absolute position, layers and net.")
             .alias("footprint")
             .tl("?fp")
             .mcp("footprint")
@@ -182,7 +182,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         Box::new(|e, p| text(e.footprint(p.str("reference").unwrap()))),
     )?;
     add(
-        Q::new("query.net", "Net details", "Show a net's class, rules, pads, tracks, vias and unrouted connections.")
+        Q::new("query.net", "Net Details", "Show a net's class, rules, pads, tracks, vias and unrouted connections.")
             .alias("net")
             .tl("?n")
             .mcp("net")
@@ -193,7 +193,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         Box::new(|e, p| text(e.net(p.str("net").unwrap()))),
     )?;
     add(
-        Q::new("query.unrouted", "Unrouted connections", "List unrouted connections (the ratsnest), shortest first per net.")
+        Q::new("query.unrouted", "Unrouted Connections", "List unrouted connections (the ratsnest), shortest first per net.")
             .alias("unrouted")
             .tl("?u")
             .mcp("unrouted")
@@ -204,7 +204,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         Box::new(|e, p| text(e.unrouted(p.int("limit").unwrap().max(0) as usize))),
     )?;
     add(
-        Q::new("query.probe", "Probe point", "Report what copper and courtyards are at a point, as text with no image.")
+        Q::new("query.probe", "Probe Point", "Report what copper and courtyards are at a point, as text with no image.")
             .alias("probe")
             .tl("?p")
             .mcp("probe")
@@ -225,7 +225,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     add(
         Q::new(
             "query.placement_score",
-            "Placement score",
+            "Placement Score",
             "Report placement quality: airwire length (pad-to-pad spanning tree per net, ignoring tracks; plane nets excluded), unrouted ratsnest length, courtyard overlaps, and the footprints carrying the most airwire; lower airwire is a tighter placement.",
         )
         .alias("placement_score")
@@ -238,7 +238,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         Box::new(|e, p| text(e.placement_score(p.int("limit").unwrap().max(0) as usize))),
     )?;
     add(
-        Q::new("query.layers", "Layer report", "Show the layer stack, or one layer's content.")
+        Q::new("query.layers", "Layer Report", "Show the layer stack, or one layer's content.")
             .alias("layers")
             .tl("?L")
             .keywords(&["layers", "stack", "stackup"])
@@ -253,7 +253,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     add(
         Q::new(
             "view.render",
-            "Render view",
+            "Render View",
             "Render a region of the board as an image with a labelled mm grid, fitting the whole board when no region or fit is given; you choose the region (centre and size, or fit) and the vision-token budget (1 token ~ 27x27 px; 16 tokens is a tiny probe, 1500 full detail), and the text reply gives the exact mm<->px transform.",
         )
         .alias("view")

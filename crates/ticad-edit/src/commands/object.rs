@@ -771,7 +771,7 @@ fn describe(props: &[PropInfo]) -> String {
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let props = || ParamSpec::optional("props", ParamType::Text, EValue::Text(String::new())).rest();
 
-    let mut s = CommandSpec::new("object.add", "Add an object");
+    let mut s = CommandSpec::new("object.add", "Add an Object");
     s.description = "Add one object of any kind (see object.kinds) with its properties as name=value words.".into();
     s.menu = Some("Edit/Objects/Add".into());
     s.keywords = vec!["add".into(), "object".into(), "create".into(), "new".into()];
@@ -779,7 +779,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.params = vec![ParamSpec::required("kind", ParamType::Text), props()];
     r.register(s, Box::new(|e, p| done(add(e, p.str("kind").unwrap_or(""), p.str("props").unwrap_or("")))))?;
 
-    let mut s = CommandSpec::new("object.set", "Set properties of an object");
+    let mut s = CommandSpec::new("object.set", "Set Properties of an Object");
     s.description = "Set one or more properties of an object, of the design settings with the target design, or of a stack layer with the target stack:<layer> (weight, roughness_model, roughness, thickness, color, epsilon_r, loss_tangent, cavity_height).".into();
     s.menu = Some("Edit/Objects/Set properties".into());
     s.keywords = vec!["set".into(), "object".into(), "property".into(), "change".into()];
@@ -787,7 +787,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.params = vec![ParamSpec::required("target", ParamType::Text), props()];
     r.register(s, Box::new(|e, p| done(set(e, p.str("target").unwrap_or(""), p.str("props").unwrap_or("")))))?;
 
-    let mut s = CommandSpec::new("object.get", "Read properties of an object");
+    let mut s = CommandSpec::new("object.get", "Read Properties of an Object");
     s.description = "Read one property of an object, or all of them when no property is given.".into();
     s.menu = Some("Edit/Objects/Get properties".into());
     s.keywords = vec!["get".into(), "object".into(), "property".into(), "read".into()];
@@ -802,7 +802,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut s = CommandSpec::new("object.remove", "Remove an object");
+    let mut s = CommandSpec::new("object.remove", "Remove an Object");
     s.description = "Remove one object by its UUID, reference, pad or name.".into();
     s.menu = Some("Edit/Objects/Remove".into());
     s.keywords = vec!["remove".into(), "delete".into(), "object".into()];
@@ -810,7 +810,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.params = vec![ParamSpec::required("target", ParamType::Text)];
     r.register(s, Box::new(|e, p| done(remove(e, p.str("target").unwrap_or("")))))?;
 
-    let mut s = CommandSpec::new("object.kinds", "List object kinds");
+    let mut s = CommandSpec::new("object.kinds", "List Object Kinds");
     s.description = "List every kind of object that object.add accepts.".into();
     s.menu = Some("Edit/Objects/List kinds".into());
     s.keywords = vec!["kinds".into(), "object".into(), "list".into()];
@@ -818,7 +818,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.read_only = true;
     r.register(s, Box::new(|_, _| ticad_engine::Reply::text(kind_names().join("\n"))))?;
 
-    let mut s = CommandSpec::new("object.props", "List the properties of a kind or of the design");
+    let mut s = CommandSpec::new("object.props", "List the Properties of a Kind or of the Design");
     s.description = "List the properties of an object kind, or of the design settings with `design`.".into();
     s.menu = Some("Edit/Objects/List properties".into());
     s.keywords = vec!["props".into(), "properties".into(), "fields".into(), "object".into()];
