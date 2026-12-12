@@ -116,6 +116,19 @@ fn area_mm2(p: &Polys) -> f64 {
     p.rings().iter().map(|r| ring_area(r).abs()).sum::<f64>() / 1e12
 }
 
+fn disable_dangling_checks(e: &mut Engine) {
+    let mut cfg = ticad_drc::DrcConfig::default();
+    for id in ["track_dangling", "via_dangling"] {
+        cfg.set_enabled(id, ticad_drc::DrcMode::Batch, false);
+        cfg.set_enabled(id, ticad_drc::DrcMode::Online, false);
+    }
+    e.apply(vec![Op::SetSetting {
+        path: "drc.config".into(),
+        value: ticad_model::reflect::Value::Str(cfg.to_json()),
+    }])
+    .unwrap();
+}
+
 // req: REQ_RTE_122
 #[test]
 fn req_rte_122_zone_on_two_layers_fills_around_other_net_copper_at_rule_clearance() {
@@ -175,7 +188,8 @@ fn req_rte_122_zone_on_two_layers_fills_around_other_net_copper_at_rule_clearanc
         "B.Cu fill must respect clearance around VCC track"
     );
 
-    // 0 clearance violations after fill.
+    // 0 clearance violations after fill (dangling checks disabled on this pad-less test board).
+    disable_dangling_checks(&mut e);
     let report = e.drc(None, 20).unwrap();
     assert!(
         report.starts_with("DRC 0 violations"),
@@ -309,6 +323,7 @@ fn req_rte_136_fill_covers_same_net_tracks() {
         area_mm2(&track_strip)
     );
 
+    disable_dangling_checks(&mut e);
     let report = e.drc(None, 20).unwrap();
     assert!(
         report.starts_with("DRC 0 violations"),

@@ -81,16 +81,15 @@ fn wait_online(e: &Engine) -> BTreeSet<String> {
     }
 }
 
-fn machine_quiet() -> bool {
-    let spec = QuietSpec {
+fn quiet_spec() -> QuietSpec {
+    QuietSpec {
         cpu_busy_max: 0.20,
         run_queue_max: 6,
         settle: Duration::from_secs(2),
         timeout: Duration::from_secs(10),
         interval: Duration::from_millis(500),
         ..QuietSpec::default()
-    };
-    quiet::wait(&spec).is_quiet()
+    }
 }
 
 fn write_scale_50k_board(dir: &Path) -> PathBuf {
@@ -154,27 +153,8 @@ fn write_scale_50k_board(dir: &Path) -> PathBuf {
     pcb_path
 }
 
-// req: REQ_RUL_150
-#[test]
-fn req_rul_150_edit_checked_and_violations_shown_within_200_ms_on_50000_tracks() {
-    let in_ci = std::env::var_os("CI").is_some() || cfg!(debug_assertions);
-    if !in_ci && !machine_quiet() {
-        eprintln!("not measured: machine busy");
-        return;
-    }
-
-    let dir = TempDir::new("scale50k");
-    let pcb_path = write_scale_50k_board(dir.path());
-
-    let mut e = Engine::new();
-    e.open(&pcb_path).unwrap();
-    assert_eq!(e.board().unwrap().tracks.len(), 50_000);
-
-    // Wait for initial online DRC and markers to settle before timing the incremental edit.
-    let _ = wait_online(&e);
+fn measure_50k_edit(e: &mut Engine) -> Duration {
     let initial_markers = e.markers().unwrap().len();
-
-    // Add one track on a different net right next to track 0 so it creates a clearance violation.
     let (a, b, layer, alt_net) = {
         let board = e.board().unwrap();
         let t0 = &board.tracks[0];
@@ -225,6 +205,53 @@ fn req_rul_150_edit_checked_and_violations_shown_within_200_ms_on_50000_tracks()
         store.iter().any(|m| m.kind == "clearance"),
         "expected a clearance marker in published MarkerStore"
     );
+    elapsed
+}
+
+// req: REQ_RUL_150
+#[test]
+fn req_rul_150_edit_checked_and_violations_shown_within_200_ms_on_50000_tracks() {
+    let in_ci = std::env::var_os("CI").is_some() || cfg!(debug_assertions);
+    let spec = quiet_spec();
+
+    let dir = TempDir::new("scale50k");
+    let pcb_path = write_scale_50k_board(dir.path());
+
+    let mut e = Engine::new();
+    e.open(&pcb_path).unwrap();
+    assert_eq!(e.board().unwrap().tracks.len(), 50_000);
+
+    // Wait for initial online DRC and markers to settle before timing the incremental edit.
+    let _ = wait_online(&e);
+
+    let (elapsed, quiet_summary) = if in_ci {
+        (measure_50k_edit(&mut e), "relaxed (CI or debug build)".to_owned())
+    } else {
+        let mut measured = None;
+        for attempt in 1..=3 {
+            if !quiet::wait(&spec).is_quiet() {
+                eprintln!("not measured: machine busy");
+                return;
+            }
+            let guard = quiet::guard(&spec);
+            let dt = measure_50k_edit(&mut e);
+            let verdict = guard.finish();
+            if !verdict.is_void() {
+                measured = Some((dt, verdict.summary()));
+                break;
+            }
+            eprintln!("void run (attempt {attempt}/3): foreign load rose during measurement, retrying");
+            let _ = e.undo();
+            let _ = wait_online(&e);
+        }
+        match measured {
+            Some(pair) => pair,
+            None => {
+                eprintln!("not measured: every attempt voided by foreign load");
+                return;
+            }
+        }
+    };
 
     // Strict 200 ms bound on the performance machine (release, non-CI); relaxed bound in CI/debug.
     let limit_ms: u128 = if !in_ci {
@@ -235,10 +262,13 @@ fn req_rul_150_edit_checked_and_violations_shown_within_200_ms_on_50000_tracks()
         2_000
     };
     eprintln!(
-        "REQ_RUL_150 online DRC on 50,000 tracks (refboard): {:?} (limit {} ms{})",
-        elapsed,
+        "ticad-report 1 online_drc\nreq=REQ_RUL_150 tracks=50000 elapsed_ms={} limit_ms={} cpu_busy_max={:.2} run_queue_max={} settle_ms={} quiet={}",
+        elapsed.as_millis(),
         limit_ms,
-        if in_ci { ", CI/debug relaxed" } else { "" }
+        spec.cpu_busy_max,
+        spec.run_queue_max,
+        spec.settle.as_millis(),
+        quiet_summary,
     );
     assert!(
         elapsed.as_millis() <= limit_ms,
