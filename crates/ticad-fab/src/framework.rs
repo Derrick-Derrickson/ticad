@@ -301,18 +301,18 @@ impl Registry {
     /// A registry populated with the built-in generators.
     pub fn with_defaults() -> Self {
         let mut r = Self::new();
-        r.register(crate::gerber::GerberGenerator);
-        r.register(crate::gerber::GerberX3Generator);
-        r.register(crate::gerber::GerberJobGenerator);
-        r.register(crate::drill::excellon::ExcellonGenerator);
-        r.register(crate::drill::GerberDrillGenerator);
-        r.register(crate::drill::DrillMapGenerator);
-        r.register(crate::drill::DrillReportGenerator);
-        r.register(crate::drill::NcRouteGenerator);
-        r.register(crate::placement::PositionGenerator);
-        r.register(crate::bom::BomGenerator);
-        r.register(crate::assembly_html::AssemblyHtmlGenerator);
-        r.register(crate::placement::PlacementGenerator);
+        r.register(crate::gerber::GerberGenerator).expect("unique built-in id");
+        r.register(crate::gerber::GerberX3Generator).expect("unique built-in id");
+        r.register(crate::gerber::GerberJobGenerator).expect("unique built-in id");
+        r.register(crate::drill::excellon::ExcellonGenerator).expect("unique built-in id");
+        r.register(crate::drill::GerberDrillGenerator).expect("unique built-in id");
+        r.register(crate::drill::DrillMapGenerator).expect("unique built-in id");
+        r.register(crate::drill::DrillReportGenerator).expect("unique built-in id");
+        r.register(crate::drill::NcRouteGenerator).expect("unique built-in id");
+        r.register(crate::placement::PositionGenerator).expect("unique built-in id");
+        r.register(crate::bom::BomGenerator).expect("unique built-in id");
+        r.register(crate::assembly_html::AssemblyHtmlGenerator).expect("unique built-in id");
+        r.register(crate::placement::PlacementGenerator).expect("unique built-in id");
         r
     }
 
@@ -861,7 +861,7 @@ pub fn write_outputs_partial_ctx<C: ticad_model::par::TaskCtx>(
         if let Some(parent) = p.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         }
-        match crate::write_if_changed(&p, &f.bytes) {
+        match write_if_changed(&p, &f.bytes) {
             Ok(()) => Ok(p),
             Err(e) => Err(format!("{}: {e}", p.display())),
         }
