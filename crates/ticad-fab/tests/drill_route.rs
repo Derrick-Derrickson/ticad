@@ -377,8 +377,8 @@ fn req_out_024_outline_and_cutouts_exported_as_nc_route_file() {
     let contours = extract_contours(&moves);
     assert_eq!(contours.len(), 2, "expected 1 outer contour + 1 internal cutout");
 
-    // Check read-back points match the expected outline and circular cutout within 0.01 mm.
-    // Outer contour bbox in Y-up mm: x in [0, 40], y in [-30, 0].
+    // Verify read-back contours match the expected outline and circular cutout within 0.01 mm
+    // (symmetric Hausdorff distance so wrong arc direction, missing segments, or G02/G03 swap fails).
     let outer = contours
         .iter()
         .max_by(|a, b| {
@@ -389,33 +389,101 @@ fn req_out_024_outline_and_cutouts_exported_as_nc_route_file() {
             aw.total_cmp(&bw)
         })
         .unwrap();
-    let min_x = outer.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
-    let max_x = outer.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max);
-    let min_y = outer.iter().map(|p| p.y).fold(f64::INFINITY, f64::min);
-    let max_y = outer.iter().map(|p| p.y).fold(f64::NEG_INFINITY, f64::max);
-    assert!((min_x - 0.0).abs() < 0.01, "min_x={min_x}");
-    assert!((max_x - 40.0).abs() < 0.01, "max_x={max_x}");
-    assert!((min_y - (-30.0)).abs() < 0.01, "min_y={min_y}");
-    assert!((max_y - 0.0).abs() < 0.01, "max_y={max_y}");
 
-    // Verify arc points on top-right corner lie on circle center (35, -5), r = 5.
-    let arc_pts: Vec<P> = outer
-        .iter()
-        .copied()
-        .filter(|p| p.x > 35.01 && p.y > -4.99)
-        .collect();
-    assert!(!arc_pts.is_empty(), "expected points along top-right arc");
-    for p in arc_pts {
-        let d = (p.x - 35.0).hypot(p.y - (-5.0));
-        assert!((d - 5.0).abs() < 0.01, "arc radius mismatch: {d} at {p:?}");
-    }
+    let mut expected_outer = Vec::new();
+    push_line_samples(&mut expected_outer, P::new(0.0, 0.0), P::new(35.0, 0.0), 0.25);
+    push_arc_samples(
+        &mut expected_outer,
+        P::new(35.0, -5.0),
+        5.0,
+        std::f64::consts::FRAC_PI_2,
+        0.0,
+        64,
+    );
+    push_line_samples(&mut expected_outer, P::new(40.0, -5.0), P::new(40.0, -30.0), 0.25);
+    push_line_samples(&mut expected_outer, P::new(40.0, -30.0), P::new(0.0, -30.0), 0.25);
+    push_line_samples(&mut expected_outer, P::new(0.0, -30.0), P::new(0.0, 0.0), 0.25);
 
-    // Verify cutout circle points lie on center (15, -15), r = 4.
+    let outer_dense = sample_closed_polyline(outer, 0.25);
+    let h_outer = symmetric_hausdorff(&outer_dense, &expected_outer);
+    assert!(
+        h_outer < 0.01,
+        "outer contour Hausdorff distance {h_outer:.5} mm exceeds 0.01 mm"
+    );
+
     let cutout = contours.iter().find(|c| !std::ptr::eq(*c, outer)).unwrap();
-    for p in cutout {
-        let d = (p.x - 15.0).hypot(p.y - (-15.0));
-        assert!((d - 4.0).abs() < 0.01, "cutout radius mismatch: {d} at {p:?}");
+    let mut expected_cutout = Vec::new();
+    push_arc_samples(
+        &mut expected_cutout,
+        P::new(15.0, -15.0),
+        4.0,
+        0.0,
+        std::f64::consts::TAU,
+        128,
+    );
+    let cutout_dense = sample_closed_polyline(cutout, 0.25);
+    let h_cutout = symmetric_hausdorff(&cutout_dense, &expected_cutout);
+    assert!(
+        h_cutout < 0.01,
+        "cutout contour Hausdorff distance {h_cutout:.5} mm exceeds 0.01 mm"
+    );
+}
+
+fn point_to_seg_dist(p: P, a: P, b: P) -> f64 {
+    let abx = b.x - a.x;
+    let aby = b.y - a.y;
+    let len2 = abx * abx + aby * aby;
+    if len2 <= 1e-18 {
+        return (p.x - a.x).hypot(p.y - a.y);
     }
+    let t = (((p.x - a.x) * abx + (p.y - a.y) * aby) / len2).clamp(0.0, 1.0);
+    let proj_x = a.x + t * abx;
+    let proj_y = a.y + t * aby;
+    (p.x - proj_x).hypot(p.y - proj_y)
+}
+
+fn push_line_samples(out: &mut Vec<P>, a: P, b: P, step_mm: f64) {
+    let len = (b.x - a.x).hypot(b.y - a.y);
+    let steps = (len / step_mm).ceil().max(1.0) as usize;
+    for i in 0..=steps {
+        let t = i as f64 / steps as f64;
+        out.push(P::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t));
+    }
+}
+
+fn push_arc_samples(out: &mut Vec<P>, center: P, r: f64, a0: f64, a1: f64, steps: usize) {
+    for i in 0..=steps {
+        let a = a0 + (a1 - a0) * (i as f64 / steps as f64);
+        out.push(P::new(center.x + r * a.cos(), center.y + r * a.sin()));
+    }
+}
+
+fn sample_closed_polyline(poly: &[P], step_mm: f64) -> Vec<P> {
+    let mut out = Vec::new();
+    for w in poly.windows(2) {
+        push_line_samples(&mut out, w[0], w[1], step_mm);
+    }
+    if let (Some(&last), Some(&first)) = (poly.last(), poly.first())
+        && (last.x - first.x).hypot(last.y - first.y) > 1e-6
+    {
+        push_line_samples(&mut out, last, first, step_mm);
+    }
+    out
+}
+
+fn directed_hausdorff(pts: &[P], target_poly: &[P]) -> f64 {
+    pts.iter()
+        .map(|&p| {
+            target_poly
+                .windows(2)
+                .map(|w| point_to_seg_dist(p, w[0], w[1]))
+                .fold(f64::INFINITY, f64::min)
+        })
+        .fold(0.0_f64, f64::max)
+}
+
+fn symmetric_hausdorff(a: &[P], b: &[P]) -> f64 {
+    directed_hausdorff(a, b).max(directed_hausdorff(b, a))
 }
 
 #[test]
@@ -500,4 +568,105 @@ fn nc_route_tool_compensation_and_multiple_bodies() {
             && (y1 - 1.0).abs() < 0.02),
         "missing offset body 2 outer in {bboxes:?}"
     );
+}
+
+#[test]
+fn nc_route_cuts_internal_cutouts_before_enclosing_body_outline() {
+    let mut b = Board::new();
+    // Body 1: 20x20 mm rect at (0,0)..(20,20) with 6x6 mm rect cutout at (7,7)..(13,13)
+    b.graphics.push(outline_graphic(
+        GraphicGeom::Simple(Shape::Rect {
+            a: Point::new(0, 0),
+            b: Point::new(20_000_000, 20_000_000),
+        }),
+        "b1-outer",
+    ));
+    b.graphics.push(outline_graphic(
+        GraphicGeom::Simple(Shape::Rect {
+            a: Point::new(7_000_000, 7_000_000),
+            b: Point::new(13_000_000, 13_000_000),
+        }),
+        "b1-cutout",
+    ));
+    // Body 2: 20x20 mm rect at (50,0)..(70,20) with 4x4 mm circular cutout at (60,10)
+    b.graphics.push(outline_graphic(
+        GraphicGeom::Simple(Shape::Rect {
+            a: Point::new(50_000_000, 0),
+            b: Point::new(70_000_000, 20_000_000),
+        }),
+        "b2-outer",
+    ));
+    b.graphics.push(outline_graphic(
+        GraphicGeom::Simple(Shape::Circle {
+            center: Point::new(60_000_000, 10_000_000),
+            radius: 2_000_000,
+        }),
+        "b2-cutout",
+    ));
+
+    let text = render_nc_route(&b, Point::ZERO, &NcRouteSettings::default()).unwrap();
+    let contours = extract_contours(&parse_nc_route(&text));
+    assert_eq!(contours.len(), 4);
+
+    let width = |pts: &[P]| {
+        pts.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max)
+            - pts.iter().map(|p| p.x).fold(f64::INFINITY, f64::min)
+    };
+    let widths: Vec<f64> = contours.iter().map(|c| width(c)).collect();
+    // Body 1 cutout (6 mm) before Body 1 outer (20 mm), then Body 2 cutout (4 mm) before Body 2 outer (20 mm).
+    assert!((widths[0] - 6.0).abs() < 0.01, "expected body 1 cutout first, got widths {widths:?}");
+    assert!((widths[1] - 20.0).abs() < 0.01, "expected body 1 outer second, got widths {widths:?}");
+    assert!((widths[2] - 4.0).abs() < 0.01, "expected body 2 cutout third, got widths {widths:?}");
+    assert!((widths[3] - 20.0).abs() < 0.01, "expected body 2 outer fourth, got widths {widths:?}");
+}
+
+#[test]
+fn nc_route_large_radius_arc_with_compensation_stays_within_tolerance() {
+    let mut b = Board::new();
+    // 100 mm radius semicircle centered at (100, 100) mm in Y-down:
+    // bottom chord from (0, 100) to (200, 100), semicircular arc through (100, 0) back to (0, 100).
+    b.graphics.push(outline_graphic(
+        GraphicGeom::Simple(Shape::Segment {
+            a: Point::new(0, 100_000_000),
+            b: Point::new(200_000_000, 100_000_000),
+        }),
+        "chord",
+    ));
+    b.graphics.push(outline_graphic(
+        GraphicGeom::Simple(Shape::Arc {
+            start: Point::new(200_000_000, 100_000_000),
+            mid: Point::new(100_000_000, 0),
+            end: Point::new(0, 100_000_000),
+        }),
+        "semicircle",
+    ));
+
+    for (comp, expected_r) in [
+        (ToolCompensation::Outside, 101.0_f64),
+        (ToolCompensation::Inside, 99.0_f64),
+    ] {
+        let settings = NcRouteSettings {
+            tool_diameter_nm: 2_000_000,
+            compensation: comp,
+            ..NcRouteSettings::default()
+        };
+        let text = render_nc_route(&b, Point::ZERO, &settings).unwrap();
+        let contours = extract_contours(&parse_nc_route(&text));
+        assert_eq!(contours.len(), 1);
+
+        // Arc points lie above the chord (y > -99.0 in Y-up mm; center is (100, -100)).
+        let arc_pts: Vec<P> = contours[0]
+            .iter()
+            .copied()
+            .filter(|p| p.y > -98.0 && p.x > 5.0 && p.x < 195.0)
+            .collect();
+        assert!(!arc_pts.is_empty(), "expected sampled points on large arc");
+        for p in arc_pts {
+            let r = (p.x - 100.0).hypot(p.y - (-100.0));
+            assert!(
+                (r - expected_r).abs() < 0.01,
+                "{comp:?} large-arc radius {r:.4} mm deviates from {expected_r} mm at {p:?}"
+            );
+        }
+    }
 }

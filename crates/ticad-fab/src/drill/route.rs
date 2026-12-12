@@ -22,7 +22,23 @@ use ticad_model::units::{Nm, Point};
 
 /// Endpoint matching tolerance (10 µm), matching `ticad_geom::contour::CHAIN_EPS`.
 const CHAIN_EPS: f64 = 10_000.0;
-const ARC_SAMPLE_STEPS: usize = 32;
+/// Maximum chord-to-arc deviation (2 µm) when sampling arcs for polygon classification and offsetting.
+const ARC_CHORD_TOL_NM: f64 = 2_000.0;
+const MIN_CIRCLE_SAMPLE_STEPS: usize = 32;
+const MAX_ARC_SAMPLE_STEPS: usize = 16_384;
+
+fn arc_sample_steps(radius_nm: f64, sweep_rad: f64) -> usize {
+    let sweep = sweep_rad.abs();
+    if radius_nm <= ARC_CHORD_TOL_NM || sweep <= 0.0 {
+        return 1;
+    }
+    let cos_half = (1.0 - ARC_CHORD_TOL_NM / radius_nm).clamp(-1.0, 1.0);
+    let max_dtheta = 2.0 * cos_half.acos();
+    if max_dtheta <= 0.0 || !max_dtheta.is_finite() {
+        return MAX_ARC_SAMPLE_STEPS;
+    }
+    ((sweep / max_dtheta).ceil() as usize).clamp(1, MAX_ARC_SAMPLE_STEPS)
+}
 
 /// Tool-radius compensation side for [`NcRouteGenerator`] (REQ_OUT_024).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -405,9 +421,10 @@ fn sample_loop(lp: &LoopGeom) -> Vec<P> {
             let cx = center.x as f64;
             let cy = center.y as f64;
             let r = *radius as f64;
-            (0..ARC_SAMPLE_STEPS)
+            let steps = arc_sample_steps(r, std::f64::consts::TAU).max(MIN_CIRCLE_SAMPLE_STEPS);
+            (0..steps)
                 .map(|i| {
-                    let a = std::f64::consts::TAU * (i as f64 / ARC_SAMPLE_STEPS as f64);
+                    let a = std::f64::consts::TAU * (i as f64 / steps as f64);
                     P::new(cx + r * a.cos(), cy + r * a.sin())
                 })
                 .collect()
@@ -447,7 +464,7 @@ fn sample_loop(lp: &LoopGeom) -> Vec<P> {
                                 d
                             }
                         };
-                        let steps = 16;
+                        let steps = arc_sample_steps(r, sweep);
                         for s in 0..steps {
                             let ang = a0 + sweep * (s as f64 / steps as f64);
                             pts.push(P::new(c.x + r * ang.cos(), c.y + r * ang.sin()));
@@ -487,6 +504,7 @@ pub fn render_nc_route(
     let sampled: Vec<Vec<P>> = raw_loops.iter().map(sample_loop).collect();
 
     // Classify outer contours (even nesting depth) vs internal cut-outs (odd nesting depth).
+    let mut depths = vec![0usize; raw_loops.len()];
     let mut is_cutout = vec![false; raw_loops.len()];
     for i in 0..raw_loops.len() {
         let Some(&probe) = sampled[i].first() else {
@@ -498,12 +516,37 @@ pub fn render_nc_route(
                 depth += 1;
             }
         }
+        depths[i] = depth;
         is_cutout[i] = depth % 2 == 1;
     }
 
-    // Order deterministically: outer contours sorted by bbox, each followed by its enclosed cut-outs.
+    // Group each cut-out with its immediately enclosing outer contour and emit cut-outs before
+    // that body's outer contour (so internal cut-outs are routed before the body is cut free).
+    let bboxes: Vec<(i64, i64, i64, i64)> = sampled.iter().map(|pts| loop_sort_key(pts)).collect();
+    let mut group_idx = vec![0usize; raw_loops.len()];
+    for i in 0..raw_loops.len() {
+        if !is_cutout[i] {
+            group_idx[i] = i;
+            continue;
+        }
+        let Some(&probe) = sampled[i].first() else {
+            group_idx[i] = i;
+            continue;
+        };
+        group_idx[i] = (0..raw_loops.len())
+            .filter(|&j| {
+                j != i && !is_cutout[j] && sampled[j].len() >= 3 && pt_in_poly(probe, &sampled[j])
+            })
+            .max_by_key(|&j| depths[j])
+            .unwrap_or(i);
+    }
+
     let mut order: Vec<(usize, bool)> = (0..raw_loops.len()).map(|i| (i, is_cutout[i])).collect();
-    order.sort_by_key(|&(i, cut)| (cut, loop_sort_key(&sampled[i])));
+    order.sort_by_key(|&(i, cut)| {
+        let g = group_idx[i];
+        let is_outer = u8::from(!cut);
+        (bboxes[g], g, is_outer, bboxes[i])
+    });
 
     let mut s = String::new();
     s.push_str("M48\n; ROUTE file {ticad}\n; #@! TF.FileFunction,Profile,NP\n");
