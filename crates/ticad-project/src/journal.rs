@@ -217,23 +217,23 @@ impl Journal {
         fs: Arc<dyn JournalFs>,
     ) -> Result<Self, JournalError> {
         let path = Self::path_for_board(board_path);
-        let mut file = fs
-            .create_new(&path)
-            .map_err(|e| JournalError::Io(path.clone(), e))?;
+        // Like `create_new`: never replace a journal that is already there.
+        if fs.exists(&path) {
+            return Err(JournalError::Io(
+                path.clone(),
+                io::Error::new(io::ErrorKind::AlreadyExists, "journal already exists"),
+            ));
+        }
+        // The header goes to a temporary file first and is renamed into place, so a kill
+        // mid-create never leaves a journal shorter than its header (REQ_UI_180).
         let hdr = encode_header(&JournalHeader {
             board_hash,
             start_rev,
         });
-        file.write_all(&hdr)
+        write_header_atomically(fs.as_ref(), &path, &hdr)?;
+        let file = fs
+            .open_append(&path)
             .map_err(|e| JournalError::Io(path.clone(), e))?;
-        file.flush()
-            .map_err(|e| JournalError::Io(path.clone(), e))?;
-        file.sync()
-            .map_err(|e| JournalError::Io(path.clone(), e))?;
-        if let Some(parent) = path.parent() {
-            fs.sync_dir(parent)
-                .map_err(|e| JournalError::Io(parent.to_path_buf(), e))?;
-        }
         Ok(Self {
             path,
             fs,
@@ -364,46 +364,11 @@ impl Journal {
     ///    `sync_dir` on the parent directory so the new journal entry is durable.
     /// 3. Reopen the compacted journal for append.
     pub fn compact(&mut self, new_board_hash: [u8; 32], new_rev: u64) -> Result<(), JournalError> {
-        let tmp_name = format!(
-            ".{}.tmp",
-            self.path
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("ticad-journal")
-        );
-        let tmp_path = self
-            .path
-            .parent()
-            .unwrap_or_else(|| Path::new("."))
-            .join(tmp_name);
-
         let hdr = encode_header(&JournalHeader {
             board_hash: new_board_hash,
             start_rev: new_rev,
         });
-        {
-            if self.fs.exists(&tmp_path) {
-                self.fs
-                    .remove_file(&tmp_path)
-                    .map_err(|e| JournalError::Io(tmp_path.clone(), e))?;
-            }
-            let mut tmp_file = self
-                .fs
-                .create_new(&tmp_path)
-                .map_err(|e| JournalError::Io(tmp_path.clone(), e))?;
-            tmp_file
-                .write_all(&hdr)
-                .map_err(|e| JournalError::Io(tmp_path.clone(), e))?;
-            tmp_file
-                .flush()
-                .map_err(|e| JournalError::Io(tmp_path.clone(), e))?;
-            tmp_file
-                .sync()
-                .map_err(|e| JournalError::Io(tmp_path.clone(), e))?;
-        }
-        self.fs
-            .rename_and_sync(&tmp_path, &self.path)
-            .map_err(|e| JournalError::Io(self.path.clone(), e))?;
+        write_header_atomically(self.fs.as_ref(), &self.path, &hdr)?;
         self.file = self
             .fs
             .open_append(&self.path)
@@ -680,6 +645,39 @@ impl AutosaveHistoryPolicy {
         self.last_recorded_ms = Some(now_ms);
         Ok(Some(entry))
     }
+}
+
+/// Write `hdr` as the whole content of the journal at `path`: to a sibling temporary file,
+/// flushed and synced, then atomically renamed over `path` with the directory synced. A kill
+/// or power cut at any point leaves either the previous journal (or none) or the new one.
+fn write_header_atomically(fs: &dyn JournalFs, path: &Path, hdr: &[u8]) -> Result<(), JournalError> {
+    let tmp_name = format!(
+        ".{}.tmp",
+        path.file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("ticad-journal")
+    );
+    let tmp_path = path.parent().unwrap_or_else(|| Path::new(".")).join(tmp_name);
+    if fs.exists(&tmp_path) {
+        fs.remove_file(&tmp_path)
+            .map_err(|e| JournalError::Io(tmp_path.clone(), e))?;
+    }
+    {
+        let mut tmp_file = fs
+            .create_new(&tmp_path)
+            .map_err(|e| JournalError::Io(tmp_path.clone(), e))?;
+        tmp_file
+            .write_all(hdr)
+            .map_err(|e| JournalError::Io(tmp_path.clone(), e))?;
+        tmp_file
+            .flush()
+            .map_err(|e| JournalError::Io(tmp_path.clone(), e))?;
+        tmp_file
+            .sync()
+            .map_err(|e| JournalError::Io(tmp_path.clone(), e))?;
+    }
+    fs.rename_and_sync(&tmp_path, path)
+        .map_err(|e| JournalError::Io(path.to_path_buf(), e))
 }
 
 fn encode_header(h: &JournalHeader) -> Vec<u8> {
