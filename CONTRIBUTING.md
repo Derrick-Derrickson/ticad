@@ -12,10 +12,12 @@ open a pull request.
    or `crate: …`. Size S is one module and roughly 300 changed lines or fewer; size M is one
    crate and roughly 800 lines or fewer.
 2. Skip issues labelled `in progress: maintainer`, assigned to someone, or with a linked pull
-   request: someone is already on them. The [project board](../../projects) shows the same:
-   only tasks in **Todo** are free.
+   request: someone is already on them. The
+   [project board](https://github.com/users/Derrick-Derrickson/projects/1) shows the same: only
+   tasks in **Todo** are free. The maintainers refresh it after changes, so it can lag the issues
+   by a little; the issue is the source of truth.
 3. Comment on the issue to claim it. A maintainer assigns it to you, and the task moves to
-   **In progress**. If you stop, say so in a comment so someone else can take it.
+   **In progress** on the board's next refresh. If you stop, say so in a comment so someone else can take it.
 
 Questions about a task are welcome on its issue before you start.
 
@@ -60,29 +62,24 @@ Tests that change a corpus board work on a temporary copy of it.
 
 ## Pull requests and review
 
-Open the pull request from a branch named after the task (`plan/T3.101`), titled with the task ID
-and name, with `Closes #<issue>` in the description (the template has the fields). It moves the
-task to **In review**. The maintainer's own work goes through the same path.
-
-1. **Review.** An automated review checks the change against the task's **Review focus** and
-   asks for fixes in the pull request.
-2. **CI.** CI does not start by itself: once the review is happy, the maintainer adds the
-   `run-ci` label. It runs the whole suite (GPU tests on software Vulkan), the parity checks
-   against KiCad, clippy and the stage gate.
-3. **Approval and merge.** Only the maintainer approves (see `.github/CODEOWNERS`), and only
-   with CI green. Merging closes the issue and the task moves to **Done**.
-
-Keep the branch up to date with `main` if it falls behind; push fixes to the same branch.
-
-## Pull requests
-
-- One task per pull request. Title it like the issue, e.g. `T3.101 Eagle library reader`, and
-  put `Closes #<issue>` in the description.
+- One task per pull request, from a branch named after the task (`plan/T3.101`). Title it like the
+  issue, e.g. `T3.101 Eagle library reader`, and put `Closes #<issue>` in the description (the
+  template has the fields). The task then shows as **In review**.
 - Start commit subjects with the task ID (`T3.101 …`): the plan tooling reads them to see what is
   merged.
 - Fixture files must be written for the test or freely licensed; say which.
 - By contributing you agree that your work is licensed under the project's licence,
   GPL-3.0-or-later.
 
-A maintainer reviews against the task's review focus, the linked requirements and the UI guide,
-then merges or asks for changes.
+The maintainer's own work goes through the same path:
+
+1. **Review.** A review checks the change against the task's **Review focus**, the linked
+   requirements and the UI guide, and asks for fixes in the pull request.
+2. **CI.** CI does not start by itself: once the review is happy, the maintainer adds the
+   `run-ci` label. It runs the whole suite (GPU tests on software Vulkan), the parity checks
+   against KiCad, clippy and the stage gate. To run it again after fixes, the label is removed
+   and added back.
+3. **Approval and merge.** Only the maintainer approves (see `.github/CODEOWNERS`), and only
+   with CI green. Merging closes the issue and the task moves to **Done**.
+
+Keep the branch up to date with `main` if it falls behind; push fixes to the same branch.

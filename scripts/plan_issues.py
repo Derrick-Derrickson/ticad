@@ -11,7 +11,8 @@ Usage (from the repository root, with an authenticated `gh`):
   scripts/plan_issues.py project           create the "ticad plan" project board if needed, add every
                                            open task to it and set its Status: Todo, In progress
                                            (assigned or maintainer-owned), In review (an open pull
-                                           request closes it); closing an issue moves it to Done
+                                           request closes it), Done (closed). The board is made
+                                           public. Run it after merges: it is not automatic
 
 A task is done when a commit subject on the checked-out branch (or $PLAN_REF) starts with its ID ("T3.101 ..."
 or "Merge T3.101"). An issue is found again by the task ID at the start of its title, so every
@@ -163,7 +164,7 @@ def existing_issues():
 CLAIMED_QUERY = """
 query($owner: String!, $name: String!, $after: String) {
   repository(owner: $owner, name: $name) {
-    issues(labels: ["plan task"], states: OPEN, first: 100, after: $after) {
+    issues(labels: ["plan task"], states: [OPEN, CLOSED], first: 100, after: $after) {
       pageInfo { hasNextPage endCursor }
       nodes {
         title
@@ -212,16 +213,25 @@ def gql(query, **variables):
 def ensure_project(rp):
     owner, name = rp.split("/")
     d = gql("""query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
-        id owner { id ... on User { projectsV2(first: 50) { nodes { id title url } } }
-                       ... on Organization { projectsV2(first: 50) { nodes { id title url } } } } } }""",
+        id owner { id ... on User { projectsV2(first: 100) { nodes { id title url public } } }
+                       ... on Organization { projectsV2(first: 100) { nodes { id title url public } } } } } }""",
             owner=owner, name=name)["repository"]
     for p in d["owner"]["projectsV2"]["nodes"]:
         if p["title"] == PROJECT_TITLE:
-            return p
+            return make_public(p)
     p = gql("""mutation($owner: ID!, $repo: ID!, $title: String!) { createProjectV2(input: {
         ownerId: $owner, repositoryId: $repo, title: $title }) { projectV2 { id title url } } }""",
             owner=d["owner"]["id"], repo=d["id"], title=PROJECT_TITLE)["createProjectV2"]["projectV2"]
     print("created project", p["url"])
+    return make_public(p)
+
+
+def make_public(p):
+    """Contributors are sent to the board to find a free task, so it must be visible to them."""
+    if not p.get("public"):
+        gql("""mutation($p: ID!) { updateProjectV2(input: { projectId: $p, public: true }) {
+            projectV2 { id } } }""", p=p["id"])
+        print("made project public", p["url"])
     return p
 
 
@@ -243,10 +253,10 @@ def status_field(project_id):
 PROJECT_ISSUES_QUERY = """
 query($owner: String!, $name: String!, $after: String) {
   repository(owner: $owner, name: $name) {
-    issues(labels: ["plan task"], states: OPEN, first: 100, after: $after) {
+    issues(labels: ["plan task"], states: [OPEN, CLOSED], first: 100, after: $after) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        id number title
+        id number title state
         assignees { totalCount }
         labels(first: 30) { nodes { name } }
         closedByPullRequestsReferences(first: 1, includeClosedPrs: false) { totalCount }
@@ -259,6 +269,8 @@ query($owner: String!, $name: String!, $after: String) {
 
 
 def wanted_status(n):
+    if n["state"] == "CLOSED":
+        return "Done"
     if n["closedByPullRequestsReferences"]["totalCount"]:
         return "In review"
     if n["assignees"]["totalCount"] or any(l["name"] == "in progress: maintainer" for l in n["labels"]["nodes"]):
@@ -278,6 +290,8 @@ def sync_project(rp):
         page = gql(PROJECT_ISSUES_QUERY, **v)["repository"]["issues"]
         for n in page["nodes"]:
             item = next((i for i in n["projectItems"]["nodes"] if i["project"]["id"] == p["id"]), None)
+            if item is None and n["state"] == "CLOSED":
+                continue  # a task closed before it reached the board stays off it
             if item is None:
                 item_id = gql("""mutation($p: ID!, $c: ID!) { addProjectV2ItemById(input: {
                     projectId: $p, contentId: $c }) { item { id } } }""", p=p["id"], c=n["id"])["addProjectV2ItemById"]["item"]["id"]

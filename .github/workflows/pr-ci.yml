@@ -1,0 +1,22 @@
+name: pr-ci
+
+# CI on a pull request only when the maintainer asks: adding the `run-ci` label (only people
+# with triage or write access can). To run it again, remove the label and add it back.
+# Other labels start this workflow too, but its one job is skipped and no "ci / ..." check is
+# created, so the required checks stay pending.
+on:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+# Adding `run-ci` again cancels the older run; runs for other labels never do.
+concurrency:
+  group: pr-ci-${{ github.event.pull_request.number }}-${{ github.event.label.name }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    if: github.event.label.name == 'run-ci'
+    uses: ./.github/workflows/ci.yml

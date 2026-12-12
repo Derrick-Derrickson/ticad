@@ -1,29 +1,23 @@
 name: ci
 
-# Only when the maintainer asks: adding the `run-ci` label to a pull request (only people with
-# triage or write access can), or by hand (Actions > ci > Run workflow, or gh workflow run ci.yml).
-# To run it again on a pull request, remove the label and add it back.
+# The test, clippy, stage-gate and scale-identity jobs. A pull request runs them through
+# pr-ci.yml when the maintainer adds the `run-ci` label (the required checks are then named
+# "ci / test" and so on); they can also be run by hand (Actions > ci > Run workflow, or
+# gh workflow run ci.yml). There is no job-level condition here on purpose: a job skipped by a
+# condition reports success, which would satisfy a required check without running.
 on:
-  pull_request:
-    types: [labeled]
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
-
-# Adding `run-ci` again cancels the older run; other labels (their runs are skipped) never do.
-concurrency:
-  group: ci-${{ github.event.pull_request.number || github.run_id }}-${{ github.event.label.name }}
-  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
   stage-gate:
-    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-ci'
-    # Requirement gate report. Runs on every push to main and on every pull request (no path filter; that is the intended
-    # meaning of "every push": a branch without a pull request is not gated). Report only
+    # Requirement gate report. Runs whenever CI runs (no path filter, so it is never skipped). Report only
     # until the stage ends; then drop `--list` for the enforcing run. A malformed `req:` tag makes
     # stage_gate.py exit 2, which fails this job.
     runs-on: ubuntu-24.04
@@ -45,7 +39,6 @@ jobs:
           retention-days: 30
 
   test:
-    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-ci'
     # Build, unit/integration tests (GPU tests run on Mesa's software Vulkan, lavapipe),
     # the offline routing replay, and item-level DRC parity against kicad-cli.
     runs-on: ubuntu-24.04
@@ -126,9 +119,8 @@ jobs:
           retention-days: 30
 
   scale-identity:
-    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-ci'
-    # Identity of results at 1, 2 and 8 threads on the reference board (T1.130). Runs on every push and
-    # pull request on a hosted runner. No timing here: the speed-up is measured by scale.yml.
+    # Identity of results at 1, 2 and 8 threads on the reference board (T1.130). Runs whenever CI runs,
+    # on a hosted runner. No timing here: the speed-up is measured by scale.yml.
     # The reference board is generated outside the repository and cached by its generator's source.
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -152,7 +144,6 @@ jobs:
         run: target/release/ticad bench scale "${{ runner.temp }}/refboard.kicad_pcb" --identity-only --threads 1,2,8 --check
 
   clippy:
-    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-ci'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
