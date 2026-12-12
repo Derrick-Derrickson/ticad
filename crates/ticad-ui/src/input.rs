@@ -528,6 +528,18 @@ pub fn dispatch_key_events(
             Action::ForwardToolKey
         };
 
+        let action = if let Action::Command(ref cmd) = action
+            && ctx_kind == Context::Canvas
+            && cmd == "layer.toggle_pair"
+            && state.handle.active_route().is_some()
+        {
+            // While an interactive route is active on the canvas, let the route tool handle 'V'
+            // (`route.via`) instead of `layer.toggle_pair` which only flips the view layer.
+            Action::ForwardToolKey
+        } else {
+            action
+        };
+
         match action {
             Action::Command(cmd) => {
                 invoke_bound_command(state, &cmd);

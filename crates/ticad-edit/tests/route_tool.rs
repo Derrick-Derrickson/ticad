@@ -491,8 +491,9 @@ fn canvas_route_equals_same_route_by_tl() {
     let (mut state, _) = setup_editor(&engine_canvas);
 
     let p_start = pad_pos(&snap, "U1.1");
+    // Step vertically clear of U1.2 first, then take a multi-segment (diagonal + straight) click.
     let p_mid = Point::mm(to_mm(p_start.x), 20.0);
-    let p_mid2 = Point::mm(to_mm(pad_pos(&snap, "U2.1").x), 20.0);
+    let p_mid2 = Point::mm(18.0, 23.0);
     let p_end = pad_pos(&snap, "U2.1");
 
     let mut all_cmds = Vec::new();
@@ -878,5 +879,42 @@ fn click_segment_always_emits_single_route_to_even_after_preview() {
     assert_eq!(
         click_step.commands[0].params.length("y"),
         Some(target_pt.y)
+    );
+}
+
+#[test]
+fn route_width_mid_route_resyncs_tool_route_width() {
+    let mut engine = BoardBuilder::new()
+        .layers(2)
+        .outline(0.0, 0.0, 50.0, 40.0)
+        .smd2("U1", 10.0, 20.0)
+        .smd2("U2", 35.0, 20.0)
+        .net("SIG", &[("U1", "1"), ("U2", "1")])
+        .build();
+    let reg = registry();
+    let (mut state, snap) = setup_editor(&engine);
+
+    let start_pt = pad_pos(&snap, "U1.1");
+    let begin_step = click(&mut state, start_pt, &snap);
+    run_commands(&reg, &mut engine, &mut state, &begin_step.commands);
+
+    let old_width = active_route_tool(&state).route().unwrap().width;
+    let r_width = reg.invoke(
+        &mut engine,
+        "route.width",
+        ticad_engine::command::Params::new().text("value", "0.5mm"),
+    );
+    assert!(!r_width.is_error, "route.width failed: {}", r_width.text);
+
+    state.set_route_settings(engine.route_settings.clone());
+    state.sync_route(engine.route.as_ref(), engine.snapshot().ok().as_deref());
+    state.on_command_result("route.width", true, engine.snapshot().ok().as_deref());
+
+    let eng_route = engine.route.as_ref().expect("engine route");
+    let tool_route = active_route_tool(&state).route().expect("tool route");
+    assert_ne!(eng_route.width, old_width, "route.width must change engine route width");
+    assert_eq!(
+        tool_route.width, eng_route.width,
+        "tool route().width must resync to engine route width"
     );
 }

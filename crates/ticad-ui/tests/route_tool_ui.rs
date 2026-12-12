@@ -161,13 +161,19 @@ fn route_tool_ui_keymap_and_poll_wiring_stay_in_sync() {
     assert_eq!(active_route_tool(&kit).route().unwrap().head, seg_pt);
 
     let initial_layer = active_route_tool(&kit).route().unwrap().layer;
-    let via_reply = kit
+    press_canvas_key(&mut kit, egui::Key::V);
+    let via_deadline = Instant::now() + Duration::from_secs(2);
+    while kit
         .shell()
         .state
         .handle
-        .invoke_wait("route.via", Params::new().text("layer", "B.Cu"));
-    assert!(!via_reply.is_error, "route.via failed: {}", via_reply.text);
-    settle_async(&mut kit);
+        .active_route()
+        .is_some_and(|r| r.vias.is_empty())
+        && Instant::now() < via_deadline
+    {
+        std::thread::sleep(Duration::from_millis(5));
+        settle_async(&mut kit);
+    }
     let eng_route = kit
         .shell()
         .state

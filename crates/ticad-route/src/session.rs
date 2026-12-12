@@ -418,6 +418,7 @@ impl Route {
         crate::sizes::validate_track_width(b, resolved.track_width_limits, width).map_err(RouteError)?;
         self.width = width;
         self.settings.width_choice = WidthChoice::Fixed(width);
+        self.bump_rev();
         Ok(width)
     }
 
@@ -426,6 +427,7 @@ impl Route {
         let resolved = self.resolved_sizes(b);
         self.settings.width_choice = WidthChoice::Rule;
         self.width = resolved.track_width;
+        self.bump_rev();
         self.width
     }
 
@@ -437,6 +439,7 @@ impl Route {
         self.via_size = size;
         self.via_drill = drill;
         self.settings.via_choice = ViaChoice::Fixed { size, drill };
+        self.bump_rev();
         Ok((size, drill))
     }
 
@@ -446,6 +449,7 @@ impl Route {
         self.settings.via_choice = ViaChoice::Rule;
         self.via_size = resolved.via_size;
         self.via_drill = resolved.via_drill;
+        self.bump_rev();
         (self.via_size, self.via_drill)
     }
 
@@ -884,12 +888,14 @@ impl Route {
     /// Set the corner arc radius (`None` for auto) for following bends.
     pub fn set_arc_radius(&mut self, radius: Option<Nm>) {
         self.settings.arc_radius = radius;
+        self.bump_rev();
     }
 
     /// Adjust the corner arc radius by one step up (`increase = true`) or down (`increase = false`).
     pub fn step_arc_radius(&mut self, increase: bool) -> Nm {
         let next = crate::arc_corner::step_arc_radius(self.settings.arc_radius, increase);
         self.settings.arc_radius = Some(next);
+        self.bump_rev();
         next
     }
 

@@ -611,6 +611,8 @@ impl RouteTool {
                 };
                 self.insert_via(target_layer)
             }
+            // Note: in the app UI, Backspace (`tool.back`) undoes a segment because 'u' is bound
+            // to `select.connected` and '.' is bound to `edit.repeat` in `DEFAULT_BINDINGS`.
             Key::Char('u') | Key::Char('U') if self.session.is_some() => {
                 self.pending_ops.push_back(PendingOp::Undo);
                 let mut step = ToolStep::emit(ToolCommand::new("route.undo", Params::new()));
@@ -619,7 +621,7 @@ impl RouteTool {
                 }
                 step
             }
-            Key::Enter | Key::Char('.') if self.session.is_some() => {
+            Key::Enter if self.session.is_some() => {
                 self.pending_ops.push_back(PendingOp::Commit);
                 let mut step = ToolStep::emit(ToolCommand::new("route.commit", Params::new()));
                 if let Some(hint) = self.status_hint() {
