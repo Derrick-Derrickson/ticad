@@ -118,7 +118,7 @@ pub fn format_relative_readout(delta: Option<Point>, unit: LengthUnit, polar: bo
     }
 }
 
-fn coord_display_for_state(state: &ShellState) -> CoordDisplay {
+pub(crate) fn coord_display_for_state(state: &ShellState) -> CoordDisplay {
     let origins = state
         .snapshot
         .as_ref()

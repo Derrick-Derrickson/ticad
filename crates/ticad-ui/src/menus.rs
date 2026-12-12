@@ -227,14 +227,43 @@ struct SettingsActions<'a> {
 impl MenuChrome {
     pub fn new() -> Self {
         let select_title = crate::tr!("tool-select", context: "Default active tool name");
-        let tools = vec![ToolEntry {
-            id: "select".into(),
-            title: select_title,
-            stage: ToolStage::SelectInspect,
-            binding: Some("Esc".into()),
-            icon: Some("select".into()),
-            command_id: None,
-        }];
+        let move_title = crate::tr!("tool-move", context: "Toolbox move tool name");
+        let route_title = crate::tr!("tool-route", context: "Toolbox route tool name");
+        let draw_title = crate::tr!("tool-draw", context: "Toolbox draw tool name");
+        let tools = vec![
+            ToolEntry {
+                id: "select".into(),
+                title: select_title,
+                stage: ToolStage::SelectInspect,
+                binding: Some("Esc".into()),
+                icon: Some("select".into()),
+                command_id: None,
+            },
+            ToolEntry {
+                id: "move".into(),
+                title: move_title,
+                stage: ToolStage::Place,
+                binding: Some("M".into()),
+                icon: Some("place".into()),
+                command_id: None,
+            },
+            ToolEntry {
+                id: "route".into(),
+                title: route_title,
+                stage: ToolStage::Route,
+                binding: Some("X".into()),
+                icon: Some("route".into()),
+                command_id: None,
+            },
+            ToolEntry {
+                id: "draw".into(),
+                title: draw_title,
+                stage: ToolStage::Draw,
+                binding: None,
+                icon: Some("zone".into()),
+                command_id: None,
+            },
+        ];
         Self {
             menu_model: None,
             toolbar_model: None,
@@ -682,18 +711,8 @@ impl MenuChrome {
             state.active_tool = entry.title.clone();
             if let Some(cmd_id) = entry.command_id {
                 state.send_command(&cmd_id, Params::new());
-            } else if entry.id == "select"
-                && let Some(snap) = state.snapshot.clone()
-            {
-                while state
-                    .editor
-                    .active_tool_id()
-                    .is_some_and(|id| id != "select")
-                {
-                    if state.editor.pop_tool(&snap).is_none() {
-                        break;
-                    }
-                }
+            } else {
+                let _ = state.activate_interactive_tool(&entry.id);
             }
         }
     }

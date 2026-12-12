@@ -87,7 +87,7 @@ pub(super) fn non_neg_usize(v: i64, name: &str) -> Result<usize, EngineError> {
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let sel = r.selection();
     let units = r.units();
-    let mut s = CommandSpec::new("array.rect", "Rectangular array");
+    let mut s = CommandSpec::new("array.rect", "Create Rectangular Array");
     s.description = "Duplicate or arrange the selected objects into a rectangular grid with optional stagger, offset, and renumbering.".into();
     s.keywords = vec![
         "array".into(),

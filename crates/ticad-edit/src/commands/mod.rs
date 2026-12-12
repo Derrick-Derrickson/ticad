@@ -16,6 +16,7 @@ pub mod board;
 mod bulk_edit;
 pub mod check;
 pub mod check_config;
+pub mod check_report;
 pub mod clipboard;
 pub mod component;
 pub mod component_text;
@@ -40,6 +41,7 @@ pub mod layer_content;
 pub mod layers;
 pub mod lock;
 pub mod markers;
+pub mod menus_part_b;
 pub mod paste;
 pub mod pattern;
 pub mod place_pick;
@@ -68,6 +70,7 @@ pub mod stack_template;
 pub mod stack_thickness;
 pub mod stitch;
 pub mod swap;
+pub mod swap_optimise;
 pub mod transform;
 pub mod ui;
 pub mod ui_customise;
@@ -139,6 +142,7 @@ pub(crate) fn build_registry_with_macro(
     draw::register(&mut reg).expect("draw command family");
     netlist::register(&mut reg).expect("netlist ECO command family");
     swap::register(&mut reg).expect("pin and gate swap command family");
+    swap_optimise::register(&mut reg).expect("automatic swap optimisation command");
     annot::register(&mut reg).expect("annotation command family");
     edit::register(&mut reg).expect("edit command family");
     duplicate::register(&mut reg).expect("duplicate command family");
@@ -173,9 +177,11 @@ pub(crate) fn build_registry_with_macro(
     convert::register(&mut reg).expect("convert command family");
     variant::register(&mut reg).expect("variant command family");
     vertex::register(&mut reg).expect("vertex command family");
-    check::register(&mut reg).expect("check command family");
-    fab_preset::register(&mut reg).expect("fab preset command family");
+    check::register_with_plugins(&mut reg, Arc::clone(plugins)).expect("check command family");
+    fab_preset::register_with_plugins(&mut reg, Arc::clone(plugins))
+        .expect("fab preset command family");
     check_config::register(&mut reg).expect("check config command family");
+    check_report::register(&mut reg).expect("check report command family");
     waiver::register(&mut reg).expect("waiver command family");
     markers::register(&mut reg).expect("markers command family");
     findings::register(&mut reg).expect("findings command family");
@@ -201,8 +207,11 @@ pub(crate) fn build_registry_with_macro(
     crate::appearance_cmds::register(&mut reg).expect("appearance command family");
     crate::appearance_opacity::register(&mut reg).expect("appearance opacity command");
     crate::emphasis::register(&mut reg).expect("emphasis command family");
+    crate::filter_display::register(&mut reg).expect("filter display command family");
     crate::ratsnest_view::register(&mut reg).expect("ratsnest view command family");
     crate::net_colours::register(&mut reg).expect("net colours command family");
+    crate::highlight::register(&mut reg).expect("highlight command family");
+    crate::net_rows::register_report(&mut reg).expect("net report command");
     crate::vis_presets::register(&mut reg).expect("visibility presets command family");
     ui::register(&mut reg).expect("ui command family");
     ui_customise::register(&mut reg).expect("ui customise command family");
@@ -232,6 +241,7 @@ pub(crate) fn build_registry_with_macro(
     crate::grid_types::register(&mut reg).expect("grid types command family");
     crate::prefs::register(&mut reg).expect("prefs command family");
     crate::prefs_profiles::register(&mut reg).expect("prefs profiles command family");
+    crate::gesture::register(&mut reg).expect("gesture preferences");
     crate::touchpad::register(&mut reg).expect("touchpad command family");
     crate::query::register(&mut reg).expect("query selection command family");
     crate::query_store::register(&mut reg).expect("query store command family");
@@ -249,9 +259,11 @@ pub(crate) fn build_registry_with_macro(
     crate::online_drc::register(&mut reg).expect("online DRC command family");
     crate::measure_objects::register(&mut reg).expect("measure objects command");
     crate::inspect_report::register(&mut reg).expect("inspect report command family");
+    crate::next_unrouted::register(&mut reg).expect("next unrouted command family");
     crate::tools::steps::register(&mut reg).expect("tool steps command family");
     crate::macro_rec::register(&mut reg).expect("macro command family");
     script::register(&mut reg, plugins.clone()).expect("script command family");
+    menus_part_b::apply(&mut reg);
     script::register_plugins(plugins, &mut reg, project);
     reg
 }

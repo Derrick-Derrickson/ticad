@@ -1,5 +1,110 @@
-use std::time::Instant;
-use ticad_ui::latency::{LatencyProbe, LatencyReport};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+use ticad_agent::quiet::{self, QuietSpec};
+use ticad_agent::refboard::{self, RefSpec};
+use ticad_render::gpu::{hardware_adapters, DeviceKind};
+use ticad_ui::latency::{
+    run_gui_latency, FrameTimings, GuiLatencyConfig, GuiLatencyResult, LatencyProbe, LatencyReport,
+};
+
+static MEASURE: Mutex<()> = Mutex::new(());
+
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("ticad-ui-lat-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        Self(dir)
+    }
+
+    fn path(&self, file: &str) -> PathBuf {
+        self.0.join(file)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn collect_pcb_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_pcb_files(&path, out);
+        } else if path.extension().and_then(|e| e.to_str()) == Some("kicad_pcb") {
+            out.push(path);
+        }
+    }
+}
+
+fn all_required_boards(scratch: &Scratch) -> Vec<PathBuf> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .find(|p| p.join("corpus/boards").exists())
+        .expect("workspace root with corpus/boards");
+    let mut corpus = Vec::new();
+    collect_pcb_files(&root.join("corpus/boards"), &mut corpus);
+    corpus.sort();
+    assert!(!corpus.is_empty(), "corpus/boards must contain boards");
+
+    let mut boards = Vec::with_capacity(corpus.len() + 1);
+    for (idx, src) in corpus.iter().enumerate() {
+        let name = src
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| format!("board-{idx}.kicad_pcb"));
+        let dst = scratch.path(&format!("{idx:02}-{name}"));
+        std::fs::copy(src, &dst).expect("copy corpus board");
+        boards.push(dst);
+    }
+
+    let ref_path = scratch.path("refboard.kicad_pcb");
+    refboard::write(&RefSpec::default(), &ref_path).expect("write stage 1 reference board");
+    boards.push(ref_path);
+    boards
+}
+
+fn quiet_spec() -> QuietSpec {
+    QuietSpec {
+        cpu_busy_max: 0.20,
+        run_queue_max: 6,
+        settle: Duration::from_secs(2),
+        timeout: Duration::from_secs(10),
+        interval: Duration::from_millis(500),
+        ..QuietSpec::default()
+    }
+}
+
+fn run_guarded_if_gpu<T>(mut f: impl FnMut() -> T) -> (bool, T) {
+    if hardware_adapters().is_empty() {
+        return (true, f());
+    }
+    let spec = quiet_spec();
+    let mut last = None;
+    for _attempt in 1..=3 {
+        if !quiet::wait(&spec).is_quiet() {
+            eprintln!("not measured: machine busy");
+            return (false, last.unwrap_or_else(&mut f));
+        }
+        let guard = quiet::guard(&spec);
+        let res = f();
+        if !guard.finish().is_void() {
+            return (true, res);
+        }
+        last = Some(res);
+        eprintln!("void run: foreign load rose during measurement, retrying");
+    }
+    eprintln!("not measured: every attempt voided by foreign load");
+    (false, last.unwrap_or_else(f))
+}
 
 // Infrastructure test, no requirement (UIG-106 headline figure).
 #[test]
@@ -77,4 +182,160 @@ fn latency_probe_ignores_sentinel_id() {
     p.presented_at(u64::MAX, 5_000_000_000);
     assert_eq!(p.report().events, 0);
     assert_eq!(p.report().max_ns, 0);
+}
+
+// req: REQ_UI_281
+#[test]
+fn req_ui_281_visible_response_within_5_ms() {
+    let _lock = MEASURE.lock().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("req281");
+    let boards = all_required_boards(&scratch);
+    let cfg = GuiLatencyConfig {
+        threads: 2,
+        rounds: 1,
+        ..Default::default()
+    };
+
+    let (measured, results) = run_guarded_if_gpu(|| {
+        boards
+            .iter()
+            .map(|b| {
+                run_gui_latency(Some(b), &cfg)
+                    .unwrap_or_else(|e| panic!("run_gui_latency failed on {}: {e}", b.display()))
+            })
+            .collect::<Vec<GuiLatencyResult>>()
+    });
+
+    let mut max_ns = 0u64;
+    let mut max_board = String::new();
+    let mut saw_hw = false;
+    for res in &results {
+        let missing = res.missing_classes();
+        assert!(
+            missing.is_empty(),
+            "all input classes must be covered on {} (missing: {missing:?})",
+            res.board
+        );
+        assert!(
+            res.load_tasks_overlapped > 0,
+            "DRC and zone fill load must overlap input injection on {}",
+            res.board
+        );
+        assert!(res.idle.events > 0, "idle phase must record events on {}", res.board);
+        assert!(
+            res.loaded.events > 0,
+            "loaded phase must record events on {}",
+            res.board
+        );
+        assert!(
+            res.combined.max_ns > 0,
+            "max latency must be positive on {}",
+            res.board
+        );
+        res.check_non_timing()
+            .unwrap_or_else(|e| panic!("REQ_UI_281 non-timing check failed on {}: {e}", res.board));
+        if measured {
+            res.check_timing()
+                .unwrap_or_else(|e| panic!("REQ_UI_281 bound missed on {}: {e}", res.board));
+        }
+        if res.kind != DeviceKind::Software {
+            saw_hw = true;
+        }
+        if res.combined.max_ns > max_ns {
+            max_ns = res.combined.max_ns;
+            max_board = res.board.clone();
+        }
+    }
+    if measured && saw_hw {
+        assert!(
+            max_ns <= 5_000_000,
+            "REQ_UI_281 max across {} boards was {:.3} ms on {max_board} (bound 5.000 ms)",
+            results.len(),
+            max_ns as f64 / 1e6
+        );
+    }
+}
+
+// Infrastructure test, no requirement (T2.150: all 8 input classes covered and recorded).
+#[test]
+fn latency_events_all_classes_covered() {
+    use ticad_ui::latency::{run_gui_latency, GuiLatencyConfig, InputClass, ALL_INPUT_CLASSES};
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .find(|p| p.join("corpus/boards").exists())
+        .expect("workspace root with corpus/boards");
+    let board = root.join("corpus/boards/ecc83/ecc83-pp.kicad_pcb");
+    let tmp = std::env::temp_dir().join(format!(
+        "ticad-ui-classes-{}.kicad_pcb",
+        std::process::id()
+    ));
+    std::fs::copy(&board, &tmp).expect("copy corpus board");
+
+    let cfg = GuiLatencyConfig {
+        threads: 1,
+        rounds: 1,
+        ..Default::default()
+    };
+    let res = run_gui_latency(Some(&tmp), &cfg);
+    let _ = std::fs::remove_file(&tmp);
+
+    let res = res.expect("run_gui_latency succeeds");
+    for class in ALL_INPUT_CLASSES {
+        assert!(
+            res.classes_covered.contains(&class),
+            "missing input class {class:?} in {:?}",
+            res.classes_covered
+        );
+    }
+    assert!(
+        res.classes_covered.contains(&InputClass::PointerMove)
+            && res.classes_covered.contains(&InputClass::Click)
+            && res.classes_covered.contains(&InputClass::Drag)
+            && res.classes_covered.contains(&InputClass::Wheel)
+            && res.classes_covered.contains(&InputClass::Key)
+            && res.classes_covered.contains(&InputClass::PaletteKeystroke)
+            && res.classes_covered.contains(&InputClass::PanelEdit)
+            && res.classes_covered.contains(&InputClass::CommandStart)
+    );
+    assert!(res.idle.events >= ALL_INPUT_CLASSES.len() as u64);
+    assert!(res.loaded.events >= ALL_INPUT_CLASSES.len() as u64);
+}
+
+// Infrastructure test, no requirement (T2.150 / UIG-107: instrumented UI-thread frame sections <= 1 ms on GPU).
+#[test]
+fn ui_thread_no_call_over_1_ms() {
+    let _lock = MEASURE.lock().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("1ms");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .find(|p| p.join("corpus/boards").exists())
+        .expect("workspace root with corpus/boards");
+    let board = root.join("corpus/boards/pic_programmer/pic_programmer.kicad_pcb");
+    let tmp = scratch.path("pic_programmer.kicad_pcb");
+    std::fs::copy(&board, &tmp).expect("copy corpus board");
+
+    let cfg = GuiLatencyConfig {
+        threads: 2,
+        rounds: 2,
+        ..Default::default()
+    };
+    let (measured, res) = run_guarded_if_gpu(|| run_gui_latency(Some(&tmp), &cfg));
+
+    let res = res.expect("run_gui_latency succeeds");
+    let sections = res.max_frame_timings.sections();
+    assert_eq!(sections.len(), 7);
+    assert!(
+        res.max_frame_timings.total_ns > 0,
+        "instrumented frame timings must be recorded"
+    );
+    assert!(
+        sections.iter().any(|(_, ns)| *ns > 0),
+        "at least one instrumented frame section must be non-zero"
+    );
+    let _ = FrameTimings::UI_SECTION_BUDGET_NS;
+    if measured {
+        res.check_ui_thread_1ms()
+            .expect("UIG-107 UI-thread sections <= 1 ms on hardware GPU");
+    }
 }

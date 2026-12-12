@@ -74,11 +74,57 @@ impl Check for MicroviaStackCheck {
     }
 }
 
-/// Registers all via style, span, and microvia stack checks.
+/// Via diameter check (`"sizes"`).
+pub struct SizesCheck;
+
+impl Check for SizesCheck {
+    fn id(&self) -> &'static str {
+        "sizes"
+    }
+
+    fn unit(&self) -> Unit {
+        Unit::Board
+    }
+
+    fn run(&self, ctx: &Ctx<'_>, scope: Region) -> Vec<Violation> {
+        self.run_in(ctx, scope).expect("no cancellation")
+    }
+
+    fn run_in(&self, ctx: &Ctx<'_>, _scope: Region) -> Result<Vec<Violation>, Cancelled> {
+        sizes_in(ctx.board, ctx.task)
+    }
+}
+
+/// Registers all via diameter, style, span, and microvia stack checks.
 pub fn register(reg: &mut Registry) {
+    reg.register(SizesCheck);
     reg.register(ViaStyleCheck);
     reg.register(ViaSpanCheck);
     reg.register(MicroviaStackCheck);
+}
+
+pub(crate) fn sizes_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
+    let res = Resolver::new(b);
+    par_chunks(b.vias.len(), 2000, ctx, |r| {
+        let mut out = Vec::new();
+        for i in r {
+            let via = &b.vias[i];
+            let it = ItemRef::Via(i as u32);
+            let prims = [Prim::cap(via.pos, via.pos, via.size / 2)];
+            let s = rules::Subject { item: it, net: via.net, prims: &prims };
+            let (min, max, custom_rule, sev) = res.item_limits_rule(b, &RuleKind::ViaDiameter, s, None);
+            let bad_min = min.is_some_and(|m| (via.size as f64) < m as f64 - DRC_EPSILON);
+            let bad_max = max.is_some_and(|m| (via.size as f64) > m as f64 + DRC_EPSILON);
+            if (bad_min || bad_max) && sev != Severity::Ignore {
+                let rule = custom_rule.unwrap_or(if bad_min { "minimum via diameter" } else { "maximum via diameter" });
+                out.push(
+                    Violation::new(b, "via_diameter", rule, vec![it], via.pos, None, if bad_min { min } else { max }, Some(via.size))
+                        .with_severity(sev),
+                );
+            }
+        }
+        out
+    })
 }
 
 /// Checks each via against the same `via_style` resolver query used by the router, flagging

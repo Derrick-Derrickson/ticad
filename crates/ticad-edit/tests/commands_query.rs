@@ -430,8 +430,12 @@ fn commands_query_make_no_commit() {
     assert!(!grp_reply.is_error, "group.create: {}", grp_reply.text);
     let findings_path = std::env::temp_dir().join(format!("ticad_cq_findings_{}.json", std::process::id()));
     let findings_str = findings_path.to_string_lossy().into_owned();
+    let report_path = std::env::temp_dir().join(format!("ticad_cq_drc_report_{}.json", std::process::id()));
+    let report_str = report_path.to_string_lossy().into_owned();
     let altium_out_path = std::env::temp_dir().join(format!("ticad_cq_altium_{}.PcbDoc", std::process::id()));
     let altium_out_str = altium_out_path.to_string_lossy().into_owned();
+    let net_report_path = std::env::temp_dir().join(format!("ticad_cq_net_report_{}.csv", std::process::id()));
+    let net_report_str = net_report_path.to_string_lossy().into_owned();
     let calls: Vec<(&str, Params)> = vec![
         ("query.footprints", Params::new()),
         ("query.footprint", Params::new().text("reference", "U3")),
@@ -461,6 +465,7 @@ fn commands_query_make_no_commit() {
         ("view.restore", Params::new().text("name", "query-view")),
         ("view.delete", Params::new().text("name", "query-view")),
         ("view.theme", Params::new().text("name", "standard-dark")),
+        ("view.cursor_readout", Params::new().text("state", "on")),
         ("view.zoom_fit_all", Params::new()),
         ("view.zoom_fit_board", Params::new()),
         ("view.zoom_fit_selection", Params::new()),
@@ -575,6 +580,9 @@ fn commands_query_make_no_commit() {
         ("ui.language", Params::new().text("language", "en")),
         ("select.query", Params::new().text("expr", "Type == 'Track'")),
         ("filter.query", Params::new().text("expr", "Type == 'Via'")),
+        ("filter.display_mode", Params::new().text("mode", "mask")),
+        ("filter.intensity", Params::new().text("value", "75%")),
+        ("filter.clear", Params::new()),
         ("panel.show", Params::new().text("id", "properties")),
         ("workspace.reset", Params::new()),
         ("workspace.save", Params::new().text("name", "query-ws")),
@@ -647,6 +655,9 @@ fn commands_query_make_no_commit() {
         ),
         ("stack.thickness", Params::new()),
         ("drc.online_mode", Params::new().text("mode", "block")),
+        ("drc.under_cursor", Params::new()),
+        ("drc.next", Params::new()),
+        ("drc.prev", Params::new()),
         ("macro.record", Params::new()),
         ("macro.stop", Params::new()),
         (
@@ -665,6 +676,7 @@ fn commands_query_make_no_commit() {
         ),
         ("inspect.report", Params::new().text("item", &obj_a)),
         ("inspect.report_copy", Params::new().text("item", &obj_a)),
+        ("inspect.under_cursor", Params::new()),
         ("layer.set", Params::new().text("name", "F.Cu")),
         (
             "view.opacity",
@@ -710,6 +722,11 @@ fn commands_query_make_no_commit() {
             "check.import_findings",
             Params::new().text("file", &findings_str),
         ),
+        (
+            "check.report",
+            Params::new().text("file", &report_str).text("format", "json"),
+        ),
+        ("fab.exporters", Params::new()),
         ("fab.preset_list", Params::new()),
         ("guide.list", Params::new()),
         ("cursor.left", Params::new()),
@@ -736,6 +753,13 @@ fn commands_query_make_no_commit() {
         ("ui.menu_remove", Params::new().text("command", "view.toggle_units")),
         ("ui.menu_reset", Params::new()),
         ("net.colour", Params::new().text("target", "GND").text("colour", "clear")),
+        ("highlight.net", Params::new().text("names", "GND")),
+        ("highlight.toggle", Params::new()),
+        ("highlight.clear", Params::new()),
+        ("highlight.dim", Params::new().with("intensity", ticad_engine::command::Value::Num(0.3))),
+        ("net.report", Params::new().text("file", &net_report_str)),
+        ("inspect.next_unrouted", Params::new()),
+        ("inspect.prev_unrouted", Params::new()),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();
@@ -770,5 +794,7 @@ fn commands_query_make_no_commit() {
         std::env::temp_dir().join(format!("ticad_cq_macro_{}.tl", std::process::id())),
     );
     let _ = std::fs::remove_file(&findings_path);
+    let _ = std::fs::remove_file(&report_path);
     let _ = std::fs::remove_file(&altium_out_path);
+    let _ = std::fs::remove_file(&net_report_path);
 }

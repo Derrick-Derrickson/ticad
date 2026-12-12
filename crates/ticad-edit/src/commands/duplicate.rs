@@ -65,7 +65,7 @@ fn run_duplicate(e: &mut Engine, raw: &str, dx: i64, dy: i64) -> Result<String, 
 }
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
-    let mut s = CommandSpec::new("edit.duplicate", "Duplicate objects");
+    let mut s = CommandSpec::new("edit.duplicate", "Duplicate Objects");
     s.description = "Duplicate the selected objects in place or at an offset, incrementing footprint reference designators.".into();
     s.keywords = vec!["duplicate".into(), "copy".into(), "clone".into()];
     s.menu = Some("Edit/Duplicate".into());

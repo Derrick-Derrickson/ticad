@@ -34,7 +34,10 @@ where
     Reply::text(status)
 }
 
-/// Register display view settings (`display.antialiasing`) into a preference [`PrefSchema`].
+/// Preference path controlling whether the cursor heads-up readout overlay is shown (REQ_UI_075).
+pub const PREF_CURSOR_READOUT: &str = "display.cursor_readout";
+
+/// Register display view settings (`display.antialiasing`, `display.cursor_readout`) into a preference [`PrefSchema`].
 pub fn register_view_prefs(schema: &mut PrefSchema) {
     if schema.get(PREF_ANTIALIASING).is_none() {
         let _ = schema.register(
@@ -50,6 +53,15 @@ pub fn register_view_prefs(schema: &mut PrefSchema) {
             )),
         );
     }
+    if schema.get(PREF_CURSOR_READOUT).is_none() {
+        let _ = schema.register(SettingDef::new(
+            PREF_CURSOR_READOUT,
+            "Display",
+            "Cursor readout overlay",
+            "Show a heads-up readout near the cursor with position, delta, layer, grid, and hovered object details.",
+            PrefValue::Bool(false),
+        ));
+    }
 }
 
 /// Register `view.theme`, display view preferences, and zoom-to-fit / zoom-rectangle commands.
@@ -64,7 +76,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let theme_store = r.theme_store();
     let store_save = theme_store.clone();
 
-    let mut theme = CommandSpec::new("view.theme", "Set canvas colour theme");
+    let mut theme = CommandSpec::new("view.theme", "Set Canvas Colour Theme");
     theme.description = "Set the canvas colour theme by name.".into();
     theme.keywords = vec![
         "theme".into(),
@@ -100,7 +112,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     // view.zoom_fit_board
-    let mut fit_board = CommandSpec::new("view.zoom_fit_board", "Zoom to fit board");
+    let mut fit_board = CommandSpec::new("view.zoom_fit_board", "Zoom to Fit Board");
     fit_board.description = "Zoom the canvas to fit the board outline within the configured margin.".into();
     fit_board.keywords = vec!["zoom".into(), "fit".into(), "board".into(), "outline".into()];
     fit_board.menu = Some("View/Zoom to Fit Board".into());
@@ -121,7 +133,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     // view.zoom_fit_all
-    let mut fit_all = CommandSpec::new("view.zoom_fit_all", "Zoom to fit all objects");
+    let mut fit_all = CommandSpec::new("view.zoom_fit_all", "Zoom to Fit All Objects");
     fit_all.description = "Zoom the canvas to fit all objects on the board within the configured margin.".into();
     fit_all.keywords = vec!["zoom".into(), "fit".into(), "all".into(), "objects".into()];
     fit_all.menu = Some("View/Zoom to Fit All".into());
@@ -144,7 +156,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     // view.zoom_fit_selection
-    let mut fit_sel = CommandSpec::new("view.zoom_fit_selection", "Zoom to fit selection");
+    let mut fit_sel = CommandSpec::new("view.zoom_fit_selection", "Zoom to Fit Selection");
     fit_sel.description = "Zoom the canvas to fit the currently selected objects within the configured margin.".into();
     fit_sel.keywords = vec!["zoom".into(), "fit".into(), "selection".into()];
     fit_sel.menu = Some("View/Zoom to Fit Selection".into());
@@ -167,7 +179,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     // view.zoom_rect
-    let mut zoom_rect = CommandSpec::new("view.zoom_rect", "Zoom to rectangle");
+    let mut zoom_rect = CommandSpec::new("view.zoom_rect", "Zoom to Rectangle");
     zoom_rect.description = "Activate the zoom-rectangle tool, or zoom directly to the given rectangle.".into();
     zoom_rect.keywords = vec!["zoom".into(), "rectangle".into(), "area".into(), "window".into()];
     zoom_rect.menu = Some("View/Zoom to Rectangle".into());
@@ -203,7 +215,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     let app_save = r.appearance();
-    let mut config_save = CommandSpec::new("view.config_save", "Save view configuration");
+    let mut config_save = CommandSpec::new("view.config_save", "Save View Configuration");
     config_save.description =
         "Save the current layer colours, visibilities, opacities and display modes to a view configuration file."
             .into();
@@ -253,7 +265,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     let app_load = r.appearance();
-    let mut config_load = CommandSpec::new("view.config_load", "Load view configuration");
+    let mut config_load = CommandSpec::new("view.config_load", "Load View Configuration");
     config_load.description =
         "Load layer colours, visibilities, opacities and display modes from a view configuration file."
             .into();
@@ -298,7 +310,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     // view.goto
-    let mut goto_cmd = CommandSpec::new("view.goto", "Go to coordinate, ref, net, pad or marker");
+    let mut goto_cmd = CommandSpec::new("view.goto", "Go to Coordinate, Ref, Net, Pad or Marker");
     goto_cmd.description =
         "Frame a coordinate, reference designator, net, pad or marker ID and place the cursor on it."
             .into();
@@ -355,8 +367,46 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
+    // view.cursor_readout
+    let mut readout_cmd = CommandSpec::new("view.cursor_readout", "Cursor readout overlay");
+    readout_cmd.description =
+        "Switch the cursor heads-up readout overlay on or off.".into();
+    readout_cmd.keywords = vec![
+        "cursor".into(),
+        "readout".into(),
+        "hud".into(),
+        "heads-up".into(),
+        "overlay".into(),
+        "hover".into(),
+    ];
+    readout_cmd.menu = Some("View/Cursor Readout".into());
+    readout_cmd.example = Some("view.cursor_readout on".into());
+    readout_cmd.read_only = true;
+    readout_cmd.params = vec![
+        ParamSpec::optional_keep("state", ParamType::Bool)
+            .doc("Show or hide the cursor readout overlay (on/off, true/false; omit to toggle)."),
+    ];
+    let pr_readout = prefs.clone();
+    let v_readout = view.clone();
+    r.register(
+        readout_cmd,
+        Box::new(move |_: &mut Engine, p| {
+            let current = pr_readout
+                .get(PREF_CURSOR_READOUT)
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let next = p.bool("state").unwrap_or(!current);
+            if let Err(err) = pr_readout.set(PREF_CURSOR_READOUT, PrefValue::Bool(next)) {
+                return Reply::error(format!("view.cursor_readout: {err}"));
+            }
+            let msg = format!("cursor readout {}", if next { "on" } else { "off" });
+            v_readout.set_status_message(&msg);
+            Reply::text(msg)
+        }),
+    )?;
+
     // view.scrollbars
-    let mut scrollbars_cmd = CommandSpec::new("view.scrollbars", "Toggle canvas scrollbars");
+    let mut scrollbars_cmd = CommandSpec::new("view.scrollbars", "Toggle Canvas Scrollbars");
     scrollbars_cmd.description =
         "Show or hide the optional horizontal and vertical canvas scrollbars.".into();
     scrollbars_cmd.keywords = vec![
@@ -400,7 +450,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     // view.rulers
-    let mut rulers_cmd = CommandSpec::new("view.rulers", "Toggle canvas rulers");
+    let mut rulers_cmd = CommandSpec::new("view.rulers", "Toggle Canvas Rulers");
     rulers_cmd.description =
         "Show or hide the graduated rulers along the top and leading canvas edges.".into();
     rulers_cmd.keywords = vec![
@@ -445,7 +495,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     // view.sheet
-    let mut sheet_cmd = CommandSpec::new("view.sheet", "Toggle drawing sheet");
+    let mut sheet_cmd = CommandSpec::new("view.sheet", "Toggle Drawing Sheet");
     sheet_cmd.description =
         "Show or hide the drawing-sheet border and title block overlay on the canvas.".into();
     sheet_cmd.keywords = vec![
@@ -489,7 +539,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     // view.grid
-    let mut grid_cmd = CommandSpec::new("view.grid", "Toggle grid");
+    let mut grid_cmd = CommandSpec::new("view.grid", "Toggle Grid");
     grid_cmd.description = "Show or hide the canvas grid overlay.".into();
     grid_cmd.keywords = vec![
         "grid".into(),

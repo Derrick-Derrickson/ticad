@@ -26,6 +26,13 @@ pub fn register_drc_prefs(schema: &mut PrefSchema) {
 }
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
+    register_with_plugins(r, crate::commands::script::PluginState::new(Vec::new()))
+}
+
+pub fn register_with_plugins(
+    r: &mut Registry,
+    plugins: std::sync::Arc<crate::commands::script::PluginState>,
+) -> Result<(), String> {
     let _ = r.prefs().register_schema(register_drc_prefs);
     let mut s = CommandSpec::new("check.drc", "Run DRC");
     s.description = "Run DRC (clearance, shorts, edge clearance, sizes, hole-to-hole, unconnected), optionally on a `region` X0,Y0,X1,Y1 in mm, listing at most `limit` violations.".into();
@@ -71,7 +78,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut s = CommandSpec::new("fab.export", "Export fabrication outputs");
+    let mut s = CommandSpec::new("fab.export", "Export Fabrication Outputs");
     s.description = "Export fabrication outputs into a directory: Gerber X2 per layer, Excellon drill files, the position file, and any BOM or placement outputs defined by [[output]] templates in ticad.toml next to the board.".into();
     s.keywords = vec!["gerber".into(), "drill".into(), "manufacturing".into()];
     s.menu = Some("File/Export fabrication outputs".into());
@@ -83,16 +90,29 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         ParamSpec::optional("refill", ParamType::Bool, Value::Bool(true)).doc("Refill out-of-date zones before generating outputs (default true)."),
     ];
     s.example = Some("fab.export out".into());
+    let export_plugins = std::sync::Arc::clone(&plugins);
     r.register(
         s,
-        Box::new(|e, p| {
+        Box::new(move |e, p| {
             let dir = std::path::PathBuf::from(p.str("path").unwrap_or(""));
             let refill = p.bool("refill").unwrap_or(true);
-            e.fab_export_reply(dir, refill)
+            e.fab_export_reply_with(dir, refill, export_plugins.exporter_generators())
         }),
     )?;
 
-    let mut s = CommandSpec::new("check.integrity", "Check board integrity");
+    let mut s = CommandSpec::new("fab.exporters", "List Fabrication Exporters");
+    s.description = "List user-installed fabrication exporters from plugins and ticad.toml.".into();
+    s.keywords = vec!["exporter".into(), "plugin".into(), "fabrication".into(), "list".into()];
+    s.menu = Some("File/Export fabrication outputs".into());
+    s.read_only = true;
+    s.example = Some("fab.exporters".into());
+    let list_plugins = std::sync::Arc::clone(&plugins);
+    r.register(
+        s,
+        Box::new(move |e, _| reply(e.fab_exporters(&list_plugins.exporter_infos()))),
+    )?;
+
+    let mut s = CommandSpec::new("check.integrity", "Check Board Integrity");
     s.description = "List the board's integrity findings (duplicate uuids, items on layers the board does not define, orphaned nets, variant entries and net groups that name missing things), numbered for `check.repair`.".into();
     s.keywords = vec!["integrity".into(), "check".into(), "orphan".into(), "duplicate".into()];
     s.menu = Some("Tools/Check integrity".into());
@@ -100,7 +120,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.example = Some("check.integrity".into());
     r.register(s, Box::new(|e, _| reply(integrity_list(e))))?;
 
-    let mut s = CommandSpec::new("check.repair", "Repair integrity findings");
+    let mut s = CommandSpec::new("check.repair", "Repair Integrity Findings");
     s.description = "Repair the integrity findings numbered by `check.integrity` (all when `findings` is empty) as one commit that one undo reverses, with `layer=<name>` moving items on a missing layer there or `layer=remove` deleting them, and report every change and any finding left unrepaired.".into();
     s.keywords = vec!["integrity".into(), "repair".into(), "fix".into()];
     s.menu = Some("Tools/Repair integrity".into());

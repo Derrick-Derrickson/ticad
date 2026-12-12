@@ -153,7 +153,7 @@ fn register_toolbar_commands(r: &mut Registry) -> Result<(), String> {
     r.register(
         cmd_spec(
             "ui.toolbar_add",
-            "Add toolbar button",
+            "Add Toolbar Button",
             "Add a command button to the main toolbar.",
             &["toolbar", "add", "button", "customise", "ui"],
             "Settings/Toolbars",
@@ -187,7 +187,7 @@ fn register_toolbar_commands(r: &mut Registry) -> Result<(), String> {
     r.register(
         cmd_spec(
             "ui.toolbar_remove",
-            "Remove toolbar button",
+            "Remove Toolbar Button",
             "Remove a command button from the main toolbar.",
             &["toolbar", "remove", "button", "customise", "ui"],
             "Settings/Toolbars",
@@ -213,7 +213,7 @@ fn register_toolbar_commands(r: &mut Registry) -> Result<(), String> {
     r.register(
         cmd_spec(
             "ui.toolbar_move",
-            "Move toolbar button",
+            "Move Toolbar Button",
             "Move a command button to a new position on the main toolbar.",
             &["toolbar", "move", "reorder", "button", "customise", "ui"],
             "Settings/Toolbars",
@@ -247,7 +247,7 @@ fn register_toolbar_commands(r: &mut Registry) -> Result<(), String> {
     r.register(
         cmd_spec(
             "ui.toolbar_reset",
-            "Reset toolbars",
+            "Reset Toolbars",
             "Restore the main toolbar to its default layout.",
             &["toolbar", "reset", "default", "customise", "ui"],
             "Settings/Toolbars",
@@ -273,7 +273,7 @@ fn register_menu_commands(r: &mut Registry) -> Result<(), String> {
     r.register(
         cmd_spec(
             "ui.menu_add",
-            "Add menu entry",
+            "Add Menu Entry",
             "Add a command entry to a menu.",
             &["menu", "add", "entry", "customise", "ui"],
             "Settings/Menus",
@@ -310,7 +310,7 @@ fn register_menu_commands(r: &mut Registry) -> Result<(), String> {
     r.register(
         cmd_spec(
             "ui.menu_remove",
-            "Remove menu entry",
+            "Remove Menu Entry",
             "Remove a command entry from the menus.",
             &["menu", "remove", "entry", "customise", "ui"],
             "Settings/Menus",
@@ -336,7 +336,7 @@ fn register_menu_commands(r: &mut Registry) -> Result<(), String> {
     r.register(
         cmd_spec(
             "ui.menu_move",
-            "Move menu entry",
+            "Move Menu Entry",
             "Move a command entry to a menu path and position.",
             &["menu", "move", "reorder", "entry", "customise", "ui"],
             "Settings/Menus",
@@ -372,7 +372,7 @@ fn register_menu_commands(r: &mut Registry) -> Result<(), String> {
     r.register(
         cmd_spec(
             "ui.menu_reset",
-            "Reset menus",
+            "Reset Menus",
             "Restore all menus to their default layout.",
             &["menu", "reset", "default", "customise", "ui"],
             "Settings/Menus",

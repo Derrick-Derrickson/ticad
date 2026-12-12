@@ -1,9 +1,19 @@
 name: ci
 
-# Manual only (stage gates): too many pushes to run on each. Before every push, run the same checks
-# locally: the full release suite, these lints and clippy with CI's Rust version.
+# On every pull request, and by hand (stage gates). Pushes to main do not run it: there are too
+# many; before every push, run the same checks locally: the full release suite, these lints and
+# clippy with CI's Rust version.
 on:
+  pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its older run.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -51,7 +61,12 @@ jobs:
           kicad-cli version
           dpkg -L kicad-demos | grep -m3 kicad_pcb || true
       - name: Corpus
-        run: scripts/make-corpus.sh
+        # Directories read-only, as on a developer machine: a test that edits a corpus board in
+        # place would otherwise leave a recovery journal there, and later steps would open the
+        # board modified. Files stay writable so that tests' copies of them can be saved.
+        run: |
+          scripts/make-corpus.sh
+          find corpus/boards -type d -exec chmod a-w {} +
       - name: Requirements follow the writing guide
         run: python3 scripts/reqs_lint.py docs/requirements/source/*.md
       - name: Operating-system code only in the platform layer
@@ -70,7 +85,8 @@ jobs:
         run: cargo test --release -p ticad-script --no-default-features
       - name: Route-mode replay of original routing (no false rejections)
         run: scripts/parity-checks.sh replay
-      - name: DRC parity with KiCad (item level)
+      - name: DRC parity with KiCad (item level, corpus and fixtures)
+        # Runs scripts/compare-drc.py across corpus/golden and crates/ticad-testkit/fixtures/drc.
         run: scripts/parity-checks.sh drc
       - name: Pick-and-place parity with KiCad
         run: scripts/parity-checks.sh pos

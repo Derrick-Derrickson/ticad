@@ -152,6 +152,11 @@ fn workspace_switch_keeps_editor_state() {
                 .or_else(|| s.board.tracks.iter().next().map(|t| t.uuid.clone()))
         })
         .expect("corpus board must have a footprint or track");
+    // Select through the shared handle, as the canvas does: synchronised views copy it over the
+    // editor's own selection on every poll.
+    if let Some(shared) = shell.shell.state.editor.shared_selection() {
+        shared.add(item_uuid.clone());
+    }
     assert!(shell.shell.state.editor.selection.add(item_uuid));
 
     shell.shell.state.active_tool = "route".into();

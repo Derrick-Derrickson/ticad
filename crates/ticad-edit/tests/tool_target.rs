@@ -425,6 +425,7 @@ fn all_acts_on_selection_commands_run_via_target_pick_tool() {
                 params.0.insert("target".into(), Value::Text("+1,+0".into()));
             }
             "edit.move_each" => {
+                // One selected item, so one target.
                 params.0.insert("targets".into(), Value::Text("+1,+0".into()));
             }
             "edit.rotate_by" => {

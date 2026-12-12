@@ -159,6 +159,9 @@ region-command-line = Command line
 region-status-bar = Status bar
 canvas-name = Board canvas
 tool-select = Select
+tool-move = Move
+tool-route = Route
+tool-draw = Draw
 canvas-state = { $count ->
     [one] Tool: { $tool }, 1 item selected
    *[other] Tool: { $tool }, { $count } items selected
@@ -240,6 +243,12 @@ recovery-failed-msg = Recovery journal at { $path } could not be applied ({ $rea
 recovery-compare-msg = Changes vs saved board: { $diff }
 recovery-compare-failed = Could not compare with saved board: { $reason }
 recovery-discard-failed = Could not discard recovered changes: { $reason }
+recovery-resumed-tool-msg = Resumed in-progress { $tool } from recovery journal (Esc to cancel).
+recovery-dropped-tool-msg = Dropped stale { $tool } state from recovery journal ({ $reason }); board restored.
+recovery-tool-route = route
+recovery-tool-draw = draw
+recovery-tool-move = move
+recovery-tool-drag = drag
 
 ## Netlist changes review panel (T2.552)
 
@@ -398,6 +407,20 @@ layers-class-footprint-back = Footprints (Back)
 layers-class-ratsnest = Ratsnest
 layers-class-drc-marker = DRC Markers
 layers-class-image = Images
+readout-pos = X: { $x }  Y: { $y }
+readout-delta = ΔX: { $dx }  ΔY: { $dy }  D: { $dist }
+readout-layer-grid = Layer: { $layer }  Grid: { $grid }
+readout-layer-grid-off = Layer: { $layer }  Grid: Off
+readout-obj-track = Track { $layer } { $width }
+readout-obj-track-net = Track { $layer } { $width } [{ $net }]
+readout-obj-pad = Pad { $label }
+readout-obj-pad-net = Pad { $label } [{ $net }]
+readout-obj-via = Via { $span }
+readout-obj-via-net = Via { $span } [{ $net }]
+readout-obj-footprint = Footprint { $reference } ({ $value })
+readout-obj-zone-net = Zone { $layer } [{ $net }]
+readout-obj-generic = { $kind } { $layer }
+readout-obj-locked = { $summary } (locked)
 
 route-hud-net = Net: { $net }
 route-hud-layer = Layer: { $layer }
@@ -962,3 +985,83 @@ toolbars-btn-reset = Reset to Defaults
 toolbars-btn-close = Close
 toolbars-submenu-item = [{ $name }]
 toolbars-command-entry = { $title } ({ $id })
+
+## Command line
+cmdline-prompt = >
+cmdline-hint = Type a tl command or coordinate (X,Y, +dx,+dy, len<angle)…
+cmdline-no-board = Open a board before entering coordinates.
+
+## Mouse stroke gestures
+gesture-matched = Gesture { $pattern }: { $command }
+gesture-unknown = Unknown gesture: { $pattern }
+gesture-cancelled = Stroke gesture cancelled
+
+## Overlap chooser and under-cursor pop-ups
+pick-menu-overlap-title = Clarify Selection
+pick-menu-objects-title = Objects Under Cursor
+pick-menu-violations-title = Violations Under Cursor
+pick-menu-no-objects = No objects under cursor.
+pick-menu-no-violations = No violations under cursor.
+pick-menu-action-select = Select
+pick-menu-action-zoom = Zoom
+pick-menu-action-inspect = Inspect
+pick-menu-hint-overlap = ↑/↓ preview · Enter select · Esc close
+pick-menu-hint-under-cursor = ↑/↓ item · ←/→ action · Enter run · Esc close
+pick-menu-item-locked = locked
+pick-menu-sev-error = ERR
+pick-menu-sev-warning = WARN
+pick-menu-sev-ignore = IGN
+
+## Violations panel
+panel-violations-title = Violations
+violations-filter-errors = Errors
+violations-filter-warnings = Warnings
+violations-filter-ignored = Ignored
+violations-filter-waived = Waived
+violations-group-label = Group:
+violations-a11y-group = Group violations by
+violations-group-none = None
+violations-group-type-rule = Type and Rule
+violations-group-type = Type
+violations-group-rule = Rule
+violations-group-severity = Severity
+violations-sev-error = Error
+violations-sev-warning = Warning
+violations-sev-ignore = Ignore
+violations-col-type = Type
+violations-col-rule = Rule
+violations-col-severity = Severity
+violations-col-objects = Objects
+violations-col-location = Location
+violations-col-waived = Waived
+violations-col-group = Group
+violations-empty-no-board = Open a board and run DRC to view violations.
+violations-empty-not-run = DRC has not been run. Run DRC to list violations.
+violations-empty-none = No violations.
+violations-empty-filtered = No violations match the selected severity filter.
+violations-nav-prev = Previous Violation
+violations-nav-prev-glyph = ◀
+violations-nav-next = Next Violation
+violations-nav-next-glyph = ▶
+violations-ctx-set-error = Set Severity: Error
+violations-ctx-set-warning = Set Severity: Warning
+violations-ctx-set-ignore = Set Severity: Ignore
+violations-ctx-open-rule = Open Rule
+
+## Design Status panel
+panel-design-status-title = Design Status
+design-status-empty-no-board = Open a board to view design status.
+design-status-section-connectivity = Connectivity
+design-status-section-drc = Design Rule Check
+design-status-section-zones = Copper Zones
+design-status-unrouted = Unrouted connections: { $count }
+design-status-unrouted-unknown = Unrouted connections: —
+design-status-drc-errors = Errors: { $count }
+design-status-drc-warnings = Warnings: { $count }
+design-status-drc-ignored = Ignored: { $count }
+design-status-waived = Waived items: { $count }
+design-status-stale-zones = Out-of-date zones: { $count }
+design-status-drc-not-run = DRC has not been run. Run DRC to check the board.
+design-status-drc-stale = DRC not run since last change
+design-status-run-drc = Run DRC
+design-status-refill-zones = Refill Out-of-Date Zones
