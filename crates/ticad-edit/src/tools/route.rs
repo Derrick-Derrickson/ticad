@@ -550,8 +550,10 @@ impl RouteTool {
                 }
             }
         }
-        let layer_name = route.layer.name();
-        params = params.text("layer", &layer_name);
+        if let Some(l) = layer {
+            let layer_name = l.name();
+            params = params.text("layer", &layer_name);
+        }
 
         let head_ratsnest = route.head_ratsnest();
         self.pending_begin = Some(PendingBegin {
@@ -567,10 +569,34 @@ impl RouteTool {
         step
     }
 
-    fn click_segment(&mut self, point: Point) -> ToolStep {
+    fn snap_route_point(&self, pt: Point, snapshot: &Snapshot) -> Point {
+        let max_r = (self.pick_radius as i128).max(600_000);
+        let max_r2 = max_r * max_r;
+        let mut best: Option<(i128, Point)> = None;
+        for fp in &snapshot.board.footprints {
+            for pad in &fp.pads {
+                let dx = (pad.pos.x - pt.x) as i128;
+                let dy = (pad.pos.y - pt.y) as i128;
+                let d2 = dx * dx + dy * dy;
+                if d2 <= max_r2 && best.is_none_or(|(b, _)| d2 < b) {
+                    best = Some((d2, pad.pos));
+                }
+            }
+        }
+        if let Some((_, p)) = best {
+            return p;
+        }
+        const ROUTE_GRID_NM: f64 = 100_000.0;
+        let gx = (pt.x as f64 / ROUTE_GRID_NM).round() as i64 * 100_000;
+        let gy = (pt.y as f64 / ROUTE_GRID_NM).round() as i64 * 100_000;
+        Point::new(gx, gy)
+    }
+
+    fn click_segment(&mut self, raw_point: Point, snapshot: &Snapshot) -> ToolStep {
         if self.session.is_none() {
             return ToolStep::cont();
         }
+        let point = self.snap_route_point(raw_point, snapshot);
         self.pending_ops.push_back(PendingOp::Step(point));
         let mut step = ToolStep::emit(ToolCommand::new(
             "route.to",
@@ -605,11 +631,14 @@ impl RouteTool {
                 step
             }
             Key::Char('v') | Key::Char('V') if self.session.is_some() => {
-                let target_layer = {
+                let (target_layer, has_active_pair) = {
                     let session = self.session.as_ref().unwrap();
-                    next_via_layer(&snapshot.board, session.route.layer)
+                    (
+                        next_via_layer(&snapshot.board, session.route.layer),
+                        snapshot.board.route_layer_pairs.active.is_some(),
+                    )
                 };
-                self.insert_via(target_layer)
+                self.insert_via(target_layer, !has_active_pair)
             }
             // Note: in the app UI, Backspace (`tool.back`) undoes a segment because 'u' is bound
             // to `select.connected` and '.' is bound to `edit.repeat` in `DEFAULT_BINDINGS`.
@@ -633,16 +662,18 @@ impl RouteTool {
         }
     }
 
-    fn insert_via(&mut self, target_layer: LayerId) -> ToolStep {
+    fn insert_via(&mut self, target_layer: LayerId, explicit_layer: bool) -> ToolStep {
         if self.session.is_none() {
             return ToolStep::cont();
         }
         self.pending_ops.push_back(PendingOp::Via(target_layer));
-        let layer_name = target_layer.name();
-        let mut step = ToolStep::emit(ToolCommand::new(
-            "route.via",
-            Params::new().text("layer", &layer_name),
-        ));
+        let params = if explicit_layer {
+            let layer_name = target_layer.name();
+            Params::new().text("layer", &layer_name)
+        } else {
+            Params::new()
+        };
+        let mut step = ToolStep::emit(ToolCommand::new("route.via", params));
         if let Some(hint) = self.status_hint() {
             step = step.with_hint(hint);
         }
@@ -671,7 +702,8 @@ impl Tool for RouteTool {
         match input {
             Input::PointerMove { point, .. } => {
                 if self.session.is_some() {
-                    self.dispatch_preview(*point);
+                    let snapped = self.snap_route_point(*point, snapshot);
+                    self.dispatch_preview(snapped);
                 }
                 ToolStep::cont()
             }
@@ -683,21 +715,21 @@ impl Tool for RouteTool {
                 if self.session.is_none() {
                     self.begin_at(*point, snapshot)
                 } else {
-                    self.click_segment(*point)
+                    self.click_segment(*point, snapshot)
                 }
             }
             Input::Point(point) => {
                 if self.session.is_none() {
                     self.begin_at(*point, snapshot)
                 } else {
-                    self.click_segment(*point)
+                    self.click_segment(*point, snapshot)
                 }
             }
             Input::Key { key, modifiers } => self.handle_key(*key, *modifiers, snapshot),
             Input::Layer(layer) => {
                 self.preferred_layer = Some(*layer);
                 if self.session.as_ref().is_some_and(|s| s.route.layer != *layer) {
-                    self.insert_via(*layer)
+                    self.insert_via(*layer, true)
                 } else {
                     ToolStep::cont()
                 }

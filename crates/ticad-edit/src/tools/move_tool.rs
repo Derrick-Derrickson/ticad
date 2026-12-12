@@ -338,7 +338,17 @@ impl MoveTool {
     fn resolve_target_uuids(&self, point: Point, snapshot: &Snapshot) -> Vec<String> {
         let sel = self.selection.lock().unwrap();
         if !sel.is_empty() {
-            return sel.items().to_vec();
+            let resolved: Vec<String> = sel
+                .items()
+                .iter()
+                .filter(|u| !u.is_empty())
+                .map(|u| {
+                    resolve_footprint_uuid(u, &snapshot.board).unwrap_or_else(|| u.clone())
+                })
+                .collect();
+            if !resolved.is_empty() {
+                return resolved;
+            }
         }
         drop(sel);
 

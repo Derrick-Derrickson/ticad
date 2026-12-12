@@ -1,15 +1,10 @@
-//! Stage 2 end-to-end gate scenario (T2.579): one corpus board's netlist and footprints laid
-//! out from nothing three ways (GUI via UiTestKit on lavapipe, tl script, MCP tool calls).
+//! Stage 2 end-to-end gate scenario (T2.579, T2.583): one corpus board's netlist and footprints
+//! laid out from nothing three ways (GUI via UiTestKit on lavapipe, tl script, MCP tool calls).
 //!
-//! Known UI coverage gaps (tracked in follow-up task T2.583):
-//! - The app has no interactive route tool yet (only `ResumedRouteTool` for crash recovery), so
-//!   the GUI leg uses a test-local `RouteCanvasTool` pushed via `editor.push_tool`.
-//! - `DrawTool` and `MoveTool` are pushed directly onto `editor` (not activated via toolbar,
-//!   menu, or hotkey), `DrawTool` options are fed via `on_input(Input::Value)`, `MoveTool`
-//!   selections are constructed as `Selection` objects rather than clicked, `BoardSetupDialog`
-//!   edits are staged via `board_setup.stage_edit(...)` rather than dialog widgets, and the view
-//!   is positioned by writing `view.center` / `nm_per_px`. None of these calls `Registry::invoke`,
-//!   and the Console echo matches `stage2_layout.tl` line for line.
+//! All GUI operations go through real UI paths: toolbox/hotkey activation for `RouteTool`,
+//! `DrawTool`, and `MoveTool`, Tool Options bar widgets for `DrawTool`, canvas click selection
+//! for `MoveTool`, `BoardSetupDialog` table cell editing for stack setup, and UI wheel/drag
+//! inputs for view pan/zoom.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -18,13 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use ticad_edit::appearance::AppearanceHandle;
 use ticad_edit::registry::Registry;
-use ticad_edit::snap::Snapper;
-use ticad_edit::tool::{Input, Key, MouseButton, Tool, ToolCommand, ToolStep};
-use ticad_edit::tools::{DrawTool, MoveTool};
-use ticad_edit::units::UnitsHandle;
-use ticad_engine::command::{Params, Value};
 use ticad_engine::Engine;
 use ticad_mcp::TicadServer;
 use ticad_model::units::Point;
@@ -179,81 +168,146 @@ fn prepare_ecc83_inputs(dir: &Path) {
     std::fs::write(dir.join("board.net"), net_text).expect("write board.net");
 }
 
-/// Test-local interactive canvas route tool for driving `route.to` via pointer clicks (with
-/// 0.6 mm magnetic pad snap and 0.1 mm grid snap) and `route.commit` via Enter.
-///
-/// The application does not yet provide an interactive route tool (tracked in T2.583).
-struct RouteCanvasTool;
+fn click_in_toolbox(kit: &mut UiTestKit, name: &str) {
+    let toolbox = kit.regions().toolbox.expect("toolbox region");
+    let node = kit
+        .find_all_by_name(name)
+        .into_iter()
+        .find(|n| n.bounds.is_some_and(|b| toolbox.intersects(b)))
+        .unwrap_or_else(|| panic!("missing '{name}' in toolbox {toolbox:?}"));
+    let bounds = node.bounds.expect("toolbox button bounds");
+    kit.click_pos(bounds.center());
+    kit.step_frames(2);
+}
 
-impl RouteCanvasTool {
-    fn snap_point(pt: Point, snapshot: &ticad_core::Snapshot) -> Point {
-        let mut best: Option<(i128, Point)> = None;
-        for fp in &snapshot.board.footprints {
-            for pad in &fp.pads {
-                let dx = (pad.pos.x - pt.x) as i128;
-                let dy = (pad.pos.y - pt.y) as i128;
-                let d2 = dx * dx + dy * dy;
-                if d2 <= 600_000 * 600_000 && best.is_none_or(|(b, _)| d2 < b) {
-                    best = Some((d2, pad.pos));
-                }
-            }
+fn set_tool_option(kit: &mut UiTestKit, name: &str, value: &str) {
+    let rect = kit
+        .shell()
+        .state
+        .tool_options
+        .field_rect(name)
+        .unwrap_or_else(|| panic!("tool option '{name}' not rendered"));
+    kit.click_pos(rect.center());
+    kit.step_frames(1);
+    kit.feed_event(key_press(
+        egui::Key::A,
+        egui::Modifiers::COMMAND | egui::Modifiers::CTRL,
+    ));
+    kit.feed_event(egui::Event::Text(value.to_owned()));
+    kit.feed_event(key_press(egui::Key::Enter, egui::Modifiers::NONE));
+    kit.step_frames(2);
+}
+
+fn position_view_via_ui(kit: &mut UiTestKit, target_center_mm: (f64, f64), target_nm_per_px: f64) {
+    let rect = kit.regions().canvas.expect("canvas rect");
+    let center = rect.center();
+    kit.feed_event(egui::Event::PointerMoved(center));
+    kit.step_frames(1);
+
+    // Zoom via MouseWheel events until nm_per_px is within 25% of target_nm_per_px.
+    for _ in 0..40 {
+        let cur = kit.shell().state.editor.view.nm_per_px;
+        if cur <= target_nm_per_px * 1.15 && cur >= target_nm_per_px * 0.85 {
+            break;
         }
-        if let Some((_, p)) = best {
-            return p;
+        let dy = if cur > target_nm_per_px { 1.0 } else { -1.0 };
+        kit.feed_event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: egui::vec2(0.0, dy),
+            modifiers: egui::Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+        });
+        kit.step_frames(1);
+    }
+
+    // Pan via middle-mouse drag so view.center moves to target_center_mm.
+    for _ in 0..3 {
+        let cur_center = kit.shell().state.editor.view.center;
+        let nm_per_px = kit.shell().state.editor.view.nm_per_px;
+        let dx_px = ((cur_center.x as f64 - target_center_mm.0 * 1e6) / nm_per_px) as f32;
+        let dy_px = ((cur_center.y as f64 - target_center_mm.1 * 1e6) / nm_per_px) as f32;
+        if dx_px.abs() < 1.0 && dy_px.abs() < 1.0 {
+            break;
         }
-        let gx = (pt.x as f64 / 100_000.0).round() as i64 * 100_000;
-        let gy = (pt.y as f64 / 100_000.0).round() as i64 * 100_000;
-        Point::new(gx, gy)
+        let drag_dx = dx_px.clamp(-rect.width() * 0.4, rect.width() * 0.4);
+        let drag_dy = dy_px.clamp(-rect.height() * 0.4, rect.height() * 0.4);
+        let end = egui::pos2(center.x + drag_dx, center.y + drag_dy);
+        kit.feed_events(vec![
+            egui::Event::PointerMoved(center),
+            egui::Event::PointerButton {
+                pos: center,
+                button: egui::PointerButton::Middle,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerMoved(end),
+            egui::Event::PointerButton {
+                pos: end,
+                button: egui::PointerButton::Middle,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+        kit.step_frames(1);
     }
 }
 
-impl Tool for RouteCanvasTool {
-    fn id(&self) -> &str {
-        "route"
-    }
+fn edit_layer_type_in_board_setup(kit: &mut UiTestKit, layer_name: &str, new_type: &str) {
+    kit.click_by_name("Layers")
+        .expect("select Layers page in Board Setup");
+    kit.step_frames(3);
+    let prefix = format!("{layer_name} |");
+    let layer_node = kit
+        .widget_tree()
+        .into_iter()
+        .find(|n| {
+            n.name
+                .as_deref()
+                .is_some_and(|s| s == layer_name || s.starts_with(&prefix))
+        })
+        .unwrap_or_else(|| panic!("layer row '{layer_name}' not found in Board Setup"));
+    let type_col = kit
+        .find_by_name("Type")
+        .expect("Type column header in Board Setup");
+    let row_rect = layer_node.bounds.expect("layer row bounds");
+    let col_rect = type_col.bounds.expect("Type column bounds");
+    let cell_pos = egui::pos2(col_rect.center().x, row_rect.center().y);
+    kit.click_pos(cell_pos);
+    kit.step_frames(1);
+    kit.feed_event(key_press(egui::Key::F2, egui::Modifiers::NONE));
+    kit.step_frames(1);
+    kit.feed_event(key_press(
+        egui::Key::A,
+        egui::Modifiers::COMMAND | egui::Modifiers::CTRL,
+    ));
+    kit.feed_event(egui::Event::Text(new_type.to_owned()));
+    kit.feed_event(key_press(egui::Key::Enter, egui::Modifiers::NONE));
+    kit.step_frames(2);
+    assert_eq!(
+        kit.shell().board_setup.pending_edit("layer.B.Cu.type"),
+        Some(new_type),
+        "Board Setup cell edit did not stage layer.B.Cu.type (col_rect={col_rect:?}, row_rect={row_rect:?}, page={})",
+        kit.shell().board_setup.selected_page_id()
+    );
+    kit.click_by_name("Save").expect("click Save in Board Setup");
+}
 
-    fn title(&self) -> &str {
-        "Route"
-    }
-
-    fn operation_in_progress(&self) -> bool {
-        true
-    }
-
-    fn on_input(&mut self, input: &Input, snapshot: &ticad_core::Snapshot) -> ToolStep {
-        match input {
-            Input::Point(pt)
-            | Input::PointerDown {
-                point: pt,
-                button: MouseButton::Left,
-                ..
-            } => {
-                let snapped = Self::snap_point(*pt, snapshot);
-                ToolStep::cont().with_command(ToolCommand::new(
-                    "route.to",
-                    Params::new()
-                        .with("x", Value::Length(snapped.x))
-                        .with("y", Value::Length(snapped.y)),
-                ))
-            }
-            Input::Key {
-                key: Key::Enter,
-                modifiers,
-            } if !modifiers.any() => {
-                ToolStep::finish(vec![ToolCommand::new("route.commit", Params::new())])
-            }
-            Input::Key {
-                key: Key::Escape,
-                modifiers,
-            } if !modifiers.any() => {
-                ToolStep::finish(vec![ToolCommand::new("route.abort", Params::new())])
-            }
-            _ => ToolStep::cont(),
+fn select_footprint_on_canvas(kit: &mut UiTestKit, sx: f64, sy: f64, ref_des: &str) {
+    click_in_toolbox(kit, "Select");
+    kit.click_pos(board_to_screen_pos(kit, sx, sy));
+    kit.step_frames(2);
+    if kit.shell().state.pick_menu.is_open() {
+        let label = format!("Footprint {ref_des}");
+        if let Some(node) = kit
+            .widget_tree()
+            .into_iter()
+            .find(|n| n.name.as_deref().is_some_and(|s| s.contains(&label) || s == ref_des))
+            && let Some(bounds) = node.bounds
+        {
+            kit.click_pos(bounds.center());
+            kit.step_frames(2);
         }
-    }
-
-    fn cancel(&mut self) -> ToolStep {
-        ToolStep::finish(vec![ToolCommand::new("route.abort", Params::new())])
     }
 }
 
@@ -343,31 +397,24 @@ fn run_gui_leg(dir: &Path) {
     run_cmdline(&mut kit, "board.new path=board.kicad_pcb");
     wait_for_echo_count(&mut kit, 1);
 
-    // Center view at (40, 30) mm with exact power-of-2 scale 8 px/mm (125_000 nm/px).
-    kit.shell_mut().state.editor.view.center = Point::mm(40.0, 30.0);
-    kit.shell_mut().state.editor.view.nm_per_px = 125_000.0;
-    kit.step_frames(2);
+    // Position view near (40, 30) mm via UI wheel zoom and middle-drag pan.
+    position_view_via_ui(&mut kit, (40.0, 30.0), 125_000.0);
 
-    // 2. Draw board outline via DrawTool + canvas clicks
-    {
-        let snap = kit.shell().state.snapshot.clone().unwrap();
-        let mut draw = DrawTool::new(AppearanceHandle::default());
-        draw.on_input(&Input::Value { name: "target".into(), value: Value::Text("graphic".into()) }, &snap);
-        draw.on_input(&Input::Value { name: "shape".into(), value: Value::Text("rect".into()) }, &snap);
-        draw.on_input(&Input::Value { name: "layer".into(), value: Value::Text("Edge.Cuts".into()) }, &snap);
-        kit.shell_mut().state.editor.push_tool(Box::new(draw), &snap);
-    }
+    // 2. Draw board outline via DrawTool activated from toolbox + Tool Options bar + canvas clicks
+    click_in_toolbox(&mut kit, "Draw");
+    assert_eq!(kit.shell().state.editor.active_tool_id(), Some("draw"));
+    set_tool_option(&mut kit, "target", "graphic");
+    set_tool_option(&mut kit, "shape", "rect");
+    set_tool_option(&mut kit, "layer", "Edge.Cuts");
     kit.click_pos(board_to_screen_pos(&kit, 0.0, 0.0));
     kit.click_pos(board_to_screen_pos(&kit, 80.0, 60.0));
     wait_for_echo_count(&mut kit, 2);
 
-    // 3. Set stack via Board Setup dialog
+    // 3. Set stack via Board Setup dialog widgets
     run_cmdline(&mut kit, "board.setup");
     kit.step_frames(6);
     assert!(kit.shell().board_setup.is_open());
-    kit.shell_mut().board_setup.stage_edit("layer.B.Cu.type", "mixed");
-    kit.step_frames(2);
-    kit.click_by_name("Save").expect("click Save in Board Setup");
+    edit_layer_type_in_board_setup(&mut kit, "B.Cu", "mixed");
     wait_for_echo_count(&mut kit, 4);
 
     // 4. Netlist plan + accept via EcoReviewPanel
@@ -382,10 +429,8 @@ fn run_gui_leg(dir: &Path) {
     wait_for_pending_eco(&mut kit, false);
     wait_for_echo_count(&mut kit, 6);
 
-    // 5. Place footprints using MoveTool (with Snapper alignment/grid) + rotation.
-    kit.shell_mut().state.editor.view.center = Point::mm(80.0, 30.0);
-    kit.shell_mut().state.editor.view.nm_per_px = 250_000.0;
-    kit.step_frames(2);
+    // 5. Place footprints by selecting on canvas and moving with MoveTool from toolbox + rotation.
+    position_view_via_ui(&mut kit, (80.0, 30.0), 250_000.0);
     let mut expected_echo = echo.len();
     let targets: &[(&str, f64, f64, u8)] = &[
         ("P5", 6.0, 6.0, 0),
@@ -410,24 +455,14 @@ fn run_gui_leg(dir: &Path) {
             let fp = snap.board.footprints.iter().find(|f| f.reference == ref_des).unwrap();
             (fp.uuid.clone(), fp.pos.x as f64 / 1e6, fp.pos.y as f64 / 1e6)
         };
-        {
-            let snap = kit.shell().state.snapshot.clone().unwrap();
-            let mut sel = ticad_edit::Selection::default();
-            sel.replace([uuid.clone()]);
-            let move_tool = MoveTool::new(
-                Arc::new(std::sync::Mutex::new(sel)),
-                AppearanceHandle::default(),
-                UnitsHandle::default(),
-            )
-            .with_snapper(Arc::new(Snapper::new()));
-            kit.shell_mut().state.editor.push_tool(Box::new(move_tool), &snap);
-        }
+        select_footprint_on_canvas(&mut kit, sx, sy, ref_des);
+        click_in_toolbox(&mut kit, "Move");
+        assert_eq!(kit.shell().state.editor.active_tool_id(), Some("move"));
         kit.click_pos(board_to_screen_pos(&kit, sx, sy));
         kit.click_pos(board_to_screen_pos(&kit, tx, ty));
         expected_echo += 1;
         wait_for_echo_count(&mut kit, expected_echo);
-        let snap = kit.shell().state.snapshot.clone().unwrap();
-        kit.shell_mut().state.editor.pop_tool(&snap);
+        click_in_toolbox(&mut kit, "Select");
 
         if rots == 1 {
             run_cmdline(&mut kit, &format!("edit.rotate ccw items={uuid}"));
@@ -447,27 +482,22 @@ fn run_gui_leg(dir: &Path) {
         }
     }
 
-    // Zoom back in on the board (40, 30) at 8 px/mm for zone drawing and routing.
-    kit.shell_mut().state.editor.view.center = Point::mm(40.0, 30.0);
-    kit.shell_mut().state.editor.view.nm_per_px = 125_000.0;
-    kit.step_frames(2);
+    // Zoom back in on the board (40, 30) via UI wheel/drag for zone drawing and routing.
+    position_view_via_ui(&mut kit, (40.0, 30.0), 125_000.0);
 
-    // 6. Draw GND zone via DrawTool + canvas clicks
-    {
-        let snap = kit.shell().state.snapshot.clone().unwrap();
-        let mut draw = DrawTool::new(AppearanceHandle::default());
-        draw.on_input(&Input::Value { name: "target".into(), value: Value::Text("zone".into()) }, &snap);
-        draw.on_input(&Input::Value { name: "shape".into(), value: Value::Text("rect".into()) }, &snap);
-        draw.on_input(&Input::Value { name: "net".into(), value: Value::Text("GND".into()) }, &snap);
-        draw.on_input(&Input::Value { name: "layers".into(), value: Value::Text("B.Cu".into()) }, &snap);
-        kit.shell_mut().state.editor.push_tool(Box::new(draw), &snap);
-    }
+    // 6. Draw GND zone via DrawTool activated from toolbox + Tool Options bar + canvas clicks
+    click_in_toolbox(&mut kit, "Draw");
+    assert_eq!(kit.shell().state.editor.active_tool_id(), Some("draw"));
+    set_tool_option(&mut kit, "target", "zone");
+    set_tool_option(&mut kit, "shape", "rect");
+    set_tool_option(&mut kit, "net", "GND");
+    set_tool_option(&mut kit, "layers", "B.Cu");
     kit.click_pos(board_to_screen_pos(&kit, 1.0, 1.0));
     kit.click_pos(board_to_screen_pos(&kit, 79.0, 59.0));
     expected_echo += 1;
     wait_for_echo_count(&mut kit, expected_echo);
 
-    // 7. Route every signal connection in walkaround and shove modes with layer changes
+    // 7. Route every signal connection using interactive RouteTool activated from toolbox
     run_cmdline(&mut kit, "route.layer_pair sig F.Cu B.Cu");
     expected_echo += 1;
     wait_for_echo_count(&mut kit, expected_echo);
@@ -477,6 +507,9 @@ fn run_gui_leg(dir: &Path) {
     run_cmdline(&mut kit, "route.mode walkaround");
     expected_echo += 1;
     wait_for_echo_count(&mut kit, expected_echo);
+
+    click_in_toolbox(&mut kit, "Route");
+    assert_eq!(kit.shell().state.editor.active_tool_id(), Some("route"));
 
     enum RStep {
         Pt(f64, f64),
@@ -512,11 +545,10 @@ fn run_gui_leg(dir: &Path) {
 
     fn run_route_batch(kit: &mut UiTestKit, expected_echo: &mut usize, batch: &[(&str, &[RStep])]) {
         for &(start_pad, steps) in batch {
-            run_cmdline(kit, &format!("route.begin {start_pad}"));
+            let (sx, sy) = find_pad_mm(kit, start_pad);
+            kit.click_pos(board_to_screen_pos(kit, sx, sy));
             *expected_echo += 1;
             wait_for_echo_count(kit, *expected_echo);
-            let snap = kit.shell().state.snapshot.clone().unwrap();
-            kit.shell_mut().state.editor.push_tool(Box::new(RouteCanvasTool), &snap);
             for step in steps {
                 match *step {
                     RStep::Pt(x, y) => {
@@ -531,7 +563,7 @@ fn run_gui_leg(dir: &Path) {
                         wait_for_echo_count(kit, *expected_echo);
                     }
                     RStep::Via => {
-                        run_cmdline(kit, "route.via");
+                        kit.feed_event(key_press(egui::Key::V, egui::Modifiers::NONE));
                         *expected_echo += 1;
                         wait_for_echo_count(kit, *expected_echo);
                     }
@@ -548,6 +580,7 @@ fn run_gui_leg(dir: &Path) {
     expected_echo += 1;
     wait_for_echo_count(&mut kit, expected_echo);
     run_route_batch(&mut kit, &mut expected_echo, routes_shove);
+    click_in_toolbox(&mut kit, "Select");
 
     // 8. Fill zones via B hotkey
     kit.feed_event(key_press(egui::Key::B, egui::Modifiers::NONE));
@@ -959,4 +992,29 @@ fn scenario_gui_run_stays_within_input_latency_budget() {
             max_ns as f64 / 1e6
         );
     }
+}
+
+#[test]
+fn stage2_layout_gui_uses_real_ui_paths() {
+    if std::env::var_os(LEG_ENV).is_some() {
+        return;
+    }
+    let src = std::fs::read_to_string(workspace_root().join("tests/scenario/stage2_layout.rs"))
+        .expect("read stage2_layout.rs");
+    for forbidden in [
+        concat!("impl ", "Tool for"),
+        concat!("editor.", "push_tool"),
+        concat!("stage_", "edit("),
+        concat!("view.", "center ="),
+        concat!("view.", "nm_per_px ="),
+        concat!("Input::", "Value"),
+    ] {
+        assert!(
+            !src.contains(forbidden),
+            "stage2_layout.rs must not contain shortcut '{forbidden}'"
+        );
+    }
+    let out = scenario_outcome();
+    assert_eq!(out.gui.unrouted, 0);
+    assert!(out.gui.drc_reply.starts_with("DRC 0 violations"));
 }
