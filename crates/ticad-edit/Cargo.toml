@@ -9,6 +9,7 @@ ticad-core = { path = "../ticad-core" }
 ticad-conn = { path = "../ticad-conn" }
 ticad-drc = { path = "../ticad-drc" }
 ticad-engine = { path = "../ticad-engine" }
+ticad-fab = { path = "../ticad-fab" }
 ticad-model = { path = "../ticad-model" }
 ticad-render = { path = "../ticad-render" }
 ticad-script = { path = "../ticad-script" }
@@ -25,6 +26,7 @@ rayon = "1"
 [dev-dependencies]
 ticad-dsl = { path = "../ticad-dsl" }
 ticad-mcp = { path = "../ticad-mcp" }
+ticad-script = { path = "../ticad-script", features = ["python"] }
 ticad-testkit = { path = "../ticad-testkit" }
 ticad-sexpr = { path = "../ticad-sexpr" }
 serde_json = "1"
