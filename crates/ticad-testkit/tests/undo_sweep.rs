@@ -11,7 +11,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use ticad_edit::Registry;
 use ticad_engine::Engine;
@@ -730,9 +730,14 @@ fn check_coverage(fixture: &[(String, Outcome)], corpus: &[(String, Outcome)]) {
     assert!(problems.is_empty(), "coverage:\n{}", problems.join("\n"));
 }
 
+/// The sweeps take turns: each keeps several engines on a large board busy, and run side by side
+/// on a slow 4-core CI runner they starved each other's pipelines past the engine's stage wait.
+static SWEEP: Mutex<()> = Mutex::new(());
+
 // req: REQ_UI_174
 #[test]
 fn req_ui_174_every_design_change_undoes_and_redoes() {
+    let _turn = SWEEP.lock().unwrap_or_else(|e| e.into_inner());
     let reg = Arc::new(ticad_edit::commands::registry());
 
     let fixture_dir = Scratch::new("sweep_fixture");
@@ -759,6 +764,7 @@ fn req_ui_174_every_design_change_undoes_and_redoes() {
 // req: REQ_UI_174
 #[test]
 fn req_ui_174_random_sequence_undoes_and_redoes() {
+    let _turn = SWEEP.lock().unwrap_or_else(|e| e.into_inner());
     let reg = Arc::new(ticad_edit::commands::registry());
     let dir = Scratch::new("sequence_174");
     let mut e = open_corpus(&dir, &reg);
@@ -770,6 +776,7 @@ fn req_ui_174_random_sequence_undoes_and_redoes() {
 // req: REQ_UI_176
 #[test]
 fn req_ui_176_every_command_is_exactly_one_step() {
+    let _turn = SWEEP.lock().unwrap_or_else(|e| e.into_inner());
     let reg = Arc::new(ticad_edit::commands::registry());
     let dir = Scratch::new("sequence_176");
     let mut e = open_corpus(&dir, &reg);
