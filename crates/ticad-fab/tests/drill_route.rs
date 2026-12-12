@@ -655,11 +655,8 @@ fn nc_route_large_radius_arc_with_compensation_stays_within_tolerance() {
         assert_eq!(contours.len(), 1);
 
         // Arc points lie above the chord (y > -99.0 in Y-up mm; center is (100, -100)).
-        let arc_pts: Vec<P> = contours[0]
-            .iter()
-            .copied()
-            .filter(|p| p.y > -98.0 && p.x > 5.0 && p.x < 195.0)
-            .collect();
+        let is_arc_pt = |p: P| p.y > -98.0 && p.x > 5.0 && p.x < 195.0;
+        let arc_pts: Vec<P> = contours[0].iter().copied().filter(|&p| is_arc_pt(p)).collect();
         assert!(!arc_pts.is_empty(), "expected sampled points on large arc");
         for p in arc_pts {
             let r = (p.x - 100.0).hypot(p.y - (-100.0));
@@ -668,5 +665,25 @@ fn nc_route_large_radius_arc_with_compensation_stays_within_tolerance() {
                 "{comp:?} large-arc radius {r:.4} mm deviates from {expected_r} mm at {p:?}"
             );
         }
+
+        // Also verify chord midpoints so coarse polygonization cannot hide chord sagitta error.
+        let mut checked_midpoints = 0usize;
+        for w in contours[0].windows(2) {
+            if is_arc_pt(w[0]) && is_arc_pt(w[1]) {
+                let mid = P::new(0.5 * (w[0].x + w[1].x), 0.5 * (w[0].y + w[1].y));
+                let r = (mid.x - 100.0).hypot(mid.y - (-100.0));
+                assert!(
+                    (r - expected_r).abs() < 0.01,
+                    "{comp:?} large-arc chord midpoint radius {r:.4} mm deviates from {expected_r} mm between {:?} and {:?}",
+                    w[0],
+                    w[1]
+                );
+                checked_midpoints += 1;
+            }
+        }
+        assert!(
+            checked_midpoints > 0,
+            "expected consecutive arc point pairs to check chord midpoints"
+        );
     }
 }
