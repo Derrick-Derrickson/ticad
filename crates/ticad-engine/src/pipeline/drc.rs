@@ -579,6 +579,10 @@ fn board_checks(
     run_unit_checks(b, idx, conn, ticad_drc::check::Unit::Board, mode, region, None, library, parity, task)
 }
 
+/// Run every enabled registry check of `unit` (`Unit::Net` or `Unit::Board`).
+///
+/// Shared by both batch `check.drc` and online DRC so both paths run the exact same enabled
+/// registry checks and produce identical violation sets (REQ_RUL_150).
 #[allow(clippy::too_many_arguments)]
 fn run_unit_checks(
     b: &Board,
@@ -939,7 +943,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         let snap = s.latest().load();
-        let store = crate::markers::from_snapshot(&snap).expect("markers published for rev=2");
+        let store = crate::markers::online_from_snapshot(&snap).expect("markers published for rev=2");
         assert!(
             store
                 .iter()

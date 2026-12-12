@@ -184,7 +184,7 @@ fn measure_50k_edit(e: &mut Engine) -> Duration {
         let snap = e.snapshot().unwrap();
         if snap.rev == rev
             && e.online_drc_keys().is_some()
-            && let Some(store) = markers::from_snapshot(&snap)
+            && let Some(store) = markers::online_from_snapshot(&snap)
         {
             break store;
         }
@@ -402,7 +402,7 @@ fn check_random_edits_equal_batch(e: &mut Engine, seed: u64, steps: usize, label
         );
 
         let snap = e.snapshot().unwrap();
-        let store = markers::from_snapshot(&snap).expect("MarkerStore published by online DRC");
+        let store = markers::online_from_snapshot(&snap).expect("MarkerStore published by online DRC");
         let marker_kinds_and_items: BTreeSet<String> = store
             .iter()
             .map(|m| {
@@ -468,7 +468,7 @@ fn superseded_run_never_publishes_stale_markers() {
     assert_eq!(final_online, final_batch);
 
     let snap = e.snapshot().unwrap();
-    let store = markers::from_snapshot(&snap).expect("MarkerStore attached to latest snapshot");
+    let store = markers::online_from_snapshot(&snap).expect("MarkerStore attached to latest snapshot");
     assert!(
         store
             .iter()
@@ -508,8 +508,8 @@ fn online_and_batch_deterministic_across_thread_counts() {
     assert_eq!(o1_init, o4_init, "initial online keys differ between 1 and 4 workers");
     assert_eq!(e1.drc_keys(false).unwrap(), e4.drc_keys(false).unwrap(), "initial batch keys differ between 1 and 4 workers");
     assert_eq!(
-        markers::from_snapshot(&e1.snapshot().unwrap()),
-        markers::from_snapshot(&e4.snapshot().unwrap()),
+        markers::online_from_snapshot(&e1.snapshot().unwrap()),
+        markers::online_from_snapshot(&e4.snapshot().unwrap()),
         "initial MarkerStore differs between 1 and 4 workers"
     );
 
@@ -528,8 +528,8 @@ fn online_and_batch_deterministic_across_thread_counts() {
         assert_eq!(b1, b4, "step {step}: batch keys differ between 1 and 4 workers");
         assert_eq!(o1, b1, "step {step}: online keys differ from batch keys");
         assert_eq!(
-            markers::from_snapshot(&e1.snapshot().unwrap()),
-            markers::from_snapshot(&e4.snapshot().unwrap()),
+            markers::online_from_snapshot(&e1.snapshot().unwrap()),
+            markers::online_from_snapshot(&e4.snapshot().unwrap()),
             "step {step}: MarkerStore differs between 1 and 4 workers"
         );
     }

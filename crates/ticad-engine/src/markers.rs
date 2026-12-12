@@ -169,11 +169,13 @@ impl MarkerStore {
     }
 }
 
-/// Read the [`MarkerStore`] attached to `snap`, if any.
+/// Read the batch/foreground [`MarkerStore`] attached to `snap` under [`KEY`], if any.
 pub fn from_snapshot(snap: &Snapshot) -> Option<Arc<MarkerStore>> {
-    if let Some(store) = snap.stage(KEY).and_then(|v| v.clone().downcast::<MarkerStore>().ok()) {
-        return Some(store);
-    }
+    snap.stage(KEY)?.clone().downcast::<MarkerStore>().ok()
+}
+
+/// Read the online incremental [`MarkerStore`] from the DRC pipeline stage on `snap`, if any.
+pub fn online_from_snapshot(snap: &Snapshot) -> Option<Arc<MarkerStore>> {
     snap.stage(crate::pipeline::drc::KEY)?
         .downcast_ref::<crate::pipeline::drc::DrcOut>()
         .map(|out| out.markers.clone())
