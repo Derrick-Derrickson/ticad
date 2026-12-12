@@ -161,3 +161,70 @@ fn fab_preset_save_project_scope_requires_open_board() {
     );
     assert!(r.is_error, "expected error when no board is open");
 }
+
+#[test]
+fn fab_preset_save_and_load_with_toml_exporter() {
+    let (dir, board) = corpus_board_copy("toml_exp");
+    let cfg_path = dir.0.join("ticad.toml");
+    let cfg = r#"
+[[exporter]]
+id = "ext_neutral"
+program = "python3"
+args = ["-c", "import sys; sys.stdout.write(sys.stdin.read())"]
+extension = "json"
+title = "Neutral JSON"
+
+[[output]]
+generator = "ext_neutral"
+name = "{board}-neutral.json"
+"#;
+    std::fs::write(&cfg_path, cfg).unwrap();
+
+    let reg = registry();
+    let mut engine = Engine::new();
+    engine.open(&board).unwrap();
+
+    let save_reply = reg.invoke(
+        &mut engine,
+        "fab.preset_save",
+        Params::new().text("name", "with_exporter"),
+    );
+    assert!(
+        !save_reply.is_error,
+        "fab.preset_save failed with TOML exporter: {}",
+        save_reply.text
+    );
+
+    // Replace [[output]] while keeping [[exporter]], then reload the preset.
+    let reset_cfg = r#"
+[[exporter]]
+id = "ext_neutral"
+program = "python3"
+args = ["-c", "import sys; sys.stdout.write(sys.stdin.read())"]
+extension = "json"
+title = "Neutral JSON"
+
+[[output]]
+generator = "bom"
+"#;
+    std::fs::write(&cfg_path, reset_cfg).unwrap();
+
+    let load_reply = reg.invoke(
+        &mut engine,
+        "fab.preset_load",
+        Params::new()
+            .text("name", "with_exporter")
+            .text("scope", "project"),
+    );
+    assert!(
+        !load_reply.is_error,
+        "fab.preset_load failed with TOML exporter: {}",
+        load_reply.text
+    );
+
+    let after = std::fs::read_to_string(&cfg_path).unwrap();
+    assert!(
+        after.contains("generator = \"ext_neutral\""),
+        "expected restored ext_neutral output in ticad.toml:\n{after}"
+    );
+}

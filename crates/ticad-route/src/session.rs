@@ -1,5 +1,6 @@
 //! Interactive route session on an immutable board [`Snapshot`] plus pending items.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use ticad_core::{new_uuid, snapshot::Part, Op, Snapshot};
 use ticad_geom::contour::{pt_in_bodies, Body};
@@ -74,6 +75,14 @@ pub struct Route {
     trail: Vec<Point>,
     /// Manual posture override set by `toggle_posture`, held until the next fixed point.
     manual_posture: Option<Posture>,
+    /// Monotonically increasing revision counter for change detection across threads.
+    rev: u64,
+}
+
+static NEXT_ROUTE_REV: AtomicU64 = AtomicU64::new(1);
+
+fn next_route_rev() -> u64 {
+    NEXT_ROUTE_REV.fetch_add(1, Ordering::Relaxed)
 }
 
 impl std::fmt::Debug for Route {
@@ -344,7 +353,18 @@ impl Route {
             net_endpoints,
             trail: vec![pos],
             manual_posture: None,
+            rev: next_route_rev(),
         })
+    }
+
+    /// Monotonically increasing revision counter bumped whenever the route state changes.
+    pub fn rev(&self) -> u64 {
+        self.rev
+    }
+
+    /// Bump the revision counter after direct field mutations (e.g. `settings`).
+    pub fn bump_rev(&mut self) {
+        self.rev = next_route_rev();
     }
 
     pub fn snapshot(&self) -> Option<&Arc<Snapshot>> {
@@ -367,6 +387,7 @@ impl Route {
             ));
         }
         self.snapshot = Some(snap);
+        self.bump_rev();
     }
 
     /// Resolve track width, clearance, via size, and differential-pair values for the current
@@ -397,6 +418,7 @@ impl Route {
         crate::sizes::validate_track_width(b, resolved.track_width_limits, width).map_err(RouteError)?;
         self.width = width;
         self.settings.width_choice = WidthChoice::Fixed(width);
+        self.bump_rev();
         Ok(width)
     }
 
@@ -405,6 +427,7 @@ impl Route {
         let resolved = self.resolved_sizes(b);
         self.settings.width_choice = WidthChoice::Rule;
         self.width = resolved.track_width;
+        self.bump_rev();
         self.width
     }
 
@@ -416,6 +439,7 @@ impl Route {
         self.via_size = size;
         self.via_drill = drill;
         self.settings.via_choice = ViaChoice::Fixed { size, drill };
+        self.bump_rev();
         Ok((size, drill))
     }
 
@@ -425,6 +449,7 @@ impl Route {
         self.settings.via_choice = ViaChoice::Rule;
         self.via_size = resolved.via_size;
         self.via_drill = resolved.via_drill;
+        self.bump_rev();
         (self.via_size, self.via_drill)
     }
 
@@ -782,6 +807,7 @@ impl Route {
     pub fn toggle_posture(&mut self) -> Posture {
         let next = self.effective_posture().flipped();
         self.manual_posture = Some(next);
+        self.bump_rev();
         next
     }
 
@@ -789,6 +815,7 @@ impl Route {
     pub fn set_posture(&mut self, posture: Posture) {
         self.settings.posture = posture;
         self.manual_posture = None;
+        self.bump_rev();
     }
 
     /// Record a cursor position since the last fixed point for posture inference.
@@ -812,6 +839,7 @@ impl Route {
         self.manual_posture = None;
         self.trail.clear();
         self.trail.push(self.head);
+        self.bump_rev();
     }
 
     fn finish_accepted_step(&mut self, b: &Board, idx: &CopperIndex) {
@@ -860,12 +888,14 @@ impl Route {
     /// Set the corner arc radius (`None` for auto) for following bends.
     pub fn set_arc_radius(&mut self, radius: Option<Nm>) {
         self.settings.arc_radius = radius;
+        self.bump_rev();
     }
 
     /// Adjust the corner arc radius by one step up (`increase = true`) or down (`increase = false`).
     pub fn step_arc_radius(&mut self, increase: bool) -> Nm {
         let next = crate::arc_corner::step_arc_radius(self.settings.arc_radius, increase);
         self.settings.arc_radius = Some(next);
+        self.bump_rev();
         next
     }
 
@@ -955,12 +985,14 @@ impl Route {
     /// Switch the session's conflict mode without altering pending segments or the route head.
     pub fn set_conflict_mode(&mut self, mode: ConflictMode) {
         self.settings.conflict_mode = mode;
+        self.bump_rev();
     }
 
     /// Cycle to the next conflict mode in the fixed order without altering pending segments.
     pub fn next_conflict_mode(&mut self) -> ConflictMode {
         let next = self.settings.conflict_mode.next();
         self.settings.conflict_mode = next;
+        self.bump_rev();
         next
     }
 
@@ -2446,6 +2478,137 @@ impl Route {
         if range.end == old_len && ends_with_track_step {
             self.head = self.tracks.last().unwrap().endpoints().1;
         }
+    }
+
+    /// Fixed track segments currently committed in this in-progress route session.
+    pub fn fixed_tracks(&self) -> &[Track] {
+        &self.tracks
+    }
+
+    /// Capture the current route session state as plain serialisable data referencing board
+    /// objects by UUID/name (T2.581, REQ_UI_180).
+    pub fn persist(&self, b: &Board) -> crate::session_state::RouteSessionState {
+        use crate::session_state::{
+            RouteSegmentState, RouteSessionState, RouteSettingsState, RouteStepState, RouteViaState,
+        };
+        RouteSessionState {
+            net_id: self.net.0,
+            net_name: b.net_name(self.net).to_owned(),
+            layer: self.layer.name().to_owned(),
+            start: [self.start.x, self.start.y],
+            start_pad: self.start_pad.clone(),
+            start_track_uuid: self.start_split.as_ref().map(|s| s.remove_uuid.clone()),
+            head: [self.head.x, self.head.y],
+            width: self.width,
+            clearance: self.clearance,
+            via_size: self.via_size,
+            via_drill: self.via_drill,
+            segments: self.tracks.iter().map(RouteSegmentState::from_track).collect(),
+            vias: self.vias.iter().map(RouteViaState::from_via).collect(),
+            steps: self
+                .steps
+                .iter()
+                .map(|&(is_via, pt, l)| RouteStepState {
+                    is_via,
+                    point: [pt.x, pt.y],
+                    layer: l.name().to_owned(),
+                })
+                .collect(),
+            settings: RouteSettingsState::from_settings(&self.settings, &self.opts),
+        }
+    }
+
+    /// Resume a route session from a persisted [`crate::session_state::RouteSessionState`] against
+    /// `snap` (T2.581, REQ_UI_180).
+    pub fn resume(
+        state: crate::session_state::RouteSessionState,
+        snap: Arc<Snapshot>,
+    ) -> Result<Route, RouteError> {
+        let layer = LayerId::from_name(&state.layer)
+            .ok_or_else(|| RouteError(format!("unknown layer '{}'", state.layer)))?;
+        let (settings, opts) = state.settings.to_settings(&snap.board);
+        let start_pt = Point::new(state.start[0], state.start[1]);
+
+        let mut route = {
+            let b = &snap.board;
+            let net_opt = if state.net_name.is_empty() {
+                None
+            } else if b.net(&state.net_name).is_some() {
+                Some(state.net_name.as_str())
+            } else {
+                return Err(RouteError(format!(
+                    "route net '{}' no longer exists",
+                    state.net_name
+                )));
+            };
+            if let Some(ref pad) = state.start_pad {
+                if b.find_pad(pad).is_none() {
+                    return Err(RouteError(format!(
+                        "route start pad '{pad}' no longer exists"
+                    )));
+                }
+                Self::begin_on(
+                    snap.clone(),
+                    Start::Pad(pad),
+                    None,
+                    state.settings.width_nm,
+                    settings,
+                )?
+            } else if let Some(ref trk_uuid) = state.start_track_uuid {
+                let idx = b
+                    .tracks
+                    .iter()
+                    .position(|t| t.uuid == *trk_uuid)
+                    .ok_or_else(|| {
+                        RouteError(format!(
+                            "route start track '{trk_uuid}' no longer exists"
+                        ))
+                    })?;
+                Self::begin_on(
+                    snap.clone(),
+                    Start::Track { index: idx, at: start_pt },
+                    None,
+                    state.settings.width_nm,
+                    settings,
+                )?
+            } else {
+                Self::begin_on(
+                    snap.clone(),
+                    Start::Point { at: start_pt, layer, net: net_opt },
+                    Some(layer),
+                    state.settings.width_nm,
+                    settings,
+                )?
+            }
+        };
+
+        route.layer = layer;
+        route.head = Point::new(state.head[0], state.head[1]);
+        route.width = state.width;
+        route.clearance = state.clearance;
+        route.via_size = state.via_size;
+        route.via_drill = state.via_drill;
+        route.opts = opts;
+        route.trail = vec![route.head];
+
+        let mut tracks = Vec::with_capacity(state.segments.len());
+        for seg in &state.segments {
+            tracks.push(seg.to_track(route.net).map_err(RouteError)?);
+        }
+        let mut vias = Vec::with_capacity(state.vias.len());
+        for via in &state.vias {
+            vias.push(via.to_via(route.net).map_err(RouteError)?);
+        }
+        let mut steps = Vec::with_capacity(state.steps.len());
+        for st in &state.steps {
+            let l = LayerId::from_name(&st.layer)
+                .ok_or_else(|| RouteError(format!("unknown step layer '{}'", st.layer)))?;
+            steps.push((st.is_via, Point::new(st.point[0], st.point[1]), l));
+        }
+        route.tracks = tracks;
+        route.vias = vias;
+        route.steps = steps;
+        Ok(route)
     }
 }
 

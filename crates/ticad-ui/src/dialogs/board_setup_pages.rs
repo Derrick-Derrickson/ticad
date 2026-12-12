@@ -621,6 +621,19 @@ impl BoardSetupPage for DesignRulesPage {
         ui.add_space(tokens.space_s);
     }
 
+    fn focus_rule(&mut self, rule: &str, board: &Board) {
+        let rules = RuleSet::parse(&board.custom_rules);
+        let idx = rules
+            .iter()
+            .position(|r| r.name == rule)
+            .or_else(|| rules.iter().position(|r| r.name.eq_ignore_ascii_case(rule)));
+        if let Some(i) = idx {
+            let row_id = i as RowId;
+            self.selection = HashSet::from([row_id]);
+            self.table_state.scroll_to_row(row_id);
+        }
+    }
+
     fn sections(
         &self,
         board: &Board,

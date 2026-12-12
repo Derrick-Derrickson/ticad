@@ -7,7 +7,7 @@ use ticad_engine::structure::ZoneOrder;
 use ticad_engine::{Engine, Reply};
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
-    let mut s = CommandSpec::new("zone.set_priority", "Set zone priority");
+    let mut s = CommandSpec::new("zone.set_priority", "Set Zone Priority");
     s.description = "Set the fill priority of zones matching `zone` (name, NET, NET@LAYER, or uuid prefix) to `priority` (higher fills first) and refill; one undo step.".into();
     s.keywords = vec!["zone".into(), "priority".into(), "pour".into(), "order".into()];
     s.menu = Some("Edit/Zone/Set priority".into());
@@ -33,7 +33,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut s = CommandSpec::new("zone.reorder", "Reorder zone priority");
+    let mut s = CommandSpec::new("zone.reorder", "Reorder Zone Priority");
     s.description = "Move one copper zone `up`, `down`, `top`, or `bottom` in the priority-ordered zone list and refill; one undo step.".into();
     s.keywords = vec!["zone".into(), "reorder".into(), "priority".into(), "order".into()];
     s.menu = Some("Edit/Zone/Reorder".into());

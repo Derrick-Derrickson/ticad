@@ -549,7 +549,7 @@ fn object_list_paste_into_filter_field_changes_nothing() {
     let filter_node = kit
         .widget_tree()
         .into_iter()
-        .find(|n| n.role == egui::accesskit::Role::TextInput && n.bounds.is_some())
+        .find(|n| n.role == egui::accesskit::Role::TextInput && n.bounds.is_some() && n.name.as_deref() != Some("Command line"))
         .expect("Object List filter TextInput must be present");
     click_node(&mut kit, &filter_node);
 

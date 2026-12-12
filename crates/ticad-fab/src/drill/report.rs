@@ -278,7 +278,7 @@ fn write_csv_row(out: &mut String, cells: &[&str; 10]) {
 pub struct DrillReportGenerator;
 
 impl Generator for DrillReportGenerator {
-    fn id(&self) -> &'static str {
+    fn id(&self) -> &str {
         "drill_report"
     }
 

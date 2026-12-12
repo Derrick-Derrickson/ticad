@@ -38,7 +38,7 @@ fn toggle_posture_cmd(e: &mut Engine, _p: &Params) -> Reply {
 }
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
-    let mut mode = CommandSpec::new("route.mode", "Route conflict mode");
+    let mut mode = CommandSpec::new("route.mode", "Set Conflict Mode");
     mode.description = "Set or report the interactive routing conflict mode (reject, stop, ignore, walkaround, shove).".into();
     mode.keywords = vec![
         "route".into(),
@@ -58,7 +58,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     ];
     r.register(mode, Box::new(mode_cmd))?;
 
-    let mut next_mode = CommandSpec::new("route.next_mode", "Cycle route conflict mode");
+    let mut next_mode = CommandSpec::new("route.next_mode", "Cycle Conflict Mode");
     next_mode.description = "Cycle to the next interactive routing conflict mode while keeping any active route's pending segments.".into();
     next_mode.keywords = vec![
         "route".into(),
@@ -75,7 +75,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     next_mode.example = Some("route.next_mode".into());
     r.register(next_mode, Box::new(next_mode_cmd))?;
 
-    let mut toggle_posture = CommandSpec::new("route.toggle_posture", "Toggle route corner posture");
+    let mut toggle_posture = CommandSpec::new("route.toggle_posture", "Toggle Corner Posture");
     toggle_posture.description = "Toggle the active route corner posture between diagonal-first and straight-first.".into();
     toggle_posture.keywords = vec![
         "route".into(),

@@ -323,7 +323,7 @@ impl Engine {
 
     /// Like [`Engine::run_or_defer`], but runs `work` on the calling or helper thread instead of
     /// installing onto the job pool. Used when `work` queues and waits on its own scheduler job.
-    fn run_or_defer_uninstalled<T: Send + 'static>(&mut self, work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(&mut Engine, T) -> Reply + Send + 'static) -> Reply {
+    pub(crate) fn run_or_defer_uninstalled<T: Send + 'static>(&mut self, work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(&mut Engine, T) -> Reply + Send + 'static) -> Reply {
         self.run_or_defer_with(false, work, done)
     }
 
@@ -559,6 +559,9 @@ impl Engine {
         let has_records = ticad_project::Journal::has_recoverable_records(path);
 
         if recover && has_records {
+            if std::env::var_os("TICAD_LOG_REPLAY").is_some() {
+                eprintln!("TICAD_REPLAY_START");
+            }
             let j_board_path = path.to_path_buf();
             let j_bytes = board_bytes.clone();
             let j_fs = self.journal_fs.clone();
@@ -699,6 +702,7 @@ impl Engine {
         if let Some(n) = journal_note {
             notes.push(n);
         }
+        self.resume_route_from_recovery(&mut notes);
         {
             let b = &self.s()?.board;
             let mut count: std::collections::BTreeMap<&str, usize> = Default::default();
@@ -875,7 +879,7 @@ impl Engine {
             s.mark_saved();
         }
         self.scene = None;
-        self.route = None;
+        self.discard_route();
         self.sync_route_sizes();
         self.group_scope.clear();
         self.clear_pending_eco();
@@ -1003,6 +1007,102 @@ impl Engine {
             .map(journal_writer::JournalWriter::size_bytes_atomic)
     }
 
+    /// Non-blocking sender for in-progress tool state records (T2.581).
+    pub fn tool_state_sender(&self) -> Option<journal_writer::ToolStateSender> {
+        self.journal
+            .as_ref()
+            .and_then(journal_writer::JournalWriter::tool_state_sender)
+    }
+
+    pub fn persist_route_to_journal(&self) {
+        #[derive(serde::Serialize)]
+        enum RouteToolEnvelope {
+            Route(ticad_route::session_state::RouteSessionState),
+        }
+        if let (Some(jw), Some(route), Ok(b)) = (&self.journal, &self.route, self.board()) {
+            let state = route.persist(b);
+            jw.send_tool_state_deferred(move || {
+                let bytes = serde_json::to_vec(&RouteToolEnvelope::Route(state)).unwrap_or_default();
+                ("route".to_owned(), bytes)
+            });
+        }
+    }
+
+    fn clear_tool_state_in_journal(&self) {
+        if let Some(jw) = &self.journal {
+            jw.clear_tool_state();
+        }
+    }
+
+    pub(crate) fn discard_route(&mut self) {
+        if self.route.take().is_some() {
+            self.clear_tool_state_in_journal();
+        }
+    }
+
+    /// Whether a route session is currently active on this engine (including one resumed from a
+    /// recovery journal).
+    pub fn has_active_route(&self) -> bool {
+        self.route.is_some()
+    }
+
+    /// Number of fixed segments in the active route session, if any.
+    pub fn active_route_segment_count(&self) -> Option<usize> {
+        self.route.as_ref().map(|r| r.fixed_tracks().len())
+    }
+
+    /// Fixed segment endpoints and widths `(start, end, width_nm)` in the active route session.
+    pub fn active_route_segments(
+        &self,
+    ) -> Vec<(ticad_model::Point, ticad_model::Point, ticad_model::Nm)> {
+        self.route
+            .as_ref()
+            .map(|r| {
+                r.fixed_tracks()
+                    .iter()
+                    .map(|t| match t.geom {
+                        ticad_model::TrackGeom::Segment { a, b } => (a, b, t.width),
+                        ticad_model::TrackGeom::Arc { start, end, .. } => (start, end, t.width),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn resume_route_from_recovery(&mut self, notes: &mut Vec<String>) {
+        #[derive(serde::Deserialize)]
+        enum RouteToolEnvelope {
+            Route(ticad_route::session_state::RouteSessionState),
+        }
+        let Some(RecoveryStatus::Recovered {
+            last_tool_state: Some((tool, steps)),
+            ..
+        }) = &self.recovery_status
+        else {
+            return;
+        };
+        if tool != "route" {
+            return;
+        }
+        let Ok(RouteToolEnvelope::Route(route_state)) = serde_json::from_slice(steps) else {
+            notes.push("Dropped unreadable route state from recovery journal; board restored".to_owned());
+            return;
+        };
+        let Ok(snap) = self.snapshot() else {
+            return;
+        };
+        match ticad_route::Route::resume(route_state, snap) {
+            Ok(route) => {
+                self.route = Some(route);
+                notes.push("Resumed in-progress route session".to_owned());
+            }
+            Err(e) => {
+                self.route = None;
+                notes.push(format!("Dropped stale route state ({e}); board restored"));
+            }
+        }
+    }
+
     /// Outcome of checking/replaying the recovery journal on the last `open` call.
     pub fn recovery_status(&self) -> Option<&RecoveryStatus> {
         self.recovery_status.as_ref()
@@ -1074,7 +1174,7 @@ impl Engine {
         self.pipeline = Some(p);
         self.session = Some(s);
         self.scene = None;
-        self.route = None;
+        self.discard_route();
         self.sync_route_sizes();
         self.drc_baseline = None;
         {
@@ -2568,12 +2668,20 @@ impl Engine {
             Ok(s) => s,
             Err(e) => return Reply::error(e.0),
         };
-        let drag_item = if let Some((x, y)) = parse_xy_mm(item_trimmed) {
-            ticad_route::drag::DragItem::corner(Point::mm(x, y))
-        } else if snap.board.vias.iter().any(|v| v.uuid == item_trimmed) {
-            ticad_route::drag::DragItem::via(item_trimmed)
+        let drag_items: Vec<ticad_route::drag::DragItem> = if let Some((x, y)) = parse_xy_mm(item_trimmed) {
+            vec![ticad_route::drag::DragItem::corner(Point::mm(x, y))]
         } else {
-            ticad_route::drag::DragItem::segment(item_trimmed)
+            item_trimmed
+                .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
+                .filter(|s| !s.is_empty())
+                .map(|tok| {
+                    if snap.board.vias.iter().any(|v| v.uuid == tok) {
+                        ticad_route::drag::DragItem::via(tok)
+                    } else {
+                        ticad_route::drag::DragItem::segment(tok)
+                    }
+                })
+                .collect()
         };
         let rev = snap.rev;
         let conflict = conflict_override.unwrap_or(self.route_settings.conflict_mode);
@@ -2583,7 +2691,7 @@ impl Engine {
         self.run_or_defer(
             move || {
                 route_job_uuids(caller, rev, || {
-                    ticad_route::drag::drag(&snap, &[drag_item], delta_pt, drag_mode)
+                    ticad_route::drag::drag(&snap, &drag_items, delta_pt, drag_mode)
                 })
             },
             move |e, ops| {
@@ -2942,16 +3050,30 @@ impl Engine {
     /// live board, preserving MCP compatibility); when false, outputs are generated as is and
     /// out-of-date zones are reported as warnings.
     pub fn fab_export_with(&mut self, dir: &Path, refill: bool) -> R<String> {
-        let (input, user_count, from) = self.fab_parts(dir.to_path_buf(), refill)?;
+        let (input, user_count, from) = self.fab_parts(dir.to_path_buf(), refill, Vec::new())?;
         let jobs = self.jobs.clone().unwrap_or_else(shared_jobs);
         let out = fab_refill::run_fab_job(&jobs, input).map_err(EngineError)?;
-        Ok(fab_refill::format_reply(&out, dir, from.as_deref(), user_count))
+        let msg = fab_refill::format_reply(&out, dir, from.as_deref(), user_count);
+        if !out.errors.is_empty() {
+            return Err(EngineError(format!("{msg}\n{}", out.errors.join("\n"))));
+        }
+        Ok(msg)
     }
 
     /// `fab.export` as a command reply. The files are written off the commit thread as a
     /// foreground job with progress.
     pub fn fab_export_reply(&mut self, dir: std::path::PathBuf, refill: bool) -> Reply {
-        let (input, user_count, from) = match self.fab_parts(dir.clone(), refill) {
+        self.fab_export_reply_with(dir, refill, Vec::new())
+    }
+
+    /// `fab.export` with additional user-installed generators (such as Python plugin exporters).
+    pub fn fab_export_reply_with(
+        &mut self,
+        dir: std::path::PathBuf,
+        refill: bool,
+        extra_generators: Vec<Arc<dyn ticad_fab::framework::Generator>>,
+    ) -> Reply {
+        let (input, user_count, from) = match self.fab_parts(dir.clone(), refill, extra_generators) {
             Ok(p) => p,
             Err(e) => return Reply::error(e.0),
         };
@@ -2959,10 +3081,38 @@ impl Engine {
         self.run_or_defer_uninstalled(
             move || fab_refill::run_fab_job(&jobs, input),
             move |_e, out| match out {
-                Ok(res) => Reply::text(fab_refill::format_reply(&res, &dir, from.as_deref(), user_count)),
+                Ok(res) => {
+                    let msg = fab_refill::format_reply(&res, &dir, from.as_deref(), user_count);
+                    if res.errors.is_empty() {
+                        Reply::text(msg)
+                    } else {
+                        Reply::error(format!("{msg}\n{}", res.errors.join("\n")))
+                    }
+                }
                 Err(err) => Reply::error(err),
             },
         )
+    }
+
+    /// List user-installed exporters from `ticad.toml` and `extra` (such as Python plugins).
+    pub fn fab_exporters(
+        &self,
+        extra: &[ticad_fab::plugin_export::ExporterInfo],
+    ) -> R<String> {
+        let mut all: Vec<ticad_fab::plugin_export::ExporterInfo> = extra.to_vec();
+        if let Some(p) = self.active_fab_config_path() {
+            for spec in ticad_fab::plugin_export::load_exporters(&p).map_err(EngineError)? {
+                all.push(ticad_fab::plugin_export::ExternalExporterGenerator::new(spec).info());
+            }
+        }
+        all.sort_by(|a, b| a.id.cmp(&b.id));
+        if all.is_empty() {
+            return Ok("no user-installed exporters\n".into());
+        }
+        Ok(all
+            .into_iter()
+            .map(|e| format!("{}\t{}\t{}\n", e.id, e.kind.as_str(), e.title))
+            .collect())
     }
 
     /// What a fabrication export reads: a snapshot at the current revision (with zone staleness
@@ -2972,6 +3122,7 @@ impl Engine {
         &self,
         dir: std::path::PathBuf,
         refill: bool,
+        extra_generators: Vec<Arc<dyn ticad_fab::framework::Generator>>,
     ) -> R<(fab_refill::FabJobInput, usize, Option<std::path::PathBuf>)> {
         let s = self.s()?;
         if let Some(pipe) = s.pipeline() {
@@ -2983,7 +3134,7 @@ impl Engine {
             Some(p) => Some(p.clone()),
             None => s.path.as_deref().and_then(ticad_fab::outputs::project_config_path),
         };
-        let reg = ticad_fab::framework::Registry::with_defaults();
+        let reg = self.fab_registry(path.as_deref(), &extra_generators)?;
         let user_defs = match &path {
             Some(p) => ticad_fab::framework::load_outputs(p, &reg).map_err(EngineError)?,
             None => Vec::new(),
@@ -2996,8 +3147,24 @@ impl Engine {
             dir,
             defs,
             refill,
+            registry: reg,
         };
         Ok((input, user_count, path))
+    }
+
+    fn fab_registry(
+        &self,
+        config_path: Option<&Path>,
+        extra_generators: &[Arc<dyn ticad_fab::framework::Generator>],
+    ) -> R<ticad_fab::framework::Registry> {
+        let mut reg = ticad_fab::framework::Registry::with_defaults();
+        if let Some(p) = config_path {
+            ticad_fab::plugin_export::register_toml_exporters(p, &mut reg).map_err(EngineError)?;
+        }
+        for g in extra_generators {
+            reg.register_arc(Arc::clone(g)).map_err(EngineError)?;
+        }
+        Ok(reg)
     }
 
     fn fab_preset_dirs(&self) -> (Option<std::path::PathBuf>, Option<std::path::PathBuf>) {
@@ -3037,6 +3204,17 @@ impl Engine {
 
     /// Save the current fabrication output settings as a named TOML preset (REQ_OUT_184).
     pub fn fab_preset_save(&self, name: &str, scope: Option<&str>) -> R<String> {
+        self.fab_preset_save_with(name, scope, &[])
+    }
+
+    /// Save the current fabrication output settings as a named TOML preset, accepting
+    /// additional user-installed generators (such as Python plugin exporters).
+    pub fn fab_preset_save_with(
+        &self,
+        name: &str,
+        scope: Option<&str>,
+        extra_generators: &[Arc<dyn ticad_fab::framework::Generator>],
+    ) -> R<String> {
         let (proj_dir, user_dir) = self.fab_preset_dirs();
         let resolved_scope = match scope.map(str::trim).filter(|s| !s.is_empty()) {
             Some(s) => ticad_fab::presets::PresetScope::parse(s).map_err(EngineError)?,
@@ -3052,9 +3230,10 @@ impl Engine {
             })?,
         };
         let path = ticad_fab::presets::preset_file_path(&dir, name).map_err(EngineError)?;
-        let reg = ticad_fab::framework::Registry::with_defaults();
+        let config_path = self.active_fab_config_path();
+        let reg = self.fab_registry(config_path.as_deref(), extra_generators)?;
         let preset = ticad_fab::presets::preset_from_config(
-            self.active_fab_config_path().as_deref(),
+            config_path.as_deref(),
             &reg,
         )
         .map_err(EngineError)?;
@@ -3069,6 +3248,17 @@ impl Engine {
 
     /// Load a named fabrication output preset into the project's `ticad.toml` (REQ_OUT_184).
     pub fn fab_preset_load(&self, name: &str, scope: Option<&str>) -> R<String> {
+        self.fab_preset_load_with(name, scope, &[])
+    }
+
+    /// Load a named fabrication output preset into the project's `ticad.toml`, accepting
+    /// additional user-installed generators (such as Python plugin exporters).
+    pub fn fab_preset_load_with(
+        &self,
+        name: &str,
+        scope: Option<&str>,
+        extra_generators: &[Arc<dyn ticad_fab::framework::Generator>],
+    ) -> R<String> {
         let valid = ticad_fab::presets::validate_preset_name(name).map_err(EngineError)?;
         let (proj_dir, user_dir) = self.fab_preset_dirs();
         let candidates: Vec<std::path::PathBuf> = match scope.map(str::trim).filter(|s| !s.is_empty()) {
@@ -3089,7 +3279,7 @@ impl Engine {
         let Some(preset_path) = candidates.into_iter().find(|p| p.exists()) else {
             return Err(EngineError(format!("output preset `{valid}` not found")));
         };
-        let reg = ticad_fab::framework::Registry::with_defaults();
+        let reg = self.fab_registry(self.active_fab_config_path().as_deref(), extra_generators)?;
         let preset = ticad_fab::presets::OutputPreset::load(&preset_path, &reg).map_err(EngineError)?;
         let config_path = self.target_fab_config_path()?;
         ticad_fab::presets::apply_preset_to_config(&preset, &config_path).map_err(EngineError)?;
@@ -3413,7 +3603,7 @@ impl Engine {
     }
     pub fn restore(&mut self, name: &str) -> R<String> {
         self.s_mut()?.restore(name).map_err(|e| EngineError(e.0))?;
-        self.route = None;
+        self.discard_route();
         self.sync_route_sizes();
         Ok(format!("restored '{name}'"))
     }
@@ -4258,6 +4448,9 @@ impl Engine {
     }
 
     fn route_reply(&mut self, msg: String, is_error: bool) -> R<Reply> {
+        if !is_error {
+            self.persist_route_to_journal();
+        }
         if self.route_image.terse && !is_error {
             let Some(h) = self.route.as_ref().map(|r| r.head) else { return Ok(Reply { text: String::new(), png: None, warning: None, indicator: None, is_error }) };
             if !self.route_image.enabled {
@@ -4751,6 +4944,7 @@ impl Engine {
             self.route = Some(r);
             return Err(e);
         }
+        self.clear_tool_state_in_journal();
         let conn = self.connectivity()?;
         let rem = conn.ratsnest.iter().filter(|e| e.net == net).count();
         let total = conn.ratsnest.len();
@@ -4760,7 +4954,10 @@ impl Engine {
 
     pub fn route_abort(&mut self) -> R<String> {
         Ok(match self.route.take() {
-            Some(r) => format!("route aborted ({} pending steps discarded)", r.pending_len()),
+            Some(r) => {
+                self.clear_tool_state_in_journal();
+                format!("route aborted ({} pending steps discarded)", r.pending_len())
+            }
             None => "no active route".into(),
         })
     }
@@ -5103,7 +5300,7 @@ pub fn ratsnest_lines(b: &Board) -> Vec<(Point, Point)> {
 /// are refilled even when unchanged, so their marks clear). With `only_stale`, only the zones in
 /// `stale` are refilled. Also the fill's report line.
 /// A command's text result as a reply.
-fn text_reply(r: R<String>) -> Reply {
+pub(crate) fn text_reply(r: R<String>) -> Reply {
     match r {
         Ok(s) => Reply::text(s),
         Err(e) => Reply::error(e.0),

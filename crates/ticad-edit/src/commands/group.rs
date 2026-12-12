@@ -226,7 +226,7 @@ fn leave(e: &mut Engine) -> Result<String, String> {
 }
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
-    let mut s = CommandSpec::new("group.create", "Group objects");
+    let mut s = CommandSpec::new("group.create", "Group Objects");
     s.description = "Group the objects named by UUID in `items` (separated by spaces) under `name`, so that they select and move together.".into();
     s.keywords = vec!["group".into(), "create".into(), "union".into()];
     s.menu = Some("Edit/Group/Create".into());
@@ -234,7 +234,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.params = vec![ParamSpec::required("name", ParamType::Text), ParamSpec::required("items", ParamType::Text).rest()];
     r.register(s, Box::new(|e, p| done(create(e, p.str("name").unwrap_or(""), p.str("items").unwrap_or("")))))?;
 
-    let mut s = CommandSpec::new("group.dissolve", "Dissolve a group");
+    let mut s = CommandSpec::new("group.dissolve", "Dissolve a Group");
     s.description = "Dissolve a group by name or UUID; its members stay on the board and take its place in the group that holds it, if any.".into();
     s.keywords = vec!["ungroup".into(), "dissolve".into(), "group".into()];
     s.menu = Some("Edit/Group/Dissolve".into());
@@ -242,7 +242,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.params = vec![ParamSpec::required("group", ParamType::Text)];
     r.register(s, Box::new(|e, p| done(dissolve(e, p.str("group").unwrap_or("")))))?;
 
-    let mut s = CommandSpec::new("group.add", "Add objects to a group");
+    let mut s = CommandSpec::new("group.add", "Add Objects to a Group");
     s.description = "Add the objects named by UUID in `items` to a group.".into();
     s.keywords = vec!["group".into(), "add".into(), "member".into()];
     s.menu = Some("Edit/Group/Add to group".into());
@@ -250,7 +250,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.params = vec![ParamSpec::required("group", ParamType::Text), ParamSpec::required("items", ParamType::Text).rest()];
     r.register(s, Box::new(|e, p| done(add(e, p.str("group").unwrap_or(""), p.str("items").unwrap_or("")))))?;
 
-    let mut s = CommandSpec::new("group.remove", "Remove objects from a group");
+    let mut s = CommandSpec::new("group.remove", "Remove Objects from a Group");
     s.description = "Take the objects named by UUID in `items` out of a group; they stay on the board.".into();
     s.keywords = vec!["group".into(), "remove".into(), "member".into()];
     s.menu = Some("Edit/Group/Remove from group".into());
@@ -258,7 +258,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.params = vec![ParamSpec::required("group", ParamType::Text), ParamSpec::required("items", ParamType::Text).rest()];
     r.register(s, Box::new(|e, p| done(remove(e, p.str("group").unwrap_or(""), p.str("items").unwrap_or("")))))?;
 
-    let mut s = CommandSpec::new("group.move", "Move a group");
+    let mut s = CommandSpec::new("group.move", "Move a Group");
     s.description = "Move a group, or the group a member resolves to, by dx and dy (lengths, bare numbers in mm) as one undo step; inside an entered group a member moves alone.".into();
     s.keywords = vec!["group".into(), "move".into(), "translate".into()];
     s.menu = Some("Edit/Group/Move".into());
@@ -276,7 +276,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut s = CommandSpec::new("group.enter", "Enter a group to edit its members");
+    let mut s = CommandSpec::new("group.enter", "Enter a Group to Edit Its Members");
     s.description = "Enter a group so that its members, not the group, are the command targets (editor state, not a commit; nests).".into();
     s.keywords = vec!["group".into(), "enter".into(), "edit".into()];
     s.menu = Some("Edit/Group/Enter".into());
@@ -284,7 +284,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.params = vec![ParamSpec::required("group", ParamType::Text)];
     r.register(s, Box::new(|e, p| done(enter(e, p.str("group").unwrap_or("")))))?;
 
-    let mut s = CommandSpec::new("group.leave", "Leave the entered group");
+    let mut s = CommandSpec::new("group.leave", "Leave the Entered Group");
     s.description = "Leave the innermost entered group (editor state, not a commit).".into();
     s.keywords = vec!["group".into(), "leave".into(), "exit".into()];
     s.menu = Some("Edit/Group/Leave".into());

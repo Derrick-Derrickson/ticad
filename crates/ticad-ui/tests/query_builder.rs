@@ -403,3 +403,52 @@ fn apostrophe_in_str_value_and_non_representable_model() {
     assert!(panel.parse_error().is_none());
     assert_eq!(panel.expr_text(), "Via_Type > 'a'");
 }
+
+fn has_active_appearance_filter(kit: &ticad_ui::testkit::UiTestKit) -> bool {
+    kit.shell()
+        .state
+        .handle
+        .dispatcher()
+        .and_then(|d| {
+            d.as_any()
+                .downcast_ref::<Registry>()
+                .map(|r| r.appearance().get().has_active_filter())
+        })
+        .expect("Registry with AppearanceHandle")
+}
+
+#[test]
+fn clear_filter_button_clears_appearance_mask() {
+    let mut kit = common::start_with_corpus("pic_programmer/pic_programmer.kicad_pcb", [1280, 800]);
+    kit.settle();
+    assert!(
+        kit.shell_mut().workspace.show_panel(PANEL_ID),
+        "Query panel should be registered and showable"
+    );
+    kit.feed_event(egui::Event::PointerMoved(egui::Pos2::ZERO));
+    kit.settle();
+
+    replace_expr_text(&mut kit, "Type == 'Via'");
+    click_filter_and_wait(&mut kit, "Type == 'Via'");
+    assert!(
+        has_active_appearance_filter(&kit),
+        "appearance filter must be active after clicking Filter"
+    );
+
+    let clear_btn = kit
+        .find_all_by_name("Clear Filter")
+        .into_iter()
+        .last()
+        .expect("Clear Filter button must be visible while filter is active");
+    kit.click_pos(clear_btn.bounds.expect("Clear filter bounds").center());
+    kit.settle();
+
+    assert!(
+        active_query_filter_expr(&kit).is_none(),
+        "query filter handle must be cleared after clicking Clear filter"
+    );
+    assert!(
+        !has_active_appearance_filter(&kit),
+        "appearance filter mask must also be cleared after clicking Clear filter"
+    );
+}

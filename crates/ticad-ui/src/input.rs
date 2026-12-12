@@ -260,6 +260,34 @@ pub fn map_tool_key(k: egui::Key) -> Option<ToolKey> {
         egui::Key::ArrowDown => Some(ToolKey::Down),
         egui::Key::ArrowLeft => Some(ToolKey::Left),
         egui::Key::ArrowRight => Some(ToolKey::Right),
+        egui::Key::A => Some(ToolKey::Char('a')),
+        egui::Key::B => Some(ToolKey::Char('b')),
+        egui::Key::C => Some(ToolKey::Char('c')),
+        egui::Key::D => Some(ToolKey::Char('d')),
+        egui::Key::E => Some(ToolKey::Char('e')),
+        egui::Key::F => Some(ToolKey::Char('f')),
+        egui::Key::G => Some(ToolKey::Char('g')),
+        egui::Key::H => Some(ToolKey::Char('h')),
+        egui::Key::I => Some(ToolKey::Char('i')),
+        egui::Key::J => Some(ToolKey::Char('j')),
+        egui::Key::K => Some(ToolKey::Char('k')),
+        egui::Key::L => Some(ToolKey::Char('l')),
+        egui::Key::M => Some(ToolKey::Char('m')),
+        egui::Key::N => Some(ToolKey::Char('n')),
+        egui::Key::O => Some(ToolKey::Char('o')),
+        egui::Key::P => Some(ToolKey::Char('p')),
+        egui::Key::Q => Some(ToolKey::Char('q')),
+        egui::Key::R => Some(ToolKey::Char('r')),
+        egui::Key::S => Some(ToolKey::Char('s')),
+        egui::Key::T => Some(ToolKey::Char('t')),
+        egui::Key::U => Some(ToolKey::Char('u')),
+        egui::Key::V => Some(ToolKey::Char('v')),
+        egui::Key::W => Some(ToolKey::Char('w')),
+        egui::Key::X => Some(ToolKey::Char('x')),
+        egui::Key::Y => Some(ToolKey::Char('y')),
+        egui::Key::Z => Some(ToolKey::Char('z')),
+        egui::Key::Slash => Some(ToolKey::Char('/')),
+        egui::Key::Period => Some(ToolKey::Char('.')),
         _ => None,
     }
 }
@@ -500,6 +528,18 @@ pub fn dispatch_key_events(
             Action::ForwardToolKey
         };
 
+        let action = if let Action::Command(ref cmd) = action
+            && ctx_kind == Context::Canvas
+            && cmd == "layer.toggle_pair"
+            && state.handle.active_route().is_some()
+        {
+            // While an interactive route is active on the canvas, let the route tool handle 'V'
+            // (`route.via`) instead of `layer.toggle_pair` which only flips the view layer.
+            Action::ForwardToolKey
+        } else {
+            action
+        };
+
         match action {
             Action::Command(cmd) => {
                 invoke_bound_command(state, &cmd);
@@ -540,6 +580,64 @@ fn map_button(b: egui::PointerButton) -> Option<MouseButton> {
         egui::PointerButton::Middle => None,
         _ => None,
     }
+}
+
+fn map_raw_button(b: egui::PointerButton) -> Option<MouseButton> {
+    match b {
+        egui::PointerButton::Primary => Some(MouseButton::Left),
+        egui::PointerButton::Secondary => Some(MouseButton::Right),
+        egui::PointerButton::Middle => Some(MouseButton::Middle),
+        _ => None,
+    }
+}
+
+fn finish_gesture_and_dispatch(state: &mut ShellState) {
+    let Some(km_handle) = state.keymap_handle.clone() else {
+        state.gesture_recorder.cancel();
+        return;
+    };
+    let outcome = {
+        let km = km_handle.lock();
+        ticad_edit::gesture::finish_and_resolve(&mut state.gesture_recorder, &km, Context::Canvas)
+    };
+    match outcome {
+        ticad_edit::gesture::GestureOutcome::Matched { pattern, command } => {
+            let cmd_name = state
+                .handle
+                .dispatcher()
+                .and_then(|d| {
+                    d.as_any()
+                        .downcast_ref::<Registry>()
+                        .and_then(|r| r.get(&command).map(|s| s.title.clone()))
+                })
+                .unwrap_or_else(|| command.clone());
+            let pat_str = pattern.to_string();
+            state.status.set_transient(crate::tr!(
+                "gesture-matched",
+                context: "Status bar message when a mouse stroke gesture matches a command",
+                pattern = pat_str.as_str(),
+                command = cmd_name.as_str()
+            ));
+            invoke_bound_command(state, &command);
+        }
+        ticad_edit::gesture::GestureOutcome::Unknown { pattern } => {
+            let pat_str = pattern.to_string();
+            state.status.set_transient(crate::tr!(
+                "gesture-unknown",
+                context: "Status bar message when a mouse stroke gesture has no bound command",
+                pattern = pat_str.as_str()
+            ));
+        }
+        ticad_edit::gesture::GestureOutcome::TooShort => {}
+    }
+}
+
+fn cancel_gesture_with_status(state: &mut ShellState) {
+    state.gesture_recorder.cancel();
+    state.status.set_transient(crate::tr!(
+        "gesture-cancelled",
+        context: "Status bar message when an active mouse stroke gesture is cancelled"
+    ));
 }
 
 /// Dispatch pointer and wheel events over the canvas, using press-time stamped state
@@ -634,6 +732,7 @@ pub fn dispatch_canvas_pointer_and_wheel(
     }
 
     let touchpad_settings = crate::touchpad::touchpad_settings(state);
+    let gesture_settings = state.gesture_settings();
     let mut zoom_scroll_y = 0.0f32;
     let mut zoom_anchor: Option<(egui::Pos2, egui::Rect)> = None;
     let mut pan_wheel_events: Vec<(f64, ToolModifiers)> = Vec::new();
@@ -759,6 +858,11 @@ pub fn dispatch_canvas_pointer_and_wheel(
                     };
                     crate::status_fields::sync_cursor_fields(state, snapped_point);
                 }
+                if state.gesture_recorder.is_active() {
+                    state
+                        .gesture_recorder
+                        .push(to_screen_point(*pos, target_rect));
+                }
                 if !pan_drag_active && (on_target || response.dragged()) {
                     let point = aimed
                         .view
@@ -788,6 +892,16 @@ pub fn dispatch_canvas_pointer_and_wheel(
                 } else {
                     target_rect.contains(*pos) && pointer_on_canvas
                 };
+                if !*pressed
+                    && state.gesture_recorder.is_active()
+                    && let Some(raw_mb) = map_raw_button(*button)
+                    && state.gesture_recorder.button() == Some(raw_mb)
+                {
+                    state
+                        .gesture_recorder
+                        .push(to_screen_point(*pos, target_rect));
+                    finish_gesture_and_dispatch(state);
+                }
                 if on_target {
                     saw_on_target_pointer = true;
                     state.kbd_cursor_active = false;
@@ -798,6 +912,16 @@ pub fn dispatch_canvas_pointer_and_wheel(
                         response.request_focus();
                     }
                     let mods = map_tool_modifiers(*ev_mods);
+                    if *pressed
+                        && let Some(raw_mb) = map_raw_button(*button)
+                        && gesture_settings.enabled
+                        && gesture_settings.button.matches(raw_mb)
+                        && !pan_map.is_pan_drag_button(raw_mb)
+                    {
+                        state
+                            .gesture_recorder
+                            .begin(raw_mb, to_screen_point(*pos, target_rect));
+                    }
                     if let Some(mb) = map_button(*button)
                         && !pan_map.is_pan_drag_button(mb)
                     {
@@ -820,6 +944,11 @@ pub fn dispatch_canvas_pointer_and_wheel(
                         };
                         crate::status_fields::sync_cursor_fields(state, snapped_point);
                         let input = if *pressed {
+                            if mb == MouseButton::Left
+                                && state.editor.active_tool_id() == Some("select")
+                            {
+                                state.pick_menu.note_pointer_down(point, *pos, mods);
+                            }
                             Input::PointerDown {
                                 point,
                                 button: mb,
@@ -836,11 +965,58 @@ pub fn dispatch_canvas_pointer_and_wheel(
                             let step = state.editor.on_input(&input, snap);
                             state.sync_tool_back_handler();
                             commands.extend(step.commands);
+                            if !*pressed
+                                && mb == MouseButton::Left
+                                && let Some((down_pt, _, down_mods)) =
+                                    state.pick_menu.take_pointer_down()
+                                && state.editor.active_tool_id() == Some("select")
+                            {
+                                let dx = (point.x - down_pt.x) as i128;
+                                let dy = (point.y - down_pt.y) as i128;
+                                let drag_t = 100_000i128;
+                                if dx * dx + dy * dy < drag_t * drag_t {
+                                    let pick_radius = (aimed.view.nm_per_px * 6.0)
+                                        .round()
+                                        .clamp(50_000.0, 500_000.0)
+                                        as ticad_model::Nm;
+                                    let (appearance, _) = state.appearance_and_theme();
+                                    let candidates = ticad_edit::pick::pick(
+                                        point,
+                                        pick_radius,
+                                        &state.editor.select_filter().get(),
+                                        &appearance,
+                                        snap,
+                                    );
+                                    let ambiguous =
+                                        crate::canvas::pick_menu::disambiguation_candidates(
+                                            &candidates,
+                                        );
+                                    if ambiguous.len() > 1 {
+                                        state.pick_menu.open_overlap(
+                                            *pos,
+                                            &ambiguous,
+                                            &snap.board,
+                                            down_mods,
+                                        );
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    let pointer_gone_or_unfocused = !state.window_focused
+        || events.iter().any(|ev| {
+            matches!(
+                ev,
+                egui::Event::PointerGone | egui::Event::WindowFocused(false)
+            )
+        });
+    if pointer_gone_or_unfocused && state.gesture_recorder.is_active() {
+        cancel_gesture_with_status(state);
     }
 
     if zoom_scroll_y != 0.0

@@ -18,9 +18,11 @@ use crate::tool::{
 };
 pub use crate::units::UnitsHandle;
 pub use crate::view::ViewState;
+use std::collections::BTreeSet;
 use ticad_core::Snapshot;
 use ticad_model::numeric::LengthUnit;
 use ticad_model::units::Point;
+use ticad_model::NetId;
 
 /// Interactive rule-enforcement mode during routing, moving, and placement (REQ_RUL_172).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -72,6 +74,8 @@ pub struct EditorState {
     pub view: ViewState,
     pub selection: Selection,
     pub select_slots: SelectionSlots,
+    highlighted_nets: BTreeSet<NetId>,
+    highlight_revision: u64,
     pub tools: ToolStack,
     pub snapper: Snapper,
     online_drc: OnlineDrcHandle,
@@ -89,6 +93,9 @@ pub struct EditorState {
     sheet_visible: bool,
     grid_visible: bool,
     regional_grids: RegionalGridList,
+    route_settings: ticad_route::RouteSettings,
+    tool_state_sender: Option<ticad_engine::journal_writer::ToolStateSender>,
+    last_persisted_tool_state: Option<crate::tool_state::ToolState>,
 }
 
 impl Default for EditorState {
@@ -97,6 +104,8 @@ impl Default for EditorState {
             view: ViewState::default(),
             selection: Selection::default(),
             select_slots: SelectionSlots::default(),
+            highlighted_nets: BTreeSet::new(),
+            highlight_revision: 0,
             tools: ToolStack::default(),
             snapper: Snapper::default(),
             online_drc: OnlineDrcHandle::default(),
@@ -114,6 +123,9 @@ impl Default for EditorState {
             sheet_visible: false,
             grid_visible: crate::view_zoom::DEFAULT_GRID_VISIBLE,
             regional_grids: RegionalGridList::default(),
+            route_settings: ticad_route::RouteSettings::default(),
+            tool_state_sender: None,
+            last_persisted_tool_state: None,
         }
     }
 }
@@ -136,6 +148,7 @@ impl EditorState {
         self.point_history.clear();
         let step = self.tools.push(tool, snapshot);
         self.record_commands(&step);
+        self.sync_tool_state(false, step.outcome);
         step
     }
 
@@ -144,13 +157,98 @@ impl EditorState {
         self.point_history.clear();
         let step = self.tools.replace_top(tool, snapshot);
         self.record_commands(&step);
+        self.sync_tool_state(false, step.outcome);
         step
     }
 
     /// Pop the top non-default tool, returning it if one was active.
     pub fn pop_tool(&mut self, snapshot: &Snapshot) -> Option<Box<dyn Tool>> {
         self.point_history.clear();
-        self.tools.pop(snapshot)
+        let popped = self.tools.pop(snapshot);
+        if popped.is_some() {
+            self.sync_tool_state(false, ToolOutcome::Cancel);
+        }
+        popped
+    }
+
+    /// Capture the active tool's in-progress state, if any.
+    pub fn persist_tool_state(&self) -> Option<crate::tool_state::ToolState> {
+        self.tools.persist()
+    }
+
+    /// Activate `tool` and restore its in-progress `state` against `snapshot` via `Tool::resume`.
+    /// If `Tool::resume` fails, `tool` is popped and the error is returned without altering the
+    /// default tool.
+    pub fn resume_tool(
+        &mut self,
+        tool: Box<dyn Tool>,
+        state: crate::tool_state::ToolState,
+        snapshot: &Snapshot,
+    ) -> Result<(), String> {
+        self.point_history.clear();
+        let _ = self.tools.replace_top(tool, snapshot);
+        if let Err(err) = self.tools.resume(state.clone(), snapshot) {
+            let _ = self.tools.pop(snapshot);
+            return Err(err);
+        }
+        self.last_persisted_tool_state = Some(state);
+        Ok(())
+    }
+
+    /// Attach a non-blocking journal writer sender for persisting in-progress tool state (T2.581).
+    pub fn attach_tool_state_sender(
+        &mut self,
+        sender: ticad_engine::journal_writer::ToolStateSender,
+    ) {
+        self.tool_state_sender = Some(sender);
+        self.last_persisted_tool_state = None;
+    }
+
+    /// Synchronize the journal writer sender, resetting deduplication state whenever the
+    /// underlying journal writer channel changes (e.g., on board open, switch, or reload).
+    pub fn sync_tool_state_sender(
+        &mut self,
+        sender: Option<ticad_engine::journal_writer::ToolStateSender>,
+    ) {
+        let changed = match (&self.tool_state_sender, &sender) {
+            (None, None) => false,
+            (Some(a), Some(b)) => !a.same_channel(b),
+            _ => true,
+        };
+        if changed {
+            self.tool_state_sender = sender;
+            self.last_persisted_tool_state = None;
+        }
+    }
+
+    /// Detach the journal writer sender.
+    pub fn detach_tool_state_sender(&mut self) {
+        self.tool_state_sender = None;
+        self.last_persisted_tool_state = None;
+    }
+
+    fn sync_tool_state(&mut self, is_pointer_move: bool, outcome: ToolOutcome) {
+        if is_pointer_move && outcome == ToolOutcome::Continue {
+            return;
+        }
+        let current = self.tools.persist();
+        match current {
+            None => {
+                if self.last_persisted_tool_state.take().is_some()
+                    && let Some(sender) = &self.tool_state_sender
+                {
+                    sender.clear();
+                }
+            }
+            Some(state) => {
+                if self.last_persisted_tool_state.as_ref() != Some(&state) {
+                    self.last_persisted_tool_state = Some(state.clone());
+                    if let Some(sender) = &self.tool_state_sender {
+                        sender.send_deferred(move || crate::tool_state::encode_tool_state(&state));
+                    }
+                }
+            }
+        }
     }
 
     /// Dispatch an abstract input event to the active tool.
@@ -190,6 +288,7 @@ impl EditorState {
         }
         self.record_selection_if_changed(prev_sel_rev);
         self.record_commands(&step);
+        self.sync_tool_state(matches!(input, Input::PointerMove { .. }), step.outcome);
         step
     }
 
@@ -211,6 +310,32 @@ impl EditorState {
     /// Attach a wakeup callback invoked when background tool work completes.
     pub fn attach_wake(&mut self, wake: std::sync::Arc<dyn Fn() + Send + Sync>) {
         self.tools.set_wake(wake);
+    }
+
+    /// Attach the shared background job scheduler (`Jobs`) to active and future tools.
+    pub fn attach_jobs(&mut self, jobs: std::sync::Arc<ticad_core::jobs::Jobs>) {
+        self.tools.set_jobs(jobs);
+    }
+
+    /// Refresh interactive routing settings from the engine and forward them to tools.
+    pub fn set_route_settings(&mut self, settings: ticad_route::RouteSettings) {
+        self.route_settings = settings;
+        self.tools.sync_route_settings(&self.route_settings);
+    }
+
+    /// Current interactive routing settings cached from the engine.
+    pub fn route_settings(&self) -> &ticad_route::RouteSettings {
+        &self.route_settings
+    }
+
+    /// Notify the active tool of a completed command emitted by a prior step.
+    pub fn on_command_result(&mut self, cmd_id: &str, ok: bool, snapshot: Option<&Snapshot>) {
+        self.tools.on_command_result(cmd_id, ok, snapshot);
+    }
+
+    /// Synchronize the active tool's route session from the engine's authoritative `Route` state.
+    pub fn sync_route(&mut self, route: Option<&ticad_route::Route>, snapshot: Option<&Snapshot>) {
+        self.tools.sync_route(route, snapshot);
     }
 
     fn macro_selection_revision(&self) -> Option<u64> {
@@ -248,6 +373,7 @@ impl EditorState {
             self.point_history.clear();
         }
         self.record_commands(&step);
+        self.sync_tool_state(false, step.outcome);
         step
     }
 
@@ -256,13 +382,16 @@ impl EditorState {
         self.point_history.clear();
         let step = self.tools.finish(snapshot);
         self.record_commands(&step);
+        self.sync_tool_state(false, step.outcome);
         step
     }
 
     /// Remove the last point or segment of the active tool without cancelling it (`tool.back`).
     pub fn step_back(&mut self) -> ToolStep {
         let _ = self.point_history.pop();
-        self.tools.step_back()
+        let step = self.tools.step_back();
+        self.sync_tool_state(false, step.outcome);
+        step
     }
 
     /// Last confirmed point entered into the active tool, used as the reference for relative
@@ -369,6 +498,43 @@ impl EditorState {
     /// Return the attached shared [`SelectionHandle`], if any.
     pub fn shared_selection(&self) -> Option<&SelectionHandle> {
         self.shared_selection.as_ref()
+    }
+
+    /// Currently highlighted nets on the canvas (ARCH_UI_009).
+    pub fn highlighted_nets(&self) -> &BTreeSet<NetId> {
+        &self.highlighted_nets
+    }
+
+    /// Monotonic revision incremented whenever [`Self::highlighted_nets`] changes.
+    pub fn highlight_revision(&self) -> u64 {
+        self.highlight_revision
+    }
+
+    /// Returns `true` when `net` is currently highlighted on the canvas.
+    pub fn is_net_highlighted(&self, net: NetId) -> bool {
+        !net.is_none() && self.highlighted_nets.contains(&net)
+    }
+
+    /// Replace the set of highlighted nets (ignoring `NetId::NONE`).
+    /// Returns `true` if the set changed.
+    pub fn set_highlighted_nets(&mut self, nets: impl IntoIterator<Item = NetId>) -> bool {
+        let next: BTreeSet<NetId> = nets.into_iter().filter(|n| !n.is_none()).collect();
+        if next == self.highlighted_nets {
+            return false;
+        }
+        self.highlighted_nets = next;
+        self.highlight_revision += 1;
+        true
+    }
+
+    /// Clear all highlighted nets. Returns `true` if any net was highlighted.
+    pub fn clear_highlighted_nets(&mut self) -> bool {
+        if self.highlighted_nets.is_empty() {
+            return false;
+        }
+        self.highlighted_nets.clear();
+        self.highlight_revision += 1;
+        true
     }
 
     /// Shared handle for the macro recorder.

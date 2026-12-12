@@ -21,7 +21,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "setup.set",
-            "Set design setting",
+            "Set Design Setting",
             "Set one reflected design setting (e.g. sheet.size, board.extents, rules.clearance) as a single undoable commit.",
             vec![
                 ParamSpec::required("name", ParamType::Text).doc("Design setting path (e.g. sheet.size, board.extents, rules.clearance)."),
@@ -37,7 +37,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
 
     let mut get = spec(
         "setup.get",
-        "Get design setting",
+        "Get Design Setting",
         "Read one reflected design setting by name, or list all design settings when name is omitted.",
         vec![ParamSpec::optional_keep("name", ParamType::Text).doc("Design setting path; omit to list all design settings.")],
         "setup.get sheet.size",
@@ -55,7 +55,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "setup.origin",
-            "Set output origin",
+            "Set Output Origin",
             "Set the drill or placement origin used by fabrication outputs to X,Y in mm as one undoable commit.",
             vec![
                 ParamSpec::required("kind", ParamType::Text).doc("Origin kind: drill or placement."),

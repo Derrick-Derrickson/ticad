@@ -27,12 +27,67 @@ static NEXT_SCAN: AtomicU64 = AtomicU64::new(1);
 pub struct PluginState {
     dirs: Vec<PathBuf>,
     last: Mutex<Vec<PluginInfo>>,
+    last_scan: AtomicU64,
 }
 
 impl PluginState {
     /// A state that searches exactly `dirs` (plus the project directory, when a board is open).
     pub fn new(dirs: Vec<PathBuf>) -> Arc<PluginState> {
-        Arc::new(PluginState { dirs, last: Mutex::new(Vec::new()) })
+        Arc::new(PluginState {
+            dirs,
+            last: Mutex::new(Vec::new()),
+            last_scan: AtomicU64::new(0),
+        })
+    }
+
+    /// Summary metadata for all Python exporters discovered in the last plugin scan.
+    pub fn exporter_infos(&self) -> Vec<ticad_fab::plugin_export::ExporterInfo> {
+        let last = self.last.lock().unwrap();
+        let mut out = Vec::new();
+        for info in last.iter() {
+            for exp in &info.exporters {
+                out.push(ticad_fab::plugin_export::ExporterInfo {
+                    id: exp.id.clone(),
+                    kind: ticad_fab::plugin_export::ExporterKind::Python,
+                    title: exp.title.clone(),
+                    description: exp.description.clone(),
+                    extension: exp.extension.clone(),
+                });
+            }
+        }
+        out
+    }
+
+    /// Fabrication [`Generator`](ticad_fab::framework::Generator) wrappers for all Python
+    /// exporters discovered in the last plugin scan.
+    pub fn exporter_generators(&self) -> Vec<Arc<dyn ticad_fab::framework::Generator>> {
+        let scan = self.last_scan.load(Ordering::Relaxed);
+        let last = self.last.lock().unwrap();
+        let mut out: Vec<Arc<dyn ticad_fab::framework::Generator>> = Vec::new();
+        for info in last.iter() {
+            for exp in &info.exporters {
+                let plugin_name = info.name.clone();
+                let generator = ticad_fab::plugin_export::PythonExporterGenerator::new_with_cancel(
+                    exp.id.clone(),
+                    exp.title.clone(),
+                    exp.description.clone(),
+                    exp.extension.clone(),
+                    Arc::new(move |id, json_data, default_filename, should_cancel| {
+                        ticad_script::plugin::run_exporter_with_cancel(
+                            scan,
+                            &plugin_name,
+                            id,
+                            json_data,
+                            default_filename,
+                            std::time::Duration::from_secs(60),
+                            should_cancel,
+                        )
+                    }),
+                );
+                out.push(Arc::new(generator));
+            }
+        }
+        out
     }
 
     /// The plugin path of this user on this platform: the directories in `TICAD_PLUGIN_PATH`
@@ -169,6 +224,7 @@ pub fn register_plugins(state: &PluginState, reg: &mut Registry, project: Option
             }
         }
     }
+    state.last_scan.store(generation, Ordering::Relaxed);
     *state.last.lock().unwrap() = infos;
 }
 
@@ -193,7 +249,7 @@ fn list_text(state: &PluginState) -> String {
 
 /// Registers `plugin.list`, `plugin.reload` and `script.run`.
 pub fn register(r: &mut Registry, state: Arc<PluginState>) -> Result<(), String> {
-    let mut list = CommandSpec::new("plugin.list", "List plugins");
+    let mut list = CommandSpec::new("plugin.list", "List Plugins");
     list.description = "List the plugins found on the plugin path with their status and commands.".into();
     list.keywords = vec!["plugin".into(), "list".into(), "extension".into()];
     list.menu = Some("Tools/Plugins/List plugins".into());
@@ -202,7 +258,7 @@ pub fn register(r: &mut Registry, state: Arc<PluginState>) -> Result<(), String>
     let list_state = state.clone();
     r.register(list, Box::new(move |_, _| Reply::text(list_text(&list_state))))?;
 
-    let mut reload = CommandSpec::new("plugin.reload", "Reload plugins");
+    let mut reload = CommandSpec::new("plugin.reload", "Reload Plugins");
     reload.description = "Reload the plugins without restarting: new plugins load, changed ones are read again and removed ones leave.".into();
     reload.keywords = vec!["plugin".into(), "reload".into(), "refresh".into()];
     reload.menu = Some("Tools/Plugins/Reload plugins".into());
@@ -225,7 +281,7 @@ pub fn register(r: &mut Registry, state: Arc<PluginState>) -> Result<(), String>
         }),
     )?;
 
-    let mut run = CommandSpec::new("script.run", "Run script file");
+    let mut run = CommandSpec::new("script.run", "Run Script File");
     run.description = "Run a Python script file against the open board; its printed output is the reply.".into();
     run.keywords = vec!["script".into(), "python".into(), "run".into()];
     run.menu = Some("Tools/Run script".into());
