@@ -356,7 +356,7 @@ pub(crate) fn render_excellon_tools(
 
     let f = |n: Nm| fmt_coord(n, settings.units, settings.zero_suppression, fmt, use_default_mm);
     let mut in_route_mode = false;
-    for tool in &tools {
+    for tool in tools {
         let mut hits: Vec<&DrillHit> = tool.hits.iter().collect();
         hits.sort_by_key(|h| h.order);
         let _ = writeln!(s, "T{}", tool.number);
