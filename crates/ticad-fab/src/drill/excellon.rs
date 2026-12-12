@@ -196,7 +196,7 @@ impl ExcellonSettings {
 pub struct ExcellonGenerator;
 
 impl Generator for ExcellonGenerator {
-    fn id(&self) -> &'static str {
+    fn id(&self) -> &str {
         "excellon"
     }
 

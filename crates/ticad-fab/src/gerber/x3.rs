@@ -25,7 +25,7 @@ const DEFAULT_MPN_FIELDS: &[&str] = &["MPN", "PartNumber"];
 pub struct GerberX3Generator;
 
 impl Generator for GerberX3Generator {
-    fn id(&self) -> &'static str {
+    fn id(&self) -> &str {
         "gerber_x3"
     }
 

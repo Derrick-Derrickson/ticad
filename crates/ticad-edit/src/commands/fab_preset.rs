@@ -29,6 +29,14 @@ fn spec(
 }
 
 pub fn register(reg: &mut Registry) -> Result<(), String> {
+    register_with_plugins(reg, crate::commands::script::PluginState::new(Vec::new()))
+}
+
+pub fn register_with_plugins(
+    reg: &mut Registry,
+    plugins: std::sync::Arc<crate::commands::script::PluginState>,
+) -> Result<(), String> {
+    let save_plugins = std::sync::Arc::clone(&plugins);
     reg.register(
         spec(
             "fab.preset_save",
@@ -42,11 +50,16 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
             ],
             "fab.preset_save my_preset",
         ),
-        Box::new(|e: &mut Engine, p: &Params| {
-            reply(e.fab_preset_save(p.str("name").unwrap_or_default(), p.str("scope")))
+        Box::new(move |e: &mut Engine, p: &Params| {
+            reply(e.fab_preset_save_with(
+                p.str("name").unwrap_or_default(),
+                p.str("scope"),
+                &save_plugins.exporter_generators(),
+            ))
         }),
     )?;
 
+    let load_plugins = std::sync::Arc::clone(&plugins);
     reg.register(
         spec(
             "fab.preset_load",
@@ -60,8 +73,12 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
             ],
             "fab.preset_load my_preset",
         ),
-        Box::new(|e: &mut Engine, p: &Params| {
-            reply(e.fab_preset_load(p.str("name").unwrap_or_default(), p.str("scope")))
+        Box::new(move |e: &mut Engine, p: &Params| {
+            reply(e.fab_preset_load_with(
+                p.str("name").unwrap_or_default(),
+                p.str("scope"),
+                &load_plugins.exporter_generators(),
+            ))
         }),
     )?;
 

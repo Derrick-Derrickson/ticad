@@ -26,7 +26,9 @@ pub(crate) const PY_SOURCE: &str = r#"
 import json
 
 _plugin_funcs = {}
+_exporter_funcs = {}
 _pending = []
+_pending_exporters = []
 _scan = 0
 _plugin = ""
 _PARAM_TYPES = ("text", "int", "num", "bool", "length", "angle")
@@ -46,19 +48,46 @@ def command(id, title, description="", icon=None, shortcut=None, toolbar=None, m
         return fn
     return deco
 
+def exporter(id, title="", description="", extension="txt"):
+    def deco(fn):
+        _pending_exporters.append({"id": id, "title": title or id, "description": description, "extension": extension})
+        _exporter_funcs[(_scan, _plugin, id)] = fn
+        return fn
+    return deco
+
 def _load_plugin(path, name, scan):
-    global _pending, _scan, _plugin
+    global _pending, _pending_exporters, _scan, _plugin
     _pending = []
+    _pending_exporters = []
     _scan = scan
     _plugin = name
     with open(path, encoding="utf-8") as f:
         source = f.read()
     exec(compile(source, path, "exec"), {"__name__": name, "__file__": path})
-    return json.dumps(_pending)
+    return json.dumps({"commands": _pending, "exporters": _pending_exporters})
 
 def _call_plugin(key, kwargs):
     result = _plugin_funcs[key](**kwargs)
     return "" if result is None else str(result)
+
+def _call_exporter(key, data_json, default_filename):
+    data = json.loads(data_json)
+    res = _exporter_funcs[key](data)
+    if isinstance(res, dict):
+        files = []
+        for name, content in res.items():
+            raw = content.encode("utf-8") if isinstance(content, str) else bytes(content)
+            files.append({"name": str(name), "hex": raw.hex()})
+        return json.dumps(files)
+    if isinstance(res, (bytes, bytearray)):
+        raw = bytes(res)
+    elif isinstance(res, str):
+        raw = res.encode("utf-8")
+    elif res is None:
+        return json.dumps([])
+    else:
+        raise TypeError("exporter must return str, bytes, dict, or None, got %s" % type(res).__name__)
+    return json.dumps([{"name": default_filename, "hex": raw.hex()}])
 "#;
 
 /// A Python string literal.
@@ -108,6 +137,15 @@ pub struct PluginCommand {
     pub params: Vec<PluginParam>,
 }
 
+/// An exporter a plugin registers with `@ticad.exporter(...)`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PluginExporter {
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    pub extension: String,
+}
+
 /// The outcome of loading one plugin directory. `errors` holds the reason it failed, or a
 /// command that was refused by the registry.
 #[derive(Clone, Debug, PartialEq)]
@@ -115,6 +153,7 @@ pub struct PluginInfo {
     pub name: String,
     pub dir: PathBuf,
     pub commands: Vec<PluginCommand>,
+    pub exporters: Vec<PluginExporter>,
     pub errors: Vec<String>,
 }
 
@@ -140,7 +179,7 @@ pub fn scan(dirs: &[PathBuf], generation: u64) -> Vec<PluginInfo> {
             out.push(load(&name, &dir, generation));
         } else {
             let errors = vec![format!("another plugin named '{name}' is earlier on the plugin path")];
-            out.push(PluginInfo { name, dir, commands: vec![], errors });
+            out.push(PluginInfo { name, dir, commands: vec![], exporters: vec![], errors });
         }
     }
     out
@@ -156,7 +195,7 @@ pub fn load(name: &str, dir: &Path, scan: u64) -> PluginInfo {
     let guard = LOADING.lock().unwrap_or_else(|p| p.into_inner());
     let result = Scripts::new(Arc::new(NoHost)).run(&source).wait();
     drop(guard);
-    let fail = |msg: String| PluginInfo { name: name.to_owned(), dir: dir.to_owned(), commands: vec![], errors: vec![msg] };
+    let fail = |msg: String| PluginInfo { name: name.to_owned(), dir: dir.to_owned(), commands: vec![], exporters: vec![], errors: vec![msg] };
     if let Some(err) = result.error {
         return fail(err.trim_end().to_owned());
     }
@@ -165,15 +204,41 @@ pub fn load(name: &str, dir: &Path, scan: u64) -> PluginInfo {
         return fail("the plugin printed no declarations".into());
     };
     match parse_declarations(last) {
-        Ok(commands) => PluginInfo { name: name.to_owned(), dir: dir.to_owned(), commands, errors: vec![] },
+        Ok((commands, exporters)) => PluginInfo { name: name.to_owned(), dir: dir.to_owned(), commands, exporters, errors: vec![] },
         Err(e) => fail(e),
     }
 }
 
-fn parse_declarations(text: &str) -> Result<Vec<PluginCommand>, String> {
+fn parse_declarations(text: &str) -> Result<(Vec<PluginCommand>, Vec<PluginExporter>), String> {
     let v: Json = serde_json::from_str(text).map_err(|e| format!("bad plugin declarations: {e}"))?;
-    let items = v.as_array().ok_or("bad plugin declarations: not a list")?;
-    items.iter().map(parse_command).collect()
+    if let Some(items) = v.as_array() {
+        return Ok((items.iter().map(parse_command).collect::<Result<_, _>>()?, Vec::new()));
+    }
+    let cmds = v
+        .get("commands")
+        .and_then(Json::as_array)
+        .ok_or("bad plugin declarations: missing commands")?
+        .iter()
+        .map(parse_command)
+        .collect::<Result<Vec<_>, String>>()?;
+    let exps = v
+        .get("exporters")
+        .and_then(Json::as_array)
+        .map(|arr| arr.iter().map(parse_exporter).collect::<Result<Vec<_>, String>>())
+        .transpose()?
+        .unwrap_or_default();
+    Ok((cmds, exps))
+}
+
+fn parse_exporter(v: &Json) -> Result<PluginExporter, String> {
+    let id = text_field(v, "id").ok_or("exporter without an ID")?;
+    let title = text_field(v, "title").unwrap_or_else(|| id.clone());
+    let description = text_field(v, "description").unwrap_or_default();
+    let extension = text_field(v, "extension")
+        .map(|s| s.trim().trim_start_matches('.').to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "txt".into());
+    Ok(PluginExporter { id, title, description, extension })
 }
 
 fn text_field(v: &Json, key: &str) -> Option<String> {
@@ -213,6 +278,90 @@ pub fn call_source(scan: u64, plugin: &str, id: &str, kwargs: &[(&str, String)])
     let items: Vec<String> = kwargs.iter().map(|(k, v)| format!("{}: {v}", py_str(k))).collect();
     let key = format!("({scan}, {}, {})", py_str(plugin), py_str(id));
     format!("import ticad\nprint(ticad._call_plugin({key}, {{{}}}))\n", items.join(", "))
+}
+
+/// Runs a plugin exporter on a dedicated script thread with read-only JSON data (`NoHost`).
+///
+/// Returns `(filename, bytes)` pairs emitted by the exporter.
+pub fn run_exporter(
+    scan: u64,
+    plugin: &str,
+    id: &str,
+    data_json: &str,
+    default_filename: &str,
+) -> Result<Vec<(String, Vec<u8>)>, String> {
+    run_exporter_with_cancel(
+        scan,
+        plugin,
+        id,
+        data_json,
+        default_filename,
+        std::time::Duration::from_secs(60),
+        &|| false,
+    )
+}
+
+/// Runs a plugin exporter on a dedicated script thread, bounded by `timeout` and `should_cancel`.
+pub fn run_exporter_with_cancel(
+    scan: u64,
+    plugin: &str,
+    id: &str,
+    data_json: &str,
+    default_filename: &str,
+    timeout: std::time::Duration,
+    should_cancel: &dyn Fn() -> bool,
+) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let key = format!("({scan}, {}, {})", py_str(plugin), py_str(id));
+    let source = format!(
+        "import ticad\nprint(ticad._call_exporter({key}, {}, {}))\n",
+        py_str(data_json),
+        py_str(default_filename)
+    );
+    let result = Scripts::new(Arc::new(NoHost))
+        .run(&source)
+        .wait_with_cancel(timeout, should_cancel);
+    if result.cancelled {
+        return Err(format!("exporter `{id}` was cancelled"));
+    }
+    if let Some(err) = result.error {
+        return Err(err.trim_end().to_owned());
+    }
+    let last = result
+        .output
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .ok_or_else(|| format!("exporter `{id}` produced no output"))?;
+    let items: Vec<Json> = serde_json::from_str(last)
+        .map_err(|e| format!("exporter `{id}` returned invalid file payload: {e}"))?;
+    let mut files = Vec::with_capacity(items.len());
+    for item in items {
+        let name = text_field(&item, "name")
+            .ok_or_else(|| format!("exporter `{id}` file entry missing `name`"))?;
+        let hex = text_field(&item, "hex")
+            .ok_or_else(|| format!("exporter `{id}` file entry missing `hex`"))?;
+        let bytes = decode_hex(&hex)
+            .map_err(|e| format!("exporter `{id}` returned invalid hex data: {e}"))?;
+        files.push((name, bytes));
+    }
+    Ok(files)
+}
+
+fn decode_hex(s: &str) -> Result<Vec<u8>, String> {
+    if !s.len().is_multiple_of(2) {
+        return Err("odd hex length".into());
+    }
+    let mut out = Vec::with_capacity(s.len() / 2);
+    for chunk in s.as_bytes().as_chunks::<2>().0 {
+        let hi = (chunk[0] as char)
+            .to_digit(16)
+            .ok_or_else(|| "invalid hex digit".to_string())?;
+        let lo = (chunk[1] as char)
+            .to_digit(16)
+            .ok_or_else(|| "invalid hex digit".to_string())?;
+        out.push(((hi << 4) | lo) as u8);
+    }
+    Ok(out)
 }
 
 /// A request a script makes of the host, to be answered on the calling thread.
