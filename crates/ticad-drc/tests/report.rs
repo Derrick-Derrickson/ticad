@@ -101,6 +101,7 @@ fn fixture_board_and_results() -> (Board, Vec<ReportViolation>) {
         kicad_pos: None,
         rule: "clearance".to_owned(),
         geometry_hash: 12345,
+        hash_version: ticad_drc::waiver::CURRENT_HASH_VERSION,
         comment: "Old waiver".to_owned(),
         author: "bob".to_owned(),
         timestamp_ms: 1_699_000_000_000,
