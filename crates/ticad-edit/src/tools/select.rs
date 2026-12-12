@@ -285,7 +285,7 @@ impl SelectTool {
         let filter = self.select_filter.get();
         pick(point, self.pick_radius, &filter, &app, snapshot)
             .into_iter()
-            .next()
+            .find(|c| !c.uuid.is_empty())
     }
 
     fn past_drag_threshold(&self, a: Point, b: Point) -> bool {

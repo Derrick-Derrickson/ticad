@@ -918,3 +918,193 @@ fn route_width_mid_route_resyncs_tool_route_width() {
         "tool route().width must resync to engine route width"
     );
 }
+
+#[test]
+fn route_tool_snaps_to_active_grid_and_origin_and_respects_suspend_modifier() {
+    let mut engine = BoardBuilder::new()
+        .layers(2)
+        .outline(0.0, 0.0, 50.0, 40.0)
+        .smd2("U1", 10.0, 20.0)
+        .smd2("U2", 35.0, 20.0)
+        .net("SIG", &[("U1", "1"), ("U2", "1")])
+        .build();
+    let reg = registry();
+    let add_grid = reg.invoke(
+        &mut engine,
+        "grid.add",
+        ticad_engine::command::Params::new()
+            .text("name", "fine_offset")
+            .with("x", ticad_engine::command::Value::Length(50_000))
+            .with("origin_x", ticad_engine::command::Value::Length(10_000))
+            .with("origin_y", ticad_engine::command::Value::Length(20_000)),
+    );
+    assert!(!add_grid.is_error, "grid.add failed: {}", add_grid.text);
+    let set_grid = reg.invoke(
+        &mut engine,
+        "grid.set",
+        ticad_engine::command::Params::new().text("name", "fine_offset"),
+    );
+    assert!(!set_grid.is_error, "grid.set failed: {}", set_grid.text);
+
+    let snap: Arc<Snapshot> = engine.snapshot().unwrap();
+    let mut state = EditorState::with_default_tool(Box::new(SelectTool::default()));
+    state.attach_jobs(Arc::new(Jobs::new(2)));
+    state.set_route_settings(engine.route_settings.clone());
+    let snapper = Arc::new(ticad_edit::snap::Snapper::new());
+    let route_tool = RouteTool::new(AppearanceHandle::default()).with_snapper(snapper);
+    state.activate_tool(Box::new(route_tool), &snap);
+
+    let start_pt = pad_pos(&snap, "U1.1");
+    let begin_step = click(&mut state, start_pt, &snap);
+    run_commands(&reg, &mut engine, &mut state, &begin_step.commands);
+
+    // Click near (9.07 mm, 15.03 mm): on a 0.05 mm grid with origin (0.01, 0.02) mm,
+    // nearest grid point is (9.06 mm, 15.02 mm), NOT hardcoded 0.1 mm (9.10, 15.00).
+    let raw_pt = Point::new(9_070_000, 15_030_000);
+    let step = click(&mut state, raw_pt, &snap);
+    assert_eq!(step.commands.len(), 1);
+    assert_eq!(step.commands[0].id, "route.to");
+    assert_eq!(step.commands[0].params.length("x"), Some(9_060_000));
+    assert_eq!(step.commands[0].params.length("y"), Some(15_020_000));
+    run_commands(&reg, &mut engine, &mut state, &step.commands);
+
+    // Holding Alt suspends grid snapping, keeping the raw point.
+    let unsnapped_pt = Point::new(15_037_000, 15_041_000);
+    let alt_step = state.on_input(
+        &Input::PointerDown {
+            point: unsnapped_pt,
+            button: MouseButton::Left,
+            modifiers: Modifiers {
+                alt: true,
+                ..Modifiers::NONE
+            },
+        },
+        &snap,
+    );
+    assert_eq!(alt_step.commands.len(), 1);
+    assert_eq!(alt_step.commands[0].id, "route.to");
+    assert_eq!(alt_step.commands[0].params.length("x"), Some(15_037_000));
+    assert_eq!(alt_step.commands[0].params.length("y"), Some(15_041_000));
+}
+
+#[test]
+fn route_tool_snaps_to_pad_hotspot_via_snapper() {
+    let mut engine = BoardBuilder::new()
+        .layers(2)
+        .outline(0.0, 0.0, 50.0, 40.0)
+        .smd2("U1", 10.0, 20.0)
+        .smd2("U2", 35.0, 20.0)
+        .net("SIG", &[("U1", "1"), ("U2", "1")])
+        .build();
+    let reg = registry();
+    let snap: Arc<Snapshot> = engine.snapshot().unwrap();
+    let mut state = EditorState::with_default_tool(Box::new(SelectTool::default()));
+    state.attach_jobs(Arc::new(Jobs::new(2)));
+    state.set_route_settings(engine.route_settings.clone());
+
+    let appearance = AppearanceHandle::default();
+    let mut snapper = ticad_edit::snap::Snapper::new();
+    snapper.add_source(Box::new(
+        ticad_edit::snap_objects::ObjectHotspotSource::new().with_appearance(appearance.clone()),
+    ));
+    let route_tool = RouteTool::new(appearance).with_snapper(Arc::new(snapper));
+    state.activate_tool(Box::new(route_tool), &snap);
+
+    let start_pt = pad_pos(&snap, "U1.1");
+    let begin_step = click(&mut state, start_pt, &snap);
+    run_commands(&reg, &mut engine, &mut state, &begin_step.commands);
+
+    // Target pad U2.1 is off the 1 mm grid; clicking within 0.2 mm snaps to exact pad center.
+    let target_pad = pad_pos(&snap, "U2.1");
+    let near_pad = Point::new(target_pad.x + 120_000, target_pad.y - 80_000);
+    let step = click(&mut state, near_pad, &snap);
+    assert_eq!(step.commands.len(), 1);
+    assert_eq!(step.commands[0].id, "route.to");
+    assert_eq!(step.commands[0].params.length("x"), Some(target_pad.x));
+    assert_eq!(step.commands[0].params.length("y"), Some(target_pad.y));
+}
+
+#[test]
+fn route_tool_via_toggles_active_layer_pair_without_transient_mismatch() {
+    let mut engine = BoardBuilder::new()
+        .layers(4)
+        .outline(0.0, 0.0, 50.0, 40.0)
+        .smd2("U1", 10.0, 20.0)
+        .smd2("U2", 35.0, 20.0)
+        .net("SIG", &[("U1", "1"), ("U2", "1")])
+        .build();
+    let reg = registry();
+    let r_pair = reg.invoke(
+        &mut engine,
+        "route.layer_pair",
+        ticad_engine::command::Params::new()
+            .text("name", "sig")
+            .text("a", "F.Cu")
+            .text("b", "B.Cu"),
+    );
+    assert!(!r_pair.is_error, "route.layer_pair failed: {}", r_pair.text);
+    let r_use = reg.invoke(
+        &mut engine,
+        "route.use_pair",
+        ticad_engine::command::Params::new().text("name", "sig"),
+    );
+    assert!(!r_use.is_error, "route.use_pair failed: {}", r_use.text);
+
+    let (mut state, snap) = setup_editor(&engine);
+    let start_pt = pad_pos(&snap, "U1.1");
+    let begin_step = click(&mut state, start_pt, &snap);
+    run_commands(&reg, &mut engine, &mut state, &begin_step.commands);
+
+    let seg_step = click(&mut state, Point::mm(to_mm(start_pt.x), 15.0), &snap);
+    run_commands(&reg, &mut engine, &mut state, &seg_step.commands);
+
+    let via_step = press_key(&mut state, Key::Char('v'), &snap);
+    assert_eq!(via_step.commands.len(), 1);
+    assert_eq!(via_step.commands[0].id, "route.via");
+    assert!(
+        via_step.commands[0].params.str("layer").is_none(),
+        "active layer pair must omit explicit layer param"
+    );
+
+    // Run commands WITHOUT calling sync_route so we verify the tool's own local session
+    // switches directly to B.Cu (not In1.Cu) from the active pair.
+    run_commands(&reg, &mut engine, &mut state, &via_step.commands);
+    assert_eq!(
+        active_route_tool(&state).route().unwrap().layer,
+        ticad_model::LayerId::B_CU
+    );
+}
+
+#[test]
+fn route_tool_begin_from_tht_pad_matches_engine_shared_layer() {
+    let mut engine = BoardBuilder::new()
+        .layers(2)
+        .outline(0.0, 0.0, 50.0, 40.0)
+        .header("J1", 2, 10.0, 20.0)
+        .smd2("U2", 30.0, 20.0)
+        .net("SIG", &[("J1", "1"), ("U2", "1")])
+        .build();
+    let reg = registry();
+    let u2_uuid = engine.board().unwrap().footprints[1].uuid.clone();
+    let flip = reg.invoke(
+        &mut engine,
+        "edit.flip",
+        ticad_engine::command::Params::new().text("items", &u2_uuid),
+    );
+    assert!(!flip.is_error, "edit.flip failed: {}", flip.text);
+    let _ = engine.connectivity();
+
+    let (mut state, snap) = setup_editor(&engine);
+    let start_pt = pad_pos(&snap, "J1.1");
+    let begin_step = click(&mut state, start_pt, &snap);
+    assert_eq!(begin_step.commands.len(), 1);
+    assert_eq!(begin_step.commands[0].id, "route.begin");
+
+    // Run route.begin WITHOUT sync_route so we verify the tool's local session picks B.Cu
+    // (shared with the nearest target pad U2.1 on B.Cu) just like the engine.
+    run_commands(&reg, &mut engine, &mut state, &begin_step.commands);
+    assert_eq!(
+        active_route_tool(&state).route().unwrap().layer,
+        ticad_model::LayerId::B_CU
+    );
+}

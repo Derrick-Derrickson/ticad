@@ -1357,6 +1357,110 @@ impl ShellState {
         self.pick_menu.close();
     }
 
+    /// Activate an interactive canvas tool (`select`, `move`, `route`, or `draw`) via `EditorState::activate_tool`.
+    pub fn activate_interactive_tool(&mut self, tool_id: &str) -> bool {
+        let Some(snap) = self.snapshot.clone() else {
+            return false;
+        };
+        let (selection, appearance, units) = if let Some(d) = self.handle.dispatcher()
+            && let Some(reg) = d.as_any().downcast_ref::<Registry>()
+        {
+            (
+                reg.selection().inner().clone(),
+                reg.appearance(),
+                reg.units(),
+            )
+        } else {
+            (
+                self.editor
+                    .shared_selection()
+                    .map(|s| s.inner().clone())
+                    .unwrap_or_else(|| {
+                        Arc::new(std::sync::Mutex::new(self.editor.selection.clone()))
+                    }),
+                ticad_edit::appearance::AppearanceHandle::default(),
+                ticad_edit::units::UnitsHandle::default(),
+            )
+        };
+        match tool_id {
+            "select" => {
+                while self
+                    .editor
+                    .active_tool_id()
+                    .is_some_and(|id| id != "select")
+                {
+                    if self.editor.pop_tool(&snap).is_none() {
+                        break;
+                    }
+                }
+                self.active_tool = crate::tr!("tool-select", context: "Default active tool name");
+                true
+            }
+            "move" => {
+                let snapper = self.tool_snapper(&appearance, false);
+                let tool = ticad_edit::tools::MoveTool::new(selection, appearance, units)
+                    .with_snapper(snapper);
+                let step = self.editor.activate_tool(Box::new(tool), &snap);
+                self.sync_tool_back_handler();
+                self.active_tool = crate::tr!("tool-move", context: "Toolbox move tool name");
+                for cmd in step.commands {
+                    self.send_command(&cmd.id, cmd.params);
+                }
+                true
+            }
+            "route" => {
+                let snapper = self.tool_snapper(&appearance, true);
+                let tool = ticad_edit::tools::RouteTool::new(appearance).with_snapper(snapper);
+                let step = self.editor.activate_tool(Box::new(tool), &snap);
+                if let Some(active_route) = self.handle.active_route() {
+                    self.editor.sync_route(Some(&active_route), Some(&snap));
+                }
+                self.sync_tool_back_handler();
+                self.active_tool = crate::tr!("tool-route", context: "Toolbox route tool name");
+                for cmd in step.commands {
+                    self.send_command(&cmd.id, cmd.params);
+                }
+                true
+            }
+            "draw" => {
+                let snapper = self.tool_snapper(&appearance, false);
+                let tool = ticad_edit::tools::DrawTool::new(appearance)
+                    .with_units(units)
+                    .with_snapper(snapper);
+                let step = self.editor.activate_tool(Box::new(tool), &snap);
+                self.sync_tool_back_handler();
+                self.active_tool = crate::tr!("tool-draw", context: "Toolbox draw tool name");
+                for cmd in step.commands {
+                    self.send_command(&cmd.id, cmd.params);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn tool_snapper(
+        &self,
+        appearance: &ticad_edit::appearance::AppearanceHandle,
+        include_hotspots: bool,
+    ) -> Arc<ticad_edit::snap::Snapper> {
+        let mut snapper = match &self.prefs_handle {
+            Some(prefs) => ticad_edit::snap::Snapper::with_prefs(prefs.clone()),
+            None => ticad_edit::snap::Snapper::new(),
+        };
+        if include_hotspots {
+            let source = match &self.prefs_handle {
+                Some(prefs) => ticad_edit::snap_objects::ObjectHotspotSource::with_prefs(
+                    prefs.clone(),
+                ),
+                None => ticad_edit::snap_objects::ObjectHotspotSource::new(),
+            }
+            .with_appearance(appearance.clone());
+            snapper.add_source(Box::new(source));
+        }
+        Arc::new(snapper)
+    }
+
     /// Send a registry command to the commit thread without blocking the UI thread.
     /// Read-only view commands are answered synchronously on the UI thread so they never
     /// enter the commit queue and take effect in the same frame (ARCH_UI_005).
@@ -1383,6 +1487,14 @@ impl ShellState {
         from_hotkey: bool,
         from_cmdline: bool,
     ) {
+        if id == "route.begin" && params.0.is_empty() && !from_cmdline {
+            let _ = self.activate_interactive_tool("route");
+            return;
+        }
+        if id == "edit.move" && params.0.is_empty() && from_hotkey {
+            let _ = self.activate_interactive_tool("move");
+            return;
+        }
         if id == "check.drc" && params.bool("refill").is_none() {
             let stale_count = self
                 .snapshot

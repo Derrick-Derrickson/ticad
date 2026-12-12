@@ -31,11 +31,13 @@ edit.move -121.000000mm,10.000000mm true free leave 74696361-6473-3239-0000-0000
 edit.rotate cw origin 74696361-6473-3239-0000-00000000000a
 edit.move -105.000000mm,44.000000mm true free leave 74696361-6473-3239-0000-00000000000b
 zone.add GND B.Cu "" rect=1,1,79,59
+grid.add route 0.1 origin_x=0 origin_y=0 kind=cartesian
+grid.set route
 route.layer_pair sig F.Cu B.Cu
 route.use_pair sig
 route.mode walkaround
 route.begin P3.1
-route.to 18 14
+route.to 17.925 13.975
 route.to 30.275 14.225
 route.commit
 route.begin C1.1

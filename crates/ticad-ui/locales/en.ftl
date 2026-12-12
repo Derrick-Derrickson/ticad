@@ -159,6 +159,9 @@ region-command-line = Command line
 region-status-bar = Status bar
 canvas-name = Board canvas
 tool-select = Select
+tool-move = Move
+tool-route = Route
+tool-draw = Draw
 canvas-state = { $count ->
     [one] Tool: { $tool }, 1 item selected
    *[other] Tool: { $tool }, { $count } items selected

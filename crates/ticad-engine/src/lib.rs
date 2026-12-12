@@ -4389,31 +4389,10 @@ impl Engine {
         let mut r = Route::begin_on(snap.clone(), start, layer, width.map(mm_f64), self.route_settings.clone()).map_err(|e| EngineError(e.0))?;
         // With no explicit layer, prefer one shared with the nearest unrouted target pad
         // (e.g. a THT start pad going to an SMD pad on the bottom).
-        if layer.is_none()
-            && let Some(spec) = r.start_pad.clone() {
-                let (fi, pi) = b.find_pad(&spec).unwrap();
-                let start_layers = b.footprints[fi].pads[pi].layers.copper();
-                let mut best: Option<(f64, LayerId)> = None;
-                for e in self.connectivity()?.ratsnest.iter().filter(|e| e.net == r.net) {
-                    for (pt, it) in [(e.a, e.a_item), (e.b, e.b_item)] {
-                        if pt == r.start {
-                            continue;
-                        }
-                        if let ItemRef::Pad { fp, pad } = it {
-                            let tl = b.footprints[fp as usize].pads[pad as usize].layers.copper().intersect(start_layers);
-                            if let Some(l) = tl.iter().next() {
-                                let d = pt.dist(r.start);
-                                if best.is_none_or(|b| d < b.0) {
-                                    best = Some((d, if tl.contains(r.layer) { r.layer } else { l }));
-                                }
-                            }
-                        }
-                    }
-                }
-                if let Some((_, l)) = best {
-                    r.layer = l;
-                }
-            }
+        if layer.is_none() && r.start_pad.is_some() {
+            let conn = self.connectivity()?;
+            r.prefer_shared_start_layer(&conn);
+        }
         let msg = format!(
             "route started at {} on {} net [{}] width {} via {}/{}{}",
             r.head,

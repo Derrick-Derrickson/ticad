@@ -338,7 +338,19 @@ impl MoveTool {
     fn resolve_target_uuids(&self, point: Point, snapshot: &Snapshot) -> Vec<String> {
         let sel = self.selection.lock().unwrap();
         if !sel.is_empty() {
-            return sel.items().to_vec();
+            let mut seen = std::collections::HashSet::new();
+            let resolved: Vec<String> = sel
+                .items()
+                .iter()
+                .filter(|u| !u.is_empty())
+                .map(|u| {
+                    resolve_footprint_uuid(u, &snapshot.board).unwrap_or_else(|| u.clone())
+                })
+                .filter(|u| seen.insert(u.clone()))
+                .collect();
+            if !resolved.is_empty() {
+                return resolved;
+            }
         }
         drop(sel);
 
@@ -1442,5 +1454,40 @@ fn snap_moved_with(
             .point
         }
         None => anchor + raw_delta,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ticad_testkit::boards::BoardBuilder;
+
+    #[test]
+    fn resolve_target_uuids_deduplicates_pads_of_same_footprint_preserving_order() {
+        let engine = BoardBuilder::new()
+            .layers(2)
+            .outline(0.0, 0.0, 50.0, 40.0)
+            .smd2("R1", 10.0, 10.0)
+            .smd2("R2", 20.0, 10.0)
+            .build();
+        let snap = engine.snapshot().unwrap();
+        let r1_uuid = snap.board.footprints[0].uuid.clone();
+        let r1_pad1 = snap.board.footprints[0].pads[0].uuid.clone();
+        let r1_pad2 = snap.board.footprints[0].pads[1].uuid.clone();
+        let r2_uuid = snap.board.footprints[1].uuid.clone();
+        let r2_pad1 = snap.board.footprints[1].pads[0].uuid.clone();
+
+        let selection = Arc::new(Mutex::new(Selection::default()));
+        selection
+            .lock()
+            .unwrap()
+            .replace([r1_pad1, r2_pad1, r1_pad2]);
+        let tool = MoveTool::new(
+            selection,
+            AppearanceHandle::default(),
+            UnitsHandle::default(),
+        );
+        let uuids = tool.resolve_target_uuids(Point::ZERO, &snap);
+        assert_eq!(uuids, vec![r1_uuid, r2_uuid]);
     }
 }
