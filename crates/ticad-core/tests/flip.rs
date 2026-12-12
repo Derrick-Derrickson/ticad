@@ -53,7 +53,7 @@ fn board_text(footprint_extra: &str) -> String {
   (footprint "Lib:Test" (layer "F.Cu") (uuid "fp-1") (at 10 10 30)
     (property "Reference" "U1" (at 1 -2 0) (layer "F.SilkS") (uuid "fp-1-ref"))
     (property "Value" "X" (at 0 3 15) (layer "F.Fab") (uuid "fp-1-val"))
-    (property "Note" "N" (at 0 4 0) (layer "Dwgs.User") (uuid "fp-1-note"))
+    (property "Note" "N" (at 0 4 0) (layer "Dwgs.User") (uuid "fp-1-note") (effects (font (size 1 1) (thickness 0.15))))
     (fp_text user "TXT" (at 2 3 20) (layer "F.SilkS") (uuid "fp-1-txt") (effects (font (size 1 1) (thickness 0.15))))
     (fp_text user "DWG" (at 0 6 0) (layer "Dwgs.User") (uuid "fp-1-dwg") (effects (font (size 1 1) (thickness 0.15))) (unlocked yes))
     (fp_line (start -1 -1) (end 1 -1) (layer "F.SilkS") (stroke (width 0.12) (type solid)) (uuid "fpg-1"))
