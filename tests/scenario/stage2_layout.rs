@@ -498,6 +498,12 @@ fn run_gui_leg(dir: &Path) {
     wait_for_echo_count(&mut kit, expected_echo);
 
     // 7. Route every signal connection using interactive RouteTool activated from toolbox
+    run_cmdline(&mut kit, "grid.add route 0.1");
+    expected_echo += 1;
+    wait_for_echo_count(&mut kit, expected_echo);
+    run_cmdline(&mut kit, "grid.set route");
+    expected_echo += 1;
+    wait_for_echo_count(&mut kit, expected_echo);
     run_cmdline(&mut kit, "route.layer_pair sig F.Cu B.Cu");
     expected_echo += 1;
     wait_for_echo_count(&mut kit, expected_echo);

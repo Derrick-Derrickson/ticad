@@ -9,6 +9,7 @@
 use crate::appearance::AppearanceHandle;
 use crate::overlays::route::{build_route_tool_overlay, RouteOverlayState};
 use crate::pick::{pick, Filter};
+use crate::snap::{SnapContext, Snapper};
 use crate::tool::{
     Input, Key, Modifiers, MouseButton, Overlay, Tool, ToolCommand, ToolStep,
 };
@@ -17,6 +18,8 @@ use std::sync::{mpsc, Arc, Mutex};
 use ticad_core::jobs::{JobClass, JobHandle, Jobs};
 use ticad_core::Snapshot;
 use ticad_engine::command::{Params, Value};
+use ticad_geom::ItemRef;
+use ticad_model::grid::GridObjectType;
 use ticad_model::item::ItemKind;
 use ticad_model::{to_mm, Board, LayerId, Nm, Point, Track, TrackGeom};
 use ticad_route::endpoints::HeadRatsnest;
@@ -80,6 +83,7 @@ struct RouteSession {
 /// Interactive canvas routing tool (`"route"`).
 pub struct RouteTool {
     appearance: AppearanceHandle,
+    snapper: Option<Arc<Snapper>>,
     settings: RouteSettings,
     preferred_layer: Option<LayerId>,
     pick_radius: Nm,
@@ -119,6 +123,7 @@ impl RouteTool {
         let (tx, rx) = mpsc::channel();
         Self {
             appearance,
+            snapper: None,
             settings,
             preferred_layer: None,
             pick_radius: DEFAULT_PICK_RADIUS_NM,
@@ -140,6 +145,12 @@ impl RouteTool {
             wake: None,
             synced_route_rev: None,
         }
+    }
+
+    /// Attach a [`Snapper`] for grid and object-hotspot snapping during routing.
+    pub fn with_snapper(mut self, snapper: Arc<Snapper>) -> Self {
+        self.snapper = Some(snapper);
+        self
     }
 
     /// Attach a shared [`Jobs`] scheduler for interactive preview and step jobs.
@@ -532,10 +543,41 @@ impl RouteTool {
         layer: Option<LayerId>,
         pad_spec: Option<String>,
     ) -> ToolStep {
-        let Ok(route) = Route::begin_on(snap_arc.clone(), start, layer, None, self.settings.clone())
+        let Ok(mut route) = Route::begin_on(snap_arc.clone(), start, layer, None, self.settings.clone())
         else {
             return ToolStep::cont();
         };
+        if layer.is_none()
+            && let Some(spec) = route.start_pad.clone()
+            && let Some((fi, pi)) = snap_arc.board.find_pad(&spec)
+            && let Some(conn) = snap_arc.resolved_connectivity()
+        {
+            let b = &snap_arc.board;
+            let start_layers = b.footprints[fi].pads[pi].layers.copper();
+            let mut best: Option<(f64, LayerId)> = None;
+            for e in conn.ratsnest.iter().filter(|e| e.net == route.net) {
+                for (pt, it) in [(e.a, e.a_item), (e.b, e.b_item)] {
+                    if pt == route.start {
+                        continue;
+                    }
+                    if let ItemRef::Pad { fp, pad } = it {
+                        let tl = b.footprints[fp as usize].pads[pad as usize]
+                            .layers
+                            .copper()
+                            .intersect(start_layers);
+                        if let Some(l) = tl.iter().next() {
+                            let d = pt.dist(route.start);
+                            if best.is_none_or(|b| d < b.0) {
+                                best = Some((d, if tl.contains(route.layer) { route.layer } else { l }));
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some((_, l)) = best {
+                route.layer = l;
+            }
+        }
 
         let mut params = Params::new();
         if let Some(spec) = pad_spec.or_else(|| route.start_pad.clone()) {
@@ -569,34 +611,31 @@ impl RouteTool {
         step
     }
 
-    fn snap_route_point(&self, pt: Point, snapshot: &Snapshot) -> Point {
-        let max_r = (self.pick_radius as i128).max(600_000);
-        let max_r2 = max_r * max_r;
-        let mut best: Option<(i128, Point)> = None;
-        for fp in &snapshot.board.footprints {
-            for pad in &fp.pads {
-                let dx = (pad.pos.x - pt.x) as i128;
-                let dy = (pad.pos.y - pt.y) as i128;
-                let d2 = dx * dx + dy * dy;
-                if d2 <= max_r2 && best.is_none_or(|(b, _)| d2 < b) {
-                    best = Some((d2, pad.pos));
-                }
-            }
+    fn snap_route_point(&self, pt: Point, modifiers: Modifiers, snapshot: &Snapshot) -> Point {
+        let Some(snapper) = &self.snapper else {
+            return pt;
+        };
+        let mut ctx = SnapContext::cursor(modifiers).with_object_type(GridObjectType::Routing);
+        if let Some(session) = &self.session {
+            ctx = ctx
+                .with_active_layer(session.route.layer)
+                .with_reference_point(session.route.head);
+        } else if let Some(layer) = self.preferred_layer {
+            ctx = ctx.with_active_layer(layer);
         }
-        if let Some((_, p)) = best {
-            return p;
-        }
-        const ROUTE_GRID_NM: f64 = 100_000.0;
-        let gx = (pt.x as f64 / ROUTE_GRID_NM).round() as i64 * 100_000;
-        let gy = (pt.y as f64 / ROUTE_GRID_NM).round() as i64 * 100_000;
-        Point::new(gx, gy)
+        snapper.snap(pt, &ctx, snapshot).point
     }
 
-    fn click_segment(&mut self, raw_point: Point, snapshot: &Snapshot) -> ToolStep {
+    fn click_segment(
+        &mut self,
+        raw_point: Point,
+        modifiers: Modifiers,
+        snapshot: &Snapshot,
+    ) -> ToolStep {
         if self.session.is_none() {
             return ToolStep::cont();
         }
-        let point = self.snap_route_point(raw_point, snapshot);
+        let point = self.snap_route_point(raw_point, modifiers, snapshot);
         self.pending_ops.push_back(PendingOp::Step(point));
         let mut step = ToolStep::emit(ToolCommand::new(
             "route.to",
@@ -631,14 +670,19 @@ impl RouteTool {
                 step
             }
             Key::Char('v') | Key::Char('V') if self.session.is_some() => {
-                let (target_layer, has_active_pair) = {
+                let (target_layer, explicit_layer) = {
                     let session = self.session.as_ref().unwrap();
-                    (
-                        next_via_layer(&snapshot.board, session.route.layer),
-                        snapshot.board.route_layer_pairs.active.is_some(),
-                    )
+                    if let Some(pair_target) = snapshot
+                        .board
+                        .route_layer_pairs
+                        .toggle_target(session.route.layer)
+                    {
+                        (pair_target, false)
+                    } else {
+                        (next_via_layer(&snapshot.board, session.route.layer), true)
+                    }
                 };
-                self.insert_via(target_layer, !has_active_pair)
+                self.insert_via(target_layer, explicit_layer)
             }
             // Note: in the app UI, Backspace (`tool.back`) undoes a segment because 'u' is bound
             // to `select.connected` and '.' is bound to `edit.repeat` in `DEFAULT_BINDINGS`.
@@ -700,9 +744,9 @@ impl Tool for RouteTool {
 
     fn on_input(&mut self, input: &Input, snapshot: &Snapshot) -> ToolStep {
         match input {
-            Input::PointerMove { point, .. } => {
+            Input::PointerMove { point, modifiers } => {
                 if self.session.is_some() {
-                    let snapped = self.snap_route_point(*point, snapshot);
+                    let snapped = self.snap_route_point(*point, *modifiers, snapshot);
                     self.dispatch_preview(snapped);
                 }
                 ToolStep::cont()
@@ -710,19 +754,19 @@ impl Tool for RouteTool {
             Input::PointerDown {
                 point,
                 button: MouseButton::Left,
-                ..
+                modifiers,
             } => {
                 if self.session.is_none() {
                     self.begin_at(*point, snapshot)
                 } else {
-                    self.click_segment(*point, snapshot)
+                    self.click_segment(*point, *modifiers, snapshot)
                 }
             }
             Input::Point(point) => {
                 if self.session.is_none() {
                     self.begin_at(*point, snapshot)
                 } else {
-                    self.click_segment(*point, snapshot)
+                    self.click_segment(*point, Modifiers::NONE, snapshot)
                 }
             }
             Input::Key { key, modifiers } => self.handle_key(*key, *modifiers, snapshot),
