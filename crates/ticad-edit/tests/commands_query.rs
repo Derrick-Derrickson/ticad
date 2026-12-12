@@ -430,6 +430,8 @@ fn commands_query_make_no_commit() {
     assert!(!grp_reply.is_error, "group.create: {}", grp_reply.text);
     let findings_path = std::env::temp_dir().join(format!("ticad_cq_findings_{}.json", std::process::id()));
     let findings_str = findings_path.to_string_lossy().into_owned();
+    let report_path = std::env::temp_dir().join(format!("ticad_cq_drc_report_{}.json", std::process::id()));
+    let report_str = report_path.to_string_lossy().into_owned();
     let altium_out_path = std::env::temp_dir().join(format!("ticad_cq_altium_{}.PcbDoc", std::process::id()));
     let altium_out_str = altium_out_path.to_string_lossy().into_owned();
     let net_report_path = std::env::temp_dir().join(format!("ticad_cq_net_report_{}.csv", std::process::id()));
@@ -720,6 +722,10 @@ fn commands_query_make_no_commit() {
             "check.import_findings",
             Params::new().text("file", &findings_str),
         ),
+        (
+            "check.report",
+            Params::new().text("file", &report_str).text("format", "json"),
+        ),
         ("fab.exporters", Params::new()),
         ("fab.preset_list", Params::new()),
         ("guide.list", Params::new()),
@@ -788,6 +794,7 @@ fn commands_query_make_no_commit() {
         std::env::temp_dir().join(format!("ticad_cq_macro_{}.tl", std::process::id())),
     );
     let _ = std::fs::remove_file(&findings_path);
+    let _ = std::fs::remove_file(&report_path);
     let _ = std::fs::remove_file(&altium_out_path);
     let _ = std::fs::remove_file(&net_report_path);
 }

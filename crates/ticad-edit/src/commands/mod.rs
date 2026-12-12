@@ -16,6 +16,7 @@ pub mod board;
 mod bulk_edit;
 pub mod check;
 pub mod check_config;
+pub mod check_report;
 pub mod clipboard;
 pub mod component;
 pub mod component_text;
@@ -180,6 +181,7 @@ pub(crate) fn build_registry_with_macro(
     fab_preset::register_with_plugins(&mut reg, Arc::clone(plugins))
         .expect("fab preset command family");
     check_config::register(&mut reg).expect("check config command family");
+    check_report::register(&mut reg).expect("check report command family");
     waiver::register(&mut reg).expect("waiver command family");
     markers::register(&mut reg).expect("markers command family");
     findings::register(&mut reg).expect("findings command family");
