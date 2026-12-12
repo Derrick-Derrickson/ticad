@@ -32,7 +32,7 @@ pub struct BomRowsWithRefs {
 pub struct BomGenerator;
 
 impl Generator for BomGenerator {
-    fn id(&self) -> &'static str {
+    fn id(&self) -> &str {
         "bom"
     }
 

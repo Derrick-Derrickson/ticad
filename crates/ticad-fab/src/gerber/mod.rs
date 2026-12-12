@@ -35,7 +35,7 @@ const DOC_LAYERS: [(LayerId, &str); 5] = [
 pub struct GerberGenerator;
 
 impl Generator for GerberGenerator {
-    fn id(&self) -> &'static str {
+    fn id(&self) -> &str {
         "gerber"
     }
 

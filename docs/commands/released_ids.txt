@@ -36,6 +36,7 @@ edit.rip_net
 edit.undo
 export.altium
 fab.export
+fab.exporters
 fab.preset_list
 fab.preset_load
 fab.preset_save
