@@ -1,0 +1,232 @@
+{
+    "$schema": "https://schemas.kicad.org/drc.v1.json",
+    "coordinate_units": "mm",
+    "date": "2026-12-11T03:29:48",
+    "ignored_checks": [
+        {
+            "description": "Footprint has no courtyard defined",
+            "key": "missing_courtyard"
+        },
+        {
+            "description": "Tuning profile track geometries",
+            "key": "tuning_profile_track_geometries"
+        },
+        {
+            "description": "Footprint doesn't match symbol's footprint filters",
+            "key": "footprint_filters_mismatch"
+        },
+        {
+            "description": "Footprint component type doesn't match footprint pads",
+            "key": "footprint_type_mismatch"
+        }
+    ],
+    "included_severities": [
+        "error",
+        "warning",
+        "exclusion"
+    ],
+    "kicad_version": "10.0.8",
+    "schematic_parity": [],
+    "source": "drc_parity_track_sliver.kicad_pcb",
+    "unconnected_items": [],
+    "violations": [
+        {
+            "description": "Track segment length (rule 'min_track_len' min length 40.0000 mm; actual 26.4394 mm)",
+            "items": [
+                {
+                    "description": "Track [GND] on F.Cu, length 26.4394 mm",
+                    "pos": {
+                        "x": 15.0,
+                        "y": 12.0
+                    },
+                    "uuid": "ed7b9b28-8cd8-47cb-95b8-b7676b2a373e"
+                }
+            ],
+            "severity": "error",
+            "type": "track_segment_length"
+        },
+        {
+            "description": "Track segment length (rule 'min_track_len' min length 40.0000 mm; actual 10.0000 mm)",
+            "items": [
+                {
+                    "description": "Track [GND] on B.Cu, length 10.0000 mm",
+                    "pos": {
+                        "x": 40.0,
+                        "y": 20.0
+                    },
+                    "uuid": "8296bb78-c7af-49ad-80b1-88e7b518e6a9"
+                }
+            ],
+            "severity": "error",
+            "type": "track_segment_length"
+        },
+        {
+            "description": "Track segment length (rule 'min_track_len' min length 40.0000 mm; actual 23.7171 mm)",
+            "items": [
+                {
+                    "description": "Track [GND] on F.Cu, length 23.7171 mm",
+                    "pos": {
+                        "x": -2.5,
+                        "y": 2.5
+                    },
+                    "uuid": "132b9d85-1067-4266-ad48-819ea6851e81"
+                }
+            ],
+            "severity": "error",
+            "type": "track_segment_length"
+        },
+        {
+            "description": "Track segment length (rule 'min_track_len' min length 40.0000 mm; actual 5.3852 mm)",
+            "items": [
+                {
+                    "description": "Track [GND] on F.Cu, length 5.3852 mm",
+                    "pos": {
+                        "x": 20.0,
+                        "y": 10.0
+                    },
+                    "uuid": "bd1e2e86-487e-4fd7-8beb-1ec8423233f2"
+                }
+            ],
+            "severity": "error",
+            "type": "track_segment_length"
+        },
+        {
+            "description": "Track angle (rule 'min_track_angle' min angle 90.000°; actual 39.414°)",
+            "items": [
+                {
+                    "description": "Track [GND] on F.Cu, length 26.4394 mm",
+                    "pos": {
+                        "x": 15.0,
+                        "y": 12.0
+                    },
+                    "uuid": "ed7b9b28-8cd8-47cb-95b8-b7676b2a373e"
+                },
+                {
+                    "description": "Track [GND] on F.Cu, length 5.3852 mm",
+                    "pos": {
+                        "x": 20.0,
+                        "y": 10.0
+                    },
+                    "uuid": "bd1e2e86-487e-4fd7-8beb-1ec8423233f2"
+                }
+            ],
+            "severity": "error",
+            "type": "track_angle"
+        },
+        {
+            "description": "Track angle (rule 'min_track_angle' min angle 90.000°; actual 40.236°)",
+            "items": [
+                {
+                    "description": "Track [GND] on F.Cu, length 5.3852 mm",
+                    "pos": {
+                        "x": 20.0,
+                        "y": 10.0
+                    },
+                    "uuid": "bd1e2e86-487e-4fd7-8beb-1ec8423233f2"
+                },
+                {
+                    "description": "Track [GND] on F.Cu, length 23.7171 mm",
+                    "pos": {
+                        "x": -2.5,
+                        "y": 2.5
+                    },
+                    "uuid": "132b9d85-1067-4266-ad48-819ea6851e81"
+                }
+            ],
+            "severity": "error",
+            "type": "track_angle"
+        },
+        {
+            "description": "Track angle (rule 'min_track_angle' min angle 90.000°; actual 39.414°)",
+            "items": [
+                {
+                    "description": "Track [GND] on F.Cu, length 5.3852 mm",
+                    "pos": {
+                        "x": 20.0,
+                        "y": 10.0
+                    },
+                    "uuid": "bd1e2e86-487e-4fd7-8beb-1ec8423233f2"
+                },
+                {
+                    "description": "Track [GND] on F.Cu, length 26.4394 mm",
+                    "pos": {
+                        "x": 15.0,
+                        "y": 12.0
+                    },
+                    "uuid": "ed7b9b28-8cd8-47cb-95b8-b7676b2a373e"
+                }
+            ],
+            "severity": "error",
+            "type": "track_angle"
+        },
+        {
+            "description": "Track angle (rule 'min_track_angle' min angle 90.000°; actual 40.236°)",
+            "items": [
+                {
+                    "description": "Track [GND] on F.Cu, length 23.7171 mm",
+                    "pos": {
+                        "x": -2.5,
+                        "y": 2.5
+                    },
+                    "uuid": "132b9d85-1067-4266-ad48-819ea6851e81"
+                },
+                {
+                    "description": "Track [GND] on F.Cu, length 5.3852 mm",
+                    "pos": {
+                        "x": 20.0,
+                        "y": 10.0
+                    },
+                    "uuid": "bd1e2e86-487e-4fd7-8beb-1ec8423233f2"
+                }
+            ],
+            "severity": "error",
+            "type": "track_angle"
+        },
+        {
+            "description": "Items shorting two nets (nets VCC and VDD)",
+            "items": [
+                {
+                    "description": "Pad 3 [VCC] of J1 on F.Cu",
+                    "pos": {
+                        "x": 60.0,
+                        "y": 10.0
+                    },
+                    "uuid": "c1d2e63c-e910-4d70-bc08-2a7245696a62"
+                },
+                {
+                    "description": "Pad 4 [VDD] of J1 on F.Cu",
+                    "pos": {
+                        "x": 60.2,
+                        "y": 10.0
+                    },
+                    "uuid": "da95f3ca-fbcf-4dba-873c-8e3e05c71691"
+                }
+            ],
+            "severity": "error",
+            "type": "shorting_items"
+        },
+        {
+            "description": "Track endpoint not centered on via",
+            "items": [
+                {
+                    "description": "Track [GND] on F.Cu, length 26.4394 mm",
+                    "pos": {
+                        "x": 15.0,
+                        "y": 12.0
+                    },
+                    "uuid": "ed7b9b28-8cd8-47cb-95b8-b7676b2a373e"
+                },
+                {
+                    "description": "Via [GND] on F.Cu - B.Cu",
+                    "pos": {
+                        "x": 40.0,
+                        "y": 20.0
+                    },
+                    "uuid": "ca8ca7fd-32c6-4c26-9597-d9e674ccb997"
+                }
+            ],
+            "severity": "error",
+            "type": "track_not_centered_on_via"
+        }
+    ]
+}

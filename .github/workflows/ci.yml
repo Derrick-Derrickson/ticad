@@ -85,7 +85,8 @@ jobs:
         run: cargo test --release -p ticad-script --no-default-features
       - name: Route-mode replay of original routing (no false rejections)
         run: scripts/parity-checks.sh replay
-      - name: DRC parity with KiCad (item level)
+      - name: DRC parity with KiCad (item level, corpus and fixtures)
+        # Runs scripts/compare-drc.py across corpus/golden and crates/ticad-testkit/fixtures/drc.
         run: scripts/parity-checks.sh drc
       - name: Pick-and-place parity with KiCad
         run: scripts/parity-checks.sh pos

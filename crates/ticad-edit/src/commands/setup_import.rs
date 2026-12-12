@@ -8,7 +8,7 @@ use ticad_engine::command::Params;
 use ticad_engine::Engine;
 
 pub fn register(reg: &mut Registry) -> Result<(), String> {
-    let mut s = CommandSpec::new("setup.import", "Import setup from board");
+    let mut s = CommandSpec::new("setup.import", "Import Setup from Board");
     s.description = "Import selected setup categories (layers, stack, rules, netclasses, defaults) from another board file, or list what it holds when categories are omitted.".into();
     s.menu = Some("Setup/Design".into());
     s.keywords = ["setup", "import", "layers", "stack", "rules", "netclasses", "defaults"]

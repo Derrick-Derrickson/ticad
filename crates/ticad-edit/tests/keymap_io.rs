@@ -243,3 +243,40 @@ fn req_ui_205_printable_shortcut_list() {
     let (h, t) = write_shortcut_list(&km, Some(&custom_reg.catalog()), &out_base).unwrap();
     assert!(h.exists() && t.exists());
 }
+
+#[test]
+fn gesture_bindings_round_trip_through_keymap_text_and_import() {
+    use ticad_edit::gesture::StrokePattern;
+    use ticad_edit::keymap_io::import_keymap_from_str;
+
+    let mut km = Keymap::new();
+    let pat_e = StrokePattern::parse("E").unwrap();
+    let pat_es = StrokePattern::parse("E-S").unwrap();
+    km.bind_gesture(Context::Canvas, pat_e.clone(), "view.fit")
+        .unwrap();
+    km.bind_gesture(Context::Canvas, pat_es.clone(), "view.toggle_units")
+        .unwrap();
+
+    let text = km.to_text();
+    assert!(text.contains("bind_gesture canvas \"E\" view.fit"), "{text}");
+    assert!(
+        text.contains("bind_gesture canvas \"E-S\" view.toggle_units"),
+        "{text}"
+    );
+
+    let parsed = Keymap::from_text(&text).expect("from_text with gesture bindings");
+    assert_eq!(
+        parsed.resolve_gesture(&pat_e, Context::Canvas),
+        Some("view.fit")
+    );
+    assert_eq!(
+        parsed.resolve_gesture(&pat_es, Context::Canvas),
+        Some("view.toggle_units")
+    );
+
+    // import_keymap_from_str also accepts keymap text containing gesture directives.
+    let mut dst = Keymap::new();
+    let report = import_keymap_from_str(&mut dst, &text, None).expect("import_keymap_from_str");
+    assert!(report.conflicts.is_empty());
+    assert!(report.unknown_commands.is_empty());
+}

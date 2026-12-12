@@ -229,7 +229,7 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             assert!(!r.is_error, "setup netlist.plan: {}", r.text);
             Params::new()
         }
-        "swap.pins" | "swap.gates" => {
+        "swap.pins" | "swap.gates" | "swap.optimise" => {
             let fp = e.board().unwrap().footprints.iter().find(|f| {
                 let mut seen = std::collections::BTreeSet::new();
                 f.pads.iter().filter(|p| !p.number.is_empty() && seen.insert(p.number.clone())).count() >= 2
@@ -244,9 +244,22 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
                 }
             }
             let swap_net = dir.join("swap.net");
+            let mut net_extra = String::new();
+            if id == "swap.optimise" {
+                let p1 = fp.pads.iter().find(|p| p.number == nums[0]).unwrap().pos;
+                let p2 = fp.pads.iter().find(|p| p.number == nums[1]).unwrap().pos;
+                if let Some(other) = e.board().unwrap().footprints.iter().find(|f| f.reference != fp.reference && !f.pads.is_empty()) {
+                    let opad = &other.pads[0];
+                    let far_p = if p1.dist(opad.pos) >= p2.dist(opad.pos) { &nums[0] } else { &nums[1] };
+                    net_extra = format!(
+                        " (net (code \"1\") (name \"ONE_COMMIT_OPT\") (node (ref \"{}\") (pin \"{}\")) (node (ref \"{}\") (pin \"{}\")))",
+                        fp.reference, far_p, other.reference, opad.number
+                    );
+                }
+            }
             std::fs::write(&swap_net, format!(
-                "(export (version \"E\")\n  (components\n    (comp (ref \"{}\")\n      (swap_groups (pins \"{}\" \"{}\") (gate \"A\" \"{}\") (gate \"B\" \"{}\"))))\n  (nets))\n",
-                fp.reference, nums[0], nums[1], nums[0], nums[1]
+                "(export (version \"E\")\n  (components\n    (comp (ref \"{}\")\n      (swap_groups (pins \"{}\" \"{}\") (gate \"A\" \"{}\") (gate \"B\" \"{}\"))))\n  (nets{}))\n",
+                fp.reference, nums[0], nums[1], nums[0], nums[1], net_extra
             )).unwrap();
             let r = e.invoke("netlist.import", Params::new().text("path", swap_net.to_str().unwrap()));
             assert!(!r.is_error, "setup netlist.import: {}", r.text);
@@ -254,11 +267,13 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
                 Params::new()
                     .text("pad_a", &format!("{}.{}", fp.reference, nums[0]))
                     .text("pad_b", &format!("{}.{}", fp.reference, nums[1]))
-            } else {
+            } else if id == "swap.gates" {
                 Params::new()
                     .text("reference", &fp.reference)
                     .text("gate_a", "A")
                     .text("gate_b", "B")
+            } else {
+                Params::new().text("scope", "all")
             }
         }
         "rules.load_profile" => Params::new().text("file", dir.join("wf.toml").to_str().unwrap()),

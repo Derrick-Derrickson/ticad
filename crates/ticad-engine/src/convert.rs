@@ -404,7 +404,7 @@ impl Engine {
         let (all_ops, fill_msg) = self.with_zone_fills(ops, true)?;
         self.s_mut()?.apply(all_ops).map_err(|e| EngineError(e.0))?;
         self.scene = None;
-        self.route = None;
+        self.discard_route();
         self.invalidate_drc();
 
         let note = arc_note(extracted.approximated_arcs);
@@ -469,7 +469,7 @@ impl Engine {
 
         self.s_mut()?.apply(ops).map_err(|e| EngineError(e.0))?;
         self.scene = None;
-        self.route = None;
+        self.discard_route();
         self.invalidate_drc();
 
         let note = arc_note(extracted.approximated_arcs);
@@ -527,7 +527,7 @@ impl Engine {
 
         self.s_mut()?.apply(ops).map_err(|e| EngineError(e.0))?;
         self.scene = None;
-        self.route = None;
+        self.discard_route();
         self.invalidate_drc();
 
         Ok(format!(

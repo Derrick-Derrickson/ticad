@@ -5,6 +5,7 @@
 //! or `workspace.rs`.
 
 pub mod console;
+pub mod design_status;
 pub mod eco_review;
 
 use crate::app::ShellState;
@@ -13,6 +14,7 @@ pub mod history;
 pub mod history_versions;
 pub mod layers;
 pub mod nets;
+pub mod nets_actions;
 pub mod object_list;
 pub mod overview;
 pub mod properties;
@@ -20,6 +22,8 @@ pub mod query_builder;
 pub mod route_settings;
 pub mod search;
 pub mod select_filter;
+pub mod violations;
+pub mod violations_actions;
 
 /// A dockable panel that later tasks register without editing `app.rs` or `workspace.rs` (ARCH_UI_002).
 pub trait Panel {
@@ -31,6 +35,16 @@ pub trait Panel {
 
     /// Draw the panel's contents.
     fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState);
+
+    /// Optional downcast hook for typed panel inspection.
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        None
+    }
+
+    /// Optional mutable downcast hook for typed panel inspection.
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        None
+    }
 }
 
 /// Which edge (or center) of the workspace a panel is docked to.

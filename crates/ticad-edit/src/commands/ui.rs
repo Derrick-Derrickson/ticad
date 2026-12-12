@@ -11,7 +11,7 @@ use ticad_engine::Reply;
 /// Register `ui.theme`.
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let theme = r.theme();
-    let mut spec = CommandSpec::new("ui.theme", "Set UI theme");
+    let mut spec = CommandSpec::new("ui.theme", "Set UI Theme");
     spec.description = "Set the application chrome theme to system, light or dark.".into();
     spec.keywords = vec![
         "theme".into(),
@@ -42,7 +42,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     let language = r.language();
-    let mut lang_spec = CommandSpec::new("ui.language", "Set UI language");
+    let mut lang_spec = CommandSpec::new("ui.language", "Set UI Language");
     lang_spec.description = "Switch the application UI language without restarting.".into();
     lang_spec.keywords = vec![
         "language".into(),
@@ -72,7 +72,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     let workspace_show = r.workspace();
-    let mut show_spec = CommandSpec::new("panel.show", "Show panel");
+    let mut show_spec = CommandSpec::new("panel.show", "Show Panel");
     show_spec.description = "Show and focus a dockable panel by its identifier.".into();
     show_spec.keywords = vec![
         "panel".into(),
@@ -100,7 +100,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     let workspace_reset = r.workspace();
-    let mut reset_spec = CommandSpec::new("workspace.reset", "Reset workspace layout");
+    let mut reset_spec = CommandSpec::new("workspace.reset", "Reset Workspace Layout");
     reset_spec.description = "Restore the default panel docking layout.".into();
     reset_spec.keywords = vec![
         "workspace".into(),
@@ -124,7 +124,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     let workspace_save = r.workspace();
-    let mut save_spec = CommandSpec::new("workspace.save", "Save workspace layout");
+    let mut save_spec = CommandSpec::new("workspace.save", "Save Workspace Layout");
     save_spec.description = "Save the current panel layout as a named workspace.".into();
     save_spec.keywords = vec![
         "workspace".into(),
@@ -152,7 +152,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     let workspace_switch = r.workspace();
-    let mut switch_spec = CommandSpec::new("workspace.switch", "Switch workspace");
+    let mut switch_spec = CommandSpec::new("workspace.switch", "Switch Workspace");
     switch_spec.description =
         "Switch to a workspace preset or saved workspace without changing board, selection, tool or view.".into();
     switch_spec.keywords = vec![
@@ -216,7 +216,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     let docs_tabs = r.documents();
-    let mut tabs_spec = CommandSpec::new("window.tabs", "Arrange views as tabs");
+    let mut tabs_spec = CommandSpec::new("window.tabs", "Arrange Views as Tabs");
     tabs_spec.description =
         "Arrange open board views as tabs in the main window and return any detached views."
             .into();
@@ -242,7 +242,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     let docs_tile = r.documents();
-    let mut tile_spec = CommandSpec::new("window.tile", "Tile board views");
+    let mut tile_spec = CommandSpec::new("window.tile", "Tile Board Views");
     tile_spec.description =
         "Arrange open board views side by side (horizontal) or stacked (vertical) in the canvas area."
             .into();
@@ -291,7 +291,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     let docs_detach = r.documents();
-    let mut detach_spec = CommandSpec::new("window.detach", "Detach board view to window");
+    let mut detach_spec = CommandSpec::new("window.detach", "Detach Board View to Window");
     detach_spec.description =
         "Move the active or named board view to a separate top-level window.".into();
     detach_spec.keywords = vec![
@@ -320,7 +320,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     let docs_new_view = r.documents();
-    let mut new_view_spec = CommandSpec::new("view.new", "New board view");
+    let mut new_view_spec = CommandSpec::new("view.new", "New Board View");
     new_view_spec.description =
         "Open a second synchronised view of the active or named board with its own zoom and layer settings."
             .into();

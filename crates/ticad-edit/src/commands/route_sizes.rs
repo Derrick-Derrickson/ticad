@@ -158,7 +158,7 @@ fn via_size_cmd(e: &mut Engine, p: &Params) -> Reply {
 }
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
-    let mut width = CommandSpec::new("route.width", "Route track width");
+    let mut width = CommandSpec::new("route.width", "Set Track Width");
     width.description = "Set, step through predefined sizes (next or previous), revert to rule, or report the active track width.".into();
     width.keywords = vec!["route".into(), "width".into(), "track".into(), "netclass".into()];
     width.menu = Some("Route/Track width".into());
@@ -170,7 +170,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         .doc("Track width in mm (e.g. \"0.25\"), \"next\", \"previous\", \"rule\", or omit to report.")];
     r.register(width, Box::new(width_cmd))?;
 
-    let mut via_size = CommandSpec::new("route.via_size", "Route via size");
+    let mut via_size = CommandSpec::new("route.via_size", "Set Via Size");
     via_size.description = "Choose, step through (next or previous), revert to rule, or report the active via size from the rule-permitted sizes.".into();
     via_size.keywords = vec!["route".into(), "via".into(), "size".into(), "drill".into()];
     via_size.menu = Some("Route/Via size".into());

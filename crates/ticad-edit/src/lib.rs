@@ -12,6 +12,8 @@ pub mod context;
 pub mod coord;
 pub mod documents;
 pub mod emphasis;
+pub mod filter_display;
+pub mod gesture;
 pub mod grid;
 pub mod grid_polar;
 pub mod grid_region;
@@ -33,6 +35,7 @@ pub mod measure_objects;
 pub mod menu;
 pub mod net_colours;
 pub mod net_rows;
+pub mod next_unrouted;
 pub mod online_drc;
 pub mod origin;
 pub mod overlays;
@@ -66,6 +69,7 @@ pub mod state;
 pub mod theme;
 pub mod tl;
 pub mod tool;
+pub mod tool_state;
 pub mod tools;
 pub mod touchpad;
 pub mod units;
@@ -77,6 +81,7 @@ pub mod view_flip;
 pub mod view_history;
 pub mod view_pan;
 pub mod view_zoom;
+pub mod violation_view;
 pub mod vis_presets;
 pub mod workspace;
 
@@ -85,9 +90,11 @@ pub use console_echo::{ConsoleEchoEntry, ConsoleEchoHandle, ConsoleEchoRecord};
 pub use language::{parse_language, LanguageHandle, SUPPORTED_LANGUAGES};
 pub use macro_rec::MacroHandle;
 pub use menu::{MenuModel, Node, ToolbarModel};
+pub use next_unrouted::{NextUnroutedHandle, UnroutedConnection, UnroutedConnectionKey};
 pub use online_drc::OnlineDrcHandle;
 pub use origin::{CoordDisplay, DisplayCoords, ReadoutOrigin, RelativeOriginHandle, YAxisDirection};
 pub use context::{context_menu, tooltip, ContextMenu, ContextMenuItem, ContextSpec, SelectionState, Tooltip};
+pub use filter_display::FilterDisplayMode;
 pub use coord::{parse_coord, TypedCoord};
 pub use params::{ParamSpec, ParamType};
 pub use pick::{pick, Candidate, Filter, LockedFilter, SideFilter};
@@ -116,10 +123,14 @@ pub use tool::{
     Input, Key, Modifiers, MouseButton, Overlay, OverlayColor, OverlayPrimitive, Schema, Tool,
     ToolCommand, ToolOutcome, ToolStack, ToolStep,
 };
+pub use tool_state::{
+    decode_tool_state, encode_tool_state, DragTargetState, DragToolState, DrawToolState,
+    MoveToolState, ToolState,
+};
 pub use tools::{
-    DragTool, DrawShape, DrawTarget, DrawTool, FreeAngleModifier, LeftDragMode, MoveTool,
-    PlaceModeTool, SelectTool, VertexTool, DRAG_TOOL_ID, DRAW_TOOL_ID, MOVE_TOOL_ID,
-    VERTEX_TOOL_ID,
+    DragTool, DrawShape, DrawTarget, DrawTool, FreeAngleModifier, LeftDragMode, MeasureMode,
+    MeasureTool, MoveTool, ObjectMeasurement, PlaceModeTool, PointMeasurement, SelectTool,
+    VertexTool, DRAG_TOOL_ID, DRAW_TOOL_ID, MEASURE_TOOL_ID, MOVE_TOOL_ID, VERTEX_TOOL_ID,
 };
 pub use units::{DisplayUnits, UnitsHandle};
 pub use view::{ScreenPoint, ViewportSize};

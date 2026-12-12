@@ -21,7 +21,7 @@ fn parse_xy_for(e: &Engine, s: &str) -> Result<(f64, f64), String> {
 }
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
-    let mut s = CommandSpec::new("zone.cutout", "Add zone cut-out");
+    let mut s = CommandSpec::new("zone.cutout", "Add Zone Cut-Out");
     s.description = "Cut a polygon hole out of one copper zone on one layer, then refill; one undo step.".into();
     s.keywords = vec!["zone".into(), "cutout".into(), "hole".into(), "void".into()];
     s.menu = Some("Edit/Zone/Add cut-out".into());

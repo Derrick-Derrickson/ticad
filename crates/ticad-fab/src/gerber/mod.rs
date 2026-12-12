@@ -4,6 +4,7 @@ pub mod attrs;
 pub mod format;
 pub mod job;
 pub mod naming;
+pub mod options;
 pub mod settings;
 pub mod writer;
 pub mod x3;
