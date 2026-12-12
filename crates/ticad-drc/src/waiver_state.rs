@@ -11,14 +11,20 @@
 //! - each item's shape and dimensions (width, size, drill, outline, angle),
 //! - each item's layer(s),
 //! - item existence (deleting an item changes the hash), and
-//! - all item positions **relative to each other**.
+//! - item positions: for waivers naming two or more items, all item positions **relative to each
+//!   other**; for single-item waivers (such as `copper_edge_clearance`, `silk_edge_clearance`, or
+//!   keepout/outline/footprint checks measured against external geometry), the item's absolute
+//!   position.
 //!
-//! A rigid translation of all involved items together by the same `(dx, dy)` preserves their
-//! relative positions, shapes, and layers, so the waiver remains [`WaiverStatus::Active`]. Moving
-//! one item relative to another, reshaping an item, changing its layer, or deleting it changes
-//! the hash and marks the waiver [`WaiverStatus::Invalidated`]. Invalidated waivers are kept and
-//! shown in the review list (never silently dropped), and their violations are reported as open
-//! again with the old waiver comment shown.
+//! For multi-item waivers, a rigid translation of all involved items together by the same `(dx, dy)`
+//! preserves their relative positions, shapes, and layers, so the waiver remains
+//! [`WaiverStatus::Active`]. For single-item waivers, moving the item changes its absolute position
+//! (and thus its relationship to the external geometry), marking the waiver
+//! [`WaiverStatus::Invalidated`]. Moving one item relative to another, reshaping an item, changing
+//! its layer, or deleting it also changes the hash and marks the waiver
+//! [`WaiverStatus::Invalidated`]. Invalidated waivers are kept and shown in the review list (never
+//! silently dropped), and their violations are reported as open again with the old waiver comment
+//! shown.
 
 use std::fmt::Write;
 

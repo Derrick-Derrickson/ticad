@@ -311,3 +311,95 @@ fn req_rul_163_waiver_invalidated_when_waived_geometry_changes_and_kept_when_oth
     eng.apply(vec![Op::RemoveTrack { uuid: t2.uuid }]).unwrap();
     assert_eq!(eng.waiver_review().unwrap().entries[0].status, WaiverStatus::Invalidated);
 }
+
+#[test]
+fn single_item_copper_edge_clearance_waiver_invalidated_when_item_moves() {
+    let dir = TempDir::new("edge_single_item");
+    let pcb_path = dir.path().join("board.kicad_pcb");
+    // Track width 0.20 mm centred at x = 0.29 mm -> copper edge at x = 0.19 mm (< 0.20 mm required).
+    let pcb = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
+  (layers
+    (0 "F.Cu" signal)
+    (44 "Edge.Cuts" user)
+  )
+  (net 0 "")
+  (net 1 "N1")
+  (gr_rect (start 0 0) (end 50 50) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts") (uuid "00000000-0000-0000-0000-000000000001"))
+  (segment (start 0.29 10) (end 0.29 20) (width 0.20) (layer "F.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000020"))
+)
+"#;
+    let pro_path = dir.path().join("board.kicad_pro");
+    let pro = r#"{
+  "board": {
+    "design_settings": {
+      "rules": {
+        "min_copper_edge_clearance": 0.20
+      }
+    }
+  },
+  "meta": { "filename": "board.kicad_pro", "version": 3 }
+}"#;
+    std::fs::write(&pcb_path, pcb).unwrap();
+    std::fs::write(&pro_path, pro).unwrap();
+
+    let mut eng = Engine::new();
+    eng.open(&pcb_path).unwrap();
+    eng.set_waiver_clock(|| 1_700_000_400_000);
+    eng.set_user_author("dave");
+
+    let edge_v = eng
+        .drc_violations(None)
+        .unwrap()
+        .into_iter()
+        .find(|v| v.kind == "copper_edge_clearance")
+        .expect("expected copper_edge_clearance violation");
+    assert_eq!(edge_v.item_uuids.len(), 1);
+    let edge_key = edge_v.key().to_string();
+
+    eng.waive_violation(&edge_key, "0.19 mm edge clearance ok").unwrap();
+    assert_eq!(eng.waiver_review().unwrap().entries[0].status, WaiverStatus::Active);
+    assert_eq!(
+        eng.drc_violations(None)
+            .unwrap()
+            .into_iter()
+            .find(|v| v.kind == "copper_edge_clearance")
+            .unwrap()
+            .state,
+        ViolationState::Waived
+    );
+
+    // Drag the track onto the board edge: single-item waiver must be invalidated.
+    let mut track = eng
+        .board()
+        .unwrap()
+        .tracks
+        .iter()
+        .find(|t| t.uuid == "00000000-0000-0000-0000-000000000020")
+        .unwrap()
+        .clone();
+    if let TrackGeom::Segment { a, b } = &mut track.geom {
+        a.x = 100_000;
+        b.x = 100_000;
+    }
+    eng.apply(vec![Op::Replace(ticad_model::Item::Track(track))]).unwrap();
+
+    let review = eng.waiver_review().unwrap();
+    assert_eq!(review.entries.len(), 1);
+    assert_eq!(review.entries[0].status, WaiverStatus::Invalidated);
+    assert_eq!(
+        eng.drc_violations(None)
+            .unwrap()
+            .into_iter()
+            .find(|v| v.kind == "copper_edge_clearance")
+            .unwrap()
+            .state,
+        ViolationState::Open
+    );
+    let drc_reply = eng.drc_reply(None, 30);
+    assert!(
+        drc_reply.text.contains("waiver invalidated")
+            && drc_reply.text.contains("0.19 mm edge clearance ok"),
+        "expected invalidated waiver with old comment in:\n{}",
+        drc_reply.text
+    );
+}

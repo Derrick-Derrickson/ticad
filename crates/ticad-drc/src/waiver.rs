@@ -8,7 +8,8 @@ use crate::{Violation, ViolationKey, ViolationState};
 
 /// Legacy v0.3.0 geometry hash version (absolute coordinates, pre-T2.556).
 pub const HASH_VERSION_LEGACY: u8 = 0;
-/// Current geometry hash version (relative to first item origin, full dimension & pad-layer coverage).
+/// Current geometry hash version (relative to first item origin for multi-item waivers,
+/// absolute for single-item waivers, full dimension & pad-layer coverage).
 pub const CURRENT_HASH_VERSION: u8 = 1;
 
 /// Validity state of a stored [`Waiver`] against the current board geometry.
@@ -195,9 +196,15 @@ pub fn upgrade_legacy_waivers(b: &Board, waivers: &mut [Waiver]) {
 /// Deterministic FNV-1a 64-bit hash of the geometry of all items named in `item_uuids`.
 ///
 /// Material geometry comprises each item's shape and dimensions, its layer(s), its existence, and
-/// all item positions **relative to each other** (anchored at the first present item's position in
-/// sorted UUID order). A rigid translation of all involved items together preserves the hash and
-/// keeps the waiver active; moving one item relative to another, reshaping, changing layers, or
+/// item positions:
+/// - For waivers naming two or more items, positions are hashed **relative to each other** (anchored
+///   at the first present item's position in sorted UUID order), so a rigid translation of all
+///   involved items together preserves the hash and keeps the waiver active.
+/// - For single-item waivers (such as `copper_edge_clearance` or other checks measured against
+///   external geometry), positions are hashed in absolute coordinates (`Point::ZERO` origin) so
+///   moving the item changes the hash and invalidates the waiver.
+///
+/// Moving one item relative to another, moving a single-item waiver, reshaping, changing layers, or
 /// deleting an item changes the hash and invalidates the waiver (REQ_RUL_163).
 pub fn geometry_hash(b: &Board, item_uuids: &[String]) -> u64 {
     geometry_hash_with_version(b, item_uuids, CURRENT_HASH_VERSION)
@@ -207,7 +214,7 @@ fn geometry_hash_with_version(b: &Board, item_uuids: &[String], hash_version: u8
     let legacy = hash_version == HASH_VERSION_LEGACY;
     let mut sorted: Vec<&str> = item_uuids.iter().map(String::as_str).collect();
     sorted.sort_unstable();
-    let origin = if legacy {
+    let origin = if legacy || sorted.len() < 2 {
         Point::ZERO
     } else {
         sorted
@@ -645,7 +652,8 @@ mod tests {
         let h_d = geometry_hash(&board, &d_uuids);
         let h_all = geometry_hash(&board, &all_uuids);
 
-        // Rigid translation by (3 mm, 4 mm) preserves every hash.
+        // Rigid translation by (3 mm, 4 mm): single-item hashes change (absolute coordinates),
+        // while the multi-item hash is preserved (relative coordinates).
         let dx = 3_000_000;
         let dy = 4_000_000;
         for p in &mut board.zones[0].outline[0] {
@@ -665,13 +673,31 @@ mod tests {
         board.dimensions[0].last_c.x += dx;
         board.dimensions[0].last_c.y += dy;
 
-        assert_eq!(geometry_hash(&board, &z_uuids), h_z);
-        assert_eq!(geometry_hash(&board, &g_uuids), h_g);
-        assert_eq!(geometry_hash(&board, &d_uuids), h_d);
+        assert_ne!(geometry_hash(&board, &z_uuids), h_z);
+        assert_ne!(geometry_hash(&board, &g_uuids), h_g);
+        assert_ne!(geometry_hash(&board, &d_uuids), h_d);
         assert_eq!(geometry_hash(&board, &all_uuids), h_all);
 
-        // Reshaping the dimension changes its hash.
+        // Reshaping the dimension changes both its single-item hash and the multi-item hash.
         board.dimensions[0].last[1].x += 1_000_000;
         assert_ne!(geometry_hash(&board, &d_uuids), h_d);
+        assert_ne!(geometry_hash(&board, &all_uuids), h_all);
+    }
+
+    #[test]
+    fn single_item_waiver_invalidates_when_item_moves() {
+        let mut board = two_track_board();
+        let single = vec!["00000000-0000-0000-0000-000000000010".to_owned()];
+        let h_initial = geometry_hash(&board, &single);
+        assert_eq!(
+            h_initial,
+            geometry_hash_with_version(&board, &single, HASH_VERSION_LEGACY)
+        );
+
+        if let TrackGeom::Segment { a, b } = &mut board.tracks[0].geom {
+            a.x += 500_000;
+            b.x += 500_000;
+        }
+        assert_ne!(geometry_hash(&board, &single), h_initial);
     }
 }
