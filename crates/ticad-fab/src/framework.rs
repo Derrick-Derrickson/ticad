@@ -302,6 +302,7 @@ impl Registry {
         r.register(crate::drill::GerberDrillGenerator);
         r.register(crate::drill::DrillMapGenerator);
         r.register(crate::drill::DrillReportGenerator);
+        r.register(crate::drill::NcRouteGenerator);
         r.register(crate::placement::PositionGenerator);
         r.register(crate::bom::BomGenerator);
         r.register(crate::assembly_html::AssemblyHtmlGenerator);
