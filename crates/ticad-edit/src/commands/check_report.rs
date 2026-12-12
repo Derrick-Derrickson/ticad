@@ -9,7 +9,7 @@ use ticad_engine::command::Value;
 use ticad_engine::EngineError;
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
-    let mut s = CommandSpec::new("check.report", "Write DRC report");
+    let mut s = CommandSpec::new("check.report", "Write DRC Report");
     s.description = "Run DRC and write a report in text, HTML, or JSON format to a file.".into();
     s.keywords = vec!["drc".into(), "report".into(), "html".into(), "json".into()];
     s.menu = Some("Tools/Export DRC Report".into());
