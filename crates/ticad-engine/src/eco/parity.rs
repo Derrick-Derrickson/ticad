@@ -292,15 +292,23 @@ mod tests {
         }
     }
 
+    // REQ_RUL_150: batch DRC runs `invalid_outline` and `item_on_disabled_layer`, so the fixture
+    // declares the layers its footprints use and includes a closed Edge.Cuts outline.
     const BOARD_PCB: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
   (layers
     (0 "F.Cu" signal)
     (31 "B.Cu" signal)
+    (34 "B.Mask" user)
+    (35 "F.Mask" user)
+    (37 "F.SilkS" user)
+    (39 "F.Paste" user)
     (44 "Edge.Cuts" user)
+    (49 "F.Fab" user)
   )
   (net 0 "")
   (net 1 "VCC")
   (net 2 "GND")
+  (gr_rect (start 0 0) (end 60 50) (stroke (width 0.1)) (layer "Edge.Cuts") (uuid "00000000-0000-0000-0000-000000000001"))
   (footprint "TestLib:R_0603"
     (layer "F.Cu")
     (uuid "00000000-0000-0000-0000-000000000101")
