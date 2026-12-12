@@ -90,6 +90,7 @@ pub struct ShellState {
     pub editor: EditorState,
     pub overlays: crate::overlays::OverlayRegistry,
     pub(crate) label_settings: crate::overlays::LabelSettingsHandle,
+    pub(crate) cursor_readout: crate::overlays::CursorReadoutHandle,
     pub(crate) cursor_settings: crate::overlays::CursorSettingsHandle,
     pub(crate) clearance_settings: crate::overlays::ClearanceSettingsHandle,
     pub(crate) grid_settings: crate::overlays::GridSettingsHandle,
@@ -287,6 +288,7 @@ impl ShellState {
         let recovery_status = handle.recovery_status();
         let mut scale = DisplayScale::default();
         let label_settings = crate::overlays::LabelSettingsHandle::default();
+        let cursor_readout = crate::overlays::CursorReadoutHandle::default();
         let cursor_settings = crate::overlays::CursorSettingsHandle::default();
         let clearance_settings = crate::overlays::ClearanceSettingsHandle::default();
         let grid_settings = crate::overlays::GridSettingsHandle::default();
@@ -312,6 +314,7 @@ impl ShellState {
             }
             scale.sync_from_prefs(ph);
             label_settings.sync_from_prefs(ph);
+            cursor_readout.sync_from_prefs(ph);
             cursor_settings.sync_from_prefs(ph);
             clearance_settings.sync_from_prefs(ph);
             grid_settings.sync_from_prefs(ph);
@@ -397,9 +400,11 @@ impl ShellState {
                 grid_settings.clone(),
                 hover_settings.clone(),
                 hover_tracker.clone(),
+                cursor_readout.clone(),
                 appearance_handle.clone(),
             ),
             label_settings,
+            cursor_readout,
             cursor_settings,
             clearance_settings,
             grid_settings,
@@ -695,6 +700,23 @@ impl ShellState {
         self.prefs_handle
             .as_ref()
             .is_some_and(|ph| self.label_settings.sync_from_prefs(ph))
+    }
+
+    pub(crate) fn sync_cursor_readout(&mut self) -> bool {
+        let mut changed = self
+            .prefs_handle
+            .as_ref()
+            .is_some_and(|ph| self.cursor_readout.sync_from_prefs(ph));
+        if let Some(d) = self.handle.dispatcher()
+            && let Some(reg) = d.as_any().downcast_ref::<Registry>()
+        {
+            let app = reg.appearance().get();
+            if self.cursor_readout.get().appearance != app {
+                self.cursor_readout.set_appearance(app);
+                changed = true;
+            }
+        }
+        changed
     }
 
     pub(crate) fn sync_cursor_settings(&mut self) -> bool {
@@ -1803,6 +1825,9 @@ impl ShellState {
         if self.sync_label_settings() {
             changed = true;
         }
+        if self.sync_cursor_readout() {
+            changed = true;
+        }
         if self.sync_cursor_settings() {
             changed = true;
         }
@@ -1924,6 +1949,7 @@ impl ShellState {
             s.grid_settings.clone(),
             s.hover_settings.clone(),
             s.hover_tracker.clone(),
+            s.cursor_readout.clone(),
             appearance_handle,
         );
         let _ = crate::multi_view::sync_shared_selection(&mut s);
