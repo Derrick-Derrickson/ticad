@@ -18,6 +18,10 @@ def workflow():
     return yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
 
 
+def pr_workflow():
+    return yaml.safe_load((ROOT / ".github/workflows/pr-ci.yml").read_text())
+
+
 def run_scale_step(run, stub_rc):
     """Runs a workflow step's shell with scripts/scale_check.sh replaced by a stub that exits
     `stub_rc`. Everything lives in a temporary directory, removed when the call returns."""
@@ -36,16 +40,34 @@ def run_scale_step(run, stub_rc):
 
 
 class CiWiring(unittest.TestCase):
+    def test_ci_runs_only_for_run_ci_or_by_hand(self):
+        # ci.yml runs only when called (pr-ci.yml) or by hand; its jobs carry no condition, since
+        # a job skipped by a condition reports success and would satisfy a required check.
+        wf = workflow()
+        on = wf.get("on", wf.get(True))
+        self.assertEqual(set(on), {"workflow_call", "workflow_dispatch"})
+        for name, job in wf["jobs"].items():
+            self.assertNotIn("if", job, f"job {name} must not be skippable by a condition")
+        pr = pr_workflow()
+        pr_on = pr.get("on", pr.get(True))
+        self.assertEqual(pr_on, {"pull_request": {"types": ["labeled"]}})
+        self.assertEqual(list(pr["jobs"]), ["ci"])
+        job = pr["jobs"]["ci"]
+        self.assertEqual(job["if"], "github.event.label.name == 'run-ci'")
+        self.assertEqual(job["uses"], "./.github/workflows/ci.yml")
+        self.assertIn("github.event.label.name", pr["concurrency"]["group"])
+
     def test_gate_ci_report_is_uploaded(self):
         wf = workflow()
         on = wf.get("on", wf.get(True))
-        # CI runs by hand (stage gates); the same checks run locally before every push.
+        # CI runs when pr-ci.yml calls it (run-ci label on a pull request), or by hand.
         self.assertIn("workflow_dispatch", on)
         for ev, cfg in on.items():
             cfg = cfg or {}
             self.assertNotIn("paths", cfg, "a path filter could skip the gate")
             self.assertNotIn("paths-ignore", cfg)
         job = wf["jobs"]["stage-gate"]
+        # The gate runs whenever CI runs, with no condition of its own.
         self.assertNotIn("if", job)
         self.assertFalse(job.get("continue-on-error", False), "a malformed tag must fail the job")
         steps = job["steps"]
