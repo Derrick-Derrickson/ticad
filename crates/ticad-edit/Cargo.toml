@@ -17,9 +17,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
 ticad-rules = { path = "../ticad-rules" }
+ticad-route = { path = "../ticad-route" }
 ticad-project = { path = "../ticad-project" }
 ticad-geom = { path = "../ticad-geom" }
-ticad-route = { path = "../ticad-route" }
 rayon = "1"
 
 [dev-dependencies]

@@ -91,6 +91,7 @@ pub struct EditorState {
     sheet_visible: bool,
     grid_visible: bool,
     regional_grids: RegionalGridList,
+    route_settings: ticad_route::RouteSettings,
     tool_state_sender: Option<ticad_engine::journal_writer::ToolStateSender>,
     last_persisted_tool_state: Option<crate::tool_state::ToolState>,
 }
@@ -119,6 +120,7 @@ impl Default for EditorState {
             sheet_visible: false,
             grid_visible: crate::view_zoom::DEFAULT_GRID_VISIBLE,
             regional_grids: RegionalGridList::default(),
+            route_settings: ticad_route::RouteSettings::default(),
             tool_state_sender: None,
             last_persisted_tool_state: None,
         }
@@ -305,6 +307,32 @@ impl EditorState {
     /// Attach a wakeup callback invoked when background tool work completes.
     pub fn attach_wake(&mut self, wake: std::sync::Arc<dyn Fn() + Send + Sync>) {
         self.tools.set_wake(wake);
+    }
+
+    /// Attach the shared background job scheduler (`Jobs`) to active and future tools.
+    pub fn attach_jobs(&mut self, jobs: std::sync::Arc<ticad_core::jobs::Jobs>) {
+        self.tools.set_jobs(jobs);
+    }
+
+    /// Refresh interactive routing settings from the engine and forward them to tools.
+    pub fn set_route_settings(&mut self, settings: ticad_route::RouteSettings) {
+        self.route_settings = settings;
+        self.tools.sync_route_settings(&self.route_settings);
+    }
+
+    /// Current interactive routing settings cached from the engine.
+    pub fn route_settings(&self) -> &ticad_route::RouteSettings {
+        &self.route_settings
+    }
+
+    /// Notify the active tool of a completed command emitted by a prior step.
+    pub fn on_command_result(&mut self, cmd_id: &str, ok: bool, snapshot: Option<&Snapshot>) {
+        self.tools.on_command_result(cmd_id, ok, snapshot);
+    }
+
+    /// Synchronize the active tool's route session from the engine's authoritative `Route` state.
+    pub fn sync_route(&mut self, route: Option<&ticad_route::Route>, snapshot: Option<&Snapshot>) {
+        self.tools.sync_route(route, snapshot);
     }
 
     fn macro_selection_revision(&self) -> Option<u64> {
