@@ -463,6 +463,7 @@ fn commands_query_make_no_commit() {
         ("view.restore", Params::new().text("name", "query-view")),
         ("view.delete", Params::new().text("name", "query-view")),
         ("view.theme", Params::new().text("name", "standard-dark")),
+        ("view.cursor_readout", Params::new().text("state", "on")),
         ("view.zoom_fit_all", Params::new()),
         ("view.zoom_fit_board", Params::new()),
         ("view.zoom_fit_selection", Params::new()),
