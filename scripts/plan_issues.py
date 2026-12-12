@@ -61,8 +61,12 @@ def gh_json(*args):
     return json.loads(sh("gh", *args))
 
 
+UPSTREAM = "Derrick-Derrickson/ticad"
+
+
 def repo():
-    return gh_json("repo", "view", "--json", "nameWithOwner")["nameWithOwner"]
+    """The upstream repository, also from a fork's clone (set $PLAN_REPO to use another)."""
+    return os.environ.get("PLAN_REPO", UPSTREAM)
 
 
 def parse_plan():

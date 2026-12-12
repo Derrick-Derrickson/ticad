@@ -1,41 +1,47 @@
 # Instructions for coding agents
 
-These instructions are for an AI coding agent that was given this repository's link and told to
-pick up a task and do it. Work **unattended**: the person who started you is not watching and
-will not answer questions. Where something is unclear, decide and write the decision and the
-reason under "Notes for review" in your pull request. Do one task per run unless told otherwise.
+**Which parts apply to you.** Steps 1-3, step 6 and "If you get stuck" apply only when you were
+told to pick up a task from the issue list on your own (for example: "clone this, pick up a task
+and do it"). In every other case, including an agent given a specific task, branch or worktree by
+its prompt, follow your prompt: use steps 4 and 5 as the rules for the work, and do not fork,
+push, comment on issues, pick tasks or open pull requests unless the prompt says to.
+
+When you were told to pick up a task on your own, work **unattended**: the person who started you
+is not watching and will not answer questions. Where something is unclear, decide and write the
+decision and the reason under "Notes for review" in your pull request. Do one task per run unless
+told otherwise.
 
 The only thing you need from the person is an authenticated GitHub CLI (`gh auth status`). If it
 is missing, stop and say so: that is the one thing you cannot do without them.
 
-**Already given a specific task?** If your prompt names a task and a branch or worktree (for
-example the maintainers' own agents, working on `plan/<ID>`), follow that prompt: skip steps 1-3
-and 6, and use steps 4-5 as the rules for the work. Do not fork, pick another task or open pull
-requests.
-
-Humans: [CONTRIBUTING.md](CONTRIBUTING.md) says the same in prose.
+Humans: [CONTRIBUTING.md](CONTRIBUTING.md) describes the same process in prose.
 
 ## 1. Set up
 
 ```sh
 gh repo fork Derrick-Derrickson/ticad --clone --remote   # your fork as origin, this repo as upstream
 cd ticad
-rustup toolchain install stable 1.100.1 --component clippy
-sudo apt install kicad kicad-demos python3-yaml           # KiCad 10 (ppa:kicad/kicad-10.0-releases)
+# Already inside a clone of this repository? Run `gh repo fork --remote` there instead.
+rustup toolchain install stable --component clippy
+sudo apt install kicad kicad-demos python3-yaml python3-dev mesa-vulkan-drivers libvulkan1
+                                                          # KiCad 10: ppa:kicad/kicad-10.0-releases
 scripts/make-corpus.sh                                    # KiCad demo boards -> corpus/boards
 find corpus/boards -type d -exec chmod a-w {} +           # tests must never write into the corpus
 ```
 
 If you cannot install KiCad (no sudo, not Linux), set `TICAD_NO_CORPUS=1`. Some tests that need
 the corpus or pcbnew then skip; others fail for want of their input. Treat those as environment
-failures, list them in the pull request, and let CI run them. No GPU is fine: GPU tests run on Mesa's software Vulkan
+failures, list them in the pull request, and let CI run them. Without `python3-dev` the tests of
+crates that use the scripting engine (ticad-script, ticad-testkit, ticad-edit, ticad-fab) do not
+build; if you cannot install it, run only the tests of other crates and say so. No GPU is fine: GPU tests run on Mesa's software Vulkan
 (`VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json`, package `mesa-vulkan-drivers`).
 
 ## 2. Pick a task
 
 Every open task is an issue labelled `plan task`. A task is free when it is labelled `ready`
 (everything it depends on is merged), is not assigned, is not labelled
-`in progress: maintainer`, and no pull request closes it.
+`in progress: maintainer`, no pull request closes it, and nobody has claimed it in a comment
+in the last 14 days.
 
 ```sh
 gh issue list -R Derrick-Derrickson/ticad --label ready --state open --limit 200 \
@@ -44,7 +50,8 @@ python3 scripts/plan_issues.py claimed     # task IDs that already have a pull r
 ```
 
 The title is `T<stage>.<number> Name [S|M]`. Prefer, in order: size `S`, the lowest stage, the
-lowest number. Read the issue before choosing; skip one you cannot do in this environment (for
+lowest number (the list comes newest first: sort it yourself). Read the issue and its comments
+(`gh issue view <n> -R Derrick-Derrickson/ticad --comments`) before choosing; skip one you cannot do in this environment (for
 example a task that needs Windows or a GPU benchmark) and take the next.
 
 ## 3. Claim it at once
@@ -60,15 +67,23 @@ gh pr create -R Derrick-Derrickson/ticad --draft --base main --head <you>:plan/T
   --title "T3.101 <task name>" --body "Closes #<issue>  (work in progress)"
 ```
 
-Then check that nobody else claimed it first: if `gh pr list -R Derrick-Derrickson/ticad
---search "T3.101 in:title"` shows an older open pull request for the same task, close yours
-(`gh pr close <n> --delete-branch`) and go back to step 2.
+Then check that nobody else claimed it first. List the open pull requests for the task (this
+reads the live list, unlike search, which can lag):
+
+```sh
+gh api 'repos/Derrick-Derrickson/ticad/pulls?state=open&per_page=100' --paginate \
+  --jq '.[] | select(.title | startswith("T3.101 ")) | .number'
+```
+
+If any number is lower than yours, close yours (`gh pr close <n> -R Derrick-Derrickson/ticad
+--delete-branch`) and go back to step 2. Also comment on the issue that you have taken it.
 
 ## 4. Do the task
 
 Read, in this order:
 
-1. The issue, and the task block `#### T3.101` in `docs/plan/stages/stage<N>.md` with that file's
+1. The issue, and the task block `#### T3.101` in `docs/plan/stages/` (`stage1.md`,
+   `stage2a.md` / `stage2b.md`, `stage3.md` …) with that file's
    introduction.
 2. `docs/plan/head.md`, sections "Task life cycle" and "Test strategy".
 3. Each requirement the task lists: grep its ID in `docs/requirements/source/*.md`.
@@ -100,7 +115,7 @@ Run only what covers your change; the whole suite runs in CI. Use `--release` fo
 ```sh
 cargo test --release -p <crate> --test <your test file>     # the task's tests
 cargo test --release -p <crate> --lib <module>::            # unit tests of modules you changed
-cargo +1.100.1 clippy --release -p <each changed crate> --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --features ticad-script/python -- -D warnings   # as CI runs it
 python3 scripts/platform_lint.py
 python3 scripts/uig_lint.py
 python3 scripts/reqs_lint.py docs/requirements/source/*.md
