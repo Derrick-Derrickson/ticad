@@ -3807,6 +3807,7 @@ impl Engine {
         let author = self.user_author.clone();
         let board = self.board()?;
         let mut waivers = ticad_drc::waiver::parse_waivers(&board.waivers);
+        ticad_drc::waiver::upgrade_legacy_waivers(board, &mut waivers);
         let w = ticad_drc::waiver::Waiver::from_violation(board, v, comment.to_owned(), author, ts);
         let key_str = v.key().to_string();
         ticad_drc::waiver::merge_waiver(&mut waivers, w);
@@ -3836,6 +3837,7 @@ impl Engine {
         let author = self.user_author.clone();
         let board = self.board()?;
         let mut waivers = ticad_drc::waiver::parse_waivers(&board.waivers);
+        ticad_drc::waiver::upgrade_legacy_waivers(board, &mut waivers);
         let count = matching.len();
         for v in matching {
             let w = ticad_drc::waiver::Waiver::from_violation(board, v, comment.to_owned(), author.clone(), ts);
@@ -3867,6 +3869,7 @@ impl Engine {
         let mut waivers = ticad_drc::waiver::parse_waivers(&board.waivers);
         let removed = ticad_drc::waiver_state::remove_waiver_by_target(&mut waivers, violation)
             .map_err(EngineError)?;
+        ticad_drc::waiver::upgrade_legacy_waivers(board, &mut waivers);
         let key_str = ticad_drc::waiver_state::waiver_key_string(&removed);
         let encoded = ticad_drc::waiver::encode_waivers(&waivers);
         let op = ticad_core::Op::SetBoardPart(ticad_core::ops::BoardPart::Waivers(encoded));

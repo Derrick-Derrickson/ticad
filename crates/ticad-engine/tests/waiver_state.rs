@@ -257,11 +257,12 @@ fn req_rul_163_waiver_invalidated_when_waived_geometry_changes_and_kept_when_oth
 
     // 3. Moving only ONE waived track changes relative geometry -> waiver becomes Invalidated
     //    (shown, never silently dropped), and violation is reported as Open again with old comment.
-    if let TrackGeom::Segment { a, b } = &mut t2.geom {
+    let mut t2_moved = t2.clone();
+    if let TrackGeom::Segment { a, b } = &mut t2_moved.geom {
         a.y += 50_000;
         b.y += 50_000;
     }
-    eng.apply(vec![Op::Replace(ticad_model::Item::Track(t2))]).unwrap();
+    eng.apply(vec![Op::Replace(ticad_model::Item::Track(t2_moved))]).unwrap();
 
     let review = eng.waiver_review().unwrap();
     assert_eq!(review.entries.len(), 1, "invalidated waiver must never be silently dropped");
@@ -287,4 +288,26 @@ fn req_rul_163_waiver_invalidated_when_waived_geometry_changes_and_kept_when_oth
         "check.drc must report open violation with old waiver comment:\n{}",
         drc_reply.text
     );
+
+    // 4. Changing width of a waived item invalidates the waiver.
+    eng.undo().unwrap();
+    assert_eq!(eng.waiver_review().unwrap().entries[0].status, WaiverStatus::Active);
+    let mut t2_wider = t2.clone();
+    t2_wider.width = 300_000;
+    eng.apply(vec![Op::Replace(ticad_model::Item::Track(t2_wider))]).unwrap();
+    assert_eq!(eng.waiver_review().unwrap().entries[0].status, WaiverStatus::Invalidated);
+
+    // 5. Changing layer of a waived item invalidates the waiver.
+    eng.undo().unwrap();
+    assert_eq!(eng.waiver_review().unwrap().entries[0].status, WaiverStatus::Active);
+    let mut t2_layer = t2.clone();
+    t2_layer.layer = LayerId::B_CU;
+    eng.apply(vec![Op::Replace(ticad_model::Item::Track(t2_layer))]).unwrap();
+    assert_eq!(eng.waiver_review().unwrap().entries[0].status, WaiverStatus::Invalidated);
+
+    // 6. Deleting a waived item invalidates the waiver.
+    eng.undo().unwrap();
+    assert_eq!(eng.waiver_review().unwrap().entries[0].status, WaiverStatus::Active);
+    eng.apply(vec![Op::RemoveTrack { uuid: t2.uuid }]).unwrap();
+    assert_eq!(eng.waiver_review().unwrap().entries[0].status, WaiverStatus::Invalidated);
 }
