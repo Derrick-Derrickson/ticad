@@ -7,7 +7,7 @@ use crate::registry::{CommandSpec, Registry};
 use crate::view::{ViewState, ViewportSize};
 use crate::view_config::ViewConfig;
 use crate::view_fit::{
-    fit_margin_from_prefs, register_view_fit_prefs, zoom_fit_all, zoom_fit_board,
+    fit_margin_from_prefs, register_view_fit_prefs, zoom_fit_all_with_sheet, zoom_fit_board,
     zoom_fit_selection, zoom_to_rect, FitOutcome,
 };
 use crate::view_zoom::ViewHandle;
@@ -76,7 +76,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let theme_store = r.theme_store();
     let store_save = theme_store.clone();
 
-    let mut theme = CommandSpec::new("view.theme", "Set canvas colour theme");
+    let mut theme = CommandSpec::new("view.theme", "Set Canvas Colour Theme");
     theme.description = "Set the canvas colour theme by name.".into();
     theme.keywords = vec![
         "theme".into(),
@@ -112,7 +112,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     // view.zoom_fit_board
-    let mut fit_board = CommandSpec::new("view.zoom_fit_board", "Zoom to fit board");
+    let mut fit_board = CommandSpec::new("view.zoom_fit_board", "Zoom to Fit Board");
     fit_board.description = "Zoom the canvas to fit the board outline within the configured margin.".into();
     fit_board.keywords = vec!["zoom".into(), "fit".into(), "board".into(), "outline".into()];
     fit_board.menu = Some("View/Zoom to Fit Board".into());
@@ -133,7 +133,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     // view.zoom_fit_all
-    let mut fit_all = CommandSpec::new("view.zoom_fit_all", "Zoom to fit all objects");
+    let mut fit_all = CommandSpec::new("view.zoom_fit_all", "Zoom to Fit All Objects");
     fit_all.description = "Zoom the canvas to fit all objects on the board within the configured margin.".into();
     fit_all.keywords = vec!["zoom".into(), "fit".into(), "all".into(), "objects".into()];
     fit_all.menu = Some("View/Zoom to Fit All".into());
@@ -148,12 +148,15 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 return Reply::error("view.zoom_fit_all: no board is open");
             };
             let margin = fit_margin_from_prefs(&pr);
-            apply_fit(&v, |state, viewport| zoom_fit_all(state, &snap, viewport, margin))
+            let include_sheet = v.sheet();
+            apply_fit(&v, |state, viewport| {
+                zoom_fit_all_with_sheet(state, &snap, viewport, margin, include_sheet)
+            })
         }),
     )?;
 
     // view.zoom_fit_selection
-    let mut fit_sel = CommandSpec::new("view.zoom_fit_selection", "Zoom to fit selection");
+    let mut fit_sel = CommandSpec::new("view.zoom_fit_selection", "Zoom to Fit Selection");
     fit_sel.description = "Zoom the canvas to fit the currently selected objects within the configured margin.".into();
     fit_sel.keywords = vec!["zoom".into(), "fit".into(), "selection".into()];
     fit_sel.menu = Some("View/Zoom to Fit Selection".into());
@@ -176,7 +179,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     // view.zoom_rect
-    let mut zoom_rect = CommandSpec::new("view.zoom_rect", "Zoom to rectangle");
+    let mut zoom_rect = CommandSpec::new("view.zoom_rect", "Zoom to Rectangle");
     zoom_rect.description = "Activate the zoom-rectangle tool, or zoom directly to the given rectangle.".into();
     zoom_rect.keywords = vec!["zoom".into(), "rectangle".into(), "area".into(), "window".into()];
     zoom_rect.menu = Some("View/Zoom to Rectangle".into());
@@ -212,7 +215,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     let app_save = r.appearance();
-    let mut config_save = CommandSpec::new("view.config_save", "Save view configuration");
+    let mut config_save = CommandSpec::new("view.config_save", "Save View Configuration");
     config_save.description =
         "Save the current layer colours, visibilities, opacities and display modes to a view configuration file."
             .into();
@@ -262,7 +265,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     let app_load = r.appearance();
-    let mut config_load = CommandSpec::new("view.config_load", "Load view configuration");
+    let mut config_load = CommandSpec::new("view.config_load", "Load View Configuration");
     config_load.description =
         "Load layer colours, visibilities, opacities and display modes from a view configuration file."
             .into();
@@ -307,7 +310,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     // view.goto
-    let mut goto_cmd = CommandSpec::new("view.goto", "Go to coordinate, ref, net, pad or marker");
+    let mut goto_cmd = CommandSpec::new("view.goto", "Go to Coordinate, Ref, Net, Pad or Marker");
     goto_cmd.description =
         "Frame a coordinate, reference designator, net, pad or marker ID and place the cursor on it."
             .into();
@@ -398,6 +401,178 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             }
             let msg = format!("cursor readout {}", if next { "on" } else { "off" });
             v_readout.set_status_message(&msg);
+            Reply::text(msg)
+        }),
+    )?;
+
+    // view.scrollbars
+    let mut scrollbars_cmd = CommandSpec::new("view.scrollbars", "Toggle Canvas Scrollbars");
+    scrollbars_cmd.description =
+        "Show or hide the optional horizontal and vertical canvas scrollbars.".into();
+    scrollbars_cmd.keywords = vec![
+        "scrollbars".into(),
+        "scroll".into(),
+        "pan".into(),
+        "canvas".into(),
+        "view".into(),
+    ];
+    scrollbars_cmd.menu = Some("View/Scrollbars".into());
+    scrollbars_cmd.example = Some("view.scrollbars on".into());
+    scrollbars_cmd.read_only = true;
+    scrollbars_cmd.params = vec![
+        ParamSpec::optional_keep("state", ParamType::Text)
+            .doc("Scrollbars state: on or off (omit to toggle)."),
+    ];
+
+    let v_scrollbars = r.view();
+    r.register(
+        scrollbars_cmd,
+        Box::new(move |_: &mut Engine, p| {
+            let arg = p.str("state").map(str::trim).filter(|s| !s.is_empty());
+            let on = match arg {
+                Some(s) if s.eq_ignore_ascii_case("on") => v_scrollbars.set_scrollbars(true),
+                Some(s) if s.eq_ignore_ascii_case("off") => v_scrollbars.set_scrollbars(false),
+                Some(other) => {
+                    return Reply::error(format!(
+                        "view.scrollbars: state must be on or off, got '{other}'"
+                    ));
+                }
+                None => v_scrollbars.toggle_scrollbars(),
+            };
+            let msg = if on {
+                "view scrollbars on"
+            } else {
+                "view scrollbars off"
+            };
+            v_scrollbars.set_status_message(msg);
+            Reply::text(msg)
+        }),
+    )?;
+
+    // view.rulers
+    let mut rulers_cmd = CommandSpec::new("view.rulers", "Toggle Canvas Rulers");
+    rulers_cmd.description =
+        "Show or hide the graduated rulers along the top and leading canvas edges.".into();
+    rulers_cmd.keywords = vec![
+        "rulers".into(),
+        "ruler".into(),
+        "scale".into(),
+        "ticks".into(),
+        "canvas".into(),
+        "view".into(),
+    ];
+    rulers_cmd.menu = Some("View/Rulers".into());
+    rulers_cmd.example = Some("view.rulers on".into());
+    rulers_cmd.read_only = true;
+    rulers_cmd.params = vec![
+        ParamSpec::optional_keep("state", ParamType::Text)
+            .doc("Rulers state: on or off (omit to toggle)."),
+    ];
+
+    let v_rulers = r.view();
+    r.register(
+        rulers_cmd,
+        Box::new(move |_: &mut Engine, p| {
+            let arg = p.str("state").map(str::trim).filter(|s| !s.is_empty());
+            let on = match arg {
+                Some(s) if s.eq_ignore_ascii_case("on") => v_rulers.set_rulers(true),
+                Some(s) if s.eq_ignore_ascii_case("off") => v_rulers.set_rulers(false),
+                Some(other) => {
+                    return Reply::error(format!(
+                        "view.rulers: state must be on or off, got '{other}'"
+                    ));
+                }
+                None => v_rulers.toggle_rulers(),
+            };
+            let msg = if on {
+                "view rulers on"
+            } else {
+                "view rulers off"
+            };
+            v_rulers.set_status_message(msg);
+            Reply::text(msg)
+        }),
+    )?;
+
+    // view.sheet
+    let mut sheet_cmd = CommandSpec::new("view.sheet", "Toggle Drawing Sheet");
+    sheet_cmd.description =
+        "Show or hide the drawing-sheet border and title block overlay on the canvas.".into();
+    sheet_cmd.keywords = vec![
+        "sheet".into(),
+        "border".into(),
+        "title".into(),
+        "page".into(),
+        "view".into(),
+    ];
+    sheet_cmd.menu = Some("View/Drawing Sheet".into());
+    sheet_cmd.example = Some("view.sheet on".into());
+    sheet_cmd.read_only = true;
+    sheet_cmd.params = vec![
+        ParamSpec::optional_keep("state", ParamType::Text)
+            .doc("Drawing sheet state: on or off (omit to toggle)."),
+    ];
+
+    let v_sheet = r.view();
+    r.register(
+        sheet_cmd,
+        Box::new(move |_: &mut Engine, p| {
+            let arg = p.str("state").map(str::trim).filter(|s| !s.is_empty());
+            let on = match arg {
+                Some(s) if s.eq_ignore_ascii_case("on") => v_sheet.set_sheet(true),
+                Some(s) if s.eq_ignore_ascii_case("off") => v_sheet.set_sheet(false),
+                Some(other) => {
+                    return Reply::error(format!(
+                        "view.sheet: state must be on or off, got '{other}'"
+                    ));
+                }
+                None => v_sheet.toggle_sheet(),
+            };
+            let msg = if on {
+                "view sheet on"
+            } else {
+                "view sheet off"
+            };
+            v_sheet.set_status_message(msg);
+            Reply::text(msg)
+        }),
+    )?;
+
+    // view.grid
+    let mut grid_cmd = CommandSpec::new("view.grid", "Toggle Grid");
+    grid_cmd.description = "Show or hide the canvas grid overlay.".into();
+    grid_cmd.keywords = vec![
+        "grid".into(),
+        "dots".into(),
+        "lines".into(),
+        "crosses".into(),
+        "view".into(),
+    ];
+    grid_cmd.menu = Some("View/Grid".into());
+    grid_cmd.example = Some("view.grid on".into());
+    grid_cmd.read_only = true;
+    grid_cmd.params = vec![
+        ParamSpec::optional_keep("state", ParamType::Text)
+            .doc("Grid state: on or off (omit to toggle)."),
+    ];
+
+    let v_grid = r.view();
+    r.register(
+        grid_cmd,
+        Box::new(move |_: &mut Engine, p| {
+            let arg = p.str("state").map(str::trim).filter(|s| !s.is_empty());
+            let on = match arg {
+                Some(s) if s.eq_ignore_ascii_case("on") => v_grid.set_grid(true),
+                Some(s) if s.eq_ignore_ascii_case("off") => v_grid.set_grid(false),
+                Some(other) => {
+                    return Reply::error(format!(
+                        "view.grid: state must be on or off, got '{other}'"
+                    ));
+                }
+                None => v_grid.toggle_grid(),
+            };
+            let msg = if on { "view grid on" } else { "view grid off" };
+            v_grid.set_status_message(msg);
             Reply::text(msg)
         }),
     )?;

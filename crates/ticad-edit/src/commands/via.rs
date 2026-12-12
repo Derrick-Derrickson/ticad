@@ -1,6 +1,6 @@
 //! Free-standing via command: `via.place` (T2.489, REQ_RTE_114).
 
-use super::array::parse_point;
+use super::array::parse_point_on_board;
 use super::reply;
 use crate::{CommandSpec, ParamSpec, ParamType, Registry};
 use ticad_engine::command::Value;
@@ -42,7 +42,7 @@ fn strip_leading_net(s: &str) -> Option<&str> {
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let units = r.units();
-    let mut s = CommandSpec::new("via.place", "Place free via");
+    let mut s = CommandSpec::new("via.place", "Place Free Via");
     s.description = "Place a free-standing via at a position, inheriting the net of the highest-priority enclosing zone when no net is given.".into();
     s.keywords = vec![
         "via".into(),
@@ -69,7 +69,8 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             let res = (|| {
                 let default_unit = units.get().unit;
                 let at_str = p.str("at").unwrap_or("");
-                let pos = parse_point(at_str, default_unit, "at")?;
+                let snap = e.snapshot()?;
+                let pos = parse_point_on_board(Some(&snap.board), at_str, default_unit, "at")?;
 
                 let raw_layers = p.str("layers").unwrap_or("").trim();
                 let raw_net = p.str("net").unwrap_or("").trim();
@@ -86,7 +87,6 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                     (raw_layers, raw_net)
                 };
 
-                let snap = e.snapshot()?;
                 let layers = parse_layers(&snap.board, layers_str)?;
                 let net = if net_str.is_empty() {
                     None

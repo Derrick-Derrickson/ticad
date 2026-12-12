@@ -94,7 +94,7 @@ fn key_sequence_shows_pending_then_runs() {
     let (dir, pcb) = make_temp_board("pending-seq");
     setup_board(&mut shell, &pcb);
 
-    // Bind a two-key sequence G, U -> view.toggle_units in Canvas context.
+    // Bind a two-key sequence J, U -> view.toggle_units in Canvas context.
     {
         let km_handle = shell
             .shell
@@ -104,10 +104,10 @@ fn key_sequence_shows_pending_then_runs() {
         let mut km = km_handle.lock();
         km.bind(
             Context::Canvas,
-            KeySequence::parse("G, U").unwrap(),
+            KeySequence::parse("J, U").unwrap(),
             "view.toggle_units",
         )
-        .expect("bind G, U");
+        .expect("bind J, U");
     }
 
     shell.render_initial();
@@ -138,7 +138,7 @@ fn key_sequence_shows_pending_then_runs() {
 
     // First key 'G' -> pending sequence and next keys shown in the status bar in the same frame.
     shell.step_input(
-        key_event(egui::Key::G, egui::Modifiers::NONE),
+        key_event(egui::Key::J, egui::Modifiers::NONE),
         Duration::from_millis(48),
     );
     let pending = shell
@@ -149,7 +149,7 @@ fn key_sequence_shows_pending_then_runs() {
         .as_deref()
         .expect("pending_keys must be set after first key of sequence");
     assert!(
-        pending.contains('G') && pending.contains("U") && pending.contains("view.toggle_units"),
+        pending.contains('J') && pending.contains("U") && pending.contains("view.toggle_units"),
         "pending status must show prefix and next keys with command, got: {pending}"
     );
     assert_eq!(
@@ -173,9 +173,9 @@ fn key_sequence_shows_pending_then_runs() {
         "completed key sequence must run view.toggle_units"
     );
 
-    // Pressing 'G' then Escape cancels the pending sequence without running the command.
+    // Pressing 'J' then Escape cancels the pending sequence without running the command.
     shell.step_input(
-        key_event(egui::Key::G, egui::Modifiers::NONE),
+        key_event(egui::Key::J, egui::Modifiers::NONE),
         Duration::from_millis(80),
     );
     assert!(shell.shell.state.status.pending_keys.is_some());
@@ -663,6 +663,411 @@ fn unmatched_pre_stamped_events_are_dropped() {
             .iter()
             .any(|(inp, _)| matches!(inp, Input::PointerDown { .. })),
         "unmatched pre-stamped click must not be replayed: {events:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn keyboard_cursor_commands_reach_active_tool_and_clear_on_drop() {
+    let (dir, pcb) = make_temp_board("kbd_cursor_wire");
+    let mut shell = HeadlessShell::new(None, [800, 600]).unwrap();
+    setup_board(&mut shell, &pcb);
+
+    let recorded = Arc::new(Mutex::new(Vec::new()));
+    let snap = shell.shell.state.snapshot.clone().unwrap();
+    shell.shell.state.editor.activate_tool(
+        Box::new(RecordingTool {
+            events: recorded.clone(),
+        }),
+        &snap,
+    );
+    shell.render_initial();
+
+    let dispatcher = shell.shell.state.handle.dispatcher().unwrap();
+    let reg = dispatcher
+        .as_any()
+        .downcast_ref::<ticad_edit::registry::Registry>()
+        .unwrap();
+    let cursor_click = reg.cursor_click();
+    let cursor_move = reg.cursor_move();
+    assert!(cursor_click.has_handler());
+    assert!(cursor_move.has_handler());
+
+    let start_center = shell.shell.state.editor.view.center;
+    let (step_x, _) = ticad_edit::kbd_cursor::grid_step_for_board(&snap.board);
+
+    // First step right (pointer off-canvas) -> 1 grid step from center.
+    shell
+        .shell
+        .state
+        .send_command("cursor.right", ticad_engine::command::Params::new());
+    let step1_pt = shell
+        .shell
+        .state
+        .editor
+        .cursor()
+        .expect("editor cursor updated after first cursor.right")
+        .snapped;
+    assert_eq!(step1_pt.x, start_center.x + step_x);
+
+    // Render a frame between steps (pointer off-canvas): cursor must survive and not reset.
+    shell.render_frame(Duration::from_millis(16));
+    assert_eq!(
+        shell.shell.state.editor.cursor().map(|c| c.snapped),
+        Some(step1_pt),
+        "editor cursor must survive frame when pointer is off-canvas"
+    );
+
+    // Second step right -> must reach 2 grid steps from center.
+    shell
+        .shell
+        .state
+        .send_command("cursor.right", ticad_engine::command::Params::new());
+    let step2_pt = shell
+        .shell
+        .state
+        .editor
+        .cursor()
+        .expect("editor cursor updated after second cursor.right")
+        .snapped;
+    assert_eq!(
+        step2_pt.x,
+        start_center.x + 2 * step_x,
+        "second cursor.right must build on first step across frames"
+    );
+
+    // Fast step right -> must pass shift=true to tool and step 10x.
+    shell.render_frame(Duration::from_millis(32));
+    shell.shell.state.send_command(
+        "cursor.right",
+        ticad_engine::command::Params::new().with("fast", ticad_engine::command::Value::Bool(true)),
+    );
+    let step_fast_pt = shell
+        .shell
+        .state
+        .editor
+        .cursor()
+        .expect("editor cursor updated after fast cursor.right")
+        .snapped;
+    assert_eq!(
+        step_fast_pt.x,
+        start_center.x + (2 + ticad_edit::kbd_cursor::FAST_STEP_MULTIPLIER) * step_x
+    );
+
+    // Render a frame before cursor.click (pointer off-canvas): click must land at step_fast_pt,
+    // not fall back to view.center.
+    shell.render_frame(Duration::from_millis(48));
+    shell
+        .shell
+        .state
+        .send_command("cursor.click", ticad_engine::command::Params::new());
+
+    let events = recorded.lock().unwrap();
+    assert!(
+        events.iter().any(|(inp, _)| matches!(
+            inp,
+            Input::PointerMove { point, modifiers } if *point == step_fast_pt && modifiers.shift
+        )),
+        "expected fast PointerMove at {step_fast_pt:?} with shift=true, got {events:?}"
+    );
+    assert!(
+        events.iter().any(|(inp, _)| matches!(inp, Input::PointerDown { point, .. } if *point == step_fast_pt)),
+        "expected PointerDown at {step_fast_pt:?}, got {events:?}"
+    );
+    assert!(
+        events.iter().any(|(inp, _)| matches!(inp, Input::PointerUp { point, .. } if *point == step_fast_pt)),
+        "expected PointerUp at {step_fast_pt:?}, got {events:?}"
+    );
+    drop(events);
+    drop(dispatcher);
+
+    drop(shell);
+    assert!(
+        !cursor_click.has_handler(),
+        "cursor_click handler must be cleared when ShellState drops"
+    );
+    assert!(
+        !cursor_move.has_handler(),
+        "cursor_move handler must be cleared when ShellState drops"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn keyboard_cursor_steps_build_across_frames_with_resting_pointer() {
+    let (dir, pcb) = make_temp_board("kbd_cursor_resting_ptr");
+    let mut shell = HeadlessShell::new(None, [800, 600]).unwrap();
+    setup_board(&mut shell, &pcb);
+
+    let snap = shell.shell.state.snapshot.clone().unwrap();
+    let (step_x, _) = ticad_edit::kbd_cursor::grid_step_for_board(&snap.board);
+    shell.render_initial();
+
+    // Move the pointer onto the canvas and let it rest there across frames.
+    let hover = egui::pos2(300.0, 250.0);
+    shell.step_inputs(
+        vec![egui::Event::PointerMoved(hover)],
+        Duration::from_millis(16),
+    );
+    let mouse_pt = shell
+        .shell
+        .state
+        .editor
+        .cursor()
+        .expect("cursor set after PointerMoved on canvas")
+        .snapped;
+
+    // First keyboard step starts from the resting mouse position.
+    shell
+        .shell
+        .state
+        .send_command("cursor.right", ticad_engine::command::Params::new());
+    let step1_pt = shell.shell.state.editor.cursor().unwrap().snapped;
+    assert!(step1_pt.x > mouse_pt.x);
+
+    // Render a frame with the pointer still resting on the canvas (no PointerMoved).
+    shell.render_frame(Duration::from_millis(32));
+
+    // Second keyboard step must build on step 1, not restart from the resting mouse position.
+    shell
+        .shell
+        .state
+        .send_command("cursor.right", ticad_engine::command::Params::new());
+    let step2_pt = shell.shell.state.editor.cursor().unwrap().snapped;
+    assert_eq!(step2_pt.x, step1_pt.x + step_x);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn stroke_gesture_draws_in_progress_and_updates_status_bar() {
+    let (dir, pcb) = make_temp_board("stroke_gesture_ui");
+    let mut shell = HeadlessShell::new(None, [800, 600]).unwrap();
+    setup_board(&mut shell, &pcb);
+
+    // Bind "E-S" stroke in Canvas context to view.toggle_units.
+    let pat = ticad_edit::gesture::StrokePattern::parse("E-S").unwrap();
+    {
+        let reg = shell
+            .shell
+            .state
+            .handle
+            .dispatcher()
+            .and_then(|d| {
+                d.as_any()
+                    .downcast_ref::<ticad_edit::Registry>()
+                    .map(|r| r.keymap())
+            })
+            .expect("keymap");
+        reg.lock()
+            .bind_gesture(Context::Canvas, pat, "view.toggle_units")
+            .unwrap();
+    }
+
+    shell.render_initial();
+    let canvas_rect = shell.shell.regions.canvas.expect("canvas rect");
+    let p0 = canvas_rect.center() - egui::vec2(60.0, 40.0);
+    let p1 = p0 + egui::vec2(90.0, 0.0);
+    let p2 = p1 + egui::vec2(0.0, 80.0);
+
+    let initial_units = shell.shell.state.status.units;
+
+    // Press right button and drag along E: stroke is active and drawn in progress.
+    shell.step_inputs(
+        vec![
+            egui::Event::PointerButton {
+                pos: p0,
+                button: egui::PointerButton::Secondary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerMoved(p1),
+        ],
+        Duration::from_millis(16),
+    );
+    assert!(shell.shell.state.gesture_recorder.is_active());
+    assert!(shell.shell.state.gesture_recorder.points().len() >= 2);
+
+    // Continue down along S and release: matched command runs and is named in status bar.
+    shell.step_inputs(
+        vec![
+            egui::Event::PointerMoved(p2),
+            egui::Event::PointerButton {
+                pos: p2,
+                button: egui::PointerButton::Secondary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+        Duration::from_millis(16),
+    );
+    assert!(!shell.shell.state.gesture_recorder.is_active());
+    assert_ne!(shell.shell.state.status.units, initial_units);
+    let msg = shell
+        .shell
+        .state
+        .status
+        .transient
+        .as_ref()
+        .map(|t| t.text.clone())
+        .unwrap_or_default();
+    assert!(
+        msg.contains("E-S"),
+        "status bar should name the matched pattern, got: {msg:?}"
+    );
+
+    // Unknown stroke ("W"): does nothing and says so in the status bar.
+    let units_after_match = shell.shell.state.status.units;
+    let q0 = canvas_rect.center() + egui::vec2(40.0, 0.0);
+    let q1 = q0 - egui::vec2(90.0, 0.0);
+    shell.step_inputs(
+        vec![
+            egui::Event::PointerButton {
+                pos: q0,
+                button: egui::PointerButton::Secondary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerMoved(q1),
+            egui::Event::PointerButton {
+                pos: q1,
+                button: egui::PointerButton::Secondary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+        Duration::from_millis(16),
+    );
+    assert_eq!(shell.shell.state.status.units, units_after_match);
+    let unknown_msg = shell
+        .shell
+        .state
+        .status
+        .transient
+        .as_ref()
+        .map(|t| t.text.clone())
+        .unwrap_or_default();
+    assert!(
+        unknown_msg.contains("W"),
+        "status bar should name the unknown gesture, got: {unknown_msg:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn stroke_gesture_released_outside_canvas_finishes_and_pointer_gone_cancels() {
+    let (dir, pcb) = make_temp_board("stroke_gesture_outside_release");
+    let mut shell = HeadlessShell::new(None, [800, 600]).unwrap();
+    setup_board(&mut shell, &pcb);
+
+    // Bind "E" stroke in Canvas context to view.toggle_units.
+    let pat = ticad_edit::gesture::StrokePattern::parse("E").unwrap();
+    {
+        let reg = shell
+            .shell
+            .state
+            .handle
+            .dispatcher()
+            .and_then(|d| {
+                d.as_any()
+                    .downcast_ref::<ticad_edit::Registry>()
+                    .map(|r| r.keymap())
+            })
+            .expect("keymap");
+        reg.lock()
+            .bind_gesture(Context::Canvas, pat, "view.toggle_units")
+            .unwrap();
+    }
+
+    shell.render_initial();
+    let canvas_rect = shell.shell.regions.canvas.expect("canvas rect");
+    let start = canvas_rect.center();
+    let outside = egui::pos2(canvas_rect.max.x + 80.0, start.y);
+    assert!(!canvas_rect.contains(outside));
+
+    let initial_units = shell.shell.state.status.units;
+
+    // Frame 1: press right button on canvas and drag east.
+    let mid = start + egui::vec2(60.0, 0.0);
+    shell.step_inputs(
+        vec![
+            egui::Event::PointerButton {
+                pos: start,
+                button: egui::PointerButton::Secondary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerMoved(mid),
+        ],
+        Duration::from_millis(16),
+    );
+    assert!(shell.shell.state.gesture_recorder.is_active());
+
+    // Frame 2: drag outside the canvas rect and release outside.
+    shell.step_inputs(
+        vec![
+            egui::Event::PointerMoved(outside),
+            egui::Event::PointerButton {
+                pos: outside,
+                button: egui::PointerButton::Secondary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+        Duration::from_millis(16),
+    );
+    assert!(
+        !shell.shell.state.gesture_recorder.is_active(),
+        "gesture recorder must not stay stuck after releasing outside canvas"
+    );
+    assert_ne!(shell.shell.state.status.units, initial_units);
+    let msg = shell
+        .shell
+        .state
+        .status
+        .transient
+        .as_ref()
+        .map(|t| t.text.clone())
+        .unwrap_or_default();
+    assert!(
+        msg.contains("E"),
+        "status bar should report the finished gesture on outside release, got: {msg:?}"
+    );
+
+    // Press right button on canvas, drag, then emit PointerGone in the next frame: stroke cancels and says so.
+    let p1 = start + egui::vec2(60.0, 0.0);
+    shell.step_inputs(
+        vec![
+            egui::Event::PointerButton {
+                pos: start,
+                button: egui::PointerButton::Secondary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerMoved(p1),
+        ],
+        Duration::from_millis(16),
+    );
+    assert!(shell.shell.state.gesture_recorder.is_active());
+    shell.step_inputs(vec![egui::Event::PointerGone], Duration::from_millis(16));
+    assert!(
+        !shell.shell.state.gesture_recorder.is_active(),
+        "gesture recorder must cancel on PointerGone"
+    );
+    let cancel_msg = shell
+        .shell
+        .state
+        .status
+        .transient
+        .as_ref()
+        .map(|t| t.text.clone())
+        .unwrap_or_default();
+    assert!(
+        !cancel_msg.is_empty(),
+        "status bar should report gesture cancellation on PointerGone"
     );
 
     let _ = std::fs::remove_dir_all(&dir);

@@ -1,6 +1,6 @@
 //! Circular array command: `array.polar` (T2.442, REQ_BRD_165, REQ_BRD_166).
 
-use super::array::{non_neg_usize, parse_mode, parse_point};
+use super::array::{non_neg_usize, parse_mode, parse_point_on_board};
 use super::reply;
 use super::transform::resolve_uuids;
 use crate::context::{ContextSpec, SelectionState};
@@ -13,7 +13,7 @@ use ticad_engine::EngineError;
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let sel = r.selection();
     let units = r.units();
-    let mut s = CommandSpec::new("array.polar", "Circular array");
+    let mut s = CommandSpec::new("array.polar", "Create Circular Array");
     s.description = "Duplicate or arrange the selected objects around a centre point with a user-set angle step, count, and start angle.".into();
     s.keywords = vec![
         "array".into(),
@@ -55,7 +55,8 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         s,
         Box::new(move |e, p| {
             let res = (|| {
-                let centre = parse_point(
+                let centre = parse_point_on_board(
+                    e.board().ok(),
                     p.str("centre").unwrap_or(""),
                     units.get().unit,
                     "centre",

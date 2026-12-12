@@ -70,6 +70,12 @@ const CASES: &[Case] = &[
     Case { id: "grid.prev", pre: &["grid.add fine 0.1 0.2"], line: Some("grid.prev") },
     Case { id: "grid.remove", pre: &["grid.add fine 0.1 0.2"], line: None },
     Case { id: "grid.set", pre: &["grid.add fine 0.1 0.2"], line: None },
+    Case { id: "guide.delete", pre: &["guide.add g1 horizontal 0 10"], line: None },
+    Case { id: "guide.move", pre: &["guide.add g1 horizontal 0 10"], line: None },
+    Case { id: "guide.rename", pre: &["guide.add g1 horizontal 0 10"], line: None },
+    Case { id: "snap_point.delete", pre: &["snap_point.add P1 10 20"], line: None },
+    Case { id: "snap_point.move", pre: &["snap_point.add P1 10 20"], line: None },
+    Case { id: "snap_point.rename", pre: &["snap_point.add P1 10 20"], line: None },
     Case { id: "group.add", pre: &["group.create pair {U1UUID} {R3UUID}"], line: Some("group.add pair {C9UUID}") },
     Case { id: "group.create", pre: &[], line: Some("group.create pair {U1UUID} {R3UUID}") },
     Case { id: "group.dissolve", pre: &["group.create pair {U1UUID} {R3UUID}"], line: None },
@@ -83,6 +89,7 @@ const CASES: &[Case] = &[
     Case { id: "keys.list", pre: &["keys.bind command=view.toggle_units key=Q"], line: Some("keys.list {DIR}/keys.html") },
     Case { id: "keys.unbind", pre: &["keys.bind command=view.toggle_units key=Q"], line: None },
     Case { id: "netgroup.define", pre: &[], line: Some("netgroup.define DDR_DQ /DATA-RB7,/CLOCK-RB6") },
+    Case { id: "net.report", pre: &[], line: Some("net.report {DIR}/net_report.csv") },
     Case { id: "netlist.apply", pre: &["netlist.plan {DIR}/board.net"], line: None },
     Case { id: "netlist.export", pre: &[], line: Some("netlist.export {DIR}/exported.net") },
     Case { id: "netlist.import", pre: &[], line: Some("netlist.import {DIR}/board.net") },
@@ -91,7 +98,11 @@ const CASES: &[Case] = &[
     Case { id: "object.remove", pre: &[], line: Some("object.remove {C9UUID}") },
     Case { id: "object.set", pre: &[], line: Some("object.set U1.7 Number=A1 Size=0.5mm 0.6mm") },
     Case { id: "pinpair.define", pre: &[], line: Some("pinpair.define clk_pads {NP} {P0} {P1}") },
+    Case { id: "query.delete", pre: &["query.save my_tracks \"Type == 'Track'\""], line: None },
+    Case { id: "query.run", pre: &["query.save my_tracks \"Type == 'Track'\""], line: None },
+    Case { id: "place.find", pre: &[], line: Some("place.find U1 x=25 y=25") },
     Case { id: "place.flip", pre: &[], line: Some("place.flip U1 axis=left-right") },
+    Case { id: "place.pick", pre: &["object.add footprint \"Reference=UP1 Position=500mm 500mm\""], line: Some("place.pick UP1 x=25 y=25") },
     Case { id: "place.table", pre: &[], line: Some("place.table {DIR}/positions.csv") },
     Case { id: "region.bend_line", pre: &["region.add flex_tail flex 10,10,40,30"], line: None },
     Case { id: "room.move", pre: &["area.add room F.Cu 2,2 8,8 name=RF class=Analog"], line: Some("room.move RF 5,10") },
@@ -103,6 +114,7 @@ const CASES: &[Case] = &[
     Case { id: "text.reset", pre: &["text.move U1 reference +2,-3"], line: Some("text.reset U1 reference") },
     Case { id: "via.stitch_edit", pre: &["via.stitch board GND 2.5mm"], line: Some("via.stitch_edit stitch_GND_1 pitch=3.0mm") },
     Case { id: "via.stitch_remove", pre: &["via.stitch board GND 2.5mm"], line: Some("via.stitch_remove stitch_GND_1") },
+    Case { id: "via.structure_define", pre: &["select.set {V0}"], line: Some("via.structure_define HS_VIA") },
     Case { id: "text.assembly", pre: &[], line: Some("text.assembly U1") },
     Case { id: "route.auto", pre: &["route.begin {P0} layer=F.Cu width=0.25"], line: Some("route.auto {P1}") },
     Case { id: "route.commit", pre: &["route.begin {P0} layer=F.Cu width=0.25", "route.auto {P1}"], line: None },
@@ -121,6 +133,9 @@ const CASES: &[Case] = &[
     Case { id: "rules.import", pre: &["rules.export {DIR}/zse.kicad_dru"], line: Some("rules.import {DIR}/zse.kicad_dru replace") },
     Case { id: "ruleset.assign", pre: &["ruleset.define fine \"clearance=0.15 track_width=0.15\"", "netclass.assign * Default"], line: None },
     Case { id: "setup.import", pre: &[], line: Some("setup.import {BOARD} netclasses,defaults") },
+    Case { id: "swap.gates", pre: &["netlist.import {DIR}/swap.net"], line: Some("swap.gates U1 A B") },
+    Case { id: "swap.optimise", pre: &["netlist.import {DIR}/swap.net"], line: Some("swap.optimise all") },
+    Case { id: "swap.pins", pre: &["netlist.import {DIR}/swap.net"], line: Some("swap.pins U1.1 U1.2") },
     Case { id: "outline.from_selection", pre: &["draw.rect Dwgs.User 0,0 20,10", "select.all_on_layer Dwgs.User"], line: Some("outline.from_selection") },
     Case { id: "shape.intersect", pre: &["outline.cutout rect=120,110,125,115", "select.all_on_layer Edge.Cuts"], line: Some("shape.intersect") },
     Case { id: "shape.merge", pre: &["outline.cutout rect=120,110,125,115", "select.all_on_layer Edge.Cuts"], line: Some("shape.merge") },
@@ -180,10 +195,17 @@ const CASES: &[Case] = &[
     Case { id: "inspect.distance", pre: &[], line: Some("inspect.distance {U1UUID} {R3UUID}") },
     Case { id: "inspect.report", pre: &[], line: Some("inspect.report {U1UUID}") },
     Case { id: "inspect.report_copy", pre: &[], line: Some("inspect.report_copy {U1UUID}") },
+    Case { id: "inspect.under_cursor", pre: &[], line: Some("inspect.under_cursor 10mm 10mm") },
+    Case { id: "drc.under_cursor", pre: &[], line: Some("drc.under_cursor 10mm 10mm") },
+    Case { id: "drc.next", pre: &[], line: Some("drc.next") },
+    Case { id: "drc.prev", pre: &[], line: Some("drc.prev") },
     Case { id: "select.connected", pre: &["select.set {T0}"], line: None },
     Case { id: "select.net", pre: &[], line: Some("select.net {NP}") },
     Case { id: "select.net_copper", pre: &[], line: Some("select.net_copper {NP}") },
     Case { id: "select.net_remove", pre: &["select.net {NP}"], line: Some("select.net_remove {NP}") },
+    Case { id: "select.similar", pre: &[], line: Some("select.similar {U1UUID} attributes=\"Layer=same\"") },
+    Case { id: "select.narrow", pre: &["select.all"], line: Some("select.narrow types=tracks") },
+    Case { id: "select.exclude", pre: &["select.all"], line: Some("select.exclude types=tracks") },
     Case { id: "select.footprint_items", pre: &["select.set {U1UUID}"], line: None },
     Case { id: "select.group", pre: &["group.create pair {U1UUID} {R3UUID}", "select.set {U1UUID}"], line: None },
     Case { id: "select.block", pre: &[], line: Some("select.block /") },
@@ -237,6 +259,7 @@ const EXEMPT: &[(&str, &str)] = &[
 /// The command a test plugin registers: swept like the core commands.
 fn plugin_registry() -> Registry {
     let mut r = standard_registry();
+    r.cursor_click().set_handler(|_| true);
     r.prefs()
         .register_schema(|schema| {
             schema
@@ -295,6 +318,9 @@ fn copy_board(dir: &Path) -> PathBuf {
 /// A KiCad netlist with no parts, for `netlist.import` to read.
 const NETLIST: &str = "(export (version \"E\")\n  (design (source \"sweep\") (date \"\") (tool \"sweep\"))\n  (components)\n  (nets (net (code \"1\") (name \"GND\"))))\n";
 
+/// A netlist defining pin and gate swap groups on U1 for `swap.pins` and `swap.gates`.
+const SWAP_NETLIST: &str = "(export (version \"E\")\n  (design (source \"sweep\") (date \"\") (tool \"sweep\"))\n  (components\n    (comp (ref \"U1\")\n      (swap_groups (pins \"1\" \"2\") (gate \"A\" \"1\") (gate \"B\" \"2\"))))\n  (nets))\n";
+
 /// A tiny test board for `import.board` to read.
 const TINY_BOARD: &str = "#!ticad-test-board v1\nlayer TopLayer TopCopper\nnet GND\ntrack TopLayer 0 0 10 0 0.25 GND\n";
 
@@ -302,6 +328,7 @@ const TINY_BOARD: &str = "#!ticad-test-board v1\nlayer TopLayer TopCopper\nnet G
 /// board's own objects: the UUIDs of three footprints, and two pads on one net with that net.
 fn write_inputs(dir: &Path, board: &Path) -> Vec<(&'static str, String)> {
     std::fs::write(dir.join("board.net"), NETLIST).expect("write netlist");
+    std::fs::write(dir.join("swap.net"), SWAP_NETLIST).expect("write swap netlist");
     std::fs::write(dir.join("board.tiny"), TINY_BOARD).expect("write tiny board");
     std::fs::write(dir.join("positions.csv"), "ref,x,y,rotation\nU1,12.5,30,90\n").expect("write positions");
     std::fs::write(dir.join("edits.py"), "# the sweep's script file\n").expect("write script");
@@ -322,7 +349,8 @@ fn write_inputs(dir: &Path, board: &Path) -> Vec<(&'static str, String)> {
     let g0 = b.graphics.iter().next().map(|g| g.uuid.clone()).expect("a graphic on the sweep board");
     let t0 = b.tracks.iter().find(|t| !t.locked && matches!(t.geom, ticad_model::TrackGeom::Segment { .. })).map(|t| t.uuid.clone()).expect("an unlocked track on the sweep board");
     let z0 = b.zones.iter().next().map(|z| z.uuid.clone()).expect("a zone on the sweep board");
-    vec![("{U1UUID}", uuid("U1")), ("{R3UUID}", uuid("R3")), ("{C9UUID}", uuid("C9")), ("{G0UUID}", g0), ("{T0}", t0), ("{Z0UUID}", z0), ("{NP}", np), ("{P0}", pads[0].clone()), ("{P1}", pads[1].clone())]
+    let v0 = b.vias.iter().next().map(|v| v.uuid.clone()).expect("a via on the sweep board");
+    vec![("{U1UUID}", uuid("U1")), ("{R3UUID}", uuid("R3")), ("{C9UUID}", uuid("C9")), ("{G0UUID}", g0), ("{T0}", t0), ("{V0}", v0), ("{Z0UUID}", z0), ("{NP}", np), ("{P0}", pads[0].clone()), ("{P1}", pads[1].clone())]
 }
 
 /// The result of the sweep.

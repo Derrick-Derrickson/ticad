@@ -54,7 +54,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "route.begin",
-            "Begin route",
+            "Begin Route",
             "Start an interactive route at a pad (\"U3.7\") or a point (\"x,y\"); each following route_to is checked against the design rules and accepted or rejected.",
             "@",
             "route_begin",
@@ -73,7 +73,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "route.to",
-            "Route to",
+            "Route to Point",
             "Extend the active route with a straight segment to (x, y) mm, to a pad, or by an offset (dx, dy) from the head; accepted steps return only a tiny image of the head (terse mode, the default; no text), and rejected steps return REJECT text with the blocking item, required and actual clearance and the furthest legal point (head unchanged).",
             ">",
             "route_to",
@@ -84,6 +84,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
                 text("pad").doc("Or a target pad \"R12.1\" (a straight segment to its centre)."),
                 len("dx").doc("Offset from the head in mm, used with dy."),
                 len("dy").doc("Offset from the head in mm, used with dx."),
+                text("at").doc("Or a target point 'X,Y' or 'ref:NAME'."),
             ],
             "Route/To",
             "route.to x=188.73 y=118",
@@ -91,6 +92,20 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         Box::new(|e, p| {
             if let Some(pad) = opt(p, "pad") {
                 return rp(e.route_to_pad(pad));
+            }
+            if let Some(at) = opt(p, "at") {
+                let board = match e.board() {
+                    Ok(b) => b,
+                    Err(err) => return rp(Err(err)),
+                };
+                return match crate::guides::parse_typed_point(
+                    board,
+                    at,
+                    ticad_model::numeric::LengthUnit::Mm,
+                ) {
+                    Ok(pt) => rp(e.route_to_pt(pt)),
+                    Err(msg) => Reply::error(msg),
+                };
             }
             match (p.length("x"), p.length("y"), p.length("dx"), p.length("dy")) {
                 (Some(x), Some(y), None, None) => rp(e.route_to(to_mm(x), to_mm(y))),
@@ -101,14 +116,14 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
                     }
                     None => Reply::error("no active route"),
                 },
-                _ => Reply::error("route.to needs x and y, dx and dy, or pad"),
+                _ => Reply::error("route.to needs x and y, dx and dy, pad, or at"),
             }
         }),
     )?;
     reg.register(
         spec(
             "route.shove",
-            "Route to, shoving",
+            "Route with Shove",
             "Like route_to (x, y) but push-and-shove: other nets' unlocked tracks in the way are pushed aside around the new segment, keeping their end points (and pushing further tracks if needed, up to 6 lines); if that cannot make room they are ripped up and re-routed instead, all-or-nothing as one undo step, and the reply says what moved.",
             ">!",
             "route_shove",
@@ -127,7 +142,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "route.follow",
-            "Follow contour",
+            "Follow Contour",
             "Follow a board edge, flex outline or existing route at the given offset (never less than the resolved clearance) from the head to the cursor's projection onto it, with arcs where the guide has arcs.",
             "follow",
             "route_follow",
@@ -155,21 +170,24 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "route.via",
-            "Route via",
-            "Drop a via at the route head and continue on another copper layer (or toggle the active layer pair when layer is omitted); the reply is an image of the head.",
+            "Place Via",
+            "Drop a via (or named single-via structure) at the route head and continue on another copper layer (or toggle the active layer pair when layer is omitted); the reply is an image of the head.",
             "v",
             "route_via",
             &["v"],
-            vec![text("layer").doc("Layer to continue on after the via (\"B.Cu\", \"In1.Cu\", \"L2\", ...), or omit to toggle between the active layer pair.")],
+            vec![
+                text("layer").doc("Layer to continue on after the via (\"B.Cu\", \"In1.Cu\", \"L2\", ...), or omit to toggle between the active layer pair."),
+                text("structure").doc("Optional named single-via structure to place as one group at the route head."),
+            ],
             "Route/Via",
             "route.via B.Cu",
         ),
-        Box::new(|e, p| rp(e.route_via(opt(p, "layer")))),
+        Box::new(|e, p| rp(e.route_via_with_structure(opt(p, "layer"), opt(p, "structure")))),
     )?;
     reg.register(
         spec(
             "route.auto",
-            "Auto-route to target",
+            "Auto-Route to Target",
             "Auto-route from the head of the active route to a pad (\"R12.1\") or a point (\"x,y\") with a walkaround router (A*, vias allowed); every segment is verified by the exact rule checker.",
             ">>",
             "route_auto",
@@ -183,7 +201,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "route.variants",
-            "Route variants",
+            "Generate Route Variants",
             "Auto-route one connection several different ways in parallel (layers, via and bend costs, grid pitch), returning a ranked table and one image with all variants overlaid and numbered; follow with route_pick.",
             "?alt",
             "route_variants",
@@ -204,7 +222,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "route.pick",
-            "Pick route variant",
+            "Pick Route Variant",
             "Make one of the route_variants the active route (then route_commit).",
             "pick",
             "route_pick",
@@ -221,7 +239,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "route.undo",
-            "Undo route steps",
+            "Undo Route Steps",
             "Remove the last route steps, one by default.",
             "u",
             "route_undo",
@@ -239,17 +257,17 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         }),
     )?;
     reg.register(
-        spec("route.commit", "Commit route", "Commit the active route to the board as one undo step.", ".", "route_commit", &[".", "c"], vec![], "Route/Commit", "route.commit"),
+        spec("route.commit", "Commit Route", "Commit the active route to the board as one undo step.", ".", "route_commit", &[".", "c"], vec![], "Route/Commit", "route.commit"),
         Box::new(|e, _| tx(e.route_commit())),
     )?;
     reg.register(
-        spec("route.abort", "Abort route", "Discard the active route.", "x", "route_abort", &["x"], vec![], "Route/Abort", "route.abort"),
+        spec("route.abort", "Abort Route", "Discard the active route.", "x", "route_abort", &["x"], vec![], "Route/Abort", "route.abort"),
         Box::new(|e, _| tx(e.route_abort())),
     )?;
     reg.register(
         spec(
             "route.options",
-            "Route options",
+            "Set Route Options",
             "Configure route-step images (on/off, token budget, region size), terse replies (on over MCP by default) and the auto-routing layers, changing only the given settings.",
             "",
             "route_options",
@@ -280,7 +298,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "route.finish",
-            "Auto-route everything",
+            "Auto-Route Everything",
             "Auto-route every remaining connection: walkaround routing first; where a connection has no free path, rip up the other nets' tracks and vias in the way, route it, and re-route what was ripped (kept only if fewer connections stay unrouted), as one undoable change; refill zones and run drc afterwards.",
             "fin",
             "route_finish",
@@ -307,7 +325,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "route.auto_layers",
-            "Auto-route layers",
+            "Set Auto-Route Layers",
             "Set or report the layers auto-routing may put tracks on.",
             "autolayers",
             "route_auto_layers",
@@ -321,7 +339,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "route.arc_radius",
-            "Arc corner radius",
+            "Set Arc Corner Radius",
             "Set, step (+ or -), or report the corner arc radius for arc45 and arc90 routing.",
             "",
             "route_arc_radius",
@@ -502,9 +520,11 @@ fn options(e: &mut Engine, p: &Params) -> Reply {
     }
     if settings_changed && let Some(r) = e.route.as_mut() {
         r.settings = e.route_settings.clone();
+        r.bump_rev();
         if let Some(po) = parsed_posture {
             r.set_posture(po);
         }
+        e.persist_route_to_journal();
     }
     let layers_note = match opt(p, "auto_layers") {
         Some(l) => match e.set_auto_layers(Some(l)) {

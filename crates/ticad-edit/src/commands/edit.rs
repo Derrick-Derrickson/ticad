@@ -17,7 +17,7 @@ fn coord(name: &str) -> ParamSpec {
 }
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
-    let mut s = CommandSpec::new("place.move", "Move or rotate a footprint");
+    let mut s = CommandSpec::new("place.move", "Move or Rotate a Footprint");
     s.description = "Move and/or rotate a footprint to an absolute position (lengths, bare numbers in the display unit) and rotation (degrees), keeping any of x, y or rotation that is left out."
         .into();
     s.keywords = vec!["move".into(), "rotate".into(), "place".into()];
@@ -31,17 +31,33 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         coord("x").doc("New X in mm (omit to keep)."),
         coord("y").doc("New Y in mm, down is positive (omit to keep)."),
         ParamSpec::optional_keep("rotation", ParamType::Angle).unit("deg").doc("Absolute rotation in degrees (omit to keep)."),
+        ParamSpec::optional_keep("at", ParamType::Text).doc("Target point 'X,Y' or 'ref:NAME' (alternative to x/y)."),
     ];
     r.register(
         s,
         Box::new(|e, p| {
             let len = |n: &str| p.length(n).map(nm_to_mm);
+            let (x, y) = if let Some(at_raw) = p.str("at").map(str::trim).filter(|s| !s.is_empty()) {
+                if p.length("x").is_some() || p.length("y").is_some() {
+                    return reply(Err(EngineError("place.move: pass either 'at' or 'x'/'y', not both".into())));
+                }
+                let board = match e.board() {
+                    Ok(b) => b,
+                    Err(err) => return reply(Err(err)),
+                };
+                match crate::guides::parse_typed_point_mm(board, at_raw, ticad_model::numeric::LengthUnit::Mm) {
+                    Ok((ax, ay)) => (Some(ax), Some(ay)),
+                    Err(msg) => return reply(Err(EngineError(msg))),
+                }
+            } else {
+                (len("x"), len("y"))
+            };
             let rot = p.num("rotation");
-            reply(e.place(p.str("reference").unwrap_or(""), len("x"), len("y"), rot))
+            reply(e.place(p.str("reference").unwrap_or(""), x, y, rot))
         }),
     )?;
 
-    let mut s = CommandSpec::new("place.flip", "Flip a footprint to the other side");
+    let mut s = CommandSpec::new("place.flip", "Flip a Footprint to the Other Side");
     s.description = "Flip a footprint to the other side, moving its pads, graphics, texts and fields to the paired layers and mirroring \
 them about the footprint origin, with `axis` top-bottom (mirror y, the angle becomes minus the angle; the default) or left-right \
 (mirror x, the angle becomes 180 minus the angle)."
@@ -69,7 +85,7 @@ them about the footprint origin, with `axis` top-bottom (mirror y, the angle bec
         }),
     )?;
 
-    let mut s = CommandSpec::new("place.table", "Place footprints from a table");
+    let mut s = CommandSpec::new("place.table", "Place Footprints from a Table");
     s.description = "Place footprints from a CSV/TSV table with columns ref, x, y and optionally rot (or rotation) and side \
 (KiCad .pos CSV works too)."
         .into();
@@ -82,7 +98,7 @@ them about the footprint origin, with `axis` top-bottom (mirror y, the angle bec
     s.params = vec![ParamSpec::required("path", ParamType::Text).doc("Path to the table: CSV or TSV with a header row naming ref, x, y and optionally rot (or rotation) and side; a KiCad .pos file works too.")];
     r.register(s, Box::new(|e, p| reply(e.place_table(std::path::Path::new(p.str("path").unwrap_or(""))))))?;
 
-    let mut s = CommandSpec::new("edit.delete_at", "Delete tracks and vias at a point");
+    let mut s = CommandSpec::new("edit.delete_at", "Delete Tracks and Vias at a Point");
     s.description = "Delete tracks and vias under a point, where `layer` is needed when copper of several layers or nets crosses there (or \"all\")."
         .into();
     s.keywords = vec!["delete".into(), "track".into(), "via".into()];
@@ -116,7 +132,7 @@ them about the footprint origin, with `axis` top-bottom (mirror y, the angle bec
         }),
     )?;
 
-    let mut s = CommandSpec::new("edit.rip_net", "Rip up a net");
+    let mut s = CommandSpec::new("edit.rip_net", "Rip Up a Net");
     s.description = "Rip up (delete) all tracks and vias of a net.".into();
     s.keywords = vec!["rip".into(), "unroute".into(), "net".into()];
     s.menu = Some("Edit/Rip up net".into());

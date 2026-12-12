@@ -108,6 +108,7 @@ fn req_rte_043_routing_readout_shows_net_layer_width_via_mode_length() {
     let handle = EngineHandle::spawn(engine);
     let snapshot = handle.latest().expect("snapshot");
     let mut editor = EditorState::new();
+    editor.set_grid_visible(false);
 
     let view = test_view((50.0, 50.0), (800, 800));
     let registry = OverlayRegistry::with_defaults();

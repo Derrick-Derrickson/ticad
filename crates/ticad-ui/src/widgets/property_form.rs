@@ -316,9 +316,14 @@ impl PropertyForm {
                                         Layout::right_to_left(Align::Center),
                                         |ui| {
                                             let lbl = ui.label(
-                                                RichText::new(label_text)
+                                                RichText::new(&label_text)
                                                     .font(tokens.text_body.clone())
                                                     .color(tokens.fg_text),
+                                            );
+                                            crate::a11y::label_response(
+                                                &lbl,
+                                                egui::accesskit::Role::Label,
+                                                &label_text,
                                             );
                                             if let Some(desc) = &field.description {
                                                 lbl.on_hover_text(desc);

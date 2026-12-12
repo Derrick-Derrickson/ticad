@@ -374,6 +374,8 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
     }
     crate::layerdefs::read(&mut b, root);
     crate::grid::read(&mut b, root);
+    crate::guides::read(&mut b, root);
+    crate::via_structure::read(&mut b, root);
     crate::sheet::read(&mut b, root);
     crate::diffpair::read(&mut b, root);
     crate::netgroup::read(&mut b, root);
@@ -725,10 +727,9 @@ fn read_graphic(ctx: &mut Ctx, e: &Sexpr, xf: Option<Xf>) -> Option<Graphic> {
             if eff.is_some_and(|f| f.has_flag("hide")) || e.child_str("hide") == Some("yes") {
                 return None;
             }
+            // An empty text is kept: it draws nothing, but it is part of the footprint (an
+            // Altium board can carry one, and its save would otherwise lose it).
             let mut item = crate::annot::TextItem::from_fp_node(e)?;
-            if item.text.is_empty() {
-                return None;
-            }
             // Footprint-local to board coordinates; the upright rule stays in the layout. KiCad
             // writes the text angle as the absolute on-screen angle (the footprint's rotation is
             // already included), so only the anchor moves.

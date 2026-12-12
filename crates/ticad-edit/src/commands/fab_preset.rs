@@ -29,10 +29,18 @@ fn spec(
 }
 
 pub fn register(reg: &mut Registry) -> Result<(), String> {
+    register_with_plugins(reg, crate::commands::script::PluginState::new(Vec::new()))
+}
+
+pub fn register_with_plugins(
+    reg: &mut Registry,
+    plugins: std::sync::Arc<crate::commands::script::PluginState>,
+) -> Result<(), String> {
+    let save_plugins = std::sync::Arc::clone(&plugins);
     reg.register(
         spec(
             "fab.preset_save",
-            "Save output preset",
+            "Save Output Preset",
             "Save the current fabrication output settings to a named TOML preset file in the project or user configuration.",
             vec![
                 ParamSpec::required("name", ParamType::Text)
@@ -42,15 +50,20 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
             ],
             "fab.preset_save my_preset",
         ),
-        Box::new(|e: &mut Engine, p: &Params| {
-            reply(e.fab_preset_save(p.str("name").unwrap_or_default(), p.str("scope")))
+        Box::new(move |e: &mut Engine, p: &Params| {
+            reply(e.fab_preset_save_with(
+                p.str("name").unwrap_or_default(),
+                p.str("scope"),
+                &save_plugins.exporter_generators(),
+            ))
         }),
     )?;
 
+    let load_plugins = std::sync::Arc::clone(&plugins);
     reg.register(
         spec(
             "fab.preset_load",
-            "Load output preset",
+            "Load Output Preset",
             "Load a named fabrication output preset from the project or user configuration into ticad.toml.",
             vec![
                 ParamSpec::required("name", ParamType::Text)
@@ -60,14 +73,18 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
             ],
             "fab.preset_load my_preset",
         ),
-        Box::new(|e: &mut Engine, p: &Params| {
-            reply(e.fab_preset_load(p.str("name").unwrap_or_default(), p.str("scope")))
+        Box::new(move |e: &mut Engine, p: &Params| {
+            reply(e.fab_preset_load_with(
+                p.str("name").unwrap_or_default(),
+                p.str("scope"),
+                &load_plugins.exporter_generators(),
+            ))
         }),
     )?;
 
     let mut list = spec(
         "fab.preset_list",
-        "List output presets",
+        "List Output Presets",
         "List user-defined fabrication output presets available in the project and user configuration.",
         vec![],
         "fab.preset_list",

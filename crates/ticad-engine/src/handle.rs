@@ -34,11 +34,26 @@ pub struct Command {
     images: Option<bool>,
 }
 
+/// One command in an atomic batch executed inside a single commit scope.
+#[derive(Clone, Debug)]
+pub struct BatchCommand {
+    pub id: String,
+    pub params: Params,
+    /// Optional context label (e.g. cell coordinates/name) prepended when this command fails.
+    pub error_context: Option<String>,
+}
+
 /// A read-only question for the commit thread, answered with a boxed result.
 type Query = Box<dyn FnOnce(&Engine) -> Box<dyn Any + Send> + Send>;
 
 enum Msg {
     Run(Command),
+    /// Run a batch of commands inside one commit scope; abort on any error.
+    RunBatch {
+        title: String,
+        commands: Vec<BatchCommand>,
+        reply: Sender<Reply>,
+    },
     /// Read-only: the engine is borrowed, never mutated.
     Query(Query, Sender<Box<dyn Any + Send>>),
     /// Answered with None when no board is open.
@@ -105,10 +120,22 @@ struct Published {
     jobs: ArcSwap<ticad_core::jobs::Jobs>,
     /// Shared atomic size in bytes of the active recovery journal (None: no active journal).
     journal_size: ArcSwapOption<AtomicU64>,
+    /// Lock-free sender for in-progress tool state to the active recovery journal writer.
+    tool_state_sender: ArcSwapOption<crate::journal_writer::ToolStateSender>,
     /// Last planned netlist ECO awaiting `netlist.apply`, if any.
     pending_eco: ArcSwapOption<crate::eco::Eco>,
     /// Generation counter for `pending_eco`, bumped only when it changes.
     pending_eco_gen: AtomicU64,
+    /// Whether the open board has unsaved changes (`Session::unsaved`).
+    unsaved: std::sync::atomic::AtomicBool,
+    /// Current interactive routing settings (`Engine.route_settings`).
+    route_settings: ArcSwap<ticad_route::RouteSettings>,
+    /// Fixed segments of the active route session (`(start, end, width_nm)`).
+    active_route_segments: ArcSwap<Vec<(ticad_model::Point, ticad_model::Point, ticad_model::Nm)>>,
+    /// Active route session (`Engine.route`), lock-free.
+    active_route: ArcSwapOption<ticad_route::Route>,
+    /// Revision of the published `active_route` (`0` when `None`).
+    active_route_rev: AtomicU64,
 }
 
 impl EngineHandle {
@@ -120,8 +147,14 @@ impl EngineHandle {
             path: ArcSwapOption::new(engine.board_path().map(Arc::new)),
             jobs: ArcSwap::from(engine.jobs()),
             journal_size: ArcSwapOption::new(engine.journal_size_atomic()),
+            tool_state_sender: ArcSwapOption::new(engine.tool_state_sender().map(Arc::new)),
             pending_eco: ArcSwapOption::new(engine.pending_eco.clone()),
             pending_eco_gen: AtomicU64::new(engine.pending_eco_gen),
+            unsaved: std::sync::atomic::AtomicBool::new(engine.s().is_ok_and(|s| s.unsaved())),
+            route_settings: ArcSwap::from(Arc::new(engine.route_settings.clone())),
+            active_route_segments: ArcSwap::from(Arc::new(engine.active_route_segments())),
+            active_route: ArcSwapOption::new(engine.route.clone().map(Arc::new)),
+            active_route_rev: AtomicU64::new(engine.route.as_ref().map_or(0, |r| r.rev())),
         });
         let (tx, rx) = mpsc::channel();
         let shared = published.clone();
@@ -142,6 +175,23 @@ impl EngineHandle {
         self.published.dispatch.load_full().map(|d| Arc::clone(&*d))
     }
 
+    /// The engine's current interactive routing settings (`Engine.route_settings`).
+    pub fn route_settings(&self) -> ticad_route::RouteSettings {
+        (**self.published.route_settings.load()).clone()
+    }
+
+    /// Fixed segments of the active route session (`(start, end, width_nm)`), lock-free.
+    pub fn active_route_segments(
+        &self,
+    ) -> Arc<Vec<(ticad_model::Point, ticad_model::Point, ticad_model::Nm)>> {
+        self.published.active_route_segments.load_full()
+    }
+
+    /// Active route session (`Engine.route`), lock-free.
+    pub fn active_route(&self) -> Option<Arc<ticad_route::Route>> {
+        self.published.active_route.load_full()
+    }
+
     /// Queue the command `id` with `params`. The reply arrives on the returned receiver, after
     /// every command sent earlier from any handle to this board. A closed receiver means the
     /// commit thread has stopped.
@@ -152,6 +202,18 @@ impl EngineHandle {
     /// Like `invoke`, with route-step images off for this command (the tl language's setting).
     pub fn invoke_tl(&self, id: &str, params: Params) -> Receiver<Reply> {
         self.send_command(id, params, Some(false))
+    }
+
+    /// Run `commands` sequentially inside a single commit scope titled `title`.
+    /// If any command fails, the entire scope is rolled back and its error reply is returned.
+    pub fn invoke_batch(&self, title: impl Into<String>, commands: Vec<BatchCommand>) -> Receiver<Reply> {
+        let (reply, rx) = mpsc::channel();
+        let _ = self.tx.send(Msg::RunBatch {
+            title: title.into(),
+            commands,
+            reply,
+        });
+        rx
     }
 
     fn send_command(&self, id: &str, params: Params, images: Option<bool>) -> Receiver<Reply> {
@@ -212,6 +274,12 @@ impl EngineHandle {
         self.published.latest.load_full().map(|l| l.load())
     }
 
+    /// Whether the open board has unsaved changes since it was loaded or last saved.
+    /// Takes no lock and does not wait for the commit thread.
+    pub fn is_unsaved(&self) -> bool {
+        self.published.unsaved.load(Ordering::Relaxed)
+    }
+
     /// The file of the current board, as of the last answered command. Takes no lock and does not
     /// wait for the commit thread.
     pub fn path(&self) -> Option<std::path::PathBuf> {
@@ -247,6 +315,14 @@ impl EngineHandle {
             .journal_size
             .load_full()
             .map(|a| a.load(Ordering::Relaxed))
+    }
+
+    /// Lock-free handle for sending in-progress tool state to the active recovery journal writer.
+    pub fn tool_state_sender(&self) -> Option<crate::journal_writer::ToolStateSender> {
+        self.published
+            .tool_state_sender
+            .load_full()
+            .map(|s| (*s).clone())
     }
 
     /// Flush all pending commits to the recovery journal and fsync.
@@ -288,6 +364,11 @@ impl EngineHandle {
     /// Return the recovery status from the most recent `open` call, if any.
     pub fn recovery_status(&self) -> Option<RecoveryStatus> {
         self.query(|e| e.recovery_status().cloned()).flatten()
+    }
+
+    /// Whether a route session is currently active on the underlying engine.
+    pub fn has_active_route(&self) -> bool {
+        self.query(Engine::has_active_route).unwrap_or(false)
     }
 
     /// Discard recovered changes (keeping the journal as a dated file) and reopen the saved board.
@@ -373,11 +454,54 @@ fn pump(engine: &mut Engine, published: &Published, subs: &mut Vec<Sub>) {
     published.path.store(engine.board_path().map(Arc::new));
     published.jobs.store(engine.jobs());
     published.journal_size.store(engine.journal_size_atomic());
+    let current_tss = engine.tool_state_sender();
+    let tss_changed = {
+        let prev_tss = published.tool_state_sender.load();
+        match (prev_tss.as_deref(), current_tss.as_ref()) {
+            (None, None) => false,
+            (Some(a), Some(b)) => !a.same_channel(b),
+            _ => true,
+        }
+    };
+    if tss_changed {
+        published
+            .tool_state_sender
+            .store(current_tss.map(Arc::new));
+    }
+    published
+        .unsaved
+        .store(engine.s().is_ok_and(|s| s.unsaved()), Ordering::Relaxed);
     if published.pending_eco_gen.load(Ordering::Relaxed) != engine.pending_eco_gen {
         published.pending_eco.store(engine.pending_eco.clone());
         published
             .pending_eco_gen
             .store(engine.pending_eco_gen, Ordering::Release);
+    }
+    if **published.route_settings.load() != engine.route_settings {
+        published
+            .route_settings
+            .store(Arc::new(engine.route_settings.clone()));
+    }
+    let next_route_segs = engine.active_route_segments();
+    if **published.active_route_segments.load() != next_route_segs {
+        published
+            .active_route_segments
+            .store(Arc::new(next_route_segs));
+    }
+    match &engine.route {
+        None => {
+            if published.active_route_rev.load(Ordering::Relaxed) != 0 {
+                published.active_route.store(None);
+                published.active_route_rev.store(0, Ordering::Release);
+            }
+        }
+        Some(r) => {
+            let rev = r.rev();
+            if published.active_route_rev.load(Ordering::Relaxed) != rev {
+                published.active_route.store(Some(Arc::new(r.clone())));
+                published.active_route_rev.store(rev, Ordering::Release);
+            }
+        }
     }
     subs.retain_mut(|sub| {
         while let Ok(cs) = sub.feed.try_recv() {
@@ -438,6 +562,53 @@ fn run(mut engine: Engine, rx: Receiver<Msg>, published: Arc<Published>) {
                     Ok(r) => r,
                     Err(p) => Reply::error(format!("command failed: {}", panic_text(&*p))),
                 };
+                pump(&mut engine, &published, &mut subs);
+                let _ = reply.send(out);
+                if let Some(w) = &wake {
+                    w();
+                }
+            }
+            Msg::RunBatch {
+                title,
+                commands,
+                reply,
+            } => {
+                let mark = engine.s_mut().ok().map(|s| s.begin_scope());
+                let batch_finish = engine.dispatcher().map(|d| d.batch_guard());
+                let mut out = Reply::text(String::new());
+                let mut failed = false;
+                for cmd in commands {
+                    let r = match catch_unwind(AssertUnwindSafe(|| {
+                        engine.invoke(&cmd.id, cmd.params)
+                    })) {
+                        Ok(r) => r,
+                        Err(p) => Reply::error(format!(
+                            "command '{}' failed: {}",
+                            cmd.id,
+                            panic_text(&*p)
+                        )),
+                    };
+                    if r.is_error {
+                        let msg = match cmd.error_context {
+                            Some(ctx) if !ctx.is_empty() => format!("{ctx}: {}", r.text),
+                            _ => r.text,
+                        };
+                        out = Reply::error(msg);
+                        failed = true;
+                        break;
+                    }
+                    out = r;
+                }
+                if let (Some(mark), Ok(s)) = (mark, engine.s_mut()) {
+                    if failed {
+                        s.abort_scope(mark);
+                    } else {
+                        s.end_scope(&title);
+                    }
+                }
+                if let Some(finish) = batch_finish {
+                    finish(!failed);
+                }
                 pump(&mut engine, &published, &mut subs);
                 let _ = reply.send(out);
                 if let Some(w) = &wake {

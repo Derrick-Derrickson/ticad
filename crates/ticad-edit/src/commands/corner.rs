@@ -116,7 +116,7 @@ fn items_param() -> ParamSpec {
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let sel_fillet = r.selection();
-    let mut s = CommandSpec::new("outline.fillet", "Fillet outline corners");
+    let mut s = CommandSpec::new("outline.fillet", "Fillet Outline Corners");
     s.description = "Fillet selected board outline corners with a tangent arc of the given radius.".into();
     s.keywords = vec!["outline".into(), "fillet".into(), "corner".into(), "arc".into(), "round".into()];
     s.menu = Some("Edit/Outline/Fillet corners".into());
@@ -136,7 +136,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     let sel_chamfer = r.selection();
-    let mut s = CommandSpec::new("outline.chamfer", "Chamfer outline corners");
+    let mut s = CommandSpec::new("outline.chamfer", "Chamfer Outline Corners");
     s.description = "Chamfer selected board outline corners by trimming both edges by the given distance.".into();
     s.keywords = vec!["outline".into(), "chamfer".into(), "corner".into(), "bevel".into()];
     s.menu = Some("Edit/Outline/Chamfer corners".into());
@@ -156,7 +156,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     let sel_dogbone = r.selection();
-    let mut s = CommandSpec::new("outline.dogbone", "Dog-bone outline corners");
+    let mut s = CommandSpec::new("outline.dogbone", "Dog-Bone Outline Corners");
     s.description = "Add dog-bone relief arcs of the given tool diameter to internal corners of routed slots and cut-outs.".into();
     s.keywords = vec!["outline".into(), "dogbone".into(), "slot".into(), "relief".into(), "corner".into()];
     s.menu = Some("Edit/Outline/Dog-bone corners".into());

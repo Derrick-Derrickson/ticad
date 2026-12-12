@@ -269,7 +269,14 @@ fn cases(scratch: &Scratch) -> Vec<(Vec<String>, Vec<String>)> {
         (script(&["?s 5"]), script(&["query.placement_score limit=5"])),
         (script(&["drc", "drc 0,0,60,45"]), script(&["check.drc limit=20", "check.drc region=0,0,60,45 limit=20"])),
         // Edits: footprints, tracks, references, undo and redo.
-        (script(&["mv C10 50,50 r90"]), script(&["place.move C10 x=50mm y=50mm rotation=90"])),
+        (
+            script(&["mv C10 50,50 r90", "mv C10 ref:RP1", "mv C10 ref:RP1 r90"]),
+            script(&[
+                "place.move C10 x=50mm y=50mm rotation=90",
+                "place.move C10 at=ref:RP1",
+                "place.move C10 at=ref:RP1 rotation=90",
+            ]),
+        ),
         (script(&["rot C10 45"]), script(&["place.move C10 rotation=45"])),
         (script(&["del 50,50", "del 50,50 F.Cu", "del 50,50 all"]), script(&[
             "edit.delete_at x=50mm y=50mm",
@@ -486,5 +493,73 @@ fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
         } else if p.extension().is_some_and(|x| x == "rs") {
             out.push(p);
         }
+    }
+}
+
+#[test]
+fn tl_route_coord_forms_match_submit_typed_coord() {
+    use std::sync::Arc;
+    use ticad_core::Snapshot;
+    use ticad_edit::tool::{Input, Tool, ToolStep};
+    use ticad_edit::{CoordDisplay, DisplayUnits, EditorState, UnitsHandle};
+    use ticad_model::numeric::LengthUnit;
+    use ticad_model::Board;
+
+    struct DummyTool;
+    impl Tool for DummyTool {
+        fn id(&self) -> &str {
+            "dummy"
+        }
+        fn on_input(&mut self, _input: &Input, _snapshot: &Snapshot) -> ToolStep {
+            ToolStep::cont()
+        }
+    }
+
+    let scratch = Scratch::new();
+    let pcb = fixture(
+        &scratch,
+        "empty.kicad_pcb",
+        "(kicad_pcb (version 20240108) (generator \"test\") (layers (0 \"F.Cu\" signal)) (net 0 \"\") (net 1 \"SIG\"))\n",
+    );
+    let mut eng = Engine::new();
+    eng.open(Path::new(&pcb)).expect("open minimal board");
+
+    let coords = [
+        "100mil,2mm",
+        "10mm/2,2*5mm",
+        "+100mil,-500um",
+        "+-1,+-2",
+        "5<90deg",
+    ];
+
+    let r0 = exec_line(&mut eng, "@10,10 F.Cu net SIG").expect("route begin");
+    assert!(!r0.reply.is_error, "begin failed: {}", r0.reply.text);
+    for c in coords {
+        let line = format!("> {c}");
+        let res = exec_line(&mut eng, &line).expect("route to");
+        assert!(!res.reply.is_error, "`{line}` failed: {}", res.reply.text);
+    }
+    let commit = exec_line(&mut eng, ".").expect("commit");
+    assert!(!commit.reply.is_error, "commit failed: {}", commit.reply.text);
+
+    let tracks = &eng.board().unwrap().tracks;
+    assert_eq!(tracks.len(), coords.len(), "expected one segment per `>` step");
+
+    // Drive the GUI typed-coordinate entry path with the default display (Y-down, page origin, mm).
+    let snap = Snapshot::new(0, Arc::new(Board::new()));
+    let mut state = EditorState::with_default_tool(Box::new(DummyTool));
+    let units = UnitsHandle::default();
+    units.set(DisplayUnits::new(LengthUnit::Mm, 6));
+    state.attach_units(units);
+    let display = CoordDisplay::default();
+
+    state.submit_typed_coord("10,10", &display, &snap).expect("start point");
+    for (idx, c) in coords.iter().enumerate() {
+        let (expected, _) = state.submit_typed_coord(c, &display, &snap).expect("gui coord");
+        let head = match tracks[idx].geom {
+            ticad_model::TrackGeom::Segment { b, .. } => b,
+            ticad_model::TrackGeom::Arc { end, .. } => end,
+        };
+        assert_eq!(head, expected, "tl `> {c}` head mismatch");
     }
 }

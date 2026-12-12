@@ -19,6 +19,7 @@ pub mod footprint;
 pub mod geom;
 pub mod grid;
 pub mod group;
+pub mod guides;
 pub mod item;
 pub mod items;
 pub mod layer;
@@ -43,6 +44,7 @@ pub mod text;
 pub mod units;
 pub mod uuids;
 pub mod variant;
+pub mod via_structure;
 pub mod waivers;
 
 pub use board::*;

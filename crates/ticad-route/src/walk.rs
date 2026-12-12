@@ -65,6 +65,8 @@ pub struct Walked {
 enum ObstacleId {
     Copper(u32),
     Keepout(usize),
+    PendingVia(usize),
+    PendingTrack(usize),
     Edge,
 }
 
@@ -167,6 +169,77 @@ impl<'a> WalkCtx<'a> {
                         },
                         ObstacleId::Copper(j),
                     ));
+                }
+            }
+        }
+
+        // Pending other-net vias and tracks (e.g. from placed via structures).
+        if !self.pending.vias.is_empty() || !self.pending.tracks.is_empty() {
+            let stack = self.b.copper_stack();
+            let me = ticad_rules::Subject {
+                item: ItemRef::Track(u32::MAX),
+                net: self.pending.net,
+                prims: std::slice::from_ref(&prim),
+            };
+            for (vi, pv) in self.pending.vias.iter().enumerate() {
+                if pv.net == self.pending.net || !crate::via::span_layers_of(&stack, pv.layers).contains(&l) {
+                    continue;
+                }
+                let pv_prim = Prim::cap(pv.pos, pv.pos, pv.size / 2);
+                let them = ticad_rules::Subject {
+                    item: ItemRef::Via(u32::MAX),
+                    net: pv.net,
+                    prims: std::slice::from_ref(&pv_prim),
+                };
+                let req = self.res.clearance(self.b, me, them, Some(l));
+                let g = gap(&prim, &pv_prim);
+                if g < req as f64 - ticad_drc::DRC_EPSILON {
+                    let deficit = req as f64 - g;
+                    if worst.as_ref().is_none_or(|w| deficit > w.0) {
+                        worst = Some((
+                            deficit,
+                            Blocker {
+                                item: None,
+                                what: format!("pending via ({}) on {l}", self.b.net_name(pv.net)),
+                                required: req,
+                                actual: g.max(0.0) as Nm,
+                                at: pv.pos,
+                            },
+                            ObstacleId::PendingVia(vi),
+                        ));
+                    }
+                }
+            }
+            for (ti, pt) in self.pending.tracks.iter().enumerate() {
+                if pt.net == self.pending.net || pt.layer != l {
+                    continue;
+                }
+                let pt_prim = match pt.geom {
+                    TrackGeom::Segment { a, b: tb } => Prim::cap(a, tb, pt.width / 2),
+                    TrackGeom::Arc { start, mid, end } => Prim::arc(start, mid, end, pt.width / 2),
+                };
+                let them = ticad_rules::Subject {
+                    item: ItemRef::Track(u32::MAX),
+                    net: pt.net,
+                    prims: std::slice::from_ref(&pt_prim),
+                };
+                let req = self.res.clearance(self.b, me, them, Some(l));
+                let g = gap(&prim, &pt_prim);
+                if g < req as f64 - ticad_drc::DRC_EPSILON {
+                    let deficit = req as f64 - g;
+                    if worst.as_ref().is_none_or(|w| deficit > w.0) {
+                        worst = Some((
+                            deficit,
+                            Blocker {
+                                item: None,
+                                what: format!("pending track ({}) on {l}", self.b.net_name(pt.net)),
+                                required: req,
+                                actual: g.max(0.0) as Nm,
+                                at: pt.endpoints().0,
+                            },
+                            ObstacleId::PendingTrack(ti),
+                        ));
+                    }
                 }
             }
         }
@@ -305,6 +378,46 @@ impl<'a> WalkCtx<'a> {
                     for p in ring {
                         push_octagon(&mut pts, f(*p), d);
                     }
+                }
+            }
+            ObstacleId::PendingVia(vi) => {
+                let pv = &self.pending.vias[vi];
+                let probe = Prim::cap(Point::new(0, 0), Point::new(0, 0), self.pending.width / 2);
+                let pv_prim = Prim::cap(pv.pos, pv.pos, pv.size / 2);
+                let me = ticad_rules::Subject {
+                    item: ItemRef::Track(u32::MAX),
+                    net: self.pending.net,
+                    prims: std::slice::from_ref(&probe),
+                };
+                let them = ticad_rules::Subject {
+                    item: ItemRef::Via(u32::MAX),
+                    net: pv.net,
+                    prims: std::slice::from_ref(&pv_prim),
+                };
+                let req = self.res.clearance(self.b, me, them, Some(self.pending.layer)) as f64;
+                let d = req + half_w + HULL_MARGIN_NM + pv.size as f64 * 0.5;
+                push_octagon(&mut pts, f(pv.pos), d);
+            }
+            ObstacleId::PendingTrack(ti) => {
+                let pt = &self.pending.tracks[ti];
+                let probe = Prim::cap(Point::new(0, 0), Point::new(0, 0), self.pending.width / 2);
+                let (a, tb) = pt.endpoints();
+                let pt_prim = Prim::cap(a, tb, pt.width / 2);
+                let me = ticad_rules::Subject {
+                    item: ItemRef::Track(u32::MAX),
+                    net: self.pending.net,
+                    prims: std::slice::from_ref(&probe),
+                };
+                let them = ticad_rules::Subject {
+                    item: ItemRef::Track(u32::MAX),
+                    net: pt.net,
+                    prims: std::slice::from_ref(&pt_prim),
+                };
+                let req = self.res.clearance(self.b, me, them, Some(self.pending.layer)) as f64;
+                let d = req + half_w + HULL_MARGIN_NM + pt.width as f64 * 0.5;
+                push_octagon(&mut pts, f(a), d);
+                if a != tb {
+                    push_octagon(&mut pts, f(tb), d);
                 }
             }
             ObstacleId::Edge => return Vec::new(),

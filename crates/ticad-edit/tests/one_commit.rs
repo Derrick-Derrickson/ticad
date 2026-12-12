@@ -134,6 +134,17 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
     };
     match id {
         "place.move" => Params::new().text("reference", "U3").text("x", "140").text("y", "60"),
+        "place.find" => Params::new().text("reference", "U3").text("x", "140").text("y", "60"),
+        "place.pick" => {
+            let r = e.invoke(
+                "object.add",
+                Params::new()
+                    .text("kind", "footprint")
+                    .text("props", "Reference=UP1 Position=500mm 500mm"),
+            );
+            assert!(!r.is_error, "setup place.pick: {}", r.text);
+            Params::new().text("reference", "UP1").text("x", "140").text("y", "60")
+        }
         "check.enable" => Params::new().text("name", "copper_clearance").text("scope", "online").text("state", "off"),
         "check.severity" => Params::new().text("name", "track_width").text("severity", "warning"),
         "check.waive" => {
@@ -217,6 +228,53 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             let r = e.invoke("netlist.plan", Params::new().text("path", dir.join("wf.net").to_str().unwrap()).text("libs", dir.join("libB").to_str().unwrap()));
             assert!(!r.is_error, "setup netlist.plan: {}", r.text);
             Params::new()
+        }
+        "swap.pins" | "swap.gates" | "swap.optimise" => {
+            let fp = e.board().unwrap().footprints.iter().find(|f| {
+                let mut seen = std::collections::BTreeSet::new();
+                f.pads.iter().filter(|p| !p.number.is_empty() && seen.insert(p.number.clone())).count() >= 2
+            }).expect("footprint with >=2 pads").clone();
+            let mut nums = Vec::new();
+            for p in &fp.pads {
+                if !p.number.is_empty() && !nums.contains(&p.number) {
+                    nums.push(p.number.clone());
+                    if nums.len() == 2 {
+                        break;
+                    }
+                }
+            }
+            let swap_net = dir.join("swap.net");
+            let mut net_extra = String::new();
+            if id == "swap.optimise" {
+                let p1 = fp.pads.iter().find(|p| p.number == nums[0]).unwrap().pos;
+                let p2 = fp.pads.iter().find(|p| p.number == nums[1]).unwrap().pos;
+                if let Some(other) = e.board().unwrap().footprints.iter().find(|f| f.reference != fp.reference && !f.pads.is_empty()) {
+                    let opad = &other.pads[0];
+                    let far_p = if p1.dist(opad.pos) >= p2.dist(opad.pos) { &nums[0] } else { &nums[1] };
+                    net_extra = format!(
+                        " (net (code \"1\") (name \"ONE_COMMIT_OPT\") (node (ref \"{}\") (pin \"{}\")) (node (ref \"{}\") (pin \"{}\")))",
+                        fp.reference, far_p, other.reference, opad.number
+                    );
+                }
+            }
+            std::fs::write(&swap_net, format!(
+                "(export (version \"E\")\n  (components\n    (comp (ref \"{}\")\n      (swap_groups (pins \"{}\" \"{}\") (gate \"A\" \"{}\") (gate \"B\" \"{}\"))))\n  (nets{}))\n",
+                fp.reference, nums[0], nums[1], nums[0], nums[1], net_extra
+            )).unwrap();
+            let r = e.invoke("netlist.import", Params::new().text("path", swap_net.to_str().unwrap()));
+            assert!(!r.is_error, "setup netlist.import: {}", r.text);
+            if id == "swap.pins" {
+                Params::new()
+                    .text("pad_a", &format!("{}.{}", fp.reference, nums[0]))
+                    .text("pad_b", &format!("{}.{}", fp.reference, nums[1]))
+            } else if id == "swap.gates" {
+                Params::new()
+                    .text("reference", &fp.reference)
+                    .text("gate_a", "A")
+                    .text("gate_b", "B")
+            } else {
+                Params::new().text("scope", "all")
+            }
         }
         "rules.load_profile" => Params::new().text("file", dir.join("wf.toml").to_str().unwrap()),
         "rules.export" => Params::new().text("file", dir.join("all.kicad_dru").to_str().unwrap()),
@@ -420,6 +478,10 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             "(kicad_pcb (version 20260206) (layers (0 \"F.Cu\" signal)) (segment (start 0 0) (end 10 0) (width 0.25) (layer \"F.Cu\") (net 0) (uuid \"00000000-0000-4000-8000-000000000001\")))",
         ),
         "edit.move" => Params::new().text("target", "+5,+0").text("items", "U3"),
+        "edit.move_each" => Params::new()
+            .text("targets", "+5,+0 +0,+5")
+            .with("relative", EValue::Bool(true))
+            .text("items", "U1 U3"),
         "edit.rotate" => Params::new().text("direction", "cw").text("items", "U3"),
         "edit.rotate_by" => Params::new().with("angle", EValue::Angle(90.0)).text("items", "U3"),
         "edit.flip" => Params::new().text("axis", "x").text("items", "U3"),
@@ -485,6 +547,90 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             let r = e.invoke("grid.add", grid_add_params("fine", 100_000, 200_000));
             assert!(!r.is_error, "setup grid.add fine: {}", r.text);
             Params::new().text("name", "fine")
+        }
+        "guide.add" => Params::new()
+            .text("name", "g1")
+            .text("orientation", "horizontal")
+            .with("x", EValue::Length(0))
+            .with("y", EValue::Length(10_000_000)),
+        "guide.rename" => {
+            let r = e.invoke(
+                "guide.add",
+                Params::new()
+                    .text("name", "g1")
+                    .text("orientation", "horizontal")
+                    .with("x", EValue::Length(0))
+                    .with("y", EValue::Length(10_000_000)),
+            );
+            assert!(!r.is_error, "setup guide.add: {}", r.text);
+            Params::new().text("name", "g1").text("new_name", "g2")
+        }
+        "guide.move" => {
+            let r = e.invoke(
+                "guide.add",
+                Params::new()
+                    .text("name", "g1")
+                    .text("orientation", "horizontal")
+                    .with("x", EValue::Length(0))
+                    .with("y", EValue::Length(10_000_000)),
+            );
+            assert!(!r.is_error, "setup guide.add: {}", r.text);
+            Params::new()
+                .text("name", "g1")
+                .with("x", EValue::Length(0))
+                .with("y", EValue::Length(20_000_000))
+        }
+        "guide.delete" => {
+            let r = e.invoke(
+                "guide.add",
+                Params::new()
+                    .text("name", "g1")
+                    .text("orientation", "horizontal")
+                    .with("x", EValue::Length(0))
+                    .with("y", EValue::Length(10_000_000)),
+            );
+            assert!(!r.is_error, "setup guide.add: {}", r.text);
+            Params::new().text("name", "g1")
+        }
+        "snap_point.add" => Params::new()
+            .text("name", "P1")
+            .with("x", EValue::Length(10_000_000))
+            .with("y", EValue::Length(20_000_000)),
+        "snap_point.rename" => {
+            let r = e.invoke(
+                "snap_point.add",
+                Params::new()
+                    .text("name", "P1")
+                    .with("x", EValue::Length(10_000_000))
+                    .with("y", EValue::Length(20_000_000)),
+            );
+            assert!(!r.is_error, "setup snap_point.add: {}", r.text);
+            Params::new().text("name", "P1").text("new_name", "P2")
+        }
+        "snap_point.move" => {
+            let r = e.invoke(
+                "snap_point.add",
+                Params::new()
+                    .text("name", "P1")
+                    .with("x", EValue::Length(10_000_000))
+                    .with("y", EValue::Length(20_000_000)),
+            );
+            assert!(!r.is_error, "setup snap_point.add: {}", r.text);
+            Params::new()
+                .text("name", "P1")
+                .with("x", EValue::Length(15_000_000))
+                .with("y", EValue::Length(25_000_000))
+        }
+        "snap_point.delete" => {
+            let r = e.invoke(
+                "snap_point.add",
+                Params::new()
+                    .text("name", "P1")
+                    .with("x", EValue::Length(10_000_000))
+                    .with("y", EValue::Length(20_000_000)),
+            );
+            assert!(!r.is_error, "setup snap_point.add: {}", r.text);
+            Params::new().text("name", "P1")
         }
         "setup.set" => Params::new().text("name", "sheet.size").text("value", "A3 portrait"),
         "setup.origin" => Params::new().text("kind", "drill").text("at", "10,20"),
@@ -684,6 +830,19 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
                 .map(|g| g.name.clone())
                 .unwrap_or_default();
             Params::new().text("group", &gname)
+        }
+        "via.structure_define" => {
+            let _ = e.invoke("via.place", Params::new().text("at", "120,100"));
+            let via_uuid = e
+                .board()
+                .unwrap()
+                .vias
+                .iter()
+                .last()
+                .map(|v| v.uuid.clone())
+                .unwrap_or_default();
+            let _ = e.invoke("select.set", Params::new().text("items", &via_uuid));
+            Params::new().text("name", "HS_VIA")
         }
         "plane.split" => {
             let (mid_x, min_y, max_y) = {

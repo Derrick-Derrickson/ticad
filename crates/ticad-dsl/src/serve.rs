@@ -111,10 +111,12 @@ pub fn handle<X: Tl + ?Sized>(e: &mut X, st: &ServeState, text: &str) -> String 
     out
 }
 
-/// Accept requests on 127.0.0.1:`port` forever. Each connection is read and answered with
-/// `answer(text)` on a thread of its own.
-pub fn listen(port: &str, answer: impl Fn(String) -> String + Send + Sync + 'static) -> std::io::Result<()> {
-    let listener = std::net::TcpListener::bind(format!("127.0.0.1:{port}"))?;
+/// Accept requests on an already-bound `TcpListener` forever. Each connection is read and
+/// answered with `answer(text)` on a thread of its own.
+pub fn listen_bound(
+    listener: std::net::TcpListener,
+    answer: impl Fn(String) -> String + Send + Sync + 'static,
+) -> std::io::Result<()> {
     let answer = Arc::new(answer);
     for stream in listener.incoming() {
         let Ok(mut s) = stream else { continue };
@@ -129,6 +131,13 @@ pub fn listen(port: &str, answer: impl Fn(String) -> String + Send + Sync + 'sta
         });
     }
     Ok(())
+}
+
+/// Accept requests on 127.0.0.1:`port` forever. Each connection is read and answered with
+/// `answer(text)` on a thread of its own.
+pub fn listen(port: &str, answer: impl Fn(String) -> String + Send + Sync + 'static) -> std::io::Result<()> {
+    let listener = std::net::TcpListener::bind(format!("127.0.0.1:{port}"))?;
+    listen_bound(listener, answer)
 }
 
 /// Send one request to a running server and return its reply.

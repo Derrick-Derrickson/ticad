@@ -1,0 +1,48 @@
+tool_version,orcad_context,orcad_command,key,meaning,ticad_context,ticad_command,status,reason
+OrCAD X Presto 2024,general,Copy,Ctrl+C,Copy the selected objects,canvas,edit.copy,mapped,
+OrCAD X Presto 2024,general,Paste,Ctrl+V,Paste copied objects,canvas,edit.paste,mapped,
+OrCAD X Presto 2024,general,Paste Special,Ctrl+D,Paste objects with layer or shape options,-,no equivalent,no_equivalent,ticad has no paste-special command with layer or shape options
+OrCAD X Presto 2024,general,Delete,Delete,Delete the selected objects,canvas,edit.delete_at,mapped,
+OrCAD X Presto 2024,general,Undo,Ctrl+Z,Undo the last action,canvas,edit.undo,mapped,
+OrCAD X Presto 2024,general,Cancel,Esc,Cancel the active command or deselect,-,no equivalent,no_equivalent,Esc is reserved for cancelling active tools and key sequences
+OrCAD X Presto 2024,general,Backup,Backspace,Undo the last step within an active command,canvas,tool.back,mapped,
+OrCAD X Presto 2024,general,Find,Ctrl+F,Open the find dialog or search for objects,canvas,find.text,mapped,
+OrCAD X Presto 2024,general,Cycle Stacked Objects,Tab,Cycle selection through overlapping objects,-,no equivalent,no_equivalent,ticad has no cycle-overlapping-selection command
+OrCAD X Presto 2024,general,Zoom In,=,Zoom in on the board canvas,canvas,view.zoom_in,mapped,
+OrCAD X Presto 2024,general,Zoom Out,-,Zoom out on the board canvas,canvas,view.zoom_out,mapped,
+OrCAD X Presto 2024,general,Zoom Fit,Ctrl+0,Fit the entire board in the canvas view,canvas,view.zoom_fit_board,mapped,
+OrCAD X Presto 2024,general,Pan Up,Up,Pan the board canvas up,canvas,view.pan_up,mapped,
+OrCAD X Presto 2024,general,Pan Down,Down,Pan the board canvas down,canvas,view.pan_down,mapped,
+OrCAD X Presto 2024,general,Pan Left,Left,Pan the board canvas left,canvas,view.pan_left,mapped,
+OrCAD X Presto 2024,general,Pan Right,Right,Pan the board canvas right,canvas,view.pan_right,mapped,
+OrCAD X Presto 2024,general,Toggle Command Window at Cursor,X,Show or hide the command window at the cursor,-,no equivalent,no_equivalent,ticad has no command window at the cursor
+OrCAD X Presto 2024,general,Toggle Command Window at Stored Location,Ctrl+X,Show or hide the command window at its stored location,canvas,panel.show console,mapped,
+OrCAD X Presto 2024,layout,Slide,S,Slide traces or vias while maintaining connectivity,canvas,route.drag,mapped,
+OrCAD X Presto 2024,layout,Via Array,V,Place an array of vias,-,no equivalent,no_equivalent,V in canvas is bound to route.via from routing context (no separate routing context) and via.array requires array shape and count parameters
+OrCAD X Presto 2024,layout,Fanout,F,Create fanout traces and vias from component pins,-,no equivalent,no_equivalent,ticad has no automatic pin fanout command
+OrCAD X Presto 2024,layout,Mirror,M,Mirror the selected component or object to the opposite side,canvas,edit.flip,mapped,
+OrCAD X Presto 2024,layout,Rotate Right,R,Rotate the selected object clockwise,canvas,edit.rotate cw,mapped,
+OrCAD X Presto 2024,layout,Rotate Left,L,Rotate the selected object counterclockwise,canvas,edit.rotate,mapped,
+OrCAD X Presto 2024,routing,Add Connect,F3,Start interactive trace routing,canvas,route.begin,mapped,
+OrCAD X Presto 2024,routing,Add Via,V,Insert a via while routing,canvas,route.via,mapped,
+OrCAD X Presto 2024,routing,Route From Target,Ctrl+T,Route from the target pin or net,-,no equivalent,no_equivalent,ticad has no route-from-target-pin command
+OrCAD X Presto 2024,routing,Flip 45 Angle,T,Flip the 45-degree bend angle while routing,canvas,route.toggle_posture,mapped,
+OrCAD X Presto 2024,routing,Change Via Pattern,Shift+P,Cycle through via patterns while routing,-,no equivalent,no_equivalent,ticad has no multi-via pattern cycling command while routing
+OrCAD X Presto 2024,routing,Guide Trace Previous,P,Select the previous guide trace while routing,-,no equivalent,no_equivalent,ticad has no guide-trace selection command while routing
+OrCAD X Presto 2024,routing,Guide Trace Next,N,Select the next guide trace while routing,-,no equivalent,no_equivalent,ticad has no guide-trace selection command while routing
+OrCAD X Presto 2024,routing,Slide Etch On/Off,Shift+E,Toggle slide-etch mode on or off,-,no equivalent,no_equivalent,ticad has no slide-etch on/off toggle command
+OrCAD X Presto 2024,shape,Add Void in Shape,Shift+S,Add a void cutout inside a copper shape,canvas,zone.cutout,mapped,
+OrCAD X Presto 2024,shape,Edge Slide (Change Behavior),T,Change edge slide behavior while editing a shape,-,no equivalent,no_equivalent,ticad has no shape edge-slide behavior toggle command (and T in canvas is bound to route.toggle_posture)
+OrCAD X Presto 2024,shape,Finish Shape,Enter,Complete and close the polygon or shape boundary,-,no equivalent,no_equivalent,ticad has no Enter finish-shape key command
+OrCAD X Presto 2024,visibility,All Layers Off,0,Turn off visibility for all layers,-,no equivalent,no_equivalent,ticad has no all-layers-off command
+OrCAD X Presto 2024,visibility,All Layers On,9,Turn on visibility for all layers,-,no equivalent,no_equivalent,ticad has no all-layers-on command
+OrCAD X Presto 2024,visibility,Show Connections,F7,Display ratsnest connection lines,canvas,view.ratsnest on,mapped,
+OrCAD X Presto 2024,visibility,Hide Connections,F8,Hide ratsnest connection lines,canvas,view.ratsnest off,mapped,
+OrCAD X Presto 2024,3d,3D View Top,1,Switch 3D view to top orientation,-,no equivalent,no_equivalent,ticad has no 3D camera orientation preset commands yet
+OrCAD X Presto 2024,3d,3D View Bottom,2,Switch 3D view to bottom orientation,-,no equivalent,no_equivalent,ticad has no 3D camera orientation preset commands yet
+OrCAD X Presto 2024,3d,3D View Front,3,Switch 3D view to front orientation,-,no equivalent,no_equivalent,ticad has no 3D camera orientation preset commands yet
+OrCAD X Presto 2024,3d,3D View Back,4,Switch 3D view to back orientation,-,no equivalent,no_equivalent,ticad has no 3D camera orientation preset commands yet
+OrCAD X Presto 2024,3d,3D View Left,5,Switch 3D view to left orientation,-,no equivalent,no_equivalent,ticad has no 3D camera orientation preset commands yet
+OrCAD X Presto 2024,3d,3D View Right,6,Switch 3D view to right orientation,-,no equivalent,no_equivalent,ticad has no 3D camera orientation preset commands yet
+OrCAD X Presto 2024,3d,3D View Top Isometric,7,Switch 3D view to top isometric orientation,-,no equivalent,no_equivalent,ticad has no 3D camera orientation preset commands yet
+OrCAD X Presto 2024,3d,3D View Bottom Isometric,8,Switch 3D view to bottom isometric orientation,-,no equivalent,no_equivalent,ticad has no 3D camera orientation preset commands yet

@@ -363,7 +363,7 @@ fn set_type_flag(filter: &mut Filter, name: &str, enabled: Option<bool>) -> Resu
     Ok(next)
 }
 
-fn apply_types_spec(filter: &mut Filter, spec: &str) -> Result<(), String> {
+pub(crate) fn apply_types_spec(filter: &mut Filter, spec: &str) -> Result<(), String> {
     let trimmed = spec.trim();
     if trimmed.eq_ignore_ascii_case("all") {
         set_all_types(filter, true);
@@ -436,7 +436,7 @@ fn format_filter_summary(filter: &Filter) -> String {
     )
 }
 
-fn copper_stack(board: &Board) -> Vec<LayerId> {
+pub(crate) fn copper_stack(board: &Board) -> Vec<LayerId> {
     let mut stack: Vec<LayerId> = board
         .layers
         .iter()

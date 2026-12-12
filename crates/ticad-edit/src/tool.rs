@@ -2,6 +2,7 @@
 //! `Schema` for tool options, and `ToolStack` for active-tool management (ARCH_UI_006).
 
 use crate::params::ParamSpec;
+use std::sync::Arc;
 use ticad_core::Snapshot;
 use ticad_engine::command::{Params, Value};
 use ticad_model::units::{Nm, Point};
@@ -86,6 +87,7 @@ pub enum OverlayPrimitive {
     Line { a: Point, b: Point, width_nm: Nm, color: OverlayColor },
     Polyline { points: Vec<Point>, closed: bool, width_nm: Nm, color: OverlayColor },
     Rect { a: Point, b: Point, filled: bool, color: OverlayColor },
+    DashedRect { a: Point, b: Point, color: OverlayColor },
     Circle { center: Point, radius: Nm, filled: bool, color: OverlayColor },
     Arc { start: Point, mid: Point, end: Point, width_nm: Nm, color: OverlayColor },
     Marker { at: Point, label: Option<String>, color: OverlayColor },
@@ -135,6 +137,33 @@ impl Schema {
         self.options.push(spec);
         self
     }
+}
+
+/// Which end of a track segment or arc is being moved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrackEnd {
+    Start,
+    End,
+}
+
+/// A track endpoint currently being moved or dragged by an interactive tool.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MovedTrackEnd {
+    pub track_uuid: String,
+    pub end: TrackEnd,
+    pub new_pos: Point,
+}
+
+/// Live move context exposed by an active move/drag tool so overlays (such as the live
+/// ratsnest) reflect the in-progress move without mutating the board snapshot.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MoveContext {
+    /// UUIDs of footprints currently being moved, translated by `offset`.
+    pub footprints: Vec<String>,
+    /// Translation delta in nanometres applied to `footprints`.
+    pub offset: Point,
+    /// Track endpoints currently being moved or dragged.
+    pub track_ends: Vec<MovedTrackEnd>,
 }
 
 /// A registry command invocation emitted by a tool when a step is confirmed or finished.
@@ -237,6 +266,13 @@ pub trait Tool: Send + Sync {
         false
     }
 
+    /// Last confirmed point in board coordinates (nanometres), used as the reference for
+    /// relative and polar typed coordinates. Tools that return `None` fall back to
+    /// `EditorState`'s tracked point history.
+    fn last_point(&self) -> Option<Point> {
+        None
+    }
+
     /// Current status bar hint line for the active tool (UIG-058).
     fn status_hint(&self) -> Option<String> {
         None
@@ -259,6 +295,62 @@ pub trait Tool: Send + Sync {
     fn operation_in_progress(&self) -> bool {
         false
     }
+
+    /// Poll for completed background work (e.g. off-thread selection queries) on the UI thread.
+    /// Returns `true` if state changed and a repaint is needed.
+    fn poll(&mut self) -> bool {
+        false
+    }
+
+    /// Whether the tool currently has background work in flight.
+    fn has_pending_work(&self) -> bool {
+        false
+    }
+
+    /// Install a wakeup callback invoked when background work completes.
+    fn set_wake(&mut self, _wake: Arc<dyn Fn() + Send + Sync>) {}
+
+    /// Attach the shared background job scheduler (`Jobs`).
+    fn set_jobs(&mut self, _jobs: Arc<ticad_core::jobs::Jobs>) {}
+
+    /// Refresh interactive routing settings from the engine.
+    fn sync_route_settings(&mut self, _settings: &ticad_route::RouteSettings) {}
+
+    /// Synchronize the tool's route session from the engine's authoritative `Route` state.
+    fn sync_route(&mut self, _route: Option<&ticad_route::Route>, _snapshot: Option<&Snapshot>) {}
+
+    /// Notify the tool of a completed command emitted by a prior step.
+    fn on_command_result(&mut self, _cmd_id: &str, _ok: bool, _snapshot: Option<&Snapshot>) {}
+
+    /// Downcast helper for tests and tool-specific inspection.
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        None
+    }
+
+    /// Mutable downcast helper for tests and tool-specific control.
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        None
+    }
+
+    /// Live move context while a move or drag operation is in progress.
+    fn move_context(&self) -> Option<MoveContext> {
+        None
+    }
+
+    /// Capture any in-progress edit state as plain serialisable data for the recovery journal.
+    /// Must be a bounded copy with no encoding or I/O (UIG-107).
+    fn persist(&self) -> Option<crate::tool_state::ToolState> {
+        None
+    }
+
+    /// Restore an in-progress edit from a persisted [`crate::tool_state::ToolState`] against `snapshot`.
+    fn resume(
+        &mut self,
+        _state: crate::tool_state::ToolState,
+        _snapshot: &Snapshot,
+    ) -> Result<(), String> {
+        Err(format!("tool '{}' does not support resume", self.id()))
+    }
 }
 
 /// Stack of active tools with an optional default (base) tool such as selection.
@@ -266,6 +358,9 @@ pub trait Tool: Send + Sync {
 pub struct ToolStack {
     default: Option<Box<dyn Tool>>,
     stack: Vec<Box<dyn Tool>>,
+    wake: Option<Arc<dyn Fn() + Send + Sync>>,
+    jobs: Option<Arc<ticad_core::jobs::Jobs>>,
+    route_settings: Option<ticad_route::RouteSettings>,
 }
 
 impl ToolStack {
@@ -275,11 +370,26 @@ impl ToolStack {
 
     /// Create a stack with a default base tool returned to whenever no other tool is active.
     pub fn with_default(default: Box<dyn Tool>) -> Self {
-        Self { default: Some(default), stack: Vec::new() }
+        Self {
+            default: Some(default),
+            stack: Vec::new(),
+            wake: None,
+            jobs: None,
+            route_settings: None,
+        }
     }
 
     /// Push a sub-tool onto the stack and activate it.
     pub fn push(&mut self, mut tool: Box<dyn Tool>, snapshot: &Snapshot) -> ToolStep {
+        if let Some(wake) = &self.wake {
+            tool.set_wake(Arc::clone(wake));
+        }
+        if let Some(jobs) = &self.jobs {
+            tool.set_jobs(Arc::clone(jobs));
+        }
+        if let Some(settings) = &self.route_settings {
+            tool.sync_route_settings(settings);
+        }
         let step = tool.activate(snapshot);
         self.stack.push(tool);
         self.apply_outcome(step.outcome, snapshot);
@@ -330,6 +440,28 @@ impl ToolStack {
         self.active().is_some_and(Tool::operation_in_progress)
     }
 
+    /// Live move context from the active tool, if a move or drag is in progress.
+    pub fn move_context(&self) -> Option<MoveContext> {
+        self.active().and_then(Tool::move_context)
+    }
+
+    /// Capture the active tool's in-progress state, if any.
+    pub fn persist(&self) -> Option<crate::tool_state::ToolState> {
+        self.active().and_then(Tool::persist)
+    }
+
+    /// Resume the active tool from a persisted [`crate::tool_state::ToolState`].
+    pub fn resume(
+        &mut self,
+        state: crate::tool_state::ToolState,
+        snapshot: &Snapshot,
+    ) -> Result<(), String> {
+        let tool = self
+            .active_mut()
+            .ok_or_else(|| "no active tool to resume".to_owned())?;
+        tool.resume(state, snapshot)
+    }
+
     /// Dispatch an input event to the active tool, handling Escape cancel and Backspace step-back.
     pub fn on_input(&mut self, input: &Input, snapshot: &Snapshot) -> ToolStep {
         if let Input::Key { key: Key::Escape, modifiers } = input
@@ -373,6 +505,11 @@ impl ToolStack {
         self.active().is_some_and(Tool::can_step_back)
     }
 
+    /// Last confirmed point reported by the active tool, if any.
+    pub fn last_point(&self) -> Option<Point> {
+        self.active().and_then(Tool::last_point)
+    }
+
     /// Current status bar hint line from the active tool (UIG-058).
     pub fn status_hint(&self) -> Option<String> {
         self.active().and_then(Tool::status_hint)
@@ -403,6 +540,75 @@ impl ToolStack {
     /// Current preview geometry from the active tool.
     pub fn preview(&self) -> Overlay {
         self.active().map_or_default(Tool::preview)
+    }
+
+    /// Install a wakeup callback on the default tool, active stack tools, and future pushed tools.
+    pub fn set_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
+        if let Some(default) = &mut self.default {
+            default.set_wake(Arc::clone(&wake));
+        }
+        for tool in &mut self.stack {
+            tool.set_wake(Arc::clone(&wake));
+        }
+        self.wake = Some(wake);
+    }
+
+    /// Attach a shared background job scheduler on the default, active, and future pushed tools.
+    pub fn set_jobs(&mut self, jobs: Arc<ticad_core::jobs::Jobs>) {
+        if let Some(default) = &mut self.default {
+            default.set_jobs(Arc::clone(&jobs));
+        }
+        for tool in &mut self.stack {
+            tool.set_jobs(Arc::clone(&jobs));
+        }
+        self.jobs = Some(jobs);
+    }
+
+    /// Forward updated routing settings to the default, active, and future pushed tools.
+    pub fn sync_route_settings(&mut self, settings: &ticad_route::RouteSettings) {
+        if let Some(default) = &mut self.default {
+            default.sync_route_settings(settings);
+        }
+        for tool in &mut self.stack {
+            tool.sync_route_settings(settings);
+        }
+        self.route_settings = Some(settings.clone());
+    }
+
+    /// Notify the active tool of a completed command result.
+    pub fn on_command_result(&mut self, cmd_id: &str, ok: bool, snapshot: Option<&Snapshot>) {
+        if let Some(tool) = self.active_mut() {
+            tool.on_command_result(cmd_id, ok, snapshot);
+        }
+    }
+
+    /// Synchronize the active tool's route session from the engine's authoritative `Route` state.
+    pub fn sync_route(&mut self, route: Option<&ticad_route::Route>, snapshot: Option<&Snapshot>) {
+        if let Some(tool) = self.active_mut() {
+            tool.sync_route(route, snapshot);
+        }
+    }
+
+    /// Poll all tools in the stack for completed background work.
+    pub fn poll(&mut self) -> bool {
+        let mut changed = false;
+        if let Some(default) = &mut self.default
+            && default.poll()
+        {
+            changed = true;
+        }
+        for tool in &mut self.stack {
+            if tool.poll() {
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Whether any tool in the stack has background work in flight.
+    pub fn has_pending_work(&self) -> bool {
+        self.default.as_deref().is_some_and(Tool::has_pending_work)
+            || self.stack.iter().any(|t| t.has_pending_work())
     }
 
     fn apply_outcome(&mut self, outcome: ToolOutcome, snapshot: &Snapshot) {

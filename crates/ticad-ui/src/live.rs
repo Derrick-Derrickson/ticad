@@ -7,7 +7,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use ticad_dsl::serve::{self, ServeState};
 use ticad_engine::handle::EngineHandle;
-use ticad_engine::Reply;
 use ticad_project::{board_watch_targets, FileChanged, FileWatcher, WatchedKind};
 
 pub(crate) const EXTERNAL_FILE_CHANGE_KEY: &str = "external-file-change";
@@ -53,7 +52,7 @@ pub struct Live {
 
 pub(crate) enum Remote {
     Serve { rx: Receiver<String> },
-    Attach { port: String, rx: Receiver<Result<PathBuf, String>>, pending: Option<Receiver<Reply>> },
+    Attach { port: String, rx: Receiver<Result<PathBuf, String>>, pending: Option<Receiver<Result<String, String>>> },
     Watch {
         watcher: FileWatcher,
         rx: Receiver<FileChanged>,
@@ -196,15 +195,15 @@ pub(crate) fn pump_remote(state: &mut crate::app::ShellState) -> bool {
             Remote::Attach { port, rx, pending } => {
                 if let Some(reply_rx) = pending {
                     match reply_rx.try_recv() {
-                        Ok(reply) => {
-                            if reply.is_error {
+                        Ok(res) => {
+                            if let Err(error) = res {
                                 live_note(
                                     state,
                                     crate::tr!(
                                         "live-attach-load-failed",
                                         context: "Error when attached client fails to load board update",
                                         port = port,
-                                        error = reply.text
+                                        error = error
                                     ),
                                 );
                             } else {
@@ -237,9 +236,11 @@ pub(crate) fn pump_remote(state: &mut crate::app::ShellState) -> bool {
                     }
                 }
                 if let Some(p) = latest {
-                    let params = ticad_engine::command::Params::new().text("path", &p.to_string_lossy());
+                    // Reload directly on the attach engine (skipping the UI document queue) so
+                    // updates to the same temp path reload in place and `live-attach-updated`
+                    // reads the new board's unrouted count only after the open finishes.
                     // Dropping any earlier pending receiver is intentional: the newer board supersedes it.
-                    *pending = Some(state.handle.invoke("board.open", params));
+                    *pending = Some(state.handle.open_with_recovery_async(p, false));
                     changed = true;
                 }
             }

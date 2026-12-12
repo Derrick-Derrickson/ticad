@@ -75,6 +75,12 @@ impl Params {
 /// Something that can run a command by ID against an engine (the `ticad-edit` registry).
 pub trait Dispatch: Send + Sync {
     fn dispatch(&self, engine: &mut Engine, id: &str, params: Params) -> Reply;
+    /// Begin a transactional batch of commands. The returned closure is called with `true` when
+    /// the batch commits or `false` when it aborts, so the dispatcher can roll back side-effects
+    /// such as macro and repeat-last recording.
+    fn batch_guard(&self) -> Box<dyn FnOnce(bool) + Send> {
+        Box::new(|_| {})
+    }
     /// For front ends that need the concrete registry (tl reads its specs).
     fn as_any(&self) -> &dyn std::any::Any;
 }

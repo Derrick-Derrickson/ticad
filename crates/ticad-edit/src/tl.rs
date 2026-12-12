@@ -59,10 +59,28 @@ pub fn usage(spec: &CommandSpec) -> String {
 /// skipped, `name=value` after the first skipped one. Used for the console echo.
 pub fn format_line(reg: &Registry, id: &str, params: &Params) -> Result<String, String> {
     let spec = reg.get(id).ok_or_else(|| format!("unknown command '{id}'"))?;
+    format_line_with_command_name(spec, &spec.id, params)
+}
+
+/// Like [`format_line`], but uses the command's `tl_short` form when one is declared.
+/// Returns `Ok(None)` if the command has no short form.
+pub fn format_line_short(reg: &Registry, id: &str, params: &Params) -> Result<Option<String>, String> {
+    let spec = reg.get(id).ok_or_else(|| format!("unknown command '{id}'"))?;
+    let Some(short) = &spec.tl_short else {
+        return Ok(None);
+    };
+    format_line_with_command_name(spec, short, params).map(Some)
+}
+
+fn format_line_with_command_name(
+    spec: &CommandSpec,
+    cmd_name: &str,
+    params: &Params,
+) -> Result<String, String> {
     if let Some(n) = params.0.keys().find(|n| !spec.params.iter().any(|p| &p.name == *n)) {
         return Err(format!("{}: unknown parameter '{n}'; usage: {}", spec.id, usage(spec)));
     }
-    let mut line = spec.id.clone();
+    let mut line = cmd_name.to_owned();
     let mut positional = true;
     for p in &spec.params {
         match params.get(&p.name) {

@@ -385,9 +385,13 @@ impl Engine {
 
     /// Set the drill or placement output origin (`setup.origin drill|placement X,Y`).
     pub fn setup_origin(&mut self, kind: &str, at: &str) -> R<String> {
-        let (x, y) = parse_xy(at).map_err(EngineError)?;
+        let pt = if let Some(pt) = ticad_model::guides::resolve_ref_point(self.board()?, at).map_err(EngineError)? {
+            pt
+        } else {
+            let (x, y) = parse_xy(at).map_err(EngineError)?;
+            Point { x, y }
+        };
         let mut next: Origins = self.board()?.origins;
-        let pt = Point { x, y };
         match kind {
             "drill" => next.drill = pt,
             "placement" | "aux" => next.aux = pt,
@@ -395,6 +399,6 @@ impl Engine {
             _ => return Err(EngineError(format!("unknown origin '{kind}' (drill or placement)"))),
         }
         self.apply(vec![Op::SetBoardPart(BoardPart::Origins(next))])?;
-        Ok(format!("{kind} origin set to {},{}", mm(x), mm(y)))
+        Ok(format!("{kind} origin set to {},{}", mm(pt.x), mm(pt.y)))
     }
 }

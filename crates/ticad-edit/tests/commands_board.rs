@@ -141,7 +141,7 @@ fn commands_board_specs_complete() {
     let reg = registry();
     let mut ids: Vec<&str> = reg.iter().map(|c| c.id.as_str()).collect();
     ids.sort();
-    assert_eq!(ids, ["board.info", "board.new", "board.open", "board.outline", "board.save", "board.save_template", "netlist.import", "rules.load_profile", "rules.reload"]);
+    assert_eq!(ids, ["board.close", "board.info", "board.new", "board.open", "board.outline", "board.save", "board.save_template", "board.switch", "netlist.import", "rules.load_profile", "rules.reload"]);
     for (id, mcp, tl) in [
         ("board.open", Some("board_open"), None),
         ("board.save", Some("board_save"), Some("save")),
@@ -157,6 +157,8 @@ fn commands_board_specs_complete() {
         assert_eq!(c.tl_short.as_deref(), tl, "{id}");
     }
     let names = |id: &str| reg.get(id).unwrap().params.iter().map(|p| p.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names("board.close"), ["board"]);
+    assert_eq!(names("board.switch"), ["board"]);
     assert_eq!(names("board.open"), ["path"]);
     assert_eq!(names("board.save"), ["path"]);
     assert_eq!(names("board.new"), ["path", "layers", "planes", "outline", "template", "rules"]);

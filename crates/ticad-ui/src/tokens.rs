@@ -5,6 +5,7 @@
 //! must not contain `Color32` literals (UIG-027).
 
 use std::process::Command;
+use std::sync::Arc;
 
 use egui::{Color32, CornerRadius, FontFamily, FontId, Margin, Stroke, TextStyle, Vec2};
 use ticad_edit::ThemePreference;
@@ -394,9 +395,10 @@ impl PortalSource for XdgPortal {
 }
 
 /// Resolves the active [`ThemeMode`] from a user [`ThemePreference`] and a [`PortalSource`].
+#[derive(Clone)]
 pub struct ThemeResolver {
     preference: ThemePreference,
-    portal: Box<dyn PortalSource + Send + Sync>,
+    portal: Arc<dyn PortalSource + Send + Sync>,
     cached_portal: Option<PortalColorScheme>,
 }
 
@@ -405,7 +407,7 @@ impl ThemeResolver {
         let cached_portal = portal.color_scheme();
         Self {
             preference: ThemePreference::System,
-            portal,
+            portal: Arc::from(portal),
             cached_portal,
         }
     }

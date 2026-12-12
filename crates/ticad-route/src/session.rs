@@ -1,5 +1,6 @@
 //! Interactive route session on an immutable board [`Snapshot`] plus pending items.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use ticad_core::{new_uuid, snapshot::Part, Op, Snapshot};
 use ticad_geom::contour::{pt_in_bodies, Body};
@@ -49,11 +50,12 @@ pub struct Route {
     /// Pending items (not yet committed).
     pub tracks: Vec<Track>,
     pub vias: Vec<Via>,
+    pub zones: Vec<ticad_model::Zone>,
     pub groups: Vec<ticad_model::group::Group>,
     /// Undo stack of pending steps: true = via, false = track.
     steps: Vec<(bool, Point, LayerId)>,
-    /// Extra `(tracks_count, vias_count)` for multi-item microvia chain steps keyed by step index.
-    chain_batches: Vec<(usize, usize, usize)>,
+    /// Extra `(tracks_count, vias_count, zones_count)` for multi-item chain/structure steps keyed by step index.
+    chain_batches: Vec<(usize, usize, usize, usize)>,
     /// Clearance violations created in `ConflictMode::Ignore`, keyed by step index.
     step_violations: Vec<(usize, Blocker)>,
     /// Violations created by the most recent accepted step.
@@ -73,6 +75,14 @@ pub struct Route {
     trail: Vec<Point>,
     /// Manual posture override set by `toggle_posture`, held until the next fixed point.
     manual_posture: Option<Posture>,
+    /// Monotonically increasing revision counter for change detection across threads.
+    rev: u64,
+}
+
+static NEXT_ROUTE_REV: AtomicU64 = AtomicU64::new(1);
+
+fn next_route_rev() -> u64 {
+    NEXT_ROUTE_REV.fetch_add(1, Ordering::Relaxed)
 }
 
 impl std::fmt::Debug for Route {
@@ -180,6 +190,46 @@ impl Route {
         };
         r.snapshot = Some(snap);
         Ok(r)
+    }
+
+    /// When a route starts on a multi-layer pad without an explicit layer, prefer a copper layer
+    /// shared with the nearest unrouted target pad on the same net (e.g. a THT start pad going to
+    /// an SMD pad on the bottom).
+    pub fn prefer_shared_start_layer(&mut self, conn: &ticad_conn::Connectivity) {
+        let Some(spec) = self.start_pad.as_deref() else {
+            return;
+        };
+        let Some(snap) = self.snapshot.as_ref() else {
+            return;
+        };
+        let b = &snap.board;
+        let Some((fi, pi)) = b.find_pad(spec) else {
+            return;
+        };
+        let start_layers = b.footprints[fi].pads[pi].layers.copper();
+        let mut best: Option<(f64, LayerId)> = None;
+        for e in conn.ratsnest.iter().filter(|e| e.net == self.net) {
+            for (pt, it) in [(e.a, e.a_item), (e.b, e.b_item)] {
+                if pt == self.start {
+                    continue;
+                }
+                if let ItemRef::Pad { fp, pad } = it {
+                    let tl = b.footprints[fp as usize].pads[pad as usize]
+                        .layers
+                        .copper()
+                        .intersect(start_layers);
+                    if let Some(l) = tl.iter().next() {
+                        let d = pt.dist(self.start);
+                        if best.is_none_or(|b| d < b.0) {
+                            best = Some((d, if tl.contains(self.layer) { self.layer } else { l }));
+                        }
+                    }
+                }
+            }
+        }
+        if let Some((_, l)) = best {
+            self.layer = l;
+        }
     }
 
     pub fn begin(b: &Board, idx: &CopperIndex, start: Start, layer: Option<LayerId>, width: Option<Nm>) -> Result<Route, RouteError> {
@@ -326,6 +376,7 @@ impl Route {
             start_pad: pad,
             tracks: Vec::new(),
             vias: Vec::new(),
+            zones: Vec::new(),
             groups: Vec::new(),
             steps: Vec::new(),
             chain_batches: Vec::new(),
@@ -342,7 +393,18 @@ impl Route {
             net_endpoints,
             trail: vec![pos],
             manual_posture: None,
+            rev: next_route_rev(),
         })
+    }
+
+    /// Monotonically increasing revision counter bumped whenever the route state changes.
+    pub fn rev(&self) -> u64 {
+        self.rev
+    }
+
+    /// Bump the revision counter after direct field mutations (e.g. `settings`).
+    pub fn bump_rev(&mut self) {
+        self.rev = next_route_rev();
     }
 
     pub fn snapshot(&self) -> Option<&Arc<Snapshot>> {
@@ -365,6 +427,7 @@ impl Route {
             ));
         }
         self.snapshot = Some(snap);
+        self.bump_rev();
     }
 
     /// Resolve track width, clearance, via size, and differential-pair values for the current
@@ -395,6 +458,7 @@ impl Route {
         crate::sizes::validate_track_width(b, resolved.track_width_limits, width).map_err(RouteError)?;
         self.width = width;
         self.settings.width_choice = WidthChoice::Fixed(width);
+        self.bump_rev();
         Ok(width)
     }
 
@@ -403,6 +467,7 @@ impl Route {
         let resolved = self.resolved_sizes(b);
         self.settings.width_choice = WidthChoice::Rule;
         self.width = resolved.track_width;
+        self.bump_rev();
         self.width
     }
 
@@ -414,6 +479,7 @@ impl Route {
         self.via_size = size;
         self.via_drill = drill;
         self.settings.via_choice = ViaChoice::Fixed { size, drill };
+        self.bump_rev();
         Ok((size, drill))
     }
 
@@ -423,12 +489,17 @@ impl Route {
         self.settings.via_choice = ViaChoice::Rule;
         self.via_size = resolved.via_size;
         self.via_drill = resolved.via_drill;
+        self.bump_rev();
         (self.via_size, self.via_drill)
     }
 
     /// Required clearance between the new `prim` (an item of kind `me`: a via or a track) and `other`.
     pub(crate) fn clearance_for(&self, b: &Board, res: &ticad_rules::Resolver, me: ItemRef, prim: &Prim, other: &ticad_geom::CopperItem, layer: LayerId) -> Nm {
-        let me = ticad_rules::Subject { item: me, net: self.net, prims: std::slice::from_ref(prim) };
+        let subj = ticad_rules::Subject { item: me, net: self.net, prims: std::slice::from_ref(prim) };
+        self.clearance_for_subject(b, res, subj, other, layer)
+    }
+
+    pub(crate) fn clearance_for_subject(&self, b: &Board, res: &ticad_rules::Resolver, me: ticad_rules::Subject<'_>, other: &ticad_geom::CopperItem, layer: LayerId) -> Nm {
         let them = ticad_rules::Subject { item: other.item, net: other.net, prims: &other.prims };
         if other.hole_only {
             res.hole_clearance(b, me, false, them, true, Some(layer))
@@ -457,6 +528,19 @@ impl Route {
         layers: &[LayerId],
         is_via: bool,
     ) -> Option<Blocker> {
+        self.check_item_for_net(b, idx, self.net, (prim, rule_prim), layers, is_via)
+    }
+
+    pub(crate) fn check_item_for_net(
+        &self,
+        b: &Board,
+        idx: &CopperIndex,
+        net: NetId,
+        prims: (&Prim, &Prim),
+        layers: &[LayerId],
+        is_via: bool,
+    ) -> Option<Blocker> {
+        let (prim, rule_prim) = prims;
         let mut res = ticad_rules::Resolver::new(b);
         let max_clear = res.max_clearance(b) + 1_000_000;
         let bb = prim.bbox();
@@ -468,17 +552,18 @@ impl Route {
         for &l in layers {
             for j in idx.query_items(l, &bb.inflate(max_clear)) {
                 let it = &idx.items[j as usize];
-                if crate::net_tie::copper_item_connectable_from(b, it, self.net) {
+                if crate::net_tie::copper_item_connectable_from(b, it, net) {
                     continue;
                 }
                 if it.fill.is_some() && !self.opts.zones_are_obstacles {
                     continue;
                 }
-                let mut req = self.clearance_for(b, &res, me_item, rule_prim, it, l);
+                let subj = ticad_rules::Subject { item: me_item, net, prims: std::slice::from_ref(rule_prim) };
+                let mut req = self.clearance_for_subject(b, &res, subj, it, l);
                 let mut note = None;
                 if !is_via
                     && let Some((par_req, par_note)) = crate::limits_net::parallel_clearance_for(
-                        b, idx, &res, self.net, &self.tracks, prim, it, l, req,
+                        b, idx, &res, net, &self.tracks, prim, it, l, req,
                     )
                 {
                     req = par_req;
@@ -567,6 +652,98 @@ impl Route {
                 }
             }
         }
+        // Check against pending other-net items and pending keepout zones (e.g. placed via structures).
+        if !self.vias.is_empty() || !self.tracks.is_empty() || !self.zones.is_empty() {
+            let stack = b.copper_stack();
+            let subj = ticad_rules::Subject {
+                item: me_item,
+                net,
+                prims: std::slice::from_ref(rule_prim),
+            };
+            for &l in layers {
+                for pv in &self.vias {
+                    if pv.net == net {
+                        continue;
+                    }
+                    let pv_layers = crate::via::span_layers_of(&stack, pv.layers);
+                    if !pv_layers.contains(&l) {
+                        continue;
+                    }
+                    let pv_prim = Prim::cap(pv.pos, pv.pos, pv.size / 2);
+                    let them = ticad_rules::Subject {
+                        item: ItemRef::Via(u32::MAX),
+                        net: pv.net,
+                        prims: std::slice::from_ref(&pv_prim),
+                    };
+                    let req = res.clearance(b, subj, them, Some(l));
+                    let g = gap(prim, &pv_prim);
+                    if g < req as f64 - ticad_drc::DRC_EPSILON {
+                        let deficit = req as f64 - g;
+                        if worst.as_ref().is_none_or(|w| deficit > w.0) {
+                            worst = Some((
+                                deficit,
+                                Blocker {
+                                    item: None,
+                                    what: format!("pending via ({}) on {l}", b.net_name(pv.net)),
+                                    required: req,
+                                    actual: g.max(0.0) as Nm,
+                                    at: pv.pos,
+                                },
+                            ));
+                        }
+                    }
+                }
+                for pt in &self.tracks {
+                    if pt.net == net || pt.layer != l {
+                        continue;
+                    }
+                    let pt_prim = match pt.geom {
+                        TrackGeom::Segment { a, b: tb } => Prim::cap(a, tb, pt.width / 2),
+                        TrackGeom::Arc { start, mid, end } => Prim::arc(start, mid, end, pt.width / 2),
+                    };
+                    let them = ticad_rules::Subject {
+                        item: ItemRef::Track(u32::MAX),
+                        net: pt.net,
+                        prims: std::slice::from_ref(&pt_prim),
+                    };
+                    let req = res.clearance(b, subj, them, Some(l));
+                    let g = gap(prim, &pt_prim);
+                    if g < req as f64 - ticad_drc::DRC_EPSILON {
+                        let deficit = req as f64 - g;
+                        if worst.as_ref().is_none_or(|w| deficit > w.0) {
+                            worst = Some((
+                                deficit,
+                                Blocker {
+                                    item: None,
+                                    what: format!("pending track ({}) on {l}", b.net_name(pt.net)),
+                                    required: req,
+                                    actual: g.max(0.0) as Nm,
+                                    at: pt.endpoints().0,
+                                },
+                            ));
+                        }
+                    }
+                }
+                for pz in &self.zones {
+                    let Some(k) = &pz.keepout else { continue };
+                    if !pz.layers.contains(l) || !(if is_via { k.vias } else { k.tracks }) {
+                        continue;
+                    }
+                    let Some(outer) = pz.outline.first().filter(|r| r.len() >= 3) else { continue };
+                    let outer_poly = Prim::Poly { pts: outer.iter().map(|p| P::from(*p)).collect() };
+                    if gap(prim, &outer_poly) <= 0.0 {
+                        let what = if is_via { "vias" } else { "tracks" };
+                        return Some(Blocker {
+                            item: None,
+                            what: format!("pending rule area on {l} (no {what} allowed)"),
+                            required: 0,
+                            actual: 0,
+                            at: outer[0],
+                        });
+                    }
+                }
+            }
+        }
         worst.map(|w| w.1)
     }
 
@@ -595,6 +772,59 @@ impl Route {
                 }
             }
         }
+        // Pending other-net vias, tracks, and keepout zones are unmovable.
+        if !self.vias.is_empty() || !self.tracks.is_empty() || !self.zones.is_empty() {
+            let stack = b.copper_stack();
+            let subj = ticad_rules::Subject {
+                item: ItemRef::Track(u32::MAX),
+                net: self.net,
+                prims: std::slice::from_ref(prim),
+            };
+            for pv in &self.vias {
+                if pv.net == self.net || !crate::via::span_layers_of(&stack, pv.layers).contains(&l) {
+                    continue;
+                }
+                let pv_prim = Prim::cap(pv.pos, pv.pos, pv.size / 2);
+                let them = ticad_rules::Subject {
+                    item: ItemRef::Via(u32::MAX),
+                    net: pv.net,
+                    prims: std::slice::from_ref(&pv_prim),
+                };
+                let req = res.clearance(b, subj, them, Some(l));
+                if gap(prim, &pv_prim) < req as f64 - ticad_drc::DRC_EPSILON {
+                    return None;
+                }
+            }
+            for pt in &self.tracks {
+                if pt.net == self.net || pt.layer != l {
+                    continue;
+                }
+                let pt_prim = match pt.geom {
+                    TrackGeom::Segment { a, b: tb } => Prim::cap(a, tb, pt.width / 2),
+                    TrackGeom::Arc { start, mid, end } => Prim::arc(start, mid, end, pt.width / 2),
+                };
+                let them = ticad_rules::Subject {
+                    item: ItemRef::Track(u32::MAX),
+                    net: pt.net,
+                    prims: std::slice::from_ref(&pt_prim),
+                };
+                let req = res.clearance(b, subj, them, Some(l));
+                if gap(prim, &pt_prim) < req as f64 - ticad_drc::DRC_EPSILON {
+                    return None;
+                }
+            }
+            for pz in &self.zones {
+                let Some(k) = &pz.keepout else { continue };
+                if !pz.layers.contains(l) || !k.tracks {
+                    continue;
+                }
+                let Some(outer) = pz.outline.first().filter(|r| r.len() >= 3) else { continue };
+                let outer_poly = Prim::Poly { pts: outer.iter().map(|p| P::from(*p)).collect() };
+                if gap(prim, &outer_poly) <= 0.0 {
+                    return None;
+                }
+            }
+        }
         Some(out)
     }
 
@@ -617,6 +847,7 @@ impl Route {
     pub fn toggle_posture(&mut self) -> Posture {
         let next = self.effective_posture().flipped();
         self.manual_posture = Some(next);
+        self.bump_rev();
         next
     }
 
@@ -624,6 +855,7 @@ impl Route {
     pub fn set_posture(&mut self, posture: Posture) {
         self.settings.posture = posture;
         self.manual_posture = None;
+        self.bump_rev();
     }
 
     /// Record a cursor position since the last fixed point for posture inference.
@@ -647,6 +879,20 @@ impl Route {
         self.manual_posture = None;
         self.trail.clear();
         self.trail.push(self.head);
+        self.bump_rev();
+    }
+
+    fn finish_accepted_step(&mut self, b: &Board, idx: &CopperIndex) {
+        self.on_fixed_point();
+        if self.settings.optimiser_effort != crate::OptimiserEffort::Off
+            && self.settings.conflict_mode != ConflictMode::Ignore
+        {
+            if let Some(eff) = self.effective_board_and_index(b) {
+                crate::live_optimise::optimise_pending(self, &eff.0, &eff.1);
+            } else {
+                crate::live_optimise::optimise_pending(self, b, idx);
+            }
+        }
     }
 
     /// Plan waypoints from `self.head` to `to` according to [`RouteSettings::corner_style`]
@@ -682,12 +928,14 @@ impl Route {
     /// Set the corner arc radius (`None` for auto) for following bends.
     pub fn set_arc_radius(&mut self, radius: Option<Nm>) {
         self.settings.arc_radius = radius;
+        self.bump_rev();
     }
 
     /// Adjust the corner arc radius by one step up (`increase = true`) or down (`increase = false`).
     pub fn step_arc_radius(&mut self, increase: bool) -> Nm {
         let next = crate::arc_corner::step_arc_radius(self.settings.arc_radius, increase);
         self.settings.arc_radius = Some(next);
+        self.bump_rev();
         next
     }
 
@@ -777,12 +1025,14 @@ impl Route {
     /// Switch the session's conflict mode without altering pending segments or the route head.
     pub fn set_conflict_mode(&mut self, mode: ConflictMode) {
         self.settings.conflict_mode = mode;
+        self.bump_rev();
     }
 
     /// Cycle to the next conflict mode in the fixed order without altering pending segments.
     pub fn next_conflict_mode(&mut self) -> ConflictMode {
         let next = self.settings.conflict_mode.next();
         self.settings.conflict_mode = next;
+        self.bump_rev();
         next
     }
 
@@ -803,6 +1053,19 @@ impl Route {
             crate::walk::around(snap, &pending, self.head, to, &walk_settings)
         } else {
             crate::walk::around_board(b, idx, &pending, self.head, to, &walk_settings)
+        }
+    }
+
+    fn hug_to(&self, b: &Board, idx: &CopperIndex, to: Point, use_snapshot: bool) -> crate::hug::Hugged {
+        let mut hug_settings = self.settings.clone();
+        hug_settings.posture = self.effective_posture();
+        let pending = crate::walk::Pending::from_route(self);
+        if use_snapshot
+            && let Some(snap) = &self.snapshot
+        {
+            crate::hug::around_or_push(snap, &pending, self.head, to, &hug_settings)
+        } else {
+            crate::hug::around_or_push_board(b, idx, &pending, self.head, to, &hug_settings)
         }
     }
 
@@ -929,6 +1192,23 @@ impl Route {
                         at: walked.head,
                     }),
                     walked.head,
+                ))
+            };
+        }
+        if self.settings.conflict_mode == ConflictMode::HugAndPush {
+            let hugged = self.hug_to(b, idx, to, eff.is_none());
+            return if hugged.reached {
+                Ok(hugged.tracks)
+            } else {
+                Err((
+                    hugged.blocker.unwrap_or_else(|| Blocker {
+                        item: None,
+                        what: "blocked".into(),
+                        required: 0,
+                        actual: 0,
+                        at: hugged.head,
+                    }),
+                    hugged.head,
                 ))
             };
         }
@@ -1152,7 +1432,7 @@ impl Route {
                     self.steps.push((false, self.head, self.layer));
                     self.head = next_head;
                 }
-                self.on_fixed_point();
+                self.finish_accepted_step(b, idx);
                 Outcome::Accepted {
                     head: self.head,
                     reached_pad: self.pad_at(b, self.head),
@@ -1167,6 +1447,43 @@ impl Route {
                         at: walked.head,
                     }),
                     furthest: walked.head,
+                }
+            };
+        }
+        if self.settings.conflict_mode == ConflictMode::HugAndPush {
+            let hugged = self.hug_to(b, idx, to, eff.is_none());
+            return if hugged.reached {
+                let step_base = self.steps.len();
+                for pushed in hugged.shoves {
+                    if !pushed.removed.is_empty() || !pushed.removed_vias.is_empty() {
+                        self.step_shoves.push((step_base, pushed));
+                        self.shove_cache.invalidate();
+                    }
+                }
+                for tr in hugged.tracks {
+                    let next_head = match tr.geom {
+                        TrackGeom::Segment { b, .. } => b,
+                        TrackGeom::Arc { end, .. } => end,
+                    };
+                    self.tracks.push(tr);
+                    self.steps.push((false, self.head, self.layer));
+                    self.head = next_head;
+                }
+                self.finish_accepted_step(b, idx);
+                Outcome::Accepted {
+                    head: self.head,
+                    reached_pad: self.pad_at(b, self.head),
+                }
+            } else {
+                Outcome::Rejected {
+                    blocker: hugged.blocker.unwrap_or_else(|| Blocker {
+                        item: None,
+                        what: "blocked".into(),
+                        required: 0,
+                        actual: 0,
+                        at: hugged.head,
+                    }),
+                    furthest: hugged.head,
                 }
             };
         }
@@ -1365,7 +1682,7 @@ impl Route {
                 return Outcome::Rejected { blocker, furthest };
             }
             self.refresh_sizes(b);
-            self.on_fixed_point();
+            self.finish_accepted_step(b, idx);
             return Outcome::Accepted { head: self.head, reached_pad: self.pad_at(b, self.head) };
         }
         let mark = self.pending_len();
@@ -1411,7 +1728,7 @@ impl Route {
             }
         }
         self.refresh_sizes(b);
-        self.on_fixed_point();
+        self.finish_accepted_step(b, idx);
         Outcome::Accepted { head: self.head, reached_pad: self.pad_at(b, self.head) }
     }
 
@@ -1513,7 +1830,7 @@ impl Route {
                     });
                     self.steps.push((false, self.head, self.layer));
                     self.head = pt;
-                    self.on_fixed_point();
+                    self.finish_accepted_step(b, idx);
                     Outcome::Accepted { head: pt, reached_pad: self.pad_at(b, pt) }
                 }
                 Err((blocker, furthest)) => {
@@ -1528,7 +1845,7 @@ impl Route {
                         });
                         self.steps.push((false, self.head, self.layer));
                         self.head = furthest;
-                        self.on_fixed_point();
+                        self.finish_accepted_step(b, idx);
                         Outcome::Accepted { head: furthest, reached_pad: self.pad_at(b, furthest) }
                     } else {
                         Outcome::Rejected { blocker, furthest }
@@ -1544,7 +1861,7 @@ impl Route {
                         self.steps.push((false, self.head, self.layer));
                         self.head = seg.b;
                     }
-                    self.on_fixed_point();
+                    self.finish_accepted_step(b, idx);
                     Outcome::Accepted { head: to, reached_pad: self.pad_at(b, to) }
                 }
                 Err((blocker, furthest)) => {
@@ -1570,7 +1887,7 @@ impl Route {
                             self.tracks.push(seg);
                             self.steps.push((false, self.head, self.layer));
                             self.head = to;
-                            self.on_fixed_point();
+                            self.finish_accepted_step(b, idx);
                             Outcome::Accepted { head: to, reached_pad: reached }
                         }
                         Err(why) => Outcome::Rejected {
@@ -1591,7 +1908,7 @@ impl Route {
             self.head = seg.b;
         }
         self.refresh_sizes(b);
-        self.on_fixed_point();
+        self.finish_accepted_step(b, idx);
         Outcome::Accepted { head: to, reached_pad: self.pad_at(b, to) }
     }
 
@@ -1740,6 +2057,46 @@ impl Route {
             && Self::is_microvia_span(b, stack, c)
     }
 
+    /// Place a named single-via structure at the head and switch to `layer`.
+    pub fn via_structure(
+        &mut self,
+        b: &Board,
+        idx: &CopperIndex,
+        layer: LayerId,
+        structure_name: &str,
+    ) -> Outcome {
+        let eff = self.effective_board_and_index(b);
+        let (b, idx): (&Board, &CopperIndex) = match &eff {
+            Some(arc) => (&arc.0, &arc.1),
+            None => (b, idx),
+        };
+        crate::via_structure::place_single_via_structure(self, b, idx, layer, structure_name)
+    }
+
+    pub(crate) fn push_structure_batch(
+        &mut self,
+        b: &Board,
+        tracks: Vec<Track>,
+        vias: Vec<Via>,
+        zones: Vec<ticad_model::Zone>,
+        group: ticad_model::group::Group,
+        layer: LayerId,
+    ) {
+        let step_idx = self.steps.len();
+        let n_tracks = tracks.len();
+        let n_vias = vias.len();
+        let n_zones = zones.len();
+        self.tracks.extend(tracks);
+        self.vias.extend(vias);
+        self.zones.extend(zones);
+        self.groups.push(group);
+        self.steps.push((true, self.head, self.layer));
+        self.chain_batches.push((step_idx, n_tracks, n_vias, n_zones));
+        self.layer = layer;
+        self.refresh_sizes(b);
+        self.on_fixed_point();
+    }
+
     fn check_via_candidate_hits(
         &self,
         b: &Board,
@@ -1747,14 +2104,25 @@ impl Route {
         via: &Via,
         extra_vias: &[Via],
     ) -> Result<Vec<crate::via_in_pad::ViaInPadHit>, Blocker> {
+        self.check_via_candidate_hits_for_net(b, idx, via, self.net, extra_vias)
+    }
+
+    pub(crate) fn check_via_candidate_hits_for_net(
+        &self,
+        b: &Board,
+        idx: &CopperIndex,
+        via: &Via,
+        net: NetId,
+        extra_vias: &[Via],
+    ) -> Result<Vec<crate::via_in_pad::ViaInPadHit>, Blocker> {
         let stack = b.copper_stack();
         let via_layers = crate::via::span_layers_of(&stack, via.layers);
         let prim = Prim::cap(via.pos, via.pos, via.size / 2);
         let res = ticad_rules::Resolver::new(b);
-        if let Some(blocker) = crate::limits_net::check_via_limit(b, &res, self.net, &self.vias, via.pos, &prim) {
+        if let Some(blocker) = crate::limits_net::check_via_limit(b, &res, net, &self.vias, via.pos, &prim) {
             return Err(blocker);
         }
-        if let Some(blocker) = self.check_item(b, idx, &prim, &via_layers, true) {
+        if let Some(blocker) = self.check_item_for_net(b, idx, net, (&prim, &prim), &via_layers, true) {
             return Err(blocker);
         }
         let vip_hits = crate::via_in_pad::check_via_in_pad(b, idx, via, &res)?;
@@ -1766,7 +2134,7 @@ impl Route {
                 let (same, disjoint) = match it {
                     ItemRef::Via(i) => {
                         let bv = &b.vias[i as usize];
-                        let same = bv.net == self.net;
+                        let same = bv.net == net;
                         (same, Self::via_dielectric_disjoint(b, &stack, bv.layers, via.layers, same))
                     }
                     _ => (false, false),
@@ -1783,18 +2151,19 @@ impl Route {
             }
         }
         for pv in self.vias.iter().chain(extra_vias.iter()) {
-            if Self::via_dielectric_disjoint(b, &stack, pv.layers, via.layers, true) {
+            let same = pv.net == net;
+            if Self::via_dielectric_disjoint(b, &stack, pv.layers, via.layers, same) {
                 continue;
             }
             let vp = P::from(pv.pos);
             let r = pv.drill as f64 / 2.0;
             let d = ticad_geom::prim::pt_seg(hp, vp, vp) - r - via.drill as f64 / 2.0;
-            if d < 0.0 {
+            if d < 0.0 || (!same && d < min_h2h - ticad_drc::DRC_EPSILON) {
                 return Err(Blocker {
                     item: None,
                     what: "pending via hole".into(),
-                    required: 0,
-                    actual: 0,
+                    required: if same { 0 } else { min_h2h as Nm },
+                    actual: d.max(0.0) as Nm,
                     at: via.pos,
                 });
             }
@@ -1861,7 +2230,7 @@ impl Route {
         self.vias.extend(chain.vias);
         self.groups.push(chain.group);
         self.steps.push((true, self.head, self.layer));
-        self.chain_batches.push((step_idx, n_tracks, n_vias));
+        self.chain_batches.push((step_idx, n_tracks, n_vias, 0));
         self.head = chain.end_pos;
         self.layer = layer;
         self.refresh_sizes(b);
@@ -1882,10 +2251,11 @@ impl Route {
         while k < n {
             let step_idx = self.steps.len().saturating_sub(1);
             let Some((is_via, head, layer)) = self.steps.pop() else { break };
-            if self.chain_batches.last().is_some_and(|&(idx, _, _)| idx == step_idx) {
-                let (_, nt, nv) = self.chain_batches.pop().unwrap();
+            if self.chain_batches.last().is_some_and(|&(idx, _, _, _)| idx == step_idx) {
+                let (_, nt, nv, nz) = self.chain_batches.pop().unwrap();
                 self.tracks.truncate(self.tracks.len().saturating_sub(nt));
                 self.vias.truncate(self.vias.len().saturating_sub(nv));
+                self.zones.truncate(self.zones.len().saturating_sub(nz));
                 self.groups.pop();
             } else if is_via {
                 self.vias.pop();
@@ -2008,6 +2378,7 @@ impl Route {
         }
         ops.extend(self.tracks.iter().cloned().map(Op::AddTrack));
         ops.extend(self.vias.iter().cloned().map(Op::AddVia));
+        ops.extend(self.zones.iter().cloned().map(|z| Op::Add(ticad_model::item::Item::Zone(z))));
         ops.extend(self.groups.iter().cloned().map(|g| Op::Add(ticad_model::item::Item::Group(g))));
         if let Some(split) = &self.start_split {
             let split_uuids = [split.parts[0].uuid.as_str(), split.parts[1].uuid.as_str()];
@@ -2147,6 +2518,137 @@ impl Route {
         if range.end == old_len && ends_with_track_step {
             self.head = self.tracks.last().unwrap().endpoints().1;
         }
+    }
+
+    /// Fixed track segments currently committed in this in-progress route session.
+    pub fn fixed_tracks(&self) -> &[Track] {
+        &self.tracks
+    }
+
+    /// Capture the current route session state as plain serialisable data referencing board
+    /// objects by UUID/name (T2.581, REQ_UI_180).
+    pub fn persist(&self, b: &Board) -> crate::session_state::RouteSessionState {
+        use crate::session_state::{
+            RouteSegmentState, RouteSessionState, RouteSettingsState, RouteStepState, RouteViaState,
+        };
+        RouteSessionState {
+            net_id: self.net.0,
+            net_name: b.net_name(self.net).to_owned(),
+            layer: self.layer.name().to_owned(),
+            start: [self.start.x, self.start.y],
+            start_pad: self.start_pad.clone(),
+            start_track_uuid: self.start_split.as_ref().map(|s| s.remove_uuid.clone()),
+            head: [self.head.x, self.head.y],
+            width: self.width,
+            clearance: self.clearance,
+            via_size: self.via_size,
+            via_drill: self.via_drill,
+            segments: self.tracks.iter().map(RouteSegmentState::from_track).collect(),
+            vias: self.vias.iter().map(RouteViaState::from_via).collect(),
+            steps: self
+                .steps
+                .iter()
+                .map(|&(is_via, pt, l)| RouteStepState {
+                    is_via,
+                    point: [pt.x, pt.y],
+                    layer: l.name().to_owned(),
+                })
+                .collect(),
+            settings: RouteSettingsState::from_settings(&self.settings, &self.opts),
+        }
+    }
+
+    /// Resume a route session from a persisted [`crate::session_state::RouteSessionState`] against
+    /// `snap` (T2.581, REQ_UI_180).
+    pub fn resume(
+        state: crate::session_state::RouteSessionState,
+        snap: Arc<Snapshot>,
+    ) -> Result<Route, RouteError> {
+        let layer = LayerId::from_name(&state.layer)
+            .ok_or_else(|| RouteError(format!("unknown layer '{}'", state.layer)))?;
+        let (settings, opts) = state.settings.to_settings(&snap.board);
+        let start_pt = Point::new(state.start[0], state.start[1]);
+
+        let mut route = {
+            let b = &snap.board;
+            let net_opt = if state.net_name.is_empty() {
+                None
+            } else if b.net(&state.net_name).is_some() {
+                Some(state.net_name.as_str())
+            } else {
+                return Err(RouteError(format!(
+                    "route net '{}' no longer exists",
+                    state.net_name
+                )));
+            };
+            if let Some(ref pad) = state.start_pad {
+                if b.find_pad(pad).is_none() {
+                    return Err(RouteError(format!(
+                        "route start pad '{pad}' no longer exists"
+                    )));
+                }
+                Self::begin_on(
+                    snap.clone(),
+                    Start::Pad(pad),
+                    None,
+                    state.settings.width_nm,
+                    settings,
+                )?
+            } else if let Some(ref trk_uuid) = state.start_track_uuid {
+                let idx = b
+                    .tracks
+                    .iter()
+                    .position(|t| t.uuid == *trk_uuid)
+                    .ok_or_else(|| {
+                        RouteError(format!(
+                            "route start track '{trk_uuid}' no longer exists"
+                        ))
+                    })?;
+                Self::begin_on(
+                    snap.clone(),
+                    Start::Track { index: idx, at: start_pt },
+                    None,
+                    state.settings.width_nm,
+                    settings,
+                )?
+            } else {
+                Self::begin_on(
+                    snap.clone(),
+                    Start::Point { at: start_pt, layer, net: net_opt },
+                    Some(layer),
+                    state.settings.width_nm,
+                    settings,
+                )?
+            }
+        };
+
+        route.layer = layer;
+        route.head = Point::new(state.head[0], state.head[1]);
+        route.width = state.width;
+        route.clearance = state.clearance;
+        route.via_size = state.via_size;
+        route.via_drill = state.via_drill;
+        route.opts = opts;
+        route.trail = vec![route.head];
+
+        let mut tracks = Vec::with_capacity(state.segments.len());
+        for seg in &state.segments {
+            tracks.push(seg.to_track(route.net).map_err(RouteError)?);
+        }
+        let mut vias = Vec::with_capacity(state.vias.len());
+        for via in &state.vias {
+            vias.push(via.to_via(route.net).map_err(RouteError)?);
+        }
+        let mut steps = Vec::with_capacity(state.steps.len());
+        for st in &state.steps {
+            let l = LayerId::from_name(&st.layer)
+                .ok_or_else(|| RouteError(format!("unknown step layer '{}'", st.layer)))?;
+            steps.push((st.is_via, Point::new(st.point[0], st.point[1]), l));
+        }
+        route.tracks = tracks;
+        route.vias = vias;
+        route.steps = steps;
+        Ok(route)
     }
 }
 

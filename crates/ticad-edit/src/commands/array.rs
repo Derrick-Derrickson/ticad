@@ -41,7 +41,21 @@ fn parse_scheme(raw: &str, mode: ArrayMode) -> Result<NumberingScheme, EngineErr
 }
 
 pub(super) fn parse_point(raw: &str, default_unit: LengthUnit, label: &str) -> Result<Point, EngineError> {
+    parse_point_on_board(None, raw, default_unit, label)
+}
+
+pub(super) fn parse_point_on_board(
+    board: Option<&ticad_model::Board>,
+    raw: &str,
+    default_unit: LengthUnit,
+    label: &str,
+) -> Result<Point, EngineError> {
     let trimmed = raw.trim();
+    if let Some(b) = board
+        && let Some(pt) = crate::guides::resolve_ref_point(b, trimmed).map_err(EngineError)?
+    {
+        return Ok(pt);
+    }
     let Some((x_str, y_str)) = trimmed.split_once(',') else {
         return Err(EngineError(format!(
             "invalid {label} '{trimmed}': expected X,Y in mm"
@@ -73,7 +87,7 @@ pub(super) fn non_neg_usize(v: i64, name: &str) -> Result<usize, EngineError> {
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let sel = r.selection();
     let units = r.units();
-    let mut s = CommandSpec::new("array.rect", "Rectangular array");
+    let mut s = CommandSpec::new("array.rect", "Create Rectangular Array");
     s.description = "Duplicate or arrange the selected objects into a rectangular grid with optional stagger, offset, and renumbering.".into();
     s.keywords = vec![
         "array".into(),

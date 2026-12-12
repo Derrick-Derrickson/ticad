@@ -1,6 +1,6 @@
 //! Via array command: `via.array` (T2.493, REQ_RTE_120).
 
-use super::array::{non_neg_usize, parse_point};
+use super::array::{non_neg_usize, parse_point_on_board};
 use super::reply;
 use crate::{CommandSpec, ParamSpec, ParamType, Registry};
 use ticad_engine::command::Value;
@@ -84,7 +84,7 @@ fn format_rejections(rejected: &[RejectedPosition]) -> String {
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let units = r.units();
-    let mut s = CommandSpec::new("via.array", "Via array");
+    let mut s = CommandSpec::new("via.array", "Create Via Array");
     s.description = "Place a rectangular or circular array of vias at a position on a net in one commit, skipping or refusing positions that fail the step check.".into();
     s.keywords = vec![
         "via".into(),
@@ -177,7 +177,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 let origin = if at_str == "0,0" {
                     Point::ZERO
                 } else {
-                    parse_point(at_str, default_unit, "at")?
+                    parse_point_on_board(e.board().ok(), at_str, default_unit, "at")?
                 };
 
                 let net_str = kv_net

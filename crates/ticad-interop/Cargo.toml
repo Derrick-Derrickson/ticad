@@ -9,6 +9,7 @@ ticad-model = { path = "../ticad-model" }
 ticad-geom = { path = "../ticad-geom" }
 ticad-sexpr = { path = "../ticad-sexpr" }
 ticad-rules = { path = "../ticad-rules" }
+base64 = "0.22"
 
 [dev-dependencies]
 serde_json = "1"

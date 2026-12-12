@@ -296,6 +296,13 @@ pub struct PrimitiveCommon {
     pub net_index: Option<i16>,
     pub polygon_index: Option<i16>,
     pub component_index: Option<i16>,
+    /// The polygon index is Altium's "board" value (-2): a track Altium keeps along the board
+    /// edge on an internal plane for the plane's pull-back.
+    pub plane_outline: bool,
+    /// The union (Altium's group of primitives, such as a tuned meander) the primitive is in;
+    /// 0 for none. ASCII `UNIONINDEX`; in binary records at a per-kind offset (see
+    /// [`crate::import::altium::binary`]).
+    pub union_index: u32,
 }
 
 /// Kind of property-text record.
@@ -314,6 +321,13 @@ pub enum PropertyRecordKind {
     Options,
     Violation,
     Unknown(String),
+}
+
+/// One `SmartUnions` record: its bytes as stored, and its properties.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AltiumSmartUnion {
+    pub raw: Vec<u8>,
+    pub properties: PropertyList,
 }
 
 /// A property-text record (`|KEY=VALUE|...`), used for Board6, Classes6, Nets6, etc.
@@ -414,6 +428,10 @@ pub struct AltiumText {
     pub stroke_width_nm: i64,
     pub rotation_deg: f64,
     pub is_mirrored: bool,
+    /// The text is its component's comment (Altium's `COMMENT=True`).
+    pub is_comment: bool,
+    /// The text is its component's designator (Altium's `DESIGNATOR=True`).
+    pub is_designator: bool,
     pub text: String,
     pub properties: PropertyList,
 }
@@ -435,7 +453,23 @@ pub struct AltiumRegion {
     pub is_board_cutout: bool,
     pub is_keepout: bool,
     pub outline: Vec<RegionVertex>,
+    /// Per vertex, the arc of the edge that starts there (`KINDn=1`), if any. Empty when
+    /// the source does not store arcs.
+    pub arcs: Vec<Option<RegionArc>>,
+    /// Hole contours (straight edges). Altium stores them for polygon pour fragments and for
+    /// regions with cut-outs.
+    pub holes: Vec<Vec<RegionVertex>>,
     pub properties: PropertyList,
+}
+
+/// An arc edge of a Region outline: centre, radius and angles (degrees, Altium Y-up).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RegionArc {
+    pub cx_nm: i64,
+    pub cy_nm: i64,
+    pub radius_nm: i64,
+    pub start_deg: f64,
+    pub end_deg: f64,
 }
 
 /// Decoded Altium ComponentBody (3D body) primitive.
@@ -481,6 +515,12 @@ pub struct AltiumBoardDoc {
     pub shape_based_regions: Vec<AltiumRegion>,
     pub board_regions: Vec<AltiumRegion>,
     pub component_bodies: Vec<AltiumComponentBody>,
+    /// Each union's name by union index, from the binary `UnionNames` stream (the ASCII form
+    /// has no union records).
+    pub union_names: std::collections::BTreeMap<u32, String>,
+    /// The binary `SmartUnions` records: settings of unions Altium maintains itself, such as
+    /// length tunings and drill tables (see [`super::unions`]).
+    pub smart_unions: Vec<AltiumSmartUnion>,
     pub unknown_records: Vec<UnknownRecord>,
 }
 
@@ -509,6 +549,8 @@ impl AltiumBoardDoc {
             shape_based_regions: Vec::new(),
             board_regions: Vec::new(),
             component_bodies: Vec::new(),
+            union_names: std::collections::BTreeMap::new(),
+            smart_unions: Vec::new(),
             unknown_records: Vec::new(),
         }
     }

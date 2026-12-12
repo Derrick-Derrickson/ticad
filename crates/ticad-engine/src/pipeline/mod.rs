@@ -20,18 +20,23 @@ use ticad_model::{Board, ItemKind};
 
 /// The stages of an engine session, in no particular order (the pipeline sorts them).
 pub fn stages() -> Vec<Arc<dyn Stage>> {
-    vec![Arc::new(index::IndexStage), Arc::new(conn::ConnStage), Arc::new(zones::ZoneStage::default())]
+    vec![
+        Arc::new(index::IndexStage),
+        Arc::new(conn::ConnStage::default()),
+        Arc::new(zones::ZoneStage::default()),
+    ]
 }
 
 /// The stages of an engine session: `index`, `conn`, `zones`, and optionally the online DRC stage.
 pub(crate) fn engine_stages(
     drc: Arc<drc::DrcShared>,
     zone_hook: zones::ZoneHookSlot,
+    conn_hook: Option<conn::ConnHook>,
     online_drc: bool,
 ) -> Vec<Arc<dyn Stage>> {
     let mut v: Vec<Arc<dyn Stage>> = vec![
         Arc::new(index::IndexStage),
-        Arc::new(conn::ConnStage),
+        Arc::new(conn::ConnStage::with_hook(conn_hook)),
         Arc::new(zones::ZoneStage::with_hook(zone_hook)),
     ];
     if online_drc {

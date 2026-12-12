@@ -263,6 +263,27 @@ impl<'a> CfbFile<'a> {
         self.streams_by_path.keys().map(String::as_str)
     }
 
+    /// Rename the top-level storage `from` (and the streams in it) to `to`, so that files
+    /// which name their storages differently can be read with the usual names. Does nothing
+    /// when `from` does not exist or `to` already does.
+    pub fn rename_storage(&mut self, from: &str, to: &str) {
+        if !self.storages.iter().any(|s| s == from) || self.storages.iter().any(|s| s == to) {
+            return;
+        }
+        for s in &mut self.storages {
+            if s == from {
+                *s = to.to_owned();
+            }
+        }
+        let prefix = format!("{from}/");
+        let moved: Vec<String> = self.streams_by_path.keys().filter(|k| k.starts_with(&prefix)).cloned().collect();
+        for k in moved {
+            if let Some(idx) = self.streams_by_path.remove(&k) {
+                self.streams_by_path.insert(format!("{to}/{}", &k[prefix.len()..]), idx);
+            }
+        }
+    }
+
     /// Return `true` if a stream exists at `path` (leading `/` is optional).
     pub fn stream_exists(&self, path: &str) -> bool {
         let norm = path.trim_start_matches('/');

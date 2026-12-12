@@ -58,3 +58,29 @@ pub fn assert_region_matches_golden(
         res.size_mismatch,
     );
 }
+
+/// A new empty board in a temp directory, opened in a `HeadlessShell` so the canvas (not the
+/// "No board open" start page) is shown. The directory is removed on drop.
+pub struct TempBoard {
+    dir: PathBuf,
+}
+
+impl TempBoard {
+    pub fn open_in(shell: &mut ticad_ui::app::HeadlessShell, tag: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("ticad-ui-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let pcb = dir.join("board.kicad_pcb");
+        let cmd = format!("board.new path=\"{}\"", pcb.display());
+        let r = ticad_dsl::exec_line(&mut &shell.shell.state.handle, &cmd).expect("exec board.new");
+        assert!(!r.reply.is_error, "board.new failed: {}", r.reply.text);
+        shell.shell.state.poll_changes();
+        Self { dir }
+    }
+}
+
+impl Drop for TempBoard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}

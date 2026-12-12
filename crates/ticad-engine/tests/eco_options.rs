@@ -571,3 +571,59 @@ fn req_brd_201_board_only_components_survive_update_with_delete_extra() {
     assert!(b.footprint("FID1").is_some(), "board-only component must survive update");
     assert!(b.footprint("R99").is_none(), "extra non-board-only component should be removed");
 }
+
+// A footprint replaced from a library keeps the part's Altium schematic link (UNIQUEID and
+// SOURCE* fields), so Altium's Update PCB still matches it to its schematic part.
+#[test]
+fn replace_footprint_keeps_altium_schematic_link() {
+    let d = Scratch::new("altium_link");
+    let libs = setup_libs(&d);
+    let initial_net = r#"(export (version "E")
+  (components
+    (comp (ref "R1") (value "10k") (footprint "Custom:FP_A")
+      (path "/00001001"))))
+"#;
+    let (board, e) = seed_board(&d, &libs, initial_net);
+    let mut snap = (*e.snapshot().unwrap()).clone();
+    {
+        let b = std::sync::Arc::make_mut(&mut snap.board);
+        let fp = b.footprints.iter_mut().find(|f| f.reference == "R1").unwrap();
+        fp.set_prop("altium:SOURCEUNIQUEID", "\\IMJRJHOQ");
+        fp.set_prop("altium:UNIQUEID", "KEQNDSFV");
+        fp.set_prop("altium:body.0", "LAYER=MECHANICAL13|VX0=0mil|VY0=0mil");
+        fp.set_prop("altium:SOURCEFOOTPRINTLIBRARY", "Old.PcbLib");
+    }
+    let changed = parse_netlist(
+        r#"(export (version "E")
+  (components
+    (comp (ref "R1") (value "10k") (footprint "Custom:FP_B")
+      (path "/00001001"))))
+"#,
+    )
+    .unwrap();
+    let eco = plan_update(
+        &snap,
+        &changed,
+        &PlanOptions {
+            libs: libs.clone(),
+            board_path: Some(board.clone()),
+            replace_footprints: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let new_fp = eco
+        .changes
+        .iter()
+        .find_map(|c| match &c.kind {
+            ChangeKind::ReplaceFootprint { footprint, .. } => Some(footprint),
+            _ => None,
+        })
+        .expect("a footprint replacement");
+    assert_eq!(new_fp.prop("altium:SOURCEUNIQUEID"), Some("\\IMJRJHOQ"));
+    assert_eq!(new_fp.prop("altium:UNIQUEID"), Some("KEQNDSFV"));
+    // The old drawing's 3D body does not fit the new footprint.
+    assert_eq!(new_fp.prop("altium:body.0"), None);
+    // The old footprint's library is not the new one's.
+    assert_eq!(new_fp.prop("altium:SOURCEFOOTPRINTLIBRARY"), None);
+}

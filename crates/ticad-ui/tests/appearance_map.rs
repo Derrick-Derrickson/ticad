@@ -66,6 +66,8 @@ fn req_ui_007_layer_and_class_opacity() {
     // A separate graphic rectangle on F.Cu at (15, 22) .. (25, 26) to verify class opacity
     // affects only the targeted class.
     exec(&shell, "draw.rect F.Cu 15,22 25,26 1.5");
+    // Hide the grid overlay so the sampled pixels show only the copper layers.
+    exec(&shell, "view.grid off");
     shell.shell.state.poll_changes();
     shell.render_initial();
 

@@ -159,15 +159,23 @@ pub struct Reply {
     /// A note that goes with the reply but is not part of its (frozen) text; surfaces send it
     /// as a separate item (MCP content block, a line after the result in tl).
     pub warning: Option<String>,
+    /// Brief on-screen indicator text for display-mode changes invoked by hotkey (REQ_UI_078).
+    /// Not part of the reply's frozen text.
+    pub indicator: Option<String>,
     pub is_error: bool,
 }
 
 impl Reply {
     pub fn text(s: impl Into<String>) -> Reply {
-        Reply { text: s.into(), png: None, warning: None, is_error: false }
+        Reply { text: s.into(), png: None, warning: None, indicator: None, is_error: false }
     }
     pub fn error(s: impl Into<String>) -> Reply {
-        Reply { text: s.into(), png: None, warning: None, is_error: true }
+        Reply { text: s.into(), png: None, warning: None, indicator: None, is_error: true }
+    }
+    /// Attach an on-screen display indicator label to this reply (REQ_UI_078).
+    pub fn with_indicator(mut self, indicator: impl Into<String>) -> Self {
+        self.indicator = Some(indicator.into());
+        self
     }
 }
 
@@ -263,6 +271,8 @@ pub struct Engine {
     zone_task_wrap: Option<DrcTaskWrap>,
     /// Optional hook called after each zone finishes in `ZoneStage` (used in tests).
     zone_stage_hook: pipeline::zones::ZoneHookSlot,
+    /// Optional hook called at the start of `ConnStage::run` (used in tests).
+    conn_stage_hook: Option<pipeline::conn::ConnHook>,
     /// SHA-256 hash of the board bytes last opened, written by [`Engine::save`], or reverted to.
     last_saved_hash: Option<[u8; 32]>,
     /// Whether the background online DRC stage runs in the pipeline (default `true`).
@@ -313,7 +323,7 @@ impl Engine {
 
     /// Like [`Engine::run_or_defer`], but runs `work` on the calling or helper thread instead of
     /// installing onto the job pool. Used when `work` queues and waits on its own scheduler job.
-    fn run_or_defer_uninstalled<T: Send + 'static>(&mut self, work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(&mut Engine, T) -> Reply + Send + 'static) -> Reply {
+    pub(crate) fn run_or_defer_uninstalled<T: Send + 'static>(&mut self, work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(&mut Engine, T) -> Reply + Send + 'static) -> Reply {
         self.run_or_defer_with(false, work, done)
     }
 
@@ -376,7 +386,7 @@ pub fn resolve_layer(b: &Board, s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, pending_eco_gen: 0, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), recovery_status: None, undo_depth: usize::MAX, drc_task_wrap: None, zone_task_wrap: None, zone_stage_hook: Default::default(), last_saved_hash: None, online_drc: true }
+        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, pending_eco_gen: 0, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), recovery_status: None, undo_depth: usize::MAX, drc_task_wrap: None, zone_task_wrap: None, zone_stage_hook: Default::default(), conn_stage_hook: None, last_saved_hash: None, online_drc: true }
     }
 
     /// Enable or disable the background online DRC pipeline stage (enabled by default).
@@ -433,6 +443,15 @@ impl Engine {
     #[doc(hidden)]
     pub fn set_zone_stage_hook(&mut self, hook: impl Fn(&str) + Send + Sync + 'static) {
         *self.zone_stage_hook.lock().unwrap() = Some(Arc::new(hook));
+    }
+
+    /// Hook called at the start of `ConnStage::run` (for deterministic test gating).
+    #[doc(hidden)]
+    pub fn set_conn_stage_hook(
+        &mut self,
+        hook: impl Fn(&ticad_core::jobs::JobCtx) + Send + Sync + 'static,
+    ) {
+        self.conn_stage_hook = Some(Arc::new(hook));
     }
 
     /// Inject a clock for ECO log timestamps (milliseconds since Unix epoch).
@@ -540,6 +559,9 @@ impl Engine {
         let has_records = ticad_project::Journal::has_recoverable_records(path);
 
         if recover && has_records {
+            if std::env::var_os("TICAD_LOG_REPLAY").is_some() {
+                eprintln!("TICAD_REPLAY_START");
+            }
             let j_board_path = path.to_path_buf();
             let j_bytes = board_bytes.clone();
             let j_fs = self.journal_fs.clone();
@@ -680,6 +702,7 @@ impl Engine {
         if let Some(n) = journal_note {
             notes.push(n);
         }
+        self.resume_route_from_recovery(&mut notes);
         {
             let b = &self.s()?.board;
             let mut count: std::collections::BTreeMap<&str, usize> = Default::default();
@@ -856,7 +879,7 @@ impl Engine {
             s.mark_saved();
         }
         self.scene = None;
-        self.route = None;
+        self.discard_route();
         self.sync_route_sizes();
         self.group_scope.clear();
         self.clear_pending_eco();
@@ -984,6 +1007,102 @@ impl Engine {
             .map(journal_writer::JournalWriter::size_bytes_atomic)
     }
 
+    /// Non-blocking sender for in-progress tool state records (T2.581).
+    pub fn tool_state_sender(&self) -> Option<journal_writer::ToolStateSender> {
+        self.journal
+            .as_ref()
+            .and_then(journal_writer::JournalWriter::tool_state_sender)
+    }
+
+    pub fn persist_route_to_journal(&self) {
+        #[derive(serde::Serialize)]
+        enum RouteToolEnvelope {
+            Route(ticad_route::session_state::RouteSessionState),
+        }
+        if let (Some(jw), Some(route), Ok(b)) = (&self.journal, &self.route, self.board()) {
+            let state = route.persist(b);
+            jw.send_tool_state_deferred(move || {
+                let bytes = serde_json::to_vec(&RouteToolEnvelope::Route(state)).unwrap_or_default();
+                ("route".to_owned(), bytes)
+            });
+        }
+    }
+
+    fn clear_tool_state_in_journal(&self) {
+        if let Some(jw) = &self.journal {
+            jw.clear_tool_state();
+        }
+    }
+
+    pub(crate) fn discard_route(&mut self) {
+        if self.route.take().is_some() {
+            self.clear_tool_state_in_journal();
+        }
+    }
+
+    /// Whether a route session is currently active on this engine (including one resumed from a
+    /// recovery journal).
+    pub fn has_active_route(&self) -> bool {
+        self.route.is_some()
+    }
+
+    /// Number of fixed segments in the active route session, if any.
+    pub fn active_route_segment_count(&self) -> Option<usize> {
+        self.route.as_ref().map(|r| r.fixed_tracks().len())
+    }
+
+    /// Fixed segment endpoints and widths `(start, end, width_nm)` in the active route session.
+    pub fn active_route_segments(
+        &self,
+    ) -> Vec<(ticad_model::Point, ticad_model::Point, ticad_model::Nm)> {
+        self.route
+            .as_ref()
+            .map(|r| {
+                r.fixed_tracks()
+                    .iter()
+                    .map(|t| match t.geom {
+                        ticad_model::TrackGeom::Segment { a, b } => (a, b, t.width),
+                        ticad_model::TrackGeom::Arc { start, end, .. } => (start, end, t.width),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn resume_route_from_recovery(&mut self, notes: &mut Vec<String>) {
+        #[derive(serde::Deserialize)]
+        enum RouteToolEnvelope {
+            Route(ticad_route::session_state::RouteSessionState),
+        }
+        let Some(RecoveryStatus::Recovered {
+            last_tool_state: Some((tool, steps)),
+            ..
+        }) = &self.recovery_status
+        else {
+            return;
+        };
+        if tool != "route" {
+            return;
+        }
+        let Ok(RouteToolEnvelope::Route(route_state)) = serde_json::from_slice(steps) else {
+            notes.push("Dropped unreadable route state from recovery journal; board restored".to_owned());
+            return;
+        };
+        let Ok(snap) = self.snapshot() else {
+            return;
+        };
+        match ticad_route::Route::resume(route_state, snap) {
+            Ok(route) => {
+                self.route = Some(route);
+                notes.push("Resumed in-progress route session".to_owned());
+            }
+            Err(e) => {
+                self.route = None;
+                notes.push(format!("Dropped stale route state ({e}); board restored"));
+            }
+        }
+    }
+
     /// Outcome of checking/replaying the recovery journal on the last `open` call.
     pub fn recovery_status(&self) -> Option<&RecoveryStatus> {
         self.recovery_status.as_ref()
@@ -1044,13 +1163,18 @@ impl Engine {
         let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
         // The online DRC stage runs after the index and connectivity stages, on the same workers.
         self.drc_shared = Arc::new(pipeline::drc::DrcShared::default());
-        let stages = pipeline::engine_stages(self.drc_shared.clone(), self.zone_stage_hook.clone(), self.online_drc);
+        let stages = pipeline::engine_stages(
+            self.drc_shared.clone(),
+            self.zone_stage_hook.clone(),
+            self.conn_stage_hook.clone(),
+            self.online_drc,
+        );
         let p = Arc::new(ticad_core::pipeline::Pipeline::new(jobs, s.latest(), stages).map_err(|e| EngineError(e.0))?);
         s.set_pipeline(p.clone());
         self.pipeline = Some(p);
         self.session = Some(s);
         self.scene = None;
-        self.route = None;
+        self.discard_route();
         self.sync_route_sizes();
         self.drc_baseline = None;
         {
@@ -2131,35 +2255,129 @@ impl Engine {
     }
 
     fn delete_at_inner(&mut self, at: Point, layer: Option<LayerId>) -> R<String> {
+        fn scoped_unit_of(b: &Board, scope: &[String], uuid: &str) -> String {
+            if let Some(inner) = scope.last() {
+                let mut cur = uuid.to_owned();
+                while let Some(pi) = b.group_of_uuid(&cur) {
+                    let p_uuid = &b.groups[pi].uuid;
+                    if p_uuid == inner {
+                        return cur;
+                    }
+                    cur = p_uuid.clone();
+                }
+            }
+            let mut cur = uuid.to_owned();
+            while let Some(pi) = b.group_of_uuid(&cur) {
+                cur = b.groups[pi].uuid.clone();
+            }
+            cur
+        }
+
+        fn is_via_structure_group(b: &Board, g: &ticad_model::group::Group) -> bool {
+            g.name.rsplit_once('_').is_some_and(|(prefix, suffix)| {
+                !suffix.is_empty()
+                    && suffix.bytes().all(|c| c.is_ascii_digit())
+                    && b.via_structures.get(prefix).is_some()
+            })
+        }
+
         let b = self.board()?;
         let pp = P::from(at);
-        let mut ops = Vec::new();
+        let mut hit_uuids = Vec::new();
         for t in &b.tracks {
             if layer.is_some_and(|l| l != t.layer) {
                 continue;
             }
             let (a, e) = t.endpoints();
             if ticad_geom::prim::pt_seg(pp, a.into(), e.into()) <= t.width as f64 / 2.0 {
-                ops.push(Op::RemoveTrack { uuid: t.uuid.clone() });
+                hit_uuids.push(t.uuid.clone());
             }
         }
         for v in &b.vias {
             if v.pos.dist(at) <= v.size as f64 / 2.0 {
-                ops.push(Op::RemoveVia { uuid: v.uuid.clone() });
+                hit_uuids.push(v.uuid.clone());
             }
         }
-        let what: Vec<String> = ops
-            .iter()
-            .filter_map(|o| match o {
-                Op::RemoveTrack { uuid } => b.tracks.by_uuid(uuid).and_then(|i| b.tracks.get(i)).map(|t| format!("track {} [{}]", t.layer, b.net_name(t.net))),
-                Op::RemoveVia { uuid } => b.vias.by_uuid(uuid).and_then(|i| b.vias.get(i)).map(|v| format!("via [{}]", b.net_name(v.net))),
-                _ => None,
-            })
-            .collect();
-        let n = ops.len();
-        if n == 0 {
+        if hit_uuids.is_empty() {
             return err(format!("no track/via at {at}"));
         }
+
+        // Expand only placed via-structure groups (honouring `group_scope` via `scoped_unit_of`),
+        // so plain user groups, stitching/thieving groups, and entered groups only delete the hit item.
+        let mut seen = std::collections::HashSet::new();
+        let mut leaf_ops = Vec::new();
+        let mut leaf_what = Vec::new();
+        let mut group_ops = Vec::new();
+        let mut group_what = Vec::new();
+        let push_leaf = |uuid: String,
+                         leaf_ops: &mut Vec<Op>,
+                         leaf_what: &mut Vec<String>,
+                         seen: &mut std::collections::HashSet<String>| {
+            if !seen.insert(uuid.clone()) {
+                return;
+            }
+            if let Some(i) = b.vias.by_uuid(&uuid) {
+                if let Some(v) = b.vias.get(i) {
+                    leaf_what.push(format!("via [{}]", b.net_name(v.net)));
+                }
+                leaf_ops.push(Op::RemoveVia { uuid });
+            } else if let Some(i) = b.tracks.by_uuid(&uuid) {
+                if let Some(t) = b.tracks.get(i) {
+                    leaf_what.push(format!("track {} [{}]", t.layer, b.net_name(t.net)));
+                }
+                leaf_ops.push(Op::RemoveTrack { uuid });
+            } else if let Some(i) = b.zones.by_uuid(&uuid) {
+                if let Some(z) = b.zones.get(i) {
+                    leaf_what.push(format!("zone [{}]", b.net_name(z.net)));
+                }
+                leaf_ops.push(Op::Remove(ticad_core::ops::ItemRef::new(ItemKind::Zone, uuid)));
+            } else if let Some(kind) = ItemKind::ALL.iter().copied().find(|&k| {
+                k != ItemKind::Group
+                    && ticad_core::ops::find_item(b, &ticad_core::ops::ItemRef::new(k, uuid.clone())).is_some()
+            }) {
+                leaf_what.push(format!("{kind:?}").to_lowercase());
+                leaf_ops.push(Op::Remove(ticad_core::ops::ItemRef::new(kind, uuid)));
+            }
+        };
+        let push_group = |uuid: String,
+                          group_ops: &mut Vec<Op>,
+                          group_what: &mut Vec<String>,
+                          seen: &mut std::collections::HashSet<String>| {
+            if !seen.insert(uuid.clone()) {
+                return;
+            }
+            let label = b
+                .group_index_of_uuid(&uuid)
+                .map(|i| format!("group {}", b.groups[i].name))
+                .unwrap_or_else(|| "group".to_owned());
+            group_what.push(label);
+            group_ops.push(Op::Remove(ticad_core::ops::ItemRef::new(ItemKind::Group, uuid)));
+        };
+
+        for u in hit_uuids {
+            let unit = scoped_unit_of(b, &self.group_scope, &u);
+            if let Some(gi) = b.group_index_of_uuid(&unit)
+                && is_via_structure_group(b, &b.groups[gi])
+            {
+                let root_uuid = b.groups[gi].uuid.clone();
+                for m in b.members_deep(gi) {
+                    if b.group_index_of_uuid(&m).is_some() {
+                        push_group(m, &mut group_ops, &mut group_what, &mut seen);
+                    } else {
+                        push_leaf(m, &mut leaf_ops, &mut leaf_what, &mut seen);
+                    }
+                }
+                push_group(root_uuid, &mut group_ops, &mut group_what, &mut seen);
+            } else {
+                push_leaf(u, &mut leaf_ops, &mut leaf_what, &mut seen);
+            }
+        }
+
+        let mut ops = leaf_ops;
+        ops.extend(group_ops);
+        let mut what = leaf_what;
+        what.extend(group_what);
+        let n = ops.len();
         self.apply(ops)?;
         Ok(format!("deleted {n} item(s) at {at}: {}", what.join(", ")))
     }
@@ -2446,14 +2664,24 @@ impl Engine {
         let Some((dx, dy)) = parse_xy_mm(delta) else {
             return Reply::error(format!("route.drag: invalid delta '{delta}' (expected dx,dy in mm)"));
         };
-        let drag_item = if let Some((x, y)) = parse_xy_mm(item_trimmed) {
-            ticad_route::drag::DragItem::corner(Point::mm(x, y))
-        } else {
-            ticad_route::drag::DragItem::segment(item_trimmed)
-        };
         let snap = match self.snapshot() {
             Ok(s) => s,
             Err(e) => return Reply::error(e.0),
+        };
+        let drag_items: Vec<ticad_route::drag::DragItem> = if let Some((x, y)) = parse_xy_mm(item_trimmed) {
+            vec![ticad_route::drag::DragItem::corner(Point::mm(x, y))]
+        } else {
+            item_trimmed
+                .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
+                .filter(|s| !s.is_empty())
+                .map(|tok| {
+                    if snap.board.vias.iter().any(|v| v.uuid == tok) {
+                        ticad_route::drag::DragItem::via(tok)
+                    } else {
+                        ticad_route::drag::DragItem::segment(tok)
+                    }
+                })
+                .collect()
         };
         let rev = snap.rev;
         let conflict = conflict_override.unwrap_or(self.route_settings.conflict_mode);
@@ -2463,7 +2691,7 @@ impl Engine {
         self.run_or_defer(
             move || {
                 route_job_uuids(caller, rev, || {
-                    ticad_route::drag::drag(&snap, &[drag_item], delta_pt, drag_mode)
+                    ticad_route::drag::drag(&snap, &drag_items, delta_pt, drag_mode)
                 })
             },
             move |e, ops| {
@@ -2822,16 +3050,30 @@ impl Engine {
     /// live board, preserving MCP compatibility); when false, outputs are generated as is and
     /// out-of-date zones are reported as warnings.
     pub fn fab_export_with(&mut self, dir: &Path, refill: bool) -> R<String> {
-        let (input, user_count, from) = self.fab_parts(dir.to_path_buf(), refill)?;
+        let (input, user_count, from) = self.fab_parts(dir.to_path_buf(), refill, Vec::new())?;
         let jobs = self.jobs.clone().unwrap_or_else(shared_jobs);
         let out = fab_refill::run_fab_job(&jobs, input).map_err(EngineError)?;
-        Ok(fab_refill::format_reply(&out, dir, from.as_deref(), user_count))
+        let msg = fab_refill::format_reply(&out, dir, from.as_deref(), user_count);
+        if !out.errors.is_empty() {
+            return Err(EngineError(format!("{msg}\n{}", out.errors.join("\n"))));
+        }
+        Ok(msg)
     }
 
     /// `fab.export` as a command reply. The files are written off the commit thread as a
     /// foreground job with progress.
     pub fn fab_export_reply(&mut self, dir: std::path::PathBuf, refill: bool) -> Reply {
-        let (input, user_count, from) = match self.fab_parts(dir.clone(), refill) {
+        self.fab_export_reply_with(dir, refill, Vec::new())
+    }
+
+    /// `fab.export` with additional user-installed generators (such as Python plugin exporters).
+    pub fn fab_export_reply_with(
+        &mut self,
+        dir: std::path::PathBuf,
+        refill: bool,
+        extra_generators: Vec<Arc<dyn ticad_fab::framework::Generator>>,
+    ) -> Reply {
+        let (input, user_count, from) = match self.fab_parts(dir.clone(), refill, extra_generators) {
             Ok(p) => p,
             Err(e) => return Reply::error(e.0),
         };
@@ -2839,10 +3081,38 @@ impl Engine {
         self.run_or_defer_uninstalled(
             move || fab_refill::run_fab_job(&jobs, input),
             move |_e, out| match out {
-                Ok(res) => Reply::text(fab_refill::format_reply(&res, &dir, from.as_deref(), user_count)),
+                Ok(res) => {
+                    let msg = fab_refill::format_reply(&res, &dir, from.as_deref(), user_count);
+                    if res.errors.is_empty() {
+                        Reply::text(msg)
+                    } else {
+                        Reply::error(format!("{msg}\n{}", res.errors.join("\n")))
+                    }
+                }
                 Err(err) => Reply::error(err),
             },
         )
+    }
+
+    /// List user-installed exporters from `ticad.toml` and `extra` (such as Python plugins).
+    pub fn fab_exporters(
+        &self,
+        extra: &[ticad_fab::plugin_export::ExporterInfo],
+    ) -> R<String> {
+        let mut all: Vec<ticad_fab::plugin_export::ExporterInfo> = extra.to_vec();
+        if let Some(p) = self.active_fab_config_path() {
+            for spec in ticad_fab::plugin_export::load_exporters(&p).map_err(EngineError)? {
+                all.push(ticad_fab::plugin_export::ExternalExporterGenerator::new(spec).info());
+            }
+        }
+        all.sort_by(|a, b| a.id.cmp(&b.id));
+        if all.is_empty() {
+            return Ok("no user-installed exporters\n".into());
+        }
+        Ok(all
+            .into_iter()
+            .map(|e| format!("{}\t{}\t{}\n", e.id, e.kind.as_str(), e.title))
+            .collect())
     }
 
     /// What a fabrication export reads: a snapshot at the current revision (with zone staleness
@@ -2852,6 +3122,7 @@ impl Engine {
         &self,
         dir: std::path::PathBuf,
         refill: bool,
+        extra_generators: Vec<Arc<dyn ticad_fab::framework::Generator>>,
     ) -> R<(fab_refill::FabJobInput, usize, Option<std::path::PathBuf>)> {
         let s = self.s()?;
         if let Some(pipe) = s.pipeline() {
@@ -2863,7 +3134,7 @@ impl Engine {
             Some(p) => Some(p.clone()),
             None => s.path.as_deref().and_then(ticad_fab::outputs::project_config_path),
         };
-        let reg = ticad_fab::framework::Registry::with_defaults();
+        let reg = self.fab_registry(path.as_deref(), &extra_generators)?;
         let user_defs = match &path {
             Some(p) => ticad_fab::framework::load_outputs(p, &reg).map_err(EngineError)?,
             None => Vec::new(),
@@ -2876,8 +3147,24 @@ impl Engine {
             dir,
             defs,
             refill,
+            registry: reg,
         };
         Ok((input, user_count, path))
+    }
+
+    fn fab_registry(
+        &self,
+        config_path: Option<&Path>,
+        extra_generators: &[Arc<dyn ticad_fab::framework::Generator>],
+    ) -> R<ticad_fab::framework::Registry> {
+        let mut reg = ticad_fab::framework::Registry::with_defaults();
+        if let Some(p) = config_path {
+            ticad_fab::plugin_export::register_toml_exporters(p, &mut reg).map_err(EngineError)?;
+        }
+        for g in extra_generators {
+            reg.register_arc(Arc::clone(g)).map_err(EngineError)?;
+        }
+        Ok(reg)
     }
 
     fn fab_preset_dirs(&self) -> (Option<std::path::PathBuf>, Option<std::path::PathBuf>) {
@@ -2917,6 +3204,17 @@ impl Engine {
 
     /// Save the current fabrication output settings as a named TOML preset (REQ_OUT_184).
     pub fn fab_preset_save(&self, name: &str, scope: Option<&str>) -> R<String> {
+        self.fab_preset_save_with(name, scope, &[])
+    }
+
+    /// Save the current fabrication output settings as a named TOML preset, accepting
+    /// additional user-installed generators (such as Python plugin exporters).
+    pub fn fab_preset_save_with(
+        &self,
+        name: &str,
+        scope: Option<&str>,
+        extra_generators: &[Arc<dyn ticad_fab::framework::Generator>],
+    ) -> R<String> {
         let (proj_dir, user_dir) = self.fab_preset_dirs();
         let resolved_scope = match scope.map(str::trim).filter(|s| !s.is_empty()) {
             Some(s) => ticad_fab::presets::PresetScope::parse(s).map_err(EngineError)?,
@@ -2932,9 +3230,10 @@ impl Engine {
             })?,
         };
         let path = ticad_fab::presets::preset_file_path(&dir, name).map_err(EngineError)?;
-        let reg = ticad_fab::framework::Registry::with_defaults();
+        let config_path = self.active_fab_config_path();
+        let reg = self.fab_registry(config_path.as_deref(), extra_generators)?;
         let preset = ticad_fab::presets::preset_from_config(
-            self.active_fab_config_path().as_deref(),
+            config_path.as_deref(),
             &reg,
         )
         .map_err(EngineError)?;
@@ -2949,6 +3248,17 @@ impl Engine {
 
     /// Load a named fabrication output preset into the project's `ticad.toml` (REQ_OUT_184).
     pub fn fab_preset_load(&self, name: &str, scope: Option<&str>) -> R<String> {
+        self.fab_preset_load_with(name, scope, &[])
+    }
+
+    /// Load a named fabrication output preset into the project's `ticad.toml`, accepting
+    /// additional user-installed generators (such as Python plugin exporters).
+    pub fn fab_preset_load_with(
+        &self,
+        name: &str,
+        scope: Option<&str>,
+        extra_generators: &[Arc<dyn ticad_fab::framework::Generator>],
+    ) -> R<String> {
         let valid = ticad_fab::presets::validate_preset_name(name).map_err(EngineError)?;
         let (proj_dir, user_dir) = self.fab_preset_dirs();
         let candidates: Vec<std::path::PathBuf> = match scope.map(str::trim).filter(|s| !s.is_empty()) {
@@ -2969,7 +3279,7 @@ impl Engine {
         let Some(preset_path) = candidates.into_iter().find(|p| p.exists()) else {
             return Err(EngineError(format!("output preset `{valid}` not found")));
         };
-        let reg = ticad_fab::framework::Registry::with_defaults();
+        let reg = self.fab_registry(self.active_fab_config_path().as_deref(), extra_generators)?;
         let preset = ticad_fab::presets::OutputPreset::load(&preset_path, &reg).map_err(EngineError)?;
         let config_path = self.target_fab_config_path()?;
         ticad_fab::presets::apply_preset_to_config(&preset, &config_path).map_err(EngineError)?;
@@ -3293,7 +3603,7 @@ impl Engine {
     }
     pub fn restore(&mut self, name: &str) -> R<String> {
         self.s_mut()?.restore(name).map_err(|e| EngineError(e.0))?;
-        self.route = None;
+        self.discard_route();
         self.sync_route_sizes();
         Ok(format!("restored '{name}'"))
     }
@@ -3847,13 +4157,18 @@ impl Engine {
         };
         let jobs = self.jobs.clone().ok_or_else(|| EngineError("no pipeline for the open board".into()))?;
         let wrap = self.drc_task_wrap.clone();
-        let handle = jobs.spawn(ticad_core::jobs::JobClass::Foreground, "check.drc", move |ctx| {
-            let tasks = ctx.tasks();
-            match wrap {
-                Some(w) => check.run(&*w(tasks)),
-                None => check.run(&tasks),
-            }
-        });
+        let handle = jobs.spawn_titled(
+            ticad_core::jobs::JobClass::Foreground,
+            "check.drc",
+            "Running DRC",
+            move |ctx| {
+                let tasks = ctx.tasks();
+                match wrap {
+                    Some(w) => check.run(&*w(tasks)),
+                    None => check.run(&tasks),
+                }
+            },
+        );
         Ok(CheckStart::Running(handle))
     }
 
@@ -4044,7 +4359,7 @@ impl Engine {
         }
         let png = img.to_png();
         self.last_view = Some(v);
-        Ok(Reply { text: t, png: Some(png), warning: None, is_error: false })
+        Ok(Reply { text: t, png: Some(png), warning: None, indicator: None, is_error: false })
     }
 
     pub fn view_simple(&mut self, center: Option<(f64, f64)>, size: Option<(f64, f64)>, tokens: Option<u32>, layers: LayerFilter, highlight: Option<&str>) -> R<Reply> {
@@ -4064,7 +4379,9 @@ impl Engine {
         };
         let snap = self.route_snapshot()?;
         let b = &snap.board;
-        let start = if let Some((x, y)) = parse_xy(from) {
+        let start = if let Some(pt) = ticad_model::guides::resolve_ref_point(b, from).map_err(EngineError)? {
+            Start::Point { at: pt, layer: layer.unwrap_or(LayerId::F_CU), net }
+        } else if let Some((x, y)) = parse_xy(from) {
             Start::Point { at: Point::mm(x, y), layer: layer.unwrap_or(LayerId::F_CU), net }
         } else {
             Start::Pad(from.trim_start_matches('@'))
@@ -4072,31 +4389,10 @@ impl Engine {
         let mut r = Route::begin_on(snap.clone(), start, layer, width.map(mm_f64), self.route_settings.clone()).map_err(|e| EngineError(e.0))?;
         // With no explicit layer, prefer one shared with the nearest unrouted target pad
         // (e.g. a THT start pad going to an SMD pad on the bottom).
-        if layer.is_none()
-            && let Some(spec) = r.start_pad.clone() {
-                let (fi, pi) = b.find_pad(&spec).unwrap();
-                let start_layers = b.footprints[fi].pads[pi].layers.copper();
-                let mut best: Option<(f64, LayerId)> = None;
-                for e in self.connectivity()?.ratsnest.iter().filter(|e| e.net == r.net) {
-                    for (pt, it) in [(e.a, e.a_item), (e.b, e.b_item)] {
-                        if pt == r.start {
-                            continue;
-                        }
-                        if let ItemRef::Pad { fp, pad } = it {
-                            let tl = b.footprints[fp as usize].pads[pad as usize].layers.copper().intersect(start_layers);
-                            if let Some(l) = tl.iter().next() {
-                                let d = pt.dist(r.start);
-                                if best.is_none_or(|b| d < b.0) {
-                                    best = Some((d, if tl.contains(r.layer) { r.layer } else { l }));
-                                }
-                            }
-                        }
-                    }
-                }
-                if let Some((_, l)) = best {
-                    r.layer = l;
-                }
-            }
+        if layer.is_none() && r.start_pad.is_some() {
+            let conn = self.connectivity()?;
+            r.prefer_shared_start_layer(&conn);
+        }
         let msg = format!(
             "route started at {} on {} net [{}] width {} via {}/{}{}",
             r.head,
@@ -4131,10 +4427,13 @@ impl Engine {
     }
 
     fn route_reply(&mut self, msg: String, is_error: bool) -> R<Reply> {
+        if !is_error {
+            self.persist_route_to_journal();
+        }
         if self.route_image.terse && !is_error {
-            let Some(h) = self.route.as_ref().map(|r| r.head) else { return Ok(Reply { text: String::new(), png: None, warning: None, is_error }) };
+            let Some(h) = self.route.as_ref().map(|r| r.head) else { return Ok(Reply { text: String::new(), png: None, warning: None, indicator: None, is_error }) };
             if !self.route_image.enabled {
-                return Ok(Reply { text: String::new(), png: None, warning: None, is_error });
+                return Ok(Reply { text: String::new(), png: None, warning: None, indicator: None, is_error });
             }
             let (sz, px) = (self.route_image.size_mm, self.route_image.terse_px.max(1));
             let req = ViewRequest {
@@ -4147,10 +4446,10 @@ impl Engine {
                 ..Default::default()
             };
             let png = self.view(&req, &[])?.png;
-            return Ok(Reply { text: String::new(), png, warning: None, is_error });
+            return Ok(Reply { text: String::new(), png, warning: None, indicator: None, is_error });
         }
         if !self.route_image.enabled {
-            return Ok(Reply { text: msg, png: None, warning: None, is_error });
+            return Ok(Reply { text: msg, png: None, warning: None, indicator: None, is_error });
         }
         let head = self.route.as_ref().map(|r| r.head);
         let mut rep = match head {
@@ -4388,6 +4687,14 @@ impl Engine {
     }
 
     pub fn route_via(&mut self, layer: Option<&str>) -> R<Reply> {
+        self.route_via_with_structure(layer, None)
+    }
+
+    pub fn route_via_with_structure(
+        &mut self,
+        layer: Option<&str>,
+        structure: Option<&str>,
+    ) -> R<Reply> {
         let explicit = layer.map(str::trim).filter(|s| !s.is_empty());
         let l = match explicit {
             Some(name) => Some(self.layer(name)?),
@@ -4405,8 +4712,30 @@ impl Engine {
                 .toggle_target(r.layer)
                 .ok_or_else(|| EngineError("no target layer given and no layer pair is active".into()))?,
         };
-        let out = r.via(&s.board, idx, target);
+        let out = match structure.map(str::trim).filter(|n| !n.is_empty()) {
+            Some(name) => r.via_structure(&s.board, idx, target, name),
+            None => r.via(&s.board, idx, target),
+        };
         self.outcome_reply(out)
+    }
+
+    pub fn define_via_structure(&mut self, name: &str, selected_uuids: &[String]) -> R<String> {
+        let b = self.board()?;
+        let st = ticad_route::via_structure::define_from_selection(b, name, selected_uuids)
+            .map_err(EngineError)?;
+        let kind_label = match st.kind() {
+            ticad_model::via_structure::ViaStructureKind::Single => "single",
+            ticad_model::via_structure::ViaStructureKind::Pair => "pair",
+        };
+        let n_ret = st.return_vias.len();
+        let n_trk = st.tracks.len();
+        let n_void = st.voids.len();
+        let mut next = b.via_structures.clone();
+        next.insert(st);
+        self.apply(vec![Op::SetBoardPart(ticad_core::ops::BoardPart::ViaStructures(next))])?;
+        Ok(format!(
+            "defined {kind_label} via structure '{name}' ({n_ret} return via(s), {n_trk} track(s), {n_void} void(s))"
+        ))
     }
 
     fn outcome_reply(&mut self, out: Outcome) -> R<Reply> {
@@ -4442,17 +4771,17 @@ impl Engine {
         let ix = self.item_index()?;
         let idx = ix.copper();
         let b = &self.session.as_ref().unwrap().board;
-        let (pt, layers) = match parse_xy(target) {
-            Some((x, y)) => {
-                let l = self.route.as_ref().map(|r| r.layer).unwrap_or(LayerId::F_CU);
-                (Point::mm(x, y), LayerSet::single(l))
-            }
-            None => {
-                let spec = target.trim_start_matches('@');
-                let (fi, pi) = b.find_pad(spec).ok_or_else(|| EngineError(format!("no pad '{spec}'")))?;
-                let p = &b.footprints[fi].pads[pi];
-                (p.pos, p.layers.copper())
-            }
+        let (pt, layers) = if let Some(pt) = ticad_model::guides::resolve_ref_point(b, target).map_err(EngineError)? {
+            let l = self.route.as_ref().map(|r| r.layer).unwrap_or(LayerId::F_CU);
+            (pt, LayerSet::single(l))
+        } else if let Some((x, y)) = parse_xy(target) {
+            let l = self.route.as_ref().map(|r| r.layer).unwrap_or(LayerId::F_CU);
+            (Point::mm(x, y), LayerSet::single(l))
+        } else {
+            let spec = target.trim_start_matches('@');
+            let (fi, pi) = b.find_pad(spec).ok_or_else(|| EngineError(format!("no pad '{spec}'")))?;
+            let p = &b.footprints[fi].pads[pi];
+            (p.pos, p.layers.copper())
         };
         let r = self.route.as_mut().ok_or_else(|| EngineError("no active route (route_begin first)".into()))?;
         let t = std::time::Instant::now();
@@ -4562,7 +4891,7 @@ impl Engine {
                 overlay::draw_label(&mut img, p.0 as i64 + 4, p.1 as i64 - 10, &i.to_string(), c, 2);
             }
         }
-        Ok(Reply { text: txt, png: Some(img.to_png()), warning: None, is_error: false })
+        Ok(Reply { text: txt, png: Some(img.to_png()), warning: None, indicator: None, is_error: false })
     }
 
     /// Make variant `i` the active route (review, then commit).
@@ -4594,6 +4923,7 @@ impl Engine {
             self.route = Some(r);
             return Err(e);
         }
+        self.clear_tool_state_in_journal();
         let conn = self.connectivity()?;
         let rem = conn.ratsnest.iter().filter(|e| e.net == net).count();
         let total = conn.ratsnest.len();
@@ -4603,7 +4933,10 @@ impl Engine {
 
     pub fn route_abort(&mut self) -> R<String> {
         Ok(match self.route.take() {
-            Some(r) => format!("route aborted ({} pending steps discarded)", r.pending_len()),
+            Some(r) => {
+                self.clear_tool_state_in_journal();
+                format!("route aborted ({} pending steps discarded)", r.pending_len())
+            }
             None => "no active route".into(),
         })
     }
@@ -4946,7 +5279,7 @@ pub fn ratsnest_lines(b: &Board) -> Vec<(Point, Point)> {
 /// are refilled even when unchanged, so their marks clear). With `only_stale`, only the zones in
 /// `stale` are refilled. Also the fill's report line.
 /// A command's text result as a reply.
-fn text_reply(r: R<String>) -> Reply {
+pub(crate) fn text_reply(r: R<String>) -> Reply {
     match r {
         Ok(s) => Reply::text(s),
         Err(e) => Reply::error(e.0),

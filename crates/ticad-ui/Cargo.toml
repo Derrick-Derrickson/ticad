@@ -15,6 +15,11 @@ ticad-dsl = { path = "../ticad-dsl" }
 ticad-edit = { path = "../ticad-edit" }
 ticad-agent = { path = "../ticad-agent" }
 ticad-core = { path = "../ticad-core" }
+ticad-conn = { path = "../ticad-conn" }
+ticad-drc = { path = "../ticad-drc" }
+ticad-geom = { path = "../ticad-geom" }
+ticad-rules = { path = "../ticad-rules" }
+ticad-zone = { path = "../ticad-zone" }
 ticad-project = { path = "../ticad-project" }
 ticad-platform = { path = "../ticad-platform" }
 wgpu = "30"
@@ -26,6 +31,10 @@ egui_tiles = "0.18"
 pollster = "1"
 tiny-skia = "0.11"
 png = "0.18"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [dev-dependencies]
 ticad-ui = { path = ".", features = ["testkit"] }
+ticad-mcp = { path = "../ticad-mcp" }
+ticad-testkit = { path = "../ticad-testkit" }

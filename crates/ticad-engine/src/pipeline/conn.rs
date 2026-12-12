@@ -19,7 +19,18 @@ pub const KEY: StageKey = "conn";
 
 const AFTER: &[StageKey] = &[index::KEY];
 
-pub struct ConnStage;
+pub type ConnHook = Arc<dyn Fn(&JobCtx) + Send + Sync>;
+
+#[derive(Default)]
+pub struct ConnStage {
+    hook: Option<ConnHook>,
+}
+
+impl ConnStage {
+    pub fn with_hook(hook: Option<ConnHook>) -> Self {
+        Self { hook }
+    }
+}
 
 impl Stage for ConnStage {
     fn key(&self) -> StageKey {
@@ -30,7 +41,10 @@ impl Stage for ConnStage {
         AFTER
     }
 
-    fn run(&self, _ctx: &JobCtx, snap: &Snapshot, dirty: &ChangeSet, previous: Option<&Part>) -> Part {
+    fn run(&self, ctx: &JobCtx, snap: &Snapshot, dirty: &ChangeSet, previous: Option<&Part>) -> Part {
+        if let Some(hook) = &self.hook {
+            hook(ctx);
+        }
         // The index stage is attached before this one starts (see `after`).
         let idx = current::<ItemIndex>(snap, index::KEY).expect("index stage attached before connectivity");
         let copper = idx.copper();

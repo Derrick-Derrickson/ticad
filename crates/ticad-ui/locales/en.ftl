@@ -54,6 +54,15 @@ live-action-overwrite = Overwrite
 # Action button to cancel overwriting the externally modified file
 live-action-cancel = Cancel
 
+# Message bar warning when copper zone fills are out of date (REQ_UI_212)
+notif-zones-stale = { $count ->
+    [one] 1 copper zone fill is out of date.
+   *[other] { $count } copper zone fills are out of date.
+}
+
+# Action button on stale zone fills message bar to refill out-of-date zones
+notif-action-refill = Refill
+
 # Permanent status bar indicator when watching the open board file (UIG-024)
 status-live-watching = Watching { $file }
 
@@ -84,8 +93,14 @@ status-cursor-empty = X: --  Y: --
 # Relative cursor delta and distance in the status bar
 status-delta = dX: { $dx }  dY: { $dy }  D: { $dist }
 
+# Relative cursor polar radius and angle in the status bar
+status-delta-polar = R: { $r }  ∠: { $angle }
+
 # Active snap grid spacing in the status bar
 status-grid = Grid: { $grid }
+
+# Status bar label when snap grid is hidden (toggled off or below minimum spacing)
+status-grid-hidden = Grid: { $grid } (hidden)
 
 # Status bar label when snap grid is disabled
 status-grid-off = Grid: Off
@@ -101,6 +116,15 @@ status-software-renderer = Software renderer
 
 # Button in the status bar to cancel a running background job
 status-job-cancel = Cancel
+
+# Status bar message when a long operation is cancelled
+status-job-cancelled = Cancelled: { $title }
+
+# Indeterminate progress label shown on the canvas during board load
+progress-loading = Loading…
+
+# Label shown after Cancel is clicked while a job is stopping
+progress-cancelling = Cancelling…
 
 # Active recovery journal size in bytes in the status bar
 status-journal-b = Journal: { $size } B
@@ -135,6 +159,9 @@ region-command-line = Command line
 region-status-bar = Status bar
 canvas-name = Board canvas
 tool-select = Select
+tool-move = Move
+tool-route = Route
+tool-draw = Draw
 canvas-state = { $count ->
     [one] Tool: { $tool }, 1 item selected
    *[other] Tool: { $tool }, { $count } items selected
@@ -187,6 +214,8 @@ latency-histogram-axis = 1us .. 5ms .. 33ms (log2)
 ## Panel dock/float/tab actions
 
 menu-panels = Panels
+menu-workspaces = Workspaces
+workspace-reset-item = Reset Workspace
 panel-action-float = Float
 panel-action-hide = Hide
 panel-action-dock-leading = Dock Leading
@@ -214,6 +243,12 @@ recovery-failed-msg = Recovery journal at { $path } could not be applied ({ $rea
 recovery-compare-msg = Changes vs saved board: { $diff }
 recovery-compare-failed = Could not compare with saved board: { $reason }
 recovery-discard-failed = Could not discard recovered changes: { $reason }
+recovery-resumed-tool-msg = Resumed in-progress { $tool } from recovery journal (Esc to cancel).
+recovery-dropped-tool-msg = Dropped stale { $tool } state from recovery journal ({ $reason }); board restored.
+recovery-tool-route = route
+recovery-tool-draw = draw
+recovery-tool-move = move
+recovery-tool-drag = drag
 
 ## Netlist changes review panel (T2.552)
 
@@ -269,6 +304,19 @@ eco-state-defined = Defined
 eco-state-updated = Updated
 eco-state-removed = Removed
 eco-state-default = Default
+
+## Undo History panel (T2.162)
+
+panel-history-title = History
+history-empty-no-board = No board open. Open a board to view its undo history.
+history-empty-no-entries = No undo history yet. Edit the board to record steps.
+history-current-marker = — Current position —
+history-entry-applied = { $title } — user { $user }
+history-entry-current = { $title } — user { $user } (current)
+history-entry-undone = { $title } — user { $user } (undone)
+history-checkpoint-row = Checkpoint: { $name }
+history-btn-restore = Restore
+history-btn-restore-named = Restore { $name }
 
 ## Versions panel (T2.554)
 
@@ -382,3 +430,638 @@ route-hud-via-auto = Auto
 route-hud-mode = Mode: { $mode }
 route-hud-length = Length: { $routed }
 route-hud-length-target = Length: { $routed } / { $target }
+
+snap-target-grid = Grid
+snap-target-hotspot = Hotspot
+snap-target-align = Align
+snap-target-guide = Guide
+
+## Back-drill overlay
+backdrill-label-top = Top BD: { $depth } (stub { $stub })
+backdrill-label-bottom = Bottom BD: { $depth } (stub { $stub })
+
+## Selection Filter panel (T2.105)
+panel-select-filter-title = Selection Filter
+panel-select-filter-empty = No board open. Open a board to filter selection.
+select-filter-section-types = Object Types
+select-filter-type-footprints = Footprints
+select-filter-type-tracks = Tracks
+select-filter-type-vias = Vias
+select-filter-type-pads = Pads
+select-filter-type-zones = Zones
+select-filter-type-rule-areas = Rule Areas
+select-filter-type-text = Text
+select-filter-type-graphics = Graphics
+select-filter-type-dimensions = Dimensions
+select-filter-type-points = Points
+select-filter-type-locked = Locked items
+select-filter-type-other = Other
+select-filter-section-scope = Scope
+select-filter-side-label = Side
+select-filter-side-all = All
+select-filter-side-front = Front
+select-filter-side-back = Back
+select-filter-layer-label = Layer
+select-filter-layer-all = All layers
+select-filter-locked-label = Locked
+select-filter-locked-all = All
+select-filter-locked-unlocked = Unlocked
+select-filter-locked-locked = Locked only
+select-filter-reset = Reset Filter
+status-select-filter = Filter: { $summary }
+status-select-filter-none = none
+status-select-filter-types-count = { $count }/{ $total } types
+status-select-filter-side = side { $side }
+status-select-filter-layer = layer { $layer }
+status-select-filter-no-locked = unlocked only
+
+## Query Builder panel (T2.109)
+panel-query-builder-title = Query
+panel-query-builder-empty = No board open. Open a board to build queries.
+query-builder-group-all = All
+query-builder-group-any = Any
+query-builder-match-label = Match
+query-builder-add-condition = Add Row
+query-builder-add-group = Add Group
+query-builder-remove-row = Remove
+query-builder-property-label = Property
+query-builder-operator-label = Operator
+query-builder-value-label = Value
+query-builder-value-required = Value is required.
+query-builder-empty-expr = Enter a query expression.
+query-builder-advanced-text-note = Expression uses syntax not shown in rows; edit text directly.
+query-builder-expression-label = Query expression
+query-builder-action-select = Select
+query-builder-action-filter = Filter
+query-builder-action-clear-filter = Clear Filter
+query-builder-action-save = Save
+query-builder-save-unavailable = Saving queries is not available yet (query.save not registered).
+query-builder-save-name-label = Name
+query-builder-history-heading = History
+query-builder-history-empty = No queries run yet.
+query-builder-bool-true = true
+query-builder-bool-false = false
+
+
+## Hover pre-highlight & hover card (T2.110)
+
+hover-status-short = { $kind } · { $layer } · { $dim }
+hover-status-full = { $kind }: { $refnet } · { $layer } · { $dim }
+hover-card-layer = Layer: { $layer }
+hover-card-dim = Size: { $dim }
+hover-rule-clearance = Clearance: { $clearance }
+hover-rule-netclass = Net class: { $netclass }
+hover-rule-locked = Locked
+hover-kind-track = Track
+hover-kind-via = Via
+hover-kind-pad = Pad
+hover-kind-footprint = Footprint
+hover-kind-zone = Copper zone
+hover-kind-area = Rule area
+hover-kind-text = Text
+hover-kind-graphic = Graphic
+hover-kind-dimension = Dimension
+hover-kind-barcode = Barcode
+hover-kind-object = Object
+
+
+## Properties panel (T2.111)
+panel-properties-title = Properties
+panel-properties-empty = No board open. Open a board to inspect and edit properties.
+properties-computing = Computing properties...
+properties-no-shared = Selected objects share no properties.
+properties-selection-count = { $count } objects selected
+properties-multi-edit-disabled = Multi-object editing is unavailable (edit.set not registered).
+properties-section-board-settings = Board settings
+properties-section-board-stats = Board statistics
+properties-board-units = Units
+properties-board-active-grid = Active grid
+properties-board-grid-spacing = Grid spacing
+properties-board-size = Board size
+properties-board-layers = Layers
+properties-board-none = None
+properties-stat-footprints = Footprints
+properties-stat-tracks = Tracks
+properties-stat-vias = Vias
+properties-stat-pads = Pads
+properties-stat-zones = Zones
+properties-stat-nets = Nets
+properties-stat-graphics = Graphics
+properties-stat-texts = Text items
+properties-stat-dimensions = Dimensions
+
+panel-object-list-title = Object List
+panel-object-list-empty = No board open. Open a board to list and edit objects.
+object-list-loading = Loading objects…
+object-list-empty-rows = No objects on board.
+object-list-copy = Copy
+object-list-paste = Paste
+object-list-scope-selected = Selected ({ $count })
+object-list-scope-all = All objects ({ $count })
+object-list-col-kind = Kind
+object-list-col-summary = Name
+object-list-col-layer = Layer
+object-list-col-net = Net
+object-list-col-locked = Locked
+object-list-col-uuid = UUID
+object-list-paste-empty = Nothing to paste.
+object-list-paste-no-target = Select at least one cell or row before pasting.
+object-list-paste-readonly = Cannot paste into read-only cell ({ $cell }).
+object-list-paste-invalid = Invalid value '{ $value }' for cell ({ $cell }).
+object-list-paste-out-of-range = Paste target out of bounds at cell ({ $cell }).
+object-list-cell-name = row { $row } ({ $label }), { $column }
+object-list-cell-column-fallback = row { $row } ({ $label }), column { $column }
+object-list-paste-commit-title = Paste cells
+
+## Preferences dialog (T2.125)
+menu-configure-ticad = Configure ticad…
+dialog-preferences-title = Configure ticad
+prefs-search-label = Search preferences
+prefs-search-hint = Search settings…
+prefs-search-no-matches = No matching settings.
+prefs-page-empty = No settings registered on this page.
+prefs-unavailable = Preferences store is unavailable.
+btn-prefs-reset-page = Reset Page to Defaults
+btn-prefs-close = Close
+
+## Search panel (T2.113)
+panel-search-title = Search
+panel-search-empty = Open a board to search objects.
+search-loading = Loading search results…
+search-tab-footprints = Footprints
+search-tab-nets = Nets
+search-tab-text = Text
+search-tab-zones = Zones
+search-tab-groups = Groups
+search-tab-drills = Drills
+search-tab-ratsnest = Ratsnest
+search-col-reference = Reference
+search-col-value = Value
+search-col-footprint = Footprint
+search-col-layer = Layer
+search-col-x = X
+search-col-y = Y
+search-col-rotation = Rotation
+search-col-pads = Pads
+search-col-name = Name
+search-col-netclass = Net Class
+search-col-vias = Vias
+search-col-tracks = Tracks
+search-col-unrouted = Unrouted
+search-col-text = Text
+search-col-owner = Owner
+search-col-height = Height
+search-col-net = Net
+search-col-layers = Layers
+search-col-priority = Priority
+search-col-keepout = Keepout
+search-col-filled = Filled
+search-col-members = Members
+search-col-uuid = UUID
+search-col-source = Source
+search-col-kind = Kind
+search-col-diameter = Diameter
+search-col-plated = Plated
+search-col-length = Length
+search-col-from-x = From X
+search-col-from-y = From Y
+search-col-to-x = To X
+search-col-to-y = To Y
+search-text-owner-board = Board
+search-drill-via = Via
+search-empty-footprints = No footprints on board.
+search-empty-nets = No nets on board.
+search-empty-text = No text items on board.
+search-empty-zones = No zones on board.
+search-empty-groups = No groups on board.
+search-empty-drills = No drilled holes on board.
+search-empty-ratsnest = No unrouted connections on board.
+
+doc-untitled = Untitled
+doc-modified-tag = [modified]
+doc-tab-bar-a11y = Open boards
+doc-close-tab = Close { $file }
+doc-close-confirm-title = Unsaved Changes
+doc-close-confirm-body = Save changes to { $file } before closing?
+doc-close-save = Save & Close
+doc-close-discard = Discard Changes
+doc-close-cancel = Cancel
+doc-save-before-close-failed = Could not save before closing: { $error }
+doc-save-failed-unsaved = Board still has unsaved changes.
+placeholder-title = No board open
+placeholder-subtitle = Open an existing KiCad board, import a netlist, or create a new board to start.
+placeholder-open-board = Open Board…
+placeholder-import-netlist = Import Netlist…
+placeholder-new-board = New Board…
+placeholder-recent-heading = Recent Boards
+placeholder-no-recent = No recent boards.
+doc-close-glyph = ×
+
+## Console panel (T2.122)
+panel-console-title = Console
+console-hide-view-only = Hide view-only
+console-copy = Copy
+console-copied-status = Console log copied to clipboard.
+console-save = Save
+console-clear = Clear
+console-save-path-label = Save path
+console-save-confirm = Write file
+console-saved-status = Console log saved to { $path }.
+console-save-cancel = Cancel
+console-unavailable = Command echo log unavailable.
+console-empty = No commands executed yet.
+
+## Board Setup dialog (T2.126)
+dialog-board-setup-title = Configure Board Setup
+board-setup-commit-disconnected = Board Setup commit channel disconnected.
+board-setup-search-hint = Search pages or settings…
+board-setup-search-label = Search board setup
+board-setup-search-no-matches = No matching pages.
+board-setup-readonly-reason = Read-only: required setup command(s) not registered ({ $cmds }).
+board-setup-no-board = Open a board to configure board setup.
+btn-board-setup-reset-page = Reset to Defaults
+btn-board-setup-save = Save
+btn-board-setup-apply = Apply
+btn-board-setup-cancel = Cancel
+board-setup-page-layer-stack = Layer Stack
+board-setup-stack-preview = Stackup cross-section
+board-setup-field-board-thickness = Board thickness
+board-setup-field-copper-finish = Copper finish
+board-setup-field-via-plating = Via plating
+board-setup-field-stack-symmetric = Symmetric stackup
+board-setup-field-plated-edge = Plated board edge
+board-setup-field-castellation = Castellations
+board-setup-field-press-fit = Press-fit holes
+board-setup-field-edge-connector = Edge connector
+board-setup-field-edge-bevel = Edge bevel angle
+board-setup-sec-stackup = Physical Stackup
+board-setup-sec-board-finish = Board Finish
+board-setup-page-layers = Layers
+board-setup-field-board-extents = Board extents
+board-setup-field-layer-count = Layer count
+board-setup-sec-board-extents = Board Extents
+board-setup-sec-enabled-layers = Enabled Layers
+board-setup-page-text-graphics = Text & Graphics
+board-setup-field-line-width = Line width
+board-setup-field-text-size = Text size
+board-setup-field-text-thickness = Text thickness
+board-setup-field-italic = Italic
+board-setup-field-keep-upright = Keep upright
+board-setup-field-fab-line-width = Fab line width
+board-setup-field-courtyard-width = Courtyard line width
+board-setup-field-outline-width = Outline line width
+board-setup-sec-copper-defaults = Copper Layers
+board-setup-sec-silk-defaults = Silkscreen Layers
+board-setup-sec-other-defaults = Other Layers
+board-setup-page-design-rules = Design Rules
+board-setup-field-clearance = Clearance
+board-setup-field-track-width = Track width
+board-setup-field-via-size = Via size
+board-setup-field-via-drill = Via drill
+board-setup-field-min-track-width = Minimum track width
+board-setup-field-min-clearance = Minimum clearance
+board-setup-field-min-via-diam = Minimum via diameter
+board-setup-field-min-through-hole = Minimum through hole
+board-setup-field-min-hole-clear = Hole clearance
+board-setup-field-min-edge-clear = Copper to edge
+board-setup-field-min-hole-hole = Hole to hole
+board-setup-field-min-annular = Minimum annular ring
+board-setup-field-min-silk-clear = Silkscreen clearance
+board-setup-field-min-spokes = Min thermal spokes
+board-setup-field-zone-clearance = Zone clearance
+board-setup-field-zone-min-width = Zone minimum width
+board-setup-field-zone-pad-conn = Pad connection
+board-setup-field-zone-thermal-gap = Thermal gap
+board-setup-field-zone-bridge = Thermal bridge width
+board-setup-field-zones-auto-refill = Auto-refill zones
+board-setup-sec-routing-defaults = Routing Defaults
+board-setup-sec-constraints = Constraints
+board-setup-sec-zone-defaults = Zone Defaults
+board-setup-page-net-classes = Net Classes
+board-setup-page-mask-paste = Mask & Paste
+board-setup-field-pad-to-mask = Solder mask expansion
+board-setup-field-min-mask-web = Min solder mask bridge
+board-setup-field-mask-copper = Mask to copper clearance
+board-setup-field-tent-front = Tent front vias
+board-setup-field-tent-back = Tent back vias
+board-setup-field-pad-to-paste = Solder paste clearance
+board-setup-field-paste-ratio = Solder paste ratio
+board-setup-sec-solder-mask = Solder Mask
+board-setup-sec-solder-paste = Solder Paste
+board-setup-page-predefined-sizes = Predefined Sizes
+board-setup-sec-track-widths = Track Widths
+board-setup-sec-via-sizes = Via Sizes
+board-setup-page-formatting = Formatting
+board-setup-field-sheet-size = Drawing sheet size
+board-setup-field-dim-unit = Dimension unit
+board-setup-field-dim-precision = Dimension precision
+board-setup-field-dim-prefix = Dimension prefix
+board-setup-field-dim-suffix = Dimension suffix
+board-setup-field-dim-arrow = Arrow style
+board-setup-field-dim-arrow-size = Arrow size
+board-setup-field-dim-text-size = Text size
+board-setup-field-dim-text-offset = Text offset
+board-setup-field-dim-text-orient = Text orientation
+board-setup-field-dim-ext-offset = Extension offset
+board-setup-sec-drawing-sheet = Drawing Sheet
+board-setup-sec-dimensions = Dimensions
+
+## Board Setup Layer Stack and Layers pages (T2.148)
+board-setup-col-layer = Layer
+board-setup-col-type = Type
+board-setup-col-material = Material
+board-setup-col-thickness = Thickness
+board-setup-col-epsilon-r = εr
+board-setup-col-loss-tangent = Loss tan
+board-setup-col-user-name = User Name
+board-setup-col-function = Function
+board-setup-stack-empty = No stack layers defined.
+board-setup-layers-empty = No board layers enabled.
+board-setup-field-copper-count = Copper layers
+board-setup-err-negative-thickness = Thickness cannot be negative.
+board-setup-err-positive-number = Value must be greater than zero.
+board-setup-err-nonnegative-number = Value cannot be negative.
+board-setup-err-layer-type = Copper layer type must be signal, plane, mixed, or jumper.
+board-setup-stack-type-copper = Copper
+board-setup-stack-type-dielectric = Dielectric
+board-setup-stack-type-core = Core
+board-setup-stack-type-prepreg = Prepreg
+board-setup-stack-type-mask = Solder Mask
+board-setup-stack-type-silk = Silkscreen
+board-setup-stack-type-paste = Solder Paste
+board-setup-stack-type-finish = Surface Finish
+board-setup-stack-type-flex = Flex
+board-setup-stack-via-through = Through
+board-setup-stack-via-blind = Blind
+board-setup-stack-via-buried = Buried
+board-setup-stack-via-micro = Micro
+board-setup-stack-via-col = { $kind }: { $from } – { $to }
+board-setup-stack-total = Total: { $thickness }
+board-setup-field-other-line-width = Other line width
+board-setup-col-enabled = Enabled
+board-setup-col-rule = Rule
+board-setup-col-kind = Kind
+board-setup-col-scope = Scope
+board-setup-col-values = Values
+board-setup-scope-all = All
+board-setup-rules-empty = No custom design rules defined.
+board-setup-sec-custom-rules = Custom Design Rules
+board-setup-col-netclass = Net Class
+board-setup-col-patterns = Patterns
+board-setup-netclasses-empty = No net classes defined.
+board-setup-field-dp-width = Diff pair width
+board-setup-field-dp-gap = Diff pair gap
+board-setup-field-dp-via-gap = Diff pair via gap
+board-setup-sizes-tracks-empty = No predefined track widths.
+board-setup-sizes-vias-empty = No predefined via sizes.
+board-setup-sizes-dp-empty = No predefined differential pair sizes.
+board-setup-err-via-drill-smaller = Via drill must be smaller than via diameter.
+board-setup-sec-diffpair-sizes = Differential Pair Dimensions
+
+
+## Preferences Colours page (T2.145)
+prefs-colours-section-theme = Canvas Theme
+prefs-colours-active-theme = Theme:
+prefs-colours-theme-select-a11y = Active canvas theme
+btn-prefs-colours-delete = Delete Theme
+prefs-colours-builtin-note = Built-in themes are read-only; editing one creates a custom copy.
+prefs-colours-new-name-hint = New theme name…
+prefs-colours-new-name-a11y = New theme name
+btn-prefs-colours-duplicate = Duplicate Theme
+prefs-colours-file-path-hint = Theme TOML file path…
+prefs-colours-file-path-a11y = Theme file path
+btn-prefs-colours-import = Import Theme
+btn-prefs-colours-export = Export Theme
+prefs-colours-duplicate-failed = Could not create theme '{$name}'.
+prefs-colours-section-system = System & Overlay Colours
+prefs-colours-section-layers = Layer Colours
+prefs-colours-swatch-a11y = Colour swatch for {$item}
+prefs-colours-hex-a11y = Colour hex for {$item}
+prefs-colours-opacity-a11y = Opacity for {$item}
+prefs-colours-item-background = Background
+prefs-colours-item-default-layer = Default Layer
+prefs-colours-item-grid = Grid
+prefs-colours-item-cursor = Cursor
+prefs-colours-item-selection = Selection
+prefs-colours-item-highlight = Highlight
+prefs-colours-item-hover = Hover
+prefs-colours-item-drc-error = DRC Error
+prefs-colours-item-drc-warning = DRC Warning
+prefs-colours-item-drc-info = DRC Info
+prefs-colours-item-agent = Agent
+prefs-colours-item-ratsnest = Ratsnest
+prefs-colours-item-origin = Origin
+prefs-colours-item-plated-holes = Plated Holes
+prefs-colours-item-non-plated-holes = Non-Plated Holes
+drc-prefill-title = Run DRC
+drc-prefill-body = {$count} copper zone(s) have out-of-date fills. Refill them before running DRC?
+drc-prefill-always = Always refill out-of-date zones before DRC
+drc-prefill-refill-and-run = Refill and Run
+drc-prefill-run-anyway = Run Anyway
+drc-prefill-cancel = Cancel
+
+## Routing Settings panel (T2.134)
+panel-route-settings-title = Routing Settings
+route-settings-reset = Reset to Defaults
+route-settings-section-behaviour = Routing Behaviour
+route-settings-section-geometry = Corner & Sizing
+route-settings-section-other = Additional Options
+route-settings-opt-mode = Router mode
+route-settings-opt-shove-vias = Via shoving
+route-settings-opt-loop-removal = Loop removal
+route-settings-opt-pad-optimisation = Pad optimisation
+route-settings-opt-snapping = Snapping
+route-settings-opt-optimiser = Optimisation effort
+route-settings-opt-corner = Corner style
+route-settings-opt-posture = Posture
+route-settings-opt-width = Track width
+route-settings-opt-via = Via size
+route-settings-opt-arc-radius = Arc radius
+route-settings-opt-neck-down = Neck-down
+route-settings-disabled-reason = Not yet registered by the interactive router.
+
+## Board view arrangement (T2.137)
+view-all-detached = All board views are in separate windows.
+view-reattach-all = Return Views to Main Window
+view-tile-detach = Detach to Window
+
+## Nets panel (T2.114)
+panel-nets-title = Nets
+panel-nets-no-board = Open a board to inspect nets.
+nets-panel-loading = Computing net statistics…
+nets-panel-no-nets = No nets on this board.
+nets-panel-no-matches = No nets match the current filter.
+nets-panel-count = {$count} nets
+nets-panel-group-label = Group:
+nets-col-name = Net Name
+nets-col-class = Net Class
+nets-col-pads = Pads
+nets-col-vias = Vias
+nets-col-routed-length = Routed Length
+nets-col-unrouted = Unrouted
+nets-col-user-group = User Group
+nets-group-none = None
+nets-group-constraint = Constraint
+nets-group-user = User Groups
+nets-constraint-clearance = Clearance
+nets-constraint-track-width = Track Width
+nets-constraint-via-diameter = Via Diameter
+nets-constraint-hole-size = Hole Size
+nets-constraint-diff-width = Diff Pair Width
+nets-constraint-diff-gap = Diff Pair Gap
+nets-constraint-length = Length
+nets-constraint-delay = Delay
+nets-filter-all-classes = All Classes
+nets-filter-all-groups = All Groups
+nets-a11y-constraint-kind = Constraint Kind
+nets-a11y-class-filter = Net Class Filter
+nets-a11y-group-filter = User Group Filter
+nets-user-groups-btn = Groups…
+nets-group-name-hint = Group name
+nets-group-patterns-hint = Patterns (e.g. USB_*, VCC*)
+nets-group-add = Add
+nets-group-remove = Remove
+
+## Software renderer notice (T2.121)
+sw-renderer-reason-no-device = no Vulkan 1.2 device found
+sw-renderer-notice = Using software renderer ({ $reason }). Performance may be reduced.
+
+## Shortcuts dialog (T2.123)
+menu-configure-shortcuts = Configure Keyboard Shortcuts…
+dialog-shortcuts-title = Configure Keyboard Shortcuts
+shortcuts-col-command = Command
+shortcuts-col-id = ID
+shortcuts-col-shortcut = Shortcut
+shortcuts-col-notes = Notes
+shortcuts-empty-table = No commands registered.
+shortcuts-context-label = Context:
+shortcuts-context-canvas = Canvas
+shortcuts-context-panel = Panel
+shortcuts-context-text-field = Text field
+shortcuts-select-prompt = Select a command from the table to view or edit its shortcuts.
+shortcuts-current-bindings = Current bindings:
+shortcuts-none-bound = (none)
+shortcuts-capture-label = Capture shortcut
+shortcuts-capture-idle = Capture shortcut
+shortcuts-capture-listening = Listening… press up to 4 keys (Esc to stop)
+shortcuts-capture-meta = Meta
+shortcuts-btn-assign = Assign
+shortcuts-btn-reassign = Reassign
+shortcuts-btn-cancel = Cancel
+shortcuts-btn-unbind = Unbind
+shortcuts-btn-reset-cmd = Reset Command
+shortcuts-btn-reset-all = Reset to Defaults
+shortcuts-btn-close = Close
+shortcuts-warn-meta = Meta (Super) may be intercepted by the desktop.
+shortcuts-err-bare-textfield = Unmodified keys cannot be bound in Text field context.
+shortcuts-warn-already-bound = Already bound to this command.
+shortcuts-warn-conflict = Conflicts with "{ $title }" ({ $id }).
+shortcuts-warn-prefix = Prefix conflict with "{ $title }" ({ $id }) on { $seq }.
+shortcuts-displaced-kde = Displaces KDE: { $action } ({ $key })
+shortcuts-preset-label = Preset: { $name }
+## Session restore (T2.146)
+session-missing-file = Could not reopen { $path }: file not found.
+
+## Configure Toolbars dialog (T2.163)
+menu-configure-toolbars = Configure Toolbars…
+dialog-toolbars-title = Configure Toolbars
+toolbars-target-label = Customise:
+toolbars-target-toolbar = Toolbar
+toolbars-target-menu = Menu
+toolbars-available-commands = Available Commands
+toolbars-search-hint = Search commands…
+toolbars-no-matching-commands = No matching commands.
+toolbars-current-toolbar = Toolbar Items
+toolbars-current-menu = Menu Items: { $path }
+toolbars-menu-up = Up
+toolbars-target-empty = No items.
+toolbars-entry-missing = { $id } (missing)
+toolbars-separator = — Separator —
+toolbars-btn-add = Add
+toolbars-btn-remove = Remove
+toolbars-btn-move-up = Move Up
+toolbars-btn-move-down = Move Down
+toolbars-btn-reset = Reset to Defaults
+toolbars-btn-close = Close
+toolbars-submenu-item = [{ $name }]
+toolbars-command-entry = { $title } ({ $id })
+
+## Command line
+cmdline-prompt = >
+cmdline-hint = Type a tl command or coordinate (X,Y, +dx,+dy, len<angle)…
+cmdline-no-board = Open a board before entering coordinates.
+
+## Mouse stroke gestures
+gesture-matched = Gesture { $pattern }: { $command }
+gesture-unknown = Unknown gesture: { $pattern }
+gesture-cancelled = Stroke gesture cancelled
+
+## Overlap chooser and under-cursor pop-ups
+pick-menu-overlap-title = Clarify Selection
+pick-menu-objects-title = Objects Under Cursor
+pick-menu-violations-title = Violations Under Cursor
+pick-menu-no-objects = No objects under cursor.
+pick-menu-no-violations = No violations under cursor.
+pick-menu-action-select = Select
+pick-menu-action-zoom = Zoom
+pick-menu-action-inspect = Inspect
+pick-menu-hint-overlap = ↑/↓ preview · Enter select · Esc close
+pick-menu-hint-under-cursor = ↑/↓ item · ←/→ action · Enter run · Esc close
+pick-menu-item-locked = locked
+pick-menu-sev-error = ERR
+pick-menu-sev-warning = WARN
+pick-menu-sev-ignore = IGN
+
+## Violations panel
+panel-violations-title = Violations
+violations-filter-errors = Errors
+violations-filter-warnings = Warnings
+violations-filter-ignored = Ignored
+violations-filter-waived = Waived
+violations-group-label = Group:
+violations-a11y-group = Group violations by
+violations-group-none = None
+violations-group-type-rule = Type and Rule
+violations-group-type = Type
+violations-group-rule = Rule
+violations-group-severity = Severity
+violations-sev-error = Error
+violations-sev-warning = Warning
+violations-sev-ignore = Ignore
+violations-col-type = Type
+violations-col-rule = Rule
+violations-col-severity = Severity
+violations-col-objects = Objects
+violations-col-location = Location
+violations-col-waived = Waived
+violations-col-group = Group
+violations-empty-no-board = Open a board and run DRC to view violations.
+violations-empty-not-run = DRC has not been run. Run DRC to list violations.
+violations-empty-none = No violations.
+violations-empty-filtered = No violations match the selected severity filter.
+violations-nav-prev = Previous Violation
+violations-nav-prev-glyph = ◀
+violations-nav-next = Next Violation
+violations-nav-next-glyph = ▶
+violations-ctx-set-error = Set Severity: Error
+violations-ctx-set-warning = Set Severity: Warning
+violations-ctx-set-ignore = Set Severity: Ignore
+violations-ctx-open-rule = Open Rule
+
+## Design Status panel
+panel-design-status-title = Design Status
+design-status-empty-no-board = Open a board to view design status.
+design-status-section-connectivity = Connectivity
+design-status-section-drc = Design Rule Check
+design-status-section-zones = Copper Zones
+design-status-unrouted = Unrouted connections: { $count }
+design-status-unrouted-unknown = Unrouted connections: —
+design-status-drc-errors = Errors: { $count }
+design-status-drc-warnings = Warnings: { $count }
+design-status-drc-ignored = Ignored: { $count }
+design-status-waived = Waived items: { $count }
+design-status-stale-zones = Out-of-date zones: { $count }
+design-status-drc-not-run = DRC has not been run. Run DRC to check the board.
+design-status-drc-stale = DRC not run since last change
+design-status-run-drc = Run DRC
+design-status-refill-zones = Refill Out-of-Date Zones

@@ -1,7 +1,7 @@
 //! Repeat-last-command state and `edit.repeat` command specification (REQ_UI_211, ARCH_UI_006, ARCH_UI_003).
 
 use crate::{CommandSpec, Registry};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use ticad_engine::command::Params;
 use ticad_engine::Reply;
 
@@ -13,9 +13,9 @@ pub struct RecordedCommand {
 }
 
 /// Thread-safe storage for the most recent repeatable command invoked through a [`Registry`].
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct RepeatState {
-    last: Mutex<Option<RecordedCommand>>,
+    last: Arc<Mutex<Option<RecordedCommand>>>,
 }
 
 impl RepeatState {
@@ -44,6 +44,13 @@ impl RepeatState {
             *guard = None;
         }
     }
+
+    /// Restore a previously saved recorded command.
+    pub fn restore(&self, saved: Option<RecordedCommand>) {
+        if let Ok(mut guard) = self.last.lock() {
+            *guard = saved;
+        }
+    }
 }
 
 /// Returns `true` if a command with canonical ID `id` should be remembered for `edit.repeat`.
@@ -65,7 +72,7 @@ pub fn is_repeatable(id: &str) -> bool {
 
 /// Register the `edit.repeat` command in `r`.
 pub fn register(r: &mut Registry) -> Result<(), String> {
-    let mut s = CommandSpec::new("edit.repeat", "Repeat last command");
+    let mut s = CommandSpec::new("edit.repeat", "Repeat Last Command");
     s.description = "Invoke the last repeatable command again with its previous parameters.".into();
     s.keywords = vec!["repeat".into(), "again".into(), "last".into()];
     s.menu = Some("Edit/Repeat".into());

@@ -5,17 +5,37 @@
 //! [`OverlayProvider`] in its own submodule. Both the interactive canvas and offscreen views call
 //! [`OverlayRegistry::assemble`] so people and agents see the same overlays.
 
+pub mod backdrill;
+pub mod clearance;
+pub mod cursor;
+pub mod grid;
+pub mod hover;
 pub mod labels;
 pub mod ratsnest;
+pub mod ratsnest_live;
 pub mod readout;
 pub mod route_hud;
+pub mod rulers;
+pub mod sheet;
 pub mod state_marks;
 pub mod tool_preview;
 
+pub use backdrill::BackdrillProvider;
+pub use clearance::{
+    ClearanceOutlineMode, ClearanceProvider, ClearanceSettings, ClearanceSettingsHandle,
+};
+pub use cursor::{CrosshairStyle, CursorProvider, CursorSettings, CursorSettingsHandle};
+pub use grid::{GridProvider, GridSettings, GridSettingsHandle, GridStyle};
+pub use hover::{
+    HoverHighlightMode, HoverProvider, HoverSettings, HoverSettingsHandle, HoverSummary,
+    HoverTracker, HoverTrackerHandle,
+};
 pub use labels::{LabelSettings, LabelSettingsHandle, LabelsProvider};
 pub use ratsnest::RatsnestProvider;
+pub use ratsnest_live::RatsnestLiveProvider;
 pub use readout::{CursorReadoutHandle, CursorReadoutProvider, CursorReadoutSettings};
 pub use route_hud::RouteHudProvider;
+pub use sheet::SheetProvider;
 pub use state_marks::StateMarksProvider;
 pub use tool_preview::ToolPreviewProvider;
 
@@ -84,7 +104,11 @@ impl OverlayRegistry {
 
     /// Create a default registry whose [`LabelsProvider`] shares `label_settings`.
     pub fn with_label_settings(label_settings: LabelSettingsHandle) -> Self {
-        Self::with_handles(label_settings, CursorReadoutHandle::default())
+        Self::with_settings(
+            label_settings,
+            CursorSettingsHandle::default(),
+            ClearanceSettingsHandle::default(),
+        )
     }
 
     /// Create a default registry sharing `label_settings` and `cursor_readout`.
@@ -92,13 +116,134 @@ impl OverlayRegistry {
         label_settings: LabelSettingsHandle,
         cursor_readout: CursorReadoutHandle,
     ) -> Self {
+        Self::with_all_settings_and_readout(
+            label_settings,
+            CursorSettingsHandle::default(),
+            ClearanceSettingsHandle::default(),
+            GridSettingsHandle::default(),
+            cursor_readout,
+        )
+    }
+
+    /// Create a default registry whose [`ClearanceProvider`] shares `clearance_settings`.
+    pub fn with_clearance_settings(clearance_settings: ClearanceSettingsHandle) -> Self {
+        Self::with_settings(
+            LabelSettingsHandle::default(),
+            CursorSettingsHandle::default(),
+            clearance_settings,
+        )
+    }
+
+    /// Create a default registry whose [`GridProvider`] shares `grid_settings`.
+    pub fn with_grid_settings(grid_settings: GridSettingsHandle) -> Self {
+        Self::with_all_settings(
+            LabelSettingsHandle::default(),
+            CursorSettingsHandle::default(),
+            ClearanceSettingsHandle::default(),
+            grid_settings,
+        )
+    }
+
+    /// Create a default registry sharing `label_settings`, `cursor_settings`, and
+    /// `clearance_settings`.
+    pub fn with_settings(
+        label_settings: LabelSettingsHandle,
+        cursor_settings: CursorSettingsHandle,
+        clearance_settings: ClearanceSettingsHandle,
+    ) -> Self {
+        Self::with_all_settings(
+            label_settings,
+            cursor_settings,
+            clearance_settings,
+            GridSettingsHandle::default(),
+        )
+    }
+
+    /// Create a default registry sharing `label_settings`, `cursor_settings`,
+    /// `clearance_settings`, and `grid_settings`.
+    pub fn with_all_settings(
+        label_settings: LabelSettingsHandle,
+        cursor_settings: CursorSettingsHandle,
+        clearance_settings: ClearanceSettingsHandle,
+        grid_settings: GridSettingsHandle,
+    ) -> Self {
+        Self::with_all_settings_and_readout(
+            label_settings,
+            cursor_settings,
+            clearance_settings,
+            grid_settings,
+            CursorReadoutHandle::default(),
+        )
+    }
+
+    /// Create a default registry sharing `label_settings`, `cursor_settings`,
+    /// `clearance_settings`, `grid_settings`, and `cursor_readout`.
+    pub fn with_all_settings_and_readout(
+        label_settings: LabelSettingsHandle,
+        cursor_settings: CursorSettingsHandle,
+        clearance_settings: ClearanceSettingsHandle,
+        grid_settings: GridSettingsHandle,
+        cursor_readout: CursorReadoutHandle,
+    ) -> Self {
         let mut reg = Self::new();
+        reg.register("grid", Box::new(GridProvider::with_handle(grid_settings)));
+        reg.register("sheet", Box::new(SheetProvider));
         reg.register("tool_preview", Box::new(ToolPreviewProvider));
         reg.register("route_hud", Box::new(RouteHudProvider));
         reg.register("ratsnest", Box::new(RatsnestProvider::new()));
+        reg.register("ratsnest_live", Box::new(RatsnestLiveProvider::new()));
+        reg.register(
+            "clearance",
+            Box::new(ClearanceProvider::with_handle(clearance_settings)),
+        );
         reg.register("labels", Box::new(LabelsProvider::with_handle(label_settings)));
+        reg.register("backdrill", Box::new(BackdrillProvider::new()));
         reg.register("state_marks", Box::new(StateMarksProvider::new()));
-        reg.register("cursor_readout", Box::new(CursorReadoutProvider::with_handle(cursor_readout)));
+        reg.register("hover", Box::new(HoverProvider::new()));
+        reg.register(
+            "cursor_readout",
+            Box::new(CursorReadoutProvider::with_handle(cursor_readout)),
+        );
+        reg.register("cursor", Box::new(CursorProvider::with_handle(cursor_settings)));
+        reg
+    }
+
+    /// Create a default registry with shared hover provider state and appearance.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_shell_settings(
+        label_settings: LabelSettingsHandle,
+        cursor_settings: CursorSettingsHandle,
+        clearance_settings: ClearanceSettingsHandle,
+        grid_settings: GridSettingsHandle,
+        hover_settings: HoverSettingsHandle,
+        hover_tracker: HoverTrackerHandle,
+        cursor_readout: CursorReadoutHandle,
+        appearance: Option<ticad_edit::appearance::AppearanceHandle>,
+    ) -> Self {
+        let mut reg = Self::new();
+        reg.register("grid", Box::new(GridProvider::with_handle(grid_settings)));
+        reg.register("sheet", Box::new(SheetProvider));
+        reg.register("tool_preview", Box::new(ToolPreviewProvider));
+        reg.register("route_hud", Box::new(RouteHudProvider));
+        reg.register("ratsnest", Box::new(RatsnestProvider::new()));
+        reg.register("ratsnest_live", Box::new(RatsnestLiveProvider::new()));
+        reg.register(
+            "clearance",
+            Box::new(ClearanceProvider::with_handle(clearance_settings)),
+        );
+        reg.register("labels", Box::new(LabelsProvider::with_handle(label_settings)));
+        reg.register("backdrill", Box::new(BackdrillProvider::new()));
+        reg.register("state_marks", Box::new(StateMarksProvider::new()));
+        let hover_provider = match appearance {
+            Some(app) => HoverProvider::with_shared(hover_settings, hover_tracker, app),
+            None => HoverProvider::with_handle(hover_settings),
+        };
+        reg.register("hover", Box::new(hover_provider));
+        reg.register(
+            "cursor_readout",
+            Box::new(CursorReadoutProvider::with_handle(cursor_readout)),
+        );
+        reg.register("cursor", Box::new(CursorProvider::with_handle(cursor_settings)));
         reg
     }
 

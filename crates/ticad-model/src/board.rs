@@ -552,6 +552,10 @@ pub struct Board {
     pub origins: crate::layerdefs::Origins,
     /// Ordered board grids and active grid index (REQ_UI_043, REQ_BRD_068).
     pub grids: crate::grid::GridList,
+    /// Named guide lines and snap/reference points (REQ_UI_060, REQ_UI_061, REQ_BRD_231).
+    pub guides: crate::guides::GuideSet,
+    /// Named reusable via structures (T2.543, groundwork for REQ_RTE_115).
+    pub via_structures: crate::via_structure::ViaStructureSet,
     /// Drawing sheet size (KiCad `(paper ...)`).
     pub sheet: crate::sheet::Sheet,
     /// Board working extents (min/max bounds in nanometres), when set.

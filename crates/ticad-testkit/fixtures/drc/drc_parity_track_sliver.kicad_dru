@@ -1,0 +1,3 @@
+(version 1)
+(rule "min_track_angle" (severity error) (constraint track_angle (min 90)))
+(rule "min_track_len" (severity error) (constraint track_segment_length (min 40mm)))

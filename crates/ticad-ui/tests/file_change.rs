@@ -135,7 +135,7 @@ fn req_ui_213_reload_offered_when_board_file_changes_on_disk() {
     pump_for(&mut shell, Duration::from_millis(300), &mut t_ms);
 
     assert!(
-        shell.shell.state.messages.is_empty(),
+        no_messages_but_gpu_notice(&shell.shell.state.messages),
         "message bar should dismiss after Reload"
     );
     let board_after_reload = shell
@@ -210,7 +210,7 @@ fn own_save_does_not_trigger_offer() {
 
     let texts = shell.visible_strings().join("\n");
     assert!(
-        shell.shell.state.messages.is_empty(),
+        no_messages_but_gpu_notice(&shell.shell.state.messages),
         "own save must not trigger reload offer, messages: {:?}, texts: {texts}",
         shell.shell.state.messages.messages()
     );
@@ -250,7 +250,7 @@ fn keep_my_version_then_save_warns_before_overwriting() {
     click_at(&mut shell, keep_rect.center(), &mut t_ms);
     pump_for(&mut shell, Duration::from_millis(150), &mut t_ms);
     assert!(
-        shell.shell.state.messages.is_empty(),
+        no_messages_but_gpu_notice(&shell.shell.state.messages),
         "Keep My Version should dismiss the offer"
     );
 
@@ -274,7 +274,7 @@ fn keep_my_version_then_save_warns_before_overwriting() {
         "disk file should be overwritten after confirming: {disk_after}"
     );
     assert!(
-        shell.shell.state.messages.is_empty(),
+        no_messages_but_gpu_notice(&shell.shell.state.messages),
         "overwrite warning should dismiss after confirming"
     );
 
@@ -332,6 +332,12 @@ fn dismissing_file_change_bar_still_guards_save() {
     )
     .expect("headless shell starts");
     shell.render_initial();
+    // Without a GPU (CI's lavapipe) the software-renderer notice is showing; it has its own Dismiss button, so clear it first.
+    shell
+        .shell
+        .state
+        .messages
+        .dismiss_key(ticad_ui::sw_notice::KEY_SOFTWARE_RENDERER);
     let mut t_ms = 100u64;
 
     let orig_text = std::fs::read_to_string(&pcb).unwrap();
@@ -343,7 +349,7 @@ fn dismissing_file_change_bar_still_guards_save() {
     click_at(&mut shell, dismiss_rect.center(), &mut t_ms);
     pump_for(&mut shell, Duration::from_millis(150), &mut t_ms);
     assert!(
-        shell.shell.state.messages.is_empty(),
+        no_messages_but_gpu_notice(&shell.shell.state.messages),
         "Dismiss should close the bar"
     );
 
@@ -413,7 +419,7 @@ fn open_second_board_and_save_does_not_show_overwrite_warning() {
 
     let texts = shell.visible_strings().join("\n");
     assert!(
-        shell.shell.state.messages.is_empty(),
+        no_messages_but_gpu_notice(&shell.shell.state.messages),
         "saving second board must not trigger overwrite/change warning, messages: {:?}, texts: {texts}",
         shell.shell.state.messages.messages()
     );
@@ -425,4 +431,12 @@ fn open_second_board_and_save_does_not_show_overwrite_warning() {
     );
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// True when the message bar holds nothing but the software-renderer notice, which headless
+/// runs without a GPU (CI's lavapipe) always show.
+fn no_messages_but_gpu_notice(bar: &ticad_ui::status::MessageBar) -> bool {
+    bar.messages()
+        .iter()
+        .all(|m| m.key.as_deref() == Some(ticad_ui::sw_notice::KEY_SOFTWARE_RENDERER))
 }

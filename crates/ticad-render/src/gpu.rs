@@ -10,6 +10,12 @@ pub use ticad_gpu::{
 };
 use wgpu::util::DeviceExt;
 
+/// Why the last automatic selection fell back to the software adapter after a hardware adapter
+/// failed to create a device, if any.
+pub fn fallback_reason() -> Option<String> {
+    ticad_gpu::device::fallback_reason()
+}
+
 pub(crate) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const U_STRIDE: u64 = 512;
 
@@ -196,6 +202,28 @@ impl std::fmt::Display for GpuError {
     }
 }
 impl std::error::Error for GpuError {}
+
+/// Summary of an available hardware GPU adapter.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HardwareAdapter {
+    pub name: String,
+    pub physical_key: String,
+    pub discrete: bool,
+}
+
+/// All unique hardware GPU adapters available on this machine.
+pub fn hardware_adapters() -> Vec<HardwareAdapter> {
+    ticad_gpu::device::enumerate_unique()
+        .into_iter()
+        .map(|a| a.get_info())
+        .filter(|i| ticad_gpu::device::kind_of(i) == DeviceKind::Hardware)
+        .map(|i| HardwareAdapter {
+            physical_key: ticad_gpu::device::physical_key(&i),
+            name: i.name,
+            discrete: i.device_type == wgpu::DeviceType::DiscreteGpu,
+        })
+        .collect()
+}
 
 impl Gpu {
     /// Create a headless device. `prefer` picks an adapter whose name contains the substring.

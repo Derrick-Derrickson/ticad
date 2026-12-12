@@ -172,15 +172,18 @@ fn word_score(q: &str, qlen: usize, q_mask: u64, field: &str, field_mask: u64, t
     if best < 60 && field.contains(q) {
         best = 60;
     }
+    // Letters scattered through the field are weaker evidence than a one-typo whole word (25),
+    // so a subsequence scores below it.
     if best == 0 && qlen >= 2 && is_subsequence(q, field) {
-        best = 30;
+        best = 20;
     }
     best
 }
 
-/// Search the whole registry. Empty text lists every command by ID. All words of the text must
-/// match; higher score first, ties broken by ID.
-pub fn search(registry: &Registry, text: &str, engine: &Engine) -> Vec<Match> {
+fn search_entries<'a>(
+    registry: &'a Registry,
+    text: &str,
+) -> Vec<(&'a CommandSpec, Option<&'a crate::registry::Enabled>, u32)> {
     let lower = text.to_lowercase();
     let query: Vec<(&str, usize, u64, u32)> = lower
         .split_whitespace()
@@ -233,16 +236,36 @@ pub fn search(registry: &Registry, text: &str, engine: &Engine) -> Vec<Match> {
                 continue;
             }
         }
-        let state = enabled_fn.map_or(Ok(()), |f| f(engine));
-        out.push(Match {
-            id: spec.id.clone(),
-            title: spec.title.clone(),
-            binding: spec.bindings.first().cloned(),
-            enabled: state.is_ok(),
-            disabled_reason: state.err(),
-            score,
-        });
+        out.push((spec, enabled_fn, score));
     }
+    out
+}
+
+/// Search the whole registry without touching `Engine`, returning matching specs and scores.
+pub fn search_specs<'a>(registry: &'a Registry, text: &str) -> Vec<(&'a CommandSpec, u32)> {
+    search_entries(registry, text)
+        .into_iter()
+        .map(|(spec, _, score)| (spec, score))
+        .collect()
+}
+
+/// Search the whole registry. Empty text lists every command by ID. All words of the text must
+/// match; higher score first, ties broken by ID.
+pub fn search(registry: &Registry, text: &str, engine: &Engine) -> Vec<Match> {
+    let mut out: Vec<Match> = search_entries(registry, text)
+        .into_iter()
+        .map(|(spec, enabled_fn, score)| {
+            let state = enabled_fn.map_or(Ok(()), |f| f(engine));
+            Match {
+                id: spec.id.clone(),
+                title: spec.title.clone(),
+                binding: spec.bindings.first().cloned(),
+                enabled: state.is_ok(),
+                disabled_reason: state.err(),
+                score,
+            }
+        })
+        .collect();
     out.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.id.cmp(&b.id)));
     out
 }
@@ -275,7 +298,7 @@ mod tests {
             best = 60;
         }
         if best == 0 && qlen >= 2 && is_subsequence(q, field) {
-            best = 30;
+            best = 20;
         }
         best
     }

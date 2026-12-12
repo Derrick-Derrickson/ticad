@@ -55,21 +55,29 @@ pub struct TransientMessage {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StatusBarEvent {
     CancelJob { key: String },
+    NextUnrouted,
 }
 
 /// Status bar fields state and renderer (ARCH_UI_013, UIG-015).
 #[derive(Clone, Debug)]
 pub struct StatusBarState {
+    /// Cursor coordinates in display space (readout origin and Y-axis direction already applied).
     pub cursor: Option<Point>,
+    /// Relative cursor delta in display space (relative origin and Y-axis direction already applied).
     pub delta: Option<Point>,
     pub grid: Option<Nm>,
+    pub grid_hidden: bool,
     pub zoom_pct: Option<f64>,
     pub layer: Option<String>,
     pub units: LengthUnit,
+    pub polar_coords: bool,
     pub mode: Option<String>,
+    pub tool_hint: Option<String>,
     pub rule_mode: RuleMode,
+    pub selection_filter: Option<String>,
     pub pending_keys: Option<String>,
     pub unrouted_count: Option<usize>,
+    pub hover_info: Option<String>,
     pub live_indicator: Option<String>,
     pub journal_bytes: Option<u64>,
     pub software_renderer: bool,
@@ -84,13 +92,18 @@ impl Default for StatusBarState {
             cursor: None,
             delta: None,
             grid: None,
+            grid_hidden: false,
             zoom_pct: Some(100.0),
             layer: None,
             units: LengthUnit::Mm,
+            polar_coords: false,
             mode: None,
+            tool_hint: None,
             rule_mode: RuleMode::default(),
+            selection_filter: None,
             pending_keys: None,
             unrouted_count: None,
+            hover_info: None,
             live_indicator: None,
             journal_bytes: None,
             software_renderer: false,
@@ -122,7 +135,10 @@ impl StatusBarState {
         self.layer = layer.map(str::to_owned);
         self.units = units;
         self.mode = editor.active_tool().map(|t| t.title().to_owned());
+        self.tool_hint = editor.status_hint();
         self.rule_mode = editor.rule_mode();
+        self.selection_filter =
+            crate::panels::select_filter::summarize_filter(&editor.select_filter().get());
     }
 
     /// Replace the displayed background jobs from `ticad_core::jobs::Jobs::list`.
@@ -170,44 +186,30 @@ impl StatusBarState {
             ui.spacing_mut().item_spacing.x = tokens.space_s;
 
             // 1. Cursor position
-            let cursor_text = match self.cursor {
-                Some(p) => crate::tr!(
-                    "status-cursor",
-                    context: "Cursor coordinates in the status bar",
-                    x = format_length(p.x, self.units, precision),
-                    y = format_length(p.y, self.units, precision)
-                ),
-                None => crate::tr!(
-                    "status-cursor-empty",
-                    context: "Cursor coordinates placeholder in the status bar when cursor is outside the canvas"
-                ),
-            };
+            let cursor_text = crate::status_fields::format_cursor_readout(self.cursor, self.units);
             fixed_cell(ui, W_CURSOR, &cursor_text, tokens, false);
 
-            // 2. Relative position (dx, dy, dist); reserve W_DELTA even when inactive (UIG-015)
-            let delta_text = match self.delta {
-                Some(d) => {
-                    let dist = ((d.x as f64).hypot(d.y as f64)).round() as Nm;
-                    crate::tr!(
-                        "status-delta",
-                        context: "Relative cursor delta and distance in the status bar",
-                        dx = format_length(d.x, self.units, precision),
-                        dy = format_length(d.y, self.units, precision),
-                        dist = format_length(dist, self.units, precision)
-                    )
-                }
-                None => String::new(),
-            };
+            // 2. Relative position (dx, dy, dist or polar R, angle); reserve W_DELTA even when inactive (UIG-015)
+            let delta_text = crate::status_fields::format_relative_readout(
+                self.delta,
+                self.units,
+                self.polar_coords,
+            );
             fixed_cell(ui, W_DELTA, &delta_text, tokens, false);
 
             // 3. Active grid
-            let grid_text = match self.grid {
-                Some(g) => crate::tr!(
+            let grid_text = match (self.grid, self.grid_hidden) {
+                (Some(g), true) => crate::tr!(
+                    "status-grid-hidden",
+                    context: "Active snap grid spacing in the status bar when grid is hidden",
+                    grid = format_length(g, self.units, precision)
+                ),
+                (Some(g), false) => crate::tr!(
                     "status-grid",
                     context: "Active snap grid spacing in the status bar",
                     grid = format_length(g, self.units, precision)
                 ),
-                None => crate::tr!(
+                (None, _) => crate::tr!(
                     "status-grid-off",
                     context: "Status bar label when snap grid is disabled"
                 ),
@@ -255,6 +257,16 @@ impl StatusBarState {
             };
             fixed_cell(ui, W_DRC_MODE, &drc_text, tokens, false);
 
+            // Active selection filter summary when non-default (REQ_UI_114)
+            if let Some(summary) = &self.selection_filter {
+                let resp = ui.label(
+                    RichText::new(summary)
+                        .font(tokens.text_small.clone())
+                        .color(tokens.accent),
+                );
+                crate::a11y::label_response(&resp, egui::accesskit::Role::Label, summary);
+            }
+
             // 8. Pending key sequence (UIG-015)
             if let Some(keys) = &self.pending_keys {
                 ui.label(
@@ -264,21 +276,14 @@ impl StatusBarState {
                 );
             }
 
-            // Unrouted count (ARCH_UI_013)
-            if let Some(unrouted) = self.unrouted_count {
-                let unrouted_text = crate::tr!(
-                    "status-unrouted",
-                    context: "Number of unrouted nets shown in the status bar",
-                    count = unrouted
-                );
-                ui.label(
-                    RichText::new(unrouted_text)
-                        .font(tokens.text_small.clone())
-                        .color(tokens.fg_inactive),
-                );
+            // Unrouted count (T2.118, ARCH_UI_013)
+            if let Some(unrouted) = self.unrouted_count
+                && crate::status_unrouted::show_unrouted_cell(ui, tokens, unrouted)
+            {
+                events.push(StatusBarEvent::NextUnrouted);
             }
 
-            // Transient message (UIG-113 level 2)
+            // Transient message (UIG-113 level 2) or active tool hint line (UIG-058)
             if let Some(msg) = &self.transient {
                 let remaining = msg.expires_at.saturating_duration_since(now);
                 if !remaining.is_zero() {
@@ -289,6 +294,28 @@ impl StatusBarState {
                         .font(tokens.text_small.clone())
                         .color(tokens.fg_text),
                 );
+            } else if let Some(hint) = &self.tool_hint
+                && !hint.is_empty()
+            {
+                let resp = ui.label(
+                    RichText::new(hint)
+                        .font(tokens.text_small.clone())
+                        .color(tokens.fg_text),
+                );
+                crate::a11y::label_response(&resp, egui::accesskit::Role::Label, hint);
+            }
+
+            // Hovered object readout (UIG-053)
+            if self.transient.is_none()
+                && let Some(hover) = &self.hover_info
+                && !hover.is_empty()
+            {
+                let resp = ui.label(
+                    RichText::new(hover)
+                        .font(tokens.text_small.clone())
+                        .color(tokens.fg_text),
+                );
+                crate::a11y::label_response(&resp, egui::accesskit::Role::Label, hover);
             }
 
             // Menubar restore hint (UIG-010: shown while menubar is hidden until restored once)
@@ -407,7 +434,7 @@ fn fixed_cell(ui: &mut Ui, width: f32, text: &str, tokens: &Tokens, muted: bool)
         |ui| {
             ui.set_min_width(width);
             ui.set_max_width(width);
-            ui.add(
+            let resp = ui.add(
                 egui::Label::new(
                     RichText::new(text)
                         .font(tokens.text_mono.clone())
@@ -415,6 +442,7 @@ fn fixed_cell(ui: &mut Ui, width: f32, text: &str, tokens: &Tokens, muted: bool)
                 )
                 .truncate(),
             );
+            crate::a11y::label_response(&resp, egui::accesskit::Role::Label, text);
         },
     );
 }

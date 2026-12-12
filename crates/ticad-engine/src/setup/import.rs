@@ -200,15 +200,21 @@ fn describe_board(src: &Board) -> String {
             mm(src.stack.total_thickness())
         ),
         format!(
-            "rules: clearance {}mm, track {}mm, via {}/{}mm, {} clearance pair(s), {} custom rule line(s)",
-            mm(src.rules.clearance),
-            mm(src.rules.track_width),
-            mm(src.rules.via_size),
-            mm(src.rules.via_drill),
+            "rules: min clearance {}mm, min track {}mm, min via {}mm, {} clearance pair(s), {} custom rule line(s)",
+            mm(src.rules.min_clearance),
+            mm(src.rules.min_track_width),
+            mm(src.rules.min_via_diameter),
             src.rules.clearance_pairs.len(),
             custom_lines
         ),
-        format!("netclasses: {} net class(es) ({nc_list})", nc_names.len()),
+        format!(
+            "netclasses: {} net class(es) ({nc_list}); board clearance {}mm, track {}mm, via {}/{}mm",
+            nc_names.len(),
+            mm(src.rules.clearance),
+            mm(src.rules.track_width),
+            mm(src.rules.via_size),
+            mm(src.rules.via_drill)
+        ),
         format!(
             "defaults: copper line {}mm, silk line {}mm, {} track/{} via/{} diffpair predefined size(s), dimension unit {}",
             mm(tg.copper.line_width),
@@ -224,11 +230,11 @@ fn describe_board(src: &Board) -> String {
 
 fn push_rules_ops(src: &Board, ops: &mut Vec<Op>) -> Result<(), String> {
     let r = &src.rules;
+    // The board's clearance, track width and via size are the Default net class's, which
+    // the netclasses category carries: KiCad's constraints import copies only the board
+    // minimums (panel_setup_constraints.cpp ImportSettingsFrom; the net classes panel copies
+    // the whole net settings, panel_setup_netclasses.cpp).
     let lengths = [
-        ("rules.clearance", r.clearance),
-        ("rules.track_width", r.track_width),
-        ("rules.via_size", r.via_size),
-        ("rules.via_drill", r.via_drill),
         ("rules.min_track_width", r.min_track_width),
         ("rules.min_clearance", r.min_clearance),
         ("rules.min_via_diameter", r.min_via_diameter),
@@ -335,6 +341,8 @@ impl Engine {
                     push_rules_ops(&src, &mut ops).map_err(EngineError)?;
                 }
                 Category::Netclasses => {
+                    // As in KiCad, net classes are the whole net settings, the Default class
+                    // included: its clearance, track width and via size become the board's.
                     ops.push(Op::SetNetclasses {
                         classes: src.rules.netclasses().to_vec(),
                         net_to_class: src.rules.net_to_class().clone(),

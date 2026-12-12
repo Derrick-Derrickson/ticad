@@ -16,6 +16,8 @@ version 3 or later.
 | `issue24847/` | `issue24847/PCB1.PcbDoc` |
 | `issue13750/` | `issue13750/altium2kicad_region_soldermask_expansion.PcbDoc` |
 | `edp_adapter/` | `eDP_adapter_dvt1_source/eDP_adapter_dvt1.PcbDoc`, `eDP_adapter_dvt1.PrjPcb`, `it6251_core.SchDoc`, `power.SchDoc` |
+| `hifive1/` | `HiFive/HiFive1.B01.PcbDoc` |
+| `fastino/` | `issue24456/Fastino_Ground_Isolator.PcbDoc` |
 
 ## Files made with Altium Designer
 
@@ -32,7 +34,12 @@ Known differences between the binary and ASCII versions, which are Altium's own 
 
 - Every ASCII file holds one more region than its binary original (`count.regions`).
 - Violations stored in the binary file are not saved in ASCII (`count.violations`).
-- DRC results match: issue24847 2 and 2, edp_adapter 3 and 3, the others 0.
+- DRC results match for issue24847 (2 and 2), edp_adapter (3 and 3) and the boards with none.
+  They differ for hifive1 (15 binary, 14 ASCII) and fastino (6 binary, 8 ASCII).
 
 The KiCad QA board `issue24654/PCB1.PcbDoc` is not included: its rule scopes cannot be stored
 in ASCII, so Altium rewrites them on save and its DRC count changes from 144 to more than 500.
+
+`hifive1/hifive1.PcbDoc` is the same file as `crates/ticad-interop/tests/fixtures/altium/hifive1/`.
+fastino is the only board here with primitives on mechanical layers 17 and above. Altium's
+check counts leave them out: the 709 tracks there are not in its `count.tracks`.

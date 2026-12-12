@@ -85,6 +85,18 @@ impl MacroHandle {
         self.0.lock().unwrap().lines.clone()
     }
 
+    /// Number of recorded lines so far.
+    pub fn line_count(&self) -> usize {
+        self.0.lock().unwrap().lines.len()
+    }
+
+    /// Truncate recorded lines back to `len` (used when an outer batch aborts).
+    pub fn truncate(&self, len: usize) {
+        if let Ok(mut g) = self.0.lock() {
+            g.lines.truncate(len);
+        }
+    }
+
     /// Enter a `Registry::invoke` frame; only top-level frames (`invoke_depth <= 1`) record lines.
     pub fn enter_invoke(&self) -> InvokeGuard {
         let mut g = self.0.lock().unwrap();

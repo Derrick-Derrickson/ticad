@@ -222,6 +222,7 @@ pub struct AccessibleNode {
     pub role: Role,
     pub bounds: Option<egui::Rect>,
     pub disabled: bool,
+    pub toggled: Option<bool>,
 }
 
 /// Incremental AccessKit tree state maintained across frames.
@@ -269,6 +270,7 @@ impl AccessKitTree {
                 role: node.role(),
                 bounds,
                 disabled: node.is_disabled(),
+                toggled: node.toggled().map(|t| t == egui::accesskit::Toggled::True),
             });
             for &child in node.children() {
                 if visited.insert(child) {
@@ -500,6 +502,11 @@ impl UiTestKit {
             .into_iter()
             .filter(|n| n.name.as_deref() == Some(name))
             .collect()
+    }
+
+    /// Most recent text placed on the clipboard via `OutputCommand::CopyText`, if any.
+    pub fn copied_text(&self) -> Option<&str> {
+        self.headless.last_copied_text()
     }
 
     /// Capture the full window screenshot as RGBA8.

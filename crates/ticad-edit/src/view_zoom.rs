@@ -84,17 +84,26 @@ impl ZoomSettings {
     }
 }
 
+/// Default grid visibility shared between [`crate::EditorState`] and [`ViewHandle`].
+pub const DEFAULT_GRID_VISIBLE: bool = true;
+
 #[derive(Clone, Debug)]
 pub(crate) struct ViewShared {
     pub(crate) state: ViewState,
     pub(crate) viewport: ViewportSize,
     pub(crate) cursor: Option<ScreenPoint>,
     pub(crate) board_cursor: Option<ticad_model::units::Point>,
+    pub(crate) board_cursor_pending: bool,
+    pub(crate) kbd_cursor: Option<ticad_model::units::Point>,
     pub(crate) rev: u64,
     pub(crate) history: ViewHistory,
     pub(crate) named_views: NamedViews,
     pub(crate) status_message: Option<String>,
     pub(crate) zoom_rect_active: bool,
+    pub(crate) scrollbars: bool,
+    pub(crate) rulers: bool,
+    pub(crate) sheet: bool,
+    pub(crate) grid: bool,
 }
 
 impl Default for ViewShared {
@@ -104,11 +113,17 @@ impl Default for ViewShared {
             viewport: ViewportSize::new(1280.0, 720.0),
             cursor: None,
             board_cursor: None,
+            board_cursor_pending: false,
+            kbd_cursor: None,
             rev: 0,
             history: ViewHistory::default(),
             named_views: NamedViews::default(),
             status_message: None,
             zoom_rect_active: false,
+            scrollbars: false,
+            rulers: false,
+            sheet: false,
+            grid: DEFAULT_GRID_VISIBLE,
         }
     }
 }
@@ -123,6 +138,21 @@ pub struct ViewHandle(pub(crate) Arc<Mutex<ViewShared>>);
 impl ViewHandle {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Create an independent [`ViewHandle`] initialized with a snapshot of this handle's state.
+    pub fn clone_independent(&self) -> Self {
+        let shared = self.0.lock().unwrap().clone();
+        Self(Arc::new(Mutex::new(shared)))
+    }
+
+    /// Copy all view state, history, and toggles from `other` into `self`.
+    pub fn copy_from(&self, other: &Self) {
+        if Arc::ptr_eq(&self.0, &other.0) {
+            return;
+        }
+        let shared = other.0.lock().unwrap().clone();
+        *self.0.lock().unwrap() = shared;
     }
 
     /// Current [`ViewState`].
@@ -172,16 +202,40 @@ impl ViewHandle {
         self.0.lock().unwrap().board_cursor
     }
 
-    /// Take and clear the last board-space cursor position set by a go-to command.
+    /// Take and clear the pending board-space cursor notification set by a go-to command.
     pub fn take_board_cursor(&self) -> Option<ticad_model::units::Point> {
-        self.0.lock().unwrap().board_cursor.take()
+        let mut guard = self.0.lock().unwrap();
+        if guard.board_cursor_pending {
+            guard.board_cursor_pending = false;
+            guard.board_cursor
+        } else {
+            None
+        }
     }
 
     /// Set the board-space cursor position and corresponding screen cursor position.
     pub fn set_board_cursor(&self, cursor: Option<ticad_model::units::Point>) {
         let mut guard = self.0.lock().unwrap();
         guard.board_cursor = cursor;
+        guard.board_cursor_pending = cursor.is_some();
+        guard.kbd_cursor = cursor;
         guard.cursor = cursor.map(|pt| guard.state.board_to_screen(pt, guard.viewport));
+    }
+
+    /// Current keyboard cursor position in board space, if any.
+    pub fn kbd_cursor(&self) -> Option<ticad_model::units::Point> {
+        self.0.lock().unwrap().kbd_cursor
+    }
+
+    /// Update the persistent keyboard cursor position in board space without marking a pending
+    /// one-shot `take_board_cursor` notification.
+    pub fn set_kbd_cursor(&self, cursor: Option<ticad_model::units::Point>) {
+        let mut guard = self.0.lock().unwrap();
+        guard.kbd_cursor = cursor;
+        if let Some(pt) = cursor {
+            guard.board_cursor = Some(pt);
+            guard.cursor = Some(guard.state.board_to_screen(pt, guard.viewport));
+        }
     }
 
     /// Apply a pure transform to the stored [`ViewState`] using the current viewport and cursor,
@@ -200,6 +254,98 @@ impl ViewHandle {
             guard.rev = guard.rev.saturating_add(1);
         }
         next
+    }
+
+    /// Whether the optional canvas scrollbars are shown.
+    pub fn scrollbars(&self) -> bool {
+        self.0.lock().unwrap().scrollbars
+    }
+
+    /// Show or hide the optional canvas scrollbars, bumping the view revision on change.
+    pub fn set_scrollbars(&self, visible: bool) -> bool {
+        let mut guard = self.0.lock().unwrap();
+        if guard.scrollbars != visible {
+            guard.scrollbars = visible;
+            guard.rev = guard.rev.saturating_add(1);
+        }
+        guard.scrollbars
+    }
+
+    /// Toggle the optional canvas scrollbars and return the new visibility state.
+    pub fn toggle_scrollbars(&self) -> bool {
+        let mut guard = self.0.lock().unwrap();
+        guard.scrollbars = !guard.scrollbars;
+        guard.rev = guard.rev.saturating_add(1);
+        guard.scrollbars
+    }
+
+    /// Whether the canvas edge rulers are shown.
+    pub fn rulers(&self) -> bool {
+        self.0.lock().unwrap().rulers
+    }
+
+    /// Show or hide the canvas edge rulers, bumping the view revision on change.
+    pub fn set_rulers(&self, visible: bool) -> bool {
+        let mut guard = self.0.lock().unwrap();
+        if guard.rulers != visible {
+            guard.rulers = visible;
+            guard.rev = guard.rev.saturating_add(1);
+        }
+        guard.rulers
+    }
+
+    /// Toggle the canvas edge rulers and return the new visibility state.
+    pub fn toggle_rulers(&self) -> bool {
+        let mut guard = self.0.lock().unwrap();
+        guard.rulers = !guard.rulers;
+        guard.rev = guard.rev.saturating_add(1);
+        guard.rulers
+    }
+
+    /// Whether the drawing-sheet border overlay is shown.
+    pub fn sheet(&self) -> bool {
+        self.0.lock().unwrap().sheet
+    }
+
+    /// Show or hide the drawing-sheet border overlay, bumping the view revision on change.
+    pub fn set_sheet(&self, visible: bool) -> bool {
+        let mut guard = self.0.lock().unwrap();
+        if guard.sheet != visible {
+            guard.sheet = visible;
+            guard.rev = guard.rev.saturating_add(1);
+        }
+        guard.sheet
+    }
+
+    /// Toggle the drawing-sheet border overlay and return the new visibility state.
+    pub fn toggle_sheet(&self) -> bool {
+        let mut guard = self.0.lock().unwrap();
+        guard.sheet = !guard.sheet;
+        guard.rev = guard.rev.saturating_add(1);
+        guard.sheet
+    }
+
+    /// Whether the canvas grid overlay is shown.
+    pub fn grid(&self) -> bool {
+        self.0.lock().unwrap().grid
+    }
+
+    /// Show or hide the canvas grid overlay, bumping the view revision on change.
+    pub fn set_grid(&self, visible: bool) -> bool {
+        let mut guard = self.0.lock().unwrap();
+        if guard.grid != visible {
+            guard.grid = visible;
+            guard.rev = guard.rev.saturating_add(1);
+        }
+        guard.grid
+    }
+
+    /// Toggle the canvas grid overlay and return the new visibility state.
+    pub fn toggle_grid(&self) -> bool {
+        let mut guard = self.0.lock().unwrap();
+        guard.grid = !guard.grid;
+        guard.rev = guard.rev.saturating_add(1);
+        guard.grid
     }
 }
 

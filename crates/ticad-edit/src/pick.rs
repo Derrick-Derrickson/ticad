@@ -210,7 +210,7 @@ pub fn pick(
     let areas = board.areas();
 
     for layer in appearance.visible_layers() {
-        if !filter.matches_layer(layer) {
+        if !appearance.effective_layer_visible(layer) || !filter.matches_layer(layer) {
             continue;
         }
         let ids = idx.query(layer, &query_rect);
@@ -272,7 +272,7 @@ pub fn pick(
 
     if filter.dimensions && appearance.is_class_visible(ObjectClass::Text) {
         for (i, dim) in board.dimensions.iter().enumerate() {
-            if !appearance.is_layer_visible(dim.layer) || !filter.matches_layer(dim.layer) {
+            if !appearance.effective_layer_visible(dim.layer) || !filter.matches_layer(dim.layer) {
                 continue;
             }
             let layout = dim.layout(board);
@@ -294,6 +294,7 @@ pub fn pick(
                     dim.layer == active_layer,
                     rect_area_nm2(&bb),
                     filter,
+                    appearance,
                     &mut map,
                 );
             }
@@ -350,6 +351,7 @@ fn collect_copper_item(
                     layer == active_layer,
                     rect_area_nm2(bbox),
                     filter,
+                    appearance,
                     map,
                 );
             }
@@ -367,6 +369,7 @@ fn collect_copper_item(
                     layer == active_layer,
                     rect_area_nm2(bbox),
                     filter,
+                    appearance,
                     map,
                 );
             }
@@ -386,6 +389,7 @@ fn collect_copper_item(
                             layer == active_layer,
                             rect_area_nm2(bbox),
                             filter,
+                            appearance,
                             map,
                         );
                     }
@@ -409,6 +413,7 @@ fn collect_copper_item(
                     layer == active_layer,
                     rect_area_nm2(bbox),
                     filter,
+                    appearance,
                     map,
                 );
             }
@@ -426,6 +431,7 @@ fn collect_copper_item(
                     layer == active_layer,
                     rect_area_nm2(bbox),
                     filter,
+                    appearance,
                     map,
                 );
             }
@@ -443,6 +449,7 @@ fn collect_copper_item(
                     layer == active_layer,
                     rect_area_nm2(bbox),
                     filter,
+                    appearance,
                     map,
                 );
             }
@@ -460,6 +467,7 @@ fn collect_copper_item(
                     layer == active_layer,
                     rect_area_nm2(bbox),
                     filter,
+                    appearance,
                     map,
                 );
             }
@@ -498,6 +506,7 @@ fn collect_extra_item(
                     layer == active_layer,
                     rect_area_nm2(bbox),
                     filter,
+                    appearance,
                     map,
                 );
             }
@@ -520,6 +529,7 @@ fn collect_extra_item(
                     layer == active_layer,
                     rect_area_nm2(bbox),
                     filter,
+                    appearance,
                     map,
                 );
             }
@@ -537,6 +547,7 @@ fn collect_extra_item(
                     layer == active_layer,
                     rect_area_nm2(bbox),
                     filter,
+                    appearance,
                     map,
                 );
             }
@@ -553,8 +564,12 @@ fn insert_candidate(
     on_active_layer: bool,
     area_nm2: u128,
     filter: &Filter,
+    appearance: &Appearance,
     map: &mut BTreeMap<ItemId, Candidate>,
 ) {
+    if appearance.is_item_masked(&uuid) {
+        return;
+    }
     let locked = is_locked(board, &uuid);
     if !filter.matches_locked(locked) {
         return;
@@ -589,7 +604,7 @@ fn insert_footprint_candidate(
 ) {
     if !filter.footprints
         || !filter.matches_layer(f.layer)
-        || !appearance.is_layer_visible(f.layer)
+        || !appearance.effective_layer_visible(f.layer)
         || !appearance.is_class_visible(footprint_class(f))
     {
         return;
@@ -602,6 +617,7 @@ fn insert_footprint_candidate(
         f.layer == active_layer,
         rect_area_nm2(&footprint_bbox(f)),
         filter,
+        appearance,
         map,
     );
 }

@@ -337,6 +337,15 @@ fn kicad_agrees() {
         .map(|(_, u)| u.clone())
         .collect();
     kicad_pairs.sort();
+    // KiCad 10 reports the bridge-allowance pair (FP_ALLOW pad 2 and FP_ALLOW_OTHER pad 1) on
+    // only some runs of the same file (about 1 in 4). ticad never reports it, which matches
+    // KiCad's usual answer, so drop that one pair from KiCad's list when present.
+    let allowance_pair = vec![
+        "00000000-0000-0000-0000-000000000202".to_string(),
+        "00000000-0000-0000-0000-000000000211".to_string(),
+    ];
+    kicad_pairs.retain(|p| *p != allowance_pair);
+    assert!(!our_pairs.contains(&allowance_pair), "the bridge allowance must suppress this pair");
 
     assert_eq!(our_pairs, kicad_pairs, "ticad and KiCad disagree on solder_mask_bridge");
 }

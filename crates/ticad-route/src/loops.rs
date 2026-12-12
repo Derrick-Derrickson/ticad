@@ -89,8 +89,20 @@ pub fn redundant_ops(board: &Board, route: &Route, start_split: Option<&TrackSpl
     while let Some(path) = shortest_old_path(&old_tv_adj, &start_attach, &end_attach, &removed, &unremovable) {
         let mut newly_removed = Vec::new();
         let mut marked_unremovable = false;
-        for &u in &path {
+        for (i, &u) in path.iter().enumerate() {
             if removed[u] || unremovable[u] {
+                continue;
+            }
+            // A track the path enters and leaves at the same end is not part of the loop: only
+            // its tip is, and the rest of it leads elsewhere (for example where the next route
+            // will join it).
+            let before = if i == 0 { Contact::Point(route.start) } else { Contact::Item(path[i - 1]) };
+            let after = if i + 1 == path.len() { Contact::Point(route.head) } else { Contact::Item(path[i + 1]) };
+            if let NodeKind::OldTrack(ti) = kinds[u]
+                && same_track_end(&idx, &net_board.board.tracks[ti], before, after)
+            {
+                unremovable[u] = true;
+                marked_unremovable = true;
                 continue;
             }
             removed[u] = true;
@@ -427,6 +439,32 @@ fn find_attachments(
     out.sort_unstable();
     out.dedup();
     out
+}
+
+/// What a path item meets on either side: a neighbouring item, or the route's own end point.
+#[derive(Clone, Copy)]
+enum Contact {
+    Item(usize),
+    Point(Point),
+}
+
+/// True when `before` and `after` both meet `track` nearest the same one of its two ends.
+fn same_track_end(idx: &CopperIndex, track: &Track, before: Contact, after: Contact) -> bool {
+    let (a, b) = track.endpoints();
+    if a == b {
+        return false;
+    }
+    let gap = |end: Point, c: Contact| -> f64 {
+        match c {
+            Contact::Point(p) => ((end.x - p.x) as f64).hypot((end.y - p.y) as f64),
+            Contact::Item(v) => {
+                idx.gap_prims_item(std::slice::from_ref(&Prim::cap(end, end, 1)), track.layer, v as u32, 1e9)
+            }
+        }
+    };
+    let nearer_a = |c: Contact| gap(a, c) < gap(b, c);
+    let nearer_b = |c: Contact| gap(b, c) < gap(a, c);
+    (nearer_a(before) && nearer_a(after)) || (nearer_b(before) && nearer_b(after))
 }
 
 fn shortest_old_path(

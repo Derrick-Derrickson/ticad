@@ -1,6 +1,7 @@
 //! T1.064: a session save writes exactly the nodes of the items that changed, for every item kind
 //! the board file can hold; everything else keeps its text. The few changes the writers cannot
 //! express are refused, and the file is not written.
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use ticad_core::*;
 use ticad_model::annot::{Barcode, Dimension, Leader, Table, TextItem};
@@ -264,7 +265,16 @@ fn save_edit_one_item_of_each_kind_is_minimal_diff() {
             }
             Edit::Settings { expect, max } => {
                 let (_, after) = save_text(&scratch, &mut s, &format!("after_{}.kicad_pcb", kind.name()));
-                let (_, _, new) = changed_block(&before, &after);
+                // The lines the save added, wherever they are: a setting can touch a node and the
+                // extension properties with the header sections, apart from each other.
+                let mut gone: HashMap<&str, usize> = HashMap::new();
+                for l in before.lines() {
+                    *gone.entry(l).or_default() += 1;
+                }
+                let new: Vec<&str> = after.lines().filter(|l| match gone.get_mut(l) {
+                    Some(n) if *n > 0 => { *n -= 1; false }
+                    _ => true,
+                }).collect();
                 assert!(!new.is_empty(), "{kind:?}: the edit changed nothing");
                 assert!(new.len() <= max, "{kind:?}: {} lines changed\n{}", new.len(), new.join("\n"));
                 assert!(expect.is_empty() || new.iter().any(|l| l.contains(expect)), "{kind:?}: expected {expect} in\n{}", new.join("\n"));
@@ -728,4 +738,82 @@ fn kicad_cli_opens_saved_fixture() {
         }
         Err(e) => eprintln!("kicad-cli not available, skipping: {e}"),
     }
+}
+
+/// KiCad's order of the header sections; the items follow them.
+const HEADER: [&str; 10] = ["version", "generator", "generator_version", "general", "paper", "title_block", "layers", "setup", "property", "net"];
+
+/// Assert the top-level nodes of `text` are in KiCad's order: the header sections in their order,
+/// then the items; and the copper layers open the layer table.
+fn assert_canonical_header(text: &str) {
+    let root = ticad_sexpr::parse(text).unwrap();
+    let heads: Vec<&str> = root.args().iter().filter_map(Sexpr::head).collect();
+    let ranks: Vec<usize> = heads.iter().map(|h| HEADER.iter().position(|x| x == h).unwrap_or(HEADER.len())).collect();
+    assert!(ranks.windows(2).all(|w| w[0] <= w[1]), "top-level nodes out of KiCad's order: {heads:?}");
+    for h in ["general", "paper", "layers", "setup"] {
+        assert!(heads.contains(&h), "no ({h}) section: {heads:?}");
+    }
+    assert!(root.child("general").and_then(|g| g.child("thickness")).is_some(), "no board thickness in (general)");
+    let layers: Vec<LayerId> = root.child("layers").unwrap().args().iter().filter_map(|e| e.arg(0)?.as_str().and_then(LayerId::from_name)).collect();
+    let n_cu = layers.iter().filter(|l| l.is_copper()).count();
+    assert!(n_cu >= 2 && layers[..n_cu].iter().all(|l| l.is_copper()), "the copper layers do not open the layer table: {layers:?}");
+}
+
+/// Load `path` with kicad-cli, when it is installed.
+fn kicad_cli_loads(scratch: &Scratch, path: &Path) {
+    let report = scratch.file("skeleton_report.json");
+    match std::process::Command::new("kicad-cli").args(["pcb", "drc", "--format", "json", "--output"]).arg(&report).arg(path).output() {
+        Ok(o) => assert!(o.status.success() && report.exists(), "kicad-cli could not load {}: {}{}", path.display(), String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)),
+        Err(e) => eprintln!("kicad-cli not available, skipping: {e}"),
+    }
+}
+
+/// A board with layers (listed out of KiCad's order) and items, built in code.
+fn built_board() -> Board {
+    let mut b = Board::new();
+    for (id, kind) in [(LayerId::F_CU, "signal"), (LayerId::F_MASK, "user"), (LayerId::EDGE_CUTS, "user"), (LayerId::B_CU, "signal"), (LayerId::F_SILKS, "user")] {
+        b.layers.push(LayerDef { id, kind: kind.into(), user_name: None, function: None });
+    }
+    let gnd = b.intern_net("GND");
+    b.tracks.push(Track {
+        geom: TrackGeom::Segment { a: Point::mm(2.0, 2.0), b: Point::mm(8.0, 2.0) },
+        width: mm_f64(0.25),
+        layer: LayerId::F_CU,
+        net: gnd,
+        locked: false,
+        uuid: "t-sk".into(),
+    });
+    b
+}
+
+/// A board filled into a skeleton (a minimal file without header sections) is saved with the
+/// sections it lacked in KiCad's order, before the items, and KiCad loads it.
+#[test]
+fn skeleton_board_saves_header_in_kicad_order() {
+    let scratch = Scratch::new("skeleton_board_saves_header_in_kicad_order");
+    // An imported or generated board: the session starts from a skeleton tree.
+    let mut s = Session::from_board(built_board());
+    let (out, text) = save_text(&scratch, &mut s, "from_board.kicad_pcb");
+    assert_canonical_header(&text);
+    kicad_cli_loads(&scratch, &out);
+
+    // A skeleton file opened and filled in place.
+    let src = scratch.file("skeleton.kicad_pcb");
+    std::fs::write(&src, "(kicad_pcb (version 20240108) (generator \"ticad\"))\n").unwrap();
+    let mut s = Session::open(&src).unwrap();
+    let built = built_board();
+    s.board.layers = built.layers.clone();
+    let gnd = s.board.intern_net("GND");
+    let mut t = built.tracks.iter().next().unwrap().clone();
+    t.net = gnd;
+    s.board.tracks.push(t);
+    let (out, text) = save_text(&scratch, &mut s, "filled.kicad_pcb");
+    assert_canonical_header(&text);
+    kicad_cli_loads(&scratch, &out);
+
+    // An unchanged skeleton is written as it was read.
+    let mut s = Session::open(&src).unwrap();
+    let (_, text) = save_text(&scratch, &mut s, "unchanged.kicad_pcb");
+    assert_eq!(text, Session::open(&src).unwrap().to_kicad_string());
+    assert!(!text.contains("(layers"), "an unchanged skeleton gained sections: {text}");
 }

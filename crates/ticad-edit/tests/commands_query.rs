@@ -432,6 +432,8 @@ fn commands_query_make_no_commit() {
     let findings_str = findings_path.to_string_lossy().into_owned();
     let altium_out_path = std::env::temp_dir().join(format!("ticad_cq_altium_{}.PcbDoc", std::process::id()));
     let altium_out_str = altium_out_path.to_string_lossy().into_owned();
+    let net_report_path = std::env::temp_dir().join(format!("ticad_cq_net_report_{}.csv", std::process::id()));
+    let net_report_str = net_report_path.to_string_lossy().into_owned();
     let calls: Vec<(&str, Params)> = vec![
         ("query.footprints", Params::new()),
         ("query.footprint", Params::new().text("reference", "U3")),
@@ -492,7 +494,19 @@ fn commands_query_make_no_commit() {
             "view.ratsnest_class",
             Params::new().text("class", "Default").text("visible", "off"),
         ),
+        (
+            "view.ratsnest_layer_colours",
+            Params::new().text("enabled", "on"),
+        ),
+        (
+            "view.ratsnest_local",
+            Params::new().text("enabled", "on"),
+        ),
         ("view.flip", Params::new()),
+        ("view.scrollbars", Params::new().text("state", "on")),
+        ("view.rulers", Params::new().text("state", "on")),
+        ("view.sheet", Params::new().text("state", "on")),
+        ("view.grid", Params::new().text("state", "on")),
         ("view.goto", Params::new().text("target", "0,0")),
         ("view.preset", Params::new().text("name", "copper")),
         ("view.preset_save", Params::new().text("name", "query_test_preset")),
@@ -509,6 +523,8 @@ fn commands_query_make_no_commit() {
             Params::new().text("file", &view_cfg_str),
         ),
         ("board.info", Params::new()),
+        ("board.close", Params::new()),
+        ("board.switch", Params::new().text("board", "main")),
         ("plugin.list", Params::new()),
         ("plugin.reload", Params::new()),
         (
@@ -533,6 +549,7 @@ fn commands_query_make_no_commit() {
         ("keys.export", Params::new().text("file", &keys_export_str)),
         ("keys.import", Params::new().text("file", &keys_export_str)),
         ("keys.list", Params::new().text("file", &keys_list_str)),
+        ("keys.preset", Params::new().text("name", "ticad")),
         ("netlist.plan", Params::new().text("path", &net_str)),
         ("netlist.rule_diff", Params::new().text("path", &net_str)),
         ("netlist.export", Params::new().text("path", &net_export_str)),
@@ -552,6 +569,8 @@ fn commands_query_make_no_commit() {
         ),
         ("prefs.export", Params::new().text("file", &prefs_export_str)),
         ("prefs.import", Params::new().text("file", &prefs_export_str)),
+        ("prefs.undo", Params::new()),
+        ("prefs.redo", Params::new()),
         ("profile.save", Params::new().text("name", "query-saved-profile")),
         ("profile.switch", Params::new().text("name", "query-profile")),
         ("setup.get", Params::new().text("name", "sheet.size")),
@@ -559,8 +578,18 @@ fn commands_query_make_no_commit() {
         ("ui.language", Params::new().text("language", "en")),
         ("select.query", Params::new().text("expr", "Type == 'Track'")),
         ("filter.query", Params::new().text("expr", "Type == 'Via'")),
+        ("filter.display_mode", Params::new().text("mode", "mask")),
+        ("filter.intensity", Params::new().text("value", "75%")),
+        ("filter.clear", Params::new()),
         ("panel.show", Params::new().text("id", "properties")),
         ("workspace.reset", Params::new()),
+        ("workspace.save", Params::new().text("name", "query-ws")),
+        ("workspace.switch", Params::new().text("name", "Layout")),
+        ("window.tabs", Params::new()),
+        ("window.tile", Params::new().text("orientation", "horizontal")),
+        ("window.detach", Params::new()),
+        ("view.new", Params::new()),
+        ("board.setup", Params::new()),
         ("edit.rotation_step", Params::new().text("angle", "45")),
         ("snap.angle", Params::new().text("mode", "45")),
         ("snap.angle_cycle", Params::new()),
@@ -587,9 +616,23 @@ fn commands_query_make_no_commit() {
         ("theme.delete", Params::new().text("name", "query-theme")),
         ("select.all", Params::new()),
         ("select.connected", Params::new()),
+        (
+            "select.narrow",
+            Params::new().text("types", "tracks"),
+        ),
+        (
+            "select.exclude",
+            Params::new().text("types", "tracks"),
+        ),
         ("select.net", Params::new().text("net", &net)),
         ("select.net_copper", Params::new().text("net", &net)),
         ("select.net_remove", Params::new().text("net", &net)),
+        (
+            "select.similar",
+            Params::new()
+                .text("reference", "U1")
+                .text("attributes", "Layer=same"),
+        ),
         ("select.footprint_items", Params::new().text("footprint", "U1")),
         ("select.group", Params::new().text("group", "query_group")),
         ("select.block", Params::new().text("name", "/")),
@@ -610,6 +653,9 @@ fn commands_query_make_no_commit() {
         ),
         ("stack.thickness", Params::new()),
         ("drc.online_mode", Params::new().text("mode", "block")),
+        ("drc.under_cursor", Params::new()),
+        ("drc.next", Params::new()),
+        ("drc.prev", Params::new()),
         ("macro.record", Params::new()),
         ("macro.stop", Params::new()),
         (
@@ -628,11 +674,14 @@ fn commands_query_make_no_commit() {
         ),
         ("inspect.report", Params::new().text("item", &obj_a)),
         ("inspect.report_copy", Params::new().text("item", &obj_a)),
+        ("inspect.under_cursor", Params::new()),
         ("layer.set", Params::new().text("name", "F.Cu")),
         (
             "view.opacity",
             Params::new().text("target", "F.Cu").text("value", "50%"),
         ),
+        ("view.emphasis", Params::new().text("mode", "dim")),
+        ("view.emphasis_cycle", Params::new()),
         (
             "layer.show",
             Params::new().text("name", "F.Cu").text("visible", "off"),
@@ -671,8 +720,36 @@ fn commands_query_make_no_commit() {
             "check.import_findings",
             Params::new().text("file", &findings_str),
         ),
+        ("fab.exporters", Params::new()),
         ("fab.preset_list", Params::new()),
+        ("guide.list", Params::new()),
+        ("cursor.left", Params::new()),
+        ("cursor.right", Params::new()),
+        ("cursor.up", Params::new()),
+        ("cursor.down", Params::new()),
+        ("cursor.click", Params::new()),
+        ("cursor.double_click", Params::new()),
         ("export.altium", Params::new().text("file", &altium_out_str)),
+        ("select.lasso", Params::new().text("points", "100,100 130,100 130,130 100,130")),
+        ("select.line", Params::new().text("points", "100,100 130,130")),
+        ("select.outside", Params::new().text("points", "100,100 130,130")),
+        ("query.save", Params::new().text("name", "cq_tracks").text("expr", "Type == 'Track'")),
+        ("query.run", Params::new().text("name", "cq_tracks")),
+        ("query.delete", Params::new().text("name", "cq_tracks")),
+        ("place.unplaced", Params::new()),
+        ("input.touchpad_defaults", Params::new()),
+        ("ui.toolbar_add", Params::new().text("command", "view.toggle_units")),
+        ("ui.toolbar_move", Params::new().text("command", "view.toggle_units").with("index", ticad_engine::command::Value::Int(0))),
+        ("ui.toolbar_remove", Params::new().text("command", "view.toggle_units")),
+        ("ui.toolbar_reset", Params::new()),
+        ("ui.menu_add", Params::new().text("command", "view.toggle_units").text("path", "View")),
+        ("ui.menu_move", Params::new().text("command", "view.toggle_units").text("path", "View").with("index", ticad_engine::command::Value::Int(0))),
+        ("ui.menu_remove", Params::new().text("command", "view.toggle_units")),
+        ("ui.menu_reset", Params::new()),
+        ("net.colour", Params::new().text("target", "GND").text("colour", "clear")),
+        ("net.report", Params::new().text("file", &net_report_str)),
+        ("inspect.next_unrouted", Params::new()),
+        ("inspect.prev_unrouted", Params::new()),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();
@@ -686,6 +763,7 @@ fn commands_query_make_no_commit() {
             );
         }
     }
+    r.cursor_click().set_handler(|_| true);
     for (id, p) in calls {
         assert!(
             r.get(id).unwrap().read_only,
@@ -707,4 +785,5 @@ fn commands_query_make_no_commit() {
     );
     let _ = std::fs::remove_file(&findings_path);
     let _ = std::fs::remove_file(&altium_out_path);
+    let _ = std::fs::remove_file(&net_report_path);
 }

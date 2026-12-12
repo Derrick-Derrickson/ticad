@@ -206,6 +206,8 @@ pub struct MenuChrome {
     last_tooltip: Option<Tooltip>,
     last_reg_key: Option<(usize, u64)>,
     last_meta_key: Option<MetaCacheKey>,
+    last_toolbar_pref: Option<String>,
+    last_menu_pref: Option<String>,
     icons: IconCache,
 }
 
@@ -215,17 +217,53 @@ impl Default for MenuChrome {
     }
 }
 
+struct SettingsActions<'a> {
+    menubar_visible: &'a mut bool,
+    open_preferences: &'a mut bool,
+    open_shortcuts: &'a mut bool,
+    open_toolbars: &'a mut bool,
+}
+
 impl MenuChrome {
     pub fn new() -> Self {
         let select_title = crate::tr!("tool-select", context: "Default active tool name");
-        let tools = vec![ToolEntry {
-            id: "select".into(),
-            title: select_title,
-            stage: ToolStage::SelectInspect,
-            binding: Some("Esc".into()),
-            icon: Some("select".into()),
-            command_id: None,
-        }];
+        let move_title = crate::tr!("tool-move", context: "Toolbox move tool name");
+        let route_title = crate::tr!("tool-route", context: "Toolbox route tool name");
+        let draw_title = crate::tr!("tool-draw", context: "Toolbox draw tool name");
+        let tools = vec![
+            ToolEntry {
+                id: "select".into(),
+                title: select_title,
+                stage: ToolStage::SelectInspect,
+                binding: Some("Esc".into()),
+                icon: Some("select".into()),
+                command_id: None,
+            },
+            ToolEntry {
+                id: "move".into(),
+                title: move_title,
+                stage: ToolStage::Place,
+                binding: Some("M".into()),
+                icon: Some("place".into()),
+                command_id: None,
+            },
+            ToolEntry {
+                id: "route".into(),
+                title: route_title,
+                stage: ToolStage::Route,
+                binding: Some("X".into()),
+                icon: Some("route".into()),
+                command_id: None,
+            },
+            ToolEntry {
+                id: "draw".into(),
+                title: draw_title,
+                stage: ToolStage::Draw,
+                binding: None,
+                icon: Some("zone".into()),
+                command_id: None,
+            },
+        ];
         Self {
             menu_model: None,
             toolbar_model: None,
@@ -243,6 +281,8 @@ impl MenuChrome {
             last_tooltip: None,
             last_reg_key: None,
             last_meta_key: None,
+            last_toolbar_pref: None,
+            last_menu_pref: None,
             icons: IconCache::new(),
         }
     }
@@ -331,22 +371,47 @@ impl MenuChrome {
             locale: crate::i18n::locale(),
         };
 
-        if self.last_reg_key == Some(reg_key) && self.last_meta_key.as_ref() == Some(&key) {
+        let toolbar_pref = reg
+            .prefs()
+            .get(ticad_edit::commands::ui_customise::PREF_TOOLBAR_LAYOUT)
+            .and_then(|v| v.as_str().map(str::to_string))
+            .unwrap_or_default();
+        let menu_pref = reg
+            .prefs()
+            .get(ticad_edit::commands::ui_customise::PREF_MENU_LAYOUT)
+            .and_then(|v| v.as_str().map(str::to_string))
+            .unwrap_or_default();
+        let layout_changed = self.last_reg_key != Some(reg_key)
+            || self.last_toolbar_pref.as_deref() != Some(toolbar_pref.as_str())
+            || self.last_menu_pref.as_deref() != Some(menu_pref.as_str());
+
+        if !layout_changed && self.last_meta_key.as_ref() == Some(&key) {
             return;
         }
 
-        if self.last_reg_key != Some(reg_key) {
-            let menu_model = self.menu_model.get_or_insert_with(|| MenuModel::new(reg));
+        if layout_changed {
+            let mut menu_model = if menu_pref.trim().is_empty() {
+                MenuModel::new(reg)
+            } else {
+                MenuModel::from_text(reg, &menu_pref).unwrap_or_else(|_| MenuModel::new(reg))
+            };
             menu_model.refresh(reg);
             self.menu_tree = normalize_guide_menus(menu_model.tree());
+            self.menu_model = Some(menu_model);
 
-            let toolbar_model = self
-                .toolbar_model
-                .get_or_insert_with(|| ToolbarModel::new(reg));
+            let mut toolbar_model = if toolbar_pref.trim().is_empty() {
+                ToolbarModel::new(reg)
+            } else {
+                ToolbarModel::from_text(reg, &toolbar_pref)
+                    .unwrap_or_else(|_| ToolbarModel::new(reg))
+            };
             toolbar_model.refresh(reg);
             self.toolbar_tree = toolbar_model.tree().to_vec();
+            self.toolbar_model = Some(toolbar_model);
 
             self.last_reg_key = Some(reg_key);
+            self.last_toolbar_pref = Some(toolbar_pref);
+            self.last_menu_pref = Some(menu_pref);
         }
 
         if self.last_meta_key.as_ref() != Some(&key) {
@@ -381,6 +446,61 @@ impl MenuChrome {
         !self.menu_tree.is_empty()
     }
 
+    /// Command IDs currently in the main toolbar (in display order).
+    pub fn toolbar_commands(&self) -> Vec<String> {
+        self.toolbar_tree
+            .iter()
+            .filter_map(|n| match n {
+                Node::Command(id) => Some(id.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// All command IDs currently in the normalised menubar.
+    pub fn all_menu_commands(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        collect_node_commands(&self.menu_tree, &mut out);
+        out
+    }
+
+    /// Command IDs directly inside the menu at `path` (for example `"View"` or `"Edit/Align"`).
+    pub fn menu_commands_in(&self, path: &str) -> Vec<String> {
+        let mut cur: &[Node] = &self.menu_tree;
+        for seg in path.split('/').filter(|s| !s.is_empty()) {
+            let Some(next) = cur.iter().find_map(|n| match n {
+                Node::Menu { name, children } if name == seg => Some(children.as_slice()),
+                _ => None,
+            }) else {
+                return Vec::new();
+            };
+            cur = next;
+        }
+        cur.iter()
+            .filter_map(|n| match n {
+                Node::Command(id) => Some(id.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Current toolbar nodes.
+    pub fn toolbar_nodes(&self) -> &[Node] {
+        &self.toolbar_tree
+    }
+
+    /// Current normalised menu tree.
+    pub fn menu_nodes(&self) -> &[Node] {
+        &self.menu_tree
+    }
+
+    /// Current raw `MenuModel` tree (before guide-menu normalisation).
+    pub fn raw_menu_nodes(&self) -> &[Node] {
+        self.menu_model
+            .as_ref()
+            .map_or(&self.menu_tree, |m| m.tree())
+    }
+
     /// Draw the top-level menubar with the nine guide menus in order (UIG-008).
     pub fn draw_menubar(
         &mut self,
@@ -391,6 +511,9 @@ impl MenuChrome {
         state.sync_tool_back_handler();
         self.refresh(state);
         let mut invoke: Option<(String, Params)> = None;
+        let mut open_preferences = false;
+        let mut open_shortcuts = false;
+        let mut open_toolbars = false;
         let tree = self.menu_tree.clone();
         egui::MenuBar::new().ui(ui, |ui| {
             for node in &tree {
@@ -404,7 +527,12 @@ impl MenuChrome {
                             &state.ui_tokens,
                             &mut invoke,
                             if is_settings {
-                                Some(&mut *menubar_visible)
+                                Some(SettingsActions {
+                                    menubar_visible: &mut *menubar_visible,
+                                    open_preferences: &mut open_preferences,
+                                    open_shortcuts: &mut open_shortcuts,
+                                    open_toolbars: &mut open_toolbars,
+                                })
                             } else {
                                 None
                             },
@@ -413,6 +541,15 @@ impl MenuChrome {
                 }
             }
         });
+        if open_preferences {
+            state.open_preferences_requested = true;
+        }
+        if open_shortcuts {
+            state.open_shortcuts_requested = true;
+        }
+        if open_toolbars {
+            state.open_toolbars_requested = true;
+        }
         if let Some((id, params)) = invoke {
             state.send_command(&id, params);
         }
@@ -459,15 +596,33 @@ impl MenuChrome {
                         "menu-button-name",
                         context: "Accessible name for the toolbar menu button"
                     );
+                    let mut open_preferences = false;
+                    let mut open_shortcuts = false;
+                    let mut open_toolbars = false;
+                    let mut settings = SettingsActions {
+                        menubar_visible,
+                        open_preferences: &mut open_preferences,
+                        open_shortcuts: &mut open_shortcuts,
+                        open_toolbars: &mut open_toolbars,
+                    };
                     let resp = ui.menu_button(btn_label, |ui| {
                         self.draw_menu_nodes_with_settings(
                             ui,
                             &full_menu,
                             &state.ui_tokens,
                             &mut invoke,
-                            menubar_visible,
+                            &mut settings,
                         );
                     });
+                    if open_preferences {
+                        state.open_preferences_requested = true;
+                    }
+                    if open_shortcuts {
+                        state.open_shortcuts_requested = true;
+                    }
+                    if open_toolbars {
+                        state.open_toolbars_requested = true;
+                    }
                     crate::a11y::label_response(
                         &resp.response,
                         egui::accesskit::Role::Button,
@@ -484,11 +639,7 @@ impl MenuChrome {
 
     /// Draw the vertical toolbox on the leading edge of the canvas (UIG-011).
     pub fn draw_toolbox(&mut self, ui: &mut egui::Ui, state: &mut ShellState) {
-        let active_id = state
-            .editor
-            .active_tool_id()
-            .map(str::to_owned)
-            .unwrap_or_else(|| state.active_tool.to_ascii_lowercase());
+        let editor_active_id = state.editor.active_tool_id().map(str::to_owned);
         let tools = self.tools.clone();
         let mut activate: Option<ToolEntry> = None;
 
@@ -502,8 +653,13 @@ impl MenuChrome {
                 }
                 prev_stage = Some(entry.stage);
 
-                let is_active =
-                    active_id == entry.id.to_ascii_lowercase() || state.active_tool == entry.title;
+                let is_active = match &editor_active_id {
+                    Some(id) => id.eq_ignore_ascii_case(&entry.id),
+                    None => {
+                        state.active_tool.eq_ignore_ascii_case(&entry.id)
+                            || state.active_tool == entry.title
+                    }
+                };
                 let glyph_color = if is_active {
                     IconColorRole::Accent
                 } else {
@@ -520,7 +676,18 @@ impl MenuChrome {
                     &entry.title,
                     &entry.id,
                 );
-                crate::a11y::label_response(&resp, egui::accesskit::Role::Button, &entry.title);
+                crate::a11y::label_response_with(
+                    &resp,
+                    egui::accesskit::Role::Button,
+                    &entry.title,
+                    |node| {
+                        node.set_toggled(if is_active {
+                            egui::accesskit::Toggled::True
+                        } else {
+                            egui::accesskit::Toggled::False
+                        });
+                    },
+                );
 
                 let tip = Tooltip {
                     title: entry.title.clone(),
@@ -544,18 +711,8 @@ impl MenuChrome {
             state.active_tool = entry.title.clone();
             if let Some(cmd_id) = entry.command_id {
                 state.send_command(&cmd_id, Params::new());
-            } else if entry.id == "select"
-                && let Some(snap) = state.snapshot.clone()
-            {
-                while state
-                    .editor
-                    .active_tool_id()
-                    .is_some_and(|id| id != "select")
-                {
-                    if state.editor.pop_tool(&snap).is_none() {
-                        break;
-                    }
-                }
+            } else {
+                let _ = state.activate_interactive_tool(&entry.id);
             }
         }
     }
@@ -608,7 +765,7 @@ impl MenuChrome {
         nodes: &[Node],
         tokens: &Tokens,
         invoke: &mut Option<(String, Params)>,
-        menubar_visible: &mut bool,
+        settings: &mut SettingsActions<'_>,
     ) {
         for node in nodes {
             if let Node::Menu { name, children } = node {
@@ -621,7 +778,12 @@ impl MenuChrome {
                         tokens,
                         invoke,
                         if is_settings {
-                            Some(&mut *menubar_visible)
+                            Some(SettingsActions {
+                                menubar_visible: settings.menubar_visible,
+                                open_preferences: settings.open_preferences,
+                                open_shortcuts: settings.open_shortcuts,
+                                open_toolbars: settings.open_toolbars,
+                            })
                         } else {
                             None
                         },
@@ -637,7 +799,7 @@ impl MenuChrome {
         nodes: &[Node],
         tokens: &Tokens,
         invoke: &mut Option<(String, Params)>,
-        settings_menubar_visible: Option<&mut bool>,
+        settings_actions: Option<SettingsActions<'_>>,
     ) {
         for node in nodes {
             match node {
@@ -698,15 +860,40 @@ impl MenuChrome {
                 }
             }
         }
-        if let Some(visible) = settings_menubar_visible {
+        if let Some(settings) = settings_actions {
             if !nodes.is_empty() {
                 ui.separator();
             }
+            let shortcuts_label = crate::tr!(
+                "menu-configure-shortcuts",
+                context: "Settings menu item to open Configure Keyboard Shortcuts dialog"
+            );
+            if ui.button(shortcuts_label).clicked() {
+                *settings.open_shortcuts = true;
+                ui.close();
+            }
+            let toolbars_label = crate::tr!(
+                "menu-configure-toolbars",
+                context: "Settings menu item to open Configure Toolbars dialog"
+            );
+            if ui.button(toolbars_label).clicked() {
+                *settings.open_toolbars = true;
+                ui.close();
+            }
+            let configure_label = crate::tr!(
+                "menu-configure-ticad",
+                context: "Settings menu item to open Configure ticad preferences dialog"
+            );
+            if ui.button(configure_label).clicked() {
+                *settings.open_preferences = true;
+                ui.close();
+            }
+            ui.separator();
             let toggle_label = crate::tr!(
                 "menu-show-menubar",
                 context: "Settings menu toggle to show or hide the menu bar"
             );
-            if ui.checkbox(visible, toggle_label).changed() {
+            if ui.checkbox(settings.menubar_visible, toggle_label).changed() {
                 ui.close();
             }
         }
@@ -982,6 +1169,7 @@ fn icon_button(
     id: &str,
 ) -> egui::Response {
     let sz = IconSize::Toolbar.logical_px() as f32;
+    let hit = sz.max(24.0);
     let scale = ui.ctx().pixels_per_point();
     let tex = icons
         .loader()
@@ -989,7 +1177,7 @@ fn icon_button(
         .and_then(|name| icons.texture(ui.ctx(), name, IconSize::Toolbar, scale, glyph_color));
 
     ui.add_enabled_ui(enabled, |ui| {
-        let (rect, resp) = ui.allocate_exact_size(egui::vec2(sz, sz), egui::Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(egui::vec2(hit, hit), egui::Sense::click());
         if ui.is_rect_visible(rect) {
             let visuals = ui.style().interact_selectable(&resp, selected);
             ui.painter().rect(
@@ -999,8 +1187,9 @@ fn icon_button(
                 visuals.bg_stroke,
                 egui::StrokeKind::Inside,
             );
+            let icon_rect = egui::Rect::from_center_size(rect.center(), egui::vec2(sz, sz));
             if let Some(tex) = tex {
-                egui::Image::new((tex.id(), egui::vec2(sz, sz))).paint_at(ui, rect);
+                egui::Image::new((tex.id(), egui::vec2(sz, sz))).paint_at(ui, icon_rect);
             } else {
                 let initials = command_initials(title, id);
                 ui.painter().text(
@@ -1015,4 +1204,15 @@ fn icon_button(
         resp
     })
     .inner
+}
+
+
+fn collect_node_commands(nodes: &[Node], out: &mut Vec<String>) {
+    for n in nodes {
+        match n {
+            Node::Command(id) => out.push(id.clone()),
+            Node::Menu { children, .. } => collect_node_commands(children, out),
+            Node::Separator => {}
+        }
+    }
 }

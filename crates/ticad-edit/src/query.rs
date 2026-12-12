@@ -4,11 +4,12 @@
 //! and `ItemRef`-backed evaluation, with local evaluation only for non-`ItemRef` items such as
 //! footprints. Evaluation is chunked over the worker pool and deterministic in order.
 
+use crate::appearance::AppearanceHandle;
 use crate::params::{ParamSpec, ParamType};
 use crate::props;
 use crate::registry::{CommandSpec, Registry};
 use rayon::prelude::*;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::{Arc, Mutex};
 use ticad_core::Snapshot;
 use ticad_engine::{Engine, Reply};
@@ -46,15 +47,32 @@ impl QueryFilter {
 
 /// Shared, switchable handle to the active query filter updated by `filter.query`.
 #[derive(Clone, Debug, Default)]
-pub struct QueryFilterHandle(Arc<Mutex<Option<QueryFilter>>>);
+pub struct QueryFilterHandle {
+    inner: Arc<Mutex<Option<QueryFilter>>>,
+    appearance: Option<AppearanceHandle>,
+}
 
 impl QueryFilterHandle {
+    /// Create a handle that synchronises active filter UUIDs with `appearance`.
+    pub fn with_appearance(appearance: AppearanceHandle) -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(None)),
+            appearance: Some(appearance),
+        }
+    }
+
     pub fn get(&self) -> Option<QueryFilter> {
-        self.0.lock().unwrap().clone()
+        self.inner.lock().unwrap().clone()
     }
 
     pub fn set(&self, filter: Option<QueryFilter>) {
-        *self.0.lock().unwrap() = filter;
+        let uuids = filter
+            .as_ref()
+            .map(|f| f.uuids.iter().cloned().collect::<BTreeSet<String>>());
+        *self.inner.lock().unwrap() = filter;
+        if let Some(app) = &self.appearance {
+            app.set_filter_matched_uuids(uuids);
+        }
     }
 
     pub fn clear(&self) {
@@ -166,7 +184,7 @@ fn wild_eq(pat: &str, s: &str) -> bool {
     glob_match(&pat.to_lowercase(), &s.to_lowercase())
 }
 
-fn kind_type_name(kind: ItemKind) -> &'static str {
+pub(crate) fn kind_type_name(kind: ItemKind) -> &'static str {
     match kind {
         ItemKind::Track => "Track",
         ItemKind::Via => "Via",
@@ -394,7 +412,7 @@ fn eval_item(snap: &Snapshot, id: ItemId, expr: &RuleExpr, needs_prims: bool, re
     eval_non_ref(snap, id, expr).truthy()
 }
 
-fn item_uuids(board: &Board, ids: &[ItemId]) -> Vec<String> {
+pub(crate) fn item_uuids(board: &Board, ids: &[ItemId]) -> Vec<String> {
     let mut out = Vec::with_capacity(ids.len());
     for &id in ids {
         if let Some(item) = board.item(id) {
@@ -410,6 +428,7 @@ fn item_uuids(board: &Board, ids: &[ItemId]) -> Vec<String> {
 /// Register `select.query` and `filter.query` in the command registry.
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let sel_handle = r.selection();
+    let store_select = r.query_store();
     let mut select_spec = CommandSpec::new("select.query", "Select by query");
     select_spec.description = "Select all board objects matching a query expression.".into();
     select_spec.keywords = vec![
@@ -441,6 +460,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 Err(err) => return Reply::error(err.0),
             };
             let ids = q.run(&snap);
+            store_select.record_history(q.source());
             let uuids = item_uuids(&snap.board, &ids);
             let count = uuids.len();
             sel_handle.replace(uuids);
@@ -449,6 +469,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     let filter_handle = r.query_filter();
+    let store_filter = r.query_store();
     let mut filter_spec = CommandSpec::new("filter.query", "Filter by query");
     filter_spec.description = "Filter board objects using a query expression.".into();
     filter_spec.keywords = vec![
@@ -480,6 +501,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 Err(err) => return Reply::error(err.0),
             };
             let items = q.run(&snap);
+            store_filter.record_history(q.source());
             let uuids: HashSet<String> = item_uuids(&snap.board, &items).into_iter().collect();
             let count = items.len();
             filter_handle.set(Some(QueryFilter {

@@ -427,3 +427,72 @@ fn prefs_load_or_default_accepts_empty_and_unversioned_files() {
     assert_eq!(unversioned.get("display.anti_alias"), Some(&PrefValue::Bool(false)));
     assert_eq!(unversioned.get("display.theme"), Some(&PrefValue::String("dark".into())));
 }
+
+#[test]
+fn prefs_undo_redo_commands_and_batch_mutations() {
+    let mut reg = Registry::new();
+    reg.set_prefs(PrefsHandle::new(Prefs::new(sample_schema())));
+    ticad_edit::prefs::register(&mut reg).unwrap();
+    let prefs = reg.prefs();
+
+    let mut engine = Engine::new();
+    engine.set_dispatch(Arc::new(reg));
+
+    // Change multiple preferences on the Display page via `prefs.set`.
+    let r = engine.invoke(
+        "prefs.set",
+        Params::new()
+            .text("path", "display.anti_alias")
+            .text("value", "false"),
+    );
+    assert!(!r.is_error, "{}", r.text);
+    let r = engine.invoke(
+        "prefs.set",
+        Params::new()
+            .text("path", "display.theme")
+            .text("value", "light"),
+    );
+    assert!(!r.is_error, "{}", r.text);
+
+    // `prefs.reset page=Display` resets both in one undoable batch.
+    let r = engine.invoke("prefs.reset", Params::new().text("page", "Display"));
+    assert!(!r.is_error, "{}", r.text);
+    assert_eq!(prefs.get("display.anti_alias"), Some(PrefValue::Bool(true)));
+    assert_eq!(prefs.get("display.theme"), Some(PrefValue::String("dark".into())));
+
+    // A single `prefs.undo` restores both pre-reset values.
+    let r = engine.invoke("prefs.undo", Params::new());
+    assert!(!r.is_error, "{}", r.text);
+    assert_eq!(prefs.get("display.anti_alias"), Some(PrefValue::Bool(false)));
+    assert_eq!(prefs.get("display.theme"), Some(PrefValue::String("light".into())));
+
+    // `prefs.redo` re-applies the reset.
+    let r = engine.invoke("prefs.redo", Params::new());
+    assert!(!r.is_error, "{}", r.text);
+    assert_eq!(prefs.get("display.anti_alias"), Some(PrefValue::Bool(true)));
+    assert_eq!(prefs.get("display.theme"), Some(PrefValue::String("dark".into())));
+
+    // `import_toml_str` also records as a single undoable batch.
+    let imported = "[display]\nanti_alias = false\ngrid_opacity = 0.25\n";
+    let report = prefs.import_toml_str(imported).unwrap();
+    assert_eq!(report.imported, 2);
+    assert!(prefs.undo().unwrap());
+    assert_eq!(prefs.get("display.anti_alias"), Some(PrefValue::Bool(true)));
+    assert_eq!(prefs.get("display.grid_opacity"), Some(PrefValue::Float(0.75)));
+}
+
+#[test]
+fn prefs_undo_stack_depth_is_capped() {
+    let prefs = PrefsHandle::new(Prefs::new(sample_schema()));
+    let cap = ticad_edit::prefs::MAX_PREFS_UNDO_DEPTH;
+    for i in 1..=(cap + 25) {
+        prefs
+            .set("editor.autosave_secs", PrefValue::Int(i as i64))
+            .unwrap();
+    }
+    let mut undone = 0;
+    while prefs.undo().unwrap() {
+        undone += 1;
+    }
+    assert_eq!(undone, cap);
+}
