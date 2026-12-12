@@ -427,6 +427,13 @@ impl Engine {
         self.drc_task_wrap = Some(Arc::new(wrap));
     }
 
+    /// Pin the number of background/foreground job workers used when opening a board (for
+    /// deterministic thread-count tests).
+    #[doc(hidden)]
+    pub fn set_workers(&mut self, workers: usize) {
+        self.jobs = Some(Arc::new(ticad_core::jobs::Jobs::new(workers.max(1))));
+    }
+
     /// Wrap the `JobTasks` passed to `zone.fill*` foreground jobs (for deterministic test gating).
     #[doc(hidden)]
     pub fn set_zone_task_wrap(

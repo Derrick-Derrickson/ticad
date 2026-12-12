@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use ticad_agent::quiet::{self, QuietSpec};
 use ticad_core::ops::Op;
 use ticad_engine::{markers, Engine};
 use ticad_model::{LayerId, NetId, Point, Track, TrackGeom, Via};
@@ -80,25 +81,44 @@ fn wait_online(e: &Engine) -> BTreeSet<String> {
     }
 }
 
+fn machine_quiet() -> bool {
+    let spec = QuietSpec {
+        cpu_busy_max: 0.20,
+        run_queue_max: 6,
+        settle: Duration::from_secs(2),
+        timeout: Duration::from_secs(10),
+        interval: Duration::from_millis(500),
+        ..QuietSpec::default()
+    };
+    quiet::wait(&spec).is_quiet()
+}
+
 fn write_scale_50k_board(dir: &Path) -> PathBuf {
     let pcb_path = dir.join("scale50k.kicad_pcb");
     let mut s = String::with_capacity(8 * 1024 * 1024);
-    s.push_str(
-        "(kicad_pcb (version 20240108) (generator \"ticad-test\")\n\
-         \t(layers\n\
-         \t\t(0 \"F.Cu\" signal)\n\
-         \t\t(31 \"B.Cu\" signal)\n\
-         \t\t(44 \"Edge.Cuts\" user)\n\
-         \t)\n\
-         \t(net 0 \"\")\n",
-    );
-    for net in 1..=250usize {
+    s.push_str("(kicad_pcb (version 20240108) (generator \"ticad-test\")\n\t(layers\n\t\t(0 \"F.Cu\" signal)\n");
+    for i in 1..=30usize {
+        let _ = writeln!(s, "\t\t({} \"In{i}.Cu\" signal)", 2 * i);
+    }
+    s.push_str("\t\t(2 \"B.Cu\" signal)\n\t\t(44 \"Edge.Cuts\" user)\n\t)\n\t(net 0 \"\")\n");
+    for net in 1..=251usize {
         let _ = writeln!(s, "\t(net {net} \"N{net}\")");
     }
     s.push_str(
         "\t(gr_rect (start -5 -5) (end 1005 1005) (stroke (width 0.1) (type solid)) (layer \"Edge.Cuts\") (uuid \"00000000-0000-0000-0000-000000000001\"))\n",
     );
-    // 50,000 non-overlapping tracks arranged in 250 rows x 200 connected segments on F.Cu / B.Cu,
+    // Plane zones on every 4th inner layer, matching the 32-layer reference-scale layout.
+    for (zi, layer_idx) in [2usize, 6, 10, 14, 18, 22, 26].into_iter().enumerate() {
+        let _ = writeln!(
+            s,
+            "\t(zone (net 251) (net_name \"N251\") (layer \"In{layer_idx}.Cu\") (uuid \"40000000-0000-0000-0000-{zi:012x}\")\n\
+             \t\t(connect_pads (clearance 0.25))\n\
+             \t\t(min_thickness 0.2)\n\
+             \t\t(polygon (pts (xy 0 0) (xy 1000 0) (xy 1000 1000) (xy 0 1000)))\n\
+             \t)"
+        );
+    }
+    // 50,000 connected tracks arranged in 250 rows x 200 segments on F.Cu / B.Cu,
     // one net per row, terminated at each row's ends by SMD pads so the board is clean.
     for row in 0..250usize {
         let y = (row as f64) * 4.0 + 1.0;
@@ -137,6 +157,12 @@ fn write_scale_50k_board(dir: &Path) -> PathBuf {
 // req: REQ_RUL_150
 #[test]
 fn req_rul_150_edit_checked_and_violations_shown_within_200_ms_on_50000_tracks() {
+    let in_ci = std::env::var_os("CI").is_some() || cfg!(debug_assertions);
+    if !in_ci && !machine_quiet() {
+        eprintln!("not measured: machine busy");
+        return;
+    }
+
     let dir = TempDir::new("scale50k");
     let pcb_path = write_scale_50k_board(dir.path());
 
@@ -148,16 +174,25 @@ fn req_rul_150_edit_checked_and_violations_shown_within_200_ms_on_50000_tracks()
     let _ = wait_online(&e);
     let initial_markers = e.markers().unwrap().len();
 
-    // Add one track on net 2 right next to track 0 (which is on F.Cu, net 1, at y=1.0, x=1.0..3.0).
+    // Add one track on a different net right next to track 0 so it creates a clearance violation.
+    let (a, b, layer, alt_net) = {
+        let board = e.board().unwrap();
+        let t0 = &board.tracks[0];
+        let (p0, p1) = t0.endpoints();
+        let alt = NetId(if t0.net.0 == 1 { 2 } else { 1 });
+        (
+            Point::new(p0.x, p0.y + 250_000),
+            Point::new(p1.x, p1.y + 250_000),
+            t0.layer,
+            alt,
+        )
+    };
     let t_commit = Instant::now();
     e.apply(vec![Op::AddTrack(Track {
-        geom: TrackGeom::Segment {
-            a: Point::mm(1.0, 1.30),
-            b: Point::mm(3.0, 1.30),
-        },
-        width: 250_000,
-        layer: LayerId::F_CU,
-        net: NetId(2),
+        geom: TrackGeom::Segment { a, b },
+        width: 200_000,
+        layer,
+        net: alt_net,
         locked: false,
         uuid: String::new(),
     })])
@@ -191,15 +226,20 @@ fn req_rul_150_edit_checked_and_violations_shown_within_200_ms_on_50000_tracks()
         "expected a clearance marker in published MarkerStore"
     );
 
-    // Strict 200 ms bound in release when TICAD_PERF_STRICT is set; relaxed bound in debug/CI.
-    let limit_ms: u128 = if std::env::var_os("TICAD_PERF_STRICT").is_some() && !cfg!(debug_assertions) {
+    // Strict 200 ms bound on the performance machine (release, non-CI); relaxed bound in CI/debug.
+    let limit_ms: u128 = if !in_ci {
         200
     } else if cfg!(debug_assertions) {
         15_000
     } else {
         2_000
     };
-    eprintln!("online DRC on 50,000 tracks took {elapsed:?} (limit {limit_ms} ms)");
+    eprintln!(
+        "REQ_RUL_150 online DRC on 50,000 tracks (refboard): {:?} (limit {} ms{})",
+        elapsed,
+        limit_ms,
+        if in_ci { ", CI/debug relaxed" } else { "" }
+    );
     assert!(
         elapsed.as_millis() <= limit_ms,
         "online DRC took {elapsed:?}, exceeding {limit_ms} ms"
@@ -223,7 +263,14 @@ impl Lcg {
     }
 }
 
-fn random_edit(e: &mut Engine, rng: &mut Lcg) -> String {
+fn random_edit_with_seq(e: &mut Engine, rng: &mut Lcg, mut seq: Option<&mut usize>) -> String {
+    let mut next_uuid = || match seq {
+        Some(ref mut s) => {
+            **s += 1;
+            format!("00000000-0000-0000-0000-{:012x}", **s)
+        }
+        None => String::new(),
+    };
     let b = e.board().unwrap().clone();
     let kind = rng.pick(10);
     let ops = match kind {
@@ -250,7 +297,7 @@ fn random_edit(e: &mut Engine, rng: &mut Lcg) -> String {
                 layer,
                 net,
                 locked: false,
-                uuid: String::new(),
+                uuid: next_uuid(),
             })]
         }
         4..=5 if !b.tracks.is_empty() => vec![Op::RemoveTrack {
@@ -275,7 +322,7 @@ fn random_edit(e: &mut Engine, rng: &mut Lcg) -> String {
                 locked: false,
                 unused: Default::default(),
                 padstack: Default::default(),
-                uuid: String::new(),
+                uuid: next_uuid(),
                 drill_info: Default::default(),
             })]
         }
@@ -305,6 +352,10 @@ fn random_edit(e: &mut Engine, rng: &mut Lcg) -> String {
         Ok(()) => label,
         Err(err) => format!("refused: {err}"),
     }
+}
+
+fn random_edit(e: &mut Engine, rng: &mut Lcg) -> String {
+    random_edit_with_seq(e, rng, None)
 }
 
 fn check_random_edits_equal_batch(e: &mut Engine, seed: u64, steps: usize, label: &str) {
@@ -394,4 +445,62 @@ fn superseded_run_never_publishes_stale_markers() {
             .all(|m| m.key.item_uuids.iter().all(|u| u != &viol_uuid)),
         "superseded run leaked stale marker for removed track"
     );
+}
+
+#[test]
+fn online_and_batch_deterministic_across_thread_counts() {
+    let custom_dru = "\
+(version 1)
+(rule \"tile_interlayer\"
+  (constraint inter_layer_clearance (min 0.25mm)))
+(rule \"tile_creepage\"
+  (constraint creepage (min 2.0mm)))
+(rule \"tile_same_net\"
+  (constraint same_net_clearance (min 0.2mm)))
+(rule \"tile_physical\"
+  (constraint physical_clearance (min 0.2mm)))
+";
+    let (pcb1, _d1) = copy_board("pic_programmer");
+    let (pcb4, _d4) = copy_board("pic_programmer");
+    std::fs::write(pcb1.with_extension("kicad_dru"), custom_dru).unwrap();
+    std::fs::write(pcb4.with_extension("kicad_dru"), custom_dru).unwrap();
+
+    let mut e1 = Engine::new();
+    e1.set_workers(1);
+    e1.open(&pcb1).unwrap();
+
+    let mut e4 = Engine::new();
+    e4.set_workers(4);
+    e4.open(&pcb4).unwrap();
+
+    let o1_init = wait_online(&e1);
+    let o4_init = wait_online(&e4);
+    assert_eq!(o1_init, o4_init, "initial online keys differ between 1 and 4 workers");
+    assert_eq!(e1.drc_keys(false).unwrap(), e4.drc_keys(false).unwrap(), "initial batch keys differ between 1 and 4 workers");
+    assert_eq!(
+        markers::from_snapshot(&e1.snapshot().unwrap()),
+        markers::from_snapshot(&e4.snapshot().unwrap()),
+        "initial MarkerStore differs between 1 and 4 workers"
+    );
+
+    let mut rng1 = Lcg(99);
+    let mut rng4 = Lcg(99);
+    let mut seq1 = 0usize;
+    let mut seq4 = 0usize;
+    for step in 0..8 {
+        let _ = random_edit_with_seq(&mut e1, &mut rng1, Some(&mut seq1));
+        let _ = random_edit_with_seq(&mut e4, &mut rng4, Some(&mut seq4));
+        let o1 = wait_online(&e1);
+        let o4 = wait_online(&e4);
+        let b1 = e1.drc_keys(false).unwrap();
+        let b4 = e4.drc_keys(false).unwrap();
+        assert_eq!(o1, o4, "step {step}: online keys differ between 1 and 4 workers");
+        assert_eq!(b1, b4, "step {step}: batch keys differ between 1 and 4 workers");
+        assert_eq!(o1, b1, "step {step}: online keys differ from batch keys");
+        assert_eq!(
+            markers::from_snapshot(&e1.snapshot().unwrap()),
+            markers::from_snapshot(&e4.snapshot().unwrap()),
+            "step {step}: MarkerStore differs between 1 and 4 workers"
+        );
+    }
 }

@@ -2,7 +2,7 @@
 
 use ticad_geom::par::{one_task, par_items, Cancelled, NoCtx, TaskCtx};
 use ticad_geom::{CopperIndex, Prim};
-use ticad_model::{Board, Nm, Point, Rect};
+use ticad_model::{Board, NetId, Nm, Point, Rect};
 
 use crate::checks::library::LibraryComparison;
 use crate::checks::parity::NetlistParity;
@@ -87,12 +87,14 @@ pub struct Ctx<'a> {
     pub library: Option<&'a LibraryComparison>,
     pub parity: Option<&'a NetlistParity>,
     pub conn: Option<&'a ticad_conn::Connectivity>,
+    /// Optional net filter for `Unit::Net` checks (`None` means all nets).
+    pub nets: Option<&'a [NetId]>,
 }
 
 impl<'a> Ctx<'a> {
     /// Builds a context with no GPU broad phase and [`NoCtx`] as the task context.
     pub fn new(board: &'a Board, index: &'a CopperIndex, options: &'a DrcOptions) -> Self {
-        Self { board, index, options, gpu: None, task: &NoCtx, library: None, parity: None, conn: None }
+        Self { board, index, options, gpu: None, task: &NoCtx, library: None, parity: None, conn: None, nets: None }
     }
 
     /// Attaches an optional GPU broad-phase accelerator.
@@ -122,6 +124,12 @@ impl<'a> Ctx<'a> {
     /// Attaches precomputed connectivity data.
     pub fn with_conn(mut self, conn: Option<&'a ticad_conn::Connectivity>) -> Self {
         self.conn = conn;
+        self
+    }
+
+    /// Restricts `Unit::Net` checks to the given nets (`None` checks all nets).
+    pub fn with_nets(mut self, nets: Option<&'a [NetId]>) -> Self {
+        self.nets = nets;
         self
     }
 }

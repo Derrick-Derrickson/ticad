@@ -34,7 +34,7 @@ impl Check for TrackDanglingCheck {
     }
 
     fn run_in(&self, ctx: &Ctx<'_>, _scope: Region) -> Result<Vec<Violation>, Cancelled> {
-        track_dangling_in(ctx.board, ctx.index, ctx.task)
+        track_dangling_in(ctx.board, ctx.index, ctx.nets, ctx.task)
     }
 }
 
@@ -59,7 +59,7 @@ impl Check for ViaDanglingCheck {
     }
 
     fn run_in(&self, ctx: &Ctx<'_>, _scope: Region) -> Result<Vec<Violation>, Cancelled> {
-        via_dangling_in(ctx.board, ctx.index, ctx.task)
+        via_dangling_in(ctx.board, ctx.index, ctx.nets, ctx.task)
     }
 }
 
@@ -84,7 +84,7 @@ impl Check for UnconnectedPinCheck {
     }
 
     fn run_in(&self, ctx: &Ctx<'_>, _scope: Region) -> Result<Vec<Violation>, Cancelled> {
-        unconnected_pin_with_conn_in(ctx.board, ctx.index, ctx.conn, ctx.task)
+        unconnected_pin_with_conn_in(ctx.board, ctx.index, ctx.conn, ctx.nets, ctx.task)
     }
 }
 
@@ -196,9 +196,10 @@ fn thieving_member_uuids(b: &Board) -> std::collections::HashSet<&str> {
 pub(crate) fn track_dangling_in(
     b: &Board,
     idx: &CopperIndex,
+    nets: Option<&[NetId]>,
     ctx: &dyn TaskCtx,
 ) -> Result<Vec<Violation>, Cancelled> {
-    if b.tracks.is_empty() {
+    if b.tracks.is_empty() || nets.is_some_and(<[NetId]>::is_empty) {
         return Ok(Vec::new());
     }
     let thieving = thieving_member_uuids(b);
@@ -208,6 +209,9 @@ pub(crate) fn track_dangling_in(
         let mut cand = Vec::new();
         for i in r {
             let t = &b.tracks[i];
+            if nets.is_some_and(|n| !n.contains(&t.net)) {
+                continue;
+            }
             if thieving.contains(t.uuid.as_str()) {
                 continue;
             }
@@ -255,9 +259,10 @@ pub(crate) fn track_dangling_in(
 pub(crate) fn via_dangling_in(
     b: &Board,
     idx: &CopperIndex,
+    nets: Option<&[NetId]>,
     ctx: &dyn TaskCtx,
 ) -> Result<Vec<Violation>, Cancelled> {
-    if b.vias.is_empty() {
+    if b.vias.is_empty() || nets.is_some_and(<[NetId]>::is_empty) {
         return Ok(Vec::new());
     }
     let stack = b.copper_stack();
@@ -271,6 +276,9 @@ pub(crate) fn via_dangling_in(
         let mut cand = Vec::new();
         for i in r {
             let v = &b.vias[i];
+            if nets.is_some_and(|n| !n.contains(&v.net)) {
+                continue;
+            }
             if thieving.contains(v.uuid.as_str()) {
                 continue;
             }
@@ -321,9 +329,10 @@ fn unconnected_pin_with_conn_in(
     b: &Board,
     idx: &CopperIndex,
     precomputed: Option<&ticad_conn::Connectivity>,
+    nets: Option<&[NetId]>,
     ctx: &dyn TaskCtx,
 ) -> Result<Vec<Violation>, Cancelled> {
-    if b.footprints.is_empty() {
+    if b.footprints.is_empty() || nets.is_some_and(<[NetId]>::is_empty) {
         return Ok(Vec::new());
     }
     let mut pad_counts: HashMap<NetId, usize> = HashMap::new();
@@ -337,7 +346,11 @@ fn unconnected_pin_with_conn_in(
             }
         }
     }
-    if !pad_counts.values().any(|&c| c >= 2) {
+    let any_multi_pad = match nets {
+        Some(filter) => filter.iter().any(|n| pad_counts.get(n).copied().unwrap_or(0) >= 2),
+        None => pad_counts.values().any(|&c| c >= 2),
+    };
+    if !any_multi_pad {
         return Ok(Vec::new());
     }
 
@@ -387,6 +400,7 @@ fn unconnected_pin_with_conn_in(
             let fp = &b.footprints[fi];
             for (pi, pad) in fp.pads.iter().enumerate() {
                 if pad.net == NetId::NONE
+                    || nets.is_some_and(|n| !n.contains(&pad.net))
                     || pad.kind == PadKind::NpThruHole
                     || pad.kind.is_aperture_only()
                 {

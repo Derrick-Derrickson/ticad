@@ -64,7 +64,7 @@ impl Stage for ConnStage {
 /// The nets an update must recompute: the commit's named nets, and the nets of the copper it added
 /// or modified (in the new numbering). `None` when a named net does not resolve on the board or a
 /// changed item is not mapped (the caller then computes in full).
-fn touched_nets(b: &Board, snap: &Snapshot, dirty: &ChangeSet, copper: &CopperIndex) -> Option<Vec<NetId>> {
+pub(crate) fn touched_nets(b: &Board, snap: &Snapshot, dirty: &ChangeSet, copper: &CopperIndex) -> Option<Vec<NetId>> {
     let mut out = Vec::with_capacity(dirty.nets.len());
     for name in &dirty.nets {
         out.push(b.net(name)?);
