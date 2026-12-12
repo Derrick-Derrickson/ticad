@@ -10,6 +10,7 @@
 
 pub mod assembly_html;
 pub mod bom;
+pub mod bom_formats;
 pub mod compose;
 pub mod drill;
 pub mod framework;
