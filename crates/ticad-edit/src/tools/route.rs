@@ -99,6 +99,7 @@ pub struct RouteTool {
     pending_preview: Mutex<Option<JobHandle<()>>>,
     pending_step: Mutex<Option<JobHandle<()>>>,
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
+    synced_route_rev: Option<u64>,
 }
 
 impl Default for RouteTool {
@@ -137,6 +138,7 @@ impl RouteTool {
             pending_preview: Mutex::new(None),
             pending_step: Mutex::new(None),
             wake: None,
+            synced_route_rev: None,
         }
     }
 
@@ -347,6 +349,7 @@ impl RouteTool {
     fn clear_session(&mut self) {
         self.session = None;
         self.pending_begin = None;
+        self.synced_route_rev = None;
         self.pending_ops.clear();
         self.confirmed_ops.clear();
         // Advance applied watermarks so any in-flight job for the aborted/committed route is ignored.
@@ -565,38 +568,20 @@ impl RouteTool {
     }
 
     fn click_segment(&mut self, point: Point) -> ToolStep {
-        let Some(session) = self.session.as_ref() else {
+        if self.session.is_none() {
             return ToolStep::cont();
-        };
-        let mut commands = Vec::new();
-        if session.last_cursor == Some(point)
-            && session.rejection.is_none()
-            && !session.preview_tracks.is_empty()
-        {
-            for tr in &session.preview_tracks {
-                let (_, end) = tr.endpoints();
-                self.pending_ops.push_back(PendingOp::Step(end));
-                commands.push(ToolCommand::new(
-                    "route.to",
-                    Params::new()
-                        .with("x", Value::Length(end.x))
-                        .with("y", Value::Length(end.y)),
-                ));
-            }
-        } else {
-            self.pending_ops.push_back(PendingOp::Step(point));
-            commands.push(ToolCommand::new(
-                "route.to",
-                Params::new()
-                    .with("x", Value::Length(point.x))
-                    .with("y", Value::Length(point.y)),
-            ));
         }
-        ToolStep {
-            commands,
-            outcome: crate::tool::ToolOutcome::Continue,
-            status_hint: self.status_hint(),
+        self.pending_ops.push_back(PendingOp::Step(point));
+        let mut step = ToolStep::emit(ToolCommand::new(
+            "route.to",
+            Params::new()
+                .with("x", Value::Length(point.x))
+                .with("y", Value::Length(point.y)),
+        ));
+        if let Some(hint) = self.status_hint() {
+            step = step.with_hint(hint);
         }
+        step
     }
 
     fn handle_key(&mut self, key: Key, modifiers: Modifiers, snapshot: &Snapshot) -> ToolStep {
@@ -730,23 +715,11 @@ impl Tool for RouteTool {
     }
 
     fn step_back(&mut self) -> bool {
-        let Some(session) = self.session.as_mut() else {
-            return false;
-        };
-        if session.route.pending_len() == 0 {
-            return false;
-        }
-        session.route.undo(1);
-        session.preview_tracks.clear();
-        session.rejection = None;
-        session.head_ratsnest = session.route.head_ratsnest();
-        true
+        false
     }
 
     fn can_step_back(&self) -> bool {
-        self.session
-            .as_ref()
-            .is_some_and(|s| s.route.pending_len() > 0)
+        false
     }
 
     fn last_point(&self) -> Option<Point> {
@@ -926,6 +899,46 @@ impl Tool for RouteTool {
         }
     }
 
+    fn sync_route(&mut self, route: Option<&Route>, snapshot: Option<&Snapshot>) {
+        let Some(eng_route) = route else {
+            self.synced_route_rev = None;
+            if self.session.is_some() {
+                self.clear_session();
+            }
+            return;
+        };
+        if self.synced_route_rev == Some(eng_route.rev()) {
+            return;
+        }
+        self.synced_route_rev = Some(eng_route.rev());
+        self.pending_begin = None;
+        self.pending_ops.clear();
+        self.confirmed_ops.clear();
+        // Ignore any in-flight local step job so it cannot overwrite the authoritative engine route.
+        self.last_step_applied = self.latest_step_dispatched;
+        *self.pending_step.lock().unwrap() = None;
+
+        let snap_arc = snapshot
+            .map(|s| Arc::new(s.clone()))
+            .or_else(|| eng_route.snapshot().cloned())
+            .or_else(|| self.session.as_ref().map(|s| Arc::clone(&s.snapshot)))
+            .unwrap_or_else(|| Arc::new(Snapshot::new(0, Arc::new(Board::new()))));
+        let last_cursor = self.session.as_ref().and_then(|s| s.last_cursor);
+        let synced = eng_route.clone();
+        let head_ratsnest = synced.head_ratsnest();
+        self.session = Some(RouteSession {
+            route: synced,
+            snapshot: snap_arc,
+            preview_tracks: Vec::new(),
+            rejection: None,
+            head_ratsnest,
+            last_cursor,
+        });
+        if let Some(pt) = last_cursor {
+            self.dispatch_preview(pt);
+        }
+    }
+
     fn on_command_result(&mut self, cmd_id: &str, ok: bool, snapshot: Option<&Snapshot>) {
         match cmd_id {
             "route.begin" => {
@@ -964,8 +977,8 @@ impl Tool for RouteTool {
                 }
             }
             "route.undo" => {
-                let _ = pop_matching(&mut self.pending_ops, |o| matches!(o, PendingOp::Undo));
-                if ok {
+                let op = pop_matching(&mut self.pending_ops, |o| matches!(o, PendingOp::Undo));
+                if ok && op.is_some() {
                     self.enqueue_confirmed_op(ConfirmedOp::Undo {
                         snapshot: snapshot.map(|s| Arc::new(s.clone())),
                     });

@@ -330,6 +330,11 @@ impl EditorState {
         self.tools.on_command_result(cmd_id, ok, snapshot);
     }
 
+    /// Synchronize the active tool's route session from the engine's authoritative `Route` state.
+    pub fn sync_route(&mut self, route: Option<&ticad_route::Route>, snapshot: Option<&Snapshot>) {
+        self.tools.sync_route(route, snapshot);
+    }
+
     fn macro_selection_revision(&self) -> Option<u64> {
         if self.macro_rec.is_recording() {
             self.shared_selection

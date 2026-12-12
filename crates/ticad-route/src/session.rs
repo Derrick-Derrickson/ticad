@@ -1,5 +1,6 @@
 //! Interactive route session on an immutable board [`Snapshot`] plus pending items.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use ticad_core::{new_uuid, snapshot::Part, Op, Snapshot};
 use ticad_geom::contour::{pt_in_bodies, Body};
@@ -74,6 +75,14 @@ pub struct Route {
     trail: Vec<Point>,
     /// Manual posture override set by `toggle_posture`, held until the next fixed point.
     manual_posture: Option<Posture>,
+    /// Monotonically increasing revision counter for change detection across threads.
+    rev: u64,
+}
+
+static NEXT_ROUTE_REV: AtomicU64 = AtomicU64::new(1);
+
+fn next_route_rev() -> u64 {
+    NEXT_ROUTE_REV.fetch_add(1, Ordering::Relaxed)
 }
 
 impl std::fmt::Debug for Route {
@@ -344,7 +353,18 @@ impl Route {
             net_endpoints,
             trail: vec![pos],
             manual_posture: None,
+            rev: next_route_rev(),
         })
+    }
+
+    /// Monotonically increasing revision counter bumped whenever the route state changes.
+    pub fn rev(&self) -> u64 {
+        self.rev
+    }
+
+    /// Bump the revision counter after direct field mutations (e.g. `settings`).
+    pub fn bump_rev(&mut self) {
+        self.rev = next_route_rev();
     }
 
     pub fn snapshot(&self) -> Option<&Arc<Snapshot>> {
@@ -367,6 +387,7 @@ impl Route {
             ));
         }
         self.snapshot = Some(snap);
+        self.bump_rev();
     }
 
     /// Resolve track width, clearance, via size, and differential-pair values for the current
@@ -782,6 +803,7 @@ impl Route {
     pub fn toggle_posture(&mut self) -> Posture {
         let next = self.effective_posture().flipped();
         self.manual_posture = Some(next);
+        self.bump_rev();
         next
     }
 
@@ -789,6 +811,7 @@ impl Route {
     pub fn set_posture(&mut self, posture: Posture) {
         self.settings.posture = posture;
         self.manual_posture = None;
+        self.bump_rev();
     }
 
     /// Record a cursor position since the last fixed point for posture inference.
@@ -812,6 +835,7 @@ impl Route {
         self.manual_posture = None;
         self.trail.clear();
         self.trail.push(self.head);
+        self.bump_rev();
     }
 
     fn finish_accepted_step(&mut self, b: &Board, idx: &CopperIndex) {
@@ -955,12 +979,14 @@ impl Route {
     /// Switch the session's conflict mode without altering pending segments or the route head.
     pub fn set_conflict_mode(&mut self, mode: ConflictMode) {
         self.settings.conflict_mode = mode;
+        self.bump_rev();
     }
 
     /// Cycle to the next conflict mode in the fixed order without altering pending segments.
     pub fn next_conflict_mode(&mut self) -> ConflictMode {
         let next = self.settings.conflict_mode.next();
         self.settings.conflict_mode = next;
+        self.bump_rev();
         next
     }
 

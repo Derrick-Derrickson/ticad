@@ -491,7 +491,8 @@ fn canvas_route_equals_same_route_by_tl() {
     let (mut state, _) = setup_editor(&engine_canvas);
 
     let p_start = pad_pos(&snap, "U1.1");
-    let p_mid = Point::mm(18.0, 20.0);
+    let p_mid = Point::mm(to_mm(p_start.x), 20.0);
+    let p_mid2 = Point::mm(to_mm(pad_pos(&snap, "U2.1").x), 20.0);
     let p_end = pad_pos(&snap, "U2.1");
 
     let mut all_cmds = Vec::new();
@@ -506,6 +507,12 @@ fn canvas_route_equals_same_route_by_tl() {
     let s2 = click(&mut state, p_mid, &snap);
     all_cmds.extend(s2.commands.clone());
     run_commands(&reg, &mut engine_canvas, &mut state, &s2.commands);
+
+    move_to(&mut state, p_mid2, &snap);
+    wait_for_route_preview(&mut state);
+    let s2b = click(&mut state, p_mid2, &snap);
+    all_cmds.extend(s2b.commands.clone());
+    run_commands(&reg, &mut engine_canvas, &mut state, &s2b.commands);
 
     move_to(&mut state, p_end, &snap);
     wait_for_route_preview(&mut state);
@@ -719,5 +726,157 @@ fn route_tool_serializes_back_to_back_steps_via_and_undo_without_polling() {
     assert!(
         rt.route().is_none(),
         "succeeded route.commit must clear the tool session"
+    );
+}
+
+#[test]
+fn route_tool_back_falls_through_to_engine_and_resyncs() {
+    let mut engine = BoardBuilder::new()
+        .layers(2)
+        .outline(0.0, 0.0, 50.0, 40.0)
+        .smd2("U1", 10.0, 20.0)
+        .smd2("U2", 35.0, 20.0)
+        .net("SIG", &[("U1", "1"), ("U2", "1")])
+        .build();
+    let reg = registry();
+    let (mut state, snap) = setup_editor(&engine);
+
+    let start_pt = pad_pos(&snap, "U1.1");
+    let begin_step = click(&mut state, start_pt, &snap);
+    run_commands(&reg, &mut engine, &mut state, &begin_step.commands);
+
+    let pt_a = Point::mm(to_mm(start_pt.x), 25.0);
+    let step_a = click(&mut state, pt_a, &snap);
+    run_commands(&reg, &mut engine, &mut state, &step_a.commands);
+
+    let pt_b = Point::mm(25.0, 25.0);
+    let step_b = click(&mut state, pt_b, &snap);
+    run_commands(&reg, &mut engine, &mut state, &step_b.commands);
+    state.sync_route(engine.route.as_ref(), engine.snapshot().ok().as_deref());
+
+    // RouteTool must not claim can_step_back() so `tool.back` falls through to `engine.route_undo`.
+    assert!(!state.can_step_back());
+    let back_reply = reg.invoke(&mut engine, "tool.back", ticad_engine::command::Params::new());
+    assert!(!back_reply.is_error, "tool.back failed: {}", back_reply.text);
+    state.sync_route(engine.route.as_ref(), engine.snapshot().ok().as_deref());
+    state.on_command_result("tool.back", !back_reply.is_error, engine.snapshot().ok().as_deref());
+    wait_for_route_preview(&mut state);
+
+    let tool_route = active_route_tool(&state).route().expect("active route");
+    let eng_route = engine.route.as_ref().expect("engine route");
+    assert_eq!(tool_route.head, eng_route.head);
+    assert_eq!(tool_route.head, pt_a);
+    assert_eq!(tool_route.tracks.len(), eng_route.tracks.len());
+    assert_eq!(tool_route.tracks.len(), 1);
+
+    // Committing commits only the remaining segment.
+    let enter_step = press_key(&mut state, Key::Enter, &snap);
+    run_commands(&reg, &mut engine, &mut state, &enter_step.commands);
+    state.sync_route(engine.route.as_ref(), engine.snapshot().ok().as_deref());
+    assert!(active_route_tool(&state).route().is_none());
+    assert_eq!(engine.board().unwrap().tracks.len(), 1);
+}
+
+#[test]
+fn route_tool_resyncs_on_external_route_commands() {
+    let mut engine = BoardBuilder::new()
+        .layers(2)
+        .outline(0.0, 0.0, 50.0, 40.0)
+        .smd2("U1", 10.0, 20.0)
+        .smd2("U2", 35.0, 20.0)
+        .net("SIG", &[("U1", "1"), ("U2", "1")])
+        .build();
+    let reg = registry();
+    let (mut state, snap) = setup_editor(&engine);
+
+    let start_pt = pad_pos(&snap, "U1.1");
+    let begin_step = click(&mut state, start_pt, &snap);
+    run_commands(&reg, &mut engine, &mut state, &begin_step.commands);
+    state.sync_route(engine.route.as_ref(), engine.snapshot().ok().as_deref());
+
+    // External `route.to` (e.g. from CLI / MCP / menu) while RouteTool is active.
+    let pt_a = Point::mm(to_mm(start_pt.x), 25.0);
+    let r_to = reg.invoke(
+        &mut engine,
+        "route.to",
+        ticad_engine::command::Params::new()
+            .with("x", ticad_engine::command::Value::Length(pt_a.x))
+            .with("y", ticad_engine::command::Value::Length(pt_a.y)),
+    );
+    assert!(!r_to.is_error, "{}", r_to.text);
+    state.sync_route(engine.route.as_ref(), engine.snapshot().ok().as_deref());
+    state.on_command_result("route.to", true, engine.snapshot().ok().as_deref());
+    assert_eq!(active_route_tool(&state).route().unwrap().head, pt_a);
+
+    // External `route.via` (e.g. from canvas V keymap binding) must update layer and vias on the tool.
+    let r_via = reg.invoke(
+        &mut engine,
+        "route.via",
+        ticad_engine::command::Params::new().text("layer", "B.Cu"),
+    );
+    assert!(!r_via.is_error, "{}", r_via.text);
+    state.sync_route(engine.route.as_ref(), engine.snapshot().ok().as_deref());
+    state.on_command_result("route.via", true, engine.snapshot().ok().as_deref());
+    let tool_route = active_route_tool(&state).route().unwrap();
+    let eng_route = engine.route.as_ref().unwrap();
+    assert_eq!(tool_route.layer, eng_route.layer);
+    assert_eq!(tool_route.vias.len(), eng_route.vias.len());
+    assert_eq!(tool_route.vias.len(), 1);
+
+    // External `route.undo` must resync head, layer, and vias.
+    let r_undo = reg.invoke(&mut engine, "route.undo", ticad_engine::command::Params::new());
+    assert!(!r_undo.is_error, "{}", r_undo.text);
+    state.sync_route(engine.route.as_ref(), engine.snapshot().ok().as_deref());
+    state.on_command_result("route.undo", true, engine.snapshot().ok().as_deref());
+    let tool_route = active_route_tool(&state).route().unwrap();
+    let eng_route = engine.route.as_ref().unwrap();
+    assert_eq!(tool_route.layer, eng_route.layer);
+    assert_eq!(tool_route.vias.len(), 0);
+    assert_eq!(tool_route.head, eng_route.head);
+
+    // External `route.commit` must clear the tool session.
+    let r_commit = reg.invoke(&mut engine, "route.commit", ticad_engine::command::Params::new());
+    assert!(!r_commit.is_error, "{}", r_commit.text);
+    state.sync_route(engine.route.as_ref(), engine.snapshot().ok().as_deref());
+    state.on_command_result("route.commit", true, engine.snapshot().ok().as_deref());
+    assert!(active_route_tool(&state).route().is_none());
+}
+
+#[test]
+fn click_segment_always_emits_single_route_to_even_after_preview() {
+    let mut engine = BoardBuilder::new()
+        .layers(2)
+        .outline(0.0, 0.0, 50.0, 40.0)
+        .smd2("U1", 10.0, 20.0)
+        .smd2("U2", 35.0, 20.0)
+        .net("SIG", &[("U1", "1"), ("U2", "1")])
+        .build();
+    let reg = registry();
+    let (mut state, snap) = setup_editor(&engine);
+
+    let start_pt = pad_pos(&snap, "U1.1");
+    let begin_step = click(&mut state, start_pt, &snap);
+    run_commands(&reg, &mut engine, &mut state, &begin_step.commands);
+
+    // Move to a point that produces a 2-segment (diagonal + straight) preview.
+    let target_pt = Point::mm(22.0, 25.0);
+    move_to(&mut state, target_pt, &snap);
+    wait_for_route_preview(&mut state);
+    assert!(
+        active_route_tool(&state).preview_tracks().len() >= 2,
+        "expected multi-segment preview for diagonal+straight corner"
+    );
+
+    // Clicking the exact previewed cursor must still emit a single `route.to` command.
+    let click_step = click(&mut state, target_pt, &snap);
+    assert_eq!(click_step.commands.len(), 1);
+    assert_eq!(click_step.commands[0].id, "route.to");
+    assert_eq!(
+        click_step.commands[0].params.length("x"),
+        Some(target_pt.x)
+    );
+    assert_eq!(
+        click_step.commands[0].params.length("y"),
+        Some(target_pt.y)
     );
 }

@@ -1185,6 +1185,9 @@ impl ShellState {
         }
         self.editor
             .on_command_result(cmd, !reply.is_error, self.snapshot.as_deref());
+        let active_route = self.handle.active_route();
+        self.editor
+            .sync_route(active_route.as_deref(), self.snapshot.as_deref());
     }
 
     fn open_under_cursor_popup(
@@ -1660,6 +1663,9 @@ impl ShellState {
             self.editor.set_route_settings(rs);
             changed = true;
         }
+        let active_route = self.handle.active_route();
+        self.editor
+            .sync_route(active_route.as_deref(), self.snapshot.as_deref());
         if crate::notifications::sync_stale_zones(self) {
             changed = true;
         }

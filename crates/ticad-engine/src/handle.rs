@@ -132,6 +132,10 @@ struct Published {
     route_settings: ArcSwap<ticad_route::RouteSettings>,
     /// Fixed segments of the active route session (`(start, end, width_nm)`).
     active_route_segments: ArcSwap<Vec<(ticad_model::Point, ticad_model::Point, ticad_model::Nm)>>,
+    /// Active route session (`Engine.route`), lock-free.
+    active_route: ArcSwapOption<ticad_route::Route>,
+    /// Revision of the published `active_route` (`0` when `None`).
+    active_route_rev: AtomicU64,
 }
 
 impl EngineHandle {
@@ -149,6 +153,8 @@ impl EngineHandle {
             unsaved: std::sync::atomic::AtomicBool::new(engine.s().is_ok_and(|s| s.unsaved())),
             route_settings: ArcSwap::from(Arc::new(engine.route_settings.clone())),
             active_route_segments: ArcSwap::from(Arc::new(engine.active_route_segments())),
+            active_route: ArcSwapOption::new(engine.route.clone().map(Arc::new)),
+            active_route_rev: AtomicU64::new(engine.route.as_ref().map_or(0, |r| r.rev())),
         });
         let (tx, rx) = mpsc::channel();
         let shared = published.clone();
@@ -179,6 +185,11 @@ impl EngineHandle {
         &self,
     ) -> Arc<Vec<(ticad_model::Point, ticad_model::Point, ticad_model::Nm)>> {
         self.published.active_route_segments.load_full()
+    }
+
+    /// Active route session (`Engine.route`), lock-free.
+    pub fn active_route(&self) -> Option<Arc<ticad_route::Route>> {
+        self.published.active_route.load_full()
     }
 
     /// Queue the command `id` with `params`. The reply arrives on the returned receiver, after
@@ -476,6 +487,21 @@ fn pump(engine: &mut Engine, published: &Published, subs: &mut Vec<Sub>) {
         published
             .active_route_segments
             .store(Arc::new(next_route_segs));
+    }
+    match &engine.route {
+        None => {
+            if published.active_route_rev.load(Ordering::Relaxed) != 0 {
+                published.active_route.store(None);
+                published.active_route_rev.store(0, Ordering::Release);
+            }
+        }
+        Some(r) => {
+            let rev = r.rev();
+            if published.active_route_rev.load(Ordering::Relaxed) != rev {
+                published.active_route.store(Some(Arc::new(r.clone())));
+                published.active_route_rev.store(rev, Ordering::Release);
+            }
+        }
     }
     subs.retain_mut(|sub| {
         while let Ok(cs) = sub.feed.try_recv() {
