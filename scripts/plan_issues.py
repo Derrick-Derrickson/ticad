@@ -164,7 +164,7 @@ def existing_issues():
 CLAIMED_QUERY = """
 query($owner: String!, $name: String!, $after: String) {
   repository(owner: $owner, name: $name) {
-    issues(labels: ["plan task"], states: [OPEN, CLOSED], first: 100, after: $after) {
+    issues(labels: ["plan task"], states: OPEN, first: 100, after: $after) {
       pageInfo { hasNextPage endCursor }
       nodes {
         title
