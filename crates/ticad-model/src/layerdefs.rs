@@ -288,6 +288,42 @@ pub fn read(b: &mut Board, root: &Sexpr) {
     }
 }
 
+/// The rank of a layer in KiCad's `(layers)` table: the copper layers from front to back, then
+/// the technical layers in KiCad's own order, then the user layers.
+fn file_order_key(id: LayerId) -> u16 {
+    const TECH: [LayerId; 18] = [
+        LayerId::F_ADHES,
+        LayerId::B_ADHES,
+        LayerId::F_PASTE,
+        LayerId::B_PASTE,
+        LayerId::F_SILKS,
+        LayerId::B_SILKS,
+        LayerId::F_MASK,
+        LayerId::B_MASK,
+        LayerId::DWGS_USER,
+        LayerId::CMTS_USER,
+        LayerId::ECO1_USER,
+        LayerId::ECO2_USER,
+        LayerId::EDGE_CUTS,
+        LayerId::MARGIN,
+        LayerId::F_CRTYD,
+        LayerId::B_CRTYD,
+        LayerId::F_FAB,
+        LayerId::B_FAB,
+    ];
+    if id == LayerId::F_CU {
+        0
+    } else if id == LayerId::B_CU {
+        100
+    } else if id.is_copper() {
+        u16::from(id.0)
+    } else if let Some(i) = TECH.iter().position(|&t| t == id) {
+        200 + i as u16
+    } else {
+        300 + u16::from(id.0)
+    }
+}
+
 /// Write the layer definitions into `root` (the `kicad_pcb` node): user names and new layers in
 /// `(layers)`, the grid and auxiliary origins in `(setup)`, and function, pairs and drill origin
 /// as extension properties. KiCad's own layer numbering is untouched.
@@ -326,7 +362,15 @@ pub fn write(b: &Board, root: &mut Sexpr) -> Result<(), ext::ExtError> {
                     if let Some(n) = d.user_name.as_deref().filter(|n| !n.is_empty()) {
                         e.push(Sexpr::string(n));
                     }
-                    ls.push(Sexpr::list(e));
+                    // In KiCad's order, which KiCad needs: it counts the copper layers as the
+                    // run of them that opens the table.
+                    let key = file_order_key(d.id);
+                    let entry_key = |e: &Sexpr| e.arg(0).and_then(Sexpr::as_str).and_then(LayerId::from_name).map(file_order_key);
+                    let pos = ls.iter().rposition(|e| entry_key(e).is_some_and(|k| k <= key)).map_or_else(
+                        || ls.iter().position(|e| entry_key(e).is_some()).unwrap_or(ls.len()),
+                        |i| i + 1,
+                    );
+                    ls.insert(pos.max(1), Sexpr::list(e));
                 }
             }
         }

@@ -58,7 +58,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
 
     let mut s = spec(
         "file.revert",
-        "Revert to saved",
+        "Revert to Saved",
         "Discard unsaved changes and reload the last saved board file as one undoable step.",
     );
     s.keywords = ["revert", "reload", "discard", "saved", "file"]
@@ -73,7 +73,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
 
     let mut s = spec(
         "file.history_list",
-        "List local history",
+        "List Local History",
         "List timestamped local history versions saved for the open board, newest first.",
     );
     s.keywords = ["history", "version", "list", "backup", "file"]
@@ -92,7 +92,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
 
     let mut s = spec(
         "file.history_restore",
-        "Restore from history",
+        "Restore from History",
         "Replace the open board with a chosen version from local history as one undoable step.",
     );
     s.keywords = ["history", "restore", "version", "recover", "file"]

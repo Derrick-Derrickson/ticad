@@ -8,7 +8,7 @@ use crate::{CommandSpec, ParamSpec, ParamType, Registry};
 use ticad_engine::EngineError;
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
-    let mut imp = CommandSpec::new("check.import_findings", "Import DFM findings");
+    let mut imp = CommandSpec::new("check.import_findings", "Import DFM Findings");
     imp.description = "Import external manufacturability findings from a JSON file as navigable external markers.".into();
     imp.keywords = vec!["dfm".into(), "findings".into(), "import".into(), "markers".into(), "external".into()];
     imp.menu = Some("Tools/Import DFM Findings".into());
@@ -29,7 +29,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut exp = CommandSpec::new("check.export_findings", "Export DFM findings");
+    let mut exp = CommandSpec::new("check.export_findings", "Export DFM Findings");
     exp.description = "Export ticad's own DRC violations to a vendor-neutral JSON findings file.".into();
     exp.keywords = vec!["dfm".into(), "findings".into(), "export".into(), "drc".into(), "json".into()];
     exp.menu = Some("Tools/Export DFM Findings".into());

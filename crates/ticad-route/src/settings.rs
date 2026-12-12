@@ -31,6 +31,8 @@ pub enum ConflictMode {
     Walkaround,
     /// Push other nets' unlocked tracks (and optionally vias) aside.
     Shove,
+    /// Walk around obstacles at minimum clearance, pushing only where walking cannot complete.
+    HugAndPush,
 }
 
 impl ConflictMode {
@@ -56,7 +58,12 @@ impl ConflictMode {
             "ignore" => Ok(Self::Ignore),
             "walkaround" | "walk" => Ok(Self::Walkaround),
             "shove" => Ok(Self::Shove),
-            _ => Err(format!("unknown conflict mode '{s}' (expected reject, stop, ignore, walkaround, shove)")),
+            "hug" | "hug_and_push" | "hug-and-push" | "hugandpush" | "hug_push" => {
+                Ok(Self::HugAndPush)
+            }
+            _ => Err(format!(
+                "unknown conflict mode '{s}' (expected reject, stop, ignore, walkaround, shove, hug)"
+            )),
         }
     }
 
@@ -67,6 +74,7 @@ impl ConflictMode {
             Self::Ignore => "ignore",
             Self::Walkaround => "walkaround",
             Self::Shove => "shove",
+            Self::HugAndPush => "hug",
         }
     }
 }

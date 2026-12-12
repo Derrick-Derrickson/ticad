@@ -20,9 +20,11 @@ ticad-rules = { path = "../ticad-rules" }
 ticad-route = { path = "../ticad-route" }
 ticad-project = { path = "../ticad-project" }
 ticad-geom = { path = "../ticad-geom" }
+ticad-route = { path = "../ticad-route" }
 rayon = "1"
 
 [dev-dependencies]
+ticad-dsl = { path = "../ticad-dsl" }
 ticad-mcp = { path = "../ticad-mcp" }
 ticad-testkit = { path = "../ticad-testkit" }
 ticad-sexpr = { path = "../ticad-sexpr" }

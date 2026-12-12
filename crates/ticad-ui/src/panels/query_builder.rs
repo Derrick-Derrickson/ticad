@@ -722,7 +722,7 @@ impl QueryBuilderPanel {
                     "query-builder-add-condition",
                     context: "Button to add a condition row to a query group"
                 );
-                let add_cond_btn = ui.small_button(&add_cond_label);
+                let add_cond_btn = ui.button(&add_cond_label);
                 crate::a11y::label_response(
                     &add_cond_btn,
                     egui::accesskit::Role::Button,
@@ -739,7 +739,7 @@ impl QueryBuilderPanel {
                     "query-builder-add-group",
                     context: "Button to add a nested all/any group to a query group"
                 );
-                let add_group_btn = ui.small_button(&add_group_label);
+                let add_group_btn = ui.button(&add_group_label);
                 crate::a11y::label_response(
                     &add_group_btn,
                     egui::accesskit::Role::Button,
@@ -763,7 +763,7 @@ impl QueryBuilderPanel {
                         "query-builder-remove-row",
                         context: "Button to remove a condition row or nested group"
                     );
-                    let rm_btn = ui.small_button(&remove_group_label);
+                    let rm_btn = ui.button(&remove_group_label);
                     crate::a11y::label_response(
                         &rm_btn,
                         egui::accesskit::Role::Button,
@@ -901,7 +901,7 @@ impl QueryBuilderPanel {
                 "query-builder-remove-row",
                 context: "Button to remove a condition row or nested group"
             );
-            let rm_btn = ui.small_button(&rm_label);
+            let rm_btn = ui.button(&rm_label);
             crate::a11y::label_response(&rm_btn, egui::accesskit::Role::Button, &rm_label);
             if rm_btn.clicked() {
                 removed = true;

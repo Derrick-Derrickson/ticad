@@ -8,7 +8,7 @@ use ticad_engine::command::Params;
 use ticad_engine::Engine;
 
 pub fn register(reg: &mut Registry) -> Result<(), String> {
-    let mut s = CommandSpec::new("import.board", "Import board");
+    let mut s = CommandSpec::new("import.board", "Import Board");
     s.description = "Import a foreign board file as a new board and return the translation report.".into();
     s.menu = Some("File/Import".into());
     s.keywords = ["import", "board", "translate", "foreign", "layer"]

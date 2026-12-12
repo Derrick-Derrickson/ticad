@@ -27,6 +27,7 @@ enum CtrlMsg {
         tool: String,
         steps: Vec<u8>,
     },
+    ToolStateDeferred(Box<dyn FnOnce() -> (String, Vec<u8>) + Send>),
     Tick(Option<Sender<()>>),
     Flush(Sender<()>),
     Compact {
@@ -38,8 +39,47 @@ enum CtrlMsg {
     Shutdown(Sender<()>),
 }
 
+/// Lock-free, non-blocking handle for sending in-progress tool state to the journal writer
+/// thread (T2.581, UIG-107). Encoding happens on the background writer thread.
+#[derive(Clone)]
+pub struct ToolStateSender {
+    writer_id: u64,
+    tx: Sender<CtrlMsg>,
+}
+
+static NEXT_WRITER_ID: AtomicU64 = AtomicU64::new(1);
+
+impl ToolStateSender {
+    /// Send a pre-encoded `(tool, steps)` record.
+    pub fn send_encoded(&self, tool: String, steps: Vec<u8>) {
+        let _ = self.tx.send(CtrlMsg::ToolState { tool, steps });
+    }
+
+    /// Send a closure that encodes the tool state on the background journal writer thread.
+    pub fn send_deferred<F>(&self, encode: F)
+    where
+        F: FnOnce() -> (String, Vec<u8>) + Send + 'static,
+    {
+        let _ = self.tx.send(CtrlMsg::ToolStateDeferred(Box::new(encode)));
+    }
+
+    /// Write an empty tool-state record (e.g. on tool commit or cancel).
+    pub fn clear(&self) {
+        let _ = self.tx.send(CtrlMsg::ToolState {
+            tool: String::new(),
+            steps: Vec::new(),
+        });
+    }
+
+    /// Returns `true` if both senders target the same journal writer instance.
+    pub fn same_channel(&self, other: &Self) -> bool {
+        self.writer_id == other.writer_id
+    }
+}
+
 /// Handle to the background `ticad-journal` service thread.
 pub struct JournalWriter {
+    writer_id: u64,
     ctrl_tx: Option<Sender<CtrlMsg>>,
     size_bytes: Arc<AtomicU64>,
     error: Arc<Mutex<Option<String>>>,
@@ -222,6 +262,7 @@ impl JournalWriter {
 
         match init_rx.recv() {
             Ok(Ok(())) => Ok(Self {
+                writer_id: NEXT_WRITER_ID.fetch_add(1, Ordering::Relaxed),
                 ctrl_tx: Some(ctrl_tx),
                 size_bytes,
                 error,
@@ -245,6 +286,29 @@ impl JournalWriter {
         if let Some(tx) = &self.ctrl_tx {
             let _ = tx.send(CtrlMsg::ToolState { tool, steps });
         }
+    }
+
+    /// Record an in-progress tool state using a closure that encodes on the writer thread (T2.581, UIG-107).
+    pub fn send_tool_state_deferred<F>(&self, encode: F)
+    where
+        F: FnOnce() -> (String, Vec<u8>) + Send + 'static,
+    {
+        if let Some(tx) = &self.ctrl_tx {
+            let _ = tx.send(CtrlMsg::ToolStateDeferred(Box::new(encode)));
+        }
+    }
+
+    /// Write an empty tool-state record to clear any prior in-progress tool state (T2.581).
+    pub fn clear_tool_state(&self) {
+        self.send_tool_state(String::new(), Vec::new());
+    }
+
+    /// Obtain a cloneable non-blocking sender for in-progress tool state (T2.581).
+    pub fn tool_state_sender(&self) -> Option<ToolStateSender> {
+        self.ctrl_tx.as_ref().map(|tx| ToolStateSender {
+            writer_id: self.writer_id,
+            tx: tx.clone(),
+        })
     }
 
     /// Advance the writer's group-commit check against the current clock and wait until
@@ -345,6 +409,7 @@ struct WriterState<'a> {
     journal: Option<Journal>,
     failed: bool,
     pending_since: Option<u64>,
+    last_tool_state: Option<(String, Vec<u8>)>,
     size_shared: &'a AtomicU64,
     error_shared: &'a Mutex<Option<String>>,
 }
@@ -362,14 +427,19 @@ impl<'a> WriterState<'a> {
         }
     }
 
-    fn ensure_journal(&mut self, board_hash: [u8; 32], start_rev: u64) -> bool {
+    fn ensure_journal(&mut self, board_hash: [u8; 32], start_rev: u64, seed_now: Option<u64>) -> bool {
         if self.failed {
             return false;
         }
         if self.journal.is_some() {
             return true;
         }
-        match Journal::create_with_fs(self.board_path, board_hash, start_rev, self.fs.clone()) {
+        let created = match Journal::create_with_fs(
+            self.board_path,
+            board_hash,
+            start_rev,
+            self.fs.clone(),
+        ) {
             Ok(j) => {
                 self.journal = Some(j);
                 true
@@ -407,7 +477,30 @@ impl<'a> WriterState<'a> {
                 self.record_failure(&e);
                 false
             }
+        };
+        if created
+            && let Some(now) = seed_now
+            && let (Some((tool, steps)), Some(j)) = (&self.last_tool_state, self.journal.as_mut())
+        {
+            let rec = RecordPayload::ToolState {
+                timestamp_ms: now,
+                tool: tool.clone(),
+                steps: steps.clone(),
+            };
+            match j.append_record(&rec) {
+                Ok(()) => {
+                    self.size_shared.store(j.size_bytes(), Ordering::Relaxed);
+                    if self.pending_since.is_none() {
+                        self.pending_since = Some(now);
+                    }
+                }
+                Err(e) => {
+                    self.record_failure(&e);
+                    return false;
+                }
+            }
         }
+        created
     }
 
     fn append_record(
@@ -417,7 +510,12 @@ impl<'a> WriterState<'a> {
         rec: &RecordPayload,
         now: u64,
     ) {
-        if !self.ensure_journal(board_hash, start_rev) {
+        let seed_now = if matches!(rec, RecordPayload::ToolState { .. }) {
+            None
+        } else {
+            Some(now)
+        };
+        if !self.ensure_journal(board_hash, start_rev, seed_now) {
             return;
         }
         if let Some(j) = self.journal.as_mut() {
@@ -431,6 +529,30 @@ impl<'a> WriterState<'a> {
                 Err(e) => self.record_failure(&e),
             }
         }
+    }
+
+    fn record_tool_state(
+        &mut self,
+        board_hash: [u8; 32],
+        start_rev: u64,
+        tool: String,
+        steps: Vec<u8>,
+        now: u64,
+    ) {
+        if tool.is_empty() && steps.is_empty() {
+            self.last_tool_state = None;
+            if self.journal.is_none() {
+                return;
+            }
+        } else {
+            self.last_tool_state = Some((tool.clone(), steps.clone()));
+        }
+        let rec = RecordPayload::ToolState {
+            timestamp_ms: now,
+            tool,
+            steps,
+        };
+        self.append_record(board_hash, start_rev, &rec, now);
     }
 
     fn flush_if_due(&mut self, now: u64, batch_window_ms: u64) {
@@ -474,6 +596,7 @@ fn run_writer_loop(
         journal: initial_journal,
         failed: false,
         pending_since: None,
+        last_tool_state: None,
         size_shared,
         error_shared,
     };
@@ -503,13 +626,11 @@ fn run_writer_loop(
         match msg {
             CtrlMsg::Wake => {}
             CtrlMsg::ToolState { tool, steps } => {
-                let now = clock();
-                let rec = RecordPayload::ToolState {
-                    timestamp_ms: now,
-                    tool,
-                    steps,
-                };
-                state.append_record(*current_hash, *current_rev, &rec, now);
+                state.record_tool_state(*current_hash, *current_rev, tool, steps, clock());
+            }
+            CtrlMsg::ToolStateDeferred(encode) => {
+                let (tool, steps) = encode();
+                state.record_tool_state(*current_hash, *current_rev, tool, steps, clock());
             }
             CtrlMsg::Tick(ack) => {
                 drain_changes(state, *current_hash, *current_rev, disconnected);
@@ -540,6 +661,17 @@ fn run_writer_loop(
                         .map_err(|e| e.to_string())
                 };
                 state.size_shared.store(0, Ordering::Relaxed);
+                if res.is_ok()
+                    && let Some((tool, steps)) = state.last_tool_state.clone()
+                {
+                    let now = clock();
+                    let rec = RecordPayload::ToolState {
+                        timestamp_ms: now,
+                        tool,
+                        steps,
+                    };
+                    state.append_record(*current_hash, *current_rev, &rec, now);
+                }
                 let _ = ack.send(res);
             }
             CtrlMsg::CleanClose(ack) => {
@@ -787,7 +919,11 @@ pub fn replay_journal_on_session(
                 tool,
                 steps,
             } => {
-                last_tool_state = Some((tool, steps));
+                if tool.is_empty() && steps.is_empty() {
+                    last_tool_state = None;
+                } else {
+                    last_tool_state = Some((tool, steps));
+                }
                 last_timestamp_ms = Some(timestamp_ms);
             }
         }
@@ -865,7 +1001,11 @@ pub fn replay_journal_on_board(
                 commits_replayed += 1;
             }
             RecordPayload::ToolState { tool, steps, .. } => {
-                last_tool_state = Some((tool, steps));
+                if tool.is_empty() && steps.is_empty() {
+                    last_tool_state = None;
+                } else {
+                    last_tool_state = Some((tool, steps));
+                }
             }
         }
     }

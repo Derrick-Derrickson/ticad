@@ -120,6 +120,8 @@ struct Published {
     jobs: ArcSwap<ticad_core::jobs::Jobs>,
     /// Shared atomic size in bytes of the active recovery journal (None: no active journal).
     journal_size: ArcSwapOption<AtomicU64>,
+    /// Lock-free sender for in-progress tool state to the active recovery journal writer.
+    tool_state_sender: ArcSwapOption<crate::journal_writer::ToolStateSender>,
     /// Last planned netlist ECO awaiting `netlist.apply`, if any.
     pending_eco: ArcSwapOption<crate::eco::Eco>,
     /// Generation counter for `pending_eco`, bumped only when it changes.
@@ -128,6 +130,8 @@ struct Published {
     unsaved: std::sync::atomic::AtomicBool,
     /// Current interactive routing settings (`Engine.route_settings`).
     route_settings: ArcSwap<ticad_route::RouteSettings>,
+    /// Fixed segments of the active route session (`(start, end, width_nm)`).
+    active_route_segments: ArcSwap<Vec<(ticad_model::Point, ticad_model::Point, ticad_model::Nm)>>,
 }
 
 impl EngineHandle {
@@ -139,10 +143,12 @@ impl EngineHandle {
             path: ArcSwapOption::new(engine.board_path().map(Arc::new)),
             jobs: ArcSwap::from(engine.jobs()),
             journal_size: ArcSwapOption::new(engine.journal_size_atomic()),
+            tool_state_sender: ArcSwapOption::new(engine.tool_state_sender().map(Arc::new)),
             pending_eco: ArcSwapOption::new(engine.pending_eco.clone()),
             pending_eco_gen: AtomicU64::new(engine.pending_eco_gen),
             unsaved: std::sync::atomic::AtomicBool::new(engine.s().is_ok_and(|s| s.unsaved())),
             route_settings: ArcSwap::from(Arc::new(engine.route_settings.clone())),
+            active_route_segments: ArcSwap::from(Arc::new(engine.active_route_segments())),
         });
         let (tx, rx) = mpsc::channel();
         let shared = published.clone();
@@ -166,6 +172,13 @@ impl EngineHandle {
     /// The engine's current interactive routing settings (`Engine.route_settings`).
     pub fn route_settings(&self) -> ticad_route::RouteSettings {
         (**self.published.route_settings.load()).clone()
+    }
+
+    /// Fixed segments of the active route session (`(start, end, width_nm)`), lock-free.
+    pub fn active_route_segments(
+        &self,
+    ) -> Arc<Vec<(ticad_model::Point, ticad_model::Point, ticad_model::Nm)>> {
+        self.published.active_route_segments.load_full()
     }
 
     /// Queue the command `id` with `params`. The reply arrives on the returned receiver, after
@@ -293,6 +306,14 @@ impl EngineHandle {
             .map(|a| a.load(Ordering::Relaxed))
     }
 
+    /// Lock-free handle for sending in-progress tool state to the active recovery journal writer.
+    pub fn tool_state_sender(&self) -> Option<crate::journal_writer::ToolStateSender> {
+        self.published
+            .tool_state_sender
+            .load_full()
+            .map(|s| (*s).clone())
+    }
+
     /// Flush all pending commits to the recovery journal and fsync.
     pub fn flush_journal(&self) {
         let _ = self.query(|e| e.flush_journal());
@@ -332,6 +353,11 @@ impl EngineHandle {
     /// Return the recovery status from the most recent `open` call, if any.
     pub fn recovery_status(&self) -> Option<RecoveryStatus> {
         self.query(|e| e.recovery_status().cloned()).flatten()
+    }
+
+    /// Whether a route session is currently active on the underlying engine.
+    pub fn has_active_route(&self) -> bool {
+        self.query(Engine::has_active_route).unwrap_or(false)
     }
 
     /// Discard recovered changes (keeping the journal as a dated file) and reopen the saved board.
@@ -417,6 +443,20 @@ fn pump(engine: &mut Engine, published: &Published, subs: &mut Vec<Sub>) {
     published.path.store(engine.board_path().map(Arc::new));
     published.jobs.store(engine.jobs());
     published.journal_size.store(engine.journal_size_atomic());
+    let current_tss = engine.tool_state_sender();
+    let tss_changed = {
+        let prev_tss = published.tool_state_sender.load();
+        match (prev_tss.as_deref(), current_tss.as_ref()) {
+            (None, None) => false,
+            (Some(a), Some(b)) => !a.same_channel(b),
+            _ => true,
+        }
+    };
+    if tss_changed {
+        published
+            .tool_state_sender
+            .store(current_tss.map(Arc::new));
+    }
     published
         .unsaved
         .store(engine.s().is_ok_and(|s| s.unsaved()), Ordering::Relaxed);
@@ -430,6 +470,12 @@ fn pump(engine: &mut Engine, published: &Published, subs: &mut Vec<Sub>) {
         published
             .route_settings
             .store(Arc::new(engine.route_settings.clone()));
+    }
+    let next_route_segs = engine.active_route_segments();
+    if **published.active_route_segments.load() != next_route_segs {
+        published
+            .active_route_segments
+            .store(Arc::new(next_route_segs));
     }
     subs.retain_mut(|sub| {
         while let Ok(cs) = sub.feed.try_recv() {

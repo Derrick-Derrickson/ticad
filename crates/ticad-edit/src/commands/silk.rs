@@ -10,7 +10,7 @@ fn nm_to_mm(nm: i64) -> f64 {
 }
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
-    let mut s = CommandSpec::new("silk.ref", "Move, rotate, hide or show a reference");
+    let mut s = CommandSpec::new("silk.ref", "Move, Rotate, Hide or Show a Reference");
     s.description = "Move, rotate, hide or show the reference designator of one footprint; the position needs both x and y, and whatever is left out is kept.".into();
     s.keywords = vec!["reference".into(), "designator".into(), "silk".into(), "move".into(), "hide".into()];
     s.menu = Some("Place/Reference".into());
@@ -37,7 +37,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut s = CommandSpec::new("silk.refs_auto", "Place every reference beside its part");
+    let mut s = CommandSpec::new("silk.refs_auto", "Place Every Reference Beside Its Part");
     s.description = "Place every visible reference beside its part, outside the courtyard and clear of pads and other references; with hide, hide those that have no room.".into();
     s.keywords = vec!["reference".into(), "designator".into(), "silk".into(), "auto".into()];
     s.menu = Some("Place/References auto".into());

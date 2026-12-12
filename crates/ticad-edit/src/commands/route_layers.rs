@@ -105,7 +105,7 @@ fn use_pair_cmd(e: &mut Engine, p: &Params) -> Reply {
 }
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
-    let mut via_type = CommandSpec::new("route.via_type", "Route via type");
+    let mut via_type = CommandSpec::new("route.via_type", "Set Via Type");
     via_type.description = "Choose, step through (next or previous), revert to auto, or report the active via type from the rule-permitted types.".into();
     via_type.keywords = vec!["route".into(), "via".into(), "type".into(), "blind".into(), "buried".into(), "micro".into()];
     via_type.menu = Some("Route/Via type".into());
@@ -117,7 +117,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         .doc("Via type (through, blind, buried, micro, stacked_micro, staggered_micro), \"next\", \"previous\", \"auto\", or omit to report.")];
     r.register(via_type, Box::new(via_type_cmd))?;
 
-    let mut layer_pair = CommandSpec::new("route.layer_pair", "Define route layer pair");
+    let mut layer_pair = CommandSpec::new("route.layer_pair", "Define Layer Pair");
     layer_pair.description = "Define or update a named copper layer pair stored with the board for toggling during routing.".into();
     layer_pair.keywords = vec!["route".into(), "layer".into(), "pair".into(), "via".into(), "toggle".into()];
     layer_pair.menu = Some("Route/Layer pair".into());
@@ -131,7 +131,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     ];
     r.register(layer_pair, Box::new(layer_pair_cmd))?;
 
-    let mut use_pair = CommandSpec::new("route.use_pair", "Use route layer pair");
+    let mut use_pair = CommandSpec::new("route.use_pair", "Use Layer Pair");
     use_pair.description = "Activate a named layer pair stored with the board so layer-change toggling switches between its two layers, or pass \"none\" to clear.".into();
     use_pair.keywords = vec!["route".into(), "layer".into(), "pair".into(), "use".into(), "active".into()];
     use_pair.menu = Some("Route/Use layer pair".into());

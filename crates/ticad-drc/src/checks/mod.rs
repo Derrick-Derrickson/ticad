@@ -13,7 +13,6 @@ pub mod flex;
 pub mod footprint;
 pub mod holes;
 pub mod interlayer;
-pub mod legacy;
 pub mod library;
 pub mod mask;
 pub mod outline;
@@ -49,7 +48,6 @@ pub fn register(reg: &mut Registry) {
     footprint::register(reg);
     holes::register(reg);
     interlayer::register(reg);
-    legacy::register(reg);
     library::register(reg);
     mask::register(reg);
     outline::register(reg);

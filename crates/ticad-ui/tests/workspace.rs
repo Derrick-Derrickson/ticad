@@ -80,8 +80,8 @@ fn req_ui_189_dock_float_tab_hide_every_panel() {
 
     let ids: Vec<String> = headless.shell.registered_panel_ids().to_vec();
     // 6 sample panels (including "layers", "properties", and "search", which replace the built-in ones)
-    // + built-in "history", "versions", "overview", "select_filter", "query_builder", "object_list", and "route_settings" panels registered in Shell::new.
-    assert_eq!(ids.len(), 13);
+    // + built-in "design_status", "history", "versions", "overview", "select_filter", "query_builder", "object_list", "route_settings", and "nets" panels registered in Shell::new.
+    assert_eq!(ids.len(), 15);
 
     let edges = [
         DockEdge::Leading,
@@ -233,6 +233,14 @@ fn req_ui_191_reset_panel_layout() {
 fn default_layout_canvas_keeps_at_least_60_percent() {
     for size in [[1500u32, 950], [1280, 800]] {
         let mut headless = HeadlessShell::new(None, size).expect("headless shell starts");
+        // Without a GPU (CI's lavapipe) the software-renderer notice and status
+        // indicator are showing; this test measures the dock layout, so clear both.
+        headless
+            .shell
+            .state
+            .messages
+            .dismiss_key(ticad_ui::sw_notice::KEY_SOFTWARE_RENDERER);
+        headless.shell.state.status.software_renderer = false;
         register_sample_panels(&mut headless.shell);
         headless.render_initial();
 

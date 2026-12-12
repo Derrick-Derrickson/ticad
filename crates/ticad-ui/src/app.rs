@@ -83,7 +83,7 @@ pub struct ShellState {
     pub snapshot: Option<Arc<Snapshot>>,
     pub board_path: Option<PathBuf>,
     changes_rx: Option<Receiver<Arc<ChangeSet>>>,
-    pending_replies: Vec<(String, bool, Receiver<Reply>)>,
+    pending_replies: Vec<(String, bool, bool, Receiver<Reply>)>,
     pub log: Vec<String>,
     pub(crate) remote: Vec<Remote>,
     pub(crate) scene_cache: Option<(u64, Arc<ticad_model::Board>, Arc<GpuScene>)>,
@@ -109,14 +109,22 @@ pub struct ShellState {
     pub(crate) console_echo: Option<ticad_edit::ConsoleEchoHandle>,
     pub(crate) keymap_handle: Option<KeymapHandle>,
     pub(crate) units_handle: Option<UnitsHandle>,
+    pub(crate) net_report_handle: Option<ticad_edit::net_rows::NetReportHandle>,
+    pub(crate) violation_nav_handle: Option<ticad_edit::violation_view::ViolationNavHandle>,
+    pub(crate) pending_open_rule: Option<String>,
+    pub(crate) pending_violations_filter: Option<ticad_edit::violation_view::SeverityFilter>,
+    pub(crate) panel_context_menu_handled: bool,
     last_units: ticad_model::numeric::LengthUnit,
     pub(crate) view_handle: Option<ViewHandle>,
     pub(crate) last_view_rev: u64,
     pub input: crate::input::InputRouter,
+    pub gesture_recorder: ticad_edit::gesture::StrokeRecorder,
     pub scale: DisplayScale,
     pub antialiasing: Antialiasing,
     pub(crate) appearance_mapper: crate::canvas::appearance_map::AppearanceMapper,
-    last_appearance_rev: u64,
+    pub(crate) appearance_handle: Option<ticad_edit::appearance::AppearanceHandle>,
+    pub(crate) last_appearance_rev: u64,
+    pub(crate) board_group_id: crate::multi_view::BoardGroupId,
     pub journal_size: Option<u64>,
     last_autosave_check_ms: Option<u64>,
     pending_autosave: Option<Receiver<Result<bool, String>>>,
@@ -127,6 +135,7 @@ pub struct ShellState {
     pub osd: crate::osd::OsdState,
     pub messages: crate::status::MessageBar,
     pub drc_prefill: crate::drc_prefill::DrcPrefillDialog,
+    pub cmdline: crate::cmdline::CommandLineState,
     synced_jobs: bool,
     status_events: Vec<crate::status::StatusBarEvent>,
     message_events: Vec<crate::status::MessageBarEvent>,
@@ -156,7 +165,12 @@ pub struct ShellState {
     last_has_pending_eco: bool,
     pub(crate) pending_eco_became_some: bool,
     pub(crate) open_preferences_requested: bool,
+    pub(crate) open_shortcuts_requested: bool,
+    pub(crate) open_toolbars_requested: bool,
     pub(crate) unsaved_cached: bool,
+    pub(crate) canvas_layer_id: Option<egui::LayerId>,
+    pub(crate) last_canvas_rect: Option<egui::Rect>,
+    pub pick_menu: crate::canvas::pick_menu::PickMenuState,
     pub(crate) manage_documents: bool,
     pub(crate) pending_document_opens: Vec<PathBuf>,
     pub(crate) route_options_in_flight: u32,
@@ -175,7 +189,7 @@ impl ShellState {
         live: Live,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> Self {
-        Self::new_with_wake_and_resolver(handle, live, wake, ThemeResolver::system())
+        Self::new_with_wake_and_resolver(handle, live, wake, ThemeResolver::system(), false)
     }
 
     /// Create `ShellState` with an explicit wakeup callback and [`ThemeResolver`].
@@ -184,6 +198,7 @@ impl ShellState {
         live: Live,
         wake: Arc<dyn Fn() + Send + Sync>,
         mut theme_resolver: ThemeResolver,
+        attach_default_prefs: bool,
     ) -> Self {
         let wake_commit = wake.clone();
         handle.set_wake(move || wake_commit());
@@ -234,6 +249,12 @@ impl ShellState {
         let units_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.units()));
+        let net_report_handle = handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.net_report()));
+        let violation_nav_handle = handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.violation_nav()));
         let view_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.view()));
@@ -252,7 +273,9 @@ impl ShellState {
         let select_filter_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.select_filter()));
-        let antialiasing = Self::read_antialiasing(prefs_handle.as_ref());
+        let relative_origin_handle = handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.relative_origin()));
         if let Some(th) = &theme_handle {
             theme_resolver.set_preference(th.get());
         }
@@ -277,6 +300,16 @@ impl ShellState {
             let _ = ph.register_schema(crate::overlays::clearance::register_clearance_prefs);
             let _ = ph.register_schema(crate::overlays::grid::register_grid_prefs);
             let _ = ph.register_schema(crate::overlays::hover::register_hover_prefs);
+            let _ = ph.register_schema(crate::status_fields::register_status_prefs);
+            let _ = ph.register_schema(crate::session_restore::register_session_prefs);
+            let _ = ph.register_schema(crate::widgets::table_sync::register_table_sync_prefs);
+            if let Some(dir) = &recovery_state_dir {
+                let _ = ph.attach(dir.join("prefs.toml"));
+            } else if attach_default_prefs
+                && let Some(prefs_path) = ticad_edit::prefs::Prefs::default_path()
+            {
+                let _ = ph.attach(prefs_path);
+            }
             scale.sync_from_prefs(ph);
             label_settings.sync_from_prefs(ph);
             cursor_settings.sync_from_prefs(ph);
@@ -284,6 +317,7 @@ impl ShellState {
             grid_settings.sync_from_prefs(ph);
             hover_settings.sync_from_prefs(ph);
         }
+        let antialiasing = Self::read_antialiasing(prefs_handle.as_ref());
         let ui_tokens =
             Tokens::for_theme(theme_resolver.resolve()).with_font_scale(scale.effective_font_scale());
         let mut editor = if let Some(tool) = handle.dispatcher().and_then(|d| {
@@ -318,11 +352,17 @@ impl ShellState {
         if let Some(rn) = ratsnest_handle {
             editor.attach_ratsnest(rn);
         }
+        if let Some(ro) = relative_origin_handle {
+            editor.attach_relative_origin(ro);
+        }
         editor.set_sheet_visible(view_handle.as_ref().is_some_and(ViewHandle::sheet));
         editor.set_grid_visible(view_handle.as_ref().is_none_or(ViewHandle::grid));
         editor.attach_wake(wake.clone());
         editor.attach_jobs(handle.jobs());
         editor.set_route_settings(handle.route_settings());
+        if let Some(sender) = handle.tool_state_sender() {
+            editor.attach_tool_state_sender(sender);
+        }
         status.journal_bytes = journal_size;
         status.rule_mode = editor.rule_mode();
         let last_units = units_handle
@@ -357,7 +397,7 @@ impl ShellState {
                 grid_settings.clone(),
                 hover_settings.clone(),
                 hover_tracker.clone(),
-                appearance_handle,
+                appearance_handle.clone(),
             ),
             label_settings,
             cursor_settings,
@@ -379,14 +419,22 @@ impl ShellState {
             console_echo,
             keymap_handle,
             units_handle,
+            net_report_handle,
+            violation_nav_handle,
+            pending_open_rule: None,
+            pending_violations_filter: None,
+            panel_context_menu_handled: false,
             last_units,
             view_handle,
             last_view_rev: 0,
             input: crate::input::InputRouter::new(),
+            gesture_recorder: ticad_edit::gesture::StrokeRecorder::new(),
             scale,
             antialiasing,
             appearance_mapper: crate::canvas::appearance_map::AppearanceMapper::new(),
+            appearance_handle,
             last_appearance_rev: 0,
+            board_group_id: crate::multi_view::next_board_group_id(),
             journal_size,
             last_autosave_check_ms: None,
             pending_autosave: None,
@@ -394,6 +442,7 @@ impl ShellState {
             status,
             progress: crate::progress::ProgressTracker::new(),
             drc_prefill: crate::drc_prefill::DrcPrefillDialog::new(),
+            cmdline: crate::cmdline::CommandLineState::new(),
             window_focused: true,
             osd: crate::osd::OsdState::default(),
             messages: crate::status::MessageBar::new(),
@@ -425,7 +474,12 @@ impl ShellState {
             last_has_pending_eco: false,
             pending_eco_became_some: false,
             open_preferences_requested: false,
+            open_shortcuts_requested: false,
+            open_toolbars_requested: false,
             unsaved_cached: false,
+            canvas_layer_id: None,
+            last_canvas_rect: None,
+            pick_menu: crate::canvas::pick_menu::PickMenuState::new(),
             manage_documents: false,
             pending_document_opens: Vec::new(),
             route_options_in_flight: 0,
@@ -434,9 +488,11 @@ impl ShellState {
         state.refresh_unsaved();
         if let Some(status) = recovery_status {
             crate::recovery::post_recovery_message(&mut state, &status);
+            crate::recovery_resume::resume_after_recovery(&mut state, &status);
         }
         state.sync_cursor_click_handler();
         state.sync_cursor_move_handler();
+        crate::status_fields::sync_status_fields(&mut state);
         state
     }
 
@@ -475,7 +531,7 @@ impl ShellState {
                         crate::live::ACTION_FILE_CHANGE_RELOAD => {
                             self.messages.dismiss(*id);
                             self.external_change_msg_id = None;
-                            self.send_command_inner("file.revert", Params::new(), true, false);
+                            self.send_command_inner("file.revert", Params::new(), true, false, false);
                         }
                         crate::live::ACTION_FILE_CHANGE_KEEP => {
                             self.messages.dismiss(*id);
@@ -486,7 +542,7 @@ impl ShellState {
                             self.messages.dismiss(*id);
                             self.disk_diverged = false;
                             let params = self.pending_save_params.take().unwrap_or_default();
-                            self.send_command_inner("board.save", params, false, false);
+                            self.send_command_inner("board.save", params, false, false, false);
                         }
                         crate::live::ACTION_SAVE_OVERWRITE_CANCEL => {
                             self.messages.dismiss(*id);
@@ -576,7 +632,7 @@ impl ShellState {
             .unwrap_or_default()
     }
 
-    pub(crate) fn appearance_and_theme(
+    pub fn appearance_and_theme(
         &self,
     ) -> (
         ticad_edit::appearance::Appearance,
@@ -594,7 +650,11 @@ impl ShellState {
                 ticad_edit::canvas_theme::CanvasTheme::standard_dark(),
             );
         };
-        let appearance = reg.appearance().get();
+        let appearance = self
+            .appearance_handle
+            .as_ref()
+            .map(ticad_edit::appearance::AppearanceHandle::get)
+            .unwrap_or_else(|| reg.appearance().get());
         let theme = reg
             .theme_store()
             .resolve(appearance.theme_name())
@@ -604,12 +664,15 @@ impl ShellState {
 
     pub(crate) fn sync_appearance(&mut self) -> bool {
         let rev = self
-            .handle
-            .dispatcher()
-            .and_then(|d| {
-                d.as_any()
-                    .downcast_ref::<Registry>()
-                    .map(|r| r.appearance().revision())
+            .appearance_handle
+            .as_ref()
+            .map(ticad_edit::appearance::AppearanceHandle::revision)
+            .or_else(|| {
+                self.handle.dispatcher().and_then(|d| {
+                    d.as_any()
+                        .downcast_ref::<Registry>()
+                        .map(|r| r.appearance().revision())
+                })
             })
             .unwrap_or(0);
         if rev != self.last_appearance_rev {
@@ -738,9 +801,22 @@ impl ShellState {
             .unwrap_or_default()
     }
 
+    /// Read the active mouse stroke gesture settings from preferences.
+    pub fn gesture_settings(&self) -> ticad_edit::gesture::GestureSettings {
+        self.prefs_handle
+            .as_ref()
+            .map(ticad_edit::gesture::GestureSettings::from_prefs)
+            .unwrap_or_default()
+    }
+
     /// Shared view handle for synchronous view commands and history.
     pub fn view_handle(&self) -> Option<&ViewHandle> {
         self.view_handle.as_ref()
+    }
+
+    /// Shared appearance handle for layer visibility, opacity, and active layer state.
+    pub fn appearance_handle(&self) -> Option<&ticad_edit::appearance::AppearanceHandle> {
+        self.appearance_handle.as_ref()
     }
 
     /// Shared keymap handle for shortcut resolution and binding management.
@@ -840,7 +916,15 @@ impl ShellState {
     }
 
     fn is_ui_thread_view_command(&self, id: &str) -> bool {
-        if (!id.starts_with("view.") && !id.starts_with("cursor.")) || id == "view.render" {
+        if id == "drc.next" || id == "drc.prev" {
+            return true;
+        }
+        if (!id.starts_with("view.")
+            && !id.starts_with("cursor.")
+            && !id.starts_with("ui.toolbar_")
+            && !id.starts_with("ui.menu_"))
+            || id == "view.render"
+        {
             return false;
         }
         self.handle
@@ -945,7 +1029,7 @@ impl ShellState {
         point: ticad_model::units::Point,
         modifiers: ticad_edit::tool::Modifiers,
     ) {
-        self.status.cursor = Some(point);
+        crate::status_fields::sync_cursor_fields(self, point);
         self.kbd_cursor_active = true;
         let tool_commands = if let Some(snap) = self.snapshot.clone() {
             let step = ticad_edit::kbd_cursor::apply_cursor_position(
@@ -1103,17 +1187,189 @@ impl ShellState {
             .on_command_result(cmd, !reply.is_error, self.snapshot.as_deref());
     }
 
+    fn open_under_cursor_popup(
+        &mut self,
+        id: &str,
+        params: &Params,
+    ) -> Option<ticad_model::units::Point> {
+        let snap = self.snapshot.clone()?;
+        let point = match (params.length("x"), params.length("y")) {
+            (Some(x), Some(y)) => ticad_model::units::Point::new(x, y),
+            _ => self
+                .editor
+                .cursor()
+                .map(|c| c.raw)
+                .unwrap_or(self.editor.view.center),
+        };
+        let screen_pos = if let Some(rect) = self.last_canvas_rect {
+            let vp = ticad_edit::view::ViewportSize::new(rect.width() as f64, rect.height() as f64);
+            let sp = self.editor.view.board_to_screen(point, vp);
+            egui::pos2(rect.min.x + sp.x as f32, rect.min.y + sp.y as f32)
+        } else {
+            egui::pos2(200.0, 200.0)
+        };
+        if id == "inspect.under_cursor" {
+            let (appearance, _) = self.appearance_and_theme();
+            let candidates = ticad_edit::pick::pick(
+                point,
+                crate::canvas::pick_menu::UNDER_CURSOR_RADIUS_NM,
+                &self.editor.select_filter().get(),
+                &appearance,
+                &snap,
+            );
+            self.pick_menu
+                .open_objects_under_cursor(screen_pos, &candidates, &snap.board);
+        } else if id == "drc.under_cursor" {
+            use crate::canvas::pick_menu::ViolationSource;
+            let markers = crate::canvas::pick_menu::SnapshotViolationSource.violations_at(
+                &snap,
+                point,
+                crate::canvas::pick_menu::UNDER_CURSOR_RADIUS_NM,
+            );
+            self.pick_menu
+                .open_violations_under_cursor(screen_pos, &markers);
+        }
+        Some(point)
+    }
+
+    pub(crate) fn apply_pick_menu_actions(
+        &mut self,
+        actions: Vec<crate::canvas::pick_menu::PickMenuAction>,
+    ) {
+        use crate::canvas::pick_menu::PickMenuAction;
+        for action in actions {
+            match action {
+                PickMenuAction::SelectObject { uuid, modifiers } => {
+                    if modifiers.shift {
+                        self.editor.selection.add(uuid);
+                    } else if modifiers.ctrl {
+                        self.editor.selection.toggle(uuid);
+                    } else {
+                        self.editor.selection.replace([uuid]);
+                    }
+                    let items = self.editor.selection.items().to_vec();
+                    if let Some(sh) = self.editor.shared_selection() {
+                        sh.replace(items.clone());
+                    }
+                    let _ = self
+                        .handle
+                        .invoke_read("select.set", Params::new().text("items", &items.join(" ")));
+                }
+                PickMenuAction::ZoomObject { uuid } => {
+                    self.trigger_pick_menu_object_zoom(&uuid);
+                }
+                PickMenuAction::InspectObject { uuid } => {
+                    self.trigger_pick_menu_object_inspect(&uuid);
+                }
+                PickMenuAction::SelectViolation { selection_id } => {
+                    self.trigger_pick_menu_violation_select(&selection_id);
+                }
+                PickMenuAction::ZoomViolation { goto_target } => {
+                    self.trigger_pick_menu_violation_zoom(&goto_target);
+                }
+                PickMenuAction::InspectViolation { key } => {
+                    self.trigger_pick_menu_violation_inspect(&key);
+                }
+            }
+        }
+    }
+
+    pub fn trigger_pick_menu_object_select(&mut self, uuid: &str) {
+        self.editor.selection.replace([uuid.to_owned()]);
+        if let Some(sh) = self.editor.shared_selection() {
+            sh.replace(self.editor.selection.items().to_vec());
+        }
+        let _ = self
+            .handle
+            .invoke_read("select.set", Params::new().text("items", uuid));
+        self.pick_menu.close();
+    }
+
+    pub fn trigger_pick_menu_object_zoom(&mut self, uuid: &str) {
+        self.editor.selection.replace([uuid.to_owned()]);
+        if let Some(sh) = self.editor.shared_selection() {
+            sh.replace(self.editor.selection.items().to_vec());
+        }
+        let _ = self
+            .handle
+            .invoke_read("select.set", Params::new().text("items", uuid));
+        self.send_command("view.zoom_fit_selection", Params::new());
+        self.pick_menu.close();
+    }
+
+    pub fn trigger_pick_menu_object_inspect(&mut self, uuid: &str) {
+        self.editor.selection.replace([uuid.to_owned()]);
+        if let Some(sh) = self.editor.shared_selection() {
+            sh.replace(self.editor.selection.items().to_vec());
+        }
+        let reply = self
+            .handle
+            .invoke_read("inspect.report", Params::new().text("item", uuid));
+        if !reply.text.is_empty() {
+            if reply.is_error {
+                self.status.set_transient(reply.text.clone());
+            }
+            self.log.push(reply.text);
+        }
+        self.pick_menu.close();
+    }
+
+    pub fn trigger_pick_menu_violation_select(&mut self, selection_id: &str) {
+        self.editor.selection.replace([selection_id.to_owned()]);
+        if let Some(sh) = self.editor.shared_selection() {
+            sh.replace(self.editor.selection.items().to_vec());
+        }
+        self.pick_menu.close();
+    }
+
+    pub fn trigger_pick_menu_violation_zoom(&mut self, goto_target: &str) {
+        self.send_command("view.goto", Params::new().text("target", goto_target));
+        self.pick_menu.close();
+    }
+
+    pub fn trigger_pick_menu_violation_inspect(&mut self, key: &ticad_drc::ViolationKey) {
+        let sel_id = ticad_edit::overlays::markers::marker_selection_id(key);
+        self.editor.selection.replace([sel_id]);
+        if let Some(sh) = self.editor.shared_selection() {
+            sh.replace(self.editor.selection.items().to_vec());
+        }
+        let summary = if let Some(snap) = self.snapshot.as_ref() {
+            ticad_edit::overlays::markers::collect_markers(snap)
+                .iter()
+                .find(|m| &m.key == key)
+                .map(|m| {
+                    let entry = crate::canvas::pick_menu::ViolationEntry::from_marker(m);
+                    if entry.detail.is_empty() {
+                        entry.label
+                    } else {
+                        format!("{} — {}", entry.label, entry.detail)
+                    }
+                })
+                .unwrap_or_else(|| key.to_string())
+        } else {
+            key.to_string()
+        };
+        self.status.set_transient(summary.clone());
+        self.log.push(summary);
+        self.pick_menu.close();
+    }
+
     /// Send a registry command to the commit thread without blocking the UI thread.
     /// Read-only view commands are answered synchronously on the UI thread so they never
     /// enter the commit queue and take effect in the same frame (ARCH_UI_005).
     pub fn send_command(&mut self, id: &str, params: Params) {
-        self.send_command_inner(id, params, true, false);
+        self.send_command_inner(id, params, true, false, false);
+    }
+
+    /// Send a registry command invoked from the main-window command line.
+    pub fn send_command_from_cmdline(&mut self, id: &str, params: Params) {
+        self.send_command_inner(id, params, true, false, true);
     }
 
     /// Send a registry command invoked by a hotkey; if the reply declares an indicator,
     /// show it on the canvas OSD (REQ_UI_078, UIG-062).
     pub fn send_command_from_hotkey(&mut self, id: &str, params: Params) {
-        self.send_command_inner(id, params, true, true);
+        self.send_command_inner(id, params, true, true, false);
     }
 
     fn send_command_inner(
@@ -1122,6 +1378,7 @@ impl ShellState {
         mut params: Params,
         check_overwrite: bool,
         from_hotkey: bool,
+        from_cmdline: bool,
     ) {
         if id == "check.drc" && params.bool("refill").is_none() {
             let stale_count = self
@@ -1181,13 +1438,48 @@ impl ShellState {
                 return;
             }
         }
-        if self.is_ui_thread_view_command(id) {
-            let reply = self.handle.invoke_read(id, params);
+        if id == "inspect.under_cursor" || id == "drc.under_cursor" {
+            let resolved_params = if let Some(point) = self.open_under_cursor_popup(id, &params)
+                && params.get("x").is_none()
+                && params.get("y").is_none()
+            {
+                params
+                    .clone()
+                    .with("x", ticad_engine::command::Value::Length(point.x))
+                    .with("y", ticad_engine::command::Value::Length(point.y))
+            } else {
+                params
+            };
+            let reply = self.handle.invoke_read(id, resolved_params);
             if !reply.text.is_empty() {
                 if reply.is_error {
                     self.status.set_transient(reply.text.clone());
                 }
                 self.log.push(reply.text.clone());
+            }
+            if from_cmdline {
+                if reply.is_error {
+                    self.cmdline.set_error(reply.text.clone());
+                } else {
+                    self.cmdline.clear_error();
+                }
+            }
+            return;
+        }
+        if self.is_ui_thread_view_command(id) {
+            let reply = self.handle.invoke_read(id, params);
+            if !reply.text.is_empty() {
+                if reply.is_error || id == "drc.next" || id == "drc.prev" {
+                    self.status.set_transient(reply.text.clone());
+                }
+                self.log.push(reply.text.clone());
+            }
+            if from_cmdline {
+                if reply.is_error {
+                    self.cmdline.set_error(reply.text.clone());
+                } else {
+                    self.cmdline.clear_error();
+                }
             }
             if from_hotkey
                 && !reply.is_error
@@ -1196,14 +1488,20 @@ impl ShellState {
                 self.osd.show(indicator.clone());
             }
             self.sync_view_from_handle();
+            let _ = crate::multi_view::sync_shared_selection(self);
             self.sync_units_from_handle();
             let _ = self.drain_pending_cursor_moves();
             let _ = self.drain_pending_cursor_clicks();
             return;
         }
         self.progress.note_pending_command(id);
-        let rx = self.handle.invoke(id, params);
-        self.pending_replies.push((id.to_owned(), from_hotkey, rx));
+        let rx = if from_cmdline {
+            self.handle.invoke_tl(id, params)
+        } else {
+            self.handle.invoke(id, params)
+        };
+        self.pending_replies
+            .push((id.to_owned(), from_hotkey, from_cmdline, rx));
     }
 
     /// Poll for commit-thread snapshot updates, command replies, and remote updates.
@@ -1215,6 +1513,8 @@ impl ShellState {
             match rx.try_recv() {
                 Ok(Ok(_)) => {
                     self.board_path = self.handle.path();
+                    self.editor
+                        .sync_tool_state_sender(self.handle.tool_state_sender());
                     self.refresh_unsaved();
                     if self.track_active_board
                         && let Some(p) = &self.board_path
@@ -1223,6 +1523,7 @@ impl ShellState {
                     }
                     if let Some(status) = self.handle.recovery_status() {
                         crate::recovery::post_recovery_message(self, &status);
+                        crate::recovery_resume::resume_after_recovery(self, &status);
                     }
                     if self.watch_on_open
                         && !self
@@ -1262,11 +1563,18 @@ impl ShellState {
         }
 
         let mut remaining = Vec::with_capacity(self.pending_replies.len());
-        for (cmd, from_hotkey, rx) in std::mem::take(&mut self.pending_replies) {
+        for (cmd, from_hotkey, from_cmdline, rx) in std::mem::take(&mut self.pending_replies) {
             match rx.try_recv() {
                 Ok(reply) => {
                     if !reply.text.is_empty() {
                         self.log.push(reply.text.clone());
+                    }
+                    if from_cmdline {
+                        if reply.is_error {
+                            self.cmdline.set_error(reply.text.clone());
+                        } else {
+                            self.cmdline.clear_error();
+                        }
                     }
                     if from_hotkey
                         && !reply.is_error
@@ -1283,8 +1591,13 @@ impl ShellState {
                     self.handle_command_reply(&cmd, &reply);
                     changed = true;
                 }
-                Err(std::sync::mpsc::TryRecvError::Empty) => remaining.push((cmd, from_hotkey, rx)),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    remaining.push((cmd, from_hotkey, from_cmdline, rx));
+                }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    if from_cmdline {
+                        self.cmdline.set_error("commit thread stopped");
+                    }
                     self.progress.finish_pending_command(
                         &cmd,
                         true,
@@ -1327,6 +1640,11 @@ impl ShellState {
             self.snapshot = latest;
             self.board_path = self.handle.path();
             self.refresh_unsaved();
+            if (board_changed || self.snapshot.is_none())
+                && let Some(h) = &self.net_report_handle
+            {
+                h.clear();
+            }
             if prev_rev != next_rev || board_changed || prev_rev.is_none() {
                 if let Some(snap) = &self.snapshot {
                     self.editor.sync_snapshot(snap);
@@ -1346,6 +1664,9 @@ impl ShellState {
             changed = true;
         }
         if crate::status_unrouted::sync_unrouted_count(self) {
+            changed = true;
+        }
+        if crate::status_fields::sync_status_fields(self) {
             changed = true;
         }
 
@@ -1385,6 +1706,9 @@ impl ShellState {
         if self.sync_units_from_handle() {
             changed = true;
         }
+        if crate::multi_view::sync_shared_selection(self) {
+            changed = true;
+        }
         if self.pending_tool_back.swap(false, Ordering::AcqRel) {
             let _ = self.editor.step_back();
             changed = true;
@@ -1401,6 +1725,8 @@ impl ShellState {
         self.sync_tool_back_handler();
         self.sync_cursor_click_handler();
         self.sync_cursor_move_handler();
+        self.editor
+            .sync_tool_state_sender(self.handle.tool_state_sender());
 
         let rule_mode = self.editor.rule_mode();
         if self.status.rule_mode != rule_mode {
@@ -1438,10 +1764,51 @@ impl ShellState {
             live,
             self.wake.clone(),
             self.theme_resolver.clone(),
+            false,
         );
         s.track_active_board = self.track_active_board;
         s.watch_on_open = self.watch_on_open;
         s.manage_documents = self.manage_documents;
+        s
+    }
+
+    /// Clone a new synchronised view of the same board, sharing `EngineHandle`, `Snapshot`,
+    /// `SelectionHandle`, and `HoverTrackerHandle`, with independent `View` and `Appearance`.
+    pub(crate) fn clone_synchronized_view(&self) -> Self {
+        let mut s = self.clone_shell_config_for_new_document(self.handle.clone());
+        s.board_group_id = self.board_group_id;
+        s.snapshot = self.snapshot.clone();
+        s.board_path = self.board_path.clone();
+        s.scene_cache = self.scene_cache.clone();
+        s.fitted = self.fitted;
+        s.hover_tracker = self.hover_tracker.clone();
+        let view_handle = self
+            .view_handle
+            .as_ref()
+            .map(ViewHandle::clone_independent);
+        let appearance_handle = self
+            .appearance_handle
+            .as_ref()
+            .map(ticad_edit::appearance::AppearanceHandle::clone_independent);
+        s.editor.view = self.editor.view.clone();
+        if let Some(vh) = &view_handle {
+            s.last_view_rev = vh.rev();
+        }
+        s.view_handle = view_handle;
+        if let Some(ah) = &appearance_handle {
+            s.last_appearance_rev = ah.revision();
+        }
+        s.appearance_handle = appearance_handle.clone();
+        s.overlays = crate::overlays::OverlayRegistry::with_shell_settings(
+            s.label_settings.clone(),
+            s.cursor_settings.clone(),
+            s.clearance_settings.clone(),
+            s.grid_settings.clone(),
+            s.hover_settings.clone(),
+            s.hover_tracker.clone(),
+            appearance_handle,
+        );
+        let _ = crate::multi_view::sync_shared_selection(&mut s);
         s
     }
 
@@ -1481,8 +1848,10 @@ pub struct Shell {
     pub state: ShellState,
     pub documents: crate::documents::Documents,
     documents_handle: Option<ticad_edit::DocumentsHandle>,
+    pub view_arranger: crate::view_arrange::ViewArranger,
     pub workspace: Workspace,
     pub workspace_store: crate::workspace_store::WorkspaceStore,
+    pub session_store: crate::session_restore::SessionStore,
     last_observed_layout: Option<crate::workspace_store::StoredLayout>,
     menubar_slot: Option<RegionSlot>,
     toolbar_slot: Option<RegionSlot>,
@@ -1496,6 +1865,8 @@ pub struct Shell {
     pub latency: ShellLatency,
     pub palette: crate::palette::CommandPalette,
     pub preferences: crate::dialogs::preferences::PreferencesDialog,
+    pub shortcuts: crate::dialogs::shortcuts::ShortcutsDialog,
+    pub toolbars: crate::dialogs::toolbars::ToolbarsDialog,
     pub board_setup: crate::dialogs::board_setup::BoardSetupDialog,
     pub menus: crate::menus::MenuChrome,
     pub menubar_visible: bool,
@@ -1545,7 +1916,11 @@ impl Shell {
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.documents()));
         let mut documents = crate::documents::Documents::new();
         if state.board_path.is_some() || state.snapshot.is_some() || state.pending_open.is_some() {
-            documents.push_active_slot(state.board_path.clone(), state.is_unsaved());
+            documents.push_view_slot(
+                state.board_path.clone(),
+                state.is_unsaved(),
+                state.board_group_id,
+            );
         }
         if let Some(dh) = &documents_handle {
             dh.set_open_boards(documents.open_entries(), documents.active_index());
@@ -1554,12 +1929,16 @@ impl Shell {
         latency.set_overlay_visible(overlay_visible);
         let workspace_store =
             crate::workspace_store::WorkspaceStore::load(state.recovery_state_dir.as_deref());
+        let session_store =
+            crate::session_restore::SessionStore::load(state.recovery_state_dir.as_deref());
         let mut shell = Self {
             state,
             documents,
             documents_handle,
+            view_arranger: crate::view_arrange::ViewArranger::new(),
             workspace,
             workspace_store,
+            session_store,
             last_observed_layout: None,
             menubar_slot: None,
             toolbar_slot: None,
@@ -1573,6 +1952,8 @@ impl Shell {
             latency,
             palette: crate::palette::CommandPalette::new(),
             preferences: crate::dialogs::preferences::PreferencesDialog::new(),
+            shortcuts: crate::dialogs::shortcuts::ShortcutsDialog::new(),
+            toolbars: crate::dialogs::toolbars::ToolbarsDialog::new(),
             board_setup: crate::dialogs::board_setup::BoardSetupDialog::new(),
             menus: crate::menus::MenuChrome::new(),
             menubar_visible: true,
@@ -1580,10 +1961,13 @@ impl Shell {
             menubar_restored_once: false,
             last_canvas_id: None,
         };
+        shell.palette.warm(&shell.state);
         crate::panels::console::ConsolePanel::register(&mut shell);
+        crate::panels::design_status::DesignStatusPanel::register(&mut shell);
         crate::panels::history::HistoryPanel::register(&mut shell);
         crate::panels::history_versions::VersionsPanel::register(&mut shell);
         crate::panels::layers::LayersPanel::register(&mut shell);
+        crate::panels::nets::NetsPanel::register(&mut shell);
         crate::panels::object_list::ObjectListPanel::register(&mut shell);
         crate::panels::overview::OverviewPanel::register(&mut shell);
         crate::panels::properties::PropertiesPanel::register(&mut shell);
@@ -1591,6 +1975,7 @@ impl Shell {
         crate::panels::route_settings::RouteSettingsPanel::register(&mut shell);
         crate::panels::search::SearchPanel::register(&mut shell);
         crate::panels::select_filter::SelectFilterPanel::register(&mut shell);
+        crate::panels::violations::ViolationsPanel::register(&mut shell);
         shell.restore_workspace_layout();
         shell
     }
@@ -1598,6 +1983,25 @@ impl Shell {
     /// Initialize the workspace store from `dir` (used by `App` when no test `state_dir` is set).
     pub fn init_workspace_store(&mut self, dir: Option<&std::path::Path>) {
         self.workspace_store = crate::workspace_store::WorkspaceStore::load(dir);
+    }
+
+    /// Initialize the session store from `dir` (used by `App` when no test `state_dir` is set).
+    pub fn init_session_store(&mut self, dir: Option<&std::path::Path>) {
+        self.session_store = crate::session_restore::SessionStore::load(dir);
+    }
+
+    /// Capture current open boards, views, appearance, and named views and queue a throttled save.
+    pub fn sync_session_store(&mut self) {
+        let data = crate::session_restore::capture_session_data(self);
+        self.session_store.set_data(data);
+        self.session_store.save_if_due();
+    }
+
+    /// Flush the current session state to disk immediately (e.g. on exit).
+    pub fn save_session_now(&mut self) {
+        let data = crate::session_restore::capture_session_data(self);
+        self.session_store.set_data(data);
+        self.session_store.save_if_dirty();
     }
 
     /// Restore the saved panel layout (or active preset) from `workspace_store`.
@@ -1711,10 +2115,29 @@ impl Shell {
         }
         for page_opt in handle.take_board_setup_requests() {
             self.preferences.close();
+            self.shortcuts.close();
+            self.toolbars.close();
             match page_opt {
                 Some(page) => self.board_setup.open_page(&page),
                 None => self.board_setup.open(),
             }
+        }
+        if let Some(rule) = self.state.pending_open_rule.take() {
+            self.preferences.close();
+            self.shortcuts.close();
+            self.toolbars.close();
+            let snap = self.state.snapshot.clone();
+            self.board_setup
+                .open_rule(&rule, snap.as_ref().map(|s| &*s.board));
+        }
+        if let Some(filter) = self.state.pending_violations_filter.take()
+            && let Some(panel) = self
+                .workspace
+                .panel_mut::<crate::panels::violations::ViolationsPanel>(
+                    crate::panels::violations::PANEL_ID,
+                )
+        {
+            panel.set_severity_filter(filter);
         }
     }
 
@@ -1733,16 +2156,20 @@ impl Shell {
         }
         if self.documents.is_empty() {
             self.state.pending_open = Some(self.state.handle.open_with_recovery_async(path.clone(), true));
-            self.documents.push_active_slot(Some(path), false);
+            self.documents
+                .push_view_slot(Some(path), false, self.state.board_group_id);
             self.sync_document_handles();
             return;
         }
         let engine = ticad_dsl::front_end_engine();
         let handle = EngineHandle::spawn(engine);
         let mut new_state = self.state.clone_shell_config_for_new_document(handle);
+        let new_group_id = new_state.board_group_id;
         new_state.pending_open = Some(new_state.handle.open_with_recovery_async(path.clone(), true));
+        crate::multi_view::detach_active_view_handles(&mut self.state);
         let old = std::mem::replace(&mut self.state, new_state);
-        self.documents.park_and_push_active(old, Some(path), false);
+        self.documents
+            .park_and_push_view_slot(old, Some(path), false, new_group_id);
         self.reattach_active_handles();
         self.sync_document_handles();
     }
@@ -1752,17 +2179,29 @@ impl Shell {
         if !self.documents.can_switch_to(idx) {
             return;
         }
+        crate::multi_view::detach_active_view_handles(&mut self.state);
         self.documents.swap_active_with(idx, &mut self.state);
+        crate::multi_view::attach_active_view_handles(&mut self.state);
         self.reattach_active_handles();
         self.sync_document_handles();
     }
 
+    /// Focus and activate an open document by its [`DocumentId`].
+    pub fn focus_document(&mut self, id: crate::documents::DocumentId) {
+        if let Some(idx) = self.documents.index_of_id(id) {
+            self.switch_document_index(idx);
+        }
+    }
+
     /// Request closing a document by ID. Prompts if unsaved unless `force` is true (UIG-004).
+    /// Closing one view when other views of the same board remain open skips the prompt.
     pub fn close_document_by_id(&mut self, id: crate::documents::DocumentId, force: bool) {
         let Some(idx) = self.documents.index_of_id(id) else {
             return;
         };
-        if !force && self.documents.request_close(idx).is_none() {
+        let group_id = self.documents.slots()[idx].board_group_id;
+        let is_last_view = self.documents.count_board_views(group_id) <= 1;
+        if !force && is_last_view && self.documents.request_close(idx).is_none() {
             return;
         }
         self.force_close_index(idx);
@@ -1770,6 +2209,7 @@ impl Shell {
 
     fn force_close_index(&mut self, idx: usize) {
         let (removed, next_state, was_active) = self.documents.remove_slot(idx);
+        let is_last_view = self.documents.count_board_views(removed.board_group_id) == 0;
         if was_active {
             let replacement = next_state.unwrap_or_else(|| {
                 let engine = ticad_dsl::front_end_engine();
@@ -1777,14 +2217,19 @@ impl Shell {
                 self.state.clone_shell_config_for_new_document(handle)
             });
             let old = std::mem::replace(&mut self.state, replacement);
-            if old.track_active_board
-                && let Some(p) = &old.board_path
-            {
-                crate::recovery::clear_open_board(old.recovery_state_dir.as_deref(), p);
+            crate::multi_view::attach_active_view_handles(&mut self.state);
+            if is_last_view {
+                if old.track_active_board
+                    && let Some(p) = &old.board_path
+                {
+                    crate::recovery::clear_open_board(old.recovery_state_dir.as_deref(), p);
+                }
+                let _ = old.handle.close_clean();
             }
-            let _ = old.handle.close_clean();
             self.reattach_active_handles();
-        } else if let Some(old) = removed.state {
+        } else if let Some(old) = removed.state
+            && is_last_view
+        {
             if old.track_active_board
                 && let Some(p) = &old.board_path
             {
@@ -1855,7 +2300,7 @@ impl Shell {
         self.documents.cancel_close();
     }
 
-    fn reattach_active_handles(&mut self) {
+    pub(crate) fn reattach_active_handles(&mut self) {
         if let Some(wh) = self
             .state
             .handle
@@ -1869,9 +2314,12 @@ impl Shell {
             .handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.documents()));
+        self.state
+            .editor
+            .sync_tool_state_sender(self.state.handle.tool_state_sender());
     }
 
-    fn sync_document_handles(&self) {
+    pub(crate) fn sync_document_handles(&self) {
         let entries = self.documents.open_entries();
         let active = self.documents.active_index();
         if let Some(dh) = &self.documents_handle {
@@ -1910,6 +2358,7 @@ impl Shell {
             active_path,
             self.state.is_unsaved(),
             has_board,
+            self.state.board_group_id,
         );
 
         for slot in self.documents.slots_mut() {
@@ -1967,7 +2416,49 @@ impl Shell {
                     changed = true;
                 }
             }
+            for req in dh.take_arrange_requests() {
+                match req {
+                    ticad_edit::ViewArrangeRequest::Tabs => {
+                        self.view_arranger.set_tabs();
+                        changed = true;
+                    }
+                    ticad_edit::ViewArrangeRequest::Tile { horizontal } => {
+                        self.view_arranger.set_tile(horizontal);
+                        changed = true;
+                    }
+                    ticad_edit::ViewArrangeRequest::Detach(target) => {
+                        let idx = match target {
+                            None => self.documents.active_index(),
+                            Some(q) => self.documents.find_by_query(&q),
+                        };
+                        if let Some(i) = idx
+                            && let Some(id) = self.documents.slots().get(i).map(|s| s.id)
+                        {
+                            let title = format!(
+                                "{} — {}",
+                                self.documents.display_label(i),
+                                crate::tr!("app-title", context: "Main window title")
+                            );
+                            self.view_arranger.detach(id, title, None);
+                            changed = true;
+                        }
+                    }
+                    ticad_edit::ViewArrangeRequest::NewView(target) => {
+                        let idx = match target {
+                            None => self.documents.active_index(),
+                            Some(q) => self.documents.find_by_query(&q),
+                        };
+                        if let Some(i) = idx
+                            && crate::multi_view::spawn_synchronized_view(self, i).is_some()
+                        {
+                            changed = true;
+                        }
+                    }
+                }
+            }
         }
+        self.view_arranger.sync_documents(&self.documents);
+        self.sync_session_store();
         changed
     }
 
@@ -2050,6 +2541,19 @@ impl Shell {
         self.workspace.add_panel(panel, side.into());
     }
 
+    /// Authoritative list of all stage-owned dialogs for UI conformance checking.
+    pub const DIALOG_IDS: &[&'static str] = &[
+        "preferences",
+        "shortcuts",
+        "toolbars",
+        "board_setup",
+        "drc_prefill",
+        "close_confirmation",
+    ];
+
+    /// Authoritative list of all chrome toolbars for UI conformance checking.
+    pub const TOOLBAR_IDS: &[&'static str] = &["main_toolbar", "tool_options"];
+
     /// Register the built-in application panels with their default placements.
     pub fn register_default_panels(&mut self) {
         self.add_panel_with_default(
@@ -2095,7 +2599,8 @@ impl Shell {
         &mut self,
         root: &mut egui::Ui,
         canvas_tex: Option<(egui::TextureId, (u32, u32))>,
-    ) -> (Option<(u32, u32)>, Option<CanvasDrawState>, bool) {
+        extra_textures: &HashMap<crate::documents::DocumentId, (egui::TextureId, (u32, u32))>,
+    ) -> DrawUiResult {
         self.poll_workspace_requests();
         if std::mem::take(&mut self.state.pending_eco_became_some) {
             self.workspace
@@ -2103,7 +2608,21 @@ impl Shell {
         }
         if std::mem::take(&mut self.state.open_preferences_requested) {
             self.board_setup.close();
+            self.shortcuts.close();
+            self.toolbars.close();
             self.preferences.open();
+        }
+        if std::mem::take(&mut self.state.open_shortcuts_requested) {
+            self.board_setup.close();
+            self.preferences.close();
+            self.toolbars.close();
+            self.shortcuts.open();
+        }
+        if std::mem::take(&mut self.state.open_toolbars_requested) {
+            self.board_setup.close();
+            self.preferences.close();
+            self.shortcuts.close();
+            self.toolbars.open();
         }
         self.frame_regions = FrameRegions::default();
         root.ctx().input(|i| {
@@ -2119,8 +2638,11 @@ impl Shell {
         let suppress_keys = self.palette.is_open()
             || self.menus.is_context_menu_open()
             || self.preferences.is_open()
+            || self.shortcuts.is_open()
+            || self.toolbars.is_open()
             || self.board_setup.is_open()
-            || self.documents.pending_close_confirmation().is_some();
+            || self.documents.pending_close_confirmation().is_some()
+            || self.state.pick_menu.is_open();
         crate::input::dispatch_key_events(
             root.ctx(),
             &mut self.state,
@@ -2321,6 +2843,12 @@ impl Shell {
                                 &self.state.editor.select_filter().get(),
                                 board_layers,
                             );
+                        crate::status_fields::sync_cursor_from_egui_input(
+                            &mut self.state,
+                            ui.ctx(),
+                            self.regions.canvas,
+                        );
+                        crate::status_fields::sync_status_fields(&mut self.state);
                         let events = self.state.status.show(ui, &self.state.ui_tokens);
                         if !events.is_empty() {
                             ui.ctx().request_repaint();
@@ -2339,13 +2867,18 @@ impl Shell {
         self.frame_regions.status_bar = Some(r.inner);
 
         // 5. Command line immediately above the status bar (UIG-007, UIG-014)
+        // No vertical margin or separator: the input is already a full 24 px target (UIG-032), and
+        // any extra height comes out of the canvas (canvas at least 60 % of the default layout).
         let r = egui::Panel::bottom("command_line")
             .min_size(command_line_h)
-            .frame(bar_frame(view_fill))
+            .show_separator_line(false)
+            .frame(bar_frame(view_fill).inner_margin(egui::Margin::symmetric(6, 0)))
             .show(root, |ui| {
                 let inner = ui.scope(|ui| {
                     if let Some(slot) = &mut self.command_line_slot {
                         slot(ui, &mut self.state);
+                    } else {
+                        crate::cmdline::show(ui, &mut self.state);
                     }
                 });
                 crate::a11y::label_response(
@@ -2370,9 +2903,15 @@ impl Shell {
             let mut pending_action = None;
             let tabbed_panes = tabbed_panes_in(&bottom_tree);
             let dock_targets = visible_dock_targets(&self.workspace);
+            let mut dummy_arranger = crate::view_arrange::ViewArranger::new();
+            let mut dummy_arrange_out = crate::view_arrange::ArrangeFrameOutput::default();
+            let empty_extra_tex = HashMap::new();
             let mut behavior = DockBehavior {
                 state: &mut self.state,
                 documents: &mut self.documents,
+                view_arranger: &mut dummy_arranger,
+                extra_textures: &empty_extra_tex,
+                arrange_out: &mut dummy_arrange_out,
                 panels: self.workspace.panels_mut(),
                 menus: &mut self.menus,
                 canvas_tex: None,
@@ -2450,6 +2989,7 @@ impl Shell {
         let mut placeholder_action = None;
         let tabbed_panes = tabbed_panes_in(&tree);
         let dock_targets = visible_dock_targets(&self.workspace);
+        let mut arrange_out = crate::view_arrange::ArrangeFrameOutput::default();
         let dock_resp = egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(root, |ui| {
@@ -2465,6 +3005,9 @@ impl Shell {
                 let mut behavior = DockBehavior {
                     state: &mut self.state,
                     documents: &mut self.documents,
+                    view_arranger: &mut self.view_arranger,
+                    extra_textures,
+                    arrange_out: &mut arrange_out,
                     panels: self.workspace.panels_mut(),
                     menus: &mut self.menus,
                     canvas_tex,
@@ -2493,6 +3036,11 @@ impl Shell {
         if let Some(action) = bottom_placeholder_action.or(placeholder_action) {
             self.apply_placeholder_action(action);
         }
+        if !self.workspace.is_panel_visible(crate::panels::nets::PANEL_ID)
+            && let Some(h) = &self.state.net_report_handle
+        {
+            h.clear();
+        }
         if self.regions.dock_area.is_none() {
             self.regions.dock_area = Some(dock_resp.response.rect);
         }
@@ -2506,13 +3054,49 @@ impl Shell {
         if self.frame_regions.canvas.is_some() {
             self.last_canvas_id = self.frame_regions.canvas;
         }
+        if let Some(cr) = canvas_rect {
+            let actions = self
+                .state
+                .pick_menu
+                .show(root.ctx(), cr, &self.state.ui_tokens);
+            self.state.apply_pick_menu_actions(actions);
+        }
 
         self.workspace
             .draw_floating_viewports(root.ctx(), &mut self.state);
+        self.view_arranger.draw_detached_viewports(
+            root.ctx(),
+            &mut self.state,
+            &mut self.documents,
+            canvas_tex,
+            extra_textures,
+            &mut want_canvas,
+            &mut view_for_draw,
+            &mut view_changed,
+            &mut arrange_out,
+        );
+        if let Some(cid) = arrange_out.focus_canvas_id {
+            self.last_canvas_id = Some(cid);
+        }
+        if let Some(doc_id) = arrange_out.focus_doc {
+            self.focus_document(doc_id);
+        }
         self.persist_workspace_if_changed();
 
-        (want_canvas, view_for_draw, view_changed)
+        DrawUiResult {
+            want_canvas,
+            view_for_draw,
+            view_changed,
+            extra_draws: arrange_out.extra_draws,
+        }
     }
+}
+
+struct DrawUiResult {
+    want_canvas: Option<(u32, u32)>,
+    view_for_draw: Option<CanvasDrawState>,
+    view_changed: bool,
+    extra_draws: Vec<crate::view_arrange::ExtraCanvasDraw>,
 }
 
 #[derive(Clone)]
@@ -2636,11 +3220,14 @@ fn draw_panel_actions_menu(
     }
 }
 
-type CanvasDrawState = (View, ticad_render::CompositeParams, u64);
+pub(crate) type CanvasDrawState = (View, ticad_render::CompositeParams, u64);
 
 struct DockBehavior<'a> {
     state: &'a mut ShellState,
     documents: &'a mut crate::documents::Documents,
+    view_arranger: &'a mut crate::view_arrange::ViewArranger,
+    extra_textures: &'a HashMap<crate::documents::DocumentId, (egui::TextureId, (u32, u32))>,
+    arrange_out: &'a mut crate::view_arrange::ArrangeFrameOutput,
     panels: &'a mut HashMap<String, Box<dyn Panel>>,
     menus: &'a mut crate::menus::MenuChrome,
     canvas_tex: Option<(egui::TextureId, (u32, u32))>,
@@ -2702,8 +3289,34 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
     ) -> egui_tiles::UiResponse {
         match pane {
             Pane::Canvas => {
-                if let Some(act) = self.documents.draw_tab_bar(ui, &self.state.ui_tokens) {
+                if self.view_arranger.arrangement() == crate::view_arrange::ViewArrangement::Tabs
+                    && let Some(act) = self.documents.draw_tab_bar_filtered(
+                        ui,
+                        &self.state.ui_tokens,
+                        |id| !self.view_arranger.is_detached(id),
+                    )
+                {
                     *self.tab_bar_action = Some(act);
+                }
+                let mut arranged_canvas_id = None;
+                if self.view_arranger.draw_tiled_or_detached_placeholder(
+                    ui,
+                    self.state,
+                    self.documents,
+                    self.canvas_tex,
+                    self.extra_textures,
+                    self.want_canvas,
+                    self.view_for_draw,
+                    self.view_changed,
+                    self.canvas_rect,
+                    &mut arranged_canvas_id,
+                    self.arrange_out,
+                ) {
+                    if let Some(cid) = arranged_canvas_id {
+                        self.frame_regions.canvas = Some(cid);
+                    }
+                    self.frame_regions.canvas_rect = *self.canvas_rect;
+                    return egui_tiles::UiResponse::None;
                 }
                 if self.documents.is_empty() {
                     let rect = ui.available_rect_before_wrap();
@@ -2790,31 +3403,33 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        let btn_resp = ui.menu_button(
-                                            crate::tr!(
+                                        let btn_resp = egui::containers::menu::MenuButton::from_button(
+                                            egui::Button::new(crate::tr!(
                                                 "panel-actions-button",
                                                 context: "Button opening panel float/dock/hide menu"
-                                            ),
-                                            |ui| {
-                                                draw_panel_actions_menu(
-                                                    ui,
-                                                    id,
-                                                    self.dock_targets,
-                                                    self.pending_action,
-                                                );
-                                            },
-                                        );
+                                            ))
+                                            .min_size(egui::vec2(24.0, 24.0)),
+                                        )
+                                        .ui(ui, |ui| {
+                                            draw_panel_actions_menu(
+                                                ui,
+                                                id,
+                                                self.dock_targets,
+                                                self.pending_action,
+                                            );
+                                        })
+                                        .0;
                                         let actions_label = crate::tr!(
                                             "panel-actions-label",
                                             context: "Accessible name and tooltip for the panel actions menu button",
                                             panel = title.as_str()
                                         );
                                         crate::a11y::label_response(
-                                            &btn_resp.response,
+                                            &btn_resp,
                                             egui::accesskit::Role::Button,
                                             &actions_label,
                                         );
-                                        btn_resp.response.on_hover_text(actions_label);
+                                        btn_resp.on_hover_text(actions_label);
                                     },
                                 );
                             });
@@ -2841,12 +3456,14 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                             && ui.input(|i| {
                                 i.pointer.button_released(egui::PointerButton::Secondary)
                             }));
-                    if right_click {
+                    let handled_by_panel = std::mem::take(&mut self.state.panel_context_menu_handled);
+                    if !handled_by_panel && right_click {
                         let pos = ui
                             .input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos()))
                             .unwrap_or_else(|| panel_rect.center());
                         self.menus.open_panel_context_menu(pos, self.state);
-                    } else if !text_input_focused(ui.ctx())
+                    } else if !handled_by_panel
+                        && !text_input_focused(ui.ctx())
                         && ui.input(|i| {
                             i.key_pressed(egui::Key::Menu)
                                 || (i.modifiers.shift && i.key_pressed(egui::Key::F10))
@@ -2976,12 +3593,16 @@ pub(crate) struct Core {
     egui_ctx: egui::Context,
     egui_renderer: egui_wgpu::Renderer,
     canvas: crate::canvas::CanvasRenderer,
+    extra_canvases: HashMap<crate::documents::DocumentId, crate::canvas::CanvasRenderer>,
     pub(crate) canvas_dirty: bool,
     last_frame_texts: Vec<String>,
     last_frame_text_rects: Vec<(String, egui::Rect)>,
     focus: FocusManager,
     pub(crate) last_accesskit_update: Option<egui::accesskit::TreeUpdate>,
     pub(crate) last_viewport_outputs: BTreeMap<egui::ViewportId, egui::ViewportOutput>,
+    pub(crate) last_frame_timings: crate::latency::FrameTimings,
+    pub(crate) max_frame_timings: crate::latency::FrameTimings,
+    fonts_warmed: bool,
 }
 
 fn collect_shape_texts(
@@ -3035,12 +3656,16 @@ impl Core {
             egui_ctx,
             egui_renderer,
             canvas: crate::canvas::CanvasRenderer::new(),
+            extra_canvases: HashMap::new(),
             canvas_dirty: false,
             last_frame_texts: Vec::new(),
             last_frame_text_rects: Vec::new(),
             focus: FocusManager::default(),
             last_accesskit_update: None,
             last_viewport_outputs: BTreeMap::new(),
+            last_frame_timings: crate::latency::FrameTimings::default(),
+            max_frame_timings: crate::latency::FrameTimings::default(),
+            fonts_warmed: false,
         }
     }
 
@@ -3063,6 +3688,7 @@ impl Core {
         winit_host: Option<WinitHostArgs<'_>>,
     ) -> (egui::PlatformOutput, Option<Instant>) {
         let t0 = Instant::now();
+        let t_sync = Instant::now();
         shell.state.sync_theme();
         shell.state.sync_language();
         shell.state.sync_scale(self.egui_ctx.pixels_per_point());
@@ -3075,16 +3701,29 @@ impl Core {
         if std::mem::take(&mut shell.state.theme_dirty) {
             shell.state.ui_tokens.apply(&self.egui_ctx);
         }
+        let sync_ns = t_sync.elapsed().as_nanos() as u64;
+        let t_input = Instant::now();
         if !shell.palette.is_open()
             && !shell.preferences.is_open()
             && !shell.board_setup.is_open()
         {
-            self.focus.preprocess_input(&self.egui_ctx, &mut raw);
+            self.focus.preprocess_input(
+                &self.egui_ctx,
+                &mut raw,
+                crate::cmdline::wants_tab(&shell.state),
+            );
         }
+        let input_ns = t_input.elapsed().as_nanos() as u64;
         let canvas_tex = self.canvas.texture();
+        let extra_textures: HashMap<crate::documents::DocumentId, (egui::TextureId, (u32, u32))> =
+            self.extra_canvases
+                .iter()
+                .filter_map(|(&id, c)| c.texture().map(|t| (id, t)))
+                .collect();
         let mut want_canvas: Option<(u32, u32)> = None;
         let mut view_for_draw: Option<(View, ticad_render::CompositeParams, u64)> = None;
         let mut view_changed = false;
+        let mut extra_draws = Vec::new();
 
         let mut host_storage = winit_host.map(|args| WinitViewportHost {
             el: args.el,
@@ -3104,7 +3743,25 @@ impl Core {
         });
 
         HEADLESS_VIEWPORT_OUTPUTS.with(|cell| cell.borrow_mut().clear());
+        let t_ui = Instant::now();
+        let warm_fonts = !self.fonts_warmed;
+        self.fonts_warmed = true;
         let mut out = self.egui_ctx.clone().run_ui(raw, |root| {
+            if warm_fonts {
+                let tokens = &shell.state.ui_tokens;
+                let sample = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-+/:()[] ";
+                let transparent = tokens.fg_inactive.gamma_multiply(0.0);
+                let painter = root.painter();
+                for font in [&tokens.text_body, &tokens.text_small, &tokens.text_mono] {
+                    painter.text(
+                        egui::pos2(-1000.0, -1000.0),
+                        egui::Align2::LEFT_TOP,
+                        sample,
+                        font.clone(),
+                        transparent,
+                    );
+                }
+            }
             let open_palette = root.ctx().input_mut(|i| {
                 i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::P)
                     || i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::ALT, egui::Key::I)
@@ -3112,15 +3769,18 @@ impl Core {
             if open_palette {
                 shell.palette.open();
             }
-            let (wc, vd, vc) = shell.draw_ui(root, canvas_tex);
-            want_canvas = wc;
-            view_for_draw = vd;
-            view_changed = vc;
+            let res = shell.draw_ui(root, canvas_tex, &extra_textures);
+            want_canvas = res.want_canvas;
+            view_for_draw = res.view_for_draw;
+            view_changed = res.view_changed;
+            extra_draws = res.extra_draws;
             shell.menus.draw_context_menu(root.ctx(), &mut shell.state);
             shell
                 .palette
                 .draw(root.ctx(), &mut shell.state, &shell.regions);
             shell.preferences.draw(root.ctx(), &mut shell.state);
+            shell.shortcuts.draw(root.ctx(), &mut shell.state);
+            shell.toolbars.draw(root.ctx(), &mut shell.state, &mut shell.menus);
             shell.board_setup.draw(root.ctx(), &mut shell.state);
             if let Some(act) = shell
                 .documents
@@ -3142,13 +3802,17 @@ impl Core {
             }
         });
         drop(_host_guard);
+        let ui_ns = t_ui.elapsed().as_nanos() as u64;
         if let Some(update) = out.platform_output.accesskit_update.take() {
             self.focus
                 .update_from_accesskit(&shell.frame_regions, &update);
             self.last_accesskit_update = Some(update);
         }
 
+        let t_scene = Instant::now();
         let scene = shell.state.scene_for_draw(&self.gpu);
+        let scene_ns = t_scene.elapsed().as_nanos() as u64;
+        let t_canvas = Instant::now();
         let snap_rev = shell.state.snapshot.as_ref().map(|s| s.rev);
         let (view_ref, comp_ref, app_rev) = match view_for_draw.as_ref() {
             Some((v, c, rev)) => (Some(v), Some(c), *rev),
@@ -3165,6 +3829,40 @@ impl Core {
             want_canvas,
             view_changed,
         );
+        let open_ids: Vec<crate::documents::DocumentId> =
+            shell.documents.slots().iter().map(|s| s.id).collect();
+        self.extra_canvases.retain(|id, _| open_ids.contains(id));
+        for draw in extra_draws {
+            if let Some(slot) = shell
+                .documents
+                .slots_mut()
+                .iter_mut()
+                .find(|s| s.id == draw.doc_id)
+                && let Some(slot_state) = slot.state.as_mut()
+            {
+                let extra_scene = slot_state.scene_for_draw(&self.gpu);
+                let extra_snap_rev = slot_state.snapshot.as_ref().map(|s| s.rev);
+                let (ev, ec, er) = match draw.view_for_draw.as_ref() {
+                    Some((v, c, rev)) => (Some(v), Some(c), *rev),
+                    None => (None, None, 0),
+                };
+                let renderer = self.extra_canvases.entry(draw.doc_id).or_default();
+                if renderer.render(
+                    &self.gpu,
+                    &mut self.egui_renderer,
+                    extra_scene.as_deref(),
+                    ev,
+                    ec,
+                    er,
+                    extra_snap_rev,
+                    draw.want_canvas,
+                    draw.view_changed,
+                ) {
+                    self.canvas_dirty = true;
+                }
+            }
+        }
+        let canvas_ns = t_canvas.elapsed().as_nanos() as u64;
 
         self.last_frame_texts.clear();
         self.last_frame_text_rects.clear();
@@ -3186,6 +3884,7 @@ impl Core {
             }
         });
 
+        let t_egui_render = Instant::now();
         render_egui_to_view(
             &self.gpu,
             &mut self.egui_renderer,
@@ -3194,6 +3893,20 @@ impl Core {
             target_view,
             size,
         );
+        let egui_render_ns = t_egui_render.elapsed().as_nanos() as u64;
+        let total_ns = t0.elapsed().as_nanos() as u64;
+        let timings = crate::latency::FrameTimings {
+            poll_ns: 0,
+            sync_ns,
+            input_ns,
+            ui_ns,
+            scene_ns,
+            canvas_ns,
+            egui_render_ns,
+            total_ns,
+        };
+        self.last_frame_timings = timings;
+        self.max_frame_timings = crate::latency::FrameTimings::max_of(self.max_frame_timings, timings);
         shell.state.frame_ms = shell.state.frame_ms * 0.9 + t0.elapsed().as_secs_f32() * 100.0;
         let next_repaint = out
             .viewport_output
@@ -3376,6 +4089,10 @@ thread_local! {
         const { RefCell::new(BTreeMap::new()) };
     static HEADLESS_VIEWPORT_OUTER_RECTS: RefCell<HashMap<egui::ViewportId, egui::Rect>> =
         RefCell::new(HashMap::new());
+    static HEADLESS_VIEWPORT_EVENTS: RefCell<HashMap<egui::ViewportId, Vec<egui::Event>>> =
+        RefCell::new(HashMap::new());
+    static HEADLESS_VIEWPORT_CLOSE: RefCell<std::collections::HashSet<egui::ViewportId>> =
+        RefCell::new(std::collections::HashSet::new());
 }
 
 struct ViewportHostGuard;
@@ -3423,10 +4140,19 @@ fn render_immediate_viewport(ctx: &egui::Context, mut viewport: egui::ImmediateV
                 info.outer_rect = Some(rect);
             }
         });
+        let close_requested =
+            HEADLESS_VIEWPORT_CLOSE.with(|cell| cell.borrow_mut().remove(&viewport.ids.this));
+        if close_requested {
+            info.events.push(egui::ViewportEvent::Close);
+        }
+        let events = HEADLESS_VIEWPORT_EVENTS
+            .with(|cell| cell.borrow_mut().remove(&viewport.ids.this))
+            .unwrap_or_default();
         let raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
             viewport_id: viewport.ids.this,
             viewports: std::iter::once((viewport.ids.this, info)).collect(),
+            events,
             ..Default::default()
         };
         let mut out = ctx.run_ui(raw, |ui| (viewport.viewport_ui_cb)(ui));
@@ -3492,7 +4218,13 @@ impl App {
         let handle = EngineHandle::spawn(engine);
         let report_path = live.latency_report.clone();
         let overlay_visible = live.latency_overlay;
-        let mut state = ShellState::new_with_wake(handle, live, wake);
+        let mut state = ShellState::new_with_wake_and_resolver(
+            handle,
+            live,
+            wake,
+            ThemeResolver::system(),
+            true,
+        );
         state.enable_active_board_tracking();
         state.watch_on_open = watch_on_open;
         state.pending_open = effective_board
@@ -3509,6 +4241,15 @@ impl App {
                 crate::workspace_store::WorkspaceStore::default_config_dir().as_deref(),
             );
         }
+        if app.shell.session_store.path().is_none() {
+            app.shell.init_session_store(
+                crate::workspace_store::WorkspaceStore::default_config_dir().as_deref(),
+            );
+        }
+        let had_initial_board = app.shell.state.board_path.is_some()
+            || app.shell.state.snapshot.is_some()
+            || app.shell.state.pending_open.is_some();
+        crate::session_restore::restore_session(&mut app.shell, had_initial_board);
         app.shell.register_default_panels();
         app.shell.restore_workspace_layout();
         app
@@ -3570,6 +4311,7 @@ impl App {
 
 impl ApplicationHandler for App {
     fn exiting(&mut self, _el: &ActiveEventLoop) {
+        self.shell.save_session_now();
         let _ = self.shell.state.handle.close_clean();
         for slot in self.shell.documents.slots_mut() {
             if let Some(s) = &mut slot.state {
@@ -3611,23 +4353,38 @@ impl ApplicationHandler for App {
             ..wgpu::InstanceDescriptor::new_without_display_handle()
         });
         let surface = instance.create_surface(window.clone()).expect("surface");
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: Some(&surface),
-            force_fallback_adapter: false,
-            ..Default::default()
-        }))
-        .or_else(|_| {
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                compatible_surface: Some(&surface),
-                force_fallback_adapter: true,
-                ..Default::default()
-            }))
-        })
-        .expect("no graphics adapter with Vulkan 1.2 support available; install a Vulkan 1.2 driver or lavapipe (mesa-vulkan-drivers)");
-        let desc = ticad_render::gpu::baseline_device_descriptor(Some("ticad-ui"), &adapter, wgpu::Features::empty());
-        let (device, queue) = pollster::block_on(adapter.request_device(&desc))
-            .unwrap_or_else(|e| panic!("Vulkan 1.2 baseline device creation failed on {}: {e}", adapter.get_info().name));
+        let opened = crate::sw_notice::open_with_fallback(
+            |force_fallback| {
+                pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                    power_preference: if force_fallback {
+                        wgpu::PowerPreference::None
+                    } else {
+                        wgpu::PowerPreference::HighPerformance
+                    },
+                    compatible_surface: Some(&surface),
+                    force_fallback_adapter: force_fallback,
+                    ..Default::default()
+                }))
+                .ok()
+            },
+            |adapter| {
+                ticad_render::gpu::DeviceInfo::from_adapter_info(&adapter.get_info()).kind
+                    == ticad_render::gpu::DeviceKind::Hardware
+            },
+            |adapter| adapter.get_info().name,
+            |adapter| {
+                let desc = ticad_render::gpu::baseline_device_descriptor(
+                    Some("ticad-ui"),
+                    adapter,
+                    wgpu::Features::empty(),
+                );
+                pollster::block_on(adapter.request_device(&desc))
+            },
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let adapter = opened.adapter;
+        let (device, queue) = opened.device;
+        let fallback_reason = opened.driver_error;
         let size = window.inner_size();
         let caps = surface.get_capabilities(&adapter);
         let format = caps
@@ -3652,6 +4409,13 @@ impl ApplicationHandler for App {
         surface.configure(&device, &config);
         let gpu = Gpu::from_adapter(device.clone(), queue, &adapter);
         eprintln!("{}", gpu.startup_summary());
+        let notice_kind = match gpu.kind() {
+            ticad_render::gpu::DeviceKind::Hardware => crate::sw_notice::GpuNoticeKind::Hardware,
+            ticad_render::gpu::DeviceKind::Software => crate::sw_notice::GpuNoticeKind::SoftwareFallback {
+                reason: fallback_reason,
+            },
+        };
+        crate::sw_notice::apply_gpu_notice(&mut self.shell.state, notice_kind);
         let core = Core::new(gpu, format);
         let egui_state = egui_winit::State::new(
             core.egui_ctx.clone(),
@@ -3739,6 +4503,7 @@ impl ApplicationHandler for App {
         }
         match event {
             WindowEvent::CloseRequested => {
+                self.shell.save_session_now();
                 self.shell.workspace_store.save_if_dirty();
                 el.exit();
             }
@@ -3791,6 +4556,7 @@ impl ApplicationHandler for App {
             self.geometry_save_at = None;
             self.shell.workspace_store.save_if_dirty();
         }
+        self.shell.session_store.save_if_due();
         if self.shell.state.poll_changes() {
             self.redraw.mark_change();
         }
@@ -3804,6 +4570,7 @@ impl ApplicationHandler for App {
             self.shell.state.next_watch_poll(),
             self.redraw.next_repaint(),
             self.geometry_save_at,
+            self.shell.session_store.next_save_at(),
         ]
         .into_iter()
         .flatten()
@@ -3835,6 +4602,39 @@ pub fn run_live(board: Option<PathBuf>, live: Live) -> Result<(), Box<dyn std::e
     let mut app = App::with_live_and_wake(board, live, wake);
     el.run_app(&mut app)?;
     Ok(())
+}
+
+/// Run the GUI headlessly on the software (lavapipe) adapter, optionally serving `tl` over TCP.
+///
+/// Prints `TICAD_GUI_STATE active_tool=<id|none>` to stdout on startup and whenever the active
+/// tool changes, so child-process crash-recovery tests can verify GUI tool resumption without a
+/// display server.
+pub fn run_headless_live(
+    board: Option<PathBuf>,
+    live: Live,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use std::io::Write as _;
+    let mut shell =
+        HeadlessShell::new_with_live_and_adapter(board, [1280, 800], live, Some("software"))?;
+    let start = Instant::now();
+    let report = |tool: Option<&str>| {
+        let name = tool.unwrap_or("none");
+        println!("TICAD_GUI_STATE active_tool={name}");
+        let _ = std::io::stdout().flush();
+    };
+    let mut last_tool = shell.shell.state.editor.active_tool_id().map(str::to_owned);
+    report(last_tool.as_deref());
+    loop {
+        if !shell.step_if_woken(start.elapsed()) {
+            let _ = shell.step_idle(start.elapsed());
+        }
+        let cur = shell.shell.state.editor.active_tool_id().map(str::to_owned);
+        if cur != last_tool {
+            report(cur.as_deref());
+            last_tool = cur;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// Headless shell driver for lavapipe UI tests and `snapshot`.
@@ -3870,6 +4670,15 @@ impl HeadlessShell {
         prefer_adapter: Option<&str>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         Self::new_with_live_and_adapter(board, size, Live::default(), prefer_adapter)
+    }
+
+    pub fn new_with_adapter_and_jobs(
+        board: Option<PathBuf>,
+        size: [u32; 2],
+        prefer_adapter: Option<&str>,
+        jobs: Arc<ticad_core::jobs::Jobs>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::new_inner(board, size, Live::default(), prefer_adapter, Some(jobs), None)
     }
 
     pub fn new_with_live_and_adapter(
@@ -3954,6 +4763,7 @@ impl HeadlessShell {
             view_formats: &[],
         });
         let view = tex.create_view(&Default::default());
+        let gpu_kind = gpu.kind();
         let core = Core::new_with_mode(gpu, fmt, ThemeMode::Dark);
         let woken = Arc::new(AtomicBool::new(false));
         let wake_flag = woken.clone();
@@ -3964,11 +4774,29 @@ impl HeadlessShell {
             live,
             Arc::new(move || wake_flag.store(true, Ordering::Release)),
             ThemeResolver::fixed(PortalColorScheme::PreferDark),
+            false,
         );
+        let explicit_software = prefer_adapter
+            .map(|s| s.trim().eq_ignore_ascii_case("software"))
+            .unwrap_or(false);
+        let notice_kind = match gpu_kind {
+            ticad_render::gpu::DeviceKind::Hardware => crate::sw_notice::GpuNoticeKind::Hardware,
+            ticad_render::gpu::DeviceKind::Software if explicit_software => {
+                crate::sw_notice::GpuNoticeKind::ExplicitSoftware
+            }
+            ticad_render::gpu::DeviceKind::Software => crate::sw_notice::GpuNoticeKind::SoftwareFallback {
+                reason: ticad_render::gpu::fallback_reason(),
+            },
+        };
+        crate::sw_notice::apply_gpu_notice(&mut state, notice_kind);
         if state.recovery_state_dir.is_some() {
             state.enable_active_board_tracking();
         }
-        let shell = Shell::with_state_and_latency(state, report_path, overlay_visible);
+        let mut shell = Shell::with_state_and_latency(state, report_path, overlay_visible);
+        let had_initial_board = shell.state.board_path.is_some()
+            || shell.state.snapshot.is_some()
+            || shell.state.pending_open.is_some();
+        crate::session_restore::restore_session(&mut shell, had_initial_board);
         Ok(Self {
             core,
             shell,
@@ -4196,6 +5024,41 @@ impl HeadlessShell {
         });
     }
 
+    /// Queue egui input events for a headless child viewport on the next frame.
+    pub fn queue_child_viewport_inputs(
+        &mut self,
+        vp_id: egui::ViewportId,
+        events: Vec<egui::Event>,
+    ) {
+        HEADLESS_VIEWPORT_EVENTS.with(|cell| {
+            cell.borrow_mut().entry(vp_id).or_default().extend(events);
+        });
+        self.redraw.mark_input();
+    }
+
+    /// Request closing a headless child viewport on the next frame (`ViewportEvent::Close`).
+    pub fn request_child_viewport_close(&mut self, vp_id: egui::ViewportId) {
+        HEADLESS_VIEWPORT_CLOSE.with(|cell| {
+            cell.borrow_mut().insert(vp_id);
+        });
+        self.redraw.mark_change();
+    }
+
+    /// Most recent frame's per-section UI-thread timings.
+    pub fn last_frame_timings(&self) -> crate::latency::FrameTimings {
+        self.core.last_frame_timings
+    }
+
+    /// Element-wise maximum of per-section UI-thread timings since startup or last reset.
+    pub fn max_frame_timings(&self) -> crate::latency::FrameTimings {
+        self.core.max_frame_timings
+    }
+
+    /// Reset the accumulated maximum per-section UI-thread timings.
+    pub fn reset_max_frame_timings(&mut self) {
+        self.core.max_frame_timings = crate::latency::FrameTimings::default();
+    }
+
     fn draw_frame(&mut self, events: Vec<egui::Event>, time: Duration) {
         let mut all_events = std::mem::take(&mut self.pending_events);
         all_events.extend(events);
@@ -4213,13 +5076,24 @@ impl HeadlessShell {
             .entry(egui::ViewportId::ROOT)
             .or_default()
             .native_pixels_per_point = Some(ppp);
+        let t_poll = Instant::now();
         let mut state_changed = self.shell.state.poll_changes();
         if self.shell.poll_documents() {
             state_changed = true;
         }
+        let poll_ns = t_poll.elapsed().as_nanos() as u64;
         let (out, egui_next_repaint) =
             self.core
                 .run(&mut self.shell, raw, &self.view, self.size);
+        self.core.last_frame_timings.poll_ns = poll_ns;
+        self.core.last_frame_timings.total_ns =
+            self.core.last_frame_timings.total_ns.saturating_add(poll_ns);
+        self.core.max_frame_timings.poll_ns = self.core.max_frame_timings.poll_ns.max(poll_ns);
+        self.core.max_frame_timings.total_ns = self
+            .core
+            .max_frame_timings
+            .total_ns
+            .max(self.core.last_frame_timings.total_ns);
         for cmd in &out.commands {
             if let egui::OutputCommand::CopyText(text) = cmd {
                 self.last_copied_text = Some(text.clone());
@@ -4247,6 +5121,7 @@ impl HeadlessShell {
 
 impl Drop for HeadlessShell {
     fn drop(&mut self) {
+        self.shell.save_session_now();
         let _ = self.shell.state.handle.close_clean();
         if let (Some(state_dir), Some(p)) = (
             &self.shell.state.recovery_state_dir,
@@ -4255,6 +5130,8 @@ impl Drop for HeadlessShell {
             crate::recovery::clear_open_board(Some(state_dir.as_path()), p);
         }
         HEADLESS_VIEWPORT_OUTER_RECTS.with(|cell| cell.borrow_mut().clear());
+        HEADLESS_VIEWPORT_EVENTS.with(|cell| cell.borrow_mut().clear());
+        HEADLESS_VIEWPORT_CLOSE.with(|cell| cell.borrow_mut().clear());
     }
 }
 

@@ -27,7 +27,7 @@ fn resolve_uuids(selection: &SelectionHandle, raw_items: &str) -> Result<Vec<Str
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let sel = r.selection();
-    let mut s = CommandSpec::new("outline.from_selection", "Set outline from selection");
+    let mut s = CommandSpec::new("outline.from_selection", "Set Outline from Selection");
     s.description = "Move or copy selected graphic objects that form a closed contour onto Edge.Cuts, or refuse with the defect position.".into();
     s.keywords = vec![
         "outline".into(),
@@ -58,7 +58,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut s = CommandSpec::new("outline.validate", "Validate board outline");
+    let mut s = CommandSpec::new("outline.validate", "Validate Board Outline");
     s.description = "Check Edge.Cuts for open ends, self-intersections, and overlapping segments, reporting each defect position.".into();
     s.keywords = vec![
         "outline".into(),

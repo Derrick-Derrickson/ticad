@@ -15,6 +15,8 @@ use ticad_engine::transform::{
     MoveTarget, RotateDirection, RotatePivot,
 };
 use ticad_engine::{Engine, EngineError};
+use ticad_route::drag_component::{drag_component, parse_track_move_mode, TrackMoveMode};
+use ticad_route::ConflictMode;
 
 pub(super) fn resolve_uuids(
     e: &Engine,
@@ -78,7 +80,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
 
     let sel_move = r.selection();
     let units_move = r.units();
-    let mut s = CommandSpec::new("edit.move", "Move selection numerically");
+    let mut s = CommandSpec::new("edit.move", "Move Selection Numerically");
     s.description = "Move the selected objects to an absolute position (X,Y or R<ANGLE) or by a relative offset (+DX,+DY or +R<ANGLE).".into();
     s.keywords = vec![
         "move".into(),
@@ -99,6 +101,8 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             .doc("Treat unprefixed coordinates as a relative offset (default false)."),
         ParamSpec::optional("mode", ParamType::Text, Value::Text("free".into()))
             .doc("Placement mode: 'free' (default), 'push', or 'avoid'."),
+        ParamSpec::optional("tracks", ParamType::Text, Value::Text("leave".into()))
+            .doc("Attached track handling: 'leave' (default), 'stretch', or 'reroute'."),
         ParamSpec::optional("items", ParamType::Text, Value::Text(String::new()))
             .rest()
             .doc("Optional space-separated object UUIDs or footprint references (defaults to the current selection)."),
@@ -123,8 +127,10 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                     parse_move_target_with_unit(target_str, force_relative, units_move.get().unit)?
                 };
                 let mode = parse_place_mode(p.str("mode").unwrap_or("free"))?;
+                let track_mode =
+                    parse_track_move_mode(p.str("tracks").unwrap_or("leave")).map_err(EngineError)?;
                 let snap = e.snapshot()?;
-                let (ops, partly_outside) = if mode == PlaceMode::Free {
+                let (mut ops, partly_outside) = if mode == PlaceMode::Free {
                     move_items_with_report(&snap, &uuids, target)?
                 } else {
                     if uuids.len() != 1 {
@@ -143,8 +149,145 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                     };
                     (resolve_move(&snap, &uuids[0], target_pos, mode)?, Vec::new())
                 };
+                let mut track_warnings = Vec::new();
+                if track_mode != TrackMoveMode::Leave {
+                    let mut fp_deltas = Vec::new();
+                    let mut moved_tracks = HashSet::new();
+                    for op in &ops {
+                        match op {
+                            ticad_core::Op::Replace(ticad_model::item::Item::Footprint(new_fp)) => {
+                                if let Some(idx) = snap.board.footprints.by_uuid(&new_fp.uuid) {
+                                    let delta = new_fp.pos - snap.board.footprints[idx].pos;
+                                    if delta != ticad_model::units::Point::ZERO {
+                                        fp_deltas.push((new_fp.uuid.clone(), delta));
+                                    }
+                                }
+                            }
+                            ticad_core::Op::Replace(ticad_model::item::Item::Track(t)) => {
+                                moved_tracks.insert(t.uuid.clone());
+                            }
+                            _ => {}
+                        }
+                    }
+                    if !fp_deltas.is_empty() {
+                        let drag_res = drag_component(
+                            &snap,
+                            &fp_deltas,
+                            &moved_tracks,
+                            track_mode,
+                            ConflictMode::Shove,
+                        )
+                        .map_err(EngineError)?;
+                        ops.extend(drag_res.ops);
+                        track_warnings = drag_res.warnings;
+                    }
+                }
                 let n = ops.len();
                 e.apply(ops)?;
+                let mut msg = format!("moved {n} object(s)");
+                if !partly_outside.is_empty() {
+                    msg.push_str(&format!(
+                        "; {} item(s) partly outside stayed: {}",
+                        partly_outside.len(),
+                        partly_outside.join(", ")
+                    ));
+                }
+                if !track_warnings.is_empty() {
+                    msg.push_str(&format!("; {}", track_warnings.join("; ")));
+                }
+                Ok(msg)
+            })();
+            reply(res)
+        }),
+    )?;
+
+    let sel_move_each = r.selection();
+    let units_move_each = r.units();
+    let mut s = CommandSpec::new("edit.move_each", "Move Each Selected Item One After Another");
+    s.description = "Move each selected object in turn to its corresponding target position in one command and one undo step.".into();
+    s.keywords = vec![
+        "move".into(),
+        "each".into(),
+        "individual".into(),
+        "sequential".into(),
+    ];
+    s.menu = Some("Edit/Move Individually".into());
+    s.mcp_name = Some("edit_move_each".into());
+    s.example = Some("edit.move_each \"+5,+0 +0,+5\" relative=true items=\"U1 U3\"".into());
+    s.context = Some(ctx.clone());
+    s.acts_on_selection = true;
+    s.params = vec![
+        ParamSpec::required("targets", ParamType::PointList)
+            .doc("Target coordinates [[x, y], ...] or 'x,y x,y ...' in mm, one per item in order."),
+        ParamSpec::optional("relative", ParamType::Bool, Value::Bool(false))
+            .doc("Treat unprefixed coordinates as relative offsets (default false)."),
+        ParamSpec::optional("mode", ParamType::Text, Value::Text("free".into()))
+            .doc("Placement mode: 'free' (default), 'push', or 'avoid'."),
+        ParamSpec::optional("tracks", ParamType::Text, Value::Text("leave".into()))
+            .doc("Attached track handling: 'leave' (default), 'stretch', or 'reroute'."),
+        ParamSpec::optional("items", ParamType::Text, Value::Text(String::new()))
+            .rest()
+            .doc("Optional space-separated object UUIDs or footprint references (defaults to the current selection)."),
+    ];
+    r.register(
+        s,
+        Box::new(move |e, p| {
+            let res = (|| {
+                let uuids = resolve_uuids(e, &sel_move_each, p.str("items").unwrap_or(""))?;
+                let targets_raw = p.str("targets").unwrap_or("");
+                let force_relative = p.bool("relative").unwrap_or(false);
+                let default_unit = units_move_each.get().unit;
+                let targets: Vec<MoveTarget> = targets_raw
+                    .split_whitespace()
+                    .map(|tok| parse_move_target_with_unit(tok, force_relative, default_unit))
+                    .collect::<Result<Vec<_>, _>>()?;
+                if targets.len() != uuids.len() {
+                    return Err(EngineError(format!(
+                        "expected {} target(s) for {} item(s), got {}",
+                        uuids.len(),
+                        uuids.len(),
+                        targets.len()
+                    )));
+                }
+                let mode = parse_place_mode(p.str("mode").unwrap_or("free"))?;
+                let snap = e.snapshot()?;
+                let mut all_ops = Vec::new();
+                let mut partly_outside = Vec::new();
+                if mode == PlaceMode::Free {
+                    for (uuid, target) in uuids.iter().zip(targets.iter()) {
+                        let (ops, po) =
+                            move_items_with_report(&snap, std::slice::from_ref(uuid), *target)?;
+                        all_ops.extend(ops);
+                        partly_outside.extend(po);
+                    }
+                } else {
+                    let mut working_board = (*snap.board).clone();
+                    for (uuid, target) in uuids.iter().zip(targets.iter()) {
+                        let working_snap =
+                            ticad_core::Snapshot::new(snap.rev, std::sync::Arc::new(working_board.clone()));
+                        let Some(fp_idx) = working_snap.board.footprints.by_uuid(uuid) else {
+                            return Err(EngineError(
+                                "push and avoid modes apply to footprints".into(),
+                            ));
+                        };
+                        let target_pos = match *target {
+                            MoveTarget::Absolute(pt) => pt,
+                            MoveTarget::Relative(d) => working_snap.board.footprints[fp_idx].pos + d,
+                        };
+                        let ops = resolve_move(&working_snap, uuid, target_pos, mode)?;
+                        for op in &ops {
+                            if let ticad_core::Op::Replace(ticad_model::item::Item::Footprint(fp)) =
+                                op
+                                && let Some(idx) = working_board.footprints.by_uuid(&fp.uuid)
+                            {
+                                working_board.footprints.replace(idx, fp.clone());
+                            }
+                        }
+                        all_ops.extend(ops);
+                    }
+                }
+                let n = all_ops.len();
+                e.apply(all_ops)?;
                 let mut msg = format!("moved {n} object(s)");
                 if !partly_outside.is_empty() {
                     msg.push_str(&format!(
@@ -161,7 +304,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
 
     let sel_rot = r.selection();
     let prefs_rot = r.prefs();
-    let mut s = CommandSpec::new("edit.rotate", "Rotate selection");
+    let mut s = CommandSpec::new("edit.rotate", "Rotate Selection");
     s.description = "Rotate the selected objects clockwise or counter-clockwise by the configured rotation increment.".into();
     s.keywords = vec![
         "rotate".into(),
@@ -204,7 +347,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     let sel_rot_by = r.selection();
-    let mut s = CommandSpec::new("edit.rotate_by", "Rotate selection by angle");
+    let mut s = CommandSpec::new("edit.rotate_by", "Rotate Selection by Angle");
     s.description = "Rotate the selected objects by an entered angle in degrees about each item's own origin or the selection centre.".into();
     s.keywords = vec![
         "rotate".into(),

@@ -8,7 +8,8 @@
 use std::collections::BTreeMap;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use egui::{Align, Layout, Pos2, Rect, RichText, ScrollArea, Stroke, Vec2};
+use egui::{Align, Layout, RichText, ScrollArea, Vec2};
+use ticad_edit::canvas_theme::CanvasTheme;
 use ticad_edit::Registry;
 use ticad_engine::command::Params;
 use ticad_engine::handle::BatchCommand;
@@ -16,9 +17,8 @@ use ticad_engine::setup::{
     parse_design_value, setting_get, setting_type, show_design_value,
 };
 use ticad_engine::Reply;
-use ticad_model::numeric::{parse_length, LengthUnit, UDEG_PER_DEG};
-use ticad_model::stack::StackKind;
-use ticad_model::{fmt_mm, Board, Value, ValueType};
+use ticad_model::numeric::{LengthUnit, UDEG_PER_DEG};
+use ticad_model::{Board, Value, ValueType};
 
 use crate::app::ShellState;
 use crate::tokens::Tokens;
@@ -69,8 +69,32 @@ pub trait BoardSetupPage: Send + Sync {
     }
 
     /// Optional custom preview drawn above the form (e.g., stackup cross-section).
-    fn draw_preview(&self, _ui: &mut egui::Ui, _board: &Board, _tokens: &Tokens, _unit: LengthUnit) {
+    fn draw_preview(
+        &self,
+        _ui: &mut egui::Ui,
+        _board: &Board,
+        _tokens: &Tokens,
+        _canvas_theme: &CanvasTheme,
+        _unit: LengthUnit,
+    ) {
     }
+
+    /// Optional custom interactive UI (e.g., tables) drawn below `draw_preview` and above `sections`.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_custom(
+        &mut self,
+        _ui: &mut egui::Ui,
+        _board: &Board,
+        _pending: &mut BTreeMap<String, String>,
+        _tokens: &Tokens,
+        _unit: LengthUnit,
+        _read_only: bool,
+        _validation_error: &mut Option<String>,
+    ) {
+    }
+
+    /// Focus/select a specific rule by name when opening Board Setup from a violation (T2.159).
+    fn focus_rule(&mut self, _rule: &str, _board: &Board) {}
 }
 
 /// Central Board Setup dialog ("Configure Board Setup").
@@ -83,6 +107,7 @@ pub struct BoardSetupDialog {
     form: PropertyForm,
     pending_batch: Option<(Receiver<Reply>, bool)>,
     last_error: Option<String>,
+    focused_rule: Option<String>,
 }
 
 impl std::fmt::Debug for BoardSetupDialog {
@@ -113,6 +138,7 @@ impl BoardSetupDialog {
             form: PropertyForm::new("board_setup_dialog"),
             pending_batch: None,
             last_error: None,
+            focused_rule: None,
         };
         dialog.register_default_pages();
         if let Some(first) = dialog.pages.first() {
@@ -135,14 +161,14 @@ impl BoardSetupDialog {
     }
 
     fn register_default_pages(&mut self) {
-        self.register_page(Box::new(LayerStackPage));
-        self.register_page(Box::new(LayersPage));
-        self.register_page(Box::new(TextGraphicsPage));
-        self.register_page(Box::new(DesignRulesPage));
-        self.register_page(Box::new(NetClassesPage));
-        self.register_page(Box::new(MaskPastePage));
-        self.register_page(Box::new(PredefinedSizesPage));
-        self.register_page(Box::new(FormattingPage));
+        self.register_page(Box::new(super::board_setup_stack::LayerStackPage::new()));
+        self.register_page(Box::new(super::board_setup_stack::LayersPage::new()));
+        self.register_page(Box::new(super::board_setup_pages::TextGraphicsPage::new()));
+        self.register_page(Box::new(super::board_setup_pages::DesignRulesPage::new()));
+        self.register_page(Box::new(super::board_setup_pages::NetClassesPage::new()));
+        self.register_page(Box::new(super::board_setup_pages::MaskPastePage::new()));
+        self.register_page(Box::new(super::board_setup_pages::PredefinedSizesPage::new()));
+        self.register_page(Box::new(super::board_setup_pages::FormattingPage::new()));
     }
 
     pub fn pages(&self) -> &[Box<dyn BoardSetupPage>] {
@@ -155,6 +181,11 @@ impl BoardSetupDialog {
 
     pub fn selected_page_id(&self) -> &str {
         &self.selected_page_id
+    }
+
+    /// Rule name focused by [`Self::open_rule`], if any.
+    pub fn focused_rule(&self) -> Option<&str> {
+        self.focused_rule.as_deref()
     }
 
     pub fn search_query(&self) -> &str {
@@ -198,11 +229,25 @@ impl BoardSetupDialog {
         }
     }
 
+    /// Open the dialog at the Design Rules page and focus `rule` (T2.159, REQ_RUL_165).
+    pub fn open_rule(&mut self, rule: &str, board: Option<&Board>) {
+        self.open_page("design_rules");
+        let trimmed = rule.trim();
+        self.focused_rule = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+        if let Some(b) = board
+            && !trimmed.is_empty()
+            && let Some(page) = self.pages.iter_mut().find(|p| p.id() == "design_rules")
+        {
+            page.focus_rule(trimmed, b);
+        }
+    }
+
     pub fn close(&mut self) {
         self.open = false;
         self.pending_edits.clear();
         self.pending_batch = None;
         self.last_error = None;
+        self.focused_rule = None;
         self.form = PropertyForm::new("board_setup_dialog");
     }
 
@@ -321,6 +366,7 @@ impl BoardSetupDialog {
         }
 
         let tokens = state.ui_tokens.clone();
+        let (_, canvas_theme) = state.appearance_and_theme();
         let unit = state.editor.display_unit();
         let board = state.snapshot.as_ref().map(|s| s.board.as_ref());
 
@@ -466,7 +512,22 @@ impl BoardSetupDialog {
                                     .auto_shrink([false, false])
                                     .show(ui, |ui| {
                                         if let Some(board) = board {
-                                            self.pages[idx].draw_preview(ui, board, &tokens, unit);
+                                            self.pages[idx].draw_preview(
+                                                ui,
+                                                board,
+                                                &tokens,
+                                                &canvas_theme,
+                                                unit,
+                                            );
+                                            self.pages[idx].draw_custom(
+                                                ui,
+                                                board,
+                                                &mut self.pending_edits,
+                                                &tokens,
+                                                unit,
+                                                page_read_only,
+                                                &mut self.last_error,
+                                            );
                                             let mut sections = self.pages[idx].sections(
                                                 board,
                                                 &self.pending_edits,
@@ -632,7 +693,7 @@ fn page_matches_query(
 }
 
 /// Build a [`FormField`] for a reflected design setting from `ticad_engine::setup::SETTINGS`.
-fn reflected_setting_field(
+pub(super) fn reflected_setting_field(
     board: &Board,
     pending: &BTreeMap<String, String>,
     unit: LengthUnit,
@@ -715,7 +776,7 @@ fn default_field_value(kind: &FieldKind) -> FieldValue {
     }
 }
 
-fn build_setup_set_commands(
+pub(super) fn build_setup_set_commands(
     pending: &BTreeMap<String, String>,
     paths: &[&str],
 ) -> Vec<BatchCommand> {
@@ -732,855 +793,10 @@ fn build_setup_set_commands(
     cmds
 }
 
-fn defaults_for_paths(paths: &[&str]) -> Vec<(String, String)> {
+pub(super) fn defaults_for_paths(paths: &[&str]) -> Vec<(String, String)> {
     let default_board = Board::default();
     paths
         .iter()
         .filter_map(|&p| setting_get(&default_board, p).map(|v| (p.to_owned(), show_design_value(&v))))
         .collect()
-}
-
-// ---------------------------------------------------------------------------
-// Canonical Board Setup pages (REQ_BRD_060, ARCH_UI_019)
-// ---------------------------------------------------------------------------
-
-const LAYER_STACK_PATHS: &[&str] = &[
-    "stack.copper_finish",
-    "stack.via_plating",
-    "stack.symmetric",
-    "fab.plated_edge",
-    "fab.castellation",
-    "fab.press_fit",
-    "fab.edge_connector",
-    "fab.edge_bevel_deg",
-];
-
-struct LayerStackPage;
-
-impl BoardSetupPage for LayerStackPage {
-    fn id(&self) -> &'static str {
-        "layer_stack"
-    }
-
-    fn title(&self) -> String {
-        crate::tr!("board-setup-page-layer-stack", context: "Board Setup page title")
-    }
-
-    fn keywords(&self) -> &'static [&'static str] {
-        &["stackup", "dielectric", "finish", "thickness", "via span", "fabrication"]
-    }
-
-    fn required_commands(&self) -> &'static [&'static str] {
-        &["setup.set"]
-    }
-
-    fn draw_preview(&self, ui: &mut egui::Ui, board: &Board, tokens: &Tokens, _unit: LengthUnit) {
-        if board.stack.layers.is_empty() {
-            return;
-        }
-        let heading = crate::tr!(
-            "board-setup-stack-preview",
-            context: "Heading for stackup cross-section preview"
-        );
-        ui.label(
-            RichText::new(heading)
-                .font(tokens.text_small.clone())
-                .color(tokens.fg_inactive),
-        );
-        let width = ui.available_width().max(220.0);
-        let height = 64.0;
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
-        let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, tokens.radius, tokens.bg_view);
-        painter.rect_stroke(
-            rect,
-            tokens.radius,
-            Stroke::new(1.0, tokens.border_subtle),
-            egui::StrokeKind::Inside,
-        );
-
-        let inner = rect.shrink(6.0);
-        let count = board.stack.layers.len().max(1) as f32;
-        let row_h = (inner.height() / count).max(2.0);
-        for (i, layer) in board.stack.layers.iter().enumerate() {
-            let y0 = inner.top() + i as f32 * row_h;
-            let y1 = (y0 + row_h - 1.0).max(y0 + 1.0);
-            let fill = match layer.kind {
-                StackKind::Copper => tokens.accent,
-                StackKind::Dielectric => tokens.bg_window_alt,
-                StackKind::SolderMask => tokens.fg_positive,
-                StackKind::Silkscreen => tokens.fg_text,
-                _ => tokens.fg_inactive,
-            };
-            painter.rect_filled(
-                Rect::from_min_max(Pos2::new(inner.left(), y0), Pos2::new(inner.right(), y1)),
-                0.0,
-                fill,
-            );
-        }
-        ui.add_space(tokens.space_s);
-    }
-
-    fn sections(
-        &self,
-        board: &Board,
-        pending: &BTreeMap<String, String>,
-        unit: LengthUnit,
-    ) -> Vec<FormSection> {
-        let stack_fields = vec![
-            reflected_setting_field(
-                board,
-                pending,
-                unit,
-                "board.thickness",
-                crate::tr!("board-setup-field-board-thickness", context: "Field label"),
-                true,
-            ),
-            reflected_setting_field(
-                board,
-                pending,
-                unit,
-                "stack.copper_finish",
-                crate::tr!("board-setup-field-copper-finish", context: "Field label"),
-                false,
-            ),
-            reflected_setting_field(
-                board,
-                pending,
-                unit,
-                "stack.via_plating",
-                crate::tr!("board-setup-field-via-plating", context: "Field label"),
-                false,
-            ),
-            reflected_setting_field(
-                board,
-                pending,
-                unit,
-                "stack.symmetric",
-                crate::tr!("board-setup-field-stack-symmetric", context: "Field label"),
-                false,
-            ),
-        ];
-        let fab_fields = vec![
-            reflected_setting_field(
-                board,
-                pending,
-                unit,
-                "fab.plated_edge",
-                crate::tr!("board-setup-field-plated-edge", context: "Field label"),
-                false,
-            ),
-            reflected_setting_field(
-                board,
-                pending,
-                unit,
-                "fab.castellation",
-                crate::tr!("board-setup-field-castellation", context: "Field label"),
-                false,
-            ),
-            reflected_setting_field(
-                board,
-                pending,
-                unit,
-                "fab.press_fit",
-                crate::tr!("board-setup-field-press-fit", context: "Field label"),
-                false,
-            ),
-            reflected_setting_field(
-                board,
-                pending,
-                unit,
-                "fab.edge_connector",
-                crate::tr!("board-setup-field-edge-connector", context: "Field label"),
-                false,
-            ),
-            reflected_setting_field(
-                board,
-                pending,
-                unit,
-                "fab.edge_bevel_deg",
-                crate::tr!("board-setup-field-edge-bevel", context: "Field label"),
-                false,
-            ),
-        ];
-        vec![
-            FormSection::new(
-                crate::tr!("board-setup-sec-stackup", context: "Section heading"),
-                stack_fields,
-            ),
-            FormSection::new(
-                crate::tr!("board-setup-sec-board-finish", context: "Section heading"),
-                fab_fields,
-            ),
-        ]
-    }
-
-    fn build_commands(
-        &self,
-        pending: &BTreeMap<String, String>,
-        _board: Option<&Board>,
-        _unit: LengthUnit,
-    ) -> Vec<BatchCommand> {
-        build_setup_set_commands(pending, LAYER_STACK_PATHS)
-    }
-
-    fn default_values(&self, _board: &Board) -> Vec<(String, String)> {
-        defaults_for_paths(&["stack.copper_finish", "stack.via_plating", "stack.symmetric"])
-    }
-}
-
-struct LayersPage;
-
-impl BoardSetupPage for LayersPage {
-    fn id(&self) -> &'static str {
-        "layers"
-    }
-
-    fn title(&self) -> String {
-        crate::tr!("board-setup-page-layers", context: "Board Setup page title")
-    }
-
-    fn keywords(&self) -> &'static [&'static str] {
-        &["copper", "technical", "extents", "board size"]
-    }
-
-    fn required_commands(&self) -> &'static [&'static str] {
-        &["setup.set"]
-    }
-
-    fn sections(
-        &self,
-        board: &Board,
-        pending: &BTreeMap<String, String>,
-        unit: LengthUnit,
-    ) -> Vec<FormSection> {
-        let general = vec![
-            reflected_setting_field(
-                board,
-                pending,
-                unit,
-                "board.extents",
-                crate::tr!("board-setup-field-board-extents", context: "Field label"),
-                false,
-            ),
-            FormField::new(
-                "layers.count",
-                crate::tr!("board-setup-field-layer-count", context: "Field label"),
-                FieldKind::Int,
-                FieldValue::Int(board.layers.len() as i64),
-            )
-            .read_only(true),
-        ];
-        let layer_fields: Vec<FormField> = board
-            .layers
-            .iter()
-            .take(32)
-            .map(|l| {
-                FormField::new(
-                    format!("layer.{}", l.id.name()),
-                    l.id.name(),
-                    FieldKind::Text,
-                    FieldValue::Text(format!("{:?}", l.kind)),
-                )
-                .read_only(true)
-            })
-            .collect();
-        vec![
-            FormSection::new(
-                crate::tr!("board-setup-sec-board-extents", context: "Section heading"),
-                general,
-            ),
-            FormSection::new(
-                crate::tr!("board-setup-sec-enabled-layers", context: "Section heading"),
-                layer_fields,
-            ),
-        ]
-    }
-
-    fn build_commands(
-        &self,
-        pending: &BTreeMap<String, String>,
-        _board: Option<&Board>,
-        _unit: LengthUnit,
-    ) -> Vec<BatchCommand> {
-        build_setup_set_commands(pending, &["board.extents"])
-    }
-
-    fn default_values(&self, _board: &Board) -> Vec<(String, String)> {
-        defaults_for_paths(&["board.extents"])
-    }
-}
-
-const TEXT_GRAPHICS_PATHS: &[&str] = &[
-    "defaults.copper.line_width",
-    "defaults.copper.text_size",
-    "defaults.copper.text_thickness",
-    "defaults.copper.italic",
-    "defaults.copper.keep_upright",
-    "defaults.silk.line_width",
-    "defaults.silk.text_size",
-    "defaults.silk.text_thickness",
-    "defaults.silk.italic",
-    "defaults.silk.keep_upright",
-    "defaults.fab.line_width",
-    "defaults.fab.text_size",
-    "defaults.fab.text_thickness",
-    "defaults.other.line_width",
-    "defaults.courtyard.line_width",
-    "defaults.board_outline.line_width",
-];
-
-struct TextGraphicsPage;
-
-impl BoardSetupPage for TextGraphicsPage {
-    fn id(&self) -> &'static str {
-        "text_graphics"
-    }
-
-    fn title(&self) -> String {
-        crate::tr!("board-setup-page-text-graphics", context: "Board Setup page title")
-    }
-
-    fn keywords(&self) -> &'static [&'static str] {
-        &["text", "graphics", "silk", "copper", "courtyard", "line width"]
-    }
-
-    fn required_commands(&self) -> &'static [&'static str] {
-        &["setup.set"]
-    }
-
-    fn sections(
-        &self,
-        board: &Board,
-        pending: &BTreeMap<String, String>,
-        unit: LengthUnit,
-    ) -> Vec<FormSection> {
-        let copper = vec![
-            reflected_setting_field(board, pending, unit, "defaults.copper.line_width", crate::tr!("board-setup-field-line-width", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "defaults.copper.text_size", crate::tr!("board-setup-field-text-size", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "defaults.copper.text_thickness", crate::tr!("board-setup-field-text-thickness", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "defaults.copper.italic", crate::tr!("board-setup-field-italic", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "defaults.copper.keep_upright", crate::tr!("board-setup-field-keep-upright", context: "Field label"), false),
-        ];
-        let silk = vec![
-            reflected_setting_field(board, pending, unit, "defaults.silk.line_width", crate::tr!("board-setup-field-line-width", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "defaults.silk.text_size", crate::tr!("board-setup-field-text-size", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "defaults.silk.text_thickness", crate::tr!("board-setup-field-text-thickness", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "defaults.silk.italic", crate::tr!("board-setup-field-italic", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "defaults.silk.keep_upright", crate::tr!("board-setup-field-keep-upright", context: "Field label"), false),
-        ];
-        let other = vec![
-            reflected_setting_field(board, pending, unit, "defaults.fab.line_width", crate::tr!("board-setup-field-fab-line-width", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "defaults.courtyard.line_width", crate::tr!("board-setup-field-courtyard-width", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "defaults.board_outline.line_width", crate::tr!("board-setup-field-outline-width", context: "Field label"), false),
-        ];
-        vec![
-            FormSection::new(crate::tr!("board-setup-sec-copper-defaults", context: "Section heading"), copper),
-            FormSection::new(crate::tr!("board-setup-sec-silk-defaults", context: "Section heading"), silk),
-            FormSection::new(crate::tr!("board-setup-sec-other-defaults", context: "Section heading"), other).with_default_open(false),
-        ]
-    }
-
-    fn build_commands(
-        &self,
-        pending: &BTreeMap<String, String>,
-        _board: Option<&Board>,
-        _unit: LengthUnit,
-    ) -> Vec<BatchCommand> {
-        build_setup_set_commands(pending, TEXT_GRAPHICS_PATHS)
-    }
-
-    fn default_values(&self, _board: &Board) -> Vec<(String, String)> {
-        defaults_for_paths(TEXT_GRAPHICS_PATHS)
-    }
-}
-
-const DESIGN_RULES_PATHS: &[&str] = &[
-    "rules.clearance",
-    "rules.track_width",
-    "rules.via_size",
-    "rules.via_drill",
-    "rules.min_track_width",
-    "rules.min_clearance",
-    "rules.min_via_diameter",
-    "rules.min_through_hole",
-    "rules.min_hole_clearance",
-    "rules.min_copper_edge_clearance",
-    "rules.min_hole_to_hole",
-    "rules.min_annular_ring",
-    "rules.min_resolved_spokes",
-    "rules.min_silk_clearance",
-    "defaults.zone.clearance",
-    "defaults.zone.min_width",
-    "defaults.zone.pad_connection",
-    "defaults.zone.thermal_gap",
-    "defaults.zone.thermal_bridge_width",
-    "zones.auto_refill",
-];
-
-struct DesignRulesPage;
-
-impl BoardSetupPage for DesignRulesPage {
-    fn id(&self) -> &'static str {
-        "design_rules"
-    }
-
-    fn title(&self) -> String {
-        crate::tr!("board-setup-page-design-rules", context: "Board Setup page title")
-    }
-
-    fn keywords(&self) -> &'static [&'static str] {
-        &["constraints", "clearance", "track", "via", "annular", "zones", "drc"]
-    }
-
-    fn required_commands(&self) -> &'static [&'static str] {
-        &["setup.set"]
-    }
-
-    fn sections(
-        &self,
-        board: &Board,
-        pending: &BTreeMap<String, String>,
-        unit: LengthUnit,
-    ) -> Vec<FormSection> {
-        let routing = vec![
-            reflected_setting_field(board, pending, unit, "rules.clearance", crate::tr!("board-setup-field-clearance", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "rules.track_width", crate::tr!("board-setup-field-track-width", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "rules.via_size", crate::tr!("board-setup-field-via-size", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "rules.via_drill", crate::tr!("board-setup-field-via-drill", context: "Field label"), false),
-        ];
-        let constraints = vec![
-            reflected_setting_field(board, pending, unit, "rules.min_track_width", crate::tr!("board-setup-field-min-track-width", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "rules.min_clearance", crate::tr!("board-setup-field-min-clearance", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "rules.min_via_diameter", crate::tr!("board-setup-field-min-via-diam", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "rules.min_through_hole", crate::tr!("board-setup-field-min-through-hole", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "rules.min_hole_clearance", crate::tr!("board-setup-field-min-hole-clear", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "rules.min_copper_edge_clearance", crate::tr!("board-setup-field-min-edge-clear", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "rules.min_hole_to_hole", crate::tr!("board-setup-field-min-hole-hole", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "rules.min_annular_ring", crate::tr!("board-setup-field-min-annular", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "rules.min_silk_clearance", crate::tr!("board-setup-field-min-silk-clear", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "rules.min_resolved_spokes", crate::tr!("board-setup-field-min-spokes", context: "Field label"), false),
-        ];
-        let zones = vec![
-            reflected_setting_field(board, pending, unit, "defaults.zone.clearance", crate::tr!("board-setup-field-zone-clearance", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "defaults.zone.min_width", crate::tr!("board-setup-field-zone-min-width", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "defaults.zone.pad_connection", crate::tr!("board-setup-field-zone-pad-conn", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "defaults.zone.thermal_gap", crate::tr!("board-setup-field-zone-thermal-gap", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "defaults.zone.thermal_bridge_width", crate::tr!("board-setup-field-zone-bridge", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "zones.auto_refill", crate::tr!("board-setup-field-zones-auto-refill", context: "Field label"), false),
-        ];
-        vec![
-            FormSection::new(crate::tr!("board-setup-sec-routing-defaults", context: "Section heading"), routing),
-            FormSection::new(crate::tr!("board-setup-sec-constraints", context: "Section heading"), constraints),
-            FormSection::new(crate::tr!("board-setup-sec-zone-defaults", context: "Section heading"), zones).with_default_open(false),
-        ]
-    }
-
-    fn build_commands(
-        &self,
-        pending: &BTreeMap<String, String>,
-        _board: Option<&Board>,
-        _unit: LengthUnit,
-    ) -> Vec<BatchCommand> {
-        build_setup_set_commands(pending, DESIGN_RULES_PATHS)
-    }
-
-    fn default_values(&self, _board: &Board) -> Vec<(String, String)> {
-        defaults_for_paths(DESIGN_RULES_PATHS)
-    }
-}
-
-struct NetClassesPage;
-
-impl BoardSetupPage for NetClassesPage {
-    fn id(&self) -> &'static str {
-        "net_classes"
-    }
-
-    fn title(&self) -> String {
-        crate::tr!("board-setup-page-net-classes", context: "Board Setup page title")
-    }
-
-    fn keywords(&self) -> &'static [&'static str] {
-        &["netclass", "clearance", "width", "via", "differential"]
-    }
-
-    fn required_commands(&self) -> &'static [&'static str] {
-        &["netclass.set"]
-    }
-
-    fn sections(
-        &self,
-        board: &Board,
-        pending: &BTreeMap<String, String>,
-        unit: LengthUnit,
-    ) -> Vec<FormSection> {
-        let mut sections = Vec::new();
-        for nc in board.rules.netclasses() {
-            let prefix = format!("netclass.{}.", nc.name);
-            let clearance = pending
-                .get(&format!("{prefix}clearance"))
-                .and_then(|s| parse_length(s, unit).ok())
-                .map(Some)
-                .unwrap_or(nc.clearance);
-            let track_width = pending
-                .get(&format!("{prefix}track_width"))
-                .and_then(|s| parse_length(s, unit).ok())
-                .map(Some)
-                .unwrap_or(nc.track_width);
-            let via_diameter = pending
-                .get(&format!("{prefix}via_diameter"))
-                .and_then(|s| parse_length(s, unit).ok())
-                .map(Some)
-                .unwrap_or(nc.via_diameter);
-            let via_drill = pending
-                .get(&format!("{prefix}via_drill"))
-                .and_then(|s| parse_length(s, unit).ok())
-                .map(Some)
-                .unwrap_or(nc.via_drill);
-
-            let kind = FieldKind::Length {
-                unit,
-                optional: true,
-            };
-            let fields = vec![
-                FormField::new(
-                    format!("{prefix}clearance"),
-                    crate::tr!("board-setup-field-clearance", context: "Field label"),
-                    kind.clone(),
-                    FieldValue::OptLength(clearance),
-                ),
-                FormField::new(
-                    format!("{prefix}track_width"),
-                    crate::tr!("board-setup-field-track-width", context: "Field label"),
-                    kind.clone(),
-                    FieldValue::OptLength(track_width),
-                ),
-                FormField::new(
-                    format!("{prefix}via_diameter"),
-                    crate::tr!("board-setup-field-via-size", context: "Field label"),
-                    kind.clone(),
-                    FieldValue::OptLength(via_diameter),
-                ),
-                FormField::new(
-                    format!("{prefix}via_drill"),
-                    crate::tr!("board-setup-field-via-drill", context: "Field label"),
-                    kind,
-                    FieldValue::OptLength(via_drill),
-                ),
-            ];
-            sections.push(FormSection::new(nc.name.clone(), fields));
-        }
-        sections
-    }
-
-    fn build_commands(
-        &self,
-        pending: &BTreeMap<String, String>,
-        board: Option<&Board>,
-        unit: LengthUnit,
-    ) -> Vec<BatchCommand> {
-        #[derive(Default)]
-        struct ClassEdits<'a> {
-            clearance: Option<&'a str>,
-            track_width: Option<&'a str>,
-            via_diameter: Option<&'a str>,
-            via_drill: Option<&'a str>,
-        }
-
-        fn convert_len_mm(val: &str, unit: LengthUnit) -> Option<String> {
-            let trimmed = val.trim();
-            if trimmed == "-" || trimmed.is_empty() {
-                // `netclass.set` has no syntax to clear an optional field to `None`.
-                return None;
-            }
-            Some(match parse_length(trimmed, unit) {
-                Ok(nm) => fmt_mm(nm),
-                Err(_) => trimmed.to_owned(),
-            })
-        }
-
-        let mut per_class: BTreeMap<&str, ClassEdits<'_>> = BTreeMap::new();
-        for (key, val) in pending {
-            let Some(rest) = key.strip_prefix("netclass.") else {
-                continue;
-            };
-            let Some((class_name, prop)) = rest.rsplit_once('.') else {
-                continue;
-            };
-            let entry = per_class.entry(class_name).or_default();
-            match prop {
-                "clearance" => entry.clearance = Some(val.as_str()),
-                "track_width" => entry.track_width = Some(val.as_str()),
-                "via_diameter" => entry.via_diameter = Some(val.as_str()),
-                "via_drill" => entry.via_drill = Some(val.as_str()),
-                _ => {}
-            }
-        }
-
-        let default_nc = board.and_then(|b| b.rules.netclasses().iter().find(|c| c.name == "Default"));
-        let mut commands = Vec::new();
-        for (name, edits) in per_class {
-            let mut args = Vec::new();
-            if let Some(mm) = edits.clearance.and_then(|v| convert_len_mm(v, unit)) {
-                args.push(format!("clearance={mm}"));
-            }
-            if let Some(mm) = edits.track_width.and_then(|v| convert_len_mm(v, unit)) {
-                args.push(format!("width={mm}"));
-            }
-
-            let dia_mm = edits.via_diameter.and_then(|v| convert_len_mm(v, unit));
-            let drill_mm = edits.via_drill.and_then(|v| convert_len_mm(v, unit));
-            if dia_mm.is_some() || drill_mm.is_some() {
-                let nc = board.and_then(|b| b.rules.netclasses().iter().find(|c| c.name == name));
-                let cur_dia = nc
-                    .and_then(|c| c.via_diameter)
-                    .or_else(|| default_nc.and_then(|c| c.via_diameter))
-                    .or_else(|| board.map(|b| b.rules.via_size));
-                let cur_drill = nc
-                    .and_then(|c| c.via_drill)
-                    .or_else(|| default_nc.and_then(|c| c.via_drill))
-                    .or_else(|| board.map(|b| b.rules.via_drill));
-                if let (Some(d), Some(h)) = (
-                    dia_mm.or_else(|| cur_dia.map(fmt_mm)),
-                    drill_mm.or_else(|| cur_drill.map(fmt_mm)),
-                ) {
-                    args.push(format!("via={d}/{h}"));
-                }
-            }
-
-            if !args.is_empty() {
-                commands.push(BatchCommand {
-                    id: "netclass.set".to_owned(),
-                    params: Params::new()
-                        .text("name", name)
-                        .text("settings", &args.join(" ")),
-                    error_context: Some(format!("netclass {name}")),
-                });
-            }
-        }
-        commands
-    }
-}
-
-const MASK_PASTE_PATHS: &[&str] = &[
-    "rules.pad_to_mask",
-    "rules.min_mask_web",
-    "rules.mask_to_copper_clearance",
-    "rules.pad_to_paste",
-    "rules.pad_to_paste_ratio",
-    "rules.tent_vias_front",
-    "rules.tent_vias_back",
-];
-
-struct MaskPastePage;
-
-impl BoardSetupPage for MaskPastePage {
-    fn id(&self) -> &'static str {
-        "mask_paste"
-    }
-
-    fn title(&self) -> String {
-        crate::tr!("board-setup-page-mask-paste", context: "Board Setup page title")
-    }
-
-    fn keywords(&self) -> &'static [&'static str] {
-        &["solder mask", "solder paste", "tenting", "web"]
-    }
-
-    fn required_commands(&self) -> &'static [&'static str] {
-        &["setup.set"]
-    }
-
-    fn sections(
-        &self,
-        board: &Board,
-        pending: &BTreeMap<String, String>,
-        unit: LengthUnit,
-    ) -> Vec<FormSection> {
-        let mask = vec![
-            reflected_setting_field(board, pending, unit, "rules.pad_to_mask", crate::tr!("board-setup-field-pad-to-mask", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "rules.min_mask_web", crate::tr!("board-setup-field-min-mask-web", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "rules.mask_to_copper_clearance", crate::tr!("board-setup-field-mask-copper", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "rules.tent_vias_front", crate::tr!("board-setup-field-tent-front", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "rules.tent_vias_back", crate::tr!("board-setup-field-tent-back", context: "Field label"), false),
-        ];
-        let paste = vec![
-            reflected_setting_field(board, pending, unit, "rules.pad_to_paste", crate::tr!("board-setup-field-pad-to-paste", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "rules.pad_to_paste_ratio", crate::tr!("board-setup-field-paste-ratio", context: "Field label"), false),
-        ];
-        vec![
-            FormSection::new(crate::tr!("board-setup-sec-solder-mask", context: "Section heading"), mask),
-            FormSection::new(crate::tr!("board-setup-sec-solder-paste", context: "Section heading"), paste),
-        ]
-    }
-
-    fn build_commands(
-        &self,
-        pending: &BTreeMap<String, String>,
-        _board: Option<&Board>,
-        _unit: LengthUnit,
-    ) -> Vec<BatchCommand> {
-        build_setup_set_commands(pending, MASK_PASTE_PATHS)
-    }
-
-    fn default_values(&self, _board: &Board) -> Vec<(String, String)> {
-        defaults_for_paths(MASK_PASTE_PATHS)
-    }
-}
-
-struct PredefinedSizesPage;
-
-impl BoardSetupPage for PredefinedSizesPage {
-    fn id(&self) -> &'static str {
-        "predefined_sizes"
-    }
-
-    fn title(&self) -> String {
-        crate::tr!("board-setup-page-predefined-sizes", context: "Board Setup page title")
-    }
-
-    fn keywords(&self) -> &'static [&'static str] {
-        &["tracks", "vias", "diff pair", "widths"]
-    }
-
-    fn required_commands(&self) -> &'static [&'static str] {
-        &["setup.sizes"]
-    }
-
-    fn sections(
-        &self,
-        board: &Board,
-        _pending: &BTreeMap<String, String>,
-        unit: LengthUnit,
-    ) -> Vec<FormSection> {
-        let tracks: Vec<FormField> = board
-            .sizes
-            .track_widths
-            .iter()
-            .enumerate()
-            .map(|(i, &w)| {
-                FormField::new(
-                    format!("sizes.track.{i}"),
-                    format!("Track {}", i + 1),
-                    FieldKind::Length {
-                        unit,
-                        optional: false,
-                    },
-                    FieldValue::Length(w),
-                )
-                .read_only(true)
-            })
-            .collect();
-        let vias: Vec<FormField> = board
-            .sizes
-            .via_sizes
-            .iter()
-            .enumerate()
-            .map(|(i, v)| {
-                FormField::new(
-                    format!("sizes.via.{i}"),
-                    format!("Via {}", i + 1),
-                    FieldKind::Size { unit },
-                    FieldValue::Size(v.diameter, v.drill),
-                )
-                .read_only(true)
-            })
-            .collect();
-        vec![
-            FormSection::new(
-                crate::tr!("board-setup-sec-track-widths", context: "Section heading"),
-                tracks,
-            ),
-            FormSection::new(
-                crate::tr!("board-setup-sec-via-sizes", context: "Section heading"),
-                vias,
-            ),
-        ]
-    }
-}
-
-const FORMATTING_PATHS: &[&str] = &[
-    "sheet.size",
-    "dimension.unit",
-    "dimension.precision",
-    "dimension.prefix",
-    "dimension.suffix",
-    "dimension.arrow",
-    "dimension.arrow_size",
-    "dimension.text_size",
-    "dimension.text_offset",
-    "dimension.text_orientation",
-    "dimension.ext_offset",
-];
-
-struct FormattingPage;
-
-impl BoardSetupPage for FormattingPage {
-    fn id(&self) -> &'static str {
-        "formatting"
-    }
-
-    fn title(&self) -> String {
-        crate::tr!("board-setup-page-formatting", context: "Board Setup page title")
-    }
-
-    fn keywords(&self) -> &'static [&'static str] {
-        &["sheet", "paper", "dimension", "units", "precision", "arrow"]
-    }
-
-    fn required_commands(&self) -> &'static [&'static str] {
-        &["setup.set"]
-    }
-
-    fn sections(
-        &self,
-        board: &Board,
-        pending: &BTreeMap<String, String>,
-        unit: LengthUnit,
-    ) -> Vec<FormSection> {
-        let sheet = vec![reflected_setting_field(
-            board,
-            pending,
-            unit,
-            "sheet.size",
-            crate::tr!("board-setup-field-sheet-size", context: "Field label"),
-            false,
-        )];
-        let dims = vec![
-            reflected_setting_field(board, pending, unit, "dimension.unit", crate::tr!("board-setup-field-dim-unit", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "dimension.precision", crate::tr!("board-setup-field-dim-precision", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "dimension.prefix", crate::tr!("board-setup-field-dim-prefix", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "dimension.suffix", crate::tr!("board-setup-field-dim-suffix", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "dimension.arrow", crate::tr!("board-setup-field-dim-arrow", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "dimension.arrow_size", crate::tr!("board-setup-field-dim-arrow-size", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "dimension.text_size", crate::tr!("board-setup-field-dim-text-size", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "dimension.text_offset", crate::tr!("board-setup-field-dim-text-offset", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "dimension.text_orientation", crate::tr!("board-setup-field-dim-text-orient", context: "Field label"), false),
-            reflected_setting_field(board, pending, unit, "dimension.ext_offset", crate::tr!("board-setup-field-dim-ext-offset", context: "Field label"), false),
-        ];
-        vec![
-            FormSection::new(
-                crate::tr!("board-setup-sec-drawing-sheet", context: "Section heading"),
-                sheet,
-            ),
-            FormSection::new(
-                crate::tr!("board-setup-sec-dimensions", context: "Section heading"),
-                dims,
-            ),
-        ]
-    }
-
-    fn build_commands(
-        &self,
-        pending: &BTreeMap<String, String>,
-        _board: Option<&Board>,
-        _unit: LengthUnit,
-    ) -> Vec<BatchCommand> {
-        build_setup_set_commands(pending, FORMATTING_PATHS)
-    }
-
-    fn default_values(&self, _board: &Board) -> Vec<(String, String)> {
-        defaults_for_paths(FORMATTING_PATHS)
-    }
 }

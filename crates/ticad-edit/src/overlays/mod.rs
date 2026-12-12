@@ -4,4 +4,5 @@
 //! [`ticad_core::Snapshot`], [`crate::state::EditorState`], and [`ticad_render::View`].
 
 pub mod markers;
+pub mod move_overlay;
 pub mod route;

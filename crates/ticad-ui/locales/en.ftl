@@ -93,6 +93,9 @@ status-cursor-empty = X: --  Y: --
 # Relative cursor delta and distance in the status bar
 status-delta = dX: { $dx }  dY: { $dy }  D: { $dist }
 
+# Relative cursor polar radius and angle in the status bar
+status-delta-polar = R: { $r }  ∠: { $angle }
+
 # Active snap grid spacing in the status bar
 status-grid = Grid: { $grid }
 
@@ -237,6 +240,12 @@ recovery-failed-msg = Recovery journal at { $path } could not be applied ({ $rea
 recovery-compare-msg = Changes vs saved board: { $diff }
 recovery-compare-failed = Could not compare with saved board: { $reason }
 recovery-discard-failed = Could not discard recovered changes: { $reason }
+recovery-resumed-tool-msg = Resumed in-progress { $tool } from recovery journal (Esc to cancel).
+recovery-dropped-tool-msg = Dropped stale { $tool } state from recovery journal ({ $reason }); board restored.
+recovery-tool-route = route
+recovery-tool-draw = draw
+recovery-tool-move = move
+recovery-tool-drag = drag
 
 ## Netlist changes review panel (T2.552)
 
@@ -740,6 +749,58 @@ board-setup-field-dim-ext-offset = Extension offset
 board-setup-sec-drawing-sheet = Drawing Sheet
 board-setup-sec-dimensions = Dimensions
 
+## Board Setup Layer Stack and Layers pages (T2.148)
+board-setup-col-layer = Layer
+board-setup-col-type = Type
+board-setup-col-material = Material
+board-setup-col-thickness = Thickness
+board-setup-col-epsilon-r = εr
+board-setup-col-loss-tangent = Loss tan
+board-setup-col-user-name = User Name
+board-setup-col-function = Function
+board-setup-stack-empty = No stack layers defined.
+board-setup-layers-empty = No board layers enabled.
+board-setup-field-copper-count = Copper layers
+board-setup-err-negative-thickness = Thickness cannot be negative.
+board-setup-err-positive-number = Value must be greater than zero.
+board-setup-err-nonnegative-number = Value cannot be negative.
+board-setup-err-layer-type = Copper layer type must be signal, plane, mixed, or jumper.
+board-setup-stack-type-copper = Copper
+board-setup-stack-type-dielectric = Dielectric
+board-setup-stack-type-core = Core
+board-setup-stack-type-prepreg = Prepreg
+board-setup-stack-type-mask = Solder Mask
+board-setup-stack-type-silk = Silkscreen
+board-setup-stack-type-paste = Solder Paste
+board-setup-stack-type-finish = Surface Finish
+board-setup-stack-type-flex = Flex
+board-setup-stack-via-through = Through
+board-setup-stack-via-blind = Blind
+board-setup-stack-via-buried = Buried
+board-setup-stack-via-micro = Micro
+board-setup-stack-via-col = { $kind }: { $from } – { $to }
+board-setup-stack-total = Total: { $thickness }
+board-setup-field-other-line-width = Other line width
+board-setup-col-enabled = Enabled
+board-setup-col-rule = Rule
+board-setup-col-kind = Kind
+board-setup-col-scope = Scope
+board-setup-col-values = Values
+board-setup-scope-all = All
+board-setup-rules-empty = No custom design rules defined.
+board-setup-sec-custom-rules = Custom Design Rules
+board-setup-col-netclass = Net Class
+board-setup-col-patterns = Patterns
+board-setup-netclasses-empty = No net classes defined.
+board-setup-field-dp-width = Diff pair width
+board-setup-field-dp-gap = Diff pair gap
+board-setup-field-dp-via-gap = Diff pair via gap
+board-setup-sizes-tracks-empty = No predefined track widths.
+board-setup-sizes-vias-empty = No predefined via sizes.
+board-setup-sizes-dp-empty = No predefined differential pair sizes.
+board-setup-err-via-drill-smaller = Via drill must be smaller than via diameter.
+board-setup-sec-diffpair-sizes = Differential Pair Dimensions
+
 
 ## Preferences Colours page (T2.145)
 prefs-colours-section-theme = Canvas Theme
@@ -801,3 +862,189 @@ route-settings-opt-via = Via size
 route-settings-opt-arc-radius = Arc radius
 route-settings-opt-neck-down = Neck-down
 route-settings-disabled-reason = Not yet registered by the interactive router.
+
+## Board view arrangement (T2.137)
+view-all-detached = All board views are in separate windows.
+view-reattach-all = Return Views to Main Window
+view-tile-detach = Detach to Window
+
+## Nets panel (T2.114)
+panel-nets-title = Nets
+panel-nets-no-board = Open a board to inspect nets.
+nets-panel-loading = Computing net statistics…
+nets-panel-no-nets = No nets on this board.
+nets-panel-no-matches = No nets match the current filter.
+nets-panel-count = {$count} nets
+nets-panel-group-label = Group:
+nets-col-name = Net Name
+nets-col-class = Net Class
+nets-col-pads = Pads
+nets-col-vias = Vias
+nets-col-routed-length = Routed Length
+nets-col-unrouted = Unrouted
+nets-col-user-group = User Group
+nets-group-none = None
+nets-group-constraint = Constraint
+nets-group-user = User Groups
+nets-constraint-clearance = Clearance
+nets-constraint-track-width = Track Width
+nets-constraint-via-diameter = Via Diameter
+nets-constraint-hole-size = Hole Size
+nets-constraint-diff-width = Diff Pair Width
+nets-constraint-diff-gap = Diff Pair Gap
+nets-constraint-length = Length
+nets-constraint-delay = Delay
+nets-filter-all-classes = All Classes
+nets-filter-all-groups = All Groups
+nets-a11y-constraint-kind = Constraint Kind
+nets-a11y-class-filter = Net Class Filter
+nets-a11y-group-filter = User Group Filter
+nets-user-groups-btn = Groups…
+nets-group-name-hint = Group name
+nets-group-patterns-hint = Patterns (e.g. USB_*, VCC*)
+nets-group-add = Add
+nets-group-remove = Remove
+
+## Software renderer notice (T2.121)
+sw-renderer-reason-no-device = no Vulkan 1.2 device found
+sw-renderer-notice = Using software renderer ({ $reason }). Performance may be reduced.
+
+## Shortcuts dialog (T2.123)
+menu-configure-shortcuts = Configure Keyboard Shortcuts…
+dialog-shortcuts-title = Configure Keyboard Shortcuts
+shortcuts-col-command = Command
+shortcuts-col-id = ID
+shortcuts-col-shortcut = Shortcut
+shortcuts-col-notes = Notes
+shortcuts-empty-table = No commands registered.
+shortcuts-context-label = Context:
+shortcuts-context-canvas = Canvas
+shortcuts-context-panel = Panel
+shortcuts-context-text-field = Text field
+shortcuts-select-prompt = Select a command from the table to view or edit its shortcuts.
+shortcuts-current-bindings = Current bindings:
+shortcuts-none-bound = (none)
+shortcuts-capture-label = Capture shortcut
+shortcuts-capture-idle = Capture shortcut
+shortcuts-capture-listening = Listening… press up to 4 keys (Esc to stop)
+shortcuts-capture-meta = Meta
+shortcuts-btn-assign = Assign
+shortcuts-btn-reassign = Reassign
+shortcuts-btn-cancel = Cancel
+shortcuts-btn-unbind = Unbind
+shortcuts-btn-reset-cmd = Reset Command
+shortcuts-btn-reset-all = Reset to Defaults
+shortcuts-btn-close = Close
+shortcuts-warn-meta = Meta (Super) may be intercepted by the desktop.
+shortcuts-err-bare-textfield = Unmodified keys cannot be bound in Text field context.
+shortcuts-warn-already-bound = Already bound to this command.
+shortcuts-warn-conflict = Conflicts with "{ $title }" ({ $id }).
+shortcuts-warn-prefix = Prefix conflict with "{ $title }" ({ $id }) on { $seq }.
+shortcuts-displaced-kde = Displaces KDE: { $action } ({ $key })
+shortcuts-preset-label = Preset: { $name }
+## Session restore (T2.146)
+session-missing-file = Could not reopen { $path }: file not found.
+
+## Configure Toolbars dialog (T2.163)
+menu-configure-toolbars = Configure Toolbars…
+dialog-toolbars-title = Configure Toolbars
+toolbars-target-label = Customise:
+toolbars-target-toolbar = Toolbar
+toolbars-target-menu = Menu
+toolbars-available-commands = Available Commands
+toolbars-search-hint = Search commands…
+toolbars-no-matching-commands = No matching commands.
+toolbars-current-toolbar = Toolbar Items
+toolbars-current-menu = Menu Items: { $path }
+toolbars-menu-up = Up
+toolbars-target-empty = No items.
+toolbars-entry-missing = { $id } (missing)
+toolbars-separator = — Separator —
+toolbars-btn-add = Add
+toolbars-btn-remove = Remove
+toolbars-btn-move-up = Move Up
+toolbars-btn-move-down = Move Down
+toolbars-btn-reset = Reset to Defaults
+toolbars-btn-close = Close
+toolbars-submenu-item = [{ $name }]
+toolbars-command-entry = { $title } ({ $id })
+
+## Command line
+cmdline-prompt = >
+cmdline-hint = Type a tl command or coordinate (X,Y, +dx,+dy, len<angle)…
+cmdline-no-board = Open a board before entering coordinates.
+
+## Mouse stroke gestures
+gesture-matched = Gesture { $pattern }: { $command }
+gesture-unknown = Unknown gesture: { $pattern }
+gesture-cancelled = Stroke gesture cancelled
+
+## Overlap chooser and under-cursor pop-ups
+pick-menu-overlap-title = Clarify Selection
+pick-menu-objects-title = Objects Under Cursor
+pick-menu-violations-title = Violations Under Cursor
+pick-menu-no-objects = No objects under cursor.
+pick-menu-no-violations = No violations under cursor.
+pick-menu-action-select = Select
+pick-menu-action-zoom = Zoom
+pick-menu-action-inspect = Inspect
+pick-menu-hint-overlap = ↑/↓ preview · Enter select · Esc close
+pick-menu-hint-under-cursor = ↑/↓ item · ←/→ action · Enter run · Esc close
+pick-menu-item-locked = locked
+pick-menu-sev-error = ERR
+pick-menu-sev-warning = WARN
+pick-menu-sev-ignore = IGN
+
+## Violations panel
+panel-violations-title = Violations
+violations-filter-errors = Errors
+violations-filter-warnings = Warnings
+violations-filter-ignored = Ignored
+violations-filter-waived = Waived
+violations-group-label = Group:
+violations-a11y-group = Group violations by
+violations-group-none = None
+violations-group-type-rule = Type and Rule
+violations-group-type = Type
+violations-group-rule = Rule
+violations-group-severity = Severity
+violations-sev-error = Error
+violations-sev-warning = Warning
+violations-sev-ignore = Ignore
+violations-col-type = Type
+violations-col-rule = Rule
+violations-col-severity = Severity
+violations-col-objects = Objects
+violations-col-location = Location
+violations-col-waived = Waived
+violations-col-group = Group
+violations-empty-no-board = Open a board and run DRC to view violations.
+violations-empty-not-run = DRC has not been run. Run DRC to list violations.
+violations-empty-none = No violations.
+violations-empty-filtered = No violations match the selected severity filter.
+violations-nav-prev = Previous Violation
+violations-nav-prev-glyph = ◀
+violations-nav-next = Next Violation
+violations-nav-next-glyph = ▶
+violations-ctx-set-error = Set Severity: Error
+violations-ctx-set-warning = Set Severity: Warning
+violations-ctx-set-ignore = Set Severity: Ignore
+violations-ctx-open-rule = Open Rule
+
+## Design Status panel
+panel-design-status-title = Design Status
+design-status-empty-no-board = Open a board to view design status.
+design-status-section-connectivity = Connectivity
+design-status-section-drc = Design Rule Check
+design-status-section-zones = Copper Zones
+design-status-unrouted = Unrouted connections: { $count }
+design-status-unrouted-unknown = Unrouted connections: —
+design-status-drc-errors = Errors: { $count }
+design-status-drc-warnings = Warnings: { $count }
+design-status-drc-ignored = Ignored: { $count }
+design-status-waived = Waived items: { $count }
+design-status-stale-zones = Out-of-date zones: { $count }
+design-status-drc-not-run = DRC has not been run. Run DRC to check the board.
+design-status-drc-stale = DRC not run since last change
+design-status-run-drc = Run DRC
+design-status-refill-zones = Refill Out-of-Date Zones

@@ -17,7 +17,7 @@ fn spec(id: &str, title: &str, description: &str) -> CommandSpec {
 pub fn register(reg: &mut Registry) -> Result<(), String> {
     let mut s = spec(
         "netlist.plan",
-        "Plan netlist update",
+        "Plan Netlist Update",
         "Compute the Engineering Change Order (ECO) for a netlist (.net) against the current board without modifying the board, and print the typed change list.",
     );
     s.keywords = ["netlist", "plan", "eco", "diff", "schematic"]
@@ -87,7 +87,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
 
     let mut s = spec(
         "netlist.apply",
-        "Apply planned netlist update",
+        "Apply Planned Netlist Update",
         "Apply the last planned netlist ECO (from netlist.plan) to the board in one commit.",
     );
     s.keywords = ["netlist", "apply", "eco", "schematic"]
@@ -119,7 +119,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
 
     let mut s = spec(
         "netlist.log",
-        "Netlist ECO log",
+        "Netlist ECO Log",
         "Print the project's Engineering Change Order (ECO) log of applied and excluded netlist changes.",
     );
     s.keywords = ["netlist", "eco", "log", "history", "changes"]
@@ -134,7 +134,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
 
     let mut s = spec(
         "netlist.rule_diff",
-        "Netlist rule diff",
+        "Netlist Rule Diff",
         "Report differences between design rules carried in a netlist (.net) and the rules on the board (only in netlist, only on board, different value).",
     );
     s.keywords = ["netlist", "rule", "diff", "schematic", "compare"]
@@ -157,7 +157,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
 
     let mut s = spec(
         "netlist.back_annotate",
-        "Back-annotate changes",
+        "Back-Annotate Changes",
         "Compare the board against the last imported netlist and list board-side changes (reference, footprint, value, fields, nets, and pin/gate swaps) for review or export.",
     );
     s.keywords = ["netlist", "back_annotate", "eco", "swap", "schematic"]
@@ -182,7 +182,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
 
     let mut s = spec(
         "netlist.export",
-        "Export netlist",
+        "Export Netlist",
         "Export the board's current connectivity (components with footprint, value and path; nets with their pads) to a native .net file.",
     );
     s.keywords = ["netlist", "export", "connectivity", "schematic"]

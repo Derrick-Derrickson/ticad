@@ -116,7 +116,9 @@ fn fab_matches_previous_output_on_corpus() {
         let mut h = 0xcbf29ce484222325u64;
         for f in &files {
             h = fnv(f.file_name().unwrap().to_string_lossy().as_bytes(), h);
-            h = fnv(&std::fs::read(f).unwrap(), h);
+            // The version in file headers changes with every release; hash it as the recorded one.
+            let text = String::from_utf8_lossy(&std::fs::read(f).unwrap()).replace(env!("CARGO_PKG_VERSION"), "0.2.0");
+            h = fnv(text.as_bytes(), h);
         }
         let want = PREVIOUS_OUTPUT.iter().find(|(n, _)| *n == name).unwrap_or_else(|| panic!("no record for {name}")).1;
         if format!("{h:016x}") != want {

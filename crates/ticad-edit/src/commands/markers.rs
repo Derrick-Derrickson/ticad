@@ -6,7 +6,7 @@ use ticad_engine::command::Value;
 use ticad_engine::EngineError;
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
-    let mut s = CommandSpec::new("check.clear_markers", "Clear DRC markers");
+    let mut s = CommandSpec::new("check.clear_markers", "Clear DRC Markers");
     s.description = "Delete all DRC violation markers, keeping or removing waivers as requested.".into();
     s.keywords = vec!["drc".into(), "markers".into(), "clear".into(), "delete".into(), "waivers".into()];
     s.menu = Some("Tools/Clear DRC Markers".into());

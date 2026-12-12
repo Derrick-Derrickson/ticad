@@ -40,8 +40,10 @@ pub mod layer_content;
 pub mod layers;
 pub mod lock;
 pub mod markers;
+pub mod menus_part_b;
 pub mod paste;
 pub mod pattern;
+pub mod place_pick;
 pub mod place_region;
 pub mod plane;
 pub mod history;
@@ -66,8 +68,11 @@ pub mod stack_symmetry;
 pub mod stack_template;
 pub mod stack_thickness;
 pub mod stitch;
+pub mod swap;
+pub mod swap_optimise;
 pub mod transform;
 pub mod ui;
+pub mod ui_customise;
 pub mod units;
 pub mod unused_pads;
 pub mod variant;
@@ -105,6 +110,9 @@ pub fn registry_from_environment() -> Registry {
     if let Some(dir) = crate::canvas_theme_edit::ThemeStore::default_themes_dir() {
         let _ = reg.theme_store().attach(dir);
     }
+    if let Some(dir) = crate::query_store::QueryStore::default_user_dir() {
+        let _ = reg.query_store().attach_user_dir(dir);
+    }
     reg
 }
 
@@ -132,6 +140,8 @@ pub(crate) fn build_registry_with_macro(
     outline::register(&mut reg).expect("outline command family");
     draw::register(&mut reg).expect("draw command family");
     netlist::register(&mut reg).expect("netlist ECO command family");
+    swap::register(&mut reg).expect("pin and gate swap command family");
+    swap_optimise::register(&mut reg).expect("automatic swap optimisation command");
     annot::register(&mut reg).expect("annotation command family");
     edit::register(&mut reg).expect("edit command family");
     duplicate::register(&mut reg).expect("duplicate command family");
@@ -149,6 +159,7 @@ pub(crate) fn build_registry_with_macro(
     clipboard::register(&mut reg).expect("clipboard command family");
     paste::register(&mut reg).expect("paste command family");
     component::register(&mut reg).expect("component command family");
+    place_pick::register(&mut reg).expect("place_pick command family");
     place_region::register(&mut reg).expect("place_region command family");
     component_text::register(&mut reg).expect("component text command family");
     history::register(&mut reg).expect("history command family");
@@ -192,9 +203,14 @@ pub(crate) fn build_registry_with_macro(
     crate::view_history::register(&mut reg).expect("view history command family");
     crate::appearance_cmds::register(&mut reg).expect("appearance command family");
     crate::appearance_opacity::register(&mut reg).expect("appearance opacity command");
+    crate::emphasis::register(&mut reg).expect("emphasis command family");
+    crate::filter_display::register(&mut reg).expect("filter display command family");
     crate::ratsnest_view::register(&mut reg).expect("ratsnest view command family");
+    crate::net_colours::register(&mut reg).expect("net colours command family");
+    crate::net_rows::register_report(&mut reg).expect("net report command");
     crate::vis_presets::register(&mut reg).expect("visibility presets command family");
     ui::register(&mut reg).expect("ui command family");
+    ui_customise::register(&mut reg).expect("ui customise command family");
     stack::register(&mut reg).expect("stack command family");
     stack_symmetry::register(&mut reg).expect("stack symmetry command family");
     stack_template::register(&mut reg).expect("stack template command family");
@@ -221,7 +237,10 @@ pub(crate) fn build_registry_with_macro(
     crate::grid_types::register(&mut reg).expect("grid types command family");
     crate::prefs::register(&mut reg).expect("prefs command family");
     crate::prefs_profiles::register(&mut reg).expect("prefs profiles command family");
+    crate::gesture::register(&mut reg).expect("gesture preferences");
+    crate::touchpad::register(&mut reg).expect("touchpad command family");
     crate::query::register(&mut reg).expect("query selection command family");
+    crate::query_store::register(&mut reg).expect("query store command family");
     crate::rotation::register(&mut reg).expect("rotation command family");
     crate::select_slots::register(&mut reg).expect("selection slots command family");
     crate::select_filter::register(&mut reg).expect("select filter command family");
@@ -236,9 +255,11 @@ pub(crate) fn build_registry_with_macro(
     crate::online_drc::register(&mut reg).expect("online DRC command family");
     crate::measure_objects::register(&mut reg).expect("measure objects command");
     crate::inspect_report::register(&mut reg).expect("inspect report command family");
+    crate::next_unrouted::register(&mut reg).expect("next unrouted command family");
     crate::tools::steps::register(&mut reg).expect("tool steps command family");
     crate::macro_rec::register(&mut reg).expect("macro command family");
     script::register(&mut reg, plugins.clone()).expect("script command family");
+    menus_part_b::apply(&mut reg);
     script::register_plugins(plugins, &mut reg, project);
     reg
 }

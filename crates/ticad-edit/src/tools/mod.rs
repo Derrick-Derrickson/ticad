@@ -1,5 +1,10 @@
 //! Interactive headless tools built on [`crate::tool::Tool`].
 
+pub mod drag;
+pub mod draw;
+pub mod measure;
+pub mod move_tool;
+pub mod place;
 pub mod place_mode;
 pub mod route;
 pub mod select;
@@ -7,7 +12,18 @@ pub mod select_rect;
 pub mod select_shapes;
 pub mod steps;
 pub mod target;
+pub mod vertex;
 
+pub use drag::{DragTool, FreeAngleModifier, DRAG_TOOL_ID};
+pub use draw::{DrawShape, DrawTarget, DrawTool, DRAW_TOOL_ID};
+pub use measure::{
+    MeasureMode, MeasureTool, ObjectMeasurement, PointMeasurement, MEASURE_TOOL_ID,
+};
+pub use move_tool::{MovePreviewData, MoveTool, MovedFootprintPreview, MOVE_TOOL_ID};
+pub use place::{
+    consume_place_attach, is_unplaced_on_board, unplaced_components, PlaceAttachHandle,
+    PlaceAttachRequest, UnplacedEntry, UnplacedKind,
+};
 pub use place_mode::{PlaceModeTool, PLACE_MODE_TOOL_ID};
 pub use route::{RouteTool, ROUTE_TOOL_ID};
 pub use select::{
@@ -19,3 +35,4 @@ pub use select_rect::{
 };
 pub use steps::{Segment, StepList, ToolBackHandle};
 pub use target::{TargetEvent, TargetPhase, TargetPickTool, Targets};
+pub use vertex::{VertexTool, VERTEX_TOOL_ID};

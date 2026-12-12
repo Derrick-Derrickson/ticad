@@ -35,7 +35,7 @@ fn compute_for_kit(kit: &common::UiTestKit) -> ticad_ui::overlays::rulers::Ruler
         .prefs_handle()
         .map(ticad_edit::origin::y_axis_direction)
         .unwrap_or_default();
-    let cursor = state.editor.cursor().map(|c| c.snapped).or(state.status.cursor);
+    let cursor = state.editor.cursor().map(|c| c.snapped);
     compute_rulers(
         rect,
         &state.editor.view,

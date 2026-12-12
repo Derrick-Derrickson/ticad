@@ -11,7 +11,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use ticad_edit::Registry;
 use ticad_engine::Engine;
@@ -24,7 +24,7 @@ const CORPUS_BOARD: &str = "kit-dev-coldfire-xilinx_5213";
 const MATERIALS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/materials/generic.toml");
 
 /// Commands that must produce `Outcome::Changed` on at least one board in the sweep.
-const MUST_CHANGE: &[&str] = &["edit.lock", "edit.unlock", "netlist.apply"];
+const MUST_CHANGE: &[&str] = &["edit.lock", "edit.unlock", "netlist.apply", "swap.pins", "swap.gates", "swap.optimise"];
 
 /// Length of the random sequence.
 const SEQUENCE_LEN: usize = 200;
@@ -136,6 +136,7 @@ const CASES: &[Case] = &[
     Case { id: "edit.global", setup: &[], line: "edit.global tracks \"layer=F.Cu\" Width 0.3mm", setup_may_refuse: false },
     Case { id: "edit.lock", setup: &[], line: "edit.lock {R0}", setup_may_refuse: false },
     Case { id: "edit.move", setup: &[], line: "edit.move +5,+0 items={R0}", setup_may_refuse: false },
+    Case { id: "edit.move_each", setup: &["object.add footprint Reference=ME_B"], line: "edit.move_each \"+5,+0 +0,+5\" relative=true items=\"{R0} ME_B\"", setup_may_refuse: false },
     Case { id: "edit.rotate", setup: &[], line: "edit.rotate cw items={R0}", setup_may_refuse: false },
     Case { id: "edit.rotate_by", setup: &[], line: "edit.rotate_by 90 about=origin items={R0}", setup_may_refuse: false },
     Case { id: "edit.set", setup: &[], line: "edit.set Width +0.1mm items={T0}", setup_may_refuse: false },
@@ -171,8 +172,10 @@ const CASES: &[Case] = &[
     Case { id: "text.assembly", setup: &[], line: "text.assembly {R0}", setup_may_refuse: false },
     Case { id: "dimension.add", setup: &[], line: "dimension.add kind=aligned from={R0}.1 to={R0}.2", setup_may_refuse: false },
     Case { id: "leader.add", setup: &[], line: "leader.add target={R0}.1 text=\"Pin 1\" x=10mm y=5mm", setup_may_refuse: false },
+    Case { id: "place.find", setup: &[], line: "place.find {R0} x=25 y=25", setup_may_refuse: false },
     Case { id: "place.flip", setup: &[], line: "place.flip {R0} axis=left-right", setup_may_refuse: false },
     Case { id: "place.move", setup: &[], line: "place.move {R0} x=12.5 y=30 rotation=90", setup_may_refuse: false },
+    Case { id: "place.pick", setup: &["object.add footprint \"Reference=UP1 Position=500mm 500mm\""], line: "place.pick UP1 x=25 y=25", setup_may_refuse: false },
     Case { id: "route.drag", setup: &[], line: "route.drag {T0} 0.05,0.05 mode=ignore", setup_may_refuse: false },
     Case { id: "route.optimise", setup: &[], line: "route.optimise effort=medium {NP}", setup_may_refuse: false },
     Case { id: "route.use_pair", setup: &["route.layer_pair sig F.Cu B.Cu"], line: "route.use_pair sig", setup_may_refuse: false },
@@ -188,6 +191,9 @@ const CASES: &[Case] = &[
     Case { id: "matched.delete", setup: &[NET_GROUP_BUS, MATCHED_BUS], line: "matched.delete wf_bus", setup_may_refuse: false },
     Case { id: "matched.set", setup: &[NET_GROUP_BUS], line: MATCHED_BUS, setup_may_refuse: false },
     Case { id: "netlist.apply", setup: &["netlist.plan {NETLIST}"], line: "netlist.apply", setup_may_refuse: false },
+    Case { id: "swap.gates", setup: &["netlist.import {DIR}/swap.net"], line: "swap.gates {SWAP_REF} A B", setup_may_refuse: false },
+    Case { id: "swap.optimise", setup: &["netlist.import {DIR}/swap_opt.net"], line: "swap.optimise all", setup_may_refuse: false },
+    Case { id: "swap.pins", setup: &["netlist.import {DIR}/swap.net"], line: "swap.pins {SWAP_REF}.{SWAP_P1} {SWAP_REF}.{SWAP_P2}", setup_may_refuse: false },
     Case { id: "object.remove", setup: &[], line: "object.remove {U0}", setup_may_refuse: false },
     Case { id: "object.set", setup: &[], line: "object.set {R0}.1 Number=A1 Size=0.5mm 0.6mm", setup_may_refuse: false },
     Case { id: "pinpair.define", setup: &[], line: "pinpair.define clk_pads {NP} {P0} {P1}", setup_may_refuse: false },
@@ -318,6 +324,10 @@ struct Words {
     nets: [String; 2],
     np: String,
     pads: [String; 2],
+    swap_ref: String,
+    swap_val: String,
+    swap_p1: String,
+    swap_p2: String,
 }
 
 /// The names of `e`'s board: the first two footprint UUIDs (the second is empty on a one-footprint
@@ -340,6 +350,25 @@ fn words(e: &Engine) -> Words {
     let on: Vec<String> = pads.iter().filter(|(n, _)| *n == np).map(|(_, p)| p.clone()).collect();
     let pad = |i: usize| on.get(i).cloned().unwrap_or_default();
     let first_fp = b.footprints.iter().next();
+    let swap_fp = b.footprints.iter().find(|f| {
+        let mut seen = std::collections::BTreeSet::new();
+        f.pads.iter().filter(|p| !p.number.is_empty() && seen.insert(p.number.clone())).count() >= 2
+    });
+    let (swap_ref, swap_val, swap_p1, swap_p2) = match swap_fp {
+        Some(f) => {
+            let mut nums = Vec::new();
+            for p in &f.pads {
+                if !p.number.is_empty() && !nums.contains(&p.number) {
+                    nums.push(p.number.clone());
+                    if nums.len() == 2 {
+                        break;
+                    }
+                }
+            }
+            (f.reference.clone(), f.value.clone(), nums[0].clone(), nums[1].clone())
+        }
+        None => (String::new(), String::new(), "1".to_owned(), "2".to_owned()),
+    };
     Words {
         uuids: [uuid(0), uuid(1)],
         r0: first_fp.map_or(String::new(), |f| f.reference.clone()),
@@ -351,6 +380,10 @@ fn words(e: &Engine) -> Words {
         nets: [named.first().cloned().unwrap_or_default(), named.get(1).cloned().unwrap_or_default()],
         np,
         pads: [pad(0), pad(1)],
+        swap_ref,
+        swap_val,
+        swap_p1,
+        swap_p2,
     }
 }
 
@@ -372,6 +405,9 @@ fn fill(text: &str, w: &Words, netlist: &str, macro_file: &str, dir: &Path) -> S
         .replace("{MATERIALS}", MATERIALS)
         .replace("{NETLIST}", netlist)
         .replace("{MACRO}", macro_file)
+        .replace("{SWAP_REF}", &w.swap_ref)
+        .replace("{SWAP_P1}", &w.swap_p1)
+        .replace("{SWAP_P2}", &w.swap_p2)
         .replace("{DIR}", &dir_str)
 }
 
@@ -392,6 +428,32 @@ fn steps(reg: &Registry, e: &Engine, dir: &Scratch) -> Vec<Step> {
     );
     let netlist_path = dir.0.join("sweep.net");
     std::fs::write(&netlist_path, netlist_src).expect("write netlist");
+    let swap_netlist_src = format!(
+        "(export (version \"E\")\n  (design (source \"sweep\") (date \"\") (tool \"sweep\"))\n  (components\n    (comp (ref \"{}\") (value \"{}\")\n      (swap_groups (pins \"{}\" \"{}\") (gate \"A\" \"{}\") (gate \"B\" \"{}\"))))\n  (nets\n    (net (code \"1\") (name \"SWEEP_SWAP_A\") (node (ref \"{}\") (pin \"{}\")))\n    (net (code \"2\") (name \"SWEEP_SWAP_B\") (node (ref \"{}\") (pin \"{}\")))))\n",
+        w.swap_ref, w.swap_val, w.swap_p1, w.swap_p2, w.swap_p1, w.swap_p2, w.swap_ref, w.swap_p1, w.swap_ref, w.swap_p2
+    );
+    std::fs::write(dir.0.join("swap.net"), &swap_netlist_src).expect("write swap netlist");
+    let swap_opt_netlist_src = {
+        let b = e.board().expect("a board is open");
+        let swap_fp = b.footprints.iter().find(|f| f.reference == w.swap_ref).unwrap();
+        let p1 = swap_fp.pads.iter().find(|p| p.number == w.swap_p1).unwrap().pos;
+        let p2 = swap_fp.pads.iter().find(|p| p.number == w.swap_p2).unwrap().pos;
+        if let Some(other) = b.footprints.iter().find(|f| f.reference != w.swap_ref && !f.pads.is_empty()) {
+            let opad = &other.pads[0];
+            let (far_p, near_p) = if p1.dist(opad.pos) >= p2.dist(opad.pos) {
+                (&w.swap_p1, &w.swap_p2)
+            } else {
+                (&w.swap_p2, &w.swap_p1)
+            };
+            format!(
+                "(export (version \"E\")\n  (design (source \"sweep\") (date \"\") (tool \"sweep\"))\n  (components\n    (comp (ref \"{}\") (value \"{}\")\n      (swap_groups (pins \"{}\" \"{}\"))))\n  (nets\n    (net (code \"1\") (name \"SWEEP_OPT_A\") (node (ref \"{}\") (pin \"{}\")) (node (ref \"{}\") (pin \"{}\")))\n    (net (code \"2\") (name \"SWEEP_OPT_B\") (node (ref \"{}\") (pin \"{}\")))))\n",
+                w.swap_ref, w.swap_val, w.swap_p1, w.swap_p2, w.swap_ref, far_p, other.reference, opad.number, w.swap_ref, near_p
+            )
+        } else {
+            swap_netlist_src.clone()
+        }
+    };
+    std::fs::write(dir.0.join("swap_opt.net"), swap_opt_netlist_src).expect("write swap_opt netlist");
     let netlist = netlist_path.display().to_string();
     let macro_path = dir.0.join("sweep_macro.tl");
     std::fs::write(&macro_path, format!("place.move {} x=12.5 y=30 rotation=90\n", w.r0)).expect("write macro");
@@ -668,9 +730,14 @@ fn check_coverage(fixture: &[(String, Outcome)], corpus: &[(String, Outcome)]) {
     assert!(problems.is_empty(), "coverage:\n{}", problems.join("\n"));
 }
 
+/// The sweeps take turns: each keeps several engines on a large board busy, and run side by side
+/// on a slow 4-core CI runner they starved each other's pipelines past the engine's stage wait.
+static SWEEP: Mutex<()> = Mutex::new(());
+
 // req: REQ_UI_174
 #[test]
 fn req_ui_174_every_design_change_undoes_and_redoes() {
+    let _turn = SWEEP.lock().unwrap_or_else(|e| e.into_inner());
     let reg = Arc::new(ticad_edit::commands::registry());
 
     let fixture_dir = Scratch::new("sweep_fixture");
@@ -697,6 +764,7 @@ fn req_ui_174_every_design_change_undoes_and_redoes() {
 // req: REQ_UI_174
 #[test]
 fn req_ui_174_random_sequence_undoes_and_redoes() {
+    let _turn = SWEEP.lock().unwrap_or_else(|e| e.into_inner());
     let reg = Arc::new(ticad_edit::commands::registry());
     let dir = Scratch::new("sequence_174");
     let mut e = open_corpus(&dir, &reg);
@@ -708,6 +776,7 @@ fn req_ui_174_random_sequence_undoes_and_redoes() {
 // req: REQ_UI_176
 #[test]
 fn req_ui_176_every_command_is_exactly_one_step() {
+    let _turn = SWEEP.lock().unwrap_or_else(|e| e.into_inner());
     let reg = Arc::new(ticad_edit::commands::registry());
     let dir = Scratch::new("sequence_176");
     let mut e = open_corpus(&dir, &reg);
