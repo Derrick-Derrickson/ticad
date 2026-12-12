@@ -4,7 +4,7 @@ use ticad_core::snapshot::Part;
 use ticad_core::Snapshot;
 use ticad_drc::{Severity, ViolationKey, ViolationState};
 use ticad_edit::overlays::markers::{
-    build_marker_overlay, marker_glyph_and_token, marker_selection_id, pick_marker_at,
+    build_marker_overlay, collect_markers, marker_glyph_and_token, marker_selection_id, pick_marker_at,
     select_marker, select_marker_at, DEFAULT_MARKER_BUDGET, MARKER_GLYPH_SIZE_PX,
 };
 use ticad_edit::EditorState;
@@ -370,4 +370,75 @@ fn ten_thousand_markers_within_overlay_budget() {
         _ => false,
     });
     assert!(has_last_glyph, "selected marker must never be dropped by the budget cap");
+}
+
+#[test]
+fn online_drc_markers_reach_canvas_overlay() {
+    let dir = TempDir::new("online_overlay");
+    let pcb_path = dir.0.join("board.kicad_pcb");
+    let pcb = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
+  (layers
+    (0 "F.Cu" signal)
+    (31 "B.Cu" signal)
+    (44 "Edge.Cuts" user)
+  )
+  (net 0 "")
+  (net 1 "VCC")
+  (net 2 "GND")
+  (gr_rect (start 0 0) (end 40 40) (stroke (width 0.1)) (layer "Edge.Cuts") (uuid "00000000-0000-0000-0000-000000000001"))
+  (segment (start 10 10) (end 20 10) (width 0.25) (layer "F.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000010"))
+)
+"#;
+    std::fs::write(&pcb_path, pcb).unwrap();
+
+    let mut eng = Engine::new();
+    eng.open(&pcb_path).unwrap();
+
+    // Introduce a clearance violation without running batch DRC.
+    let viol_uuid = "00000000-0000-0000-0000-000000000020".to_owned();
+    eng.apply(vec![ticad_core::Op::AddTrack(Track {
+        geom: TrackGeom::Segment {
+            a: Point::mm(10.0, 10.35),
+            b: Point::mm(20.0, 10.35),
+        },
+        width: 250_000,
+        layer: LayerId::F_CU,
+        net: NetId(2),
+        locked: false,
+        uuid: viol_uuid.clone(),
+    })])
+    .unwrap();
+    let rev = eng.snapshot().unwrap().rev;
+
+    let t0 = std::time::Instant::now();
+    let snap = loop {
+        let s = eng.snapshot().unwrap();
+        if s.rev == rev && eng.online_drc_keys().is_some() && !collect_markers(&s).is_empty() {
+            break s;
+        }
+        assert!(
+            t0.elapsed() < std::time::Duration::from_secs(10),
+            "online DRC markers never reached collect_markers"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    };
+
+    let markers = collect_markers(&snap);
+    assert!(
+        markers
+            .iter()
+            .any(|m| m.kind == "clearance" && m.key.item_uuids.iter().any(|u| u == &viol_uuid)),
+        "expected online clearance marker in collect_markers"
+    );
+
+    let editor = EditorState::new();
+    let view = test_view((15.0, 10.0), (40.0, 40.0), (800, 800));
+    let mut list = OverlayList::new();
+    build_marker_overlay(&snap, &editor, &view, &mut list);
+    assert!(
+        list.primitives
+            .iter()
+            .any(|p| matches!(p, OverlayPrimitive::GlyphMarker { .. })),
+        "expected online DRC marker glyph in canvas overlay"
+    );
 }

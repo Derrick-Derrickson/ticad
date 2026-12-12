@@ -184,7 +184,7 @@ fn measure_50k_edit(e: &mut Engine) -> Duration {
         let snap = e.snapshot().unwrap();
         if snap.rev == rev
             && e.online_drc_keys().is_some()
-            && let Some(store) = markers::online_from_snapshot(&snap)
+            && let Some(store) = markers::from_snapshot(&snap)
         {
             break store;
         }
@@ -196,6 +196,7 @@ fn measure_50k_edit(e: &mut Engine) -> Duration {
     };
     let elapsed = t_commit.elapsed();
 
+    assert_eq!(e.markers().unwrap().len(), store.len());
     assert!(
         store.len() > initial_markers,
         "expected new clearance violation marker after edit (before {initial_markers}, after {})",
@@ -533,4 +534,58 @@ fn online_and_batch_deterministic_across_thread_counts() {
             "step {step}: MarkerStore differs between 1 and 4 workers"
         );
     }
+}
+
+#[test]
+fn online_markers_visible_through_consumer_path() {
+    let (pcb, _dir) = copy_board("pic_programmer");
+    let mut e = Engine::new();
+    e.open(&pcb).unwrap();
+    let _ = wait_online(&e);
+
+    // Run batch DRC first so `markers::KEY` is attached on the initial revision.
+    let _ = e.drc(None, 0).unwrap();
+    let before_count = e.markers().unwrap().len();
+
+    // Make an edit on a new revision that introduces a clearance violation; batch `markers::KEY`
+    // is not attached to the new revision, so consumers must read the online DRC stage's store.
+    let (a, b, layer, alt_net) = {
+        let board = e.board().unwrap();
+        let t0 = &board.tracks[0];
+        let (p0, p1) = t0.endpoints();
+        let alt = NetId(if t0.net.0 == 1 { 2 } else { 1 });
+        (
+            Point::new(p0.x, p0.y + 300_000),
+            Point::new(p1.x, p1.y + 300_000),
+            t0.layer,
+            alt,
+        )
+    };
+    let viol_uuid = "cccccccc-0000-0000-0000-000000000001".to_owned();
+    e.apply(vec![Op::AddTrack(Track {
+        geom: TrackGeom::Segment { a, b },
+        width: 200_000,
+        layer,
+        net: alt_net,
+        locked: false,
+        uuid: viol_uuid.clone(),
+    })])
+    .unwrap();
+
+    let _ = wait_online(&e);
+    let snap = e.snapshot().unwrap();
+    let from_snap = markers::from_snapshot(&snap).expect("consumer from_snapshot must see online markers");
+    let from_engine = e.markers().unwrap();
+    assert_eq!(from_snap, from_engine);
+    assert!(
+        from_snap.len() > before_count,
+        "expected new violation marker after edit (before {before_count}, after {})",
+        from_snap.len()
+    );
+    assert!(
+        from_snap
+            .iter()
+            .any(|m| m.key.item_uuids.iter().any(|u| u == &viol_uuid)),
+        "expected violation marker for {viol_uuid} via markers::from_snapshot and Engine::markers"
+    );
 }

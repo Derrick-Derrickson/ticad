@@ -5,9 +5,10 @@ use ticad_engine::Engine;
 use ticad_model::{to_mm, LayerId};
 
 fn new_violations(e: &mut Engine) -> usize {
-    // REQ_RUL_150: batch DRC now runs all enabled registry checks; exclude `track_dangling` and
-    // `connection_width` which shove on these corpus boards can leave behind.
-    let d = e.drc(None, 200).unwrap();
+    // REQ_RUL_150: batch DRC now runs all enabled registry checks. Exclude `track_dangling` and
+    // `connection_width` until a follow-up issue fixes shove leaving dangling stubs / width
+    // mismatches on these corpus boards.
+    let d = e.drc(None, usize::MAX).unwrap();
     d.lines()
         .filter(|l| l.starts_with('#') && !l.contains("[pre-existing]"))
         .filter(|l| !l.contains(" track_dangling ") && !l.contains(" connection_width "))

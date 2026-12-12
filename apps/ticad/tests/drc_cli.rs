@@ -66,7 +66,6 @@ const CLEAN_BOARD_PCB: &str = r#"(kicad_pcb
     (34 "B.Paste" user)
     (35 "F.Paste" user)
     (36 "B.SilkS" user "B.Silkscreen")
-    (35 "F.Paste" user)
     (37 "F.SilkS" user "F.Silkscreen")
     (38 "B.Mask" user)
     (39 "F.Mask" user)

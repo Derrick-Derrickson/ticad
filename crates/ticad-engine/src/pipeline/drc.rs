@@ -546,7 +546,7 @@ fn net_violations(
             let mut out: Vec<Found> = prev
                 .net_scoped
                 .iter()
-                .filter(|f| !f.net_names.is_empty() && !f.net_names.iter().any(|n| touched_names.contains(n.as_str())))
+                .filter(|f| !f.net_names.iter().any(|n| touched_names.contains(n.as_str())))
                 .cloned()
                 .collect();
             if !touched.is_empty() {
@@ -1029,6 +1029,59 @@ mod tests {
                 .iter()
                 .any(|f| f.kind == "track_dangling" && f.violation_key.item_uuids.contains(&dangling_uuid)),
             "cached track_dangling on untouched net 1 was lost"
+        );
+    }
+
+    #[test]
+    fn net_violations_preserves_cached_netless_violation() {
+        let mut board = Board::default();
+        board.nets = vec!["".to_owned(), "VCC".to_owned(), "GND".to_owned()].into();
+        let idx = ticad_geom::CopperIndex::build(&board);
+        let conn = ticad_conn::compute(&board, &idx);
+        let bbox = HashMap::new();
+        let netless = Found::new(
+            &board,
+            &bbox,
+            ticad_drc::Violation {
+                kind: "synthetic_netless",
+                rule: "synthetic_netless".to_owned(),
+                pos: Point::mm(1.0, 1.0),
+                layer: None,
+                required: None,
+                actual: None,
+                severity: ticad_drc::Severity::Warning,
+                items: Vec::new(),
+                item_uuids: Vec::new(),
+                state: ticad_drc::ViolationState::Open,
+            },
+        );
+        assert!(netless.net_names.is_empty());
+        let prev = DrcOut {
+            rev: 1,
+            epoch: 0,
+            mode: ticad_drc::DrcMode::Online,
+            local: Vec::new(),
+            net_scoped: vec![netless.clone()],
+            all: vec![netless.clone()],
+            markers: Arc::new(crate::markers::MarkerStore::new()),
+            library: None,
+            parity_notice: None,
+        };
+        let dirty_nets = BTreeSet::new();
+        let out = net_violations(
+            &board,
+            &idx,
+            &conn,
+            &bbox,
+            NetScope::Incremental(&prev, vec![ticad_model::NetId(1)], &dirty_nets),
+            ticad_drc::DrcMode::Online,
+            None,
+            &ticad_geom::par::NoCtx,
+        )
+        .expect("incremental net_violations");
+        assert!(
+            out.iter().any(|f| f.kind == "synthetic_netless"),
+            "cached net-scoped violation with no net_names was dropped"
         );
     }
 }
