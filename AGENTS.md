@@ -8,6 +8,11 @@ reason under "Notes for review" in your pull request. Do one task per run unless
 The only thing you need from the person is an authenticated GitHub CLI (`gh auth status`). If it
 is missing, stop and say so: that is the one thing you cannot do without them.
 
+**Already given a specific task?** If your prompt names a task and a branch or worktree (for
+example the maintainers' own agents, working on `plan/<ID>`), follow that prompt: skip steps 1-3
+and 6, and use steps 4-5 as the rules for the work. Do not fork, pick another task or open pull
+requests.
+
 Humans: [CONTRIBUTING.md](CONTRIBUTING.md) says the same in prose.
 
 ## 1. Set up
