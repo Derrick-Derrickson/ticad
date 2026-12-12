@@ -266,10 +266,16 @@ impl OutputSink {
 /// Interface shared by all fabrication output generators (ARCH_OUT_001).
 pub trait Generator: Send + Sync {
     /// Unique generator identifier (e.g. `"gerber"`, `"excellon"`, `"position"`, `"bom"`).
-    fn id(&self) -> &'static str;
+    fn id(&self) -> &str;
 
     /// Schema of accepted settings for this generator.
     fn settings(&self) -> Schema;
+
+    /// Whether this generator runs on its own dedicated thread or process and should be
+    /// scheduled outside the CPU worker pool (`par_items`).
+    fn runs_off_pool(&self) -> bool {
+        false
+    }
 
     /// Generate output files into `sink` from `snapshot` and `settings`.
     fn generate(
@@ -278,12 +284,25 @@ pub trait Generator: Send + Sync {
         settings: &Settings,
         sink: &mut OutputSink,
     ) -> Result<(), String>;
+
+    /// Generate output files into `sink` from `snapshot` and `settings`, observing `ctx` for
+    /// cancellation when supported.
+    fn generate_ctx(
+        &self,
+        snapshot: &Snapshot,
+        settings: &Settings,
+        sink: &mut OutputSink,
+        ctx: &dyn ticad_model::par::TaskCtx,
+    ) -> Result<(), String> {
+        let _ = ctx;
+        self.generate(snapshot, settings, sink)
+    }
 }
 
 /// Registry of available output generators, keyed by generator ID in deterministic order.
 #[derive(Default)]
 pub struct Registry {
-    generators: BTreeMap<&'static str, Arc<dyn Generator>>,
+    generators: BTreeMap<String, Arc<dyn Generator>>,
 }
 
 impl Registry {
@@ -295,24 +314,34 @@ impl Registry {
     /// A registry populated with the built-in generators.
     pub fn with_defaults() -> Self {
         let mut r = Self::new();
-        r.register(crate::gerber::GerberGenerator);
-        r.register(crate::gerber::GerberX3Generator);
-        r.register(crate::gerber::GerberJobGenerator);
-        r.register(crate::drill::excellon::ExcellonGenerator);
-        r.register(crate::drill::GerberDrillGenerator);
-        r.register(crate::drill::DrillMapGenerator);
-        r.register(crate::drill::DrillReportGenerator);
-        r.register(crate::placement::PositionGenerator);
-        r.register(crate::bom::BomGenerator);
-        r.register(crate::assembly_html::AssemblyHtmlGenerator);
-        r.register(crate::placement::PlacementGenerator);
+        r.register(crate::gerber::GerberGenerator).expect("unique built-in id");
+        r.register(crate::gerber::GerberX3Generator).expect("unique built-in id");
+        r.register(crate::gerber::GerberJobGenerator).expect("unique built-in id");
+        r.register(crate::drill::excellon::ExcellonGenerator).expect("unique built-in id");
+        r.register(crate::drill::GerberDrillGenerator).expect("unique built-in id");
+        r.register(crate::drill::DrillMapGenerator).expect("unique built-in id");
+        r.register(crate::drill::DrillReportGenerator).expect("unique built-in id");
+        r.register(crate::drill::NcRouteGenerator).expect("unique built-in id");
+        r.register(crate::placement::PositionGenerator).expect("unique built-in id");
+        r.register(crate::bom::BomGenerator).expect("unique built-in id");
+        r.register(crate::assembly_html::AssemblyHtmlGenerator).expect("unique built-in id");
+        r.register(crate::placement::PlacementGenerator).expect("unique built-in id");
         r
     }
 
-    /// Register a generator under its [`Generator::id`].
-    pub fn register(&mut self, generator: impl Generator + 'static) {
-        let id = generator.id();
-        self.generators.insert(id, Arc::new(generator));
+    /// Register a generator under its [`Generator::id`], rejecting duplicate IDs.
+    pub fn register(&mut self, generator: impl Generator + 'static) -> Result<(), String> {
+        self.register_arc(Arc::new(generator))
+    }
+
+    /// Register a shared generator under its [`Generator::id`], rejecting duplicate IDs.
+    pub fn register_arc(&mut self, generator: Arc<dyn Generator>) -> Result<(), String> {
+        let id = generator.id().to_owned();
+        if self.generators.contains_key(&id) {
+            return Err(format!("duplicate generator id `{id}`"));
+        }
+        self.generators.insert(id, generator);
+        Ok(())
     }
 
     /// Look up a generator by ID.
@@ -321,8 +350,8 @@ impl Registry {
     }
 
     /// Registered generator IDs in sorted order.
-    pub fn ids(&self) -> impl Iterator<Item = &'static str> + '_ {
-        self.generators.keys().copied()
+    pub fn ids(&self) -> impl Iterator<Item = &str> + '_ {
+        self.generators.keys().map(String::as_str)
     }
 }
 
@@ -565,6 +594,78 @@ pub fn run_outputs_ctx<C: ticad_model::par::TaskCtx>(
     ctx: &C,
     progress: Option<&(dyn Fn(usize, usize) + Send + Sync)>,
 ) -> Result<Vec<OutputFile>, String> {
+    let (out, _) = run_outputs_inner(snapshot, registry, defs, ctx, progress, true, false)?;
+    Ok(out)
+}
+
+struct OutputCollector {
+    out: Vec<OutputFile>,
+    seen: HashSet<String>,
+    errors: Vec<String>,
+    strict: bool,
+    validate_names: bool,
+}
+
+impl OutputCollector {
+    fn new(strict: bool, validate_names: bool) -> Self {
+        Self {
+            out: Vec::new(),
+            seen: HashSet::new(),
+            errors: Vec::new(),
+            strict,
+            validate_names,
+        }
+    }
+
+    fn collect(
+        &mut self,
+        gen_id: &str,
+        res: Result<OutputSink, String>,
+        skip_first: usize,
+    ) -> Result<(), String> {
+        match res {
+            Ok(sink) => {
+                for f in sink.into_files().into_iter().skip(skip_first) {
+                    if self.validate_names && let Err(e) = validate_output_filename(&f.name) {
+                        if self.strict {
+                            return Err(e);
+                        }
+                        self.errors.push(format!("{gen_id}: {e}"));
+                        continue;
+                    }
+                    if !self.seen.insert(f.name.clone()) {
+                        let msg = format!("duplicate fabrication file name {}", f.name);
+                        if self.strict {
+                            return Err(msg);
+                        }
+                        self.errors.push(msg);
+                        continue;
+                    }
+                    self.out.push(f);
+                }
+                Ok(())
+            }
+            Err(e) => {
+                if self.strict {
+                    Err(e)
+                } else {
+                    self.errors.push(format!("{gen_id}: {e}"));
+                    Ok(())
+                }
+            }
+        }
+    }
+}
+
+fn run_outputs_inner<C: ticad_model::par::TaskCtx>(
+    snapshot: &Snapshot,
+    registry: &Registry,
+    defs: &[OutputDef],
+    ctx: &C,
+    progress: Option<&(dyn Fn(usize, usize) + Send + Sync)>,
+    strict: bool,
+    validate_names: bool,
+) -> Result<(Vec<OutputFile>, Vec<String>), String> {
     let total = defs.len();
     if let Some(cb) = progress {
         cb(0, total);
@@ -581,52 +682,68 @@ pub fn run_outputs_ctx<C: ticad_model::par::TaskCtx>(
         })
         .collect::<Result<Vec<_>, String>>()?;
 
-    let (post, primary): (Vec<_>, Vec<_>) = resolved
+    let (post, rest): (Vec<_>, Vec<_>) = resolved
         .into_iter()
         .partition(|(g, _)| g.id() == "gerber_job");
+    let (off_pool, primary): (Vec<_>, Vec<_>) = rest
+        .into_iter()
+        .partition(|(g, _)| g.runs_off_pool());
 
     let done = AtomicUsize::new(0);
-    let sinks: Vec<Result<OutputSink, String>> = par_items(&primary, ctx, |_, (generator, settings), _| {
+    let sinks: Vec<(String, Result<OutputSink, String>)> =
+        par_items(&primary, ctx, |_, (generator, settings), _| {
+            let mut sink = OutputSink::new();
+            let res = generator
+                .generate_ctx(snapshot, settings, &mut sink, ctx)
+                .map(|()| sink);
+            let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+            if let Some(cb) = progress {
+                cb(n, total);
+            }
+            (generator.id().to_owned(), res)
+        })
+        .map_err(|_| "fabrication export was cancelled".to_string())?;
+
+    let mut collector = OutputCollector::new(strict, validate_names);
+
+    for (gen_id, res) in sinks {
+        collector.collect(&gen_id, res, 0)?;
+    }
+
+    for (generator, settings) in off_pool {
+        if ctx.cancelled() {
+            return Err("fabrication export was cancelled".to_string());
+        }
         let mut sink = OutputSink::new();
-        let res = generator.generate(snapshot, settings, &mut sink).map(|()| sink);
+        let res = generator
+            .generate_ctx(snapshot, settings, &mut sink, ctx)
+            .map(|()| sink);
+        collector.collect(generator.id(), res, 0)?;
         let n = done.fetch_add(1, Ordering::Relaxed) + 1;
         if let Some(cb) = progress {
             cb(n, total);
-        }
-        res
-    })
-    .map_err(|_| "fabrication export was cancelled".to_string())?;
-
-    let mut out = Vec::new();
-    let mut seen = HashSet::new();
-    for res in sinks {
-        for f in res?.into_files() {
-            if !seen.insert(f.name.clone()) {
-                return Err(format!("duplicate fabrication file name {}", f.name));
-            }
-            out.push(f);
         }
     }
 
     for (generator, settings) in post {
+        if ctx.cancelled() {
+            return Err("fabrication export was cancelled".to_string());
+        }
         let mut job_sink = OutputSink::new();
-        for f in &out {
+        for f in &collector.out {
             job_sink.push_bytes(f.name.clone(), f.bytes.clone());
         }
-        let base_len = out.len();
-        generator.generate(snapshot, settings, &mut job_sink)?;
-        for f in job_sink.into_files().into_iter().skip(base_len) {
-            if !seen.insert(f.name.clone()) {
-                return Err(format!("duplicate fabrication file name {}", f.name));
-            }
-            out.push(f);
-        }
+        let base_len = collector.out.len();
+        let res = generator
+            .generate_ctx(snapshot, settings, &mut job_sink, ctx)
+            .map(|()| job_sink);
+        collector.collect(generator.id(), res, base_len)?;
         let n = done.fetch_add(1, Ordering::Relaxed) + 1;
         if let Some(cb) = progress {
             cb(n, total);
         }
     }
-    Ok(out)
+    Ok((collector.out, collector.errors))
 }
 
 /// Run `defs` against `snapshot` and write the resulting files into `dir` (only overwriting files
@@ -692,21 +809,21 @@ pub(crate) fn validate_output_filename(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Like [`write_outputs`], scheduling tasks through `ctx`.
-pub fn write_outputs_ctx<C: ticad_model::par::TaskCtx>(
-    snapshot: &Snapshot,
+/// Result of writing outputs with best-effort error collection: all valid outputs are written
+/// even if one generator fails, and any failures are reported in `errors`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OutputWriteReport {
+    pub files: Vec<PathBuf>,
+    pub errors: Vec<String>,
+}
+
+fn write_output_files_ctx<C: ticad_model::par::TaskCtx>(
     dir: &Path,
-    registry: &Registry,
-    defs: &[OutputDef],
+    files: &[OutputFile],
     ctx: &C,
-    progress: Option<&(dyn Fn(usize, usize) + Send + Sync)>,
-) -> Result<Vec<PathBuf>, String> {
-    let files = run_outputs_ctx(snapshot, registry, defs, ctx, progress)?;
-    for f in &files {
-        validate_output_filename(&f.name)?;
-    }
+) -> Result<Vec<Result<PathBuf, String>>, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let written = par_items(&files, ctx, |_, f, _| {
+    par_items(files, ctx, |_, f, _| {
         let p = dir.join(&f.name);
         if let Some(parent) = p.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
@@ -716,8 +833,45 @@ pub fn write_outputs_ctx<C: ticad_model::par::TaskCtx>(
             Err(e) => Err(format!("{}: {e}", p.display())),
         }
     })
-    .map_err(|_| "fabrication export was cancelled".to_string())?;
-    written.into_iter().collect()
+    .map_err(|_| "fabrication export was cancelled".to_string())
+}
+
+/// Like [`write_outputs_ctx`], but if an individual generator fails, its error is recorded in
+/// [`OutputWriteReport::errors`] and all other valid outputs are still written.
+pub fn write_outputs_partial_ctx<C: ticad_model::par::TaskCtx>(
+    snapshot: &Snapshot,
+    dir: &Path,
+    registry: &Registry,
+    defs: &[OutputDef],
+    ctx: &C,
+    progress: Option<&(dyn Fn(usize, usize) + Send + Sync)>,
+) -> Result<OutputWriteReport, String> {
+    let (out, mut errors) = run_outputs_inner(snapshot, registry, defs, ctx, progress, false, true)?;
+    let written = write_output_files_ctx(dir, &out, ctx)?;
+
+    let mut files = Vec::with_capacity(written.len());
+    for res in written {
+        match res {
+            Ok(p) => files.push(p),
+            Err(e) => errors.push(e),
+        }
+    }
+    Ok(OutputWriteReport { files, errors })
+}
+
+/// Like [`write_outputs`], scheduling tasks through `ctx`.
+pub fn write_outputs_ctx<C: ticad_model::par::TaskCtx>(
+    snapshot: &Snapshot,
+    dir: &Path,
+    registry: &Registry,
+    defs: &[OutputDef],
+    ctx: &C,
+    progress: Option<&(dyn Fn(usize, usize) + Send + Sync)>,
+) -> Result<Vec<PathBuf>, String> {
+    let (files, _) = run_outputs_inner(snapshot, registry, defs, ctx, progress, true, true)?;
+    write_output_files_ctx(dir, &files, ctx)?
+        .into_iter()
+        .collect()
 }
 
 /// Natural order for references: R2 before R10.

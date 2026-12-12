@@ -22,6 +22,7 @@ pub mod grid_types;
 pub mod goto;
 pub mod group_scope;
 pub mod guides;
+pub mod highlight;
 pub mod inspect_report;
 pub mod kbd_cursor;
 pub mod keymap;
@@ -111,6 +112,7 @@ pub use selection::{Selection, SelectionChanged, SelectionFilter, SelectionHandl
 pub use snap::{SnapContext, SnapGuide, SnapKind, SnapResult, SnapSource, Snapper};
 pub use snap_align::{AlignmentGuideSource, AlignmentSnapConfig};
 pub use guides::{parse_typed_point, resolve_ref_point, GuideSnapSource};
+pub use highlight::{Highlight, HighlightHandle, HighlightMode};
 pub use kbd_cursor::{CursorClickHandle, CursorClickKind, CursorDirection};
 pub use snap_guides::{
     build_alignment_guides_overlay, AlignmentGuideOptions, DynamicGuideSource,
@@ -129,8 +131,9 @@ pub use tool_state::{
 };
 pub use tools::{
     DragTool, DrawShape, DrawTarget, DrawTool, FreeAngleModifier, LeftDragMode, MeasureMode,
-    MeasureTool, MoveTool, ObjectMeasurement, PlaceModeTool, PointMeasurement, SelectTool,
-    VertexTool, DRAG_TOOL_ID, DRAW_TOOL_ID, MEASURE_TOOL_ID, MOVE_TOOL_ID, VERTEX_TOOL_ID,
+    MeasureTool, MoveTool, ObjectMeasurement, PlaceModeTool, PointMeasurement, RouteTool,
+    SelectTool, VertexTool, DRAG_TOOL_ID, DRAW_TOOL_ID, MEASURE_TOOL_ID, MOVE_TOOL_ID,
+    VERTEX_TOOL_ID,
 };
 pub use units::{DisplayUnits, UnitsHandle};
 pub use view::{ScreenPoint, ViewportSize};

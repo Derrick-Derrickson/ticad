@@ -5,6 +5,10 @@ Thanks for helping. ticad is built from a written plan: every piece of work is a
 [`plan task`](../../issues?q=is%3Aissue+is%3Aopen+label%3A%22plan+task%22). Pick one, claim it, and
 open a pull request.
 
+Using a coding agent? Point it at this repository and tell it to read [AGENTS.md](AGENTS.md):
+it has step-by-step instructions to pick, claim, do and hand in a task without asking you
+anything.
+
 ## Picking a task
 
 1. Browse the [ready tasks](../../issues?q=is%3Aissue+is%3Aopen+label%3Aready): every task they

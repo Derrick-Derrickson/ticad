@@ -1976,6 +1976,9 @@ tooltip models and `history.list` are stage 1 data that this part draws.
 - Tests: req_ui_127_highlight_nets_dim_others; req_ui_128_toggle_last_highlight;
   req_ui_129_clear_highlight; req_rte_161_toggle_back_to_last_highlighted_net.
 - Review focus: UIG-047, UIG-048; highlight is view state, never a board change.
+- Note: `Highlight` provides `to_net_table` / `apply_to_net_table` and stores the item highlight
+  set; wiring `EditorState::highlight()` into `canvas.rs` (`ViewRequest.highlight_net`) and
+  rendering item highlights is deferred to UI wiring.
 
 #### T2.136 Measure tool [S]
 - Requirements: REQ_UI_139, REQ_UI_140, REQ_RUL_184

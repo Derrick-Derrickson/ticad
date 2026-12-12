@@ -10,6 +10,7 @@
 
 pub mod assembly_html;
 pub mod bom;
+pub mod bom_formats;
 pub mod compose;
 pub mod drill;
 pub mod framework;
@@ -19,6 +20,7 @@ pub mod origin;
 pub mod outputs;
 pub mod placement;
 pub mod placement_options;
+pub mod plugin_export;
 pub mod presets;
 pub mod variant;
 

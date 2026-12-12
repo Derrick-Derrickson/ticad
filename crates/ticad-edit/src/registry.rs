@@ -6,6 +6,7 @@ use crate::canvas_theme_edit::ThemeStoreHandle;
 use crate::commands::find_text::FindStateHandle;
 use crate::console_echo::{ConsoleEchoHandle, ConsoleEchoRecord};
 use crate::documents::DocumentsHandle;
+use crate::highlight::HighlightHandle;
 use crate::kbd_cursor::{CursorClickHandle, CursorMoveHandle};
 use crate::keymap::KeymapHandle;
 use crate::keymap_preset::KeymapPresetStoreHandle;
@@ -170,6 +171,7 @@ pub struct Registry {
     find_state: FindStateHandle,
     ratsnest: RatsnestViewHandle,
     net_colours: NetColoursHandle,
+    highlight: HighlightHandle,
     net_report: NetReportHandle,
     violation_nav: ViolationNavHandle,
     next_unrouted: NextUnroutedHandle,
@@ -218,6 +220,7 @@ impl Default for Registry {
             find_state: FindStateHandle::default(),
             ratsnest: RatsnestViewHandle::default(),
             net_colours: NetColoursHandle::default(),
+            highlight: HighlightHandle::default(),
             net_report: NetReportHandle::default(),
             violation_nav: ViolationNavHandle::default(),
             next_unrouted: NextUnroutedHandle::default(),
@@ -379,6 +382,11 @@ impl Registry {
     /// The design-level net and net class colour assignments handle.
     pub fn net_colours(&self) -> NetColoursHandle {
         self.net_colours.clone()
+    }
+
+    /// The per-view net and item highlight state handle.
+    pub fn highlight(&self) -> HighlightHandle {
+        self.highlight.clone()
     }
 
     /// The net report handle; shares the visible Nets panel table with `net.report`.

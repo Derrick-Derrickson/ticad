@@ -16,6 +16,7 @@ pub mod board;
 mod bulk_edit;
 pub mod check;
 pub mod check_config;
+pub mod check_report;
 pub mod clipboard;
 pub mod component;
 pub mod component_text;
@@ -176,9 +177,11 @@ pub(crate) fn build_registry_with_macro(
     convert::register(&mut reg).expect("convert command family");
     variant::register(&mut reg).expect("variant command family");
     vertex::register(&mut reg).expect("vertex command family");
-    check::register(&mut reg).expect("check command family");
-    fab_preset::register(&mut reg).expect("fab preset command family");
+    check::register_with_plugins(&mut reg, Arc::clone(plugins)).expect("check command family");
+    fab_preset::register_with_plugins(&mut reg, Arc::clone(plugins))
+        .expect("fab preset command family");
     check_config::register(&mut reg).expect("check config command family");
+    check_report::register(&mut reg).expect("check report command family");
     waiver::register(&mut reg).expect("waiver command family");
     markers::register(&mut reg).expect("markers command family");
     findings::register(&mut reg).expect("findings command family");
@@ -207,6 +210,7 @@ pub(crate) fn build_registry_with_macro(
     crate::filter_display::register(&mut reg).expect("filter display command family");
     crate::ratsnest_view::register(&mut reg).expect("ratsnest view command family");
     crate::net_colours::register(&mut reg).expect("net colours command family");
+    crate::highlight::register(&mut reg).expect("highlight command family");
     crate::net_rows::register_report(&mut reg).expect("net report command");
     crate::vis_presets::register(&mut reg).expect("visibility presets command family");
     ui::register(&mut reg).expect("ui command family");

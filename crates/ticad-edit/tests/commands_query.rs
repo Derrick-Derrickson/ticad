@@ -430,6 +430,8 @@ fn commands_query_make_no_commit() {
     assert!(!grp_reply.is_error, "group.create: {}", grp_reply.text);
     let findings_path = std::env::temp_dir().join(format!("ticad_cq_findings_{}.json", std::process::id()));
     let findings_str = findings_path.to_string_lossy().into_owned();
+    let report_path = std::env::temp_dir().join(format!("ticad_cq_drc_report_{}.json", std::process::id()));
+    let report_str = report_path.to_string_lossy().into_owned();
     let altium_out_path = std::env::temp_dir().join(format!("ticad_cq_altium_{}.PcbDoc", std::process::id()));
     let altium_out_str = altium_out_path.to_string_lossy().into_owned();
     let net_report_path = std::env::temp_dir().join(format!("ticad_cq_net_report_{}.csv", std::process::id()));
@@ -463,6 +465,7 @@ fn commands_query_make_no_commit() {
         ("view.restore", Params::new().text("name", "query-view")),
         ("view.delete", Params::new().text("name", "query-view")),
         ("view.theme", Params::new().text("name", "standard-dark")),
+        ("view.cursor_readout", Params::new().text("state", "on")),
         ("view.zoom_fit_all", Params::new()),
         ("view.zoom_fit_board", Params::new()),
         ("view.zoom_fit_selection", Params::new()),
@@ -719,6 +722,11 @@ fn commands_query_make_no_commit() {
             "check.import_findings",
             Params::new().text("file", &findings_str),
         ),
+        (
+            "check.report",
+            Params::new().text("file", &report_str).text("format", "json"),
+        ),
+        ("fab.exporters", Params::new()),
         ("fab.preset_list", Params::new()),
         ("guide.list", Params::new()),
         ("cursor.left", Params::new()),
@@ -745,6 +753,10 @@ fn commands_query_make_no_commit() {
         ("ui.menu_remove", Params::new().text("command", "view.toggle_units")),
         ("ui.menu_reset", Params::new()),
         ("net.colour", Params::new().text("target", "GND").text("colour", "clear")),
+        ("highlight.net", Params::new().text("names", "GND")),
+        ("highlight.toggle", Params::new()),
+        ("highlight.clear", Params::new()),
+        ("highlight.dim", Params::new().with("intensity", ticad_engine::command::Value::Num(0.3))),
         ("net.report", Params::new().text("file", &net_report_str)),
         ("inspect.next_unrouted", Params::new()),
         ("inspect.prev_unrouted", Params::new()),
@@ -782,6 +794,7 @@ fn commands_query_make_no_commit() {
         std::env::temp_dir().join(format!("ticad_cq_macro_{}.tl", std::process::id())),
     );
     let _ = std::fs::remove_file(&findings_path);
+    let _ = std::fs::remove_file(&report_path);
     let _ = std::fs::remove_file(&altium_out_path);
     let _ = std::fs::remove_file(&net_report_path);
 }

@@ -61,8 +61,12 @@ def gh_json(*args):
     return json.loads(sh("gh", *args))
 
 
+UPSTREAM = "Derrick-Derrickson/ticad"
+
+
 def repo():
-    return gh_json("repo", "view", "--json", "nameWithOwner")["nameWithOwner"]
+    """The upstream repository, also from a fork's clone (set $PLAN_REPO to use another)."""
+    return os.environ.get("PLAN_REPO", UPSTREAM)
 
 
 def parse_plan():
@@ -164,7 +168,7 @@ def existing_issues():
 CLAIMED_QUERY = """
 query($owner: String!, $name: String!, $after: String) {
   repository(owner: $owner, name: $name) {
-    issues(labels: ["plan task"], states: [OPEN, CLOSED], first: 100, after: $after) {
+    issues(labels: ["plan task"], states: OPEN, first: 100, after: $after) {
       pageInfo { hasNextPage endCursor }
       nodes {
         title

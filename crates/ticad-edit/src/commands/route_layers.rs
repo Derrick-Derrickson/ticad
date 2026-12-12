@@ -45,6 +45,7 @@ fn via_type_cmd(e: &mut Engine, p: &Params) -> Reply {
     e.route_settings.via_kind = chosen;
     if let Some(r) = e.route.as_mut() {
         r.settings.via_kind = chosen;
+        r.bump_rev();
     }
     Reply::text(format!(
         "via_type={}",

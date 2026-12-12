@@ -3050,16 +3050,30 @@ impl Engine {
     /// live board, preserving MCP compatibility); when false, outputs are generated as is and
     /// out-of-date zones are reported as warnings.
     pub fn fab_export_with(&mut self, dir: &Path, refill: bool) -> R<String> {
-        let (input, user_count, from) = self.fab_parts(dir.to_path_buf(), refill)?;
+        let (input, user_count, from) = self.fab_parts(dir.to_path_buf(), refill, Vec::new())?;
         let jobs = self.jobs.clone().unwrap_or_else(shared_jobs);
         let out = fab_refill::run_fab_job(&jobs, input).map_err(EngineError)?;
-        Ok(fab_refill::format_reply(&out, dir, from.as_deref(), user_count))
+        let msg = fab_refill::format_reply(&out, dir, from.as_deref(), user_count);
+        if !out.errors.is_empty() {
+            return Err(EngineError(format!("{msg}\n{}", out.errors.join("\n"))));
+        }
+        Ok(msg)
     }
 
     /// `fab.export` as a command reply. The files are written off the commit thread as a
     /// foreground job with progress.
     pub fn fab_export_reply(&mut self, dir: std::path::PathBuf, refill: bool) -> Reply {
-        let (input, user_count, from) = match self.fab_parts(dir.clone(), refill) {
+        self.fab_export_reply_with(dir, refill, Vec::new())
+    }
+
+    /// `fab.export` with additional user-installed generators (such as Python plugin exporters).
+    pub fn fab_export_reply_with(
+        &mut self,
+        dir: std::path::PathBuf,
+        refill: bool,
+        extra_generators: Vec<Arc<dyn ticad_fab::framework::Generator>>,
+    ) -> Reply {
+        let (input, user_count, from) = match self.fab_parts(dir.clone(), refill, extra_generators) {
             Ok(p) => p,
             Err(e) => return Reply::error(e.0),
         };
@@ -3067,10 +3081,38 @@ impl Engine {
         self.run_or_defer_uninstalled(
             move || fab_refill::run_fab_job(&jobs, input),
             move |_e, out| match out {
-                Ok(res) => Reply::text(fab_refill::format_reply(&res, &dir, from.as_deref(), user_count)),
+                Ok(res) => {
+                    let msg = fab_refill::format_reply(&res, &dir, from.as_deref(), user_count);
+                    if res.errors.is_empty() {
+                        Reply::text(msg)
+                    } else {
+                        Reply::error(format!("{msg}\n{}", res.errors.join("\n")))
+                    }
+                }
                 Err(err) => Reply::error(err),
             },
         )
+    }
+
+    /// List user-installed exporters from `ticad.toml` and `extra` (such as Python plugins).
+    pub fn fab_exporters(
+        &self,
+        extra: &[ticad_fab::plugin_export::ExporterInfo],
+    ) -> R<String> {
+        let mut all: Vec<ticad_fab::plugin_export::ExporterInfo> = extra.to_vec();
+        if let Some(p) = self.active_fab_config_path() {
+            for spec in ticad_fab::plugin_export::load_exporters(&p).map_err(EngineError)? {
+                all.push(ticad_fab::plugin_export::ExternalExporterGenerator::new(spec).info());
+            }
+        }
+        all.sort_by(|a, b| a.id.cmp(&b.id));
+        if all.is_empty() {
+            return Ok("no user-installed exporters\n".into());
+        }
+        Ok(all
+            .into_iter()
+            .map(|e| format!("{}\t{}\t{}\n", e.id, e.kind.as_str(), e.title))
+            .collect())
     }
 
     /// What a fabrication export reads: a snapshot at the current revision (with zone staleness
@@ -3080,6 +3122,7 @@ impl Engine {
         &self,
         dir: std::path::PathBuf,
         refill: bool,
+        extra_generators: Vec<Arc<dyn ticad_fab::framework::Generator>>,
     ) -> R<(fab_refill::FabJobInput, usize, Option<std::path::PathBuf>)> {
         let s = self.s()?;
         if let Some(pipe) = s.pipeline() {
@@ -3091,7 +3134,7 @@ impl Engine {
             Some(p) => Some(p.clone()),
             None => s.path.as_deref().and_then(ticad_fab::outputs::project_config_path),
         };
-        let reg = ticad_fab::framework::Registry::with_defaults();
+        let reg = self.fab_registry(path.as_deref(), &extra_generators)?;
         let user_defs = match &path {
             Some(p) => ticad_fab::framework::load_outputs(p, &reg).map_err(EngineError)?,
             None => Vec::new(),
@@ -3104,8 +3147,24 @@ impl Engine {
             dir,
             defs,
             refill,
+            registry: reg,
         };
         Ok((input, user_count, path))
+    }
+
+    fn fab_registry(
+        &self,
+        config_path: Option<&Path>,
+        extra_generators: &[Arc<dyn ticad_fab::framework::Generator>],
+    ) -> R<ticad_fab::framework::Registry> {
+        let mut reg = ticad_fab::framework::Registry::with_defaults();
+        if let Some(p) = config_path {
+            ticad_fab::plugin_export::register_toml_exporters(p, &mut reg).map_err(EngineError)?;
+        }
+        for g in extra_generators {
+            reg.register_arc(Arc::clone(g)).map_err(EngineError)?;
+        }
+        Ok(reg)
     }
 
     fn fab_preset_dirs(&self) -> (Option<std::path::PathBuf>, Option<std::path::PathBuf>) {
@@ -3145,6 +3204,17 @@ impl Engine {
 
     /// Save the current fabrication output settings as a named TOML preset (REQ_OUT_184).
     pub fn fab_preset_save(&self, name: &str, scope: Option<&str>) -> R<String> {
+        self.fab_preset_save_with(name, scope, &[])
+    }
+
+    /// Save the current fabrication output settings as a named TOML preset, accepting
+    /// additional user-installed generators (such as Python plugin exporters).
+    pub fn fab_preset_save_with(
+        &self,
+        name: &str,
+        scope: Option<&str>,
+        extra_generators: &[Arc<dyn ticad_fab::framework::Generator>],
+    ) -> R<String> {
         let (proj_dir, user_dir) = self.fab_preset_dirs();
         let resolved_scope = match scope.map(str::trim).filter(|s| !s.is_empty()) {
             Some(s) => ticad_fab::presets::PresetScope::parse(s).map_err(EngineError)?,
@@ -3160,9 +3230,10 @@ impl Engine {
             })?,
         };
         let path = ticad_fab::presets::preset_file_path(&dir, name).map_err(EngineError)?;
-        let reg = ticad_fab::framework::Registry::with_defaults();
+        let config_path = self.active_fab_config_path();
+        let reg = self.fab_registry(config_path.as_deref(), extra_generators)?;
         let preset = ticad_fab::presets::preset_from_config(
-            self.active_fab_config_path().as_deref(),
+            config_path.as_deref(),
             &reg,
         )
         .map_err(EngineError)?;
@@ -3177,6 +3248,17 @@ impl Engine {
 
     /// Load a named fabrication output preset into the project's `ticad.toml` (REQ_OUT_184).
     pub fn fab_preset_load(&self, name: &str, scope: Option<&str>) -> R<String> {
+        self.fab_preset_load_with(name, scope, &[])
+    }
+
+    /// Load a named fabrication output preset into the project's `ticad.toml`, accepting
+    /// additional user-installed generators (such as Python plugin exporters).
+    pub fn fab_preset_load_with(
+        &self,
+        name: &str,
+        scope: Option<&str>,
+        extra_generators: &[Arc<dyn ticad_fab::framework::Generator>],
+    ) -> R<String> {
         let valid = ticad_fab::presets::validate_preset_name(name).map_err(EngineError)?;
         let (proj_dir, user_dir) = self.fab_preset_dirs();
         let candidates: Vec<std::path::PathBuf> = match scope.map(str::trim).filter(|s| !s.is_empty()) {
@@ -3197,7 +3279,7 @@ impl Engine {
         let Some(preset_path) = candidates.into_iter().find(|p| p.exists()) else {
             return Err(EngineError(format!("output preset `{valid}` not found")));
         };
-        let reg = ticad_fab::framework::Registry::with_defaults();
+        let reg = self.fab_registry(self.active_fab_config_path().as_deref(), extra_generators)?;
         let preset = ticad_fab::presets::OutputPreset::load(&preset_path, &reg).map_err(EngineError)?;
         let config_path = self.target_fab_config_path()?;
         ticad_fab::presets::apply_preset_to_config(&preset, &config_path).map_err(EngineError)?;
@@ -3767,6 +3849,72 @@ impl Engine {
         Ok(format!("exported {count} finding(s) to {}", path.display()))
     }
 
+    /// Run DRC on the open board and write a report in `format` (text, HTML, or JSON) to `path` (REQ_RUL_166).
+    pub fn write_drc_report(&mut self, path: &Path, format: ticad_drc::ReportFormat) -> R<String> {
+        let snap = self.route_snapshot()?;
+        let t = std::time::Instant::now();
+        let (out, note) = if self.jobs.is_some() {
+            self.check_snapshot(&snap, None, true)?
+        } else {
+            let check = pipeline::drc::Check {
+                snap: snap.clone(),
+                board_path: self.s()?.path.clone(),
+                region: None,
+                from: None,
+                epoch: self.drc_shared.epoch(),
+                search: None,
+                diff: None,
+            };
+            check
+                .run(&ticad_geom::par::NoCtx)
+                .ok_or_else(|| EngineError("the DRC check failed".into()))?
+        };
+        let existing_text = if format == ticad_drc::ReportFormat::Text {
+            Some(self.drc_report_with(
+                &snap,
+                None,
+                usize::MAX,
+                ticad_drc::ReportMode::All,
+                out.clone(),
+                note,
+                t.elapsed(),
+            )?)
+        } else {
+            None
+        };
+        let ordered = self.ordered_drc_found(&out);
+        let violations: Vec<ticad_drc::ReportViolation> = ordered
+            .into_iter()
+            .map(|f| ticad_drc::ReportViolation {
+                key: f.violation_key.to_string(),
+                kind: f.kind.to_owned(),
+                rule: f.rule.clone(),
+                severity: f.severity,
+                state: f.state,
+                pos: f.pos,
+                layer: f.layer,
+                required: f.required,
+                actual: f.actual,
+                items: f.items.clone(),
+                item_uuids: f.violation_key.item_uuids.clone(),
+            })
+            .collect();
+        let mut results = ticad_drc::DrcResults::new(&snap.board, &violations);
+        if let Some(ref existing) = existing_text {
+            results = results.with_existing_text(existing);
+        }
+        let body = ticad_drc::report(&results, format);
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| EngineError(format!("creating directory {}: {e}", parent.display())))?;
+        }
+        std::fs::write(path, body)
+            .map_err(|e| EngineError(format!("writing {}: {e}", path.display())))?;
+        Ok(format!("wrote {} DRC report to {}", format.as_str(), path.display()))
+    }
+
     /// Waive one open violation (identified by `ViolationKey` string or `#N`/`N` index) with
     /// `comment`, as one undoable commit (REQ_RUL_158).
     pub fn waive_violation(&mut self, violation: &str, comment: &str) -> R<String> {
@@ -4307,31 +4455,10 @@ impl Engine {
         let mut r = Route::begin_on(snap.clone(), start, layer, width.map(mm_f64), self.route_settings.clone()).map_err(|e| EngineError(e.0))?;
         // With no explicit layer, prefer one shared with the nearest unrouted target pad
         // (e.g. a THT start pad going to an SMD pad on the bottom).
-        if layer.is_none()
-            && let Some(spec) = r.start_pad.clone() {
-                let (fi, pi) = b.find_pad(&spec).unwrap();
-                let start_layers = b.footprints[fi].pads[pi].layers.copper();
-                let mut best: Option<(f64, LayerId)> = None;
-                for e in self.connectivity()?.ratsnest.iter().filter(|e| e.net == r.net) {
-                    for (pt, it) in [(e.a, e.a_item), (e.b, e.b_item)] {
-                        if pt == r.start {
-                            continue;
-                        }
-                        if let ItemRef::Pad { fp, pad } = it {
-                            let tl = b.footprints[fp as usize].pads[pad as usize].layers.copper().intersect(start_layers);
-                            if let Some(l) = tl.iter().next() {
-                                let d = pt.dist(r.start);
-                                if best.is_none_or(|b| d < b.0) {
-                                    best = Some((d, if tl.contains(r.layer) { r.layer } else { l }));
-                                }
-                            }
-                        }
-                    }
-                }
-                if let Some((_, l)) = best {
-                    r.layer = l;
-                }
-            }
+        if layer.is_none() && r.start_pad.is_some() {
+            let conn = self.connectivity()?;
+            r.prefer_shared_start_layer(&conn);
+        }
         let msg = format!(
             "route started at {} on {} net [{}] width {} via {}/{}{}",
             r.head,

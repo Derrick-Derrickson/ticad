@@ -520,6 +520,7 @@ fn options(e: &mut Engine, p: &Params) -> Reply {
     }
     if settings_changed && let Some(r) = e.route.as_mut() {
         r.settings = e.route_settings.clone();
+        r.bump_rev();
         if let Some(po) = parsed_posture {
             r.set_posture(po);
         }
