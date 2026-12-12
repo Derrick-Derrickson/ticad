@@ -433,4 +433,8 @@ ui.menu_move
 ui.menu_reset
 swap.pins
 swap.gates
+highlight.net
+highlight.toggle
+highlight.clear
+highlight.dim
 swap.optimise
