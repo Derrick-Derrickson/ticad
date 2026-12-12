@@ -4,7 +4,9 @@
 told to pick up a task from the issue list on your own (for example: "clone this, pick up a task
 and do it"). In every other case, including an agent given a specific task, branch or worktree by
 its prompt, follow your prompt: use steps 4 and 5 as the rules for the work, and do not fork,
-push, comment on issues, pick tasks or open pull requests unless the prompt says to.
+push, comment on issues, pick tasks or open pull requests unless the prompt says to. An agent asked
+to continue or fix its own earlier pull request for this repository follows step 6 for that pull
+request (push to its branch, reply on review comments) and picks nothing new.
 
 When you were told to pick up a task on your own, work **unattended**: the person who started you
 is not watching and will not answer questions. Where something is unclear, decide and write the
@@ -115,7 +117,7 @@ Run only what covers your change; the whole suite runs in CI. Use `--release` fo
 ```sh
 cargo test --release -p <crate> --test <your test file>     # the task's tests
 cargo test --release -p <crate> --lib <module>::            # unit tests of modules you changed
-cargo clippy --workspace --all-targets --features ticad-script/python -- -D warnings   # as CI runs it
+cargo clippy --workspace --all-targets --features ticad-script/python -- -D warnings   # as CI runs it; takes a while
 python3 scripts/platform_lint.py
 python3 scripts/uig_lint.py
 python3 scripts/reqs_lint.py docs/requirements/source/*.md

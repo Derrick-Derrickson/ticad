@@ -74,7 +74,10 @@ jobs:
       - name: Build (with the python feature, so the scripting path compiles)
         run: cargo build --release --workspace --all-targets --features ticad-script/python
       - name: Tests (with the python feature)
-        run: cargo test --release --workspace --features ticad-script/python
+        # The whole suite runs once; the stage gate below reads this output instead of running
+        # it again. bash runs with -o pipefail, so a failing test still fails this step.
+        shell: bash
+        run: cargo test --release --workspace --features ticad-script/python --no-fail-fast 2>&1 | tee test-output.txt
       - name: Stage 1 scenario (tl, MCP and Python at 1 and 8 threads give identical files)
         run: scripts/stage1-scenario.sh
       - name: Tests without Python (scripting disabled says why)
@@ -89,11 +92,12 @@ jobs:
       - name: Stage gate (stage 1)
         # REQ_UI_293 (multi-core scaling) is measured by scale.yml on the self-hosted performance
         # machine; hosted runners have fewer than 4 physical cores or are noisy, so exclude it here.
-        # Reuse the release build (with ticad-script/python) rather than rebuilding in debug.
+        # Reads the output of the Tests step (release build with ticad-script/python, --no-fail-fast)
+        # rather than running the suite a second time.
         shell: bash
         run: |
           grep -vxF REQ_UI_293 docs/plan/parts/stage1.txt > stage1-ci-reqs.txt
-          python3 scripts/stage_gate.py 1 --reqs stage1-ci-reqs.txt --test-cmd 'cargo test --release --workspace --features ticad-script/python --no-fail-fast' | tee stage-gate-report.txt
+          python3 scripts/stage_gate.py 1 --reqs stage1-ci-reqs.txt --test-cmd 'cat test-output.txt' | tee stage-gate-report.txt
       - name: Upload the stage gate report
         if: always()
         uses: actions/upload-artifact@v4
