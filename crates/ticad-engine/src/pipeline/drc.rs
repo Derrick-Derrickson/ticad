@@ -644,9 +644,6 @@ fn run_unit_checks(
         }
     }
     ticad_drc::config::filter_and_stamp(b, mode, &mut out);
-    if let Some(r) = region {
-        out.retain(|v| r.contains(v.pos));
-    }
     Ok(out)
 }
 
