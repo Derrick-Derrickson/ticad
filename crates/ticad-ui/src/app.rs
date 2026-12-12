@@ -358,6 +358,8 @@ impl ShellState {
         editor.set_sheet_visible(view_handle.as_ref().is_some_and(ViewHandle::sheet));
         editor.set_grid_visible(view_handle.as_ref().is_none_or(ViewHandle::grid));
         editor.attach_wake(wake.clone());
+        editor.attach_jobs(handle.jobs());
+        editor.set_route_settings(handle.route_settings());
         if let Some(sender) = handle.tool_state_sender() {
             editor.attach_tool_state_sender(sender);
         }
@@ -1181,6 +1183,11 @@ impl ShellState {
                 }
             }
         }
+        self.editor
+            .on_command_result(cmd, !reply.is_error, self.snapshot.as_deref());
+        let active_route = self.handle.active_route();
+        self.editor
+            .sync_route(active_route.as_deref(), self.snapshot.as_deref());
     }
 
     fn open_under_cursor_popup(
@@ -1651,6 +1658,14 @@ impl ShellState {
             }
             changed = true;
         }
+        let rs = self.handle.route_settings();
+        if rs != *self.editor.route_settings() {
+            self.editor.set_route_settings(rs);
+            changed = true;
+        }
+        let active_route = self.handle.active_route();
+        self.editor
+            .sync_route(active_route.as_deref(), self.snapshot.as_deref());
         if crate::notifications::sync_stale_zones(self) {
             changed = true;
         }
