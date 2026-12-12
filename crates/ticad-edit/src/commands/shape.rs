@@ -32,7 +32,7 @@ fn items_param() -> ParamSpec {
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let sel_merge = r.selection();
-    let mut s = CommandSpec::new("shape.merge", "Merge closed shapes");
+    let mut s = CommandSpec::new("shape.merge", "Merge Closed Shapes");
     s.description = "Union two or more selected closed graphics onto the layer of the first selected shape.".into();
     s.keywords = vec!["shape".into(), "merge".into(), "union".into(), "boolean".into(), "outline".into()];
     s.menu = Some("Edit/Shape/Merge".into());
@@ -51,7 +51,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     let sel_sub = r.selection();
-    let mut s = CommandSpec::new("shape.subtract", "Subtract closed shapes");
+    let mut s = CommandSpec::new("shape.subtract", "Subtract Closed Shapes");
     s.description = "Subtract subsequent selected closed graphics from the first selected shape.".into();
     s.keywords = vec!["shape".into(), "subtract".into(), "difference".into(), "cutout".into(), "boolean".into()];
     s.menu = Some("Edit/Shape/Subtract".into());
@@ -70,7 +70,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     let sel_int = r.selection();
-    let mut s = CommandSpec::new("shape.intersect", "Intersect closed shapes");
+    let mut s = CommandSpec::new("shape.intersect", "Intersect Closed Shapes");
     s.description = "Intersect two or more selected closed graphics onto the layer of the first selected shape.".into();
     s.keywords = vec!["shape".into(), "intersect".into(), "boolean".into(), "outline".into()];
     s.menu = Some("Edit/Shape/Intersect".into());

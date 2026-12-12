@@ -68,11 +68,11 @@ fn req_ui_200_commands_echoed_with_messages() {
     kit.step_frames(2);
     assert_eq!(kit.shell().panel_dock_edge("console"), Some(DockEdge::Bottom));
 
-    // 1. Menu action: View -> Render view (view.render, read-only).
+    // 1. Menu action: View -> Render View (view.render, read-only).
     kit.click_by_name("View").expect("open View menu");
     kit.step_frames(1);
-    kit.click_by_name("Render view")
-        .expect("click Render view");
+    kit.click_by_name("Render View")
+        .expect("click Render View");
     kit.step_frames(3);
     wait_for_console_text(&mut kit, "view.render");
 

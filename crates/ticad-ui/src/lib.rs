@@ -5,6 +5,7 @@
 pub mod a11y;
 pub mod app;
 pub mod canvas;
+pub mod cmdline;
 pub mod dialogs;
 pub mod documents;
 pub mod drc_prefill;
@@ -26,6 +27,7 @@ pub mod panels;
 pub mod present;
 pub mod progress;
 pub mod recovery;
+pub mod recovery_resume;
 pub mod scale;
 pub mod session_restore;
 pub mod status;
@@ -34,6 +36,7 @@ pub mod status_unrouted;
 pub mod sw_notice;
 pub mod tokens;
 pub mod tool_options;
+pub mod touchpad;
 pub mod view_arrange;
 pub mod widgets;
 pub mod workspace;
@@ -41,4 +44,4 @@ pub mod workspace_store;
 #[cfg(feature = "testkit")]
 pub mod testkit;
 
-pub use app::{run, run_live, snapshot, App};
+pub use app::{run, run_headless_live, run_live, snapshot, App};

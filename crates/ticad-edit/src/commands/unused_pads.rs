@@ -151,7 +151,7 @@ fn set_unused_layers(
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let sel = r.selection();
-    let mut s = CommandSpec::new("pads.unused_layers", "Set unused-layer pad mode");
+    let mut s = CommandSpec::new("pads.unused_layers", "Set Unused-Layer Pad Mode");
     s.description = "Keep or remove copper annuli on unconnected layers of vias and through-hole pads (keep_all, remove_all, or keep_end_layers), for the selection, named pads/vias, or all items.".into();
     s.keywords = vec![
         "unused".into(),

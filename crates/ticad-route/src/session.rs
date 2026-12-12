@@ -984,6 +984,19 @@ impl Route {
         }
     }
 
+    fn hug_to(&self, b: &Board, idx: &CopperIndex, to: Point, use_snapshot: bool) -> crate::hug::Hugged {
+        let mut hug_settings = self.settings.clone();
+        hug_settings.posture = self.effective_posture();
+        let pending = crate::walk::Pending::from_route(self);
+        if use_snapshot
+            && let Some(snap) = &self.snapshot
+        {
+            crate::hug::around_or_push(snap, &pending, self.head, to, &hug_settings)
+        } else {
+            crate::hug::around_or_push_board(b, idx, &pending, self.head, to, &hug_settings)
+        }
+    }
+
     fn shove_options(&self) -> crate::shove::ShoveOptions {
         crate::shove::ShoveOptions {
             max_lines: 12,
@@ -1107,6 +1120,23 @@ impl Route {
                         at: walked.head,
                     }),
                     walked.head,
+                ))
+            };
+        }
+        if self.settings.conflict_mode == ConflictMode::HugAndPush {
+            let hugged = self.hug_to(b, idx, to, eff.is_none());
+            return if hugged.reached {
+                Ok(hugged.tracks)
+            } else {
+                Err((
+                    hugged.blocker.unwrap_or_else(|| Blocker {
+                        item: None,
+                        what: "blocked".into(),
+                        required: 0,
+                        actual: 0,
+                        at: hugged.head,
+                    }),
+                    hugged.head,
                 ))
             };
         }
@@ -1345,6 +1375,43 @@ impl Route {
                         at: walked.head,
                     }),
                     furthest: walked.head,
+                }
+            };
+        }
+        if self.settings.conflict_mode == ConflictMode::HugAndPush {
+            let hugged = self.hug_to(b, idx, to, eff.is_none());
+            return if hugged.reached {
+                let step_base = self.steps.len();
+                for pushed in hugged.shoves {
+                    if !pushed.removed.is_empty() || !pushed.removed_vias.is_empty() {
+                        self.step_shoves.push((step_base, pushed));
+                        self.shove_cache.invalidate();
+                    }
+                }
+                for tr in hugged.tracks {
+                    let next_head = match tr.geom {
+                        TrackGeom::Segment { b, .. } => b,
+                        TrackGeom::Arc { end, .. } => end,
+                    };
+                    self.tracks.push(tr);
+                    self.steps.push((false, self.head, self.layer));
+                    self.head = next_head;
+                }
+                self.finish_accepted_step(b, idx);
+                Outcome::Accepted {
+                    head: self.head,
+                    reached_pad: self.pad_at(b, self.head),
+                }
+            } else {
+                Outcome::Rejected {
+                    blocker: hugged.blocker.unwrap_or_else(|| Blocker {
+                        item: None,
+                        what: "blocked".into(),
+                        required: 0,
+                        actual: 0,
+                        at: hugged.head,
+                    }),
+                    furthest: hugged.head,
                 }
             };
         }
@@ -2379,6 +2446,137 @@ impl Route {
         if range.end == old_len && ends_with_track_step {
             self.head = self.tracks.last().unwrap().endpoints().1;
         }
+    }
+
+    /// Fixed track segments currently committed in this in-progress route session.
+    pub fn fixed_tracks(&self) -> &[Track] {
+        &self.tracks
+    }
+
+    /// Capture the current route session state as plain serialisable data referencing board
+    /// objects by UUID/name (T2.581, REQ_UI_180).
+    pub fn persist(&self, b: &Board) -> crate::session_state::RouteSessionState {
+        use crate::session_state::{
+            RouteSegmentState, RouteSessionState, RouteSettingsState, RouteStepState, RouteViaState,
+        };
+        RouteSessionState {
+            net_id: self.net.0,
+            net_name: b.net_name(self.net).to_owned(),
+            layer: self.layer.name().to_owned(),
+            start: [self.start.x, self.start.y],
+            start_pad: self.start_pad.clone(),
+            start_track_uuid: self.start_split.as_ref().map(|s| s.remove_uuid.clone()),
+            head: [self.head.x, self.head.y],
+            width: self.width,
+            clearance: self.clearance,
+            via_size: self.via_size,
+            via_drill: self.via_drill,
+            segments: self.tracks.iter().map(RouteSegmentState::from_track).collect(),
+            vias: self.vias.iter().map(RouteViaState::from_via).collect(),
+            steps: self
+                .steps
+                .iter()
+                .map(|&(is_via, pt, l)| RouteStepState {
+                    is_via,
+                    point: [pt.x, pt.y],
+                    layer: l.name().to_owned(),
+                })
+                .collect(),
+            settings: RouteSettingsState::from_settings(&self.settings, &self.opts),
+        }
+    }
+
+    /// Resume a route session from a persisted [`crate::session_state::RouteSessionState`] against
+    /// `snap` (T2.581, REQ_UI_180).
+    pub fn resume(
+        state: crate::session_state::RouteSessionState,
+        snap: Arc<Snapshot>,
+    ) -> Result<Route, RouteError> {
+        let layer = LayerId::from_name(&state.layer)
+            .ok_or_else(|| RouteError(format!("unknown layer '{}'", state.layer)))?;
+        let (settings, opts) = state.settings.to_settings(&snap.board);
+        let start_pt = Point::new(state.start[0], state.start[1]);
+
+        let mut route = {
+            let b = &snap.board;
+            let net_opt = if state.net_name.is_empty() {
+                None
+            } else if b.net(&state.net_name).is_some() {
+                Some(state.net_name.as_str())
+            } else {
+                return Err(RouteError(format!(
+                    "route net '{}' no longer exists",
+                    state.net_name
+                )));
+            };
+            if let Some(ref pad) = state.start_pad {
+                if b.find_pad(pad).is_none() {
+                    return Err(RouteError(format!(
+                        "route start pad '{pad}' no longer exists"
+                    )));
+                }
+                Self::begin_on(
+                    snap.clone(),
+                    Start::Pad(pad),
+                    None,
+                    state.settings.width_nm,
+                    settings,
+                )?
+            } else if let Some(ref trk_uuid) = state.start_track_uuid {
+                let idx = b
+                    .tracks
+                    .iter()
+                    .position(|t| t.uuid == *trk_uuid)
+                    .ok_or_else(|| {
+                        RouteError(format!(
+                            "route start track '{trk_uuid}' no longer exists"
+                        ))
+                    })?;
+                Self::begin_on(
+                    snap.clone(),
+                    Start::Track { index: idx, at: start_pt },
+                    None,
+                    state.settings.width_nm,
+                    settings,
+                )?
+            } else {
+                Self::begin_on(
+                    snap.clone(),
+                    Start::Point { at: start_pt, layer, net: net_opt },
+                    Some(layer),
+                    state.settings.width_nm,
+                    settings,
+                )?
+            }
+        };
+
+        route.layer = layer;
+        route.head = Point::new(state.head[0], state.head[1]);
+        route.width = state.width;
+        route.clearance = state.clearance;
+        route.via_size = state.via_size;
+        route.via_drill = state.via_drill;
+        route.opts = opts;
+        route.trail = vec![route.head];
+
+        let mut tracks = Vec::with_capacity(state.segments.len());
+        for seg in &state.segments {
+            tracks.push(seg.to_track(route.net).map_err(RouteError)?);
+        }
+        let mut vias = Vec::with_capacity(state.vias.len());
+        for via in &state.vias {
+            vias.push(via.to_via(route.net).map_err(RouteError)?);
+        }
+        let mut steps = Vec::with_capacity(state.steps.len());
+        for st in &state.steps {
+            let l = LayerId::from_name(&st.layer)
+                .ok_or_else(|| RouteError(format!("unknown step layer '{}'", st.layer)))?;
+            steps.push((st.is_via, Point::new(st.point[0], st.point[1]), l));
+        }
+        route.tracks = tracks;
+        route.vias = vias;
+        route.steps = steps;
+        Ok(route)
     }
 }
 

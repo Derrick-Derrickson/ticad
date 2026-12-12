@@ -7,7 +7,7 @@ use ticad_engine::global_edit::{global_edit, GlobalKind, GlobalScope};
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let sel = r.selection();
     let units = r.units();
-    let mut s = CommandSpec::new("edit.global", "Global edit by scope");
+    let mut s = CommandSpec::new("edit.global", "Edit by Scope");
     s.description = "Edit a property on all tracks, vias, text items, or graphics matching a scope filter (net, netclass, layer, selection, or all), supporting literal values, expressions, patterns, and 'rule'.".into();
     s.keywords = vec![
         "global".into(),

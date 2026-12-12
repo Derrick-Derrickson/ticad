@@ -5,7 +5,7 @@ use std::sync::Arc;
 use ticad_fab::drill::{DrillSpan, DrillTable, HoleShape};
 use ticad_fab::excellon_with_allowance;
 use ticad_fab::framework::{Generator, OutputSink, Settings, Snapshot};
-use ticad_fab::legacy::ExcellonGenerator;
+use ticad_fab::drill::excellon::ExcellonGenerator;
 use ticad_model::board::{Board, Drill, DrillInfo, Footprint, NetId, Pad, PadKind, PadShape, Via};
 use ticad_model::layer::{LayerId, LayerSet};
 use ticad_model::padstack::{BackDrill, BackDrillCut, BackDrillStop, Padstack};

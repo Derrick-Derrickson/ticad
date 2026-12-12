@@ -137,7 +137,7 @@ fn kind_mark(kind: &str, z: &mut ZoneSettings, kv: &[&str]) -> Result<AreaMark, 
 }
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
-    let mut s = CommandSpec::new("area.add", "Add rule area");
+    let mut s = CommandSpec::new("area.add", "Add Rule Area");
     s.description = "Add a rule area on `layers` (comma-separated), bounded by `rect`, `points` or bare corner words as zone.add. `kind` is keepout (also `zone.keepout`, which is this form with kind keepout) (forbids tracks=no vias=no pads=yes pour=no footprints=yes), keep-in (keep=placement or keep=routing: parts or tracks must stay inside), height (top=MIN,MAX and/or bottom=MIN,MAX in mm, an empty end is no limit) or room (exactly one of sheet=/Ch1/, class=NAME, group=UUID, whose footprints the room selects); name=N names it; one undo step.".into();
     s.keywords = vec!["rule area".into(), "keep out".into(), "keep in".into(), "height".into(), "room".into(), "placement".into()];
     s.menu = Some("Edit/Add area".into());

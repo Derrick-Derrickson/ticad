@@ -2853,6 +2853,27 @@ MCP) gives three identical boards with 0 DRC errors.
 - Review focus: a test that cannot fail does not count; each reduced-form requirement names the
   later-stage task that completes it.
 
+### Wave 6
+
+#### T2.583 Interactive route, draw and move tool UI wiring for stage 2 scenario [M]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_API_001, ARCH_UI_003
+- Depends on: T2.579
+- Files: crates/ticad-edit/src/tools/, crates/ticad-ui/src/, tests/scenario/stage2_layout.rs,
+  tests/scenario/README.md
+- Do: Provide a real interactive route tool in `ticad-edit`/`ticad-ui` (replacing the test-local
+  `RouteCanvasTool` in `tests/scenario/stage2_layout.rs`) and wire UI activation paths
+  (toolbar, menu, or hotkey calling `activate_tool`) for the route, draw, and move tools. Update
+  `tests/scenario/stage2_layout.rs` so the GUI leg activates tools through the UI rather than
+  pushing `RouteCanvasTool`, `DrawTool`, or `MoveTool` onto `editor`, configures `DrawTool`
+  through UI controls rather than `on_input(Input::Value)`, selects footprints by canvas click
+  rather than constructing a `Selection`, edits stack settings through `BoardSetupDialog` widgets
+  rather than `stage_edit`, and positions the view through UI pan/zoom inputs rather than writing
+  `view.center` / `nm_per_px` directly. Update `tests/scenario/README.md` to match.
+- Tests: interactive_route_tool_activates_from_ui; stage2_layout_gui_uses_real_ui_paths.
+- Review focus: `tests/scenario/stage2_layout.rs` contains no test-local `Tool` implementation
+  and no direct `editor.push_tool`, `stage_edit`, or `view.center` shortcuts.
+
 ### Gate
 
 Part B is complete when all of the following hold on `main`:

@@ -1,5 +1,7 @@
 //! ticad command-line entry point.
 
+mod drc_cmd;
+
 use std::path::PathBuf;
 use ticad_engine::command::Params;
 use ticad_engine::{Engine, Outline};
@@ -10,7 +12,7 @@ ticad — AI-native PCB layout
 USAGE:
   ticad mcp [BOARD] [--http ADDR]   serve MCP over stdio, or streamable HTTP at ADDR/mcp
   ticad info BOARD                  board summary
-  ticad drc BOARD                   run native DRC
+  ticad drc BOARD [OPTIONS]         run native DRC (--severity, --refill, --parity, --format, --output, --threads; exit 0=clean, 1=violations, 2=error)
   ticad view BOARD OUT.png [TOKENS] [X Y W H]
                                     render a view
   ticad exec BOARD SCRIPT [OUT]     run a ticad-language script (- = stdin), optionally save OUT;
@@ -33,12 +35,13 @@ USAGE:
                                     own physical core; --max-serial F (timed runs only) fails any
                                     operation whose fitted serial fraction exceeds F or any result
                                     that differs from the one-thread result
-  ticad bench latency BOARD [--threads N] [--queries N] [--report FILE] [--wait-quiet [S]]
+  ticad bench latency BOARD... [--gui] [--corpus DIR] [--threads N] [--queries N] [--rounds N] [--gpu NAME] [--size WxH] [--report FILE] [--out DIR] [--wait-quiet [S]]
                                     snapshot answers (probe, pick) and interactive job start while
-                                    DRC and zone fill saturate the pool; the report is the maximum
-                                    (timed runs wait for a quiet machine; exit 3 = not measured;
-                                    exit 1 = a bound missed); the pool defaults to the logical
-                                    CPUs less two, left to the query and engine threads
+                                    DRC and zone fill saturate the pool; with --gui, injects all
+                                    input classes into the real app idle and under load (<= 5 ms on GPU);
+                                    the report is the maximum (timed runs wait for a quiet machine;
+                                    exit 3 = not measured; exit 1 = a bound missed); the pool defaults
+                                    to the logical CPUs less two, left to the query and engine threads
   ticad bench fps BOARD [--check] [--report FILE] [--out DIR] [--gpu NAME] [--frames N]
                         [--size WxH] [--wait-quiet [S]]
                                     scripted pan and zoom tour on BOARD in the real app; reports
@@ -164,7 +167,7 @@ fn main() {
         }
         // Test hook, not in USAGE: the worker-thread count of the pool (`--threads N`).
         Some("debug") if args.get(1).map(String::as_str) == Some("threads") => sayln!("{}", ticad_engine::run_in_pool(rayon::current_num_threads)),
-        Some("drc") if args.len() >= 2 => say!("{}", open_with(&args[1], recover, false).drc(None, 1000).unwrap()),
+        Some("drc") => std::process::exit(drc_cmd::run(&args[1..], recover)),
         Some("view") if args.len() >= 3 => {
             let mut e = open(&args[1], recover);
             let tokens = args.get(3).and_then(|t| t.parse().ok());
@@ -335,14 +338,20 @@ fn main() {
             }
         }
         Some("gui") => {
-            // ticad gui [BOARD] [--serve PORT] [--attach PORT] [--no-watch] [--no-recover] [--latency-report FILE] [--latency-overlay]
+            // ticad gui [BOARD] [--serve PORT] [--attach PORT] [--headless] [--no-watch] [--no-recover] [--latency-report FILE] [--latency-overlay]
+            let headless = args.iter().any(|a| a == "--headless");
             let board = args.iter().enumerate().skip(1).find(|(i, a)| !a.starts_with("--") && !matches!(args[i - 1].as_str(), "--serve" | "--attach" | "--latency-report")).map(|(_, a)| PathBuf::from(a));
             let live = ticad_ui::Live { serve: flag(&args, "--serve"), attach: flag(&args, "--attach"), watch: !args.iter().any(|a| a == "--no-watch"), latency_report: flag(&args, "--latency-report").map(PathBuf::from), latency_overlay: args.iter().any(|a| a == "--latency-overlay"), no_recover, reopen_recovered: true, state_dir: None };
             if live.attach.is_none() && board.is_none() && live.serve.is_some() {
                 eprintln!("ticad gui --serve needs a BOARD");
                 std::process::exit(1);
             }
-            if let Err(err) = ticad_ui::run_live(board, live) {
+            let res = if headless {
+                ticad_ui::run_headless_live(board, live)
+            } else {
+                ticad_ui::run_live(board, live)
+            };
+            if let Err(err) = res {
                 eprintln!("ticad gui: {err}");
                 std::process::exit(1);
             }
@@ -504,15 +513,88 @@ fn bench_scale(args: &[String]) {
         }
 }
 
-/// ticad bench latency BOARD [--threads N] [--queries N] [--report FILE] [--out DIR] [--wait-quiet [S]]
+fn collect_pcb_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_pcb_files(&path, out);
+        } else if path.extension().and_then(|e| e.to_str()) == Some("kicad_pcb") {
+            out.push(path);
+        }
+    }
+}
+
+/// ticad bench latency BOARD... [--gui] [--corpus DIR] [--threads N] [--queries N] [--rounds N] [--gpu NAME] [--size WxH] [--report FILE] [--out DIR] [--wait-quiet [S]]
 /// Always timed: waits for a quiet machine and repeats a void run (see `with_quiet`). The report
 /// (`ticad-report 1 latency`) goes to FILE, or to stdout; the summary goes to stdout after it.
 /// `--out DIR` receives `quiet.json`; without it the samples go to stderr.
 fn bench_latency(args: &[String]) {
-    let Some(board) = args.first().filter(|a| !a.starts_with("--")) else {
-        eprintln!("usage: ticad bench latency BOARD [--threads N] [--queries N] [--report FILE] [--out DIR] [--wait-quiet [S]]");
+    let gui = args.iter().any(|a| a == "--gui");
+    let mut boards: Vec<std::path::PathBuf> = Vec::new();
+    let mut wait_args = vec![];
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        if matches!(
+            a.as_str(),
+            "--report" | "--gpu" | "--size" | "--rounds" | "--corpus"
+        ) {
+            i += 2;
+            continue;
+        }
+        if a == "--gui" {
+            i += 1;
+            continue;
+        }
+        if matches!(
+            a.as_str(),
+            "--threads"
+                | "--queries"
+                | "--out"
+                | "--quiet-cpu"
+                | "--quiet-gpu"
+                | "--settle"
+                | "--quiet-attempts"
+                | "--quiet-interval"
+        ) {
+            wait_args.push(a.clone());
+            if let Some(v) = args.get(i + 1) {
+                wait_args.push(v.clone());
+            }
+            i += 2;
+            continue;
+        }
+        if a == "--wait-quiet" {
+            wait_args.push(a.clone());
+            if let Some(v) = args.get(i + 1).filter(|v| !v.starts_with("--")) {
+                wait_args.push(v.clone());
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        if a.starts_with("--") {
+            wait_args.push(a.clone());
+            i += 1;
+            continue;
+        }
+        boards.push(std::path::PathBuf::from(a));
+        i += 1;
+    }
+    if let Some(corpus_dir) = flag(args, "--corpus") {
+        let mut corpus_boards = Vec::new();
+        collect_pcb_files(std::path::Path::new(&corpus_dir), &mut corpus_boards);
+        corpus_boards.sort();
+        boards.extend(corpus_boards);
+    }
+    if boards.is_empty() {
+        eprintln!("usage: ticad bench latency BOARD... [--gui] [--corpus DIR] [--threads N] [--queries N] [--rounds N] [--gpu NAME] [--size WxH] [--report FILE] [--out DIR] [--wait-quiet [S]]");
         std::process::exit(2)
-    };
+    }
     let count = |name: &str, default: usize| -> usize {
         num_flag(args, name)
             .unwrap_or_else(|e| {
@@ -525,23 +607,98 @@ fn bench_latency(args: &[String]) {
     // The default leaves CPUs for the threads outside the pool (see `LATENCY_RESERVED_CPUS`).
     let threads = count("--threads", ticad_agent::scale::latency_threads(cores));
     let queries = count("--queries", 200);
-    // `--report FILE` is the latency report, not the quiet-run directory: keep it out of the
-    // quiet-wait arguments so `write_quiet` never reads it.
-    let mut wait_args = vec![];
-    let mut i = 0;
-    while i < args.len() {
-        if args[i] == "--report" {
-            i += 2;
-            continue;
+    let rounds = count("--rounds", 3);
+    let prefer_adapter = flag(args, "--gpu").or_else(|| std::env::var("TICAD_GPU").ok());
+    let size = match flag(args, "--size") {
+        Some(s) => {
+            let Some((w, h)) = s.split_once('x').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))) else {
+                eprintln!("ticad bench latency: --size: expected WxH, got `{s}`");
+                std::process::exit(2)
+            };
+            [w, h]
         }
-        wait_args.push(args[i].clone());
-        i += 1;
-    }
+        None => [1280, 720],
+    };
     if !wait_args.iter().any(|a| a == "--wait-quiet") {
         wait_args.push("--wait-quiet".into());
     }
+    if gui {
+        let cfg = ticad_ui::latency::GuiLatencyConfig {
+            size,
+            prefer_adapter,
+            threads,
+            rounds,
+        };
+        let results = std::cell::RefCell::new(Vec::new());
+        let measure = || {
+            let mut batch = Vec::with_capacity(boards.len());
+            for board in &boards {
+                match ticad_ui::latency::run_gui_latency(Some(board), &cfg) {
+                    Ok(r) => batch.push(r),
+                    Err(e) => {
+                        eprintln!("ticad bench latency: {}: {e}", board.display());
+                        std::process::exit(1)
+                    }
+                }
+            }
+            *results.borrow_mut() = batch;
+        };
+        with_quiet(&wait_args, measure);
+        let runs = results.into_inner();
+        let Some(first) = runs.first() else {
+            std::process::exit(1)
+        };
+        let mut combined_idle = first.idle.clone();
+        let mut combined_loaded = first.loaded.clone();
+        let mut combined_all = first.combined.clone();
+        let mut max_timings = first.max_frame_timings;
+        for r in runs.iter().skip(1) {
+            combined_idle = ticad_ui::latency::GuiLatencyResult::merge_reports(&combined_idle, &r.idle);
+            combined_loaded = ticad_ui::latency::GuiLatencyResult::merge_reports(&combined_loaded, &r.loaded);
+            combined_all = ticad_ui::latency::GuiLatencyResult::merge_reports(&combined_all, &r.combined);
+            max_timings = ticad_ui::latency::FrameTimings::max_of(max_timings, r.max_frame_timings);
+        }
+        let text = combined_all.to_text();
+        match flag(args, "--report") {
+            Some(out) => {
+                if let Err(e) = std::fs::write(&out, &text) {
+                    eprintln!("ticad bench latency: {out}: {e}");
+                    std::process::exit(1)
+                }
+            }
+            None => say!("{text}"),
+        }
+        for r in &runs {
+            sayln!("{}", r.summary());
+            if let Err(e) = r.check().and_then(|()| r.check_ui_thread_1ms()) {
+                eprintln!("ticad bench latency: {} bound missed: {e}", r.board);
+                std::process::exit(1)
+            }
+        }
+        if runs.len() > 1 {
+            let max_summary = ticad_ui::latency::GuiLatencyResult {
+                board: format!("{} boards (max)", runs.len()),
+                adapter: first.adapter.clone(),
+                kind: first.kind,
+                idle: combined_idle,
+                loaded: combined_loaded,
+                combined: combined_all,
+                max_frame_timings: max_timings,
+                classes_covered: first.classes_covered.clone(),
+                load_tasks_completed: runs.iter().map(|r| r.load_tasks_completed).min().unwrap_or(0),
+                load_tasks_overlapped: runs.iter().map(|r| r.load_tasks_overlapped).min().unwrap_or(0),
+            };
+            sayln!("{}", max_summary.summary());
+            if let Err(e) = max_summary.check().and_then(|()| max_summary.check_ui_thread_1ms()) {
+                eprintln!("ticad bench latency: combined bound missed: {e}");
+                std::process::exit(1)
+            }
+        }
+        return;
+    }
+    let board = &boards[0];
     let result = std::cell::RefCell::new(None);
-    let measure = || match ticad_agent::scale::measure_latency(std::path::Path::new(board), threads, queries) {
+    let measure = || match ticad_agent::scale::measure_latency(board, threads, queries) {
         Ok(r) => *result.borrow_mut() = Some(r),
         Err(e) => {
             eprintln!("ticad bench latency: {e}");
@@ -898,13 +1055,24 @@ fn exittest(args: &[String]) {
 fn serve(port: &str, board: &str) {
     // The board lives on its commit thread; each request is answered through the handle.
     let h = std::sync::Arc::new(ticad_engine::handle::EngineHandle::spawn(open(board, true)));
-    let st = std::sync::Arc::new(ticad_dsl::serve::ServeState::new(port));
-    eprintln!("ticad serve: {board} on 127.0.0.1:{port}  (watch it live: ticad gui --attach {port})");
-    if let Err(err) = ticad_dsl::serve::listen(port, move |text| {
+    let listener = match std::net::TcpListener::bind(format!("127.0.0.1:{port}")) {
+        Ok(l) => l,
+        Err(err) => {
+            eprintln!("ticad serve: 127.0.0.1:{port}: {err}");
+            std::process::exit(1);
+        }
+    };
+    let actual_port = listener
+        .local_addr()
+        .map(|a| a.port().to_string())
+        .unwrap_or_else(|_| port.to_owned());
+    let st = std::sync::Arc::new(ticad_dsl::serve::ServeState::new(&actual_port));
+    eprintln!("ticad serve: {board} on 127.0.0.1:{actual_port}  (watch it live: ticad gui --attach {actual_port})");
+    if let Err(err) = ticad_dsl::serve::listen_bound(listener, move |text| {
         let mut target: &ticad_engine::handle::EngineHandle = &h;
         ticad_dsl::serve::handle(&mut target, &st, &text)
     }) {
-        eprintln!("ticad serve: 127.0.0.1:{port}: {err}");
+        eprintln!("ticad serve: 127.0.0.1:{actual_port}: {err}");
         std::process::exit(1);
     }
 }

@@ -11,7 +11,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use ticad_edit::Registry;
 use ticad_engine::Engine;
@@ -24,7 +24,7 @@ const CORPUS_BOARD: &str = "kit-dev-coldfire-xilinx_5213";
 const MATERIALS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/materials/generic.toml");
 
 /// Commands that must produce `Outcome::Changed` on at least one board in the sweep.
-const MUST_CHANGE: &[&str] = &["edit.lock", "edit.unlock", "netlist.apply", "swap.pins", "swap.gates"];
+const MUST_CHANGE: &[&str] = &["edit.lock", "edit.unlock", "netlist.apply", "swap.pins", "swap.gates", "swap.optimise"];
 
 /// Length of the random sequence.
 const SEQUENCE_LEN: usize = 200;
@@ -193,6 +193,7 @@ const CASES: &[Case] = &[
     Case { id: "matched.set", setup: &[NET_GROUP_BUS], line: MATCHED_BUS, setup_may_refuse: false },
     Case { id: "netlist.apply", setup: &["netlist.plan {NETLIST}"], line: "netlist.apply", setup_may_refuse: false },
     Case { id: "swap.gates", setup: &["netlist.import {DIR}/swap.net"], line: "swap.gates {SWAP_REF} A B", setup_may_refuse: false },
+    Case { id: "swap.optimise", setup: &["netlist.import {DIR}/swap_opt.net"], line: "swap.optimise all", setup_may_refuse: false },
     Case { id: "swap.pins", setup: &["netlist.import {DIR}/swap.net"], line: "swap.pins {SWAP_REF}.{SWAP_P1} {SWAP_REF}.{SWAP_P2}", setup_may_refuse: false },
     Case { id: "object.remove", setup: &[], line: "object.remove {U0}", setup_may_refuse: false },
     Case { id: "object.set", setup: &[], line: "object.set {R0}.1 Number=A1 Size=0.5mm 0.6mm", setup_may_refuse: false },
@@ -432,7 +433,28 @@ fn steps(reg: &Registry, e: &Engine, dir: &Scratch) -> Vec<Step> {
         "(export (version \"E\")\n  (design (source \"sweep\") (date \"\") (tool \"sweep\"))\n  (components\n    (comp (ref \"{}\") (value \"{}\")\n      (swap_groups (pins \"{}\" \"{}\") (gate \"A\" \"{}\") (gate \"B\" \"{}\"))))\n  (nets\n    (net (code \"1\") (name \"SWEEP_SWAP_A\") (node (ref \"{}\") (pin \"{}\")))\n    (net (code \"2\") (name \"SWEEP_SWAP_B\") (node (ref \"{}\") (pin \"{}\")))))\n",
         w.swap_ref, w.swap_val, w.swap_p1, w.swap_p2, w.swap_p1, w.swap_p2, w.swap_ref, w.swap_p1, w.swap_ref, w.swap_p2
     );
-    std::fs::write(dir.0.join("swap.net"), swap_netlist_src).expect("write swap netlist");
+    std::fs::write(dir.0.join("swap.net"), &swap_netlist_src).expect("write swap netlist");
+    let swap_opt_netlist_src = {
+        let b = e.board().expect("a board is open");
+        let swap_fp = b.footprints.iter().find(|f| f.reference == w.swap_ref).unwrap();
+        let p1 = swap_fp.pads.iter().find(|p| p.number == w.swap_p1).unwrap().pos;
+        let p2 = swap_fp.pads.iter().find(|p| p.number == w.swap_p2).unwrap().pos;
+        if let Some(other) = b.footprints.iter().find(|f| f.reference != w.swap_ref && !f.pads.is_empty()) {
+            let opad = &other.pads[0];
+            let (far_p, near_p) = if p1.dist(opad.pos) >= p2.dist(opad.pos) {
+                (&w.swap_p1, &w.swap_p2)
+            } else {
+                (&w.swap_p2, &w.swap_p1)
+            };
+            format!(
+                "(export (version \"E\")\n  (design (source \"sweep\") (date \"\") (tool \"sweep\"))\n  (components\n    (comp (ref \"{}\") (value \"{}\")\n      (swap_groups (pins \"{}\" \"{}\"))))\n  (nets\n    (net (code \"1\") (name \"SWEEP_OPT_A\") (node (ref \"{}\") (pin \"{}\")) (node (ref \"{}\") (pin \"{}\")))\n    (net (code \"2\") (name \"SWEEP_OPT_B\") (node (ref \"{}\") (pin \"{}\")))))\n",
+                w.swap_ref, w.swap_val, w.swap_p1, w.swap_p2, w.swap_ref, far_p, other.reference, opad.number, w.swap_ref, near_p
+            )
+        } else {
+            swap_netlist_src.clone()
+        }
+    };
+    std::fs::write(dir.0.join("swap_opt.net"), swap_opt_netlist_src).expect("write swap_opt netlist");
     let netlist = netlist_path.display().to_string();
     let macro_path = dir.0.join("sweep_macro.tl");
     std::fs::write(&macro_path, format!("place.move {} x=12.5 y=30 rotation=90\n", w.r0)).expect("write macro");
@@ -709,9 +731,14 @@ fn check_coverage(fixture: &[(String, Outcome)], corpus: &[(String, Outcome)]) {
     assert!(problems.is_empty(), "coverage:\n{}", problems.join("\n"));
 }
 
+/// The sweeps take turns: each keeps several engines on a large board busy, and run side by side
+/// on a slow 4-core CI runner they starved each other's pipelines past the engine's stage wait.
+static SWEEP: Mutex<()> = Mutex::new(());
+
 // req: REQ_UI_174
 #[test]
 fn req_ui_174_every_design_change_undoes_and_redoes() {
+    let _turn = SWEEP.lock().unwrap_or_else(|e| e.into_inner());
     let reg = Arc::new(ticad_edit::commands::registry());
 
     let fixture_dir = Scratch::new("sweep_fixture");
@@ -738,6 +765,7 @@ fn req_ui_174_every_design_change_undoes_and_redoes() {
 // req: REQ_UI_174
 #[test]
 fn req_ui_174_random_sequence_undoes_and_redoes() {
+    let _turn = SWEEP.lock().unwrap_or_else(|e| e.into_inner());
     let reg = Arc::new(ticad_edit::commands::registry());
     let dir = Scratch::new("sequence_174");
     let mut e = open_corpus(&dir, &reg);
@@ -749,6 +777,7 @@ fn req_ui_174_random_sequence_undoes_and_redoes() {
 // req: REQ_UI_176
 #[test]
 fn req_ui_176_every_command_is_exactly_one_step() {
+    let _turn = SWEEP.lock().unwrap_or_else(|e| e.into_inner());
     let reg = Arc::new(ticad_edit::commands::registry());
     let dir = Scratch::new("sequence_176");
     let mut e = open_corpus(&dir, &reg);

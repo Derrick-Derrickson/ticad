@@ -315,7 +315,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
 
     let mut s = spec(
         "text.add",
-        "Add a text",
+        "Add a Text",
         "Place a text string on a mechanical or documentation layer at a position.",
         "Place/Text",
         "text.add text=\"REV A\" x=10mm y=5mm",
@@ -333,7 +333,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
 
     let mut s = spec(
         "table.add",
-        "Add a table",
+        "Add a Table",
         "Place an empty table of rows and columns on a mechanical or documentation layer.",
         "Place/Table",
         "table.add rows=3 cols=2 x=0mm y=0mm",
@@ -362,7 +362,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
 
     let mut s = spec(
         "table.add_generated",
-        "Add a generated table",
+        "Add a Generated Table",
         "Place a table whose cells come from the board: its layer stack or its characteristics.",
         "Place/Table generated",
         "table.add_generated stack x=0mm y=0mm",
@@ -389,7 +389,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut s = spec("barcode.add", "Add a barcode", "Place a barcode or QR code on silkscreen or copper, with fixed text or text variables as its content.", "Place/Barcode", "barcode.add kind=qrcode content=\"SN-${serial}\" x=2mm y=2mm", &["barcode", "qr", "code", "datamatrix"]);
+    let mut s = spec("barcode.add", "Add a Barcode", "Place a barcode or QR code on silkscreen or copper, with fixed text or text variables as its content.", "Place/Barcode", "barcode.add kind=qrcode content=\"SN-${serial}\" x=2mm y=2mm", &["barcode", "qr", "code", "datamatrix"]);
     s.params = vec![
         ParamSpec::required("kind", ParamType::Text).doc("code39, code128, datamatrix or qrcode"),
         ParamSpec::required("content", ParamType::Text),
@@ -399,7 +399,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     ];
     r.register(s, Box::new(|e, p| done(barcode_add(e, "barcode.add", p))))?;
 
-    let mut s = spec("dimension.add", "Add a dimension", "Place a linear, ordinate, radius or diameter dimension between two anchors, each a pad or a feature of a board item.", "Place/Dimension", "dimension.add kind=aligned from=U1.1 to=U1.2", &["dimension", "measure", "linear", "radius"]);
+    let mut s = spec("dimension.add", "Add a Dimension", "Place a linear, ordinate, radius or diameter dimension between two anchors, each a pad or a feature of a board item.", "Place/Dimension", "dimension.add kind=aligned from=U1.1 to=U1.2", &["dimension", "measure", "linear", "radius"]);
     s.params = vec![
         ParamSpec::required("kind", ParamType::Text)
             .doc("aligned, horizontal, vertical, ordinate_x, ordinate_y, radius or diameter"),
@@ -416,7 +416,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
 
     let mut s = spec(
         "dimension.centre_mark",
-        "Add a centre mark",
+        "Add a Centre Mark",
         "Place a centre mark at the centre of an arc, a circle or a pad.",
         "Place/Centre mark",
         "dimension.centre_mark U1.1",
@@ -433,7 +433,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
 
     let mut s = spec(
         "leader.add",
-        "Add a leader",
+        "Add a Leader",
         "Place a leader: an arrow from the callout text at x, y to a board object, a pad, a track end, a graphic vertex or an arc centre, with a callout that may contain text variables.",
         "Place/Leader",
         "leader.add target=U1.1 text=\"Pin 1\" x=10mm y=5mm",

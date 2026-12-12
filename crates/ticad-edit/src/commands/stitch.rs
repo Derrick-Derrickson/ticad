@@ -7,7 +7,7 @@ use ticad_engine::command::Value;
 use ticad_engine::Reply;
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
-    let mut s = CommandSpec::new("via.stitch", "Stitch area with vias");
+    let mut s = CommandSpec::new("via.stitch", "Stitch Area with Vias");
     s.description = "Fill a selected area or zone with a grid of stitching vias of a chosen net at a set pitch as one generated group.".into();
     s.keywords = vec![
         "via".into(),
@@ -59,7 +59,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut s = CommandSpec::new("via.stitch_edit", "Edit and regenerate stitching vias");
+    let mut s = CommandSpec::new("via.stitch_edit", "Edit and Regenerate Stitching Vias");
     s.description = "Edit pitch, via size, drill, or net of a stitching group and regenerate its vias in one commit.".into();
     s.keywords = vec![
         "via".into(),
@@ -99,7 +99,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut s = CommandSpec::new("via.stitch_remove", "Remove stitching via group");
+    let mut s = CommandSpec::new("via.stitch_remove", "Remove Stitching Via Group");
     s.description = "Remove a stitching group and all of its stitching vias in one commit.".into();
     s.keywords = vec![
         "via".into(),
