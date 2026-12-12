@@ -95,9 +95,15 @@ class CiWiring(unittest.TestCase):
         self.assertEqual(gate[0].get("shell"), "bash", "bash -eo pipefail so the script's status counts")
         self.assertIn("--reqs", run)
         self.assertIn("REQ_UI_293", run, "hosted runner excludes REQ_UI_293 explicitly (measured by scale.yml)")
-        self.assertIn("--test-cmd", run)
-        self.assertIn("--release", run)
-        self.assertIn("--features ticad-script/python", run)
+        # The gate reads the output of the one full test run instead of running the suite again.
+        out = re.search(r"--test-cmd 'cat (\S+)'", run).group(1)
+        tests = [s for s in steps if f"tee {out}" in s.get("run", "")]
+        self.assertEqual(len(tests), 1, "exactly one step writes the test output the gate reads")
+        self.assertLess(steps.index(tests[0]), steps.index(gate[0]))
+        trun = tests[0]["run"]
+        self.assertEqual(tests[0].get("shell"), "bash", "bash -o pipefail so a failing test fails the step")
+        for flag in ("cargo test", "--release", "--workspace", "--features ticad-script/python", "--no-fail-fast", "2>&1"):
+            self.assertIn(flag, trun)
         report = re.search(r"tee (\S+)", run).group(1)
         up = [s for s in steps
               if str(s.get("uses", "")).startswith("actions/upload-artifact")
