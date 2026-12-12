@@ -32,7 +32,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "fab.preset_save",
-            "Save output preset",
+            "Save Output Preset",
             "Save the current fabrication output settings to a named TOML preset file in the project or user configuration.",
             vec![
                 ParamSpec::required("name", ParamType::Text)
@@ -50,7 +50,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "fab.preset_load",
-            "Load output preset",
+            "Load Output Preset",
             "Load a named fabrication output preset from the project or user configuration into ticad.toml.",
             vec![
                 ParamSpec::required("name", ParamType::Text)
@@ -67,7 +67,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
 
     let mut list = spec(
         "fab.preset_list",
-        "List output presets",
+        "List Output Presets",
         "List user-defined fabrication output presets available in the project and user configuration.",
         vec![],
         "fab.preset_list",

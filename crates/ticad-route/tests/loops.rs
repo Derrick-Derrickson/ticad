@@ -455,3 +455,26 @@ fn two_layer_parallel_route_between_vias_leaves_no_dangling_tracks() {
     assert!(after.tracks.iter().any(|t| t.uuid == "old-b"), "B.Cu track must be kept");
     assert!(!after.tracks.iter().any(|t| t.uuid == "old-f"), "redundant F.Cu track should be removed");
 }
+
+/// Two old tracks that already overlap at a corner, joined again by a short new track (as when
+/// a board's original routing is redrawn): the second track is entered and left at the same
+/// end, so it is not part of the loop and must stay, with the rest of it leading on.
+#[test]
+fn track_touched_only_at_its_tip_is_kept() {
+    let mut b = base_board();
+    let net_a = b.intern_net("A");
+    add_pad_fp(&mut b, "U1", vec![("1", Point::mm(0.0, 0.0), net_a)]);
+    add_pad_fp(&mut b, "U2", vec![("1", Point::mm(0.15, 10.0), net_a)]);
+    add_track(&mut b, "c", Point::mm(0.0, 0.0), Point::mm(0.0, 4.0), LayerId::F_CU, net_a, false);
+    add_track(&mut b, "a", Point::mm(0.15, 4.15), Point::mm(0.15, 7.0), LayerId::F_CU, net_a, false);
+
+    let snap = snap_of(b);
+    let mut sess = Session::from_snapshot(&snap, None);
+    let mut r = Route::begin_on(snap, Start::TrackEnd { index: 0, at_b: true }, None, None, settings_default()).unwrap();
+    assert!(matches!(r.step(Point::mm(0.15, 4.15)), Outcome::Accepted { .. }));
+    sess.apply(r.commit_ops()).unwrap();
+
+    let after = &sess.board;
+    assert!(after.tracks.iter().any(|t| t.uuid == "a"), "track a was removed: {:?}", after.tracks);
+    assert!(after.tracks.iter().any(|t| t.uuid == "c"), "track c was removed: {:?}", after.tracks);
+}

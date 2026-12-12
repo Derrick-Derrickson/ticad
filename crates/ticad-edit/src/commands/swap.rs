@@ -6,7 +6,7 @@ use crate::registry::{CommandSpec, Registry};
 use ticad_engine::Engine;
 
 pub fn register(reg: &mut Registry) -> Result<(), String> {
-    let mut s = CommandSpec::new("swap.pins", "Swap equivalent pins");
+    let mut s = CommandSpec::new("swap.pins", "Swap Equivalent Pins");
     s.description = "Swap two equivalent pins (REF.PAD) within a swap group, updating attached copper and logging the swap for back-annotation.".into();
     s.keywords = ["swap", "pin", "pad", "eco", "back-annotation"]
         .iter()
@@ -29,7 +29,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut s = CommandSpec::new("swap.gates", "Swap equivalent gates");
+    let mut s = CommandSpec::new("swap.gates", "Swap Equivalent Gates");
     s.description = "Swap two equivalent gates on a component within a swap group, updating attached copper and logging the swap for back-annotation.".into();
     s.keywords = ["swap", "gate", "unit", "eco", "back-annotation"]
         .iter()

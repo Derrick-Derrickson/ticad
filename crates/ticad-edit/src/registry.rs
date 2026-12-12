@@ -20,6 +20,9 @@ use crate::prefs_profiles::ProfileStoreHandle;
 use crate::query::QueryFilterHandle;
 use crate::query_store::QueryStoreHandle;
 use crate::net_colours::NetColoursHandle;
+use crate::net_rows::NetReportHandle;
+use crate::violation_view::ViolationNavHandle;
+use crate::next_unrouted::NextUnroutedHandle;
 use crate::ratsnest_view::RatsnestViewHandle;
 use crate::select_connected::SelectConnectedHandle;
 use crate::select_filter::SelectFilterHandle;
@@ -167,6 +170,9 @@ pub struct Registry {
     find_state: FindStateHandle,
     ratsnest: RatsnestViewHandle,
     net_colours: NetColoursHandle,
+    net_report: NetReportHandle,
+    violation_nav: ViolationNavHandle,
+    next_unrouted: NextUnroutedHandle,
     console_echo: ConsoleEchoHandle,
 }
 
@@ -174,13 +180,15 @@ impl Default for Registry {
     fn default() -> Self {
         let prefs = PrefsHandle::default();
         let select_filter = SelectFilterHandle::with_prefs(prefs.clone());
+        let appearance = AppearanceHandle::default();
+        let query_filter = QueryFilterHandle::with_appearance(appearance.clone());
         Self {
             entries: BTreeMap::new(),
             aliases: BTreeMap::new(),
             catalog: CommandCatalogHandle::default(),
             units: UnitsHandle::default(),
             repeat: crate::repeat::RepeatState::default(),
-            appearance: AppearanceHandle::default(),
+            appearance,
             theme_store: ThemeStoreHandle::default(),
             keymap: KeymapHandle::default(),
             keymap_presets: KeymapPresetStoreHandle::default(),
@@ -197,7 +205,7 @@ impl Default for Registry {
             select_connected: SelectConnectedHandle::default(),
             select_filter,
             select_slots: SelectionSlotsHandle::default(),
-            query_filter: QueryFilterHandle::default(),
+            query_filter,
             query_store: QueryStoreHandle::default(),
             online_drc: OnlineDrcHandle::default(),
             tool_back: ToolBackHandle::default(),
@@ -210,6 +218,9 @@ impl Default for Registry {
             find_state: FindStateHandle::default(),
             ratsnest: RatsnestViewHandle::default(),
             net_colours: NetColoursHandle::default(),
+            net_report: NetReportHandle::default(),
+            violation_nav: ViolationNavHandle::default(),
+            next_unrouted: NextUnroutedHandle::default(),
             console_echo: ConsoleEchoHandle::default(),
         }
     }
@@ -370,6 +381,16 @@ impl Registry {
         self.net_colours.clone()
     }
 
+    /// The net report handle; shares the visible Nets panel table with `net.report`.
+    pub fn net_report(&self) -> NetReportHandle {
+        self.net_report.clone()
+    }
+
+    /// The violation navigation handle; shares the visible Violations panel order with `drc.next` and `drc.prev`.
+    pub fn violation_nav(&self) -> ViolationNavHandle {
+        self.violation_nav.clone()
+    }
+
     /// The tool step-back handle; clone into `tool.back` or attach an active tool stack.
     pub fn tool_back(&self) -> ToolBackHandle {
         self.tool_back.clone()
@@ -410,6 +431,11 @@ impl Registry {
         self.console_echo.clone()
     }
 
+    /// The unrouted-connection navigation handle; tracks cursor and highlighted endpoints.
+    pub fn next_unrouted(&self) -> NextUnroutedHandle {
+        self.next_unrouted.clone()
+    }
+
     pub(crate) fn set_macro_rec(&mut self, handle: MacroHandle) {
         self.macro_rec = handle;
     }
@@ -435,6 +461,30 @@ impl Registry {
         self.entries.insert(spec.id.clone(), Entry { spec, palette, handler, enabled });
         self.generation = next_registry_gen();
         Ok(())
+    }
+
+    /// Update the `CommandSpec` of an already-registered command, refreshing its palette entry and
+    /// catalog snapshot.
+    pub(crate) fn update_spec(&mut self, id: &str, f: impl FnOnce(&mut CommandSpec)) {
+        if let Some(entry) = self.entries.get_mut(id) {
+            f(&mut entry.spec);
+            entry.palette = crate::palette::PaletteEntry::new(&entry.spec);
+            self.catalog.insert(&entry.spec);
+            self.generation = next_registry_gen();
+        }
+    }
+
+    /// Set or replace the enabled-check predicate of an already-registered command.
+    pub(crate) fn set_enabled(&mut self, id: &str, enabled: Enabled) {
+        if let Some(entry) = self.entries.get_mut(id) {
+            entry.enabled = Some(enabled);
+            self.generation = next_registry_gen();
+        }
+    }
+
+    /// Whether an already-registered command has an explicit enabled-check predicate.
+    pub(crate) fn has_enabled(&self, id: &str) -> bool {
+        self.entries.get(id).is_some_and(|e| e.enabled.is_some())
     }
 
     fn resolve(&self, id: &str) -> Option<&Entry> {

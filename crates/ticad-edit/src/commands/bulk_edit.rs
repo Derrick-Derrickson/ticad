@@ -10,7 +10,7 @@ use ticad_engine::command::Value;
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let sel = r.selection();
     let units = r.units();
-    let mut s = CommandSpec::new("edit.set", "Set property on selection");
+    let mut s = CommandSpec::new("edit.set", "Set Property on Selection");
     s.description = "Set a property across the selected objects using a literal value, a relative expression (+0.1mm, *2, value + 0.1 mm), or a find-and-replace pattern (s/old/new/).".into();
     s.keywords = vec![
         "set".into(),

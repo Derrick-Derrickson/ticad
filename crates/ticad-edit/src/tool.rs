@@ -314,6 +314,21 @@ pub trait Tool: Send + Sync {
     fn move_context(&self) -> Option<MoveContext> {
         None
     }
+
+    /// Capture any in-progress edit state as plain serialisable data for the recovery journal.
+    /// Must be a bounded copy with no encoding or I/O (UIG-107).
+    fn persist(&self) -> Option<crate::tool_state::ToolState> {
+        None
+    }
+
+    /// Restore an in-progress edit from a persisted [`crate::tool_state::ToolState`] against `snapshot`.
+    fn resume(
+        &mut self,
+        _state: crate::tool_state::ToolState,
+        _snapshot: &Snapshot,
+    ) -> Result<(), String> {
+        Err(format!("tool '{}' does not support resume", self.id()))
+    }
 }
 
 /// Stack of active tools with an optional default (base) tool such as selection.
@@ -392,6 +407,23 @@ impl ToolStack {
     /// Live move context from the active tool, if a move or drag is in progress.
     pub fn move_context(&self) -> Option<MoveContext> {
         self.active().and_then(Tool::move_context)
+    }
+
+    /// Capture the active tool's in-progress state, if any.
+    pub fn persist(&self) -> Option<crate::tool_state::ToolState> {
+        self.active().and_then(Tool::persist)
+    }
+
+    /// Resume the active tool from a persisted [`crate::tool_state::ToolState`].
+    pub fn resume(
+        &mut self,
+        state: crate::tool_state::ToolState,
+        snapshot: &Snapshot,
+    ) -> Result<(), String> {
+        let tool = self
+            .active_mut()
+            .ok_or_else(|| "no active tool to resume".to_owned())?;
+        tool.resume(state, snapshot)
     }
 
     /// Dispatch an input event to the active tool, handling Escape cancel and Backspace step-back.
