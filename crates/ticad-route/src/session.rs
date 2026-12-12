@@ -192,6 +192,46 @@ impl Route {
         Ok(r)
     }
 
+    /// When a route starts on a multi-layer pad without an explicit layer, prefer a copper layer
+    /// shared with the nearest unrouted target pad on the same net (e.g. a THT start pad going to
+    /// an SMD pad on the bottom).
+    pub fn prefer_shared_start_layer(&mut self, conn: &ticad_conn::Connectivity) {
+        let Some(spec) = self.start_pad.as_deref() else {
+            return;
+        };
+        let Some(snap) = self.snapshot.as_ref() else {
+            return;
+        };
+        let b = &snap.board;
+        let Some((fi, pi)) = b.find_pad(spec) else {
+            return;
+        };
+        let start_layers = b.footprints[fi].pads[pi].layers.copper();
+        let mut best: Option<(f64, LayerId)> = None;
+        for e in conn.ratsnest.iter().filter(|e| e.net == self.net) {
+            for (pt, it) in [(e.a, e.a_item), (e.b, e.b_item)] {
+                if pt == self.start {
+                    continue;
+                }
+                if let ItemRef::Pad { fp, pad } = it {
+                    let tl = b.footprints[fp as usize].pads[pad as usize]
+                        .layers
+                        .copper()
+                        .intersect(start_layers);
+                    if let Some(l) = tl.iter().next() {
+                        let d = pt.dist(self.start);
+                        if best.is_none_or(|b| d < b.0) {
+                            best = Some((d, if tl.contains(self.layer) { self.layer } else { l }));
+                        }
+                    }
+                }
+            }
+        }
+        if let Some((_, l)) = best {
+            self.layer = l;
+        }
+    }
+
     pub fn begin(b: &Board, idx: &CopperIndex, start: Start, layer: Option<LayerId>, width: Option<Nm>) -> Result<Route, RouteError> {
         let settings = RouteSettings::default();
         Self::begin_inner(b, idx, None, start, layer, width, &settings)

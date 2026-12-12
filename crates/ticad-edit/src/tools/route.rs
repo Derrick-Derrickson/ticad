@@ -18,7 +18,6 @@ use std::sync::{mpsc, Arc, Mutex};
 use ticad_core::jobs::{JobClass, JobHandle, Jobs};
 use ticad_core::Snapshot;
 use ticad_engine::command::{Params, Value};
-use ticad_geom::ItemRef;
 use ticad_model::grid::GridObjectType;
 use ticad_model::item::ItemKind;
 use ticad_model::{to_mm, Board, LayerId, Nm, Point, Track, TrackGeom};
@@ -548,35 +547,9 @@ impl RouteTool {
             return ToolStep::cont();
         };
         if layer.is_none()
-            && let Some(spec) = route.start_pad.clone()
-            && let Some((fi, pi)) = snap_arc.board.find_pad(&spec)
             && let Some(conn) = snap_arc.resolved_connectivity()
         {
-            let b = &snap_arc.board;
-            let start_layers = b.footprints[fi].pads[pi].layers.copper();
-            let mut best: Option<(f64, LayerId)> = None;
-            for e in conn.ratsnest.iter().filter(|e| e.net == route.net) {
-                for (pt, it) in [(e.a, e.a_item), (e.b, e.b_item)] {
-                    if pt == route.start {
-                        continue;
-                    }
-                    if let ItemRef::Pad { fp, pad } = it {
-                        let tl = b.footprints[fp as usize].pads[pad as usize]
-                            .layers
-                            .copper()
-                            .intersect(start_layers);
-                        if let Some(l) = tl.iter().next() {
-                            let d = pt.dist(route.start);
-                            if best.is_none_or(|b| d < b.0) {
-                                best = Some((d, if tl.contains(route.layer) { route.layer } else { l }));
-                            }
-                        }
-                    }
-                }
-            }
-            if let Some((_, l)) = best {
-                route.layer = l;
-            }
+            route.prefer_shared_start_layer(conn);
         }
 
         let mut params = Params::new();
