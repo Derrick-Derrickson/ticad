@@ -337,3 +337,67 @@ program = "python3"
         assert!(err.contains(clash_id) && err.contains("duplicate"), "got: {err}");
     }
 }
+
+#[test]
+fn external_exporter_respects_timeout_and_cancellation() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+    use ticad_fab::framework::{Generator, OutputSink, Settings};
+    use ticad_fab::plugin_export::{ExternalExporterGenerator, ExternalExporterSpec};
+    use ticad_model::par::TaskCtx;
+
+    struct CancelCtx(AtomicBool);
+    impl TaskCtx for CancelCtx {
+        fn cancelled(&self) -> bool {
+            self.0.load(Ordering::Relaxed)
+        }
+    }
+
+    let spec = ExternalExporterSpec {
+        id: "hung_ext".into(),
+        program: PathBuf::from("python3"),
+        args: vec!["-c".into(), "import time; time.sleep(10)".into()],
+        extension: "txt".into(),
+        title: "Hung".into(),
+        description: String::new(),
+    };
+
+    let board = ticad_model::Board::new();
+    let snap = Snapshot::new(Arc::new(board), "hung_test");
+    let settings = Settings::new();
+
+    // 1. Timeout kills the child promptly instead of hanging for 10 seconds.
+    let gen_timeout = ExternalExporterGenerator::new(spec.clone())
+        .with_timeout(Duration::from_millis(120));
+    let mut sink = OutputSink::new();
+    let t0 = Instant::now();
+    let err = gen_timeout.generate(&snap, &settings, &mut sink).unwrap_err();
+    assert!(err.contains("timed out"), "expected timeout error, got: {err}");
+    assert!(
+        t0.elapsed() < Duration::from_secs(3),
+        "timeout took too long: {:?}",
+        t0.elapsed()
+    );
+
+    // 2. Cancellation stops and kills the child promptly.
+    let gen_cancel = ExternalExporterGenerator::new(spec)
+        .with_timeout(Duration::from_secs(10));
+    let ctx = Arc::new(CancelCtx(AtomicBool::new(false)));
+    let ctx_setter = Arc::clone(&ctx);
+    let trigger = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        ctx_setter.0.store(true, Ordering::Relaxed);
+    });
+    let mut sink = OutputSink::new();
+    let t1 = Instant::now();
+    let err = gen_cancel
+        .generate_ctx(&snap, &settings, &mut sink, ctx.as_ref())
+        .unwrap_err();
+    let _ = trigger.join();
+    assert!(err.contains("cancelled"), "expected cancelled error, got: {err}");
+    assert!(
+        t1.elapsed() < Duration::from_secs(3),
+        "cancellation took too long: {:?}",
+        t1.elapsed()
+    );
+}

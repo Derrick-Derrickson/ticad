@@ -134,6 +134,11 @@ impl ScriptHandle {
         interp::interrupt(self.shared.clone());
     }
 
+    /// True once the script thread has finished.
+    pub fn is_finished(&self) -> bool {
+        self.join.as_ref().is_some_and(JoinHandle::is_finished)
+    }
+
     /// Waits for the script to end.
     pub fn wait(mut self) -> ScriptResult {
         let outcome = self.join.take().expect("joined once").join().unwrap_or_else(|_| Outcome::Failed("script thread panicked".into()));
@@ -144,6 +149,50 @@ impl ScriptHandle {
             _ => None,
         };
         ScriptResult { output, error, cancelled }
+    }
+
+    /// Waits for the script to end, polling `should_cancel` and `timeout`.
+    ///
+    /// When `should_cancel()` returns true or `timeout` elapses, [`Self::cancel`] is called and
+    /// the handle waits briefly for the script thread to unwind so a hung script does not block
+    /// the caller forever.
+    pub fn wait_with_cancel(
+        mut self,
+        timeout: std::time::Duration,
+        should_cancel: &dyn Fn() -> bool,
+    ) -> ScriptResult {
+        let start = std::time::Instant::now();
+        let reason = loop {
+            if self.is_finished() {
+                return self.wait();
+            }
+            if should_cancel() {
+                break (true, String::new());
+            }
+            if start.elapsed() >= timeout {
+                break (
+                    false,
+                    format!("script timed out after {} ms", timeout.as_millis()),
+                );
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        self.cancel();
+        let grace = std::time::Instant::now();
+        while !self.is_finished() && grace.elapsed() < std::time::Duration::from_millis(500) {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        if self.is_finished() {
+            return self.wait();
+        }
+        let _ = self.join.take();
+        let output = self.shared.output.lock().unwrap().clone();
+        let (cancelled, msg) = reason;
+        ScriptResult {
+            output,
+            error: if cancelled { None } else { Some(msg) },
+            cancelled,
+        }
     }
 }
 

@@ -290,13 +290,39 @@ pub fn run_exporter(
     data_json: &str,
     default_filename: &str,
 ) -> Result<Vec<(String, Vec<u8>)>, String> {
+    run_exporter_with_cancel(
+        scan,
+        plugin,
+        id,
+        data_json,
+        default_filename,
+        std::time::Duration::from_secs(60),
+        &|| false,
+    )
+}
+
+/// Runs a plugin exporter on a dedicated script thread, bounded by `timeout` and `should_cancel`.
+pub fn run_exporter_with_cancel(
+    scan: u64,
+    plugin: &str,
+    id: &str,
+    data_json: &str,
+    default_filename: &str,
+    timeout: std::time::Duration,
+    should_cancel: &dyn Fn() -> bool,
+) -> Result<Vec<(String, Vec<u8>)>, String> {
     let key = format!("({scan}, {}, {})", py_str(plugin), py_str(id));
     let source = format!(
         "import ticad\nprint(ticad._call_exporter({key}, {}, {}))\n",
         py_str(data_json),
         py_str(default_filename)
     );
-    let result = Scripts::new(Arc::new(NoHost)).run(&source).wait();
+    let result = Scripts::new(Arc::new(NoHost))
+        .run(&source)
+        .wait_with_cancel(timeout, should_cancel);
+    if result.cancelled {
+        return Err(format!("exporter `{id}` was cancelled"));
+    }
     if let Some(err) = result.error {
         return Err(err.trim_end().to_owned());
     }

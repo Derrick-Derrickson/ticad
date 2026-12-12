@@ -67,18 +67,20 @@ impl PluginState {
         for info in last.iter() {
             for exp in &info.exporters {
                 let plugin_name = info.name.clone();
-                let generator = ticad_fab::plugin_export::PythonExporterGenerator::new(
+                let generator = ticad_fab::plugin_export::PythonExporterGenerator::new_with_cancel(
                     exp.id.clone(),
                     exp.title.clone(),
                     exp.description.clone(),
                     exp.extension.clone(),
-                    Arc::new(move |id, json_data, default_filename| {
-                        ticad_script::plugin::run_exporter(
+                    Arc::new(move |id, json_data, default_filename, should_cancel| {
+                        ticad_script::plugin::run_exporter_with_cancel(
                             scan,
                             &plugin_name,
                             id,
                             json_data,
                             default_filename,
+                            std::time::Duration::from_secs(60),
+                            should_cancel,
                         )
                     }),
                 );

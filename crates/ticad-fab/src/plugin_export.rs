@@ -16,10 +16,14 @@ use crate::origin::{relative_point, resolve_placement_origin, OutputOrigin};
 use crate::variant::{add_variant_settings, components_for_output};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
+use ticad_model::par::TaskCtx;
 use ticad_model::{LayerId, NetId, PadKind};
 
 /// Format version of [`NeutralExportData`].
@@ -370,17 +374,30 @@ fn default_output_filename(snapshot: &Snapshot, settings: &Settings, extension: 
         .unwrap_or_else(|| format!("{}.{extension}", snapshot.name))
 }
 
+/// Default maximum wall-clock time allowed for an external exporter process.
+const DEFAULT_EXPORTER_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// [`Generator`] backed by an external program declared in `ticad.toml`.
 ///
 /// Runs the child process on a dedicated `"ticad-exporter"` service thread, never on a pool
 /// worker or the UI thread.
 pub struct ExternalExporterGenerator {
     spec: ExternalExporterSpec,
+    timeout: Duration,
 }
 
 impl ExternalExporterGenerator {
     pub fn new(spec: ExternalExporterSpec) -> Self {
-        Self { spec }
+        Self {
+            spec,
+            timeout: DEFAULT_EXPORTER_TIMEOUT,
+        }
+    }
+
+    /// Override the maximum wall-clock time before a hung exporter is killed.
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
     }
 
     pub fn info(&self) -> ExporterInfo {
@@ -413,6 +430,19 @@ impl Generator for ExternalExporterGenerator {
         settings: &Settings,
         sink: &mut OutputSink,
     ) -> Result<(), String> {
+        self.generate_ctx(snapshot, settings, sink, &ticad_model::par::NoCtx)
+    }
+
+    fn generate_ctx(
+        &self,
+        snapshot: &Snapshot,
+        settings: &Settings,
+        sink: &mut OutputSink,
+        ctx: &dyn TaskCtx,
+    ) -> Result<(), String> {
+        if ctx.cancelled() {
+            return Err(format!("exporter `{}` was cancelled", self.spec.id));
+        }
         let data = build_neutral_data(snapshot, settings)?;
         let json_bytes = serde_json::to_vec(&data)
             .map_err(|e| format!("failed to serialize neutral export JSON: {e}"))?;
@@ -421,17 +451,51 @@ impl Generator for ExternalExporterGenerator {
         let id = self.spec.id.clone();
         let program = self.spec.program.clone();
         let args = self.spec.args.clone();
+        let timeout = self.timeout;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let thread_cancel = Arc::clone(&cancel);
+        let (tx, rx) = mpsc::sync_channel(1);
 
         // Execute on a dedicated service thread so external processes never block a pool worker
         // or the UI thread.
         let handle = std::thread::Builder::new()
             .name("ticad-exporter".into())
-            .spawn(move || run_external_program(&id, &program, &args, &json_bytes))
+            .spawn(move || {
+                let res = run_external_program(
+                    &id,
+                    &program,
+                    &args,
+                    json_bytes,
+                    timeout,
+                    &thread_cancel,
+                );
+                let _ = tx.send(res);
+            })
             .map_err(|e| format!("failed to spawn exporter service thread: {e}"))?;
 
-        let stdout = handle
-            .join()
-            .map_err(|_| format!("exporter `{}` service thread panicked", self.spec.id))??;
+        let start = Instant::now();
+        let backstop = timeout.saturating_add(Duration::from_secs(2));
+        let stdout = loop {
+            if ctx.cancelled() {
+                cancel.store(true, Ordering::SeqCst);
+            }
+            match rx.recv_timeout(Duration::from_millis(20)) {
+                Ok(res) => {
+                    let _ = handle.join();
+                    break res?;
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if start.elapsed() >= backstop {
+                        cancel.store(true, Ordering::SeqCst);
+                        return Err(format!("exporter `{}` timed out", self.spec.id));
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    let _ = handle.join();
+                    return Err(format!("exporter `{}` service thread panicked", self.spec.id));
+                }
+            }
+        };
         sink.push_bytes(filename, stdout);
         Ok(())
     }
@@ -441,7 +505,9 @@ fn run_external_program(
     id: &str,
     program: &Path,
     args: &[String],
-    stdin_bytes: &[u8],
+    stdin_bytes: Vec<u8>,
+    timeout: Duration,
+    cancel: &AtomicBool,
 ) -> Result<Vec<u8>, String> {
     let mut child = Command::new(program)
         .args(args)
@@ -451,26 +517,85 @@ fn run_external_program(
         .spawn()
         .map_err(|e| format!("failed to start exporter `{id}` ({}): {e}", program.display()))?;
 
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(stdin_bytes)
-            .map_err(|e| format!("failed writing JSON to exporter `{id}`: {e}"))?;
+    // Write stdin and drain stdout/stderr on helper threads so a child that ignores stdin or
+    // writes large output never deadlocks on full OS pipes while we poll try_wait.
+    let stdin_handle = child.stdin.take().map(|mut stdin| {
+        std::thread::Builder::new()
+            .name("ticad-exporter-stdin".into())
+            .spawn(move || {
+                let _ = stdin.write_all(&stdin_bytes);
+            })
+            .ok()
+    });
+    let stdout_handle = child.stdout.take().and_then(|mut stdout| {
+        std::thread::Builder::new()
+            .name("ticad-exporter-stdout".into())
+            .spawn(move || {
+                let mut buf = Vec::new();
+                let _ = stdout.read_to_end(&mut buf);
+                buf
+            })
+            .ok()
+    });
+    let stderr_handle = child.stderr.take().and_then(|mut stderr| {
+        std::thread::Builder::new()
+            .name("ticad-exporter-stderr".into())
+            .spawn(move || {
+                let mut buf = Vec::new();
+                let _ = stderr.read_to_end(&mut buf);
+                buf
+            })
+            .ok()
+    });
+
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if cancel.load(Ordering::Relaxed) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("exporter `{id}` was cancelled"));
+                }
+                if start.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!(
+                        "exporter `{id}` timed out after {} ms",
+                        timeout.as_millis()
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("failed waiting for exporter `{id}`: {e}"));
+            }
+        }
+    };
+
+    if let Some(Some(h)) = stdin_handle {
+        let _ = h.join();
     }
+    let stdout = stdout_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    let stderr = stderr_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
 
-    let output = child
-        .wait_with_output()
-        .map_err(|e| format!("failed waiting for exporter `{id}`: {e}"))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let detail = stderr.trim();
+    if !status.success() {
+        let stderr_str = String::from_utf8_lossy(&stderr);
+        let detail = stderr_str.trim();
         return Err(if detail.is_empty() {
-            format!("exporter `{id}` exited with {}", output.status)
+            format!("exporter `{id}` exited with {status}")
         } else {
-            format!("exporter `{id}` exited with {}: {detail}", output.status)
+            format!("exporter `{id}` exited with {status}: {detail}")
         });
     }
-    Ok(output.stdout)
+    Ok(stdout)
 }
 
 /// Callback that executes a Python exporter on a script thread with read-only JSON data.
@@ -480,13 +605,22 @@ fn run_external_program(
 pub type PythonExporterRunner =
     Arc<dyn Fn(&str, &str, &str) -> Result<Vec<(String, Vec<u8>)>, String> + Send + Sync>;
 
+/// Cancellation-aware callback for executing a Python exporter on a script thread.
+///
+/// Arguments: `(exporter_id, neutral_json, default_filename, should_cancel)`.
+pub type PythonExporterCancelRunner = Arc<
+    dyn Fn(&str, &str, &str, &dyn Fn() -> bool) -> Result<Vec<(String, Vec<u8>)>, String>
+        + Send
+        + Sync,
+>;
+
 /// [`Generator`] backed by a Python plugin exporter (`@ticad.exporter(...)`).
 pub struct PythonExporterGenerator {
     id: String,
     title: String,
     description: String,
     extension: String,
-    runner: PythonExporterRunner,
+    runner: PythonExporterCancelRunner,
 }
 
 impl PythonExporterGenerator {
@@ -496,6 +630,24 @@ impl PythonExporterGenerator {
         description: impl Into<String>,
         extension: impl Into<String>,
         runner: PythonExporterRunner,
+    ) -> Self {
+        Self::new_with_cancel(
+            id,
+            title,
+            description,
+            extension,
+            Arc::new(move |id, json_data, default_filename, _cancel| {
+                runner(id, json_data, default_filename)
+            }),
+        )
+    }
+
+    pub fn new_with_cancel(
+        id: impl Into<String>,
+        title: impl Into<String>,
+        description: impl Into<String>,
+        extension: impl Into<String>,
+        runner: PythonExporterCancelRunner,
     ) -> Self {
         Self {
             id: id.into(),
@@ -536,11 +688,24 @@ impl Generator for PythonExporterGenerator {
         settings: &Settings,
         sink: &mut OutputSink,
     ) -> Result<(), String> {
+        self.generate_ctx(snapshot, settings, sink, &ticad_model::par::NoCtx)
+    }
+
+    fn generate_ctx(
+        &self,
+        snapshot: &Snapshot,
+        settings: &Settings,
+        sink: &mut OutputSink,
+        ctx: &dyn TaskCtx,
+    ) -> Result<(), String> {
+        if ctx.cancelled() {
+            return Err(format!("exporter `{}` was cancelled", self.id));
+        }
         let data = build_neutral_data(snapshot, settings)?;
         let json_str = serde_json::to_string(&data)
             .map_err(|e| format!("failed to serialize neutral export JSON: {e}"))?;
         let default_name = default_output_filename(snapshot, settings, &self.extension);
-        let files = (self.runner)(&self.id, &json_str, &default_name)?;
+        let files = (self.runner)(&self.id, &json_str, &default_name, &|| ctx.cancelled())?;
         for (name, bytes) in files {
             sink.push_bytes(name, bytes);
         }

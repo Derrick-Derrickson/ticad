@@ -3134,13 +3134,7 @@ impl Engine {
             Some(p) => Some(p.clone()),
             None => s.path.as_deref().and_then(ticad_fab::outputs::project_config_path),
         };
-        let mut reg = ticad_fab::framework::Registry::with_defaults();
-        if let Some(p) = &path {
-            ticad_fab::plugin_export::register_toml_exporters(p, &mut reg).map_err(EngineError)?;
-        }
-        for g in &extra_generators {
-            reg.register_arc(Arc::clone(g)).map_err(EngineError)?;
-        }
+        let reg = self.fab_registry(path.as_deref(), &extra_generators)?;
         let user_defs = match &path {
             Some(p) => ticad_fab::framework::load_outputs(p, &reg).map_err(EngineError)?,
             None => Vec::new(),
@@ -3156,6 +3150,21 @@ impl Engine {
             registry: reg,
         };
         Ok((input, user_count, path))
+    }
+
+    fn fab_registry(
+        &self,
+        config_path: Option<&Path>,
+        extra_generators: &[Arc<dyn ticad_fab::framework::Generator>],
+    ) -> R<ticad_fab::framework::Registry> {
+        let mut reg = ticad_fab::framework::Registry::with_defaults();
+        if let Some(p) = config_path {
+            ticad_fab::plugin_export::register_toml_exporters(p, &mut reg).map_err(EngineError)?;
+        }
+        for g in extra_generators {
+            reg.register_arc(Arc::clone(g)).map_err(EngineError)?;
+        }
+        Ok(reg)
     }
 
     fn fab_preset_dirs(&self) -> (Option<std::path::PathBuf>, Option<std::path::PathBuf>) {
@@ -3195,6 +3204,17 @@ impl Engine {
 
     /// Save the current fabrication output settings as a named TOML preset (REQ_OUT_184).
     pub fn fab_preset_save(&self, name: &str, scope: Option<&str>) -> R<String> {
+        self.fab_preset_save_with(name, scope, &[])
+    }
+
+    /// Save the current fabrication output settings as a named TOML preset, accepting
+    /// additional user-installed generators (such as Python plugin exporters).
+    pub fn fab_preset_save_with(
+        &self,
+        name: &str,
+        scope: Option<&str>,
+        extra_generators: &[Arc<dyn ticad_fab::framework::Generator>],
+    ) -> R<String> {
         let (proj_dir, user_dir) = self.fab_preset_dirs();
         let resolved_scope = match scope.map(str::trim).filter(|s| !s.is_empty()) {
             Some(s) => ticad_fab::presets::PresetScope::parse(s).map_err(EngineError)?,
@@ -3210,9 +3230,10 @@ impl Engine {
             })?,
         };
         let path = ticad_fab::presets::preset_file_path(&dir, name).map_err(EngineError)?;
-        let reg = ticad_fab::framework::Registry::with_defaults();
+        let config_path = self.active_fab_config_path();
+        let reg = self.fab_registry(config_path.as_deref(), extra_generators)?;
         let preset = ticad_fab::presets::preset_from_config(
-            self.active_fab_config_path().as_deref(),
+            config_path.as_deref(),
             &reg,
         )
         .map_err(EngineError)?;
@@ -3227,6 +3248,17 @@ impl Engine {
 
     /// Load a named fabrication output preset into the project's `ticad.toml` (REQ_OUT_184).
     pub fn fab_preset_load(&self, name: &str, scope: Option<&str>) -> R<String> {
+        self.fab_preset_load_with(name, scope, &[])
+    }
+
+    /// Load a named fabrication output preset into the project's `ticad.toml`, accepting
+    /// additional user-installed generators (such as Python plugin exporters).
+    pub fn fab_preset_load_with(
+        &self,
+        name: &str,
+        scope: Option<&str>,
+        extra_generators: &[Arc<dyn ticad_fab::framework::Generator>],
+    ) -> R<String> {
         let valid = ticad_fab::presets::validate_preset_name(name).map_err(EngineError)?;
         let (proj_dir, user_dir) = self.fab_preset_dirs();
         let candidates: Vec<std::path::PathBuf> = match scope.map(str::trim).filter(|s| !s.is_empty()) {
@@ -3247,7 +3279,7 @@ impl Engine {
         let Some(preset_path) = candidates.into_iter().find(|p| p.exists()) else {
             return Err(EngineError(format!("output preset `{valid}` not found")));
         };
-        let reg = ticad_fab::framework::Registry::with_defaults();
+        let reg = self.fab_registry(self.active_fab_config_path().as_deref(), extra_generators)?;
         let preset = ticad_fab::presets::OutputPreset::load(&preset_path, &reg).map_err(EngineError)?;
         let config_path = self.target_fab_config_path()?;
         ticad_fab::presets::apply_preset_to_config(&preset, &config_path).map_err(EngineError)?;
