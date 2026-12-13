@@ -1142,6 +1142,7 @@ impl Panel for QueryBuilderPanel {
         egui::ScrollArea::vertical()
             .id_salt("query_builder_scroll")
             .show(ui, |ui| {
+                crate::a11y::record_scroll_clip(ui);
                 // 1. Builder rows (view of expr_text)
                 if self.rows_synced {
                     let mut group_copy = self.group.clone();

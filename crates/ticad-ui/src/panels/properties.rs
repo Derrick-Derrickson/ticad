@@ -659,6 +659,7 @@ impl Panel for PropertiesPanel {
             egui::ScrollArea::vertical()
                 .id_salt("properties_panel_scroll")
                 .show(ui, |ui| {
+                    crate::a11y::record_scroll_clip(ui);
                     edits = self
                         .board_form
                         .show(ui, &self.cached_board_sections, &tokens, &opts);
@@ -721,6 +722,7 @@ impl Panel for PropertiesPanel {
         egui::ScrollArea::vertical()
             .id_salt("properties_panel_scroll")
             .show(ui, |ui| {
+                crate::a11y::record_scroll_clip(ui);
                 if computed.item_count > 1 {
                     let count_str = computed.item_count.to_string();
                     let summary = tr!(

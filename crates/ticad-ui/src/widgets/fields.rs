@@ -599,7 +599,8 @@ pub fn render_field_with_precision(
                         tokens.fg_text
                     }),
             )
-            .selectable(true),
+            .selectable(true)
+            .wrap(),
         );
         crate::a11y::label_response(&resp, egui::accesskit::Role::Label, &text);
         state.rect = Some(resp.rect);
@@ -631,7 +632,9 @@ pub fn render_field_with_precision(
                 state.draft.clone()
             };
             let mut committed = None;
+            let combo_w = ui.available_width().clamp(48.0, 140.0);
             let combo_resp = ComboBox::from_id_salt((id_salt, &field.name))
+                .width(combo_w)
                 .selected_text(RichText::new(&selected_text).font(tokens.text_body.clone()).color(
                     if is_mixed {
                         tokens.fg_inactive

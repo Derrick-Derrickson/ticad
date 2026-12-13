@@ -487,3 +487,84 @@ fn size_readout_uses_fixed_precision() {
         "50.0000 × 30.0000 mm"
     );
 }
+
+// Infrastructure test, no requirement (T2.586: UIG-095 property form labels have colon and gap before value).
+#[test]
+fn property_form_labels_have_colon_and_gap() {
+    let sections = vec![FormSection::new(
+        "Board statistics",
+        vec![
+            FormField::new(
+                "stat.footprints",
+                "Footprints",
+                FieldKind::Int,
+                FieldValue::Int(0),
+            )
+            .read_only(true),
+            FormField::new(
+                "stat.tracks",
+                "Tracks",
+                FieldKind::Int,
+                FieldValue::Int(12),
+            )
+            .read_only(true),
+            FormField::new(
+                "board.units",
+                "Units",
+                FieldKind::Text,
+                FieldValue::Text("mm".into()),
+            ),
+        ],
+    )];
+
+    let ctx = egui::Context::default();
+    let tokens = Tokens::dark();
+    tokens.apply(&ctx);
+    let mut form = PropertyForm::new("colon_and_gap");
+    let opts = PropertyFormOptions::panel(LengthUnit::Mm);
+
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(280.0, 400.0),
+        )),
+        ..Default::default()
+    };
+    let (_, shapes) = run_form_frame(&ctx, raw, &mut form, &sections, &tokens, &opts);
+
+    let mut text_rects: Vec<(String, egui::Rect)> = Vec::new();
+    fn visit(shape: &egui::epaint::Shape, out: &mut Vec<(String, egui::Rect)>) {
+        match shape {
+            egui::epaint::Shape::Text(t) => {
+                out.push((t.galley.text().to_owned(), t.visual_bounding_rect()));
+            }
+            egui::epaint::Shape::Vec(v) => {
+                for s in v {
+                    visit(s, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    for cs in &shapes {
+        visit(&cs.shape, &mut text_rects);
+    }
+
+    for (label, value) in [("Footprints:", "0"), ("Tracks:", "12"), ("Units:", "mm")] {
+        let lbl_rect = text_rects
+            .iter()
+            .find(|(t, _)| t == label)
+            .unwrap_or_else(|| panic!("missing label {label:?} in {text_rects:?}"))
+            .1;
+        let val_rect = text_rects
+            .iter()
+            .find(|(t, _)| t == value)
+            .unwrap_or_else(|| panic!("missing value {value:?} in {text_rects:?}"))
+            .1;
+        assert!(
+            val_rect.min.x >= lbl_rect.max.x + tokens.space_s - 0.5,
+            "label {label:?} ({lbl_rect:?}) and value {value:?} ({val_rect:?}) must have at least space_s ({}) gap",
+            tokens.space_s
+        );
+    }
+}

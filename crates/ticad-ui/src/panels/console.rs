@@ -302,6 +302,7 @@ impl Panel for ConsolePanel {
             scroll = scroll.vertical_scroll_offset(self.display_lines.len() as f32 * row_height);
         }
         scroll.show_rows(ui, row_height, self.display_lines.len(), |ui, range| {
+                crate::a11y::record_scroll_clip(ui);
                 ui.spacing_mut().item_spacing.y = 0.0;
                 for idx in range {
                     let line = &self.display_lines[idx];

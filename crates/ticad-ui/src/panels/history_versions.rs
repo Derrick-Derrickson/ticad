@@ -314,7 +314,7 @@ impl Panel for VersionsPanel {
         let rows_snapshot = self.rows.lock().unwrap().clone();
         let selected = self.selected_row(&rows_snapshot).cloned();
 
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let restore_label = tr!(
                 "versions-btn-restore",
                 context: "Button to restore the selected local history version"
@@ -370,7 +370,9 @@ impl Panel for VersionsPanel {
             egui::ScrollArea::vertical()
                 .id_salt("versions_diff_scroll")
                 .max_height(160.0)
-                .show(ui, |ui| match &row.diff {
+                .show(ui, |ui| {
+                    crate::a11y::record_scroll_clip(ui);
+                    match &row.diff {
                     VersionDiff::Initial => {
                         ui.label(tr!(
                             "versions-diff-initial",
@@ -402,6 +404,7 @@ impl Panel for VersionsPanel {
                             let line = format!("{tag}: {}", item.description);
                             let _ = ui.selectable_label(false, &line);
                         }
+                    }
                     }
                 });
             ui.separator();

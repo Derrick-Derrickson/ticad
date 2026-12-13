@@ -302,6 +302,7 @@ impl Panel for HistoryPanel {
             .id_salt("history_panel_scroll")
             .auto_shrink([false, false])
             .show_rows(ui, row_height, self.rows.len(), |ui, range| {
+                crate::a11y::record_scroll_clip(ui);
                 for idx in range {
                     let row = &self.rows[idx];
                     match row {

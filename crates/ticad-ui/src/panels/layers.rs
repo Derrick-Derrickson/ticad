@@ -281,8 +281,15 @@ impl LayersPanel {
         shell.add_panel_with_default(Box::new(Self::new()), Self::default_placement());
     }
 
-    fn draw_header(&self, ui: &mut egui::Ui, tokens: &Tokens, name_w: f32) {
-        let total_w = COL_ACTIVE_W + COL_VISIBLE_W + COL_COLOR_W + name_w + COL_TYPE_W + COL_SIDE_W;
+    fn draw_header(
+        &self,
+        ui: &mut egui::Ui,
+        tokens: &Tokens,
+        name_w: f32,
+        type_w: f32,
+        side_w: f32,
+    ) {
+        let total_w = COL_ACTIVE_W + COL_VISIBLE_W + COL_COLOR_W + name_w + type_w + side_w;
         let (rect, _) = ui.allocate_exact_size(egui::vec2(total_w, tokens.row), egui::Sense::hover());
         ui.painter()
             .rect_filled(rect, egui::CornerRadius::ZERO, tokens.bg_window_alt);
@@ -292,18 +299,19 @@ impl LayersPanel {
             (tr!("layers-col-visible", context: "Layers table header: visibility"), COL_VISIBLE_W),
             (tr!("layers-col-color", context: "Layers table header: colour"), COL_COLOR_W),
             (tr!("layers-col-name", context: "Layers table header: layer name"), name_w),
-            (tr!("layers-col-type", context: "Layers table header: layer type"), COL_TYPE_W),
-            (tr!("layers-col-side", context: "Layers table header: layer side"), COL_SIDE_W),
+            (tr!("layers-col-type", context: "Layers table header: layer type"), type_w),
+            (tr!("layers-col-side", context: "Layers table header: layer side"), side_w),
         ];
         for (label, w) in headers {
             let cell = egui::Rect::from_min_size(
                 egui::pos2(x, rect.top()),
                 egui::vec2(w, tokens.row),
             );
-            ui.painter().text(
-                egui::pos2(cell.left() + tokens.space_s * 0.5, cell.center().y),
-                egui::Align2::LEFT_CENTER,
-                label,
+            paint_truncated_text(
+                ui,
+                cell,
+                tokens.space_s * 0.5,
+                &label,
                 tokens.text_small.clone(),
                 tokens.fg_inactive,
             );
@@ -318,13 +326,15 @@ impl LayersPanel {
         row: &LayerRow,
         row_idx: usize,
         name_w: f32,
+        type_w: f32,
+        side_w: f32,
         has_focus: bool,
         tokens: &Tokens,
         theme_name: &str,
         state: &mut ShellState,
     ) -> bool {
         let row_h = tokens.row;
-        let total_w = COL_ACTIVE_W + COL_VISIBLE_W + COL_COLOR_W + name_w + COL_TYPE_W + COL_SIDE_W;
+        let total_w = COL_ACTIVE_W + COL_VISIBLE_W + COL_COLOR_W + name_w + type_w + side_w;
         let (rect, row_resp) = ui.allocate_exact_size(egui::vec2(total_w, row_h), egui::Sense::click());
 
         row_resp.widget_info(|| {
@@ -465,9 +475,10 @@ impl LayersPanel {
 
         // 4. User-defined (or canonical) layer name.
         let name_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(name_w, row_h));
-        ui.painter().with_clip_rect(name_rect).text(
-            egui::pos2(name_rect.left() + tokens.space_s * 0.5, name_rect.center().y),
-            egui::Align2::LEFT_CENTER,
+        paint_truncated_text(
+            ui,
+            name_rect,
+            tokens.space_s * 0.5,
             &row.display_name,
             tokens.text_body.clone(),
             text_color,
@@ -475,21 +486,23 @@ impl LayersPanel {
         x += name_w;
 
         // 5. Layer type text (UIG-133).
-        let type_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(COL_TYPE_W, row_h));
-        ui.painter().with_clip_rect(type_rect).text(
-            egui::pos2(type_rect.left() + tokens.space_s * 0.5, type_rect.center().y),
-            egui::Align2::LEFT_CENTER,
+        let type_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(type_w, row_h));
+        paint_truncated_text(
+            ui,
+            type_rect,
+            tokens.space_s * 0.5,
             &row.type_label,
             tokens.text_small.clone(),
             tokens.fg_inactive,
         );
-        x += COL_TYPE_W;
+        x += type_w;
 
         // 6. Layer side marker (UIG-133).
-        let side_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(COL_SIDE_W, row_h));
-        ui.painter().text(
-            egui::pos2(side_rect.left() + tokens.space_s * 0.5, side_rect.center().y),
-            egui::Align2::LEFT_CENTER,
+        let side_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(side_w, row_h));
+        paint_truncated_text(
+            ui,
+            side_rect,
+            tokens.space_s * 0.5,
             &row.side_short,
             tokens.text_small.clone(),
             text_color,
@@ -614,20 +627,49 @@ impl LayersPanel {
             "panel-layers-empty",
             context: "Placeholder when no board is open in the Layers panel"
         );
-        ui.add_space(tokens.space_m);
-        let (rect, resp) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width().max(120.0), tokens.row * 2.0),
-            egui::Sense::hover(),
-        );
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Status, true, msg.clone()));
-        ui.painter().with_clip_rect(rect).text(
-            egui::pos2(rect.left() + tokens.space_s, rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            &msg,
-            tokens.text_body.clone(),
-            tokens.fg_inactive,
-        );
+        ui.centered_and_justified(|ui| {
+            let resp = ui.add(
+                egui::Label::new(
+                    egui::RichText::new(&msg)
+                        .font(tokens.text_body.clone())
+                        .color(tokens.fg_inactive),
+                )
+                .wrap(),
+            );
+            crate::a11y::label_response(&resp, egui::accesskit::Role::Label, &msg);
+        });
     }
+}
+
+fn paint_truncated_text(
+    ui: &egui::Ui,
+    cell: egui::Rect,
+    pad: f32,
+    text: &str,
+    font: egui::FontId,
+    color: egui::Color32,
+) {
+    if text.is_empty() || cell.width() <= pad + 2.0 {
+        return;
+    }
+    let mut job = egui::text::LayoutJob::single_section(
+        text.to_owned(),
+        egui::TextFormat {
+            font_id: font,
+            color,
+            ..Default::default()
+        },
+    );
+    job.wrap = egui::text::TextWrapping {
+        max_rows: 1,
+        break_anywhere: true,
+        overflow_character: Some('…'),
+        max_width: (cell.width() - pad).max(4.0),
+    };
+    let galley = ui.fonts_mut(|f| f.layout_job(job));
+    let pos = egui::pos2(cell.left() + pad, cell.center().y - galley.size().y * 0.5);
+    ui.painter_at(cell.intersect(ui.clip_rect()))
+        .galley(pos, galley, color);
 }
 
 impl Panel for LayersPanel {
@@ -671,10 +713,19 @@ impl Panel for LayersPanel {
         let has_focus = self.has_focus;
 
         let avail_w = ui.available_width();
-        let fixed_w = COL_ACTIVE_W + COL_VISIBLE_W + COL_COLOR_W + COL_TYPE_W + COL_SIDE_W;
-        let name_w = (avail_w - fixed_w).max(90.0);
+        let icon_cols_w = COL_ACTIVE_W + COL_VISIBLE_W + COL_COLOR_W;
+        let remaining = (avail_w - icon_cols_w).max(30.0);
+        let (name_w, type_w, side_w) = if remaining >= 90.0 + COL_TYPE_W + COL_SIDE_W {
+            (remaining - COL_TYPE_W - COL_SIDE_W, COL_TYPE_W, COL_SIDE_W)
+        } else {
+            let side_w = (COL_SIDE_W * (remaining / (90.0 + COL_TYPE_W + COL_SIDE_W)))
+                .clamp(18.0, COL_SIDE_W);
+            let type_w = ((remaining - side_w) * 0.42).clamp(24.0, COL_TYPE_W);
+            let name_w = (remaining - side_w - type_w).max(24.0);
+            (name_w, type_w, side_w)
+        };
 
-        self.draw_header(ui, &tokens, name_w);
+        self.draw_header(ui, &tokens, name_w, type_w, side_w);
         ui.separator();
 
         let mut any_focused = false;
@@ -683,6 +734,7 @@ impl Panel for LayersPanel {
             .id_salt("layers_table_scroll")
             .max_height(layers_max_h)
             .show_rows(ui, tokens.row, rows.len(), |ui, range| {
+                crate::a11y::record_scroll_clip(ui);
                 for idx in range {
                     let row = &rows[idx];
                     if self.draw_layer_row(
@@ -690,6 +742,8 @@ impl Panel for LayersPanel {
                         row,
                         idx,
                         name_w,
+                        type_w,
+                        side_w,
                         has_focus,
                         &tokens,
                         &theme_name,
@@ -709,6 +763,7 @@ impl Panel for LayersPanel {
         egui::ScrollArea::vertical()
             .id_salt("layers_objects_scroll")
             .show(ui, |ui| {
+                crate::a11y::record_scroll_clip(ui);
                 self.draw_object_classes(ui, &appearance, state);
             });
     }
