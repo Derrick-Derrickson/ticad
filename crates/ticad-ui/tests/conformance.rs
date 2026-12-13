@@ -7,6 +7,7 @@ mod common;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -286,14 +287,20 @@ impl ScreenCatalogue {
             kind: ScreenKind::MainWindow,
             title: "Violation Marker",
             activate: |s| {
-                if let Some(snap) = s.shell.state.snapshot.clone() {
-                    let markers = ticad_edit::overlays::markers::collect_markers(&snap);
-                    if let Some(m) = markers.first() {
-                        let sel_id = ticad_edit::overlays::markers::marker_selection_id(&m.key);
-                        s.shell.state.trigger_pick_menu_violation_select(&sel_id);
-                        s.shell.state.trigger_pick_menu_violation_zoom(&m.key.to_string());
-                    }
-                }
+                let snap = s
+                    .shell
+                    .state
+                    .snapshot
+                    .clone()
+                    .expect("violation_marker requires an open board snapshot");
+                let markers = ticad_edit::overlays::markers::collect_markers(&snap);
+                let m = markers
+                    .first()
+                    .expect("violation_marker requires at least one DRC marker");
+                s.shell
+                    .state
+                    .trigger_pick_menu_violation_zoom(&m.key.to_string());
+                s.shell.state.trigger_pick_menu_violation_inspect(&m.key);
             },
             deactivate: |s| {
                 clear_tool_and_selection(s);
@@ -390,10 +397,16 @@ fn board_to_egui_pos(shell: &HeadlessShell, x_mm: f64, y_mm: f64) -> egui::Pos2 
     egui::pos2(canvas_rect.min.x + sp.x as f32, canvas_rect.min.y + sp.y as f32)
 }
 
+static TEST_TIME_MS: AtomicU64 = AtomicU64::new(100);
+
+fn next_time_ms() -> u64 {
+    TEST_TIME_MS.fetch_add(16, Ordering::Relaxed) + 16
+}
+
 fn send_pointer_move(shell: &mut HeadlessShell, pos: egui::Pos2) {
     shell.step_input(
         egui::Event::PointerMoved(pos),
-        Duration::from_millis(20),
+        Duration::from_millis(next_time_ms()),
     );
 }
 
@@ -405,8 +418,47 @@ fn send_pointer_button(shell: &mut HeadlessShell, pos: egui::Pos2, pressed: bool
             pressed,
             modifiers: egui::Modifiers::NONE,
         },
-        Duration::from_millis(20),
+        Duration::from_millis(next_time_ms()),
     );
+}
+
+fn pump_idle(shell: &mut HeadlessShell, mut pred: impl FnMut(&HeadlessShell) -> bool) {
+    for _ in 0..80 {
+        if pred(shell) {
+            return;
+        }
+        let _ = shell.step_idle(Duration::from_millis(next_time_ms()));
+        if pred(shell) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn overlay_contains_near(
+    overlay: &ticad_edit::tool::Overlay,
+    target_mm: (f64, f64),
+    tol_mm: f64,
+) -> bool {
+    let target = ticad_model::units::Point::mm(target_mm.0, target_mm.1);
+    let tol_nm = (tol_mm * 1_000_000.0) as i64;
+    let near = |p: ticad_model::units::Point| {
+        (p.x - target.x).abs() <= tol_nm && (p.y - target.y).abs() <= tol_nm
+    };
+    overlay.primitives.iter().any(|prim| match prim {
+        ticad_edit::tool::OverlayPrimitive::Line { a, b, .. } => near(*a) || near(*b),
+        ticad_edit::tool::OverlayPrimitive::Polyline { points, .. } => {
+            points.iter().any(|p| near(*p))
+        }
+        ticad_edit::tool::OverlayPrimitive::Rect { a, b, .. }
+        | ticad_edit::tool::OverlayPrimitive::DashedRect { a, b, .. } => near(*a) || near(*b),
+        ticad_edit::tool::OverlayPrimitive::Circle { center, .. }
+        | ticad_edit::tool::OverlayPrimitive::Marker { at: center, .. }
+        | ticad_edit::tool::OverlayPrimitive::Text { at: center, .. } => near(*center),
+        ticad_edit::tool::OverlayPrimitive::Arc { start, mid, end, .. } => {
+            near(*start) || near(*mid) || near(*end)
+        }
+    })
 }
 
 fn select_uuids(shell: &mut HeadlessShell, uuids: Vec<String>) {
@@ -432,33 +484,78 @@ fn clear_tool_and_selection(shell: &mut HeadlessShell) {
 }
 
 fn activate_select_with_item(shell: &mut HeadlessShell) {
-    let _ = shell.shell.state.activate_interactive_tool("select");
-    let pos = board_to_egui_pos(shell, 10.0, 20.0);
+    assert!(
+        shell.shell.state.activate_interactive_tool("select"),
+        "activate select tool"
+    );
+    let (fx, fy) = shell
+        .shell
+        .state
+        .snapshot
+        .as_ref()
+        .and_then(|snap| snap.board.footprints.iter().next())
+        .map(|fp| {
+            let p = fp.pads.first().map_or(fp.pos, |pad| pad.pos);
+            (p.x as f64 / 1_000_000.0, p.y as f64 / 1_000_000.0)
+        })
+        .expect("board has footprint");
+    let pos = board_to_egui_pos(shell, fx, fy);
     send_pointer_move(shell, pos);
     send_pointer_button(shell, pos, true);
     send_pointer_button(shell, pos, false);
-    if shell.shell.state.editor.selection.is_empty()
-        && let Some(snap) = shell.shell.state.snapshot.clone()
-        && let Some(fp) = snap.board.footprints.iter().next()
-    {
-        select_uuids(shell, vec![fp.uuid.clone()]);
-    }
+    pump_idle(shell, |s| !s.shell.state.editor.selection.is_empty());
+    assert!(
+        !shell.shell.state.editor.selection.is_empty(),
+        "select tool click at ({fx}, {fy}) must select an item"
+    );
 }
 
 fn activate_move_mid_op(shell: &mut HeadlessShell) {
-    if let Some(snap) = shell.shell.state.snapshot.clone()
-        && let Some(fp) = snap.board.footprints.iter().next()
-    {
-        select_uuids(shell, vec![fp.uuid.clone()]);
-    }
+    let (uuid, fx, fy) = shell
+        .shell
+        .state
+        .snapshot
+        .as_ref()
+        .and_then(|snap| snap.board.footprints.iter().next())
+        .map(|fp| {
+            (
+                fp.uuid.clone(),
+                fp.pos.x as f64 / 1_000_000.0,
+                fp.pos.y as f64 / 1_000_000.0,
+            )
+        })
+        .expect("board has footprint");
+    select_uuids(shell, vec![uuid]);
     assert!(
         shell.shell.state.activate_interactive_tool("move"),
         "activate move tool"
     );
-    let start = board_to_egui_pos(shell, 10.0, 20.0);
-    let moved = board_to_egui_pos(shell, 16.0, 24.0);
+    let start = board_to_egui_pos(shell, fx, fy);
+    let moved = board_to_egui_pos(shell, fx + 6.0, fy + 4.0);
     send_pointer_move(shell, start);
+    send_pointer_button(shell, start, true);
     send_pointer_move(shell, moved);
+    pump_idle(shell, |s| {
+        s.shell
+            .state
+            .editor
+            .active_tool()
+            .is_some_and(|t| t.operation_in_progress() && !t.preview().is_empty())
+    });
+    let tool = shell
+        .shell
+        .state
+        .editor
+        .active_tool()
+        .expect("move tool active");
+    assert!(
+        tool.operation_in_progress(),
+        "move tool must have an active operation"
+    );
+    assert!(
+        !tool.preview().is_empty(),
+        "move tool must show a non-empty preview"
+    );
 }
 
 fn activate_route_mid_op(shell: &mut HeadlessShell) {
@@ -474,17 +571,59 @@ fn activate_route_mid_op(shell: &mut HeadlessShell) {
         .and_then(|snap| snap.board.footprints.iter().next())
         .and_then(|fp| {
             fp.pads.first().map(|pad| {
-                let p = fp.pos + pad.pos;
-                (p.x as f64 / 1_000_000.0, p.y as f64 / 1_000_000.0)
+                (pad.pos.x as f64 / 1_000_000.0, pad.pos.y as f64 / 1_000_000.0)
             })
         })
-        .unwrap_or((10.0, 20.0));
+        .expect("board has footprint pad");
     let start = board_to_egui_pos(shell, sx, sy);
     let mid = board_to_egui_pos(shell, 24.0, 27.0);
     send_pointer_move(shell, start);
     send_pointer_button(shell, start, true);
     send_pointer_button(shell, start, false);
+    pump_idle(shell, |s| {
+        s.shell
+            .state
+            .editor
+            .active_tool()
+            .is_some_and(|t| t.operation_in_progress())
+    });
+    assert!(
+        shell
+            .shell
+            .state
+            .editor
+            .active_tool()
+            .is_some_and(|t| t.operation_in_progress()),
+        "route session must be active after clicking pad at ({sx}, {sy})"
+    );
     send_pointer_move(shell, mid);
+    pump_idle(shell, |s| {
+        s.shell
+            .state
+            .editor
+            .active_tool()
+            .is_some_and(|t| !t.preview().is_empty())
+    });
+    let tool = shell
+        .shell
+        .state
+        .editor
+        .active_tool()
+        .expect("route tool active");
+    assert!(
+        tool.status_hint().is_some()
+            && shell
+                .shell
+                .state
+                .editor
+                .status_hint()
+                .is_some_and(|h| !h.is_empty()),
+        "route tool must show a status hint"
+    );
+    assert!(
+        !tool.preview().is_empty(),
+        "route tool must show a rubber-band preview"
+    );
 }
 
 fn activate_draw_mid_op(shell: &mut HeadlessShell) {
@@ -498,6 +637,20 @@ fn activate_draw_mid_op(shell: &mut HeadlessShell) {
     send_pointer_button(shell, p0, true);
     send_pointer_button(shell, p0, false);
     send_pointer_move(shell, p1);
+    let tool = shell
+        .shell
+        .state
+        .editor
+        .active_tool()
+        .expect("draw tool active");
+    assert!(
+        tool.operation_in_progress(),
+        "draw tool must have an active operation"
+    );
+    assert!(
+        !tool.preview().is_empty(),
+        "draw tool must show a preview"
+    );
 }
 
 fn activate_drag_mid_op(shell: &mut HeadlessShell) {
@@ -510,6 +663,30 @@ fn activate_drag_mid_op(shell: &mut HeadlessShell) {
     send_pointer_move(shell, p0);
     send_pointer_button(shell, p0, true);
     send_pointer_move(shell, p1);
+    pump_idle(shell, |s| {
+        s.shell
+            .state
+            .editor
+            .active_tool()
+            .is_some_and(|t| t.operation_in_progress() && !t.preview().is_empty())
+    });
+    let tool = shell
+        .shell
+        .state
+        .editor
+        .active_tool()
+        .expect("drag tool active");
+    assert!(
+        tool.operation_in_progress(),
+        "drag tool must have an active operation"
+    );
+    let preview = tool.preview();
+    assert!(!preview.is_empty(), "drag tool must show a preview");
+    assert!(
+        overlay_contains_near(&preview, (22.0, 25.0), 1.5),
+        "drag preview must track (22, 25), got: {:?}",
+        preview.primitives
+    );
 }
 
 fn activate_vertex_mid_op(shell: &mut HeadlessShell) {
@@ -527,6 +704,23 @@ fn activate_vertex_mid_op(shell: &mut HeadlessShell) {
     send_pointer_move(shell, p0);
     send_pointer_button(shell, p0, true);
     send_pointer_move(shell, p1);
+    let tool = shell
+        .shell
+        .state
+        .editor
+        .active_tool()
+        .expect("vertex tool active");
+    assert!(
+        tool.operation_in_progress(),
+        "vertex tool must have an active operation"
+    );
+    let preview = tool.preview();
+    assert!(!preview.is_empty(), "vertex tool must show a preview");
+    assert!(
+        overlay_contains_near(&preview, (8.0, 8.0), 1.0),
+        "vertex preview must track (8, 8), got: {:?}",
+        preview.primitives
+    );
 }
 
 fn capture_entry_png(shell: &HeadlessShell, entry: &ScreenEntry) -> Vec<u8> {
@@ -551,18 +745,16 @@ fn capture_entry_png(shell: &HeadlessShell, entry: &ScreenEntry) -> Vec<u8> {
     full_png
 }
 
-fn step_and_sync(shell: &mut HeadlessShell, ak: &mut AccessKitSnapshot, time_ms: &mut u64) {
-    *time_ms += 16;
+fn step_and_sync(shell: &mut HeadlessShell, ak: &mut AccessKitSnapshot, _time_ms: &mut u64) {
     shell.step_inputs(
-        vec![egui::Event::PointerMoved(egui::pos2(1.0, 1.0))],
-        Duration::from_millis(*time_ms),
+        Vec::new(),
+        Duration::from_millis(next_time_ms()),
     );
     if let Some(update) = shell.accesskit_update().cloned() {
         ak.apply(update);
     }
     for _ in 0..4 {
-        *time_ms += 16;
-        if !shell.step_idle(Duration::from_millis(*time_ms)) {
+        if !shell.step_idle(Duration::from_millis(next_time_ms())) {
             break;
         }
         if let Some(update) = shell.accesskit_update().cloned() {
@@ -906,8 +1098,7 @@ fn check_live_tree(
     }
 }
 
-fn send_key(shell: &mut HeadlessShell, key: egui::Key, shift: bool, time_ms: &mut u64) {
-    *time_ms += 16;
+fn send_key(shell: &mut HeadlessShell, key: egui::Key, shift: bool, _time_ms: &mut u64) {
     shell.step_inputs(
         vec![egui::Event::Key {
             key,
@@ -920,7 +1111,7 @@ fn send_key(shell: &mut HeadlessShell, key: egui::Key, shift: bool, time_ms: &mu
                 egui::Modifiers::NONE
             },
         }],
-        Duration::from_millis(*time_ms),
+        Duration::from_millis(next_time_ms()),
     );
 }
 
