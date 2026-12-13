@@ -201,6 +201,10 @@ pub fn draw_context_menu(
                         &open_rule_lbl,
                     );
                     if open_resp.clicked() {
+                        state.send_command(
+                            "board.setup",
+                            Params::new().text("page", "design_rules"),
+                        );
                         state.pending_open_rule = Some(menu.row.rule.clone());
                         close_menu = true;
                     }

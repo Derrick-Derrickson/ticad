@@ -18,12 +18,12 @@ use crate::snap::{SnapContext, SnapKind, SnapResult, Snapper};
 use crate::snap_objects::ObjectHotspotSource;
 use crate::tool::{
     Input, Key, Modifiers, MouseButton, Overlay, OverlayColor, OverlayPrimitive, Schema, Tool,
-    ToolStep,
+    ToolCommand, ToolStep,
 };
 use crate::units::UnitsHandle;
 use std::sync::Arc;
 use ticad_core::Snapshot;
-use ticad_engine::command::Value;
+use ticad_engine::command::{Params, Value};
 use ticad_model::item::ItemKind;
 use ticad_model::numeric::LengthUnit;
 use ticad_model::units::{Nm, Point};
@@ -308,7 +308,7 @@ impl MeasureTool {
         self.cursor = Some(pt);
     }
 
-    fn pick_object(&mut self, pt: Point, snapshot: &Snapshot) {
+    fn pick_object(&mut self, pt: Point, snapshot: &Snapshot) -> Option<ToolCommand> {
         let candidates = pick(
             pt,
             self.pick_radius_nm,
@@ -317,14 +317,14 @@ impl MeasureTool {
             snapshot,
         );
         if candidates.is_empty() {
-            return;
+            return None;
         }
 
         if self.first_object.is_none() || self.second_object.is_some() {
             self.first_object = Some(PickedObject::from_candidate(&candidates[0], pt));
             self.second_object = None;
             self.object_measurement = None;
-            return;
+            return None;
         }
 
         let first = self.first_object.as_ref().unwrap();
@@ -338,12 +338,20 @@ impl MeasureTool {
         {
             let is_track_to_track =
                 first.kind == ItemKind::Track && second.kind == ItemKind::Track;
+            let cmd = ToolCommand::new(
+                "inspect.distance",
+                Params::new()
+                    .text("a", &first.uuid)
+                    .text("b", &second.uuid),
+            );
             self.second_object = Some(second);
             self.object_measurement = Some(ObjectMeasurement {
                 distance,
                 is_track_to_track,
             });
+            return Some(cmd);
         }
+        None
     }
 }
 
@@ -414,7 +422,9 @@ impl Tool for MeasureTool {
                         self.confirm_point(snapped.point);
                     }
                     MeasureMode::Object => {
-                        self.pick_object(*point, snapshot);
+                        if let Some(cmd) = self.pick_object(*point, snapshot) {
+                            return ToolStep::emit(cmd);
+                        }
                     }
                 }
                 ToolStep::cont()

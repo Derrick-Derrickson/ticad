@@ -683,23 +683,42 @@ fn stage2a_shell_scenario_end_to_end() {
                 .is_some_and(|s| !s.trim_start().starts_with('|') && !s.contains("<no net>"))
         })
         .expect("at least one named visible net row");
+    let clicked_net_name = first_net
+        .name
+        .as_deref()
+        .and_then(|s| s.split(" | ").next())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .expect("clicked row net name")
+        .to_owned();
     let row_y = first_net.bounds.unwrap().center().y;
     kit.click_pos(egui::pos2(hdr_bounds.center().x, row_y));
     kit.settle();
+    let (clicked_net_id, other_net_id) = {
+        let board = &kit.shell().state.snapshot.as_ref().unwrap().board;
+        let clicked_id = board
+            .net(&clicked_net_name)
+            .filter(|id| !id.is_none())
+            .expect("clicked net ID on board");
+        let other_id = (1..board.nets.len())
+            .map(|i| ticad_model::NetId(i as u32))
+            .find(|&id| id != clicked_id && !board.nets[id.0 as usize].is_empty())
+            .expect("another named net on board");
+        (clicked_id, other_id)
+    };
     let highlighted = kit.shell().state.editor.highlighted_nets();
-    let total_nets = kit.shell().state.snapshot.as_ref().unwrap().board.nets.len();
-    assert!(
-        !highlighted.is_empty() && total_nets > highlighted.len(),
-        "Nets panel should highlight {:?} and leave other nets dimmed (highlighted={}, total={})",
-        first_net.name,
+    assert_eq!(
         highlighted.len(),
-        total_nets
+        1,
+        "Nets panel click should highlight only '{clicked_net_name}', got {highlighted:?}"
     );
     assert!(
-        highlighted
-            .iter()
-            .all(|&id| kit.shell().state.editor.is_net_highlighted(id)),
-        "highlighted net IDs must be marked highlighted in EditorState for the renderer"
+        kit.shell().state.editor.is_net_highlighted(clicked_net_id),
+        "clicked net '{clicked_net_name}' ({clicked_net_id:?}) must be highlighted in EditorState"
+    );
+    assert!(
+        !kit.shell().state.editor.is_net_highlighted(other_net_id),
+        "other net ({other_net_id:?}) must remain unhighlighted (dimmed) in EditorState"
     );
 
     // 9. Measure two pads edge to edge.
@@ -942,17 +961,21 @@ fn stage2a_shell_scenario_end_to_end() {
         "view.preset",
         "grid.add",
         "grid.set",
+        "select.lasso",
         "select.net",
         "select.query",
         "select.store",
         "select.set",
         "select.recall",
+        "highlight.net",
+        "inspect.distance",
         "edit.set",
         "edit.undo",
         "workspace.reset",
         "panel.show",
         "check.drc",
         "drc.next",
+        "board.setup",
         "keys.preset",
         "select.unconnected",
         "edit.lock",
@@ -1015,6 +1038,7 @@ fn stage2a_macro_replay_gives_identical_board() {
             click_node(&mut kit, &elec);
             kit.step_frames(4);
         }
+        let rev_before = kit.shell().state.snapshot.as_ref().unwrap().rev;
         let net_combo = kit
             .widget_tree()
             .into_iter()
@@ -1050,6 +1074,11 @@ fn stage2a_macro_replay_gives_identical_board() {
         let ob = net_opt.bounds.expect("net option bounds");
         kit.click_pos(egui::pos2((ob.min.x + 12.0).min(1392.0), ob.center().y));
         kit.step_frames(6);
+        let rev_after = kit.shell().state.snapshot.as_ref().unwrap().rev;
+        assert!(
+            rev_after > rev_before,
+            "editing Net in Properties during macro recording must commit a revision (before={rev_before}, after={rev_after})"
+        );
         run_cmdline(&mut kit, &format!("edit.lock {fp_ref}"));
         run_cmdline(&mut kit, "view.flip");
         run_cmdline(&mut kit, "view.flip");
