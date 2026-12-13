@@ -197,6 +197,8 @@ const CASES: &[Case] = &[
     Case { id: "inspect.report_copy", pre: &[], line: Some("inspect.report_copy {U1UUID}") },
     Case { id: "inspect.under_cursor", pre: &[], line: Some("inspect.under_cursor 10mm 10mm") },
     Case { id: "drc.under_cursor", pre: &[], line: Some("drc.under_cursor 10mm 10mm") },
+    Case { id: "drc.next", pre: &[], line: Some("drc.next") },
+    Case { id: "drc.prev", pre: &[], line: Some("drc.prev") },
     Case { id: "select.connected", pre: &["select.set {T0}"], line: None },
     Case { id: "select.net", pre: &[], line: Some("select.net {NP}") },
     Case { id: "select.net_copper", pre: &[], line: Some("select.net_copper {NP}") },
@@ -236,6 +238,24 @@ const CASES: &[Case] = &[
         line: Some("check.clear_markers remove_waivers"),
     },
     Case {
+        id: "check.waivers",
+        pre: &[
+            "object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={NP}\"",
+            "object.add track \"Start=10mm 10.30mm End=15mm 10.30mm Width=0.25mm Layer=F.Cu\"",
+            "check.waive 0 accepted",
+        ],
+        line: Some("check.waivers"),
+    },
+    Case {
+        id: "check.unwaive",
+        pre: &[
+            "object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={NP}\"",
+            "object.add track \"Start=10mm 10.30mm End=15mm 10.30mm Width=0.25mm Layer=F.Cu\"",
+            "check.waive 0 accepted",
+        ],
+        line: Some("check.unwaive 0"),
+    },
+    Case {
         id: "check.export_findings",
         pre: &[],
         line: Some("check.export_findings {DIR}/findings.json"),
@@ -244,6 +264,11 @@ const CASES: &[Case] = &[
         id: "check.import_findings",
         pre: &["check.export_findings {DIR}/findings.json"],
         line: Some("check.import_findings {DIR}/findings.json"),
+    },
+    Case {
+        id: "check.report",
+        pre: &[],
+        line: Some("check.report {DIR}/drc_report.json json"),
     },
 ];
 

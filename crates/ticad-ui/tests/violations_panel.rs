@@ -58,6 +58,46 @@ fn make_row(
     }
 }
 
+struct TempDir(std::path::PathBuf);
+
+impl TempDir {
+    fn new(tag: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "ticad_violations_panel_{}_{}_{}",
+            std::process::id(),
+            tag,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn start_corpus_online_drc_off(
+    rel_pcb_path: &str,
+    size: [u32; 2],
+) -> (TempDir, ticad_ui::testkit::UiTestKit) {
+    let dir = TempDir::new("corpus_off");
+    let src = common::corpus_board(rel_pcb_path);
+    let dst = dir.0.join(src.file_name().expect("corpus file name"));
+    std::fs::copy(&src, &dst).expect("copy corpus board");
+    let mut engine = ticad_dsl::front_end_engine();
+    engine.set_online_drc(false);
+    engine.open(&dst).expect("open corpus board copy");
+    let kit = ticad_ui::testkit::UiTestKit::with_engine(engine, size)
+        .expect("start UiTestKit with online DRC off");
+    (dir, kit)
+}
+
 fn open_violations_panel(kit: &mut ticad_ui::testkit::UiTestKit) {
     assert!(
         kit.shell_mut().workspace.show_panel(PANEL_ID),
@@ -430,7 +470,9 @@ fn req_rul_155_select_violation_zooms_and_highlights() {
 
 #[test]
 fn violations_panel_refreshes_when_drc_runs_while_open() {
-    let mut kit = common::start_with_corpus("interf_u/interf_u.kicad_pcb", [1200, 800]);
+    // REQ_RUL_154: when online DRC is off and no batch DRC has run, the Violations panel shows
+    // the not-run placeholder until DRC runs.
+    let (_dir, mut kit) = start_corpus_online_drc_off("interf_u/interf_u.kicad_pcb", [1200, 800]);
 
     // Open Violations panel before DRC has ever run.
     open_violations_panel(&mut kit);
@@ -512,5 +554,81 @@ fn violations_panel_selection_does_not_drift_on_rebuild() {
         panel.table_selection().is_empty(),
         "table_selection must not drift to the new row at index 0 when the selected row is filtered out; got {:?}",
         panel.table_selection()
+    );
+}
+
+#[test]
+fn violations_panel_shows_online_drc_violation_without_batch_run() {
+    let dir = TempDir::new("online_drc");
+    let pcb_path = dir.0.join("board.kicad_pcb");
+    let pcb = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
+  (layers
+    (0 "F.Cu" signal)
+    (31 "B.Cu" signal)
+    (44 "Edge.Cuts" user)
+  )
+  (net 0 "")
+  (net 1 "VCC")
+  (net 2 "GND")
+  (gr_rect (start 0 0) (end 40 40) (stroke (width 0.1)) (layer "Edge.Cuts") (uuid "00000000-0000-0000-0000-000000000001"))
+  (segment (start 10 10) (end 20 10) (width 0.25) (layer "F.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000010"))
+  (segment (start 10 10.35) (end 20 10.35) (width 0.25) (layer "F.Cu") (net 2) (uuid "00000000-0000-0000-0000-000000000020"))
+)
+"#;
+    std::fs::write(&pcb_path, pcb).unwrap();
+
+    let mut kit = ticad_ui::testkit::UiTestKit::new(Some(&pcb_path), [1200, 800])
+        .expect("open board with online DRC enabled");
+
+    // Open the Violations panel before making the edit so we also verify cache invalidation
+    // when the online store is published on the post-edit revision.
+    open_violations_panel(&mut kit);
+    kit.settle();
+
+    let reply = ticad_dsl::exec_line(
+        &mut &kit.shell().state.handle,
+        "via.place at=30,30 net=GND",
+    )
+    .expect("exec via.place");
+    assert!(!reply.reply.is_error, "via.place failed: {}", reply.reply.text);
+
+    // Wait for online DRC to publish markers on the post-edit revision with no batch run.
+    let start = std::time::Instant::now();
+    let snap = loop {
+        kit.shell_mut().state.poll_changes();
+        kit.settle();
+        if let Some(s) = kit.shell().state.snapshot.clone()
+            && s.rev > 0
+            && ticad_engine::markers::online_from_snapshot(&s)
+                .is_some_and(|m| !m.is_empty())
+        {
+            break s;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "online DRC markers never published"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert!(
+        ticad_engine::markers::from_snapshot(&snap).is_none(),
+        "batch marker store must be absent"
+    );
+
+    wait_for_node(&mut kit, "clearance | ");
+    let rows = row_nodes(&kit);
+    assert!(
+        rows.iter()
+            .any(|r| r.name.as_deref().is_some_and(|s| s.contains("clearance"))),
+        "Violations panel must show the online clearance row, got {rows:?}"
+    );
+    let names: Vec<String> = kit
+        .widget_tree()
+        .into_iter()
+        .filter_map(|n| n.name)
+        .collect();
+    assert!(
+        !names.iter().any(|n| n.contains("DRC has not been run")),
+        "Violations panel must not show not-run placeholder when online DRC has results: {names:?}"
     );
 }

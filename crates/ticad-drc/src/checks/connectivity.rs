@@ -8,7 +8,7 @@
 
 use ticad_geom::par::{Cancelled, NoCtx, TaskCtx};
 use ticad_geom::CopperIndex;
-use ticad_model::{Board, Nm};
+use ticad_model::{Board, NetId, Nm};
 
 use crate::check::{Check, Ctx, Region, Registry, Unit};
 use crate::{par_chunks, Violation};
@@ -34,7 +34,7 @@ impl Check for UnconnectedItemsCheck {
     }
 
     fn run_in(&self, ctx: &Ctx<'_>, _scope: Region) -> Result<Vec<Violation>, Cancelled> {
-        unconnected_items_in(ctx.board, ctx.index, ctx.task)
+        unconnected_items_for_nets_in(ctx.board, ctx.index, ctx.conn, ctx.nets, ctx.task)
     }
 }
 
@@ -53,14 +53,35 @@ pub(crate) fn unconnected_items_in(
     idx: &CopperIndex,
     ctx: &dyn TaskCtx,
 ) -> Result<Vec<Violation>, Cancelled> {
-    let unconnected = if ctx.scheduled() {
-        ticad_conn::ratsnest_in(b, idx, ctx)?
-    } else {
-        ticad_conn::compute(b, idx).ratsnest
+    unconnected_items_for_nets_in(b, idx, None, None, ctx)
+}
+
+fn unconnected_items_for_nets_in(
+    b: &Board,
+    idx: &CopperIndex,
+    precomputed: Option<&ticad_conn::Connectivity>,
+    nets: Option<&[NetId]>,
+    ctx: &dyn TaskCtx,
+) -> Result<Vec<Violation>, Cancelled> {
+    if nets.is_some_and(<[NetId]>::is_empty) {
+        return Ok(Vec::new());
+    }
+    let owned_unconnected;
+    let unconnected = match precomputed {
+        Some(conn) => &conn.ratsnest,
+        None => {
+            owned_unconnected = if ctx.scheduled() {
+                ticad_conn::ratsnest_in(b, idx, ctx)?
+            } else {
+                ticad_conn::compute(b, idx).ratsnest
+            };
+            &owned_unconnected
+        }
     };
     par_chunks(unconnected.len(), 2000, ctx, |r| {
         unconnected[r]
             .iter()
+            .filter(|e| nets.is_none_or(|n| n.contains(&e.net)))
             .map(|e| {
                 Violation::new(
                     b,

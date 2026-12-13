@@ -818,11 +818,14 @@ fn creepage_in(
                 cands.sort_unstable();
                 cands.dedup();
                 for j in cands {
-                    if j as usize <= i {
-                        continue;
-                    }
                     let jt = &idx.items[j as usize];
                     if jt.hole_only || jt.net.is_none() {
+                        continue;
+                    }
+                    let lower_checked = opt
+                        .region
+                        .is_none_or(|r| r.inflate(max_creep).intersects(&jt.bbox));
+                    if j as usize == i || (j as usize <= i && lower_checked) {
                         continue;
                     }
                     if it.net == jt.net || it.has_net(jt.net) || jt.has_net(it.net) {

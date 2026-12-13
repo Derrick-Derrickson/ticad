@@ -19,9 +19,12 @@ check.enable
 check.export_findings
 check.import_findings
 check.integrity
+check.report
 check.severity
+check.unwaive
 check.waive
 check.waive_rule
+check.waivers
 checkpoint.diff
 checkpoint.restore
 checkpoint.save
@@ -36,6 +39,7 @@ edit.rip_net
 edit.undo
 export.altium
 fab.export
+fab.exporters
 fab.preset_list
 fab.preset_load
 fab.preset_save
@@ -329,6 +333,8 @@ component.explode
 route.drag
 drc.online_mode
 drc.under_cursor
+drc.next
+drc.prev
 macro.record
 macro.stop
 macro.save
@@ -400,6 +406,7 @@ file.history_list
 file.history_restore
 pads.unused_layers
 layer.show
+view.cursor_readout
 guide.add
 guide.rename
 guide.move
@@ -430,4 +437,8 @@ ui.menu_move
 ui.menu_reset
 swap.pins
 swap.gates
+highlight.net
+highlight.toggle
+highlight.clear
+highlight.dim
 swap.optimise

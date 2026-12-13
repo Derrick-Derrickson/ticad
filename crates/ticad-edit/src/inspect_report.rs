@@ -584,6 +584,53 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
+    for (id, title, desc, kw, forward) in [
+        (
+            "drc.next",
+            "Next Violation",
+            "Step to the next DRC violation in the violation browser order, wrapping at the end.",
+            vec!["drc", "violation", "next", "step", "navigate"],
+            true,
+        ),
+        (
+            "drc.prev",
+            "Previous Violation",
+            "Step to the previous DRC violation in the violation browser order, wrapping at the start.",
+            vec!["drc", "violation", "previous", "prev", "step", "navigate"],
+            false,
+        ),
+    ] {
+        let mut spec = CommandSpec::new(id, title);
+        spec.description = desc.into();
+        spec.keywords = kw.into_iter().map(str::to_owned).collect();
+        spec.menu = Some("Tools/Inspect".into());
+        spec.example = Some(id.into());
+        spec.read_only = true;
+        let nav = r.violation_nav();
+        let sel = r.selection();
+        let view = r.view();
+        r.register(
+            spec,
+            Box::new(move |e: &mut Engine, _p| {
+                let snap = match e.snapshot() {
+                    Ok(s) => s,
+                    Err(err) => return Reply::error(format!("{id}: {}", err.0)),
+                };
+                let rows = nav.rows_for(snap.rev).unwrap_or_else(|| {
+                    use crate::violation_view::{
+                        effective_row_severity, SnapshotViolationSource, ViolationSource,
+                    };
+                    SnapshotViolationSource
+                        .violations(&snap)
+                        .into_iter()
+                        .filter(|row| effective_row_severity(row, &snap.board).is_some())
+                        .collect()
+                });
+                crate::violation_view::step_violation(&rows, &sel, &view, &snap, forward)
+            }),
+        )?;
+    }
+
     Ok(())
 }
 

@@ -55,8 +55,9 @@ fn req_rul_113_footprint_differing_from_library_source_flagged_with_first_differ
     std::fs::write(
         &pcb,
         r#"(kicad_pcb (version 20240108) (generator "pcbnew")
-  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (33 "F.Paste" user) (37 "F.SilkS" user) (39 "F.Mask" user) (44 "Edge.Cuts" user))
   (net 0 "")
+  (gr_rect (start 0 0) (end 100 100) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts") (uuid "00000000-0000-0000-0000-000000000001"))
   (net 1 "VCC")
   (footprint "TestLib:R_0603"
     (layer "F.Cu")
@@ -110,8 +111,9 @@ fn req_rul_114_footprint_whose_library_source_is_missing_flagged() {
     std::fs::write(
         &pcb,
         r#"(kicad_pcb (version 20240108) (generator "pcbnew")
-  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (33 "F.Paste" user) (37 "F.SilkS" user) (39 "F.Mask" user) (44 "Edge.Cuts" user))
   (net 0 "")
+  (gr_rect (start 0 0) (end 100 100) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts") (uuid "00000000-0000-0000-0000-000000000001"))
   (footprint "TestLib:R_0603"
     (layer "F.Cu")
     (uuid "00000000-0000-0000-0000-000000000101")
@@ -260,8 +262,9 @@ fn pre_existing_lib_footprint_mismatch_reported_as_pre_existing_not_new() {
     std::fs::write(
         &pcb,
         r#"(kicad_pcb (version 20240108) (generator "pcbnew")
-  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (33 "F.Paste" user) (37 "F.SilkS" user) (39 "F.Mask" user) (44 "Edge.Cuts" user))
   (net 0 "")
+  (gr_rect (start 0 0) (end 100 100) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts") (uuid "00000000-0000-0000-0000-000000000001"))
   (footprint "TestLib:R_0603"
     (layer "F.Cu")
     (uuid "00000000-0000-0000-0000-000000000101")
@@ -304,8 +307,9 @@ fn unreadable_library_footprint_reported_with_reason_in_summary() {
     std::fs::write(
         &pcb,
         r#"(kicad_pcb (version 20240108) (generator "pcbnew")
-  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (33 "F.Paste" user) (37 "F.SilkS" user) (39 "F.Mask" user) (44 "Edge.Cuts" user))
   (net 0 "")
+  (gr_rect (start 0 0) (end 100 100) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts") (uuid "00000000-0000-0000-0000-000000000001"))
   (footprint "TestLib:Broken"
     (layer "F.Cu")
     (uuid "00000000-0000-0000-0000-000000000201")
@@ -340,8 +344,9 @@ fn lib_footprint_issues_disabled_in_batch_hides_summary() {
     std::fs::write(
         &pcb,
         r#"(kicad_pcb (version 20240108) (generator "pcbnew")
-  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (33 "F.Paste" user) (37 "F.SilkS" user) (39 "F.Mask" user) (44 "Edge.Cuts" user))
   (net 0 "")
+  (gr_rect (start 0 0) (end 100 100) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts") (uuid "00000000-0000-0000-0000-000000000001"))
   (footprint "TestLib:MissingPart"
     (layer "F.Cu")
     (uuid "00000000-0000-0000-0000-000000000201")
@@ -375,8 +380,9 @@ fn lib_footprint_issues_ignored_by_severity_or_ignored_list_hides_summary() {
     std::fs::write(
         &pcb,
         r#"(kicad_pcb (version 20240108) (generator "pcbnew")
-  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (33 "F.Paste" user) (37 "F.SilkS" user) (39 "F.Mask" user) (44 "Edge.Cuts" user))
   (net 0 "")
+  (gr_rect (start 0 0) (end 100 100) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts") (uuid "00000000-0000-0000-0000-000000000001"))
   (footprint "TestLib:MissingPart"
     (layer "F.Cu")
     (uuid "00000000-0000-0000-0000-000000000201")
@@ -425,8 +431,9 @@ fn lib_footprint_issues_ignored_by_rules_ignored_alone_hides_summary() {
     std::fs::write(
         &pcb,
         r#"(kicad_pcb (version 20240108) (generator "pcbnew")
-  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (33 "F.Paste" user) (37 "F.SilkS" user) (39 "F.Mask" user) (44 "Edge.Cuts" user))
   (net 0 "")
+  (gr_rect (start 0 0) (end 100 100) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts") (uuid "00000000-0000-0000-0000-000000000001"))
   (footprint "TestLib:MissingPart"
     (layer "F.Cu")
     (uuid "00000000-0000-0000-0000-000000000201")
@@ -466,8 +473,9 @@ fn check_begin_does_not_reuse_online_result_when_library_checks_needed() {
     std::fs::write(
         &pcb,
         r#"(kicad_pcb (version 20240108) (generator "pcbnew")
-  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (33 "F.Paste" user) (37 "F.SilkS" user) (39 "F.Mask" user) (44 "Edge.Cuts" user))
   (net 0 "")
+  (gr_rect (start 0 0) (end 100 100) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts") (uuid "00000000-0000-0000-0000-000000000001"))
   (footprint "TestLib:R_0603"
     (layer "F.Cu")
     (uuid "00000000-0000-0000-0000-000000000101")

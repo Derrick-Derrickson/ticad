@@ -65,12 +65,35 @@ pub fn push_with_options(
     seg: &Track,
     options: ShoveOptions,
 ) -> Result<Pushed, String> {
+    push_movers(
+        b,
+        pending,
+        pending_vias,
+        std::slice::from_ref(seg),
+        &[],
+        options,
+    )
+}
+
+/// Push other nets' tracks (and optionally vias) out of the way of a set of moving
+/// `mover_tracks` and `mover_vias` (all treated as depth-0 pushers that do not push each other).
+pub fn push_movers(
+    b: &Board,
+    fixed_tracks: &[Track],
+    fixed_vias: &[Via],
+    mover_tracks: &[Track],
+    mover_vias: &[Via],
+    options: ShoveOptions,
+) -> Result<Pushed, String> {
+    if mover_tracks.is_empty() && mover_vias.is_empty() {
+        return Ok(Pushed::default());
+    }
     let max_lines = options.max_lines;
     let mut work = b.clone();
-    // The route itself goes on the working board as fixed geometry; `seg` pushes.
     let mut fixed: HashSet<String> = HashSet::new();
+    let mut initial_movers: HashSet<String> = HashSet::new();
     let mut movers: HashMap<String, usize> = HashMap::new();
-    for t in pending {
+    for t in fixed_tracks {
         let mut t = t.clone();
         if t.uuid.is_empty() {
             t.uuid = new_uuid();
@@ -78,7 +101,7 @@ pub fn push_with_options(
         fixed.insert(t.uuid.clone());
         work.tracks.push(t);
     }
-    for v in pending_vias {
+    for v in fixed_vias {
         let mut v = v.clone();
         if v.uuid.is_empty() {
             v.uuid = new_uuid();
@@ -86,11 +109,27 @@ pub fn push_with_options(
         fixed.insert(v.uuid.clone());
         work.vias.push(v);
     }
-    let mut s = seg.clone();
-    s.uuid = new_uuid();
-    let seg_uuid = s.uuid.clone();
-    movers.insert(seg_uuid.clone(), 0);
-    work.tracks.push(s);
+    let mut area = Rect::EMPTY;
+    for t in mover_tracks {
+        let mut t = t.clone();
+        if t.uuid.is_empty() {
+            t.uuid = new_uuid();
+        }
+        area = area.union(&ticad_model::geom::track_bbox(&t));
+        initial_movers.insert(t.uuid.clone());
+        movers.insert(t.uuid.clone(), 0);
+        work.tracks.push(t);
+    }
+    for v in mover_vias {
+        let mut v = v.clone();
+        if v.uuid.is_empty() {
+            v.uuid = new_uuid();
+        }
+        area = area.union(&Rect::from_points(v.pos, v.pos).inflate(v.size));
+        initial_movers.insert(v.uuid.clone());
+        movers.insert(v.uuid.clone(), 0);
+        work.vias.push(v);
+    }
 
     let original: HashSet<String> = b.tracks.iter().map(|t| t.uuid.clone()).collect();
     let original_vias: HashSet<String> = b.vias.iter().map(|v| v.uuid.clone()).collect();
@@ -98,7 +137,6 @@ pub fn push_with_options(
     let mut removed_vias: Vec<String> = Vec::new();
     let mut nets: Vec<NetId> = Vec::new();
     let (mut lines, mut vias_moved) = (0, 0);
-    let mut area = ticad_model::geom::track_bbox(seg);
     let copper_on = ticad_drc::DrcConfig::from_board(&work)
         .is_enabled("copper_clearance", ticad_drc::DrcMode::Online);
     for _ in 0..max_lines * 3 + 3 {
@@ -137,16 +175,16 @@ pub fn push_with_options(
             // Clean: everything that moved clears everything else. A pushed net must still be
             // connected exactly as before (a track attached mid-segment would come loose).
             let mut check = work.clone();
-            check.tracks.retain(|t| !fixed.contains(&t.uuid) && t.uuid != seg_uuid);
-            check.vias.retain(|v| !fixed.contains(&v.uuid));
+            check.tracks.retain(|t| !fixed.contains(&t.uuid) && !initial_movers.contains(&t.uuid));
+            check.vias.retain(|v| !fixed.contains(&v.uuid) && !initial_movers.contains(&v.uuid));
             let count = |bd: &Board, n: NetId| ticad_conn::ratsnest(bd).iter().filter(|e| e.net == n).count();
             for &n in &nets {
                 if count(&check, n) != count(b, n) {
                     return Err(format!("pushing [{}] would disconnect it (something joins it mid-track)", b.net_name(n)));
                 }
             }
-            let added: Vec<Track> = work.tracks.iter().filter(|t| movers.contains_key(&t.uuid) && t.uuid != seg_uuid).cloned().collect();
-            let added_vias: Vec<Via> = work.vias.iter().filter(|v| movers.contains_key(&v.uuid)).cloned().collect();
+            let added: Vec<Track> = work.tracks.iter().filter(|t| movers.contains_key(&t.uuid) && !initial_movers.contains(&t.uuid)).cloned().collect();
+            let added_vias: Vec<Via> = work.vias.iter().filter(|v| movers.contains_key(&v.uuid) && !initial_movers.contains(&v.uuid)).cloned().collect();
             let snap = Snapshot::new(0, Arc::new(b.clone()));
             let mut ops_list: Vec<Op> = Vec::new();
             for u in &removed {
@@ -180,7 +218,7 @@ pub fn push_with_options(
             }
             _ => return Err("a moved item is neither a track nor a via".into()),
         };
-        let mut st = State { fixed: &fixed, seg_uuid: &seg_uuid, original: &original, original_vias: &original_vias, movers: &mut movers, child_depth: mover_depth + 1, removed: &mut removed, removed_vias: &mut removed_vias, area: &mut area };
+        let mut st = State { fixed: &fixed, initial_movers: &initial_movers, original: &original, original_vias: &original_vias, movers: &mut movers, child_depth: mover_depth + 1, removed: &mut removed, removed_vias: &mut removed_vias, area: &mut area };
         if let ItemRef::Via(vi) = other {
             if !options.shove_vias {
                 return Err(format!("blocked by {} (via shoving is off)", ticad_drc::describe(&work, other)));
@@ -203,8 +241,8 @@ pub fn push_with_options(
         let o = &work.tracks[oi as usize];
         // Fixed geometry (the route, locked tracks, the new segment) cannot move; a line that was
         // already pushed can be pushed again.
-        if fixed.contains(&o.uuid) || o.uuid == seg_uuid || o.locked {
-            let why = if o.locked { "locked " } else if o.uuid == seg_uuid { "the new segment itself: " } else { "the route's own " };
+        if fixed.contains(&o.uuid) || initial_movers.contains(&o.uuid) || o.locked {
+            let why = if o.locked { "locked " } else if initial_movers.contains(&o.uuid) { "the dragged copper itself: " } else { "the route's own " };
             return Err(format!("blocked by {why}{}", ticad_drc::describe(&work, other)));
         }
         if lines + vias_moved >= max_lines {
@@ -261,7 +299,7 @@ pub fn push_with_options(
 /// Bookkeeping shared by the push steps.
 struct State<'a> {
     fixed: &'a HashSet<String>,
-    seg_uuid: &'a str,
+    initial_movers: &'a HashSet<String>,
     original: &'a HashSet<String>,
     original_vias: &'a HashSet<String>,
     movers: &'a mut HashMap<String, usize>,
@@ -275,8 +313,8 @@ struct State<'a> {
 /// dragging the ends of the tracks attached to it.
 fn push_via(work: &mut Board, vi: usize, pusher: &Track, d: f64, st: &mut State) -> Result<(), String> {
     let v = work.vias[vi].clone();
-    if st.fixed.contains(&v.uuid) || v.locked {
-        let why = if v.locked { "locked " } else { "the route's own " };
+    if st.fixed.contains(&v.uuid) || st.initial_movers.contains(&v.uuid) || v.locked {
+        let why = if v.locked { "locked " } else if st.initial_movers.contains(&v.uuid) { "the dragged via itself: " } else { "the route's own " };
         return Err(format!("blocked by {why}{}", ticad_drc::describe(work, ItemRef::Via(vi as u32))));
     }
     let (pa, pb) = pusher.endpoints();
@@ -312,7 +350,7 @@ fn push_via(work: &mut Board, vi: usize, pusher: &Track, d: f64, st: &mut State)
         if !ma && !mb {
             continue;
         }
-        if st.fixed.contains(&t.uuid) || t.uuid == st.seg_uuid || t.locked {
+        if st.fixed.contains(&t.uuid) || st.initial_movers.contains(&t.uuid) || t.locked {
             return Err(format!("blocked by {}: a fixed track ends on the via that would have to move", ticad_drc::describe(work, ItemRef::Via(vi as u32))));
         }
         let TrackGeom::Segment { .. } = t.geom else {

@@ -86,7 +86,8 @@ fn setup_test_bindings(kit: &mut ticad_ui::testkit::UiTestKit) {
     let _ = map.rebind(
         Context::Canvas,
         KeySequence::from_strokes(&[
-            KeyStroke::bare(Key::Char('g')),
+            // J, not G: G is route.drag in the ticad default keymap.
+            KeyStroke::bare(Key::Char('j')),
             KeyStroke::bare(Key::Char('f')),
         ])
         .unwrap(),
@@ -99,7 +100,7 @@ fn type_into_filter(kit: &mut ticad_ui::testkit::UiTestKit, text: &str) {
     let filter_node = kit
         .widget_tree()
         .into_iter()
-        .find(|n| n.role == Role::TextInput && n.bounds.is_some())
+        .find(|n| n.role == Role::TextInput && n.bounds.is_some() && n.name.as_deref() != Some("Command line"))
         .expect("table filter TextInput should exist");
     let bounds = filter_node.bounds.expect("filter bounds");
     click_pos(kit, bounds.center());
@@ -217,11 +218,11 @@ fn prefix_conflict_and_cancel_and_meta_warning() {
     let row_node = find_row_node_containing(&kit, "view.toggle_units").unwrap();
     click_pos(&mut kit, row_node.bounds.unwrap().center());
 
-    // Capture 'G' which is a strict prefix of 'G, F' (bound to view.zoom_fit_selection).
+    // Capture 'J' which is a strict prefix of 'J, F' (bound to view.zoom_fit_selection).
     let capture_btn = find_node(&kit, Role::Button, "Capture shortcut");
     click_pos(&mut kit, capture_btn.bounds.unwrap().center());
     kit.feed_events(vec![egui::Event::Key {
-        key: egui::Key::G,
+        key: egui::Key::J,
         physical_key: None,
         pressed: true,
         repeat: false,

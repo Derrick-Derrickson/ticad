@@ -236,7 +236,7 @@ impl Selection {
         if self.items.is_empty() {
             return false;
         }
-        let markers = ticad_engine::markers::from_snapshot(snapshot);
+        let markers = ticad_engine::markers::any_from_snapshot(snapshot);
         self.retain_with(|id| {
             if let Some(key_str) = crate::overlays::markers::parse_marker_selection_id(id) {
                 if let Some(store) = &markers {

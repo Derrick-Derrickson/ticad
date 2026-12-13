@@ -352,9 +352,12 @@ fn run_one_seeded_kill(seed: u64, saturate_pool: bool) {
 
     // 2. Every commit and fixed route step logged > 1 s before SIGKILL must be in the journal.
     let older = report.actions_older_than_1s();
-    let (_, records) = Journal::read_records(&board_path, board_hash(&saved_bytes))
+    // A kill within the first second can come before the journal exists. That loses nothing
+    // older than 1 s; if older actions were logged, the checks below fail on the empty list.
+    let records = Journal::read_records(&board_path, board_hash(&saved_bytes))
         .expect("read journal")
-        .expect("journal present");
+        .map(|(_, r)| r)
+        .unwrap_or_default();
 
     let mut journal_commits = 0usize;
     let mut last_route = None;

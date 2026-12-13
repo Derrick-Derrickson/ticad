@@ -18,6 +18,7 @@ use ticad_core::jobs::{JobClass, JobCtx};
 use ticad_core::pipeline::{Stage, StageKey};
 use ticad_core::snapshot::{Part, Snapshot};
 use ticad_core::ChangeSet;
+use ticad_geom::par::TaskCtx as _;
 use ticad_geom::{ItemIndex, ItemRef};
 use ticad_gpu::CapsuleBroadphase;
 use ticad_model::{Board, Nm, Point, Rect};
@@ -46,6 +47,22 @@ pub(crate) struct Found {
     /// Bounding box of each item except zone fills: a cached violation is re-checked when an
     /// edit touches one of these (then that item is inside the re-checked area).
     pub(crate) boxes: Vec<Rect>,
+    /// Net names of the items in this violation, for per-net incremental caching.
+    pub(crate) net_names: Vec<String>,
+    /// Precomputed [`Found::key`] for fast stable sorting.
+    sort_key: String,
+}
+
+fn item_net(b: &Board, item: ItemRef) -> Option<ticad_model::NetId> {
+    match item {
+        ItemRef::Track(i) => ((i as usize) < b.tracks.len()).then(|| b.tracks[i as usize].net),
+        ItemRef::Via(i) => ((i as usize) < b.vias.len()).then(|| b.vias[i as usize].net),
+        ItemRef::Pad { fp, pad } => ((fp as usize) < b.footprints.len())
+            .then(|| b.footprints[fp as usize].pads.get(pad as usize).map(|p| p.net))
+            .flatten(),
+        ItemRef::ZoneFill { zone, .. } => ((zone as usize) < b.zones.len()).then(|| b.zones[zone as usize].net),
+        _ => None,
+    }
 }
 
 impl Found {
@@ -59,18 +76,27 @@ impl Found {
         if boxes.is_empty() && !only_fills {
             boxes.push(Rect::from_points(v.pos, v.pos));
         }
+        let mut net_names: Vec<String> = v
+            .items
+            .iter()
+            .filter_map(|&i| item_net(b, i))
+            .map(|n| b.net_name(n).to_owned())
+            .collect();
+        net_names.sort();
+        net_names.dedup();
         let mut items: Vec<String> = v.items.iter().map(|i| ticad_drc::describe(b, *i)).collect();
         if items.is_empty() && !v.rule.is_empty() {
             items.push(v.rule.clone());
         }
         let violation_key = v.key();
-        Found { kind: v.kind, pos: v.pos, layer: v.layer, required: v.required, actual: v.actual, severity: v.severity, rule: v.rule, items, violation_key, state: v.state, boxes }
+        let mut sorted_items = items.clone();
+        sorted_items.sort();
+        let sort_key = format!("{}|{}", v.kind, sorted_items.join("|"));
+        Found { kind: v.kind, pos: v.pos, layer: v.layer, required: v.required, actual: v.actual, severity: v.severity, rule: v.rule, items, violation_key, state: v.state, boxes, net_names, sort_key }
     }
 
     pub(crate) fn key(&self) -> String {
-        let mut items = self.items.clone();
-        items.sort();
-        format!("{}|{}", self.kind, items.join("|"))
+        self.sort_key.clone()
     }
 }
 
@@ -83,10 +109,14 @@ pub(crate) struct DrcOut {
     epoch: u64,
     /// Whether this result was produced for `Online` or `Batch` mode.
     pub(crate) mode: ticad_drc::DrcMode,
-    /// Copper and edge violations: the part an incremental run keeps and re-checks.
+    /// Tile-scoped violations (`Unit::Tile`): the part an incremental run caches by rect.
     pub(crate) local: Vec<Found>,
-    /// Every violation: `local` plus the whole-board checks.
+    /// Net-scoped violations (`Unit::Net`): the part an incremental run caches by net.
+    pub(crate) net_scoped: Vec<Found>,
+    /// Every violation: `local` plus `net_scoped` plus `Unit::Board` checks.
     pub(crate) all: Vec<Found>,
+    /// Derived marker store for this run.
+    pub(crate) markers: Arc<crate::markers::MarkerStore>,
     /// Library comparison results when computed on the worker.
     pub(crate) library: Option<ticad_drc::checks::library::LibraryComparison>,
     /// Informational or error notice from netlist parity (e.g. no netlist imported, or corrupt
@@ -97,7 +127,17 @@ pub(crate) struct DrcOut {
 #[cfg(test)]
 impl DrcOut {
     pub(crate) fn for_test(rev: u64, all: Vec<Found>) -> Self {
-        Self { rev, epoch: 0, mode: ticad_drc::DrcMode::Batch, local: Vec::new(), all, library: None, parity_notice: None }
+        Self {
+            rev,
+            epoch: 0,
+            mode: ticad_drc::DrcMode::Batch,
+            local: Vec::new(),
+            net_scoped: Vec::new(),
+            all,
+            markers: Arc::new(crate::markers::MarkerStore::new()),
+            library: None,
+            parity_notice: None,
+        }
     }
 }
 
@@ -143,6 +183,17 @@ impl DrcShared {
     /// Return a clone of the current marker store.
     pub(crate) fn markers(&self) -> Arc<crate::markers::MarkerStore> {
         Arc::new(self.markers.lock().unwrap().clone())
+    }
+
+    /// Return a clone of only the `"external"` markers currently in the store.
+    pub(crate) fn external_markers(&self) -> Vec<crate::markers::Marker> {
+        self.markers
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|m| m.kind == "external")
+            .cloned()
+            .collect()
     }
     /// The rules changed: forget the cached result, and let runs that started before this call
     /// know they are stale (their results carry the old epoch and are never reused).
@@ -209,17 +260,39 @@ impl Stage for DrcStage {
         // leave the DRC cache intact.
         let auto_refilled = super::zones::last_refilled_in(snap).is_some_and(|s| !s.is_empty())
             || dirty.settings.iter().any(|s| s == "zones.auto_refill");
-        let rects = if !auto_refilled && dirty.settings.iter().all(|s| !drc_setting(s)) { dirty_rects(dirty) } else { None };
+        let incremental_ok = !auto_refilled && dirty.settings.iter().all(|s| !drc_setting(s));
+        let rects = if incremental_ok { dirty_rects(dirty) } else { None };
         let ix = index_of(snap);
         let conn = conn_of(snap, &ix);
         let bbox = bbox_map(ix.copper());
-        let scope = match (&prev, rects) {
-            (Some(p), Some(r)) => Scope::incremental(p, r),
-            _ => Scope::Board,
+        let (scope, net_scope) = match (&prev, rects) {
+            (Some(p), Some(r)) => {
+                let ns = if !dirty.is_whole_board() && dirty.removed_nets == 0 {
+                    if let Some(mut nets) = super::conn::touched_nets(&snap.board, snap, dirty, ix.copper()) {
+                        if !dirty.removed.is_empty() && !nets.contains(&ticad_model::NetId::NONE) {
+                            nets.push(ticad_model::NetId::NONE);
+                        }
+                        NetScope::Incremental(p, nets, &dirty.nets)
+                    } else {
+                        NetScope::Board
+                    }
+                } else {
+                    NetScope::Board
+                };
+                (Scope::incremental(p, r), ns)
+            }
+            _ => (Scope::Board, NetScope::Board),
         };
         let tasks = ctx.tasks();
         let out = local_violations(&snap.board, ix.copper(), &bbox, scope, mode, None, &tasks)
-            .and_then(|local| finish(&snap.board, ix.copper(), &conn, &bbox, snap.rev, epoch, mode, None, None, None, local, &tasks));
+            .and_then(|local| {
+                let mut out = finish(&snap.board, ix.copper(), &conn, &bbox, snap.rev, epoch, mode, None, net_scope, None, None, local, &tasks)?;
+                if tasks.cancelled() {
+                    return None;
+                }
+                out.markers = build_online_markers(&self.shared, &out.all);
+                Some(out)
+            });
         match out {
             Some(out) => Part::Stage(KEY, Arc::new(out)),
             // A superseded run. The pipeline discards its part (see `run_stage`), so this only
@@ -331,8 +404,16 @@ pub(crate) fn local_violations(
     }
 }
 
-/// Add the whole-board checks to `local`, giving the complete result for `rev`. Both lists are
-/// sorted into the stable order. `None` when `task` says the run was cancelled.
+/// What per-net checks cover.
+pub(crate) enum NetScope<'a> {
+    /// Check all nets on the board.
+    Board,
+    /// Keep cached `Unit::Net` violations for untouched nets and re-check only `touched`.
+    Incremental(&'a DrcOut, Vec<ticad_model::NetId>, &'a BTreeSet<String>),
+}
+
+/// Add the per-net and whole-board checks to `local`, giving the complete result for `rev`.
+/// Lists are sorted into the stable order. `None` when `task` says the run was cancelled.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn finish(
     b: &Board,
@@ -343,6 +424,7 @@ pub(crate) fn finish(
     epoch: u64,
     mode: ticad_drc::DrcMode,
     region: Option<Rect>,
+    net_scope: NetScope<'_>,
     library: Option<&ticad_drc::checks::library::LibraryComparison>,
     parity: Option<&ticad_drc::checks::parity::NetlistParity>,
     mut local: Vec<Found>,
@@ -351,18 +433,41 @@ pub(crate) fn finish(
     if task.cancelled() {
         return None;
     }
-    // Per-item and connectivity checks are global and cheap: always run in full.
+    let mut net_scoped = net_violations(b, idx, conn, bbox, net_scope, mode, region, task)?;
+    let board_scoped = board_checks(b, idx, conn, mode, region, library, parity, task).ok()?;
     let mut all = local.clone();
-    let global = global_checks(b, idx, conn, mode, region, library, parity, task).ok()?;
-    all.extend(global.into_iter().map(|v| Found::new(b, bbox, v)));
+    all.extend(net_scoped.iter().cloned());
+    all.extend(board_scoped.into_iter().map(|v| Found::new(b, bbox, v)));
     ticad_geom::par::one_task(task, || {
         apply_waivers_to_found(b, &mut local);
+        apply_waivers_to_found(b, &mut net_scoped);
         apply_waivers_to_found(b, &mut all);
         sort_stable(&mut local);
+        sort_stable(&mut net_scoped);
         sort_stable(&mut all);
     })
     .ok()?;
-    Some(DrcOut { rev, epoch, mode, local, all, library: library.cloned(), parity_notice: None })
+    Some(DrcOut {
+        rev,
+        epoch,
+        mode,
+        local,
+        net_scoped,
+        all,
+        markers: Arc::new(crate::markers::MarkerStore::new()),
+        library: library.cloned(),
+        parity_notice: None,
+    })
+}
+
+fn build_online_markers(shared: &DrcShared, all: &[Found]) -> Arc<crate::markers::MarkerStore> {
+    // Pure stage output: build the snapshot's MarkerStore from `out.all` plus any imported
+    // `"external"` markers without mutating `DrcShared` from a background pipeline worker.
+    let mut store = crate::markers::MarkerStore::new();
+    let mut new_markers = shared.external_markers();
+    new_markers.extend(all.iter().map(crate::markers::Marker::from_found));
+    store.replace_run(None, None, new_markers);
+    Arc::new(store)
 }
 
 fn apply_waivers_to_found(b: &Board, items: &mut [Found]) {
@@ -385,11 +490,15 @@ fn apply_waivers_to_found(b: &Board, items: &mut [Found]) {
 
 /// The stable listing order: by [`Found::key`], then by position.
 fn sort_stable(v: &mut [Found]) {
-    v.sort_by_cached_key(|f| (f.key(), f.pos.x, f.pos.y));
+    v.sort_by(|a, b| {
+        a.sort_key
+            .cmp(&b.sort_key)
+            .then_with(|| a.pos.x.cmp(&b.pos.x))
+            .then_with(|| a.pos.y.cmp(&b.pos.y))
+    });
 }
 
-/// Copper clearance (each item pair once, as KiCad reports it) and copper-to-edge checks:
-/// the region-restricted part of DRC.
+/// Tile-scoped checks from the DRC check registry (`Unit::Tile`).
 fn local_checks(
     b: &Board,
     idx: &ticad_geom::CopperIndex,
@@ -398,31 +507,66 @@ fn local_checks(
     task: &dyn ticad_geom::par::TaskCtx,
 ) -> Result<Vec<ticad_drc::Violation>, ticad_geom::par::Cancelled> {
     let cfg = ticad_drc::DrcConfig::from_board(b);
-    let mut out = if cfg.is_enabled("copper_clearance", opt.mode) {
-        let mut cc = match gpu {
-            Some(bp) => ticad_geom::par::one_task(task, || ticad_drc::copper_clearance_gpu(b, idx, bp, opt))?,
-            None => ticad_drc::copper_clearance_in(b, idx, opt, ticad_drc::DRC_TILE, task)?,
-        };
-        let mut seen = HashSet::new();
-        cc.retain(|v| {
-            let mut k = v.items.clone();
-            k.sort();
-            seen.insert((v.kind, k))
-        });
-        cc
-    } else {
-        Vec::new()
-    };
-    if cfg.is_enabled("copper_edge_clearance", opt.mode) {
-        out.extend(ticad_drc::edge_clearance_in(b, idx, opt, task)?);
+    let drc_ctx = ticad_drc::check::Ctx::new(b, idx, opt)
+        .with_gpu(gpu)
+        .with_task(task);
+    let reg = ticad_drc::check::Registry::default_checks();
+    let mut out = Vec::new();
+    for check in reg.checks() {
+        if check.unit() == ticad_drc::check::Unit::Tile
+            && cfg.is_enabled(check.id(), opt.mode)
+            && check.enabled(&drc_ctx)
+        {
+            out.extend(check.run_in(&drc_ctx, opt.region)?);
+        }
     }
     ticad_drc::config::filter_and_stamp(b, opt.mode, &mut out);
     Ok(out)
 }
 
-/// Per-item sizes, hole-to-hole, library footprint checks, and unconnected items.
 #[allow(clippy::too_many_arguments)]
-fn global_checks(
+fn net_violations(
+    b: &Board,
+    idx: &ticad_geom::CopperIndex,
+    conn: &Connectivity,
+    bbox: &HashMap<ItemRef, Rect>,
+    net_scope: NetScope<'_>,
+    mode: ticad_drc::DrcMode,
+    region: Option<Rect>,
+    task: &dyn ticad_geom::par::TaskCtx,
+) -> Option<Vec<Found>> {
+    match net_scope {
+        NetScope::Board => {
+            let vs = run_unit_checks(b, idx, conn, ticad_drc::check::Unit::Net, mode, region, None, None, None, task).ok()?;
+            Some(vs.into_iter().map(|v| Found::new(b, bbox, v)).collect())
+        }
+        NetScope::Incremental(prev, touched, dirty_net_names) => {
+            let mut touched_names: HashSet<&str> = touched.iter().map(|&n| b.net_name(n)).collect();
+            touched_names.extend(dirty_net_names.iter().map(String::as_str));
+            let mut out: Vec<Found> = prev
+                .net_scoped
+                .iter()
+                .filter(|f| !f.net_names.iter().any(|n| touched_names.contains(n.as_str())))
+                .cloned()
+                .collect();
+            if !touched.is_empty() {
+                let mut seen: HashSet<String> = out.iter().map(Found::key).collect();
+                let vs = run_unit_checks(b, idx, conn, ticad_drc::check::Unit::Net, mode, region, Some(&touched), None, None, task).ok()?;
+                for v in vs {
+                    let f = Found::new(b, bbox, v);
+                    if seen.insert(f.key()) {
+                        out.push(f);
+                    }
+                }
+            }
+            Some(out)
+        }
+    }
+}
+
+/// Board-scoped checks from the DRC check registry (`Unit::Board`).
+#[allow(clippy::too_many_arguments)]
+fn board_checks(
     b: &Board,
     idx: &ticad_geom::CopperIndex,
     conn: &Connectivity,
@@ -432,62 +576,71 @@ fn global_checks(
     parity: Option<&ticad_drc::checks::parity::NetlistParity>,
     task: &dyn ticad_geom::par::TaskCtx,
 ) -> Result<Vec<ticad_drc::Violation>, ticad_geom::par::Cancelled> {
+    run_unit_checks(b, idx, conn, ticad_drc::check::Unit::Board, mode, region, None, library, parity, task)
+}
+
+/// Run every enabled registry check of `unit` (`Unit::Net` or `Unit::Board`).
+///
+/// Shared by both batch `check.drc` and online DRC so both paths run the exact same enabled
+/// registry checks and produce identical violation sets (REQ_RUL_150).
+#[allow(clippy::too_many_arguments)]
+fn run_unit_checks(
+    b: &Board,
+    idx: &ticad_geom::CopperIndex,
+    conn: &Connectivity,
+    unit: ticad_drc::check::Unit,
+    mode: ticad_drc::DrcMode,
+    region: Option<Rect>,
+    nets: Option<&[ticad_model::NetId]>,
+    library: Option<&ticad_drc::checks::library::LibraryComparison>,
+    parity: Option<&ticad_drc::checks::parity::NetlistParity>,
+    task: &dyn ticad_geom::par::TaskCtx,
+) -> Result<Vec<ticad_drc::Violation>, ticad_geom::par::Cancelled> {
     let cfg = ticad_drc::DrcConfig::from_board(b);
-    let mut out = ticad_drc::sizes_with_index_for_mode_in(b, idx, mode, task)?;
-    if cfg.is_enabled("hole_to_hole", mode) {
-        out.extend(ticad_drc::hole_to_hole_in(b, task)?);
-    }
-    if cfg.is_enabled("starved_thermal", mode) {
-        out.extend(ticad_geom::par::one_task(task, || ticad_drc::starved_thermals(b))?);
-    }
-    if cfg.is_enabled("silk_edge_clearance", mode) {
-        out.extend(ticad_drc::checks::edge::silk_edge_clearance_in(b, task)?);
-    }
-    if cfg.is_enabled("silk_over_copper", mode) {
-        out.extend(ticad_drc::silk::silk_over_copper_in(b, task)?);
-    }
-    if cfg.is_enabled("unconnected_items", mode) {
-        for e in &conn.ratsnest {
-            out.push(ticad_drc::Violation::new(
-                b,
-                "unconnected_items",
-                "unconnected items",
-                vec![e.a_item, e.b_item],
-                e.a,
-                None,
-                None,
-                Some(e.length as Nm),
-            ));
-        }
-    }
-    if let Some(cmp) = library {
-        let opts = ticad_drc::DrcOptions { region, skip_unconnected: false, mode };
-        let drc_ctx = ticad_drc::check::Ctx::new(b, idx, &opts)
-            .with_library(Some(cmp))
-            .with_task(task);
-        let reg = ticad_drc::check::Registry::default_checks();
-        for check in reg.checks() {
-            if check.id() == "lib_footprint_mismatch"
-                && cfg.is_enabled(check.id(), mode)
-                && check.enabled(&drc_ctx)
-            {
-                out.extend(check.run_in(&drc_ctx, region)?);
+    let opts = ticad_drc::DrcOptions {
+        region,
+        skip_unconnected: false,
+        mode,
+    };
+    let drc_ctx = ticad_drc::check::Ctx::new(b, idx, &opts)
+        .with_library(library)
+        .with_parity(parity)
+        .with_conn(Some(conn))
+        .with_nets(nets)
+        .with_task(task);
+    let reg = ticad_drc::check::Registry::default_checks();
+    let active: Vec<&dyn ticad_drc::check::Check> = reg
+        .checks()
+        .iter()
+        .map(|c| c.as_ref())
+        .filter(|check| {
+            if check.unit() != unit {
+                return false;
             }
-        }
-    }
-    if let Some(par) = parity {
-        let opts = ticad_drc::DrcOptions { region, skip_unconnected: false, mode };
-        let drc_ctx = ticad_drc::check::Ctx::new(b, idx, &opts)
-            .with_parity(Some(par))
-            .with_task(task);
-        let reg = ticad_drc::check::Registry::default_checks();
-        for check in reg.checks() {
-            if matches!(check.id(), "schematic_parity" | "footprint_net")
-                && cfg.is_enabled(check.id(), mode)
-                && check.enabled(&drc_ctx)
-            {
-                out.extend(check.run_in(&drc_ctx, region)?);
+            // `lib_footprint_issues` is reported separately as a summary note in `drc_report_with`.
+            if check.id() == "lib_footprint_issues" {
+                return false;
             }
+            if check.id() == "lib_footprint_mismatch" && library.is_none() {
+                return false;
+            }
+            if matches!(check.id(), "schematic_parity" | "footprint_net") && parity.is_none() {
+                return false;
+            }
+            cfg.is_enabled(check.id(), mode) && check.enabled(&drc_ctx)
+        })
+        .collect();
+    let mut out = Vec::new();
+    if unit == ticad_drc::check::Unit::Board && !active.is_empty() {
+        let parts = ticad_geom::par::par_items(&active, task, |_, check, _| {
+            check.run_in(&drc_ctx, region)
+        })?;
+        for part in parts {
+            out.extend(part?);
+        }
+    } else {
+        for check in active {
+            out.extend(check.run_in(&drc_ctx, region)?);
         }
     }
     ticad_drc::config::filter_and_stamp(b, mode, &mut out);
@@ -613,6 +766,7 @@ impl Check {
             self.epoch,
             mode,
             self.region,
+            NetScope::Board,
             lib_cmp.as_ref(),
             parity.as_ref(),
             local,
@@ -705,5 +859,229 @@ mod tests {
             assert!(t2.elapsed() < Duration::from_secs(10), "jobs did not drain");
             std::thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    #[test]
+    fn superseded_drc_stage_never_publishes_stale_markers() {
+        use ticad_core::ops::Op;
+        use ticad_model::{NetId, Track};
+
+        let jobs = Arc::new(Jobs::new(2));
+        let board = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/boards/pic_programmer/pic_programmer.kicad_pcb");
+        let mut s = Session::open(&board).unwrap();
+
+        let shared = Arc::new(DrcShared::default());
+        let started = Arc::new(AtomicBool::new(false));
+        let gate = Arc::new((Mutex::new(false), Condvar::new()));
+        let stages: Vec<Arc<dyn Stage>> =
+            crate::pipeline::engine_stages(shared.clone(), Default::default(), None, true)
+                .into_iter()
+                .map(|st| {
+                    if st.key() == KEY {
+                        Arc::new(Held {
+                            inner: st,
+                            started: started.clone(),
+                            gate: gate.clone(),
+                        }) as Arc<dyn Stage>
+                    } else {
+                        st
+                    }
+                })
+                .collect();
+        let pipe = Arc::new(Pipeline::new(jobs.clone(), s.latest(), stages).unwrap());
+        s.set_pipeline(pipe.clone());
+
+        // Let initial run start and wait at the gate, then open it so rev=0 completes.
+        let t0 = Instant::now();
+        while !started.load(Ordering::SeqCst) {
+            assert!(t0.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        *gate.0.lock().unwrap() = true;
+        gate.1.notify_all();
+        while !pipe.is_current() {
+            assert!(t0.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+
+        // Now close the gate again and commit a violation (rev=1).
+        *gate.0.lock().unwrap() = false;
+        started.store(false, Ordering::SeqCst);
+        let viol_uuid = "dddddddd-0000-0000-0000-000000000001".to_owned();
+        let track = {
+            let ref_t = &s.board.tracks[0];
+            Track {
+                geom: ref_t.geom.clone(),
+                width: ref_t.width,
+                layer: ref_t.layer,
+                net: NetId(if ref_t.net.0 == 1 { 2 } else { 1 }),
+                locked: false,
+                uuid: viol_uuid.clone(),
+            }
+        };
+        s.apply(vec![Op::AddTrack(track)]).unwrap();
+
+        let t1 = Instant::now();
+        while !started.load(Ordering::SeqCst) {
+            assert!(t1.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+
+        // Supersede rev=1 with rev=2 (removing the violating track) before rev=1 finishes!
+        s.apply(vec![Op::RemoveTrack { uuid: viol_uuid.clone() }])
+            .unwrap();
+        *gate.0.lock().unwrap() = true;
+        gate.1.notify_all();
+
+        let t2 = Instant::now();
+        while !pipe.is_current() {
+            assert!(t2.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let snap = s.latest().load();
+        let store = crate::markers::online_from_snapshot(&snap).expect("markers published for rev=2");
+        assert!(
+            store
+                .iter()
+                .all(|m| m.key.item_uuids.iter().all(|u| u != &viol_uuid)),
+            "superseded rev=1 leaked stale marker"
+        );
+        assert!(
+            shared.markers().is_empty(),
+            "DrcStage must remain pure and never mutate DrcShared::markers"
+        );
+    }
+
+    #[test]
+    fn per_net_checks_run_online_and_cache_untouched_nets() {
+        use ticad_core::ops::Op;
+        use ticad_model::{LayerId, NetId, Track, TrackGeom};
+
+        let jobs = Arc::new(Jobs::new(2));
+        let board = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/boards/pic_programmer/pic_programmer.kicad_pcb");
+        let mut s = Session::open(&board).unwrap();
+
+        let shared = Arc::new(DrcShared::default());
+        let stages = crate::pipeline::engine_stages(shared.clone(), Default::default(), None, true);
+        let pipe = Arc::new(Pipeline::new(jobs, s.latest(), stages).unwrap());
+        s.set_pipeline(pipe.clone());
+
+        let t0 = Instant::now();
+        while !pipe.is_current() {
+            assert!(t0.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+
+        // Add a dangling track on net 1.
+        let dangling_uuid = "dddddddd-0000-0000-0000-000000000099".to_owned();
+        s.apply(vec![Op::AddTrack(Track {
+            geom: TrackGeom::Segment {
+                a: Point::mm(5.0, 5.0),
+                b: Point::mm(7.0, 5.0),
+            },
+            width: 250_000,
+            layer: LayerId::F_CU,
+            net: NetId(1),
+            locked: false,
+            uuid: dangling_uuid.clone(),
+        })])
+        .unwrap();
+
+        let t1 = Instant::now();
+        while !pipe.is_current() {
+            assert!(t1.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let snap1 = s.latest().load();
+        let out1 = shared.online(&snap1).expect("online DrcOut at rev=1");
+        assert!(
+            out1.net_scoped
+                .iter()
+                .any(|f| f.kind == "track_dangling" && f.violation_key.item_uuids.contains(&dangling_uuid)),
+            "expected track_dangling in online net_scoped violations"
+        );
+
+        // Edit a different net (net 2): the cached track_dangling on net 1 must be preserved.
+        s.apply(vec![Op::AddTrack(Track {
+            geom: TrackGeom::Segment {
+                a: Point::mm(20.0, 20.0),
+                b: Point::mm(22.0, 20.0),
+            },
+            width: 250_000,
+            layer: LayerId::F_CU,
+            net: NetId(2),
+            locked: false,
+            uuid: "dddddddd-0000-0000-0000-000000000098".to_owned(),
+        })])
+        .unwrap();
+
+        let t2 = Instant::now();
+        while !pipe.is_current() {
+            assert!(t2.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let snap2 = s.latest().load();
+        let out2 = shared.online(&snap2).expect("online DrcOut at rev=2");
+        assert!(
+            out2.net_scoped
+                .iter()
+                .any(|f| f.kind == "track_dangling" && f.violation_key.item_uuids.contains(&dangling_uuid)),
+            "cached track_dangling on untouched net 1 was lost"
+        );
+    }
+
+    #[test]
+    fn net_violations_preserves_cached_netless_violation() {
+        let mut board = Board::default();
+        board.nets = vec!["".to_owned(), "VCC".to_owned(), "GND".to_owned()].into();
+        let idx = ticad_geom::CopperIndex::build(&board);
+        let conn = ticad_conn::compute(&board, &idx);
+        let bbox = HashMap::new();
+        let netless = Found::new(
+            &board,
+            &bbox,
+            ticad_drc::Violation {
+                kind: "synthetic_netless",
+                rule: "synthetic_netless".to_owned(),
+                pos: Point::mm(1.0, 1.0),
+                layer: None,
+                required: None,
+                actual: None,
+                severity: ticad_drc::Severity::Warning,
+                items: Vec::new(),
+                item_uuids: Vec::new(),
+                state: ticad_drc::ViolationState::Open,
+            },
+        );
+        assert!(netless.net_names.is_empty());
+        let prev = DrcOut {
+            rev: 1,
+            epoch: 0,
+            mode: ticad_drc::DrcMode::Online,
+            local: Vec::new(),
+            net_scoped: vec![netless.clone()],
+            all: vec![netless.clone()],
+            markers: Arc::new(crate::markers::MarkerStore::new()),
+            library: None,
+            parity_notice: None,
+        };
+        let dirty_nets = BTreeSet::new();
+        let out = net_violations(
+            &board,
+            &idx,
+            &conn,
+            &bbox,
+            NetScope::Incremental(&prev, vec![ticad_model::NetId(1)], &dirty_nets),
+            ticad_drc::DrcMode::Online,
+            None,
+            &ticad_geom::par::NoCtx,
+        )
+        .expect("incremental net_violations");
+        assert!(
+            out.iter().any(|f| f.kind == "synthetic_netless"),
+            "cached net-scoped violation with no net_names was dropped"
+        );
     }
 }

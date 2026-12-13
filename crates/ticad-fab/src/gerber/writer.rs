@@ -587,28 +587,6 @@ pub(crate) fn work_items(b: &Board) -> Vec<Work<'_>> {
     w
 }
 
-/// The solder mask opening diameter of each via of `b` on mask layer `l`, indexed as
-/// `Board::vias`; `None` where the via is tented, does not reach that side, or is shrunk away.
-fn via_mask_openings(b: &Board, l: LayerId) -> Vec<Option<Nm>> {
-    let res = ticad_rules::Resolver::new(b);
-    let stored = ticad_rules::stored::stored_rules(b);
-    let side = if l == LayerId::F_MASK {
-        ticad_rules::Side::Top
-    } else {
-        ticad_rules::Side::Bottom
-    };
-    b.vias
-        .iter()
-        .enumerate()
-        .map(|(i, v)| {
-            let exp =
-                res.mask_expansion_for(b, ticad_geom::ItemRef::Via(i as u32), side, &stored)?;
-            let dia = v.size() + 2 * exp;
-            (dia > 0).then_some(dia)
-        })
-        .collect()
-}
-
 fn net_attr(b: &Board, net: NetId) -> Option<String> {
     let name = b.net_name(net);
     (!name.is_empty()).then(|| name.to_string())
@@ -665,6 +643,9 @@ pub(crate) fn work_ops(
             }
         }
         Work::Pad(p, op, item) => {
+            if p.kind == PadKind::NpThruHole && !super::options::include_npth_on(settings, l) {
+                return;
+            }
             // Mask and paste openings follow the resolved expansions from `ticad_rules::openings`.
             let back = matches!(l, LayerId::B_MASK | LayerId::B_PASTE) as usize;
             let cu = copper_of(l);
@@ -745,6 +726,9 @@ pub(crate) fn work_ops(
             }
         }
         Work::Via(v, i) => {
+            if !super::options::include_vias_on(settings, l) {
+                return;
+            }
             if l.is_copper() {
                 if ticad_conn::copper_on(b, ticad_geom::ItemRef::Via(*i as u32), l, conn) {
                     let attrs = emit_net_attrs.then(|| ObjectAttrs {
@@ -938,16 +922,28 @@ pub(crate) fn layers_gerber_with_settings(
     let mut ops: Vec<Vec<Op>> = Vec::new();
     for &l in layers {
         let openings = if matches!(l, LayerId::F_MASK | LayerId::B_MASK) {
-            via_mask_openings(b, l)
+            super::options::via_mask_openings(b, l, settings)
         } else {
             Vec::new()
+        };
+        let legend_mask = if settings.subtract_mask_from_legend
+            && matches!(l, LayerId::F_SILKS | LayerId::B_SILKS)
+        {
+            let mask = super::options::legend_mask_openings(b, l, settings);
+            (!mask.is_empty()).then_some(mask)
+        } else {
+            None
         };
         let layer_ops: Vec<Vec<Op>> = par_items(&chunks, &NoCtx, |_, c, _| {
             let mut out = Vec::new();
             for w in c.iter() {
                 work_ops(w, b, conn, l, &openings, settings, &mut out);
             }
-            out
+            if let Some(mask) = &legend_mask {
+                super::options::subtract_mask_from_ops(out, mask)
+            } else {
+                out
+            }
         })
         .expect("no cancellation");
         ops.extend(layer_ops);

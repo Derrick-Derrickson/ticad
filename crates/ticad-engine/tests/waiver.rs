@@ -336,6 +336,17 @@ fn waive_by_index_matches_drc_report_order_after_new_violation() {
     eng.open(&pcb_path).unwrap();
     eng.set_waiver_clock(|| 1_700_000_004_000);
 
+    // Disable track_dangling on this minimal pad-less test board so the thin track's
+    // track_width violation is #0 and the pre-existing clearance violation is #1.
+    let mut cfg = ticad_drc::DrcConfig::default();
+    cfg.set_enabled("track_dangling", ticad_drc::DrcMode::Batch, false);
+    cfg.set_enabled("track_dangling", ticad_drc::DrcMode::Online, false);
+    eng.apply(vec![Op::SetSetting {
+        path: "drc.config".into(),
+        value: ticad_model::reflect::Value::Str(cfg.to_json()),
+    }])
+    .unwrap();
+
     // Add a new 0.05 mm track (min_track_width is 0.15 mm), which becomes #0 in check.drc
     // while the pre-existing clearance violation becomes #1 [pre-existing].
     let thin = Track {

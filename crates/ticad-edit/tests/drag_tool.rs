@@ -488,9 +488,12 @@ fn canvas_drag_of_via_previews_and_commits() {
         .smd2("R1", 9.0, 10.0)
         .smd2("R2", 21.0, 10.0)
         .net("N1", &[("R1", "2"), ("R2", "1")])
+        // REQ_RUL_150 / REQ_RUL_108: batch DRC runs `via_dangling`, so the dragged via must
+        // connect two layers (F.Cu -> via -> B.Cu -> second via at R2.1).
         .track("N1", "F.Cu", 10.0, 10.0, 15.0, 10.0, 0.25)
         .via("N1", 15.0, 10.0, 0.6, 0.3)
-        .track("N1", "F.Cu", 15.0, 10.0, 20.0, 10.0, 0.25)
+        .track("N1", "B.Cu", 15.0, 10.0, 20.0, 10.0, 0.25)
+        .via("N1", 20.0, 10.0, 0.6, 0.3)
         .build();
     engine.set_dispatch(Arc::new(registry()));
     let reg = registry();

@@ -606,10 +606,30 @@ fn inject_all_input_classes(
         Duration::from_millis(*t_ms),
     );
     let after_sel_items = current_selection_items(shell);
-    let click_effect =
-        after_sel_items != before_sel_items || shell.shell.state.active_tool != before_tool;
+    // On dense boards the click can land on overlapping items and open the overlap chooser
+    // (REQ_UI_108): that is the click's visible response. Dismiss it with Escape, as a user
+    // would, so it does not swallow the wheel and key events that follow.
+    let chooser_opened = shell.shell.state.pick_menu.is_open();
+    let click_effect = chooser_opened
+        || after_sel_items != before_sel_items
+        || shell.shell.state.active_tool != before_tool;
     if down && up && click_effect {
         record_class(InputClass::Click);
+    }
+    if chooser_opened {
+        for pressed in [true, false] {
+            *t_ms += 16;
+            shell.step_input(
+                egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                Duration::from_millis(*t_ms),
+            );
+        }
     }
 
     // 3. Drag (middle-button pan): verify view center changed.

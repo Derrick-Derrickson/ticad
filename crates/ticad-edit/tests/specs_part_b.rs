@@ -290,9 +290,11 @@ const FIXTURE_CASES: &[FixtureCase] = &[
     FixtureCase { id: "matched.delete", pre: &["netgroup.define bus {NP}", "matched.set bus length longest 0.5"], line: Some("matched.delete bus") },
     FixtureCase { id: "matched.set", pre: &["netgroup.define bus {NP}"], line: Some("matched.set bus length longest 0.5") },
     FixtureCase { id: "check.waive", pre: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={NP}\"", "object.add track \"Start=10mm 10.30mm End=15mm 10.30mm Width=0.25mm Layer=F.Cu\""], line: Some("check.waive 0 accepted") },
+    FixtureCase { id: "check.unwaive", pre: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={NP}\"", "object.add track \"Start=10mm 10.30mm End=15mm 10.30mm Width=0.25mm Layer=F.Cu\"", "check.waive 0 accepted"], line: Some("check.unwaive 0") },
     FixtureCase { id: "check.waive_rule", pre: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={NP}\"", "object.add track \"Start=10mm 10.30mm End=15mm 10.30mm Width=0.25mm Layer=F.Cu\""], line: Some("check.waive_rule clearance accepted") },
     FixtureCase { id: "check.clear_markers", pre: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={NP}\"", "object.add track \"Start=10mm 10.30mm End=15mm 10.30mm Width=0.25mm Layer=F.Cu\"", "check.waive 0 accepted"], line: Some("check.clear_markers remove_waivers") },
     FixtureCase { id: "check.export_findings", pre: &[], line: Some("check.export_findings {DIR}/findings.json") },
+    FixtureCase { id: "check.report", pre: &[], line: Some("check.report {DIR}/drc_report.json json") },
     FixtureCase { id: "check.import_findings", pre: &["check.export_findings {DIR}/findings.json"], line: Some("check.import_findings {DIR}/findings.json") },
 ];
 

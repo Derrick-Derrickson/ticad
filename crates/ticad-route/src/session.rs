@@ -1,5 +1,6 @@
 //! Interactive route session on an immutable board [`Snapshot`] plus pending items.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use ticad_core::{new_uuid, snapshot::Part, Op, Snapshot};
 use ticad_geom::contour::{pt_in_bodies, Body};
@@ -74,6 +75,14 @@ pub struct Route {
     trail: Vec<Point>,
     /// Manual posture override set by `toggle_posture`, held until the next fixed point.
     manual_posture: Option<Posture>,
+    /// Monotonically increasing revision counter for change detection across threads.
+    rev: u64,
+}
+
+static NEXT_ROUTE_REV: AtomicU64 = AtomicU64::new(1);
+
+fn next_route_rev() -> u64 {
+    NEXT_ROUTE_REV.fetch_add(1, Ordering::Relaxed)
 }
 
 impl std::fmt::Debug for Route {
@@ -181,6 +190,46 @@ impl Route {
         };
         r.snapshot = Some(snap);
         Ok(r)
+    }
+
+    /// When a route starts on a multi-layer pad without an explicit layer, prefer a copper layer
+    /// shared with the nearest unrouted target pad on the same net (e.g. a THT start pad going to
+    /// an SMD pad on the bottom).
+    pub fn prefer_shared_start_layer(&mut self, conn: &ticad_conn::Connectivity) {
+        let Some(spec) = self.start_pad.as_deref() else {
+            return;
+        };
+        let Some(snap) = self.snapshot.as_ref() else {
+            return;
+        };
+        let b = &snap.board;
+        let Some((fi, pi)) = b.find_pad(spec) else {
+            return;
+        };
+        let start_layers = b.footprints[fi].pads[pi].layers.copper();
+        let mut best: Option<(f64, LayerId)> = None;
+        for e in conn.ratsnest.iter().filter(|e| e.net == self.net) {
+            for (pt, it) in [(e.a, e.a_item), (e.b, e.b_item)] {
+                if pt == self.start {
+                    continue;
+                }
+                if let ItemRef::Pad { fp, pad } = it {
+                    let tl = b.footprints[fp as usize].pads[pad as usize]
+                        .layers
+                        .copper()
+                        .intersect(start_layers);
+                    if let Some(l) = tl.iter().next() {
+                        let d = pt.dist(self.start);
+                        if best.is_none_or(|b| d < b.0) {
+                            best = Some((d, if tl.contains(self.layer) { self.layer } else { l }));
+                        }
+                    }
+                }
+            }
+        }
+        if let Some((_, l)) = best {
+            self.layer = l;
+        }
     }
 
     pub fn begin(b: &Board, idx: &CopperIndex, start: Start, layer: Option<LayerId>, width: Option<Nm>) -> Result<Route, RouteError> {
@@ -344,7 +393,18 @@ impl Route {
             net_endpoints,
             trail: vec![pos],
             manual_posture: None,
+            rev: next_route_rev(),
         })
+    }
+
+    /// Monotonically increasing revision counter bumped whenever the route state changes.
+    pub fn rev(&self) -> u64 {
+        self.rev
+    }
+
+    /// Bump the revision counter after direct field mutations (e.g. `settings`).
+    pub fn bump_rev(&mut self) {
+        self.rev = next_route_rev();
     }
 
     pub fn snapshot(&self) -> Option<&Arc<Snapshot>> {
@@ -367,6 +427,7 @@ impl Route {
             ));
         }
         self.snapshot = Some(snap);
+        self.bump_rev();
     }
 
     /// Resolve track width, clearance, via size, and differential-pair values for the current
@@ -397,6 +458,7 @@ impl Route {
         crate::sizes::validate_track_width(b, resolved.track_width_limits, width).map_err(RouteError)?;
         self.width = width;
         self.settings.width_choice = WidthChoice::Fixed(width);
+        self.bump_rev();
         Ok(width)
     }
 
@@ -405,6 +467,7 @@ impl Route {
         let resolved = self.resolved_sizes(b);
         self.settings.width_choice = WidthChoice::Rule;
         self.width = resolved.track_width;
+        self.bump_rev();
         self.width
     }
 
@@ -416,6 +479,7 @@ impl Route {
         self.via_size = size;
         self.via_drill = drill;
         self.settings.via_choice = ViaChoice::Fixed { size, drill };
+        self.bump_rev();
         Ok((size, drill))
     }
 
@@ -425,6 +489,7 @@ impl Route {
         self.settings.via_choice = ViaChoice::Rule;
         self.via_size = resolved.via_size;
         self.via_drill = resolved.via_drill;
+        self.bump_rev();
         (self.via_size, self.via_drill)
     }
 
@@ -782,6 +847,7 @@ impl Route {
     pub fn toggle_posture(&mut self) -> Posture {
         let next = self.effective_posture().flipped();
         self.manual_posture = Some(next);
+        self.bump_rev();
         next
     }
 
@@ -789,6 +855,7 @@ impl Route {
     pub fn set_posture(&mut self, posture: Posture) {
         self.settings.posture = posture;
         self.manual_posture = None;
+        self.bump_rev();
     }
 
     /// Record a cursor position since the last fixed point for posture inference.
@@ -812,6 +879,7 @@ impl Route {
         self.manual_posture = None;
         self.trail.clear();
         self.trail.push(self.head);
+        self.bump_rev();
     }
 
     fn finish_accepted_step(&mut self, b: &Board, idx: &CopperIndex) {
@@ -860,12 +928,14 @@ impl Route {
     /// Set the corner arc radius (`None` for auto) for following bends.
     pub fn set_arc_radius(&mut self, radius: Option<Nm>) {
         self.settings.arc_radius = radius;
+        self.bump_rev();
     }
 
     /// Adjust the corner arc radius by one step up (`increase = true`) or down (`increase = false`).
     pub fn step_arc_radius(&mut self, increase: bool) -> Nm {
         let next = crate::arc_corner::step_arc_radius(self.settings.arc_radius, increase);
         self.settings.arc_radius = Some(next);
+        self.bump_rev();
         next
     }
 
@@ -955,12 +1025,14 @@ impl Route {
     /// Switch the session's conflict mode without altering pending segments or the route head.
     pub fn set_conflict_mode(&mut self, mode: ConflictMode) {
         self.settings.conflict_mode = mode;
+        self.bump_rev();
     }
 
     /// Cycle to the next conflict mode in the fixed order without altering pending segments.
     pub fn next_conflict_mode(&mut self) -> ConflictMode {
         let next = self.settings.conflict_mode.next();
         self.settings.conflict_mode = next;
+        self.bump_rev();
         next
     }
 

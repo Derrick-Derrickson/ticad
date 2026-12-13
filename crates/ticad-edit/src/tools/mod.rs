@@ -6,6 +6,7 @@ pub mod measure;
 pub mod move_tool;
 pub mod place;
 pub mod place_mode;
+pub mod route;
 pub mod select;
 pub mod select_rect;
 pub mod select_shapes;
@@ -24,6 +25,7 @@ pub use place::{
     PlaceAttachRequest, UnplacedEntry, UnplacedKind,
 };
 pub use place_mode::{PlaceModeTool, PLACE_MODE_TOOL_ID};
+pub use route::{RouteTool, ROUTE_TOOL_ID};
 pub use select::{
     register_select_prefs, LeftDragMode, SelectTool, PREF_DRAG_UNSELECTED, PREF_LEFT_DRAG_MODE,
 };

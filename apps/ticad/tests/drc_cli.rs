@@ -63,6 +63,8 @@ const CLEAN_BOARD_PCB: &str = r#"(kicad_pcb
   (layers
     (0 "F.Cu" signal)
     (31 "B.Cu" signal)
+    (34 "B.Paste" user)
+    (35 "F.Paste" user)
     (36 "B.SilkS" user "B.Silkscreen")
     (37 "F.SilkS" user "F.Silkscreen")
     (38 "B.Mask" user)
@@ -90,10 +92,10 @@ const CLEAN_BOARD_PCB: &str = r#"(kicad_pcb
 )
 "#;
 
-/// Board with a `copper_edge_clearance` violation (track at x=0.1 mm, within default 0.5 mm of Edge.Cuts).
+/// Board with a `copper_edge_clearance` violation (pad at x=0.2 mm, within default 0.5 mm of Edge.Cuts).
 fn board_with_edge_violation() -> String {
     format!(
-        "{}\n  (segment (start 0.1 10) (end 0.1 20) (width 0.25) (layer \"F.Cu\") (net 0) (uuid \"00000000-0000-0000-0000-000000000201\"))\n)\n",
+        "{}\n  (footprint \"TestLib:TP_1\" (layer \"F.Cu\") (uuid \"00000000-0000-0000-0000-000000000201\") (at 0.2 15)\n    (property \"Reference\" \"TP1\" (at 3 0 0) (layer \"F.SilkS\") (uuid \"00000000-0000-0000-0000-000000000202\"))\n    (property \"Value\" \"TP\" (at 3 1.5 0) (layer \"F.Fab\") (uuid \"00000000-0000-0000-0000-000000000203\"))\n    (pad \"1\" smd rect (at 0 0) (size 0.4 0.4) (layers \"F.Cu\" \"F.Paste\" \"F.Mask\") (net 0 \"\") (uuid \"00000000-0000-0000-0000-000000000204\"))\n  )\n)\n",
         CLEAN_BOARD_PCB.trim_end().trim_end_matches(')')
     )
 }
@@ -111,6 +113,7 @@ const UNFILLED_ZONE_BOARD_PCB: &str = r#"(kicad_pcb
   (layers
     (0 "F.Cu" signal)
     (31 "B.Cu" signal)
+    (35 "F.Paste" user)
     (37 "F.SilkS" user "F.Silkscreen")
     (39 "F.Mask" user)
     (44 "Edge.Cuts" user)
@@ -327,12 +330,12 @@ fn req_rul_167_headless_drc_with_severities_refill_and_parity_writes_report() {
     std::fs::write(&zone_board, UNFILLED_ZONE_BOARD_PCB).unwrap();
     let fill_init = run_ticad(&["run", zone_board.to_str().unwrap(), "zone.fill_all", "--save"]);
     assert!(fill_init.status.success(), "zone.fill_all failed: {}", stderr(&fill_init));
-    // Add a net-0 track inside the filled zone so the fill becomes stale and overlaps it.
-    let with_track = format!(
-        "{}\n  (segment (start 30 18) (end 30 22) (width 0.25) (layer \"F.Cu\") (net 0) (uuid \"00000000-0000-0000-0000-000000000401\"))\n)\n",
+    // Add a net-0 pad inside the filled zone so the fill becomes stale and overlaps it.
+    let with_pad = format!(
+        "{}\n  (footprint \"TestLib:TP_1\" (layer \"F.Cu\") (uuid \"00000000-0000-0000-0000-000000000401\") (at 30 20)\n    (property \"Reference\" \"TP1\" (at 0 -1.5 0) (layer \"F.SilkS\") (uuid \"00000000-0000-0000-0000-000000000402\"))\n    (property \"Value\" \"TP\" (at 0 1.5 0) (layer \"F.Fab\") (uuid \"00000000-0000-0000-0000-000000000403\"))\n    (pad \"1\" smd rect (at 0 0) (size 0.9 0.95) (layers \"F.Cu\" \"F.Paste\" \"F.Mask\") (net 0 \"\") (uuid \"00000000-0000-0000-0000-000000000404\"))\n  )\n)\n",
         std::fs::read_to_string(&zone_board).unwrap().trim_end().trim_end_matches(')')
     );
-    std::fs::write(&zone_board, with_track).unwrap();
+    std::fs::write(&zone_board, with_pad).unwrap();
     let without_refill = run_ticad(&["drc", zone_board.to_str().unwrap()]);
     assert_eq!(
         without_refill.status.code(),

@@ -90,6 +90,7 @@ pub struct ShellState {
     pub editor: EditorState,
     pub overlays: crate::overlays::OverlayRegistry,
     pub(crate) label_settings: crate::overlays::LabelSettingsHandle,
+    pub(crate) cursor_readout: crate::overlays::CursorReadoutHandle,
     pub(crate) cursor_settings: crate::overlays::CursorSettingsHandle,
     pub(crate) clearance_settings: crate::overlays::ClearanceSettingsHandle,
     pub(crate) grid_settings: crate::overlays::GridSettingsHandle,
@@ -110,6 +111,10 @@ pub struct ShellState {
     pub(crate) keymap_handle: Option<KeymapHandle>,
     pub(crate) units_handle: Option<UnitsHandle>,
     pub(crate) net_report_handle: Option<ticad_edit::net_rows::NetReportHandle>,
+    pub(crate) violation_nav_handle: Option<ticad_edit::violation_view::ViolationNavHandle>,
+    pub(crate) pending_open_rule: Option<String>,
+    pub(crate) pending_violations_filter: Option<ticad_edit::violation_view::SeverityFilter>,
+    pub(crate) panel_context_menu_handled: bool,
     last_units: ticad_model::numeric::LengthUnit,
     pub(crate) view_handle: Option<ViewHandle>,
     pub(crate) last_view_rev: u64,
@@ -248,6 +253,9 @@ impl ShellState {
         let net_report_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.net_report()));
+        let violation_nav_handle = handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.violation_nav()));
         let view_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.view()));
@@ -280,6 +288,7 @@ impl ShellState {
         let recovery_status = handle.recovery_status();
         let mut scale = DisplayScale::default();
         let label_settings = crate::overlays::LabelSettingsHandle::default();
+        let cursor_readout = crate::overlays::CursorReadoutHandle::default();
         let cursor_settings = crate::overlays::CursorSettingsHandle::default();
         let clearance_settings = crate::overlays::ClearanceSettingsHandle::default();
         let grid_settings = crate::overlays::GridSettingsHandle::default();
@@ -305,6 +314,7 @@ impl ShellState {
             }
             scale.sync_from_prefs(ph);
             label_settings.sync_from_prefs(ph);
+            cursor_readout.sync_from_prefs(ph);
             cursor_settings.sync_from_prefs(ph);
             clearance_settings.sync_from_prefs(ph);
             grid_settings.sync_from_prefs(ph);
@@ -351,6 +361,8 @@ impl ShellState {
         editor.set_sheet_visible(view_handle.as_ref().is_some_and(ViewHandle::sheet));
         editor.set_grid_visible(view_handle.as_ref().is_none_or(ViewHandle::grid));
         editor.attach_wake(wake.clone());
+        editor.attach_jobs(handle.jobs());
+        editor.set_route_settings(handle.route_settings());
         if let Some(sender) = handle.tool_state_sender() {
             editor.attach_tool_state_sender(sender);
         }
@@ -388,9 +400,11 @@ impl ShellState {
                 grid_settings.clone(),
                 hover_settings.clone(),
                 hover_tracker.clone(),
+                cursor_readout.clone(),
                 appearance_handle.clone(),
             ),
             label_settings,
+            cursor_readout,
             cursor_settings,
             clearance_settings,
             grid_settings,
@@ -411,6 +425,10 @@ impl ShellState {
             keymap_handle,
             units_handle,
             net_report_handle,
+            violation_nav_handle,
+            pending_open_rule: None,
+            pending_violations_filter: None,
+            panel_context_menu_handled: false,
             last_units,
             view_handle,
             last_view_rev: 0,
@@ -684,6 +702,23 @@ impl ShellState {
             .is_some_and(|ph| self.label_settings.sync_from_prefs(ph))
     }
 
+    pub(crate) fn sync_cursor_readout(&mut self) -> bool {
+        let mut changed = self
+            .prefs_handle
+            .as_ref()
+            .is_some_and(|ph| self.cursor_readout.sync_from_prefs(ph));
+        if let Some(d) = self.handle.dispatcher()
+            && let Some(reg) = d.as_any().downcast_ref::<Registry>()
+        {
+            let app = reg.appearance().get();
+            if self.cursor_readout.get().appearance != app {
+                self.cursor_readout.set_appearance(app);
+                changed = true;
+            }
+        }
+        changed
+    }
+
     pub(crate) fn sync_cursor_settings(&mut self) -> bool {
         self.prefs_handle
             .as_ref()
@@ -903,6 +938,9 @@ impl ShellState {
     }
 
     fn is_ui_thread_view_command(&self, id: &str) -> bool {
+        if id == "drc.next" || id == "drc.prev" {
+            return true;
+        }
         if (!id.starts_with("view.")
             && !id.starts_with("cursor.")
             && !id.starts_with("ui.toolbar_")
@@ -1167,6 +1205,11 @@ impl ShellState {
                 }
             }
         }
+        self.editor
+            .on_command_result(cmd, !reply.is_error, self.snapshot.as_deref());
+        let active_route = self.handle.active_route();
+        self.editor
+            .sync_route(active_route.as_deref(), self.snapshot.as_deref());
     }
 
     fn open_under_cursor_popup(
@@ -1336,6 +1379,110 @@ impl ShellState {
         self.pick_menu.close();
     }
 
+    /// Activate an interactive canvas tool (`select`, `move`, `route`, or `draw`) via `EditorState::activate_tool`.
+    pub fn activate_interactive_tool(&mut self, tool_id: &str) -> bool {
+        let Some(snap) = self.snapshot.clone() else {
+            return false;
+        };
+        let (selection, appearance, units) = if let Some(d) = self.handle.dispatcher()
+            && let Some(reg) = d.as_any().downcast_ref::<Registry>()
+        {
+            (
+                reg.selection().inner().clone(),
+                reg.appearance(),
+                reg.units(),
+            )
+        } else {
+            (
+                self.editor
+                    .shared_selection()
+                    .map(|s| s.inner().clone())
+                    .unwrap_or_else(|| {
+                        Arc::new(std::sync::Mutex::new(self.editor.selection.clone()))
+                    }),
+                ticad_edit::appearance::AppearanceHandle::default(),
+                ticad_edit::units::UnitsHandle::default(),
+            )
+        };
+        match tool_id {
+            "select" => {
+                while self
+                    .editor
+                    .active_tool_id()
+                    .is_some_and(|id| id != "select")
+                {
+                    if self.editor.pop_tool(&snap).is_none() {
+                        break;
+                    }
+                }
+                self.active_tool = crate::tr!("tool-select", context: "Default active tool name");
+                true
+            }
+            "move" => {
+                let snapper = self.tool_snapper(&appearance, false);
+                let tool = ticad_edit::tools::MoveTool::new(selection, appearance, units)
+                    .with_snapper(snapper);
+                let step = self.editor.activate_tool(Box::new(tool), &snap);
+                self.sync_tool_back_handler();
+                self.active_tool = crate::tr!("tool-move", context: "Toolbox move tool name");
+                for cmd in step.commands {
+                    self.send_command(&cmd.id, cmd.params);
+                }
+                true
+            }
+            "route" => {
+                let snapper = self.tool_snapper(&appearance, true);
+                let tool = ticad_edit::tools::RouteTool::new(appearance).with_snapper(snapper);
+                let step = self.editor.activate_tool(Box::new(tool), &snap);
+                if let Some(active_route) = self.handle.active_route() {
+                    self.editor.sync_route(Some(&active_route), Some(&snap));
+                }
+                self.sync_tool_back_handler();
+                self.active_tool = crate::tr!("tool-route", context: "Toolbox route tool name");
+                for cmd in step.commands {
+                    self.send_command(&cmd.id, cmd.params);
+                }
+                true
+            }
+            "draw" => {
+                let snapper = self.tool_snapper(&appearance, false);
+                let tool = ticad_edit::tools::DrawTool::new(appearance)
+                    .with_units(units)
+                    .with_snapper(snapper);
+                let step = self.editor.activate_tool(Box::new(tool), &snap);
+                self.sync_tool_back_handler();
+                self.active_tool = crate::tr!("tool-draw", context: "Toolbox draw tool name");
+                for cmd in step.commands {
+                    self.send_command(&cmd.id, cmd.params);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn tool_snapper(
+        &self,
+        appearance: &ticad_edit::appearance::AppearanceHandle,
+        include_hotspots: bool,
+    ) -> Arc<ticad_edit::snap::Snapper> {
+        let mut snapper = match &self.prefs_handle {
+            Some(prefs) => ticad_edit::snap::Snapper::with_prefs(prefs.clone()),
+            None => ticad_edit::snap::Snapper::new(),
+        };
+        if include_hotspots {
+            let source = match &self.prefs_handle {
+                Some(prefs) => ticad_edit::snap_objects::ObjectHotspotSource::with_prefs(
+                    prefs.clone(),
+                ),
+                None => ticad_edit::snap_objects::ObjectHotspotSource::new(),
+            }
+            .with_appearance(appearance.clone());
+            snapper.add_source(Box::new(source));
+        }
+        Arc::new(snapper)
+    }
+
     /// Send a registry command to the commit thread without blocking the UI thread.
     /// Read-only view commands are answered synchronously on the UI thread so they never
     /// enter the commit queue and take effect in the same frame (ARCH_UI_005).
@@ -1362,6 +1509,14 @@ impl ShellState {
         from_hotkey: bool,
         from_cmdline: bool,
     ) {
+        if id == "route.begin" && params.0.is_empty() && !from_cmdline {
+            let _ = self.activate_interactive_tool("route");
+            return;
+        }
+        if id == "edit.move" && params.0.is_empty() && from_hotkey {
+            let _ = self.activate_interactive_tool("move");
+            return;
+        }
         if id == "check.drc" && params.bool("refill").is_none() {
             let stale_count = self
                 .snapshot
@@ -1451,7 +1606,7 @@ impl ShellState {
         if self.is_ui_thread_view_command(id) {
             let reply = self.handle.invoke_read(id, params);
             if !reply.text.is_empty() {
-                if reply.is_error {
+                if reply.is_error || id == "drc.next" || id == "drc.prev" {
                     self.status.set_transient(reply.text.clone());
                 }
                 self.log.push(reply.text.clone());
@@ -1470,6 +1625,7 @@ impl ShellState {
                 self.osd.show(indicator.clone());
             }
             self.sync_view_from_handle();
+            let _ = crate::multi_view::sync_shared_selection(self);
             self.sync_units_from_handle();
             let _ = self.drain_pending_cursor_moves();
             let _ = self.drain_pending_cursor_clicks();
@@ -1636,6 +1792,14 @@ impl ShellState {
             }
             changed = true;
         }
+        let rs = self.handle.route_settings();
+        if rs != *self.editor.route_settings() {
+            self.editor.set_route_settings(rs);
+            changed = true;
+        }
+        let active_route = self.handle.active_route();
+        self.editor
+            .sync_route(active_route.as_deref(), self.snapshot.as_deref());
         if crate::notifications::sync_stale_zones(self) {
             changed = true;
         }
@@ -1659,6 +1823,9 @@ impl ShellState {
             changed = true;
         }
         if self.sync_label_settings() {
+            changed = true;
+        }
+        if self.sync_cursor_readout() {
             changed = true;
         }
         if self.sync_cursor_settings() {
@@ -1782,6 +1949,7 @@ impl ShellState {
             s.grid_settings.clone(),
             s.hover_settings.clone(),
             s.hover_tracker.clone(),
+            s.cursor_readout.clone(),
             appearance_handle,
         );
         let _ = crate::multi_view::sync_shared_selection(&mut s);
@@ -1939,6 +2107,7 @@ impl Shell {
         };
         shell.palette.warm(&shell.state);
         crate::panels::console::ConsolePanel::register(&mut shell);
+        crate::panels::design_status::DesignStatusPanel::register(&mut shell);
         crate::panels::history::HistoryPanel::register(&mut shell);
         crate::panels::history_versions::VersionsPanel::register(&mut shell);
         crate::panels::layers::LayersPanel::register(&mut shell);
@@ -2096,6 +2265,23 @@ impl Shell {
                 Some(page) => self.board_setup.open_page(&page),
                 None => self.board_setup.open(),
             }
+        }
+        if let Some(rule) = self.state.pending_open_rule.take() {
+            self.preferences.close();
+            self.shortcuts.close();
+            self.toolbars.close();
+            let snap = self.state.snapshot.clone();
+            self.board_setup
+                .open_rule(&rule, snap.as_ref().map(|s| &*s.board));
+        }
+        if let Some(filter) = self.state.pending_violations_filter.take()
+            && let Some(panel) = self
+                .workspace
+                .panel_mut::<crate::panels::violations::ViolationsPanel>(
+                    crate::panels::violations::PANEL_ID,
+                )
+        {
+            panel.set_severity_filter(filter);
         }
     }
 
@@ -2825,9 +3011,12 @@ impl Shell {
         self.frame_regions.status_bar = Some(r.inner);
 
         // 5. Command line immediately above the status bar (UIG-007, UIG-014)
+        // No vertical margin or separator: the input is already a full 24 px target (UIG-032), and
+        // any extra height comes out of the canvas (canvas at least 60 % of the default layout).
         let r = egui::Panel::bottom("command_line")
             .min_size(command_line_h)
-            .frame(bar_frame(view_fill))
+            .show_separator_line(false)
+            .frame(bar_frame(view_fill).inner_margin(egui::Margin::symmetric(6, 0)))
             .show(root, |ui| {
                 let inner = ui.scope(|ui| {
                     if let Some(slot) = &mut self.command_line_slot {
@@ -3411,12 +3600,14 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                             && ui.input(|i| {
                                 i.pointer.button_released(egui::PointerButton::Secondary)
                             }));
-                    if right_click {
+                    let handled_by_panel = std::mem::take(&mut self.state.panel_context_menu_handled);
+                    if !handled_by_panel && right_click {
                         let pos = ui
                             .input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos()))
                             .unwrap_or_else(|| panel_rect.center());
                         self.menus.open_panel_context_menu(pos, self.state);
-                    } else if !text_input_focused(ui.ctx())
+                    } else if !handled_by_panel
+                        && !text_input_focused(ui.ctx())
                         && ui.input(|i| {
                             i.key_pressed(egui::Key::Menu)
                                 || (i.modifiers.shift && i.key_pressed(egui::Key::F10))
