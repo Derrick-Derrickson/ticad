@@ -4,7 +4,7 @@ use crate::units::DisplayUnits;
 use crate::view::{ViewState, ViewportSize};
 use crate::view_fit::{DEFAULT_FIT_MARGIN, footprint_bbox};
 use ticad_core::Snapshot;
-use ticad_engine::markers::from_snapshot as markers_from_snapshot;
+use ticad_engine::markers::any_from_snapshot as markers_any_from_snapshot;
 use ticad_model::geom::{pad_bbox, track_bbox};
 use ticad_model::units::{Nm, Point, Rect};
 use ticad_model::{Board, Footprint, NetId};
@@ -152,7 +152,7 @@ fn find_net(board: &Board, name: &str) -> Option<NetId> {
 }
 
 fn resolve_marker(snapshot: &Snapshot, target: &str) -> Option<GotoTarget> {
-    let store = markers_from_snapshot(snapshot)?;
+    let store = markers_any_from_snapshot(snapshot)?;
     let stripped = target.strip_prefix("marker:").unwrap_or(target);
     let one_based = stripped
         .strip_prefix('#')
@@ -431,7 +431,7 @@ pub fn search_goto_cancellable<F: Fn() -> bool>(
         return None;
     }
 
-    if let Some(store) = markers_from_snapshot(snapshot) {
+    if let Some(store) = markers_any_from_snapshot(snapshot) {
         for (idx, m) in store.iter().enumerate() {
             if idx & 255 == 0 && is_cancelled() {
                 return None;

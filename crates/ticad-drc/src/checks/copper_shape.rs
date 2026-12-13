@@ -79,6 +79,9 @@ fn run_net_copper_shape(ctx: &Ctx<'_>, mode: ShapeCheckKind) -> Result<Vec<Viola
     if ctx.task.cancelled() {
         return Err(Cancelled);
     }
+    if ctx.nets.is_some_and(<[NetId]>::is_empty) {
+        return Ok(Vec::new());
+    }
     let b = ctx.board;
     let default_min = match mode {
         ShapeCheckKind::ConnectionWidth => b.rules.min_connection,
@@ -99,6 +102,9 @@ fn run_net_copper_shape(ctx: &Ctx<'_>, mode: ShapeCheckKind) -> Result<Vec<Viola
             continue;
         }
         if matches!(mode, ShapeCheckKind::ConnectionWidth) && it.net.is_none() {
+            continue;
+        }
+        if ctx.nets.is_some_and(|n| !n.contains(&it.net)) {
             continue;
         }
         by_net.entry(it.net).or_default().push(idx);

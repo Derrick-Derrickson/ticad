@@ -56,7 +56,7 @@ impl Check for IsolatedCopperCheck {
     }
 
     fn run_in(&self, ctx: &Ctx<'_>, scope: Region) -> Result<Vec<Violation>, Cancelled> {
-        isolated_copper_in(ctx.board, ctx.index, scope, ctx.task)
+        isolated_copper_in(ctx.board, ctx.index, ctx.conn, scope, ctx.task)
     }
 }
 
@@ -69,13 +69,24 @@ pub fn register(reg: &mut Registry) {
 fn isolated_copper_in(
     b: &Board,
     idx: &ticad_geom::CopperIndex,
+    precomputed: Option<&ticad_conn::Connectivity>,
     scope: Region,
     task: &dyn TaskCtx,
 ) -> Result<Vec<Violation>, Cancelled> {
-    let conn = if task.scheduled() {
-        ticad_conn::compute_in(b, idx, task)?
-    } else {
-        ticad_conn::compute(b, idx)
+    if !b.zones.iter().any(|z| !z.fills.is_empty()) {
+        return Ok(Vec::new());
+    }
+    let owned_conn;
+    let conn = match precomputed {
+        Some(c) => c,
+        None => {
+            owned_conn = if task.scheduled() {
+                ticad_conn::compute_in(b, idx, task)?
+            } else {
+                ticad_conn::compute(b, idx)
+            };
+            &owned_conn
+        }
     };
     let mut connected_clusters = HashSet::new();
     for (i, it) in idx.items.iter().enumerate() {

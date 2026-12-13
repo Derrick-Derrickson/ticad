@@ -427,6 +427,13 @@ impl Engine {
         self.drc_task_wrap = Some(Arc::new(wrap));
     }
 
+    /// Pin the number of background/foreground job workers used when opening a board (for
+    /// deterministic thread-count tests).
+    #[doc(hidden)]
+    pub fn set_workers(&mut self, workers: usize) {
+        self.jobs = Some(Arc::new(ticad_core::jobs::Jobs::new(workers.max(1))));
+    }
+
     /// Wrap the `JobTasks` passed to `zone.fill*` foreground jobs (for deterministic test gating).
     #[doc(hidden)]
     pub fn set_zone_task_wrap(
@@ -697,6 +704,13 @@ impl Engine {
                 Some(Err(_)) | None => return err("the DRC baseline check failed"),
             };
             self.drc_baseline = Some(baseline);
+            // Settle the initial pipeline stages so queries and view-only commands see a stable
+            // snapshot on normal-sized boards.
+            let _ = self.connectivity()?;
+            let _ = self.stage_part::<pipeline::zones::Stale>(pipeline::zones::KEY)?;
+            if self.online_drc {
+                let _ = self.stage_part::<pipeline::drc::DrcOut>(pipeline::drc::KEY)?;
+            }
         }
         let mut notes = self.s()?.notes.clone();
         if let Some(n) = journal_note {
@@ -3775,7 +3789,7 @@ impl Engine {
     /// Return the current DRC violation marker store (from the latest snapshot when attached).
     pub fn markers(&self) -> R<Arc<markers::MarkerStore>> {
         let snap = self.snapshot()?;
-        if let Some(store) = markers::from_snapshot(&snap) {
+        if let Some(store) = markers::any_from_snapshot(&snap) {
             return Ok(store);
         }
         Ok(self.drc_shared.markers())

@@ -3798,6 +3798,7 @@ dependencies = [
  "rayon",
  "serde",
  "serde_json",
+ "ticad-agent",
  "ticad-conn",
  "ticad-core",
  "ticad-drc",

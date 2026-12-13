@@ -163,6 +163,9 @@ fn track_angle(b: &Board) -> Vec<Violation> {
     }
     let angle_kind = RuleKind::Other("track_angle".into());
     let res = Resolver::new(b);
+    if !res.custom.iter().any(|r| r.enabled && r.kind == angle_kind) {
+        return Vec::new();
+    }
 
     type EndpointBuckets = HashMap<(LayerId, NetId, i64, i64), Vec<(usize, Point, u8)>>;
     const CELL: i64 = 1000;
@@ -252,6 +255,9 @@ fn track_angle(b: &Board) -> Vec<Violation> {
 pub(crate) fn track_segment_length_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, Cancelled> {
     let len_kind = RuleKind::Other("track_segment_length".into());
     let res = Resolver::new(b);
+    if !res.custom.iter().any(|r| r.enabled && r.kind == len_kind) {
+        return Ok(Vec::new());
+    }
 
     let mut centered_vias: HashSet<(LayerId, NetId, Point)> = HashSet::with_capacity(b.tracks.len() * 2);
     for t in &b.tracks {

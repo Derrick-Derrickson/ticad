@@ -5,7 +5,7 @@ use std::f64::consts::PI;
 
 use ticad_core::Snapshot;
 use ticad_drc::{Severity, Violation, ViolationKey, ViolationState};
-use ticad_engine::markers::{from_snapshot as markers_from_snapshot, Marker};
+use ticad_engine::markers::{any_from_snapshot as markers_any_from_snapshot, Marker};
 use ticad_geom::prim::Prim;
 use ticad_model::{to_mm, Board, Point, Rect};
 use ticad_render::overlay::{GlyphKind, OverlayColor, OverlayList, OverlayToken, StrokePattern};
@@ -407,7 +407,7 @@ fn emit_prim_outline(prim: &Prim, color: OverlayColor, out: &mut OverlayList) {
 
 /// Collect all violation markers from the snapshot's [`MarkerStore`] or fallback DRC violations.
 pub fn collect_markers(snapshot: &Snapshot) -> Cow<'_, [Marker]> {
-    if let Some(store) = markers_from_snapshot(snapshot) {
+    if let Some(store) = markers_any_from_snapshot(snapshot) {
         return Cow::Owned(store.iter().cloned().collect());
     }
     if let Some(violations) = snapshot.violations() {
