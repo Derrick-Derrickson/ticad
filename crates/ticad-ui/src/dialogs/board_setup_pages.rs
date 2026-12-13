@@ -2209,7 +2209,7 @@ mod tests {
         );
         assert_eq!(
             format_rule_values(&make_rule(RuleKind::Clearance, 250_000), LengthUnit::Mm),
-            "opt 0.25 mm"
+            "opt 0.2500 mm"
         );
     }
 
