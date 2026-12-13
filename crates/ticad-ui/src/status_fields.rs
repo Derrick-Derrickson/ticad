@@ -251,7 +251,10 @@ pub fn sync_status_fields(state: &mut ShellState) -> bool {
         }
     }
 
-    let zoom = Some(zoom_percent(&state.editor.view));
+    let zoom = state
+        .snapshot
+        .as_ref()
+        .map(|_| zoom_percent(&state.editor.view));
     if state.status.zoom_pct != zoom {
         state.status.zoom_pct = zoom;
         changed = true;
