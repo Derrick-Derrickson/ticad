@@ -9,6 +9,7 @@ use ticad_edit::overlays::markers::{
     select_marker, select_marker_at, DEFAULT_MARKER_BUDGET, MARKER_GLYPH_SIZE_PX,
 };
 use ticad_edit::units::DisplayUnits;
+use ticad_edit::violation_view::{SnapshotViolationSource, ViolationSource};
 use ticad_edit::EditorState;
 use ticad_engine::markers::{Marker, MarkerStore, KEY as MARKERS_KEY};
 use ticad_engine::Engine;
@@ -499,12 +500,19 @@ fn online_drc_markers_visible_in_violation_source_and_survive_sync_snapshot() {
     // No batch run: batch store is absent.
     assert!(ticad_engine::markers::from_snapshot(&snap).is_none());
 
-    // Canvas marker overlay must surface the online violation, while batch SnapshotViolationSource stays empty.
+    // Canvas marker overlay and SnapshotViolationSource must both surface the online violation
+    // without a batch run.
     let markers = collect_markers(&snap);
     let clearance_marker = markers
         .iter()
         .find(|m| m.kind == "clearance" && m.key.item_uuids.iter().any(|u| u == &viol_uuid))
         .expect("collect_markers must see online clearance violation");
+    let rows = SnapshotViolationSource.violations(&snap);
+    assert!(
+        rows.iter()
+            .any(|r| r.kind == "clearance" && r.object_uuids.iter().any(|u| u == &viol_uuid)),
+        "SnapshotViolationSource.violations must surface the online clearance violation without a batch run"
+    );
 
     // Selecting the online marker must survive EditorState::sync_snapshot.
     let mut editor = EditorState::new();
