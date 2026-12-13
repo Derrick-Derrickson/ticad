@@ -376,6 +376,7 @@ impl ShellState {
         status.units = last_units;
         status.grid = snapshot.as_ref().and_then(|s| s.board.grids.active_grid()).map(|g| g.spacing_x);
         status.grid_hidden = !editor.grid_visible();
+        status.zoom_pct = snapshot.as_ref().map(|_| zoom_percent(&editor.view));
         status.unrouted_count = snapshot
             .as_deref()
             .and_then(crate::status_unrouted::unrouted_count_from_snapshot);
@@ -871,7 +872,7 @@ impl ShellState {
         if let Some(vh) = &self.view_handle {
             self.last_view_rev = vh.set_state(self.editor.view.clone());
         }
-        self.status.zoom_pct = Some(zoom_percent(&self.editor.view));
+        self.status.zoom_pct = self.snapshot.as_ref().map(|_| zoom_percent(&self.editor.view));
     }
 
     /// Push local `editor.view` changes from a continuous pan or zoom gesture to [`ViewHandle`].
@@ -879,7 +880,7 @@ impl ShellState {
         if let Some(vh) = &self.view_handle {
             self.last_view_rev = vh.record_continuous(self.editor.view.clone(), Instant::now());
         }
-        self.status.zoom_pct = Some(zoom_percent(&self.editor.view));
+        self.status.zoom_pct = self.snapshot.as_ref().map(|_| zoom_percent(&self.editor.view));
     }
 
     fn sync_view_from_handle(&mut self) -> bool {
@@ -899,7 +900,7 @@ impl ShellState {
             self.editor.set_sheet_visible(sheet);
             self.editor.set_grid_visible(grid);
             self.status.grid_hidden = !grid;
-            self.status.zoom_pct = Some(zoom_percent(&self.editor.view));
+            self.status.zoom_pct = self.snapshot.as_ref().map(|_| zoom_percent(&self.editor.view));
             if let Some(bc) = vh.take_board_cursor() {
                 self.apply_board_cursor(bc);
             }
@@ -1810,6 +1811,7 @@ impl ShellState {
                     self.status.grid = snap.board.grids.active_grid().map(|g| g.spacing_x);
                 } else {
                     self.status.grid = None;
+                    self.status.zoom_pct = None;
                 }
             }
             changed = true;
