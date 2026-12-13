@@ -3156,7 +3156,7 @@ impl Shell {
                 .resizable(true)
                 .default_size(default_h)
                 .min_size(min_bottom_h)
-                .frame(egui::Frame::NONE)
+                .frame(egui::Frame::new().fill(chrome_fill))
                 .show(root, |ui| {
                     ui.set_clip_rect(ui.max_rect());
                     bottom_tree.ui(&mut behavior, ui);
@@ -3216,7 +3216,7 @@ impl Shell {
         let dock_targets = visible_dock_targets(&self.workspace);
         let mut arrange_out = crate::view_arrange::ArrangeFrameOutput::default();
         let dock_resp = egui::CentralPanel::default()
-            .frame(egui::Frame::NONE)
+            .frame(egui::Frame::new().fill(chrome_fill))
             .show(root, |ui| {
                 if !self.state.messages.is_empty() {
                     let events = self.state.messages.show(ui, &self.state.ui_tokens);
@@ -3722,6 +3722,8 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                     let title = panel.title().to_owned();
                     let is_solo = !self.tabbed_panes.contains(&tile_id);
                     let pane_rect = ui.max_rect();
+                    ui.painter()
+                        .rect_filled(pane_rect, 0.0, self.state.ui_tokens.bg_window);
                     let resp = ui.scope(|ui| {
                         ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
                         if is_solo {
@@ -4258,6 +4260,7 @@ impl Core {
             &mut out,
             target_view,
             size,
+            shell.state.ui_tokens.clear_color(),
         );
         for id in &pending_viewport_frees {
             self.egui_renderer.free_texture(id);
@@ -4298,6 +4301,7 @@ fn render_egui_to_view(
     out: &mut egui::FullOutput,
     target_view: &wgpu::TextureView,
     size: [u32; 2],
+    clear_color: [f64; 4],
 ) {
     let shapes = std::mem::take(&mut out.shapes);
     let jobs = egui_ctx.tessellate(shapes, out.pixels_per_point);
@@ -4321,10 +4325,10 @@ fn render_egui_to_view(
                 resolve_target: None,
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color {
-                        r: 0.06,
-                        g: 0.07,
-                        b: 0.09,
-                        a: 1.0,
+                        r: clear_color[0],
+                        g: clear_color[1],
+                        b: clear_color[2],
+                        a: clear_color[3],
                     }),
                     store: wgpu::StoreOp::Store,
                 },
@@ -4422,6 +4426,13 @@ impl<'a> WinitViewportHost<'a> {
             }
         };
         let view = frame.texture.create_view(&Default::default());
+        let wf = ctx.style_of(ctx.theme()).visuals.window_fill;
+        let vp_clear = [
+            wf.r() as f64 / 255.0,
+            wf.g() as f64 / 255.0,
+            wf.b() as f64 / 255.0,
+            1.0,
+        ];
         render_egui_to_view(
             self.gpu,
             self.egui_renderer,
@@ -4429,6 +4440,7 @@ impl<'a> WinitViewportHost<'a> {
             &mut out,
             &view,
             [child.config.width, child.config.height],
+            vp_clear,
         );
         child
             .egui_state

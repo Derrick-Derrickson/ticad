@@ -16,7 +16,7 @@ use ticad_edit::commands::registry;
 use ticad_engine::command::{Params, Value};
 use ticad_ui::app::HeadlessShell;
 use ticad_ui::i18n::{command_title, locale, set_locale};
-use ticad_ui::tokens::{contrast_ratio, ThemeMode, Tokens, PT_TO_PX};
+use ticad_ui::tokens::{contrast_ratio, relative_luminance, user_colour, ThemeMode, Tokens, PT_TO_PX};
 
 static CONFORMANCE_LOCK: Mutex<()> = Mutex::new(());
 
@@ -1852,6 +1852,190 @@ fn no_panel_text_is_clipped_at_100_and_200_percent() {
     assert!(
         violations.is_empty(),
         "panel text clipping violations ({}):\n{}",
+        violations.len(),
+        violations.join("\n")
+    );
+}
+
+fn sample_rgb(rgba: &[u8], width: usize, height: usize, x: usize, y: usize) -> [u8; 3] {
+    let x = x.min(width.saturating_sub(1));
+    let y = y.min(height.saturating_sub(1));
+    let idx = (y * width + x) * 4;
+    [rgba[idx], rgba[idx + 1], rgba[idx + 2]]
+}
+
+fn dominant_rgb_in_rect(
+    rgba: &[u8],
+    width: usize,
+    height: usize,
+    rect: egui::Rect,
+) -> Option<[u8; 3]> {
+    let x0 = (rect.min.x.floor().max(0.0) as usize).min(width);
+    let y0 = (rect.min.y.floor().max(0.0) as usize).min(height);
+    let x1 = (rect.max.x.ceil().max(0.0) as usize).min(width);
+    let y1 = (rect.max.y.ceil().max(0.0) as usize).min(height);
+    if x0 >= x1 || y0 >= y1 {
+        return None;
+    }
+    let mut counts: HashMap<[u8; 3], usize> = HashMap::new();
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let rgb = sample_rgb(rgba, width, height, x, y);
+            *counts.entry(rgb).or_insert(0) += 1;
+        }
+    }
+    counts.into_iter().max_by_key(|&(_, c)| c).map(|(rgb, _)| rgb)
+}
+
+fn measure_text_contrast_in_screenshot(
+    rgba: &[u8],
+    width: usize,
+    height: usize,
+    text_rect: egui::Rect,
+) -> Option<(f32, [u8; 3], [u8; 3])> {
+    let bg_rgb = dominant_rgb_in_rect(rgba, width, height, text_rect.expand(1.0))?;
+    let bg = user_colour([bg_rgb[0], bg_rgb[1], bg_rgb[2], 255]);
+    let x0 = (text_rect.min.x.floor().max(0.0) as usize).min(width);
+    let y0 = (text_rect.min.y.floor().max(0.0) as usize).min(height);
+    let x1 = (text_rect.max.x.ceil().max(0.0) as usize).min(width);
+    let y1 = (text_rect.max.y.ceil().max(0.0) as usize).min(height);
+    let mut best_ratio = 1.0_f32;
+    let mut best_fg = bg_rgb;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let rgb = sample_rgb(rgba, width, height, x, y);
+            let fg = user_colour([rgb[0], rgb[1], rgb[2], 255]);
+            let ratio = contrast_ratio(fg, bg);
+            if ratio > best_ratio {
+                best_ratio = ratio;
+                best_fg = rgb;
+            }
+        }
+    }
+    Some((best_ratio, best_fg, bg_rgb))
+}
+
+// Infrastructure test, no requirement (T2.585: pane title and body text contrast >= 4.5:1 in both themes).
+#[test]
+fn light_theme_panels_use_light_fill() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    set_locale("en");
+
+    let catalogue = ScreenCatalogue::stage2a();
+    let mut shell = HeadlessShell::new_with_adapter(None, [2560, 1600], Some("software"))
+        .expect("headless shell starts on lavapipe");
+    shell.shell.register_default_panels();
+    shell.set_scale_factor(2.0);
+    let _board =
+        common::TempBoard::open_with_tracks_and_violation(&mut shell, "light-panel-fill");
+    shell.render_initial();
+
+    let mut ak = AccessKitSnapshot::default();
+    let mut violations: Vec<String> = Vec::new();
+
+    for (mode, mode_name) in [(ThemeMode::Light, "light"), (ThemeMode::Dark, "dark")] {
+        set_theme(&mut shell, mode);
+        for entry in catalogue.entries() {
+            if entry.kind != ScreenKind::Panel {
+                continue;
+            }
+            (entry.activate)(&mut shell);
+            step_and_sync(&mut shell, &mut ak);
+            for _ in 0..8 {
+                let _ = shell.step_idle(Duration::from_millis(next_time_ms()));
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            shell.render_frame(Duration::from_millis(next_time_ms()));
+
+            let Some(&panel_rect) = shell.shell.regions.panel_rects.get(entry.id) else {
+                violations.push(format!("[{}:{mode_name}] missing panel_rect", entry.id));
+                (entry.deactivate)(&mut shell);
+                continue;
+            };
+
+            let rgba = shell.screenshot_rgba();
+            let (w, h) = (2560usize, 1600usize);
+            assert_eq!(rgba.len(), w * h * 4);
+
+            let phys_panel_rect = egui::Rect::from_min_max(
+                panel_rect.min * 2.0,
+                panel_rect.max * 2.0,
+            );
+            if let Some(dom_rgb) = dominant_rgb_in_rect(&rgba, w, h, phys_panel_rect) {
+                let lum = relative_luminance(user_colour([dom_rgb[0], dom_rgb[1], dom_rgb[2], 255]));
+                match mode {
+                    ThemeMode::Light if lum < 0.5 => {
+                        violations.push(format!(
+                            "[{}:{mode_name}] panel background is not light: rgb={dom_rgb:?} lum={lum:.3}",
+                            entry.id
+                        ));
+                    }
+                    ThemeMode::Dark if lum > 0.2 => {
+                        violations.push(format!(
+                            "[{}:{mode_name}] dark panel background changed to light: rgb={dom_rgb:?} lum={lum:.3}",
+                            entry.id
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+
+            let mut checked_texts = 0usize;
+            for (text, text_rect, clip_rect) in shell.last_frame_clipped_texts() {
+                let trimmed = text.trim();
+                if trimmed.is_empty()
+                    || !panel_rect.contains_rect(*text_rect)
+                    || !clip_rect.contains_rect(*text_rect)
+                    || text_rect.width() < 2.0
+                    || text_rect.height() < 12.0
+                {
+                    continue;
+                }
+                // Disabled button labels, input hint placeholders, and coloured severity chips
+                // are intentionally dimmed or status-accented rather than pane title/body text.
+                if matches!(
+                    trimmed,
+                    "Restore Version"
+                        | "Show Differences"
+                        | "Paste"
+                        | "Apply Changes"
+                        | "Discard"
+                        | "Filter…"
+                        | "Errors"
+                        | "Warnings"
+                ) {
+                    continue;
+                }
+                let phys_text_rect = egui::Rect::from_min_max(
+                    text_rect.min * 2.0,
+                    text_rect.max * 2.0,
+                );
+                if let Some((ratio, fg, bg)) =
+                    measure_text_contrast_in_screenshot(&rgba, w, h, phys_text_rect)
+                {
+                    checked_texts += 1;
+                    if ratio < 4.5 {
+                        violations.push(format!(
+                            "[{}:{mode_name}] text {:?} contrast {ratio:.2}:1 < 4.5:1 (fg={fg:?}, bg={bg:?})",
+                            entry.id, text
+                        ));
+                    }
+                }
+            }
+            if checked_texts == 0 && entry.id != "overview" {
+                violations.push(format!(
+                    "[{}:{mode_name}] no visible panel texts measured inside {panel_rect:?}",
+                    entry.id
+                ));
+            }
+
+            (entry.deactivate)(&mut shell);
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "theme panel fill / contrast violations ({}):\n{}",
         violations.len(),
         violations.join("\n")
     );
