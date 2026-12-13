@@ -181,14 +181,19 @@ impl ShortcutsDialog {
             },
         ];
 
-        let mut rows = Vec::new();
+        let mut bound_rows = Vec::new();
+        let mut unbound_rows = Vec::new();
         for (idx, spec) in registry.iter().enumerate() {
             let seqs = keymap.bindings_for(self.selected_context, &spec.id);
-            let shortcut_str = seqs
-                .iter()
-                .map(|s| s.to_string())
-                .collect::<Vec<_>>()
-                .join("; ");
+            let is_bound = !seqs.is_empty();
+            let shortcut_str = if is_bound {
+                seqs.iter()
+                    .map(|s| s.to_string())
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            } else {
+                "—".to_owned()
+            };
 
             let notes = if show_kde_displaced {
                 find_displaced_kde_note(&seqs, &spec.title)
@@ -196,7 +201,7 @@ impl ShortcutsDialog {
                 String::new()
             };
 
-            rows.push(TableRow {
+            let row = TableRow {
                 id: idx as RowId + 1,
                 cells: vec![
                     CellValue::Text(spec.title.clone()),
@@ -205,8 +210,15 @@ impl ShortcutsDialog {
                     CellValue::Text(notes),
                 ],
                 editable_cells: None,
-            });
+            };
+            if is_bound {
+                bound_rows.push(row);
+            } else {
+                unbound_rows.push(row);
+            }
         }
+        let mut rows = bound_rows;
+        rows.extend(unbound_rows);
 
         self.cached_model = TableModel {
             version: self.model_version,
@@ -264,7 +276,7 @@ impl ShortcutsDialog {
             return;
         };
         let keymap = registry.keymap();
-        self.draw_with(&tokens, ctx, registry, &keymap);
+        self.draw_with_bounds(&tokens, ctx, registry, &keymap, state.dialog_bounds);
     }
 
     /// Draw directly against a `Registry` and `KeymapHandle` (also usable in tests).
@@ -274,6 +286,17 @@ impl ShortcutsDialog {
         ctx: &egui::Context,
         registry: &Registry,
         keymap_handle: &KeymapHandle,
+    ) {
+        self.draw_with_bounds(tokens, ctx, registry, keymap_handle, None);
+    }
+
+    fn draw_with_bounds(
+        &mut self,
+        tokens: &Tokens,
+        ctx: &egui::Context,
+        registry: &Registry,
+        keymap_handle: &KeymapHandle,
+        dialog_bounds: Option<egui::Rect>,
     ) {
         if !self.open {
             return;
@@ -303,13 +326,18 @@ impl ShortcutsDialog {
         let mut close_clicked = false;
         let mut reset_all_clicked = false;
 
+        let bounds = dialog_bounds.unwrap_or_else(|| ctx.content_rect());
+        let avail = (bounds.size() - Vec2::splat(16.0)).max(Vec2::splat(200.0));
+        let default_sz = Vec2::new(820.0_f32.min(avail.x), 560.0_f32.min(avail.y));
         egui::Window::new(title)
             .id(egui::Id::unique("dialog_shortcuts"))
             .collapsible(false)
             .resizable(true)
-            .default_size(Vec2::new(820.0, 560.0))
-            .min_width(600.0)
-            .min_height(420.0)
+            .constrain_to(bounds)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .default_size(default_sz)
+            .min_width(600.0_f32.min(avail.x))
+            .min_height(420.0_f32.min(avail.y))
             .open(&mut window_open)
             .show(ctx, |ui| {
                 // Top bar: context selector and active preset label.
@@ -365,7 +393,15 @@ impl ShortcutsDialog {
                 ui.add_space(tokens.space_s);
 
                 // Middle: ItemTable of all commands with search/filter bar.
-                let table_height = (ui.available_height() - 180.0).max(160.0);
+                // Snap scroll viewport height to an exact multiple of row_step so the last
+                // visible row is never clipped mid-height.
+                let chrome_above_rows =
+                    tokens.control + tokens.space_s * 2.0 + tokens.row + ui.spacing().item_spacing.y;
+                let row_step = (tokens.row + ui.spacing().item_spacing.y).max(1.0);
+                let max_table_h = (ui.available_height() - 180.0).max(160.0);
+                let scroll_avail = (max_table_h - chrome_above_rows).max(row_step * 4.0);
+                let whole_rows = (scroll_avail / row_step).floor().max(4.0);
+                let table_height = chrome_above_rows + whole_rows * row_step;
                 let out = ui
                     .allocate_ui_with_layout(
                         Vec2::new(ui.available_width(), table_height),

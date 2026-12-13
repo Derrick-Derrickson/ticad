@@ -86,22 +86,30 @@ impl PreferencesDialog {
         let unit = state.editor.display_unit();
         let tokens = state.ui_tokens.clone();
         let Some(prefs) = state.prefs_handle.clone() else {
-            self.draw_unavailable(ctx, &tokens);
+            self.draw_unavailable(ctx, &tokens, state.dialog_bounds);
             return;
         };
         self.draw_inner(ctx, &prefs, &tokens, unit, Some(state));
     }
 
-    fn draw_unavailable(&mut self, ctx: &egui::Context, tokens: &Tokens) {
+    fn draw_unavailable(
+        &mut self,
+        ctx: &egui::Context,
+        tokens: &Tokens,
+        dialog_bounds: Option<egui::Rect>,
+    ) {
         let mut open = self.open;
         let title = crate::tr!(
             "dialog-preferences-title",
             context: "Title of the Configure ticad preferences dialog"
         );
+        let bounds = dialog_bounds.unwrap_or_else(|| ctx.content_rect());
         egui::Window::new(title)
             .id(egui::Id::unique("dialog_preferences"))
             .collapsible(false)
             .resizable(false)
+            .constrain_to(bounds)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .open(&mut open)
             .show(ctx, |ui| {
                 ui.label(
@@ -195,17 +203,59 @@ impl PreferencesDialog {
         let mut close_clicked = false;
         let mut reset_clicked = false;
 
+        let bounds = state
+            .as_ref()
+            .and_then(|s| s.dialog_bounds)
+            .unwrap_or_else(|| ctx.content_rect());
+        let avail = (bounds.size() - Vec2::splat(16.0)).max(Vec2::splat(200.0));
+        let default_sz = Vec2::new(780.0_f32.min(avail.x), 520.0_f32.min(avail.y));
         egui::Window::new(title)
             .id(egui::Id::unique("dialog_preferences"))
             .collapsible(false)
             .resizable(true)
-            .default_size(Vec2::new(780.0, 520.0))
-            .min_width(560.0)
-            .min_height(380.0)
+            .constrain_to(bounds)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .default_size(default_sz)
+            .min_width(560.0_f32.min(avail.x))
+            .min_height(380.0_f32.min(avail.y))
             .open(&mut window_open)
             .show(ctx, |ui| {
-                let content_height = (ui.available_height() - 44.0).max(200.0);
-                ui.horizontal(|ui| {
+                ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+                    ui.horizontal(|ui| {
+                        let has_page_settings =
+                            !schema.page_settings(&self.selected_page).is_empty();
+                        let can_reset = has_page_settings
+                            || (self.selected_page == "Colours" && state.is_some());
+                        let reset_label = crate::tr!(
+                            "btn-prefs-reset-page",
+                            context: "Button to reset the active preferences page to its defaults"
+                        );
+                        if ui
+                            .add_enabled(can_reset, egui::Button::new(reset_label))
+                            .clicked()
+                        {
+                            reset_clicked = true;
+                        }
+
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let close_label = crate::tr!(
+                                "btn-prefs-close",
+                                context: "Close button in Configure ticad dialog"
+                            );
+                            if ui.button(close_label).clicked() {
+                                close_clicked = true;
+                            }
+                        });
+                    });
+
+                    ui.separator();
+
+                    let content_size = ui.available_size();
+                    let content_height = content_size.y.max(200.0);
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(content_size.x, content_height),
+                        Layout::left_to_right(Align::Min),
+                        |ui| {
                     // Left: searchable sidebar of pages (UIG-094).
                     ui.allocate_ui_with_layout(
                         Vec2::new(190.0, content_height),
@@ -351,33 +401,8 @@ impl PreferencesDialog {
                                 });
                         },
                     );
-                });
-
-                ui.separator();
-                ui.horizontal(|ui| {
-                    let has_page_settings = !schema.page_settings(&self.selected_page).is_empty();
-                    let can_reset =
-                        has_page_settings || (self.selected_page == "Colours" && state.is_some());
-                    let reset_label = crate::tr!(
-                        "btn-prefs-reset-page",
-                        context: "Button to reset the active preferences page to its defaults"
+                },
                     );
-                    if ui
-                        .add_enabled(can_reset, egui::Button::new(reset_label))
-                        .clicked()
-                    {
-                        reset_clicked = true;
-                    }
-
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let close_label = crate::tr!(
-                            "btn-prefs-close",
-                            context: "Close button in Configure ticad dialog"
-                        );
-                        if ui.button(close_label).clicked() {
-                            close_clicked = true;
-                        }
-                    });
                 });
             });
 

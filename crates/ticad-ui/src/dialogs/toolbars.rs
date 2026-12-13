@@ -78,12 +78,17 @@ impl ToolbarsDialog {
         let mut pending_cmd: Option<(&'static str, Params)> = None;
         let mut pending_select_cmd: Option<String> = None;
 
+        let bounds = state.dialog_bounds.unwrap_or_else(|| ctx.content_rect());
+        let avail = (bounds.size() - Vec2::splat(16.0)).max(Vec2::splat(200.0));
+        let default_sz = Vec2::new(760.0_f32.min(avail.x), 500.0_f32.min(avail.y));
         egui::Window::new(title)
             .open(&mut open)
             .collapsible(false)
             .resizable(true)
-            .default_size(Vec2::new(760.0, 500.0))
-            .min_size(Vec2::new(560.0, 380.0))
+            .constrain_to(bounds)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .default_size(default_sz)
+            .min_size(Vec2::new(560.0_f32.min(avail.x), 380.0_f32.min(avail.y)))
             .show(ctx, |ui| {
                 // Target selector: Toolbar vs Menu + menu path.
                 ui.horizontal(|ui| {
