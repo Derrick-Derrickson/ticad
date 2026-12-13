@@ -220,6 +220,7 @@ impl Panel for DesignStatusPanel {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                crate::a11y::record_scroll_clip(ui);
                 ui.spacing_mut().item_spacing.y = tokens.space_s;
 
                 section_heading(

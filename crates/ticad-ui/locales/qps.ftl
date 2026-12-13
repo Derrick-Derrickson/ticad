@@ -364,6 +364,7 @@ versions-diff-item-text = [Ŧḗẋŧ ({ $text }) ·······]
 
 panel-overview-title = [Ǿṽḗřṽīḗẇ ····]
 overview-no-board = [Ƞǿ ƀǿȧřƌ ǿƥḗƞ. ·······]
+overview-empty-board = [Ɓǿȧřƌ īş ḗḿƥŧẏ. Ɗřȧẇ ȧƞ ǿŭŧŀīƞḗ ǿř ȧƌƌ ƒǿǿŧƥřīƞŧş ŧǿ ƥřḗṽīḗẇ. ·································]
 
 ## Layers panel (T2.084)
 

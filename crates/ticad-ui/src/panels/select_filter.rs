@@ -83,6 +83,7 @@ impl Panel for SelectFilterPanel {
         egui::ScrollArea::vertical()
             .id_salt("select_filter_scroll")
             .show(ui, |ui| {
+                crate::a11y::record_scroll_clip(ui);
                 ui.horizontal(|ui| {
                     let reset_label = tr!(
                         "select-filter-reset",

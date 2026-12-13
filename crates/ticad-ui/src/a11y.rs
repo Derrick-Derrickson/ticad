@@ -429,6 +429,29 @@ fn step_cycle(items: &[NodeId], current: Option<NodeId>, reverse: bool) -> Optio
     Some(items[idx])
 }
 
+const SCROLL_CLIP_RECTS_KEY: &str = "ticad_scroll_clip_rects";
+
+fn scroll_clip_id() -> egui::Id {
+    egui::Id::NULL.with(SCROLL_CLIP_RECTS_KEY)
+}
+
+/// Record the viewport clip rect of a `ScrollArea` for the current frame.
+pub fn record_scroll_clip(ui: &egui::Ui) {
+    let rect = ui.clip_rect();
+    ui.ctx().data_mut(|d| {
+        let list = d.get_temp_mut_or_default::<Vec<egui::Rect>>(scroll_clip_id());
+        list.push(rect);
+    });
+}
+
+/// Take and clear the `ScrollArea` clip rects recorded during the last frame.
+pub fn take_scroll_clips(ctx: &egui::Context) -> Vec<egui::Rect> {
+    ctx.data_mut(|d| {
+        let list = d.get_temp_mut_or_default::<Vec<egui::Rect>>(scroll_clip_id());
+        std::mem::take(list)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

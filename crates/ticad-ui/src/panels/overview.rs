@@ -349,19 +349,30 @@ impl Panel for OverviewPanel {
         let avail = ui.available_rect_before_wrap();
 
         let Some(snap) = state.snapshot.clone() else {
-            ui.allocate_rect(avail, egui::Sense::hover());
-            ui.painter().text(
-                avail.center(),
-                egui::Align2::CENTER_CENTER,
-                tr!(
+            draw_overview_placeholder(
+                ui,
+                avail,
+                &tokens,
+                &tr!(
                     "overview-no-board",
                     context: "Empty state in Overview panel when no board is open"
                 ),
-                tokens.text_body.clone(),
-                tokens.fg_inactive,
             );
             return;
         };
+
+        if board_is_empty(&snap) {
+            draw_overview_placeholder(
+                ui,
+                avail,
+                &tokens,
+                &tr!(
+                    "overview-empty-board",
+                    context: "Empty state in Overview panel when the open board has no items"
+                ),
+            );
+            return;
+        }
 
         let ov = self
             .rendered_view
@@ -521,6 +532,42 @@ impl Panel for OverviewPanel {
             state.push_view_to_handle();
             ui.ctx().request_repaint();
         }
+    }
+}
+
+fn board_is_empty(snap: &ticad_core::Snapshot) -> bool {
+    let board = &snap.board;
+    ticad_edit::view_fit::board_outline_bounds(snap).is_none()
+        && board.footprints.is_empty()
+        && board.tracks.is_empty()
+        && board.vias.is_empty()
+        && board.zones.is_empty()
+        && board.graphics.is_empty()
+        && board.texts.is_empty()
+}
+
+fn draw_overview_placeholder(
+    ui: &mut egui::Ui,
+    avail: egui::Rect,
+    tokens: &crate::tokens::Tokens,
+    msg: &str,
+) {
+    ui.allocate_rect(avail, egui::Sense::hover());
+    let inner = avail.shrink(tokens.space_m);
+    if inner.width() > 4.0 && inner.height() > 4.0 {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+            ui.centered_and_justified(|ui| {
+                let resp = ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(msg)
+                            .font(tokens.text_body.clone())
+                            .color(tokens.fg_inactive),
+                    )
+                    .wrap(),
+                );
+                crate::a11y::label_response(&resp, egui::accesskit::Role::Label, msg);
+            });
+        });
     }
 }
 

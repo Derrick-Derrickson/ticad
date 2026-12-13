@@ -78,6 +78,10 @@ fn find_combo_by_prefix(kit: &UiTestKit, prefix: &str) -> Option<AccessibleNode>
 }
 
 fn select_combo_option(kit: &mut UiTestKit, combo_prefix: &str, option_label: &str) {
+    scroll_widget_into_view(kit, |n| {
+        n.role == egui::accesskit::Role::ComboBox
+            && n.name.as_deref().is_some_and(|s| s.starts_with(combo_prefix))
+    });
     let combo = find_combo_by_prefix(kit, combo_prefix)
         .unwrap_or_else(|| panic!("combo '{combo_prefix}' not found"));
     assert!(!combo.disabled, "combo '{combo_prefix}' should be enabled");
@@ -93,7 +97,50 @@ fn select_combo_option(kit: &mut UiTestKit, combo_prefix: &str, option_label: &s
     kit.settle();
 }
 
+fn scroll_widget_into_view(kit: &mut UiTestKit, predicate: impl Fn(&AccessibleNode) -> bool) {
+    let Some(panel_rect) = kit.shell().regions.panel_rects.get(PANEL_ID).copied() else {
+        return;
+    };
+    for _ in 0..20 {
+        let Some(node) = kit.widget_tree().into_iter().find(&predicate) else {
+            break;
+        };
+        let Some(bounds) = node.bounds else {
+            break;
+        };
+        let delta_y = if bounds.center().y > panel_rect.max.y - 12.0 {
+            -120.0
+        } else if bounds.center().y < panel_rect.min.y + 36.0 {
+            120.0
+        } else {
+            break;
+        };
+        kit.feed_event(egui::Event::PointerMoved(panel_rect.center()));
+        kit.feed_event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, delta_y),
+            modifiers: egui::Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+        });
+        kit.settle();
+    }
+}
+
+fn click_named(kit: &mut UiTestKit, name: &str) {
+    scroll_widget_into_view(kit, |n| n.name.as_deref() == Some(name));
+    let node = kit
+        .find_by_name(name)
+        .unwrap_or_else(|| panic!("widget '{name}' not found"));
+    kit.click_pos(node.bounds.expect("widget bounds").center());
+    kit.settle();
+}
+
 fn edit_text_field(kit: &mut UiTestKit, field_name: &str, text: &str) {
+    scroll_widget_into_view(kit, |n| {
+        n.role == egui::accesskit::Role::TextInput && n.name.as_deref() == Some(field_name)
+    });
+
     let node = kit
         .widget_tree()
         .into_iter()
@@ -270,11 +317,7 @@ fn req_rte_044_routing_settings_panel_exposes_options() {
     );
 
     // Reset back to defaults before testing the active-tool path.
-    let reset_btn = kit
-        .find_by_name("Reset to Defaults")
-        .expect("Reset to Defaults button");
-    kit.click_pos(reset_btn.bounds.expect("reset bounds").center());
-    kit.settle();
+    click_named(&mut kit, "Reset to Defaults");
     assert_eq!(
         kit.shell().state.handle.route_settings().conflict_mode,
         ConflictMode::Reject
@@ -331,25 +374,17 @@ fn req_rte_044_routing_settings_panel_exposes_options() {
     assert!(!snap_node.disabled, "Snapping must be enabled");
 
     // Edit each option and verify it reaches the active route tool.
-    kit.click_pos(shove_node.bounds.expect("bounds").center());
-    kit.settle();
-    kit.click_pos(loop_node.bounds.expect("bounds").center());
-    kit.settle();
-    kit.click_pos(pad_node.bounds.expect("bounds").center());
-    kit.settle();
-    kit.click_pos(snap_node.bounds.expect("bounds").center());
-    kit.settle();
+    click_named(&mut kit, "Via shoving");
+    click_named(&mut kit, "Loop removal");
+    click_named(&mut kit, "Pad optimisation");
+    click_named(&mut kit, "Snapping");
 
     select_combo_option(&mut kit, "Router mode:", "shove");
     select_combo_option(&mut kit, "Optimisation effort:", "high");
     settle_async(&mut kit);
 
     // Expand the collapsed "Additional Options" section (UIG-104) to edit the part-B schema option.
-    let other_hdr = kit
-        .find_by_name("Additional Options")
-        .expect("Additional Options section header");
-    kit.click_pos(other_hdr.bounds.expect("Additional Options bounds").center());
-    kit.settle();
+    click_named(&mut kit, "Additional Options");
     edit_text_field(&mut kit, "custom_part_b_opt", "tight");
 
     {
@@ -386,11 +421,7 @@ fn req_rte_044_routing_settings_panel_exposes_options() {
 
     // UIG-093: Reset to Defaults restores defaults and notifies the active tool.
     received.lock().expect("lock received").clear();
-    let reset_btn = kit
-        .find_by_name("Reset to Defaults")
-        .expect("Reset to Defaults button");
-    kit.click_pos(reset_btn.bounds.expect("reset bounds").center());
-    kit.settle();
+    click_named(&mut kit, "Reset to Defaults");
 
     let events = received.lock().expect("lock received");
     assert!(
