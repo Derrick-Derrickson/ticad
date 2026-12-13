@@ -167,13 +167,7 @@ pub fn stack_layer_display_name(board: &Board, name: &str) -> String {
     if let Some(id) = LayerId::from_name(name) {
         return layer_display_name(board, id);
     }
-    let mut chars = name.chars();
-    match chars.next() {
-        Some(first) if first.is_ascii_lowercase() => {
-            format!("{}{}", first.to_ascii_uppercase(), chars.as_str())
-        }
-        _ => name.to_owned(),
-    }
+    crate::widgets::capitalise_first(name)
 }
 
 /// Build the ordered list of [`LayerRow`] entries for `board` under `appearance` and `theme`.

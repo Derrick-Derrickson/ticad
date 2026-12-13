@@ -266,3 +266,212 @@ fn layer_names_consistent_across_ui() {
         panic!("expected FieldKind::Layer");
     }
 }
+
+#[test]
+fn user_named_layer_editable_in_properties_panel() {
+    use std::time::Duration;
+    use ticad_edit::Registry;
+    use ticad_engine::command::Params;
+
+    let mut kit = common::start_with_corpus("cm5_minima/CM5_MINIMA_3.kicad_pcb", [1280, 800]);
+    assert!(
+        kit.shell_mut().workspace.show_panel(PROPS_PANEL_ID),
+        "Properties panel must be showable"
+    );
+    kit.feed_event(egui::Event::PointerMoved(egui::Pos2::ZERO));
+    kit.settle();
+
+    // Rename In1.Cu to a custom user name "GND" via layer.rename.
+    kit.shell_mut().state.send_command(
+        "layer.rename",
+        Params::new().text("layer", "In1.Cu").text("name", "GND"),
+    );
+    let mut renamed = false;
+    for _ in 0..30 {
+        kit.step_frame();
+        kit.settle();
+        if kit
+            .shell()
+            .state
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.board.layer_by_name("GND"))
+            == Some(LayerId::inner(1))
+        {
+            renamed = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(renamed, "layer.rename must set user name GND on In1.Cu");
+
+    // Select a track currently on F.Cu.
+    let track_uuid = kit
+        .shell()
+        .state
+        .snapshot
+        .as_ref()
+        .expect("snapshot")
+        .board
+        .tracks
+        .iter()
+        .find(|t| t.layer == LayerId::F_CU)
+        .map(|t| t.uuid.clone())
+        .expect("CM5_MINIMA_3 must have a track on F.Cu");
+
+    kit.shell()
+        .state
+        .handle
+        .dispatcher()
+        .and_then(|d| {
+            d.as_any().downcast_ref::<Registry>().map(|r| {
+                r.selection().replace(vec![track_uuid.clone()]);
+            })
+        })
+        .expect("Registry with SelectionHandle");
+
+    // Wait for Properties panel to compute selection properties.
+    let mut has_layers_hdr = false;
+    for _ in 0..40 {
+        kit.feed_event(egui::Event::PointerMoved(egui::Pos2::ZERO));
+        kit.settle();
+        if kit.find_by_name("Layers").is_some() {
+            has_layers_hdr = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(has_layers_hdr, "Properties panel must show Layers section");
+
+    // Expand Layers section if collapsed, then locate the Layer ComboBox.
+    if kit
+        .widget_tree()
+        .iter()
+        .all(|n| n.role != egui::accesskit::Role::ComboBox || !n.name.as_deref().is_some_and(|s| s.starts_with("Layer:")))
+    {
+        let hdr = kit.find_by_name("Layers").expect("Layers header");
+        kit.click_pos(hdr.bounds.expect("Layers header bounds").center());
+        kit.settle();
+    }
+
+    let layer_combo = kit
+        .widget_tree()
+        .into_iter()
+        .find(|n| {
+            n.role == egui::accesskit::Role::ComboBox
+                && n.name.as_deref().is_some_and(|s| s.starts_with("Layer:"))
+                && n.bounds.is_some()
+        })
+        .expect("Layer ComboBox in Properties panel");
+    let cbounds = layer_combo.bounds.expect("Layer ComboBox bounds");
+    kit.click_pos(egui::pos2(cbounds.min.x + 12.0, cbounds.center().y));
+    kit.settle();
+
+    let gnd_opt = kit
+        .find_by_name("GND")
+        .expect("user-named layer 'GND' in Layer ComboBox popup");
+    kit.click_pos(gnd_opt.bounds.expect("GND option bounds").center());
+    kit.settle();
+
+    // Verify the track's layer updated to In1.Cu via object.set.
+    let mut updated = false;
+    for _ in 0..30 {
+        kit.step_frame();
+        kit.settle();
+        let layer = kit
+            .shell()
+            .state
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.board.tracks.iter().find(|t| t.uuid == track_uuid))
+            .map(|t| t.layer);
+        if layer == Some(LayerId::inner(1)) {
+            updated = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        updated,
+        "picking user-named layer 'GND' in Properties panel must move track to In1.Cu"
+    );
+}
+
+#[test]
+fn editing_y_preserves_off_grid_x() {
+    let sections = vec![FormSection::new(
+        "Geometry",
+        vec![FormField::new(
+            "Pos",
+            "Position",
+            FieldKind::Point {
+                unit: LengthUnit::Mm,
+            },
+            FieldValue::Point(12_345_678, 5_000_000),
+        )],
+    )];
+    let ctx = egui::Context::default();
+    let tokens = Tokens::dark();
+    tokens.apply(&ctx);
+    let mut form = PropertyForm::new("point_preserve_test");
+    let opts = PropertyFormOptions::panel(LengthUnit::Mm).with_fixed_precision_lengths(true);
+
+    // Frame 1: lay out and verify unfocused fixed-precision readout.
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        form.show(ui, &sections, &tokens, &opts);
+    });
+    out.textures_delta.clear();
+    assert_eq!(form.field_draft("Pos"), Some("12.3457 mm"));
+    let rect = form.field_rect("Pos").expect("Pos field rect");
+
+    // Frame 2: click the Y input (right half of the Point field).
+    let y_pos = egui::pos2(rect.right() - 12.0, rect.center().y);
+    let mut raw = egui::RawInput::default();
+    raw.events.push(egui::Event::PointerMoved(y_pos));
+    raw.events.push(egui::Event::PointerButton {
+        pos: y_pos,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    raw.events.push(egui::Event::PointerButton {
+        pos: y_pos,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    let mut out2 = ctx.run_ui(raw, |ui| {
+        form.show(ui, &sections, &tokens, &opts);
+    });
+    out2.textures_delta.clear();
+
+    // Frame 3: select all in Y, type "6", and press Enter.
+    let mut raw = egui::RawInput::default();
+    raw.events.push(egui::Event::Key {
+        key: egui::Key::A,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    });
+    raw.events.push(egui::Event::Text("6".to_owned()));
+    raw.events.push(egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    let mut edits = Vec::new();
+    let mut out3 = ctx.run_ui(raw, |ui| {
+        edits = form.show(ui, &sections, &tokens, &opts);
+    });
+    out3.textures_delta.clear();
+
+    assert_eq!(edits.len(), 1, "expected 1 committed edit");
+    assert_eq!(edits[0].name, "Pos");
+    assert_eq!(
+        edits[0].value, "12.345678mm 6mm",
+        "editing Y must preserve off-grid X exactly without rounding"
+    );
+}

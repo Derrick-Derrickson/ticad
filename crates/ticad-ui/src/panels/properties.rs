@@ -547,7 +547,10 @@ impl PropertiesPanel {
     }
 
     fn map_layer_edit_value(state: &ShellState, prop_name: &str, value: &str) -> String {
-        if prop_name != "layer" && prop_name != "layers" {
+        let lower = prop_name.to_ascii_lowercase();
+        let is_layers = lower == "layers";
+        let is_single_layer = matches!(lower.as_str(), "layer" | "start_layer" | "end_layer");
+        if !is_layers && !is_single_layer {
             return value.to_owned();
         }
         let Some(snap) = state.snapshot.as_ref() else {
@@ -555,13 +558,11 @@ impl PropertiesPanel {
         };
         let resolve_one = |tok: &str| -> String {
             snap.board
-                .layers
-                .iter()
-                .find(|l| crate::panels::layers::layer_def_display_name(l) == tok)
-                .map(|l| l.id.name())
+                .layer_by_name(tok)
+                .map(|id| id.name())
                 .unwrap_or_else(|| tok.to_owned())
         };
-        if prop_name == "layers" {
+        if is_layers {
             value
                 .split(',')
                 .map(str::trim)

@@ -627,15 +627,7 @@ impl LayersPage {
                     .get(&layer_prop_key(&canonical, "type"))
                     .cloned()
                     .unwrap_or_else(|| def.kind.clone());
-                let kind_display = {
-                    let mut chars = kind.chars();
-                    match chars.next() {
-                        Some(first) if first.is_ascii_lowercase() => {
-                            format!("{}{}", first.to_ascii_uppercase(), chars.as_str())
-                        }
-                        _ => kind,
-                    }
-                };
+                let kind_display = crate::widgets::capitalise_first(&kind);
                 let function = def.function.clone().unwrap_or_default();
 
                 TableRow {
