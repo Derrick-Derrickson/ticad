@@ -145,6 +145,24 @@ fn wait_until(kit: &mut UiTestKit, desc: &str, mut pred: impl FnMut(&UiTestKit) 
     panic!("timed out waiting for: {desc}");
 }
 
+fn set_tool_option(kit: &mut UiTestKit, name: &str, value: &str) {
+    let rect = kit
+        .shell()
+        .state
+        .tool_options
+        .field_rect(name)
+        .unwrap_or_else(|| panic!("tool option '{name}' not rendered"));
+    kit.click_pos(rect.center());
+    kit.step_frames(1);
+    kit.feed_event(key_press(
+        egui::Key::A,
+        egui::Modifiers::COMMAND | egui::Modifiers::CTRL,
+    ));
+    kit.feed_event(egui::Event::Text(value.to_owned()));
+    kit.feed_event(key_press(egui::Key::Enter, egui::Modifiers::NONE));
+    kit.step_frames(2);
+}
+
 fn wait_for_node(kit: &mut UiTestKit, name: &str) -> AccessibleNode {
     let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline {
@@ -207,23 +225,36 @@ fn echo_handle(kit: &UiTestKit) -> ticad_edit::console_echo::ConsoleEchoHandle {
 
 fn first_pad_mm(kit: &UiTestKit) -> (f64, f64) {
     let snap = kit.shell().state.snapshot.as_ref().expect("snapshot");
-    let fp = snap.board.footprints.iter().next().expect("at least one footprint");
-    let pad = fp.pads.first().expect("footprint has a pad");
-    (pad.pos.x as f64 / 1_000_000.0, pad.pos.y as f64 / 1_000_000.0)
+    let rect = kit.regions().canvas.expect("canvas rect");
+    for fp in &snap.board.footprints {
+        for pad in &fp.pads {
+            let (x, y) = (pad.pos.x as f64 / 1_000_000.0, pad.pos.y as f64 / 1_000_000.0);
+            let sp = board_to_screen_pos(kit, x, y);
+            if rect.shrink(20.0).contains(sp) {
+                return (x, y);
+            }
+        }
+    }
+    panic!("board must have at least one pad inside the canvas rect");
 }
 
 fn two_pad_positions_mm(kit: &UiTestKit) -> ((f64, f64), (f64, f64)) {
     let snap = kit.shell().state.snapshot.as_ref().expect("snapshot");
+    let rect = kit.regions().canvas.expect("canvas rect");
     let mut pads = Vec::new();
     for fp in &snap.board.footprints {
         for pad in &fp.pads {
-            pads.push((pad.pos.x as f64 / 1_000_000.0, pad.pos.y as f64 / 1_000_000.0));
-            if pads.len() == 2 {
-                return (pads[0], pads[1]);
+            let (x, y) = (pad.pos.x as f64 / 1_000_000.0, pad.pos.y as f64 / 1_000_000.0);
+            let sp = board_to_screen_pos(kit, x, y);
+            if rect.shrink(20.0).contains(sp) {
+                pads.push((x, y));
+                if pads.len() == 2 {
+                    return (pads[0], pads[1]);
+                }
             }
         }
     }
-    panic!("board must have at least 2 pads");
+    panic!("board must have at least 2 pads inside the canvas rect");
 }
 
 fn open_panel_menu(kit: &mut UiTestKit, panel_title: &str) {
@@ -372,6 +403,13 @@ fn stage2a_shell_scenario_end_to_end() {
         k.shell().workspace.are_panels_tabbed("search", "properties")
     });
 
+    // Verify pre-restart commands were echoed to the Console.
+    let pre_restart_log = echo_handle(&kit).format_log_text(false, false);
+    assert!(
+        pre_restart_log.contains("panel.show"),
+        "Console must echo `panel.show` before restart, got:\n{pre_restart_log}"
+    );
+
     // Restart with the same state_dir and verify layout + both boards are restored.
     drop(kit);
     let mut kit = UiTestKit::with_state_dir(None, [1400, 960], state_dir.clone())
@@ -450,7 +488,23 @@ fn stage2a_shell_scenario_end_to_end() {
 
     // 5. Hide layers, change opacity, switch to colour-blind preset and apply a visibility preset.
     run_cmdline(&mut kit, "layer.show F.SilkS off");
+    {
+        let (app, _) = kit.shell().state.appearance_and_theme();
+        assert!(
+            !app.is_layer_visible(ticad_model::LayerId::F_SILKS),
+            "layer.show F.SilkS off must hide F.SilkS"
+        );
+    }
     run_cmdline(&mut kit, "view.theme name=colour-blind-dark");
+    let theme_toml_before_opacity = {
+        let (app, theme) = kit.shell().state.appearance_and_theme();
+        assert_eq!(
+            app.theme_name(),
+            "colour-blind-dark",
+            "view.theme must switch active theme to colour-blind-dark"
+        );
+        theme.to_toml_string().expect("serialize theme")
+    };
     // Open Settings -> Configure ticad… -> Colours and adjust opacity slider.
     kit.click_by_name("Settings").expect("open Settings menu");
     let prefs_item = wait_for_node(&mut kit, "Configure ticad…");
@@ -462,27 +516,97 @@ fn stage2a_shell_scenario_end_to_end() {
     kit.feed_event(egui::Event::Text("80".into()));
     tap_key(&mut kit, egui::Key::Enter, egui::Modifiers::NONE);
     tap_key(&mut kit, egui::Key::Escape, egui::Modifiers::NONE);
+    {
+        let (_, theme_after_opacity) = kit.shell().state.appearance_and_theme();
+        assert_ne!(
+            theme_after_opacity.to_toml_string().expect("serialize theme"),
+            theme_toml_before_opacity,
+            "typing 80 in Settings > Colours Opacity must change a theme opacity value"
+        );
+        assert!(
+            echo_handle(&kit)
+                .entries()
+                .iter()
+                .any(|e| e.command_id == "theme.set"),
+            "Opacity edit must emit theme.set"
+        );
+    }
     run_cmdline(&mut kit, "view.preset copper");
+    {
+        let (app, _) = kit.shell().state.appearance_and_theme();
+        assert!(
+            app.is_layer_visible(ticad_model::LayerId::F_CU)
+                && !app.is_layer_visible(ticad_model::LayerId::EDGE_CUTS),
+            "view.preset copper must show copper layers and hide non-copper layers"
+        );
+    }
 
     // 6. Set a 0.5 mm grid with a polar region and check the snap glyph follows pad centres and the grid.
     run_cmdline(&mut kit, "grid.add polar05 0.5 0.5 kind=polar");
     run_cmdline(&mut kit, "grid.set polar05");
+    {
+        let snap = kit.shell().state.snapshot.as_ref().expect("snapshot");
+        let active_grid = snap
+            .board
+            .grids
+            .active_grid()
+            .expect("polar05 should be active grid");
+        assert_eq!(active_grid.name, "polar05");
+        assert_eq!(active_grid.kind, ticad_model::grid::GridKind::Polar);
+        assert_eq!(active_grid.spacing_x, 500_000);
+    }
     kit.click_by_name("Measure").expect("click Measure in toolbox");
     let (pad_x, pad_y) = first_pad_mm(&kit);
     let pad_screen = board_to_screen_pos(&kit, pad_x, pad_y);
     kit.feed_event(egui::Event::PointerMoved(pad_screen));
     kit.settle();
-    assert!(
-        kit.shell()
+    {
+        let measure_tool = kit
+            .shell()
+            .state
+            .editor
+            .active_tool()
+            .and_then(|t| t.as_any())
+            .and_then(|a| a.downcast_ref::<ticad_edit::tools::MeasureTool>())
+            .expect("MeasureTool active");
+        let snap = measure_tool
+            .last_snap()
+            .expect("MeasureTool snap at pad centre");
+        assert_eq!(
+            snap.kind,
+            ticad_edit::snap::SnapKind::ObjectHotspot,
+            "snap glyph should engage ObjectHotspot on pad centre, got {:?} ({:?})",
+            snap.kind,
+            snap.point
+        );
+    }
+    // Move to an empty point inside the canvas far from pads/tracks so grid snap engages on the 0.5 mm polar grid.
+    let crect = kit.regions().canvas.expect("canvas rect");
+    let empty_screen = crect.min + egui::vec2(24.0, 24.0);
+    kit.feed_event(egui::Event::PointerMoved(empty_screen));
+    kit.settle();
+    {
+        let cur = kit
+            .shell()
             .state
             .editor
             .cursor()
-            .is_some_and(|c| c.snap_kind != ticad_edit::snap::SnapKind::None),
-        "snap glyph should engage on pad centre"
-    );
-    let empty_screen = board_to_screen_pos(&kit, 5.0, 5.0);
-    kit.feed_event(egui::Event::PointerMoved(empty_screen));
-    kit.settle();
+            .expect("cursor at empty point");
+        assert_eq!(
+            cur.snap_kind,
+            ticad_edit::snap::SnapKind::Grid,
+            "snap glyph should engage Grid at empty point, got {:?} ({:?})",
+            cur.snap_kind,
+            cur.snapped
+        );
+        let r_nm = (cur.snapped.x as f64).hypot(cur.snapped.y as f64);
+        let rem = (r_nm / 500_000.0).fract();
+        assert!(
+            rem < 1e-4 || (1.0 - rem) < 1e-4,
+            "snapped cursor {:?} must lie on 0.5 mm polar grid (r={r_nm} nm)",
+            cur.snapped
+        );
+    }
     tap_key(&mut kit, egui::Key::Escape, egui::Modifiers::NONE);
 
     // 7. Select by click, rectangle, lasso, net and query `type == via and net == GND`,
@@ -497,20 +621,38 @@ fn stage2a_shell_scenario_end_to_end() {
     assert!(!kit.shell().state.editor.selection.is_empty(), "rectangle select");
 
     // Lasso select from toolbox.
+    run_cmdline(&mut kit, "select.set");
+    assert!(kit.shell().state.editor.selection.is_empty());
     kit.click_by_name("Lasso Select").expect("click Lasso Select in toolbox");
     let l1 = board_to_screen_pos(&kit, pad_x - 4.0, pad_y - 4.0);
     let l2 = board_to_screen_pos(&kit, pad_x + 4.0, pad_y - 4.0);
     let l3 = board_to_screen_pos(&kit, pad_x + 4.0, pad_y + 4.0);
     let l4 = board_to_screen_pos(&kit, pad_x - 4.0, pad_y + 4.0);
     drag_primary(&mut kit, &[l1, l2, l3, l4]);
+    assert!(
+        !kit.shell().state.editor.selection.is_empty(),
+        "lasso drag select must select items inside the polygon"
+    );
     tap_key(&mut kit, egui::Key::Escape, egui::Modifiers::NONE);
 
     // Net select, query select, store and recall.
     run_cmdline(&mut kit, "select.net GND");
     assert!(!kit.shell().state.editor.selection.is_empty(), "select.net GND");
-    run_cmdline(&mut kit, "select.query Type == Via and Net == GND");
+    run_cmdline(&mut kit, "select.set");
+    assert!(kit.shell().state.editor.selection.is_empty());
+    let via_net = {
+        let snap = kit.shell().state.snapshot.as_ref().unwrap();
+        let via = snap.board.vias.iter().next().expect("at least one via");
+        snap.board
+            .nets
+            .get(via.net.0 as usize)
+            .cloned()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "GND".to_owned())
+    };
+    run_cmdline(&mut kit, &format!("select.query Type == 'Via' and Net == '{via_net}'"));
     let stored_count = kit.shell().state.editor.selection.len();
-    assert!(stored_count > 0, "query Type == Via and Net == GND should match vias");
+    assert!(stored_count > 0, "query Type == 'Via' and Net == '{via_net}' should match vias");
     run_cmdline(&mut kit, "select.store 1");
     run_cmdline(&mut kit, "select.set");
     assert!(kit.shell().state.editor.selection.is_empty());
@@ -544,53 +686,121 @@ fn stage2a_shell_scenario_end_to_end() {
     let row_y = first_net.bounds.unwrap().center().y;
     kit.click_pos(egui::pos2(hdr_bounds.center().x, row_y));
     kit.settle();
+    let highlighted = kit.shell().state.editor.highlighted_nets();
+    let total_nets = kit.shell().state.snapshot.as_ref().unwrap().board.nets.len();
     assert!(
-        !kit.shell().state.editor.highlighted_nets().is_empty(),
-        "Nets panel should highlight {:?} and dim the rest",
-        first_net.name
+        !highlighted.is_empty() && total_nets > highlighted.len(),
+        "Nets panel should highlight {:?} and leave other nets dimmed (highlighted={}, total={})",
+        first_net.name,
+        highlighted.len(),
+        total_nets
+    );
+    assert!(
+        highlighted
+            .iter()
+            .all(|&id| kit.shell().state.editor.is_net_highlighted(id)),
+        "highlighted net IDs must be marked highlighted in EditorState for the renderer"
     );
 
     // 9. Measure two pads edge to edge.
     kit.click_by_name("Measure").expect("click Measure in toolbox");
-    if let Some(obj_btn) = kit.find_by_name("Object") {
-        click_node(&mut kit, &obj_btn);
-    }
+    set_tool_option(&mut kit, "mode", "object");
     let ((p1x, p1y), (p2x, p2y)) = two_pad_positions_mm(&kit);
     kit.click_pos(board_to_screen_pos(&kit, p1x, p1y));
     kit.click_pos(board_to_screen_pos(&kit, p2x, p2y));
+    {
+        let measure_tool = kit
+            .shell()
+            .state
+            .editor
+            .active_tool()
+            .and_then(|t| t.as_any())
+            .and_then(|a| a.downcast_ref::<ticad_edit::tools::MeasureTool>())
+            .expect("MeasureTool active");
+        let obj_m = measure_tool
+            .object_measurement()
+            .expect("Measure in Object mode must record edge-to-edge distance");
+        assert!(
+            obj_m.distance.edge_to_edge_nm >= 0.0 && obj_m.distance.centre_to_centre_nm > 0.0,
+            "edge-to-edge distance must be valid, got {:?}",
+            obj_m.distance
+        );
+    }
     tap_key(&mut kit, egui::Key::Escape, egui::Modifiers::NONE);
 
     // 10. Edit a property of a mixed selection in Properties and undo it.
-    run_cmdline(&mut kit, "select.query Type == Track or Type == Via");
-    let props_tab = wait_for_node(&mut kit, "Properties");
-    click_node(&mut kit, &props_tab);
+    run_cmdline(&mut kit, "select.query Type == 'Track' or Type == 'Via'");
+    run_cmdline(&mut kit, "panel.show properties");
+    activate_panel_tab(&mut kit, "Properties", "UUID:");
+    if kit
+        .widget_tree()
+        .into_iter()
+        .all(|n| !n.name.as_deref().is_some_and(|s| s.starts_with("Net:")))
+    {
+        let elec = wait_for_node(&mut kit, "Electrical");
+        click_node(&mut kit, &elec);
+        kit.step_frames(4);
+    }
     let rev_before = kit.shell().state.snapshot.as_ref().unwrap().rev;
-    if let Some(net_field) = kit.find_by_name("Net") {
-        click_node(&mut kit, &net_field);
-        tap_key(
-            &mut kit,
-            egui::Key::A,
-            egui::Modifiers {
-                ctrl: true,
-                ..Default::default()
-            },
-        );
-        kit.feed_event(egui::Event::Text("GND".into()));
-        tap_key(&mut kit, egui::Key::Enter, egui::Modifiers::NONE);
-        kit.step_frames(6);
-    }
+    let board_before_edit = kit.shell().state.snapshot.as_ref().unwrap().board.clone();
+    let net_combo = kit
+        .widget_tree()
+        .into_iter()
+        .find(|n| {
+            n.role == egui::accesskit::Role::ComboBox
+                && n.name.as_deref().is_some_and(|s| s.starts_with("Net:"))
+                && n.bounds.is_some()
+        })
+        .expect("Net ComboBox in Properties");
+    let nb = net_combo.bounds.expect("Net ComboBox bounds");
+    let current_net = net_combo
+        .name
+        .as_deref()
+        .and_then(|s| s.strip_prefix("Net:"))
+        .map(str::trim)
+        .unwrap_or("")
+        .to_owned();
+    kit.click_pos(egui::pos2((nb.min.x + 12.0).min(1392.0), nb.center().y));
+    kit.step_frames(2);
+    let target_net = kit
+        .shell()
+        .state
+        .snapshot
+        .as_ref()
+        .unwrap()
+        .board
+        .nets
+        .iter()
+        .find(|n| !n.is_empty() && n.as_str() != current_net)
+        .cloned()
+        .expect("at least one other net on board");
+    let net_opt = wait_for_node(&mut kit, &target_net);
+    let ob = net_opt.bounds.expect("net option bounds");
+    kit.click_pos(egui::pos2((ob.min.x + 12.0).min(1392.0), ob.center().y));
+    kit.step_frames(6);
     let rev_after = kit.shell().state.snapshot.as_ref().unwrap().rev;
-    if rev_after > rev_before {
-        tap_key(
-            &mut kit,
-            egui::Key::Z,
-            egui::Modifiers {
-                ctrl: true,
-                ..Default::default()
-            },
-        );
-        kit.step_frames(6);
-    }
+    assert!(
+        rev_after > rev_before,
+        "editing Net in Properties on a mixed selection must commit a revision (before={rev_before}, after={rev_after})"
+    );
+    tap_key(
+        &mut kit,
+        egui::Key::Z,
+        egui::Modifiers {
+            ctrl: true,
+            ..Default::default()
+        },
+    );
+    kit.step_frames(6);
+    let snap_after_undo = kit.shell().state.snapshot.as_ref().unwrap();
+    assert_eq!(
+        snap_after_undo.board.tracks, board_before_edit.tracks,
+        "Ctrl+Z must restore tracks to pre-edit state"
+    );
+    assert_eq!(
+        snap_after_undo.board.vias, board_before_edit.vias,
+        "Ctrl+Z must restore vias to pre-edit state"
+    );
 
     // 11. Run DRC from the command line, step through violations and open the rule of one.
     // Dock Violations back into the main window (after verifying it floated across restart in step 3)
@@ -601,6 +811,10 @@ fn stage2a_shell_scenario_end_to_end() {
     let dock_trail = wait_for_node(&mut kit, "Dock Trailing");
     click_node(&mut kit, &dock_trail);
     run_cmdline(&mut kit, "check.drc");
+    if let Some(run_anyway) = kit.find_by_name("Run Anyway") {
+        click_node(&mut kit, &run_anyway);
+        kit.step_frames(4);
+    }
     let viol_tab = wait_for_node(&mut kit, "Violations");
     click_node(&mut kit, &viol_tab);
     wait_until(&mut kit, "DRC violations populated", |k| {
@@ -608,7 +822,45 @@ fn stage2a_shell_scenario_end_to_end() {
     });
     let next_v = wait_for_node(&mut kit, "Next Violation");
     let next_bounds = next_v.bounds.expect("Next Violation bounds");
+    let viol_sel_before = kit
+        .shell()
+        .workspace
+        .panel::<ticad_ui::panels::violations::ViolationsPanel>(
+            ticad_ui::panels::violations::PANEL_ID,
+        )
+        .expect("ViolationsPanel")
+        .table_selection()
+        .clone();
     click_node(&mut kit, &next_v);
+    kit.settle();
+    let viol_sel_first = kit
+        .shell()
+        .workspace
+        .panel::<ticad_ui::panels::violations::ViolationsPanel>(
+            ticad_ui::panels::violations::PANEL_ID,
+        )
+        .expect("ViolationsPanel")
+        .table_selection()
+        .clone();
+    assert!(
+        !viol_sel_first.is_empty() && viol_sel_first != viol_sel_before,
+        "Next Violation must select a violation (before={viol_sel_before:?}, first={viol_sel_first:?})"
+    );
+    click_node(&mut kit, &next_v);
+    kit.settle();
+    let viol_sel_second = kit
+        .shell()
+        .workspace
+        .panel::<ticad_ui::panels::violations::ViolationsPanel>(
+            ticad_ui::panels::violations::PANEL_ID,
+        )
+        .expect("ViolationsPanel")
+        .table_selection()
+        .clone();
+    assert_ne!(
+        viol_sel_second, viol_sel_first,
+        "clicking Next Violation again must advance to the next violation"
+    );
     let mut viol_rows: Vec<AccessibleNode> = kit
         .widget_tree()
         .into_iter()
@@ -625,6 +877,10 @@ fn stage2a_shell_scenario_end_to_end() {
     let open_rule = wait_for_node(&mut kit, "Open Rule");
     click_node(&mut kit, &open_rule);
     kit.settle();
+    assert!(
+        kit.shell().board_setup.is_open(),
+        "Open Rule must open the Board Setup dialog"
+    );
     tap_key(&mut kit, egui::Key::Escape, egui::Modifiers::NONE);
 
     // 12. Switch to the KiCad shortcut preset and run a command by its KiCad key (`O` -> select.unconnected).
@@ -643,17 +899,73 @@ fn stage2a_shell_scenario_end_to_end() {
             .any(|e| e.command_id == "select.unconnected")
     });
 
+    // 13. Record a macro in the scenario session and save it.
+    let macro_file = tmp.path().join("scenario_session.tl");
+    let fp_ref = kit
+        .shell()
+        .state
+        .snapshot
+        .as_ref()
+        .unwrap()
+        .board
+        .footprints
+        .iter()
+        .next()
+        .expect("at least one footprint")
+        .reference
+        .clone();
+    run_cmdline(&mut kit, "macro.record");
+    run_cmdline(&mut kit, &format!("edit.lock {fp_ref}"));
+    run_cmdline(&mut kit, "view.flip");
+    run_cmdline(&mut kit, "view.flip");
+    run_cmdline(&mut kit, "macro.stop");
+    run_cmdline(&mut kit, &format!("macro.save \"{}\"", macro_file.display()));
+    run_cmdline(&mut kit, "board.save");
+    wait_until(&mut kit, "pic_programmer saved", |k| {
+        echo_handle(k)
+            .entries()
+            .iter()
+            .any(|e| e.command_id == "board.save")
+    });
+    kit.step_frames(6);
+
     // 14. Check the Console shows every step as a tl line.
     let echo = echo_handle(&kit);
     let log_text = echo.format_log_text(false, false);
-    assert!(
-        log_text.contains("view.flip")
-            && log_text.contains("grid.add")
-            && log_text.contains("drc.next")
-            && log_text.contains("keys.preset")
-            && log_text.contains("select.unconnected"),
-        "Console must echo executed commands as tl lines, got:\n{log_text}"
-    );
+    for expected_cmd in [
+        "view.flip",
+        "view.zoom_fit_board",
+        "view.back",
+        "layer.show",
+        "view.theme",
+        "theme.set",
+        "view.preset",
+        "grid.add",
+        "grid.set",
+        "select.net",
+        "select.query",
+        "select.store",
+        "select.set",
+        "select.recall",
+        "edit.set",
+        "edit.undo",
+        "workspace.reset",
+        "panel.show",
+        "check.drc",
+        "drc.next",
+        "keys.preset",
+        "select.unconnected",
+        "edit.lock",
+        "macro.record",
+        "macro.stop",
+        "macro.save",
+        "board.save",
+    ] {
+        assert!(
+            log_text.contains(expected_cmd),
+            "Console must echo `{expected_cmd}` as a tl line, got:\n{log_text}"
+        );
+    }
 }
 
 #[test]
@@ -689,6 +1001,55 @@ fn stage2a_macro_replay_gives_identical_board() {
             .clone();
 
         run_cmdline(&mut kit, "macro.record");
+        run_cmdline(&mut kit, "grid.add polar05 0.5 0.5 kind=polar");
+        run_cmdline(&mut kit, "grid.set polar05");
+        run_cmdline(&mut kit, "select.query Type == 'Track' or Type == 'Via'");
+        run_cmdline(&mut kit, "panel.show properties");
+        activate_panel_tab(&mut kit, "Properties", "UUID:");
+        if kit
+            .widget_tree()
+            .into_iter()
+            .all(|n| !n.name.as_deref().is_some_and(|s| s.starts_with("Net:")))
+        {
+            let elec = wait_for_node(&mut kit, "Electrical");
+            click_node(&mut kit, &elec);
+            kit.step_frames(4);
+        }
+        let net_combo = kit
+            .widget_tree()
+            .into_iter()
+            .find(|n| {
+                n.role == egui::accesskit::Role::ComboBox
+                    && n.name.as_deref().is_some_and(|s| s.starts_with("Net:"))
+                    && n.bounds.is_some()
+            })
+            .expect("Net ComboBox in Properties");
+        let nb = net_combo.bounds.expect("Net ComboBox bounds");
+        let current_net = net_combo
+            .name
+            .as_deref()
+            .and_then(|s| s.strip_prefix("Net:"))
+            .map(str::trim)
+            .unwrap_or("")
+            .to_owned();
+        kit.click_pos(egui::pos2((nb.min.x + 12.0).min(1392.0), nb.center().y));
+        kit.step_frames(2);
+        let target_net = kit
+            .shell()
+            .state
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .board
+            .nets
+            .iter()
+            .find(|n| !n.is_empty() && n.as_str() != current_net)
+            .cloned()
+            .expect("at least one other net on board");
+        let net_opt = wait_for_node(&mut kit, &target_net);
+        let ob = net_opt.bounds.expect("net option bounds");
+        kit.click_pos(egui::pos2((ob.min.x + 12.0).min(1392.0), ob.center().y));
+        kit.step_frames(6);
         run_cmdline(&mut kit, &format!("edit.lock {fp_ref}"));
         run_cmdline(&mut kit, "view.flip");
         run_cmdline(&mut kit, "view.flip");

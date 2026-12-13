@@ -4086,6 +4086,7 @@ impl Core {
             }
         });
 
+        let mut pending_viewport_frees = Vec::new();
         HEADLESS_VIEWPORT_TEXTURES_DELTA.with(|cell| {
             for mut delta in cell.borrow_mut().drain(..) {
                 for (id, deltas) in &delta.set {
@@ -4094,9 +4095,7 @@ impl Core {
                             .update_texture(&self.gpu.device, &self.gpu.queue, *id, d);
                     }
                 }
-                for id in &delta.free {
-                    self.egui_renderer.free_texture(id);
-                }
+                pending_viewport_frees.extend(delta.free.iter().copied());
                 delta.clear();
             }
         });
@@ -4110,6 +4109,9 @@ impl Core {
             target_view,
             size,
         );
+        for id in &pending_viewport_frees {
+            self.egui_renderer.free_texture(id);
+        }
         let egui_render_ns = t_egui_render.elapsed().as_nanos() as u64;
         let total_ns = t0.elapsed().as_nanos() as u64;
         let timings = crate::latency::FrameTimings {

@@ -64,22 +64,28 @@ cargo test --release -p ticad --test stage2a_shell -- --nocapture
    restart `ticad` with the same state directory and verify the panel layout and both open boards
    are restored.
 4. Pan (middle-drag), zoom (mouse wheel), flip (`view.flip`), zoom to fit (`view.zoom_fit_board`),
-   and step back through the view history (`Alt+Left`).
-5. Hide a layer (`F.SilkS`), switch to the `colour-blind-dark` theme, adjust opacity in
-   `Settings -> Preferences -> Colours`, and apply a visibility preset (`Assembly`).
+   and step back through the view history (`view.back`).
+5. Hide a layer (`layer.show F.SilkS off`), switch to the `colour-blind-dark` theme (`view.theme
+   name=colour-blind-dark`), adjust opacity in `Settings -> Configure ticad… -> Colours`, and
+   apply the `copper` visibility preset (`view.preset copper`).
 6. Configure a `0.5 mm` polar grid (`grid.add polar05 0.5 0.5 kind=polar`, `grid.set polar05`)
-   and verify the snap glyph engages on pad centres and grid points.
+   and verify the snap glyph engages on pad centres (`ObjectHotspot`) and empty grid points
+   (`Grid` on the `0.5 mm` polar grid).
 7. Select by click, rectangle drag, `Lasso Select` toolbox tool, net (`select.net GND`), and
-   query (`select.query type == via and net == GND`); store (`select.store 1`) and recall
+   query (`select.query Type == Via and Net == GND`); store (`select.store 1`) and recall
    (`select.recall 1`) the selection.
-8. Highlight `GND` from the `Nets` panel and verify the canvas dims the remaining nets.
+8. Highlight a net from the `Nets` panel and verify the canvas highlights that net and dims the
+   remaining nets.
 9. Activate `Measure` from the toolbox, switch to `Object` mode, and measure two pads edge to edge.
-10. Select a mixed set (`type == track or type == via`), edit a shared property in `Properties`,
-    and undo it with `Ctrl+Z`.
-11. Run `check.drc` from the command line, step through violations in `Violations`, and open a
-    producing rule via `Open Rule`.
-12. Switch to the `kicad` shortcut preset (`keys.preset kicad`) and invoke `edit.lock` using its
-    KiCad key (`L`).
-13. Record a macro (`macro.record` ... `macro.stop`, `macro.save`), replay it (`macro.play`) on a
-    fresh copy of the board, and verify both saved boards are byte-identical.
+10. Select a mixed set (`select.query Type == Track or Type == Via`), edit the shared `Net`
+    property in `Properties`, and undo it with `Ctrl+Z`.
+11. Run `check.drc` from the command line, step through violations in `Violations` (`Next
+    Violation`), and open a producing rule via `Open Rule` (opening `Board Setup`).
+12. Switch to the `kicad` shortcut preset (`keys.preset kicad`) and invoke `select.unconnected`
+    using its KiCad key (`O`), plus lock a footprint (`edit.lock`) so the board has a persistent
+    change.
+13. Record the scenario's design-changing steps (`macro.record`, `grid.add`/`grid.set`,
+    `select.query`, `Properties` net edit, `edit.lock`, `view.flip`, `macro.stop`, `macro.save`),
+    replay the macro (`macro.play`) on a fresh copy of the board, and verify both saved boards are
+    byte-identical (covered by `stage2a_macro_replay_gives_identical_board`).
 14. Verify the `Console` echoes every executed step as a `tl` line.

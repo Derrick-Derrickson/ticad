@@ -571,6 +571,14 @@ impl Tool for MeasureTool {
     fn operation_in_progress(&self) -> bool {
         self.has_measurement()
     }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
+    }
 }
 
 #[cfg(test)]
