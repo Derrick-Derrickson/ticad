@@ -802,7 +802,7 @@ fn bench_fps(args: &[String]) {
     if let Some(q) = quiet_summary {
         sayln!("quiet: {q}");
     }
-    if check && let Err(e) = res.report.check() {
+    if check && let Err(e) = res.report.check().and_then(|()| res.report.check_reference_size()) {
         eprintln!("ticad bench fps: check failed: {e}");
         std::process::exit(1)
     }

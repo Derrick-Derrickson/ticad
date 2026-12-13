@@ -5049,6 +5049,9 @@ tooltip models and `history.list` are stage 1 data that this part draws.
 - Tests: req_ui_127_highlight_nets_dim_others; req_ui_128_toggle_last_highlight;
   req_ui_129_clear_highlight; req_rte_161_toggle_back_to_last_highlighted_net.
 - Review focus: UIG-047, UIG-048; highlight is view state, never a board change.
+- Note: `Highlight` provides `to_net_table` / `apply_to_net_table` and stores the item highlight
+  set; wiring `EditorState::highlight()` into `canvas.rs` (`ViewRequest.highlight_net`) and
+  rendering item highlights is deferred to UI wiring.
 
 #### T2.136 Measure tool [S]
 - Requirements: REQ_UI_139, REQ_UI_140, REQ_RUL_184
@@ -8330,7 +8333,8 @@ MCP) gives three identical boards with 0 DRC errors.
 #### T2.580 Part B requirement-test audit [S]
 - Requirements: none (infrastructure)
 - Architecture: ARCH_CORE_010
-- Depends on: T2.578, T2.575, T2.576, T2.573, T2.574, T2.577, T2.582
+- Depends on: T2.578, T2.575, T2.576, T2.573, T2.574, T2.577, T2.582, T2.541, T2.556, T2.557,
+  T2.558, T2.564, T2.566, T2.567, T2.572
 - Files: tests/req_checks.toml, bench/stage2b-gate.txt (new)
 - Do: Run `scripts/stage_gate.py` restricted to the requirements of `docs/plan/parts/stage2b.txt`
   and bring it to all pass: add the missing `// req:` tags, register the non-Rust checks (kicad
@@ -8338,9 +8342,186 @@ MCP) gives three identical boards with 0 DRC errors.
   in review that its test asserts the requirement's statement and not only that code runs. Record
   the performance numbers measured on the GPU machine for REQ_RUL_150 and REQ_RUL_151 and the
   requirements met in a reduced form (see Gate).
-- Tests: stage_gate_part_b_reports_321_pass; no_part_b_requirement_test_is_ignored_or_empty.
+- Tests: stage_gate_part_b_reports_312_pass; no_part_b_requirement_test_is_ignored_or_empty.
 - Review focus: a test that cannot fail does not count; each reduced-form requirement names the
   later-stage task that completes it.
+
+### Wave 6
+
+#### T2.583 Interactive route, draw and move tool UI wiring for stage 2 scenario [M]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_API_001, ARCH_UI_003
+- Depends on: T2.579
+- Files: crates/ticad-edit/src/tools/, crates/ticad-ui/src/, tests/scenario/stage2_layout.rs,
+  tests/scenario/README.md
+- Do: Provide a real interactive route tool in `ticad-edit`/`ticad-ui` (replacing the test-local
+  `RouteCanvasTool` in `tests/scenario/stage2_layout.rs`) and wire UI activation paths
+  (toolbar, menu, or hotkey calling `activate_tool`) for the route, draw, and move tools. Update
+  `tests/scenario/stage2_layout.rs` so the GUI leg activates tools through the UI rather than
+  pushing `RouteCanvasTool`, `DrawTool`, or `MoveTool` onto `editor`, configures `DrawTool`
+  through UI controls rather than `on_input(Input::Value)`, selects footprints by canvas click
+  rather than constructing a `Selection`, edits stack settings through `BoardSetupDialog` widgets
+  rather than `stage_edit`, and positions the view through UI pan/zoom inputs rather than writing
+  `view.center` / `nm_per_px` directly. Update `tests/scenario/README.md` to match.
+- Tests: interactive_route_tool_activates_from_ui; stage2_layout_gui_uses_real_ui_paths.
+- Review focus: `tests/scenario/stage2_layout.rs` contains no test-local `Tool` implementation
+  and no direct `editor.push_tool`, `stage_edit`, or `view.center` shortcuts.
+
+### Wave 7 (gate closeout)
+
+These tasks come from the stage 2 gate review of 2026-12-13 (screenshot set from
+`crates/ticad-ui/tests/conformance.rs` with `TICAD_UIG_SHOTS_DIR`, reviewed against
+`docs/requirements/ui_design_guide.rst`). Each is checked against a regenerated screenshot set:
+`<screen>_dark.png`, `<screen>_light.png` (100 %) and `<screen>_200.png`.
+
+#### T2.584 Complete the UI screenshot harness [S]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_UI_003
+- Depends on: T2.583
+- Files: crates/ticad-ui/tests/conformance.rs, crates/ticad-ui/tests/common/,
+  crates/ticad-ui/src/app.rs
+- Do: The route, draw and move catalogue entries in `conformance.rs` have `activate: |_| {}`, so
+  their screenshots are identical to the select screen. Activate each tool through the UI path
+  (`ShellState::activate_interactive_tool(tool_id)` in `crates/ticad-ui/src/app.rs`) and leave it
+  mid-operation on a board with tracks and a DRC violation. `activate_interactive_tool` accepts
+  only select, move, route and draw today: extend it to the drag and vertex tools, and add catalogue
+  entries for them, the recovery message bar, the file-change message bar and a canvas showing a
+  violation marker. Write 150 % shots (`<screen>_150.png`), pseudo-locale shots
+  (`<screen>_qps.png`) and `empty_window_200.png` as well, and extend the completeness check at the
+  end of the test (step 7) to every variant: `_dark`, `_light`, `_150`, `_200` and `_qps`. Fail the
+  test when two different screens produce byte-identical PNGs in the same variant. `main_window`,
+  `main_toolbar`, `tool_options` and `select` also have a no-op `activate` and show the same
+  window: either give each its own state (the select tool with a selection; the tool options bar
+  of the active tool) or crop each screenshot to the region the screen names (toolbar, tool options
+  bar) before comparing, so the rule holds without an exemption list.
+- Tests: conformance (layouts_follow_ui_guide); screenshot_set_has_no_duplicate_screens.
+- Review focus: `route_dark.png` shows Route checked, a populated tool options bar and a status
+  prompt; every new screen exists in every variant; no screen is a copy of another.
+
+### Wave 8 (gate closeout)
+
+#### T2.585 Light theme panel fill [S]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_UI_003
+- Depends on: T2.584
+- Files: crates/ticad-ui/src/app.rs, crates/ticad-ui/src/tokens.rs
+- Do: In the light theme the dock panes keep a dark fill while their text turns dark, so titles,
+  labels and placeholders cannot be read, and the Layers rows alternate dark and white. Take every
+  pane, panel body and table stripe fill from the active theme's tokens (`pane_ui`, `view_fill`).
+- Tests: light_theme_panels_use_light_fill (pane title and body text contrast at least 4.5:1 in
+  both themes, measured on the rendered screenshot).
+- Review focus: every `*_light.png` has light panel backgrounds and readable text; dark is unchanged.
+
+#### T2.586 Dock sizing and panel overflow [M]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_UI_003
+- Depends on: T2.584
+- Files: crates/ticad-ui/src/workspace.rs, crates/ticad-ui/src/app.rs, crates/ticad-ui/src/cmdline.rs,
+  crates/ticad-ui/src/panels/, crates/ticad-ui/src/widgets/property_form.rs
+- Do: Give the trailing dock a minimum width and the bottom dock a minimum height that keeps
+  the command line clear of panel content. Panel bodies wrap or scroll instead of clipping
+  (Properties, Netlist Changes, Versions, Nets, Layers, Route Settings, Console, Object List,
+  Violations). In Route Settings, lay checkboxes and combos out beside their labels, not over them.
+  Property forms put a colon and a gap between label and value ("Footprints: 0", UIG-095). Panel
+  titles get the `space.m` inset (UIG-031). Panels with no content show an empty-state
+  placeholder (Nets, Search, Object List, Overview; UIG-103).
+- Tests: no_panel_text_is_clipped_at_100_and_200_percent (every text shape of every catalogue
+  panel lies inside its pane's clip rect, at 1.0 and 2.0 scale); property_form_labels_have_colon_and_gap.
+- Review focus: no clipped text in the listed screens at 100 % and 200 %; the console log line and
+  table rows are visible.
+
+#### T2.587 Missing glyphs and severity icons [S]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_UI_003
+- Depends on: T2.584
+- Files: crates/ticad-ui/locales/en.ftl, crates/ticad-ui/src/icons.rs,
+  crates/ticad-ui/src/panels/violations.rs
+- Do: The panel menu button (`panel-actions-button = ⋯`), the Errors/Warnings/Ignored chips and
+  two Violations toolbar buttons use characters the UI font does not have, so they draw as boxes
+  and severity is shown by colour alone (UIG-034, UIG-036, UIG-133). Draw them from the icon set,
+  with a distinct icon per severity.
+- Tests: every_ui_string_glyph_is_in_the_font (every character of every `en.ftl` value and every
+  icon-button label has a glyph in the bundled fonts); severity_chips_have_distinct_icons.
+- Review focus: no box glyph in any screenshot.
+
+#### T2.588 Status bar fields [S]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_UI_003
+- Depends on: T2.584
+- Files: crates/ticad-ui/src/status.rs, crates/ticad-ui/src/status_fields.rs, crates/ticad-ui/src/app.rs
+- Do: The grid field (`W_GRID = 96`) is too narrow, so it truncates to "Grid: 1.00m…" and the
+  zoom value after it is cut ("0%"); with no board the zoom reads 265 % (UIG-015, UIG-126). Size
+  the grid and zoom cells from their longest formatted value at the current scale instead of fixed
+  widths. Keep the zoom definition (`zoom_percent` in `crates/ticad-edit/src/view_zoom.rs`, relative
+  to 1:1, the scale the zoom commands and presets use; do not change that file): the cell shows
+  `zoom_percent(&view)` in full, and with no board open `status_fields.rs` and `app.rs` set
+  `zoom_pct = None` so the cell is blank.
+  The relative-position cell (`W_DELTA`, `format_relative_readout`) exists; check it shows
+  dx/dy/distance in the screenshots once a relative origin is set and leave it otherwise unchanged.
+- Tests: status_bar_fields_not_truncated; status_zoom_matches_view; status_zoom_blank_without_board.
+- Review focus: `main_window_*` shows "Grid: 1.0000 mm" in full and a plausible zoom.
+
+#### T2.589 Dialog placement, buttons and titles [S]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_UI_003
+- Depends on: T2.584
+- Files: crates/ticad-ui/src/dialogs/, crates/ticad-ui/src/documents.rs,
+  crates/ticad-ui/src/drc_prefill.rs, crates/ticad-ui/locales/en.ftl, crates/ticad-ui/locales/qps.ftl
+- Do: Centre Preferences, Board Setup, Shortcuts and Toolbars on the window clear of the menubar
+  and docks (as `drc_prefill.rs` does); fix the clipped Close button in Preferences; title the
+  close confirmation with its action, "Save Changes Before Closing?" (UIG-092; key
+  `doc-close-confirm-title`); use Fluent plural forms instead of "(s)" in `drc-prefill-body`,
+  `recovery-restored-msg`, `recovery-restored-msg-notime` and `board-setup-readonly-reason` and any
+  other key with "(s)" (UIG-127), in both `en.ftl` and `qps.ftl`; fill the Shortcuts dialog's
+  shortcut column (or show why it is empty) and keep its last row whole.
+- Tests: dialogs_open_inside_window_clear_of_chrome; dialog_buttons_not_clipped; counts_use_plural_forms.
+- Review focus: all six dialog screens sit inside the window with whole buttons in every variant.
+
+#### T2.590 Text and units polish [S]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_UI_003
+- Depends on: T2.584
+- Files: crates/ticad-ui/src/dialogs/, crates/ticad-ui/src/panels/properties.rs,
+  crates/ticad-ui/src/widgets/property_form.rs, crates/ticad-ui/locales/en.ftl,
+  crates/ticad-edit/src/ (command titles, for example `view_zoom.rs`)
+- Do: Show lengths at fixed precision in the active unit ("1.6000 mm", UIG-124) in Board Setup
+  and the Properties panel; title-case command titles given in `CommandSpec::new(..)` across
+  `crates/ticad-edit/src/` ("Zoom In", UIG-118) and update tests that assert the old titles;
+  capitalise combo values and stack-up layer names ("Dielectric 1"); show the same layer display
+  names everywhere the Layers panel does (F.Silkscreen, not F.SilkS) (UIG-126). The short names in
+  `crates/ticad-model/src/layer.rs` and `stack.rs` are file-format names: change only the display
+  mapping in the UI, never the names written to or read from board files.
+- Tests: lengths_display_at_fixed_precision; command_titles_are_title_case; layer_names_consistent_across_ui.
+- Review focus: `board_setup_*` and `properties_*` show fixed-precision millimetres and the Layers
+  panel's layer names.
+
+#### T2.591 Part A end-to-end UI scenario [M]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_UI_003, ARCH_API_001
+- Depends on: T2.584
+- Files: tests/scenario/stage2a_shell.rs (new), tests/scenario/README.md, apps/ticad/Cargo.toml
+  (`[[test]]` entry, as for `stage2_layout`), crates/ticad-ui/src/ (wiring fixes only)
+- Do: Write the stage 2a gate item 8 scenario as one UI test driving the real app headless on
+  lavapipe through input events: start with no board (placeholder shown); open
+  `corpus/boards/pic_programmer/pic_programmer.kicad_pcb` and, in a second tab,
+  `corpus/boards/ecc83/ecc83-pp.kicad_pcb` (both from temp copies); dock, float
+  and tab the Layers, Properties, Nets, Search and Violations panels, restart and find the layout
+  and both boards restored; pan, zoom, flip, zoom to fit and step back through the view history;
+  hide layers, change opacity, switch to the colour-blind preset and apply a visibility preset; set a
+  0.5 mm grid with a polar region and check the snap glyph follows pad centres and the grid; select
+  by click, rectangle, lasso, net and the query `type == via and net == GND`, store and recall the
+  selection; highlight a net from the Nets panel and check the canvas dims the rest; measure two
+  pads edge to edge; edit a property of a mixed selection in Properties and undo it; run DRC from
+  the command line, step through violations and open the rule of one; switch to the KiCad shortcut
+  preset and run a command by its KiCad key; record all of this as a macro, replay it on a fresh
+  copy and get an identical board; check the Console shows every step as a tl line. Document the
+  same steps in `tests/scenario/README.md` for the by-hand run on a GPU. When a step cannot be
+  driven by input events because a control is missing or not wired, add the wiring under
+  `crates/ticad-ui/src/` if it is small (a menu entry, a key binding, a panel button for an
+  existing command); if it needs a new feature, stop and report the step in the PR instead of
+  working around it.
+- Tests: stage2a_shell_scenario_end_to_end; stage2a_macro_replay_gives_identical_board.
+- Review focus: input events only, no `Registry::invoke` shortcuts; no corpus file modified.
 
 ### Gate
 
@@ -8350,7 +8531,8 @@ Part B is complete when all of the following hold on `main`:
    reports 0 problems.
 2. **Requirement tests.** `python3 scripts/stage_gate.py 2` reports *pass* for every requirement
    of stages 1 and 2 (152 and 553), which includes the 312 of `docs/plan/parts/stage2b.txt`
-   (`--reqs docs/plan/parts/stage2b.txt` reports this part alone); T2.580 is merged.
+   (`--reqs docs/plan/parts/stage2b.txt` reports this part alone); T2.580 and the gate closeout
+   tasks T2.584-T2.591 are merged.
 3. **Workspace tests.** `cargo test --release --workspace` is green, including every
    `parity(...)` command test: each part B command gives byte-identical boards through the
    registry, tl and MCP, and is one undo step.

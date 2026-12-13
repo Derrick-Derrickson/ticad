@@ -12,6 +12,9 @@ use crate::app::HeadlessShell;
 /// Maximum 99th-percentile frame time in milliseconds for 30 fps (REQ_UI_253).
 pub const MAX_P99_FRAME_MS: f64 = 33.3;
 
+/// Smallest board the REQ_UI_253 gate measures on: components, track segments, layers.
+pub const REFERENCE_MIN: (usize, usize, usize) = (20_000, 200_000, 50);
+
 /// Configuration for the scripted pan and zoom tour.
 #[derive(Clone, Debug)]
 pub struct FpsConfig {
@@ -154,6 +157,20 @@ impl FpsReport {
             return Err(format!(
                 "p99 frame time {:.2} ms exceeds {:.1} ms ({:.1} fps < 30.0 fps)",
                 self.p99_ms, MAX_P99_FRAME_MS, self.fps
+            ));
+        }
+        Ok(())
+    }
+
+    /// Verify the tour ran on a board at least as large as the REQ_UI_253 reference board, so a
+    /// stale or small board cannot pass the gate.
+    pub fn check_reference_size(&self) -> Result<(), String> {
+        let (c, t, l) = REFERENCE_MIN;
+        if self.components < c || self.tracks < t || self.layers < l {
+            return Err(format!(
+                "board too small for the reference measurement: {} components, {} tracks, {} layers \
+                 (need at least {c}, {t}, {l}); regenerate it with `ticad bench refboard`",
+                self.components, self.tracks, self.layers
             ));
         }
         Ok(())
@@ -361,4 +378,35 @@ pub fn run_tour(
         frame_times_ms,
         keyframes,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn report(components: usize, tracks: usize, layers: usize) -> FpsReport {
+        FpsReport {
+            adapter: "test".into(),
+            kind: "hardware".into(),
+            frames: 60,
+            components,
+            tracks,
+            layers,
+            p50_ms: 16.0,
+            p95_ms: 20.0,
+            p99_ms: 25.0,
+            max_ms: 30.0,
+            fps: 40.0,
+            geometry_passes: 0,
+            composite_passes: 60,
+        }
+    }
+
+    #[test]
+    fn fps_check_rejects_a_board_smaller_than_the_reference() {
+        assert!(report(20_000, 200_000, 50).check_reference_size().is_ok());
+        assert!(report(20_000, 200_000, 45).check_reference_size().is_err());
+        assert!(report(19_999, 200_000, 50).check_reference_size().is_err());
+        assert!(report(20_000, 199_999, 50).check_reference_size().is_err());
+    }
 }

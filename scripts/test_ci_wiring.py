@@ -102,8 +102,10 @@ class CiWiring(unittest.TestCase):
         self.assertLess(steps.index(tests[0]), steps.index(gate[0]))
         trun = tests[0]["run"]
         self.assertEqual(tests[0].get("shell"), "bash", "bash -o pipefail so a failing test fails the step")
-        for flag in ("cargo test", "--release", "--workspace", "--features ticad-script/python", "--no-fail-fast", "2>&1"):
+        for flag in ("cargo test", "--release", "--workspace", "--features ticad-script/python", "--no-fail-fast"):
             self.assertIn(flag, trun)
+        # Only stdout goes to the file: stderr lines (cargo progress) could split a libtest line.
+        self.assertNotIn("2>&1", trun)
         report = re.search(r"tee (\S+)", run).group(1)
         up = [s for s in steps
               if str(s.get("uses", "")).startswith("actions/upload-artifact")
