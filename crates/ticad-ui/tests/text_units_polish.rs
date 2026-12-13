@@ -289,6 +289,48 @@ fn layer_names_consistent_across_ui() {
         Some("F.Silkscreen"),
         "Status bar active layer must show F.Silkscreen"
     );
+
+    // 5. Board with no user names (e.g. KiCad 5 / library-layer boards):
+    // Selection Filter combo label & Query Builder display name must still use Layers-panel names.
+    let no_user_layers = vec![
+        ticad_model::LayerDef {
+            id: LayerId::F_SILKS,
+            kind: "user".to_owned(),
+            user_name: None,
+            function: None,
+        },
+        ticad_model::LayerDef {
+            id: LayerId::DWGS_USER,
+            kind: "user".to_owned(),
+            user_name: None,
+            function: None,
+        },
+    ];
+    assert_eq!(
+        ticad_ui::panels::select_filter::layer_filter_label(LayerId::F_SILKS, &no_user_layers),
+        "F.Silkscreen",
+        "Select filter combo label must show F.Silkscreen when user_name is None"
+    );
+    assert_eq!(
+        ticad_ui::panels::select_filter::layer_filter_label(LayerId::DWGS_USER, &no_user_layers),
+        "User.Drawings",
+        "Select filter combo label must show User.Drawings when user_name is None"
+    );
+    assert_eq!(
+        ticad_ui::panels::select_filter::layer_filter_label(LayerId::B_SILKS, &no_user_layers),
+        "B.Silkscreen",
+        "Select filter combo label fallback must show B.Silkscreen when layer is absent"
+    );
+    assert_eq!(
+        ticad_ui::panels::layers::layer_def_display_name(&no_user_layers[0]),
+        "F.Silkscreen",
+        "layer_def_display_name must show F.Silkscreen when user_name is None"
+    );
+    assert_eq!(
+        ticad_ui::panels::layers::layer_def_display_name(&no_user_layers[1]),
+        "User.Drawings",
+        "layer_def_display_name must show User.Drawings when user_name is None"
+    );
 }
 
 #[test]

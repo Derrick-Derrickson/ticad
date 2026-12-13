@@ -11,6 +11,7 @@ use ticad_edit::registry::Registry;
 use ticad_engine::command::Params;
 use ticad_model::board::Board;
 use ticad_model::item::ItemKind;
+use ticad_model::layer::LayerId;
 use ticad_model::numeric::LengthUnit;
 use ticad_model::reflect::ValueType;
 use ticad_rules::scope::{is_property, is_query_property, Expr as RuleExpr, BOARD_PROPS};
@@ -974,14 +975,21 @@ impl QueryBuilderPanel {
                 }
             }
             QueryPropKind::Layer => {
+                // Show the Layers-panel display name in the combo while keeping the canonical
+                // file-format name (`layer.id.name()`) as the stored query value.
+                let selected_canonical = if value.is_empty() { "F.Cu" } else { value.as_str() };
+                let selected_display = LayerId::from_name(selected_canonical)
+                    .map(|id| crate::panels::layers::layer_display_name(board, id))
+                    .unwrap_or_else(|| selected_canonical.to_owned());
                 let resp = ComboBox::from_id_salt(format!("{id_prefix}_val"))
-                    .selected_text(if value.is_empty() { "F.Cu" } else { value.as_str() })
+                    .selected_text(selected_display)
                     .width(120.0)
                     .show_ui(ui, |ui| {
                         for layer in &board.layers {
-                            let name = layer.id.name();
-                            if ui.selectable_label(value == &name, &name).clicked() {
-                                *value = name;
+                            let canonical = layer.id.name();
+                            let display = crate::panels::layers::layer_def_display_name(layer);
+                            if ui.selectable_label(value == &canonical, &display).clicked() {
+                                *value = canonical;
                                 changed = true;
                             }
                         }
