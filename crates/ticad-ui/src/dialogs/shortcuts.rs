@@ -98,6 +98,11 @@ impl ShortcutsDialog {
         self.open
     }
 
+    /// Scroll viewport rectangle of the shortcuts table from the most recent frame, if any.
+    pub fn table_viewport_rect(&self) -> Option<egui::Rect> {
+        self.table_state.last_viewport_rect()
+    }
+
     pub fn open(&mut self) {
         self.open = true;
         self.capturing = false;
@@ -144,7 +149,7 @@ impl ShortcutsDialog {
                 unit: None,
                 kind: ColumnKind::Text,
                 editable: false,
-                default_width: 220.0,
+                default_width: 190.0,
             },
             TableColumn {
                 id: "id".into(),
@@ -155,7 +160,7 @@ impl ShortcutsDialog {
                 unit: None,
                 kind: ColumnKind::Text,
                 editable: false,
-                default_width: 190.0,
+                default_width: 160.0,
             },
             TableColumn {
                 id: "shortcut".into(),
@@ -166,7 +171,7 @@ impl ShortcutsDialog {
                 unit: None,
                 kind: ColumnKind::Text,
                 editable: false,
-                default_width: 160.0,
+                default_width: 140.0,
             },
             TableColumn {
                 id: "notes".into(),
@@ -177,7 +182,7 @@ impl ShortcutsDialog {
                 unit: None,
                 kind: ColumnKind::Text,
                 editable: false,
-                default_width: 210.0,
+                default_width: 180.0,
             },
         ];
 
@@ -327,7 +332,7 @@ impl ShortcutsDialog {
         let mut reset_all_clicked = false;
 
         let bounds = dialog_bounds.unwrap_or_else(|| ctx.content_rect());
-        let avail = (bounds.size() - Vec2::splat(16.0)).max(Vec2::splat(200.0));
+        let avail = (bounds.size() - Vec2::splat(40.0)).max(Vec2::splat(200.0));
         let default_sz = Vec2::new(820.0_f32.min(avail.x), 560.0_f32.min(avail.y));
         egui::Window::new(title)
             .id(egui::Id::unique("dialog_shortcuts"))
@@ -338,6 +343,7 @@ impl ShortcutsDialog {
             .default_size(default_sz)
             .min_width(600.0_f32.min(avail.x))
             .min_height(420.0_f32.min(avail.y))
+            .max_size(avail)
             .open(&mut window_open)
             .show(ctx, |ui| {
                 // Top bar: context selector and active preset label.
@@ -395,13 +401,19 @@ impl ShortcutsDialog {
                 // Middle: ItemTable of all commands with search/filter bar.
                 // Snap scroll viewport height to an exact multiple of row_step so the last
                 // visible row is never clipped mid-height.
-                let chrome_above_rows =
-                    tokens.control + tokens.space_s * 2.0 + tokens.row + ui.spacing().item_spacing.y;
+                let chrome_above_rows = self.table_state.last_chrome_height().unwrap_or_else(|| {
+                    ui.spacing().interact_size.y
+                        + ui.spacing().item_spacing.y
+                        + tokens.space_s
+                        + tokens.row
+                        + ui.spacing().item_spacing.y
+                });
                 let row_step = (tokens.row + ui.spacing().item_spacing.y).max(1.0);
-                let max_table_h = (ui.available_height() - 180.0).max(160.0);
-                let scroll_avail = (max_table_h - chrome_above_rows).max(row_step * 4.0);
-                let whole_rows = (scroll_avail / row_step).floor().max(4.0);
-                let table_height = chrome_above_rows + whole_rows * row_step;
+                let max_table_h = (ui.available_height() - 180.0).max(chrome_above_rows + row_step * 2.0);
+                let scroll_avail = (max_table_h - chrome_above_rows).max(row_step * 2.0);
+                let whole_rows = (scroll_avail / row_step).floor().max(2.0);
+                let table_height =
+                    chrome_above_rows + whole_rows * row_step - ui.spacing().item_spacing.y;
                 let out = ui
                     .allocate_ui_with_layout(
                         Vec2::new(ui.available_width(), table_height),

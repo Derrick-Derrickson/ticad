@@ -207,7 +207,7 @@ impl PreferencesDialog {
             .as_ref()
             .and_then(|s| s.dialog_bounds)
             .unwrap_or_else(|| ctx.content_rect());
-        let avail = (bounds.size() - Vec2::splat(16.0)).max(Vec2::splat(200.0));
+        let avail = (bounds.size() - Vec2::splat(40.0)).max(Vec2::splat(200.0));
         let default_sz = Vec2::new(780.0_f32.min(avail.x), 520.0_f32.min(avail.y));
         egui::Window::new(title)
             .id(egui::Id::unique("dialog_preferences"))
@@ -218,6 +218,7 @@ impl PreferencesDialog {
             .default_size(default_sz)
             .min_width(560.0_f32.min(avail.x))
             .min_height(380.0_f32.min(avail.y))
+            .max_size(avail)
             .open(&mut window_open)
             .show(ctx, |ui| {
                 ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
@@ -251,7 +252,7 @@ impl PreferencesDialog {
                     ui.separator();
 
                     let content_size = ui.available_size();
-                    let content_height = content_size.y.max(200.0);
+                    let content_height = content_size.y.max(120.0);
                     ui.allocate_ui_with_layout(
                         Vec2::new(content_size.x, content_height),
                         Layout::left_to_right(Align::Min),
@@ -342,7 +343,7 @@ impl PreferencesDialog {
                                 }
                             };
 
-                            ScrollArea::vertical()
+                            ScrollArea::both()
                                 .id_salt(("prefs_page_scroll", &self.selected_page))
                                 .auto_shrink([false, false])
                                 .show(ui, |ui| {

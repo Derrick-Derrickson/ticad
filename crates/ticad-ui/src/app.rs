@@ -870,6 +870,11 @@ impl ShellState {
         self.prefs_handle.as_ref()
     }
 
+    /// Detach the preferences handle (used by tests to exercise the unavailable-prefs dialog state).
+    pub fn clear_prefs_handle(&mut self) {
+        self.prefs_handle = None;
+    }
+
     /// Push local `editor.view` changes to the shared [`ViewHandle`] and update status zoom.
     pub(crate) fn push_view_to_handle(&mut self) {
         if let Some(vh) = &self.view_handle {
