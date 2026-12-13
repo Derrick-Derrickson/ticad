@@ -612,7 +612,9 @@ fn status_bar_fields_not_truncated() {
 
     // Also test at a larger font scale and with large zoom.
     let mode = shell.shell.state.ui_tokens.mode;
-    shell.shell.state.ui_tokens = ticad_ui::tokens::Tokens::for_theme(mode).with_font_scale(1.5);
+    let scaled_tokens = ticad_ui::tokens::Tokens::for_theme(mode).with_font_scale(1.5);
+    let scaled_mono_size = scaled_tokens.text_mono.size;
+    shell.shell.state.ui_tokens = scaled_tokens;
     shell
         .shell
         .state
@@ -620,6 +622,11 @@ fn status_bar_fields_not_truncated() {
     shell.step_input(
         egui::Event::PointerMoved(egui::pos2(20.0, 20.0)),
         Duration::from_millis(50),
+    );
+    assert!(
+        (shell.shell.state.ui_tokens.text_mono.size - scaled_mono_size).abs() < 1e-4,
+        "ShellState rebuilt ui_tokens from prefs on the next frame: got {}, expected {scaled_mono_size}",
+        shell.shell.state.ui_tokens.text_mono.size
     );
 
     assert_not_truncated(&shell, "Grid: 1.00mm");
@@ -709,9 +716,15 @@ fn status_zoom_blank_without_board() {
         .status_bar
         .expect("status_bar region present");
     let has_percent_in_status = shell
-        .find_all_text_rects("%")
-        .into_iter()
-        .any(|r| status_bar.intersects(r));
+        .visible_strings()
+        .iter()
+        .filter(|s| s.trim_end().ends_with('%'))
+        .any(|s| {
+            shell
+                .find_all_text_rects(s)
+                .into_iter()
+                .any(|r| status_bar.intersects(r))
+        });
     assert!(
         !has_percent_in_status,
         "zoom cell must be blank when no board is open, got: {:?}",
