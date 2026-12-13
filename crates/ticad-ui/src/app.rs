@@ -1481,6 +1481,42 @@ impl ShellState {
                 }
                 true
             }
+            "select.lasso" => {
+                let select_filter = if let Some(d) = self.handle.dispatcher()
+                    && let Some(reg) = d.as_any().downcast_ref::<Registry>()
+                {
+                    reg.select_filter()
+                } else {
+                    ticad_edit::select_filter::SelectFilterHandle::default()
+                };
+                let prefs = self.prefs_handle.clone().unwrap_or_default();
+                let tool = ticad_edit::tools::select_shapes::SelectLassoTool::new(
+                    ticad_edit::selection::SelectionHandle::from_arc(selection),
+                    appearance,
+                    prefs,
+                    select_filter,
+                );
+                let step = self.editor.activate_tool(Box::new(tool), &snap);
+                self.sync_tool_back_handler();
+                self.active_tool = crate::tr!("tool-lasso", context: "Toolbox lasso select tool name");
+                for cmd in step.commands {
+                    self.send_command(&cmd.id, cmd.params);
+                }
+                true
+            }
+            "measure" => {
+                let snapper = self.tool_snapper(&appearance, true);
+                let tool = ticad_edit::tools::MeasureTool::new(appearance)
+                    .with_units(units)
+                    .with_snapper(snapper);
+                let step = self.editor.activate_tool(Box::new(tool), &snap);
+                self.sync_tool_back_handler();
+                self.active_tool = crate::tr!("tool-measure", context: "Toolbox measure tool name");
+                for cmd in step.commands {
+                    self.send_command(&cmd.id, cmd.params);
+                }
+                true
+            }
             _ => false,
         }
     }
@@ -3917,6 +3953,7 @@ impl Core {
         });
 
         HEADLESS_VIEWPORT_OUTPUTS.with(|cell| cell.borrow_mut().clear());
+        HEADLESS_VIEWPORT_TEXTURES_DELTA.with(|cell| cell.borrow_mut().clear());
         let t_ui = Instant::now();
         let warm_fonts = !self.fonts_warmed;
         self.fonts_warmed = true;
@@ -4058,6 +4095,20 @@ impl Core {
             }
         });
 
+        let mut pending_viewport_frees = Vec::new();
+        HEADLESS_VIEWPORT_TEXTURES_DELTA.with(|cell| {
+            for mut delta in cell.borrow_mut().drain(..) {
+                for (id, deltas) in &delta.set {
+                    for d in deltas {
+                        self.egui_renderer
+                            .update_texture(&self.gpu.device, &self.gpu.queue, *id, d);
+                    }
+                }
+                pending_viewport_frees.extend(delta.free.iter().copied());
+                delta.clear();
+            }
+        });
+
         let t_egui_render = Instant::now();
         render_egui_to_view(
             &self.gpu,
@@ -4067,6 +4118,9 @@ impl Core {
             target_view,
             size,
         );
+        for id in &pending_viewport_frees {
+            self.egui_renderer.free_texture(id);
+        }
         let egui_render_ns = t_egui_render.elapsed().as_nanos() as u64;
         let total_ns = t0.elapsed().as_nanos() as u64;
         let timings = crate::latency::FrameTimings {
@@ -4261,6 +4315,8 @@ thread_local! {
     static IN_RENDER_CHILD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static HEADLESS_VIEWPORT_OUTPUTS: RefCell<BTreeMap<egui::ViewportId, egui::ViewportOutput>> =
         const { RefCell::new(BTreeMap::new()) };
+    static HEADLESS_VIEWPORT_TEXTURES_DELTA: RefCell<Vec<egui::TexturesDelta>> =
+        const { RefCell::new(Vec::new()) };
     static HEADLESS_VIEWPORT_OUTER_RECTS: RefCell<HashMap<egui::ViewportId, egui::Rect>> =
         RefCell::new(HashMap::new());
     static HEADLESS_VIEWPORT_EVENTS: RefCell<HashMap<egui::ViewportId, Vec<egui::Event>>> =
@@ -4338,7 +4394,10 @@ fn render_immediate_viewport(ctx: &egui::Context, mut viewport: egui::ImmediateV
                     .or_insert(vo);
             }
         });
-        out.textures_delta.clear();
+        HEADLESS_VIEWPORT_TEXTURES_DELTA.with(|cell| {
+            cell.borrow_mut()
+                .push(std::mem::take(&mut out.textures_delta));
+        });
     }
 }
 

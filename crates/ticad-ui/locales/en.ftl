@@ -164,6 +164,8 @@ tool-route = Route
 tool-draw = Draw
 tool-drag = Drag
 tool-vertex = Vertex Editor
+tool-lasso = Lasso Select
+tool-measure = Measure
 canvas-state = { $count ->
     [one] Tool: { $tool }, 1 item selected
    *[other] Tool: { $tool }, { $count } items selected

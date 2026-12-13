@@ -195,6 +195,13 @@ impl ScreenCatalogue {
             deactivate: clear_tool_and_selection,
         });
         entries.push(ScreenEntry {
+            id: "select.lasso",
+            kind: ScreenKind::Tool,
+            title: "Lasso Select",
+            activate: activate_select_lasso_mid_op,
+            deactivate: clear_tool_and_selection,
+        });
+        entries.push(ScreenEntry {
             id: "move",
             kind: ScreenKind::Tool,
             title: "Move",
@@ -227,6 +234,13 @@ impl ScreenCatalogue {
             kind: ScreenKind::Tool,
             title: "Vertex Editor",
             activate: activate_vertex_mid_op,
+            deactivate: clear_tool_and_selection,
+        });
+        entries.push(ScreenEntry {
+            id: "measure",
+            kind: ScreenKind::Tool,
+            title: "Measure",
+            activate: activate_measure_mid_op,
             deactivate: clear_tool_and_selection,
         });
 
@@ -737,6 +751,57 @@ fn activate_vertex_mid_op(shell: &mut HeadlessShell) {
         overlay_contains_near(&preview, (8.0, 8.0), 1.0),
         "vertex preview must track (8, 8), got: {:?}",
         preview.primitives
+    );
+}
+
+fn activate_select_lasso_mid_op(shell: &mut HeadlessShell) {
+    assert!(
+        shell.shell.state.activate_interactive_tool("select.lasso"),
+        "activate select.lasso tool"
+    );
+    let p0 = board_to_egui_pos(shell, 6.0, 6.0);
+    let p1 = board_to_egui_pos(shell, 18.0, 6.0);
+    let p2 = board_to_egui_pos(shell, 14.0, 16.0);
+    send_pointer_move(shell, p0);
+    send_pointer_button(shell, p0, true);
+    send_pointer_move(shell, p1);
+    send_pointer_move(shell, p2);
+    let tool = shell
+        .shell
+        .state
+        .editor
+        .active_tool()
+        .expect("select.lasso tool active");
+    assert!(
+        !tool.preview().is_empty(),
+        "select.lasso tool must show a preview"
+    );
+}
+
+fn activate_measure_mid_op(shell: &mut HeadlessShell) {
+    assert!(
+        shell.shell.state.activate_interactive_tool("measure"),
+        "activate measure tool"
+    );
+    let p0 = board_to_egui_pos(shell, 6.0, 6.0);
+    let p1 = board_to_egui_pos(shell, 18.0, 14.0);
+    send_pointer_move(shell, p0);
+    send_pointer_button(shell, p0, true);
+    send_pointer_button(shell, p0, false);
+    send_pointer_move(shell, p1);
+    let tool = shell
+        .shell
+        .state
+        .editor
+        .active_tool()
+        .expect("measure tool active");
+    assert!(
+        tool.operation_in_progress(),
+        "measure tool must have an active operation"
+    );
+    assert!(
+        !tool.preview().is_empty(),
+        "measure tool must show a preview"
     );
 }
 
