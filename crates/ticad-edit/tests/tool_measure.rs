@@ -249,7 +249,17 @@ fn req_rul_184_point_object_and_track_gap_measurement() {
     );
     let _ = click(&mut state, &snap, 5.0, 10.0);
     let s_obj = click(&mut state, &snap, 5.0, 12.0);
-    assert!(s_obj.commands.is_empty());
+    assert_eq!(s_obj.commands.len(), 1);
+    let cmd = &s_obj.commands[0];
+    assert_eq!(cmd.id, "inspect.distance");
+    assert_eq!(
+        cmd.params.str("a"),
+        Some(snap.board.tracks[0].uuid.as_str())
+    );
+    assert_eq!(
+        cmd.params.str("b"),
+        Some(snap.board.tracks[1].uuid.as_str())
+    );
 
     let hint = state.status_hint().expect("track gap status expected");
     assert!(
