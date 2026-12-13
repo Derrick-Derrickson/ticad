@@ -102,6 +102,7 @@ pub struct ShellState {
     pub filter: LayerFilter,
     pub tokens: TokenModel,
     pub ui_tokens: Tokens,
+    pub(crate) icons: crate::icons::IconCache,
     theme_handle: Option<ThemeHandle>,
     theme_resolver: ThemeResolver,
     theme_dirty: bool,
@@ -417,6 +418,7 @@ impl ShellState {
             filter: LayerFilter::Default,
             tokens: TokenModel::default(),
             ui_tokens,
+            icons: crate::icons::IconCache::new(),
             theme_handle,
             theme_resolver,
             theme_dirty: true,
@@ -3570,13 +3572,18 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        let btn_resp = egui::containers::menu::MenuButton::from_button(
-                                            egui::Button::new(crate::tr!(
-                                                "panel-actions-button",
-                                                context: "Button opening panel float/dock/hide menu"
-                                            ))
-                                            .min_size(egui::vec2(24.0, 24.0)),
-                                        )
+                                        let more_icon = self.state.icons.image(
+                                            ui,
+                                            "more",
+                                            crate::icons::IconSize::Menu,
+                                            self.state.ui_tokens.fg_text,
+                                        );
+                                        let btn = match more_icon {
+                                            Some(img) => egui::Button::image(img),
+                                            None => egui::Button::new(String::new()),
+                                        }
+                                        .min_size(egui::vec2(24.0, 24.0));
+                                        let btn_resp = egui::containers::menu::MenuButton::from_button(btn)
                                         .ui(ui, |ui| {
                                             draw_panel_actions_menu(
                                                 ui,

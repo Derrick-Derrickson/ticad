@@ -328,14 +328,35 @@ impl ViewArranger {
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        if ui
-                                            .small_button("↗")
-                                            .on_hover_text(crate::tr!(
-                                                "view-tile-detach",
-                                                context: "Tooltip for button to detach a board tile to a window"
-                                            ))
-                                            .clicked()
-                                        {
+                                        let detach_label = crate::tr!(
+                                            "view-tile-detach",
+                                            context: "Tooltip for button to detach a board tile to a window"
+                                        );
+                                        let detach_resp = ui.add(
+                                            egui::Button::new(String::new())
+                                                .min_size(egui::vec2(18.0, 16.0)),
+                                        );
+                                        let c = detach_resp.rect.center();
+                                        let stroke = egui::Stroke::new(1.5, tokens.fg_text);
+                                        let tip = egui::pos2(c.x + 3.5, c.y - 3.5);
+                                        ui.painter().line_segment(
+                                            [egui::pos2(c.x - 3.5, c.y + 3.5), tip],
+                                            stroke,
+                                        );
+                                        ui.painter().line_segment(
+                                            [tip, egui::pos2(c.x - 0.5, c.y - 3.5)],
+                                            stroke,
+                                        );
+                                        ui.painter().line_segment(
+                                            [tip, egui::pos2(c.x + 3.5, c.y + 0.5)],
+                                            stroke,
+                                        );
+                                        crate::a11y::label_response(
+                                            &detach_resp,
+                                            egui::accesskit::Role::Button,
+                                            &detach_label,
+                                        );
+                                        if detach_resp.on_hover_text(detach_label).clicked() {
                                             let full_title = format!(
                                                 "{title} — {}",
                                                 crate::tr!("app-title", context: "Main window title")
