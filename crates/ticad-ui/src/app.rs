@@ -3109,14 +3109,15 @@ impl Shell {
         let mut bottom_tab_action = None;
         let mut bottom_placeholder_action = None;
         if let Some(mut bottom_tree) = self.workspace.bottom_tree.take() {
-            let has_side_dock = tree_has_side_dock(&self.workspace.tree);
+            let needs_tall =
+                !tree_has_side_dock(&self.workspace.tree) && bottom_tree_needs_tall_dock(&bottom_tree);
             let avail_h = root.available_rect_before_wrap().height();
-            let (min_bottom_h, default_h) = if has_side_dock {
-                const MIN_WITH_SIDE: f32 = 80.0;
-                (MIN_WITH_SIDE, (avail_h * 0.12).max(MIN_WITH_SIDE))
+            let (min_bottom_h, default_h) = if needs_tall {
+                let min_h = 186.0_f32.min(avail_h * 0.40).max(80.0);
+                (min_h, (avail_h * 0.28).clamp(min_h, 224.0))
             } else {
-                const MIN_NO_SIDE: f32 = 186.0;
-                (MIN_NO_SIDE, (avail_h * 0.28).clamp(MIN_NO_SIDE, 224.0))
+                const MIN_DEFAULT: f32 = 80.0;
+                (MIN_DEFAULT, (avail_h * 0.12).max(MIN_DEFAULT))
             };
             let mut want_bottom_canvas = None;
             let mut bottom_view = None;
@@ -3377,6 +3378,16 @@ fn tree_has_side_dock(tree: &egui_tiles::Tree<Pane>) -> bool {
         return false;
     };
     lin.dir == egui_tiles::LinearDir::Horizontal && lin.children.len() > 1
+}
+
+fn bottom_tree_needs_tall_dock(tree: &egui_tiles::Tree<Pane>) -> bool {
+    tree.tiles.iter().any(|(_, tile)| {
+        matches!(
+            tile,
+            egui_tiles::Tile::Pane(Pane::Panel(id))
+                if matches!(id.as_str(), "violations" | "object_list" | "console")
+        )
+    })
 }
 
 fn enforce_trailing_min_width(
