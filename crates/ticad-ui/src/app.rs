@@ -3062,8 +3062,8 @@ impl Shell {
         let mut bottom_tab_action = None;
         let mut bottom_placeholder_action = None;
         if let Some(mut bottom_tree) = self.workspace.bottom_tree.take() {
-            const MIN_BOTTOM_DOCK_HEIGHT: f32 = 168.0;
-            let default_h = (root.available_rect_before_wrap().height() * 0.22)
+            const MIN_BOTTOM_DOCK_HEIGHT: f32 = 80.0;
+            let default_h = (root.available_rect_before_wrap().height() * 0.12)
                 .max(MIN_BOTTOM_DOCK_HEIGHT);
             let mut want_bottom_canvas = None;
             let mut bottom_view = None;
@@ -3196,7 +3196,8 @@ impl Shell {
                     tab_bar_action: &mut tab_bar_action,
                     placeholder_action: &mut placeholder_action,
                 };
-                enforce_trailing_min_width(&mut tree, ui.available_width(), 340.0);
+                let trailing_min_w = (ui.available_width() * 0.14).clamp(160.0, 240.0);
+                enforce_trailing_min_width(&mut tree, ui.available_width(), trailing_min_w);
                 tree.ui(&mut behavior, ui);
             });
         self.workspace.tree = tree;
@@ -3371,7 +3372,7 @@ fn enforce_trailing_min_width(
     for c in trailing_children {
         let cur_share = lin.shares[c];
         let cur_w = (cur_share / total_share) * avail_w;
-        if cur_w < target_w {
+        if cur_w < target_w - 0.5 {
             let other_share = (total_share - cur_share).max(0.01);
             let new_share = other_share * (target_w / (avail_w - target_w));
             updates.push((c, new_share));
@@ -3644,12 +3645,13 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                 if let Some(panel) = self.panels.get_mut(id) {
                     let title = panel.title().to_owned();
                     let is_solo = !self.tabbed_panes.contains(&tile_id);
+                    let pane_rect = ui.max_rect();
                     let resp = ui.scope(|ui| {
                         ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
                         if is_solo {
                             let space_m = self.state.ui_tokens.space_m.round() as i8;
                             let header = egui::Frame::new()
-                                .inner_margin(egui::Margin::symmetric(space_m, 2))
+                                .inner_margin(egui::Margin::symmetric(space_m, 0))
                                 .show(ui, |ui| {
                                     ui.horizontal(|ui| {
                                         ui.strong(&title);
@@ -3705,7 +3707,7 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                         title,
                     );
                     let panel_rect = resp.response.rect;
-                    self.panel_rects.insert(id.clone(), panel_rect);
+                    self.panel_rects.insert(id.clone(), pane_rect);
                     let right_click = resp.response.secondary_clicked()
                         || (ui.rect_contains_pointer(panel_rect)
                             && ui.input(|i| {
@@ -3853,6 +3855,7 @@ pub(crate) struct Core {
     last_frame_texts: Vec<String>,
     last_frame_text_rects: Vec<(String, egui::Rect)>,
     last_frame_clipped_texts: Vec<(String, egui::Rect, egui::Rect)>,
+    last_frame_scroll_clips: Vec<egui::Rect>,
     focus: FocusManager,
     pub(crate) last_accesskit_update: Option<egui::accesskit::TreeUpdate>,
     pub(crate) last_viewport_outputs: BTreeMap<egui::ViewportId, egui::ViewportOutput>,
@@ -3920,6 +3923,7 @@ impl Core {
             last_frame_texts: Vec::new(),
             last_frame_text_rects: Vec::new(),
             last_frame_clipped_texts: Vec::new(),
+            last_frame_scroll_clips: Vec::new(),
             focus: FocusManager::default(),
             last_accesskit_update: None,
             last_viewport_outputs: BTreeMap::new(),
@@ -4127,6 +4131,7 @@ impl Core {
         self.last_frame_texts.clear();
         self.last_frame_text_rects.clear();
         self.last_frame_clipped_texts.clear();
+        self.last_frame_scroll_clips = crate::a11y::take_scroll_clips(&self.egui_ctx);
         for clipped in &out.shapes {
             collect_shape_texts(
                 &clipped.shape,
@@ -5134,6 +5139,11 @@ impl HeadlessShell {
     /// Bounding rectangles and clip rects of all visible texts in the last frame.
     pub fn last_frame_clipped_texts(&self) -> &[(String, egui::Rect, egui::Rect)] {
         &self.core.last_frame_clipped_texts
+    }
+
+    /// Viewport clip rects of all `ScrollArea`s rendered in the last frame.
+    pub fn last_frame_scroll_clips(&self) -> &[egui::Rect] {
+        &self.core.last_frame_scroll_clips
     }
 
     pub fn accesskit_update(&self) -> Option<&egui::accesskit::TreeUpdate> {

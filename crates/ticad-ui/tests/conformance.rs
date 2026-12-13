@@ -1708,16 +1708,22 @@ fn no_panel_text_is_clipped_at_100_and_200_percent() {
                     continue;
                 }
                 let eps = 1.0;
-                let is_vert_scroll_clip = clip_rect.height() < panel_rect.height() - 36.0;
+                let is_scroll_clip = shell.last_frame_scroll_clips().iter().any(|r| {
+                    r.min.distance(clip_rect.min) <= 1.5 && r.max.distance(clip_rect.max) <= 1.5
+                });
                 let horiz_clipped = text_rect.min.x < clip_rect.min.x - eps
                     || text_rect.max.x > clip_rect.max.x + eps
                     || text_rect.min.x < panel_rect.min.x - eps
                     || text_rect.max.x > panel_rect.max.x + eps;
-                let vert_clipped = text_rect.min.y < panel_rect.min.y - eps
-                    || text_rect.max.y > panel_rect.max.y + eps
-                    || (!is_vert_scroll_clip
-                        && (text_rect.min.y < clip_rect.min.y - eps
-                            || text_rect.max.y > clip_rect.max.y + eps));
+                let vert_clipped = if is_scroll_clip {
+                    clip_rect.min.y < panel_rect.min.y - eps
+                        || clip_rect.max.y > panel_rect.max.y + eps
+                } else {
+                    text_rect.min.y < panel_rect.min.y - eps
+                        || text_rect.max.y > panel_rect.max.y + eps
+                        || text_rect.min.y < clip_rect.min.y - eps
+                        || text_rect.max.y > clip_rect.max.y + eps
+                };
                 if horiz_clipped || vert_clipped {
                     violations.push(format!(
                         "[{}:{}%] text {:?} ({:.1},{:.1}..{:.1},{:.1}) clipped by clip_rect ({:.1},{:.1}..{:.1},{:.1})",

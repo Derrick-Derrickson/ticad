@@ -488,6 +488,7 @@ impl ItemTable {
 
                 let scroll_out = scroll_area
                     .show_rows(ui, row_height, total_entries, |ui, row_range| {
+                        crate::a11y::record_scroll_clip(ui);
                         state.last_rendered_range = row_range.clone();
                         let mut toggle_group_key: Option<String> = None;
 

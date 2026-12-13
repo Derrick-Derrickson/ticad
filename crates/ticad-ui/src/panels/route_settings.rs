@@ -327,8 +327,9 @@ impl RouteSettingsPanel {
             .default_open(default_open)
             .show(ui, |ui| {
                 ui.add_space(tokens.space_s);
+                ui.spacing_mut().item_spacing.y = tokens.space_s;
                 let label_w = LABEL_WIDTH.min((ui.available_width() * 0.45).max(80.0));
-                for (opt_idx, opt) in options.iter().enumerate() {
+                for opt in options {
                     let label_text = if opt.title.ends_with(':') {
                         opt.title.clone()
                     } else {
@@ -394,9 +395,6 @@ impl RouteSettingsPanel {
                             }
                         }
                     });
-                    if opt_idx + 1 < options.len() {
-                        ui.add_space(tokens.space_s);
-                    }
                 }
             });
 
@@ -608,6 +606,7 @@ impl Panel for RouteSettingsPanel {
         egui::ScrollArea::vertical()
             .id_salt("route_settings_scroll")
             .show(ui, |ui| {
+                crate::a11y::record_scroll_clip(ui);
                 let margin = Margin::same(tokens.space_m.round() as i8);
                 Frame::new().inner_margin(margin).show(ui, |ui| {
                     let sec_behaviour = tr!(
