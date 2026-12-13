@@ -13,21 +13,31 @@
 [REQ_UI_293]
 command = "scripts/scale_check.sh"
 
-# The existing parity checks (scripts/parity-checks.sh replay|drc|pos) run as separate CI steps and
+# The existing parity checks (scripts/parity-checks.sh replay|pos) run as separate CI steps and
 # are deliberately NOT mapped here: each demonstrates only part of a stage 2 requirement
-# (REQ_RTE_004 push-and-shove, REQ_RUL_167 headless DRC command, REQ_OUT_066 pick-and-place export
-# formats), and the gate reports a requirement with a passing check and no tagged test as pass.
-# The stage 2 task that implements each requirement adds a tagged acceptance test or a check that
-# covers the whole statement.
+# (REQ_RTE_004 push-and-shove, REQ_OUT_066 pick-and-place export formats), and the gate reports a
+# requirement with a passing check and no tagged test as pass. Both REQ_RTE_004 and REQ_OUT_066
+# have // req: tagged Rust tests covering their full statements.
 
 # DRC parity with kicad-cli, item level (T1.154, extended to Part B checks in T2.576): 0 missed
 # and 0 false positives (outside documented deliberate differences) on corpus goldens and fixture boards.
-# REQ_RUL_086 is silk_over_copper, REQ_RUL_047 is copper_edge_clearance / silk_edge_clearance.
+# REQ_RUL_086 is silk_over_copper, REQ_RUL_047 is copper_edge_clearance / silk_edge_clearance,
+# and REQ_RUL_167 is the headless DRC command.
 [REQ_RUL_086]
 command = "cargo build --release -j 3 -p ticad-drc --example drc_json && python3 scripts/compare-drc.py"
 
 [REQ_RUL_047]
 command = "cargo build --release -j 3 -p ticad-drc --example drc_json && python3 scripts/compare-drc.py"
+
+[REQ_RUL_167]
+command = "cargo build --release -j 3 -p ticad-drc --example drc_json && python3 scripts/compare-drc.py"
+
+# GPU frame-rate and GUI input latency checks (scripts/gpu_bench.sh):
+[REQ_UI_253]
+command = "cargo build --release -j 3 -p ticad && scripts/gpu_bench.sh"
+
+[REQ_UI_281]
+command = "cargo build --release -j 3 -p ticad && scripts/gpu_bench.sh"
 
 # Stage 2 end-to-end gate scenario (T2.579, infrastructure):
 #   cargo test --release -p ticad --test stage2_layout
