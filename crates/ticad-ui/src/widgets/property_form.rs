@@ -300,7 +300,9 @@ impl PropertyForm {
                     .default_open(section.default_open)
                     .show(ui, |ui| {
                         ui.add_space(tokens.space_s);
-                        let label_w = opts.label_width.min((ui.available_width() * 0.45).max(60.0));
+                        let avail_w = ui.available_width();
+                        let label_w = opts.label_width.min((avail_w * 0.45).max(60.0));
+                        let two_col = avail_w >= label_w + 105.0;
                         for (f_idx, field) in section.fields.iter().enumerate() {
                             // Left column: sentence-case label ending in ':', right-aligned (UIG-095).
                             let label_text = if field.title.ends_with(':') {
@@ -308,39 +310,66 @@ impl PropertyForm {
                             } else {
                                 format!("{}:", field.title)
                             };
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = tokens.space_s;
-                                ui.allocate_ui_with_layout(
-                                    Vec2::new(label_w, tokens.control),
-                                    Layout::right_to_left(Align::Center),
-                                    |ui| {
-                                        let lbl = ui.label(
+                            let state = self.states.entry(field.name.clone()).or_default();
+                            let committed = if two_col {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = tokens.space_s;
+                                    ui.allocate_ui_with_layout(
+                                        Vec2::new(label_w, tokens.control),
+                                        Layout::right_to_left(Align::Center),
+                                        |ui| {
+                                            let lbl = ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(&label_text)
+                                                        .font(tokens.text_body.clone())
+                                                        .color(tokens.fg_text),
+                                                )
+                                                .wrap(),
+                                            );
+                                            crate::a11y::label_response(
+                                                &lbl,
+                                                egui::accesskit::Role::Label,
+                                                &label_text,
+                                            );
+                                            if let Some(desc) = &field.description {
+                                                lbl.on_hover_text(desc);
+                                            }
+                                        },
+                                    );
+
+                                    // Right column: left-aligned control.
+                                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                        render_field(ui, &self.id, field, state, tokens)
+                                    })
+                                    .inner
+                                })
+                                .inner
+                            } else {
+                                ui.vertical(|ui| {
+                                    let lbl = ui.add(
+                                        egui::Label::new(
                                             RichText::new(&label_text)
                                                 .font(tokens.text_body.clone())
                                                 .color(tokens.fg_text),
-                                        );
-                                        crate::a11y::label_response(
-                                            &lbl,
-                                            egui::accesskit::Role::Label,
-                                            &label_text,
-                                        );
-                                        if let Some(desc) = &field.description {
-                                            lbl.on_hover_text(desc);
-                                        }
-                                    },
-                                );
-
-                                // Right column: left-aligned control.
-                                let state = self.states.entry(field.name.clone()).or_default();
-                                let committed = ui
-                                    .with_layout(Layout::left_to_right(Align::Center), |ui| {
-                                        render_field(ui, &self.id, field, state, tokens)
-                                    })
-                                    .inner;
-                                if let Some(val) = committed {
-                                    edits.push(FormEdit::new(&field.name, val));
-                                }
-                            });
+                                        )
+                                        .wrap(),
+                                    );
+                                    crate::a11y::label_response(
+                                        &lbl,
+                                        egui::accesskit::Role::Label,
+                                        &label_text,
+                                    );
+                                    if let Some(desc) = &field.description {
+                                        lbl.on_hover_text(desc);
+                                    }
+                                    ui.add_space(2.0);
+                                    render_field(ui, &self.id, field, state, tokens)
+                                })
+                                .inner
+                            };
+                            if let Some(val) = committed {
+                                edits.push(FormEdit::new(&field.name, val));
+                            }
                             if f_idx + 1 < section.fields.len() {
                                 ui.add_space(tokens.space_s);
                             }

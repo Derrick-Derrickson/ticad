@@ -328,7 +328,9 @@ impl RouteSettingsPanel {
             .show(ui, |ui| {
                 ui.add_space(tokens.space_s);
                 ui.spacing_mut().item_spacing.y = tokens.space_s;
-                let label_w = LABEL_WIDTH.min((ui.available_width() * 0.45).max(80.0));
+                let avail_w = ui.available_width();
+                let label_w = LABEL_WIDTH.min((avail_w * 0.45).max(80.0));
+                let two_col = avail_w >= label_w + 105.0;
                 for opt in options {
                     let label_text = if opt.title.ends_with(':') {
                         opt.title.clone()
@@ -336,65 +338,103 @@ impl RouteSettingsPanel {
                         format!("{}:", opt.title)
                     };
 
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = tokens.space_s;
-                        ui.allocate_ui_with_layout(
-                            Vec2::new(label_w, tokens.control),
-                            Layout::right_to_left(Align::Center),
-                            |ui| {
-                                let lbl = ui.label(
-                                    RichText::new(&label_text)
-                                        .font(tokens.text_body.clone())
-                                        .color(if opt.disabled_reason.is_some() {
-                                            tokens.fg_inactive
-                                        } else {
-                                            tokens.fg_text
-                                        }),
-                                );
-                                crate::a11y::label_response(
-                                    &lbl,
-                                    egui::accesskit::Role::Label,
-                                    &label_text,
-                                );
-                                if let Some(reason) = &opt.disabled_reason {
-                                    lbl.on_hover_text(reason);
-                                } else if !opt.spec.doc.is_empty() {
-                                    lbl.on_hover_text(&opt.spec.doc);
-                                }
-                            },
-                        );
+                    let mut form_field = FormField::new(
+                        &opt.name,
+                        opt.title.clone(),
+                        opt.kind.clone(),
+                        opt.value.clone(),
+                    );
+                    if !opt.spec.doc.is_empty() {
+                        form_field = form_field.with_description(&opt.spec.doc);
+                    }
 
-                        let mut form_field = FormField::new(
-                            &opt.name,
-                            opt.title.clone(),
-                            opt.kind.clone(),
-                            opt.value.clone(),
-                        );
-                        if !opt.spec.doc.is_empty() {
-                            form_field = form_field.with_description(&opt.spec.doc);
-                        }
+                    let field_state = self.field_states.entry(opt.name.clone()).or_default();
+                    let label_color = if opt.disabled_reason.is_some() {
+                        tokens.fg_inactive
+                    } else {
+                        tokens.fg_text
+                    };
 
-                        let field_state =
-                            self.field_states.entry(opt.name.clone()).or_default();
+                    let committed = if two_col {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = tokens.space_s;
+                            ui.allocate_ui_with_layout(
+                                Vec2::new(label_w, tokens.control),
+                                Layout::right_to_left(Align::Center),
+                                |ui| {
+                                    let lbl = ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&label_text)
+                                                .font(tokens.text_body.clone())
+                                                .color(label_color),
+                                        )
+                                        .wrap(),
+                                    );
+                                    crate::a11y::label_response(
+                                        &lbl,
+                                        egui::accesskit::Role::Label,
+                                        &label_text,
+                                    );
+                                    if let Some(reason) = &opt.disabled_reason {
+                                        lbl.on_hover_text(reason);
+                                    } else if !opt.spec.doc.is_empty() {
+                                        lbl.on_hover_text(&opt.spec.doc);
+                                    }
+                                },
+                            );
 
-                        if let Some(reason) = &opt.disabled_reason {
-                            let disabled = ui.add_enabled_ui(false, |ui| {
+                            if let Some(reason) = &opt.disabled_reason {
+                                let disabled = ui.add_enabled_ui(false, |ui| {
+                                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                        render_field(ui, PANEL_SALT, &form_field, field_state, tokens)
+                                    });
+                                });
+                                disabled.response.on_disabled_hover_text(reason);
+                                None
+                            } else {
                                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                                     render_field(ui, PANEL_SALT, &form_field, field_state, tokens)
-                                });
-                            });
-                            disabled.response.on_disabled_hover_text(reason);
-                        } else {
-                            let committed = ui
-                                .with_layout(Layout::left_to_right(Align::Center), |ui| {
-                                    render_field(ui, PANEL_SALT, &form_field, field_state, tokens)
                                 })
-                                .inner;
-                            if let Some(text) = committed {
-                                edits.push((opt.name.clone(), text));
+                                .inner
                             }
-                        }
-                    });
+                        })
+                        .inner
+                    } else {
+                        ui.vertical(|ui| {
+                            let lbl = ui.add(
+                                egui::Label::new(
+                                    RichText::new(&label_text)
+                                        .font(tokens.text_body.clone())
+                                        .color(label_color),
+                                )
+                                .wrap(),
+                            );
+                            crate::a11y::label_response(
+                                &lbl,
+                                egui::accesskit::Role::Label,
+                                &label_text,
+                            );
+                            if let Some(reason) = &opt.disabled_reason {
+                                lbl.on_hover_text(reason);
+                            } else if !opt.spec.doc.is_empty() {
+                                lbl.on_hover_text(&opt.spec.doc);
+                            }
+                            ui.add_space(2.0);
+                            if let Some(reason) = &opt.disabled_reason {
+                                let disabled = ui.add_enabled_ui(false, |ui| {
+                                    render_field(ui, PANEL_SALT, &form_field, field_state, tokens)
+                                });
+                                disabled.response.on_disabled_hover_text(reason);
+                                None
+                            } else {
+                                render_field(ui, PANEL_SALT, &form_field, field_state, tokens)
+                            }
+                        })
+                        .inner
+                    };
+                    if let Some(text) = committed {
+                        edits.push((opt.name.clone(), text));
+                    }
                 }
             });
 

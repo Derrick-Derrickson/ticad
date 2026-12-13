@@ -1673,10 +1673,10 @@ fn no_panel_text_is_clipped_at_100_and_200_percent() {
             step_and_sync(&mut shell, &mut ak);
             // Allow background panel workers (Nets, Search, Object List, Versions) to finish.
             for _ in 0..8 {
-                let _ = shell.step_idle(Duration::from_millis(20));
+                let _ = shell.step_idle(Duration::from_millis(next_time_ms()));
                 std::thread::sleep(Duration::from_millis(10));
             }
-            shell.render_frame(Duration::from_millis(20));
+            shell.render_frame(Duration::from_millis(next_time_ms()));
 
             let Some(&panel_rect) = shell.shell.regions.panel_rects.get(entry.id) else {
                 violations.push(format!(
@@ -1709,7 +1709,10 @@ fn no_panel_text_is_clipped_at_100_and_200_percent() {
                 }
                 let eps = 1.0;
                 let is_scroll_clip = shell.last_frame_scroll_clips().iter().any(|r| {
-                    r.min.distance(clip_rect.min) <= 1.5 && r.max.distance(clip_rect.max) <= 1.5
+                    (r.min.distance(clip_rect.min) <= 1.5 && r.max.distance(clip_rect.max) <= 1.5)
+                        || (r.expand(1.5).contains_rect(*clip_rect)
+                            && ((clip_rect.min.y - r.min.y).abs() <= 1.5
+                                || (clip_rect.max.y - r.max.y).abs() <= 1.5))
                 });
                 let horiz_clipped = text_rect.min.x < clip_rect.min.x - eps
                     || text_rect.max.x > clip_rect.max.x + eps

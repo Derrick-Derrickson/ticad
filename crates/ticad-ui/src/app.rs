@@ -3062,9 +3062,15 @@ impl Shell {
         let mut bottom_tab_action = None;
         let mut bottom_placeholder_action = None;
         if let Some(mut bottom_tree) = self.workspace.bottom_tree.take() {
-            const MIN_BOTTOM_DOCK_HEIGHT: f32 = 80.0;
-            let default_h = (root.available_rect_before_wrap().height() * 0.12)
-                .max(MIN_BOTTOM_DOCK_HEIGHT);
+            let has_side_dock = tree_has_side_dock(&self.workspace.tree);
+            let avail_h = root.available_rect_before_wrap().height();
+            let (min_bottom_h, default_h) = if has_side_dock {
+                const MIN_WITH_SIDE: f32 = 80.0;
+                (MIN_WITH_SIDE, (avail_h * 0.12).max(MIN_WITH_SIDE))
+            } else {
+                const MIN_NO_SIDE: f32 = 156.0;
+                (MIN_NO_SIDE, (avail_h * 0.24).clamp(MIN_NO_SIDE, 220.0))
+            };
             let mut want_bottom_canvas = None;
             let mut bottom_view = None;
             let mut bottom_canvas_rect = None;
@@ -3101,7 +3107,7 @@ impl Shell {
             let r = egui::Panel::bottom("bottom_dock")
                 .resizable(true)
                 .default_size(default_h)
-                .min_size(MIN_BOTTOM_DOCK_HEIGHT)
+                .min_size(min_bottom_h)
                 .frame(egui::Frame::NONE)
                 .show(root, |ui| {
                     ui.set_clip_rect(ui.max_rect());
@@ -3312,6 +3318,18 @@ fn tabbed_panes_in(tree: &egui_tiles::Tree<Pane>) -> std::collections::HashSet<e
         }
     }
     set
+}
+
+fn tree_has_side_dock(tree: &egui_tiles::Tree<Pane>) -> bool {
+    let Some(root_id) = tree.root else {
+        return false;
+    };
+    let Some(egui_tiles::Tile::Container(egui_tiles::Container::Linear(lin))) =
+        tree.tiles.get(root_id)
+    else {
+        return false;
+    };
+    lin.dir == egui_tiles::LinearDir::Horizontal && lin.children.len() > 1
 }
 
 fn enforce_trailing_min_width(
