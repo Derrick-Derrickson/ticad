@@ -557,10 +557,15 @@ fn solo_docked_panel_exposes_actions_menu_button() {
     headless.render_initial();
 
     // `properties` is solo at Trailing top in the default layout and must show its actions button.
+    let has_actions_button = headless.accesskit_update().is_some_and(|update| {
+        update.nodes.iter().any(|(_, node)| {
+            node.role() == egui::accesskit::Role::Button
+                && node.label() == Some("Properties actions")
+        })
+    });
     assert!(
-        headless.visible_strings().iter().any(|s| s == "⋯"),
-        "solo docked panel should render its actions menu button '⋯', got: {:?}",
-        headless.visible_strings()
+        has_actions_button,
+        "solo docked panel should expose its actions menu button via AccessKit ('Properties actions')"
     );
 }
 

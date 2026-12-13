@@ -130,6 +130,9 @@ const BUNDLED_SVGS: &[(&str, BundledIcon)] = bundled_icons![
     "status-warning",
     "status-info",
     "status-ok",
+    "more",
+    "nav-prev",
+    "nav-next",
 ];
 
 /// Return all bundled icon names in registration order.
@@ -356,6 +359,20 @@ impl IconCache {
         }
         self.textures.insert(key, handle.clone());
         Some(handle)
+    }
+
+    /// Build an `egui::Image` for `name` at `size` and `color` using `ui`'s display scale.
+    pub fn image(
+        &mut self,
+        ui: &egui::Ui,
+        name: &str,
+        size: IconSize,
+        color: egui::Color32,
+    ) -> Option<egui::Image<'static>> {
+        let scale = ui.ctx().pixels_per_point();
+        let tex = self.texture(ui.ctx(), name, size, scale, color)?;
+        let px = size.logical_px() as f32;
+        Some(egui::Image::new((tex.id(), egui::vec2(px, px))))
     }
 }
 

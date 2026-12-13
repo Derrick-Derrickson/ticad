@@ -95,7 +95,7 @@ status-cursor-empty = [Ẋ: --  Ŷ: -- ····]
 status-delta = [ƌẊ: { $dx }  ƌŶ: { $dy }  Ɗ: { $dist } ····]
 
 # Relative cursor polar radius and angle in the status bar
-status-delta-polar = [Ř: { $r }  ∠: { $angle } ····]
+status-delta-polar = [Ř: { $r }  Ȧ: { $angle } ····]
 
 # Active snap grid spacing in the status bar
 status-grid = [Ɠřīƌ: { $grid } ····]
@@ -200,12 +200,12 @@ menu-inspect = [Īƞşƥḗċŧ ····]
 menu-tools = [Ŧǿǿŀş ···]
 menu-settings = [Şḗŧŧīƞɠş ····]
 menu-help = [Ħḗŀƥ ···]
-menu-button-label = [Mḗƞŭ ▾ ···]
+menu-button-label = [Mḗƞŭ ···]
 menu-button-name = [Mḗƞŭ ···]
 menu-show-menubar = [Şħǿẇ Mḗƞŭƀȧř ······]
 context-menu-empty = [Ńǿ ȧċŧīǿƞş ȧṽȧīŀȧƀŀḗ ··········]
 tooltip-disabled-reason = [Ḓīşȧƀŀḗƌ: { $reason } ·········]
-status-show-menubar-hint = [Mḗƞŭƀȧř ħīƌƌḗƞ (Ƈŧřŀ+M ǿř Mḗƞŭ ▾ → Şḗŧŧīƞɠş → Şħǿẇ Mḗƞŭƀȧř ŧǿ řḗşŧǿřḗ) ·······························]
+status-show-menubar-hint = [Mḗƞŭƀȧř ħīƌƌḗƞ (Ƈŧřŀ+M ǿř Mḗƞŭ > Şḗŧŧīƞɠş > Şħǿẇ Mḗƞŭƀȧř ŧǿ řḗşŧǿřḗ) ·······························]
 
 ## Latency debug overlay
 
@@ -228,7 +228,6 @@ panel-action-dock-top = [Ḓǿċķ Ŧǿƥ ····]
 panel-action-dock-bottom = [Ḓǿċķ Ɓǿŧŧǿḿ ·····]
 panel-action-dock-center = [Ḓǿċķ Ƈḗƞŧḗř ·····]
 panel-action-tab-with = [Ŧȧƀ Ẇīŧħ ····]
-panel-actions-button = [⋯ ·]
 panel-actions-label = [{ $panel } ȧƈŧīǿƞş ·······]
 
 ## Online DRC mode in status bar
@@ -1010,8 +1009,8 @@ pick-menu-no-violations = [Ƞǿ ṽīǿŀȧŧīǿƞş ŭƞƌḗř ƈŭřşǿř. 
 pick-menu-action-select = [Şḗŀḗƈŧ]
 pick-menu-action-zoom = [Ȥǿǿḿ]
 pick-menu-action-inspect = [Īƞşƥḗƈŧ ·]
-pick-menu-hint-overlap = [↑/↓ ƥřḗṽīḗẇ · Ḗƞŧḗř şḗŀḗƈŧ · Ḗşƈ ƈŀǿşḗ ·······]
-pick-menu-hint-under-cursor = [↑/↓ īŧḗḿ · ←/→ ȧƈŧīǿƞ · Ḗƞŧḗř řŭƞ · Ḗşƈ ƈŀǿşḗ ········]
+pick-menu-hint-overlap = [Ŭƥ/Ḓǿẇƞ ƥřḗṽīḗẇ · Ḗƞŧḗř şḗŀḗƈŧ · Ḗşƈ ƈŀǿşḗ ·······]
+pick-menu-hint-under-cursor = [Ŭƥ/Ḓǿẇƞ īŧḗḿ · Ŀḗƒŧ/Řīɠħŧ ȧƈŧīǿƞ · Ḗƞŧḗř řŭƞ · Ḗşƈ ƈŀǿşḗ ········]
 pick-menu-item-locked = [ŀǿƈķḗƌ ···]
 pick-menu-sev-error = [ḖŘŘ ···]
 pick-menu-sev-warning = [ẆȦŘȠ ···]
@@ -1045,9 +1044,7 @@ violations-empty-not-run = [ƊŘƇ ħȧş ƞǿŧ ƀḗḗƞ řŭƞ. Řŭƞ ƊŘ�
 violations-empty-none = [Ƞǿ ṽīǿŀȧŧīǿƞş. ····]
 violations-empty-filtered = [Ƞǿ ṽīǿŀȧŧīǿƞş ḿȧŧƈħ ŧħḗ şḗŀḗƈŧḗƌ şḗṽḗřīŧẏ ƒīŀŧḗř. ··············]
 violations-nav-prev = [Ƥřḗṽīǿŭş Ṽīǿŀȧŧīǿƞ ······]
-violations-nav-prev-glyph = ◀
 violations-nav-next = [Ƞḗẋŧ Ṽīǿŀȧŧīǿƞ ····]
-violations-nav-next-glyph = ▶
 violations-ctx-set-error = [Şḗŧ Şḗṽḗřīŧẏ: Ḗřřǿř ······]
 violations-ctx-set-warning = [Şḗŧ Şḗṽḗřīŧẏ: Ẇȧřƞīƞɠ ·······]
 violations-ctx-set-ignore = [Şḗŧ Şḗṽḗřīŧẏ: Īɠƞǿřḗ ·······]

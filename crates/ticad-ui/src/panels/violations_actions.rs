@@ -11,6 +11,7 @@ use ticad_edit::violation_view::{severity_command_target, ViolationRow};
 use ticad_engine::command::Params;
 
 use crate::app::ShellState;
+use crate::icons::IconSize;
 use crate::tokens::Tokens;
 use crate::tr;
 use crate::widgets::{DisplayEntry, ItemTableState, SortSpec};
@@ -90,26 +91,29 @@ pub fn draw_nav_buttons(ui: &mut egui::Ui, tokens: &Tokens, state: &mut ShellSta
         context: "Button to step to the next DRC violation in the Violations panel"
     );
 
-    let prev_glyph = tr!(
-        "violations-nav-prev-glyph",
-        context: "Glyph on the Previous Violation button"
-    );
-    let next_glyph = tr!(
-        "violations-nav-next-glyph",
-        context: "Glyph on the Next Violation button"
-    );
-
-    let prev_resp = ui
-        .add(egui::Button::new(RichText::new(prev_glyph).font(tokens.text_body.clone())).min_size(egui::vec2(24.0, 24.0)))
-        .on_hover_text(prev_lbl.clone());
+    let prev_btn = match state
+        .icons
+        .image(ui, "nav-prev", IconSize::Menu, tokens.fg_text)
+    {
+        Some(img) => egui::Button::image(img),
+        None => egui::Button::new(String::new()),
+    }
+    .min_size(egui::vec2(24.0, 24.0));
+    let prev_resp = ui.add(prev_btn).on_hover_text(prev_lbl.clone());
     crate::a11y::label_response(&prev_resp, egui::accesskit::Role::Button, &prev_lbl);
     if prev_resp.clicked() {
         state.send_command("drc.prev", Params::new());
     }
 
-    let next_resp = ui
-        .add(egui::Button::new(RichText::new(next_glyph).font(tokens.text_body.clone())).min_size(egui::vec2(24.0, 24.0)))
-        .on_hover_text(next_lbl.clone());
+    let next_btn = match state
+        .icons
+        .image(ui, "nav-next", IconSize::Menu, tokens.fg_text)
+    {
+        Some(img) => egui::Button::image(img),
+        None => egui::Button::new(String::new()),
+    }
+    .min_size(egui::vec2(24.0, 24.0));
+    let next_resp = ui.add(next_btn).on_hover_text(next_lbl.clone());
     crate::a11y::label_response(&next_resp, egui::accesskit::Role::Button, &next_lbl);
     if next_resp.clicked() {
         state.send_command("drc.next", Params::new());

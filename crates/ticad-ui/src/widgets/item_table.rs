@@ -641,22 +641,27 @@ fn draw_header_row(
             };
         }
 
-        let sort_suffix = match state.sort {
+        let sort_dir = match state.sort {
             Some(SortSpec {
                 col: c,
-                dir: SortDirection::Ascending,
-            }) if c == col_idx => " ▲",
-            Some(SortSpec {
-                col: c,
-                dir: SortDirection::Descending,
-            }) if c == col_idx => " ▼",
-            _ => "",
+                dir,
+            }) if c == col_idx => Some(dir),
+            _ => None,
         };
-        let label = format!("{}{sort_suffix}", col.header_label());
+        let sort_a11y = match sort_dir {
+            Some(SortDirection::Ascending) => " (ascending)",
+            Some(SortDirection::Descending) => " (descending)",
+            None => "",
+        };
+        let label = col.header_label();
+        let a11y_label = format!("{label}{sort_a11y}");
         resp.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label.clone())
+            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), a11y_label.clone())
         });
-        let text_rect = cell_rect.shrink2(Vec2::new(tokens.space_m, 0.0));
+        let mut text_rect = cell_rect.shrink2(Vec2::new(tokens.space_m, 0.0));
+        if sort_dir.is_some() {
+            text_rect.max.x = (text_rect.right() - 12.0).max(text_rect.left());
+        }
         let align = match col.kind {
             ColumnKind::Number => Align2::RIGHT_CENTER,
             ColumnKind::Text | ColumnKind::Check => Align2::LEFT_CENTER,
@@ -670,6 +675,14 @@ fn draw_header_row(
             tokens.text_heading.clone(),
             tokens.fg_text,
         );
+        if let Some(dir) = sort_dir {
+            let tri_dir = match dir {
+                SortDirection::Ascending => TriangleDir::Up,
+                SortDirection::Descending => TriangleDir::Down,
+            };
+            let tri_center = Pos2::new(text_rect.right() - 4.0, text_rect.center().y);
+            paint_triangle(&cell_painter, tri_center, tri_dir, tokens.fg_text);
+        }
 
         // Column divider & resize handle.
         let div_x = cell_rect.right();
@@ -729,10 +742,21 @@ fn draw_group_row(
         );
     }
 
-    let glyph = if collapsed { "▸" } else { "▾" };
-    let text = format!("{glyph} {key} ({count})");
+    let tri_dir = if collapsed {
+        TriangleDir::Right
+    } else {
+        TriangleDir::Down
+    };
+    let tri_center = Pos2::new(rect.left() + tokens.space_l + 4.0, rect.center().y);
+    paint_triangle(&painter, tri_center, tri_dir, tokens.fg_text);
+
+    let text = format!("{key} ({count})");
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), text.clone()));
-    let text_rect = rect.shrink2(Vec2::new(tokens.space_l, 0.0));
+    let text_left = rect.left() + tokens.space_l + 14.0;
+    let text_rect = Rect::from_min_max(
+        Pos2::new(text_left, rect.top()),
+        Pos2::new((rect.right() - tokens.space_l).max(text_left), rect.bottom()),
+    );
     paint_truncated_text(
         ui,
         rect,
@@ -744,6 +768,39 @@ fn draw_group_row(
     );
 
     resp.clicked()
+}
+
+#[derive(Clone, Copy)]
+enum TriangleDir {
+    Up,
+    Down,
+    Right,
+}
+
+fn paint_triangle(
+    painter: &egui::Painter,
+    center: Pos2,
+    dir: TriangleDir,
+    color: egui::Color32,
+) {
+    let points = match dir {
+        TriangleDir::Up => vec![
+            Pos2::new(center.x, center.y - 3.0),
+            Pos2::new(center.x + 3.5, center.y + 2.5),
+            Pos2::new(center.x - 3.5, center.y + 2.5),
+        ],
+        TriangleDir::Down => vec![
+            Pos2::new(center.x - 3.5, center.y - 2.5),
+            Pos2::new(center.x + 3.5, center.y - 2.5),
+            Pos2::new(center.x, center.y + 3.0),
+        ],
+        TriangleDir::Right => vec![
+            Pos2::new(center.x - 2.5, center.y - 3.5),
+            Pos2::new(center.x + 3.0, center.y),
+            Pos2::new(center.x - 2.5, center.y + 3.5),
+        ],
+    };
+    painter.add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
 }
 
 #[allow(clippy::too_many_arguments)]

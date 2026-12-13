@@ -137,9 +137,15 @@ fn group_header_nodes(kit: &ticad_ui::testkit::UiTestKit) -> Vec<AccessibleNode>
         .into_iter()
         .filter(|n| {
             n.role == egui::accesskit::Role::Button
-                && n.name
-                    .as_deref()
-                    .is_some_and(|s| s.starts_with("▾ ") || s.starts_with("▸ "))
+                && n.name.as_deref().is_some_and(|s| {
+                    !s.starts_with("Errors (")
+                        && !s.starts_with("Warnings (")
+                        && !s.starts_with("Ignored (")
+                        && s.rsplit_once(" (").is_some_and(|(_, tail)| {
+                            tail.strip_suffix(')')
+                                .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+                        })
+                })
                 && n.bounds.is_some()
         })
         .collect();
@@ -235,10 +241,10 @@ fn req_rul_154_violations_grouped_by_type_and_rule_filtered_by_severity() {
     assert_eq!(
         header_names,
         vec![
-            "▾ clearance — Clearance (1)",
-            "▾ clearance — HighVoltage (1)",
-            "▾ silk_overlap — SilkOverPad (1)",
-            "▾ track_width — MinTrackWidth (1)",
+            "clearance — Clearance (1)",
+            "clearance — HighVoltage (1)",
+            "silk_overlap — SilkOverPad (1)",
+            "track_width — MinTrackWidth (1)",
         ],
         "expected separate group header nodes for each type/rule pair"
     );
@@ -271,7 +277,7 @@ fn req_rul_154_violations_grouped_by_type_and_rule_filtered_by_severity() {
         .expect("Violations panel")
         .set_group_mode(ViolationsGroupMode::Type);
     kit.settle();
-    wait_for_node(&mut kit, "▾ clearance (2)");
+    wait_for_node(&mut kit, "clearance (2)");
     let type_headers = group_header_nodes(&kit);
     let type_header_names: Vec<&str> = type_headers
         .iter()
@@ -280,9 +286,9 @@ fn req_rul_154_violations_grouped_by_type_and_rule_filtered_by_severity() {
     assert_eq!(
         type_header_names,
         vec![
-            "▾ clearance (2)",
-            "▾ silk_overlap (1)",
-            "▾ track_width (1)",
+            "clearance (2)",
+            "silk_overlap (1)",
+            "track_width (1)",
         ],
         "switching to Type grouping must merge clearance rules into one header"
     );
@@ -631,4 +637,73 @@ fn violations_panel_shows_online_drc_violation_without_batch_run() {
         !names.iter().any(|n| n.contains("DRC has not been run")),
         "Violations panel must not show not-run placeholder when online DRC has results: {names:?}"
     );
+}
+
+#[test]
+fn severity_chips_have_distinct_icons() {
+    use std::collections::HashSet;
+    use ticad_ui::icons::{IconLoader, IconSize};
+    use ticad_ui::panels::violations::severity_icon_name;
+    use ticad_ui::tokens::Tokens;
+
+    let loader = IconLoader::new();
+    let tokens = Tokens::dark();
+
+    let err_icon = severity_icon_name(Severity::Error);
+    let warn_icon = severity_icon_name(Severity::Warning);
+    let ign_icon = severity_icon_name(Severity::Ignore);
+
+    let unique: HashSet<&str> = [err_icon, warn_icon, ign_icon].into_iter().collect();
+    assert_eq!(
+        unique.len(),
+        3,
+        "Error, Warning, and Ignore severity chips must use distinct icons: ({err_icon}, {warn_icon}, {ign_icon})"
+    );
+
+    let mut bitmaps = Vec::new();
+    for (name, color) in [
+        (err_icon, tokens.fg_negative),
+        (warn_icon, tokens.fg_neutral),
+        (ign_icon, tokens.fg_text),
+    ] {
+        assert!(
+            loader.has_icon(name),
+            "severity icon {name} must exist in the bundled icon set"
+        );
+        let bmp = loader
+            .rasterize(name, IconSize::Menu, 1.0, color)
+            .unwrap_or_else(|| panic!("severity icon {name} must rasterize"));
+        bitmaps.push(bmp.rgba);
+    }
+    assert_ne!(bitmaps[0], bitmaps[1], "Error and Warning icons must differ");
+    assert_ne!(bitmaps[1], bitmaps[2], "Warning and Ignore icons must differ");
+    assert_ne!(bitmaps[0], bitmaps[2], "Error and Ignore icons must differ");
+
+    // Verify in the rendered Violations panel that the severity chips are present without
+    // missing-glyph geometric characters (◆, ▲, ●).
+    let mut kit = common::start_shell([1200, 800]);
+    let dir = TempDir::new("sev_chips");
+    let pcb = dir.0.join("board.kicad_pcb");
+    let cmd = format!("board.new path=\"{}\"", pcb.display());
+    let r = ticad_dsl::exec_line(&mut &kit.shell_mut().state.handle, &cmd).expect("board.new");
+    assert!(!r.reply.is_error, "board.new failed: {}", r.reply.text);
+    for _ in 0..60 {
+        kit.shell_mut().state.poll_changes();
+        if kit.shell().state.snapshot.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    open_violations_panel(&mut kit);
+    let err_btn = wait_for_node(&mut kit, "Errors");
+    let warn_btn = wait_for_node(&mut kit, "Warnings");
+    let ign_btn = wait_for_node(&mut kit, "Ignored");
+    for (label, node) in [("Errors", err_btn), ("Warnings", warn_btn), ("Ignored", ign_btn)] {
+        let name = node.name.unwrap_or_default();
+        assert!(
+            !name.contains('◆') && !name.contains('▲') && !name.contains('●'),
+            "{label} chip must not use missing-glyph shape characters: {name:?}"
+        );
+    }
 }
