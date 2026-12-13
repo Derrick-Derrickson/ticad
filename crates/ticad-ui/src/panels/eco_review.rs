@@ -599,7 +599,7 @@ impl Panel for EcoReviewPanel {
         }
 
         ui.add_space(space_s);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let has_plan = eco.is_some();
             let has_changes = eco.as_ref().is_some_and(|e| !e.changes.is_empty());
 

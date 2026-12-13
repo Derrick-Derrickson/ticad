@@ -72,6 +72,7 @@ pub struct RegionRects {
     pub toolbox: Option<egui::Rect>,
     pub dock_area: Option<egui::Rect>,
     pub bottom_dock: Option<egui::Rect>,
+    pub panel_rects: HashMap<String, egui::Rect>,
     pub canvas: Option<egui::Rect>,
     pub command_line: Option<egui::Rect>,
     pub status_bar: Option<egui::Rect>,
@@ -2823,6 +2824,7 @@ impl Shell {
                 .inner_margin(egui::Margin::symmetric(6, 2))
         };
 
+        self.regions.panel_rects.clear();
         let menubar_h = (24.0_f32).max(self.state.ui_tokens.text_body.size + 8.0);
         let toolbar_h = (28.0_f32).max(self.state.ui_tokens.text_body.size + 12.0);
         let tool_options_h = (26.0_f32).max(self.state.ui_tokens.text_body.size + 10.0);
@@ -3060,7 +3062,9 @@ impl Shell {
         let mut bottom_tab_action = None;
         let mut bottom_placeholder_action = None;
         if let Some(mut bottom_tree) = self.workspace.bottom_tree.take() {
-            let default_h = (root.available_rect_before_wrap().height() * 0.12).max(80.0);
+            const MIN_BOTTOM_DOCK_HEIGHT: f32 = 168.0;
+            let default_h = (root.available_rect_before_wrap().height() * 0.22)
+                .max(MIN_BOTTOM_DOCK_HEIGHT);
             let mut want_bottom_canvas = None;
             let mut bottom_view = None;
             let mut bottom_canvas_rect = None;
@@ -3085,6 +3089,7 @@ impl Shell {
                 view_changed: &mut bottom_view_changed,
                 canvas_rect: &mut bottom_canvas_rect,
                 overlay_slot: &mut self.canvas_overlay_slot,
+                panel_rects: &mut self.regions.panel_rects,
                 frame_regions: &mut self.frame_regions,
                 is_bottom: true,
                 tabbed_panes: &tabbed_panes,
@@ -3096,9 +3101,10 @@ impl Shell {
             let r = egui::Panel::bottom("bottom_dock")
                 .resizable(true)
                 .default_size(default_h)
-                .min_size(60.0)
+                .min_size(MIN_BOTTOM_DOCK_HEIGHT)
                 .frame(egui::Frame::NONE)
                 .show(root, |ui| {
+                    ui.set_clip_rect(ui.max_rect());
                     bottom_tree.ui(&mut behavior, ui);
                 });
             self.workspace.bottom_tree = Some(bottom_tree);
@@ -3181,6 +3187,7 @@ impl Shell {
                     view_changed: &mut view_changed,
                     canvas_rect: &mut canvas_rect,
                     overlay_slot: &mut self.canvas_overlay_slot,
+                    panel_rects: &mut self.regions.panel_rects,
                     frame_regions: &mut self.frame_regions,
                     is_bottom: false,
                     tabbed_panes: &tabbed_panes,
@@ -3189,6 +3196,7 @@ impl Shell {
                     tab_bar_action: &mut tab_bar_action,
                     placeholder_action: &mut placeholder_action,
                 };
+                enforce_trailing_min_width(&mut tree, ui.available_width(), 340.0);
                 tree.ui(&mut behavior, ui);
             });
         self.workspace.tree = tree;
@@ -3305,6 +3313,80 @@ fn tabbed_panes_in(tree: &egui_tiles::Tree<Pane>) -> std::collections::HashSet<e
     set
 }
 
+fn enforce_trailing_min_width(
+    tree: &mut egui_tiles::Tree<Pane>,
+    avail_w: f32,
+    min_w: f32,
+) {
+    if avail_w <= 1.0 {
+        return;
+    }
+    let Some(root) = tree.root else { return };
+    let canvas_id = tree.tiles.iter().find_map(|(id, tile)| {
+        matches!(tile, egui_tiles::Tile::Pane(Pane::Canvas)).then_some(*id)
+    });
+    let Some(canvas_id) = canvas_id else { return };
+
+    fn subtree_has(tiles: &egui_tiles::Tiles<Pane>, root: egui_tiles::TileId, target: egui_tiles::TileId) -> bool {
+        if root == target {
+            return true;
+        }
+        if let Some(egui_tiles::Tile::Container(c)) = tiles.get(root) {
+            c.children().any(|&ch| subtree_has(tiles, ch, target))
+        } else {
+            false
+        }
+    }
+
+    let Some(egui_tiles::Tile::Container(egui_tiles::Container::Linear(lin))) =
+        tree.tiles.get(root)
+    else {
+        return;
+    };
+    if lin.dir != egui_tiles::LinearDir::Horizontal || lin.children.len() < 2 {
+        return;
+    }
+    let Some(canvas_col_idx) = lin
+        .children
+        .iter()
+        .position(|&c| subtree_has(&tree.tiles, c, canvas_id))
+    else {
+        return;
+    };
+    let trailing_children: Vec<egui_tiles::TileId> = lin.children[canvas_col_idx + 1..].to_vec();
+    if trailing_children.is_empty() {
+        return;
+    }
+
+    let target_w = min_w.min(avail_w * 0.45);
+    if target_w >= avail_w - 1.0 {
+        return;
+    }
+    let children = lin.children.clone();
+    let total_share: f32 = children.iter().map(|c| lin.shares[*c]).sum();
+    if total_share <= 0.0 {
+        return;
+    }
+    let mut updates: Vec<(egui_tiles::TileId, f32)> = Vec::new();
+    for c in trailing_children {
+        let cur_share = lin.shares[c];
+        let cur_w = (cur_share / total_share) * avail_w;
+        if cur_w < target_w {
+            let other_share = (total_share - cur_share).max(0.01);
+            let new_share = other_share * (target_w / (avail_w - target_w));
+            updates.push((c, new_share));
+        }
+    }
+    if !updates.is_empty()
+        && let Some(egui_tiles::Tile::Container(egui_tiles::Container::Linear(lin_mut))) =
+            tree.tiles.get_mut(root)
+    {
+        for (id, share) in updates {
+            lin_mut.shares.set_share(id, share);
+        }
+    }
+}
+
 fn visible_dock_targets(workspace: &crate::workspace::Workspace) -> Vec<(String, String)> {
     workspace
         .panel_toggles()
@@ -3401,6 +3483,7 @@ struct DockBehavior<'a> {
     view_changed: &'a mut bool,
     canvas_rect: &'a mut Option<egui::Rect>,
     overlay_slot: &'a mut Option<CanvasOverlaySlot>,
+    panel_rects: &'a mut HashMap<String, egui::Rect>,
     frame_regions: &'a mut FrameRegions,
     is_bottom: bool,
     tabbed_panes: &'a std::collections::HashSet<egui_tiles::TileId>,
@@ -3562,42 +3645,48 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                     let title = panel.title().to_owned();
                     let is_solo = !self.tabbed_panes.contains(&tile_id);
                     let resp = ui.scope(|ui| {
+                        ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
                         if is_solo {
-                            let header = ui.horizontal(|ui| {
-                                ui.strong(&title);
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        let btn_resp = egui::containers::menu::MenuButton::from_button(
-                                            egui::Button::new(crate::tr!(
-                                                "panel-actions-button",
-                                                context: "Button opening panel float/dock/hide menu"
-                                            ))
-                                            .min_size(egui::vec2(24.0, 24.0)),
-                                        )
-                                        .ui(ui, |ui| {
-                                            draw_panel_actions_menu(
-                                                ui,
-                                                id,
-                                                self.dock_targets,
-                                                self.pending_action,
-                                            );
-                                        })
-                                        .0;
-                                        let actions_label = crate::tr!(
-                                            "panel-actions-label",
-                                            context: "Accessible name and tooltip for the panel actions menu button",
-                                            panel = title.as_str()
+                            let space_m = self.state.ui_tokens.space_m.round() as i8;
+                            let header = egui::Frame::new()
+                                .inner_margin(egui::Margin::symmetric(space_m, 2))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.strong(&title);
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                let btn_resp = egui::containers::menu::MenuButton::from_button(
+                                                    egui::Button::new(crate::tr!(
+                                                        "panel-actions-button",
+                                                        context: "Button opening panel float/dock/hide menu"
+                                                    ))
+                                                    .min_size(egui::vec2(24.0, 24.0)),
+                                                )
+                                                .ui(ui, |ui| {
+                                                    draw_panel_actions_menu(
+                                                        ui,
+                                                        id,
+                                                        self.dock_targets,
+                                                        self.pending_action,
+                                                    );
+                                                })
+                                                .0;
+                                                let actions_label = crate::tr!(
+                                                    "panel-actions-label",
+                                                    context: "Accessible name and tooltip for the panel actions menu button",
+                                                    panel = title.as_str()
+                                                );
+                                                crate::a11y::label_response(
+                                                    &btn_resp,
+                                                    egui::accesskit::Role::Button,
+                                                    &actions_label,
+                                                );
+                                                btn_resp.on_hover_text(actions_label);
+                                            },
                                         );
-                                        crate::a11y::label_response(
-                                            &btn_resp,
-                                            egui::accesskit::Role::Button,
-                                            &actions_label,
-                                        );
-                                        btn_resp.on_hover_text(actions_label);
-                                    },
-                                );
-                            });
+                                    })
+                                });
                             header.response.context_menu(|ui| {
                                 draw_panel_actions_menu(
                                     ui,
@@ -3616,6 +3705,7 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                         title,
                     );
                     let panel_rect = resp.response.rect;
+                    self.panel_rects.insert(id.clone(), panel_rect);
                     let right_click = resp.response.secondary_clicked()
                         || (ui.rect_contains_pointer(panel_rect)
                             && ui.input(|i| {
@@ -3762,6 +3852,7 @@ pub(crate) struct Core {
     pub(crate) canvas_dirty: bool,
     last_frame_texts: Vec<String>,
     last_frame_text_rects: Vec<(String, egui::Rect)>,
+    last_frame_clipped_texts: Vec<(String, egui::Rect, egui::Rect)>,
     focus: FocusManager,
     pub(crate) last_accesskit_update: Option<egui::accesskit::TreeUpdate>,
     pub(crate) last_viewport_outputs: BTreeMap<egui::ViewportId, egui::ViewportOutput>,
@@ -3772,19 +3863,22 @@ pub(crate) struct Core {
 
 fn collect_shape_texts(
     shape: &egui::epaint::Shape,
+    clip_rect: egui::Rect,
     texts: &mut Vec<String>,
     rects: &mut Vec<(String, egui::Rect)>,
+    clipped: &mut Vec<(String, egui::Rect, egui::Rect)>,
 ) {
     match shape {
         egui::epaint::Shape::Text(t) => {
             let text = t.galley.text().to_owned();
             let rect = t.visual_bounding_rect();
             texts.push(text.clone());
-            rects.push((text, rect));
+            rects.push((text.clone(), rect));
+            clipped.push((text, rect, clip_rect));
         }
         egui::epaint::Shape::Vec(v) => {
             for s in v {
-                collect_shape_texts(s, texts, rects);
+                collect_shape_texts(s, clip_rect, texts, rects, clipped);
             }
         }
         _ => {}
@@ -3825,6 +3919,7 @@ impl Core {
             canvas_dirty: false,
             last_frame_texts: Vec::new(),
             last_frame_text_rects: Vec::new(),
+            last_frame_clipped_texts: Vec::new(),
             focus: FocusManager::default(),
             last_accesskit_update: None,
             last_viewport_outputs: BTreeMap::new(),
@@ -4031,11 +4126,14 @@ impl Core {
 
         self.last_frame_texts.clear();
         self.last_frame_text_rects.clear();
+        self.last_frame_clipped_texts.clear();
         for clipped in &out.shapes {
             collect_shape_texts(
                 &clipped.shape,
+                clipped.clip_rect,
                 &mut self.last_frame_texts,
                 &mut self.last_frame_text_rects,
+                &mut self.last_frame_clipped_texts,
             );
         }
         self.last_viewport_outputs = out.viewport_output.clone();
@@ -5031,6 +5129,11 @@ impl HeadlessShell {
             .filter(|(text, _)| text == needle)
             .map(|(_, rect)| *rect)
             .collect()
+    }
+
+    /// Bounding rectangles and clip rects of all visible texts in the last frame.
+    pub fn last_frame_clipped_texts(&self) -> &[(String, egui::Rect, egui::Rect)] {
+        &self.core.last_frame_clipped_texts
     }
 
     pub fn accesskit_update(&self) -> Option<&egui::accesskit::TreeUpdate> {

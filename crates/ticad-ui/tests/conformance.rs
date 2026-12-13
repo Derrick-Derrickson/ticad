@@ -1643,3 +1643,107 @@ fn screenshot_set_has_no_duplicate_screens() {
     assert_screenshot_set_complete_and_unique(&dir, &catalogue, &["dark"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// Infrastructure test, no requirement (T2.586: no panel text is clipped at 100% and 200% scale).
+#[test]
+fn no_panel_text_is_clipped_at_100_and_200_percent() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    set_locale("en");
+
+    let catalogue = ScreenCatalogue::stage2a();
+    let mut violations: Vec<String> = Vec::new();
+
+    for (scale, phys) in [(1.0_f32, [1280_u32, 800]), (2.0_f32, [2560, 1600])] {
+        let mut shell = HeadlessShell::new_with_adapter(None, phys, Some("software"))
+            .expect("headless shell starts on lavapipe");
+        shell.shell.register_default_panels();
+        shell.set_scale_factor(scale);
+        let _board =
+            common::TempBoard::open_with_tracks_and_violation(&mut shell, &format!("clip-{scale}"));
+        shell.render_initial();
+
+        let mut ak = AccessKitSnapshot::default();
+        set_theme(&mut shell, ThemeMode::Dark);
+
+        for entry in catalogue.entries() {
+            if entry.kind != ScreenKind::Panel {
+                continue;
+            }
+            (entry.activate)(&mut shell);
+            step_and_sync(&mut shell, &mut ak);
+            // Allow background panel workers (Nets, Search, Object List, Versions) to finish.
+            for _ in 0..8 {
+                let _ = shell.step_idle(Duration::from_millis(20));
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            shell.render_frame(Duration::from_millis(20));
+
+            let Some(&panel_rect) = shell.shell.regions.panel_rects.get(entry.id) else {
+                violations.push(format!(
+                    "[{}:{}%] missing panel_rect",
+                    entry.id,
+                    (scale * 100.0) as u32
+                ));
+                (entry.deactivate)(&mut shell);
+                continue;
+            };
+
+            if let Some(cmd_rect) = shell.shell.regions.command_line
+                && panel_rect.max.y > cmd_rect.min.y + 0.5
+            {
+                violations.push(format!(
+                    "[{}:{}%] panel overlaps command line: panel_max_y={:.1} > cmd_min_y={:.1}",
+                    entry.id,
+                    (scale * 100.0) as u32,
+                    panel_rect.max.y,
+                    cmd_rect.min.y
+                ));
+            }
+
+            for (text, text_rect, clip_rect) in shell.last_frame_clipped_texts() {
+                if text.trim().is_empty() || !clip_rect.is_positive() {
+                    continue;
+                }
+                if !panel_rect.intersects(*text_rect) {
+                    continue;
+                }
+                let eps = 1.0;
+                let is_vert_scroll_clip = clip_rect.height() < panel_rect.height() - 36.0;
+                let horiz_clipped = text_rect.min.x < clip_rect.min.x - eps
+                    || text_rect.max.x > clip_rect.max.x + eps
+                    || text_rect.min.x < panel_rect.min.x - eps
+                    || text_rect.max.x > panel_rect.max.x + eps;
+                let vert_clipped = text_rect.min.y < panel_rect.min.y - eps
+                    || text_rect.max.y > panel_rect.max.y + eps
+                    || (!is_vert_scroll_clip
+                        && (text_rect.min.y < clip_rect.min.y - eps
+                            || text_rect.max.y > clip_rect.max.y + eps));
+                if horiz_clipped || vert_clipped {
+                    violations.push(format!(
+                        "[{}:{}%] text {:?} ({:.1},{:.1}..{:.1},{:.1}) clipped by clip_rect ({:.1},{:.1}..{:.1},{:.1})",
+                        entry.id,
+                        (scale * 100.0) as u32,
+                        text,
+                        text_rect.min.x,
+                        text_rect.min.y,
+                        text_rect.max.x,
+                        text_rect.max.y,
+                        clip_rect.min.x,
+                        clip_rect.min.y,
+                        clip_rect.max.x,
+                        clip_rect.max.y,
+                    ));
+                }
+            }
+
+            (entry.deactivate)(&mut shell);
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "panel text clipping violations ({}):\n{}",
+        violations.len(),
+        violations.join("\n")
+    );
+}

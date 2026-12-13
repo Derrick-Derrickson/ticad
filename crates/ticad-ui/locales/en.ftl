@@ -355,6 +355,7 @@ versions-diff-item-text = Text ({ $text })
 
 panel-overview-title = Overview
 overview-no-board = No board open.
+overview-empty-board = Board is empty. Draw an outline or add footprints to preview.
 
 ## Layers panel (T2.084)
 

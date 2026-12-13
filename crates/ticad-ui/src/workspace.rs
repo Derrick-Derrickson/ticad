@@ -1065,11 +1065,11 @@ impl Workspace {
 
         let mut row_children = Vec::with_capacity(slots.leading.len() + 1 + slots.trailing.len());
         for id in slots.leading {
-            row_children.push((id, 1.0));
+            row_children.push((id, 1.5));
         }
         row_children.push((center_col, 6.0));
         for id in slots.trailing {
-            row_children.push((id, 1.0));
+            row_children.push((id, 2.2));
         }
 
         if row_children.len() == 1 {

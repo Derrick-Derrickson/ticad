@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use egui::{Align, CollapsingHeader, Frame, Grid, Layout, Margin, Rect, RichText, Ui, Vec2};
+use egui::{Align, CollapsingHeader, Frame, Layout, Margin, Rect, RichText, Ui, Vec2};
 use ticad_edit::prefs::{PrefType, PrefValue, SettingDef};
 use ticad_edit::props::PropertyDesc;
 use ticad_model::numeric::LengthUnit;
@@ -300,51 +300,51 @@ impl PropertyForm {
                     .default_open(section.default_open)
                     .show(ui, |ui| {
                         ui.add_space(tokens.space_s);
-                        Grid::new((&self.id, &section.title, "grid"))
-                            .num_columns(2)
-                            .spacing(Vec2::new(tokens.space_s, tokens.space_s))
-                            .show(ui, |ui| {
-                                for field in &section.fields {
-                                    // Left column: sentence-case label ending in ':', right-aligned (UIG-095).
-                                    let label_text = if field.title.ends_with(':') {
-                                        field.title.clone()
-                                    } else {
-                                        format!("{}:", field.title)
-                                    };
-                                    ui.allocate_ui_with_layout(
-                                        Vec2::new(opts.label_width, tokens.control),
-                                        Layout::right_to_left(Align::Center),
-                                        |ui| {
-                                            let lbl = ui.label(
-                                                RichText::new(&label_text)
-                                                    .font(tokens.text_body.clone())
-                                                    .color(tokens.fg_text),
-                                            );
-                                            crate::a11y::label_response(
-                                                &lbl,
-                                                egui::accesskit::Role::Label,
-                                                &label_text,
-                                            );
-                                            if let Some(desc) = &field.description {
-                                                lbl.on_hover_text(desc);
-                                            }
-                                        },
-                                    );
+                        let label_w = opts.label_width.min((ui.available_width() * 0.45).max(60.0));
+                        for (f_idx, field) in section.fields.iter().enumerate() {
+                            // Left column: sentence-case label ending in ':', right-aligned (UIG-095).
+                            let label_text = if field.title.ends_with(':') {
+                                field.title.clone()
+                            } else {
+                                format!("{}:", field.title)
+                            };
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = tokens.space_s;
+                                ui.allocate_ui_with_layout(
+                                    Vec2::new(label_w, tokens.control),
+                                    Layout::right_to_left(Align::Center),
+                                    |ui| {
+                                        let lbl = ui.label(
+                                            RichText::new(&label_text)
+                                                .font(tokens.text_body.clone())
+                                                .color(tokens.fg_text),
+                                        );
+                                        crate::a11y::label_response(
+                                            &lbl,
+                                            egui::accesskit::Role::Label,
+                                            &label_text,
+                                        );
+                                        if let Some(desc) = &field.description {
+                                            lbl.on_hover_text(desc);
+                                        }
+                                    },
+                                );
 
-                                    // Right column: left-aligned control.
-                                    let state = self.states.entry(field.name.clone()).or_default();
-                                    let committed = ui
-                                        .with_layout(Layout::left_to_right(Align::Center), |ui| {
-                                            render_field(ui, &self.id, field, state, tokens)
-                                        })
-                                        .inner;
-                                    if let Some(val) = committed {
-                                        edits.push(FormEdit::new(&field.name, val));
-                                    }
-
-                                    ui.end_row();
+                                // Right column: left-aligned control.
+                                let state = self.states.entry(field.name.clone()).or_default();
+                                let committed = ui
+                                    .with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                        render_field(ui, &self.id, field, state, tokens)
+                                    })
+                                    .inner;
+                                if let Some(val) = committed {
+                                    edits.push(FormEdit::new(&field.name, val));
                                 }
                             });
+                            if f_idx + 1 < section.fields.len() {
+                                ui.add_space(tokens.space_s);
+                            }
+                        }
                     });
 
                 if idx + 1 < total {

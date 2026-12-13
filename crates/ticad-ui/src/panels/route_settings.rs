@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use egui::{Align, CollapsingHeader, Frame, Grid, Layout, Margin, RichText, Ui, Vec2};
+use egui::{Align, CollapsingHeader, Frame, Layout, Margin, RichText, Ui, Vec2};
 use ticad_core::Snapshot;
 use ticad_edit::params::{ParamSpec, ParamType, bind};
 use ticad_edit::prefs::{PrefType, PrefValue};
@@ -327,77 +327,77 @@ impl RouteSettingsPanel {
             .default_open(default_open)
             .show(ui, |ui| {
                 ui.add_space(tokens.space_s);
-                Grid::new((PANEL_SALT, title, "grid"))
-                    .num_columns(2)
-                    .spacing(Vec2::new(tokens.space_s, tokens.space_s))
-                    .show(ui, |ui| {
-                        for opt in options {
-                            let label_text = if opt.title.ends_with(':') {
-                                opt.title.clone()
-                            } else {
-                                format!("{}:", opt.title)
-                            };
+                let label_w = LABEL_WIDTH.min((ui.available_width() * 0.45).max(80.0));
+                for (opt_idx, opt) in options.iter().enumerate() {
+                    let label_text = if opt.title.ends_with(':') {
+                        opt.title.clone()
+                    } else {
+                        format!("{}:", opt.title)
+                    };
 
-                            ui.allocate_ui_with_layout(
-                                Vec2::new(LABEL_WIDTH, tokens.control),
-                                Layout::right_to_left(Align::Center),
-                                |ui| {
-                                    let lbl = ui.label(
-                                        RichText::new(&label_text)
-                                            .font(tokens.text_body.clone())
-                                            .color(if opt.disabled_reason.is_some() {
-                                                tokens.fg_inactive
-                                            } else {
-                                                tokens.fg_text
-                                            }),
-                                    );
-                                    crate::a11y::label_response(
-                                        &lbl,
-                                        egui::accesskit::Role::Label,
-                                        &label_text,
-                                    );
-                                    if let Some(reason) = &opt.disabled_reason {
-                                        lbl.on_hover_text(reason);
-                                    } else if !opt.spec.doc.is_empty() {
-                                        lbl.on_hover_text(&opt.spec.doc);
-                                    }
-                                },
-                            );
-
-                            let mut form_field = FormField::new(
-                                &opt.name,
-                                opt.title.clone(),
-                                opt.kind.clone(),
-                                opt.value.clone(),
-                            );
-                            if !opt.spec.doc.is_empty() {
-                                form_field = form_field.with_description(&opt.spec.doc);
-                            }
-
-                            let field_state =
-                                self.field_states.entry(opt.name.clone()).or_default();
-
-                            if let Some(reason) = &opt.disabled_reason {
-                                let disabled = ui.add_enabled_ui(false, |ui| {
-                                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                                        render_field(ui, PANEL_SALT, &form_field, field_state, tokens)
-                                    });
-                                });
-                                disabled.response.on_disabled_hover_text(reason);
-                            } else {
-                                let committed = ui
-                                    .with_layout(Layout::left_to_right(Align::Center), |ui| {
-                                        render_field(ui, PANEL_SALT, &form_field, field_state, tokens)
-                                    })
-                                    .inner;
-                                if let Some(text) = committed {
-                                    edits.push((opt.name.clone(), text));
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = tokens.space_s;
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(label_w, tokens.control),
+                            Layout::right_to_left(Align::Center),
+                            |ui| {
+                                let lbl = ui.label(
+                                    RichText::new(&label_text)
+                                        .font(tokens.text_body.clone())
+                                        .color(if opt.disabled_reason.is_some() {
+                                            tokens.fg_inactive
+                                        } else {
+                                            tokens.fg_text
+                                        }),
+                                );
+                                crate::a11y::label_response(
+                                    &lbl,
+                                    egui::accesskit::Role::Label,
+                                    &label_text,
+                                );
+                                if let Some(reason) = &opt.disabled_reason {
+                                    lbl.on_hover_text(reason);
+                                } else if !opt.spec.doc.is_empty() {
+                                    lbl.on_hover_text(&opt.spec.doc);
                                 }
-                            }
+                            },
+                        );
 
-                            ui.end_row();
+                        let mut form_field = FormField::new(
+                            &opt.name,
+                            opt.title.clone(),
+                            opt.kind.clone(),
+                            opt.value.clone(),
+                        );
+                        if !opt.spec.doc.is_empty() {
+                            form_field = form_field.with_description(&opt.spec.doc);
+                        }
+
+                        let field_state =
+                            self.field_states.entry(opt.name.clone()).or_default();
+
+                        if let Some(reason) = &opt.disabled_reason {
+                            let disabled = ui.add_enabled_ui(false, |ui| {
+                                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                    render_field(ui, PANEL_SALT, &form_field, field_state, tokens)
+                                });
+                            });
+                            disabled.response.on_disabled_hover_text(reason);
+                        } else {
+                            let committed = ui
+                                .with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                    render_field(ui, PANEL_SALT, &form_field, field_state, tokens)
+                                })
+                                .inner;
+                            if let Some(text) = committed {
+                                edits.push((opt.name.clone(), text));
+                            }
                         }
                     });
+                    if opt_idx + 1 < options.len() {
+                        ui.add_space(tokens.space_s);
+                    }
+                }
             });
 
         edits

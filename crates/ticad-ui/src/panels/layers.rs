@@ -570,19 +570,17 @@ impl LayersPanel {
             "panel-layers-empty",
             context: "Placeholder when no board is open in the Layers panel"
         );
-        ui.add_space(tokens.space_m);
-        let (rect, resp) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width().max(120.0), tokens.row * 2.0),
-            egui::Sense::hover(),
-        );
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Status, true, msg.clone()));
-        ui.painter().with_clip_rect(rect).text(
-            egui::pos2(rect.left() + tokens.space_s, rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            &msg,
-            tokens.text_body.clone(),
-            tokens.fg_inactive,
-        );
+        ui.centered_and_justified(|ui| {
+            let resp = ui.add(
+                egui::Label::new(
+                    egui::RichText::new(&msg)
+                        .font(tokens.text_body.clone())
+                        .color(tokens.fg_inactive),
+                )
+                .wrap(),
+            );
+            crate::a11y::label_response(&resp, egui::accesskit::Role::Label, &msg);
+        });
     }
 }
 

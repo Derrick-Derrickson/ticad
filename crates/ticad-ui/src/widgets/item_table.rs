@@ -435,8 +435,6 @@ impl ItemTable {
             .sum::<f32>()
             .max(ui.available_width());
 
-        draw_header_row(ui, tokens, model, state, total_width);
-
         let body_id = state.body_id();
         let has_focus = ui.ctx().memory(|m| m.has_focus(body_id));
 
@@ -447,6 +445,12 @@ impl ItemTable {
         }
 
         if state.entries.is_empty() {
+            egui::ScrollArea::horizontal()
+                .id_salt(state.id.with("empty_hscroll"))
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    draw_header_row(ui, tokens, model, state, total_width);
+                });
             let empty_rect = draw_empty_state(ui, tokens, model, state);
             ui.interact(empty_rect, body_id, Sense::focusable_noninteractive());
             state.last_rendered_range = 0..0;
@@ -456,79 +460,88 @@ impl ItemTable {
         let row_height = tokens.row;
         let total_entries = state.entries.len();
 
-        let mut scroll_area = egui::ScrollArea::vertical()
-            .id_salt(state.id.with("scroll"))
-            .auto_shrink([false, false]);
-        if let Some(target_row) = state.pending_scroll_to_row.take()
-            && let Some(entry_idx) = state.entry_index_for_row(model, target_row)
-        {
-            let already_visible = !state.last_rendered_range.is_empty()
-                && entry_idx >= state.last_rendered_range.start
-                && entry_idx < state.last_rendered_range.end;
-            if !already_visible {
-                let viewport_h = ui.available_height().max(row_height);
-                let step = row_height + ui.spacing().item_spacing.y;
-                let target_y = entry_idx as f32 * step;
-                let offset = (target_y - (viewport_h - row_height) * 0.5).max(0.0);
-                scroll_area = scroll_area.vertical_scroll_offset(offset);
-            }
-        }
-
         let mut focus_body = false;
-        let scroll_out = scroll_area
-            .show_rows(ui, row_height, total_entries, |ui, row_range| {
-                state.last_rendered_range = row_range.clone();
-                let mut toggle_group_key: Option<String> = None;
+        let h_scroll_out = egui::ScrollArea::horizontal()
+            .id_salt(state.id.with("hscroll"))
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                draw_header_row(ui, tokens, model, state, total_width);
 
-                for entry_idx in row_range {
-                    let entry = state.entries[entry_idx].clone();
-                    match entry {
-                        DisplayEntry::Group {
-                            key,
-                            count,
-                            collapsed,
-                        } => {
-                            let toggled = draw_group_row(
-                                ui,
-                                tokens,
-                                &key,
-                                count,
-                                collapsed,
-                                total_width,
-                                row_height,
-                                state.focused_row == Some(entry_idx) && has_focus,
-                            );
-                            if toggled {
-                                ui.ctx().memory_mut(|m| m.request_focus(body_id));
-                                state.focused_row = Some(entry_idx);
-                                toggle_group_key = Some(key);
-                            }
-                        }
-                        DisplayEntry::Row { row_idx } => {
-                            draw_item_row(
-                                ui,
-                                tokens,
-                                model,
-                                state,
-                                selection,
-                                entry_idx,
-                                row_idx,
-                                total_width,
-                                row_height,
-                                has_focus,
-                                &mut output,
-                            );
-                        }
+                let mut scroll_area = egui::ScrollArea::vertical()
+                    .id_salt(state.id.with("scroll"))
+                    .min_scrolled_height(row_height)
+                    .auto_shrink([false, false]);
+                if let Some(target_row) = state.pending_scroll_to_row.take()
+                    && let Some(entry_idx) = state.entry_index_for_row(model, target_row)
+                {
+                    let already_visible = !state.last_rendered_range.is_empty()
+                        && entry_idx >= state.last_rendered_range.start
+                        && entry_idx < state.last_rendered_range.end;
+                    if !already_visible {
+                        let viewport_h = ui.available_height().max(row_height);
+                        let step = row_height + ui.spacing().item_spacing.y;
+                        let target_y = entry_idx as f32 * step;
+                        let offset = (target_y - (viewport_h - row_height) * 0.5).max(0.0);
+                        scroll_area = scroll_area.vertical_scroll_offset(offset);
                     }
                 }
 
-                if let Some(key) = toggle_group_key {
-                    state.toggle_group(&key);
-                    focus_body = true;
-                }
+                let scroll_out = scroll_area
+                    .show_rows(ui, row_height, total_entries, |ui, row_range| {
+                        state.last_rendered_range = row_range.clone();
+                        let mut toggle_group_key: Option<String> = None;
+
+                        for entry_idx in row_range {
+                            let entry = state.entries[entry_idx].clone();
+                            match entry {
+                                DisplayEntry::Group {
+                                    key,
+                                    count,
+                                    collapsed,
+                                } => {
+                                    let toggled = draw_group_row(
+                                        ui,
+                                        tokens,
+                                        &key,
+                                        count,
+                                        collapsed,
+                                        total_width,
+                                        row_height,
+                                        state.focused_row == Some(entry_idx) && has_focus,
+                                    );
+                                    if toggled {
+                                        ui.ctx().memory_mut(|m| m.request_focus(body_id));
+                                        state.focused_row = Some(entry_idx);
+                                        toggle_group_key = Some(key);
+                                    }
+                                }
+                                DisplayEntry::Row { row_idx } => {
+                                    draw_item_row(
+                                        ui,
+                                        tokens,
+                                        model,
+                                        state,
+                                        selection,
+                                        entry_idx,
+                                        row_idx,
+                                        total_width,
+                                        row_height,
+                                        has_focus,
+                                        &mut output,
+                                    );
+                                }
+                            }
+                        }
+
+                        if let Some(key) = toggle_group_key {
+                            state.toggle_group(&key);
+                            focus_body = true;
+                        }
+                    });
+                scroll_out.inner_rect
             });
 
-        ui.interact(scroll_out.inner_rect, body_id, Sense::focusable_noninteractive());
+        ui.interact(h_scroll_out.inner, body_id, Sense::focusable_noninteractive());
         if focus_body || output.selection_change.is_some() {
             ui.ctx().memory_mut(|m| m.request_focus(body_id));
         }
@@ -647,14 +660,12 @@ fn draw_header_row(
             ColumnKind::Number => Align2::RIGHT_CENTER,
             ColumnKind::Text | ColumnKind::Check => Align2::LEFT_CENTER,
         };
-        let pos = match align {
-            Align2::RIGHT_CENTER => Pos2::new(text_rect.right(), text_rect.center().y),
-            _ => Pos2::new(text_rect.left(), text_rect.center().y),
-        };
-        ui.painter_at(cell_rect).text(
-            pos,
+        paint_truncated_text(
+            ui,
+            cell_rect,
+            text_rect,
             align,
-            label,
+            &label,
             tokens.text_heading.clone(),
             tokens.fg_text,
         );
@@ -720,10 +731,13 @@ fn draw_group_row(
     let glyph = if collapsed { "▸" } else { "▾" };
     let text = format!("{glyph} {key} ({count})");
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), text.clone()));
-    painter.text(
-        Pos2::new(rect.left() + tokens.space_l, rect.center().y),
+    let text_rect = rect.shrink2(Vec2::new(tokens.space_l, 0.0));
+    paint_truncated_text(
+        ui,
+        rect,
+        text_rect,
         Align2::LEFT_CENTER,
-        text,
+        &text,
         tokens.text_heading.clone(),
         tokens.fg_text,
     );
@@ -845,8 +859,10 @@ fn draw_item_row(
                 (ColumnKind::Number, _) => {
                     // UIG-034 & UIG-101: right-aligned tabular digits.
                     let text_rect = cell_rect.shrink2(Vec2::new(tokens.space_m, 0.0));
-                    ui.painter_at(cell_rect).text(
-                        Pos2::new(text_rect.right(), text_rect.center().y),
+                    paint_truncated_text(
+                        ui,
+                        cell_rect,
+                        text_rect,
                         Align2::RIGHT_CENTER,
                         cell.display_str(),
                         tokens.text_mono.clone(),
@@ -856,8 +872,10 @@ fn draw_item_row(
                 _ => {
                     let text_rect = cell_rect.shrink2(Vec2::new(tokens.space_m, 0.0));
                     let font: FontId = tokens.text_body.clone();
-                    ui.painter_at(cell_rect).text(
-                        Pos2::new(text_rect.left(), text_rect.center().y),
+                    paint_truncated_text(
+                        ui,
+                        cell_rect,
+                        text_rect,
                         Align2::LEFT_CENTER,
                         cell.display_str(),
                         font,
@@ -1223,17 +1241,73 @@ fn draw_empty_state(
     };
 
     let avail = ui.available_size();
+    let min_h = (tokens.row * 3.0).max(avail.y.min(tokens.row * 4.0));
     let (rect, resp) = ui.allocate_exact_size(
-        Vec2::new(avail.x.max(1.0), (tokens.row * 3.0).min(avail.y.max(tokens.row))),
+        Vec2::new(avail.x.max(1.0), min_h.max(tokens.row)),
         Sense::hover(),
     );
     crate::a11y::label_response(&resp, egui::accesskit::Role::Label, msg.clone());
-    ui.painter_at(rect).text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        msg,
-        tokens.text_body.clone(),
-        tokens.fg_inactive,
-    );
+    let inner = rect.shrink2(Vec2::new(tokens.space_m, tokens.space_s));
+    if inner.width() > 4.0 && inner.height() > 4.0 {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+            ui.centered_and_justified(|ui| {
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(msg)
+                            .font(tokens.text_body.clone())
+                            .color(tokens.fg_inactive),
+                    )
+                    .wrap(),
+                );
+            });
+        });
+    }
     rect
+}
+
+fn paint_truncated_text(
+    ui: &egui::Ui,
+    cell_rect: Rect,
+    text_rect: Rect,
+    align: Align2,
+    text: &str,
+    font: FontId,
+    color: egui::Color32,
+) {
+    if text.is_empty() {
+        return;
+    }
+    let visible_rect = text_rect.intersect(ui.clip_rect());
+    if visible_rect.width() < 12.0 || visible_rect.height() < 4.0 {
+        return;
+    }
+    let mut job = egui::text::LayoutJob::single_section(
+        text.to_owned(),
+        egui::TextFormat {
+            font_id: font,
+            color,
+            ..Default::default()
+        },
+    );
+    job.wrap = egui::text::TextWrapping {
+        max_rows: 1,
+        break_anywhere: true,
+        overflow_character: Some('…'),
+        ..Default::default()
+    };
+    job.wrap.max_width = visible_rect.width();
+    let galley = ui.fonts_mut(|f| f.layout_job(job));
+    let galley_size = galley.size();
+    let x = match align {
+        Align2::RIGHT_CENTER | Align2::RIGHT_TOP | Align2::RIGHT_BOTTOM => {
+            visible_rect.right() - galley_size.x
+        }
+        Align2::CENTER_CENTER | Align2::CENTER_TOP | Align2::CENTER_BOTTOM => {
+            visible_rect.center().x - galley_size.x * 0.5
+        }
+        _ => visible_rect.left(),
+    };
+    let y = visible_rect.center().y - galley_size.y * 0.5;
+    ui.painter_at(cell_rect.intersect(ui.clip_rect()))
+        .galley(Pos2::new(x, y), galley, color);
 }

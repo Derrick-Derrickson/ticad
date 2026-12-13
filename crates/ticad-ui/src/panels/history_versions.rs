@@ -314,7 +314,7 @@ impl Panel for VersionsPanel {
         let rows_snapshot = self.rows.lock().unwrap().clone();
         let selected = self.selected_row(&rows_snapshot).cloned();
 
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let restore_label = tr!(
                 "versions-btn-restore",
                 context: "Button to restore the selected local history version"
