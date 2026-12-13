@@ -645,12 +645,12 @@ impl MessageBar {
                             "msg-dismiss",
                             context: "Button to dismiss a non-modal message bar"
                         );
-                        if msg.dismissible && ui.small_button(dismiss_label).clicked() {
+                        if msg.dismissible && ui.button(dismiss_label).clicked() {
                             to_dismiss.push(msg.id);
                             events.push(MessageBarEvent::Dismissed { id: msg.id });
                         }
                         for action in msg.actions.iter().rev() {
-                            if ui.small_button(&action.label).clicked() {
+                            if ui.button(&action.label).clicked() {
                                 events.push(MessageBarEvent::Action {
                                     id: msg.id,
                                     action_id: action.id.clone(),

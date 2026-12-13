@@ -52,8 +52,8 @@ impl ScreenCatalogue {
             id: "main_window",
             kind: ScreenKind::MainWindow,
             title: "Main Window",
-            activate: |_| {},
-            deactivate: |_| {},
+            activate: |s| s.shell.workspace.apply_shipped_preset("Routing"),
+            deactivate: |s| s.shell.workspace.reset(),
         });
         entries.push(ScreenEntry {
             id: "empty_window",
@@ -176,38 +176,130 @@ impl ScreenCatalogue {
             id: "tool_options",
             kind: ScreenKind::Toolbar,
             title: "Tool Options",
-            activate: |_| {},
-            deactivate: |_| {},
+            activate: |s| {
+                assert!(
+                    s.shell.state.activate_interactive_tool("route"),
+                    "activate route tool for tool_options"
+                );
+            },
+            deactivate: clear_tool_and_selection,
         });
 
-        // Registered tools (stage 2a; move, route and draw from T2.583)
+        // Registered tools (stage 2a; move, route and draw from T2.583; drag and vertex from T2.584)
         entries.push(ScreenEntry {
             id: "select",
             kind: ScreenKind::Tool,
             title: "Select",
-            activate: |_| {},
-            deactivate: |_| {},
+            activate: activate_select_with_item,
+            deactivate: clear_tool_and_selection,
         });
         entries.push(ScreenEntry {
             id: "move",
             kind: ScreenKind::Tool,
             title: "Move",
-            activate: |_| {},
-            deactivate: |_| {},
+            activate: activate_move_mid_op,
+            deactivate: clear_tool_and_selection,
         });
         entries.push(ScreenEntry {
             id: "route",
             kind: ScreenKind::Tool,
             title: "Route",
-            activate: |_| {},
-            deactivate: |_| {},
+            activate: activate_route_mid_op,
+            deactivate: clear_tool_and_selection,
         });
         entries.push(ScreenEntry {
             id: "draw",
             kind: ScreenKind::Tool,
             title: "Draw",
-            activate: |_| {},
-            deactivate: |_| {},
+            activate: activate_draw_mid_op,
+            deactivate: clear_tool_and_selection,
+        });
+        entries.push(ScreenEntry {
+            id: "drag",
+            kind: ScreenKind::Tool,
+            title: "Drag",
+            activate: activate_drag_mid_op,
+            deactivate: clear_tool_and_selection,
+        });
+        entries.push(ScreenEntry {
+            id: "vertex",
+            kind: ScreenKind::Tool,
+            title: "Vertex Editor",
+            activate: activate_vertex_mid_op,
+            deactivate: clear_tool_and_selection,
+        });
+
+        // Message bars and canvas violation marker (T2.584)
+        entries.push(ScreenEntry {
+            id: "recovery_bar",
+            kind: ScreenKind::MainWindow,
+            title: "Recovery Bar",
+            activate: |s| {
+                let status = ticad_engine::RecoveryStatus::Recovered {
+                    journal_path: PathBuf::from("board.kicad_pcb.ticad-journal"),
+                    commits_replayed: 3,
+                    last_record_ms: Some(1_700_000_000_000),
+                    last_tool_state: None,
+                };
+                ticad_ui::recovery::post_recovery_message(&mut s.shell.state, &status);
+            },
+            deactivate: |s| {
+                s.shell
+                    .state
+                    .messages
+                    .dismiss_key(ticad_ui::recovery::KEY_RECOVERY_RESTORED);
+            },
+        });
+        entries.push(ScreenEntry {
+            id: "file_change_bar",
+            kind: ScreenKind::MainWindow,
+            title: "File Change Bar",
+            activate: |s| {
+                let msg = ticad_ui::status::Message::info(ticad_ui::tr!(
+                    "live-file-changed",
+                    context: "Message bar prompt when the open board file changes on disk",
+                    file = "board.kicad_pcb"
+                ))
+                .with_key("external-file-change")
+                .with_action(
+                    "file_change_reload",
+                    ticad_ui::tr!(
+                        "live-action-reload",
+                        context: "Action button on external file change message bar to reload from disk"
+                    ),
+                )
+                .with_action(
+                    "file_change_keep",
+                    ticad_ui::tr!(
+                        "live-action-keep",
+                        context: "Action button on external file change message bar to keep local in-memory edits"
+                    ),
+                );
+                s.shell.state.notify(msg);
+            },
+            deactivate: |s| {
+                s.shell.state.messages.dismiss_key("external-file-change");
+            },
+        });
+        entries.push(ScreenEntry {
+            id: "violation_marker",
+            kind: ScreenKind::MainWindow,
+            title: "Violation Marker",
+            activate: |s| {
+                if let Some(snap) = s.shell.state.snapshot.clone() {
+                    let markers = ticad_edit::overlays::markers::collect_markers(&snap);
+                    if let Some(m) = markers.first() {
+                        let sel_id = ticad_edit::overlays::markers::marker_selection_id(&m.key);
+                        s.shell.state.trigger_pick_menu_violation_select(&sel_id);
+                        s.shell.state.trigger_pick_menu_violation_zoom(&m.key.to_string());
+                    }
+                }
+            },
+            deactivate: |s| {
+                clear_tool_and_selection(s);
+                let _ = ticad_dsl::exec_line(&mut &s.shell.state.handle, "view.zoom_fit_board");
+                s.shell.state.poll_changes();
+            },
         });
 
         Self { entries }
@@ -283,6 +375,180 @@ fn is_interactive_role(role: Role) -> bool {
             | Role::Switch
             | Role::SpinButton
     )
+}
+
+fn board_to_egui_pos(shell: &HeadlessShell, x_mm: f64, y_mm: f64) -> egui::Pos2 {
+    let canvas_rect = shell.regions().canvas.expect("canvas region rect");
+    let viewport = ticad_edit::view::ViewportSize::new(
+        canvas_rect.width() as f64,
+        canvas_rect.height() as f64,
+    );
+    let sp = shell.shell.state.editor.view.board_to_screen(
+        ticad_model::units::Point::mm(x_mm, y_mm),
+        viewport,
+    );
+    egui::pos2(canvas_rect.min.x + sp.x as f32, canvas_rect.min.y + sp.y as f32)
+}
+
+fn send_pointer_move(shell: &mut HeadlessShell, pos: egui::Pos2) {
+    shell.step_input(
+        egui::Event::PointerMoved(pos),
+        Duration::from_millis(20),
+    );
+}
+
+fn send_pointer_button(shell: &mut HeadlessShell, pos: egui::Pos2, pressed: bool) {
+    shell.step_input(
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(20),
+    );
+}
+
+fn select_uuids(shell: &mut HeadlessShell, uuids: Vec<String>) {
+    shell.shell.state.editor.selection.replace(uuids);
+    if let Some(sh) = shell.shell.state.editor.shared_selection() {
+        sh.replace(shell.shell.state.editor.selection.items().to_vec());
+    }
+}
+
+fn clear_tool_and_selection(shell: &mut HeadlessShell) {
+    shell.step_input(
+        egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Duration::from_millis(16),
+    );
+    let _ = shell.shell.state.activate_interactive_tool("select");
+    select_uuids(shell, Vec::new());
+}
+
+fn activate_select_with_item(shell: &mut HeadlessShell) {
+    let _ = shell.shell.state.activate_interactive_tool("select");
+    let pos = board_to_egui_pos(shell, 10.0, 20.0);
+    send_pointer_move(shell, pos);
+    send_pointer_button(shell, pos, true);
+    send_pointer_button(shell, pos, false);
+    if shell.shell.state.editor.selection.is_empty()
+        && let Some(snap) = shell.shell.state.snapshot.clone()
+        && let Some(fp) = snap.board.footprints.iter().next()
+    {
+        select_uuids(shell, vec![fp.uuid.clone()]);
+    }
+}
+
+fn activate_move_mid_op(shell: &mut HeadlessShell) {
+    if let Some(snap) = shell.shell.state.snapshot.clone()
+        && let Some(fp) = snap.board.footprints.iter().next()
+    {
+        select_uuids(shell, vec![fp.uuid.clone()]);
+    }
+    assert!(
+        shell.shell.state.activate_interactive_tool("move"),
+        "activate move tool"
+    );
+    let start = board_to_egui_pos(shell, 10.0, 20.0);
+    let moved = board_to_egui_pos(shell, 16.0, 24.0);
+    send_pointer_move(shell, start);
+    send_pointer_move(shell, moved);
+}
+
+fn activate_route_mid_op(shell: &mut HeadlessShell) {
+    assert!(
+        shell.shell.state.activate_interactive_tool("route"),
+        "activate route tool"
+    );
+    let (sx, sy) = shell
+        .shell
+        .state
+        .snapshot
+        .as_ref()
+        .and_then(|snap| snap.board.footprints.iter().next())
+        .and_then(|fp| {
+            fp.pads.first().map(|pad| {
+                let p = fp.pos + pad.pos;
+                (p.x as f64 / 1_000_000.0, p.y as f64 / 1_000_000.0)
+            })
+        })
+        .unwrap_or((10.0, 20.0));
+    let start = board_to_egui_pos(shell, sx, sy);
+    let mid = board_to_egui_pos(shell, 24.0, 27.0);
+    send_pointer_move(shell, start);
+    send_pointer_button(shell, start, true);
+    send_pointer_button(shell, start, false);
+    send_pointer_move(shell, mid);
+}
+
+fn activate_draw_mid_op(shell: &mut HeadlessShell) {
+    assert!(
+        shell.shell.state.activate_interactive_tool("draw"),
+        "activate draw tool"
+    );
+    let p0 = board_to_egui_pos(shell, 6.0, 6.0);
+    let p1 = board_to_egui_pos(shell, 18.0, 14.0);
+    send_pointer_move(shell, p0);
+    send_pointer_button(shell, p0, true);
+    send_pointer_button(shell, p0, false);
+    send_pointer_move(shell, p1);
+}
+
+fn activate_drag_mid_op(shell: &mut HeadlessShell) {
+    assert!(
+        shell.shell.state.activate_interactive_tool("drag"),
+        "activate drag tool"
+    );
+    let p0 = board_to_egui_pos(shell, 22.0, 20.0);
+    let p1 = board_to_egui_pos(shell, 22.0, 25.0);
+    send_pointer_move(shell, p0);
+    send_pointer_button(shell, p0, true);
+    send_pointer_move(shell, p1);
+}
+
+fn activate_vertex_mid_op(shell: &mut HeadlessShell) {
+    if let Some(snap) = shell.shell.state.snapshot.clone()
+        && let Some(zone) = snap.board.zones.iter().next()
+    {
+        select_uuids(shell, vec![zone.uuid.clone()]);
+    }
+    assert!(
+        shell.shell.state.activate_interactive_tool("vertex"),
+        "activate vertex tool"
+    );
+    let p0 = board_to_egui_pos(shell, 5.0, 5.0);
+    let p1 = board_to_egui_pos(shell, 8.0, 8.0);
+    send_pointer_move(shell, p0);
+    send_pointer_button(shell, p0, true);
+    send_pointer_move(shell, p1);
+}
+
+fn capture_entry_png(shell: &HeadlessShell, entry: &ScreenEntry) -> Vec<u8> {
+    let full_png = shell.screenshot_png();
+    let crop_rect = match entry.id {
+        "main_toolbar" => shell.regions().toolbar,
+        "tool_options" => shell.regions().tool_options,
+        _ => None,
+    };
+    if let Some(r) = crop_rect {
+        let s = shell.scale_factor();
+        let phys = egui::Rect::from_min_max(
+            egui::pos2(r.min.x * s, r.min.y * s),
+            egui::pos2(r.max.x * s, r.max.y * s),
+        );
+        let shot = ticad_ui::testkit::Screenshot::from_png(&full_png).expect("decode full png");
+        let cropped = shot.crop(phys);
+        if cropped.width > 0 && cropped.height > 0 {
+            return cropped.to_png();
+        }
+    }
+    full_png
 }
 
 fn step_and_sync(shell: &mut HeadlessShell, ak: &mut AccessKitSnapshot, time_ms: &mut u64) {
@@ -887,7 +1153,7 @@ fn layouts_follow_ui_guide() {
             (empty_entry.activate)(&mut shell);
             step_and_sync(&mut shell, &mut ak, &mut time_ms);
             check_live_tree(empty_entry.id, suffix, &ak, [1280.0, 800.0], &mut findings);
-            let png = shell.screenshot_png();
+            let png = capture_entry_png(&shell, empty_entry);
             screenshot_has_non_uniform_pixels(&png);
             std::fs::write(
                 shots_dir.path.join(format!("{}_{suffix}.png", empty_entry.id)),
@@ -896,10 +1162,26 @@ fn layouts_follow_ui_guide() {
             .expect("write empty_window screenshot");
             (empty_entry.deactivate)(&mut shell);
         }
+
+        set_theme(&mut shell, ThemeMode::Dark);
+        set_locale("qps");
+        assert_eq!(locale(), "qps");
+        (empty_entry.activate)(&mut shell);
+        step_and_sync(&mut shell, &mut ak, &mut time_ms);
+        check_live_tree(empty_entry.id, "qps", &ak, [1280.0, 800.0], &mut findings);
+        let qps_png = capture_entry_png(&shell, empty_entry);
+        screenshot_has_non_uniform_pixels(&qps_png);
+        std::fs::write(
+            shots_dir.path.join(format!("{}_qps.png", empty_entry.id)),
+            qps_png,
+        )
+        .expect("write empty_window qps screenshot");
+        (empty_entry.deactivate)(&mut shell);
+        set_locale("en");
     }
 
-    // 5. Open a board for main window, panels, and dialogs.
-    let _board = common::TempBoard::open_in(&mut shell, "conformance");
+    // 5. Open a board with tracks, a zone, and a DRC violation for main window, panels, tools, and dialogs.
+    let _board = common::TempBoard::open_with_tracks_and_violation(&mut shell, "conformance");
 
     // UIG-130: Tab/Shift+Tab and F6/Shift+F6 traversal on the main window.
     {
@@ -926,7 +1208,7 @@ fn layouts_follow_ui_guide() {
             (entry.activate)(&mut shell);
             step_and_sync(&mut shell, &mut ak, &mut time_ms);
             check_live_tree(entry.id, suffix, &ak, [1280.0, 800.0], &mut findings);
-            let png = shell.screenshot_png();
+            let png = capture_entry_png(&shell, entry);
             screenshot_has_non_uniform_pixels(&png);
             std::fs::write(
                 shots_dir.path.join(format!("{}_{suffix}.png", entry.id)),
@@ -937,11 +1219,16 @@ fn layouts_follow_ui_guide() {
         }
 
         // Pseudo-locale (qps) check at 100% scale
+        set_theme(&mut shell, ThemeMode::Dark);
         set_locale("qps");
         assert_eq!(locale(), "qps");
         (entry.activate)(&mut shell);
         step_and_sync(&mut shell, &mut ak, &mut time_ms);
         check_live_tree(entry.id, "qps", &ak, [1280.0, 800.0], &mut findings);
+        let qps_png = capture_entry_png(&shell, entry);
+        screenshot_has_non_uniform_pixels(&qps_png);
+        std::fs::write(shots_dir.path.join(format!("{}_qps.png", entry.id)), qps_png)
+            .expect("write qps screenshot");
         (entry.deactivate)(&mut shell);
         set_locale("en");
     }
@@ -962,16 +1249,42 @@ fn layouts_follow_ui_guide() {
     }
 
     // 6b. 150% and 200% scale checks on high-DPI shells (1920x1200 @ 1.5x, 2560x1600 @ 2.0x -> 1280x800 logical)
-    for (scale, phys) in [(1.5_f32, [1920_u32, 1200]), (2.0_f32, [2560, 1600])] {
+    for (scale, phys, scale_suffix) in [
+        (1.5_f32, [1920_u32, 1200], "150"),
+        (2.0_f32, [2560, 1600], "200"),
+    ] {
         let mut dpi_shell = HeadlessShell::new_with_adapter(None, phys, Some("software"))
             .expect("high-dpi headless shell starts");
         dpi_shell.shell.register_default_panels();
         dpi_shell.egui_ctx().enable_accesskit();
         dpi_shell.set_scale_factor(scale);
-        let _dpi_board = common::TempBoard::open_in(&mut dpi_shell, &format!("dpi-{scale}"));
-        dpi_shell.render_initial();
         let mut dpi_time = 100u64;
         let mut ak = AccessKitSnapshot::default();
+
+        // Capture empty_window at 150% and 200% before opening the board.
+        if let Some(empty_entry) = catalogue.entries().iter().find(|e| e.id == "empty_window") {
+            (empty_entry.activate)(&mut dpi_shell);
+            step_and_sync(&mut dpi_shell, &mut ak, &mut dpi_time);
+            check_live_tree(
+                empty_entry.id,
+                &format!("scale_{scale}"),
+                &ak,
+                [1280.0, 800.0],
+                &mut findings,
+            );
+            let png = capture_entry_png(&dpi_shell, empty_entry);
+            screenshot_has_non_uniform_pixels(&png);
+            std::fs::write(
+                shots_dir.path.join(format!("{}_{scale_suffix}.png", empty_entry.id)),
+                png,
+            )
+            .expect("write empty_window high-dpi screenshot");
+            (empty_entry.deactivate)(&mut dpi_shell);
+        }
+
+        let _dpi_board =
+            common::TempBoard::open_with_tracks_and_violation(&mut dpi_shell, &format!("dpi-{scale}"));
+        dpi_shell.render_initial();
         for entry in catalogue.entries() {
             if entry.id == "empty_window" {
                 continue;
@@ -985,13 +1298,13 @@ fn layouts_follow_ui_guide() {
                 [1280.0, 800.0],
                 &mut findings,
             );
-            // The UI guide review covers 100 % and 200 % scale, so keep the 200 % screenshots too.
-            if scale == 2.0 {
-                let png = dpi_shell.screenshot_png();
-                screenshot_has_non_uniform_pixels(&png);
-                std::fs::write(shots_dir.path.join(format!("{}_200.png", entry.id)), png)
-                    .expect("write 200 % screenshot");
-            }
+            let png = capture_entry_png(&dpi_shell, entry);
+            screenshot_has_non_uniform_pixels(&png);
+            std::fs::write(
+                shots_dir.path.join(format!("{}_{scale_suffix}.png", entry.id)),
+                png,
+            )
+            .expect("write high-dpi screenshot");
             (entry.deactivate)(&mut dpi_shell);
         }
     }
@@ -1003,15 +1316,88 @@ fn layouts_follow_ui_guide() {
         findings.join("\n")
     );
 
-    // 7. Verify screenshot set is complete (every registered screen has both dark & light PNGs).
-    for entry in catalogue.entries() {
-        for suffix in ["dark", "light"] {
-            let p = shots_dir.path.join(format!("{}_{suffix}.png", entry.id));
+    // 7. Verify screenshot set is complete (every registered screen has all variants)
+    // and no two screens in the same variant are byte-identical.
+    assert_screenshot_set_complete_and_unique(
+        &shots_dir.path,
+        &catalogue,
+        &["dark", "light", "150", "200", "qps"],
+    );
+}
+
+fn assert_screenshot_set_complete_and_unique(
+    dir: &std::path::Path,
+    catalogue: &ScreenCatalogue,
+    variants: &[&str],
+) {
+    for &suffix in variants {
+        let mut seen: HashMap<Vec<u8>, &'static str> = HashMap::new();
+        for entry in catalogue.entries() {
+            let p = dir.join(format!("{}_{suffix}.png", entry.id));
+            let bytes = std::fs::read(&p).unwrap_or_else(|e| {
+                panic!("missing screenshot {}: {e}", p.display());
+            });
             assert!(
-                p.exists() && std::fs::metadata(&p).map(|m| m.len() > 0).unwrap_or(false),
-                "missing screenshot {}",
+                !bytes.is_empty(),
+                "empty screenshot {}",
                 p.display()
             );
+            if let Some(prev_id) = seen.insert(bytes, entry.id) {
+                panic!(
+                    "duplicate screenshot in variant {suffix:?}: {:?} and {:?} produced byte-identical PNGs",
+                    prev_id, entry.id
+                );
+            }
         }
     }
+}
+
+// Infrastructure test, no requirement (T2.584: every catalogued screen produces a distinct screenshot).
+#[test]
+fn screenshot_set_has_no_duplicate_screens() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    set_locale("en");
+
+    let catalogue = ScreenCatalogue::stage2a();
+    let dir = std::env::temp_dir().join(format!("ticad-uig-dup-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create temp dup dir");
+
+    let mut shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
+        .expect("headless shell starts on lavapipe");
+    shell.shell.register_default_panels();
+    let mut time_ms = 100u64;
+    let mut ak = AccessKitSnapshot::default();
+
+    let empty_entry = catalogue
+        .entries()
+        .iter()
+        .find(|e| e.id == "empty_window")
+        .expect("empty_window in catalogue");
+    set_theme(&mut shell, ThemeMode::Dark);
+    (empty_entry.activate)(&mut shell);
+    step_and_sync(&mut shell, &mut ak, &mut time_ms);
+    let empty_png = capture_entry_png(&shell, empty_entry);
+    screenshot_has_non_uniform_pixels(&empty_png);
+    std::fs::write(dir.join("empty_window_dark.png"), empty_png).expect("write empty_window_dark");
+    (empty_entry.deactivate)(&mut shell);
+
+    let _board = common::TempBoard::open_with_tracks_and_violation(&mut shell, "conformance-dup");
+    step_and_sync(&mut shell, &mut ak, &mut time_ms);
+
+    for entry in catalogue.entries() {
+        if entry.id == "empty_window" {
+            continue;
+        }
+        (entry.activate)(&mut shell);
+        step_and_sync(&mut shell, &mut ak, &mut time_ms);
+        let png = capture_entry_png(&shell, entry);
+        screenshot_has_non_uniform_pixels(&png);
+        std::fs::write(dir.join(format!("{}_dark.png", entry.id)), png)
+            .expect("write dark screenshot");
+        (entry.deactivate)(&mut shell);
+    }
+
+    assert_screenshot_set_complete_and_unique(&dir, &catalogue, &["dark"]);
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -1379,7 +1379,7 @@ impl ShellState {
         self.pick_menu.close();
     }
 
-    /// Activate an interactive canvas tool (`select`, `move`, `route`, or `draw`) via `EditorState::activate_tool`.
+    /// Activate an interactive canvas tool (`select`, `move`, `route`, `draw`, `drag`, or `vertex`) via `EditorState::activate_tool`.
     pub fn activate_interactive_tool(&mut self, tool_id: &str) -> bool {
         let Some(snap) = self.snapshot.clone() else {
             return false;
@@ -1452,6 +1452,27 @@ impl ShellState {
                 let step = self.editor.activate_tool(Box::new(tool), &snap);
                 self.sync_tool_back_handler();
                 self.active_tool = crate::tr!("tool-draw", context: "Toolbox draw tool name");
+                for cmd in step.commands {
+                    self.send_command(&cmd.id, cmd.params);
+                }
+                true
+            }
+            "drag" => {
+                let tool = ticad_edit::tools::DragTool::new(selection, appearance)
+                    .with_units(units);
+                let step = self.editor.activate_tool(Box::new(tool), &snap);
+                self.sync_tool_back_handler();
+                self.active_tool = crate::tr!("tool-drag", context: "Toolbox drag tool name");
+                for cmd in step.commands {
+                    self.send_command(&cmd.id, cmd.params);
+                }
+                true
+            }
+            "vertex" => {
+                let tool = ticad_edit::tools::VertexTool::new(selection);
+                let step = self.editor.activate_tool(Box::new(tool), &snap);
+                self.sync_tool_back_handler();
+                self.active_tool = crate::tr!("tool-vertex", context: "Toolbox vertex tool name");
                 for cmd in step.commands {
                     self.send_command(&cmd.id, cmd.params);
                 }
@@ -4961,6 +4982,11 @@ impl HeadlessShell {
         self.scale_factor = s;
         self.shell.state.sync_scale(s);
         self.redraw.mark_change();
+    }
+
+    /// Current simulated display scale factor (`pixels_per_point`).
+    pub fn scale_factor(&self) -> f32 {
+        self.scale_factor
     }
 
     /// Current physical pixel dimensions of the offscreen canvas target, if allocated.

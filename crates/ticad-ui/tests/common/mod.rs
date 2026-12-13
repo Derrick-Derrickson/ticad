@@ -77,6 +77,57 @@ impl TempBoard {
         shell.shell.state.poll_changes();
         Self { dir }
     }
+
+    pub fn open_with_tracks_and_violation(
+        shell: &mut ticad_ui::app::HeadlessShell,
+        tag: &str,
+    ) -> Self {
+        let dir = std::env::temp_dir().join(format!("ticad-ui-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let pcb = dir.join("board.kicad_pcb");
+        let mut eng = ticad_testkit::boards::BoardBuilder::new()
+            .layers(2)
+            .outline(0.0, 0.0, 50.0, 40.0)
+            .smd2("U1", 10.0, 20.0)
+            .smd2("U2", 35.0, 20.0)
+            .net("SIG_A", &[("U1", "1"), ("U2", "1")])
+            .net("SIG_B", &[("U1", "2"), ("U2", "2")])
+            .track("SIG_A", "F.Cu", 12.0, 20.0, 33.0, 20.0, 0.25)
+            .track("SIG_B", "F.Cu", 12.0, 20.2, 33.0, 20.2, 0.25)
+            .via("SIG_A", 22.0, 20.0, 0.6, 0.3)
+            .zone("SIG_A", &["F.Cu"], Some((5.0, 5.0, 20.0, 15.0)))
+            .build();
+        eng.save(Some(&pcb)).expect("save fixture board");
+
+        let cmd = format!("board.open path=\"{}\"", pcb.display());
+        let r = ticad_dsl::exec_line(&mut &shell.shell.state.handle, &cmd).expect("exec board.open");
+        assert!(!r.reply.is_error, "board.open failed: {}", r.reply.text);
+        for _ in 0..100 {
+            shell.shell.state.poll_changes();
+            shell.shell.poll_documents();
+            if shell.shell.state.snapshot.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(
+            shell.shell.state.snapshot.is_some(),
+            "board.open did not produce a snapshot"
+        );
+        let drc = ticad_dsl::exec_line(&mut &shell.shell.state.handle, "check.drc")
+            .expect("exec check.drc");
+        assert!(!drc.reply.is_error, "check.drc failed: {}", drc.reply.text);
+        let fit = ticad_dsl::exec_line(&mut &shell.shell.state.handle, "view.zoom_fit_board")
+            .expect("exec view.zoom_fit_board");
+        assert!(
+            !fit.reply.is_error,
+            "view.zoom_fit_board failed: {}",
+            fit.reply.text
+        );
+        shell.shell.state.poll_changes();
+        Self { dir }
+    }
 }
 
 impl Drop for TempBoard {

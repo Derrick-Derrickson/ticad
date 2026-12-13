@@ -10,8 +10,9 @@ use crate::appearance::AppearanceHandle;
 use crate::overlays::route::{build_route_tool_overlay, RouteOverlayState};
 use crate::pick::{pick, Filter};
 use crate::snap::{SnapContext, Snapper};
+use crate::params::{ParamSpec, ParamType};
 use crate::tool::{
-    Input, Key, Modifiers, MouseButton, Overlay, Tool, ToolCommand, ToolStep,
+    Input, Key, Modifiers, MouseButton, Overlay, Schema, Tool, ToolCommand, ToolStep,
 };
 use std::collections::VecDeque;
 use std::sync::{mpsc, Arc, Mutex};
@@ -809,6 +810,42 @@ impl Tool for RouteTool {
 
     fn operation_in_progress(&self) -> bool {
         self.session.is_some()
+    }
+
+    fn options(&self) -> Schema {
+        Schema::new()
+            .with(
+                ParamSpec::optional(
+                    "conflict",
+                    ParamType::Text,
+                    Value::Text(self.settings.conflict_mode.as_str().into()),
+                )
+                .doc("Routing conflict mode."),
+            )
+            .with(
+                ParamSpec::optional(
+                    "corner",
+                    ParamType::Text,
+                    Value::Text(self.settings.corner_style.as_str().into()),
+                )
+                .doc("Routing corner style."),
+            )
+            .with(
+                ParamSpec::optional(
+                    "posture",
+                    ParamType::Text,
+                    Value::Text(self.settings.posture.as_str().into()),
+                )
+                .doc("Routing corner posture."),
+            )
+            .with(
+                ParamSpec::optional(
+                    "shove_vias",
+                    ParamType::Bool,
+                    Value::Bool(self.settings.shove_vias),
+                )
+                .doc("Allow pushing vias during shove routing."),
+            )
     }
 
     fn poll(&mut self) -> bool {
