@@ -985,6 +985,13 @@ fn layouts_follow_ui_guide() {
                 [1280.0, 800.0],
                 &mut findings,
             );
+            // The UI guide review covers 100 % and 200 % scale, so keep the 200 % screenshots too.
+            if scale == 2.0 {
+                let png = dpi_shell.screenshot_png();
+                screenshot_has_non_uniform_pixels(&png);
+                std::fs::write(shots_dir.path.join(format!("{}_200.png", entry.id)), png)
+                    .expect("write 200 % screenshot");
+            }
             (entry.deactivate)(&mut dpi_shell);
         }
     }
