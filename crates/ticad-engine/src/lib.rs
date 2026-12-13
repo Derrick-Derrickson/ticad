@@ -704,6 +704,13 @@ impl Engine {
                 Some(Err(_)) | None => return err("the DRC baseline check failed"),
             };
             self.drc_baseline = Some(baseline);
+            // Settle the initial pipeline stages so queries and view-only commands see a stable
+            // snapshot on normal-sized boards.
+            let _ = self.connectivity()?;
+            let _ = self.stage_part::<pipeline::zones::Stale>(pipeline::zones::KEY)?;
+            if self.online_drc {
+                let _ = self.stage_part::<pipeline::drc::DrcOut>(pipeline::drc::KEY)?;
+            }
         }
         let mut notes = self.s()?.notes.clone();
         if let Some(n) = journal_note {
