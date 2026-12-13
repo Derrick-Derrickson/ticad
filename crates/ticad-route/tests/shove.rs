@@ -6,7 +6,7 @@ use ticad_model::{to_mm, LayerId};
 
 fn new_violations(e: &mut Engine) -> usize {
     // REQ_RUL_150: batch DRC now runs all enabled registry checks. Exclude `track_dangling` and
-    // `connection_width` until a follow-up issue fixes shove leaving dangling stubs / width
+    // `connection_width` until #585 fixes shove leaving dangling stubs / width
     // mismatches on these corpus boards.
     let d = e.drc(None, usize::MAX).unwrap();
     d.lines()

@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use ticad_core::Snapshot;
 use ticad_drc::{Severity, Violation, ViolationKey, ViolationState};
-use ticad_engine::markers::{from_snapshot as markers_from_snapshot, Marker};
+use ticad_engine::markers::{any_from_snapshot as markers_any_from_snapshot, Marker};
 use ticad_engine::Reply;
 use ticad_model::{Board, LayerId, Nm, Point, Rect};
 
@@ -56,7 +56,7 @@ pub struct SnapshotViolationSource;
 
 impl ViolationSource for SnapshotViolationSource {
     fn violations(&self, snapshot: &Snapshot) -> Vec<ViolationRow> {
-        if let Some(store) = markers_from_snapshot(snapshot) {
+        if let Some(store) = markers_any_from_snapshot(snapshot) {
             return store.iter().map(row_from_marker).collect();
         }
         if let Some(list) = snapshot.violations() {
