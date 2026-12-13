@@ -213,11 +213,11 @@ fn f6_cycles_regions() {
     assert_eq!(next_f6(false), "Board canvas");
     assert_eq!(next_f6(false), "Inspector actions");
     assert_eq!(next_f6(false), "Command input");
-    assert_eq!(next_f6(false), "Zoom in");
+    assert_eq!(next_f6(false), "Zoom In");
     assert_eq!(next_f6(false), "Board canvas");
 
     // Reverse cycle with Shift+F6: Canvas -> Toolbars -> CommandLine -> Panel -> Canvas.
-    assert_eq!(next_f6(true), "Zoom in");
+    assert_eq!(next_f6(true), "Zoom In");
     assert_eq!(next_f6(true), "Command input");
     assert_eq!(next_f6(true), "Inspector actions");
     assert_eq!(next_f6(true), "Board canvas");

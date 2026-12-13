@@ -359,7 +359,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     r.register(
         spec(
             "grid.origin_set",
-            "Set grid origin",
+            "Set Grid Origin",
             "Set the board's grid origin to the point (x, y) without moving any board items.",
             vec![
                 ParamSpec::required("x", ParamType::Length)
@@ -386,7 +386,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     r.register(
         spec(
             "grid.origin_reset",
-            "Reset grid origin",
+            "Reset Grid Origin",
             "Reset the board's grid origin to the default page origin (0, 0) without moving any board items.",
             vec![],
             "grid.origin_reset",
@@ -398,7 +398,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let rel_handle = r.relative_origin();
     let mut rel_cmd = spec(
         "origin.relative_set",
-        "Set relative origin",
+        "Set Relative Origin",
         "Set the editor's relative coordinate origin to the point (x, y) for delta coordinate readouts.",
         vec![
             ParamSpec::required("x", ParamType::Length)

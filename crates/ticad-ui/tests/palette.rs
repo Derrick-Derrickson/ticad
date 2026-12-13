@@ -622,12 +622,13 @@ fn target_tool_enables_and_runs_tool_back_in_palette_and_menu() {
     let menu_item = kit
         .widget_tree()
         .into_iter()
+        .rev()
         .find(|n| {
             n.name
                 .as_deref()
-                .is_some_and(|s| s.starts_with("Remove last point"))
+                .is_some_and(|s| s.starts_with("Remove Last Point"))
         })
-        .expect("Edit > Remove Last Point > Remove last point item");
+        .expect("Edit > Remove Last Point > Remove Last Point item");
     assert!(
         !menu_item.disabled,
         "Edit > Remove last point must be enabled while TargetPickTool has a picked point"
@@ -704,12 +705,13 @@ fn target_tool_enables_and_runs_tool_back_in_palette_and_menu() {
     let menu_item = kit
         .widget_tree()
         .into_iter()
+        .rev()
         .find(|n| {
             n.name
                 .as_deref()
-                .is_some_and(|s| s.starts_with("Remove last point"))
+                .is_some_and(|s| s.starts_with("Remove Last Point"))
         })
-        .expect("Edit > Remove Last Point > Remove last point item");
+        .expect("Edit > Remove Last Point > Remove Last Point item");
     assert!(
         menu_item.disabled,
         "Edit > Remove last point must be disabled after removing the last point"

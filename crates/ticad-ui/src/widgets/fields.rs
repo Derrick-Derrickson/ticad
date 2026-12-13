@@ -83,6 +83,7 @@ pub struct FieldState {
     pub(crate) dirty: bool,
     pub(crate) error: Option<String>,
     pub(crate) rect: Option<Rect>,
+    fixed_precision_lengths: bool,
     initialized: bool,
 }
 
@@ -99,8 +100,15 @@ impl FieldState {
         self.rect
     }
 
-    fn sync_from_value(&mut self, kind: &FieldKind, value: &FieldValue, read_only: bool) {
-        let (s1, s2) = format_for_edit(kind, value, read_only);
+    fn sync_from_value(
+        &mut self,
+        kind: &FieldKind,
+        value: &FieldValue,
+        read_only: bool,
+        fixed_precision_lengths: bool,
+    ) {
+        self.fixed_precision_lengths = fixed_precision_lengths;
+        let (s1, s2) = format_for_edit(kind, value, read_only, fixed_precision_lengths);
         if !self.initialized || (!self.dirty && self.last_committed != s1) || (!self.dirty && self.last_committed2 != s2) {
             self.draft = s1.clone();
             self.draft2 = s2.clone();
@@ -305,28 +313,44 @@ pub fn eval_float_expr(text: &str) -> Result<f64, String> {
     }
 }
 
-fn format_for_edit(kind: &FieldKind, value: &FieldValue, read_only: bool) -> (String, String) {
+fn format_choice_display(opt: &str) -> String {
+    if matches!(opt, "mm" | "mil" | "in" | "µm" | "um") {
+        return opt.to_owned();
+    }
+    let mut chars = opt.chars();
+    match chars.next() {
+        Some(first) if first.is_ascii_lowercase() => {
+            format!("{}{}", first.to_ascii_uppercase(), chars.as_str())
+        }
+        _ => opt.to_owned(),
+    }
+}
+
+fn format_length_by_mode(nm: Nm, unit: LengthUnit, fixed: bool) -> String {
+    if fixed {
+        format_length_readout(nm, unit)
+    } else {
+        format_length_field(nm, unit)
+    }
+}
+
+fn format_for_edit(
+    kind: &FieldKind,
+    value: &FieldValue,
+    read_only: bool,
+    fixed_precision_lengths: bool,
+) -> (String, String) {
+    let fixed = read_only || fixed_precision_lengths;
     if matches!(value, FieldValue::Mixed) {
         return (String::new(), String::new());
     }
     match (kind, value) {
-        (FieldKind::Length { unit, .. }, FieldValue::Length(nm)) => (
-            if read_only {
-                format_length_readout(*nm, *unit)
-            } else {
-                format_length_field(*nm, *unit)
-            },
-            String::new(),
-        ),
+        (FieldKind::Length { unit, .. }, FieldValue::Length(nm)) => {
+            (format_length_by_mode(*nm, *unit, fixed), String::new())
+        }
         (FieldKind::Length { unit, .. }, FieldValue::OptLength(opt)) => (
             match opt {
-                Some(nm) => {
-                    if read_only {
-                        format_length_readout(*nm, *unit)
-                    } else {
-                        format_length_field(*nm, *unit)
-                    }
-                }
+                Some(nm) => format_length_by_mode(*nm, *unit, fixed),
                 None => String::new(),
             },
             String::new(),
@@ -359,16 +383,16 @@ fn format_for_edit(kind: &FieldKind, value: &FieldValue, read_only: bool) -> (St
             String::new(),
         ),
         (FieldKind::Point { unit }, FieldValue::Point(x, y)) => (
-            format_length_field(*x, *unit),
-            format_length_field(*y, *unit),
+            format_length_by_mode(*x, *unit, fixed),
+            format_length_by_mode(*y, *unit, fixed),
         ),
         (FieldKind::Size { unit }, FieldValue::Size(w, h)) => {
             if read_only {
                 (format_size_readout(*w, *h, *unit), String::new())
             } else {
                 (
-                    format_length_field(*w, *unit),
-                    format_length_field(*h, *unit),
+                    format_length_by_mode(*w, *unit, fixed),
+                    format_length_by_mode(*h, *unit, fixed),
                 )
             }
         }
@@ -389,6 +413,7 @@ fn validate_and_format_cmd(
     current: &FieldValue,
     draft: &str,
     draft2: &str,
+    fixed_precision_lengths: bool,
 ) -> Result<(String, String, String), String> {
     let t = draft.trim();
     match kind {
@@ -403,7 +428,7 @@ fn validate_and_format_cmd(
             let nm = eval_length_expr(t, seed, *unit)?;
             Ok((
                 format_length_cmd(nm, *unit),
-                format_length_field(nm, *unit),
+                format_length_by_mode(nm, *unit, fixed_precision_lengths),
                 String::new(),
             ))
         }
@@ -445,8 +470,8 @@ fn validate_and_format_cmd(
             let cmd = format!("{} {}", format_length_cmd(x, *unit), format_length_cmd(y, *unit));
             Ok((
                 cmd,
-                format_length_field(x, *unit),
-                format_length_field(y, *unit),
+                format_length_by_mode(x, *unit, fixed_precision_lengths),
+                format_length_by_mode(y, *unit, fixed_precision_lengths),
             ))
         }
         FieldKind::Size { unit } => {
@@ -459,8 +484,8 @@ fn validate_and_format_cmd(
             let cmd = format!("{} {}", format_length_cmd(w, *unit), format_length_cmd(h, *unit));
             Ok((
                 cmd,
-                format_length_field(w, *unit),
-                format_length_field(h, *unit),
+                format_length_by_mode(w, *unit, fixed_precision_lengths),
+                format_length_by_mode(h, *unit, fixed_precision_lengths),
             ))
         }
         FieldKind::Text => Ok((draft.to_owned(), draft.to_owned(), String::new())),
@@ -507,10 +532,21 @@ pub fn render_field(
     state: &mut FieldState,
     tokens: &Tokens,
 ) -> Option<String> {
+    render_field_with_precision(ui, id_salt, field, state, tokens, false)
+}
+
+pub fn render_field_with_precision(
+    ui: &mut Ui,
+    id_salt: &str,
+    field: &super::FormField,
+    state: &mut FieldState,
+    tokens: &Tokens,
+    fixed_precision_lengths: bool,
+) -> Option<String> {
     let kind = &field.kind;
     let value = &field.value;
     let read_only = field.read_only;
-    state.sync_from_value(kind, value, read_only);
+    state.sync_from_value(kind, value, read_only, fixed_precision_lengths);
     let is_mixed = matches!(value, FieldValue::Mixed);
 
     // UIG-099: a read-only value shall be selectable text, not a disabled field.
@@ -553,14 +589,17 @@ pub fn render_field(
         FieldKind::Choice { options } | FieldKind::Layer { options } | FieldKind::Net { options }
             if !options.is_empty() =>
         {
+            let capitalise_choice = matches!(kind, FieldKind::Choice { .. });
             let selected_text = if is_mixed {
-                MIXED_PLACEHOLDER
+                MIXED_PLACEHOLDER.to_owned()
+            } else if capitalise_choice {
+                format_choice_display(&state.draft)
             } else {
-                state.draft.as_str()
+                state.draft.clone()
             };
             let mut committed = None;
             let combo_resp = ComboBox::from_id_salt((id_salt, &field.name))
-                .selected_text(RichText::new(selected_text).font(tokens.text_body.clone()).color(
+                .selected_text(RichText::new(&selected_text).font(tokens.text_body.clone()).color(
                     if is_mixed {
                         tokens.fg_inactive
                     } else {
@@ -571,7 +610,12 @@ pub fn render_field(
                 .show_ui(ui, |ui| {
                     for opt in options {
                         let is_sel = !is_mixed && state.draft == *opt;
-                        if ui.selectable_label(is_sel, opt).clicked() {
+                        let label = if capitalise_choice {
+                            format_choice_display(opt)
+                        } else {
+                            opt.clone()
+                        };
+                        if ui.selectable_label(is_sel, label).clicked() {
                             state.draft = opt.clone();
                             state.last_committed = opt.clone();
                             state.dirty = false;
@@ -583,7 +627,7 @@ pub fn render_field(
             let combo_label = if is_mixed {
                 format!("{}: {MIXED_PLACEHOLDER}", field.title)
             } else {
-                format!("{}: {}", field.title, state.draft)
+                format!("{}: {selected_text}", field.title)
             };
             crate::a11y::label_response(
                 &combo_resp.response,
@@ -839,7 +883,13 @@ fn try_commit_state(
     value: &FieldValue,
     state: &mut FieldState,
 ) -> Option<String> {
-    match validate_and_format_cmd(kind, value, &state.draft, &state.draft2) {
+    match validate_and_format_cmd(
+        kind,
+        value,
+        &state.draft,
+        &state.draft2,
+        state.fixed_precision_lengths,
+    ) {
         Ok((cmd_val, disp1, disp2)) => {
             state.draft = disp1.clone();
             state.draft2 = disp2.clone();

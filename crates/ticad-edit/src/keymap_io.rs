@@ -342,7 +342,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let keymap = r.keymap();
     let catalog = r.catalog();
 
-    let mut export_cmd = CommandSpec::new("keys.export", "Export shortcuts");
+    let mut export_cmd = CommandSpec::new("keys.export", "Export Shortcuts");
     export_cmd.description = "Export all keyboard shortcut assignments to a keymap file.".into();
     export_cmd.keywords = vec![
         "key".into(),
@@ -375,7 +375,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut import_cmd = CommandSpec::new("keys.import", "Import shortcuts");
+    let mut import_cmd = CommandSpec::new("keys.import", "Import Shortcuts");
     import_cmd.description = "Import keyboard shortcut assignments from a keymap file without overwriting existing bindings.".into();
     import_cmd.keywords = vec![
         "key".into(),
@@ -409,7 +409,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut list_cmd = CommandSpec::new("keys.list", "Export printable shortcut list");
+    let mut list_cmd = CommandSpec::new("keys.list", "Export Printable Shortcut List");
     list_cmd.description = "Write a printable table of all keyboard shortcut assignments sorted by menu as HTML and plain text.".into();
     list_cmd.keywords = vec![
         "key".into(),

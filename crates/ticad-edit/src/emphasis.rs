@@ -58,7 +58,7 @@ pub fn is_layer_effectively_visible(appearance: &Appearance, layer: LayerId) -> 
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let appearance = r.appearance();
 
-    let mut set_cmd = CommandSpec::new("view.emphasis", "Set layer emphasis mode");
+    let mut set_cmd = CommandSpec::new("view.emphasis", "Set Layer Emphasis Mode");
     set_cmd.description =
         "Set active-layer emphasis mode to normal, dim, or hide (single layer).".into();
     set_cmd.keywords = vec![
@@ -90,7 +90,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut cycle_cmd = CommandSpec::new("view.emphasis_cycle", "Cycle layer emphasis mode");
+    let mut cycle_cmd = CommandSpec::new("view.emphasis_cycle", "Cycle Layer Emphasis Mode");
     cycle_cmd.description =
         "Cycle active-layer emphasis mode between normal, dim, and hide.".into();
     cycle_cmd.keywords = vec![

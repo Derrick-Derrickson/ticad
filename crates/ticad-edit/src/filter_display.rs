@@ -40,7 +40,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let app_clear = appearance;
     let query_filter = r.query_filter();
 
-    let mut mode_cmd = CommandSpec::new("filter.display_mode", "Set filter display mode");
+    let mut mode_cmd = CommandSpec::new("filter.display_mode", "Set Filter Display Mode");
     mode_cmd.description =
         "Set how non-matching objects are displayed when a filter is active: mask, dim, or highlight."
             .into();
@@ -71,7 +71,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut intensity_cmd = CommandSpec::new("filter.intensity", "Set filter mask/dim intensity");
+    let mut intensity_cmd = CommandSpec::new("filter.intensity", "Set Filter Mask/Dim Intensity");
     intensity_cmd.description =
         "Set the mask or dim intensity applied to objects that do not match the active filter."
             .into();
@@ -102,7 +102,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut clear_cmd = CommandSpec::new("filter.clear", "Clear filter display");
+    let mut clear_cmd = CommandSpec::new("filter.clear", "Clear Filter Display");
     clear_cmd.description =
         "Clear the active filter or query result and remove its mask, dim, or highlight.".into();
     clear_cmd.keywords = vec![

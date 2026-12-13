@@ -204,7 +204,7 @@ impl RatsnestViewHandle {
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let handle = r.ratsnest();
 
-    let mut set_vis = CommandSpec::new("view.ratsnest", "Show or hide ratsnest");
+    let mut set_vis = CommandSpec::new("view.ratsnest", "Show or Hide Ratsnest");
     set_vis.description = "Show or hide ratsnest connection lines globally.".into();
     set_vis.keywords = vec![
         "ratsnest".into(),
@@ -230,7 +230,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut toggle = CommandSpec::new("view.ratsnest_toggle", "Toggle ratsnest display");
+    let mut toggle = CommandSpec::new("view.ratsnest_toggle", "Toggle Ratsnest Display");
     toggle.description = "Toggle global visibility of ratsnest connection lines.".into();
     toggle.keywords = vec![
         "ratsnest".into(),
@@ -252,7 +252,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut style = CommandSpec::new("view.ratsnest_style", "Set ratsnest line style");
+    let mut style = CommandSpec::new("view.ratsnest_style", "Set Ratsnest Line Style");
     style.description =
         "Set ratsnest line geometry (straight or curved) and thickness in pixels.".into();
     style.keywords = vec![
@@ -302,7 +302,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut net_cmd = CommandSpec::new("view.ratsnest_net", "Show or hide net ratsnest");
+    let mut net_cmd = CommandSpec::new("view.ratsnest_net", "Show or Hide Net Ratsnest");
     net_cmd.description = "Show or hide ratsnest lines for a named net.".into();
     net_cmd.keywords = vec![
         "ratsnest".into(),
@@ -336,7 +336,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     let mut class_cmd =
-        CommandSpec::new("view.ratsnest_class", "Show or hide net-class ratsnest");
+        CommandSpec::new("view.ratsnest_class", "Show or Hide Net-Class Ratsnest");
     class_cmd.description = "Show or hide ratsnest lines for a named net class.".into();
     class_cmd.keywords = vec![
         "ratsnest".into(),
@@ -372,7 +372,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
 
     let mut layer_colours = CommandSpec::new(
         "view.ratsnest_layer_colours",
-        "Colour ratsnest lines by layers",
+        "Colour Ratsnest Lines by Layers",
     );
     layer_colours.description =
         "Enable or disable colouring each ratsnest line by its start and end layers.".into();
@@ -400,7 +400,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     let mut local_cmd =
-        CommandSpec::new("view.ratsnest_local", "Show local ratsnest for selection");
+        CommandSpec::new("view.ratsnest_local", "Show Local Ratsnest for Selection");
     local_cmd.description =
         "Show ratsnest lines only for the selected footprint or pad.".into();
     local_cmd.keywords = vec![

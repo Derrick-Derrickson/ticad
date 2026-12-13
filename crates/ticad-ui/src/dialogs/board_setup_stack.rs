@@ -21,7 +21,7 @@ use super::board_setup::{
 };
 use crate::tokens::Tokens;
 use crate::widgets::{
-    eval_float_expr, eval_length_expr, format_length_field, CellEdit, CellValue, ColumnKind,
+    eval_float_expr, eval_length_expr, format_length_readout, CellEdit, CellValue, ColumnKind,
     FieldKind, FieldValue, FormField, FormSection, ItemTable, ItemTableState, RowId, TableColumn,
     TableModel, TableRow,
 };
@@ -242,12 +242,12 @@ impl LayerStackPage {
                 TableRow {
                     id: idx as RowId,
                     cells: vec![
-                        CellValue::Text(layer.name.clone()),
+                        CellValue::Text(crate::panels::layers::stack_layer_display_name(board, &layer.name)),
                         CellValue::Text(stack_layer_type_label(layer)),
                         CellValue::Text(layer.slab.material.clone()),
                         CellValue::Number {
                             value: nm_to_unit_f64(thickness_nm, unit),
-                            display: format_length_field(thickness_nm, unit),
+                            display: format_length_readout(thickness_nm, unit),
                         },
                         eps_cell,
                         loss_cell,
@@ -627,14 +627,23 @@ impl LayersPage {
                     .get(&layer_prop_key(&canonical, "type"))
                     .cloned()
                     .unwrap_or_else(|| def.kind.clone());
+                let kind_display = {
+                    let mut chars = kind.chars();
+                    match chars.next() {
+                        Some(first) if first.is_ascii_lowercase() => {
+                            format!("{}{}", first.to_ascii_uppercase(), chars.as_str())
+                        }
+                        _ => kind,
+                    }
+                };
                 let function = def.function.clone().unwrap_or_default();
 
                 TableRow {
                     id: idx as RowId,
                     cells: vec![
-                        CellValue::Text(canonical),
+                        CellValue::Text(crate::panels::layers::layer_display_name_for_id(def.id)),
                         CellValue::Text(user_name),
-                        CellValue::Text(kind),
+                        CellValue::Text(kind_display),
                         CellValue::Text(function),
                     ],
                     editable_cells: Some(vec![

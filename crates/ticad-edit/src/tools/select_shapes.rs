@@ -459,7 +459,7 @@ impl Tool for SelectLassoTool {
     }
 
     fn title(&self) -> &str {
-        "Lasso select"
+        "Lasso Select"
     }
 
     fn on_input(&mut self, input: &Input, snapshot: &Snapshot) -> ToolStep {
@@ -600,7 +600,7 @@ impl Tool for SelectLineTool {
     }
 
     fn title(&self) -> &str {
-        "Select by line"
+        "Select by Line"
     }
 
     fn on_input(&mut self, input: &Input, snapshot: &Snapshot) -> ToolStep {
@@ -728,7 +728,7 @@ impl Tool for SelectOutsideTool {
     }
 
     fn title(&self) -> &str {
-        "Select outside area"
+        "Select Outside Area"
     }
 
     fn on_input(&mut self, input: &Input, snapshot: &Snapshot) -> ToolStep {
@@ -901,7 +901,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     r.register(
         select_shape_spec(
             "select.lasso",
-            "Lasso select",
+            "Lasso Select",
             "Select objects enclosed by a freehand polygon.",
             &["lasso", "polygon", "select", "enclose"],
             "Edit/Select/Lasso",
@@ -939,7 +939,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     r.register(
         select_shape_spec(
             "select.line",
-            "Select by line",
+            "Select by Line",
             "Select objects crossed by a drawn line or polyline.",
             &["line", "touching", "cross", "select"],
             "Edit/Select/Touching line",
@@ -977,7 +977,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     r.register(
         select_shape_spec(
             "select.outside",
-            "Select outside area",
+            "Select Outside Area",
             "Select objects outside a drawn rectangle or polygon area.",
             &["outside", "area", "invert", "select"],
             "Edit/Select/Outside area",

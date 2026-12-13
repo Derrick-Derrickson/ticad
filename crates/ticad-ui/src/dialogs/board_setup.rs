@@ -613,7 +613,8 @@ impl BoardSetupDialog {
                                                     }
                                                 }
                                             }
-                                            let opts = PropertyFormOptions::dialog(unit);
+                                            let opts = PropertyFormOptions::dialog(unit)
+                                                .with_fixed_precision_lengths(true);
                                             let edits =
                                                 self.form.show(ui, &sections, &tokens, &opts);
                                             if !page_read_only {

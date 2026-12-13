@@ -354,7 +354,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     r.register(
         select_spec(
             "select.all",
-            "Select all",
+            "Select All",
             "Select all objects on the board.",
             &["all"],
         ),
@@ -376,7 +376,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let appearance = r.appearance();
     let mut layer_spec = select_spec(
         "select.all_on_layer",
-        "Select all on layer",
+        "Select All on Layer",
         "Select all objects on the active layer or on the named layer.",
         &["all", "layer", "active"],
     );
@@ -411,7 +411,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     r.register(
         select_spec(
             "select.inside_outline",
-            "Select inside board outline",
+            "Select Inside Board Outline",
             "Select all objects inside the board outline.",
             &["inside", "outline", "board", "edge"],
         ),
@@ -433,7 +433,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     r.register(
         select_spec(
             "select.unconnected",
-            "Select unconnected items",
+            "Select Unconnected Items",
             "Select every item with an unrouted connection or a dangling end.",
             &["unconnected", "unrouted", "dangling", "ratsnest"],
         ),
@@ -466,7 +466,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let select_filter = r.select_filter();
     let mut set_spec = select_spec(
         "select.set",
-        "Set selection",
+        "Set Selection",
         "Replace the current selection with the named objects (or clear if none are given).",
         &["set", "items", "clear"],
     );

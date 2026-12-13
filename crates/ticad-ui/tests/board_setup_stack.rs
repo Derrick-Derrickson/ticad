@@ -61,7 +61,10 @@ fn req_brd_060_layer_stack_and_layers_pages() {
         let model = LayerStackPage::build_table_model(board, &pending, LengthUnit::Mm, false);
         assert_eq!(model.rows.len(), board.stack.layers.len());
         for (row, layer) in model.rows.iter().zip(board.stack.layers.iter()) {
-            assert_eq!(row.cells[0].display_str(), layer.name);
+            assert_eq!(
+                row.cells[0].display_str(),
+                ticad_ui::panels::layers::stack_layer_display_name(board, &layer.name)
+            );
             assert_eq!(row.cells[2].display_str(), layer.slab.material);
         }
         model
@@ -76,21 +79,21 @@ fn req_brd_060_layer_stack_and_layers_pages() {
             .find(|r| r.cells[0].display_str() == name)
             .unwrap_or_else(|| panic!("missing stack row '{name}'"))
     };
-    assert_eq!(find_row("F.SilkS").cells[1].display_str(), "Silkscreen");
+    assert_eq!(find_row("F.Silkscreen").cells[1].display_str(), "Silkscreen");
     assert_eq!(find_row("F.Mask").cells[1].display_str(), "Solder Mask");
-    assert_eq!(find_row("F.Mask").cells[3].display_str(), "0.01 mm");
+    assert_eq!(find_row("F.Mask").cells[3].display_str(), "0.0100 mm");
     assert_eq!(find_row("F.Cu").cells[1].display_str(), "Copper");
-    assert_eq!(find_row("F.Cu").cells[3].display_str(), "0.035 mm");
-    assert_eq!(find_row("dielectric 1").cells[1].display_str(), "Prepreg");
-    assert_eq!(find_row("dielectric 1").cells[2].display_str(), "2116 RC58%");
-    assert_eq!(find_row("dielectric 1").cells[3].display_str(), "0.0994 mm");
+    assert_eq!(find_row("F.Cu").cells[3].display_str(), "0.0350 mm");
+    assert_eq!(find_row("Dielectric 1").cells[1].display_str(), "Prepreg");
+    assert_eq!(find_row("Dielectric 1").cells[2].display_str(), "2116 RC58%");
+    assert_eq!(find_row("Dielectric 1").cells[3].display_str(), "0.0994 mm");
     assert_eq!(find_row("In1.Cu").cells[3].display_str(), "0.0152 mm");
-    assert_eq!(find_row("dielectric 2").cells[1].display_str(), "Core");
-    assert_eq!(find_row("dielectric 2").cells[2].display_str(), "FR4");
-    assert_eq!(find_row("dielectric 2").cells[3].display_str(), "0.5 mm");
+    assert_eq!(find_row("Dielectric 2").cells[1].display_str(), "Core");
+    assert_eq!(find_row("Dielectric 2").cells[2].display_str(), "FR4");
+    assert_eq!(find_row("Dielectric 2").cells[3].display_str(), "0.5000 mm");
 
     // Verify invalid thickness expression is rejected without staging an edit (UIG-098).
-    let d2_row_id = find_row("dielectric 2").id;
+    let d2_row_id = find_row("Dielectric 2").id;
     let mut err = None;
     {
         let board = kit
@@ -200,11 +203,11 @@ fn req_brd_060_layer_stack_and_layers_pages() {
                 .find(|r| r.cells[0].display_str() == name)
                 .unwrap_or_else(|| panic!("missing layer row '{name}'"))
         };
-        assert_eq!(find_layer("F.Cu").cells[2].display_str(), "signal");
-        assert_eq!(find_layer("In1.Cu").cells[2].display_str(), "signal");
-        assert_eq!(find_layer("F.SilkS").cells[1].display_str(), "F.Silkscreen");
-        assert_eq!(find_layer("Dwgs.User").cells[1].display_str(), "User.Drawings");
-        assert_eq!(find_layer("Dwgs.User").cells[2].display_str(), "user");
+        assert_eq!(find_layer("F.Cu").cells[2].display_str(), "Signal");
+        assert_eq!(find_layer("In1.Cu").cells[2].display_str(), "Signal");
+        assert_eq!(find_layer("F.Silkscreen").cells[1].display_str(), "F.Silkscreen");
+        assert_eq!(find_layer("User.Drawings").cells[1].display_str(), "User.Drawings");
+        assert_eq!(find_layer("User.Drawings").cells[2].display_str(), "User");
         // Keep StackKind import exercised for copper count check.
         assert_eq!(
             board

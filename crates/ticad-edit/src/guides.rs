@@ -455,7 +455,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "guide.add",
-            "Add guide line",
+            "Add Guide Line",
             "Place a named horizontal, vertical, or 45-degree guide line on the board.",
             vec![
                 ParamSpec::required("name", ParamType::Text).doc("Unique guide line name."),
@@ -478,7 +478,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "guide.rename",
-            "Rename guide line",
+            "Rename Guide Line",
             "Rename an existing guide line on the board.",
             vec![
                 ParamSpec::required("name", ParamType::Text).doc("Current guide line name."),
@@ -492,7 +492,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "guide.move",
-            "Move guide line",
+            "Move Guide Line",
             "Move an existing guide line to a new anchor position.",
             vec![
                 ParamSpec::required("name", ParamType::Text).doc("Name of the guide line to move."),
@@ -511,7 +511,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "guide.delete",
-            "Delete guide line",
+            "Delete Guide Line",
             "Delete a named guide line from the board.",
             vec![ParamSpec::required("name", ParamType::Text).doc("Name of the guide line to delete.")],
             "guide.delete g1",
@@ -521,7 +521,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
 
     let mut list_spec = spec(
         "guide.list",
-        "List guides and snap points",
+        "List Guides and Snap Points",
         "List all named guide lines and snap/reference points on the board.",
         Vec::new(),
         "guide.list",
@@ -535,7 +535,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "snap_point.add",
-            "Add snap point",
+            "Add Snap Point",
             "Place a named snap and reference point on the board.",
             vec![
                 ParamSpec::required("name", ParamType::Text).doc("Unique snap/reference point name."),
@@ -556,7 +556,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "snap_point.rename",
-            "Rename snap point",
+            "Rename Snap Point",
             "Rename an existing snap or reference point on the board.",
             vec![
                 ParamSpec::required("name", ParamType::Text).doc("Current snap point name."),
@@ -570,7 +570,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "snap_point.move",
-            "Move snap point",
+            "Move Snap Point",
             "Move an existing snap or reference point to new coordinates.",
             vec![
                 ParamSpec::required("name", ParamType::Text).doc("Name of the snap point to move."),
@@ -589,7 +589,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "snap_point.delete",
-            "Delete snap point",
+            "Delete Snap Point",
             "Delete a named snap or reference point from the board.",
             vec![ParamSpec::required("name", ParamType::Text).doc("Name of the snap point to delete.")],
             "snap_point.delete P1",

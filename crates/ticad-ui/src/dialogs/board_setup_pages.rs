@@ -22,7 +22,7 @@ use super::board_setup::{
 };
 use crate::tokens::Tokens;
 use crate::widgets::{
-    eval_length_expr, format_length_field, CellEdit, CellValue, ColumnKind, FieldKind,
+    eval_length_expr, format_length_readout, CellEdit, CellValue, ColumnKind, FieldKind,
     FieldValue, FormField, FormSection, ItemTable, ItemTableState, RowId, TableColumn, TableModel,
     TableRow,
 };
@@ -151,7 +151,7 @@ fn format_rule_value(kind: &RuleKind, n: Nm, unit: LengthUnit) -> String {
     {
         return format!("{} deg", n as f64 / 1000.0);
     }
-    format_length_field(n, unit)
+    format_length_readout(n, unit)
 }
 
 fn format_rule_values(rule: &Rule, unit: LengthUnit) -> String {
@@ -969,7 +969,7 @@ impl NetClassesPage {
             match effective {
                 Some(nm) => CellValue::Number {
                     value: nm_to_unit_f64(nm, unit),
-                    display: format_length_field(nm, unit),
+                    display: format_length_readout(nm, unit),
                 },
                 None => CellValue::Text("-".to_owned()),
             }
@@ -1483,7 +1483,7 @@ impl PredefinedSizesPage {
                     id: idx as RowId,
                     cells: vec![CellValue::Number {
                         value: nm_to_unit_f64(effective, unit),
-                        display: format_length_field(effective, unit),
+                        display: format_length_readout(effective, unit),
                     }],
                     editable_cells: Some(vec![!read_only]),
                 }
@@ -1545,11 +1545,11 @@ impl PredefinedSizesPage {
                     cells: vec![
                         CellValue::Number {
                             value: nm_to_unit_f64(dia, unit),
-                            display: format_length_field(dia, unit),
+                            display: format_length_readout(dia, unit),
                         },
                         CellValue::Number {
                             value: nm_to_unit_f64(drill, unit),
-                            display: format_length_field(drill, unit),
+                            display: format_length_readout(drill, unit),
                         },
                     ],
                     editable_cells: Some(vec![!read_only, !read_only]),
@@ -1624,15 +1624,15 @@ impl PredefinedSizesPage {
                     cells: vec![
                         CellValue::Number {
                             value: nm_to_unit_f64(w, unit),
-                            display: format_length_field(w, unit),
+                            display: format_length_readout(w, unit),
                         },
                         CellValue::Number {
                             value: nm_to_unit_f64(g, unit),
-                            display: format_length_field(g, unit),
+                            display: format_length_readout(g, unit),
                         },
                         CellValue::Number {
                             value: nm_to_unit_f64(vg, unit),
-                            display: format_length_field(vg, unit),
+                            display: format_length_readout(vg, unit),
                         },
                     ],
                     editable_cells: Some(vec![!read_only, !read_only, !read_only]),

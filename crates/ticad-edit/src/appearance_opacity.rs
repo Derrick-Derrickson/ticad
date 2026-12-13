@@ -64,7 +64,7 @@ pub fn parse_opacity_value(raw: &str) -> Result<f32, String> {
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let appearance = r.appearance();
 
-    let mut cmd = CommandSpec::new("view.opacity", "Set layer or class opacity");
+    let mut cmd = CommandSpec::new("view.opacity", "Set Layer or Class Opacity");
     cmd.description =
         "Set the opacity of a board layer or object class (0.0 to 1.0 or 0% to 100%).".into();
     cmd.keywords = vec![

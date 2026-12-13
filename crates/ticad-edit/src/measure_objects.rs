@@ -642,7 +642,7 @@ pub fn closest_points(x: &Prim, y: &Prim) -> (P, P) {
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let selection = r.selection();
     let units = r.units();
-    let mut spec = CommandSpec::new("inspect.distance", "Distance between selected objects");
+    let mut spec = CommandSpec::new("inspect.distance", "Distance Between Selected Objects");
     spec.description =
         "Measure the minimum edge-to-edge and centre-to-centre distance between two selected objects."
             .into();

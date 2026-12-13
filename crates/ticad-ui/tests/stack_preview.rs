@@ -12,7 +12,7 @@ use ticad_model::{Board, DrillInfo, NetId, UnusedLayers};
 use ticad_ui::dialogs::stack_preview::{
     build_stack_cross_section_layout, ViaSpanKind, MIN_BAND_PX,
 };
-use ticad_ui::widgets::format_length_field;
+use ticad_ui::widgets::format_length_readout;
 
 fn make_via(uuid: &str, top: LayerId, bot: LayerId, x_mm: i64) -> Via {
     Via {
@@ -71,7 +71,7 @@ fn stack_cross_section_2d_shows_layers_and_via_spans() {
     assert_eq!(layout.total_thickness_nm, board.stack.total_thickness());
     assert_eq!(
         layout.total_thickness_label,
-        format_length_field(board.stack.total_thickness(), LengthUnit::Mm)
+        format_length_readout(board.stack.total_thickness(), LengthUnit::Mm)
     );
 
     // Every layer has at least MIN_BAND_PX, non-overlapping Y coordinates, and matching labels.
@@ -82,7 +82,7 @@ fn stack_cross_section_2d_shows_layers_and_via_spans() {
         assert_eq!(row.thickness_nm, stack_layer.thickness());
         assert_eq!(
             row.thickness_label,
-            format_length_field(stack_layer.thickness(), LengthUnit::Mm),
+            format_length_readout(stack_layer.thickness(), LengthUnit::Mm),
             "thickness label for '{}' must match stack",
             stack_layer.name
         );

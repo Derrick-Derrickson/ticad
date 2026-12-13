@@ -1216,7 +1216,7 @@ impl KeymapHandle {
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let keymap = r.keymap();
 
-    let mut bind_cmd = CommandSpec::new("keys.bind", "Bind key");
+    let mut bind_cmd = CommandSpec::new("keys.bind", "Bind Key");
     bind_cmd.description = "Bind a key or multi-key sequence in a context to a command.".into();
     bind_cmd.keywords = vec!["key".into(), "hotkey".into(), "shortcut".into(), "bind".into(), "keymap".into()];
     bind_cmd.menu = Some("Edit/Keyboard shortcuts/Bind".into());
@@ -1249,7 +1249,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut unbind_cmd = CommandSpec::new("keys.unbind", "Unbind key");
+    let mut unbind_cmd = CommandSpec::new("keys.unbind", "Unbind Key");
     unbind_cmd.description = "Remove a key binding or all bindings for a command in a context.".into();
     unbind_cmd.keywords = vec!["key".into(), "hotkey".into(), "shortcut".into(), "unbind".into(), "keymap".into()];
     unbind_cmd.menu = Some("Edit/Keyboard shortcuts/Unbind".into());

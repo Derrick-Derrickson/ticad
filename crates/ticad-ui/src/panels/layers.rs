@@ -126,6 +126,56 @@ pub struct LayerRow {
     pub color: Color,
 }
 
+/// UI display name for a [`LayerId`] when no custom user name is set.
+pub fn layer_display_name_for_id(id: LayerId) -> String {
+    match id {
+        LayerId::F_SILKS => "F.Silkscreen".to_owned(),
+        LayerId::B_SILKS => "B.Silkscreen".to_owned(),
+        LayerId::F_ADHES => "F.Adhesive".to_owned(),
+        LayerId::B_ADHES => "B.Adhesive".to_owned(),
+        LayerId::DWGS_USER => "User.Drawings".to_owned(),
+        LayerId::CMTS_USER => "User.Comments".to_owned(),
+        LayerId::ECO1_USER => "User.Eco1".to_owned(),
+        LayerId::ECO2_USER => "User.Eco2".to_owned(),
+        LayerId::F_CRTYD => "F.Courtyard".to_owned(),
+        LayerId::B_CRTYD => "B.Courtyard".to_owned(),
+        _ => id.name(),
+    }
+}
+
+/// UI display name for a [`LayerDef`]: custom user name if set, else [`layer_display_name_for_id`].
+pub fn layer_def_display_name(def: &ticad_model::board::LayerDef) -> String {
+    def.user_name
+        .as_deref()
+        .filter(|n| !n.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| layer_display_name_for_id(def.id))
+}
+
+/// UI display name for a layer on `board`, matching the Layers panel.
+pub fn layer_display_name(board: &Board, id: LayerId) -> String {
+    board
+        .layers
+        .iter()
+        .find(|d| d.id == id)
+        .map(layer_def_display_name)
+        .unwrap_or_else(|| layer_display_name_for_id(id))
+}
+
+/// UI display name for a stack-up layer name (`"F.SilkS"` -> `"F.Silkscreen"`, `"dielectric 1"` -> `"Dielectric 1"`).
+pub fn stack_layer_display_name(board: &Board, name: &str) -> String {
+    if let Some(id) = LayerId::from_name(name) {
+        return layer_display_name(board, id);
+    }
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) if first.is_ascii_lowercase() => {
+            format!("{}{}", first.to_ascii_uppercase(), chars.as_str())
+        }
+        _ => name.to_owned(),
+    }
+}
+
 /// Build the ordered list of [`LayerRow`] entries for `board` under `appearance` and `theme`.
 pub fn layer_rows_from_board(
     board: &Board,
@@ -144,7 +194,7 @@ pub fn layer_rows_from_board(
             LayerRow {
                 id: def.id,
                 canonical_name: def.id.name(),
-                display_name: def.name(),
+                display_name: layer_def_display_name(def),
                 type_label: layer_type_label(def),
                 side_short: side.short_label(),
                 side_full: side.full_label(),

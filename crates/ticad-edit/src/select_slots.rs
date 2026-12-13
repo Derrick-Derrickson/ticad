@@ -297,7 +297,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         r,
         slot_spec(
             "select.store",
-            "Store selection in memory slot",
+            "Store Selection in Memory Slot",
             "Store the current selection in a numbered selection memory slot.",
             &["store", "save"],
         ),
@@ -311,7 +311,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         r,
         slot_spec(
             "select.recall",
-            "Recall selection from memory slot",
+            "Recall Selection from Memory Slot",
             "Replace the current selection with the items stored in a numbered memory slot.",
             &["recall", "load"],
         ),
@@ -336,7 +336,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         r,
         slot_spec(
             "select.recall_add",
-            "Add memory slot to selection",
+            "Add Memory Slot to Selection",
             "Add the items stored in a numbered memory slot to the current selection.",
             &["recall", "add", "union"],
         ),
@@ -364,7 +364,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         r,
         slot_spec(
             "select.filter_by",
-            "Filter selection by memory slot",
+            "Filter Selection by Memory Slot",
             "Keep only currently selected items that are also stored in a numbered memory slot.",
             &["filter", "intersect"],
         ),

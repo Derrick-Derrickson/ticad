@@ -203,7 +203,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let view = r.view();
     let appearance = r.appearance();
 
-    let mut spec = CommandSpec::new("view.flip", "Flip board view");
+    let mut spec = CommandSpec::new("view.flip", "Flip Board View");
     spec.description =
         "Mirror the view horizontally and reverse layer order to view the board from the bottom."
             .into();

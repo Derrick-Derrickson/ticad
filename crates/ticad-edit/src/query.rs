@@ -429,7 +429,7 @@ pub(crate) fn item_uuids(board: &Board, ids: &[ItemId]) -> Vec<String> {
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let sel_handle = r.selection();
     let store_select = r.query_store();
-    let mut select_spec = CommandSpec::new("select.query", "Select by query");
+    let mut select_spec = CommandSpec::new("select.query", "Select by Query");
     select_spec.description = "Select all board objects matching a query expression.".into();
     select_spec.keywords = vec![
         "select".into(),
@@ -470,7 +470,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
 
     let filter_handle = r.query_filter();
     let store_filter = r.query_store();
-    let mut filter_spec = CommandSpec::new("filter.query", "Filter by query");
+    let mut filter_spec = CommandSpec::new("filter.query", "Filter by Query");
     filter_spec.description = "Filter board objects using a query expression.".into();
     filter_spec.keywords = vec![
         "filter".into(),

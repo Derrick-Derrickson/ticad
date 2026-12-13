@@ -554,7 +554,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         r.register(
             spec(
                 "view.preset",
-                "Apply visibility preset",
+                "Apply Visibility Preset",
                 "Apply a built-in or user-defined layer and object visibility preset by name.",
                 vec![ParamSpec::required("name", ParamType::Text)
                     .doc("Preset name (built-in: all, front, back, copper, inner; or user-defined).")],
@@ -577,7 +577,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         r.register(
             spec(
                 "view.preset_save",
-                "Save visibility preset",
+                "Save Visibility Preset",
                 "Save the current layer and object visibility as a named user preset.",
                 vec![ParamSpec::required("name", ParamType::Text).doc("User preset name.")],
                 "view.preset_save my_view",
@@ -601,7 +601,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         r.register(
             spec(
                 "view.preset_list",
-                "List visibility presets",
+                "List Visibility Presets",
                 "List all built-in and user-defined layer visibility presets.",
                 vec![],
                 "view.preset_list",
@@ -627,7 +627,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         r.register(
             spec(
                 "view.preset_cycle",
-                "Cycle user visibility presets",
+                "Cycle User Visibility Presets",
                 "Cycle through user-defined layer visibility presets in most-recently-used order.",
                 vec![],
                 "view.preset_cycle",
@@ -651,7 +651,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         r.register(
             spec(
                 "view.preset_export",
-                "Export visibility preset",
+                "Export Visibility Preset",
                 "Export a named layer visibility preset to a file.",
                 vec![
                     ParamSpec::required("name", ParamType::Text).doc("Preset name to export."),
@@ -679,7 +679,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         r.register(
             spec(
                 "view.preset_import",
-                "Import visibility preset",
+                "Import Visibility Preset",
                 "Import a layer visibility preset from a file.",
                 vec![
                     ParamSpec::required("file", ParamType::Text).doc("Source preset file path."),

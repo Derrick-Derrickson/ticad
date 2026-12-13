@@ -180,7 +180,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let prefs = r.prefs();
     let _ = prefs.register_schema(register_touchpad_prefs);
 
-    let mut spec = CommandSpec::new("input.touchpad_defaults", "Apply touchpad defaults");
+    let mut spec = CommandSpec::new("input.touchpad_defaults", "Apply Touchpad Defaults");
     spec.description =
         "Set the mouse and gesture preferences to the touchpad defaults in one undoable change."
             .into();

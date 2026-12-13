@@ -603,7 +603,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let app_exp = r.appearance();
     let prof_exp = r.profiles();
 
-    let mut export_cmd = CommandSpec::new("prefs.export", "Export preferences");
+    let mut export_cmd = CommandSpec::new("prefs.export", "Export Preferences");
     export_cmd.description =
         "Export all preferences, keymap, themes and profiles to a single archive file.".into();
     export_cmd.keywords = vec![
@@ -648,7 +648,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let app_imp = r.appearance();
     let prof_imp = r.profiles();
 
-    let mut import_cmd = CommandSpec::new("prefs.import", "Import preferences");
+    let mut import_cmd = CommandSpec::new("prefs.import", "Import Preferences");
     import_cmd.description =
         "Import preferences, keymap, themes and profiles from an archive file.".into();
     import_cmd.keywords = vec![
@@ -692,7 +692,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let th_sw = r.theme();
     let app_sw = r.appearance();
 
-    let mut switch_cmd = CommandSpec::new("profile.switch", "Switch preference profile");
+    let mut switch_cmd = CommandSpec::new("profile.switch", "Switch Preference Profile");
     switch_cmd.description =
         "Switch at run time to a named preference profile holding layout, shortcuts and colours."
             .into();
@@ -726,7 +726,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let th_sv = r.theme();
     let app_sv = r.appearance();
 
-    let mut save_cmd = CommandSpec::new("profile.save", "Save preference profile");
+    let mut save_cmd = CommandSpec::new("profile.save", "Save Preference Profile");
     save_cmd.description =
         "Save the current layout, shortcuts and colours as a named preference profile.".into();
     save_cmd.keywords = vec![

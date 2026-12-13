@@ -292,7 +292,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let prefs_next = r.prefs();
     let units_next = r.units();
 
-    let mut next_spec = CommandSpec::new("inspect.next_unrouted", "Next unrouted connection");
+    let mut next_spec = CommandSpec::new("inspect.next_unrouted", "Next Unrouted Connection");
     next_spec.description =
         "Frame the next unrouted connection in a stable order and highlight its two ends.".into();
     next_spec.keywords = vec![
@@ -327,7 +327,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let prefs_prev = r.prefs();
     let units_prev = r.units();
 
-    let mut prev_spec = CommandSpec::new("inspect.prev_unrouted", "Previous unrouted connection");
+    let mut prev_spec = CommandSpec::new("inspect.prev_unrouted", "Previous Unrouted Connection");
     prev_spec.description =
         "Frame the previous unrouted connection in a stable order and highlight its two ends."
             .into();

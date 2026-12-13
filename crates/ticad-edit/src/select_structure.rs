@@ -245,7 +245,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let filter = r.select_filter();
     let mut spec = structure_spec(
         "select.footprint_items",
-        "Select footprint items",
+        "Select Footprint Items",
         "Select all items belonging to the named footprint or the footprints of the current selection.",
         &["footprint", "component", "pads", "items"],
     );
@@ -263,7 +263,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let filter = r.select_filter();
     let mut spec = structure_spec(
         "select.group",
-        "Select group",
+        "Select Group",
         "Select all members of the named group or of the groups of the current selection.",
         &["group", "members"],
     );
@@ -281,7 +281,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let filter = r.select_filter();
     let mut spec = structure_spec(
         "select.block",
-        "Select by hierarchical block",
+        "Select by Hierarchical Block",
         "Select all components belonging to the named hierarchical block and its child blocks.",
         &["block", "hierarchy", "sheet"],
     );
@@ -299,7 +299,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let filter = r.select_filter();
     let mut spec = structure_spec(
         "select.sheet",
-        "Select by schematic sheet",
+        "Select by Schematic Sheet",
         "Select all components belonging to the named schematic sheet.",
         &["sheet", "schematic"],
     );
@@ -317,7 +317,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let filter = r.select_filter();
     let mut spec = structure_spec(
         "select.component_class",
-        "Select by component class",
+        "Select by Component Class",
         "Select all components belonging to the named component class.",
         &["class", "component_class", "component"],
     );

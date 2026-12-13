@@ -361,7 +361,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let specs = [
         (
             "view.pan_left",
-            "Pan left",
+            "Pan Left",
             "Pan the canvas view left by a fraction of the viewport.",
             "View/Pan/Pan Left",
             "Left",
@@ -370,7 +370,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         ),
         (
             "view.pan_right",
-            "Pan right",
+            "Pan Right",
             "Pan the canvas view right by a fraction of the viewport.",
             "View/Pan/Pan Right",
             "Right",
@@ -379,7 +379,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         ),
         (
             "view.pan_up",
-            "Pan up",
+            "Pan Up",
             "Pan the canvas view up by a fraction of the viewport.",
             "View/Pan/Pan Up",
             "Up",
@@ -388,7 +388,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         ),
         (
             "view.pan_down",
-            "Pan down",
+            "Pan Down",
             "Pan the canvas view down by a fraction of the viewport.",
             "View/Pan/Pan Down",
             "Down",

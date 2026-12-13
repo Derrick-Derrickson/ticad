@@ -1401,7 +1401,7 @@ impl PrefsHandle {
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let prefs = r.prefs();
 
-    let mut get_cmd = CommandSpec::new("prefs.get", "Get preference");
+    let mut get_cmd = CommandSpec::new("prefs.get", "Get Preference");
     get_cmd.description = "Read the current value of a preference setting.".into();
     get_cmd.keywords = vec!["preferences".into(), "settings".into(), "get".into(), "config".into()];
     get_cmd.menu = Some("Edit/Preferences/Get".into());
@@ -1422,7 +1422,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut set_cmd = CommandSpec::new("prefs.set", "Set preference");
+    let mut set_cmd = CommandSpec::new("prefs.set", "Set Preference");
     set_cmd.description = "Set a preference setting to a new value.".into();
     set_cmd.keywords = vec!["preferences".into(), "settings".into(), "set".into(), "config".into()];
     set_cmd.menu = Some("Edit/Preferences/Set".into());
@@ -1448,7 +1448,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut reset_cmd = CommandSpec::new("prefs.reset", "Reset preference");
+    let mut reset_cmd = CommandSpec::new("prefs.reset", "Reset Preference");
     reset_cmd.description = "Reset a preference setting, a page, or all preferences to their defaults.".into();
     reset_cmd.keywords = vec![
         "preferences".into(),
@@ -1485,7 +1485,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut undo_cmd = CommandSpec::new("prefs.undo", "Undo preference change");
+    let mut undo_cmd = CommandSpec::new("prefs.undo", "Undo Preference Change");
     undo_cmd.description = "Undo the most recent preference change.".into();
     undo_cmd.keywords = vec![
         "preferences".into(),
@@ -1507,7 +1507,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut redo_cmd = CommandSpec::new("prefs.redo", "Redo preference change");
+    let mut redo_cmd = CommandSpec::new("prefs.redo", "Redo Preference Change");
     redo_cmd.description = "Redo the most recently undone preference change.".into();
     redo_cmd.keywords = vec![
         "preferences".into(),

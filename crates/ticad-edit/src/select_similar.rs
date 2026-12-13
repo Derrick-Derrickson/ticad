@@ -396,7 +396,7 @@ fn run_select_similar(
 /// Register `select.similar` in the command registry.
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let selection = r.selection();
-    let mut spec = CommandSpec::new("select.similar", "Find similar objects");
+    let mut spec = CommandSpec::new("select.similar", "Find Similar Objects");
     spec.description = "Select objects whose chosen attributes are the same as, different from, or any value relative to a reference object.".into();
     spec.keywords = vec![
         "select".into(),
