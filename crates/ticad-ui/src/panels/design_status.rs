@@ -105,7 +105,7 @@ impl DesignStatusPanel {
         source: &dyn ViolationSource,
         drc_stale: bool,
     ) -> DesignStatusSummary {
-        let markers_store = ticad_engine::markers::any_from_snapshot(snapshot);
+        let markers_store = ticad_engine::markers::from_snapshot(snapshot);
         let violations_arc = snapshot.violations();
         let rows = source.violations(snapshot);
         let drc_has_run =
@@ -146,7 +146,7 @@ impl DesignStatusPanel {
     }
 
     fn rebuild_if_needed(&mut self, snapshot: &Snapshot) {
-        let markers_store = ticad_engine::markers::any_from_snapshot(snapshot);
+        let markers_store = ticad_engine::markers::from_snapshot(snapshot);
         let violations_arc = snapshot.violations();
         let drc_present = markers_store.is_some() || violations_arc.is_some();
         if drc_present {

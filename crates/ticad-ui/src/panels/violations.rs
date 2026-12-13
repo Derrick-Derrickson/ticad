@@ -170,7 +170,7 @@ impl ViolationsPanel {
     }
 
     fn rebuild_if_needed(&mut self, snapshot: &Snapshot, unit: LengthUnit) -> bool {
-        let markers_store = ticad_engine::markers::any_from_snapshot(snapshot);
+        let markers_store = ticad_engine::markers::from_snapshot(snapshot);
         let violations_arc = snapshot.violations();
         let drc_has_run = markers_store.is_some() || violations_arc.is_some();
         let key = ViolationsCacheKey {
