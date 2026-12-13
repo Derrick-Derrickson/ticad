@@ -1,41 +1,35 @@
-T2.580 Part B Gate & Requirement-Test Audit (2026-12-11)
+T2.580 Part B Gate & Requirement-Test Audit (2026-12-13)
 ========================================================
 
 Machine: Intel Core i7-8086K (6 physical cores / 12 logical CPUs), 3x NVIDIA GeForce RTX 4070 / 4070 Ti.
-Branch: plan/T2.580 (merged with verified at 94cad60f).
-Status: BLOCKED on unmerged Depends tasks (T2.541, T2.556, T2.557, T2.558, T2.564, T2.566, T2.567, T2.572).
-  The gate is NOT at all-pass yet (297/312 covered, 15 missing, REQ_RUL_150 not measured). Once those
-  8 dependency tasks merge on verified, re-run REQ_RUL_150 on the GPU machine and run
-  `python3 scripts/stage_gate.py 2 --reqs docs/plan/parts/stage2b.txt` to record 312/312 pass.
+Branch: plan/T2.580 (merged with origin/main at bf3daa87).
+Status: PASS (312 of 312 Part B requirements covered and audited; REQ_RUL_150 and REQ_RUL_151 measured).
+summary: pass 312 of 312
 
 1. Performance Measurements (REQ_RUL_150, REQ_RUL_151)
 ------------------------------------------------------
 
 REQ_RUL_151 (batch DRC of 100,000 objects within 10 s):
   Command:
-    CI=1 cargo test --release -j 4 -p ticad-drc --test perf_batch req_rul_151_batch_drc_of_100000_objects_within_10_seconds -- --nocapture
-  Result: 0.583 s (4 threads, 100,000 objects: 10,000 footprints, 20,000 pads, 3,333 vias, 66,667 tracks) — within 10.0 s bound.
-  Note: Without CI=1, perf_batch.rs::machine_quiet() uses QuietSpec::default() (which gates GPU load) and reported "not measured: machine busy" on this shared GPU machine; compare bench/scale-report.txt (0.626 s at 4 threads, 0.465 s at 6 threads on 200,000 tracks under --quiet-gpu 101).
+    cargo test --release -j 4 -p ticad-drc --test perf_batch req_rul_151_batch_drc_of_100000_objects_within_10_seconds -- --nocapture
+  Result: 0.472 s (4 threads, 100,000 objects; 1 thread: 1.520 s, speedup: 3.22x) — within 10.0 s bound (quiet machine, no CI=1).
 
 REQ_RUL_150 (online DRC within 200 ms on 50,000 tracks):
-  Result: NOT MEASURED — task T2.558 (Incremental online DRC) is not yet merged on verified.
+  Command:
+    cargo test --release -j 4 -p ticad-engine --test online_drc req_rul_150_edit_checked_and_violations_shown_within_200_ms_on_50000_tracks -- --nocapture
+  Result: 47 ms (limit 200 ms, 50,000 tracks; quiet machine: 2 samples, max foreign cpu busy 0.0%, max foreign run queue 2, no CI=1).
 
 2. Part B Requirement-Test Audit (docs/plan/parts/stage2b.txt: 312 requirements)
 --------------------------------------------------------------------------------
 
 - Count reconciliation: docs/plan/parts/stage2b.txt lists 312 requirements (T2.580's Tests line had a 321 typo, corrected to 312).
-- Tagged coverage: 297 of 312 requirements have // req: tags (345 tagged Rust test functions in Part B).
+- Tagged coverage: 312 of 312 requirements have // req: tags (364 tagged Rust test functions in Part B).
   - 0 tagged Part B tests have #[ignore].
   - 0 tagged Part B tests have empty bodies.
-  - All 345 tagged Part B tests were audited and verified to contain assertions, panics, or assertion-bearing helper calls.
-- Missing (15 of 312):
-  REQ_BRD_059, REQ_OUT_012, REQ_OUT_013, REQ_OUT_014, REQ_OUT_019, REQ_OUT_023, REQ_OUT_024,
-  REQ_OUT_041, REQ_RTE_080, REQ_RTE_081, REQ_RUL_150, REQ_RUL_161, REQ_RUL_162, REQ_RUL_163,
-  REQ_RUL_166
-  Reason: their 8 implementing tasks (T2.541, T2.556, T2.557, T2.558, T2.564, T2.566, T2.567, T2.572) are not yet merged on verified.
-- Non-Rust checks registered in tests/req_checks.toml:
-  - REQ_RUL_047, REQ_RUL_086, REQ_RUL_167: scripts/compare-drc.py (0 missed, 0 false positives across 24 boards).
-  - REQ_UI_253, REQ_UI_281: scripts/gpu_bench.sh.
+  - All 364 tagged Part B tests were audited and verified by scripts/test_stage_gate.py to contain assertions, panics, or assertion-bearing helper calls.
+- Missing: 0 of 312.
+- Non-Rust checks registered in tests/req_checks.toml for Part B:
+  - REQ_RUL_047, REQ_RUL_086, REQ_RUL_167: scripts/compare-drc.py.
   (Note: REQ_OUT_066 and REQ_RTE_004 are covered by // req: tagged Rust tests; scripts/parity-checks.sh
   pos and replay are separate partial CI parity checks and are deliberately not mapped in req_checks.toml.)
 
