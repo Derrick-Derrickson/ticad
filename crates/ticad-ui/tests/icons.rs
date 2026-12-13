@@ -385,13 +385,74 @@ fn every_ui_string_glyph_is_in_the_font() {
                     }
                 }
             }
+            // Also verify every non-ASCII character inside string literals in src/ has a glyph.
+            let src_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+            let mut stack = vec![src_dir];
+            while let Some(dir) = stack.pop() {
+                for entry in std::fs::read_dir(&dir).expect("read src dir") {
+                    let entry = entry.expect("dir entry");
+                    let path = entry.path();
+                    if path.is_dir() {
+                        stack.push(path);
+                        continue;
+                    }
+                    if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                        continue;
+                    }
+                    let rel = path
+                        .strip_prefix(env!("CARGO_MANIFEST_DIR"))
+                        .unwrap_or(&path)
+                        .display()
+                        .to_string();
+                    let content = std::fs::read_to_string(&path).expect("read rs file");
+                    for (idx, raw_line) in content.lines().enumerate() {
+                        let line_no = idx + 1;
+                        let trimmed = raw_line.trim();
+                        if trimmed.starts_with("//")
+                            || trimmed.starts_with("/*")
+                            || trimmed.starts_with('*')
+                        {
+                            continue;
+                        }
+                        let mut in_str = false;
+                        let mut escaped = false;
+                        for ch in raw_line.chars() {
+                            if !in_str {
+                                if ch == '"' {
+                                    in_str = true;
+                                }
+                                continue;
+                            }
+                            if escaped {
+                                escaped = false;
+                                continue;
+                            }
+                            if ch == '\\' {
+                                escaped = true;
+                                continue;
+                            }
+                            if ch == '"' {
+                                in_str = false;
+                                continue;
+                            }
+                            if !ch.is_ascii()
+                                && !ch.is_whitespace()
+                                && !ch.is_control()
+                                && !fonts.has_glyph(&font_id, ch)
+                            {
+                                missing.push((line_no, format!("{rel}:{line_no}"), ch));
+                            }
+                        }
+                    }
+                }
+            }
         });
     });
     out.textures_delta.clear();
 
     assert!(
         missing.is_empty(),
-        "Found characters in en.ftl without a glyph in the bundled UI font:\n{}",
+        "Found characters in en.ftl / src without a glyph in the bundled UI font:\n{}",
         missing
             .iter()
             .map(|(line, text, ch)| format!("  line {line}: U+{:04X} {ch:?} in {text:?}", *ch as u32))

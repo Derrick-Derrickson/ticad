@@ -137,9 +137,15 @@ fn group_header_nodes(kit: &ticad_ui::testkit::UiTestKit) -> Vec<AccessibleNode>
         .into_iter()
         .filter(|n| {
             n.role == egui::accesskit::Role::Button
-                && n.name
-                    .as_deref()
-                    .is_some_and(|s| s.starts_with("▾ ") || s.starts_with("▸ "))
+                && n.name.as_deref().is_some_and(|s| {
+                    !s.starts_with("Errors (")
+                        && !s.starts_with("Warnings (")
+                        && !s.starts_with("Ignored (")
+                        && s.rsplit_once(" (").is_some_and(|(_, tail)| {
+                            tail.strip_suffix(')')
+                                .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+                        })
+                })
                 && n.bounds.is_some()
         })
         .collect();
@@ -235,10 +241,10 @@ fn req_rul_154_violations_grouped_by_type_and_rule_filtered_by_severity() {
     assert_eq!(
         header_names,
         vec![
-            "▾ clearance — Clearance (1)",
-            "▾ clearance — HighVoltage (1)",
-            "▾ silk_overlap — SilkOverPad (1)",
-            "▾ track_width — MinTrackWidth (1)",
+            "clearance — Clearance (1)",
+            "clearance — HighVoltage (1)",
+            "silk_overlap — SilkOverPad (1)",
+            "track_width — MinTrackWidth (1)",
         ],
         "expected separate group header nodes for each type/rule pair"
     );
@@ -271,7 +277,7 @@ fn req_rul_154_violations_grouped_by_type_and_rule_filtered_by_severity() {
         .expect("Violations panel")
         .set_group_mode(ViolationsGroupMode::Type);
     kit.settle();
-    wait_for_node(&mut kit, "▾ clearance (2)");
+    wait_for_node(&mut kit, "clearance (2)");
     let type_headers = group_header_nodes(&kit);
     let type_header_names: Vec<&str> = type_headers
         .iter()
@@ -280,9 +286,9 @@ fn req_rul_154_violations_grouped_by_type_and_rule_filtered_by_severity() {
     assert_eq!(
         type_header_names,
         vec![
-            "▾ clearance (2)",
-            "▾ silk_overlap (1)",
-            "▾ track_width (1)",
+            "clearance (2)",
+            "silk_overlap (1)",
+            "track_width (1)",
         ],
         "switching to Type grouping must merge clearance rules into one header"
     );

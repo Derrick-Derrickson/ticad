@@ -1000,8 +1000,8 @@ impl QueryBuilderPanel {
                     changed = true;
                 }
                 let menu = ComboBox::from_id_salt(format!("{id_prefix}_net_pick"))
-                    .selected_text("▾")
-                    .width(28.0)
+                    .selected_text("")
+                    .width(24.0)
                     .show_ui(ui, |ui| {
                         for net in board.nets.iter().filter(|n| !n.is_empty()) {
                             if ui.selectable_label(value == net, net).clicked() {
@@ -1024,8 +1024,8 @@ impl QueryBuilderPanel {
                     changed = true;
                 }
                 let menu = ComboBox::from_id_salt(format!("{id_prefix}_nc_pick"))
-                    .selected_text("▾")
-                    .width(28.0)
+                    .selected_text("")
+                    .width(24.0)
                     .show_ui(ui, |ui| {
                         for nc in board.rules.netclasses() {
                             if ui.selectable_label(value == &nc.name, &nc.name).clicked() {

@@ -537,26 +537,17 @@ fn format_coord_pair(x: Nm, y: Nm, unit: LengthUnit) -> String {
 
 fn severity_cell_text(severity: Severity) -> String {
     match severity {
-        Severity::Error => format!(
-            "◆ {}",
-            tr!(
-                "violations-sev-error",
-                context: "Error severity label in Violations panel"
-            )
+        Severity::Error => tr!(
+            "violations-sev-error",
+            context: "Error severity label in Violations panel"
         ),
-        Severity::Warning => format!(
-            "▲ {}",
-            tr!(
-                "violations-sev-warning",
-                context: "Warning severity label in Violations panel"
-            )
+        Severity::Warning => tr!(
+            "violations-sev-warning",
+            context: "Warning severity label in Violations panel"
         ),
-        Severity::Ignore => format!(
-            "● {}",
-            tr!(
-                "violations-sev-ignore",
-                context: "Ignore severity label in Violations panel"
-            )
+        Severity::Ignore => tr!(
+            "violations-sev-ignore",
+            context: "Ignore severity label in Violations panel"
         ),
     }
 }

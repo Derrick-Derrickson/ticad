@@ -182,7 +182,10 @@ fn req_ui_154_object_list_sortable_columns() {
     click_node(&mut kit, &hdr);
     let hdr_asc = find_header(&kit, "Width (mm)");
     assert!(
-        hdr_asc.name.as_deref().is_some_and(|s| s.contains('▲')),
+        hdr_asc
+            .name
+            .as_deref()
+            .is_some_and(|s| s.contains("(ascending)")),
         "expected ascending sort indicator on Width header, got {:?}",
         hdr_asc.name
     );
@@ -201,7 +204,10 @@ fn req_ui_154_object_list_sortable_columns() {
     click_node(&mut kit, &hdr_asc);
     let hdr_desc = find_header(&kit, "Width (mm)");
     assert!(
-        hdr_desc.name.as_deref().is_some_and(|s| s.contains('▼')),
+        hdr_desc
+            .name
+            .as_deref()
+            .is_some_and(|s| s.contains("(descending)")),
         "expected descending sort indicator on Width header, got {:?}",
         hdr_desc.name
     );

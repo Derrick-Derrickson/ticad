@@ -308,7 +308,7 @@ fn req_rul_164_set_severity_from_context_menu() {
     kit.shell_mut()
         .add_panel_with_default(Box::new(panel), ViolationsPanel::default_placement());
     open_violations_panel(&mut kit);
-    wait_for_node(&mut kit, "▾ ◆ Error (2)");
+    wait_for_node(&mut kit, "Error (2)");
 
     // Right-click the track_width row and set its severity to Warning.
     let row_node = wait_for_node(&mut kit, "track_width | MinTrackWidth");
@@ -317,8 +317,8 @@ fn req_rul_164_set_severity_from_context_menu() {
     click_node(&mut kit, &warn_item);
 
     // Wait for the design-rule commit to land and the panel to regroup.
-    wait_for_node(&mut kit, "▾ ◆ Error (1)");
-    wait_for_node(&mut kit, "▾ ▲ Warning (1)");
+    wait_for_node(&mut kit, "Error (1)");
+    wait_for_node(&mut kit, "Warning (1)");
 
     let snap = kit.shell_mut().state.snapshot.clone().expect("snapshot");
     assert_eq!(
@@ -334,7 +334,7 @@ fn req_rul_164_set_severity_from_context_menu() {
     click_node(&mut kit, &ignore_item);
 
     wait_for_no_node(&mut kit, "track_width | MinTrackWidth");
-    wait_for_no_node(&mut kit, "▾ ▲ Warning (1)");
+    wait_for_no_node(&mut kit, "Warning (1)");
 
     let snap = kit.shell_mut().state.snapshot.clone().expect("snapshot");
     assert_eq!(
@@ -348,7 +348,7 @@ fn req_rul_164_set_severity_from_context_menu() {
         .state
         .send_command("edit.undo", Params::new());
     wait_for_node(&mut kit, "track_width | MinTrackWidth");
-    wait_for_node(&mut kit, "▾ ▲ Warning (1)");
+    wait_for_node(&mut kit, "Warning (1)");
 }
 
 // req: REQ_RUL_165

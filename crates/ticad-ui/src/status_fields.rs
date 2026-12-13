@@ -17,7 +17,7 @@ use ticad_model::units::{Nm, Point};
 use crate::app::ShellState;
 use crate::widgets::fields::format_angle_readout;
 
-/// Preference key controlling whether the relative status readout is polar (`R`, `∠`) or
+/// Preference key controlling whether the relative status readout is polar (`R`, `A:`) or
 /// Cartesian (`dX`, `dY`, `D`).
 pub const PREF_POLAR_COORDS: &str = "display.polar_coords";
 
@@ -92,7 +92,7 @@ pub fn format_cursor_readout(cursor: Option<Point>, unit: LengthUnit) -> String 
 }
 
 /// Format the relative cursor position cell in either Cartesian (`dX`, `dY`, `D`) or polar (`R`,
-/// `∠`) form.
+/// `A:`) form.
 pub fn format_relative_readout(delta: Option<Point>, unit: LengthUnit, polar: bool) -> String {
     let Some(d) = delta else {
         return String::new();
