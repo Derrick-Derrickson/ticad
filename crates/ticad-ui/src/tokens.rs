@@ -171,6 +171,16 @@ impl Tokens {
         }
     }
 
+    /// Clear colour `[r, g, b, a]` in `0.0..=1.0` for the render target, matching `bg_window`.
+    pub fn clear_color(&self) -> [f64; 4] {
+        [
+            self.bg_window.r() as f64 / 255.0,
+            self.bg_window.g() as f64 / 255.0,
+            self.bg_window.b() as f64 / 255.0,
+            1.0,
+        ]
+    }
+
     /// Status background: `fg` at 20 % opacity composited over `bg.window`.
     pub fn status_bg(&self, fg: Color32) -> Color32 {
         let blend = |f: u8, b: u8| -> u8 { ((f as f32 * 0.20) + (b as f32 * 0.80)).round() as u8 };
