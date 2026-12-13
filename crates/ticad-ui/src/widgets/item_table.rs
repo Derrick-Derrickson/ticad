@@ -658,7 +658,8 @@ fn draw_header_row(
         resp.widget_info(|| {
             egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), a11y_label.clone())
         });
-        let mut text_rect = cell_rect.shrink2(Vec2::new(tokens.space_m, 0.0));
+        let cell_text_rect = cell_rect.shrink2(Vec2::new(tokens.space_m, 0.0));
+        let mut text_rect = cell_text_rect;
         if sort_dir.is_some() {
             text_rect.max.x = (text_rect.right() - 12.0).max(text_rect.left());
         }
@@ -680,7 +681,8 @@ fn draw_header_row(
                 SortDirection::Ascending => TriangleDir::Up,
                 SortDirection::Descending => TriangleDir::Down,
             };
-            let tri_center = Pos2::new(text_rect.right() - 4.0, text_rect.center().y);
+            let tri_center = Pos2::new(cell_text_rect.right() - 4.0, cell_text_rect.center().y);
+            let cell_painter = ui.painter_at(cell_rect);
             paint_triangle(&cell_painter, tri_center, tri_dir, tokens.fg_text);
         }
 

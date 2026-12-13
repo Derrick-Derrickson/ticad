@@ -3072,8 +3072,8 @@ impl Shell {
                 const MIN_WITH_SIDE: f32 = 80.0;
                 (MIN_WITH_SIDE, (avail_h * 0.12).max(MIN_WITH_SIDE))
             } else {
-                const MIN_NO_SIDE: f32 = 186.0;
-                (MIN_NO_SIDE, (avail_h * 0.28).clamp(MIN_NO_SIDE, 224.0))
+                const MIN_NO_SIDE: f32 = 120.0;
+                (MIN_NO_SIDE, (avail_h * 0.18).clamp(MIN_NO_SIDE, 136.0))
             };
             let mut want_bottom_canvas = None;
             let mut bottom_view = None;
