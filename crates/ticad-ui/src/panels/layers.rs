@@ -170,6 +170,35 @@ pub fn stack_layer_display_name(board: &Board, name: &str) -> String {
     crate::widgets::capitalise_first(name)
 }
 
+/// Map an edited or pasted layer property value (which may use a board custom
+/// user name such as `"GND"` or UI display name such as `"F.Silkscreen"`) back
+/// to the canonical `LayerId::name()` expected by `object.set` / `edit.set`.
+pub fn map_layer_edit_value(board: &Board, prop_name: &str, value: &str) -> String {
+    let lower = prop_name.to_ascii_lowercase();
+    let is_layers = lower == "layers";
+    let is_single_layer = matches!(lower.as_str(), "layer" | "start_layer" | "end_layer");
+    if !is_layers && !is_single_layer {
+        return value.to_owned();
+    }
+    let resolve_one = |tok: &str| -> String {
+        board
+            .layer_by_name(tok)
+            .map(|id| id.name())
+            .unwrap_or_else(|| tok.to_owned())
+    };
+    if is_layers {
+        value
+            .split(',')
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(resolve_one)
+            .collect::<Vec<_>>()
+            .join(",")
+    } else {
+        resolve_one(value.trim())
+    }
+}
+
 /// Build the ordered list of [`LayerRow`] entries for `board` under `appearance` and `theme`.
 pub fn layer_rows_from_board(
     board: &Board,

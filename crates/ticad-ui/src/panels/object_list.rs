@@ -809,7 +809,10 @@ impl ObjectListPanel {
         let Some(target) = computed.row_targets.get(row_idx) else {
             return;
         };
-        let val_str = format_cell_for_object_set(&edit.value, col_meta.ty, unit);
+        let raw_val = format_cell_for_object_set(&edit.value, col_meta.ty, unit);
+        let val_str = state.snapshot.as_ref().map_or(raw_val.clone(), |snap| {
+            crate::panels::layers::map_layer_edit_value(&snap.board, &col_meta.prop_name, &raw_val)
+        });
         let props = format!("{}={val_str}", col_meta.prop_name);
         self.error_message = None;
         state.send_command(
@@ -1004,6 +1007,13 @@ impl ObjectListPanel {
                 ));
                 return;
             };
+            let formatted = state.snapshot.as_ref().map_or(formatted.clone(), |snap| {
+                crate::panels::layers::map_layer_edit_value(
+                    &snap.board,
+                    &col_meta.prop_name,
+                    &formatted,
+                )
+            });
 
             batch.push(BatchCommand {
                 id: "object.set".to_owned(),

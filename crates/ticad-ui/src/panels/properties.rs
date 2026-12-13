@@ -547,32 +547,10 @@ impl PropertiesPanel {
     }
 
     fn map_layer_edit_value(state: &ShellState, prop_name: &str, value: &str) -> String {
-        let lower = prop_name.to_ascii_lowercase();
-        let is_layers = lower == "layers";
-        let is_single_layer = matches!(lower.as_str(), "layer" | "start_layer" | "end_layer");
-        if !is_layers && !is_single_layer {
-            return value.to_owned();
-        }
         let Some(snap) = state.snapshot.as_ref() else {
             return value.to_owned();
         };
-        let resolve_one = |tok: &str| -> String {
-            snap.board
-                .layer_by_name(tok)
-                .map(|id| id.name())
-                .unwrap_or_else(|| tok.to_owned())
-        };
-        if is_layers {
-            value
-                .split(',')
-                .map(str::trim)
-                .filter(|t| !t.is_empty())
-                .map(resolve_one)
-                .collect::<Vec<_>>()
-                .join(",")
-        } else {
-            resolve_one(value.trim())
-        }
+        crate::panels::layers::map_layer_edit_value(&snap.board, prop_name, value)
     }
 
     fn dispatch_selection_edits(state: &mut ShellState, uuids: &[String], edits: Vec<FormEdit>) {

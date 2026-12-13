@@ -422,6 +422,244 @@ fn user_named_layer_editable_in_properties_panel() {
 }
 
 #[test]
+fn user_named_layer_editable_and_pasteable_in_object_list() {
+    use std::time::Duration;
+    use ticad_edit::Registry;
+    use ticad_engine::command::Params;
+    use ticad_ui::panels::object_list::PANEL_ID as OBJECT_LIST_PANEL_ID;
+    use ticad_ui::panels::DockEdge;
+
+    let mut kit = common::start_with_corpus("cm5_minima/CM5_MINIMA_3.kicad_pcb", [1280, 800]);
+    assert!(
+        kit.shell_mut().workspace.show_panel(OBJECT_LIST_PANEL_ID),
+        "Object List panel must be showable"
+    );
+    assert!(
+        kit.shell_mut()
+            .workspace
+            .dock_panel(OBJECT_LIST_PANEL_ID, DockEdge::Center),
+        "Object List panel must be dockable"
+    );
+    assert!(kit.shell_mut().workspace.show_panel(OBJECT_LIST_PANEL_ID));
+    kit.feed_event(egui::Event::PointerMoved(egui::Pos2::ZERO));
+    kit.settle();
+
+    // Rename In1.Cu to a custom user name "GND" via layer.rename.
+    kit.shell_mut().state.send_command(
+        "layer.rename",
+        Params::new().text("layer", "In1.Cu").text("name", "GND"),
+    );
+    let mut renamed = false;
+    for _ in 0..30 {
+        kit.step_frame();
+        kit.settle();
+        if kit
+            .shell()
+            .state
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.board.layer_by_name("GND"))
+            == Some(LayerId::inner(1))
+        {
+            renamed = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(renamed, "layer.rename must set user name GND on In1.Cu");
+
+    // Select two tracks currently on F.Cu.
+    let fcu_tracks: Vec<String> = kit
+        .shell()
+        .state
+        .snapshot
+        .as_ref()
+        .expect("snapshot")
+        .board
+        .tracks
+        .iter()
+        .filter(|t| t.layer == LayerId::F_CU)
+        .take(2)
+        .map(|t| t.uuid.clone())
+        .collect();
+    assert_eq!(fcu_tracks.len(), 2, "CM5_MINIMA_3 must have at least 2 tracks on F.Cu");
+    let t1_uuid = fcu_tracks[0].clone();
+    let t2_uuid = fcu_tracks[1].clone();
+
+    kit.shell()
+        .state
+        .handle
+        .dispatcher()
+        .and_then(|d| {
+            d.as_any().downcast_ref::<Registry>().map(|r| {
+                r.selection().replace(vec![t1_uuid.clone(), t2_uuid.clone()]);
+            })
+        })
+        .expect("Registry with SelectionHandle");
+
+    // Wait for Object List to populate with Layer column and 2 rows.
+    let mut layer_hdr = None;
+    for _ in 0..50 {
+        kit.feed_event(egui::Event::PointerMoved(egui::Pos2::ZERO));
+        kit.settle();
+        let tree = kit.widget_tree();
+        if let Some(hdr) = tree.iter().find(|n| {
+            n.role == egui::accesskit::Role::Button
+                && n.name.as_deref().is_some_and(|s| s == "Layer")
+                && n.bounds.is_some()
+        }) {
+            let rows_count = tree
+                .iter()
+                .filter(|n| {
+                    n.role == egui::accesskit::Role::Button
+                        && n.name.as_deref().is_some_and(|s| s.contains(" | "))
+                        && n.bounds.is_some()
+                })
+                .count();
+            if rows_count == 2 {
+                layer_hdr = Some(hdr.clone());
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let layer_hdr = layer_hdr.expect("Layer column header in Object List");
+    let mut rows: Vec<_> = kit
+        .widget_tree()
+        .into_iter()
+        .filter(|n| {
+            n.role == egui::accesskit::Role::Button
+                && n.name.as_deref().is_some_and(|s| s.contains(" | "))
+                && n.bounds.is_some()
+        })
+        .collect();
+    rows.sort_by(|a, b| a.bounds.unwrap().min.y.total_cmp(&b.bounds.unwrap().min.y));
+    assert_eq!(rows.len(), 2);
+
+    // 1. Double-click Layer cell of row 0, enter "GND", and commit with Enter.
+    let row0_layer_pos = egui::pos2(
+        layer_hdr.bounds.unwrap().center().x,
+        rows[0].bounds.unwrap().center().y,
+    );
+    kit.click_pos(row0_layer_pos);
+    kit.click_pos(row0_layer_pos);
+    kit.settle();
+    kit.feed_events(vec![
+        egui::Event::Key {
+            key: egui::Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        },
+        egui::Event::Text("GND".to_owned()),
+        egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    kit.settle();
+
+    let mut moved_by_edit = false;
+    for _ in 0..40 {
+        kit.step_frame();
+        kit.settle();
+        let layer = kit
+            .shell()
+            .state
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.board.tracks.iter().find(|t| t.uuid == t1_uuid))
+            .map(|t| t.layer);
+        if layer == Some(LayerId::inner(1)) {
+            moved_by_edit = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        moved_by_edit,
+        "committing user-named layer 'GND' in Object List cell must move track 1 to In1.Cu"
+    );
+
+    // 2. Click row 0's Layer cell (now displaying "GND"), press F2+Enter unchanged -> no error.
+    kit.click_pos(row0_layer_pos);
+    kit.settle();
+    kit.feed_event(egui::Event::Key {
+        key: egui::Key::F2,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    kit.settle();
+    kit.feed_event(egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    kit.settle();
+    for _ in 0..10 {
+        kit.step_frame();
+        kit.settle();
+    }
+    assert!(
+        kit.widget_tree()
+            .iter()
+            .all(|n| !n.name.as_deref().is_some_and(|s| s.contains("unknown layer"))),
+        "F2+Enter on unchanged user-named layer cell must not fail with unknown layer"
+    );
+
+    // 3. Click row 1's Layer cell and paste "GND" -> moves track 2 to In1.Cu.
+    let mut rows: Vec<_> = kit
+        .widget_tree()
+        .into_iter()
+        .filter(|n| {
+            n.role == egui::accesskit::Role::Button
+                && n.name.as_deref().is_some_and(|s| s.contains(" | "))
+                && n.bounds.is_some()
+        })
+        .collect();
+    rows.sort_by(|a, b| a.bounds.unwrap().min.y.total_cmp(&b.bounds.unwrap().min.y));
+    assert_eq!(rows.len(), 2);
+    let row1_layer_pos = egui::pos2(
+        layer_hdr.bounds.unwrap().center().x,
+        rows[1].bounds.unwrap().center().y,
+    );
+    kit.click_pos(row1_layer_pos);
+    kit.settle();
+    kit.feed_event(egui::Event::Paste("GND".to_owned()));
+    kit.settle();
+
+    let mut moved_by_paste = false;
+    for _ in 0..40 {
+        kit.step_frame();
+        kit.settle();
+        let layer = kit
+            .shell()
+            .state
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.board.tracks.iter().find(|t| t.uuid == t2_uuid))
+            .map(|t| t.layer);
+        if layer == Some(LayerId::inner(1)) {
+            moved_by_paste = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        moved_by_paste,
+        "pasting user-named layer 'GND' into Object List Layer cell must move track 2 to In1.Cu"
+    );
+}
+
+#[test]
 fn editing_y_preserves_off_grid_x() {
     let sections = vec![FormSection::new(
         "Geometry",
