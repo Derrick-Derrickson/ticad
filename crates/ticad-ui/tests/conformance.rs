@@ -150,7 +150,7 @@ impl ScreenCatalogue {
         entries.push(ScreenEntry {
             id: "close_confirmation",
             kind: ScreenKind::Dialog,
-            title: "Unsaved Changes",
+            title: "Save Changes Before Closing?",
             activate: |s| {
                 if let Some(idx) = s.shell.documents.active_index() {
                     s.shell.documents.set_unsaved(idx, true);

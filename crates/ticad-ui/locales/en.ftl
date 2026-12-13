@@ -238,8 +238,14 @@ status-drc-ignore = DRC: Ignore
 
 ## Crash recovery message bar
 
-recovery-restored-msg = Restored { $count } uncommitted change(s) from recovery journal (up to { $time }).
-recovery-restored-msg-notime = Restored { $count } uncommitted change(s) from recovery journal.
+recovery-restored-msg = { $count ->
+    [one] Restored 1 uncommitted change from recovery journal (up to { $time }).
+   *[other] Restored { $count } uncommitted changes from recovery journal (up to { $time }).
+}
+recovery-restored-msg-notime = { $count ->
+    [one] Restored 1 uncommitted change from recovery journal.
+   *[other] Restored { $count } uncommitted changes from recovery journal.
+}
 recovery-action-compare = Compare With Saved Board
 recovery-action-discard = Discard Recovered Changes
 recovery-failed-msg = Recovery journal at { $path } could not be applied ({ $reason }) and was kept untouched.
@@ -644,7 +650,7 @@ doc-untitled = Untitled
 doc-modified-tag = [modified]
 doc-tab-bar-a11y = Open boards
 doc-close-tab = Close { $file }
-doc-close-confirm-title = Unsaved Changes
+doc-close-confirm-title = Save Changes Before Closing?
 doc-close-confirm-body = Save changes to { $file } before closing?
 doc-close-save = Save & Close
 doc-close-discard = Discard Changes
@@ -680,7 +686,10 @@ board-setup-commit-disconnected = Board Setup commit channel disconnected.
 board-setup-search-hint = Search pages or settings…
 board-setup-search-label = Search board setup
 board-setup-search-no-matches = No matching pages.
-board-setup-readonly-reason = Read-only: required setup command(s) not registered ({ $cmds }).
+board-setup-readonly-reason = { $count ->
+    [one] Read-only: required setup command not registered ({ $cmds }).
+   *[other] Read-only: required setup commands not registered ({ $cmds }).
+}
 board-setup-no-board = Open a board to configure board setup.
 btn-board-setup-reset-page = Reset to Defaults
 btn-board-setup-save = Save
@@ -857,7 +866,10 @@ prefs-colours-item-origin = Origin
 prefs-colours-item-plated-holes = Plated Holes
 prefs-colours-item-non-plated-holes = Non-Plated Holes
 drc-prefill-title = Run DRC
-drc-prefill-body = {$count} copper zone(s) have out-of-date fills. Refill them before running DRC?
+drc-prefill-body = { $count ->
+    [one] 1 copper zone has an out-of-date fill. Refill it before running DRC?
+   *[other] { $count } copper zones have out-of-date fills. Refill them before running DRC?
+}
 drc-prefill-always = Always refill out-of-date zones before DRC
 drc-prefill-refill-and-run = Refill and Run
 drc-prefill-run-anyway = Run Anyway

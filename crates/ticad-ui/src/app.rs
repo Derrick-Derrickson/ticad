@@ -172,6 +172,7 @@ pub struct ShellState {
     pub(crate) unsaved_cached: bool,
     pub(crate) canvas_layer_id: Option<egui::LayerId>,
     pub(crate) last_canvas_rect: Option<egui::Rect>,
+    pub(crate) dialog_bounds: Option<egui::Rect>,
     pub pick_menu: crate::canvas::pick_menu::PickMenuState,
     pub(crate) manage_documents: bool,
     pub(crate) pending_document_opens: Vec<PathBuf>,
@@ -487,6 +488,7 @@ impl ShellState {
             unsaved_cached: false,
             canvas_layer_id: None,
             last_canvas_rect: None,
+            dialog_bounds: None,
             pick_menu: crate::canvas::pick_menu::PickMenuState::new(),
             manage_documents: false,
             pending_document_opens: Vec::new(),
@@ -866,6 +868,11 @@ impl ShellState {
     /// Shared preferences handle attached to this shell, if any.
     pub fn prefs_handle(&self) -> Option<&PrefsHandle> {
         self.prefs_handle.as_ref()
+    }
+
+    /// Detach the preferences handle (used by tests to exercise the unavailable-prefs dialog state).
+    pub fn clear_prefs_handle(&mut self) {
+        self.prefs_handle = None;
     }
 
     /// Push local `editor.view` changes to the shared [`ViewHandle`] and update status zoom.
@@ -3989,6 +3996,7 @@ impl Core {
             shell
                 .palette
                 .draw(root.ctx(), &mut shell.state, &shell.regions);
+            shell.state.dialog_bounds = shell.regions.dock_area;
             shell.preferences.draw(root.ctx(), &mut shell.state);
             shell.shortcuts.draw(root.ctx(), &mut shell.state);
             shell.toolbars.draw(root.ctx(), &mut shell.state, &mut shell.menus);

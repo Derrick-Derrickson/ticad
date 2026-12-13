@@ -240,8 +240,14 @@ status-drc-ignore = [ḒŘƇ: Īɠƞǿřḗ ······]
 
 ## Crash recovery message bar
 
-recovery-restored-msg = [Řḗşŧǿřḗƌ { $count } ŭƞƈǿḿḿīŧŧḗƌ ƈħȧƞɠḗ(ş) ƒřǿḿ řḗƈǿṽḗřẏ ĵǿŭřƞȧŀ (ŭƥ ŧǿ { $time }). ······················]
-recovery-restored-msg-notime = [Řḗşŧǿřḗƌ { $count } ŭƞƈǿḿḿīŧŧḗƌ ƈħȧƞɠḗ(ş) ƒřǿḿ řḗƈǿṽḗřẏ ĵǿŭřƞȧŀ. ·················]
+recovery-restored-msg = { $count ->
+    [one] [Řḗşŧǿřḗƌ 1 ŭƞƈǿḿḿīŧŧḗƌ ƈħȧƞɠḗ ƒřǿḿ řḗƈǿṽḗřẏ ĵǿŭřƞȧŀ (ŭƥ ŧǿ { $time }). ······················]
+   *[other] [Řḗşŧǿřḗƌ { $count } ŭƞƈǿḿḿīŧŧḗƌ ƈħȧƞɠḗş ƒřǿḿ řḗƈǿṽḗřẏ ĵǿŭřƞȧŀ (ŭƥ ŧǿ { $time }). ······················]
+}
+recovery-restored-msg-notime = { $count ->
+    [one] [Řḗşŧǿřḗƌ 1 ŭƞƈǿḿḿīŧŧḗƌ ƈħȧƞɠḗ ƒřǿḿ řḗƈǿṽḗřẏ ĵǿŭřƞȧŀ. ·················]
+   *[other] [Řḗşŧǿřḗƌ { $count } ŭƞƈǿḿḿīŧŧḗƌ ƈħȧƞɠḗş ƒřǿḿ řḗƈǿṽḗřẏ ĵǿŭřƞȧŀ. ·················]
+}
 recovery-action-compare = [Ƈǿḿƥȧřḗ Ẇīŧħ Şȧṽḗƌ Ɓǿȧřƌ ········]
 recovery-action-discard = [Ḓīşƈȧřƌ Řḗƈǿṽḗřḗƌ Ƈħȧƞɠḗş ·········]
 recovery-failed-msg = [Řḗƈǿṽḗřẏ ĵǿŭřƞȧŀ ȧŧ { $path } ƈǿŭŀƌ ƞǿŧ ƀḗ ȧƥƥŀīḗƌ ({ $reason }) ȧƞƌ ẇȧş ķḗƥŧ ŭƞŧǿŭƈħḗƌ. ···························]
@@ -646,7 +652,7 @@ doc-untitled = [Ŭƞŧīŧŀḗƌ ···]
 doc-modified-tag = [[ḿǿƌīƒīḗƌ] ····]
 doc-tab-bar-a11y = [Ǿƥḗƞ ƀǿȧřƌş ····]
 doc-close-tab = [Ƈŀǿşḗ { $file } ····]
-doc-close-confirm-title = [Ŭƞşȧṽḗƌ Ƈħȧƞɠḗş ······]
+doc-close-confirm-title = [Şȧṽḗ Ƈħȧƞɠḗş Ɓḗƒǿřḗ Ƈŀǿşīƞɠ? ········]
 doc-close-confirm-body = [Şȧṽḗ ƈħȧƞɠḗş ŧǿ { $file } ƀḗƒǿřḗ ƈŀǿşīƞɠ? ··············]
 doc-close-save = [Şȧṽḗ & Ƈŀǿşḗ ····]
 doc-close-discard = [Ɗīşƈȧřƌ Ƈħȧƞɠḗş ······]
@@ -682,7 +688,10 @@ board-setup-commit-disconnected = [Ɓǿȧřƌ Şḗŧŭƥ ƈǿḿḿīŧ ƈħȧ�
 board-setup-search-hint = [Şḗȧřƈħ ƥȧɠḗş ǿř şḗŧŧīƞɠş… ·······]
 board-setup-search-label = [Şḗȧřƈħ ƀǿȧřƌ şḗŧŭƥ ·····]
 board-setup-search-no-matches = [Ƞǿ ḿȧŧƈħīƞɠ ƥȧɠḗş. ·····]
-board-setup-readonly-reason = [Řḗȧƌ-ǿƞŀẏ: řḗɋŭīřḗƌ şḗŧŭƥ ƈǿḿḿȧƞƌ(ş) ƞǿŧ řḗɠīşŧḗřḗƌ ({ $cmds }). ···················]
+board-setup-readonly-reason = { $count ->
+    [one] [Řḗȧƌ-ǿƞŀẏ: řḗɋŭīřḗƌ şḗŧŭƥ ƈǿḿḿȧƞƌ ƞǿŧ řḗɠīşŧḗřḗƌ ({ $cmds }). ···················]
+   *[other] [Řḗȧƌ-ǿƞŀẏ: řḗɋŭīřḗƌ şḗŧŭƥ ƈǿḿḿȧƞƌş ƞǿŧ řḗɠīşŧḗřḗƌ ({ $cmds }). ···················]
+}
 board-setup-no-board = [Ǿƥḗƞ ȧ ƀǿȧřƌ ŧǿ ƈǿƞƒīɠŭřḗ ƀǿȧřƌ şḗŧŭƥ. ············]
 btn-board-setup-reset-page = [Řḗşḗŧ ŧǿ Ḓḗƒȧŭŀŧş ·····]
 btn-board-setup-save = [Şȧṽḗ ·]
@@ -859,7 +868,10 @@ prefs-colours-item-origin = [Ǿřīɠīƞ ··]
 prefs-colours-item-plated-holes = [Ƥŀȧŧḗƌ Ħǿŀḗş ·····]
 prefs-colours-item-non-plated-holes = [Ƞǿƞ-Ƥŀȧŧḗƌ Ħǿŀḗş ······]
 drc-prefill-title = [Řŭƞ ƊŘƇ ··]
-drc-prefill-body = [{$count} ƈǿƥƥḗř ẑǿƞḗ(ş) ħȧṽḗ ǿŭŧ-ǿƒ-ƌȧŧḗ ƒīŀŀş. Řḗƒīŀŀ ŧħḗḿ ƀḗƒǿřḗ řŭƞƞīƞɠ ƊŘƇ? ·····················]
+drc-prefill-body = { $count ->
+    [one] [1 ċǿƥƥḗř ẑǿƞḗ ħȧş ȧƞ ǿŭŧ-ǿƒ-ƌȧŧḗ ƒīŀŀ. Řḗƒīŀŀ īŧ ƀḗƒǿřḗ řŭƞƞīƞɠ ƊŘƇ? ·····················]
+   *[other] [{ $count } ċǿƥƥḗř ẑǿƞḗş ħȧṽḗ ǿŭŧ-ǿƒ-ƌȧŧḗ ƒīŀŀş. Řḗƒīŀŀ ŧħḗḿ ƀḗƒǿřḗ řŭƞƞīƞɠ ƊŘƇ? ·····················]
+}
 drc-prefill-always = [Ȧŀẇȧẏş řḗƒīŀŀ ǿŭŧ-ǿƒ-ƌȧŧḗ ẑǿƞḗş ƀḗƒǿřḗ ƊŘƇ ·············]
 drc-prefill-refill-and-run = [Řḗƒīŀŀ ȧƞƌ Řŭƞ ····]
 drc-prefill-run-anyway = [Řŭƞ Ȧƞẏẇȧẏ ···]
