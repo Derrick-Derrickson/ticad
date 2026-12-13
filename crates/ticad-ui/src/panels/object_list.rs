@@ -287,10 +287,15 @@ fn reflect_to_cell(board: &Board, val: &ReflectValue, unit: LengthUnit) -> CellV
         ReflectValue::Net(id) => {
             CellValue::Text(board.nets.get(id.0 as usize).cloned().unwrap_or_default())
         }
-        ReflectValue::Layer(l) => CellValue::Text(l.name()),
-        ReflectValue::Layers(s) => {
-            CellValue::Text(s.iter().map(|l| l.name()).collect::<Vec<_>>().join(","))
+        ReflectValue::Layer(l) => {
+            CellValue::Text(crate::panels::layers::layer_display_name(board, *l))
         }
+        ReflectValue::Layers(s) => CellValue::Text(
+            s.iter()
+                .map(|l| crate::panels::layers::layer_display_name(board, l))
+                .collect::<Vec<_>>()
+                .join(","),
+        ),
     }
 }
 

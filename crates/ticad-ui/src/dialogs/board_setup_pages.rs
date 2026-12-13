@@ -154,7 +154,12 @@ fn format_rule_value(kind: &RuleKind, n: Nm, unit: LengthUnit) -> String {
     format_length_readout(n, unit)
 }
 
+#[cfg(test)]
 fn format_rule_values(rule: &Rule, unit: LengthUnit) -> String {
+    format_rule_values_for_board(None, rule, unit)
+}
+
+fn format_rule_values_for_board(board: Option<&Board>, rule: &Rule, unit: LengthUnit) -> String {
     if !rule.choices.is_empty() {
         return rule.choices.join(", ");
     }
@@ -183,7 +188,13 @@ fn format_rule_values(rule: &Rule, unit: LengthUnit) -> String {
             ticad_rules::model::LayerSel::Any => String::new(),
             ticad_rules::model::LayerSel::Outer => "outer: ".to_owned(),
             ticad_rules::model::LayerSel::Inner => "inner: ".to_owned(),
-            ticad_rules::model::LayerSel::One(id) => format!("{}: ", id.name()),
+            ticad_rules::model::LayerSel::One(id) => {
+                let name = board.map_or_else(
+                    || crate::panels::layers::layer_display_name_for_id(*id),
+                    |b| crate::panels::layers::layer_display_name(b, *id),
+                );
+                format!("{name}: ")
+            }
         };
         parts.push(format!("{sel_prefix}{val_str}"));
     }
@@ -515,7 +526,7 @@ impl DesignRulesPage {
                     .as_ref()
                     .map(format_scope_expr)
                     .unwrap_or_else(|| crate::tr!("board-setup-scope-all", context: "Default rule scope"));
-                let values = format_rule_values(rule, unit);
+                let values = format_rule_values_for_board(Some(board), rule, unit);
                 TableRow {
                     id: idx as RowId,
                     cells: vec![

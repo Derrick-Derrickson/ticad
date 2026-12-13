@@ -265,6 +265,30 @@ fn layer_names_consistent_across_ui() {
     } else {
         panic!("expected FieldKind::Layer");
     }
+
+    // 4. Select filter summary and status bar active layer match Layers panel.
+    let filter = ticad_edit::pick::Filter {
+        layer: Some(LayerId::F_SILKS),
+        ..Default::default()
+    };
+    let filter_summary =
+        ticad_ui::panels::select_filter::summarize_filter_with_layers(&filter, &board.layers)
+            .expect("filter summary");
+    assert!(
+        filter_summary.contains("F.Silkscreen") && !filter_summary.contains("F.SilkS"),
+        "Select filter summary must show F.Silkscreen: {filter_summary}"
+    );
+
+    if let Some(ah) = kit.shell().state.appearance_handle().cloned() {
+        ah.set_active_layer(LayerId::F_SILKS);
+    }
+    let mut kit = kit;
+    ticad_ui::status_fields::sync_status_fields(&mut kit.shell_mut().state);
+    assert_eq!(
+        kit.shell().state.status.layer.as_deref(),
+        Some("F.Silkscreen"),
+        "Status bar active layer must show F.Silkscreen"
+    );
 }
 
 #[test]
@@ -474,4 +498,101 @@ fn editing_y_preserves_off_grid_x() {
         edits[0].value, "12.345678mm 6mm",
         "editing Y must preserve off-grid X exactly without rounding"
     );
+}
+
+#[test]
+fn board_setup_table_cell_edit_preserves_exact_value() {
+    use ticad_ui::widgets::{
+        ColumnKind, ItemTable, ItemTableState, TableColumn, TableModel, TableRow,
+    };
+
+    let thickness_nm: i64 = 17_780; // 0.01778 mm -> displays as "0.0178 mm"
+    let unit = LengthUnit::Mm;
+    let model = TableModel {
+        version: 1,
+        columns: vec![
+            TableColumn {
+                id: "name".to_owned(),
+                title: "Name".to_owned(),
+                unit: None,
+                kind: ColumnKind::Text,
+                editable: false,
+                default_width: 100.0,
+            },
+            TableColumn {
+                id: "thickness".to_owned(),
+                title: "Thickness".to_owned(),
+                unit: Some("mm".to_owned()),
+                kind: ColumnKind::Number,
+                editable: true,
+                default_width: 100.0,
+            },
+        ],
+        rows: vec![TableRow {
+            id: 0,
+            cells: vec![
+                ticad_ui::widgets::CellValue::Text("F.Cu".to_owned()),
+                ticad_ui::widgets::CellValue::Number {
+                    value: thickness_nm as f64 / unit.nm() as f64,
+                    display: ticad_ui::widgets::format_length_readout(thickness_nm, unit),
+                },
+            ],
+            editable_cells: Some(vec![false, true]),
+        }],
+        empty_message: String::new(),
+    };
+    assert_eq!(model.rows[0].cells[1].display_str(), "0.0178 mm");
+
+    let ctx = egui::Context::default();
+    let tokens = Tokens::dark();
+    tokens.apply(&ctx);
+    let mut state = ItemTableState::new(egui::Id::unique("board_setup_cell_edit_test"));
+    let selection = std::collections::HashSet::new();
+
+    // Frame 0: lay out the table so entries and body_id exist, then focus the body.
+    let mut out0 = ctx.run_ui(egui::RawInput::default(), |ui| {
+        ItemTable::show(ui, &tokens, &model, &mut state, &selection);
+    });
+    out0.textures_delta.clear();
+    ctx.memory_mut(|m| m.request_focus(state.body_id()));
+
+    // Frame 1: focus row 0, move to col 1, press F2 to start editing.
+    state.focused_row = Some(0);
+    state.focused_col = 1;
+    let mut raw = egui::RawInput::default();
+    raw.events.push(egui::Event::Key {
+        key: egui::Key::F2,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    let mut out1 = ctx.run_ui(raw, |ui| {
+        ItemTable::show(ui, &tokens, &model, &mut state, &selection);
+    });
+    out1.textures_delta.clear();
+
+    let edit = state.editing.as_ref().expect("F2 should start cell edit");
+    assert_eq!(
+        edit.buffer, "0.01778",
+        "cell editor must seed the exact value, not the rounded display string"
+    );
+
+    // Frame 2: press Enter to commit without modifying the buffer.
+    let mut raw2 = egui::RawInput::default();
+    raw2.events.push(egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    let mut table_out = ticad_ui::widgets::TableOutput::default();
+    let mut out2 = ctx.run_ui(raw2, |ui| {
+        table_out = ItemTable::show(ui, &tokens, &model, &mut state, &selection);
+    });
+    out2.textures_delta.clear();
+
+    let committed = table_out.edited_cell.expect("Enter should commit cell edit");
+    assert_eq!(committed.value.display_str(), "0.01778");
 }

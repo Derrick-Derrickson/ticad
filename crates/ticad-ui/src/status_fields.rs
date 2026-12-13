@@ -212,12 +212,7 @@ fn active_layer_name(state: &ShellState) -> Option<String> {
         .as_ref()
         .map(|a| a.active_layer())
         .unwrap_or(ticad_model::layer::LayerId::F_CU);
-    let display = snap
-        .board
-        .layers
-        .iter()
-        .find(|l| l.id == layer_id)
-        .map_or_else(|| layer_id.name(), |l| l.name());
+    let display = crate::panels::layers::layer_display_name(&snap.board, layer_id);
     Some(display)
 }
 

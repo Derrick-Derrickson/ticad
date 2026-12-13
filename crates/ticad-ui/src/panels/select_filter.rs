@@ -424,8 +424,8 @@ pub fn summarize_filter_with_layers(
         let layer_name = board_layers
             .iter()
             .find(|d| d.id == layer)
-            .map(|d| d.name())
-            .unwrap_or_else(|| layer.name());
+            .map(crate::panels::layers::layer_def_display_name)
+            .unwrap_or_else(|| crate::panels::layers::layer_display_name_for_id(layer));
         parts.push(tr!(
             "status-select-filter-layer",
             context: "Status bar summary for active layer filter",
