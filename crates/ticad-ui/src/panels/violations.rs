@@ -19,6 +19,7 @@ use ticad_model::numeric::LengthUnit;
 use ticad_model::units::Nm;
 
 use crate::app::{Shell, ShellState};
+use crate::icons::{IconCache, IconSize};
 use crate::panels::violations_actions::{
     draw_context_menu, draw_nav_buttons, sync_violation_nav_bridge, ViolationContextMenu,
     ViolationNavCacheKey,
@@ -32,6 +33,15 @@ use crate::widgets::{
 
 /// Stable panel identifier used in saved layouts and `panel.show violations` (UIG-021).
 pub const PANEL_ID: &str = "violations";
+
+/// Bundled monochrome icon name for a DRC violation severity (UIG-036, UIG-133).
+pub const fn severity_icon_name(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Error => "status-error",
+        Severity::Warning => "status-warning",
+        Severity::Ignore => "status-info",
+    }
+}
 
 /// Grouping mode for the Violations panel.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -214,77 +224,56 @@ impl ViolationsPanel {
 
     fn draw_controls(&mut self, ui: &mut egui::Ui, tokens: &Tokens, state: &mut ShellState) {
         ui.horizontal_wrapped(|ui| {
-            let err_lbl = format!(
-                "◆ {}",
-                tr!(
-                    "violations-filter-errors",
-                    context: "Severity filter button for errors in Violations panel"
-                )
+            let err_lbl = tr!(
+                "violations-filter-errors",
+                context: "Severity filter button for errors in Violations panel"
             );
-            let warn_lbl = format!(
-                "▲ {}",
-                tr!(
-                    "violations-filter-warnings",
-                    context: "Severity filter button for warnings in Violations panel"
-                )
+            let warn_lbl = tr!(
+                "violations-filter-warnings",
+                context: "Severity filter button for warnings in Violations panel"
             );
-            let ign_lbl = format!(
-                "● {}",
-                tr!(
-                    "violations-filter-ignored",
-                    context: "Severity filter button for ignored violations in Violations panel"
-                )
+            let ign_lbl = tr!(
+                "violations-filter-ignored",
+                context: "Severity filter button for ignored violations in Violations panel"
             );
             let waived_lbl = tr!(
                 "violations-filter-waived",
                 context: "Filter toggle for waived violations in Violations panel"
             );
 
-            if ui
-                .selectable_label(
-                    self.severity_filter.show_errors,
-                    RichText::new(err_lbl)
-                        .font(tokens.text_body.clone())
-                        .color(if self.severity_filter.show_errors {
-                            tokens.fg_negative
-                        } else {
-                            tokens.fg_inactive
-                        }),
-                )
-                .clicked()
-            {
+            if draw_severity_chip(
+                ui,
+                tokens,
+                &mut state.icons,
+                self.severity_filter.show_errors,
+                tokens.fg_negative,
+                severity_icon_name(Severity::Error),
+                err_lbl,
+            ) {
                 self.severity_filter.show_errors = !self.severity_filter.show_errors;
             }
 
-            if ui
-                .selectable_label(
-                    self.severity_filter.show_warnings,
-                    RichText::new(warn_lbl)
-                        .font(tokens.text_body.clone())
-                        .color(if self.severity_filter.show_warnings {
-                            tokens.fg_neutral
-                        } else {
-                            tokens.fg_inactive
-                        }),
-                )
-                .clicked()
-            {
+            if draw_severity_chip(
+                ui,
+                tokens,
+                &mut state.icons,
+                self.severity_filter.show_warnings,
+                tokens.fg_neutral,
+                severity_icon_name(Severity::Warning),
+                warn_lbl,
+            ) {
                 self.severity_filter.show_warnings = !self.severity_filter.show_warnings;
             }
 
-            if ui
-                .selectable_label(
-                    self.severity_filter.show_ignored,
-                    RichText::new(ign_lbl)
-                        .font(tokens.text_body.clone())
-                        .color(if self.severity_filter.show_ignored {
-                            tokens.fg_text
-                        } else {
-                            tokens.fg_inactive
-                        }),
-                )
-                .clicked()
-            {
+            if draw_severity_chip(
+                ui,
+                tokens,
+                &mut state.icons,
+                self.severity_filter.show_ignored,
+                tokens.fg_text,
+                severity_icon_name(Severity::Ignore),
+                ign_lbl,
+            ) {
                 self.severity_filter.show_ignored = !self.severity_filter.show_ignored;
             }
 
@@ -479,6 +468,32 @@ impl Panel for ViolationsPanel {
     fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
         Some(self)
     }
+}
+
+fn draw_severity_chip(
+    ui: &mut egui::Ui,
+    tokens: &Tokens,
+    icons: &mut IconCache,
+    active: bool,
+    active_color: egui::Color32,
+    icon_name: &str,
+    label: String,
+) -> bool {
+    let color = if active {
+        active_color
+    } else {
+        tokens.fg_inactive
+    };
+    let text = RichText::new(label)
+        .font(tokens.text_body.clone())
+        .color(color);
+    let btn = match icons.image(ui, icon_name, IconSize::Menu, color) {
+        Some(img) => egui::Button::image_and_text(img, text),
+        None => egui::Button::new(text),
+    }
+    .selected(active)
+    .frame(active);
+    ui.add(btn).clicked()
 }
 
 fn shell_viewport(state: &ShellState) -> ViewportSize {

@@ -94,7 +94,7 @@ status-cursor-empty = X: --  Y: --
 status-delta = dX: { $dx }  dY: { $dy }  D: { $dist }
 
 # Relative cursor polar radius and angle in the status bar
-status-delta-polar = R: { $r }  ∠: { $angle }
+status-delta-polar = R: { $r }  A: { $angle }
 
 # Active snap grid spacing in the status bar
 status-grid = Grid: { $grid }
@@ -198,12 +198,12 @@ menu-inspect = Inspect
 menu-tools = Tools
 menu-settings = Settings
 menu-help = Help
-menu-button-label = Menu ▾
+menu-button-label = Menu
 menu-button-name = Menu
 menu-show-menubar = Show Menubar
 context-menu-empty = No actions available
 tooltip-disabled-reason = Disabled: { $reason }
-status-show-menubar-hint = Menubar hidden (Ctrl+M or Menu ▾ → Settings → Show Menubar to restore)
+status-show-menubar-hint = Menubar hidden (Ctrl+M or Menu > Settings > Show Menubar to restore)
 
 ## Latency debug overlay
 
@@ -226,7 +226,6 @@ panel-action-dock-top = Dock Top
 panel-action-dock-bottom = Dock Bottom
 panel-action-dock-center = Dock Center
 panel-action-tab-with = Tab With
-panel-actions-button = ⋯
 panel-actions-label = { $panel } actions
 
 ## Online DRC mode in status bar
@@ -1007,8 +1006,8 @@ pick-menu-no-violations = No violations under cursor.
 pick-menu-action-select = Select
 pick-menu-action-zoom = Zoom
 pick-menu-action-inspect = Inspect
-pick-menu-hint-overlap = ↑/↓ preview · Enter select · Esc close
-pick-menu-hint-under-cursor = ↑/↓ item · ←/→ action · Enter run · Esc close
+pick-menu-hint-overlap = Up/Down preview · Enter select · Esc close
+pick-menu-hint-under-cursor = Up/Down item · Left/Right action · Enter run · Esc close
 pick-menu-item-locked = locked
 pick-menu-sev-error = ERR
 pick-menu-sev-warning = WARN
@@ -1042,9 +1041,7 @@ violations-empty-not-run = DRC has not been run. Run DRC to list violations.
 violations-empty-none = No violations.
 violations-empty-filtered = No violations match the selected severity filter.
 violations-nav-prev = Previous Violation
-violations-nav-prev-glyph = ◀
 violations-nav-next = Next Violation
-violations-nav-next-glyph = ▶
 violations-ctx-set-error = Set Severity: Error
 violations-ctx-set-warning = Set Severity: Warning
 violations-ctx-set-ignore = Set Severity: Ignore

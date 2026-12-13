@@ -632,3 +632,72 @@ fn violations_panel_shows_online_drc_violation_without_batch_run() {
         "Violations panel must not show not-run placeholder when online DRC has results: {names:?}"
     );
 }
+
+#[test]
+fn severity_chips_have_distinct_icons() {
+    use std::collections::HashSet;
+    use ticad_ui::icons::{IconLoader, IconSize};
+    use ticad_ui::panels::violations::severity_icon_name;
+    use ticad_ui::tokens::Tokens;
+
+    let loader = IconLoader::new();
+    let tokens = Tokens::dark();
+
+    let err_icon = severity_icon_name(Severity::Error);
+    let warn_icon = severity_icon_name(Severity::Warning);
+    let ign_icon = severity_icon_name(Severity::Ignore);
+
+    let unique: HashSet<&str> = [err_icon, warn_icon, ign_icon].into_iter().collect();
+    assert_eq!(
+        unique.len(),
+        3,
+        "Error, Warning, and Ignore severity chips must use distinct icons: ({err_icon}, {warn_icon}, {ign_icon})"
+    );
+
+    let mut bitmaps = Vec::new();
+    for (name, color) in [
+        (err_icon, tokens.fg_negative),
+        (warn_icon, tokens.fg_neutral),
+        (ign_icon, tokens.fg_text),
+    ] {
+        assert!(
+            loader.has_icon(name),
+            "severity icon {name} must exist in the bundled icon set"
+        );
+        let bmp = loader
+            .rasterize(name, IconSize::Menu, 1.0, color)
+            .unwrap_or_else(|| panic!("severity icon {name} must rasterize"));
+        bitmaps.push(bmp.rgba);
+    }
+    assert_ne!(bitmaps[0], bitmaps[1], "Error and Warning icons must differ");
+    assert_ne!(bitmaps[1], bitmaps[2], "Warning and Ignore icons must differ");
+    assert_ne!(bitmaps[0], bitmaps[2], "Error and Ignore icons must differ");
+
+    // Verify in the rendered Violations panel that the severity chips are present without
+    // missing-glyph geometric characters (◆, ▲, ●).
+    let mut kit = common::start_shell([1200, 800]);
+    let dir = TempDir::new("sev_chips");
+    let pcb = dir.0.join("board.kicad_pcb");
+    let cmd = format!("board.new path=\"{}\"", pcb.display());
+    let r = ticad_dsl::exec_line(&mut &kit.shell_mut().state.handle, &cmd).expect("board.new");
+    assert!(!r.reply.is_error, "board.new failed: {}", r.reply.text);
+    for _ in 0..60 {
+        kit.shell_mut().state.poll_changes();
+        if kit.shell().state.snapshot.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    open_violations_panel(&mut kit);
+    let err_btn = wait_for_node(&mut kit, "Errors");
+    let warn_btn = wait_for_node(&mut kit, "Warnings");
+    let ign_btn = wait_for_node(&mut kit, "Ignored");
+    for (label, node) in [("Errors", err_btn), ("Warnings", warn_btn), ("Ignored", ign_btn)] {
+        let name = node.name.unwrap_or_default();
+        assert!(
+            !name.contains('◆') && !name.contains('▲') && !name.contains('●'),
+            "{label} chip must not use missing-glyph shape characters: {name:?}"
+        );
+    }
+}
