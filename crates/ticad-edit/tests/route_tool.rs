@@ -1108,3 +1108,57 @@ fn route_tool_begin_from_tht_pad_matches_engine_shared_layer() {
         ticad_model::LayerId::B_CU
     );
 }
+
+#[test]
+fn route_tool_options_match_command_and_apply_input_value() {
+    let mut engine = BoardBuilder::new()
+        .layers(2)
+        .outline(0.0, 0.0, 50.0, 40.0)
+        .smd2("U1", 10.0, 20.0)
+        .build();
+    let reg = registry();
+    let (mut state, snap) = setup_editor(&engine);
+
+    let schema = state.active_tool().unwrap().options();
+    let names: Vec<&str> = schema.options.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, vec!["mode", "corner", "posture", "shove_vias"]);
+    for opt in &schema.options {
+        if opt.name != "shove_vias" {
+            assert!(
+                opt.doc.contains('"'),
+                "option {} doc must keep quoted choices: {:?}",
+                opt.name,
+                opt.doc
+            );
+        }
+    }
+
+    for (name, value) in [
+        ("mode", ticad_engine::command::Value::Text("walkaround".into())),
+        ("corner", ticad_engine::command::Value::Text("90".into())),
+        ("posture", ticad_engine::command::Value::Text("straight_first".into())),
+        ("shove_vias", ticad_engine::command::Value::Bool(false)),
+    ] {
+        let step = state.on_input(
+            &ticad_edit::tool::Input::Value {
+                name: name.into(),
+                value,
+            },
+            &snap,
+        );
+        assert_eq!(step.commands.len(), 1, "expected route.options for {name}");
+        assert_eq!(step.commands[0].id, "route.options");
+        run_commands(&reg, &mut engine, &mut state, &step.commands);
+    }
+
+    assert_eq!(
+        engine.route_settings.conflict_mode,
+        ticad_route::ConflictMode::Walkaround
+    );
+    assert_eq!(engine.route_settings.corner_style.as_str(), "90");
+    assert_eq!(
+        engine.route_settings.posture,
+        ticad_route::Posture::StraightFirst
+    );
+    assert!(!engine.route_settings.shove_vias);
+}

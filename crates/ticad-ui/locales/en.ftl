@@ -162,6 +162,8 @@ tool-select = Select
 tool-move = Move
 tool-route = Route
 tool-draw = Draw
+tool-drag = Drag
+tool-vertex = Vertex Editor
 canvas-state = { $count ->
     [one] Tool: { $tool }, 1 item selected
    *[other] Tool: { $tool }, { $count } items selected

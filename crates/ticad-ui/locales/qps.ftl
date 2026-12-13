@@ -163,6 +163,8 @@ tool-select = [Şḗŀḗċŧ ···]
 tool-move = [Ḿǿṽḗ ··]
 tool-route = [Řǿŭŧḗ ··]
 tool-draw = [Ɗřȧẇ ··]
+tool-drag = [Ɗřȧɠ ··]
+tool-vertex = [Ṽḗřŧḗẋ Ḗƌīŧǿř ·····]
 canvas-state = { $count ->
     [one] [Ŧǿǿŀ: { $tool }, 1 īŧḗḿ şḗŀḗċŧḗƌ ········]
    *[other] [Ŧǿǿŀ: { $tool }, { $count } īŧḗḿş şḗŀḗċŧḗƌ ········]

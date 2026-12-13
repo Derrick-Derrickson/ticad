@@ -10,8 +10,9 @@ use crate::appearance::AppearanceHandle;
 use crate::overlays::route::{build_route_tool_overlay, RouteOverlayState};
 use crate::pick::{pick, Filter};
 use crate::snap::{SnapContext, Snapper};
+use crate::params::{ParamSpec, ParamType};
 use crate::tool::{
-    Input, Key, Modifiers, MouseButton, Overlay, Tool, ToolCommand, ToolStep,
+    Input, Key, Modifiers, MouseButton, Overlay, Schema, Tool, ToolCommand, ToolStep,
 };
 use std::collections::VecDeque;
 use std::sync::{mpsc, Arc, Mutex};
@@ -22,7 +23,9 @@ use ticad_model::grid::GridObjectType;
 use ticad_model::item::ItemKind;
 use ticad_model::{to_mm, Board, LayerId, Nm, Point, Track, TrackGeom};
 use ticad_route::endpoints::HeadRatsnest;
-use ticad_route::{Blocker, ConflictMode, Outcome, Posture, Route, RouteSettings, Start};
+use ticad_route::{
+    Blocker, ConflictMode, CornerStyle, Outcome, Posture, Route, RouteSettings, Start,
+};
 
 /// Stable tool identifier for interactive single-track routing.
 pub const ROUTE_TOOL_ID: &str = "route";
@@ -622,6 +625,44 @@ impl RouteTool {
         step
     }
 
+    fn handle_value(&mut self, name: &str, value: &Value) -> ToolStep {
+        let mut next = self.settings.clone();
+        let params = match (name, value) {
+            ("mode", Value::Text(raw)) => {
+                let Ok(mode) = ConflictMode::parse(raw) else {
+                    return ToolStep::cont();
+                };
+                next.conflict_mode = mode;
+                Params::new().text("mode", mode.as_str())
+            }
+            ("corner", Value::Text(raw)) => {
+                let Ok(corner) = CornerStyle::parse(raw) else {
+                    return ToolStep::cont();
+                };
+                next.corner_style = corner;
+                Params::new().text("corner", corner.as_str())
+            }
+            ("posture", Value::Text(raw)) => {
+                let Ok(posture) = Posture::parse(raw) else {
+                    return ToolStep::cont();
+                };
+                next.posture = posture;
+                Params::new().text("posture", posture.as_str())
+            }
+            ("shove_vias", Value::Bool(b)) => {
+                next.shove_vias = *b;
+                Params::new().with("shove_vias", Value::Bool(*b))
+            }
+            _ => return ToolStep::cont(),
+        };
+        self.sync_route_settings(&next);
+        let mut step = ToolStep::emit(ToolCommand::new("route.options", params));
+        if let Some(hint) = self.status_hint() {
+            step = step.with_hint(hint);
+        }
+        step
+    }
+
     fn handle_key(&mut self, key: Key, modifiers: Modifiers, snapshot: &Snapshot) -> ToolStep {
         if modifiers.ctrl || modifiers.alt {
             return ToolStep::cont();
@@ -751,6 +792,7 @@ impl Tool for RouteTool {
                     ToolStep::cont()
                 }
             }
+            Input::Value { name, value } => self.handle_value(name, value),
             _ => ToolStep::cont(),
         }
     }
@@ -809,6 +851,42 @@ impl Tool for RouteTool {
 
     fn operation_in_progress(&self) -> bool {
         self.session.is_some()
+    }
+
+    fn options(&self) -> Schema {
+        Schema::new()
+            .with(
+                ParamSpec::optional(
+                    "mode",
+                    ParamType::Text,
+                    Value::Text(self.settings.conflict_mode.as_str().into()),
+                )
+                .doc("Conflict mode: \"reject\", \"stop\", \"ignore\", \"walkaround\", or \"shove\"."),
+            )
+            .with(
+                ParamSpec::optional(
+                    "corner",
+                    ParamType::Text,
+                    Value::Text(self.settings.corner_style.as_str().into()),
+                )
+                .doc("Corner style: \"45\" (default), \"90\", \"any\", \"arc45\", or \"arc90\"."),
+            )
+            .with(
+                ParamSpec::optional(
+                    "posture",
+                    ParamType::Text,
+                    Value::Text(self.settings.posture.as_str().into()),
+                )
+                .doc("Two-segment posture: \"auto\" (default), \"diagonal_first\", or \"straight_first\"."),
+            )
+            .with(
+                ParamSpec::optional(
+                    "shove_vias",
+                    ParamType::Bool,
+                    Value::Bool(self.settings.shove_vias),
+                )
+                .doc("Allow shoving vias in shove mode (default true)."),
+            )
     }
 
     fn poll(&mut self) -> bool {
