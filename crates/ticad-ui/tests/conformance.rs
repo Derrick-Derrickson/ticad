@@ -1753,7 +1753,8 @@ fn no_panel_text_is_clipped_at_100_and_200_percent() {
                 continue;
             };
 
-            if let Some(cmd_rect) = shell.shell.regions.command_line
+            let cmd_rect = shell.shell.regions.command_line;
+            if let Some(cmd_rect) = cmd_rect
                 && panel_rect.max.y > cmd_rect.min.y + 0.5
             {
                 violations.push(format!(
@@ -1765,6 +1766,7 @@ fn no_panel_text_is_clipped_at_100_and_200_percent() {
                 ));
             }
 
+            let mut scroll_row_ys: Vec<f32> = Vec::new();
             for (text, text_rect, clip_rect) in shell.last_frame_clipped_texts() {
                 if text.trim().is_empty() || !clip_rect.is_positive() {
                     continue;
@@ -1792,6 +1794,11 @@ fn no_panel_text_is_clipped_at_100_and_200_percent() {
                         || text_rect.min.y < clip_rect.min.y - eps
                         || text_rect.max.y > clip_rect.max.y + eps
                 };
+                let in_scroll_area = is_scroll_clip
+                    || shell
+                        .last_frame_scroll_clips()
+                        .iter()
+                        .any(|r| r.expand(1.5).contains_rect(*clip_rect));
                 if horiz_clipped || vert_clipped {
                     violations.push(format!(
                         "[{}:{}%] text {:?} ({:.1},{:.1}..{:.1},{:.1}) clipped by clip_rect ({:.1},{:.1}..{:.1},{:.1})",
@@ -1807,7 +1814,35 @@ fn no_panel_text_is_clipped_at_100_and_200_percent() {
                         clip_rect.max.x,
                         clip_rect.max.y,
                     ));
+                } else if in_scroll_area {
+                    let wholly_inside_scroll = text_rect.min.y >= clip_rect.min.y - eps
+                        && text_rect.max.y <= clip_rect.max.y + eps
+                        && text_rect.min.y >= panel_rect.min.y - eps
+                        && text_rect.max.y <= panel_rect.max.y + eps
+                        && cmd_rect.is_none_or(|c| text_rect.max.y <= c.min.y + eps);
+                    if wholly_inside_scroll {
+                        let y = text_rect.center().y;
+                        if !scroll_row_ys.iter().any(|existing| (*existing - y).abs() < 4.0) {
+                            scroll_row_ys.push(y);
+                        }
+                    }
                 }
+            }
+
+            let min_scroll_rows = match entry.id {
+                // Violations is grouped by TypeAndRule, so row 0 is the group header and row 1+ is a data row.
+                "violations" => 2,
+                "object_list" | "console" => 1,
+                _ => 0,
+            };
+            if scroll_row_ys.len() < min_scroll_rows {
+                violations.push(format!(
+                    "[{}:{}%] expected at least {min_scroll_rows} whole scroll row(s) inside panel_rect {:?}, found {}",
+                    entry.id,
+                    (scale * 100.0) as u32,
+                    panel_rect,
+                    scroll_row_ys.len(),
+                ));
             }
 
             (entry.deactivate)(&mut shell);

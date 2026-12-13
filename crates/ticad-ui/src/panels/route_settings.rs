@@ -399,6 +399,39 @@ impl RouteSettingsPanel {
                             }
                         })
                         .inner
+                    } else if matches!(opt.kind, FieldKind::Check) {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = tokens.space_s;
+                            let edit = if let Some(reason) = &opt.disabled_reason {
+                                let disabled = ui.add_enabled_ui(false, |ui| {
+                                    render_field(ui, PANEL_SALT, &form_field, field_state, tokens)
+                                });
+                                disabled.response.on_disabled_hover_text(reason);
+                                None
+                            } else {
+                                render_field(ui, PANEL_SALT, &form_field, field_state, tokens)
+                            };
+                            let lbl = ui.add(
+                                egui::Label::new(
+                                    RichText::new(&label_text)
+                                        .font(tokens.text_body.clone())
+                                        .color(label_color),
+                                )
+                                .wrap(),
+                            );
+                            crate::a11y::label_response(
+                                &lbl,
+                                egui::accesskit::Role::Label,
+                                &label_text,
+                            );
+                            if let Some(reason) = &opt.disabled_reason {
+                                lbl.on_hover_text(reason);
+                            } else if !opt.spec.doc.is_empty() {
+                                lbl.on_hover_text(&opt.spec.doc);
+                            }
+                            edit
+                        })
+                        .inner
                     } else {
                         ui.vertical(|ui| {
                             let lbl = ui.add(
