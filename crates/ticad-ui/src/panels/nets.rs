@@ -909,7 +909,7 @@ impl Panel for NetsPanel {
             );
         }
         if let Some(next_sel) = out.selection_change {
-            self.table_sync.apply_to_shell(
+            let outcome = self.table_sync.apply_to_shell(
                 state,
                 next_sel,
                 &mut self.table_selection,
@@ -921,6 +921,24 @@ impl Panel for NetsPanel {
                         .map(|id| TableRowTarget::Net(NetId(id)))
                 },
             );
+            if outcome.highlight_changed {
+                let names: Vec<String> = state
+                    .editor
+                    .highlighted_nets()
+                    .iter()
+                    .filter_map(|net_id| snapshot.board.nets.get(net_id.0 as usize))
+                    .filter(|name| !name.is_empty())
+                    .cloned()
+                    .collect();
+                if names.is_empty() {
+                    state.send_command("highlight.clear", ticad_engine::command::Params::new());
+                } else {
+                    state.send_command(
+                        "highlight.net",
+                        ticad_engine::command::Params::new().text("names", &names.join(" ")),
+                    );
+                }
+            }
         }
     }
 }

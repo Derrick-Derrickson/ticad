@@ -12,13 +12,14 @@ use crate::registry::{CommandSpec, Registry};
 use crate::select_filter::SelectFilterHandle;
 use crate::selection::SelectionHandle;
 use crate::tool::{
-    Input, Key, Modifiers, MouseButton, Overlay, OverlayColor, OverlayPrimitive, Tool, ToolStep,
+    Input, Key, Modifiers, MouseButton, Overlay, OverlayColor, OverlayPrimitive, Tool,
+    ToolCommand, ToolStep,
 };
 use crate::tools::select_rect::{apply_selection_op, SelectModifiers, SelectionOp};
 use std::collections::BTreeSet;
 use ticad_core::lock::is_locked;
 use ticad_core::Snapshot;
-use ticad_engine::command::Value;
+use ticad_engine::command::{Params, Value};
 use ticad_engine::{Engine, Reply};
 use ticad_geom::index::{graphic_prims, pad_prims, text_prims, track_prims, via_layers};
 use ticad_geom::prim::{gap, pt_in_poly, seg_arc, seg_intersect, seg_seg, Prim, P};
@@ -423,8 +424,32 @@ impl SelectLassoTool {
             &self.appearance.get(),
             snapshot,
         );
-        apply_uuids(&self.selection, uuids, op);
-        ToolStep::finish(Vec::new())
+        if op != SelectionOp::Toggle {
+            apply_uuids(&self.selection, uuids, op);
+        }
+        let points_str = pts
+            .iter()
+            .map(|p| {
+                format!(
+                    "{:.4},{:.4}",
+                    p.x as f64 / 1_000_000.0,
+                    p.y as f64 / 1_000_000.0
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mode_str = match op {
+            SelectionOp::Replace => "replace",
+            SelectionOp::Add => "add",
+            SelectionOp::Remove => "remove",
+            SelectionOp::Toggle => "toggle",
+        };
+        ToolStep::finish(vec![ToolCommand::new(
+            "select.lasso",
+            Params::new()
+                .text("points", &points_str)
+                .text("mode", mode_str),
+        )])
     }
 }
 

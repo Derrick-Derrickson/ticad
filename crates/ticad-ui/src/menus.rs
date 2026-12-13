@@ -230,12 +230,22 @@ impl MenuChrome {
         let move_title = crate::tr!("tool-move", context: "Toolbox move tool name");
         let route_title = crate::tr!("tool-route", context: "Toolbox route tool name");
         let draw_title = crate::tr!("tool-draw", context: "Toolbox draw tool name");
+        let lasso_title = crate::tr!("tool-lasso", context: "Toolbox lasso select tool name");
+        let measure_title = crate::tr!("tool-measure", context: "Toolbox measure tool name");
         let tools = vec![
             ToolEntry {
                 id: "select".into(),
                 title: select_title,
                 stage: ToolStage::SelectInspect,
                 binding: Some("Esc".into()),
+                icon: Some("select".into()),
+                command_id: None,
+            },
+            ToolEntry {
+                id: "select.lasso".into(),
+                title: lasso_title,
+                stage: ToolStage::SelectInspect,
+                binding: None,
                 icon: Some("select".into()),
                 command_id: None,
             },
@@ -261,6 +271,14 @@ impl MenuChrome {
                 stage: ToolStage::Draw,
                 binding: None,
                 icon: Some("zone".into()),
+                command_id: None,
+            },
+            ToolEntry {
+                id: "measure".into(),
+                title: measure_title,
+                stage: ToolStage::Measure,
+                binding: None,
+                icon: Some("measure".into()),
                 command_id: None,
             },
         ];

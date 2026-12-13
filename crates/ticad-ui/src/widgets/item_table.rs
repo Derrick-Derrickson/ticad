@@ -206,6 +206,8 @@ pub struct ItemTableState {
     pub editing: Option<ActiveEdit>,
     anchor_row: Option<RowId>,
     last_rendered_range: Range<usize>,
+    last_viewport_rect: Option<Rect>,
+    last_chrome_height: Option<f32>,
     pending_scroll_to_row: Option<RowId>,
     // Projection cache keys:
     cached_version: Option<u64>,
@@ -231,6 +233,8 @@ impl ItemTableState {
             editing: None,
             anchor_row: None,
             last_rendered_range: 0..0,
+            last_viewport_rect: None,
+            last_chrome_height: None,
             pending_scroll_to_row: None,
             cached_version: None,
             cached_row_count: 0,
@@ -240,6 +244,16 @@ impl ItemTableState {
             cached_collapsed: HashSet::new(),
             entries: Vec::new(),
         }
+    }
+
+    /// Scroll viewport rectangle from the most recent rendered frame, if any.
+    pub fn last_viewport_rect(&self) -> Option<Rect> {
+        self.last_viewport_rect
+    }
+
+    /// Measured height of the filter bar and header row above the scroll viewport, if any.
+    pub fn last_chrome_height(&self) -> Option<f32> {
+        self.last_chrome_height
     }
 
     /// Widget ID used for keyboard focus on the table body.
@@ -419,6 +433,7 @@ impl ItemTable {
         state: &mut ItemTableState,
         selection: &HashSet<RowId>,
     ) -> TableOutput {
+        let table_top_y = ui.cursor().min.y;
         let mut output = TableOutput::default();
         state.sync_column_widths(&model.columns);
         state.ensure_projected(model);
@@ -542,6 +557,8 @@ impl ItemTable {
                 scroll_out.inner_rect
             });
 
+        state.last_viewport_rect = Some(h_scroll_out.inner);
+        state.last_chrome_height = Some((h_scroll_out.inner.min.y - table_top_y).max(0.0));
         ui.interact(h_scroll_out.inner, body_id, Sense::focusable_noninteractive());
         if focus_body || output.selection_change.is_some() {
             ui.ctx().memory_mut(|m| m.request_focus(body_id));

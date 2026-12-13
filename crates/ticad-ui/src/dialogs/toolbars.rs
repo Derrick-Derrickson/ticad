@@ -78,12 +78,18 @@ impl ToolbarsDialog {
         let mut pending_cmd: Option<(&'static str, Params)> = None;
         let mut pending_select_cmd: Option<String> = None;
 
+        let bounds = state.dialog_bounds.unwrap_or_else(|| ctx.content_rect());
+        let avail = (bounds.size() - Vec2::splat(40.0)).max(Vec2::splat(200.0));
+        let default_sz = Vec2::new(760.0_f32.min(avail.x), 500.0_f32.min(avail.y));
         egui::Window::new(title)
             .open(&mut open)
             .collapsible(false)
             .resizable(true)
-            .default_size(Vec2::new(760.0, 500.0))
-            .min_size(Vec2::new(560.0, 380.0))
+            .constrain_to(bounds)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .default_size(default_sz)
+            .min_size(Vec2::new(560.0_f32.min(avail.x), 380.0_f32.min(avail.y)))
+            .max_size(avail)
             .show(ctx, |ui| {
                 // Target selector: Toolbar vs Menu + menu path.
                 ui.horizontal(|ui| {
@@ -190,9 +196,10 @@ impl ToolbarsDialog {
                         .collect();
                     cmds.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
 
+                    let list_max_h = (avail.y - 240.0).clamp(60.0, 300.0);
                     egui::ScrollArea::vertical()
                         .id_salt("toolbars_dialog_left")
-                        .max_height(300.0)
+                        .max_height(list_max_h)
                         .show(&mut cols[0], |ui| {
                             if cmds.is_empty() {
                                 let empty_lbl = crate::tr!(
@@ -248,7 +255,7 @@ impl ToolbarsDialog {
 
                     egui::ScrollArea::vertical()
                         .id_salt("toolbars_dialog_right")
-                        .max_height(300.0)
+                        .max_height(list_max_h)
                         .show(&mut cols[1], |ui| {
                             if target_nodes.is_empty() {
                                 let empty_lbl = crate::tr!(
