@@ -36,6 +36,18 @@ fn current_theme(kit: &ticad_ui::testkit::UiTestKit) -> CanvasTheme {
         .expect("Registry")
 }
 
+fn wait_until(
+    kit: &mut ticad_ui::testkit::UiTestKit,
+    timeout: std::time::Duration,
+    mut pred: impl FnMut(&ticad_ui::testkit::UiTestKit) -> bool,
+) {
+    let deadline = std::time::Instant::now() + timeout;
+    while !pred(kit) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        kit.step_frame();
+    }
+}
+
 fn open_layers_panel(kit: &mut ticad_ui::testkit::UiTestKit) {
     assert!(
         kit.shell_mut().workspace.show_panel(PANEL_ID),
@@ -103,6 +115,9 @@ fn req_ui_079_layer_panel_visibility_colour_active() {
     assert_eq!(appearance(&kit).active_layer(), LayerId::F_CU);
     kit.click_by_name("Set active layer B.Cu")
         .expect("active-layer selector for B.Cu");
+    wait_until(&mut kit, std::time::Duration::from_secs(5), |k| {
+        appearance(k).active_layer() == LayerId::B_CU
+    });
     kit.settle();
     assert_eq!(
         appearance(&kit).active_layer(),
@@ -114,6 +129,9 @@ fn req_ui_079_layer_panel_visibility_colour_active() {
     assert!(appearance(&kit).is_layer_visible(LayerId::F_CU));
     kit.click_by_name("Toggle visibility for F.Cu")
         .expect("visibility toggle for F.Cu");
+    wait_until(&mut kit, std::time::Duration::from_secs(5), |k| {
+        !appearance(k).is_layer_visible(LayerId::F_CU)
+    });
     kit.settle();
     assert!(
         !appearance(&kit).is_layer_visible(LayerId::F_CU),
@@ -121,6 +139,9 @@ fn req_ui_079_layer_panel_visibility_colour_active() {
     );
     kit.click_by_name("Toggle visibility for F.Cu")
         .expect("visibility toggle for F.Cu");
+    wait_until(&mut kit, std::time::Duration::from_secs(5), |k| {
+        appearance(k).is_layer_visible(LayerId::F_CU)
+    });
     kit.settle();
     assert!(
         appearance(&kit).is_layer_visible(LayerId::F_CU),
@@ -158,6 +179,9 @@ fn req_ui_079_layer_panel_visibility_colour_active() {
             modifiers: egui::Modifiers::NONE,
         },
     ]);
+    wait_until(&mut kit, std::time::Duration::from_secs(5), |k| {
+        current_theme(k).layer_color(LayerId::F_CU) != before_color
+    });
     kit.settle();
     let after_color = current_theme(&kit).layer_color(LayerId::F_CU);
     assert_ne!(

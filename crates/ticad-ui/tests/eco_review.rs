@@ -355,7 +355,7 @@ fn table_include_checkbox_bounds(kit: &UiTestKit) -> Vec<egui::Rect> {
         .into_iter()
         .filter(|n| {
             n.role == egui::accesskit::Role::CheckBox
-                && n.name.as_deref().unwrap_or("").is_empty()
+                && n.name.as_deref() == Some("Include")
         })
         .filter_map(|n| n.bounds)
         .filter(|b| b.min.y >= opt_bounds.max.y && b.max.y <= apply_bounds.min.y)
