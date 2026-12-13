@@ -17,8 +17,6 @@ const TRANSIENT_MESSAGE_TTL: Duration = Duration::from_secs(5);
 /// Fixed widths (in logical pixels) for status-bar cells so values do not shift (UIG-015).
 const W_CURSOR: f32 = 170.0;
 const W_DELTA: f32 = 280.0;
-const W_GRID: f32 = 96.0;
-const W_ZOOM: f32 = 56.0;
 const W_LAYER: f32 = 76.0;
 const W_UNITS: f32 = 40.0;
 const W_MODE: f32 = 90.0;
@@ -93,7 +91,7 @@ impl Default for StatusBarState {
             delta: None,
             grid: None,
             grid_hidden: false,
-            zoom_pct: Some(100.0),
+            zoom_pct: None,
             layer: None,
             units: LengthUnit::Mm,
             polar_coords: false,
@@ -198,6 +196,10 @@ impl StatusBarState {
             fixed_cell(ui, W_DELTA, &delta_text, tokens, false);
 
             // 3. Active grid
+            let grid_off = crate::tr!(
+                "status-grid-off",
+                context: "Status bar label when snap grid is disabled"
+            );
             let grid_text = match (self.grid, self.grid_hidden) {
                 (Some(g), true) => crate::tr!(
                     "status-grid-hidden",
@@ -209,19 +211,30 @@ impl StatusBarState {
                     context: "Active snap grid spacing in the status bar",
                     grid = format_length(g, self.units, precision)
                 ),
-                (None, _) => crate::tr!(
-                    "status-grid-off",
-                    context: "Status bar label when snap grid is disabled"
-                ),
+                (None, _) => grid_off.clone(),
             };
-            fixed_cell(ui, W_GRID, &grid_text, tokens, false);
+            let longest_grid = crate::tr!(
+                "status-grid-hidden",
+                context: "Active snap grid spacing in the status bar when grid is hidden",
+                grid = format_length(25_400_000, self.units, precision)
+            );
+            let grid_width = measure_mono_width(ui, tokens, &longest_grid)
+                .max(measure_mono_width(ui, tokens, &grid_off))
+                .max(measure_mono_width(ui, tokens, &grid_text))
+                .ceil()
+                + 2.0;
+            fixed_cell(ui, grid_width, &grid_text, tokens, false);
 
             // 4. Zoom
             let zoom_text = match self.zoom_pct {
                 Some(z) => format!("{z:.0}%"),
-                None => "--%".to_owned(),
+                None => String::new(),
             };
-            fixed_cell(ui, W_ZOOM, &zoom_text, tokens, false);
+            let zoom_width = measure_mono_width(ui, tokens, "10000%")
+                .max(measure_mono_width(ui, tokens, &zoom_text))
+                .ceil()
+                + 2.0;
+            fixed_cell(ui, zoom_width, &zoom_text, tokens, false);
 
             // 5. Active layer
             let layer_text = self.layer.as_deref().unwrap_or("--");
@@ -420,6 +433,14 @@ fn format_journal_size(bytes: u64) -> String {
             size = bytes
         )
     }
+}
+
+fn measure_mono_width(ui: &Ui, tokens: &Tokens, text: &str) -> f32 {
+    ui.fonts_mut(|f| {
+        f.layout_no_wrap(text.to_owned(), tokens.text_mono.clone(), tokens.fg_text)
+            .size()
+            .x
+    })
 }
 
 fn fixed_cell(ui: &mut Ui, width: f32, text: &str, tokens: &Tokens, muted: bool) {

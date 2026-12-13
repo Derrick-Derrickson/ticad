@@ -569,3 +569,165 @@ fn status_bar_grid_updates_in_same_frame() {
         "expected 0.25mm grid in status bar after grid.next: {updated}"
     );
 }
+
+// Infrastructure test, no requirement (T2.588: grid and zoom cells are sized from their longest formatted value at the current scale and never truncate).
+#[test]
+fn status_bar_fields_not_truncated() {
+    let dir = std::env::temp_dir().join(format!("ticad_status_trunc_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let board_path = dir.join("board.kicad_pcb");
+    std::fs::write(
+        &board_path,
+        "(kicad_pcb (version 20240108) (generator \"pcbnew\") (general (thickness 1.6)) (layers (0 \"F.Cu\" signal) (44 \"Edge.Cuts\" user)) (setup (pad_to_mask_clearance 0)) (net 0 \"\") (gr_rect (start 0 0) (end 60 40) (stroke (width 0.1)) (layer \"Edge.Cuts\") (uuid \"edge-1\")))",
+    )
+    .unwrap();
+
+    let mut shell = HeadlessShell::new(Some(board_path), [1280, 720]).expect("headless shell starts");
+    shell.render_initial();
+
+    let assert_not_truncated = |shell: &HeadlessShell, text: &str| {
+        let tokens = &shell.shell.state.ui_tokens;
+        let needed_w = shell.egui_ctx().fonts_mut(|f| {
+            f.layout_no_wrap(text.to_owned(), tokens.text_mono.clone(), tokens.fg_text)
+                .size()
+                .x
+        });
+        let rect = shell
+            .find_text_rect(text)
+            .unwrap_or_else(|| panic!("expected '{text}' in status bar: {:?}", shell.visible_strings()));
+        assert!(
+            rect.width() + 5.0 >= needed_w,
+            "status bar cell for '{text}' truncated: rect_w={:.2} < needed_w={needed_w:.2}",
+            rect.width()
+        );
+    };
+
+    assert_not_truncated(&shell, "Grid: 1.00mm");
+    let zoom_initial = format!(
+        "{:.0}%",
+        ticad_edit::view_zoom::zoom_percent(&shell.shell.state.editor.view)
+    );
+    assert_not_truncated(&shell, &zoom_initial);
+
+    // Also test at a larger font scale and with large zoom.
+    let mode = shell.shell.state.ui_tokens.mode;
+    let scaled_tokens = ticad_ui::tokens::Tokens::for_theme(mode).with_font_scale(1.5);
+    let scaled_mono_size = scaled_tokens.text_mono.size;
+    shell.shell.state.ui_tokens = scaled_tokens;
+    shell
+        .shell
+        .state
+        .send_command("view.zoom", ticad_engine::command::Params::new().text("level", "3200%"));
+    shell.step_input(
+        egui::Event::PointerMoved(egui::pos2(20.0, 20.0)),
+        Duration::from_millis(50),
+    );
+    assert!(
+        (shell.shell.state.ui_tokens.text_mono.size - scaled_mono_size).abs() < 1e-4,
+        "ShellState rebuilt ui_tokens from prefs on the next frame: got {}, expected {scaled_mono_size}",
+        shell.shell.state.ui_tokens.text_mono.size
+    );
+
+    assert_not_truncated(&shell, "Grid: 1.00mm");
+    assert_not_truncated(&shell, "3200%");
+
+    // Hide the grid ("(hidden)") and verify that label also fits without truncation.
+    shell
+        .shell
+        .state
+        .send_command("view.grid", ticad_engine::command::Params::new().text("state", "off"));
+    shell.step_input(
+        egui::Event::PointerMoved(egui::pos2(22.0, 22.0)),
+        Duration::from_millis(70),
+    );
+    assert_not_truncated(&shell, "Grid: 1.00mm (hidden)");
+    assert_not_truncated(&shell, "3200%");
+
+    drop(shell);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Infrastructure test, no requirement (T2.588: status bar zoom cell matches zoom_percent(&view) in full).
+#[test]
+fn status_zoom_matches_view() {
+    let dir = std::env::temp_dir().join(format!("ticad_status_zoom_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let board_path = dir.join("board.kicad_pcb");
+    std::fs::write(
+        &board_path,
+        "(kicad_pcb (version 20240108) (generator \"pcbnew\") (general (thickness 1.6)) (layers (0 \"F.Cu\" signal)) (setup (pad_to_mask_clearance 0)) (net 0 \"\"))",
+    )
+    .unwrap();
+
+    let mut shell = HeadlessShell::new(Some(board_path), [1280, 720]).expect("headless shell starts");
+    shell.render_initial();
+
+    let expected_initial = format!(
+        "{:.0}%",
+        ticad_edit::view_zoom::zoom_percent(&shell.shell.state.editor.view)
+    );
+    let initial = shell.visible_strings();
+    assert!(
+        initial.iter().any(|s| s == &expected_initial),
+        "expected initial zoom '{expected_initial}' in status bar: {initial:?}"
+    );
+
+    shell
+        .shell
+        .state
+        .send_command("view.zoom", ticad_engine::command::Params::new().text("level", "200%"));
+    shell.step_input(
+        egui::Event::PointerMoved(egui::pos2(20.0, 20.0)),
+        Duration::from_millis(50),
+    );
+    let expected_after = format!(
+        "{:.0}%",
+        ticad_edit::view_zoom::zoom_percent(&shell.shell.state.editor.view)
+    );
+    assert_eq!(expected_after, "200%");
+    let after = shell.visible_strings().to_vec();
+    drop(shell);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert!(
+        after.iter().any(|s| s == &expected_after),
+        "expected updated zoom '{expected_after}' in status bar: {after:?}"
+    );
+}
+
+// Infrastructure test, no requirement (T2.588: with no board open, zoom_pct is None and zoom cell is blank).
+#[test]
+fn status_zoom_blank_without_board() {
+    let mut shell = HeadlessShell::new(None, [1280, 720]).expect("headless shell starts");
+    shell.render_initial();
+    shell.step_input(
+        egui::Event::PointerMoved(egui::pos2(20.0, 20.0)),
+        Duration::from_millis(50),
+    );
+
+    assert_eq!(
+        shell.shell.state.status.zoom_pct, None,
+        "zoom_pct must be None when no board is open"
+    );
+    let status_bar = shell
+        .regions()
+        .status_bar
+        .expect("status_bar region present");
+    let has_percent_in_status = shell
+        .visible_strings()
+        .iter()
+        .filter(|s| s.trim_end().ends_with('%'))
+        .any(|s| {
+            shell
+                .find_all_text_rects(s)
+                .into_iter()
+                .any(|r| status_bar.intersects(r))
+        });
+    assert!(
+        !has_percent_in_status,
+        "zoom cell must be blank when no board is open, got: {:?}",
+        shell.visible_strings()
+    );
+}

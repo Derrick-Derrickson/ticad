@@ -641,7 +641,9 @@ fn arch_ui_005_view_zoom_in_bypasses_blocked_commit_thread() {
     )
     .expect("register test.block");
 
+    let (dir, pcb) = make_temp_board("arch-ui-005");
     let mut engine = Engine::new();
+    engine.new_board(&pcb, 2, &[], None).expect("new_board");
     engine.set_dispatch(Arc::new(reg));
     let handle = EngineHandle::spawn(engine);
 
@@ -654,6 +656,7 @@ fn arch_ui_005_view_zoom_in_bypasses_blocked_commit_thread() {
         .expect("commit thread enters test.block");
 
     let before = state.editor.view.clone();
+    let zoom_before = state.status.zoom_pct;
     state.send_command("view.zoom_in", Params::new());
 
     // View must update synchronously in the same frame while the commit thread is blocked.
@@ -664,12 +667,21 @@ fn arch_ui_005_view_zoom_in_bypasses_blocked_commit_thread() {
         state.editor.view.nm_per_px
     );
     assert!(state.status.zoom_pct.is_some());
+    assert!(
+        state.status.zoom_pct > zoom_before,
+        "expected zoom_pct to increase in the same frame: before={zoom_before:?} after={:?}",
+        state.status.zoom_pct
+    );
 
     let _ = release_tx.send(());
     let reply = held
         .recv_timeout(Duration::from_secs(5))
         .expect("test.block completes after release");
     assert_eq!(reply.text, "released");
+
+    drop(state);
+    drop(handle);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // Infrastructure test, no requirement (T2.040: canvas wheel burst & middle-drag pan record one history entry).
