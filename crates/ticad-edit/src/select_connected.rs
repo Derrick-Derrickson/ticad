@@ -360,7 +360,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let selection = r.selection();
     let state = r.select_connected();
     let filter = r.select_filter();
-    let mut spec = CommandSpec::new("select.connected", "Select connected copper");
+    let mut spec = CommandSpec::new("select.connected", "Select Connected Copper");
     spec.description =
         "Select connected copper and widen on repeat from segment to track, connection, and net."
             .into();

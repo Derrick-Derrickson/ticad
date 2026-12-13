@@ -224,12 +224,7 @@ fn build_readout_lines(
     );
 
     let active_layer = settings.appearance.active_layer();
-    let layer_name = board
-        .layers
-        .iter()
-        .find(|l| l.id == active_layer)
-        .map(|l| l.name())
-        .unwrap_or_else(|| active_layer.name());
+    let layer_name = crate::panels::layers::layer_display_name(board, active_layer);
 
     let layer_grid_line = match board.grids.active_grid() {
         Some(g) => crate::tr!(
@@ -273,7 +268,7 @@ fn describe_candidate(
     units: LengthUnit,
     precision: u32,
 ) -> String {
-    let layer = cand.layer.name();
+    let layer = crate::panels::layers::layer_display_name(board, cand.layer);
     let summary = match board.item(cand.id) {
         Some(Item::Track(trk)) => {
             let w = format_length(trk.width, units, precision);

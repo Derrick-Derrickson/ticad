@@ -366,7 +366,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let keymap = r.keymap();
     let store = r.keymap_presets();
 
-    let mut cmd = CommandSpec::new("keys.preset", "Switch shortcut preset");
+    let mut cmd = CommandSpec::new("keys.preset", "Switch Shortcut Preset");
     cmd.description = "Switch the active keyboard shortcut preset while keeping user overrides.".into();
     cmd.keywords = vec![
         "key".into(),

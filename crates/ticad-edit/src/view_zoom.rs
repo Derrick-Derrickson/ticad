@@ -533,7 +533,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let view_preset_next = r.view();
     let view_preset_prev = r.view();
 
-    let mut zoom_in_cmd = CommandSpec::new("view.zoom_in", "Zoom in");
+    let mut zoom_in_cmd = CommandSpec::new("view.zoom_in", "Zoom In");
     zoom_in_cmd.description =
         "Zoom in by one step about the cursor when over the canvas, or the viewport centre.".into();
     zoom_in_cmd.keywords = vec!["zoom".into(), "in".into(), "magnify".into(), "view".into()];
@@ -550,7 +550,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut zoom_out_cmd = CommandSpec::new("view.zoom_out", "Zoom out");
+    let mut zoom_out_cmd = CommandSpec::new("view.zoom_out", "Zoom Out");
     zoom_out_cmd.description =
         "Zoom out by one step about the cursor when over the canvas, or the viewport centre."
             .into();
@@ -568,7 +568,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut zoom_cmd = CommandSpec::new("view.zoom", "Zoom to level");
+    let mut zoom_cmd = CommandSpec::new("view.zoom", "Zoom to Level");
     zoom_cmd.description =
         "Zoom to a preset or explicit percentage level (e.g. 100%, 200%, 1:1).".into();
     zoom_cmd.keywords = vec![
@@ -602,7 +602,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut preset_next_cmd = CommandSpec::new("view.zoom_preset_next", "Zoom to next preset");
+    let mut preset_next_cmd = CommandSpec::new("view.zoom_preset_next", "Zoom to Next Preset");
     preset_next_cmd.description =
         "Zoom in to the next preset magnification level about the cursor or viewport centre."
             .into();
@@ -619,7 +619,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut preset_prev_cmd = CommandSpec::new("view.zoom_preset_prev", "Zoom to previous preset");
+    let mut preset_prev_cmd = CommandSpec::new("view.zoom_preset_prev", "Zoom to Previous Preset");
     preset_prev_cmd.description =
         "Zoom out to the previous preset magnification level about the cursor or viewport centre."
             .into();

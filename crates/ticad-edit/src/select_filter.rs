@@ -579,7 +579,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let handle = r.select_filter();
     let mut spec = filter_spec(
         "select.filter",
-        "Set selection filter",
+        "Set Selection Filter",
         "Configure which object types, side, layer, and locked state can be selected.",
         &["types", "side", "layer", "locked"],
     );
@@ -636,7 +636,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     r.register(
         filter_spec(
             "select.filter_reset",
-            "Reset selection filter",
+            "Reset Selection Filter",
             "Reset the selection filter to allow all object types, sides, and layers.",
             &["reset", "clear", "all"],
         ),
@@ -649,7 +649,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let handle = r.select_filter();
     let mut type_spec = filter_spec(
         "select.filter_type",
-        "Toggle selection filter type",
+        "Toggle Selection Filter Type",
         "Enable, disable, or toggle one object type in the selection filter.",
         &["type", "toggle"],
     );
@@ -681,7 +681,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let handle = r.select_filter();
     let mut locked_spec = filter_spec(
         "select.locked_selectable",
-        "Set locked object selectability",
+        "Set Locked Object Selectability",
         "Choose whether locked objects can be selected.",
         &["locked", "protect"],
     );

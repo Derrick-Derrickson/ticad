@@ -613,7 +613,8 @@ impl BoardSetupDialog {
                                                     }
                                                 }
                                             }
-                                            let opts = PropertyFormOptions::dialog(unit);
+                                            let opts = PropertyFormOptions::dialog(unit)
+                                                .with_fixed_precision_lengths(true);
                                             let edits =
                                                 self.form.show(ui, &sections, &tokens, &opts);
                                             if !page_read_only {
@@ -724,7 +725,7 @@ pub(super) fn reflected_setting_field(
 
     let kind = field_kind_for_design_type(ty, unit);
     let value = match value_opt {
-        Some(v) => field_value_from_design(&v),
+        Some(v) => field_value_from_design(board, &v),
         None => default_field_value(&kind),
     };
     FormField::new(path, title, kind, value).read_only(read_only)
@@ -752,7 +753,7 @@ fn field_kind_for_design_type(ty: ValueType, unit: LengthUnit) -> FieldKind {
     }
 }
 
-fn field_value_from_design(v: &Value) -> FieldValue {
+fn field_value_from_design(board: &Board, v: &Value) -> FieldValue {
     match v {
         Value::Bool(b) => FieldValue::Bool(*b),
         Value::Int(i) => FieldValue::Int(*i),
@@ -768,8 +769,12 @@ fn field_value_from_design(v: &Value) -> FieldValue {
         Value::Point(p) => FieldValue::Point(p.x, p.y),
         Value::Size(w, h) => FieldValue::Size(*w, *h),
         Value::Net(id) => FieldValue::Net(format!("{}", id.0)),
-        Value::Layer(l) => FieldValue::Layer(l.name()),
-        Value::Layers(s) => FieldValue::Layers(s.iter().map(|l| l.name()).collect()),
+        Value::Layer(l) => FieldValue::Layer(crate::panels::layers::layer_display_name(board, *l)),
+        Value::Layers(s) => FieldValue::Layers(
+            s.iter()
+                .map(|l| crate::panels::layers::layer_display_name(board, l))
+                .collect(),
+        ),
     }
 }
 

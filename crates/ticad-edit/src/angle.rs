@@ -272,7 +272,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let _ = prefs.register_schema(register_angle_prefs);
 
     let prefs_set = prefs.clone();
-    let mut set_cmd = CommandSpec::new("snap.angle", "Set angle constraint");
+    let mut set_cmd = CommandSpec::new("snap.angle", "Set Angle Constraint");
     set_cmd.description =
         "Set the angle constraint mode (free, 90, or 45) for placement and/or graphics.".into();
     set_cmd.keywords = vec![
@@ -323,7 +323,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     let prefs_cycle = prefs;
-    let mut cycle_cmd = CommandSpec::new("snap.angle_cycle", "Cycle angle constraint");
+    let mut cycle_cmd = CommandSpec::new("snap.angle_cycle", "Cycle Angle Constraint");
     cycle_cmd.description =
         "Cycle the angle constraint mode (free, 90, 45) for placement and/or graphics.".into();
     cycle_cmd.keywords = vec![

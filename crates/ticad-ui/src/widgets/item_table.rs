@@ -1124,11 +1124,27 @@ fn compute_click_selection(
     }
 }
 
+fn format_number_for_edit(v: f64) -> String {
+    if !v.is_finite() {
+        return String::new();
+    }
+    let s = format!("{v:.9}");
+    let trimmed = s.trim_end_matches('0').trim_end_matches('.');
+    if trimmed == "-0" {
+        "0".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
 fn start_cell_edit(model: &TableModel, state: &mut ItemTableState, row: &TableRow, col: usize) {
     let initial = row
         .cells
         .get(col)
-        .map(|c| c.display_str().to_owned())
+        .map(|c| match c {
+            CellValue::Number { value, .. } => format_number_for_edit(*value),
+            _ => c.display_str().to_owned(),
+        })
         .unwrap_or_default();
     let _ = model;
     state.editing = Some(ActiveEdit {

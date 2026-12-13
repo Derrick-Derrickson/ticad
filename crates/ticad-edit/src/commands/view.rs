@@ -57,7 +57,7 @@ pub fn register_view_prefs(schema: &mut PrefSchema) {
         let _ = schema.register(SettingDef::new(
             PREF_CURSOR_READOUT,
             "Display",
-            "Cursor readout overlay",
+            "Cursor Readout Overlay",
             "Show a heads-up readout near the cursor with position, delta, layer, grid, and hovered object details.",
             PrefValue::Bool(false),
         ));
@@ -368,7 +368,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     // view.cursor_readout
-    let mut readout_cmd = CommandSpec::new("view.cursor_readout", "Cursor readout overlay");
+    let mut readout_cmd = CommandSpec::new("view.cursor_readout", "Cursor Readout Overlay");
     readout_cmd.description =
         "Switch the cursor heads-up readout overlay on or off.".into();
     readout_cmd.keywords = vec![

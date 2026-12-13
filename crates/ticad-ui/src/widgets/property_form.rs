@@ -10,7 +10,7 @@ use ticad_model::numeric::LengthUnit;
 use ticad_model::reflect::ValueType;
 
 use crate::tokens::Tokens;
-use crate::widgets::fields::{render_field, FieldKind, FieldState, FieldValue};
+use crate::widgets::fields::{render_field_with_precision, FieldKind, FieldState, FieldValue};
 
 /// A single committed edit emitted by [`PropertyForm::show`] for the caller to turn into a
 /// registry command.
@@ -44,6 +44,7 @@ pub struct PropertyFormOptions {
     pub unit: LengthUnit,
     pub inset: FormInset,
     pub label_width: f32,
+    pub fixed_precision_lengths: bool,
 }
 
 impl PropertyFormOptions {
@@ -52,6 +53,7 @@ impl PropertyFormOptions {
             unit,
             inset: FormInset::Panel,
             label_width: 140.0,
+            fixed_precision_lengths: false,
         }
     }
 
@@ -60,7 +62,13 @@ impl PropertyFormOptions {
             unit,
             inset: FormInset::Dialog,
             label_width: 160.0,
+            fixed_precision_lengths: false,
         }
+    }
+
+    pub fn with_fixed_precision_lengths(mut self, fixed: bool) -> Self {
+        self.fixed_precision_lengths = fixed;
+        self
     }
 }
 
@@ -339,7 +347,14 @@ impl PropertyForm {
 
                                     // Right column: left-aligned control.
                                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                                        render_field(ui, &self.id, field, state, tokens)
+                                        render_field_with_precision(
+                                            ui,
+                                            &self.id,
+                                            field,
+                                            state,
+                                            tokens,
+                                            opts.fixed_precision_lengths,
+                                        )
                                     })
                                     .inner
                                 })
@@ -363,7 +378,14 @@ impl PropertyForm {
                                         lbl.on_hover_text(desc);
                                     }
                                     ui.add_space(2.0);
-                                    render_field(ui, &self.id, field, state, tokens)
+                                    render_field_with_precision(
+                                        ui,
+                                        &self.id,
+                                        field,
+                                        state,
+                                        tokens,
+                                        opts.fixed_precision_lengths,
+                                    )
                                 })
                                 .inner
                             };

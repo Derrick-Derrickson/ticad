@@ -84,14 +84,14 @@ impl ColoursPage {
         ui.add_space(tokens.space_s);
 
         let layer_rows = collect_layer_rows(&active_theme, state);
-        for (layer_name, color) in layer_rows {
+        for (layer_id, layer_label, color) in layer_rows {
             self.draw_item_row(
                 ui,
                 state,
                 tokens,
                 &active_name,
-                &layer_name,
-                &layer_name,
+                &layer_id,
+                &layer_label,
                 color,
             );
         }
@@ -628,21 +628,23 @@ fn system_item_rows(theme: &CanvasTheme) -> Vec<(&'static str, String, Color)> {
     ]
 }
 
-fn collect_layer_rows(theme: &CanvasTheme, state: &ShellState) -> Vec<(String, Color)> {
+fn collect_layer_rows(theme: &CanvasTheme, state: &ShellState) -> Vec<(String, String, Color)> {
     let mut seen = BTreeSet::new();
     let mut rows = Vec::new();
     if let Some(snap) = &state.snapshot {
         for layer in &snap.board.layers {
             let name = layer.id.name().to_owned();
             if seen.insert(name.clone()) {
-                rows.push((name, theme.layer_color(layer.id)));
+                let label = crate::panels::layers::layer_def_display_name(layer);
+                rows.push((name, label, theme.layer_color(layer.id)));
             }
         }
     }
     for (layer_id, color) in theme.layers() {
         let name = layer_id.name().to_owned();
         if seen.insert(name.clone()) {
-            rows.push((name, color));
+            let label = crate::panels::layers::layer_display_name_for_id(layer_id);
+            rows.push((name, label, color));
         }
     }
     rows

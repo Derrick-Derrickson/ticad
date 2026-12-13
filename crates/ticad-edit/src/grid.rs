@@ -97,7 +97,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "grid.add",
-            "Add grid",
+            "Add Grid",
             "Add a named grid with X and Y spacing, origin and kind to the board's grid list.",
             vec![
                 ParamSpec::required("name", ParamType::Text).doc("Unique grid name."),
@@ -114,7 +114,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "grid.edit",
-            "Edit grid",
+            "Edit Grid",
             "Edit the name, spacing, origin or kind of an existing grid in the board's grid list.",
             vec![
                 ParamSpec::required("name", ParamType::Text).doc("Name of the grid to edit."),
@@ -132,7 +132,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "grid.remove",
-            "Remove grid",
+            "Remove Grid",
             "Remove a named grid from the board's grid list.",
             vec![ParamSpec::required("name", ParamType::Text).doc("Name of the grid to remove.")],
             "grid.remove fine",
@@ -142,7 +142,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "grid.move",
-            "Move grid",
+            "Move Grid",
             "Reorder a named grid to a 0-based position in the board's grid list.",
             vec![
                 ParamSpec::required("name", ParamType::Text).doc("Name of the grid to move."),
@@ -155,7 +155,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "grid.set",
-            "Set active grid",
+            "Set Active Grid",
             "Select a named grid from the board's grid list as the active grid.",
             vec![ParamSpec::required("name", ParamType::Text).doc("Name of the grid to activate.")],
             "grid.set fine",

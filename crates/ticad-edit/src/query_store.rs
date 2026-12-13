@@ -463,7 +463,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     r.register(
         spec(
             "query.save",
-            "Save query",
+            "Save Query",
             "Save a named query expression to user or project storage.",
             "query.save my_tracks \"Type == 'Track'\"",
             vec![
@@ -516,7 +516,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     r.register(
         spec(
             "query.run",
-            "Run saved query",
+            "Run Saved Query",
             "Run a named saved query on the open board.",
             "query.run my_tracks",
             vec![
@@ -584,7 +584,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     r.register(
         spec(
             "query.delete",
-            "Delete saved query",
+            "Delete Saved Query",
             "Delete a named saved query from user or project storage.",
             "query.delete my_tracks",
             vec![

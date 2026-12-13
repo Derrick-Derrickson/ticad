@@ -223,11 +223,11 @@ fn req_rte_044_routing_settings_panel_exposes_options() {
     );
 
     // 1b. With NO stub tool, edits go through `route.options` to the real engine.
-    select_combo_option(&mut kit, "Router mode:", "shove");
+    select_combo_option(&mut kit, "Router mode:", "Shove");
     let shove_node_real = kit.find_by_name("Via shoving").expect("Via shoving");
     kit.click_pos(shove_node_real.bounds.expect("bounds").center());
     kit.settle();
-    select_combo_option(&mut kit, "Optimisation effort:", "high");
+    select_combo_option(&mut kit, "Optimisation effort:", "High");
     settle_async(&mut kit);
 
     let eng_settings = kit.shell().state.handle.route_settings();
@@ -272,7 +272,7 @@ fn req_rte_044_routing_settings_panel_exposes_options() {
         mode_combo
             .name
             .as_deref()
-            .is_some_and(|n| n.contains("walkaround")),
+            .is_some_and(|n| n.contains("Walkaround")),
         "panel should reflect external route.mode=walkaround, got {:?}",
         mode_combo.name
     );
@@ -286,7 +286,7 @@ fn req_rte_044_routing_settings_panel_exposes_options() {
     redraw(&mut kit);
     let mode_combo = find_combo_by_prefix(&kit, "Router mode:").expect("Router mode combo");
     assert!(
-        mode_combo.name.as_deref().is_some_and(|n| n.contains("shove")),
+        mode_combo.name.as_deref().is_some_and(|n| n.contains("Shove")),
         "panel should reflect route.next_mode -> shove, got {:?}",
         mode_combo.name
     );
@@ -379,8 +379,8 @@ fn req_rte_044_routing_settings_panel_exposes_options() {
     click_named(&mut kit, "Pad optimisation");
     click_named(&mut kit, "Snapping");
 
-    select_combo_option(&mut kit, "Router mode:", "shove");
-    select_combo_option(&mut kit, "Optimisation effort:", "high");
+    select_combo_option(&mut kit, "Router mode:", "Shove");
+    select_combo_option(&mut kit, "Optimisation effort:", "High");
     settle_async(&mut kit);
 
     // Expand the collapsed "Additional Options" section (UIG-104) to edit the part-B schema option.

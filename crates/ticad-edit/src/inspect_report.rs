@@ -396,7 +396,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let selection = r.selection();
     let units = r.units();
 
-    let mut report_spec = CommandSpec::new("inspect.report", "Object information report");
+    let mut report_spec = CommandSpec::new("inspect.report", "Object Information Report");
     report_spec.description = "Show a detailed text report for the selected object covering geometry, layer, net, rule values and connectivity.".into();
     report_spec.keywords = vec![
         "inspect".into(),
@@ -430,7 +430,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     let mut copy_spec =
-        CommandSpec::new("inspect.report_copy", "Copy object information report");
+        CommandSpec::new("inspect.report_copy", "Copy Object Information Report");
     copy_spec.description =
         "Copy the detailed text report for the selected object to the clipboard as text.".into();
     copy_spec.keywords = vec![
@@ -465,7 +465,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let view_obj = r.view();
     let appearance_obj = r.appearance();
     let filter_obj = r.select_filter();
-    let mut under_cursor_spec = CommandSpec::new("inspect.under_cursor", "Objects under cursor");
+    let mut under_cursor_spec = CommandSpec::new("inspect.under_cursor", "Objects Under Cursor");
     under_cursor_spec.description =
         "Open a pop-up listing all objects under the cursor with select, zoom and inspect actions."
             .into();
@@ -527,7 +527,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
 
     let view_drc = r.view();
     let mut drc_under_cursor_spec =
-        CommandSpec::new("drc.under_cursor", "Violations under cursor");
+        CommandSpec::new("drc.under_cursor", "Violations Under Cursor");
     drc_under_cursor_spec.description =
         "Open a pop-up listing all rule violations under the cursor with select, zoom and inspect actions."
             .into();

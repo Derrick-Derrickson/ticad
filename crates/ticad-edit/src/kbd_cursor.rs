@@ -306,7 +306,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let dirs = [
         (
             "cursor.left",
-            "Move cursor left",
+            "Move Cursor Left",
             "Move the canvas cursor left by one grid step or a larger step when fast is set.",
             "View/Cursor/Move Left",
             "Alt+Left",
@@ -314,7 +314,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         ),
         (
             "cursor.right",
-            "Move cursor right",
+            "Move Cursor Right",
             "Move the canvas cursor right by one grid step or a larger step when fast is set.",
             "View/Cursor/Move Right",
             "Alt+Right",
@@ -322,7 +322,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         ),
         (
             "cursor.up",
-            "Move cursor up",
+            "Move Cursor Up",
             "Move the canvas cursor up by one grid step or a larger step when fast is set.",
             "View/Cursor/Move Up",
             "Alt+Up",
@@ -330,7 +330,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         ),
         (
             "cursor.down",
-            "Move cursor down",
+            "Move Cursor Down",
             "Move the canvas cursor down by one grid step or a larger step when fast is set.",
             "View/Cursor/Move Down",
             "Alt+Down",
@@ -369,7 +369,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     for (id, title, desc, menu, binding, kind, reply_msg) in [
         (
             "cursor.click",
-            "Click at cursor",
+            "Click at Cursor",
             "Send a left mouse click at the current canvas cursor position to the active tool.",
             "View/Cursor/Click",
             "Alt+Enter",
@@ -378,7 +378,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         ),
         (
             "cursor.double_click",
-            "Double-click at cursor",
+            "Double-Click at Cursor",
             "Send a left mouse double-click at the current canvas cursor position to the active tool.",
             "View/Cursor/Double Click",
             "Alt+Shift+Enter",

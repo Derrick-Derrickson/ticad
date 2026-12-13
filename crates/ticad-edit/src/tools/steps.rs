@@ -239,7 +239,7 @@ pub(crate) fn step_back_route(engine: &mut Engine, steps: usize) -> Result<Reply
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let handle = r.tool_back();
     let enabled_handle = r.tool_back();
-    let mut spec = CommandSpec::new("tool.back", "Remove last point");
+    let mut spec = CommandSpec::new("tool.back", "Remove Last Point");
     spec.description =
         "Remove the last point or segment of the active multi-step operation without cancelling it."
             .into();

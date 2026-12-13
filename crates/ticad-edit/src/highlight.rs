@@ -342,7 +342,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let hl_net = r.highlight();
     let mut net_cmd = highlight_spec(
         "highlight.net",
-        "Highlight nets",
+        "Highlight Nets",
         "Highlight one or more nets and dim all other objects.",
         &["highlight", "net", "dim", "contrast", "signal"],
     );
@@ -377,7 +377,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let hl_toggle = r.highlight();
     let mut toggle_cmd = highlight_spec(
         "highlight.toggle",
-        "Toggle last net highlight",
+        "Toggle Last Net Highlight",
         "Toggle the most recent net highlight off and on.",
         &["highlight", "toggle", "net", "last", "previous"],
     );
@@ -405,7 +405,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let hl_clear = r.highlight();
     let mut clear_cmd = highlight_spec(
         "highlight.clear",
-        "Clear net highlight",
+        "Clear Net Highlight",
         "Clear the active net highlight.",
         &["highlight", "clear", "net", "reset"],
     );
@@ -421,7 +421,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let hl_dim = r.highlight();
     let mut dim_cmd = highlight_spec(
         "highlight.dim",
-        "Set highlight dim intensity",
+        "Set Highlight Dim Intensity",
         "Set the brightness intensity for non-highlighted objects.",
         &["highlight", "dim", "intensity", "contrast", "opacity"],
     );

@@ -17,7 +17,7 @@ use ticad_model::units::Nm;
 use ticad_model::Board;
 
 use crate::tokens::{self, Tokens};
-use crate::widgets::format_length_field;
+use crate::widgets::format_length_readout;
 
 /// Minimum drawn height (in logical pixels) for any layer band in the 2D cross-section.
 pub const MIN_BAND_PX: f32 = 14.0;
@@ -255,7 +255,7 @@ pub fn build_stack_cross_section_layout(
             kind: layer.kind,
             material: layer.slab.material.clone(),
             thickness_nm: t_nm,
-            thickness_label: format_length_field(t_nm, unit),
+            thickness_label: format_length_readout(t_nm, unit),
             y_top,
             y_bot,
             height,
@@ -271,7 +271,7 @@ pub fn build_stack_cross_section_layout(
         layers,
         via_spans: collect_via_spans(board),
         total_thickness_nm,
-        total_thickness_label: format_length_field(total_thickness_nm, unit),
+        total_thickness_label: format_length_readout(total_thickness_nm, unit),
         total_height: y,
         via_barrel_color: [plated.r, plated.g, plated.b, plated.a],
         background_color: [bg.r, bg.g, bg.b, bg.a],

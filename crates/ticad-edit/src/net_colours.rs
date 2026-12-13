@@ -479,7 +479,7 @@ fn resolve_target<'a>(
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let handle = r.net_colours();
 
-    let mut cmd = CommandSpec::new("net.colour", "Assign net or net class colour");
+    let mut cmd = CommandSpec::new("net.colour", "Assign Net or Net Class Colour");
     cmd.description =
         "Assign a display colour, mode (ratsnest, all, or off), and optional pattern to a net or net class."
             .into();

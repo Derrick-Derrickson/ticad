@@ -246,7 +246,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let filter = r.select_filter();
     let mut spec = net_spec(
         "select.net",
-        "Select by net",
+        "Select by Net",
         "Select every item of the named net or of the nets in the current selection.",
         &[],
     );
@@ -264,7 +264,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let filter = r.select_filter();
     let mut spec = net_spec(
         "select.net_remove",
-        "Deselect by net",
+        "Deselect by Net",
         "Deselect every item of the named net or of the nets in the current selection.",
         &["deselect", "remove"],
     );
@@ -282,7 +282,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let filter = r.select_filter();
     let mut spec = net_spec(
         "select.net_copper",
-        "Select net copper",
+        "Select Net Copper",
         "Select all copper items (tracks, vias, pads, copper zones) on the named net.",
         &["copper"],
     );

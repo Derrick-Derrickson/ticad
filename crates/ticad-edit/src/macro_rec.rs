@@ -216,7 +216,7 @@ fn play_script(engine: &mut Engine, reg: &Registry, file: &str, source: &str) ->
 /// Register `macro.record`, `macro.stop`, `macro.save`, and `macro.play`.
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let rec_handle = r.macro_rec();
-    let mut rec = CommandSpec::new("macro.record", "Record macro");
+    let mut rec = CommandSpec::new("macro.record", "Record Macro");
     rec.description = "Start recording interactive commands and tool points as a tl script.".into();
     rec.keywords = vec!["macro".into(), "record".into(), "script".into()];
     rec.menu = Some("Tools/Macro/Record".into());
@@ -231,7 +231,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     let stop_handle = r.macro_rec();
-    let mut stop = CommandSpec::new("macro.stop", "Stop macro recording");
+    let mut stop = CommandSpec::new("macro.stop", "Stop Macro Recording");
     stop.description = "Stop recording the current macro.".into();
     stop.keywords = vec!["macro".into(), "stop".into(), "record".into()];
     stop.menu = Some("Tools/Macro/Stop".into());
@@ -246,7 +246,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     let save_handle = r.macro_rec();
-    let mut save = CommandSpec::new("macro.save", "Save macro");
+    let mut save = CommandSpec::new("macro.save", "Save Macro");
     save.description = "Save the recorded macro to a plain tl script file.".into();
     save.keywords = vec!["macro".into(), "save".into(), "export".into(), "tl".into()];
     save.menu = Some("Tools/Macro/Save".into());
@@ -269,7 +269,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut play = CommandSpec::new("macro.play", "Play macro");
+    let mut play = CommandSpec::new("macro.play", "Play Macro");
     play.description = "Replay a saved tl macro script against the open board.".into();
     play.keywords = vec!["macro".into(), "play".into(), "replay".into(), "tl".into()];
     play.menu = Some("Tools/Macro/Play".into());

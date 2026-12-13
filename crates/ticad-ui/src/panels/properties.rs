@@ -275,7 +275,11 @@ pub fn compute_selection_properties(
         values.insert(desc.name.to_owned(), field_val);
     }
 
-    let layers: Vec<String> = board.layers.iter().map(|l| l.id.name()).collect();
+    let layers: Vec<String> = board
+        .layers
+        .iter()
+        .map(crate::panels::layers::layer_def_display_name)
+        .collect();
     let nets: Vec<String> = board.nets.as_ref().clone();
     let sections =
         FormSection::from_property_descriptors(&shared_descs, &values, unit, &layers, &nets);
@@ -305,8 +309,12 @@ fn reflect_value_to_field_value(board: &Board, val: &ReflectValue) -> FieldValue
         ReflectValue::Net(id) => {
             FieldValue::Net(board.nets.get(id.0 as usize).cloned().unwrap_or_default())
         }
-        ReflectValue::Layer(l) => FieldValue::Layer(l.name()),
-        ReflectValue::Layers(s) => FieldValue::Layers(s.iter().map(|l| l.name()).collect()),
+        ReflectValue::Layer(l) => FieldValue::Layer(crate::panels::layers::layer_display_name(board, *l)),
+        ReflectValue::Layers(s) => FieldValue::Layers(
+            s.iter()
+                .map(|l| crate::panels::layers::layer_display_name(board, l))
+                .collect(),
+        ),
     }
 }
 
@@ -538,6 +546,13 @@ impl PropertiesPanel {
             .map_or(LengthUnit::Mm, |u| u.get().unit)
     }
 
+    fn map_layer_edit_value(state: &ShellState, prop_name: &str, value: &str) -> String {
+        let Some(snap) = state.snapshot.as_ref() else {
+            return value.to_owned();
+        };
+        crate::panels::layers::map_layer_edit_value(&snap.board, prop_name, value)
+    }
+
     fn dispatch_selection_edits(state: &mut ShellState, uuids: &[String], edits: Vec<FormEdit>) {
         if edits.is_empty() || uuids.is_empty() {
             return;
@@ -545,7 +560,8 @@ impl PropertiesPanel {
         if uuids.len() == 1 {
             let target = &uuids[0];
             for edit in edits {
-                let props = format!("{}={}", edit.name, edit.value);
+                let val = Self::map_layer_edit_value(state, &edit.name, &edit.value);
+                let props = format!("{}={val}", edit.name);
                 state.send_command(
                     "object.set",
                     Params::new().text("target", target).text("props", &props),
@@ -554,11 +570,12 @@ impl PropertiesPanel {
         } else if Self::has_edit_set(state) {
             let items = uuids.join(" ");
             for edit in edits {
+                let val = Self::map_layer_edit_value(state, &edit.name, &edit.value);
                 state.send_command(
                     "edit.set",
                     Params::new()
                         .text("name", &edit.name)
-                        .text("value", &edit.value)
+                        .text("value", &val)
                         .text("items", &items),
                 );
             }
@@ -614,7 +631,7 @@ impl Panel for PropertiesPanel {
                 self.cached_board_key = Some(board_key);
             }
 
-            let mut opts = PropertyFormOptions::panel(unit);
+            let mut opts = PropertyFormOptions::panel(unit).with_fixed_precision_lengths(true);
             opts.label_width = (ui.available_width() * 0.42).clamp(80.0, 140.0);
             let mut edits = Vec::new();
             egui::ScrollArea::vertical()
@@ -676,7 +693,7 @@ impl Panel for PropertiesPanel {
         }
 
         let multi_disabled = computed.item_count > 1 && !Self::has_edit_set(state);
-        let mut opts = PropertyFormOptions::panel(unit);
+        let mut opts = PropertyFormOptions::panel(unit).with_fixed_precision_lengths(true);
         opts.label_width = (ui.available_width() * 0.42).clamp(80.0, 140.0);
         let mut edits = Vec::new();
 

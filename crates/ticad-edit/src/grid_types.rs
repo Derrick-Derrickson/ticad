@@ -138,7 +138,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "grid.override",
-            "Set grid override",
+            "Set Grid Override",
             "Assign a named grid override to an object type, or 'none' to clear it.",
             vec![
                 ParamSpec::required("object_type", ParamType::Text)
@@ -153,7 +153,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "grid.overrides",
-            "Toggle grid overrides",
+            "Toggle Grid Overrides",
             "Enable or disable all per-object-type grid overrides at once.",
             vec![ParamSpec::required("state", ParamType::Text).doc("Override switch: on or off.")],
             "grid.overrides off",

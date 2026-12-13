@@ -284,7 +284,7 @@ fn req_brd_060_remaining_pages_show_and_edit_settings() {
         let track_model =
             PredefinedSizesPage::build_track_table_model(board, &size_pending, LengthUnit::Mm, false);
         assert_eq!(track_model.rows.len(), 1);
-        assert_eq!(track_model.rows[0].cells[0].display_str(), "0.25 mm");
+        assert_eq!(track_model.rows[0].cells[0].display_str(), "0.2500 mm");
 
         PredefinedSizesPage::apply_track_edit(
             board,

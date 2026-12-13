@@ -76,7 +76,7 @@ pub(crate) fn class_title(c: ObjectClass) -> &'static str {
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let appearance = r.appearance();
 
-    let mut show = CommandSpec::new("view.show", "Show or hide object class");
+    let mut show = CommandSpec::new("view.show", "Show or Hide Object Class");
     show.description = "Show or hide an object class independently of layers.".into();
     show.keywords = vec![
         "show".into(),
@@ -110,7 +110,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut fill = CommandSpec::new("view.fill", "Set object class fill mode");
+    let mut fill = CommandSpec::new("view.fill", "Set Object Class Fill Mode");
     fill.description = "Switch an object class between filled and outline display modes.".into();
     fill.keywords = vec![
         "fill".into(),
@@ -156,7 +156,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut zones = CommandSpec::new("view.zones", "Set zone display mode");
+    let mut zones = CommandSpec::new("view.zones", "Set Zone Display Mode");
     zones.description = "Switch copper zone display between filled, outline, and hidden modes, with optional outline hatch style (none, edge, full).".into();
     zones.keywords = vec![
         "zone".into(),

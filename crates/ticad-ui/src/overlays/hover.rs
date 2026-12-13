@@ -1089,10 +1089,12 @@ fn net_display_name(board: &Board, net: NetId) -> String {
 }
 
 fn layer_pair_label(board: &Board, layers: &ticad_model::LayerSet, fallback: LayerId) -> String {
-    let _ = board;
-    let names: Vec<String> = layers.iter().map(|id| id.name()).collect();
+    let names: Vec<String> = layers
+        .iter()
+        .map(|id| crate::panels::layers::layer_display_name(board, id))
+        .collect();
     match names.len() {
-        0 => fallback.name(),
+        0 => crate::panels::layers::layer_display_name(board, fallback),
         1 => names[0].clone(),
         _ => format!("{}–{}", names[0], names[names.len() - 1]),
     }
@@ -1100,7 +1102,7 @@ fn layer_pair_label(board: &Board, layers: &ticad_model::LayerSet, fallback: Lay
 
 fn summarize_candidate(board: &Board, c: &Candidate, unit: LengthUnit) -> HoverSummary {
     let kind_label = item_kind_label(c.kind);
-    let layer = c.layer.name().to_owned();
+    let layer = crate::panels::layers::layer_display_name(board, c.layer);
 
     let Some(item) = board.item(c.id) else {
         return HoverSummary {
@@ -1130,7 +1132,7 @@ fn summarize_candidate(board: &Board, c: &Candidate, unit: LengthUnit) -> HoverS
             HoverSummary {
                 kind_label,
                 net_or_ref: net_display_name(board, t.net),
-                layer: t.layer.name().to_owned(),
+                layer: crate::panels::layers::layer_display_name(board, t.layer),
                 dimension: format!(
                     "W {} · L {}",
                     format_length_readout(t.width, unit),
@@ -1141,7 +1143,11 @@ fn summarize_candidate(board: &Board, c: &Candidate, unit: LengthUnit) -> HoverS
         Item::Via(v) => HoverSummary {
             kind_label,
             net_or_ref: net_display_name(board, v.net),
-            layer: format!("{}–{}", v.layers.0.name(), v.layers.1.name()),
+            layer: format!(
+                "{}–{}",
+                crate::panels::layers::layer_display_name(board, v.layers.0),
+                crate::panels::layers::layer_display_name(board, v.layers.1)
+            ),
             dimension: format!(
                 "Ø {} / {}",
                 format_length_readout(v.size, unit),
@@ -1179,7 +1185,7 @@ fn summarize_candidate(board: &Board, c: &Candidate, unit: LengthUnit) -> HoverS
             HoverSummary {
                 kind_label,
                 net_or_ref: fp.reference.clone(),
-                layer: fp.layer.name().to_owned(),
+                layer: crate::panels::layers::layer_display_name(board, fp.layer),
                 dimension: dim,
             }
         }
@@ -1228,7 +1234,7 @@ fn summarize_candidate(board: &Board, c: &Candidate, unit: LengthUnit) -> HoverS
         Item::Text(t) => HoverSummary {
             kind_label,
             net_or_ref: t.text.lines().next().unwrap_or("").to_owned(),
-            layer: t.layer.name().to_owned(),
+            layer: crate::panels::layers::layer_display_name(board, t.layer),
             dimension: format_length_readout(t.size.0, unit),
         },
         Item::Graphic(g) => {
@@ -1236,7 +1242,7 @@ fn summarize_candidate(board: &Board, c: &Candidate, unit: LengthUnit) -> HoverS
             HoverSummary {
                 kind_label,
                 net_or_ref: String::new(),
-                layer: g.layer.name().to_owned(),
+                layer: crate::panels::layers::layer_display_name(board, g.layer),
                 dimension: format_size_readout(bb.width(), bb.height(), unit),
             }
         }
@@ -1245,7 +1251,7 @@ fn summarize_candidate(board: &Board, c: &Candidate, unit: LengthUnit) -> HoverS
             HoverSummary {
                 kind_label,
                 net_or_ref: String::new(),
-                layer: d.layer.name().to_owned(),
+                layer: crate::panels::layers::layer_display_name(board, d.layer),
                 dimension: layout
                     .texts
                     .first()
@@ -1256,7 +1262,7 @@ fn summarize_candidate(board: &Board, c: &Candidate, unit: LengthUnit) -> HoverS
         Item::Barcode(b) => HoverSummary {
             kind_label,
             net_or_ref: b.content.clone(),
-            layer: b.layer.name().to_owned(),
+            layer: crate::panels::layers::layer_display_name(board, b.layer),
             dimension: format_length_readout(b.height, unit),
         },
         _ => HoverSummary {

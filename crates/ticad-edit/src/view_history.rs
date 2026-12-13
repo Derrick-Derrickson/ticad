@@ -390,7 +390,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let view_restore = r.view();
     let view_delete = r.view();
 
-    let mut back_cmd = CommandSpec::new("view.back", "Previous view");
+    let mut back_cmd = CommandSpec::new("view.back", "Previous View");
     back_cmd.description = "Step back to the previous view extent in history.".into();
     back_cmd.keywords = vec!["view".into(), "back".into(), "previous".into(), "history".into()];
     back_cmd.menu = Some("View/History/Back".into());
@@ -404,7 +404,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut forward_cmd = CommandSpec::new("view.forward", "Next view");
+    let mut forward_cmd = CommandSpec::new("view.forward", "Next View");
     forward_cmd.description = "Step forward to the next view extent in history.".into();
     forward_cmd.keywords = vec!["view".into(), "forward".into(), "next".into(), "history".into()];
     forward_cmd.menu = Some("View/History/Forward".into());
@@ -418,7 +418,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut save_cmd = CommandSpec::new("view.save", "Save named view");
+    let mut save_cmd = CommandSpec::new("view.save", "Save Named View");
     save_cmd.description = "Save the current view location and zoom level under a name.".into();
     save_cmd.keywords = vec![
         "view".into(),
@@ -444,7 +444,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut restore_cmd = CommandSpec::new("view.restore", "Restore named view");
+    let mut restore_cmd = CommandSpec::new("view.restore", "Restore Named View");
     restore_cmd.description = "Restore a previously saved named view location and zoom level.".into();
     restore_cmd.keywords = vec![
         "view".into(),
@@ -470,7 +470,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
-    let mut delete_cmd = CommandSpec::new("view.delete", "Delete named view");
+    let mut delete_cmd = CommandSpec::new("view.delete", "Delete Named View");
     delete_cmd.description = "Delete a previously saved named view.".into();
     delete_cmd.keywords = vec![
         "view".into(),

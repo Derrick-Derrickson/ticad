@@ -409,7 +409,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let appearance = r.appearance();
 
     // theme.new
-    let mut new_cmd = CommandSpec::new("theme.new", "New colour theme");
+    let mut new_cmd = CommandSpec::new("theme.new", "New Colour Theme");
     new_cmd.description = "Create a new user colour theme copied from an existing theme.".into();
     new_cmd.keywords = vec![
         "theme".into(),
@@ -445,7 +445,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     // theme.set
-    let mut set_cmd = CommandSpec::new("theme.set", "Set theme item colour");
+    let mut set_cmd = CommandSpec::new("theme.set", "Set Theme Item Colour");
     set_cmd.description = "Set the colour of a layer or system item in a colour theme.".into();
     set_cmd.keywords = vec![
         "theme".into(),
@@ -499,7 +499,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     // theme.delete
-    let mut del_cmd = CommandSpec::new("theme.delete", "Delete colour theme");
+    let mut del_cmd = CommandSpec::new("theme.delete", "Delete Colour Theme");
     del_cmd.description = "Delete a user-defined colour theme.".into();
     del_cmd.keywords = vec![
         "theme".into(),
@@ -533,7 +533,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     // theme.export
-    let mut exp_cmd = CommandSpec::new("theme.export", "Export colour theme");
+    let mut exp_cmd = CommandSpec::new("theme.export", "Export Colour Theme");
     exp_cmd.description = "Export a colour theme to a TOML file.".into();
     exp_cmd.keywords = vec![
         "theme".into(),
@@ -567,7 +567,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     // theme.import
-    let mut imp_cmd = CommandSpec::new("theme.import", "Import colour theme");
+    let mut imp_cmd = CommandSpec::new("theme.import", "Import Colour Theme");
     imp_cmd.description = "Import a colour theme from a TOML file.".into();
     imp_cmd.keywords = vec![
         "theme".into(),

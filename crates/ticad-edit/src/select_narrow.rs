@@ -247,7 +247,7 @@ fn narrow_params() -> Vec<ParamSpec> {
 /// Register `select.narrow` and `select.exclude` in the command registry.
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let sel_narrow = r.selection();
-    let mut narrow_spec = CommandSpec::new("select.narrow", "Narrow selection");
+    let mut narrow_spec = CommandSpec::new("select.narrow", "Narrow Selection");
     narrow_spec.description =
         "Keep only currently selected objects matching the given types, layers, or query."
             .into();
@@ -269,7 +269,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     let sel_exclude = r.selection();
-    let mut exclude_spec = CommandSpec::new("select.exclude", "Exclude from selection");
+    let mut exclude_spec = CommandSpec::new("select.exclude", "Exclude from Selection");
     exclude_spec.description =
         "Remove currently selected objects matching the given types, layers, or query."
             .into();

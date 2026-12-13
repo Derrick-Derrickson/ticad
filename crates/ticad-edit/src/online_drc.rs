@@ -728,7 +728,7 @@ fn furthest_legal_point(
 /// Register `drc.online_mode` in `r`.
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let handle = r.online_drc();
-    let mut cmd = CommandSpec::new("drc.online_mode", "Set online DRC mode");
+    let mut cmd = CommandSpec::new("drc.online_mode", "Set Online DRC Mode");
     cmd.description =
         "Set the interactive online DRC enforcement mode (block, highlight, or ignore).".into();
     cmd.keywords = vec![

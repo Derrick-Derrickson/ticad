@@ -225,13 +225,7 @@ impl Panel for SelectFilterPanel {
                         );
                         let layer_text = filter
                             .layer
-                            .and_then(|id| {
-                                board_layers
-                                    .iter()
-                                    .find(|d| d.id == id)
-                                    .map(|d| d.name())
-                                    .or_else(|| Some(id.name()))
-                            })
+                            .map(|id| layer_filter_label(id, &board_layers))
                             .unwrap_or_else(|| all_layers_text.clone());
                         let layer_combo = egui::ComboBox::from_id_salt("select_filter_layer")
                             .selected_text(layer_text)
@@ -247,7 +241,7 @@ impl Panel for SelectFilterPanel {
                                         .selectable_value(
                                             &mut filter.layer,
                                             Some(def.id),
-                                            def.name(),
+                                            crate::panels::layers::layer_def_display_name(def),
                                         )
                                         .changed()
                                     {
@@ -322,6 +316,15 @@ fn locked_label(locked: LockedFilter) -> String {
             tr!("select-filter-locked-locked", context: "Locked filter option: Locked only")
         }
     }
+}
+
+/// UI display name for `id` in the Selection Filter panel, matching the Layers panel.
+pub fn layer_filter_label(id: ticad_model::LayerId, board_layers: &[ticad_model::LayerDef]) -> String {
+    board_layers
+        .iter()
+        .find(|d| d.id == id)
+        .map(crate::panels::layers::layer_def_display_name)
+        .unwrap_or_else(|| crate::panels::layers::layer_display_name_for_id(id))
 }
 
 /// Summarize `filter` for the status bar when it is not the default (`Filter::all()`).
@@ -421,11 +424,7 @@ pub fn summarize_filter_with_layers(
     }
 
     if let Some(layer) = filter.layer {
-        let layer_name = board_layers
-            .iter()
-            .find(|d| d.id == layer)
-            .map(|d| d.name())
-            .unwrap_or_else(|| layer.name());
+        let layer_name = layer_filter_label(layer, board_layers);
         parts.push(tr!(
             "status-select-filter-layer",
             context: "Status bar summary for active layer filter",

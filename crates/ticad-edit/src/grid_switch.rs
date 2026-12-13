@@ -87,7 +87,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "grid.next",
-            "Next grid",
+            "Next Grid",
             "Select the next grid in the board's grid list, wrapping around at the end.",
             vec![],
             "grid.next",
@@ -97,7 +97,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     reg.register(
         spec(
             "grid.prev",
-            "Previous grid",
+            "Previous Grid",
             "Select the previous grid in the board's grid list, wrapping around at the start.",
             vec![],
             "grid.prev",
@@ -108,13 +108,13 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         (
             1u8,
             "grid.fast1",
-            "Fast grid 1",
+            "Fast Grid 1",
             "Switch to user-chosen fast grid 1, or assign a named grid to fast grid 1.",
         ),
         (
             2u8,
             "grid.fast2",
-            "Fast grid 2",
+            "Fast Grid 2",
             "Switch to user-chosen fast grid 2, or assign a named grid to fast grid 2.",
         ),
     ] {
