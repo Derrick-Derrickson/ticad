@@ -39,3 +39,47 @@ cargo test --release -p ticad --test stage2_layout -- --nocapture
   input-to-present budget on hardware GPUs.
 - `stage2_layout_gui_uses_real_ui_paths`: verifies `tests/scenario/stage2_layout.rs` contains no
   test-local `Tool` implementation or direct `push_tool`/`stage_edit`/`view.center` shortcuts.
+
+---
+
+# Stage 2a End-to-End UI Scenario (`T2.591`)
+
+`stage2a_shell` (`tests/scenario/stage2a_shell.rs`) drives the real `ticad` application shell
+headlessly on lavapipe through UI input events only (no `Registry::invoke` or `push_tool`
+shortcuts).
+
+## Running
+
+```bash
+cargo test --release -p ticad --test stage2a_shell -- --nocapture
+```
+
+## Steps (for both headless test and by-hand GPU verification)
+
+1. Start `ticad` with no board and verify the empty-canvas placeholder (`Open Board...`) is shown.
+2. Open a temp copy of `corpus/boards/pic_programmer/pic_programmer.kicad_pcb`, then open a temp
+   copy of `corpus/boards/ecc83/ecc83-pp.kicad_pcb` in a second tab.
+3. Show, dock, float, and tab the `Layers`, `Properties`, `Nets`, `Search`, and `Violations`
+   panels (`Violations` floating, `Layers` leading, `Properties`/`Nets`/`Search` tabbed);
+   restart `ticad` with the same state directory and verify the panel layout and both open boards
+   are restored.
+4. Pan (middle-drag), zoom (mouse wheel), flip (`view.flip`), zoom to fit (`view.zoom_fit_board`),
+   and step back through the view history (`Alt+Left`).
+5. Hide a layer (`F.SilkS`), switch to the `colour-blind-dark` theme, adjust opacity in
+   `Settings -> Preferences -> Colours`, and apply a visibility preset (`Assembly`).
+6. Configure a `0.5 mm` polar grid (`grid.add polar05 0.5 0.5 kind=polar`, `grid.set polar05`)
+   and verify the snap glyph engages on pad centres and grid points.
+7. Select by click, rectangle drag, `Lasso Select` toolbox tool, net (`select.net GND`), and
+   query (`select.query type == via and net == GND`); store (`select.store 1`) and recall
+   (`select.recall 1`) the selection.
+8. Highlight `GND` from the `Nets` panel and verify the canvas dims the remaining nets.
+9. Activate `Measure` from the toolbox, switch to `Object` mode, and measure two pads edge to edge.
+10. Select a mixed set (`type == track or type == via`), edit a shared property in `Properties`,
+    and undo it with `Ctrl+Z`.
+11. Run `check.drc` from the command line, step through violations in `Violations`, and open a
+    producing rule via `Open Rule`.
+12. Switch to the `kicad` shortcut preset (`keys.preset kicad`) and invoke `edit.lock` using its
+    KiCad key (`L`).
+13. Record a macro (`macro.record` ... `macro.stop`, `macro.save`), replay it (`macro.play`) on a
+    fresh copy of the board, and verify both saved boards are byte-identical.
+14. Verify the `Console` echoes every executed step as a `tl` line.

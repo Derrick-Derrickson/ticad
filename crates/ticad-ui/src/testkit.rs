@@ -310,6 +310,26 @@ impl UiTestKit {
         Self::from_headless(headless, size)
     }
 
+    /// Start the real application shell headlessly on lavapipe with an explicit `state_dir`
+    /// for session and workspace persistence across restarts.
+    pub fn with_state_dir(
+        board: Option<&Path>,
+        size: [u32; 2],
+        state_dir: PathBuf,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let live = crate::Live {
+            state_dir: Some(state_dir),
+            ..Default::default()
+        };
+        let headless = HeadlessShell::new_with_live_and_adapter(
+            board.map(Path::to_path_buf),
+            size,
+            live,
+            Some("software"),
+        )?;
+        Self::from_headless(headless, size)
+    }
+
     /// Start the real application shell headlessly with a caller-supplied [`ticad_engine::Engine`].
     pub fn with_engine(
         engine: ticad_engine::Engine,

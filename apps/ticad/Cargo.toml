@@ -30,3 +30,7 @@ egui = { version = "0.37", features = ["default_fonts"] }
 [[test]]
 name = "stage2_layout"
 path = "../../tests/scenario/stage2_layout.rs"
+
+[[test]]
+name = "stage2a_shell"
+path = "../../tests/scenario/stage2a_shell.rs"

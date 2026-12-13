@@ -165,6 +165,8 @@ tool-route = [Řǿŭŧḗ ··]
 tool-draw = [Ɗřȧẇ ··]
 tool-drag = [Ɗřȧɠ ··]
 tool-vertex = [Ṽḗřŧḗẋ Ḗƌīŧǿř ·····]
+tool-lasso = [Ŀȧşşǿ Şḗŀḗċŧ ·····]
+tool-measure = [Ḿḗȧşŭřḗ ····]
 canvas-state = { $count ->
     [one] [Ŧǿǿŀ: { $tool }, 1 īŧḗḿ şḗŀḗċŧḗƌ ········]
    *[other] [Ŧǿǿŀ: { $tool }, { $count } īŧḗḿş şḗŀḗċŧḗƌ ········]
