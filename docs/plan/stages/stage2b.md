@@ -2890,7 +2890,7 @@ These tasks come from the stage 2 gate review of 2026-12-13 (screenshot set from
   crates/ticad-ui/src/app.rs
 - Do: The route, draw and move catalogue entries in `conformance.rs` have `activate: |_| {}`, so
   their screenshots are identical to the select screen. Activate each tool through the UI path
-  (`App::activate_interactive_tool(tool_id)` in `crates/ticad-ui/src/app.rs`) and leave it
+  (`ShellState::activate_interactive_tool(tool_id)` in `crates/ticad-ui/src/app.rs`) and leave it
   mid-operation on a board with tracks and a DRC violation. `activate_interactive_tool` accepts
   only select, move, route and draw today: extend it to the drag and vertex tools, and add catalogue
   entries for them, the recovery message bar, the file-change message bar and a canvas showing a
@@ -2960,8 +2960,10 @@ These tasks come from the stage 2 gate review of 2026-12-13 (screenshot set from
 - Do: The grid field (`W_GRID = 96`) is too narrow, so it truncates to "Grid: 1.00m…" and the
   zoom value after it is cut ("0%"); with no board the zoom reads 265 % (UIG-015, UIG-126). Size
   the grid and zoom cells from their longest formatted value at the current scale instead of fixed
-  widths, and make `zoom_percent` (set in `status_fields.rs` and in `app.rs` where `zoom_pct` is
-  assigned) report 100 % at zoom-to-fit of the board and no value (blank cell) with no board open.
+  widths. Keep the zoom definition (`zoom_percent` in `crates/ticad-edit/src/view_zoom.rs`, relative
+  to 1:1, the scale the zoom commands and presets use; do not change that file): the cell shows
+  `zoom_percent(&view)` in full, and with no board open `status_fields.rs` and `app.rs` set
+  `zoom_pct = None` so the cell is blank.
   The relative-position cell (`W_DELTA`, `format_relative_readout`) exists; check it shows
   dx/dy/distance in the screenshots once a relative origin is set and leave it otherwise unchanged.
 - Tests: status_bar_fields_not_truncated; status_zoom_matches_view; status_zoom_blank_without_board.
