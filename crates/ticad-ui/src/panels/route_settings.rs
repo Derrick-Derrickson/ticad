@@ -461,6 +461,14 @@ impl RouteSettingsPanel {
                     .on_input(&Input::Value { name: name.clone(), value: val.clone() }, &snap);
                 state.sync_tool_back_handler();
                 for cmd in step.commands {
+                    if cmd.id == "route.options"
+                        && matches!(
+                            opt.source,
+                            OptionSource::CommandOnly | OptionSource::ToolAndCommand
+                        )
+                    {
+                        continue;
+                    }
                     state.send_command(&cmd.id, cmd.params);
                 }
             }
@@ -520,6 +528,14 @@ impl RouteSettingsPanel {
                 );
                 state.sync_tool_back_handler();
                 for cmd in step.commands {
+                    if cmd.id == "route.options"
+                        && matches!(
+                            opt.source,
+                            OptionSource::CommandOnly | OptionSource::ToolAndCommand
+                        )
+                    {
+                        continue;
+                    }
                     state.send_command(&cmd.id, cmd.params);
                 }
             }

@@ -301,11 +301,24 @@ impl ScreenCatalogue {
                     .state
                     .trigger_pick_menu_violation_zoom(&m.key.to_string());
                 s.shell.state.trigger_pick_menu_violation_inspect(&m.key);
+                let status_text = s
+                    .shell
+                    .state
+                    .status
+                    .transient
+                    .as_ref()
+                    .map(|t| t.text.trim())
+                    .unwrap_or("");
+                assert!(
+                    !status_text.is_empty(),
+                    "violation_marker must show readable status bar text"
+                );
             },
             deactivate: |s| {
                 clear_tool_and_selection(s);
                 let _ = ticad_dsl::exec_line(&mut &s.shell.state.handle, "view.zoom_fit_board");
                 s.shell.state.poll_changes();
+                s.shell.state.status.transient = None;
             },
         });
 
@@ -477,7 +490,7 @@ fn clear_tool_and_selection(shell: &mut HeadlessShell) {
             repeat: false,
             modifiers: egui::Modifiers::NONE,
         },
-        Duration::from_millis(16),
+        Duration::from_millis(next_time_ms()),
     );
     let _ = shell.shell.state.activate_interactive_tool("select");
     select_uuids(shell, Vec::new());
@@ -610,15 +623,19 @@ fn activate_route_mid_op(shell: &mut HeadlessShell) {
         .editor
         .active_tool()
         .expect("route tool active");
+    let hint = tool
+        .status_hint()
+        .filter(|h| !h.is_empty())
+        .expect("route tool must show a status hint");
     assert!(
-        tool.status_hint().is_some()
-            && shell
-                .shell
-                .state
-                .editor
-                .status_hint()
-                .is_some_and(|h| !h.is_empty()),
-        "route tool must show a status hint"
+        shell.shell.state.status.transient.is_none(),
+        "transient status must be clear so the route hint is displayed (got {:?})",
+        shell.shell.state.status.transient.as_ref().map(|t| &t.text)
+    );
+    assert_eq!(
+        shell.shell.state.status.tool_hint.as_deref(),
+        Some(hint.as_str()),
+        "status bar must display the route tool's status hint"
     );
     assert!(
         !tool.preview().is_empty(),
@@ -745,7 +762,14 @@ fn capture_entry_png(shell: &HeadlessShell, entry: &ScreenEntry) -> Vec<u8> {
     full_png
 }
 
-fn step_and_sync(shell: &mut HeadlessShell, ak: &mut AccessKitSnapshot, _time_ms: &mut u64) {
+fn ak_has_qps_string(ak: &AccessKitSnapshot) -> bool {
+    ak.live_nodes().into_iter().any(|(_, node, _)| {
+        node.label()
+            .is_some_and(|l| l.contains('·') || (l.starts_with('[') && l.ends_with(']')))
+    })
+}
+
+fn step_and_sync(shell: &mut HeadlessShell, ak: &mut AccessKitSnapshot) {
     shell.step_inputs(
         Vec::new(),
         Duration::from_millis(next_time_ms()),
@@ -778,6 +802,20 @@ fn set_theme(shell: &mut HeadlessShell, mode: ThemeMode) {
         .recv()
         .expect("ui.theme reply");
     assert!(!reply.is_error, "ui.theme {val} failed: {}", reply.text);
+}
+
+fn set_language(shell: &mut HeadlessShell, lang: &str) {
+    let mut params = Params::default();
+    params.0.insert("language".into(), Value::Text(lang.into()));
+    let reply = shell
+        .shell
+        .state
+        .handle
+        .invoke_tl("ui.language", params)
+        .recv()
+        .expect("ui.language reply");
+    assert!(!reply.is_error, "ui.language {lang} failed: {}", reply.text);
+    set_locale(lang);
 }
 
 fn check_tokens_and_styles() {
@@ -1098,7 +1136,7 @@ fn check_live_tree(
     }
 }
 
-fn send_key(shell: &mut HeadlessShell, key: egui::Key, shift: bool, _time_ms: &mut u64) {
+fn send_key(shell: &mut HeadlessShell, key: egui::Key, shift: bool) {
     shell.step_inputs(
         vec![egui::Event::Key {
             key,
@@ -1119,14 +1157,13 @@ fn check_tab_and_f6(
     shell: &mut HeadlessShell,
     screen_id: &str,
     check_f6: bool,
-    time_ms: &mut u64,
     findings: &mut Vec<String>,
 ) {
     if check_f6 {
         let mut f6_labels = Vec::new();
         let mut first_label: Option<String> = None;
         for _ in 0..10 {
-            send_key(shell, egui::Key::F6, false, time_ms);
+            send_key(shell, egui::Key::F6, false);
             let lbl = shell
                 .focused_accesskit_node()
                 .and_then(|n| n.label())
@@ -1147,7 +1184,7 @@ fn check_tab_and_f6(
         } else {
             let mut rev_labels = Vec::new();
             for _ in 0..f6_labels.len() {
-                send_key(shell, egui::Key::F6, true, time_ms);
+                send_key(shell, egui::Key::F6, true);
                 let lbl = shell
                     .focused_accesskit_node()
                     .and_then(|n| n.label())
@@ -1170,7 +1207,7 @@ fn check_tab_and_f6(
     let mut seen = HashSet::new();
     let mut wrapped = false;
     for _ in 0..120 {
-        send_key(shell, egui::Key::Tab, false, time_ms);
+        send_key(shell, egui::Key::Tab, false);
         let Some(fid) = shell.focused_id() else {
             continue;
         };
@@ -1199,7 +1236,7 @@ fn check_tab_and_f6(
     if wrapped && visited_ids.len() >= 2 {
         let mut rev_ids = Vec::new();
         for _ in 0..visited_ids.len() {
-            send_key(shell, egui::Key::Tab, true, time_ms);
+            send_key(shell, egui::Key::Tab, true);
             if let Some(fid) = shell.focused_id() {
                 rev_ids.push(fid);
             }
@@ -1280,7 +1317,6 @@ fn layouts_follow_ui_guide() {
 
     let catalogue = ScreenCatalogue::stage2a();
     let shots_dir = ShotsDir::open();
-    let mut time_ms = 100u64;
 
     // 2. Start HeadlessShell with a real board and register default panels.
     let mut shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
@@ -1339,13 +1375,17 @@ fn layouts_follow_ui_guide() {
             .find(|e| e.id == "empty_window")
             .expect("empty_window in catalogue");
         let mut ak = AccessKitSnapshot::default();
+        let mut empty_dark_png = Vec::new();
         for (mode, suffix) in [(ThemeMode::Dark, "dark"), (ThemeMode::Light, "light")] {
             set_theme(&mut shell, mode);
             (empty_entry.activate)(&mut shell);
-            step_and_sync(&mut shell, &mut ak, &mut time_ms);
+            step_and_sync(&mut shell, &mut ak);
             check_live_tree(empty_entry.id, suffix, &ak, [1280.0, 800.0], &mut findings);
             let png = capture_entry_png(&shell, empty_entry);
             screenshot_has_non_uniform_pixels(&png);
+            if mode == ThemeMode::Dark {
+                empty_dark_png = png.clone();
+            }
             std::fs::write(
                 shots_dir.path.join(format!("{}_{suffix}.png", empty_entry.id)),
                 png,
@@ -1355,20 +1395,24 @@ fn layouts_follow_ui_guide() {
         }
 
         set_theme(&mut shell, ThemeMode::Dark);
-        set_locale("qps");
+        set_language(&mut shell, "qps");
         assert_eq!(locale(), "qps");
         (empty_entry.activate)(&mut shell);
-        step_and_sync(&mut shell, &mut ak, &mut time_ms);
+        step_and_sync(&mut shell, &mut ak);
         check_live_tree(empty_entry.id, "qps", &ak, [1280.0, 800.0], &mut findings);
         let qps_png = capture_entry_png(&shell, empty_entry);
         screenshot_has_non_uniform_pixels(&qps_png);
+        assert!(
+            qps_png != empty_dark_png || ak_has_qps_string(&ak),
+            "empty_window_qps.png must differ from empty_window_dark.png or have a qps string in AccessKit"
+        );
         std::fs::write(
             shots_dir.path.join(format!("{}_qps.png", empty_entry.id)),
             qps_png,
         )
         .expect("write empty_window qps screenshot");
         (empty_entry.deactivate)(&mut shell);
-        set_locale("en");
+        set_language(&mut shell, "en");
     }
 
     // 5. Open a board with tracks, a zone, and a DRC violation for main window, panels, tools, and dialogs.
@@ -1377,8 +1421,8 @@ fn layouts_follow_ui_guide() {
     // UIG-130: Tab/Shift+Tab and F6/Shift+F6 traversal on the main window.
     {
         let mut ak = AccessKitSnapshot::default();
-        step_and_sync(&mut shell, &mut ak, &mut time_ms);
-        check_tab_and_f6(&mut shell, "main_window", true, &mut time_ms, &mut findings);
+        step_and_sync(&mut shell, &mut ak);
+        check_tab_and_f6(&mut shell, "main_window", true, &mut findings);
     }
 
     // 6. Check every remaining registered screen across:
@@ -1392,15 +1436,19 @@ fn layouts_follow_ui_guide() {
         let mut ak = AccessKitSnapshot::default();
 
         // Dark and Light theme screenshots + live checks at 100%
-        set_locale("en");
+        set_language(&mut shell, "en");
         shell.set_scale_factor(1.0);
+        let mut dark_png = Vec::new();
         for (mode, suffix) in [(ThemeMode::Dark, "dark"), (ThemeMode::Light, "light")] {
             set_theme(&mut shell, mode);
             (entry.activate)(&mut shell);
-            step_and_sync(&mut shell, &mut ak, &mut time_ms);
+            step_and_sync(&mut shell, &mut ak);
             check_live_tree(entry.id, suffix, &ak, [1280.0, 800.0], &mut findings);
             let png = capture_entry_png(&shell, entry);
             screenshot_has_non_uniform_pixels(&png);
+            if mode == ThemeMode::Dark {
+                dark_png = png.clone();
+            }
             std::fs::write(
                 shots_dir.path.join(format!("{}_{suffix}.png", entry.id)),
                 png,
@@ -1411,21 +1459,26 @@ fn layouts_follow_ui_guide() {
 
         // Pseudo-locale (qps) check at 100% scale
         set_theme(&mut shell, ThemeMode::Dark);
-        set_locale("qps");
+        set_language(&mut shell, "qps");
         assert_eq!(locale(), "qps");
         (entry.activate)(&mut shell);
-        step_and_sync(&mut shell, &mut ak, &mut time_ms);
+        step_and_sync(&mut shell, &mut ak);
         check_live_tree(entry.id, "qps", &ak, [1280.0, 800.0], &mut findings);
         let qps_png = capture_entry_png(&shell, entry);
         screenshot_has_non_uniform_pixels(&qps_png);
+        assert!(
+            qps_png != dark_png || ak_has_qps_string(&ak),
+            "{}_qps.png must differ from {}_dark.png or have a qps string in AccessKit",
+            entry.id, entry.id
+        );
         std::fs::write(shots_dir.path.join(format!("{}_qps.png", entry.id)), qps_png)
             .expect("write qps screenshot");
         (entry.deactivate)(&mut shell);
-        set_locale("en");
+        set_language(&mut shell, "en");
     }
 
     // 6a. UIG-130: Tab/Shift+Tab walk on every panel, dialog, and toolbar screen.
-    set_locale("en");
+    set_language(&mut shell, "en");
     set_theme(&mut shell, ThemeMode::Dark);
     shell.set_scale_factor(1.0);
     for entry in catalogue.entries() {
@@ -1434,8 +1487,8 @@ fn layouts_follow_ui_guide() {
         }
         let mut ak = AccessKitSnapshot::default();
         (entry.activate)(&mut shell);
-        step_and_sync(&mut shell, &mut ak, &mut time_ms);
-        check_tab_and_f6(&mut shell, entry.id, false, &mut time_ms, &mut findings);
+        step_and_sync(&mut shell, &mut ak);
+        check_tab_and_f6(&mut shell, entry.id, false, &mut findings);
         (entry.deactivate)(&mut shell);
     }
 
@@ -1449,13 +1502,12 @@ fn layouts_follow_ui_guide() {
         dpi_shell.shell.register_default_panels();
         dpi_shell.egui_ctx().enable_accesskit();
         dpi_shell.set_scale_factor(scale);
-        let mut dpi_time = 100u64;
         let mut ak = AccessKitSnapshot::default();
 
         // Capture empty_window at 150% and 200% before opening the board.
         if let Some(empty_entry) = catalogue.entries().iter().find(|e| e.id == "empty_window") {
             (empty_entry.activate)(&mut dpi_shell);
-            step_and_sync(&mut dpi_shell, &mut ak, &mut dpi_time);
+            step_and_sync(&mut dpi_shell, &mut ak);
             check_live_tree(
                 empty_entry.id,
                 &format!("scale_{scale}"),
@@ -1481,7 +1533,7 @@ fn layouts_follow_ui_guide() {
                 continue;
             }
             (entry.activate)(&mut dpi_shell);
-            step_and_sync(&mut dpi_shell, &mut ak, &mut dpi_time);
+            step_and_sync(&mut dpi_shell, &mut ak);
             check_live_tree(
                 entry.id,
                 &format!("scale_{scale}"),
@@ -1557,7 +1609,6 @@ fn screenshot_set_has_no_duplicate_screens() {
     let mut shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
         .expect("headless shell starts on lavapipe");
     shell.shell.register_default_panels();
-    let mut time_ms = 100u64;
     let mut ak = AccessKitSnapshot::default();
 
     let empty_entry = catalogue
@@ -1567,21 +1618,21 @@ fn screenshot_set_has_no_duplicate_screens() {
         .expect("empty_window in catalogue");
     set_theme(&mut shell, ThemeMode::Dark);
     (empty_entry.activate)(&mut shell);
-    step_and_sync(&mut shell, &mut ak, &mut time_ms);
+    step_and_sync(&mut shell, &mut ak);
     let empty_png = capture_entry_png(&shell, empty_entry);
     screenshot_has_non_uniform_pixels(&empty_png);
     std::fs::write(dir.join("empty_window_dark.png"), empty_png).expect("write empty_window_dark");
     (empty_entry.deactivate)(&mut shell);
 
     let _board = common::TempBoard::open_with_tracks_and_violation(&mut shell, "conformance-dup");
-    step_and_sync(&mut shell, &mut ak, &mut time_ms);
+    step_and_sync(&mut shell, &mut ak);
 
     for entry in catalogue.entries() {
         if entry.id == "empty_window" {
             continue;
         }
         (entry.activate)(&mut shell);
-        step_and_sync(&mut shell, &mut ak, &mut time_ms);
+        step_and_sync(&mut shell, &mut ak);
         let png = capture_entry_png(&shell, entry);
         screenshot_has_non_uniform_pixels(&png);
         std::fs::write(dir.join(format!("{}_dark.png", entry.id)), png)

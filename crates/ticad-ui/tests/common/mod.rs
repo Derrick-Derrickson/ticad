@@ -75,6 +75,7 @@ impl TempBoard {
         let r = ticad_dsl::exec_line(&mut &shell.shell.state.handle, &cmd).expect("exec board.new");
         assert!(!r.reply.is_error, "board.new failed: {}", r.reply.text);
         shell.shell.state.poll_changes();
+        shell.shell.state.status.transient = None;
         Self { dir }
     }
 
@@ -126,6 +127,7 @@ impl TempBoard {
             fit.reply.text
         );
         shell.shell.state.poll_changes();
+        shell.shell.state.status.transient = None;
         Self { dir }
     }
 }
