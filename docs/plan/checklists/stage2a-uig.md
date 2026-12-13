@@ -3,7 +3,7 @@
 **Task:** T2.161  
 **Automated harness:** `crates/ticad-ui/tests/conformance.rs` (`layouts_follow_ui_guide`)  
 **Lint:** `scripts/uig_lint.py`  
-**Screenshots:** Generate in both themes via `TICAD_UIG_SHOTS_DIR=<dir> cargo test -p ticad-ui --test conformance`
+**Screenshots:** Generate in both themes (`<screen>_dark.png`, `<screen>_light.png`) at 100 %, plus `<screen>_200.png` at 200 % (and `_150`, `_qps` once T2.584 is merged), via `TICAD_UIG_SHOTS_DIR=<dir> cargo test -p ticad-ui --test conformance`
 
 This checklist is the reviewer's pass over `docs/requirements/ui_design_guide.rst` (`UIG-007` to `UIG-134`) for Stage 2A screens, alongside the automated checks in `conformance.rs`.
 
