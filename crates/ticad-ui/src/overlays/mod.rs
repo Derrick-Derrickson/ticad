@@ -188,7 +188,12 @@ impl OverlayRegistry {
         let mut reg = Self::new();
         reg.register("grid", Box::new(GridProvider::with_handle(grid_settings)));
         reg.register("sheet", Box::new(SheetProvider));
-        reg.register("tool_preview", Box::new(ToolPreviewProvider));
+        reg.register(
+            "tool_preview",
+            Box::new(ToolPreviewProvider::with_readout_handle(
+                cursor_readout.clone(),
+            )),
+        );
         reg.register("route_hud", Box::new(RouteHudProvider));
         reg.register("ratsnest", Box::new(RatsnestProvider::new()));
         reg.register("ratsnest_live", Box::new(RatsnestLiveProvider::new()));
@@ -223,7 +228,12 @@ impl OverlayRegistry {
         let mut reg = Self::new();
         reg.register("grid", Box::new(GridProvider::with_handle(grid_settings)));
         reg.register("sheet", Box::new(SheetProvider));
-        reg.register("tool_preview", Box::new(ToolPreviewProvider));
+        reg.register(
+            "tool_preview",
+            Box::new(ToolPreviewProvider::with_readout_handle(
+                cursor_readout.clone(),
+            )),
+        );
         reg.register("route_hud", Box::new(RouteHudProvider));
         reg.register("ratsnest", Box::new(RatsnestProvider::new()));
         reg.register("ratsnest_live", Box::new(RatsnestLiveProvider::new()));

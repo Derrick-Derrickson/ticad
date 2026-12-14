@@ -91,3 +91,47 @@ impl UnitsHandle {
         *self.0.lock().unwrap() = u;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn readout_precision_and_unit_labels_match_uig() {
+        assert_eq!(readout_precision(LengthUnit::Mm), 4);
+        assert_eq!(readout_precision(LengthUnit::Mil), 2);
+        assert_eq!(readout_precision(LengthUnit::In), 5);
+        assert_eq!(readout_precision(LengthUnit::Um), 1);
+
+        assert_eq!(display_unit_label(LengthUnit::Mm), "mm");
+        assert_eq!(display_unit_label(LengthUnit::Mil), "mil");
+        assert_eq!(display_unit_label(LengthUnit::In), "in");
+        assert_eq!(display_unit_label(LengthUnit::Um), "µm");
+    }
+
+    #[test]
+    fn format_readout_uses_fixed_precision_and_space_before_unit() {
+        let mm = DisplayUnits::new(LengthUnit::Mm, 6);
+        assert_eq!(mm.format_readout(0), "0.0000 mm");
+        assert_eq!(mm.format_readout(5_000_000), "5.0000 mm");
+        assert_eq!(mm.format_readout(-2_500_000), "-2.5000 mm");
+
+        let mil = DisplayUnits::new(LengthUnit::Mil, 1);
+        assert_eq!(mil.format_readout(25_400), "1.00 mil");
+
+        let inch = DisplayUnits::new(LengthUnit::In, 2);
+        assert_eq!(inch.format_readout(25_400_000), "1.00000 in");
+
+        let um = DisplayUnits::new(LengthUnit::Um, 0);
+        assert_eq!(um.format_readout(1_500), "1.5 µm");
+    }
+
+    #[test]
+    fn format_readout_signed_prefixes_positive_nonzero_values_only() {
+        let mm = DisplayUnits::new(LengthUnit::Mm, 6);
+        assert_eq!(mm.format_readout_signed(0), "0.0000 mm");
+        assert_eq!(mm.format_readout_signed(1), "0.0000 mm");
+        assert_eq!(mm.format_readout_signed(5_000_000), "+5.0000 mm");
+        assert_eq!(mm.format_readout_signed(-5_000_000), "-5.0000 mm");
+    }
+}

@@ -91,7 +91,7 @@ pub enum OverlayPrimitive {
     Circle { center: Point, radius: Nm, filled: bool, color: OverlayColor },
     Arc { start: Point, mid: Point, end: Point, width_nm: Nm, color: OverlayColor },
     Marker { at: Point, label: Option<String>, color: OverlayColor },
-    Text { at: Point, text: String, color: OverlayColor },
+    Text { at: Point, text: String, color: OverlayColor, cursor_anchored: bool },
 }
 
 /// Preview geometry returned by a tool; plain data with no drawing calls.

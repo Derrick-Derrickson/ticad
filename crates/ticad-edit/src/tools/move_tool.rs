@@ -1051,6 +1051,7 @@ impl Tool for MoveTool {
             at: data.current_anchor,
             text: readout,
             color: TEXT_COLOR,
+            cursor_anchored: true,
         });
         ov.push(OverlayPrimitive::Marker {
             at: data.current_anchor,

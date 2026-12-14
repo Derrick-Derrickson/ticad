@@ -517,6 +517,7 @@ impl Tool for DragTool {
                 } else {
                     PREVIEW_TEXT_COLOR
                 },
+                cursor_anchored: true,
             });
         }
 

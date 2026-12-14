@@ -468,6 +468,7 @@ impl Tool for MeasureTool {
                         at: mid,
                         text: m.format_readout(unit),
                         color: MEASURE_COLOR,
+                        cursor_anchored: false,
                     });
                 } else if let Some(first) = self.first_point {
                     ov.push(OverlayPrimitive::Marker {
@@ -499,6 +500,7 @@ impl Tool for MeasureTool {
                         at: mid,
                         text: om.format_readout(unit),
                         color: MEASURE_COLOR,
+                        cursor_anchored: false,
                     });
                 } else if let Some(first) = &self.first_object {
                     ov.push(OverlayPrimitive::Marker {
