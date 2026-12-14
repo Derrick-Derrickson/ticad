@@ -3123,8 +3123,7 @@ impl Shell {
         let mut bottom_tab_action = None;
         let mut bottom_placeholder_action = None;
         if let Some(mut bottom_tree) = self.workspace.bottom_tree.take() {
-            let needs_tall = !tree_has_side_dock(&self.workspace.tree)
-                && bottom_tree_needs_tall_dock(&bottom_tree);
+            let needs_tall = bottom_tree_needs_tall_dock(&bottom_tree);
             let avail_h = root.available_rect_before_wrap().height();
             let (min_bottom_h, default_h) = if needs_tall {
                 let min_h = 186.0_f32.min(avail_h * 0.40).max(80.0);
@@ -3380,18 +3379,6 @@ fn tabbed_panes_in(tree: &egui_tiles::Tree<Pane>) -> std::collections::HashSet<e
         }
     }
     set
-}
-
-fn tree_has_side_dock(tree: &egui_tiles::Tree<Pane>) -> bool {
-    let Some(root_id) = tree.root else {
-        return false;
-    };
-    let Some(egui_tiles::Tile::Container(egui_tiles::Container::Linear(lin))) =
-        tree.tiles.get(root_id)
-    else {
-        return false;
-    };
-    lin.dir == egui_tiles::LinearDir::Horizontal && lin.children.len() > 1
 }
 
 fn bottom_tree_needs_tall_dock(tree: &egui_tiles::Tree<Pane>) -> bool {
