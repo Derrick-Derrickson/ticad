@@ -70,6 +70,11 @@ pub struct ReportViolation {
 }
 
 impl ReportViolation {
+    /// How far the measured value misses the limit (see [`Violation::margin`]).
+    pub fn margin(&self) -> Option<Nm> {
+        Some((self.actual? - self.required?).abs())
+    }
+
     /// Convert a [`Violation`] on `board` into a [`ReportViolation`].
     pub fn from_violation(board: &Board, v: &Violation) -> Self {
         let mut items: Vec<String> = v.items.iter().map(|i| describe(board, *i)).collect();
@@ -212,6 +217,8 @@ struct JsonViolation {
     required: Option<String>,
     actual_nm: Option<Nm>,
     actual: Option<String>,
+    margin_nm: Option<Nm>,
+    margin: Option<String>,
     items: Vec<String>,
     item_uuids: Vec<String>,
 }
@@ -318,6 +325,8 @@ fn to_json_violation(v: &ReportViolation) -> JsonViolation {
         required: v.required.map(|r| fmt_metric(&v.kind, r)),
         actual_nm: v.actual,
         actual: v.actual.map(|a| fmt_metric(&v.kind, a)),
+        margin_nm: v.margin(),
+        margin: v.margin().map(|m| fmt_metric(&v.kind, m)),
         items: v.items.clone(),
         item_uuids: v.item_uuids.clone(),
     }
@@ -687,7 +696,10 @@ fn render_text(results: &DrcResults<'_>, data: &JsonReport) -> String {
 fn write_text_violation(o: &mut String, v: &JsonViolation) {
     let layer = v.layer.as_deref().unwrap_or("-");
     let measure = match (&v.required, &v.actual) {
-        (Some(r), Some(a)) => format!(" required={r} actual={a}"),
+        (Some(r), Some(a)) => match &v.margin {
+            Some(m) => format!(" required={r} actual={a} margin={m}"),
+            None => format!(" required={r} actual={a}"),
+        },
         (Some(r), None) => format!(" required={r}"),
         (None, Some(a)) => format!(" actual={a}"),
         (None, None) => String::new(),
@@ -871,7 +883,7 @@ fn render_html(data: &JsonReport) -> String {
 }
 
 fn write_html_violation_table(o: &mut String, list: &[JsonViolation]) {
-    o.push_str("<table><thead><tr><th>Severity</th><th>State</th><th>Check</th><th>Rule</th><th>Position</th><th>Layer</th><th>Required</th><th>Actual</th><th>Items</th></tr></thead><tbody>\n");
+    o.push_str("<table><thead><tr><th>Severity</th><th>State</th><th>Check</th><th>Rule</th><th>Position</th><th>Layer</th><th>Required</th><th>Actual</th><th>Margin</th><th>Items</th></tr></thead><tbody>\n");
     for v in list {
         let sev_cls = match v.severity {
             "error" => "sev-error",
@@ -880,7 +892,7 @@ fn write_html_violation_table(o: &mut String, list: &[JsonViolation]) {
         };
         let _ = writeln!(
             o,
-            "<tr><td><span class=\"badge {sev_cls}\">{}</span></td><td>{}</td><td>{}</td><td>{}</td><td class=\"num\">{}</td><td>{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td>{}</td></tr>",
+            "<tr><td><span class=\"badge {sev_cls}\">{}</span></td><td>{}</td><td>{}</td><td>{}</td><td class=\"num\">{}</td><td>{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\">{}</td><td>{}</td></tr>",
             escape_html(v.severity),
             escape_html(v.state),
             escape_html(&v.kind),
@@ -889,6 +901,7 @@ fn write_html_violation_table(o: &mut String, list: &[JsonViolation]) {
             escape_html(v.layer.as_deref().unwrap_or("-")),
             escape_html(v.required.as_deref().unwrap_or("-")),
             escape_html(v.actual.as_deref().unwrap_or("-")),
+            escape_html(v.margin.as_deref().unwrap_or("-")),
             escape_html(&v.items.join(" | ")),
         );
     }

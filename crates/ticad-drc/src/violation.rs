@@ -115,6 +115,13 @@ impl Violation {
         self.actual
     }
 
+    /// How far the measured value misses the limit: `|actual - required|`, in the unit of the two
+    /// values (nm, or spokes for `starved_thermal`). None unless both values are known. It is the
+    /// same for a minimum rule (actual below required) and a maximum rule (actual above).
+    pub fn margin(&self) -> Option<Nm> {
+        Some((self.actual? - self.required?).abs())
+    }
+
     /// Returns the stable cross-run identity key `(check, sorted item UUIDs, layer)`.
     pub fn key(&self) -> ViolationKey {
         let mut item_uuids = self.item_uuids.clone();
@@ -149,14 +156,21 @@ impl Violation {
     fn format_values(&self) -> String {
         if self.kind == "starved_thermal" {
             return match (self.required, self.actual) {
-                (Some(req), Some(act)) => format!("required {req} spokes, actual {act} spokes"),
+                (Some(req), Some(act)) => {
+                    format!("required {req} spokes, actual {act} spokes, margin {} spokes", (act - req).abs())
+                }
                 (Some(req), None) => format!("required {req} spokes"),
                 (None, Some(act)) => format!("actual {act} spokes"),
                 (None, None) => String::new(),
             };
         }
         match (self.required, self.actual) {
-            (Some(req), Some(act)) => format!("rule {}, actual {}", fmt_mm_readout(req), fmt_mm_readout(act)),
+            (Some(req), Some(act)) => format!(
+                "rule {}, actual {}, margin {}",
+                fmt_mm_readout(req),
+                fmt_mm_readout(act),
+                fmt_mm_readout((act - req).abs())
+            ),
             (Some(req), None) => format!("rule {}", fmt_mm_readout(req)),
             (None, Some(act)) => format!("actual {}", fmt_mm_readout(act)),
             (None, None) => String::new(),
