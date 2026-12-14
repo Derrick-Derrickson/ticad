@@ -755,9 +755,30 @@ fn stroke_circle_px(
     }
 }
 
+fn glyph_halo_rgba(rgba: [u8; 4]) -> [u8; 4] {
+    let channel = |v: u8| -> f32 {
+        let s = v as f32 / 255.0;
+        if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+    };
+    let lum = 0.2126 * channel(rgba[0]) + 0.7152 * channel(rgba[1]) + 0.0722 * channel(rgba[2]);
+    if lum > 0.18 { [0x00, 0x10, 0x23, 255] } else { [0xFC, 0xFC, 0xFC, 255] }
+}
+
 fn draw_glyph_px(img: &mut Image, c: (f32, f32), kind: GlyphKind, rgba: [u8; 4], size_px: f32) {
+    let halo = glyph_halo_rgba(rgba);
+    draw_glyph_strokes(img, c, kind, halo, size_px, 4.5);
+    draw_glyph_strokes(img, c, kind, rgba, size_px, 1.5);
+}
+
+fn draw_glyph_strokes(
+    img: &mut Image,
+    c: (f32, f32),
+    kind: GlyphKind,
+    rgba: [u8; 4],
+    size_px: f32,
+    w: f32,
+) {
     let half = size_px * 0.5;
-    let w = 1.5;
     match kind {
         GlyphKind::Cross => {
             draw_line_px(img, (c.0 - half, c.1), (c.0 + half, c.1), rgba, w, StrokePattern::Solid);
@@ -769,8 +790,8 @@ fn draw_glyph_px(img: &mut Image, c: (f32, f32), kind: GlyphKind, rgba: [u8; 4],
                 draw_line_px(img, pts[i], pts[(i + 1) % 4], rgba, w, StrokePattern::Solid);
             }
             // "!" mark inside the diamond for error distinction (UIG-045)
-            draw_line_px(img, (c.0, c.1 - half * 0.45), (c.0, c.1 + half * 0.15), rgba, 1.5, StrokePattern::Solid);
-            draw_line_px(img, (c.0, c.1 + half * 0.4), (c.0, c.1 + half * 0.45), rgba, 1.5, StrokePattern::Solid);
+            draw_line_px(img, (c.0, c.1 - half * 0.45), (c.0, c.1 + half * 0.15), rgba, w, StrokePattern::Solid);
+            draw_line_px(img, (c.0, c.1 + half * 0.4), (c.0, c.1 + half * 0.45), rgba, w, StrokePattern::Solid);
         }
         GlyphKind::Triangle => {
             let pts = [

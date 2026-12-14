@@ -401,6 +401,16 @@ pub fn contrast_ratio(a: Color32, b: Color32) -> f32 {
     (hi + 0.05) / (lo + 0.05)
 }
 
+/// Contrasting halo colour behind canvas glyphs so they maintain >= 3:1 contrast
+/// against any copper layer colour in both dark and light themes.
+pub fn glyph_halo_colour(fg: Color32) -> Color32 {
+    if relative_luminance(fg) > 0.18 {
+        Color32::from_rgb(0x00, 0x10, 0x23)
+    } else {
+        Color32::from_rgb(0xFC, 0xFC, 0xFC)
+    }
+}
+
 /// Value returned by `org.freedesktop.portal.Settings` for `org.freedesktop.appearance.color-scheme`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PortalColorScheme {
