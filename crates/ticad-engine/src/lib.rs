@@ -50,9 +50,10 @@ fn install_carrying_uuids<T: Send>(jobs: &ticad_core::jobs::Jobs, f: impl FnOnce
 pub fn run_in_pool<T: Send>(f: impl FnOnce() -> T + Send) -> T {
     install_carrying_uuids(&shared_jobs(), f)
 }
-use ticad_geom::poly::{Join, Polys, Rule};
 use ticad_geom::prim::P;
 use ticad_geom::{ItemRef, Prim};
+use ticad_drc::courtyard::{courtyard_box, courtyard_shape, shapes_overlap, CourtyardShape};
+pub use ticad_drc::courtyard::{courtyard_gaps, CourtyardGap, Hit, Trial};
 use ticad_model::*;
 use ticad_render::{overlay, Gpu, GpuScene, LayerFilter, Scene, TokenModel, View, ViewRequest};
 use ticad_route::{Outcome, Route, Start};
@@ -2177,9 +2178,10 @@ impl Engine {
         // Report courtyard overlaps as a heads-up.
         let b = self.board()?;
         let me = b.footprint(reference).unwrap();
-        let (mr, mp) = (courtyard(me), courtyard_polys(me));
+        let shape = courtyard_shape(me, Trial::NONE);
+        let mr = shape.rect;
         let neighbours = || b.footprints.iter().filter(|o| o.reference != reference && o.layer == me.layer);
-        let overlaps: Vec<&str> = neighbours().filter(|o| overlap(&mr, &mp, &courtyard(o), &courtyard_polys(o))).map(|o| o.reference.as_str()).collect();
+        let overlaps: Vec<&str> = neighbours().filter(|o| shapes_overlap(&shape, &courtyard_shape(o, Trial::NONE))).map(|o| o.reference.as_str()).collect();
         // An open outline is not checked: name it, with the neighbours whose box it may touch.
         let mut open: Vec<&str> = Vec::new();
         if courtyard_is_open(me) {
@@ -5242,73 +5244,30 @@ fn draw_heat(img: &mut ticad_render::Image, v: &ticad_render::View, b: &Board) -
 /// Courtyard bounding box of a footprint, for layout: the bounding box of its closed courtyard
 /// outlines on both sides, grown by half the widest courtyard line. An open outline falls back to
 /// the bounding box of its graphics; the overlap query leaves it out and `courtyard_open_refs`
-/// reports it.
+/// reports it. (`ticad_drc::courtyard::courtyard_box`.)
 pub fn courtyard(f: &Footprint) -> Rect {
-    let mut r = Rect::EMPTY;
-    for side in [LayerId::F_CRTYD, LayerId::B_CRTYD] {
-        match f.courtyard(side) {
-            Some(outline) => {
-                let mut bb = Rect::EMPTY;
-                for pt in outline.rings.iter().flatten() {
-                    bb.add_point(*pt);
-                }
-                let w = f.graphics.iter().filter(|g| g.layer == side).map(|g| g.width).max().unwrap_or(0);
-                r = r.union(&bb.inflate(w / 2));
-            }
-            None => {
-                for g in f.graphics.iter().filter(|g| g.layer == side) {
-                    r = r.union(&ticad_model::geom::graphic_bbox(g));
-                }
-            }
-        }
-    }
-    r
+    courtyard_box(f)
 }
 
-/// A footprint's closed courtyard as one area per side, each grown by half that side's widest
-/// courtyard line (the outline is drawn that far either side of its centre line). None when a
-/// side's outline is open; a footprint with no courtyard gives an empty list.
-pub(crate) fn courtyard_polys(f: &Footprint) -> Option<Vec<Polys>> {
-    let mut out = Vec::new();
-    for side in [LayerId::F_CRTYD, LayerId::B_CRTYD] {
-        if f.courtyard_open(side) {
-            return None;
-        }
-        let Some(outline) = f.courtyard(side) else { continue };
-        let mut p = Polys::new();
-        for ring in &outline.rings {
-            let pts: Vec<P> = ring.iter().map(|q| P::new(q.x as f64, q.y as f64)).collect();
-            p.push_ring(&pts);
-        }
-        let w = f.graphics.iter().filter(|g| g.layer == side).map(|g| g.width).max().unwrap_or(0);
-        out.push(if w > 0 { ticad_geom::poly::offset(p, w as f64 / 2.0, Join::Miter) } else { p });
-    }
-    Some(out)
-}
-
-/// Whether two closed courtyards overlap: some pair of their side areas meets. Touching outlines
-/// count, as the bounding-box test did.
-pub(crate) fn outlines_overlap(a: &[Polys], b: &[Polys]) -> bool {
-    a.iter().any(|p| {
-        let grown = ticad_geom::poly::offset(p.clone(), 1.0, Join::Miter);
-        b.iter().any(|q| !ticad_geom::poly::intersection(grown.clone(), q.clone(), Rule::NonZero).is_empty())
-    })
-}
-
-/// Overlap of two courtyards given their boxes and outlines. Needs both outlines closed.
-fn overlap(ra: &Rect, pa: &Option<Vec<Polys>>, rb: &Rect, pb: &Option<Vec<Polys>>) -> bool {
-    !ra.is_empty() && !rb.is_empty() && ra.intersects(rb) && matches!((pa, pb), (Some(p), Some(q)) if outlines_overlap(p, q))
+/// The footprints whose closed courtyards overlap the courtyard of `footprint` (UUID or
+/// reference) placed at `trial`, without changing the board (ARCH_DRC_005). Bounded to the
+/// footprint's neighbourhood through the snapshot's item index; the one courtyard query, which the
+/// push and avoid placement resolver also uses. Empty when there is no such footprint.
+pub fn courtyard_hits(snapshot: &ticad_core::Snapshot, footprint: &str, trial: Trial) -> Vec<Hit> {
+    let b = &snapshot.board;
+    let Some(i) = b.footprints.iter().position(|f| f.uuid == footprint || f.reference == footprint) else { return Vec::new() };
+    let index = pipeline::index::of(snapshot);
+    ticad_drc::courtyard::courtyard_hits(b, &index, i, trial)
 }
 
 /// Pairs of same-side footprints whose closed courtyard outlines overlap.
 pub fn courtyard_overlaps(b: &Board) -> Vec<(String, String)> {
-    let cy: Vec<Rect> = b.footprints.iter().map(courtyard).collect();
-    let polys: Vec<Option<Vec<Polys>>> = b.footprints.iter().map(courtyard_polys).collect();
+    let shapes: Vec<CourtyardShape> = b.footprints.iter().map(|f| courtyard_shape(f, Trial::NONE)).collect();
     let mut out = Vec::new();
     for i in 0..b.footprints.len() {
         for j in i + 1..b.footprints.len() {
             let (f, g) = (&b.footprints[i], &b.footprints[j]);
-            if f.layer == g.layer && overlap(&cy[i], &polys[i], &cy[j], &polys[j]) {
+            if f.layer == g.layer && shapes_overlap(&shapes[i], &shapes[j]) {
                 out.push((f.reference.clone(), g.reference.clone()));
             }
         }
