@@ -76,9 +76,11 @@ impl Grid {
 
 /// Rasterise obstacles: a cell is blocked on a layer if a disc of radius `r` centred on it
 /// would violate clearance with any foreign copper.
-/// Items for which `skip` is true are left out (soft obstacles when ripping up).
+/// Items for which `skip` is true are left out (soft obstacles when ripping up). Copper that
+/// `net` may connect to is not an obstacle. The one rasteriser of the clearance map: path search
+/// and the free-space queries (`crate::freespace`) both use it.
 #[allow(clippy::too_many_arguments)]
-fn rasterise(b: &Board, idx: &CopperIndex, route: &Route, rect: Rect, pitch: Nm, layers: &[LayerId], r: Nm, opts_zones: bool, skip: Option<&Rippable<'_>>, for_via: bool) -> Vec<Vec<bool>> {
+pub(crate) fn rasterise(b: &Board, idx: &CopperIndex, net: NetId, rect: Rect, pitch: Nm, layers: &[LayerId], r: Nm, opts_zones: bool, skip: Option<&Rippable<'_>>, for_via: bool) -> Vec<Vec<bool>> {
     let w = (rect.width() / pitch + 1) as usize;
     let h = (rect.height() / pitch + 1) as usize;
     use rayon::prelude::*;
@@ -92,7 +94,7 @@ fn rasterise(b: &Board, idx: &CopperIndex, route: &Route, rect: Rect, pitch: Nm,
             .par_iter()
             .filter_map(|&j| {
                 let it = &idx.items[j as usize];
-                if crate::net_tie::copper_item_connectable_from(b, it, route.net) {
+                if crate::net_tie::copper_item_connectable_from(b, it, net) {
                     return None;
                 }
                 if it.fill.is_some() && !opts_zones {
@@ -101,7 +103,7 @@ fn rasterise(b: &Board, idx: &CopperIndex, route: &Route, rect: Rect, pitch: Nm,
                 if skip.is_some_and(|f| f(it)) {
                     return None;
                 }
-                let me = ticad_rules::Subject { item: ticad_geom::ItemRef::Track(u32::MAX), net: route.net, prims: &[] };
+                let me = ticad_rules::Subject { item: ticad_geom::ItemRef::Track(u32::MAX), net, prims: &[] };
                 let them = ticad_rules::Subject { item: it.item, net: it.net, prims: &it.prims };
                 let req = if it.hole_only { res.hole_clearance(b, me, false, them, true, Some(l)) } else { res.clearance(b, me, them, Some(l)) };
                 let reach = req + r + pitch;
@@ -276,15 +278,15 @@ pub fn plan_with(b: &Board, idx: &CopperIndex, route: &Route, target: Point, tar
     let t0 = std::time::Instant::now();
     let zo = route.opts.zones_are_obstacles;
     let skip = rip.map(|r| r.rippable);
-    let blocked = rasterise(b, idx, route, rect, pitch, &layers, route.width / 2, zo, skip, false);
-    let via_block = if o.allow_vias { rasterise(b, idx, route, rect, pitch, &all_layers, route.via_size / 2, zo, skip, true) } else { vec![] };
+    let blocked = rasterise(b, idx, route.net, rect, pitch, &layers, route.width / 2, zo, skip, false);
+    let via_block = if o.allow_vias { rasterise(b, idx, route.net, rect, pitch, &all_layers, route.via_size / 2, zo, skip, true) } else { vec![] };
     // Rip-up: cells blocked only by rippable items cost extra instead of being walls.
     let (soft, via_soft): (Vec<Vec<bool>>, Vec<bool>) = match rip {
         Some(_) => {
-            let all = rasterise(b, idx, route, rect, pitch, &layers, route.width / 2, zo, None, false);
+            let all = rasterise(b, idx, route.net, rect, pitch, &layers, route.width / 2, zo, None, false);
             let soft = all.iter().zip(&blocked).map(|(a, h)| a.iter().zip(h).map(|(a, h)| *a && !*h).collect()).collect();
             let vs = if o.allow_vias {
-                let va = rasterise(b, idx, route, rect, pitch, &all_layers, route.via_size / 2, zo, None, true);
+                let va = rasterise(b, idx, route.net, rect, pitch, &all_layers, route.via_size / 2, zo, None, true);
                 (0..va.first().map_or(0, |g| g.len())).map(|k| va.iter().any(|g| g[k])).collect()
             } else {
                 vec![]

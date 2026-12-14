@@ -15,6 +15,7 @@ pub mod drag_multi;
 pub mod endpoints;
 pub mod fence;
 pub mod finish;
+pub mod freespace;
 pub mod hug;
 pub mod layer_change;
 pub mod limits_net;
