@@ -257,6 +257,9 @@ pub struct RouteSettings {
     pub predefined_sizes: ticad_model::defaults::PredefinedSizes,
     /// Default fill/cap fabrication attribute for vias placed inside SMD pads (REQ_RTE_113).
     pub via_in_pad_fill: crate::via_in_pad::ViaInPadFill,
+    /// Auto-routing to a pad in a pin swap group may end on the cheapest equivalent pin, swapping
+    /// the pins' nets with the route (REQ_RTE_035). Off by default.
+    pub allow_pin_swap: bool,
 }
 
 impl Default for RouteSettings {
@@ -276,6 +279,7 @@ impl Default for RouteSettings {
             optimiser_effort: OptimiserEffort::default(),
             predefined_sizes: ticad_model::defaults::PredefinedSizes::default(),
             via_in_pad_fill: crate::via_in_pad::ViaInPadFill::default(),
+            allow_pin_swap: false,
         }
     }
 }

@@ -29,6 +29,7 @@ pub mod net_tie;
 pub mod optimise;
 pub mod pad_entry;
 pub mod posture;
+pub mod retarget;
 pub mod session;
 pub mod session_state;
 pub mod settings;

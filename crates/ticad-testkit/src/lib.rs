@@ -520,6 +520,39 @@ fn json_args(params: &Params) -> Option<serde_json::Map<String, serde_json::Valu
     Some(m)
 }
 
+/// Give the board file `board` a pin swap group for the sweeps' `route.swap_target` case
+/// (REQ_RTE_035): of the first footprint with two pads on two-pad nets, both on front copper, the
+/// two pads become one group (the `pin_swap_groups` field). Returns the placeholders `{SWN}`, the
+/// net to rip up and route again, and `{SWP}`, the pad to start that route at, whose connection
+/// then ends on a pad of the group. The board is saved in place.
+pub fn add_route_swap_group(board: &Path) -> Vec<(&'static str, String)> {
+    let mut e = Engine::new();
+    e.open(board).unwrap_or_else(|err| panic!("open {}: {}", board.display(), err.0));
+    let b = e.board().expect("a board is open").clone();
+    let mut pads: Vec<(usize, String, String, bool)> = Vec::new();
+    for (fi, f) in b.footprints.iter().enumerate() {
+        for p in &f.pads {
+            let front = p.layers.copper().contains(ticad_model::LayerId::F_CU);
+            pads.push((fi, p.number.clone(), b.net_name(p.net).to_owned(), front));
+        }
+    }
+    let two_pad = |net: &str| !net.is_empty() && pads.iter().filter(|p| p.2 == net).count() == 2;
+    for (i, (fi, num, net, front)) in pads.iter().enumerate() {
+        if !front || !two_pad(net) {
+            continue;
+        }
+        let Some(start) = pads.iter().enumerate().find(|(j, p)| *j != i && &p.2 == net && p.3).map(|(_, p)| p) else { continue };
+        let Some(other) = pads.iter().find(|p| p.0 == *fi && &p.1 != num && &p.2 != net && p.3 && two_pad(&p.2)) else { continue };
+        let mut f = b.footprints[*fi].clone();
+        f.set_prop("pin_swap_groups", &format!("{num},{}", other.1));
+        e.apply(vec![ticad_core::Op::Replace(ticad_model::Item::Footprint(f))]).expect("add the swap group");
+        e.save(None).expect("save the board");
+        let start = format!("{}.{}", b.footprints[start.0].reference, start.1);
+        return vec![("{SWN}", net.clone()), ("{SWP}", start)];
+    }
+    panic!("no footprint with two pads on two-pad nets");
+}
+
 #[cfg(test)]
 mod tests {
     use super::without_timings;

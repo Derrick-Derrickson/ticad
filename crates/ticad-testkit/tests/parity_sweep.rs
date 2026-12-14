@@ -117,6 +117,7 @@ const CASES: &[Case] = &[
     Case { id: "via.structure_define", pre: &["select.set {V0}"], line: Some("via.structure_define HS_VIA") },
     Case { id: "text.assembly", pre: &[], line: Some("text.assembly U1") },
     Case { id: "route.auto", pre: &["route.begin {P0} layer=F.Cu width=0.25"], line: Some("route.auto {P1}") },
+    Case { id: "route.swap_target", pre: &["edit.rip_net {SWN}", "route.begin {SWP} layer=F.Cu width=0.25"], line: None },
     Case { id: "route.commit", pre: &["route.begin {P0} layer=F.Cu width=0.25", "route.auto {P1}"], line: None },
     Case { id: "route.drag", pre: &[], line: Some("route.drag {T0} 0.05,0.05 mode=ignore") },
     Case { id: "route.follow", pre: &["region.add flex_tail flex 181,115,188,118", "route.begin U1.5 layer=F.Cu width=0.25"], line: Some("route.follow flex_tail 0.5 x=182.69 y=116.84") },
@@ -398,6 +399,7 @@ fn run_sweep() -> Report {
     let dir = scratch.0.clone();
     let board = copy_board(&dir);
     let mut subs = write_inputs(&dir, &board);
+    subs.extend(ticad_testkit::add_route_swap_group(&board));
     subs.push(("{DIR}", dir.display().to_string()));
     subs.push(("{BOARD}", board.display().to_string()));
     subs.push(("{REPO}", repo.display().to_string()));

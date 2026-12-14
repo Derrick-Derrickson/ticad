@@ -51,6 +51,19 @@ fn spec(id: &str, title: &str, desc: &str, tl: &str, mcp: &str, aliases: &[&str]
 }
 
 pub fn register(reg: &mut Registry) -> Result<(), String> {
+    let mut s = spec(
+        "route.swap_target",
+        "Swap Route Target Pin",
+        "Point the active route at the next pin equivalent to its target in the target's pin swap group, exchanging the two pins' nets; the swap commits with the route as one undo step, and cycling past the last pin returns to the original.",
+        "",
+        "route_swap_target",
+        &[],
+        vec![],
+        "Route/Swap target pin",
+        "route.swap_target",
+    );
+    s.keywords.extend(["swap", "pin", "equivalent", "target", "retarget"].map(String::from));
+    reg.register(s, Box::new(|e, _| rp(e.route_swap_target())))?;
     reg.register(
         spec(
             "route.begin",
@@ -288,6 +301,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
                 ParamSpec::optional_keep("shove_vias", ParamType::Bool).doc("Allow shoving vias in shove mode (default true)."),
                 ParamSpec::optional_keep("loop_removal", ParamType::Bool).doc("Remove redundant same-net loops automatically (default true)."),
                 ParamSpec::optional_keep("neck_down", ParamType::Bool).doc("Automatically narrow track width to the rule minimum through narrow gaps (default true)."),
+                ParamSpec::optional_keep("allow_pin_swap", ParamType::Bool).doc("Let auto-routing to a pad in a pin swap group end on the cheapest equivalent pin, swapping the pins' nets with the route (default false)."),
                 text("optimiser").doc("Live route optimiser effort: \"off\", \"low\", \"medium\" (default), or \"high\"."),
             ],
             "Route/Options",
@@ -454,6 +468,7 @@ fn options(e: &mut Engine, p: &Params) -> Reply {
     let parsed_shove_vias = p.bool("shove_vias");
     let parsed_loop_removal = p.bool("loop_removal");
     let parsed_neck_down = p.bool("neck_down");
+    let parsed_pin_swap = p.bool("allow_pin_swap");
     if let Some(l) = opt(p, "auto_layers") {
         // Validate first so a bad value leaves every setting unchanged.
         let saved = e.auto_layers.clone();
@@ -487,7 +502,8 @@ fn options(e: &mut Engine, p: &Params) -> Reply {
         || parsed_arc_radius.is_some()
         || parsed_shove_vias.is_some()
         || parsed_loop_removal.is_some()
-        || parsed_neck_down.is_some();
+        || parsed_neck_down.is_some()
+        || parsed_pin_swap.is_some();
     if let Some(m) = parsed_mode {
         e.route_settings.conflict_mode = m;
     }
@@ -517,6 +533,9 @@ fn options(e: &mut Engine, p: &Params) -> Reply {
     }
     if let Some(nd) = parsed_neck_down {
         e.route_settings.neck_down = nd;
+    }
+    if let Some(ps) = parsed_pin_swap {
+        e.route_settings.allow_pin_swap = ps;
     }
     if settings_changed && let Some(r) = e.route.as_mut() {
         r.settings = e.route_settings.clone();
@@ -548,8 +567,8 @@ fn options(e: &mut Engine, p: &Params) -> Reply {
             Some(r) => format!("{}mm", fmt_mm(r)),
         };
         format!(
-            "\nsettings: mode={} corner={} posture={} width={} via={} arc_radius={} shove_vias={} loop_removal={} neck_down={} optimiser={}",
-            s.conflict_mode, s.corner_style, s.posture, width_s, via_s, arc_s, s.shove_vias, s.loop_removal, s.neck_down, s.optimiser_effort
+            "\nsettings: mode={} corner={} posture={} width={} via={} arc_radius={} shove_vias={} loop_removal={} neck_down={} optimiser={} allow_pin_swap={}",
+            s.conflict_mode, s.corner_style, s.posture, width_s, via_s, arc_s, s.shove_vias, s.loop_removal, s.neck_down, s.optimiser_effort, s.allow_pin_swap
         )
     } else {
         String::new()
