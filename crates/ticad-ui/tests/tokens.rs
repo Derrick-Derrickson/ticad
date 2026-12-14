@@ -247,3 +247,88 @@ fn tokens_meet_contrast() {
         }
     }
 }
+
+// UIG-051 & UIG-129: canvas stays dark in both themes, so every non-grid canvas overlay token
+// must contrast at least 3:1 against canvas_bg in both dark and light UI themes.
+// `canvas.grid` (#4A5055) is intentionally subtle and excluded from the 3:1 check.
+#[test]
+fn canvas_overlays_contrast_with_canvas_in_both_themes() {
+    for (name, tokens) in [("dark", Tokens::dark()), ("light", Tokens::light())] {
+        let overlay_tokens = [
+            ("canvas.cursor", tokens.canvas_cursor),
+            ("canvas.selection", tokens.canvas_selection),
+            ("canvas.hover", tokens.canvas_hover),
+            ("canvas.highlight", tokens.canvas_highlight),
+            ("canvas.ratsnest", tokens.canvas_ratsnest),
+            ("canvas.error", tokens.canvas_error),
+            ("canvas.warning", tokens.canvas_warning),
+            ("canvas.info", tokens.canvas_info),
+            ("canvas.agent", tokens.canvas_agent),
+            ("canvas.origin", tokens.canvas_origin),
+        ];
+
+        for (token_name, fg) in overlay_tokens {
+            let ratio = contrast_ratio(fg, tokens.canvas_bg);
+            assert!(
+                ratio >= 3.0,
+                "{name} theme {token_name} contrast {ratio:.2}:1 against canvas_bg is below 3.0:1 (UIG-051, UIG-129)"
+            );
+        }
+
+        let palette = tokens.overlay_palette();
+        let to_rgba = |c: egui::Color32| [c.r(), c.g(), c.b(), c.a()];
+        assert_eq!(palette.grid, to_rgba(tokens.canvas_grid));
+        assert_eq!(palette.cursor, to_rgba(tokens.canvas_cursor));
+        assert_eq!(palette.selection, to_rgba(tokens.canvas_selection));
+        assert_eq!(palette.error, to_rgba(tokens.canvas_error));
+        assert_eq!(palette.warning, to_rgba(tokens.canvas_warning));
+        assert_eq!(palette.info, to_rgba(tokens.canvas_info));
+    }
+}
+
+#[test]
+fn canvas_overlay_palette_contrasts_with_builtin_theme_backgrounds() {
+    use ticad_edit::appearance::Color;
+    use ticad_edit::canvas_theme::CanvasTheme;
+    use ticad_ui::canvas::canvas_overlay_palette;
+    use ticad_ui::tokens::overlay_colour;
+
+    for name in CanvasTheme::builtin_names() {
+        let theme = CanvasTheme::builtin(name).expect("builtin theme exists");
+        let bg = overlay_colour([
+            theme.background.r,
+            theme.background.g,
+            theme.background.b,
+            theme.background.a,
+        ]);
+        let palette = canvas_overlay_palette(&theme);
+        let non_grid = [
+            ("cursor", palette.cursor),
+            ("selection", palette.selection),
+            ("hover", palette.hover),
+            ("highlight", palette.highlight),
+            ("ratsnest", palette.ratsnest),
+            ("error", palette.error),
+            ("warning", palette.warning),
+            ("info", palette.info),
+            ("agent", palette.agent),
+            ("origin", palette.origin),
+        ];
+
+        for (role, rgba) in non_grid {
+            let ratio = contrast_ratio(overlay_colour(rgba), bg);
+            assert!(
+                ratio >= 3.0,
+                "builtin canvas theme {name} {role} contrast {ratio:.2}:1 against theme background is below 3.0:1 (UIG-051, UIG-129)"
+            );
+        }
+    }
+
+    // Dark canvas themes must honour their own [overlay] colours rather than falling back to Tokens.
+    let mut custom_dark = CanvasTheme::standard_dark();
+    custom_dark.overlay.hover = Color::rgb(0xFF, 0xCC, 0x00);
+    custom_dark.overlay.highlight = Color::rgb(0x00, 0xFF, 0xAA);
+    let custom_palette = canvas_overlay_palette(&custom_dark);
+    assert_eq!(custom_palette.hover, [0xFF, 0xCC, 0x00, 0xFF]);
+    assert_eq!(custom_palette.highlight, [0x00, 0xFF, 0xAA, 0xFF]);
+}
