@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use egui::{Align, CollapsingHeader, Frame, Layout, Margin, RichText, Ui, Vec2};
+use egui::{Align, CollapsingHeader, Layout, RichText, Ui, Vec2};
 use ticad_core::Snapshot;
 use ticad_edit::params::{ParamSpec, ParamType, bind};
 use ticad_edit::prefs::{PrefType, PrefValue};
@@ -682,67 +682,64 @@ impl Panel for RouteSettingsPanel {
             .id_salt("route_settings_scroll")
             .show(ui, |ui| {
                 crate::a11y::record_scroll_clip(ui);
-                let margin = Margin::same(tokens.space_m.round() as i8);
-                Frame::new().inner_margin(margin).show(ui, |ui| {
-                    let sec_behaviour = tr!(
-                        "route-settings-section-behaviour",
-                        context: "Section heading for core routing behaviour options"
-                    );
-                    edits.extend(self.render_section(ui, &sec_behaviour, true, &behaviour, &tokens));
+                let sec_behaviour = tr!(
+                    "route-settings-section-behaviour",
+                    context: "Section heading for core routing behaviour options"
+                );
+                edits.extend(self.render_section(ui, &sec_behaviour, true, &behaviour, &tokens));
 
-                    if !geometry.is_empty() {
-                        ui.add_space(tokens.space_l);
-                        let sec_geometry = tr!(
-                            "route-settings-section-geometry",
-                            context: "Section heading for corner and sizing routing options"
-                        );
-                        edits.extend(self.render_section(
-                            ui,
-                            &sec_geometry,
-                            false,
-                            &geometry,
-                            &tokens,
-                        ));
-                    }
-
-                    if !other.is_empty() {
-                        ui.add_space(tokens.space_l);
-                        let sec_other = tr!(
-                            "route-settings-section-other",
-                            context: "Section heading for additional schema-driven routing options"
-                        );
-                        edits.extend(self.render_section(ui, &sec_other, false, &other, &tokens));
-                    }
-
+                if !geometry.is_empty() {
                     ui.add_space(tokens.space_l);
-                    if let Some(err) = &self.last_error {
-                        let err_lbl = ui.label(
-                            RichText::new(err)
-                                .font(tokens.text_body.clone())
-                                .color(tokens.fg_negative),
-                        );
-                        crate::a11y::label_response(
-                            &err_lbl,
-                            egui::accesskit::Role::Label,
-                            err,
-                        );
-                        ui.add_space(tokens.space_s);
+                    let sec_geometry = tr!(
+                        "route-settings-section-geometry",
+                        context: "Section heading for corner and sizing routing options"
+                    );
+                    edits.extend(self.render_section(
+                        ui,
+                        &sec_geometry,
+                        false,
+                        &geometry,
+                        &tokens,
+                    ));
+                }
+
+                if !other.is_empty() {
+                    ui.add_space(tokens.space_l);
+                    let sec_other = tr!(
+                        "route-settings-section-other",
+                        context: "Section heading for additional schema-driven routing options"
+                    );
+                    edits.extend(self.render_section(ui, &sec_other, false, &other, &tokens));
+                }
+
+                ui.add_space(tokens.space_l);
+                if let Some(err) = &self.last_error {
+                    let err_lbl = ui.label(
+                        RichText::new(err)
+                            .font(tokens.text_body.clone())
+                            .color(tokens.fg_negative),
+                    );
+                    crate::a11y::label_response(
+                        &err_lbl,
+                        egui::accesskit::Role::Label,
+                        err,
+                    );
+                    ui.add_space(tokens.space_s);
+                }
+                ui.horizontal(|ui| {
+                    let reset_label = tr!(
+                        "route-settings-reset",
+                        context: "Button to reset routing settings to defaults"
+                    );
+                    let btn = ui.button(&reset_label);
+                    crate::a11y::label_response(
+                        &btn,
+                        egui::accesskit::Role::Button,
+                        &reset_label,
+                    );
+                    if btn.clicked() {
+                        reset_clicked = true;
                     }
-                    ui.horizontal(|ui| {
-                        let reset_label = tr!(
-                            "route-settings-reset",
-                            context: "Button to reset routing settings to defaults"
-                        );
-                        let btn = ui.button(&reset_label);
-                        crate::a11y::label_response(
-                            &btn,
-                            egui::accesskit::Role::Button,
-                            &reset_label,
-                        );
-                        if btn.clicked() {
-                            reset_clicked = true;
-                        }
-                    });
                 });
             });
 

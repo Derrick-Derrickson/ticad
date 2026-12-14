@@ -271,7 +271,7 @@ impl MenuChrome {
                 title: drag_title,
                 stage: ToolStage::Route,
                 binding: None,
-                icon: Some("route".into()),
+                icon: Some("drag".into()),
                 command_id: None,
             },
             ToolEntry {

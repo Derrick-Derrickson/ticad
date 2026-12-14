@@ -3113,13 +3113,14 @@ impl Shell {
         let mut bottom_tab_action = None;
         let mut bottom_placeholder_action = None;
         if let Some(mut bottom_tree) = self.workspace.bottom_tree.take() {
-            let needs_tall = bottom_tree_needs_tall_dock(&bottom_tree);
+            let needs_tall = !tree_has_side_dock(&self.workspace.tree)
+                && bottom_tree_needs_tall_dock(&bottom_tree);
             let avail_h = root.available_rect_before_wrap().height();
             let (min_bottom_h, default_h) = if needs_tall {
                 let min_h = 186.0_f32.min(avail_h * 0.40).max(80.0);
                 (min_h, (avail_h * 0.28).clamp(min_h, 224.0))
             } else {
-                const MIN_DEFAULT: f32 = 80.0;
+                const MIN_DEFAULT: f32 = 81.0;
                 (MIN_DEFAULT, (avail_h * 0.12).max(MIN_DEFAULT))
             };
             let mut want_bottom_canvas = None;
@@ -3253,7 +3254,7 @@ impl Shell {
                     tab_bar_action: &mut tab_bar_action,
                     placeholder_action: &mut placeholder_action,
                 };
-                let trailing_min_w = (ui.available_width() * 0.22).clamp(240.0, 320.0);
+                let trailing_min_w = (ui.available_width() * 0.14).clamp(160.0, 240.0);
                 enforce_trailing_min_width(&mut tree, ui.available_width(), trailing_min_w);
                 tree.ui(&mut behavior, ui);
             });
@@ -3369,6 +3370,18 @@ fn tabbed_panes_in(tree: &egui_tiles::Tree<Pane>) -> std::collections::HashSet<e
         }
     }
     set
+}
+
+fn tree_has_side_dock(tree: &egui_tiles::Tree<Pane>) -> bool {
+    let Some(root_id) = tree.root else {
+        return false;
+    };
+    let Some(egui_tiles::Tile::Container(egui_tiles::Container::Linear(lin))) =
+        tree.tiles.get(root_id)
+    else {
+        return false;
+    };
+    lin.dir == egui_tiles::LinearDir::Horizontal && lin.children.len() > 1
 }
 
 fn bottom_tree_needs_tall_dock(tree: &egui_tiles::Tree<Pane>) -> bool {
@@ -3775,8 +3788,9 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                             ui.separator();
                         }
                         let space_m = self.state.ui_tokens.space_m.round() as i8;
+                        let space_v = if self.is_bottom { 0 } else { space_m };
                         egui::Frame::new()
-                            .inner_margin(egui::Margin::same(space_m))
+                            .inner_margin(egui::Margin::symmetric(space_m, space_v))
                             .show(ui, |ui| {
                                 panel.ui(ui, self.state);
                             });

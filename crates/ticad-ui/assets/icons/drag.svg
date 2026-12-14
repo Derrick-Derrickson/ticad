@@ -1,0 +1,3 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 22">
+  <path fill="none" stroke="currentColor" stroke-width="1" stroke-dasharray="2 2" d="M 4 16 L 16 16 L 18 10"/><path fill="none" stroke="currentColor" stroke-width="1" d="M 4 16 L 10 10 L 18 10"/><circle fill="currentColor" cx="4" cy="16" r="1.8"/><circle fill="currentColor" cx="10" cy="10" r="2.2"/><path fill="none" stroke="currentColor" stroke-width="1" d="M 10 4 L 10 7.5 M 8 6 L 10 4 L 12 6"/>
+</svg>

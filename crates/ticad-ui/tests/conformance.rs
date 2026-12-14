@@ -72,7 +72,7 @@ impl ScreenCatalogue {
             ("versions", "Versions"),
             ("layers", "Layers"),
             ("nets", "Nets"),
-            ("object_list", "Objects"),
+            ("object_list", "Object List"),
             ("overview", "Overview"),
             ("properties", "Properties"),
             ("query_builder", "Query Builder"),
@@ -2210,14 +2210,9 @@ fn panel_titles_match_catalogue() {
             .iter()
             .find(|t| t.id == entry.id)
             .unwrap_or_else(|| panic!("panel {:?} must be registered", entry.id));
-        let expected = if entry.id == "object_list" {
-            "Object List"
-        } else {
-            entry.title
-        };
         assert_eq!(
             toggle.title,
-            expected,
+            entry.title,
             "panel {:?} title must match catalogue",
             entry.id
         );
