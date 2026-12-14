@@ -391,8 +391,9 @@ impl StatusBarState {
         }
 
         let spacing = tokens.space_s;
-        let journal_text = self.journal_bytes.map(format_journal_size);
-        let sw_text = if self.software_renderer {
+        let cell_spacing = tokens.space_s;
+        let mut journal_text = self.journal_bytes.map(format_journal_size);
+        let mut sw_text = if self.software_renderer {
             Some(crate::tr!(
                 "status-software-renderer",
                 context: "Status bar indicator when running with a software GPU renderer"
@@ -408,13 +409,68 @@ impl StatusBarState {
         } else {
             None
         };
+
+        let total_width = ui.available_width().max(1.0);
+        let (row_rect, _) = ui.allocate_exact_size(Vec2::new(total_width, tokens.row), egui::Sense::hover());
+
+        // If an active tool hint's whole text does not fit, drop non-fixed right-side diagnostic
+        // indicators (Software renderer, Journal size) and non-fixed Unrouted before eliding
+        // trailing hint parts, while keeping all fixed cells intact.
+        let whole_hint_needed = if self.transient.is_none() {
+            self.tool_hint
+                .as_deref()
+                .filter(|h| !h.is_empty())
+                .map(|h| measure_small_width(ui, tokens, h).ceil() + cell_spacing)
+                .unwrap_or(0.0)
+        } else {
+            0.0
+        };
+        let left_needed = |items: &[LeftItem]| -> f32 {
+            items.iter().map(LeftItem::width).sum::<f32>()
+                + cell_spacing * items.len().saturating_sub(1) as f32
+        };
+        if whole_hint_needed > 0.0 && self.live_indicator.is_none() && self.jobs.is_empty() {
+            let left_without_unrouted: f32 = left_items
+                .iter()
+                .filter(|item| item.drop_priority() > 0)
+                .map(LeftItem::width)
+                .sum::<f32>()
+                + cell_spacing
+                    * left_items
+                        .iter()
+                        .filter(|item| item.drop_priority() > 0)
+                        .count()
+                        .saturating_sub(1) as f32;
+            let right_diag_width = |sw: &Option<String>, journal: &Option<String>| -> f32 {
+                let mut parts = Vec::new();
+                if let Some(t) = sw {
+                    parts.push(measure_small_width(ui, tokens, t).ceil());
+                }
+                if let Some(t) = journal {
+                    parts.push(measure_small_width(ui, tokens, t).ceil());
+                }
+                if parts.is_empty() {
+                    0.0
+                } else {
+                    parts.iter().sum::<f32>() + spacing * parts.len() as f32
+                }
+            };
+            if left_without_unrouted + whole_hint_needed + right_diag_width(&sw_text, &journal_text)
+                > total_width + 0.5
+            {
+                sw_text = None;
+            }
+            if left_without_unrouted + whole_hint_needed + right_diag_width(&sw_text, &journal_text)
+                > total_width + 0.5
+            {
+                journal_text = None;
+            }
+        }
+
         let has_right = journal_text.is_some()
             || sw_text.is_some()
             || self.live_indicator.is_some()
             || !self.jobs.is_empty();
-
-        let total_width = ui.available_width().max(1.0);
-        let (row_rect, _) = ui.allocate_exact_size(Vec2::new(total_width, tokens.row), egui::Sense::hover());
 
         // Right-aligned indicators and background job progress (UIG-024, UIG-110).
         // Lay these out first so the middle hint receives the exact remaining space without
@@ -482,12 +538,7 @@ impl StatusBarState {
         };
 
         // Single-row left cells + elided middle message/hint in the remaining space (UIG-015, UIG-058).
-        let cell_spacing = tokens.space_s;
         let left_rect = Rect::from_min_max(row_rect.min, egui::pos2(right_min_x, row_rect.max.y));
-        let left_needed = |items: &[LeftItem]| -> f32 {
-            items.iter().map(LeftItem::width).sum::<f32>()
-                + cell_spacing * items.len().saturating_sub(1) as f32
-        };
         // Drop lowest-priority items first when space runs out (an empty delta reservation is dropped before Grid).
         while !left_items.is_empty() && left_needed(&left_items) > left_rect.width() + 0.5 {
             let drop_idx = left_items
@@ -498,28 +549,39 @@ impl StatusBarState {
                 .unwrap();
             left_items.remove(drop_idx);
         }
-        // If an active tool hint's first part still does not fit, drop lower-priority cells
-        // (up to priority 3: Unrouted, empty delta, SelectionFilter, PendingKeys, Grid),
-        // preserving DRC, mode, layer, active delta, zoom, units, and cursor.
-        let hint_first_part_needed = if self.transient.is_none() {
-            self.tool_hint
-                .as_deref()
-                .filter(|h| !h.is_empty())
-                .map(|h| {
-                    let first = h.split('·').next().unwrap_or(h).trim();
-                    measure_small_width(ui, tokens, first).ceil() + cell_spacing
-                })
-                .unwrap_or(0.0)
-        } else {
-            0.0
-        };
-        while hint_first_part_needed > 0.0
-            && left_needed(&left_items) + hint_first_part_needed > left_rect.width() + 0.5
+        // 1. If a tool hint's whole text does not fit, drop non-fixed Unrouted (priority 0) first.
+        while whole_hint_needed > 0.0
+            && left_needed(&left_items) + whole_hint_needed > left_rect.width() + 0.5
         {
             let Some((drop_idx, _)) = left_items
                 .iter()
                 .enumerate()
-                .filter(|(_, item)| item.drop_priority() <= 3)
+                .find(|(_, item)| item.drop_priority() == 0)
+            else {
+                break;
+            };
+            left_items.remove(drop_idx);
+        }
+
+        // 2. If a transient status message (e.g. "Cancelling…") or an active tool hint's first part
+        // still does not fit, drop lower-priority cells (up to priority 2 for transient messages so
+        // Grid stays visible, up to priority 3 for active tool hints), preserving DRC, mode, layer,
+        // active delta, zoom, units, and cursor.
+        let (middle_min_needed, max_drop_priority) = if let Some(msg) = &self.transient {
+            (measure_small_width(ui, tokens, &msg.text).ceil() + cell_spacing, 2)
+        } else if let Some(h) = self.tool_hint.as_deref().filter(|h| !h.is_empty()) {
+            let first = split_hint_parts(h).into_iter().next().unwrap_or(h);
+            (measure_small_width(ui, tokens, first).ceil() + cell_spacing, 3)
+        } else {
+            (0.0, 0)
+        };
+        while middle_min_needed > 0.0
+            && left_needed(&left_items) + middle_min_needed > left_rect.width() + 0.5
+        {
+            let Some((drop_idx, _)) = left_items
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| item.drop_priority() <= max_drop_priority)
                 .min_by_key(|(_, item)| item.drop_priority())
             else {
                 break;
@@ -646,6 +708,44 @@ fn measure_small_width(ui: &Ui, tokens: &Tokens, text: &str) -> f32 {
     })
 }
 
+/// Split a tool hint on `" · "` outside `[...]` brackets so pseudo-localised padding
+/// (`[... ···]`) is never split.
+fn split_hint_parts(hint: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    let bytes = hint.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'[' => {
+                depth += 1;
+                i += 1;
+            }
+            b']' => {
+                depth = depth.saturating_sub(1);
+                i += 1;
+            }
+            _ if depth == 0 && hint[i..].starts_with(" · ") => {
+                let part = hint[start..i].trim();
+                if !part.is_empty() {
+                    parts.push(part);
+                }
+                i += " · ".len();
+                start = i;
+            }
+            _ => {
+                i += hint[i..].chars().next().map_or(1, char::len_utf8);
+            }
+        }
+    }
+    let tail = hint[start..].trim();
+    if !tail.is_empty() {
+        parts.push(tail);
+    }
+    parts
+}
+
 /// Fit a tool hint into `max_width`:
 /// 1. Keep the whole hint if it fits.
 /// 2. Otherwise drop trailing `·`-separated parts while keeping leading parts whole.
@@ -655,11 +755,7 @@ fn fit_tool_hint(ui: &Ui, tokens: &Tokens, hint: &str, max_width: f32) -> (Strin
     if measure_small_width(ui, tokens, hint) <= max_width {
         return (hint.to_owned(), false);
     }
-    let parts: Vec<&str> = hint
-        .split('·')
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .collect();
+    let parts = split_hint_parts(hint);
     if parts.len() <= 1 {
         return (hint.to_owned(), true);
     }
@@ -989,6 +1085,19 @@ mod tests {
             assert_eq!(
                 fit_tool_hint(ui, &tokens, hint, first_w - 10.0),
                 ("Click to add a corner".to_owned(), true)
+            );
+
+            // Pseudo-localised parts with `···` padding inside `[...]` must stay intact.
+            let qps_first = "[Čŀīčķ ŧø åđđ å čøřñēř ···········]";
+            let qps_hint = format!("{qps_first} · [V vīå ···]");
+            let qps_first_w = measure_small_width(ui, &tokens, qps_first);
+            assert_eq!(
+                fit_tool_hint(ui, &tokens, &qps_hint, qps_first_w + 1.0),
+                (qps_first.to_owned(), false)
+            );
+            assert_eq!(
+                fit_tool_hint(ui, &tokens, &qps_hint, qps_first_w - 10.0),
+                (qps_first.to_owned(), true)
             );
         });
         out.textures_delta.clear();

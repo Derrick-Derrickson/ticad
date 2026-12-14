@@ -2391,7 +2391,7 @@ fn is_number_or_unit_token(tok: &str) -> bool {
     }
     let units = [
         "mm", "mil", "in", "µm", "um", "px", "Hz", "kHz", "MHz", "GHz", "dB", "deg", "ms", "µs",
-        "ns",
+        "ns", "%",
     ];
     if units.contains(&tok) {
         return true;
