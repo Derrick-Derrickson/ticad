@@ -2400,7 +2400,7 @@ Part A is complete when all of the following hold on `main`:
    checklist `docs/plan/checklists/stage2a-uig.md` against the screenshot set in both themes
    and at 100 % and 200 % scale.
 8. End-to-end scenario, as a UI test driving the real app headless and run again on each
-   hardware GPU of the GPU machine (`TICAD_GPU` set, no lavapipe), T2.591:
+   hardware GPU of the GPU machine (`TICAD_GPU` set, no lavapipe), T2.591 and T2.598:
    start ticad with no board (placeholder shown); open `corpus/boards/pic_programmer` and a
    second board in another tab; dock, float and tab the Layers, Properties, Nets, Search and
    Violations panels, restart and find the layout and both boards restored; pan, zoom, flip,

@@ -3070,7 +3070,8 @@ From the second UI guide review of 2026-12-14 (screenshot set from main 1ab1daa6
   Label every option with a translated title-case string from `en.ftl`/`qps.ftl`. `ParamType` and
   `ParamSpec` in `crates/ticad-edit/src/params.rs` carry no choice list: add one (the allowed
   values of an enumerated option) and fill it in the tool option schemas under
-  `crates/ticad-edit/src/tools/`, then show enumerated options as combo boxes with translated choices, booleans as checkboxes, and add the route tool's
+  `crates/ticad-edit/src/tools/`, then show enumerated options as combo boxes with translated choices (the registry, tl and MCP
+  keep accepting the same text values), booleans as checkboxes, and add the route tool's
   track width, via size and layer pair (UIG-012), each bound to the existing route option or
   command.
 - Tests: tool_options_labels_are_translated (no option key appears as visible text in en or qps);

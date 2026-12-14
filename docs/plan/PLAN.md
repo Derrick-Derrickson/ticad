@@ -5473,7 +5473,7 @@ Part A is complete when all of the following hold on `main`:
    checklist `docs/plan/checklists/stage2a-uig.md` against the screenshot set in both themes
    and at 100 % and 200 % scale.
 8. End-to-end scenario, as a UI test driving the real app headless and run again on each
-   hardware GPU of the GPU machine (`TICAD_GPU` set, no lavapipe), T2.591:
+   hardware GPU of the GPU machine (`TICAD_GPU` set, no lavapipe), T2.591 and T2.598:
    start ticad with no board (placeholder shown); open `corpus/boards/pic_programmer` and a
    second board in another tab; dock, float and tab the Layers, Properties, Nets, Search and
    Violations panels, restart and find the layout and both boards restored; pan, zoom, flip,
@@ -8563,7 +8563,8 @@ From the second UI guide review of 2026-12-14 (screenshot set from main 1ab1daa6
   Label every option with a translated title-case string from `en.ftl`/`qps.ftl`. `ParamType` and
   `ParamSpec` in `crates/ticad-edit/src/params.rs` carry no choice list: add one (the allowed
   values of an enumerated option) and fill it in the tool option schemas under
-  `crates/ticad-edit/src/tools/`, then show enumerated options as combo boxes with translated choices, booleans as checkboxes, and add the route tool's
+  `crates/ticad-edit/src/tools/`, then show enumerated options as combo boxes with translated choices (the registry, tl and MCP
+  keep accepting the same text values), booleans as checkboxes, and add the route tool's
   track width, via size and layer pair (UIG-012), each bound to the existing route option or
   command.
 - Tests: tool_options_labels_are_translated (no option key appears as visible text in en or qps);
