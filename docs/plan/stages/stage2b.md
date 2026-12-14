@@ -3257,6 +3257,8 @@ for the own process at phase edges, which is read as 0.
 
 From the third UI guide review of 2026-12-14 (screenshot set from main 1eead44b, same variants as
 wave 9; review notes in `bench/stage2-uig-review3.md`). Check each task against a regenerated set.
+New tests go in their own test files rather than `tests/conformance.rs` unless a task says
+otherwise, and new Fluent keys go in their feature's section of `en.ftl`/`qps.ftl`, not at the end.
 
 #### T2.600 Status bar tool hint and cell spacing [S]
 - Requirements: none (infrastructure)
@@ -3266,11 +3268,16 @@ wave 9; review notes in `bench/stage2-uig-review3.md`). Check each task against 
 - Do: The tool hint gets about 70 px and is cut to "Click to add …" or "Drag to posi…" in every
   tool screen (`route_*`, `drag_*`, `move_*`, `draw_*`, `vertex_*`, `measure_*`, `select_*`,
   `violation_marker_*`), while the fixed cells leave wide empty gaps; in `_qps` the dX/dY/D cell
-  is dropped (UIG-058, UIG-015). Give the hint the free width: size the fixed cells to their
-  reserved content, and when space is short shorten the hint before dropping a cell. Put a
+  is dropped (UIG-058, UIG-015). Design: the fixed cells keep stable reserved widths (UIG-015: no
+  shift as values change), sized to their longest value, not wider; the hint takes all the width
+  left. When the whole hint does not fit, drop its trailing "·"-separated parts and keep the
+  leading ones whole; ellipsis only when the first part alone does not fit; drop a fixed cell
+  only after that. Put a
   separator gap between adjacent cells ("Unrouted: 4Click" today), write zoom as "351 %" with the
   space, and draw Grid and zoom in the same mono size as X/Y/dX/dY/D.
-- Tests: tool_hint_shown_whole_at_1280_wide (every catalogue tool, en, 100 % and 200 %);
+- Tests: tool_hint_whole_at_default_size (every catalogue tool, en, 1500 x 950 at 100 %: the
+  whole hint shows); tool_hint_first_part_whole_at_1280 (1280 x 800, en and qps: at least the first
+  hint part shows unelided);
   delta_cell_kept_in_qps; status_cells_separated; zoom_cell_has_space_before_percent.
 - Review focus: status bars of every tool screen, all variants.
 
@@ -3291,8 +3298,14 @@ wave 9; review notes in `bench/stage2-uig-review3.md`). Check each task against 
   its own Fluent key and join the translated parts. The Properties body and the table headers of
   Nets, Search, Versions, Shortcuts and Violations use `tr!` but are built once and kept across a
   language change: rebuild them when the locale changes (UIG-127). `qps_screens_have_no_english_words`
-  exempts any string containing "·", which is why this passed: remove the exemption.
-- Tests: qps_screens_have_no_english_words without the "·" exemption; tool_hints_follow_locale;
+  exempts any string containing "·", which is why this passed: remove the exemption. Also English
+  in `_qps`: the Shortcuts command titles, the Violations "Error" severity cell, the select tool's
+  hover summary (`select_qps`) and the marker status message (`violation_marker_qps`); find their
+  builders with grep and translate them. In `preferences_qps` the strings are bracketed but not
+  accented, and the label colon is added in code: give those strings real qps entries and put the
+  colon in the Fluent string.
+- Tests: qps_screens_have_no_english_words without the "·" exemption (in `tests/conformance.rs`);
+  tool_hints_follow_locale; preferences_qps_strings_accented;
   panel_headers_follow_locale_change (each panel named above, switching en → qps → en).
 - Review focus: every `*_qps` screenshot; no English left except numbers, units and layer names.
 
@@ -3306,17 +3319,22 @@ wave 9; review notes in `bench/stage2-uig-review3.md`). Check each task against 
   from its own test, nothing in `crates/ticad-ui/src` uses it, and the error overlay colour appears
   in no pixel of `violation_marker_*`, `violations_*`, `main_window_*` or `design_status_*`
   (UIG-061, UIG-133). Draw the marker overlay on the canvas from the current check results, as a
-  constant-size glyph (not scaled with zoom) in the error or warning canvas token, for both themes.
+  constant-size glyph (not scaled with zoom) in the error or warning canvas token, for both themes,
+  with a different shape per severity and at least 3:1 contrast against copper on every copper
+  layer colour (the error glyph on F.Cu is about 1.7:1 with today's token).
   In `violation_marker_*` the two net labels are drawn on top of each other: offset the second.
 - Tests: violation_markers_drawn_for_every_finding (pixel check for the marker colour at each
-  finding); marker_glyph_size_constant_across_zoom; marker_net_labels_do_not_overlap.
+  finding); marker_glyph_size_constant_across_zoom; marker_net_labels_do_not_overlap;
+  marker_shapes_differ_by_severity; marker_contrast_on_copper (a fixture error that sits on F.Cu
+  copper; ≥ 3:1 against each copper layer colour, both themes).
 - Review focus: `violation_marker_*`, `violations_*`, `main_window_*` in both themes.
 
 #### T2.603 Violations panel contrast and text [S]
 - Requirements: none (infrastructure)
 - Architecture: ARCH_UI_003
 - Depends on: T2.597
-- Files: crates/ticad-ui/src/panels/violations.rs, crates/ticad-ui/src/status.rs,
+- Files: crates/ticad-ui/src/panels/violations.rs, crates/ticad-ui/src/canvas/pick_menu.rs,
+  the builder of the violation row strings (outside `violations.rs`; find it with grep),
   crates/ticad-ui/locales/en.ftl, crates/ticad-ui/locales/qps.ftl
 - Do: The checked severity chips (`draw_severity_chip`, `violations.rs` around line 480) fail text
   contrast: dark Errors 2.57:1, Warnings 2.75:1; light Errors 3.84:1, Warnings about 3.7:1, against
@@ -3324,7 +3342,9 @@ wave 9; review notes in `bench/stage2-uig-review3.md`). Check each task against 
   themes. The list shows the check id ("shorting_items"), an ASCII "->" and 2-decimal locations:
   show the check's display title, "→", and locations through the shared fixed-precision length
   format (`DisplayUnits`). The last row is cut by the command line: keep a whole last row. The
-  status message for a selected marker starts with "[ERR]": use the severity word.
+  marker message starts with "[ERR]" (`pick-menu-sev-error`, `en.ftl` around line 1039, used at
+  `canvas/pick_menu.rs:136`): use the severity word. The Group column repeats the group header:
+  drop it while the list is grouped.
 - Tests: severity_chip_text_contrast (both themes, checked and unchecked, ≥ 4.5:1);
   violation_rows_use_display_titles_and_lengths; violations_last_row_whole;
   marker_status_message_has_no_bracket_code.
@@ -3347,7 +3367,9 @@ wave 9; review notes in `bench/stage2-uig-review3.md`). Check each task against 
   Locked header and Kind cells are elided while the UUID column takes the space: size columns to
   content and let UUID take the rest.
 - Tests: no_control_outside_its_container_in_qps (every catalogue screen: each interactive widget
-  rect lies inside its panel or bar); tool_options_overflow_menu_holds_trailing_options;
+  rect lies inside its panel or bar); headers_not_elided_in_qps (`layers_qps` and
+  `object_list_qps`: each column header's text width fits its column);
+  tool_options_overflow_menu_holds_trailing_options;
   netlist_changes_actions_visible_in_qps.
 - Review focus: `route_qps`, `tool_options_qps`, `netlist_changes_qps`, `query_builder_qps`,
   `layers_qps`, `object_list_qps`.
@@ -3360,10 +3382,14 @@ wave 9; review notes in `bench/stage2-uig-review3.md`). Check each task against 
   crates/ticad-ui/tests/conformance.rs
 - Do: While the Vertex Editor is active no toolbox button is checked (UIG-011, UIG-055):
   `menus.tools()` has no vertex entry, and `active_tool_button_checked_for_every_tool` loops over
-  `menus.tools()`, so it cannot catch a tool that is missing. Add the Vertex Editor to the toolbox
-  (or check its parent tool's button), and make the test loop over every `Tool` variant instead.
+  `menus.tools()`, so it cannot catch a tool that is missing. There is no tool enum: the tools are
+  string arms in `ShellState::activate_interactive_tool` (`app.rs`, around lines 1419-1519). Make
+  one shared list of interactive tool ids that both `activate_interactive_tool` and the toolbox
+  use, add the Vertex Editor to the toolbox (or check its parent tool's button), and make the test
+  loop over that list.
   Select and Lasso Select use the same filled arrow icon: give Lasso Select its own.
-- Tests: active_tool_button_checked_for_every_tool over every `Tool` variant;
+- Tests: active_tool_button_checked_for_every_tool over the shared id list;
+  every_activatable_tool_is_in_the_list;
   toolbox_icons_distinct.
 - Review focus: `vertex_*`, `select_*`, `main_toolbar_*`.
 
@@ -3372,30 +3398,37 @@ wave 9; review notes in `bench/stage2-uig-review3.md`). Check each task against 
 - Architecture: ARCH_UI_003
 - Depends on: T2.597
 - Files: crates/ticad-ui/src/dialogs/, crates/ticad-ui/src/panels/, crates/ticad-ui/src/tool_options.rs,
-  crates/ticad-ui/locales/en.ftl, crates/ticad-ui/locales/qps.ftl
-- Do: Fix the minor findings of the third review (UIG-122, UIG-126 and the layout rules they cite):
+  crates/ticad-ui/src/documents.rs, crates/ticad-edit/src/commands/view.rs,
+  crates/ticad-edit/src/tools/draw.rs, crates/ticad-ui/tests/conformance.rs (the "none"/"rule"
+  exemption), crates/ticad-ui/locales/en.ftl, crates/ticad-ui/locales/qps.ftl
+- Do: Start after T2.604 is merged (both touch `tool_options.rs` and `panels/`). Fix the minor findings of the third review (UIG-122, UIG-126 and the layout rules they cite):
   Board Setup says "Stackup cross-section" (glossary: "layer stack"); Preferences shows the combo
   value "high" and "Cursor Readout Overlay:" in title case; Properties section headings are
   sentence case; Shortcuts shows "Preset: custom"; the route and tool options fields show the raw
-  tokens "rule" and "none" (show translated words); the draw tool options show both "Layer" and
+  tokens "rule" and "none" (show translated words and drop their exemption in
+  `conformance.rs`); the draw tool options show both "Layer" and
   "Layers", and empty "Net" and "Settings" for a graphic target (hide what does not apply); Versions
-  dates are in US order (use the locale's date format); the Netlist Changes empty-state text is
+  dates are in US order (use the ISO form the recovery bar uses); the Netlist Changes empty-state text is
   justified (left-align); the empty window placeholder card sits against the tool options bar
   (centre it in the canvas); Nets: "Group:" sits apart from its combo, "Groups…" has no button
-  frame, and the filter field stops short of the panel width (also in Shortcuts); Object List's
-  UUID column is elided while the row is empty; the DRC prefill and close confirmation dialogs
+  frame, and the filter field stops short of the panel width (also in Shortcuts); Preferences shows
+  "Display" as both the page and a section heading; Netlist Changes names its command in sentence
+  case; the DRC prefill and close confirmation dialogs
   left-align their buttons (right-align as the other dialogs); Board Setup has Cancel, Apply and
   Save, but UIG-093 allows Apply only where a change is expensive (remove it, or record why it
   applies).
 - Tests: no_banned_glossary_terms_in_en (scans `en.ftl`); option_values_translated;
-  dialog_buttons_right_aligned; empty_window_placeholder_centred; filter_fields_full_width.
+  dialog_buttons_right_aligned; empty_window_placeholder_centred; filter_fields_full_width;
+  capitalisation_rules_hold_in_en (labels and headings title case, combo values as the guide says);
+  draw_options_hide_net_for_graphic_target; versions_dates_iso; nets_group_label_beside_combo.
 - Review focus: the screens named above in all variants.
 
 #### T2.607 Canvas readout overlaps, overview and the screenshot harness [M]
 - Requirements: none (infrastructure)
 - Architecture: ARCH_UI_003
 - Depends on: T2.593
-- Files: crates/ticad-ui/src/overlays/, crates/ticad-ui/src/panels/overview.rs,
+- Files: crates/ticad-ui/src/overlays/, crates/ticad-edit/src/tools/measure.rs,
+  crates/ticad-ui/src/panels/overview.rs,
   crates/ticad-ui/tests/conformance.rs, docs/plan/checklists/stage2a-uig.md
 - Do: In `measure_*` the readout is drawn across the measure line, and in `move_*` the snap label
   is crossed by the move vector: place both clear of the line or vector. The Overview thumbnail is
@@ -3403,7 +3436,10 @@ wave 9; review notes in `bench/stage2-uig-review3.md`). Check each task against 
   the first frames, so draw it as soon as the board is open, and have the harness wait for it. The
   `_150` and `_200` shots render the same 1280 x 800 logical layout at a higher density, which does
   not show the UI at 200 % in a fixed-size window (UIG-132): also take `_200w` shots with the
-  physical window fixed at 1280 x 800 and the scale at 200 %. Bring the catalogue in
+  physical window fixed at 1280 x 800 and the scale at 200 % (640 x 400 logical) for the main
+  window, Preferences and Board Setup, and assert that no interactive widget lies outside the
+  window (dialogs scroll rather than clip). Start after T2.601 is merged (both edit
+  `tests/conformance.rs`). Bring the catalogue in
   `stage2a-uig.md` up to date: "Objects" is "Object List", and add the 12 screens added since
   (design_status, violations, route, draw, move, drag, vertex, measure, select.lasso, recovery_bar,
   file_change_bar, violation_marker); quote each UIG rule line from the guide's text for that number.
