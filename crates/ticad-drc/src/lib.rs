@@ -11,6 +11,7 @@ pub mod batch;
 pub mod check;
 pub mod checks;
 pub mod config;
+pub mod courtyard;
 pub mod findings;
 pub mod report;
 pub mod rules;

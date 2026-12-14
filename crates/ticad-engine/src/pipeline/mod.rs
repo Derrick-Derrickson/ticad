@@ -121,7 +121,7 @@ impl Changed {
     pub(crate) fn extra(&self, k: ExtraKind) -> bool {
         match k {
             ExtraKind::BoardGraphic(i) => self.graphics.contains(&i),
-            ExtraKind::FpGraphic { fp, .. } => self.footprints.contains(&fp),
+            ExtraKind::FpGraphic { fp, .. } | ExtraKind::Courtyard { fp, .. } => self.footprints.contains(&fp),
             ExtraKind::Text(i) => self.texts.contains(&i),
             ExtraKind::Area(i) => self.areas.contains(&i),
         }

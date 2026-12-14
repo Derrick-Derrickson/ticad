@@ -516,6 +516,8 @@ fn collect_extra_item(
                 insert_footprint_candidate(board, fp, f, active_layer, filter, appearance, map);
             }
         }
+        // The footprint is picked through its courtyard graphics (`FpGraphic`).
+        ExtraKind::Courtyard { .. } => {}
         ExtraKind::Text(i) => {
             if !filter.text || !appearance.is_class_visible(ObjectClass::Text) {
                 return;
