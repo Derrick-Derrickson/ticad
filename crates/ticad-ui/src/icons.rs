@@ -94,11 +94,13 @@ macro_rules! bundled_icons {
 
 const BUNDLED_SVGS: &[(&str, BundledIcon)] = bundled_icons![
     "select",
+    "select-lasso",
     "route",
     "drag",
     "differential-pair",
     "via",
     "zone",
+    "vertex",
     "rule-area",
     "length-tuning",
     "flip-board",
