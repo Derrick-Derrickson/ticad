@@ -214,6 +214,18 @@ impl OverviewPanel {
         shell.add_panel_with_default(Box::new(Self::new()), Self::default_placement());
     }
 
+    /// Whether the overview thumbnail texture is loaded for snapshot revision `rev`.
+    pub fn is_ready_for_rev(&self, rev: u64) -> bool {
+        self.texture.is_some() && self.rendered_rev == Some(rev)
+    }
+
+    /// Poll any in-flight overview render and schedule one as soon as a board is open,
+    /// even while the panel is hidden.
+    pub fn background_tick(&mut self, ctx: &egui::Context, state: &ShellState) {
+        self.poll_pending_render(ctx);
+        self.maybe_schedule_render(ctx, state);
+    }
+
     fn poll_pending_render(&mut self, ctx: &egui::Context) {
         let Some(pending) = &self.pending_render else {
             return;
@@ -337,6 +349,14 @@ impl Panel for OverviewPanel {
             "panel-overview-title",
             context: "Title of the Overview dockable panel"
         )
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState) {

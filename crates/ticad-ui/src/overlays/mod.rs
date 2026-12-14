@@ -457,3 +457,76 @@ pub fn render_offscreen_with_overlays(
     draw_offscreen_overlays(&mut img, snapshot, editor, view, registry, palette);
     img
 }
+
+/// Choose a quadrant around a glyph at `p` (half-size `half`) for a label of size `label_size`
+/// so that its bounding box does not cross any screen-space overlay line segment in `segments`.
+pub fn choose_glyph_label_placement(
+    p: egui::Pos2,
+    half: f32,
+    label_size: egui::Vec2,
+    segments: &[(egui::Pos2, egui::Pos2)],
+) -> (egui::Pos2, egui::Align2) {
+    let dx = half + 3.0;
+    let dy = 4.0;
+    let candidates = [
+        (p + egui::vec2(dx, -dy), egui::Align2::LEFT_BOTTOM),
+        (p + egui::vec2(dx, dy), egui::Align2::LEFT_TOP),
+        (p + egui::vec2(-dx, -dy), egui::Align2::RIGHT_BOTTOM),
+        (p + egui::vec2(-dx, dy), egui::Align2::RIGHT_TOP),
+    ];
+    for &(pos, align) in &candidates {
+        let rect = align.anchor_size(pos, label_size).expand(2.0);
+        if !segments
+            .iter()
+            .any(|&(a, b)| segment_intersects_rect(a, b, rect))
+        {
+            return (pos, align);
+        }
+    }
+    candidates[0]
+}
+
+fn segment_intersects_rect(a: egui::Pos2, b: egui::Pos2, rect: egui::Rect) -> bool {
+    if rect.contains(a) || rect.contains(b) {
+        return true;
+    }
+    let edges = [
+        (rect.left_top(), rect.right_top()),
+        (rect.right_top(), rect.right_bottom()),
+        (rect.right_bottom(), rect.left_bottom()),
+        (rect.left_bottom(), rect.left_top()),
+    ];
+    let orient = |p: egui::Pos2, q: egui::Pos2, r: egui::Pos2| -> f32 {
+        (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)
+    };
+    let on_seg = |p: egui::Pos2, q: egui::Pos2, r: egui::Pos2| -> bool {
+        r.x >= p.x.min(q.x) - 1e-3
+            && r.x <= p.x.max(q.x) + 1e-3
+            && r.y >= p.y.min(q.y) - 1e-3
+            && r.y <= p.y.max(q.y) + 1e-3
+    };
+    for (c, d) in edges {
+        let o1 = orient(a, b, c);
+        let o2 = orient(a, b, d);
+        let o3 = orient(c, d, a);
+        let o4 = orient(c, d, b);
+        if ((o1 > 0.0 && o2 < 0.0) || (o1 < 0.0 && o2 > 0.0))
+            && ((o3 > 0.0 && o4 < 0.0) || (o3 < 0.0 && o4 > 0.0))
+        {
+            return true;
+        }
+        if o1.abs() < 1e-3 && on_seg(a, b, c) {
+            return true;
+        }
+        if o2.abs() < 1e-3 && on_seg(a, b, d) {
+            return true;
+        }
+        if o3.abs() < 1e-3 && on_seg(c, d, a) {
+            return true;
+        }
+        if o4.abs() < 1e-3 && on_seg(c, d, b) {
+            return true;
+        }
+    }
+    false
+}

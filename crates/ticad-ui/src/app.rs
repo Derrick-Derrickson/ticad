@@ -2854,6 +2854,12 @@ impl Shell {
             self.toolbars.open();
         }
         self.frame_regions = FrameRegions::default();
+        if let Some(ov) = self
+            .workspace
+            .panel_mut::<crate::panels::overview::OverviewPanel>(crate::panels::overview::PANEL_ID)
+        {
+            ov.background_tick(root.ctx(), &self.state);
+        }
         root.ctx().input(|i| {
             if let Some(focused) = i.viewport().focused {
                 self.state.window_focused = focused;

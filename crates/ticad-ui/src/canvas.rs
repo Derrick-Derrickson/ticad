@@ -903,6 +903,45 @@ fn paint_overlay_list(
     palette: &OverlayPalette,
 ) {
     let scale_factor = canvas_scale.max(crate::scale::MIN_SCALE_FACTOR);
+    let has_glyph_label = list.primitives.iter().any(|p| {
+        matches!(
+            p,
+            RenderOverlayPrimitive::GlyphMarker {
+                label: Some(_),
+                ..
+            }
+        )
+    });
+    let glyph_avoid_segments: Vec<(egui::Pos2, egui::Pos2)> = if has_glyph_label {
+        let mut segs = Vec::new();
+        for p in &list.primitives {
+            match p {
+                RenderOverlayPrimitive::Line { a_mm, b_mm, .. } => {
+                    let pa = to_egui_pos(Point::mm(a_mm.0, a_mm.1), view, viewport, rect);
+                    let pb = to_egui_pos(Point::mm(b_mm.0, b_mm.1), view, viewport, rect);
+                    segs.push((pa, pb));
+                }
+                RenderOverlayPrimitive::Polyline {
+                    points_mm, closed, ..
+                } if points_mm.len() >= 2 => {
+                    let pts: Vec<egui::Pos2> = points_mm
+                        .iter()
+                        .map(|pt| to_egui_pos(Point::mm(pt.0, pt.1), view, viewport, rect))
+                        .collect();
+                    for w in pts.windows(2) {
+                        segs.push((w[0], w[1]));
+                    }
+                    if *closed {
+                        segs.push((pts[pts.len() - 1], pts[0]));
+                    }
+                }
+                _ => {}
+            }
+        }
+        segs
+    } else {
+        Vec::new()
+    };
     let mut batch_mesh = egui::epaint::Mesh::default();
     let flush_batch = |painter: &egui::Painter, mesh: &mut egui::epaint::Mesh| {
         if !mesh.is_empty() {
@@ -1154,13 +1193,19 @@ fn paint_overlay_list(
                 let fg_stroke = egui::Stroke::new(1.5, c);
                 paint_glyph_shape(painter, p, half, *kind, fg_stroke);
                 if let Some(txt) = label {
-                    painter.text(
-                        p + egui::vec2(half + 3.0, -4.0),
-                        egui::Align2::LEFT_BOTTOM,
-                        txt,
+                    let galley = painter.layout_no_wrap(
+                        txt.clone(),
                         egui::FontId::proportional(11.0),
                         c,
                     );
+                    let (label_pos, align) = crate::overlays::choose_glyph_label_placement(
+                        p,
+                        half,
+                        galley.size(),
+                        &glyph_avoid_segments,
+                    );
+                    let text_rect = align.anchor_size(label_pos, galley.size());
+                    painter.galley(text_rect.min, galley, c);
                 }
             }
         }
