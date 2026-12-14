@@ -1145,3 +1145,7 @@ tool-choice-zone = Zone
 tool-choice-rule-area = Rule Area
 tool-choice-point = Point
 tool-choice-object = Object
+tool-choice-off = Off
+tool-choice-low = Low
+tool-choice-medium = Medium
+tool-choice-high = High

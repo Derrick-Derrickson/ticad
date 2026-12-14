@@ -905,7 +905,7 @@ fn field_from_spec(
                         options: options
                             .into_iter()
                             .map(|opt| {
-                                let disp = crate::i18n::setting_choice(&spec.name, &opt);
+                                let disp = crate::tool_options::choice_label(&opt);
                                 (opt, disp)
                             })
                             .collect(),
