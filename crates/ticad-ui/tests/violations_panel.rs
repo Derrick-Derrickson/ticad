@@ -950,9 +950,7 @@ fn violations_last_row_whole() {
     custom_panel.set_group_mode(ViolationsGroupMode::None);
     kit.shell_mut()
         .add_panel_with_default(Box::new(custom_panel), ViolationsPanel::default_placement());
-    // Hide the side dock so the bottom dock uses its tall layout above the command line.
-    kit.shell_mut().workspace.hide_panel("properties");
-    kit.shell_mut().workspace.show_panel(PANEL_ID);
+    kit.shell_mut().workspace.apply_shipped_preset("Routing");
     kit.settle();
 
     wait_for_node(&mut kit, "Clearance");

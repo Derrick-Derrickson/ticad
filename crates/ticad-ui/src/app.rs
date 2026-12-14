@@ -3125,10 +3125,14 @@ impl Shell {
         if let Some(mut bottom_tree) = self.workspace.bottom_tree.take() {
             let needs_tall = !tree_has_side_dock(&self.workspace.tree)
                 && bottom_tree_needs_tall_dock(&bottom_tree);
+            let panel_min_h = bottom_tree_active_min_height(&bottom_tree, &self.workspace);
             let avail_h = root.available_rect_before_wrap().height();
             let (min_bottom_h, default_h) = if needs_tall {
                 let min_h = 186.0_f32.min(avail_h * 0.40).max(80.0);
                 (min_h, (avail_h * 0.28).clamp(min_h, 224.0))
+            } else if let Some(req_h) = panel_min_h {
+                let min_h = req_h.min(avail_h * 0.30).max(81.0);
+                (min_h, (avail_h * 0.12).max(min_h))
             } else {
                 const MIN_DEFAULT: f32 = 81.0;
                 (MIN_DEFAULT, (avail_h * 0.12).max(MIN_DEFAULT))
@@ -3392,6 +3396,21 @@ fn tree_has_side_dock(tree: &egui_tiles::Tree<Pane>) -> bool {
         return false;
     };
     lin.dir == egui_tiles::LinearDir::Horizontal && lin.children.len() > 1
+}
+
+fn bottom_tree_active_min_height(
+    tree: &egui_tiles::Tree<Pane>,
+    workspace: &Workspace,
+) -> Option<f32> {
+    tree.active_tiles()
+        .into_iter()
+        .filter_map(|tile_id| match tree.tiles.get(tile_id) {
+            Some(egui_tiles::Tile::Pane(Pane::Panel(id))) => {
+                workspace.panel_min_bottom_dock_height(id)
+            }
+            _ => None,
+        })
+        .reduce(f32::max)
 }
 
 fn bottom_tree_needs_tall_dock(tree: &egui_tiles::Tree<Pane>) -> bool {

@@ -443,7 +443,9 @@ impl ItemTable {
         state.ensure_projected(model);
 
         let filter_has_focus = draw_filter_bar(ui, tokens, state);
-        ui.add_space(tokens.space_s);
+        if !(state.snap_to_whole_rows && ui.available_height() < 120.0) {
+            ui.add_space(tokens.space_s);
+        }
 
         // Re-ensure in case filter was cleared/edited this frame.
         state.ensure_projected(model);

@@ -236,7 +236,7 @@ impl ViolationsPanel {
     }
 
     fn draw_controls(&mut self, ui: &mut egui::Ui, tokens: &Tokens, state: &mut ShellState) {
-        let compact = ui.available_height() < 100.0 && ui.available_width() > 500.0;
+        let compact = ui.available_height() < 120.0 && ui.available_width() > 500.0;
         let inner = |ui: &mut egui::Ui| {
             let err_lbl = tr!(
                 "violations-filter-errors",
@@ -419,6 +419,12 @@ impl Panel for ViolationsPanel {
         )
     }
 
+    fn min_bottom_dock_height(&self) -> Option<f32> {
+        // Reserve enough height in the short bottom dock for tab bar, filter/chip controls,
+        // table header, and at least one whole violation row.
+        Some(128.0)
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState) {
         let tokens = state.ui_tokens.clone();
         let unit = state
@@ -443,7 +449,7 @@ impl Panel for ViolationsPanel {
 
         let rebuilt = self.rebuild_if_needed(&snapshot, unit);
         self.sync_from_editor(state, rebuilt);
-        if ui.available_height() < 100.0 {
+        if ui.available_height() < 120.0 {
             ui.spacing_mut().item_spacing.y = 0.0;
         }
         self.draw_controls(ui, &tokens, state);
