@@ -51,6 +51,30 @@ fn spec(id: &str, title: &str, desc: &str, tl: &str, mcp: &str, aliases: &[&str]
 }
 
 pub fn register(reg: &mut Registry) -> Result<(), String> {
+    let mut s = spec(
+        "route.jumper",
+        "Insert Route Jumper",
+        "Place a jumper at the head of the active route, its first pad on the head and its other pad towards the target, commit the route so far with it, and continue the route from the other pad on the same net.",
+        "",
+        "route_jumper",
+        &[],
+        vec![
+            text("to").doc("Where the jumper points: a pad (REF.PAD) or x,y in mm; default the nearest unrouted pad of the route's net."),
+            text("footprint").doc("A library footprint (Lib:Name) with a jumper pad group; default a two-pad board-only wire jumper."),
+            ParamSpec::optional_keep("span", ParamType::Num).doc("Wire jumper pad spacing in mm (default 5.08); ignored with footprint."),
+        ],
+        "Route/Insert jumper",
+        "route.jumper",
+    );
+    s.keywords.extend(["jumper", "wire", "link", "single", "layer", "bridge"].map(String::from));
+    reg.register(
+        s,
+        Box::new(|e, p| {
+            let to = p.str("to").filter(|s| !s.is_empty());
+            let fp = p.str("footprint").filter(|s| !s.is_empty());
+            rp(e.route_jumper(fp, to, p.num("span")))
+        }),
+    )?;
     reg.register(
         spec(
             "route.begin",
@@ -288,6 +312,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
                 ParamSpec::optional_keep("shove_vias", ParamType::Bool).doc("Allow shoving vias in shove mode (default true)."),
                 ParamSpec::optional_keep("loop_removal", ParamType::Bool).doc("Remove redundant same-net loops automatically (default true)."),
                 ParamSpec::optional_keep("neck_down", ParamType::Bool).doc("Automatically narrow track width to the rule minimum through narrow gaps (default true)."),
+                ParamSpec::optional_keep("allow_jumpers", ParamType::Bool).doc("Let auto-routing with no direct path complete the connection over one board-only wire jumper (default false)."),
                 text("optimiser").doc("Live route optimiser effort: \"off\", \"low\", \"medium\" (default), or \"high\"."),
             ],
             "Route/Options",
@@ -454,6 +479,7 @@ fn options(e: &mut Engine, p: &Params) -> Reply {
     let parsed_shove_vias = p.bool("shove_vias");
     let parsed_loop_removal = p.bool("loop_removal");
     let parsed_neck_down = p.bool("neck_down");
+    let parsed_jumpers = p.bool("allow_jumpers");
     if let Some(l) = opt(p, "auto_layers") {
         // Validate first so a bad value leaves every setting unchanged.
         let saved = e.auto_layers.clone();
@@ -487,7 +513,8 @@ fn options(e: &mut Engine, p: &Params) -> Reply {
         || parsed_arc_radius.is_some()
         || parsed_shove_vias.is_some()
         || parsed_loop_removal.is_some()
-        || parsed_neck_down.is_some();
+        || parsed_neck_down.is_some()
+        || parsed_jumpers.is_some();
     if let Some(m) = parsed_mode {
         e.route_settings.conflict_mode = m;
     }
@@ -517,6 +544,9 @@ fn options(e: &mut Engine, p: &Params) -> Reply {
     }
     if let Some(nd) = parsed_neck_down {
         e.route_settings.neck_down = nd;
+    }
+    if let Some(j) = parsed_jumpers {
+        e.route_settings.allow_jumpers = j;
     }
     if settings_changed && let Some(r) = e.route.as_mut() {
         r.settings = e.route_settings.clone();
@@ -548,8 +578,8 @@ fn options(e: &mut Engine, p: &Params) -> Reply {
             Some(r) => format!("{}mm", fmt_mm(r)),
         };
         format!(
-            "\nsettings: mode={} corner={} posture={} width={} via={} arc_radius={} shove_vias={} loop_removal={} neck_down={} optimiser={}",
-            s.conflict_mode, s.corner_style, s.posture, width_s, via_s, arc_s, s.shove_vias, s.loop_removal, s.neck_down, s.optimiser_effort
+            "\nsettings: mode={} corner={} posture={} width={} via={} arc_radius={} shove_vias={} loop_removal={} neck_down={} optimiser={} allow_jumpers={}",
+            s.conflict_mode, s.corner_style, s.posture, width_s, via_s, arc_s, s.shove_vias, s.loop_removal, s.neck_down, s.optimiser_effort, s.allow_jumpers
         )
     } else {
         String::new()
