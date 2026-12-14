@@ -129,8 +129,8 @@ impl StatusBarState {
         self.zoom_pct = zoom_pct;
         self.layer = layer.map(str::to_owned);
         self.units = units;
-        self.mode = editor.active_tool().map(|t| t.title().to_owned());
-        self.tool_hint = editor.status_hint();
+        self.mode = editor.active_tool().map(|t| crate::i18n::tool_title(t.title()));
+        self.tool_hint = editor.status_hint().map(|h| crate::i18n::tool_hint(&h));
         self.rule_mode = editor.rule_mode();
         self.selection_filter =
             crate::panels::select_filter::summarize_filter(&editor.select_filter().get());

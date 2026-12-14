@@ -209,7 +209,7 @@ impl ShortcutsDialog {
             let row = TableRow {
                 id: idx as RowId + 1,
                 cells: vec![
-                    CellValue::Text(spec.title.clone()),
+                    CellValue::Text(crate::i18n::command_title(spec)),
                     CellValue::Text(spec.id.clone()),
                     CellValue::Text(shortcut_str),
                     CellValue::Text(notes),
@@ -516,7 +516,7 @@ impl ShortcutsDialog {
 
         let cmd_title = registry
             .get(&cmd_id)
-            .map(|s| s.title.clone())
+            .map(crate::i18n::command_title)
             .unwrap_or_else(|| cmd_id.clone());
 
         ui.horizontal(|ui| {

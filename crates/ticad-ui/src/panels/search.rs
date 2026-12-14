@@ -706,7 +706,6 @@ fn build_ratsnest(snapshot: &Snapshot, unit: LengthUnit, version: u64) -> Comput
 
 /// Dockable Search panel with seven object-kind tabs and live filtering (T2.113).
 pub struct SearchPanel {
-    title: String,
     active_tab: SearchTab,
     table_states: [ItemTableState; 7],
     table_selection: HashSet<u64>,
@@ -729,7 +728,6 @@ impl SearchPanel {
         let table_states = SearchTab::ALL
             .map(|tab| ItemTableState::new(egui::Id::unique(tab.table_id_suffix())));
         Self {
-            title: tr!("panel-search-title", context: "Title of the Search panel"),
             active_tab: SearchTab::Footprints,
             table_states,
             table_selection: HashSet::new(),
@@ -809,8 +807,8 @@ impl Panel for SearchPanel {
         PANEL_ID
     }
 
-    fn title(&self) -> &str {
-        &self.title
+    fn title(&self) -> String {
+        tr!("panel-search-title", context: "Title of the Search panel")
     }
 
     fn as_any(&self) -> Option<&dyn std::any::Any> {

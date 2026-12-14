@@ -295,9 +295,10 @@ impl PreferencesDialog {
                                             .color(tokens.fg_inactive),
                                         );
                                     } else {
-                                        for page in &visible_pages {
+                                         for page in &visible_pages {
                                             let selected = *page == self.selected_page;
-                                            let resp = ui.selectable_label(selected, page);
+                                            let label = crate::i18n::setting_page(page);
+                                            let resp = ui.selectable_label(selected, label);
                                             if resp.clicked() {
                                                 self.selected_page = page.clone();
                                                 self.last_error = None;
@@ -316,7 +317,7 @@ impl PreferencesDialog {
                         Layout::top_down(Align::Min),
                         |ui| {
                             ui.label(
-                                RichText::new(&self.selected_page)
+                                RichText::new(crate::i18n::setting_page(&self.selected_page))
                                     .font(tokens.text_heading.clone())
                                     .color(tokens.fg_text),
                             );

@@ -519,7 +519,6 @@ enum RowAction {
 /// from `expr_text` whenever `expr_text` parses into builder rows, and edits to `group`
 /// immediately re-serialize `expr_text`.
 pub struct QueryBuilderPanel {
-    title: String,
     catalog: Vec<QueryProperty>,
     expr_text: String,
     group: QueryGroup,
@@ -541,10 +540,6 @@ impl QueryBuilderPanel {
         let group = QueryGroup::default();
         let expr_text = group.to_expr_string(&catalog);
         Self {
-            title: tr!(
-                "panel-query-builder-title",
-                context: "Title of the Query Builder panel"
-            ),
             catalog,
             expr_text,
             group,
@@ -833,8 +828,8 @@ impl QueryBuilderPanel {
         let prop_info = find_prop(&self.catalog, &cond.property);
         let prop_kind = prop_info.map(|p| p.kind).unwrap_or(QueryPropKind::Str);
         let prop_title = prop_info
-            .map(|p| p.title.clone())
-            .unwrap_or_else(|| cond.property.clone());
+            .map(|p| crate::i18n::property_title(&p.name, &p.title))
+            .unwrap_or_else(|| crate::i18n::property_title(&cond.property, &cond.property));
 
         ui.horizontal_wrapped(|ui| {
             // 1. Property menu
@@ -847,8 +842,9 @@ impl QueryBuilderPanel {
                 .width(120.0)
                 .show_ui(ui, |ui| {
                     for p in &self.catalog {
+                        let item_title = crate::i18n::property_title(&p.name, &p.title);
                         if ui
-                            .selectable_label(cond.property == p.name, &p.title)
+                            .selectable_label(cond.property == p.name, item_title)
                             .clicked()
                         {
                             cond.property = p.name.clone();
@@ -929,12 +925,16 @@ impl QueryBuilderPanel {
 
         match kind {
             QueryPropKind::TypeChoice => {
+                let cur_raw = if value.is_empty() { "Track" } else { value.as_str() };
                 let resp = ComboBox::from_id_salt(format!("{id_prefix}_val"))
-                    .selected_text(if value.is_empty() { "Track" } else { value.as_str() })
+                    .selected_text(crate::i18n::object_kind(cur_raw))
                     .width(120.0)
                     .show_ui(ui, |ui| {
                         for &ty in TYPE_CHOICES {
-                            if ui.selectable_label(value == ty, ty).clicked() {
+                            if ui
+                                .selectable_label(value == ty, crate::i18n::object_kind(ty))
+                                .clicked()
+                            {
                                 *value = ty.to_owned();
                                 changed = true;
                             }
@@ -1117,8 +1117,11 @@ impl Panel for QueryBuilderPanel {
         PANEL_ID
     }
 
-    fn title(&self) -> &str {
-        &self.title
+    fn title(&self) -> String {
+        tr!(
+            "panel-query-builder-title",
+            context: "Title of the Query Builder panel"
+        )
     }
 
     fn ui(&mut self, ui: &mut Ui, state: &mut ShellState) {

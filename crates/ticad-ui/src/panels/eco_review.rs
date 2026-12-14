@@ -406,11 +406,11 @@ fn build_eco_table_model_with_exclusions(
 
 /// Dockable Netlist Changes review panel (T2.552).
 pub struct EcoReviewPanel {
-    title: String,
     table_state: ItemTableState,
     selected_rows: HashSet<RowId>,
     excluded_ids: HashSet<String>,
     last_eco_gen: u64,
+    last_locale: String,
     model_version: u64,
     cached_model: TableModel,
     options: UiPlanOptions,
@@ -431,11 +431,11 @@ impl EcoReviewPanel {
             empty_message: tr!("eco-no-plan"),
         };
         Self {
-            title: tr!("eco-panel-title"),
             table_state: ItemTableState::new(egui::Id::unique("eco_review_table")),
             selected_rows: HashSet::new(),
             excluded_ids: HashSet::new(),
             last_eco_gen: 0,
+            last_locale: crate::i18n::locale(),
             model_version: 1,
             cached_model: empty_model,
             options: UiPlanOptions::default(),
@@ -443,37 +443,41 @@ impl EcoReviewPanel {
     }
 
     fn sync_model(&mut self, eco: Option<&Arc<Eco>>, eco_gen: u64) {
-        if eco_gen == self.last_eco_gen && !(eco.is_some() && self.last_eco_gen == 0) {
+        let cur_locale = crate::i18n::locale();
+        let locale_changed = self.last_locale != cur_locale;
+        let eco_changed = eco_gen != self.last_eco_gen || (eco.is_some() && self.last_eco_gen == 0);
+        if !locale_changed && !eco_changed {
             return;
         }
-        self.last_eco_gen = eco_gen;
-        self.selected_rows.clear();
-        self.excluded_ids.clear();
-        self.model_version += 1;
-
-        match eco {
-            Some(eco) => {
+        self.last_locale = cur_locale;
+        if eco_changed {
+            self.last_eco_gen = eco_gen;
+            self.selected_rows.clear();
+            self.excluded_ids.clear();
+            if let Some(eco) = eco {
                 self.options = UiPlanOptions::from_plan_options(&eco.options);
                 for c in &eco.changes {
                     if !c.included {
                         self.excluded_ids.insert(c.id.0.clone());
                     }
                 }
-                self.cached_model = build_eco_table_model_with_exclusions(
-                    eco,
-                    &self.excluded_ids,
-                    self.model_version,
-                );
-            }
-            None => {
-                self.cached_model = TableModel {
-                    version: self.model_version,
-                    columns: eco_table_columns(),
-                    rows: Vec::new(),
-                    empty_message: tr!("eco-no-plan"),
-                };
             }
         }
+        self.model_version += 1;
+
+        self.cached_model = match eco {
+            Some(eco) => build_eco_table_model_with_exclusions(
+                eco,
+                &self.excluded_ids,
+                self.model_version,
+            ),
+            None => TableModel {
+                version: self.model_version,
+                columns: eco_table_columns(),
+                rows: Vec::new(),
+                empty_message: tr!("eco-no-plan"),
+            },
+        };
     }
 
     fn rebuild_model(&mut self, eco: &Eco) {
@@ -533,8 +537,8 @@ impl Panel for EcoReviewPanel {
         ECO_REVIEW_PANEL_ID
     }
 
-    fn title(&self) -> &str {
-        &self.title
+    fn title(&self) -> String {
+        tr!("eco-panel-title")
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState) {
@@ -543,7 +547,35 @@ impl Panel for EcoReviewPanel {
         self.sync_model(eco.as_ref(), eco_gen);
 
         let space_s = state.ui_tokens.space_s;
-        let footer_height = state.ui_tokens.control + state.ui_tokens.space_m * 2.0;
+        let apply_label = tr!("eco-btn-apply");
+        let discard_label = tr!("eco-btn-discard");
+        let btn_pad = ui.spacing().button_padding.x * 2.0;
+        let (apply_w, discard_w) = ui.fonts_mut(|f| {
+            let aw = f
+                .layout_no_wrap(
+                    apply_label.clone(),
+                    state.ui_tokens.text_body.clone(),
+                    state.ui_tokens.fg_text,
+                )
+                .size()
+                .x
+                + btn_pad;
+            let dw = f
+                .layout_no_wrap(
+                    discard_label.clone(),
+                    state.ui_tokens.text_body.clone(),
+                    state.ui_tokens.fg_text,
+                )
+                .size()
+                .x
+                + btn_pad;
+            (aw, dw)
+        });
+        let wraps = apply_w + discard_w + ui.spacing().item_spacing.x > ui.available_width();
+        let footer_rows = if wraps { 2.0 } else { 1.0 };
+        let footer_height = state.ui_tokens.control * footer_rows
+            + if wraps { space_s } else { 0.0 }
+            + state.ui_tokens.space_m * 2.0;
         self.draw_options(ui, eco.as_ref(), state);
         ui.add_space(space_s);
 

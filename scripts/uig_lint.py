@@ -34,21 +34,29 @@ TEXT_CALL_SPECS = [
     # 1st arg is text
     (re.compile(r'\bui\.(?:label|heading|small|strong|monospace|code)\s*\(\s*"([^"]*)"'), False, False),
     (re.compile(r'\bui\.(?:button|small_button|collapsing|hyperlink_to)\s*\(\s*"([^"]*)"'), True, False),
+    (re.compile(r'\bui\.hyperlink\s*\(\s*"([^"]+)"'), True, False),
     (re.compile(r'\bui\.menu_button\s*\(\s*"([^"]*)"'), True, True),
     (re.compile(r'\b(?:egui::)?(?:Label|RichText|Window)::new\s*\(\s*"([^"]*)"'), False, False),
     (re.compile(r'\b(?:egui::)?(?:Button|CollapsingHeader)::new\s*\(\s*"([^"]*)"'), True, False),
     (re.compile(r'\b(?:egui::)?MenuButton::new\s*\(\s*"([^"]*)"'), True, True),
+    (re.compile(r'\b(?:egui::)?ComboBox::from_label\s*\(\s*"([^"]+)"'), True, False),
     (re.compile(r'\.(?:on_hover_text|on_disabled_hover_text|with_title)\s*\(\s*"([^"]*)"'), False, False),
+    (re.compile(r'\.(?:hint_text|selected_text)\s*\(\s*"([^"]+)"'), False, False),
+    (re.compile(r'\bTableColumn\s*\{[^}]*\btitle\s*:\s*(?:String::from\s*\(\s*)?"([^"]+)"'), False, False),
+    (re.compile(r'\bFormSection::new\s*\(\s*"([^"]+)"'), False, False),
     # 2nd arg is text
-    (re.compile(r'\bui\.(?:selectable_label|checkbox|toggle_value)\s*\([^,]+,\s*"([^"]*)"'), True, False),
+    (re.compile(r'\bui\.(?:selectable_label|checkbox|toggle_value|radio)\s*\([^,]+,\s*"([^"]*)"'), True, False),
+    (re.compile(r'\bFormField::new\s*\((?:[^,()]|\([^()]*\))+,\s*"([^"]+)"'), False, False),
     # 3rd arg is text
     (re.compile(r'\bui\.(?:selectable_value|radio_value)\s*\([^,]+,\s*[^,]+,\s*"([^"]*)"'), True, False),
 ]
 
 FORMAT_CALL_RE = re.compile(
-    r'(?:\bui\.(?:label|heading|small|strong|monospace|code|button|small_button|menu_button|collapsing|hyperlink_to)'
+    r'(?:\bui\.(?:label|heading|small|strong|monospace|code|button|small_button|menu_button|collapsing|hyperlink_to|hyperlink)'
     r'|\b(?:egui::)?(?:Label|Button|RichText|CollapsingHeader|Window|MenuButton)::new'
-    r'|\.(?:on_hover_text|on_disabled_hover_text|with_title))\s*\(\s*format!\s*\('
+    r'|\b(?:egui::)?ComboBox::from_label'
+    r'|\bFormSection::new'
+    r'|\.(?:on_hover_text|on_disabled_hover_text|with_title|hint_text|selected_text))\s*\(\s*format!\s*\('
 )
 
 SPEC_MENU_RE = re.compile(r'\.menu\s*=\s*Some\(\s*"([^"]*)"')
@@ -272,6 +280,10 @@ def uig_lint_selftest() -> int:
                     '    ui.collapsing("Advanced", |_| {}); // UIG-127',
                     '    ui.button("Save As..."); // UIG-127',
                     '    ui.button("Export all fabrication files now"); // UIG-127',
+                    '    let _col = TableColumn { id: "c".into(), title: "Header".into() };',
+                    '    let _sec = FormSection::new("General", vec![]);',
+                    '    let _fld = FormField::new("f", "Field", kind, val);',
+                    '    ui.add(egui::TextEdit::singleline(&mut s).hint_text("Type here"));',
                     "}",
                 ]
             )
@@ -283,6 +295,10 @@ def uig_lint_selftest() -> int:
         for rule in ("UIG-027", "UIG-104", "UIG-120", "UIG-121", "UIG-127"):
             if rule not in joined:
                 print(f"selftest failed: missing {rule} in:\n{joined}", file=sys.stderr)
+                return 1
+        for expected in ("'Header'", "'General'", "'Field'", "'Type here'"):
+            if expected not in joined:
+                print(f"selftest failed: missing {expected} in:\n{joined}", file=sys.stderr)
                 return 1
 
         clean = Path(tmp) / "clean"
