@@ -90,6 +90,7 @@ pub mod pipeline;
 pub mod place_modes;
 pub mod place_region;
 pub mod room_move;
+pub mod route_swap;
 pub mod setup;
 pub mod shape_boolean;
 pub mod silk;
@@ -212,6 +213,8 @@ pub struct Engine {
     gpu: Option<Gpu>,
     scene: Option<(u64, Arc<Board>, Arc<GpuScene>)>,
     pub route: Option<Route>,
+    /// The equivalent pins of the active route's target and the pin swap held for it (REQ_RTE_035).
+    pub route_swap: Option<route_swap::RouteSwap>,
     pub tokens: TokenModel,
     pub route_image: RouteImage,
     pub route_settings: ticad_route::RouteSettings,
@@ -387,7 +390,7 @@ pub fn resolve_layer(b: &Board, s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, pending_eco_gen: 0, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), recovery_status: None, undo_depth: usize::MAX, drc_task_wrap: None, zone_task_wrap: None, zone_stage_hook: Default::default(), conn_stage_hook: None, last_saved_hash: None, online_drc: true }
+        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, route_swap: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, pending_eco_gen: 0, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), recovery_status: None, undo_depth: usize::MAX, drc_task_wrap: None, zone_task_wrap: None, zone_stage_hook: Default::default(), conn_stage_hook: None, last_saved_hash: None, online_drc: true }
     }
 
     /// Enable or disable the background online DRC pipeline stage (enabled by default).
@@ -4500,6 +4503,7 @@ impl Engine {
 
     // ------------------------------------------------------------------ route mode
     pub fn route_begin(&mut self, from: &str, layer: Option<&str>, width: Option<f64>, net: Option<&str>) -> R<Reply> {
+        self.drop_route_swap()?;
         let layer = match layer {
             Some(l) => Some(self.layer(l)?),
             None => None,
@@ -4895,6 +4899,18 @@ impl Engine {
 
     /// Auto-route (walkaround A*) from the head to a pad ("R12.1") or point ("x,y").
     pub fn route_auto(&mut self, target: &str) -> R<Reply> {
+        // With `allow_pin_swap`, head for the cheapest equivalent pin of a pad target (REQ_RTE_035).
+        if self.route_settings.allow_pin_swap && self.route_swap.is_none() && self.route.is_some() {
+            let spec = target.trim_start_matches('@');
+            let is_pad = self.board().map(|b| b.find_pad(spec).is_some()).unwrap_or(false);
+            if is_pad && let Some(chosen) = self.pick_swap_target(spec)? {
+                let reply = self.route_auto(&chosen)?;
+                if reply.is_error {
+                    self.drop_route_swap()?;
+                }
+                return Ok(reply);
+            }
+        }
         let ix = self.item_index()?;
         let idx = ix.copper();
         let b = &self.session.as_ref().unwrap().board;
@@ -5050,15 +5066,19 @@ impl Engine {
             self.route = Some(r);
             return Err(e);
         }
+        // A pin swap made for this route joins it in one undo step (REQ_RTE_035).
+        let swapped = self.finish_route_swap()?;
         self.clear_tool_state_in_journal();
         let conn = self.connectivity()?;
         let rem = conn.ratsnest.iter().filter(|e| e.net == net).count();
         let total = conn.ratsnest.len();
         let b = self.board()?;
-        Ok(format!("committed {n} step(s) on [{}]; net unrouted: {rem}; board unrouted: {total}", b.net_name(net)))
+        let swap = swapped.map(|m| format!("; {m}")).unwrap_or_default();
+        Ok(format!("committed {n} step(s) on [{}]; net unrouted: {rem}; board unrouted: {total}{swap}", b.net_name(net)))
     }
 
     pub fn route_abort(&mut self) -> R<String> {
+        self.drop_route_swap()?;
         Ok(match self.route.take() {
             Some(r) => {
                 self.clear_tool_state_in_journal();
