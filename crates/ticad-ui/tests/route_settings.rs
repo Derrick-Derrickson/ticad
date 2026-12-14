@@ -97,12 +97,36 @@ fn select_combo_option(kit: &mut UiTestKit, combo_prefix: &str, option_label: &s
     kit.settle();
 }
 
+fn in_tool_options_bar(kit: &UiTestKit, node: &AccessibleNode) -> bool {
+    kit.regions()
+        .tool_options
+        .is_some_and(|bar| node.bounds.is_some_and(|b| bar.intersects(b)))
+}
+
+fn find_panel_widget(kit: &UiTestKit, name: &str) -> Option<AccessibleNode> {
+    let matches: Vec<_> = kit
+        .find_all_by_name(name)
+        .into_iter()
+        .filter(|n| !in_tool_options_bar(kit, n))
+        .collect();
+    matches
+        .iter()
+        .rfind(|n| n.role != egui::accesskit::Role::Label)
+        .or_else(|| matches.last())
+        .cloned()
+}
+
 fn scroll_widget_into_view(kit: &mut UiTestKit, predicate: impl Fn(&AccessibleNode) -> bool) {
     let Some(panel_rect) = kit.shell().regions.panel_rects.get(PANEL_ID).copied() else {
         return;
     };
     for _ in 0..20 {
-        let Some(node) = kit.widget_tree().into_iter().find(&predicate) else {
+        let Some(node) = kit
+            .widget_tree()
+            .into_iter()
+            .filter(|n| !in_tool_options_bar(kit, n))
+            .find(&predicate)
+        else {
             break;
         };
         let Some(bounds) = node.bounds else {
@@ -128,9 +152,10 @@ fn scroll_widget_into_view(kit: &mut UiTestKit, predicate: impl Fn(&AccessibleNo
 }
 
 fn click_named(kit: &mut UiTestKit, name: &str) {
-    scroll_widget_into_view(kit, |n| n.name.as_deref() == Some(name));
-    let node = kit
-        .find_by_name(name)
+    scroll_widget_into_view(kit, |n| {
+        n.name.as_deref() == Some(name) && n.role != egui::accesskit::Role::Label
+    });
+    let node = find_panel_widget(kit, name)
         .unwrap_or_else(|| panic!("widget '{name}' not found"));
     kit.click_pos(node.bounds.expect("widget bounds").center());
     kit.settle();
@@ -364,13 +389,13 @@ fn req_rte_044_routing_settings_panel_exposes_options() {
     redraw(&mut kit);
 
     // Every listed option is now enabled and editable during the active route.
-    let shove_node = kit.find_by_name("Via shoving").expect("Via shoving");
+    let shove_node = find_panel_widget(&kit, "Via shoving").expect("Via shoving");
     assert!(!shove_node.disabled, "Via shoving must be enabled");
-    let loop_node = kit.find_by_name("Loop removal").expect("Loop removal");
+    let loop_node = find_panel_widget(&kit, "Loop removal").expect("Loop removal");
     assert!(!loop_node.disabled, "Loop removal must be enabled");
-    let pad_node = kit.find_by_name("Pad optimisation").expect("Pad optimisation");
+    let pad_node = find_panel_widget(&kit, "Pad optimisation").expect("Pad optimisation");
     assert!(!pad_node.disabled, "Pad optimisation must be enabled");
-    let snap_node = kit.find_by_name("Snapping").expect("Snapping");
+    let snap_node = find_panel_widget(&kit, "Snapping").expect("Snapping");
     assert!(!snap_node.disabled, "Snapping must be enabled");
 
     // Edit each option and verify it reaches the active route tool.
