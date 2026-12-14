@@ -242,11 +242,10 @@ impl StatusBarState {
 
         // 5. Active layer (size from all standard layer display names in the current locale)
         let layer_text = self.layer.as_deref().unwrap_or("--").to_owned();
-        let mut layer_max = measure_mono_width(ui, tokens, "--")
-            .max(measure_mono_width(ui, tokens, &layer_text));
+        let mut layer_max = measure_small_width(ui, tokens, "--");
         for id in (0..=38).map(LayerId).chain([LayerId::inner(30), LayerId::user(45)]) {
             let name = crate::panels::layers::layer_display_name_for_id(id);
-            layer_max = layer_max.max(measure_mono_width(ui, tokens, &name));
+            layer_max = layer_max.max(measure_small_width(ui, tokens, &name));
         }
         let layer_width = layer_max.ceil();
 
@@ -259,11 +258,11 @@ impl StatusBarState {
             LengthUnit::Um,
         ]
         .iter()
-        .map(|u| measure_mono_width(ui, tokens, u.suffix()))
-        .fold(measure_mono_width(ui, tokens, &units_text), f32::max);
+        .map(|u| measure_small_width(ui, tokens, u.suffix()))
+        .fold(0.0_f32, f32::max);
         let units_width = units_max.ceil();
 
-        // 7. Active tool / mode (size from all tool titles in the current locale)
+        // 7. Active tool / mode (size from all Tool::title() values in ticad-edit plus default)
         let mode_select = crate::tr!(
             "status-mode-select",
             context: "Default active tool or mode label in the status bar when no tool is active"
@@ -272,21 +271,12 @@ impl StatusBarState {
             Some(m) => m.clone(),
             None => mode_select.clone(),
         };
-        let tool_titles = [
-            mode_select,
-            crate::tr!("tool-select", context: "Default active tool name"),
-            crate::tr!("tool-move", context: "Toolbox move tool name"),
-            crate::tr!("tool-route", context: "Toolbox route tool name"),
-            crate::tr!("tool-draw", context: "Toolbox draw tool name"),
-            crate::tr!("tool-drag", context: "Toolbox drag tool name"),
-            crate::tr!("tool-vertex", context: "Toolbox vertex tool name"),
-            crate::tr!("tool-lasso", context: "Toolbox lasso select tool name"),
-            crate::tr!("tool-measure", context: "Toolbox measure tool name"),
-        ];
-        let mode_max = tool_titles
+        let mode_max = ticad_edit::tools::ALL_TOOL_TITLES
             .iter()
-            .map(|t| measure_mono_width(ui, tokens, t))
-            .fold(measure_mono_width(ui, tokens, &mode_text), f32::max);
+            .copied()
+            .chain(std::iter::once(mode_select.as_str()))
+            .map(|t| measure_small_width(ui, tokens, t))
+            .fold(0.0_f32, f32::max);
         let mode_width = mode_max.ceil();
 
         // Online DRC mode indicator (REQ_RUL_172)
@@ -302,9 +292,9 @@ impl StatusBarState {
             "status-drc-ignore",
             context: "Online DRC mode indicator in the status bar when violations are ignored"
         );
-        let drc_width = measure_mono_width(ui, tokens, &drc_block)
-            .max(measure_mono_width(ui, tokens, &drc_highlight))
-            .max(measure_mono_width(ui, tokens, &drc_ignore))
+        let drc_width = measure_small_width(ui, tokens, &drc_block)
+            .max(measure_small_width(ui, tokens, &drc_highlight))
+            .max(measure_small_width(ui, tokens, &drc_ignore))
             .ceil();
         let drc_text = match self.rule_mode {
             RuleMode::Block => drc_block,
@@ -313,7 +303,12 @@ impl StatusBarState {
         };
 
         enum LeftItem {
-            Fixed { width: f32, text: String },
+            Fixed {
+                width: f32,
+                text: String,
+                mono: bool,
+                drop_priority: u8,
+            },
             SelectionFilter { width: f32, text: String },
             PendingKeys { width: f32, text: String },
             Unrouted { width: f32, count: usize },
@@ -328,17 +323,27 @@ impl StatusBarState {
                     | Self::Unrouted { width, .. } => *width,
                 }
             }
+
+            /// State-independent drop priority when horizontal space runs out (lowest dropped first).
+            fn drop_priority(&self) -> u8 {
+                match self {
+                    Self::Unrouted { .. } => 0,
+                    Self::PendingKeys { .. } => 1,
+                    Self::SelectionFilter { .. } => 2,
+                    Self::Fixed { drop_priority, .. } => *drop_priority,
+                }
+            }
         }
 
         let mut left_items = vec![
-            LeftItem::Fixed { width: cursor_width, text: cursor_text },
-            LeftItem::Fixed { width: delta_width, text: delta_text },
-            LeftItem::Fixed { width: grid_width, text: grid_text },
-            LeftItem::Fixed { width: zoom_width, text: zoom_text },
-            LeftItem::Fixed { width: layer_width, text: layer_text },
-            LeftItem::Fixed { width: units_width, text: units_text },
-            LeftItem::Fixed { width: mode_width, text: mode_text },
-            LeftItem::Fixed { width: drc_width, text: drc_text },
+            LeftItem::Fixed { width: cursor_width, text: cursor_text, mono: true, drop_priority: 10 },
+            LeftItem::Fixed { width: delta_width, text: delta_text, mono: true, drop_priority: 3 },
+            LeftItem::Fixed { width: grid_width, text: grid_text, mono: true, drop_priority: 7 },
+            LeftItem::Fixed { width: zoom_width, text: zoom_text, mono: true, drop_priority: 8 },
+            LeftItem::Fixed { width: layer_width, text: layer_text, mono: false, drop_priority: 6 },
+            LeftItem::Fixed { width: units_width, text: units_text, mono: false, drop_priority: 9 },
+            LeftItem::Fixed { width: mode_width, text: mode_text, mono: false, drop_priority: 5 },
+            LeftItem::Fixed { width: drc_width, text: drc_text, mono: false, drop_priority: 4 },
         ];
 
         if let Some(summary) = &self.selection_filter {
@@ -462,16 +467,19 @@ impl StatusBarState {
         // Single-row left cells + elided middle message/hint in the remaining space (UIG-015, UIG-058).
         let cell_spacing = 1.0_f32;
         let left_rect = Rect::from_min_max(row_rect.min, egui::pos2(right_min_x, row_rect.max.y));
-        let needed_through_mode: f32 = left_items.iter().take(7).map(LeftItem::width).sum::<f32>()
-            + cell_spacing * 6.0;
-        let total_left_needed: f32 = left_items.iter().map(LeftItem::width).sum::<f32>()
-            + cell_spacing * left_items.len().saturating_sub(1) as f32;
-        if self.delta.is_none()
-            && (needed_through_mode > left_rect.width() + 0.5
-                || (self.transient.is_some() && total_left_needed + 80.0 > left_rect.width()))
-        {
-            // Drop the empty delta reservation before starving populated cells or transient messages.
-            left_items.remove(1);
+        let left_needed = |items: &[LeftItem]| -> f32 {
+            items.iter().map(LeftItem::width).sum::<f32>()
+                + cell_spacing * items.len().saturating_sub(1) as f32
+        };
+        // Fixed, state-independent drop order when space runs out (never depends on self.delta or self.transient).
+        while !left_items.is_empty() && left_needed(&left_items) > left_rect.width() + 0.5 {
+            let drop_idx = left_items
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, item)| item.drop_priority())
+                .map(|(idx, _)| idx)
+                .unwrap();
+            left_items.remove(drop_idx);
         }
         ui.scope_builder(
             UiBuilder::new()
@@ -481,16 +489,15 @@ impl StatusBarState {
                 ui.spacing_mut().item_spacing.x = cell_spacing;
                 ui.set_clip_rect(left_rect.intersect(ui.clip_rect()));
 
-                let mut skipped_prior = false;
                 for item in left_items {
-                    let w = item.width();
-                    if w > ui.available_width() + 0.5 || (skipped_prior && w > 36.0) {
-                        skipped_prior = true;
-                        continue;
-                    }
                     match item {
-                        LeftItem::Fixed { width, text } => {
-                            fixed_cell(ui, width, &text, tokens, false);
+                        LeftItem::Fixed { width, text, mono, .. } => {
+                            let font = if mono {
+                                &tokens.text_mono
+                            } else {
+                                &tokens.text_small
+                            };
+                            fixed_cell(ui, width, &text, tokens, font, false);
                         }
                         LeftItem::SelectionFilter { text, .. } => {
                             let resp = ui.label(
@@ -622,7 +629,14 @@ fn measure_mono_width(ui: &Ui, tokens: &Tokens, text: &str) -> f32 {
     })
 }
 
-fn fixed_cell(ui: &mut Ui, width: f32, text: &str, tokens: &Tokens, muted: bool) {
+fn fixed_cell(
+    ui: &mut Ui,
+    width: f32,
+    text: &str,
+    tokens: &Tokens,
+    font: &egui::FontId,
+    muted: bool,
+) {
     let color = if muted {
         tokens.fg_inactive
     } else {
@@ -635,12 +649,7 @@ fn fixed_cell(ui: &mut Ui, width: f32, text: &str, tokens: &Tokens, muted: bool)
             ui.set_min_width(width);
             ui.set_max_width(width);
             let resp = ui.add(
-                egui::Label::new(
-                    RichText::new(text)
-                        .font(tokens.text_mono.clone())
-                        .color(color),
-                )
-                .truncate(),
+                egui::Label::new(RichText::new(text).font(font.clone()).color(color)).truncate(),
             );
             crate::a11y::label_response(&resp, egui::accesskit::Role::Label, text);
         },

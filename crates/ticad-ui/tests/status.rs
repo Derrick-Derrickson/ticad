@@ -315,6 +315,23 @@ fn status_fields_do_not_shift_when_delta_appears() {
         grid_before.min.x,
         grid_after.min.x
     );
+
+    // Transient message must not drop the delta reservation or shift cells either (UIG-015).
+    shell.shell.state.status.delta = None;
+    shell.shell.state.status.set_transient("Transient status message");
+    shell.step_input(
+        egui::Event::PointerMoved(egui::pos2(14.0, 14.0)),
+        Duration::from_millis(140),
+    );
+    let grid_transient = shell
+        .find_text_rect("Grid: Off")
+        .expect("grid label with transient and no delta");
+    assert!(
+        (grid_before.min.x - grid_transient.min.x).abs() < 0.5,
+        "grid cell shifted when transient message appeared: before={} transient={}",
+        grid_before.min.x,
+        grid_transient.min.x
+    );
 }
 
 // Infrastructure test, no requirement (T2.006: transient message schedules wake and clears without input).
@@ -880,6 +897,47 @@ fn status_bar_cells_never_overlap() {
                     !cells.is_empty(),
                     "expected status bar cells for tool={tool_id} lang={lang} scale={scale}"
                 );
+
+                let expected_mode = shell.shell.state.status.mode.clone().unwrap_or_else(|| {
+                    ticad_ui::tr!(
+                        "status-mode-select",
+                        context: "Default active tool or mode label in the status bar when no tool is active"
+                    )
+                });
+                let expected_layer = shell
+                    .shell
+                    .state
+                    .status
+                    .layer
+                    .clone()
+                    .unwrap_or_else(|| "--".to_owned());
+                let expected_units = shell.shell.state.status.units.suffix().to_owned();
+                let expected_drc = match shell.shell.state.status.rule_mode {
+                    ticad_edit::state::RuleMode::Block => ticad_ui::tr!(
+                        "status-drc-block",
+                        context: "Online DRC mode indicator in the status bar when violations block the edit"
+                    ),
+                    ticad_edit::state::RuleMode::Highlight => ticad_ui::tr!(
+                        "status-drc-highlight",
+                        context: "Online DRC mode indicator in the status bar when violations are highlighted"
+                    ),
+                    ticad_edit::state::RuleMode::Ignore => ticad_ui::tr!(
+                        "status-drc-ignore",
+                        context: "Online DRC mode indicator in the status bar when violations are ignored"
+                    ),
+                };
+                for (field_name, expected) in [
+                    ("mode", &expected_mode),
+                    ("layer", &expected_layer),
+                    ("units", &expected_units),
+                    ("drc", &expected_drc),
+                ] {
+                    assert!(
+                        cells.iter().any(|(text, _, _)| text == expected),
+                        "expected {field_name} cell '{expected}' in status bar for tool={tool_id} lang={lang} scale={scale}; got {:?}",
+                        cells.iter().map(|(t, _, _)| t.as_str()).collect::<Vec<_>>()
+                    );
+                }
 
                 for (text, rect, clip) in &cells {
                     assert!(
