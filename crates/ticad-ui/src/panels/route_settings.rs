@@ -328,8 +328,12 @@ impl RouteSettingsPanel {
                 let two_col = avail_w >= label_w + 105.0;
                 for opt in options {
                     let label_text = if matches!(opt.kind, FieldKind::Check) {
-                        opt.title.trim_end_matches(':').to_owned()
-                    } else if opt.title.ends_with(':') {
+                        crate::widgets::fields::strip_title_colon(&opt.title)
+                    } else if opt.title.ends_with(':')
+                        || (opt.title.starts_with('[')
+                            && opt.title.ends_with(']')
+                            && opt.title.contains(':'))
+                    {
                         opt.title.clone()
                     } else {
                         format!("{}:", opt.title)

@@ -52,6 +52,7 @@ struct NetsKey {
     user_groups: Vec<UserNetGroup>,
     net_class_filter: Option<String>,
     user_group_filter: Option<String>,
+    locale: String,
 }
 
 #[derive(Clone)]
@@ -837,6 +838,7 @@ impl Panel for NetsPanel {
             user_groups: self.user_groups.clone(),
             net_class_filter: self.net_class_filter.clone(),
             user_group_filter: self.user_group_filter.clone(),
+            locale: crate::i18n::locale(),
         };
 
         if self.cached_key.as_ref() != Some(&key) {
