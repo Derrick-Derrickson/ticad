@@ -10,5 +10,5 @@ pub mod prim;
 pub mod text;
 pub mod tiles;
 
-pub use index::{CopperIndex, CopperItem, ExtraItem, FillPoly, ItemIndex, ItemKind, ItemRef};
+pub use index::{CopperIndex, CopperItem, ExtraItem, FillPoly, ItemIndex, ItemKind, ItemRef, COURTYARD_SIDES};
 pub use prim::{gap, Prim, P};

@@ -722,7 +722,8 @@ fn find_best_hotspot(
                         );
                     }
                 }
-                ExtraKind::Text(_) | ExtraKind::Area(_) => {}
+                // Courtyard points come from its graphics (`FpGraphic`).
+                ExtraKind::Text(_) | ExtraKind::Area(_) | ExtraKind::Courtyard { .. } => {}
             }
         }
     }

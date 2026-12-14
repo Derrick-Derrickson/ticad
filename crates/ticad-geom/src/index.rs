@@ -1221,6 +1221,10 @@ pub enum ItemKind {
     Text(u32),
     /// Rule area, by its position in `Board::areas()`.
     Area(u32),
+    /// The courtyard of footprint `fp` on `side` (`F.CrtYd` or `B.CrtYd`) as one item: its closed
+    /// outline, drawn as wide as the side's widest courtyard line, or, when the outline does not
+    /// close, its outline graphics. The courtyard graphics are indexed as `FpGraphic` items too.
+    Courtyard { fp: u32, side: LayerId },
 }
 
 /// A non-copper item of the item index.
@@ -1243,8 +1247,38 @@ fn meta_of(copper: &CopperIndex, extra: &[ExtraItem]) -> Vec<(Rect, LayerSet)> {
     copper.items.iter().map(|i| (i.bbox, i.layers)).chain(extra.iter().map(|e| (e.bbox, e.layers))).collect()
 }
 
-/// Every non-copper item of `b`, in a fixed order: board graphics, footprint graphics (footprint
-/// order), board texts, rule areas.
+/// The two courtyard layers, in the order their items are indexed.
+pub const COURTYARD_SIDES: [LayerId; 2] = [LayerId::F_CRTYD, LayerId::B_CRTYD];
+
+/// Whether footprint `f` has courtyard outline graphics on `side` (its courtyard item exists).
+fn has_courtyard(f: &Footprint, side: LayerId) -> bool {
+    f.board_graphics().any(|(_, g)| g.layer == side && !matches!(g.geom, GraphicGeom::Text { .. }))
+}
+
+/// The courtyard item of footprint `fi` on `side`, when it has one (see [`ItemKind::Courtyard`]).
+fn courtyard_item(f: &Footprint, fi: u32, side: LayerId) -> Option<ExtraItem> {
+    if !has_courtyard(f, side) {
+        return None;
+    }
+    let outline = || f.board_graphics().map(|(_, g)| g).filter(|g| g.layer == side && !matches!(g.geom, GraphicGeom::Text { .. }));
+    let prims = match f.courtyard(side) {
+        Some(poly) => {
+            let r = outline().map(|g| g.width).max().unwrap_or(0) / 2;
+            let mut prims = Vec::new();
+            for ring in poly.rings.iter().filter(|r| !r.is_empty()) {
+                for (i, p) in ring.iter().enumerate() {
+                    prims.push(Prim::cap(*p, ring[(i + 1) % ring.len()], r));
+                }
+            }
+            prims
+        }
+        None => outline().flat_map(graphic_prims).collect(),
+    };
+    Some(extra_item(ItemKind::Courtyard { fp: fi, side }, NetId::NONE, LayerSet::single(side), prims))
+}
+
+/// Every non-copper item of `b`, in a fixed order: board graphics, footprint graphics and the
+/// footprint's courtyards (footprint order), board texts, rule areas.
 fn extra_items(b: &Board) -> Vec<ExtraItem> {
     let mut v = Vec::new();
     for (gi, g) in b.graphics.iter().enumerate() {
@@ -1261,6 +1295,7 @@ fn extra_items(b: &Board) -> Vec<ExtraItem> {
                 v.push(extra_item(kind, g.net, LayerSet::single(g.layer), prims));
             }
         }
+        v.extend(COURTYARD_SIDES.iter().filter_map(|&side| courtyard_item(f, fi as u32, side)));
     }
     for (ti, t) in b.texts.iter().enumerate() {
         if !t.layer.is_copper() {
@@ -1319,13 +1354,20 @@ fn extra_of(b: &Board, kind: ItemKind) -> Option<ExtraItem> {
             let a = b.areas().into_iter().nth(ai as usize)?;
             Some(extra_item(kind, NetId::NONE, a.layers, area_prims(&a)))
         }
+        ItemKind::Courtyard { fp, side } => courtyard_item(b.footprints.nth(fp as usize)?, fp, side),
     }
 }
 
 /// Number of non-copper items of `b`, as [`extra_items`] counts them, without resolving geometry.
 fn extra_count(b: &Board) -> usize {
     b.graphics.iter().filter(|g| !g.layer.is_copper()).count()
-        + b.footprints.iter().map(|f| f.board_graphics().filter(|(_, g)| !g.layer.is_copper()).count()).sum::<usize>()
+        + b.footprints
+            .iter()
+            .map(|f| {
+                f.board_graphics().filter(|(_, g)| !g.layer.is_copper()).count()
+                    + COURTYARD_SIDES.iter().filter(|&&s| has_courtyard(f, s)).count()
+            })
+            .sum::<usize>()
         + b.texts.iter().filter(|t| !t.layer.is_copper()).count()
         + b.areas().len()
 }

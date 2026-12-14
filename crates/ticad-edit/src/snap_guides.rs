@@ -536,7 +536,8 @@ fn find_alignment_guides(
                         extract_graphic_points(g, on_active, &mut consider);
                     }
                 }
-                ExtraKind::Text(_) | ExtraKind::Area(_) => {}
+                // Courtyard points come from its graphics (`FpGraphic`).
+                ExtraKind::Text(_) | ExtraKind::Area(_) | ExtraKind::Courtyard { .. } => {}
             }
         }
     }
