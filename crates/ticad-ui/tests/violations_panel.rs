@@ -710,6 +710,50 @@ fn severity_chips_have_distinct_icons() {
     }
 }
 
+fn measure_chip_contrast(
+    shot: &ticad_ui::testkit::Screenshot,
+    rect: egui::Rect,
+) -> (f32, [u8; 3], [u8; 3]) {
+    use ticad_ui::tokens::{contrast_ratio, user_colour};
+
+    let w = shot.width as usize;
+    let h = shot.height as usize;
+    let x0 = (rect.min.x.floor().max(0.0) as usize).min(w);
+    let y0 = (rect.min.y.floor().max(0.0) as usize).min(h);
+    let x1 = (rect.max.x.ceil().max(0.0) as usize).min(w);
+    let y1 = (rect.max.y.ceil().max(0.0) as usize).min(h);
+
+    let mut counts = std::collections::HashMap::<[u8; 3], usize>::new();
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let p = shot.pixel(x as u32, y as u32);
+            *counts.entry([p[0], p[1], p[2]]).or_insert(0) += 1;
+        }
+    }
+    let bg_rgb = counts
+        .into_iter()
+        .max_by_key(|&(_, c)| c)
+        .map(|(rgb, _)| rgb)
+        .expect("non-empty chip rect");
+    let bg = user_colour([bg_rgb[0], bg_rgb[1], bg_rgb[2], 255]);
+
+    let mut best_ratio = 1.0_f32;
+    let mut best_fg = bg_rgb;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let p = shot.pixel(x as u32, y as u32);
+            let rgb = [p[0], p[1], p[2]];
+            let fg = user_colour([rgb[0], rgb[1], rgb[2], 255]);
+            let ratio = contrast_ratio(fg, bg);
+            if ratio > best_ratio {
+                best_ratio = ratio;
+                best_fg = rgb;
+            }
+        }
+    }
+    (best_ratio, best_fg, bg_rgb)
+}
+
 #[test]
 fn severity_chip_text_contrast() {
     use ticad_ui::panels::violations::severity_chip_colors;
@@ -727,8 +771,54 @@ fn severity_chip_text_contrast() {
                 let ratio = contrast_ratio(fg, bg);
                 assert!(
                     ratio >= 4.5,
-                    "{theme_name} theme {chip_name} chip (active={active}) contrast {ratio:.2}:1 must be >= 4.5:1 (fg={fg:?}, bg={bg:?})"
+                    "{theme_name} theme {chip_name} chip (active={active}) token contrast {ratio:.2}:1 must be >= 4.5:1 (fg={fg:?}, bg={bg:?})"
                 );
+            }
+        }
+    }
+
+    // Verify the actually painted chip pixels in both themes and both checked/unchecked states.
+    ticad_ui::i18n::set_locale("en");
+    let mut kit = common::start_shell([1280, 800]);
+    let dir = TempDir::new("sev_chip_contrast");
+    let pcb = dir.0.join("board.kicad_pcb");
+    let cmd = format!("board.new path=\"{}\"", pcb.display());
+    let r = ticad_dsl::exec_line(&mut &kit.shell_mut().state.handle, &cmd).expect("board.new");
+    assert!(!r.reply.is_error, "board.new failed: {}", r.reply.text);
+    for _ in 0..60 {
+        kit.shell_mut().state.poll_changes();
+        if kit.shell().state.snapshot.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    open_violations_panel(&mut kit);
+    wait_for_node(&mut kit, "Errors");
+
+    for theme_name in ["dark", "light"] {
+        kit.shell_mut().state.send_command(
+            "view.theme",
+            ticad_engine::command::Params::new().text("theme", theme_name),
+        );
+        kit.feed_event(egui::Event::PointerMoved(egui::Pos2::ZERO));
+        kit.settle();
+
+        for chip_label in ["Errors", "Warnings", "Ignored"] {
+            // Measure initial state, then click to toggle and measure the opposite state.
+            for pass in 0..2 {
+                let node = wait_for_node(&mut kit, chip_label);
+                let bounds = node.bounds.expect("chip bounds");
+                // Inset slightly to avoid the 1px focus/button border stroke.
+                let inner = bounds.shrink(2.0);
+                let shot = kit.screenshot();
+                let (ratio, fg, bg) = measure_chip_contrast(&shot, inner);
+                assert!(
+                    ratio >= 4.5,
+                    "{theme_name} theme {chip_label} chip (pass={pass}) painted contrast {ratio:.2}:1 must be >= 4.5:1 (fg={fg:?}, bg={bg:?}, bounds={bounds:?})"
+                );
+                let center = bounds.center();
+                kit.click_pos(center);
+                kit.settle();
             }
         }
     }
@@ -860,7 +950,9 @@ fn violations_last_row_whole() {
     custom_panel.set_group_mode(ViolationsGroupMode::None);
     kit.shell_mut()
         .add_panel_with_default(Box::new(custom_panel), ViolationsPanel::default_placement());
-    kit.shell_mut().workspace.apply_shipped_preset("Routing");
+    // Hide the side dock so the bottom dock uses its tall layout above the command line.
+    kit.shell_mut().workspace.hide_panel("properties");
+    kit.shell_mut().workspace.show_panel(PANEL_ID);
     kit.settle();
 
     wait_for_node(&mut kit, "Clearance");

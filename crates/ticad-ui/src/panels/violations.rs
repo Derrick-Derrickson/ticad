@@ -12,7 +12,7 @@ use ticad_edit::units::{display_unit_label, readout_precision, DisplayUnits};
 use ticad_edit::view::ViewportSize;
 use ticad_edit::view_fit::{fit_margin_from_prefs, DEFAULT_FIT_MARGIN};
 use ticad_edit::violation_view::{
-    effective_row_severity, filter_violations, frame_violation_view, group_key,
+    effective_row_severity, filter_violations, frame_violation_view,
     select_violation_objects, SeverityFilter, SnapshotViolationSource, ViolationGroupBy,
     ViolationRow, ViolationSource,
 };
@@ -791,7 +791,6 @@ fn build_table_model(
                 ViolationGroupBy::Rule => rule_title.clone(),
                 ViolationGroupBy::Severity => severity_cell_text(row.severity),
             };
-            let _ = group_key(row, edit_mode);
             let objects_text = if row.objects.is_empty() {
                 row.object_uuids.join(", ")
             } else {

@@ -506,8 +506,12 @@ impl ItemTable {
                         row_height
                     })
                     .auto_shrink([false, false]);
-                if state.snap_to_whole_rows && whole_rows >= 1.0 {
-                    let snapped_h = (whole_rows * step - spacing_y).min(avail_h);
+                if state.snap_to_whole_rows {
+                    let snapped_h = if whole_rows >= 1.0 {
+                        (whole_rows * step - spacing_y).min(avail_h)
+                    } else {
+                        0.0
+                    };
                     scroll_area = scroll_area.max_height(snapped_h);
                 }
                 if let Some(target_row) = state.pending_scroll_to_row.take()
@@ -528,7 +532,7 @@ impl ItemTable {
                 let scroll_out = scroll_area
                     .show_rows(ui, row_height, total_entries, |ui, mut row_range| {
                         crate::a11y::record_scroll_clip(ui);
-                        if state.snap_to_whole_rows && whole_rows >= 1.0 {
+                        if state.snap_to_whole_rows {
                             let max_rows = whole_rows as usize;
                             if row_range.len() > max_rows {
                                 row_range.end = row_range.start + max_rows;
