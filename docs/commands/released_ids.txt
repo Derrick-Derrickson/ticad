@@ -442,3 +442,4 @@ highlight.toggle
 highlight.clear
 highlight.dim
 swap.optimise
+route.break

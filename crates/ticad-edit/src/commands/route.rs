@@ -50,7 +50,54 @@ fn spec(id: &str, title: &str, desc: &str, tl: &str, mcp: &str, aliases: &[&str]
     s
 }
 
+/// `route.break`: split track `uuid` at the point of it nearest `at`, or at its middle
+/// (REQ_RTE_083).
+fn route_break(e: &mut Engine, uuid: &str, at: Option<Point>) -> Result<String, EngineError> {
+    let t = e
+        .board()?
+        .tracks
+        .iter()
+        .find(|t| t.uuid == uuid)
+        .cloned()
+        .ok_or_else(|| EngineError(format!("route.break: no track has UUID {uuid}")))?;
+    let at = at.unwrap_or_else(|| ticad_route::edit::break_track::middle(&t));
+    let ops = ticad_route::edit::break_at(&t, at).map_err(|x| EngineError(format!("route.break: {x}")))?;
+    let (q, new) = match &ops[..] {
+        [_, ticad_core::Op::AddTrack(n)] => (n.endpoints().0, n.uuid.clone()),
+        _ => return Err(EngineError("route.break: unexpected break result".into())),
+    };
+    e.apply(ops)?;
+    Ok(format!("broke track {uuid} at {},{} mm; the second part is {new}", fmt_mm(q.x), fmt_mm(q.y)))
+}
+
 pub fn register(reg: &mut Registry) -> Result<(), String> {
+    let mut s = spec(
+        "route.break",
+        "Break Track",
+        "Split a track segment or arc into two connected parts at the point of it nearest (x, y) mm, or at its middle; both keep its net, width, layer and lock, and the first keeps its UUID.",
+        "",
+        "route_break",
+        &[],
+        vec![
+            ParamSpec::required("track", ParamType::Text).doc("UUID of the track or arc to break."),
+            len("x").doc("X of the break point in mm, snapped onto the track; with y, or neither for the middle."),
+            len("y").doc("Y of the break point in mm, snapped onto the track; with x, or neither for the middle."),
+        ],
+        "Route/Break Track",
+        "route.break 3f0c9a5e-0000-4000-8000-000000000001 x=120 y=80",
+    );
+    s.keywords.extend(["break", "split", "cut", "track", "segment", "arc"].map(String::from));
+    reg.register(
+        s,
+        Box::new(|e, p| {
+            let track = p.str("track").unwrap_or_default().trim().to_owned();
+            match (p.length("x"), p.length("y")) {
+                (Some(x), Some(y)) => tx(route_break(e, &track, Some(Point::new(x, y)))),
+                (None, None) => tx(route_break(e, &track, None)),
+                _ => Reply::error("route.break: give both x and y, or neither to break at the middle"),
+            }
+        }),
+    )?;
     reg.register(
         spec(
             "route.begin",
