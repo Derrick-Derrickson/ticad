@@ -488,7 +488,7 @@ status-select-filter-layer = [ŀȧẏḗř { $layer } ·····]
 status-select-filter-no-locked = [ŭƞŀǿƈķḗƌ ǿƞŀẏ ······]
 
 ## Query Builder panel (T2.109)
-panel-query-builder-title = [Ɋŭḗřẏ ··]
+panel-query-builder-title = [Ɋŭḗřẏ Ɓŭīŀḓḗř ···]
 panel-query-builder-empty = [Ƞǿ ƀǿȧřƌ ǿƥḗƞ. Ǿƥḗƞ ȧ ƀǿȧřƌ ŧǿ ƀŭīŀƌ ɋŭḗřīḗş. ·························]
 query-builder-group-all = [Ȧŀŀ ·]
 query-builder-group-any = [Ȧƞẏ ·]
@@ -879,7 +879,7 @@ drc-prefill-run-anyway = [Řŭƞ Ȧƞẏẇȧẏ ···]
 drc-prefill-cancel = [Ƈȧƞƈḗŀ ··]
 
 ## Routing Settings panel (T2.134)
-panel-route-settings-title = [Řǿŭŧīƞɠ Şḗŧŧīƞɠş ·····]
+panel-route-settings-title = [Řǿŭŧḗ Şḗŧŧīƞɠş ····]
 route-settings-reset = [Řḗşḗŧ ŧǿ Ḓḗƒȧŭŀŧş ·····]
 route-settings-section-behaviour = [Řǿŭŧīƞɠ Ɓḗħȧṽīǿŭř ·····]
 route-settings-section-geometry = [Ƈǿřƞḗř & Şīẑīƞɠ ·····]

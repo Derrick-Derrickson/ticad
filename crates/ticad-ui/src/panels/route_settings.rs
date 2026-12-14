@@ -332,7 +332,9 @@ impl RouteSettingsPanel {
                 let label_w = LABEL_WIDTH.min((avail_w * 0.45).max(80.0));
                 let two_col = avail_w >= label_w + 105.0;
                 for opt in options {
-                    let label_text = if opt.title.ends_with(':') {
+                    let label_text = if matches!(opt.kind, FieldKind::Check) {
+                        opt.title.trim_end_matches(':').to_owned()
+                    } else if opt.title.ends_with(':') {
                         opt.title.clone()
                     } else {
                         format!("{}:", opt.title)

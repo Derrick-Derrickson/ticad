@@ -1069,7 +1069,7 @@ impl Workspace {
         }
         row_children.push((center_col, 6.0));
         for id in slots.trailing {
-            row_children.push((id, 1.0));
+            row_children.push((id, 2.0));
         }
 
         if row_children.len() == 1 {

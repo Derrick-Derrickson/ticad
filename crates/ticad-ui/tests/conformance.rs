@@ -850,6 +850,12 @@ fn step_and_sync(shell: &mut HeadlessShell, ak: &mut AccessKitSnapshot) {
             ak.apply(update);
         }
     }
+    // Let dialog fade-in animations (<= 200 ms, UIG-117) finish before screenshots.
+    TEST_TIME_MS.fetch_add(250, Ordering::Relaxed);
+    shell.render_frame(Duration::from_millis(next_time_ms()));
+    if let Some(update) = shell.accesskit_update().cloned() {
+        ak.apply(update);
+    }
 }
 
 fn set_theme(shell: &mut HeadlessShell, mode: ThemeMode) {
@@ -2038,5 +2044,342 @@ fn light_theme_panels_use_light_fill() {
         "theme panel fill / contrast violations ({}):\n{}",
         violations.len(),
         violations.join("\n")
+    );
+}
+
+// Infrastructure test, no requirement (T2.597: dialog fade-in finishes before conformance screenshots).
+#[test]
+fn screenshots_taken_after_animation() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    set_locale("en");
+
+    let mut shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
+        .expect("headless shell starts on lavapipe");
+    shell.shell.register_default_panels();
+    let _board = common::TempBoard::open_with_tracks_and_violation(&mut shell, "anim-settle");
+    shell.render_initial();
+
+    let mut ak = AccessKitSnapshot::default();
+    set_theme(&mut shell, ThemeMode::Dark);
+    let catalogue = ScreenCatalogue::stage2a();
+    let entry = catalogue
+        .entries()
+        .iter()
+        .find(|e| e.id == "board_setup")
+        .expect("board_setup in catalogue");
+
+    (entry.activate)(&mut shell);
+    step_and_sync(&mut shell, &mut ak);
+    let shot_at_capture = capture_entry_png(&shell, entry);
+
+    // Advance an extra 500 ms; if fade-in was already complete, the frame is byte-identical.
+    TEST_TIME_MS.fetch_add(500, Ordering::Relaxed);
+    shell.render_frame(Duration::from_millis(next_time_ms()));
+    let shot_later = capture_entry_png(&shell, entry);
+    (entry.deactivate)(&mut shell);
+
+    assert_eq!(
+        shot_at_capture, shot_later,
+        "dialog screenshot must be taken after fade-in animation finishes"
+    );
+}
+
+// Infrastructure test, no requirement (T2.597: Console lines are left-aligned).
+#[test]
+fn console_lines_left_aligned() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    set_locale("en");
+
+    let mut shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
+        .expect("headless shell starts on lavapipe");
+    shell.shell.register_default_panels();
+    let _board = common::TempBoard::open_with_tracks_and_violation(&mut shell, "console-align");
+    shell.render_initial();
+
+    let mut ak = AccessKitSnapshot::default();
+    set_theme(&mut shell, ThemeMode::Dark);
+    let _ = shell
+        .shell
+        .state
+        .handle
+        .invoke("edit.lock", Params::default())
+        .recv();
+    assert!(shell.shell.workspace.show_panel("console"));
+    step_and_sync(&mut shell, &mut ak);
+
+    let panel_rect = *shell
+        .shell
+        .regions
+        .panel_rects
+        .get("console")
+        .expect("console panel_rect");
+    let tokens = shell.shell.state.ui_tokens.clone();
+    let line_xs: Vec<f32> = shell
+        .last_frame_clipped_texts()
+        .iter()
+        .filter(|(text, rect, _)| {
+            panel_rect.intersects(*rect)
+                && rect.min.y > panel_rect.min.y + 40.0
+                && !text.trim().is_empty()
+                && text.contains("edit.lock")
+        })
+        .map(|(_, rect, _)| rect.min.x)
+        .collect();
+    assert!(
+        !line_xs.is_empty(),
+        "expected at least one Console log line inside {panel_rect:?}"
+    );
+    let expected_left = panel_rect.min.x + tokens.space_m;
+    for x in line_xs {
+        assert!(
+            x >= expected_left - 1.0 && x <= expected_left + 24.0,
+            "Console line min.x={x:.1} should be left-aligned near {expected_left:.1} (panel_rect={panel_rect:?})"
+        );
+    }
+}
+
+// Infrastructure test, no requirement (T2.597: every tool including drag checks its toolbox button).
+#[test]
+fn active_tool_button_checked_for_every_tool() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    set_locale("en");
+
+    let mut shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
+        .expect("headless shell starts on lavapipe");
+    shell.shell.register_default_panels();
+    let _board = common::TempBoard::open_with_tracks_and_violation(&mut shell, "toolbox-check");
+    shell.render_initial();
+
+    let mut ak = AccessKitSnapshot::default();
+    let tools = shell.shell.menus.tools().to_vec();
+    assert!(
+        tools.iter().any(|t| t.id == "drag"),
+        "toolbox must include the drag tool"
+    );
+
+    for tool in &tools {
+        assert!(
+            shell.shell.state.activate_interactive_tool(&tool.id),
+            "activate tool {}",
+            tool.id
+        );
+        step_and_sync(&mut shell, &mut ak);
+        let toggled_buttons: Vec<String> = ak
+            .live_nodes()
+            .into_iter()
+            .filter_map(|(_, node, _)| {
+                if node.role() == egui::accesskit::Role::Button
+                    && node.toggled() == Some(egui::accesskit::Toggled::True)
+                {
+                    let label = node.label().unwrap_or("");
+                    if tools.iter().any(|t| t.title == label) {
+                        return Some(label.to_owned());
+                    }
+                }
+                None
+            })
+            .collect();
+        assert_eq!(
+            toggled_buttons,
+            vec![tool.title.clone()],
+            "when tool {} is active, exactly its toolbox button must be checked",
+            tool.id
+        );
+    }
+}
+
+// Infrastructure test, no requirement (T2.597: panel titles match ScreenCatalogue).
+#[test]
+fn panel_titles_match_catalogue() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    set_locale("en");
+
+    let mut shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
+        .expect("headless shell starts on lavapipe");
+    shell.shell.register_default_panels();
+    let _board = common::TempBoard::open_with_tracks_and_violation(&mut shell, "panel-titles");
+    shell.render_initial();
+
+    let toggles = shell.shell.workspace.panel_toggles();
+    let catalogue = ScreenCatalogue::stage2a();
+    for entry in catalogue.entries() {
+        if entry.kind != ScreenKind::Panel {
+            continue;
+        }
+        let toggle = toggles
+            .iter()
+            .find(|t| t.id == entry.id)
+            .unwrap_or_else(|| panic!("panel {:?} must be registered", entry.id));
+        let expected = if entry.id == "object_list" {
+            "Object List"
+        } else {
+            entry.title
+        };
+        assert_eq!(
+            toggle.title,
+            expected,
+            "panel {:?} title must match catalogue",
+            entry.id
+        );
+    }
+
+    // Also verify Object List kinds are title-cased.
+    let mut ak = AccessKitSnapshot::default();
+    assert!(shell.shell.workspace.show_panel("object_list"));
+    step_and_sync(&mut shell, &mut ak);
+    for _ in 0..8 {
+        let _ = shell.step_idle(Duration::from_millis(next_time_ms()));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    shell.render_frame(Duration::from_millis(next_time_ms()));
+    let obj_rect = *shell
+        .shell
+        .regions
+        .panel_rects
+        .get("object_list")
+        .expect("object_list panel_rect");
+    let obj_texts: Vec<&str> = shell
+        .last_frame_clipped_texts()
+        .iter()
+        .filter(|(_, rect, _)| obj_rect.intersects(*rect))
+        .map(|(t, _, _)| t.as_str())
+        .collect();
+    assert!(
+        obj_texts.iter().any(|&t| t == "Track" || t == "Via" || t == "Footprint"),
+        "Object List should show title-cased kinds, got: {obj_texts:?}"
+    );
+    assert!(
+        !obj_texts.iter().any(|&t| t == "track" || t == "via" || t == "footprint"),
+        "Object List must not show lowercase kinds: {obj_texts:?}"
+    );
+}
+
+// Infrastructure test, no requirement (T2.597: default trailing dock shows Layers names whole at 1280x800).
+#[test]
+fn default_trailing_dock_shows_layer_names_whole() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    set_locale("en");
+
+    let mut shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
+        .expect("headless shell starts on lavapipe");
+    shell.shell.register_default_panels();
+    let _board = common::TempBoard::open_with_tracks_and_violation(&mut shell, "trailing-layers");
+    shell.render_initial();
+
+    let mut ak = AccessKitSnapshot::default();
+    assert!(shell.shell.workspace.show_panel("layers"));
+    step_and_sync(&mut shell, &mut ak);
+
+    let panel_rect = *shell
+        .shell
+        .regions
+        .panel_rects
+        .get("layers")
+        .expect("layers panel_rect");
+    let texts: Vec<&str> = shell
+        .last_frame_clipped_texts()
+        .iter()
+        .filter(|(_, rect, _)| panel_rect.intersects(*rect))
+        .map(|(t, _, _)| t.as_str())
+        .collect();
+    assert!(
+        texts.contains(&"F.Silkscreen") && texts.contains(&"B.Silkscreen"),
+        "Layers panel at 1280x800 must show F.Silkscreen and B.Silkscreen without elision; texts={texts:?}"
+    );
+    assert!(
+        !texts.iter().any(|t| t.contains('…')),
+        "Layers panel must not elide layer names at 1280x800: {texts:?}"
+    );
+}
+
+// Infrastructure test, no requirement (T2.597: panel bodies are inset by space.m from dock edge).
+#[test]
+fn panel_bodies_inset_from_dock_edge() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    set_locale("en");
+
+    let mut shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
+        .expect("headless shell starts on lavapipe");
+    shell.shell.register_default_panels();
+    let _board = common::TempBoard::open_with_tracks_and_violation(&mut shell, "panel-inset");
+    shell.render_initial();
+
+    let mut ak = AccessKitSnapshot::default();
+    let space_m = shell.shell.state.ui_tokens.space_m;
+    assert!(shell.shell.workspace.show_panel("query_builder"));
+    step_and_sync(&mut shell, &mut ak);
+
+    let panel_rect = *shell
+        .shell
+        .regions
+        .panel_rects
+        .get("query_builder")
+        .expect("query_builder panel_rect");
+    let expr_node = ak
+        .live_nodes()
+        .into_iter()
+        .find_map(|(_, node, _)| {
+            if node.role() == egui::accesskit::Role::TextInput
+                && node.label() == Some("Query expression")
+            {
+                node.bounds()
+            } else {
+                None
+            }
+        })
+        .expect("Query Builder Expression text input in AccessKit");
+    assert!(
+        expr_node.x0 as f32 >= panel_rect.min.x + space_m - 1.0,
+        "Expression box left {} should be inset by space.m ({space_m}) from panel left {}",
+        expr_node.x0,
+        panel_rect.min.x
+    );
+    assert!(
+        expr_node.x1 as f32 <= panel_rect.max.x - space_m + 1.0,
+        "Expression box right {} should be inset by space.m ({space_m}) from panel right {}",
+        expr_node.x1,
+        panel_rect.max.x
+    );
+}
+
+// Infrastructure test, no requirement (T2.597: Violations filter field stays clear of command line in main_window).
+#[test]
+fn violations_filter_clear_of_command_line() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    set_locale("en");
+
+    let mut shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
+        .expect("headless shell starts on lavapipe");
+    shell.shell.register_default_panels();
+    let _board = common::TempBoard::open_with_tracks_and_violation(&mut shell, "viol-cmd-clear");
+    shell.render_initial();
+
+    let mut ak = AccessKitSnapshot::default();
+    shell.shell.workspace.apply_shipped_preset("Routing");
+    step_and_sync(&mut shell, &mut ak);
+
+    let cmd_rect = shell
+        .shell
+        .regions
+        .command_line
+        .expect("command_line region");
+    let filter_rect = ak
+        .live_nodes()
+        .into_iter()
+        .find_map(|(_, node, _)| {
+            if node.role() == egui::accesskit::Role::TextInput
+                && node.label().is_some_and(|l| l.contains("Filter"))
+            {
+                node.bounds()
+            } else {
+                None
+            }
+        })
+        .expect("Violations filter TextInput in AccessKit");
+    assert!(
+        filter_rect.y1 as f32 <= cmd_rect.min.y - 2.0,
+        "Violations filter bottom {:.1} must stay clear above command line top {:.1}",
+        filter_rect.y1,
+        cmd_rect.min.y
     );
 }

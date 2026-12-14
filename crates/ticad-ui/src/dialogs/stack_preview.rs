@@ -251,7 +251,7 @@ pub fn build_stack_cross_section_layout(
 
         layers.push(StackLayerRow {
             index: idx,
-            name: layer.name.clone(),
+            name: crate::panels::layers::stack_layer_display_name(board, &layer.name),
             kind: layer.kind,
             material: layer.slab.material.clone(),
             thickness_nm: t_nm,

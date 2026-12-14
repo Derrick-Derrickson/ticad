@@ -70,6 +70,15 @@ fn settle_async(kit: &mut UiTestKit) {
     }
 }
 
+fn find_checkbox_by_name(
+    kit: &ticad_ui::testkit::UiTestKit,
+    name: &str,
+) -> Option<ticad_ui::testkit::AccessibleNode> {
+    kit.widget_tree()
+        .into_iter()
+        .find(|n| n.name.as_deref() == Some(name) && n.toggled.is_some())
+}
+
 fn find_combo_by_prefix(kit: &UiTestKit, prefix: &str) -> Option<AccessibleNode> {
     kit.widget_tree().into_iter().find(|n| {
         n.role == egui::accesskit::Role::ComboBox
@@ -212,11 +221,11 @@ fn req_rte_044_routing_settings_panel_exposes_options() {
         "Router mode control missing"
     );
     assert!(
-        kit.find_by_name("Via shoving").is_some_and(|n| !n.disabled),
+        find_checkbox_by_name(&kit, "Via shoving").is_some_and(|n| !n.disabled),
         "Via shoving should be present and enabled via route.options"
     );
     assert!(
-        kit.find_by_name("Loop removal").is_some_and(|n| !n.disabled),
+        find_checkbox_by_name(&kit, "Loop removal").is_some_and(|n| !n.disabled),
         "Loop removal should be present and enabled via route.options"
     );
     assert!(
@@ -224,12 +233,12 @@ fn req_rte_044_routing_settings_panel_exposes_options() {
         "Optimisation effort should be present and enabled via route.options"
     );
     assert!(
-        kit.find_by_name("Pad optimisation")
+        find_checkbox_by_name(&kit, "Pad optimisation")
             .is_some_and(|n| n.disabled),
         "Pad optimisation should be shown disabled when not yet registered"
     );
     assert!(
-        kit.find_by_name("Snapping").is_some_and(|n| n.disabled),
+        find_checkbox_by_name(&kit, "Snapping").is_some_and(|n| n.disabled),
         "Snapping should be shown disabled when not yet registered"
     );
 
@@ -249,7 +258,7 @@ fn req_rte_044_routing_settings_panel_exposes_options() {
 
     // 1b. With NO stub tool, edits go through `route.options` to the real engine.
     select_combo_option(&mut kit, "Router mode:", "Shove");
-    let shove_node_real = kit.find_by_name("Via shoving").expect("Via shoving");
+    let shove_node_real = find_checkbox_by_name(&kit, "Via shoving").expect("Via shoving");
     kit.click_pos(shove_node_real.bounds.expect("bounds").center());
     kit.settle();
     select_combo_option(&mut kit, "Optimisation effort:", "High");
@@ -488,12 +497,43 @@ fn route_settings_panel_displays_stored_router_pref() {
     kit.click_pos(other_hdr.bounds.expect("Additional Options bounds").center());
     kit.settle();
 
-    let pref_node = kit
-        .find_by_name("custom_pref_toggle")
+    let pref_node = find_checkbox_by_name(&kit, "custom_pref_toggle")
         .expect("custom_pref_toggle pref should be visible");
     assert_eq!(
         pref_node.toggled,
         Some(true),
         "panel must display the stored router.* pref value (true), not its default (false)"
     );
+}
+
+// Infrastructure test, no requirement (T2.597: Route Settings checkbox labels have no trailing colon).
+#[test]
+fn route_settings_checkbox_labels_have_no_colon() {
+    let mut kit = common::start_shell([1280, 800]);
+    assert!(kit.shell_mut().workspace.show_panel(PANEL_ID));
+    kit.settle();
+
+    let tree = kit.widget_tree();
+    let check_names: Vec<String> = tree
+        .iter()
+        .filter(|n| n.toggled.is_some())
+        .filter_map(|n| n.name.clone())
+        .collect();
+    assert!(
+        !check_names.is_empty(),
+        "Route Settings should expose checkbox controls"
+    );
+
+    let labels: Vec<&str> = tree.iter().filter_map(|n| n.name.as_deref()).collect();
+    for label in ["Via shoving", "Loop removal", "Pad optimisation", "Snapping"] {
+        assert!(
+            labels.contains(&label),
+            "checkbox label {label:?} should be present without colon; labels={labels:?}"
+        );
+        let with_colon = format!("{label}:");
+        assert!(
+            !labels.contains(&with_colon.as_str()),
+            "checkbox label {with_colon:?} must not have a trailing colon; labels={labels:?}"
+        );
+    }
 }

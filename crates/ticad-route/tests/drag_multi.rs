@@ -583,3 +583,49 @@ fn multi_track_drag_adjacent_segments_of_same_net() {
         "adjacent multi-track drag must preserve connectivity"
     );
 }
+
+// Infrastructure test, no requirement (T2.597: drag error starts with a capital and gives a remedy).
+#[test]
+fn drag_error_is_capitalised_with_remedy() {
+    let mut b = make_board();
+    let w = 250_000;
+
+    let fp = footprint(
+        "U1",
+        vec![
+            pad(pt(10.0, 10.0), NetId(1), LayerId::F_CU, "1", "p-f"),
+            pad(pt(20.0, 10.0), NetId(1), LayerId::B_CU, "2", "p-b"),
+        ],
+        "fp-u1",
+    );
+    b.footprints.push(fp);
+    b.vias.push(via(pt(10.0, 10.0), NetId(1), 600_000, 300_000, false, "v-pad"));
+    b.tracks.push(seg(
+        pt(10.0, 10.0),
+        pt(20.0, 10.0),
+        NetId(1),
+        LayerId::B_CU,
+        w,
+        false,
+        "t-b",
+    ));
+
+    let snap = Snapshot::new(0, Arc::new(b));
+    let err = drag(
+        &snap,
+        &[DragItem::via("v-pad")],
+        pt(-5.0, 0.0),
+        DragMode::new(ConflictMode::Reject, false),
+    )
+    .expect_err("dragging via off its needed F.Cu pad transition must fail");
+
+    let first = err.chars().next().expect("non-empty drag error");
+    assert!(
+        first.is_uppercase(),
+        "drag error must start with a capital letter, got: {err:?}"
+    );
+    assert!(
+        err.contains("Try ") || err.contains("reroute") || err.contains("Reroute"),
+        "drag error must include an actionable remedy (UIG-114), got: {err:?}"
+    );
+}
