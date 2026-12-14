@@ -257,6 +257,9 @@ pub struct RouteSettings {
     pub predefined_sizes: ticad_model::defaults::PredefinedSizes,
     /// Default fill/cap fabrication attribute for vias placed inside SMD pads (REQ_RTE_113).
     pub via_in_pad_fill: crate::via_in_pad::ViaInPadFill,
+    /// Auto-routing with no direct path may complete a connection over one jumper
+    /// (REQ_RTE_036). Off by default.
+    pub allow_jumpers: bool,
 }
 
 impl Default for RouteSettings {
@@ -276,6 +279,7 @@ impl Default for RouteSettings {
             optimiser_effort: OptimiserEffort::default(),
             predefined_sizes: ticad_model::defaults::PredefinedSizes::default(),
             via_in_pad_fill: crate::via_in_pad::ViaInPadFill::default(),
+            allow_jumpers: false,
         }
     }
 }

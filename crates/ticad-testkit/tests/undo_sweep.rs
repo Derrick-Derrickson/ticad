@@ -74,6 +74,7 @@ const NOT_EXERCISED: &[(&str, &str)] = &[
     ("route.follow", "needs an active route, which the sweep does not start (route.begin is not swept)"),
     ("route.pick", "needs a route with variants"),
     ("route.undo", "needs an active route, which the sweep does not start (route.begin is not swept)"),
+    ("route.jumper", "needs an active route, which the sweep does not start (route.begin is not swept)"),
     ("route.shove", "needs an active route, which the sweep does not start (route.begin is not swept)"),
     ("route.to", "needs an active route, which the sweep does not start (route.begin is not swept)"),
     ("route.variants", "names pads that neither board has, or a route neither board can make"),

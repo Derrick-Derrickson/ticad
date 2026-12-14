@@ -28,6 +28,7 @@ pub mod neck;
 pub mod net_tie;
 pub mod optimise;
 pub mod pad_entry;
+pub mod jumper;
 pub mod posture;
 pub mod session;
 pub mod session_state;

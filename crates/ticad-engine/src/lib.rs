@@ -90,6 +90,7 @@ pub mod pipeline;
 pub mod place_modes;
 pub mod place_region;
 pub mod room_move;
+pub mod route_jumper;
 pub mod setup;
 pub mod shape_boolean;
 pub mod silk;
@@ -4895,6 +4896,18 @@ impl Engine {
 
     /// Auto-route (walkaround A*) from the head to a pad ("R12.1") or point ("x,y").
     pub fn route_auto(&mut self, target: &str) -> R<Reply> {
+        // With `allow_jumpers`, a connection with no direct path may go over one jumper
+        // (REQ_RTE_036). The jumper legs call back in with the option off.
+        if self.route_settings.allow_jumpers && self.route.is_some() {
+            self.route_settings.allow_jumpers = false;
+            let direct = self.route_auto(target);
+            let out = match direct {
+                Ok(rep) if rep.is_error => self.route_auto_jumper(target, rep),
+                other => other,
+            };
+            self.route_settings.allow_jumpers = true;
+            return out;
+        }
         let ix = self.item_index()?;
         let idx = ix.copper();
         let b = &self.session.as_ref().unwrap().board;
