@@ -4,13 +4,13 @@ use std::time::{Duration, Instant};
 
 use ticad_edit::origin::PREF_Y_AXIS_DIRECTION;
 use ticad_engine::command::Params;
-use ticad_model::numeric::{format_length, LengthUnit};
+use ticad_model::numeric::LengthUnit;
 use ticad_model::units::Point;
 use ticad_ui::app::HeadlessShell;
 use ticad_ui::status_fields::{
     format_relative_readout, polar_radius_and_angle, set_polar_coords_enabled, PREF_POLAR_COORDS,
 };
-use ticad_ui::widgets::fields::format_angle_readout;
+use ticad_ui::widgets::fields::{format_angle_readout, format_length_readout};
 
 const TEST_PCB: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
   (general (thickness 1.6))
@@ -119,8 +119,8 @@ fn req_ui_073_status_bar_position_relative_grid_zoom_layer() {
     let visible = shell.visible_strings();
     let joined = visible.join("\n");
 
-    let expected_x = format_length(cursor_pt.x, LengthUnit::Mm, 2);
-    let expected_y = format_length(cursor_pt.y, LengthUnit::Mm, 2);
+    let expected_x = format_length_readout(cursor_pt.x, LengthUnit::Mm);
+    let expected_y = format_length_readout(cursor_pt.y, LengthUnit::Mm);
     assert!(
         joined.contains(&expected_x) && joined.contains(&expected_y),
         "status bar must show cursor X/Y ({expected_x}, {expected_y}): {joined}"
@@ -130,7 +130,7 @@ fn req_ui_073_status_bar_position_relative_grid_zoom_layer() {
         "status bar must show Cartesian relative readout (dX, dY, D): {joined}"
     );
     assert!(
-        joined.contains("Grid: 1.00mm"),
+        joined.contains("Grid: 1.0000 mm"),
         "status bar must show active grid: {joined}"
     );
     assert!(
@@ -227,7 +227,7 @@ fn req_ui_074_cartesian_or_polar_relative_readout() {
         HeadlessShell::new(Some(board_path), [1280, 800]).expect("headless shell starts");
     shell.render_initial();
 
-    // Unit-level verification of polar math & formatting (3 mm, 4 mm -> R = 5.00mm, angle = 53.1°).
+    // Unit-level verification of polar math & formatting (3 mm, 4 mm -> R = 5.0000 mm, angle = 53.1°).
     let (r_nm, ang_udeg) = polar_radius_and_angle(3_000_000, 4_000_000);
     assert_eq!(r_nm, 5_000_000);
     assert_eq!(format_angle_readout(ang_udeg), "53.1°");
@@ -237,7 +237,7 @@ fn req_ui_074_cartesian_or_polar_relative_readout() {
         true,
     );
     assert!(
-        polar_str.contains("5.00mm") && polar_str.contains("53.1°"),
+        polar_str.contains("5.0000 mm") && polar_str.contains("53.1°"),
         "polar readout should show radius and angle: {polar_str}"
     );
 
