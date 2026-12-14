@@ -329,7 +329,11 @@ impl RouteSettingsPanel {
                 for opt in options {
                     let label_text = if matches!(opt.kind, FieldKind::Check) {
                         opt.title.trim_end_matches(':').to_owned()
-                    } else if opt.title.ends_with(':') {
+                    } else if opt.title.ends_with(':')
+                        || (opt.title.starts_with('[')
+                            && opt.title.ends_with(']')
+                            && opt.title.contains(':'))
+                    {
                         opt.title.clone()
                     } else {
                         format!("{}:", opt.title)

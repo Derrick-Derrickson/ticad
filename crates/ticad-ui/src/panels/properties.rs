@@ -470,6 +470,7 @@ pub struct PropertiesPanel {
     cached_selection: Option<ComputedSelection>,
     cached_board_key: Option<(u64, usize, LengthUnit)>,
     cached_board_sections: Vec<FormSection>,
+    cached_locale: String,
 }
 
 impl Default for PropertiesPanel {
@@ -489,6 +490,7 @@ impl PropertiesPanel {
             cached_selection: None,
             cached_board_key: None,
             cached_board_sections: Vec::new(),
+            cached_locale: String::new(),
         }
     }
 
@@ -614,6 +616,16 @@ impl Panel for PropertiesPanel {
             Self::draw_placeholder(ui, &tokens, &msg);
             return;
         };
+
+        let loc = crate::i18n::locale();
+        if self.cached_locale != loc {
+            self.cached_locale = loc;
+            self.cached_board_key = None;
+            self.cached_board_sections.clear();
+            self.cached_key = None;
+            self.cached_selection = None;
+            self.pending_gen = None;
+        }
 
         let unit = Self::active_unit(state);
         let uuids = Self::selection_uuids(state);
