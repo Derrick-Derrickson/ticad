@@ -98,6 +98,67 @@ them about the footprint origin, with `axis` top-bottom (mirror y, the angle bec
     s.params = vec![ParamSpec::required("path", ParamType::Text).doc("Path to the table: CSV or TSV with a header row naming ref, x, y and optionally rot (or rotation) and side; a KiCad .pos file works too.")];
     r.register(s, Box::new(|e, p| reply(e.place_table(std::path::Path::new(p.str("path").unwrap_or(""))))))?;
 
+    let table_params = |write: bool| {
+        let mut v = vec![ParamSpec::required("path", ParamType::Text).doc(if write {
+            "File to write: CSV with the header ref,x,y,rot,side."
+        } else {
+            "The placement file: CSV, tab- or whitespace-separated text, with a header row naming ref, x, y and optionally rot and side, or headerless in the order of columns; a KiCad .pos file works too."
+        })];
+        if !write {
+            v.push(ParamSpec::optional_keep("columns", ParamType::Text).doc("Column order of a headerless file, e.g. \"ref,x,y,rot,side\" (- skips a column); default the header, else ref,x,y,rot,side."));
+        }
+        v.push(ParamSpec::optional_keep("unit", ParamType::Text).doc("Unit of x and y in the file: mm (default), mil, in, um or cm."));
+        v.push(ParamSpec::optional_keep("origin", ParamType::Text).doc("The board point, x,y in mm, of the file's origin (default 0,0)."));
+        v.push(ParamSpec::optional_keep("y_up", ParamType::Bool).doc("The file's y grows upwards, as in MCAD (default false: downwards, as on the board)."));
+        v
+    };
+    fn table_options(p: &ticad_engine::command::Params) -> Result<ticad_engine::place_auto::table::TableOptions, String> {
+        use ticad_engine::place_auto::table::{unit_mm, TableOptions};
+        let mut o = TableOptions::default();
+        if let Some(c) = p.str("columns").filter(|c| !c.trim().is_empty()) {
+            o.columns = Some(c.split([',', ' ']).map(str::trim).filter(|c| !c.is_empty()).map(str::to_owned).collect());
+        }
+        if let Some(u) = p.str("unit") {
+            o.unit_mm = unit_mm(u)?;
+        }
+        if let Some(org) = p.str("origin").filter(|s| !s.trim().is_empty()) {
+            o.origin = ticad_engine::parse_xy(org).ok_or_else(|| format!("origin must be x,y in mm, not '{org}'"))?;
+        }
+        o.y_up = p.bool("y_up").unwrap_or(false);
+        Ok(o)
+    }
+
+    let mut s = CommandSpec::new("place.from_file", "Place Components from a File");
+    s.description = "Position components from a placement file (reference, x, y and optionally rotation and side, as CSV or text, in any unit and relative to any origin) in one undo step, flipping those whose side changes and listing the rows not placed.".into();
+    s.keywords = vec!["place".into(), "file".into(), "import".into(), "csv".into(), "mcad".into(), "placement".into()];
+    s.menu = Some("Place/From file".into());
+    s.mcp_name = Some("place_from_file".into());
+    s.example = Some("place.from_file \"positions.csv\"".into());
+    s.params = table_params(false);
+    r.register(
+        s,
+        Box::new(|e, p| match table_options(p) {
+            Ok(o) => reply(e.place_from_file(std::path::Path::new(p.str("path").unwrap_or("")), &o)),
+            Err(m) => reply(Err(EngineError(format!("place.from_file: {m}")))),
+        }),
+    )?;
+
+    let mut s = CommandSpec::new("place.to_file", "Export Placement to a File");
+    s.description = "Write every component's reference, position, rotation and side to a CSV placement file in the format place.from_file reads, so exporting then importing leaves the board unchanged.".into();
+    s.keywords = vec!["place".into(), "file".into(), "export".into(), "csv".into(), "mcad".into(), "placement".into(), "position".into()];
+    s.menu = Some("Place/Export to file".into());
+    s.mcp_name = Some("place_to_file".into());
+    s.read_only = true;
+    s.example = Some("place.to_file \"placement.csv\"".into());
+    s.params = table_params(true);
+    r.register(
+        s,
+        Box::new(|e, p| match table_options(p) {
+            Ok(o) => reply(e.place_to_file(std::path::Path::new(p.str("path").unwrap_or("")), &o)),
+            Err(m) => reply(Err(EngineError(format!("place.to_file: {m}")))),
+        }),
+    )?;
+
     let mut s = CommandSpec::new("edit.delete_at", "Delete Tracks and Vias at a Point");
     s.description = "Delete tracks and vias under a point, where `layer` is needed when copper of several layers or nets crosses there (or \"all\")."
         .into();
