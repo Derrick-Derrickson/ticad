@@ -49,6 +49,22 @@ pub struct Tokens {
     /// Identity tint for compositing pre-rendered canvas textures.
     pub image_tint: Color32,
 
+    // Canvas and canvas-overlay colour tokens (UIG-051, UIG-129).
+    // The PCB canvas stays dark in both dark and light UI themes, so canvas overlay
+    // colours contrast with `canvas_bg` in both themes rather than following chrome ink.
+    pub canvas_bg: Color32,
+    pub canvas_grid: Color32,
+    pub canvas_cursor: Color32,
+    pub canvas_selection: Color32,
+    pub canvas_hover: Color32,
+    pub canvas_highlight: Color32,
+    pub canvas_ratsnest: Color32,
+    pub canvas_error: Color32,
+    pub canvas_warning: Color32,
+    pub canvas_info: Color32,
+    pub canvas_agent: Color32,
+    pub canvas_origin: Color32,
+
     // Spacing and size tokens (logical pixels, Kirigami units).
     pub space_s: f32,
     pub space_m: f32,
@@ -91,6 +107,18 @@ impl Tokens {
             border_subtle: Color32::from_rgb(0x3A, 0x3E, 0x42),
             agent: Color32::from_rgb(0x9B, 0x59, 0xB6),
             image_tint: Color32::WHITE,
+            canvas_bg: Color32::from_rgb(0x00, 0x10, 0x23),
+            canvas_grid: Color32::from_rgb(0x4A, 0x50, 0x55),
+            canvas_cursor: Color32::from_rgb(0xFC, 0xFC, 0xFC),
+            canvas_selection: Color32::from_rgb(0xFC, 0xFC, 0xFC),
+            canvas_hover: Color32::from_rgb(0x3D, 0xAE, 0xE9),
+            canvas_highlight: Color32::from_rgb(0x3D, 0xAE, 0xE9),
+            canvas_ratsnest: Color32::from_rgb(0xA1, 0xA9, 0xB1),
+            canvas_error: Color32::from_rgb(0xF0, 0x66, 0x74),
+            canvas_warning: Color32::from_rgb(0xF6, 0x74, 0x00),
+            canvas_info: Color32::from_rgb(0x3D, 0xAE, 0xE9),
+            canvas_agent: Color32::from_rgb(0x9B, 0x59, 0xB6),
+            canvas_origin: Color32::from_rgb(0xFC, 0xFC, 0xFC),
             ..Self::shared_metrics()
         }
     }
@@ -119,6 +147,18 @@ impl Tokens {
             border_subtle: Color32::from_rgb(0xD1, 0xD4, 0xD7),
             agent: Color32::from_rgb(0x7B, 0x3F, 0x99),
             image_tint: Color32::WHITE,
+            canvas_bg: Color32::from_rgb(0x00, 0x10, 0x23),
+            canvas_grid: Color32::from_rgb(0x4A, 0x50, 0x55),
+            canvas_cursor: Color32::from_rgb(0xFC, 0xFC, 0xFC),
+            canvas_selection: Color32::from_rgb(0xFC, 0xFC, 0xFC),
+            canvas_hover: Color32::from_rgb(0x3D, 0xAE, 0xE9),
+            canvas_highlight: Color32::from_rgb(0x3D, 0xAE, 0xE9),
+            canvas_ratsnest: Color32::from_rgb(0xA1, 0xA9, 0xB1),
+            canvas_error: Color32::from_rgb(0xF0, 0x66, 0x74),
+            canvas_warning: Color32::from_rgb(0xF6, 0x74, 0x00),
+            canvas_info: Color32::from_rgb(0x3D, 0xAE, 0xE9),
+            canvas_agent: Color32::from_rgb(0x9B, 0x59, 0xB6),
+            canvas_origin: Color32::from_rgb(0xFC, 0xFC, 0xFC),
             ..Self::shared_metrics()
         }
     }
@@ -153,6 +193,18 @@ impl Tokens {
             border_subtle: Color32::TRANSPARENT,
             agent: Color32::TRANSPARENT,
             image_tint: Color32::WHITE,
+            canvas_bg: Color32::TRANSPARENT,
+            canvas_grid: Color32::TRANSPARENT,
+            canvas_cursor: Color32::TRANSPARENT,
+            canvas_selection: Color32::TRANSPARENT,
+            canvas_hover: Color32::TRANSPARENT,
+            canvas_highlight: Color32::TRANSPARENT,
+            canvas_ratsnest: Color32::TRANSPARENT,
+            canvas_error: Color32::TRANSPARENT,
+            canvas_warning: Color32::TRANSPARENT,
+            canvas_info: Color32::TRANSPARENT,
+            canvas_agent: Color32::TRANSPARENT,
+            canvas_origin: Color32::TRANSPARENT,
             space_s: 4.0,
             space_m: 6.0,
             space_l: 8.0,
@@ -168,6 +220,24 @@ impl Tokens {
             // FontFamily is deferred to a later font-loading task (Noto Sans Bold).
             text_heading: FontId::new(10.0 * PT_TO_PX, FontFamily::Proportional),
             text_title: FontId::new(13.0 * PT_TO_PX, FontFamily::Proportional),
+        }
+    }
+
+    /// Build a renderer [`ticad_render::overlay::OverlayPalette`] from the canvas overlay tokens.
+    pub fn overlay_palette(&self) -> ticad_render::overlay::OverlayPalette {
+        let rgba = |c: Color32| [c.r(), c.g(), c.b(), c.a()];
+        ticad_render::overlay::OverlayPalette {
+            grid: rgba(self.canvas_grid),
+            cursor: rgba(self.canvas_cursor),
+            selection: rgba(self.canvas_selection),
+            hover: rgba(self.canvas_hover),
+            highlight: rgba(self.canvas_highlight),
+            ratsnest: rgba(self.canvas_ratsnest),
+            error: rgba(self.canvas_error),
+            warning: rgba(self.canvas_warning),
+            info: rgba(self.canvas_info),
+            agent: rgba(self.canvas_agent),
+            origin: rgba(self.canvas_origin),
         }
     }
 
