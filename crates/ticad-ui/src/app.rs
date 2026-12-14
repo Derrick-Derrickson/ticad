@@ -1399,8 +1399,11 @@ impl ShellState {
         self.pick_menu.close();
     }
 
-    /// Activate an interactive canvas tool (`select`, `move`, `route`, `draw`, `drag`, or `vertex`) via `EditorState::activate_tool`.
+    /// Activate an interactive canvas tool (any id in [`crate::menus::INTERACTIVE_TOOL_IDS`]) via `EditorState::activate_tool`.
     pub fn activate_interactive_tool(&mut self, tool_id: &str) -> bool {
+        if !crate::menus::INTERACTIVE_TOOL_IDS.contains(&tool_id) {
+            return false;
+        }
         let Some(snap) = self.snapshot.clone() else {
             return false;
         };
