@@ -176,8 +176,12 @@ pub fn all(b: &Board, ix: &ItemIndex) -> Vec<ItemId> {
 
 /// Whether `scope` matches any object of `b`; stops at the first.
 pub fn matches_any(scope: &Expr, b: &Board, ix: &ItemIndex) -> bool {
+    any_in(&batches(b, ix), scope, b)
+}
+
+fn any_in(batches: &[Vec<Candidate>], scope: &Expr, b: &Board) -> bool {
     let roles = Roles::of(scope);
-    batches(b, ix).par_iter().any(|batch| batch.iter().any(|c| c.could_match(b, scope, roles)))
+    batches.par_iter().any(|batch| batch.iter().any(|c| c.could_match(b, scope, roles)))
 }
 
 /// A rule whose scope matches no object.
@@ -204,13 +208,14 @@ impl Unreachable {
 pub fn unreachable(rules: &[Rule], b: &Board, ix: &ItemIndex) -> Vec<Unreachable> {
     let mut out: Vec<Unreachable> = Vec::new();
     let mut checked = std::collections::BTreeSet::new();
+    let batches = batches(b, ix);
     for r in rules.iter().filter(|r| r.enabled) {
         let Some(cond) = &r.condition else { continue };
         // The constraints of one block share its condition: test it once.
         if !checked.insert((r.name.as_str(), r.priority)) {
             continue;
         }
-        if !matches_any(cond, b, ix) {
+        if !any_in(&batches, cond, b) {
             out.push(Unreachable { name: r.name.clone(), priority: r.priority, condition: crate::file::expr_text(cond) });
         }
     }

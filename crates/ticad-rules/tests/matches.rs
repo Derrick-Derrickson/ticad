@@ -106,3 +106,18 @@ fn unreachable_lists_enabled_rules_that_match_nothing() {
     let w = found[0].warning();
     assert!(w.starts_with("warning: rule 'nothing' matches no object") && w.contains("check its condition or disable it"), "{w}");
 }
+
+#[test]
+fn corpus_rules_all_match_something() {
+    // Every rule of the corpus rule files matches objects on its board, including the length
+    // rules gated by `fromTo`, which ticad does not evaluate and so must not call unreachable.
+    for name in ["vme-wren", "jetson-agx-thor-baseboard"] {
+        let Some((b, ix)) = load(&format!("{name}/{name}.kicad_pcb")) else { continue };
+        let rules = parse_rules(&std::fs::read_to_string(corpus(&format!("{name}/{name}.kicad_dru")).unwrap()).unwrap());
+        assert!(!rules.is_empty());
+        let t = std::time::Instant::now();
+        let found = unreachable(&rules, &b, &ix);
+        assert!(found.is_empty(), "{name}: {found:?}");
+        eprintln!("{name}: {} rules checked in {:?}", rules.len(), t.elapsed());
+    }
+}
