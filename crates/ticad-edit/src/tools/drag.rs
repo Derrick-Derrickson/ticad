@@ -741,18 +741,10 @@ fn format_point_mm(p: Point) -> String {
     format!("{},{}", format_nm_mm(p.x), format_nm_mm(p.y))
 }
 
-fn format_signed_length(nm: Nm, units: DisplayUnits) -> String {
-    if nm > 0 {
-        format!("+{}", units.format(nm))
-    } else {
-        units.format(nm)
-    }
-}
-
 fn format_offset_readout(delta: Point, units: DisplayUnits) -> String {
     format!(
         "ΔX {}, ΔY {}",
-        format_signed_length(delta.x, units),
-        format_signed_length(delta.y, units)
+        units.format_readout_signed(delta.x),
+        units.format_readout_signed(delta.y)
     )
 }

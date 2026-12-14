@@ -149,10 +149,11 @@ impl OverlayProvider for ToolPreviewProvider {
                     );
                 }
                 ToolPrimitive::Text { at, text, color } => {
+                    // Offset below-right so the readout never covers the cursor glyph or snap label.
                     push_label_px(
                         out,
                         (to_mm(at.x), to_mm(at.y)),
-                        (0, 0),
+                        (18, 18),
                         12.0,
                         text,
                         to_render_color(color),

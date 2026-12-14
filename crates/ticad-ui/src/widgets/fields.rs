@@ -156,15 +156,7 @@ fn trim_decimal(raw: &str) -> String {
 /// Format a length for a read-only readout using fixed precision per UIG-124, UIG-125, UIG-126:
 /// mm 4 decimals, mil 2, inch 5, µm 1, with a space before the unit.
 pub fn format_length_readout(nm: Nm, unit: LengthUnit) -> String {
-    let precision = match unit {
-        LengthUnit::Mm => 4,
-        LengthUnit::Mil => 2,
-        LengthUnit::In => 5,
-        LengthUnit::Um => 1,
-    };
-    let s = format_length(nm, unit, precision);
-    let num = s.strip_suffix(unit.suffix()).unwrap_or(&s);
-    format!("{num} {}", display_unit_label(unit))
+    ticad_edit::units::DisplayUnits::new(unit, 0).format_readout(nm)
 }
 
 /// Format a length for an editable field using the shortest form that round-trips exactly

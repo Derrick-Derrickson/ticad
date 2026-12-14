@@ -714,7 +714,7 @@ fn paint_overlay(
                 }
             }
             OverlayPrimitive::Text { at, text, color } => {
-                let p = to_egui_pos(*at, view, viewport, rect);
+                let p = to_egui_pos(*at, view, viewport, rect) + egui::vec2(18.0, 18.0);
                 painter.text(
                     p,
                     egui::Align2::LEFT_TOP,

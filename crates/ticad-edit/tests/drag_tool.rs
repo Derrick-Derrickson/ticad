@@ -5,6 +5,7 @@ use ticad_edit::appearance::AppearanceHandle;
 use ticad_edit::commands::registry;
 use ticad_edit::prefs::PrefsHandle;
 use ticad_edit::tools::drag::{DragTool, DRAG_TOOL_ID};
+use ticad_edit::tools::move_tool::MoveTool;
 use ticad_edit::{
     DisplayUnits, EditorState, Input, Key, Modifiers, MouseButton, OverlayPrimitive, SelectTool,
     Selection, ToolOutcome, UnitsHandle,
@@ -672,7 +673,113 @@ fn offset_readout_follows_units_handle() {
         })
         .expect("offset readout text");
     assert!(
-        readout.contains("+10.0mil") && readout.contains("-20.0mil"),
+        readout.contains("+10.00 mil") && readout.contains("-20.00 mil"),
         "expected offset readout in mil, got: {readout}"
     );
+}
+
+#[test]
+fn drag_and_move_readouts_use_fixed_precision() {
+    // DisplayUnits fixed-precision readout formatting (UIG-124, UIG-126).
+    let mm = DisplayUnits::new(LengthUnit::Mm, 6);
+    assert_eq!(mm.format_readout(0), "0.0000 mm");
+    assert_eq!(mm.format_readout_signed(0), "0.0000 mm");
+    assert_eq!(mm.format_readout_signed(5_000_000), "+5.0000 mm");
+    assert_eq!(mm.format_readout_signed(-5_000_000), "-5.0000 mm");
+
+    let mil = DisplayUnits::new(LengthUnit::Mil, 1);
+    assert_eq!(mil.format_readout(254_000), "10.00 mil");
+    assert_eq!(mil.format_readout_signed(254_000), "+10.00 mil");
+
+    let inch = DisplayUnits::new(LengthUnit::In, 3);
+    assert_eq!(inch.format_readout(25_400_000), "1.00000 in");
+    assert_eq!(inch.format_readout_signed(25_400_000), "+1.00000 in");
+
+    let um = DisplayUnits::new(LengthUnit::Um, 0);
+    assert_eq!(um.format_readout(35_000), "35.0 µm");
+    assert_eq!(um.format_readout_signed(35_000), "+35.0 µm");
+
+    // DragTool readout: "ΔX 0.0000 mm, ΔY +5.0000 mm"
+    let engine = build_shove_board();
+    let snap = engine.snapshot().unwrap();
+    let units = UnitsHandle::default();
+    let selection = Arc::new(Mutex::new(Selection::new()));
+    let appearance = AppearanceHandle::default();
+    let mut state = EditorState::with_default_tool(Box::new(SelectTool::new(
+        selection.clone(),
+        appearance.clone(),
+        PrefsHandle::default(),
+    )));
+    state.push_tool(
+        Box::new(DragTool::new(selection.clone(), appearance.clone()).with_units(units.clone())),
+        &snap,
+    );
+    state.on_input(
+        &Input::PointerDown {
+            point: Point::mm(15.0, 12.0),
+            button: MouseButton::Left,
+            modifiers: Modifiers::NONE,
+        },
+        &snap,
+    );
+    state.on_input(
+        &Input::PointerMove {
+            point: Point::mm(15.0, 17.0),
+            modifiers: Modifiers::NONE,
+        },
+        &snap,
+    );
+    let drag_text = state
+        .preview()
+        .primitives
+        .iter()
+        .find_map(|p| match p {
+            OverlayPrimitive::Text { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .expect("drag readout text");
+    assert_eq!(drag_text, "ΔX 0.0000 mm, ΔY +5.0000 mm");
+
+    // MoveTool readout: "ΔX +6.0000 mm, ΔY +4.0000 mm"
+    let r1_uuid = snap.board.footprints[0].uuid.clone();
+    {
+        let mut sel = selection.lock().unwrap();
+        sel.clear();
+        sel.add(r1_uuid);
+    }
+    let mut move_state = EditorState::with_default_tool(Box::new(SelectTool::new(
+        selection.clone(),
+        appearance.clone(),
+        PrefsHandle::default(),
+    )));
+    move_state.push_tool(
+        Box::new(MoveTool::new(selection, appearance, units)),
+        &snap,
+    );
+    let start = snap.board.footprints[0].pos;
+    move_state.on_input(
+        &Input::PointerDown {
+            point: start,
+            button: MouseButton::Left,
+            modifiers: Modifiers::NONE,
+        },
+        &snap,
+    );
+    move_state.on_input(
+        &Input::PointerMove {
+            point: Point::new(start.x + 6_000_000, start.y + 4_000_000),
+            modifiers: Modifiers::NONE,
+        },
+        &snap,
+    );
+    let move_text = move_state
+        .preview()
+        .primitives
+        .iter()
+        .find_map(|p| match p {
+            OverlayPrimitive::Text { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .expect("move readout text");
+    assert_eq!(move_text, "ΔX +6.0000 mm, ΔY +4.0000 mm");
 }

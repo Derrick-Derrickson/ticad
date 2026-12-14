@@ -4,6 +4,27 @@
 use std::sync::{Arc, Mutex};
 use ticad_model::numeric::{LengthUnit, format_length, parse_length};
 
+/// Fixed decimal precision for read-only readouts per UIG-126:
+/// mm 4 decimals, mil 2, inch 5, µm 1.
+pub fn readout_precision(unit: LengthUnit) -> u32 {
+    match unit {
+        LengthUnit::Mm => 4,
+        LengthUnit::Mil => 2,
+        LengthUnit::In => 5,
+        LengthUnit::Um => 1,
+    }
+}
+
+/// Human-facing unit suffix for readouts and fields (UIG-124).
+pub fn display_unit_label(unit: LengthUnit) -> &'static str {
+    match unit {
+        LengthUnit::Mm => "mm",
+        LengthUnit::Mil => "mil",
+        LengthUnit::In => "in",
+        LengthUnit::Um => "µm",
+    }
+}
+
 /// Unit and decimals used to read bare lengths and to write lengths in replies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DisplayUnits {
@@ -26,6 +47,25 @@ impl DisplayUnits {
     /// Text for a length, in the display unit.
     pub fn format(&self, nm: i64) -> String {
         format_length(nm, self.unit, self.precision)
+    }
+
+    /// Fixed-precision read-only readout with a space before the unit (UIG-124, UIG-126).
+    pub fn format_readout(&self, nm: i64) -> String {
+        let s = format_length(nm, self.unit, readout_precision(self.unit));
+        let num = s.strip_suffix(self.unit.suffix()).unwrap_or(&s);
+        format!("{num} {}", display_unit_label(self.unit))
+    }
+
+    /// Signed fixed-precision read-only readout (`+` prefix for positive non-zero values).
+    pub fn format_readout_signed(&self, nm: i64) -> String {
+        let s = format_length(nm, self.unit, readout_precision(self.unit));
+        let num = s.strip_suffix(self.unit.suffix()).unwrap_or(&s);
+        let prefix = if nm > 0 && num.bytes().any(|b| b.is_ascii_digit() && b != b'0') {
+            "+"
+        } else {
+            ""
+        };
+        format!("{prefix}{num} {}", display_unit_label(self.unit))
     }
 
     /// Text for a coordinate pair, `x,y`.
