@@ -535,6 +535,7 @@ fn commands_query_make_no_commit() {
         ),
         ("rules.explain_item", Params::new().text("target", "U3.1")),
         ("rules.precedence", Params::new()),
+        ("rule.conflicts", Params::new()),
         (
             "matched.check",
             Params::new()

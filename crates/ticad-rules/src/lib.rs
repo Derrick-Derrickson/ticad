@@ -18,6 +18,7 @@
 
 pub mod areas;
 pub mod compclass;
+pub mod conflicts;
 pub mod diffpair;
 pub mod exchange;
 pub mod groups;

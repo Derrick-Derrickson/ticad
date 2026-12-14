@@ -562,7 +562,31 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     s.read_only = true;
     s.example = Some("rules.precedence".into());
     reg.register(s, Box::new(|_: &mut Engine, _: &Params| Reply::text(precedence::describe())))?;
+
+    let mut s = CommandSpec::new("rule.conflicts", "List Conflicting Rules");
+    s.description = "List pairs of enabled custom rules of one kind that both apply to an object with limits that do not overlap, and rules a later rule always overrides, each with an example object.".into();
+    s.menu = Some("Tools/Inspect".into());
+    s.keywords = ["rule", "conflicts", "shadowed", "overlap", "contradiction", "priority", "check"].iter().map(|k| k.to_string()).collect();
+    s.read_only = true;
+    s.long = true;
+    s.example = Some("rule.conflicts".into());
+    reg.register(s, Box::new(|e: &mut Engine, _: &Params| done(rule_conflicts(e))))?;
     register_edits(reg)
+}
+
+/// `rule.conflicts`: the conflicting rules of the board (REQ_RUL_019), one warning line each.
+fn rule_conflicts(e: &mut Engine) -> Result<String, String> {
+    let snap = e.snapshot().map_err(|x| x.0)?;
+    let found = e.rule_conflicts_at(&snap).map_err(|x| x.0)?;
+    if found.is_empty() {
+        return Ok("no conflicting rules".into());
+    }
+    let mut out = format!("{} conflict{}:", found.len(), if found.len() == 1 { "" } else { "s" });
+    for c in &found {
+        out.push('\n');
+        out.push_str(c.warning().trim_start_matches("warning: "));
+    }
+    Ok(out)
 }
 
 /// The text argument `k` of a command (empty when absent).
