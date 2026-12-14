@@ -298,7 +298,12 @@ fn tool_preview_provider_and_offscreen_assembly() {
     let assembled =
         draw_offscreen_overlays(&mut img, &snapshot, &editor, &view, &registry, &palette);
 
-    assert_eq!(assembled.len(), 2);
+    let tool_prims: Vec<_> = assembled
+        .primitives
+        .iter()
+        .filter(|p| !matches!(p, OverlayPrimitive::GlyphMarker { halo: true, .. }))
+        .collect();
+    assert_eq!(tool_prims.len(), 2);
     assert!(
         img.rgba
             .as_chunks::<4>()

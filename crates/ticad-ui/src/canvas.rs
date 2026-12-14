@@ -748,6 +748,86 @@ fn overlay_label_font_pt(scale: i64) -> f32 {
     ((scale.max(1) as f32) * 8.0).max(12.0)
 }
 
+fn paint_glyph_shape(
+    painter: &egui::Painter,
+    p: egui::Pos2,
+    half: f32,
+    kind: GlyphKind,
+    stroke: egui::Stroke,
+) {
+    match kind {
+        GlyphKind::Cross => {
+            painter.line_segment(
+                [p - egui::vec2(half, 0.0), p + egui::vec2(half, 0.0)],
+                stroke,
+            );
+            painter.line_segment(
+                [p - egui::vec2(0.0, half), p + egui::vec2(0.0, half)],
+                stroke,
+            );
+        }
+        GlyphKind::Diamond => {
+            let pts = vec![
+                p + egui::vec2(0.0, -half),
+                p + egui::vec2(half, 0.0),
+                p + egui::vec2(0.0, half),
+                p + egui::vec2(-half, 0.0),
+            ];
+            painter.add(egui::Shape::closed_line(pts, stroke));
+            painter.line_segment(
+                [
+                    p + egui::vec2(0.0, -half * 0.45),
+                    p + egui::vec2(0.0, half * 0.15),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    p + egui::vec2(0.0, half * 0.35),
+                    p + egui::vec2(0.0, half * 0.45),
+                ],
+                stroke,
+            );
+        }
+        GlyphKind::Triangle => {
+            let pts = vec![
+                p + egui::vec2(0.0, -half),
+                p + egui::vec2(half * 0.866, half * 0.65),
+                p + egui::vec2(-half * 0.866, half * 0.65),
+            ];
+            painter.add(egui::Shape::closed_line(pts, stroke));
+        }
+        GlyphKind::Circle => {
+            painter.circle_stroke(p, half, stroke);
+        }
+        GlyphKind::Square => {
+            let r = egui::Rect::from_center_size(p, egui::vec2(half * 2.0, half * 2.0));
+            painter.rect_stroke(r, 0.0, stroke, egui::StrokeKind::Middle);
+        }
+        GlyphKind::Lock => {
+            let body = egui::Rect::from_min_max(
+                p + egui::vec2(-half * 0.65, -half * 0.05),
+                p + egui::vec2(half * 0.65, half * 0.85),
+            );
+            painter.rect_stroke(body, 0.0, stroke, egui::StrokeKind::Middle);
+            let shackle = vec![
+                p + egui::vec2(-half * 0.4, -half * 0.05),
+                p + egui::vec2(-half * 0.4, -half * 0.65),
+                p + egui::vec2(half * 0.4, -half * 0.65),
+                p + egui::vec2(half * 0.4, -half * 0.05),
+            ];
+            painter.add(egui::Shape::line(shackle, stroke));
+            painter.line_segment(
+                [
+                    p + egui::vec2(0.0, half * 0.25),
+                    p + egui::vec2(0.0, half * 0.55),
+                ],
+                stroke,
+            );
+        }
+    }
+}
+
 fn add_mesh_quad(
     mesh: &mut egui::epaint::Mesh,
     p0: egui::Pos2,
@@ -1061,68 +1141,18 @@ fn paint_overlay_list(
                 color,
                 size_px,
                 label,
+                halo,
             } => {
                 let p = to_egui_pos(Point::mm(at_mm.0, at_mm.1), view, viewport, rect);
                 let c = crate::tokens::overlay_colour(color.resolve(palette));
                 let half = crate::overlays::clamp_glyph_size_px(*size_px) * 0.5;
-                let stroke = egui::Stroke::new(1.5, c);
-                match kind {
-                    GlyphKind::Cross => {
-                        painter.line_segment(
-                            [p - egui::vec2(half, 0.0), p + egui::vec2(half, 0.0)],
-                            stroke,
-                        );
-                        painter.line_segment(
-                            [p - egui::vec2(0.0, half), p + egui::vec2(0.0, half)],
-                            stroke,
-                        );
-                    }
-                    GlyphKind::Diamond => {
-                        let pts = vec![
-                            p + egui::vec2(0.0, -half),
-                            p + egui::vec2(half, 0.0),
-                            p + egui::vec2(0.0, half),
-                            p + egui::vec2(-half, 0.0),
-                        ];
-                        painter.add(egui::Shape::closed_line(pts, stroke));
-                    }
-                    GlyphKind::Triangle => {
-                        let pts = vec![
-                            p + egui::vec2(0.0, -half),
-                            p + egui::vec2(half * 0.866, half * 0.65),
-                            p + egui::vec2(-half * 0.866, half * 0.65),
-                        ];
-                        painter.add(egui::Shape::closed_line(pts, stroke));
-                    }
-                    GlyphKind::Circle => {
-                        painter.circle_stroke(p, half, stroke);
-                    }
-                    GlyphKind::Square => {
-                        let r = egui::Rect::from_center_size(p, egui::vec2(half * 2.0, half * 2.0));
-                        painter.rect_stroke(r, 0.0, stroke, egui::StrokeKind::Middle);
-                    }
-                    GlyphKind::Lock => {
-                        let body = egui::Rect::from_min_max(
-                            p + egui::vec2(-half * 0.65, -half * 0.05),
-                            p + egui::vec2(half * 0.65, half * 0.85),
-                        );
-                        painter.rect_stroke(body, 0.0, stroke, egui::StrokeKind::Middle);
-                        let shackle = vec![
-                            p + egui::vec2(-half * 0.4, -half * 0.05),
-                            p + egui::vec2(-half * 0.4, -half * 0.65),
-                            p + egui::vec2(half * 0.4, -half * 0.65),
-                            p + egui::vec2(half * 0.4, -half * 0.05),
-                        ];
-                        painter.add(egui::Shape::line(shackle, stroke));
-                        painter.line_segment(
-                            [
-                                p + egui::vec2(0.0, half * 0.25),
-                                p + egui::vec2(0.0, half * 0.55),
-                            ],
-                            stroke,
-                        );
-                    }
+                if *halo {
+                    let halo_color = crate::tokens::glyph_halo_colour(c);
+                    let halo_stroke = egui::Stroke::new(4.5, halo_color);
+                    paint_glyph_shape(painter, p, half, *kind, halo_stroke);
                 }
+                let fg_stroke = egui::Stroke::new(1.5, c);
+                paint_glyph_shape(painter, p, half, *kind, fg_stroke);
                 if let Some(txt) = label {
                     painter.text(
                         p + egui::vec2(half + 3.0, -4.0),
