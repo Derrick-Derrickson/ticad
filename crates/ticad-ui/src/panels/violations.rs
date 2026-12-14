@@ -564,7 +564,25 @@ fn format_coord_pair(x: Nm, y: Nm, unit: LengthUnit) -> String {
 
 /// Format an item description string from `ticad-drc` for UI display without mutating `ticad-drc`.
 pub fn format_violation_object_display(raw: &str) -> String {
-    raw.replace("->", "→")
+    raw.replace("->", "–")
+}
+
+fn drc_rule_display_title(rule: &str, kind_title: &str, kind: &str) -> String {
+    if rule == kind || rule.is_empty() {
+        return kind_title.to_owned();
+    }
+    match rule {
+        "shorting items" => tr!("drc-check-shorting-items", context: "DRC check display title"),
+        "via is not connected or connected on only one layer" => tr!(
+            "drc-rule-via-dangling",
+            context: "DRC rule display title for dangling via"
+        ),
+        "track has unconnected end" => tr!(
+            "drc-rule-track-dangling",
+            context: "DRC rule display title for dangling track"
+        ),
+        _ => rule.to_owned(),
+    }
 }
 
 /// Human-facing display title for a DRC check identifier (falls back to title-casing snake_case).
@@ -779,11 +797,7 @@ fn build_table_model(
         .enumerate()
         .map(|(idx, row)| {
             let kind_title = drc_check_display_title(&row.kind);
-            let rule_title = if row.rule == row.kind || row.rule.is_empty() {
-                kind_title.clone()
-            } else {
-                row.rule.clone()
-            };
+            let rule_title = drc_rule_display_title(&row.rule, &kind_title, &row.kind);
             let grp = match edit_mode {
                 ViolationGroupBy::None => String::new(),
                 ViolationGroupBy::TypeAndRule => {

@@ -1397,3 +1397,10 @@ pref-editor-snap-intersections-title = [Şñåp ŧø īñŧēřşēčŧīøñş:
 pref-select-modifier-add-title = [Åđđ ŧø şēŀēčŧīøñ møđīfīēř: ·············]
 pref-select-modifier-remove-title = [Řēmøvē fřøm şēŀēčŧīøñ møđīfīēř: ···············]
 pref-select-modifier-toggle-title = [Ŧøğğŀē şēŀēčŧīøñ møđīfīēř: ·············]
+
+# Object list fallback item label (T2.603)
+object-list-item-label = [{ $kind } { $id }]
+
+# Built-in DRC rule display titles (T2.603)
+drc-rule-via-dangling = [vīå īş ñøŧ čøññēčŧēđ øř čøññēčŧēđ øñ øñŀŷ øñē ŀåŷēř ·························]
+drc-rule-track-dangling = [ŧřåčķ ħåş ŭñčøññēčŧēđ ēñđ ·············]

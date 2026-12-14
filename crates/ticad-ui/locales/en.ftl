@@ -1395,3 +1395,10 @@ pref-editor-snap-intersections-title = Snap to intersections:
 pref-select-modifier-add-title = Add to selection modifier:
 pref-select-modifier-remove-title = Remove from selection modifier:
 pref-select-modifier-toggle-title = Toggle selection modifier:
+
+# Object list fallback item label (T2.603)
+object-list-item-label = { $kind } { $id }
+
+# Built-in DRC rule display titles (T2.603)
+drc-rule-via-dangling = via is not connected or connected on only one layer
+drc-rule-track-dangling = track has unconnected end

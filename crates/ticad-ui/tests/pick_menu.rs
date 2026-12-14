@@ -701,8 +701,8 @@ fn marker_status_message_has_no_bracket_code() {
             entry.label
         );
         assert!(
-            entry.detail.contains('→') && !entry.detail.contains("->"),
-            "marker detail must use '→' instead of '->': {:?}",
+            entry.detail.contains('–') && !entry.detail.contains("->"),
+            "marker detail must use '–' instead of '->': {:?}",
             entry.detail
         );
     }

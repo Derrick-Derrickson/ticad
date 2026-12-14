@@ -868,8 +868,8 @@ fn violation_rows_use_display_titles_and_lengths() {
         "Violations panel must not show raw check id 'shorting_items': {names:?}"
     );
     assert!(
-        names.iter().any(|n| n.contains('→') && !n.contains("->")),
-        "Violations panel must format track endpoints with '→', not '->': {names:?}"
+        names.iter().any(|n| n.contains('–') && !n.contains("->")),
+        "Violations panel must format track endpoints with '–', not '->': {names:?}"
     );
     assert!(
         names.iter().any(|n| n.contains("10.0000, 20.0000")),

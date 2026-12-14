@@ -2477,13 +2477,14 @@ fn is_fixture_board_data(screen_id: &str, s: &str) -> bool {
         return true;
     }
     match screen_id {
-        // Fixture board DRC shorting violation rows produced by ticad-drc.
+        // Fixture board DRC shorting/dangling violation rows produced by ticad-drc.
         "violations" => {
             t == "shorting_items"
                 || ((t.contains("SIG_A") || t.contains("SIG_B"))
                     && (t.contains("shorting items")
                         || t.contains("shorting_items")
-                        || t.starts_with("track [SIG_")))
+                        || t.starts_with("track [SIG_")
+                        || t.starts_with("via [SIG_")))
         }
         // Fixture console command history & engine log lines from TempBoard / language switch.
         "console" => {
@@ -2525,7 +2526,7 @@ fn is_fixture_board_data(screen_id: &str, s: &str) -> bool {
     }
 }
 
-fn split_middle_dot_outside_brackets(s: &str) -> Vec<&str> {
+fn split_separator_outside_brackets<'a>(s: &'a str, sep: &str) -> Vec<&'a str> {
     let mut parts = Vec::new();
     let mut depth = 0usize;
     let mut start = 0usize;
@@ -2541,9 +2542,9 @@ fn split_middle_dot_outside_brackets(s: &str) -> Vec<&str> {
                 depth = depth.saturating_sub(1);
                 i += 1;
             }
-            _ if depth == 0 && s[i..].starts_with(" · ") => {
+            _ if depth == 0 && s[i..].starts_with(sep) => {
                 parts.push(&s[start..i]);
-                i += " · ".len();
+                i += sep.len();
                 start = i;
             }
             _ => {
@@ -2561,18 +2562,23 @@ fn is_allowed_non_qps_string(screen_id: &str, s: &str) -> bool {
     if t.is_empty() {
         return true;
     }
-    let parts = split_middle_dot_outside_brackets(t);
-    if parts.len() > 1 {
-        return parts.into_iter().all(|part| is_allowed_non_qps_string(screen_id, part));
+    for sep in [" · ", " — "] {
+        let parts = split_separator_outside_brackets(t, sep);
+        if parts.len() > 1 {
+            return parts.into_iter().all(|part| is_allowed_non_qps_string(screen_id, part));
+        }
     }
-    // Already pseudo-localised (qps.ftl entries use [...]), optionally followed by a unit suffix like " (mm)".
+    // Already pseudo-localised (qps.ftl entries use [...]), optionally followed by a unit suffix like " (mm)"
+    // or a numeric group count like " (1)".
     if t.starts_with('[') && t.ends_with(']') {
         return true;
     }
-    if let Some((prefix, unit)) = t.rsplit_once(" (")
+    if let Some((prefix, suffix)) = t.rsplit_once(" (")
         && prefix.starts_with('[')
         && prefix.ends_with(']')
-        && matches!(unit.strip_suffix(')'), Some("mm" | "mil" | "in" | "B"))
+        && let Some(inner) = suffix.strip_suffix(')')
+        && (matches!(inner, "mm" | "mil" | "in" | "B")
+            || (!inner.is_empty() && inner.chars().all(|c| c.is_ascii_digit())))
     {
         return true;
     }
