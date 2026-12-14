@@ -303,20 +303,34 @@ impl UiTestKit {
     /// Standard deterministic test window size.
     pub const DEFAULT_SIZE: [u32; 2] = [1280, 800];
 
-    /// Start the real application shell headlessly on lavapipe at `scale = 1.0`.
+    fn preferred_adapter() -> String {
+        std::env::var("TICAD_GPU")
+            .ok()
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "software".to_owned())
+    }
+
+    /// Start the real application shell headlessly at `scale = 1.0`, honouring `TICAD_GPU`
+    /// (defaulting to the software lavapipe adapter when unset).
     pub fn new(board: Option<&Path>, size: [u32; 2]) -> Result<Self, Box<dyn std::error::Error>> {
-        let headless =
-            HeadlessShell::new_with_adapter(board.map(Path::to_path_buf), size, Some("software"))?;
+        let adapter = Self::preferred_adapter();
+        let headless = HeadlessShell::new_with_adapter(
+            board.map(Path::to_path_buf),
+            size,
+            Some(adapter.as_str()),
+        )?;
         Self::from_headless(headless, size)
     }
 
-    /// Start the real application shell headlessly on lavapipe with an explicit `state_dir`
-    /// for session and workspace persistence across restarts.
+    /// Start the real application shell headlessly with an explicit `state_dir` for session and
+    /// workspace persistence across restarts, honouring `TICAD_GPU` (defaulting to software).
     pub fn with_state_dir(
         board: Option<&Path>,
         size: [u32; 2],
         state_dir: PathBuf,
     ) -> Result<Self, Box<dyn std::error::Error>> {
+        let adapter = Self::preferred_adapter();
         let live = crate::Live {
             state_dir: Some(state_dir),
             ..Default::default()
@@ -325,7 +339,7 @@ impl UiTestKit {
             board.map(Path::to_path_buf),
             size,
             live,
-            Some("software"),
+            Some(adapter.as_str()),
         )?;
         Self::from_headless(headless, size)
     }

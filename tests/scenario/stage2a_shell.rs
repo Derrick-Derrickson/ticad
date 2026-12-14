@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use ticad_edit::registry::Registry;
 use ticad_model::units::Point;
 use ticad_ui::panels::DockEdge;
-use ticad_ui::testkit::{AccessibleNode, UiTestKit};
+use ticad_ui::testkit::{AccessibleNode, DeviceKind, UiTestKit};
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -309,6 +309,22 @@ fn activate_panel_tab(kit: &mut UiTestKit, panel_title: &str, expected_child: &s
     let _ = wait_for_node(kit, expected_child);
 }
 
+fn assert_requested_gpu(kit: &UiTestKit) {
+    if let Some(gpu) = std::env::var("TICAD_GPU")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("software"))
+    {
+        assert_ne!(
+            kit.adapter_kind(),
+            DeviceKind::Software,
+            "TICAD_GPU={gpu:?} must open a hardware adapter, got {}",
+            kit.adapter_name()
+        );
+        println!("stage2a_shell GPU adapter: {}", kit.adapter_name());
+    }
+}
+
 #[test]
 fn stage2a_shell_scenario_end_to_end() {
     let tmp = TempDir::new("e2e");
@@ -322,6 +338,7 @@ fn stage2a_shell_scenario_end_to_end() {
     // 1. Start with no board (placeholder shown).
     let mut kit = UiTestKit::with_state_dir(None, [1400, 960], state_dir.clone())
         .expect("start UiTestKit with no board");
+    assert_requested_gpu(&kit);
     kit.render_initial();
     assert!(kit.shell().documents.is_empty(), "should start with no board");
     assert!(
@@ -414,6 +431,7 @@ fn stage2a_shell_scenario_end_to_end() {
     drop(kit);
     let mut kit = UiTestKit::with_state_dir(None, [1400, 960], state_dir.clone())
         .expect("restart UiTestKit");
+    assert_requested_gpu(&kit);
     kit.render_initial();
     wait_until(&mut kit, "both boards restored on restart", |k| {
         k.shell().documents.len() == 2

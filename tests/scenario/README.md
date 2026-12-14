@@ -42,19 +42,28 @@ cargo test --release -p ticad --test stage2_layout -- --nocapture
 
 ---
 
-# Stage 2a End-to-End UI Scenario (`T2.591`)
+# Stage 2a End-to-End UI Scenario (`T2.591`, `T2.598`)
 
 `stage2a_shell` (`tests/scenario/stage2a_shell.rs`) drives the real `ticad` application shell
-headlessly on lavapipe through UI input events only (no `Registry::invoke` or `push_tool`
-shortcuts).
+headlessly through UI input events only (no `Registry::invoke` or `push_tool` shortcuts). By
+default `UiTestKit` selects the software lavapipe adapter; setting `TICAD_GPU` runs the scenario
+on that hardware GPU and asserts the opened adapter is not `DeviceKind::Software`.
 
 ## Running
 
 ```bash
+# Default (lavapipe software adapter):
 cargo test --release -p ticad --test stage2a_shell -- --nocapture
+
+# Hardware GPUs (set TICAD_GPU to an adapter name, substring, or pci:<bdf>;
+# use pci:<bdf> when multiple cards share a name or prefix):
+TICAD_GPU="pci:0000:01:00.0" cargo test --release -p ticad --test stage2a_shell -- --nocapture # RTX 4070 Ti
+TICAD_GPU="pci:0000:02:00.0" cargo test --release -p ticad --test stage2a_shell -- --nocapture # RTX 4070
+TICAD_GPU="pci:0000:03:00.0" cargo test --release -p ticad --test stage2a_shell -- --nocapture # RTX 4070 Ti
+TICAD_GPU="pci:0000:00:02.0" cargo test --release -p ticad --test stage2a_shell -- --nocapture # Intel UHD Graphics 630
 ```
 
-## Steps (for both headless test and by-hand GPU verification)
+## Steps
 
 1. Start `ticad` with no board and verify the empty-canvas placeholder (`Open Board...`) is shown.
 2. Open a temp copy of `corpus/boards/pic_programmer/pic_programmer.kicad_pcb`, then open a temp
