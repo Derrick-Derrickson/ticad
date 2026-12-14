@@ -34,6 +34,7 @@ impl Tool for StubRouteTool {
 // Infrastructure test, no requirement (T2.006: message bar shows info/warning/error with actions and dismisses non-modally).
 #[test]
 fn message_bar_shows_and_dismisses() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let mut shell = HeadlessShell::new(None, [1024, 640]).expect("headless shell starts");
     shell.render_initial();
     // Without a GPU (CI's lavapipe) the software-renderer notice is showing; this test is about the bar itself, so start from an empty one.
@@ -115,6 +116,7 @@ fn message_bar_shows_and_dismisses() {
 // Infrastructure test, no requirement (T2.006: status bar fields update from editor state and background jobs).
 #[test]
 fn status_fields_update_from_editor_state() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let mut shell =
         HeadlessShell::new_with_private_jobs(None, [1280, 720]).expect("headless shell starts");
     shell.render_initial();
@@ -208,6 +210,7 @@ fn click_at(shell: &mut HeadlessShell, pos: egui::Pos2, t_ms: u64) {
 // Infrastructure test, no requirement (T2.006: clicking message bar action and status bar Cancel delivers events and cancels job).
 #[test]
 fn message_action_and_job_cancel_deliver_events() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let mut shell =
         HeadlessShell::new_with_private_jobs(None, [1280, 720]).expect("headless shell starts");
     shell.render_initial();
@@ -337,6 +340,7 @@ fn status_fields_do_not_shift_when_delta_appears() {
 // Infrastructure test, no requirement (T2.006: transient message schedules wake and clears without input).
 #[test]
 fn transient_message_clears_without_input_when_ttl_expires() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let mut shell =
         HeadlessShell::new_with_private_jobs(None, [1280, 720]).expect("headless shell starts");
     shell.render_initial();
@@ -391,6 +395,7 @@ fn transient_message_clears_without_input_when_ttl_expires() {
 // Infrastructure test, no requirement (T2.006 / UIG-110: default status bar auto-syncs background jobs).
 #[test]
 fn status_bar_auto_syncs_background_jobs() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let mut shell =
         HeadlessShell::new_with_private_jobs(None, [1280, 720]).expect("headless shell starts");
     shell.render_initial();
@@ -460,6 +465,7 @@ fn status_bar_auto_syncs_background_jobs() {
 // Infrastructure test, no requirement (T2.454: status bar displays formatted recovery journal size).
 #[test]
 fn status_bar_shows_journal_size_when_set() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let mut shell = HeadlessShell::new(None, [1024, 640]).expect("headless shell starts");
     shell.render_initial();
 
@@ -478,6 +484,7 @@ fn status_bar_shows_journal_size_when_set() {
 // REQ_RUL_172: status bar displays the active online DRC mode set via `drc.online_mode`.
 #[test]
 fn status_bar_reflects_drc_online_mode_command() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let mut shell = HeadlessShell::new(None, [1280, 720]).expect("headless shell starts");
     shell.render_initial();
 
@@ -541,6 +548,7 @@ fn status_bar_reflects_drc_online_mode_command() {
 
 #[test]
 fn status_bar_grid_updates_in_same_frame() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("ticad_status_grid_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -593,6 +601,7 @@ fn status_bar_grid_updates_in_same_frame() {
 // Infrastructure test, no requirement (T2.588: grid and zoom cells are sized from their longest formatted value at the current scale and never truncate).
 #[test]
 fn status_bar_fields_not_truncated() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("ticad_status_trunc_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -671,6 +680,7 @@ fn status_bar_fields_not_truncated() {
 // Infrastructure test, no requirement (T2.588: status bar zoom cell matches zoom_percent(&view) in full).
 #[test]
 fn status_zoom_matches_view() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("ticad_status_zoom_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -720,6 +730,7 @@ fn status_zoom_matches_view() {
 // Infrastructure test, no requirement (T2.588: with no board open, zoom_pct is None and zoom cell is blank).
 #[test]
 fn status_zoom_blank_without_board() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let mut shell = HeadlessShell::new(None, [1280, 720]).expect("headless shell starts");
     shell.render_initial();
     shell.step_input(
@@ -755,6 +766,7 @@ fn status_zoom_blank_without_board() {
 // Infrastructure test, no requirement (T2.592: status bar lengths use fixed-precision formatter with space before unit).
 #[test]
 fn status_lengths_use_fixed_precision() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
     use ticad_ui::status_fields::{format_cursor_readout, format_relative_readout};
 
     // Unit-level checks across all four length units (UIG-124, UIG-126).

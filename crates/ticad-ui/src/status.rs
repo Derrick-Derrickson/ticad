@@ -176,6 +176,7 @@ impl StatusBarState {
         self.expire_transient(now);
         let mut events = Vec::new();
 
+        let cursor_font = status_mono_font(tokens);
         // 1. Cursor position
         let cursor_text = crate::status_fields::format_cursor_readout(self.cursor, self.units);
         let longest_cursor = crate::status_fields::format_cursor_readout(
@@ -183,9 +184,9 @@ impl StatusBarState {
             self.units,
         );
         let cursor_empty = crate::status_fields::format_cursor_readout(None, self.units);
-        let cursor_width = measure_mono_width(ui, tokens, &longest_cursor)
-            .max(measure_mono_width(ui, tokens, &cursor_empty))
-            .max(measure_mono_width(ui, tokens, &cursor_text))
+        let cursor_width = measure_font_width(ui, tokens, &longest_cursor, &cursor_font)
+            .max(measure_font_width(ui, tokens, &cursor_empty, &cursor_font))
+            .max(measure_font_width(ui, tokens, &cursor_text, &cursor_font))
             .ceil();
 
         // 2. Relative position (dx, dy, dist or polar R, angle); reserve delta cell even when inactive (UIG-015)
@@ -199,8 +200,8 @@ impl StatusBarState {
             self.units,
             self.polar_coords,
         );
-        let delta_width = measure_mono_width(ui, tokens, &longest_delta)
-            .max(measure_mono_width(ui, tokens, &delta_text))
+        let delta_width = measure_font_width(ui, tokens, &longest_delta, &cursor_font)
+            .max(measure_font_width(ui, tokens, &delta_text, &cursor_font))
             .ceil();
 
         // 3. Active grid
@@ -221,11 +222,19 @@ impl StatusBarState {
             ),
             (None, _) => grid_off.clone(),
         };
-        let longest_grid = crate::tr!(
-            "status-grid-hidden",
-            context: "Active snap grid spacing in the status bar when grid is hidden",
-            grid = format_length_readout(25_400_000, self.units)
-        );
+        let longest_grid = if self.grid_hidden {
+            crate::tr!(
+                "status-grid-hidden",
+                context: "Active snap grid spacing in the status bar when grid is hidden",
+                grid = format_length_readout(25_400_000, self.units)
+            )
+        } else {
+            crate::tr!(
+                "status-grid",
+                context: "Active snap grid spacing in the status bar",
+                grid = format_length_readout(25_400_000, self.units)
+            )
+        };
         let grid_width = measure_mono_width(ui, tokens, &longest_grid)
             .max(measure_mono_width(ui, tokens, &grid_off))
             .max(measure_mono_width(ui, tokens, &grid_text))
@@ -302,11 +311,17 @@ impl StatusBarState {
             RuleMode::Ignore => drc_ignore,
         };
 
+        enum CellFont {
+            Small,
+            SmallMono,
+            Mono,
+        }
+
         enum LeftItem {
             Fixed {
                 width: f32,
                 text: String,
-                mono: bool,
+                font: CellFont,
                 drop_priority: u8,
             },
             SelectionFilter { width: f32, text: String },
@@ -327,23 +342,23 @@ impl StatusBarState {
             /// State-independent drop priority when horizontal space runs out (lowest dropped first).
             fn drop_priority(&self) -> u8 {
                 match self {
-                    Self::Unrouted { .. } => 0,
                     Self::PendingKeys { .. } => 1,
-                    Self::SelectionFilter { .. } => 2,
+                    Self::Unrouted { .. } => 2,
+                    Self::SelectionFilter { .. } => 3,
                     Self::Fixed { drop_priority, .. } => *drop_priority,
                 }
             }
         }
 
         let mut left_items = vec![
-            LeftItem::Fixed { width: cursor_width, text: cursor_text, mono: true, drop_priority: 10 },
-            LeftItem::Fixed { width: delta_width, text: delta_text, mono: true, drop_priority: 3 },
-            LeftItem::Fixed { width: grid_width, text: grid_text, mono: true, drop_priority: 7 },
-            LeftItem::Fixed { width: zoom_width, text: zoom_text, mono: true, drop_priority: 8 },
-            LeftItem::Fixed { width: layer_width, text: layer_text, mono: false, drop_priority: 6 },
-            LeftItem::Fixed { width: units_width, text: units_text, mono: false, drop_priority: 9 },
-            LeftItem::Fixed { width: mode_width, text: mode_text, mono: false, drop_priority: 5 },
-            LeftItem::Fixed { width: drc_width, text: drc_text, mono: false, drop_priority: 4 },
+            LeftItem::Fixed { width: cursor_width, text: cursor_text, font: CellFont::SmallMono, drop_priority: 10 },
+            LeftItem::Fixed { width: delta_width, text: delta_text, font: CellFont::SmallMono, drop_priority: 0 },
+            LeftItem::Fixed { width: grid_width, text: grid_text, font: CellFont::Mono, drop_priority: 5 },
+            LeftItem::Fixed { width: zoom_width, text: zoom_text, font: CellFont::Mono, drop_priority: 8 },
+            LeftItem::Fixed { width: layer_width, text: layer_text, font: CellFont::Small, drop_priority: 7 },
+            LeftItem::Fixed { width: units_width, text: units_text, font: CellFont::Small, drop_priority: 9 },
+            LeftItem::Fixed { width: mode_width, text: mode_text, font: CellFont::Small, drop_priority: 6 },
+            LeftItem::Fixed { width: drc_width, text: drc_text, font: CellFont::Small, drop_priority: 4 },
         ];
 
         if let Some(summary) = &self.selection_filter {
@@ -491,13 +506,13 @@ impl StatusBarState {
 
                 for item in left_items {
                     match item {
-                        LeftItem::Fixed { width, text, mono, .. } => {
-                            let font = if mono {
-                                &tokens.text_mono
-                            } else {
-                                &tokens.text_small
+                        LeftItem::Fixed { width, text, font, .. } => {
+                            let resolved = match font {
+                                CellFont::Small => &tokens.text_small,
+                                CellFont::SmallMono => &cursor_font,
+                                CellFont::Mono => &tokens.text_mono,
                             };
-                            fixed_cell(ui, width, &text, tokens, font, false);
+                            fixed_cell(ui, width, &text, tokens, resolved, false);
                         }
                         LeftItem::SelectionFilter { text, .. } => {
                             let resp = ui.label(
@@ -621,12 +636,20 @@ fn format_journal_size(bytes: u64) -> String {
     }
 }
 
-fn measure_mono_width(ui: &Ui, tokens: &Tokens, text: &str) -> f32 {
+fn status_mono_font(tokens: &Tokens) -> egui::FontId {
+    egui::FontId::new(tokens.text_small.size, egui::FontFamily::Monospace)
+}
+
+fn measure_font_width(ui: &Ui, tokens: &Tokens, text: &str, font: &egui::FontId) -> f32 {
     ui.fonts_mut(|f| {
-        f.layout_no_wrap(text.to_owned(), tokens.text_mono.clone(), tokens.fg_text)
+        f.layout_no_wrap(text.to_owned(), font.clone(), tokens.fg_text)
             .size()
             .x
     })
+}
+
+fn measure_mono_width(ui: &Ui, tokens: &Tokens, text: &str) -> f32 {
+    measure_font_width(ui, tokens, text, &tokens.text_mono)
 }
 
 fn fixed_cell(
