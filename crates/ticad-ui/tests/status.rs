@@ -1048,71 +1048,119 @@ fn tool_hint_whole_at_default_size() {
     let tool_ids = all_catalogue_tool_ids(&shell);
     let mut t_ms = 50u64;
 
-    for tool_id in &tool_ids {
-        assert!(
-            shell.shell.state.activate_interactive_tool(tool_id),
-            "failed to activate tool {tool_id}"
+    for sw_mode in [false, true] {
+        for tool_id in &tool_ids {
+            assert!(
+                shell.shell.state.activate_interactive_tool(tool_id),
+                "failed to activate tool {tool_id}"
+            );
+            let canvas = shell.regions().canvas.expect("canvas region");
+            t_ms += 16;
+            shell.step_input(
+                egui::Event::PointerMoved(canvas.center()),
+                Duration::from_millis(t_ms),
+            );
+            shell.shell.state.status.cursor = Some(Point::new(mm_f64(24.0), mm_f64(27.0)));
+            shell.shell.state.status.delta = Some(Point::new(mm_f64(12.5), mm_f64(-36.1)));
+            shell.shell.state.status.unrouted_count = Some(2);
+            shell.shell.state.status.software_renderer = sw_mode;
+            shell.shell.state.status.journal_bytes = if sw_mode { Some(1536) } else { None };
+            t_ms += 16;
+            shell.render_frame(Duration::from_millis(t_ms));
+
+            let sw_label = ticad_ui::tr!(
+                "status-software-renderer",
+                context: "Status bar indicator when running with a software GPU renderer"
+            );
+            let hint = shell.shell.state.status.tool_hint.clone().unwrap_or_default();
+            let cells = status_bar_cells(&shell);
+            if sw_mode {
+                assert!(
+                    cells.iter().any(|(text, _, _)| text == &sw_label),
+                    "expected software renderer cell '{sw_label}' for tool={tool_id} at 1500x950; got {:?}",
+                    cells.iter().map(|(t, _, _)| t.as_str()).collect::<Vec<_>>()
+                );
+            }
+            if hint.is_empty() {
+                continue;
+            }
+            if sw_mode {
+                let first_part = hint.split('·').next().unwrap_or("").trim();
+                assert!(
+                    cells
+                        .iter()
+                        .any(|(text, _, _)| text.starts_with(first_part) && !text.ends_with('…')),
+                    "expected at least first hint part '{first_part}' unelided with software renderer for tool={tool_id} at 1500x950; got {:?}",
+                    cells.iter().map(|(t, _, _)| t.as_str()).collect::<Vec<_>>()
+                );
+            } else {
+                assert!(
+                    cells.iter().any(|(text, _, _)| text == &hint),
+                    "expected whole tool hint '{hint}' for tool={tool_id} at 1500x950; got {:?}",
+                    cells.iter().map(|(t, r, _)| format!("{t} ({:.1})", r.width())).collect::<Vec<_>>()
+                );
+            }
+        }
+
+        // Mid-operation state: active route after route.begin has a longer hint.
+        assert!(shell.shell.state.activate_interactive_tool("route"));
+        let begin_reply = shell.shell.state.handle.invoke_wait(
+            "route.begin",
+            ticad_engine::command::Params::new().text("from", "R1.1"),
         );
+        assert!(!begin_reply.is_error, "route.begin failed: {}", begin_reply.text);
         let canvas = shell.regions().canvas.expect("canvas region");
-        t_ms += 16;
-        shell.step_input(
-            egui::Event::PointerMoved(canvas.center()),
-            Duration::from_millis(t_ms),
-        );
+        for _ in 0..3 {
+            t_ms += 16;
+            shell.step_input(
+                egui::Event::PointerMoved(canvas.center()),
+                Duration::from_millis(t_ms),
+            );
+        }
         shell.shell.state.status.cursor = Some(Point::new(mm_f64(24.0), mm_f64(27.0)));
         shell.shell.state.status.delta = Some(Point::new(mm_f64(12.5), mm_f64(-36.1)));
         shell.shell.state.status.unrouted_count = Some(2);
+        shell.shell.state.status.software_renderer = sw_mode;
+        shell.shell.state.status.journal_bytes = if sw_mode { Some(1536) } else { None };
         t_ms += 16;
         shell.render_frame(Duration::from_millis(t_ms));
-
-        let hint = shell.shell.state.status.tool_hint.clone().unwrap_or_default();
-        if hint.is_empty() {
-            continue;
-        }
-        let cells = status_bar_cells(&shell);
+        let active_hint = shell.shell.state.status.tool_hint.clone().unwrap_or_default();
         assert!(
-            cells.iter().any(|(text, _, _)| text == &hint),
-            "expected whole tool hint '{hint}' for tool={tool_id} at 1500x950; got {:?}",
-            cells.iter().map(|(t, _, _)| t.as_str()).collect::<Vec<_>>()
+            active_hint.contains("Click to add a corner"),
+            "expected active route hint after route.begin, got '{active_hint}'"
         );
-    }
-
-    // Mid-operation state: active route after route.begin has a longer hint.
-    assert!(shell.shell.state.activate_interactive_tool("route"));
-    let begin_reply = shell.shell.state.handle.invoke_wait(
-        "route.begin",
-        ticad_engine::command::Params::new().text("from", "R1.1"),
-    );
-    assert!(!begin_reply.is_error, "route.begin failed: {}", begin_reply.text);
-    let canvas = shell.regions().canvas.expect("canvas region");
-    for _ in 0..3 {
-        t_ms += 16;
-        shell.step_input(
-            egui::Event::PointerMoved(canvas.center()),
-            Duration::from_millis(t_ms),
+        let sw_label = ticad_ui::tr!(
+            "status-software-renderer",
+            context: "Status bar indicator when running with a software GPU renderer"
         );
+        let cells = status_bar_cells(&shell);
+        if sw_mode {
+            assert!(
+                cells.iter().any(|(text, _, _)| text == &sw_label),
+                "expected software renderer cell '{sw_label}' for active route at 1500x950; got {:?}",
+                cells.iter().map(|(t, _, _)| t.as_str()).collect::<Vec<_>>()
+            );
+            let first_part = active_hint.split('·').next().unwrap_or("").trim();
+            assert!(
+                cells
+                    .iter()
+                    .any(|(text, _, _)| text.starts_with(first_part) && !text.ends_with('…')),
+                "expected at least first active-route hint part '{first_part}' unelided with software renderer at 1500x950; got {:?}",
+                cells.iter().map(|(t, _, _)| t.as_str()).collect::<Vec<_>>()
+            );
+        } else {
+            assert!(
+                cells.iter().any(|(text, _, _)| text == &active_hint),
+                "expected whole active-route hint '{active_hint}' at 1500x950; got {:?}",
+                cells.iter().map(|(t, _, _)| t.as_str()).collect::<Vec<_>>()
+            );
+        }
+        let _ = shell
+            .shell
+            .state
+            .handle
+            .invoke_wait("route.abort", ticad_engine::command::Params::new());
     }
-    shell.shell.state.status.cursor = Some(Point::new(mm_f64(24.0), mm_f64(27.0)));
-    shell.shell.state.status.delta = Some(Point::new(mm_f64(12.5), mm_f64(-36.1)));
-    shell.shell.state.status.unrouted_count = Some(2);
-    t_ms += 16;
-    shell.render_frame(Duration::from_millis(t_ms));
-    let active_hint = shell.shell.state.status.tool_hint.clone().unwrap_or_default();
-    assert!(
-        active_hint.contains("Click to add a corner"),
-        "expected active route hint after route.begin, got '{active_hint}'"
-    );
-    let cells = status_bar_cells(&shell);
-    assert!(
-        cells.iter().any(|(text, _, _)| text == &active_hint),
-        "expected whole active-route hint '{active_hint}' at 1500x950; got {:?}",
-        cells.iter().map(|(t, _, _)| t.as_str()).collect::<Vec<_>>()
-    );
-    let _ = shell
-        .shell
-        .state
-        .handle
-        .invoke_wait("route.abort", ticad_engine::command::Params::new());
 
     drop(shell);
     let _ = std::fs::remove_dir_all(&dir);
@@ -1175,15 +1223,26 @@ fn tool_hint_first_part_whole_at_1280() {
             shell.shell.state.status.cursor = Some(Point::new(mm_f64(24.0), mm_f64(27.0)));
             shell.shell.state.status.delta = Some(Point::new(mm_f64(12.5), mm_f64(-36.1)));
             shell.shell.state.status.unrouted_count = Some(2);
+            shell.shell.state.status.software_renderer = true;
+            shell.shell.state.status.journal_bytes = Some(1536);
             t_ms += 16;
             shell.render_frame(Duration::from_millis(t_ms));
 
+            let sw_label = ticad_ui::tr!(
+                "status-software-renderer",
+                context: "Status bar indicator when running with a software GPU renderer"
+            );
             let hint = shell.shell.state.status.tool_hint.clone().unwrap_or_default();
+            let cells = status_bar_cells(&shell);
+            assert!(
+                cells.iter().any(|(text, _, _)| text == &sw_label),
+                "expected software renderer cell '{sw_label}' for tool={tool_id} lang={lang} at 1280x800; got {:?}",
+                cells.iter().map(|(t, _, _)| t.as_str()).collect::<Vec<_>>()
+            );
             if hint.is_empty() {
                 continue;
             }
             let first_part = hint.split('·').next().unwrap_or("").trim();
-            let cells = status_bar_cells(&shell);
             assert!(
                 cells
                     .iter()
@@ -1211,6 +1270,8 @@ fn tool_hint_first_part_whole_at_1280() {
         shell.shell.state.status.cursor = Some(Point::new(mm_f64(24.0), mm_f64(27.0)));
         shell.shell.state.status.delta = Some(Point::new(mm_f64(12.5), mm_f64(-36.1)));
         shell.shell.state.status.unrouted_count = Some(2);
+        shell.shell.state.status.software_renderer = true;
+        shell.shell.state.status.journal_bytes = Some(1536);
         t_ms += 16;
         shell.render_frame(Duration::from_millis(t_ms));
         let active_hint = shell.shell.state.status.tool_hint.clone().unwrap_or_default();
@@ -1218,8 +1279,17 @@ fn tool_hint_first_part_whole_at_1280() {
             !active_hint.is_empty(),
             "expected active route hint after route.begin for lang={lang}"
         );
+        let sw_label = ticad_ui::tr!(
+            "status-software-renderer",
+            context: "Status bar indicator when running with a software GPU renderer"
+        );
         let first_part = active_hint.split('·').next().unwrap_or("").trim();
         let cells = status_bar_cells(&shell);
+        assert!(
+            cells.iter().any(|(text, _, _)| text == &sw_label),
+            "expected software renderer cell '{sw_label}' for active route lang={lang} at 1280x800; got {:?}",
+            cells.iter().map(|(t, _, _)| t.as_str()).collect::<Vec<_>>()
+        );
         assert!(
             cells
                 .iter()

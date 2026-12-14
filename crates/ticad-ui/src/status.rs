@@ -392,8 +392,8 @@ impl StatusBarState {
 
         let spacing = tokens.space_s;
         let cell_spacing = tokens.space_s;
-        let mut journal_text = self.journal_bytes.map(format_journal_size);
-        let mut sw_text = if self.software_renderer {
+        let journal_text = self.journal_bytes.map(format_journal_size);
+        let sw_text = if self.software_renderer {
             Some(crate::tr!(
                 "status-software-renderer",
                 context: "Status bar indicator when running with a software GPU renderer"
@@ -413,59 +413,10 @@ impl StatusBarState {
         let total_width = ui.available_width().max(1.0);
         let (row_rect, _) = ui.allocate_exact_size(Vec2::new(total_width, tokens.row), egui::Sense::hover());
 
-        // If an active tool hint's whole text does not fit, drop non-fixed right-side diagnostic
-        // indicators (Software renderer, Journal size) and non-fixed Unrouted before eliding
-        // trailing hint parts, while keeping all fixed cells intact.
-        let whole_hint_needed = if self.transient.is_none() {
-            self.tool_hint
-                .as_deref()
-                .filter(|h| !h.is_empty())
-                .map(|h| measure_small_width(ui, tokens, h).ceil() + cell_spacing)
-                .unwrap_or(0.0)
-        } else {
-            0.0
-        };
         let left_needed = |items: &[LeftItem]| -> f32 {
             items.iter().map(LeftItem::width).sum::<f32>()
                 + cell_spacing * items.len().saturating_sub(1) as f32
         };
-        if whole_hint_needed > 0.0 && self.live_indicator.is_none() && self.jobs.is_empty() {
-            let left_without_unrouted: f32 = left_items
-                .iter()
-                .filter(|item| item.drop_priority() > 0)
-                .map(LeftItem::width)
-                .sum::<f32>()
-                + cell_spacing
-                    * left_items
-                        .iter()
-                        .filter(|item| item.drop_priority() > 0)
-                        .count()
-                        .saturating_sub(1) as f32;
-            let right_diag_width = |sw: &Option<String>, journal: &Option<String>| -> f32 {
-                let mut parts = Vec::new();
-                if let Some(t) = sw {
-                    parts.push(measure_small_width(ui, tokens, t).ceil());
-                }
-                if let Some(t) = journal {
-                    parts.push(measure_small_width(ui, tokens, t).ceil());
-                }
-                if parts.is_empty() {
-                    0.0
-                } else {
-                    parts.iter().sum::<f32>() + spacing * parts.len() as f32
-                }
-            };
-            if left_without_unrouted + whole_hint_needed + right_diag_width(&sw_text, &journal_text)
-                > total_width + 0.5
-            {
-                sw_text = None;
-            }
-            if left_without_unrouted + whole_hint_needed + right_diag_width(&sw_text, &journal_text)
-                > total_width + 0.5
-            {
-                journal_text = None;
-            }
-        }
 
         let has_right = journal_text.is_some()
             || sw_text.is_some()
@@ -549,21 +500,7 @@ impl StatusBarState {
                 .unwrap();
             left_items.remove(drop_idx);
         }
-        // 1. If a tool hint's whole text does not fit, drop non-fixed Unrouted (priority 0) first.
-        while whole_hint_needed > 0.0
-            && left_needed(&left_items) + whole_hint_needed > left_rect.width() + 0.5
-        {
-            let Some((drop_idx, _)) = left_items
-                .iter()
-                .enumerate()
-                .find(|(_, item)| item.drop_priority() == 0)
-            else {
-                break;
-            };
-            left_items.remove(drop_idx);
-        }
-
-        // 2. If a transient status message (e.g. "Cancelling…") or an active tool hint's first part
+        // If a transient status message (e.g. "Cancelling…") or an active tool hint's first part
         // still does not fit, drop lower-priority cells (up to priority 2 for transient messages so
         // Grid stays visible, up to priority 3 for active tool hints), preserving DRC, mode, layer,
         // active delta, zoom, units, and cursor.
