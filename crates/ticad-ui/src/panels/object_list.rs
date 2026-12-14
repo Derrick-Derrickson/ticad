@@ -318,7 +318,11 @@ fn item_display_label(board: &Board, id: ItemId, uuid: &str) -> String {
                     .map(|p| format!("{}.{}", fp.reference, p.number))
             })
             .unwrap_or_else(|| uuid.to_owned()),
-        _ => format!("{} {}", id.kind.name(), &uuid[..uuid.len().min(8)]),
+        _ => format!(
+            "{} {}",
+            crate::widgets::capitalise_first(id.kind.name()),
+            &uuid[..uuid.len().min(8)]
+        ),
     }
 }
 
@@ -488,7 +492,7 @@ fn build_all_items_list(snapshot: &Snapshot, unit: LengthUnit, version: u64) -> 
         rows.push(TableRow {
             id: (idx as RowId) + 1,
             cells: vec![
-                CellValue::Text(id.kind.name().to_owned()),
+                CellValue::Text(crate::widgets::capitalise_first(id.kind.name())),
                 CellValue::Text(label.clone()),
                 layer_val.unwrap_or_else(|| CellValue::Text(String::new())),
                 net_val.unwrap_or_else(|| CellValue::Text(String::new())),

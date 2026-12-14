@@ -312,15 +312,22 @@ impl Panel for ConsolePanel {
                         DisplayLineKind::Warning => tokens.fg_neutral,
                         DisplayLineKind::Error => tokens.fg_negative,
                     };
-                    let resp = ui.add_sized(
-                        [ui.available_width(), row_height],
-                        egui::Label::new(
-                            RichText::new(&line.text)
-                                .font(tokens.text_mono.clone())
-                                .color(color),
+                    let resp = ui
+                        .allocate_ui_with_layout(
+                            egui::vec2(ui.available_width(), row_height),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&line.text)
+                                            .font(tokens.text_mono.clone())
+                                            .color(color),
+                                    )
+                                    .truncate(),
+                                )
+                            },
                         )
-                        .truncate(),
-                    );
+                        .inner;
                     crate::a11y::label_response(&resp, egui::accesskit::Role::Label, &line.text);
                 }
             });

@@ -3113,14 +3113,14 @@ impl Shell {
         let mut bottom_tab_action = None;
         let mut bottom_placeholder_action = None;
         if let Some(mut bottom_tree) = self.workspace.bottom_tree.take() {
-            let needs_tall =
-                !tree_has_side_dock(&self.workspace.tree) && bottom_tree_needs_tall_dock(&bottom_tree);
+            let needs_tall = !tree_has_side_dock(&self.workspace.tree)
+                && bottom_tree_needs_tall_dock(&bottom_tree);
             let avail_h = root.available_rect_before_wrap().height();
             let (min_bottom_h, default_h) = if needs_tall {
                 let min_h = 186.0_f32.min(avail_h * 0.40).max(80.0);
                 (min_h, (avail_h * 0.28).clamp(min_h, 224.0))
             } else {
-                const MIN_DEFAULT: f32 = 80.0;
+                const MIN_DEFAULT: f32 = 81.0;
                 (MIN_DEFAULT, (avail_h * 0.12).max(MIN_DEFAULT))
             };
             let mut want_bottom_canvas = None;
@@ -3787,7 +3787,13 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                             });
                             ui.separator();
                         }
-                        panel.ui(ui, self.state);
+                        let space_m = self.state.ui_tokens.space_m.round() as i8;
+                        let space_v = if self.is_bottom { 0 } else { space_m };
+                        egui::Frame::new()
+                            .inner_margin(egui::Margin::symmetric(space_m, space_v))
+                            .show(ui, |ui| {
+                                panel.ui(ui, self.state);
+                            });
                     });
                     crate::a11y::label_response(
                         &resp.response,

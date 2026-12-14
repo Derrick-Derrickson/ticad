@@ -95,6 +95,7 @@ macro_rules! bundled_icons {
 const BUNDLED_SVGS: &[(&str, BundledIcon)] = bundled_icons![
     "select",
     "route",
+    "drag",
     "differential-pair",
     "via",
     "zone",
@@ -210,7 +211,8 @@ impl IconLoader {
             "zone.keepout" | "area.add" => "rule-area",
             "place.flip" => "flip-board",
             "place.move" | "place.table" => "place",
-            "route.optimise" | "route.drag" | "route.track" => "route",
+            "route.optimise" | "route.track" => "route",
+            "route.drag" => "drag",
             "route.diff_pair" => "differential-pair",
             "route.length_tune" => "length-tuning",
             "route.via" => "via",

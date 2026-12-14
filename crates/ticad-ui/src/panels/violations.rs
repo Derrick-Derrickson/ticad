@@ -223,7 +223,8 @@ impl ViolationsPanel {
     }
 
     fn draw_controls(&mut self, ui: &mut egui::Ui, tokens: &Tokens, state: &mut ShellState) {
-        ui.horizontal_wrapped(|ui| {
+        let compact = ui.available_height() < 100.0 && ui.available_width() > 500.0;
+        let inner = |ui: &mut egui::Ui| {
             let err_lbl = tr!(
                 "violations-filter-errors",
                 context: "Severity filter button for errors in Violations panel"
@@ -323,7 +324,12 @@ impl ViolationsPanel {
 
             ui.separator();
             draw_nav_buttons(ui, tokens, state);
-        });
+        };
+        if compact {
+            ui.horizontal(inner);
+        } else {
+            ui.horizontal_wrapped(inner);
+        }
     }
 
     fn sync_from_editor(&mut self, state: &ShellState, force: bool) {
@@ -421,6 +427,9 @@ impl Panel for ViolationsPanel {
 
         let rebuilt = self.rebuild_if_needed(&snapshot, unit);
         self.sync_from_editor(state, rebuilt);
+        if ui.available_height() < 100.0 {
+            ui.spacing_mut().item_spacing.y = 0.0;
+        }
         self.draw_controls(ui, &tokens, state);
 
         let output = ItemTable::show(

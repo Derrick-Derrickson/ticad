@@ -17,9 +17,9 @@ use crate::tr;
 pub const PANEL_ID: &str = "layers";
 
 const SELECTION_BAR_WIDTH: f32 = 3.0;
-const COL_ACTIVE_W: f32 = 28.0;
-const COL_VISIBLE_W: f32 = 28.0;
-const COL_COLOR_W: f32 = 28.0;
+const COL_ACTIVE_W: f32 = 24.0;
+const COL_VISIBLE_W: f32 = 24.0;
+const COL_COLOR_W: f32 = 24.0;
 const COL_SIDE_W: f32 = 36.0;
 const COL_TYPE_W: f32 = 88.0;
 
@@ -332,6 +332,9 @@ impl LayersPanel {
             (tr!("layers-col-side", context: "Layers table header: layer side"), side_w),
         ];
         for (label, w) in headers {
+            if w <= 0.0 {
+                continue;
+            }
             let cell = egui::Rect::from_min_size(
                 egui::pos2(x, rect.top()),
                 egui::vec2(w, tokens.row),
@@ -515,27 +518,31 @@ impl LayersPanel {
         x += name_w;
 
         // 5. Layer type text (UIG-133).
-        let type_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(type_w, row_h));
-        paint_truncated_text(
-            ui,
-            type_rect,
-            tokens.space_s * 0.5,
-            &row.type_label,
-            tokens.text_small.clone(),
-            tokens.fg_inactive,
-        );
-        x += type_w;
+        if type_w > 0.0 {
+            let type_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(type_w, row_h));
+            paint_truncated_text(
+                ui,
+                type_rect,
+                tokens.space_s * 0.5,
+                &row.type_label,
+                tokens.text_small.clone(),
+                tokens.fg_inactive,
+            );
+            x += type_w;
+        }
 
         // 6. Layer side marker (UIG-133).
-        let side_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(side_w, row_h));
-        paint_truncated_text(
-            ui,
-            side_rect,
-            tokens.space_s * 0.5,
-            &row.side_short,
-            tokens.text_small.clone(),
-            text_color,
-        );
+        if side_w > 0.0 {
+            let side_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(side_w, row_h));
+            paint_truncated_text(
+                ui,
+                side_rect,
+                tokens.space_s * 0.5,
+                &row.side_short,
+                tokens.text_small.clone(),
+                text_color,
+            );
+        }
 
         // Clicking anywhere else on the row selects it as the active layer.
         if row_resp.clicked() && !active_resp.clicked() && !vis_resp.clicked() && !col_resp.clicked() {
@@ -746,12 +753,10 @@ impl Panel for LayersPanel {
         let remaining = (avail_w - icon_cols_w).max(30.0);
         let (name_w, type_w, side_w) = if remaining >= 90.0 + COL_TYPE_W + COL_SIDE_W {
             (remaining - COL_TYPE_W - COL_SIDE_W, COL_TYPE_W, COL_SIDE_W)
+        } else if remaining >= 90.0 + COL_SIDE_W {
+            (remaining - COL_SIDE_W, 0.0, COL_SIDE_W)
         } else {
-            let side_w = (COL_SIDE_W * (remaining / (90.0 + COL_TYPE_W + COL_SIDE_W)))
-                .clamp(18.0, COL_SIDE_W);
-            let type_w = ((remaining - side_w) * 0.42).clamp(24.0, COL_TYPE_W);
-            let name_w = (remaining - side_w - type_w).max(24.0);
-            (name_w, type_w, side_w)
+            (remaining.max(24.0), 0.0, 0.0)
         };
 
         self.draw_header(ui, &tokens, name_w, type_w, side_w);

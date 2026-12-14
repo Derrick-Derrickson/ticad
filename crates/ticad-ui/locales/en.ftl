@@ -486,7 +486,7 @@ status-select-filter-layer = layer { $layer }
 status-select-filter-no-locked = unlocked only
 
 ## Query Builder panel (T2.109)
-panel-query-builder-title = Query
+panel-query-builder-title = Query Builder
 panel-query-builder-empty = No board open. Open a board to build queries.
 query-builder-group-all = All
 query-builder-group-any = Any
@@ -877,7 +877,7 @@ drc-prefill-run-anyway = Run Anyway
 drc-prefill-cancel = Cancel
 
 ## Routing Settings panel (T2.134)
-panel-route-settings-title = Routing Settings
+panel-route-settings-title = Route Settings
 route-settings-reset = Reset to Defaults
 route-settings-section-behaviour = Routing Behaviour
 route-settings-section-geometry = Corner & Sizing

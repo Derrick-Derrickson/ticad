@@ -77,7 +77,10 @@ fn stack_cross_section_2d_shows_layers_and_via_spans() {
     // Every layer has at least MIN_BAND_PX, non-overlapping Y coordinates, and matching labels.
     for (i, (row, stack_layer)) in layout.layers.iter().zip(board.stack.layers.iter()).enumerate() {
         assert_eq!(row.index, i);
-        assert_eq!(row.name, stack_layer.name);
+        assert_eq!(
+            row.name,
+            ticad_ui::panels::layers::stack_layer_display_name(&board, &stack_layer.name)
+        );
         assert_eq!(row.material, stack_layer.slab.material);
         assert_eq!(row.thickness_nm, stack_layer.thickness());
         assert_eq!(
@@ -108,8 +111,8 @@ fn stack_cross_section_2d_shows_layers_and_via_spans() {
     let d1 = layout
         .layers
         .iter()
-        .find(|r| r.name == "dielectric 1")
-        .expect("dielectric 1");
+        .find(|r| r.name == "Dielectric 1")
+        .expect("Dielectric 1");
     assert!(
         d1.height > f_cu.height,
         "dielectric ({}) should be drawn taller than copper ({})",
@@ -217,5 +220,31 @@ fn stack_cross_section_2d_shows_layers_and_via_spans() {
             .any(|n| n.name.as_deref() == Some("Stackup cross-section")),
         "Layer Stack page should render Stackup cross-section heading; visible={:?}",
         tree.iter().filter_map(|n| n.name.as_deref()).collect::<Vec<_>>()
+    );
+}
+
+// Infrastructure test, no requirement (T2.597: Board Setup cross-section uses display names).
+#[test]
+fn board_setup_cross_section_uses_display_names() {
+    let board = six_layer_board_with_vias();
+    let theme = CanvasTheme::standard_dark();
+    let layout = build_stack_cross_section_layout(&board, &theme, LengthUnit::Mm);
+
+    let names: Vec<&str> = layout.layers.iter().map(|r| r.name.as_str()).collect();
+    assert!(
+        names.contains(&"F.Silkscreen"),
+        "cross-section should show F.Silkscreen, got: {names:?}"
+    );
+    assert!(
+        names.contains(&"B.Silkscreen"),
+        "cross-section should show B.Silkscreen, got: {names:?}"
+    );
+    assert!(
+        names.contains(&"Dielectric 1"),
+        "cross-section should show Dielectric 1, got: {names:?}"
+    );
+    assert!(
+        !names.iter().any(|&n| n == "F.SilkS" || n == "B.SilkS" || n == "dielectric 1"),
+        "cross-section must not show raw stack names: {names:?}"
     );
 }

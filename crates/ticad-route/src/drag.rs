@@ -812,7 +812,7 @@ pub(crate) fn verify_ops_with_nets(
             let a_cnt = after_rn.iter().filter(|e| e.net == net).count();
             if a_cnt > b_cnt {
                 return Err(format!(
-                    "drag would break a required connection or layer transition on [{}]",
+                    "Drag would break a required connection or layer transition on [{}]. Try a smaller offset, or reroute the affected segment.",
                     snapshot.board.net_name(net)
                 ));
             }

@@ -1184,7 +1184,7 @@ impl Panel for QueryBuilderPanel {
                         .font(tokens.text_small.clone())
                         .color(tokens.fg_inactive),
                 );
-                let expr_w = ui.available_width().max(120.0);
+                let expr_w = (ui.available_width() - tokens.space_s).max(120.0);
                 let expr_resp = ui
                     .scope(|ui| {
                         if self.parse_error.is_some() {

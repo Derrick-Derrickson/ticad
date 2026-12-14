@@ -229,6 +229,7 @@ impl MenuChrome {
         let select_title = crate::tr!("tool-select", context: "Default active tool name");
         let move_title = crate::tr!("tool-move", context: "Toolbox move tool name");
         let route_title = crate::tr!("tool-route", context: "Toolbox route tool name");
+        let drag_title = crate::tr!("tool-drag", context: "Toolbox drag tool name");
         let draw_title = crate::tr!("tool-draw", context: "Toolbox draw tool name");
         let lasso_title = crate::tr!("tool-lasso", context: "Toolbox lasso select tool name");
         let measure_title = crate::tr!("tool-measure", context: "Toolbox measure tool name");
@@ -263,6 +264,14 @@ impl MenuChrome {
                 stage: ToolStage::Route,
                 binding: Some("X".into()),
                 icon: Some("route".into()),
+                command_id: None,
+            },
+            ToolEntry {
+                id: "drag".into(),
+                title: drag_title,
+                stage: ToolStage::Route,
+                binding: None,
+                icon: Some("drag".into()),
                 command_id: None,
             },
             ToolEntry {
