@@ -8746,6 +8746,165 @@ for the own process at phase edges, which is read as 0.
 - Review focus: a busy machine must still void; `bench scale` is unchanged at the default span; own
   load is not dropped by mislabelling foreign processes as own.
 
+### Wave 12 (gate closeout, third review)
+
+From the third UI guide review of 2026-12-14 (screenshot set from main 1eead44b, same variants as
+wave 9; review notes in `bench/stage2-uig-review3.md`). Check each task against a regenerated set.
+
+#### T2.600 Status bar tool hint and cell spacing [S]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_UI_003
+- Depends on: T2.592
+- Files: crates/ticad-ui/src/status.rs, crates/ticad-ui/src/status_fields.rs
+- Do: The tool hint gets about 70 px and is cut to "Click to add …" or "Drag to posi…" in every
+  tool screen (`route_*`, `drag_*`, `move_*`, `draw_*`, `vertex_*`, `measure_*`, `select_*`,
+  `violation_marker_*`), while the fixed cells leave wide empty gaps; in `_qps` the dX/dY/D cell
+  is dropped (UIG-058, UIG-015). Give the hint the free width: size the fixed cells to their
+  reserved content, and when space is short shorten the hint before dropping a cell. Put a
+  separator gap between adjacent cells ("Unrouted: 4Click" today), write zoom as "351 %" with the
+  space, and draw Grid and zoom in the same mono size as X/Y/dX/dY/D.
+- Tests: tool_hint_shown_whole_at_1280_wide (every catalogue tool, en, 100 % and 200 %);
+  delta_cell_kept_in_qps; status_cells_separated; zoom_cell_has_space_before_percent.
+- Review focus: status bars of every tool screen, all variants.
+
+#### T2.601 Pseudo-locale: tool hints and panels built once [M]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_UI_003
+- Depends on: T2.596
+- Files: crates/ticad-ui/src/i18n.rs, crates/ticad-edit/src/tools/route.rs,
+  crates/ticad-edit/src/tools/drag.rs, crates/ticad-edit/src/tools/move_tool.rs,
+  crates/ticad-edit/src/tools/draw.rs, crates/ticad-ui/src/panels/properties.rs,
+  crates/ticad-ui/src/panels/nets.rs, crates/ticad-ui/src/panels/search.rs,
+  crates/ticad-ui/src/panels/history_versions.rs, crates/ticad-ui/src/panels/violations.rs,
+  crates/ticad-ui/src/dialogs/shortcuts.rs, crates/ticad-ui/tests/conformance.rs,
+  crates/ticad-ui/locales/en.ftl, crates/ticad-ui/locales/qps.ftl
+- Do: `i18n::tool_hint` (`i18n.rs`, around lines 192-195) returns any hint containing "·"
+  untranslated, so the route, drag, move and draw hints stay English in `_qps` (literals at
+  `tools/route.rs:859`, `drag.rs:558`, `move_tool.rs:745`, `draw.rs:738`). Give each hint part
+  its own Fluent key and join the translated parts. The Properties body and the table headers of
+  Nets, Search, Versions, Shortcuts and Violations use `tr!` but are built once and kept across a
+  language change: rebuild them when the locale changes (UIG-127). `qps_screens_have_no_english_words`
+  exempts any string containing "·", which is why this passed: remove the exemption.
+- Tests: qps_screens_have_no_english_words without the "·" exemption; tool_hints_follow_locale;
+  panel_headers_follow_locale_change (each panel named above, switching en → qps → en).
+- Review focus: every `*_qps` screenshot; no English left except numbers, units and layer names.
+
+#### T2.602 Violation markers drawn on the canvas [S]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_UI_003
+- Depends on: T2.595
+- Files: crates/ticad-ui/src/canvas.rs, crates/ticad-ui/src/overlays/, crates/ticad-edit/src/overlays/markers.rs
+- Do: Design Status reports 6 errors and 7 warnings on the review board, but no violation marker is
+  drawn: `build_marker_overlay` (`crates/ticad-edit/src/overlays/markers.rs:104`) is only called
+  from its own test, nothing in `crates/ticad-ui/src` uses it, and the error overlay colour appears
+  in no pixel of `violation_marker_*`, `violations_*`, `main_window_*` or `design_status_*`
+  (UIG-061, UIG-133). Draw the marker overlay on the canvas from the current check results, as a
+  constant-size glyph (not scaled with zoom) in the error or warning canvas token, for both themes.
+  In `violation_marker_*` the two net labels are drawn on top of each other: offset the second.
+- Tests: violation_markers_drawn_for_every_finding (pixel check for the marker colour at each
+  finding); marker_glyph_size_constant_across_zoom; marker_net_labels_do_not_overlap.
+- Review focus: `violation_marker_*`, `violations_*`, `main_window_*` in both themes.
+
+#### T2.603 Violations panel contrast and text [S]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_UI_003
+- Depends on: T2.597
+- Files: crates/ticad-ui/src/panels/violations.rs, crates/ticad-ui/src/status.rs,
+  crates/ticad-ui/locales/en.ftl, crates/ticad-ui/locales/qps.ftl
+- Do: The checked severity chips (`draw_severity_chip`, `violations.rs` around line 480) fail text
+  contrast: dark Errors 2.57:1, Warnings 2.75:1; light Errors 3.84:1, Warnings about 3.7:1, against
+  4.5:1 (UIG-128). Pick chip fills and text tokens that reach 4.5:1 checked and unchecked in both
+  themes. The list shows the check id ("shorting_items"), an ASCII "->" and 2-decimal locations:
+  show the check's display title, "→", and locations through the shared fixed-precision length
+  format (`DisplayUnits`). The last row is cut by the command line: keep a whole last row. The
+  status message for a selected marker starts with "[ERR]": use the severity word.
+- Tests: severity_chip_text_contrast (both themes, checked and unchecked, ≥ 4.5:1);
+  violation_rows_use_display_titles_and_lengths; violations_last_row_whole;
+  marker_status_message_has_no_bracket_code.
+- Review focus: `violations_*` in both themes.
+
+#### T2.604 Pseudo-locale layouts that clip controls [M]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_UI_003
+- Depends on: T2.594
+- Files: crates/ticad-ui/src/tool_options.rs, crates/ticad-ui/src/panels/eco_review.rs,
+  crates/ticad-ui/src/panels/query_builder.rs, crates/ticad-ui/src/panels/layers.rs,
+  crates/ticad-ui/src/panels/object_list.rs
+- Do: With qps (about 40 % longer) controls fall off their containers (UIG-121). In `route_qps` and
+  `tool_options_qps` "Shove Vias" runs off the right edge and its checkbox is off screen: when the
+  tool options bar overflows, move the trailing options into an overflow menu button. In
+  `netlist_changes_qps` Apply Changes and Discard fall below the dock (T2.596 meant to fix this):
+  keep the action row visible and scroll the list above it. In `query_builder_qps` the Save button
+  and Name field are cut at the panel edge: wrap the row. In `layers_qps` the headers shrink to
+  "[A…", "[Vi…": size the narrow columns to their translated header. In `object_list_qps` the
+  Locked header and Kind cells are elided while the UUID column takes the space: size columns to
+  content and let UUID take the rest.
+- Tests: no_control_outside_its_container_in_qps (every catalogue screen: each interactive widget
+  rect lies inside its panel or bar); tool_options_overflow_menu_holds_trailing_options;
+  netlist_changes_actions_visible_in_qps.
+- Review focus: `route_qps`, `tool_options_qps`, `netlist_changes_qps`, `query_builder_qps`,
+  `layers_qps`, `object_list_qps`.
+
+#### T2.605 Toolbox state for every tool [S]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_UI_003
+- Depends on: T2.597
+- Files: crates/ticad-ui/src/menus.rs, crates/ticad-ui/src/app.rs, crates/ticad-ui/src/icons.rs,
+  crates/ticad-ui/tests/conformance.rs
+- Do: While the Vertex Editor is active no toolbox button is checked (UIG-011, UIG-055):
+  `menus.tools()` has no vertex entry, and `active_tool_button_checked_for_every_tool` loops over
+  `menus.tools()`, so it cannot catch a tool that is missing. Add the Vertex Editor to the toolbox
+  (or check its parent tool's button), and make the test loop over every `Tool` variant instead.
+  Select and Lasso Select use the same filled arrow icon: give Lasso Select its own.
+- Tests: active_tool_button_checked_for_every_tool over every `Tool` variant;
+  toolbox_icons_distinct.
+- Review focus: `vertex_*`, `select_*`, `main_toolbar_*`.
+
+#### T2.606 Third-review text and panel polish [M]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_UI_003
+- Depends on: T2.597
+- Files: crates/ticad-ui/src/dialogs/, crates/ticad-ui/src/panels/, crates/ticad-ui/src/tool_options.rs,
+  crates/ticad-ui/locales/en.ftl, crates/ticad-ui/locales/qps.ftl
+- Do: Fix the minor findings of the third review (UIG-122, UIG-126 and the layout rules they cite):
+  Board Setup says "Stackup cross-section" (glossary: "layer stack"); Preferences shows the combo
+  value "high" and "Cursor Readout Overlay:" in title case; Properties section headings are
+  sentence case; Shortcuts shows "Preset: custom"; the route and tool options fields show the raw
+  tokens "rule" and "none" (show translated words); the draw tool options show both "Layer" and
+  "Layers", and empty "Net" and "Settings" for a graphic target (hide what does not apply); Versions
+  dates are in US order (use the locale's date format); the Netlist Changes empty-state text is
+  justified (left-align); the empty window placeholder card sits against the tool options bar
+  (centre it in the canvas); Nets: "Group:" sits apart from its combo, "Groups…" has no button
+  frame, and the filter field stops short of the panel width (also in Shortcuts); Object List's
+  UUID column is elided while the row is empty; the DRC prefill and close confirmation dialogs
+  left-align their buttons (right-align as the other dialogs); Board Setup has Cancel, Apply and
+  Save, but UIG-093 allows Apply only where a change is expensive (remove it, or record why it
+  applies).
+- Tests: no_banned_glossary_terms_in_en (scans `en.ftl`); option_values_translated;
+  dialog_buttons_right_aligned; empty_window_placeholder_centred; filter_fields_full_width.
+- Review focus: the screens named above in all variants.
+
+#### T2.607 Canvas readout overlaps, overview and the screenshot harness [M]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_UI_003
+- Depends on: T2.593
+- Files: crates/ticad-ui/src/overlays/, crates/ticad-ui/src/panels/overview.rs,
+  crates/ticad-ui/tests/conformance.rs, docs/plan/checklists/stage2a-uig.md
+- Do: In `measure_*` the readout is drawn across the measure line, and in `move_*` the snap label
+  is crossed by the move vector: place both clear of the line or vector. The Overview thumbnail is
+  blank in `overview_dark`, `_150` and `_200` (drawn in `_light` and `_qps`): it is not ready on
+  the first frames, so draw it as soon as the board is open, and have the harness wait for it. The
+  `_150` and `_200` shots render the same 1280 x 800 logical layout at a higher density, which does
+  not show the UI at 200 % in a fixed-size window (UIG-132): also take `_200w` shots with the
+  physical window fixed at 1280 x 800 and the scale at 200 %. Bring the catalogue in
+  `stage2a-uig.md` up to date: "Objects" is "Object List", and add the 12 screens added since
+  (design_status, violations, route, draw, move, drag, vertex, measure, select.lasso, recovery_bar,
+  file_change_bar, violation_marker); quote each UIG rule line from the guide's text for that number.
+- Tests: measure_readout_clear_of_line; move_snap_label_clear_of_vector;
+  overview_drawn_in_first_screenshot; conformance writes `_200w` shots; uig checklist catalogue
+  matches the conformance catalogue (a test reading both).
+- Review focus: `measure_*`, `move_*`, `overview_*` and the new `_200w` shots.
+
 ### Gate
 
 Part B is complete when all of the following hold on `main`:
@@ -8755,7 +8914,7 @@ Part B is complete when all of the following hold on `main`:
 2. **Requirement tests.** `python3 scripts/stage_gate.py 2` reports *pass* for every requirement
    of stages 1 and 2 (152 and 553), which includes the 312 of `docs/plan/parts/stage2b.txt`
    (`--reqs docs/plan/parts/stage2b.txt` reports this part alone); T2.580 and the gate closeout
-   tasks T2.584-T2.599 are merged.
+   tasks T2.584-T2.607 are merged.
 3. **Workspace tests.** `cargo test --release --workspace` is green, including every
    `parity(...)` command test: each part B command gives byte-identical boards through the
    registry, tl and MCP, and is one undo step.
