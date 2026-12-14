@@ -171,6 +171,17 @@ impl CanvasRenderer {
     }
 }
 
+/// Select the overlay palette for the active canvas theme (UIG-051, UIG-129).
+///
+/// Both dark and light canvas themes supply their own `[overlay]` and `origin`
+/// colours so overlays, gesture lines, and the focus frame contrast with that
+/// theme's real canvas background.
+pub fn canvas_overlay_palette(
+    canvas_theme: &ticad_edit::canvas_theme::CanvasTheme,
+) -> OverlayPalette {
+    canvas_theme.to_overlay_palette()
+}
+
 /// Draw the board canvas, handle pan/zoom/tool input, paint overlays and the UIG-041 focus frame.
 pub(crate) fn canvas_ui(
     ui: &mut egui::Ui,
@@ -303,6 +314,7 @@ pub(crate) fn canvas_ui(
     }
 
     let (appearance, canvas_theme) = state.appearance_and_theme();
+    let palette = canvas_overlay_palette(&canvas_theme);
     let appearance_rev = appearance.revision();
     let mut composite_for_draw = None;
     let view = state.snapshot.as_ref().map(|snap| {
@@ -418,10 +430,6 @@ pub(crate) fn canvas_ui(
         let mut assembled = state.overlays.assemble(snap, &state.editor, v);
         state.pick_menu.preview_overlay(&snap.board, &mut assembled);
         if !assembled.is_empty() {
-            let palette = match canvas_theme.kind {
-                ticad_edit::canvas_theme::ThemeKind::Light => canvas_theme.to_overlay_palette(),
-                ticad_edit::canvas_theme::ThemeKind::Dark => state.ui_tokens.overlay_palette(),
-            };
             let painter = ui.painter().with_clip_rect(rect);
             paint_overlay_list(
                 &painter,
@@ -467,11 +475,12 @@ pub(crate) fn canvas_ui(
             .map(|p| egui::pos2(rect.min.x + p.x as f32, rect.min.y + p.y as f32))
             .collect();
         if pts.len() >= 2 {
+            let hover_color = crate::tokens::overlay_colour(palette.hover);
             let painter = ui.painter().with_clip_rect(rect);
-            painter.circle_filled(pts[0], 4.0, state.ui_tokens.canvas_hover);
+            painter.circle_filled(pts[0], 4.0, hover_color);
             painter.add(egui::Shape::line(
                 pts,
-                egui::Stroke::new(2.5, state.ui_tokens.canvas_hover),
+                egui::Stroke::new(2.5, hover_color),
             ));
         }
     }
@@ -517,7 +526,7 @@ pub(crate) fn canvas_ui(
         ui.painter().rect_stroke(
             rect,
             0.0,
-            egui::Stroke::new(2.0, state.ui_tokens.canvas_highlight),
+            egui::Stroke::new(2.0, crate::tokens::overlay_colour(palette.highlight)),
             egui::StrokeKind::Inside,
         );
     }
