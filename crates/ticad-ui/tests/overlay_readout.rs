@@ -378,3 +378,153 @@ fn req_ui_075_flipped_long_net_and_hidpi_scale_clear_cursor() {
         );
     }
 }
+
+#[test]
+fn readout_does_not_overlap_cursor_glyph() {
+    use ticad_edit::snap::SnapKind;
+    use ticad_edit::state::CursorState;
+    use ticad_edit::tool::{
+        Input as ToolInput, Overlay as ToolOverlay, OverlayColor as ToolColor,
+        OverlayPrimitive as ToolPrimitive, Tool, ToolStep,
+    };
+    use ticad_ui::overlays::clearance::ClearanceSettingsHandle;
+    use ticad_ui::overlays::cursor::{CursorSettings, CursorSettingsHandle};
+    use ticad_ui::overlays::grid::GridSettingsHandle;
+    use ticad_ui::overlays::labels::LabelSettingsHandle;
+    use ticad_ui::scale::MAX_SCALE_FACTOR;
+
+    struct ReadoutTool(Point);
+    impl Tool for ReadoutTool {
+        fn id(&self) -> &str {
+            "test.readout"
+        }
+        fn on_input(&mut self, _input: &ToolInput, _snap: &Snapshot) -> ToolStep {
+            ToolStep::cont()
+        }
+        fn preview(&self) -> ToolOverlay {
+            let mut ov = ToolOverlay::new();
+            ov.push(ToolPrimitive::Text {
+                at: self.0,
+                text: "ΔX 0.0000 mm, ΔY +5.0000 mm".to_owned(),
+                color: ToolColor::rgba(240, 240, 245, 240),
+                cursor_anchored: true,
+            });
+            ov
+        }
+    }
+
+    let board = make_board_with_track_and_pad();
+    let snap = Snapshot::new(1, Arc::new(board));
+
+    let cursor_pt = Point::mm(20.0, 20.0);
+    let mut editor = EditorState::with_default_tool(Box::new(ReadoutTool(cursor_pt)));
+    editor.set_cursor(CursorState {
+        raw: Point::mm(20.1, 20.1),
+        snapped: cursor_pt,
+        snap_kind: SnapKind::Grid,
+        snap_target: Some("Grid".to_owned()),
+    });
+
+    let cursor_settings = CursorSettingsHandle::new(CursorSettings {
+        always_visible: true,
+        ..CursorSettings::default()
+    });
+
+    for canvas_scale in [1.0_f32, 2.0_f32, MAX_SCALE_FACTOR] {
+        let px = (
+            (1000.0 * canvas_scale).round() as u32,
+            (1000.0 * canvas_scale).round() as u32,
+        );
+        let view = test_view((25.0, 25.0), (100.0, 100.0), px);
+        let readout_handle = CursorReadoutHandle::new(CursorReadoutSettings {
+            canvas_scale,
+            ..CursorReadoutSettings::default()
+        });
+        let registry = OverlayRegistry::with_all_settings_and_readout(
+            LabelSettingsHandle::default(),
+            cursor_settings.clone(),
+            ClearanceSettingsHandle::default(),
+            GridSettingsHandle::default(),
+            readout_handle,
+        );
+        let list = registry.assemble(&snap, &editor, &view);
+
+        let (glyph_mm, glyph_sz, snap_label) = list
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                OverlayPrimitive::GlyphMarker {
+                    at_mm,
+                    size_px,
+                    label: Some(lbl),
+                    ..
+                } => Some((*at_mm, *size_px, lbl.clone())),
+                _ => None,
+            })
+            .expect("cursor snap glyph with label");
+
+        let (label_mm, label_offset, label_text, label_scale) = list
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                OverlayPrimitive::TextLabel {
+                    at_mm,
+                    offset_px,
+                    text,
+                    scale,
+                    ..
+                } if text.contains("ΔX") => Some((*at_mm, *offset_px, text.clone(), *scale)),
+                _ => None,
+            })
+            .expect("tool readout TextLabel");
+
+        let (gx_px, gy_px) = view.mm_to_px(glyph_mm.0, glyph_mm.1);
+        let gx = gx_px as f32 / canvas_scale;
+        let gy = gy_px as f32 / canvas_scale;
+        let half = glyph_sz * 0.5;
+        let stroke_half = 0.75_f32;
+        let glyph_rect = egui::Rect::from_min_max(
+            egui::pos2(gx - half - stroke_half, gy - half - stroke_half),
+            egui::pos2(gx + half + stroke_half, gy + half + stroke_half),
+        );
+
+        let (lx_px, ly_px) = view.mm_to_px(label_mm.0, label_mm.1);
+        let ctx = egui::Context::default();
+        let mut snap_label_rect = egui::Rect::NOTHING;
+        let mut readout_rect = egui::Rect::NOTHING;
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let snap_galley = ui.painter().layout_no_wrap(
+                snap_label.clone(),
+                egui::FontId::proportional(11.0),
+                egui::Color32::WHITE,
+            );
+            let snap_bottom_left = egui::pos2(gx + half + 3.0, gy - 4.0);
+            snap_label_rect = egui::Rect::from_min_max(
+                egui::pos2(snap_bottom_left.x, snap_bottom_left.y - snap_galley.size().y),
+                egui::pos2(snap_bottom_left.x + snap_galley.size().x, snap_bottom_left.y),
+            );
+
+            let font_pt = ((label_scale.max(1) as f32) * 8.0).max(12.0);
+            let galley = ui.painter().layout_no_wrap(
+                label_text.clone(),
+                egui::FontId::monospace(font_pt),
+                egui::Color32::WHITE,
+            );
+            let min_pt = egui::pos2(
+                lx_px as f32 / canvas_scale + label_offset.0 as f32 / canvas_scale,
+                ly_px as f32 / canvas_scale + label_offset.1 as f32 / canvas_scale,
+            );
+            readout_rect = egui::Rect::from_min_size(min_pt, galley.size()).expand(2.0);
+        });
+        out.textures_delta.clear();
+
+        assert!(
+            !readout_rect.intersects(glyph_rect),
+            "readout {readout_rect:?} must not overlap cursor glyph {glyph_rect:?} at scale {canvas_scale}"
+        );
+        assert!(
+            !readout_rect.intersects(snap_label_rect),
+            "readout {readout_rect:?} must not overlap snap label {snap_label_rect:?} at scale {canvas_scale}"
+        );
+    }
+}

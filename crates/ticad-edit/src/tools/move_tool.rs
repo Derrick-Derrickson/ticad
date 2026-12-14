@@ -22,7 +22,6 @@ use ticad_engine::courtyard;
 use ticad_engine::place_modes::{courtyard_hits, parse_place_mode, resolve_move, PlaceMode};
 use ticad_geom::ItemIndex;
 use ticad_model::item::Item;
-use ticad_model::numeric::LengthUnit;
 use ticad_model::read::translate_graphic;
 use ticad_model::units::{to_mm, Nm, Point, Rect};
 use ticad_model::{Board, Footprint, GraphicGeom, LayerId, PadShape, Shape};
@@ -1053,6 +1052,7 @@ impl Tool for MoveTool {
             at: data.current_anchor,
             text: readout,
             color: TEXT_COLOR,
+            cursor_anchored: true,
         });
         ov.push(OverlayPrimitive::Marker {
             at: data.current_anchor,
@@ -1416,13 +1416,11 @@ pub(crate) fn footprint_outline_rect(fp: &Footprint) -> Rect {
 }
 
 pub(crate) fn format_delta(delta: Point, units: DisplayUnits) -> String {
-    let (dx, dy, suffix) = match units.unit {
-        LengthUnit::Mm => (to_mm(delta.x), to_mm(delta.y), "mm"),
-        LengthUnit::In => (to_mm(delta.x) / 25.4, to_mm(delta.y) / 25.4, "in"),
-        LengthUnit::Mil => (to_mm(delta.x) / 0.0254, to_mm(delta.y) / 0.0254, "mil"),
-        LengthUnit::Um => (to_mm(delta.x) * 1000.0, to_mm(delta.y) * 1000.0, "um"),
-    };
-    format!("Δ {dx:+.2}, {dy:+.2} {suffix}")
+    format!(
+        "ΔX {}, ΔY {}",
+        units.format_readout_signed(delta.x),
+        units.format_readout_signed(delta.y)
+    )
 }
 
 fn snap_point_with(
