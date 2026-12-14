@@ -315,3 +315,96 @@ fn tab_titles_follow_locale_change() {
         .collect();
     assert_eq!(back_toggles, en_toggles);
 }
+
+// Infrastructure test, no requirement (T2.596: tool preview marker/text labels are translated in qps).
+#[test]
+fn tool_preview_overlay_labels_are_pseudolocalised() {
+    use std::sync::Arc;
+    use ticad_core::Snapshot;
+    use ticad_edit::state::EditorState;
+    use ticad_edit::tool::{
+        Input, Overlay, OverlayColor as ToolColor, OverlayPrimitive as ToolPrimitive, Tool,
+        ToolStep,
+    };
+    use ticad_model::board::Board;
+    use ticad_model::units::Point;
+    use ticad_render::View;
+    use ticad_render::overlay::{OverlayList, OverlayPrimitive};
+    use ticad_ui::overlays::{OverlayProvider, ToolPreviewProvider};
+
+    struct ErrorOverlayTool;
+    impl Tool for ErrorOverlayTool {
+        fn id(&self) -> &str {
+            "test.error_overlay"
+        }
+        fn on_input(&mut self, _input: &Input, _snap: &Snapshot) -> ToolStep {
+            ToolStep::cont()
+        }
+        fn preview(&self) -> Overlay {
+            let mut ov = Overlay::new();
+            ov.push(ToolPrimitive::Marker {
+                at: Point::mm(10.0, 10.0),
+                label: Some(
+                    "Drag would break a required connection or layer transition on [SIG_A]. Try a smaller offset, or reroute the affected segment."
+                        .to_owned(),
+                ),
+                color: ToolColor::rgb(255, 0, 0),
+            });
+            ov.push(ToolPrimitive::Text {
+                at: Point::mm(20.0, 20.0),
+                text: "Blocked by clearance".to_owned(),
+                color: ToolColor::rgb(255, 0, 0),
+                cursor_anchored: false,
+            });
+            ov
+        }
+    }
+
+    let _guard = LOCALE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    set_locale("qps");
+
+    let snap = Snapshot::new(1, Arc::new(Board::new()));
+    let editor = EditorState::with_default_tool(Box::new(ErrorOverlayTool));
+    let view = View {
+        center_mm: (0.0, 0.0),
+        size_mm: (100.0, 100.0),
+        px: (1000, 1000),
+        layers: Vec::new(),
+        background: [0.0; 3],
+        nets: Default::default(),
+        classes: Default::default(),
+        antialiasing: Default::default(),
+    };
+
+    let provider = ToolPreviewProvider::default();
+    let mut out = OverlayList::new();
+    provider.build(&snap, &editor, &view, &mut out);
+
+    let marker_label = out
+        .primitives
+        .iter()
+        .find_map(|p| match p {
+            OverlayPrimitive::GlyphMarker { label: Some(l), .. } => Some(l.as_str()),
+            _ => None,
+        })
+        .expect("marker label emitted");
+    assert!(
+        marker_label.starts_with('[') && marker_label.ends_with(']') && marker_label.contains('·'),
+        "marker label must be pseudo-localised in qps, got: {marker_label}"
+    );
+
+    let text_label = out
+        .primitives
+        .iter()
+        .find_map(|p| match p {
+            OverlayPrimitive::TextLabel { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .expect("text label emitted");
+    assert!(
+        text_label.starts_with('[') && text_label.ends_with(']') && text_label.contains('·'),
+        "text label must be pseudo-localised in qps, got: {text_label}"
+    );
+
+    set_locale("en");
+}
