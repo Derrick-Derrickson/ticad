@@ -8690,7 +8690,7 @@ for the own process at phase edges, which is read as 0.
   crates/ticad-agent/tests/data/quiet_latency_rtx4070.json,
   crates/ticad-agent/tests/data/quiet_latency_rtx4070ti.json, apps/ticad/src/main.rs,
   crates/ticad-ui/tests/latency.rs, scripts/gpu_bench.sh, docs/architecture/items/concurrency.rst
-- Do:
+- Do: Six changes, all in the guard and the bench wiring:
   1. *GPU attribution.* Take the foreign GPU utilisation of each card from one `pmon` reading:
      the sum of `sm` over the processes it lists that are not in ticad's own tree (a `-` for a
      foreign process counts as 0). Do not subtract a per-process figure from the separately read
