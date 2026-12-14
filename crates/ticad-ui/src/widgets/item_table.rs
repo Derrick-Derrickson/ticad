@@ -200,6 +200,8 @@ pub struct ItemTableState {
     pub sort: Option<SortSpec>,
     pub group_by: Option<usize>,
     pub collapsed_groups: HashSet<String>,
+    pub hidden_columns: HashSet<usize>,
+    pub snap_to_whole_rows: bool,
     pub column_widths: Vec<f32>,
     pub focused_row: Option<usize>,
     pub focused_col: usize,
@@ -227,6 +229,8 @@ impl ItemTableState {
             sort: None,
             group_by: None,
             collapsed_groups: HashSet::new(),
+            hidden_columns: HashSet::new(),
+            snap_to_whole_rows: false,
             column_widths: Vec::new(),
             focused_row: None,
             focused_col: 0,
@@ -439,7 +443,9 @@ impl ItemTable {
         state.ensure_projected(model);
 
         let filter_has_focus = draw_filter_bar(ui, tokens, state);
-        ui.add_space(tokens.space_s);
+        if !(state.snap_to_whole_rows && ui.available_height() < 120.0) {
+            ui.add_space(tokens.space_s);
+        }
 
         // Re-ensure in case filter was cleared/edited this frame.
         state.ensure_projected(model);
@@ -447,6 +453,9 @@ impl ItemTable {
         let total_width = state
             .column_widths
             .iter()
+            .enumerate()
+            .filter(|(idx, _)| !state.hidden_columns.contains(idx))
+            .map(|(_, &w)| w)
             .sum::<f32>()
             .max(ui.available_width());
 
@@ -482,10 +491,31 @@ impl ItemTable {
             .show(ui, |ui| {
                 draw_header_row(ui, tokens, model, state, total_width);
 
+                let clip_h = (ui.clip_rect().max.y - ui.cursor().min.y).max(0.0);
+                let avail_h = ui.available_height().min(clip_h).max(0.0);
+                let spacing_y = ui.spacing().item_spacing.y;
+                let step = row_height + spacing_y;
+                let whole_rows = if state.snap_to_whole_rows && avail_h >= row_height {
+                    ((avail_h + spacing_y) / step).floor().max(1.0)
+                } else {
+                    0.0
+                };
                 let mut scroll_area = egui::ScrollArea::vertical()
                     .id_salt(state.id.with("scroll"))
-                    .min_scrolled_height(row_height)
+                    .min_scrolled_height(if state.snap_to_whole_rows {
+                        row_height.min(avail_h)
+                    } else {
+                        row_height
+                    })
                     .auto_shrink([false, false]);
+                if state.snap_to_whole_rows {
+                    let snapped_h = if whole_rows >= 1.0 {
+                        (whole_rows * step - spacing_y).min(avail_h)
+                    } else {
+                        0.0
+                    };
+                    scroll_area = scroll_area.max_height(snapped_h);
+                }
                 if let Some(target_row) = state.pending_scroll_to_row.take()
                     && let Some(entry_idx) = state.entry_index_for_row(model, target_row)
                 {
@@ -502,8 +532,14 @@ impl ItemTable {
                 }
 
                 let scroll_out = scroll_area
-                    .show_rows(ui, row_height, total_entries, |ui, row_range| {
+                    .show_rows(ui, row_height, total_entries, |ui, mut row_range| {
                         crate::a11y::record_scroll_clip(ui);
+                        if state.snap_to_whole_rows {
+                            let max_rows = whole_rows as usize;
+                            if row_range.len() > max_rows {
+                                row_range.end = row_range.start + max_rows;
+                            }
+                        }
                         state.last_rendered_range = row_range.clone();
                         let mut toggle_group_key: Option<String> = None;
 
@@ -623,6 +659,9 @@ fn draw_header_row(
 
     let mut x = rect.left();
     for (col_idx, col) in model.columns.iter().enumerate() {
+        if state.hidden_columns.contains(&col_idx) {
+            continue;
+        }
         let width = state
             .column_widths
             .get(col_idx)
@@ -844,7 +883,9 @@ fn draw_item_row(
         let label: String = row
             .cells
             .iter()
-            .map(CellValue::display_str)
+            .enumerate()
+            .filter(|(col_idx, _)| !state.hidden_columns.contains(col_idx))
+            .map(|(_, c)| c.display_str())
             .collect::<Vec<_>>()
             .join(" | ");
         egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label)
@@ -882,6 +923,9 @@ fn draw_item_row(
     let mut double_clicked_col: Option<usize> = None;
 
     for (col_idx, col) in model.columns.iter().enumerate() {
+        if state.hidden_columns.contains(&col_idx) {
+            continue;
+        }
         let width = state
             .column_widths
             .get(col_idx)
@@ -916,7 +960,8 @@ fn draw_item_row(
                         cell_rect.center(),
                         Vec2::splat(tokens.grid),
                     );
-                    let cb_resp = ui.put(
+                    let mut child_ui = ui.new_child(egui::UiBuilder::new().max_rect(cell_rect));
+                    let cb_resp = child_ui.put(
                         cb_rect,
                         egui::Checkbox::without_text(&mut val),
                     );
@@ -1197,11 +1242,17 @@ fn handle_keyboard(
         });
 
     if col_count > 0 {
-        if left && state.focused_col > 0 {
-            state.focused_col -= 1;
+        if left
+            && let Some(prev) = (0..state.focused_col.min(col_count))
+                .rfind(|c| !state.hidden_columns.contains(c))
+        {
+            state.focused_col = prev;
         }
-        if right && state.focused_col + 1 < col_count {
-            state.focused_col += 1;
+        if right
+            && let Some(next) = ((state.focused_col + 1)..col_count)
+                .find(|c| !state.hidden_columns.contains(c))
+        {
+            state.focused_col = next;
         }
     }
 
@@ -1403,4 +1454,62 @@ fn paint_truncated_text(
     let y = visible_rect.center().y - galley_size.y * 0.5;
     ui.painter_at(cell_rect.intersect(ui.clip_rect()))
         .galley(Pos2::new(x, y), galley, color);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keyboard_left_right_skips_hidden_columns() {
+        let col = |id: &str| TableColumn {
+            id: id.to_owned(),
+            title: id.to_owned(),
+            unit: None,
+            kind: ColumnKind::Text,
+            editable: false,
+            default_width: 80.0,
+        };
+        let model = TableModel {
+            columns: vec![col("c0"), col("c1"), col("c2"), col("c3")],
+            ..Default::default()
+        };
+        let mut state = ItemTableState::new(Id::unique("item_table_hidden_nav_test"));
+        state.hidden_columns.insert(0);
+        state.hidden_columns.insert(2);
+        state.focused_col = 1;
+
+        let selection = HashSet::new();
+        let ctx = egui::Context::default();
+
+        let press = |key: egui::Key, state: &mut ItemTableState| {
+            let mut input = egui::RawInput::default();
+            input.events.push(egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            });
+            let mut full_output = ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut output = TableOutput::default();
+                    handle_keyboard(ui, &model, state, &selection, &mut output);
+                });
+            });
+            full_output.textures_delta.clear();
+        };
+
+        // Right from col 1 skips hidden col 2 and lands on col 3.
+        press(Key::ArrowRight, &mut state);
+        assert_eq!(state.focused_col, 3);
+
+        // Left from col 3 skips hidden col 2 and lands on col 1.
+        press(Key::ArrowLeft, &mut state);
+        assert_eq!(state.focused_col, 1);
+
+        // Left from col 1 does not land on hidden col 0.
+        press(Key::ArrowLeft, &mut state);
+        assert_eq!(state.focused_col, 1);
+    }
 }

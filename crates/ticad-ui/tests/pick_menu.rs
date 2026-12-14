@@ -653,3 +653,57 @@ fn plain_click_on_via_or_routed_pad_skips_chooser_and_keeps_shortcuts() {
         "canvas shortcut (M) after clicking a via must work"
     );
 }
+
+#[test]
+fn marker_status_message_has_no_bracket_code() {
+    use ticad_drc::{Severity, ViolationKey, ViolationState};
+    use ticad_engine::markers::Marker;
+    use ticad_model::LayerId;
+    use ticad_ui::canvas::pick_menu::ViolationEntry;
+
+    ticad_ui::i18n::set_locale("en");
+    for (sev, expected_word) in [
+        (Severity::Error, "Error"),
+        (Severity::Warning, "Warning"),
+        (Severity::Ignore, "Ignore"),
+    ] {
+        let m = Marker {
+            key: ViolationKey {
+                check: "shorting_items",
+                item_uuids: vec!["trk-1".into()],
+                layer: Some(LayerId::F_CU),
+            },
+            kind: "shorting_items",
+            rule: String::new(),
+            severity: sev,
+            state: ViolationState::Open,
+            pos: Point::mm(5.0, 5.0),
+            boxes: vec![],
+            layer: Some(LayerId::F_CU),
+            items: vec!["track [SIG_A] F.Cu (0, 0)->(10, 0) w0.25 mm".into()],
+            required: None,
+            actual: None,
+        };
+        let entry = ViolationEntry::from_marker(&m);
+        assert!(
+            !entry.label.contains('[') && !entry.label.contains(']'),
+            "marker label must not contain bracket code like [ERR]: {:?}",
+            entry.label
+        );
+        assert!(
+            entry.label.starts_with(expected_word),
+            "marker label must start with severity word {expected_word:?}: {:?}",
+            entry.label
+        );
+        assert!(
+            entry.label.contains("Shorting Items") && !entry.label.contains("shorting_items"),
+            "marker label must use display title 'Shorting Items': {:?}",
+            entry.label
+        );
+        assert!(
+            entry.detail.contains('–') && !entry.detail.contains("->"),
+            "marker detail must use '–' instead of '->': {:?}",
+            entry.detail
+        );
+    }
+}

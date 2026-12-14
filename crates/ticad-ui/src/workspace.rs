@@ -580,6 +580,13 @@ impl Workspace {
             .and_then(|a| a.downcast_ref::<P>())
     }
 
+    /// Look up a registered panel's optional minimum height when docked at the bottom.
+    pub fn panel_min_bottom_dock_height(&self, id: &str) -> Option<f32> {
+        self.panels
+            .get(id)
+            .and_then(|p| p.min_bottom_dock_height())
+    }
+
     /// Look up a registered panel by ID and mutably downcast to `P`.
     pub fn panel_mut<P: Panel + 'static>(&mut self, id: &str) -> Option<&mut P> {
         self.panels

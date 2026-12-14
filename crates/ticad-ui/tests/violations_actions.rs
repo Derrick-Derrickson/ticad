@@ -310,8 +310,8 @@ fn req_rul_164_set_severity_from_context_menu() {
     open_violations_panel(&mut kit);
     wait_for_node(&mut kit, "Error (2)");
 
-    // Right-click the track_width row and set its severity to Warning.
-    let row_node = wait_for_node(&mut kit, "track_width | MinTrackWidth");
+    // Right-click the Track Width row and set its severity to Warning.
+    let row_node = wait_for_node(&mut kit, "Track Width | MinTrackWidth");
     right_click_node(&mut kit, &row_node);
     let warn_item = wait_for_node(&mut kit, "Set Severity: Warning");
     click_node(&mut kit, &warn_item);
@@ -328,12 +328,12 @@ fn req_rul_164_set_severity_from_context_menu() {
     );
 
     // Right-click again and set severity to Ignore -> hides the row.
-    let row_node = wait_for_node(&mut kit, "track_width | MinTrackWidth");
+    let row_node = wait_for_node(&mut kit, "Track Width | MinTrackWidth");
     right_click_node(&mut kit, &row_node);
     let ignore_item = wait_for_node(&mut kit, "Set Severity: Ignore");
     click_node(&mut kit, &ignore_item);
 
-    wait_for_no_node(&mut kit, "track_width | MinTrackWidth");
+    wait_for_no_node(&mut kit, "Track Width | MinTrackWidth");
     wait_for_no_node(&mut kit, "Warning (1)");
 
     let snap = kit.shell_mut().state.snapshot.clone().expect("snapshot");
@@ -347,7 +347,7 @@ fn req_rul_164_set_severity_from_context_menu() {
     kit.shell_mut()
         .state
         .send_command("edit.undo", Params::new());
-    wait_for_node(&mut kit, "track_width | MinTrackWidth");
+    wait_for_node(&mut kit, "Track Width | MinTrackWidth");
     wait_for_node(&mut kit, "Warning (1)");
 }
 
