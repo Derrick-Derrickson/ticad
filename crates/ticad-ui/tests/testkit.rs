@@ -107,3 +107,106 @@ fn screenshot_compare_detects_change() {
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+// Infrastructure test, no requirement (T2.598: UiTestKit honours TICAD_GPU, defaulting to software).
+#[test]
+fn testkit_honours_ticad_gpu() {
+    if let Ok(mode) = std::env::var("TICAD_TESTKIT_GPU_PROBE") {
+        let state_dir = std::env::temp_dir().join(format!(
+            "ticad-ui-testkit-gpu-probe-{mode}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&state_dir);
+        std::fs::create_dir_all(&state_dir).unwrap();
+
+        match mode.as_str() {
+            "unset" | "software" => {
+                let kit = UiTestKit::new(None, UiTestKit::DEFAULT_SIZE)
+                    .unwrap_or_else(|e| panic!("UiTestKit::new failed in mode {mode}: {e}"));
+                assert_eq!(
+                    kit.adapter_kind(),
+                    DeviceKind::Software,
+                    "expected software adapter in mode {mode}, got {}",
+                    kit.adapter_name()
+                );
+                drop(kit);
+
+                let kit = UiTestKit::with_state_dir(
+                    None,
+                    UiTestKit::DEFAULT_SIZE,
+                    state_dir.clone(),
+                )
+                .unwrap_or_else(|e| panic!("UiTestKit::with_state_dir failed in mode {mode}: {e}"));
+                assert_eq!(
+                    kit.adapter_kind(),
+                    DeviceKind::Software,
+                    "expected software adapter in mode {mode} (with_state_dir), got {}",
+                    kit.adapter_name()
+                );
+            }
+            "unknown" => {
+                let err_new = match UiTestKit::new(None, UiTestKit::DEFAULT_SIZE) {
+                    Ok(k) => panic!(
+                        "UiTestKit::new with unknown TICAD_GPU unexpectedly succeeded on {}",
+                        k.adapter_name()
+                    ),
+                    Err(e) => e.to_string(),
+                };
+                assert!(
+                    err_new.contains("nonexistent-gpu-adapter-t2598"),
+                    "expected clear error naming the unknown adapter, got: {err_new}"
+                );
+
+                let err_state = match UiTestKit::with_state_dir(
+                    None,
+                    UiTestKit::DEFAULT_SIZE,
+                    state_dir.clone(),
+                ) {
+                    Ok(k) => panic!(
+                        "UiTestKit::with_state_dir with unknown TICAD_GPU unexpectedly succeeded on {}",
+                        k.adapter_name()
+                    ),
+                    Err(e) => e.to_string(),
+                };
+                assert!(
+                    err_state.contains("nonexistent-gpu-adapter-t2598"),
+                    "expected clear error naming the unknown adapter, got: {err_state}"
+                );
+            }
+            other => panic!("unexpected TICAD_TESTKIT_GPU_PROBE mode: {other}"),
+        }
+
+        let _ = std::fs::remove_dir_all(&state_dir);
+        return;
+    }
+
+    let exe = std::env::current_exe().expect("current test binary path");
+    for (mode, gpu_val) in [
+        ("unset", None),
+        ("software", Some("software")),
+        ("unknown", Some("nonexistent-gpu-adapter-t2598")),
+    ] {
+        let mut cmd = std::process::Command::new(&exe);
+        cmd.arg("--exact")
+            .arg("testkit_honours_ticad_gpu")
+            .arg("--nocapture")
+            .env("TICAD_TESTKIT_GPU_PROBE", mode);
+        match gpu_val {
+            Some(v) => {
+                cmd.env("TICAD_GPU", v);
+            }
+            None => {
+                cmd.env_remove("TICAD_GPU");
+            }
+        }
+        let out = cmd
+            .output()
+            .unwrap_or_else(|e| panic!("spawn probe {mode}: {e}"));
+        assert!(
+            out.status.success(),
+            "probe {mode} failed:\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
