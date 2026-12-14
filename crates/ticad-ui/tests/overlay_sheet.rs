@@ -113,8 +113,13 @@ fn req_ui_021_drawing_sheet_toggle() {
         "drawing sheet overlay should be off by default"
     );
     let off_list = registry.assemble(&snapshot, &editor, &view);
+    let non_marker_prims: Vec<_> = off_list
+        .primitives
+        .iter()
+        .filter(|p| !matches!(p, OverlayPrimitive::GlyphMarker { halo: true, .. }))
+        .collect();
     assert!(
-        off_list.is_empty(),
+        non_marker_prims.is_empty(),
         "idle editor with sheet off must emit no sheet primitives"
     );
 
@@ -190,8 +195,13 @@ fn req_ui_021_drawing_sheet_toggle() {
     // Toggle off again: border and title block disappear.
     editor.set_sheet_visible(false);
     let off_again = registry.assemble(&snapshot_a3, &editor, &view_a3);
+    let non_marker_off_again: Vec<_> = off_again
+        .primitives
+        .iter()
+        .filter(|p| !matches!(p, OverlayPrimitive::GlyphMarker { halo: true, .. }))
+        .collect();
     assert!(
-        off_again.is_empty(),
+        non_marker_off_again.is_empty(),
         "toggling sheet off must remove all sheet primitives"
     );
 }

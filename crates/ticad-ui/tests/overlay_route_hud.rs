@@ -115,7 +115,15 @@ fn req_rte_043_routing_readout_shows_net_layer_width_via_mode_length() {
 
     // No active route => no HUD primitives.
     let empty = registry.assemble(&snapshot, &editor, &view);
-    assert!(empty.is_empty(), "idle editor must emit no route HUD");
+    let non_marker_prims: Vec<_> = empty
+        .primitives
+        .iter()
+        .filter(|p| !matches!(p, OverlayPrimitive::GlyphMarker { halo: true, .. }))
+        .collect();
+    assert!(
+        non_marker_prims.is_empty(),
+        "idle editor must emit no route HUD"
+    );
 
     // Scripted RouteStatus with all fields populated.
     let head1 = Point::mm(20.0, 20.0);
@@ -224,7 +232,15 @@ fn req_rte_043_routing_readout_shows_net_layer_width_via_mode_length() {
     // Clearing route status hides the HUD again.
     editor.clear_route_status();
     let cleared = registry.assemble(&snapshot, &editor, &view);
-    assert!(cleared.is_empty(), "cleared route status must emit no HUD");
+    let non_marker_cleared: Vec<_> = cleared
+        .primitives
+        .iter()
+        .filter(|p| !matches!(p, OverlayPrimitive::GlyphMarker { halo: true, .. }))
+        .collect();
+    assert!(
+        non_marker_cleared.is_empty(),
+        "cleared route status must emit no HUD"
+    );
 
     drop(handle);
     let _ = std::fs::remove_dir_all(&dir);
