@@ -96,6 +96,7 @@ pub struct VersionsPanel {
     last_entries_stamp: Option<(SystemTime, usize)>,
     last_stamp_check: Option<Instant>,
     last_log_len: usize,
+    last_locale: String,
     has_loaded_once: bool,
     model_version: Arc<AtomicU64>,
     active_load_gen: Arc<AtomicU64>,
@@ -135,6 +136,7 @@ impl VersionsPanel {
             last_entries_stamp: None,
             last_stamp_check: None,
             last_log_len: 0,
+            last_locale: crate::i18n::locale(),
             has_loaded_once: false,
             model_version: Arc::new(AtomicU64::new(0)),
             active_load_gen: Arc::new(AtomicU64::new(0)),
@@ -295,6 +297,16 @@ impl Panel for VersionsPanel {
                 self.last_entries_stamp = entries_stamp;
                 stamp_changed = true;
             }
+        }
+
+        let loc = crate::i18n::locale();
+        let locale_changed = self.last_locale != loc;
+        if locale_changed {
+            self.last_locale = loc;
+            let rows_snapshot = self.rows.lock().unwrap().clone();
+            let next_ver = self.model_version.fetch_add(1, Ordering::Relaxed) + 1;
+            let model = build_table_model(&rows_snapshot, state.board_path.is_some(), next_ver);
+            self.slot.swap(model);
         }
 
         let needs_reload =

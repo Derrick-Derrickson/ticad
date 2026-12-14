@@ -61,6 +61,7 @@ pub struct ShortcutsDialog {
     cached_keymap_gen: u64,
     cached_registry_gen: u64,
     cached_context: Context,
+    cached_locale: String,
     model_version: u64,
     capturing: bool,
     capture_meta: bool,
@@ -86,6 +87,7 @@ impl ShortcutsDialog {
             cached_keymap_gen: 0,
             cached_registry_gen: 0,
             cached_context: Context::Canvas,
+            cached_locale: String::new(),
             model_version: 0,
             capturing: false,
             capture_meta: false,
@@ -124,10 +126,12 @@ impl ShortcutsDialog {
     fn ensure_model(&mut self, registry: &Registry, keymap: &Keymap) {
         let km_gen = keymap.generation();
         let reg_gen = registry.generation();
+        let loc = crate::i18n::locale();
         if self.model_version > 0
             && self.cached_keymap_gen == km_gen
             && self.cached_registry_gen == reg_gen
             && self.cached_context == self.selected_context
+            && self.cached_locale == loc
         {
             return;
         }
@@ -135,6 +139,7 @@ impl ShortcutsDialog {
         self.cached_keymap_gen = km_gen;
         self.cached_registry_gen = reg_gen;
         self.cached_context = self.selected_context;
+        self.cached_locale = loc;
 
         let preset = keymap.preset_name();
         let show_kde_displaced = preset != "ticad" && preset != "custom";

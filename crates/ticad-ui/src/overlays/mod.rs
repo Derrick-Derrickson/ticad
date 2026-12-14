@@ -11,6 +11,7 @@ pub mod cursor;
 pub mod grid;
 pub mod hover;
 pub mod labels;
+pub mod markers;
 pub mod ratsnest;
 pub mod ratsnest_live;
 pub mod readout;
@@ -31,6 +32,7 @@ pub use hover::{
     HoverTracker, HoverTrackerHandle,
 };
 pub use labels::{LabelSettings, LabelSettingsHandle, LabelsProvider};
+pub use markers::MarkersProvider;
 pub use ratsnest::RatsnestProvider;
 pub use ratsnest_live::RatsnestLiveProvider;
 pub use readout::{CursorReadoutHandle, CursorReadoutProvider, CursorReadoutSettings};
@@ -204,6 +206,7 @@ impl OverlayRegistry {
         reg.register("labels", Box::new(LabelsProvider::with_handle(label_settings)));
         reg.register("backdrill", Box::new(BackdrillProvider::new()));
         reg.register("state_marks", Box::new(StateMarksProvider::new()));
+        reg.register("markers", Box::new(MarkersProvider::new()));
         reg.register("hover", Box::new(HoverProvider::new()));
         reg.register(
             "cursor_readout",
@@ -244,6 +247,7 @@ impl OverlayRegistry {
         reg.register("labels", Box::new(LabelsProvider::with_handle(label_settings)));
         reg.register("backdrill", Box::new(BackdrillProvider::new()));
         reg.register("state_marks", Box::new(StateMarksProvider::new()));
+        reg.register("markers", Box::new(MarkersProvider::new()));
         let hover_provider = match appearance {
             Some(app) => HoverProvider::with_shared(hover_settings, hover_tracker, app),
             None => HoverProvider::with_handle(hover_settings),

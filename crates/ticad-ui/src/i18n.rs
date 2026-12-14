@@ -188,13 +188,44 @@ pub fn tool_title(raw_title: &str) -> String {
     command_lookup(&key, raw_title)
 }
 
+fn clean_slug(s: &str) -> String {
+    let mut out = String::new();
+    let mut prev_dash = true;
+    for c in s.trim().to_ascii_lowercase().chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+            prev_dash = false;
+        } else if !prev_dash {
+            out.push('-');
+            prev_dash = true;
+        }
+    }
+    if out.ends_with('-') {
+        out.pop();
+    }
+    out
+}
+
 /// Translate a tool status hint or error from `ticad-edit` where shown in the UI.
 pub fn tool_hint(hint: &str) -> String {
-    if hint.is_empty() || hint.contains('·') {
-        return hint.to_owned();
+    if hint.is_empty() {
+        return String::new();
     }
-    let key = format!("tool-hint-{}", slug(hint));
-    command_lookup(&key, hint)
+    if hint.contains('·') {
+        return hint
+            .split('·')
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .map(tool_hint_part)
+            .collect::<Vec<_>>()
+            .join(" · ");
+    }
+    tool_hint_part(hint)
+}
+
+fn tool_hint_part(part: &str) -> String {
+    let key = format!("tool-hint-{}", clean_slug(part));
+    command_lookup(&key, part)
 }
 
 /// Translate an overlay marker/text label from `ticad-edit` where shown on the canvas.
@@ -256,11 +287,59 @@ pub fn object_kind(kind: &str) -> String {
     command_lookup(&key, &cap)
 }
 
+fn accent_qps(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            'a' => 'å',
+            'A' => 'Å',
+            'b' => 'þ',
+            'c' => 'č',
+            'C' => 'Č',
+            'd' => 'đ',
+            'D' => 'Đ',
+            'e' => 'ē',
+            'E' => 'Ē',
+            'g' => 'ğ',
+            'G' => 'Ğ',
+            'h' => 'ħ',
+            'H' => 'Ħ',
+            'i' => 'ī',
+            'I' => 'Ī',
+            'j' => 'ĵ',
+            'J' => 'Ĵ',
+            'k' => 'ķ',
+            'K' => 'Ķ',
+            'l' => 'ŀ',
+            'L' => 'Ŀ',
+            'n' => 'ñ',
+            'N' => 'Ñ',
+            'o' => 'ø',
+            'O' => 'Ø',
+            'r' => 'ř',
+            'R' => 'Ř',
+            's' => 'ş',
+            'S' => 'Ş',
+            't' => 'ŧ',
+            'T' => 'Ŧ',
+            'u' => 'ŭ',
+            'U' => 'Ŭ',
+            'w' => 'ŵ',
+            'W' => 'Ŵ',
+            'y' => 'ŷ',
+            'Y' => 'Ŷ',
+            'z' => 'ž',
+            'Z' => 'Ž',
+            other => other,
+        })
+        .collect()
+}
+
 /// Lengthen an English string by ~50 % for pseudo-locale layout checks (UIG-121).
 fn pseudolocalize(text: &str) -> String {
+    let accented = accent_qps(text);
     let extra = (text.chars().count() / 2).max(3);
     let pad: String = std::iter::repeat_n('·', extra).collect();
-    format!("[{text} {pad}]")
+    format!("[{accented} {pad}]")
 }
 
 /// Translate a user-visible string with translator context and optional named arguments.

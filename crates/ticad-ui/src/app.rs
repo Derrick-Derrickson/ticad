@@ -1376,9 +1376,18 @@ impl ShellState {
                 .map(|m| {
                     let entry = crate::canvas::pick_menu::ViolationEntry::from_marker(m);
                     if entry.detail.is_empty() {
-                        entry.label
+                        crate::tr!(
+                            "violation-marker-status",
+                            context: "Status bar summary when inspecting a DRC violation marker",
+                            label = entry.label.as_str()
+                        )
                     } else {
-                        format!("{} — {}", entry.label, entry.detail)
+                        crate::tr!(
+                            "violation-marker-status-detail",
+                            context: "Status bar summary with item details when inspecting a DRC violation marker",
+                            label = entry.label.as_str(),
+                            detail = entry.detail.as_str()
+                        )
                     }
                 })
                 .unwrap_or_else(|| key.to_string())

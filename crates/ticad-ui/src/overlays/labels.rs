@@ -220,6 +220,7 @@ impl OverlayProvider for LabelsProvider {
             return;
         };
 
+        let start_len = out.len();
         let mut emitted = 0usize;
 
         if settings.track_nets {
@@ -230,6 +231,42 @@ impl OverlayProvider for LabelsProvider {
         }
         if (settings.via_nets || settings.via_spans) && emitted < self.max_labels {
             let _ = self.emit_vias(snapshot, view, bounds, settings, emitted, out);
+        }
+        deoverlap_labels(&mut out.primitives[start_len..], view);
+    }
+}
+
+fn deoverlap_labels(primitives: &mut [ticad_render::overlay::OverlayPrimitive], view: &View) {
+    let mut placed: Vec<(f64, f64, f64, f64)> = Vec::new();
+    for prim in primitives {
+        let ticad_render::overlay::OverlayPrimitive::TextLabel {
+            at_mm,
+            offset_px,
+            text,
+            scale,
+            ..
+        } = prim
+        else {
+            continue;
+        };
+        let (px, py) = view.mm_to_px(at_mm.0, at_mm.1);
+        let s = (*scale).max(1) as f64;
+        let font_h = (s * 8.0).max(12.0);
+        let w = (text.chars().count().max(1) as f64) * font_h * 0.6;
+        for _ in 0..16 {
+            let x0 = px + offset_px.0 as f64;
+            let y0 = py + offset_px.1 as f64;
+            let x1 = x0 + w;
+            let y1 = y0 + font_h;
+            if let Some(&(_, _, _, py1)) = placed
+                .iter()
+                .find(|&&(ax0, ay0, ax1, ay1)| x0 < ax1 && x1 > ax0 && y0 < ay1 && y1 > ay0)
+            {
+                offset_px.1 += (py1 - y0).ceil() as i64 + 2;
+            } else {
+                placed.push((x0, y0, x1, y1));
+                break;
+            }
         }
     }
 }
