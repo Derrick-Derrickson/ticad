@@ -8822,27 +8822,6 @@ otherwise, and new Fluent keys go in their feature's section of `en.ftl`/`qps.ft
   copper; ≥ 3:1 against each copper layer colour, both themes).
 - Review focus: `violation_marker_*`, `violations_*`, `main_window_*` in both themes.
 
-#### T2.603 Violations panel contrast and text [S]
-- Requirements: none (infrastructure)
-- Architecture: ARCH_UI_003
-- Depends on: T2.597
-- Files: crates/ticad-ui/src/panels/violations.rs, crates/ticad-ui/src/canvas/pick_menu.rs,
-  the builder of the violation row strings (outside `violations.rs`; find it with grep),
-  crates/ticad-ui/locales/en.ftl, crates/ticad-ui/locales/qps.ftl
-- Do: The checked severity chips (`draw_severity_chip`, `violations.rs` around line 480) fail text
-  contrast: dark Errors 2.57:1, Warnings 2.75:1; light Errors 3.84:1, Warnings about 3.7:1, against
-  4.5:1 (UIG-128). Pick chip fills and text tokens that reach 4.5:1 checked and unchecked in both
-  themes. The list shows the check id ("shorting_items"), an ASCII "->" and 2-decimal locations:
-  show the check's display title, "→", and locations through the shared fixed-precision length
-  format (`DisplayUnits`). The last row is cut by the command line: keep a whole last row. The
-  marker message starts with "[ERR]" (`pick-menu-sev-error`, `en.ftl` around line 1039, used at
-  `canvas/pick_menu.rs:136`): use the severity word. The Group column repeats the group header:
-  drop it while the list is grouped.
-- Tests: severity_chip_text_contrast (both themes, checked and unchecked, ≥ 4.5:1);
-  violation_rows_use_display_titles_and_lengths; violations_last_row_whole;
-  marker_status_message_has_no_bracket_code.
-- Review focus: `violations_*` in both themes.
-
 #### T2.604 Pseudo-locale layouts that clip controls [M]
 - Requirements: none (infrastructure)
 - Architecture: ARCH_UI_003
@@ -8886,10 +8865,35 @@ otherwise, and new Fluent keys go in their feature's section of `en.ftl`/`qps.ft
   toolbox_icons_distinct.
 - Review focus: `vertex_*`, `select_*`, `main_toolbar_*`.
 
+### Wave 13 (gate closeout, third review, after wave 12)
+
+#### T2.603 Violations panel contrast and text [S]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_UI_003
+- Depends on: T2.597, T2.601
+- Files: crates/ticad-ui/src/panels/violations.rs, crates/ticad-ui/src/canvas/pick_menu.rs,
+  the UI display of the violation row strings (built in `crates/ticad-drc/src/violation.rs`
+  around line 213, which also feeds DRC reports and parity tests: format for display in the UI
+  and leave the `ticad-drc` string unchanged),
+  crates/ticad-ui/locales/en.ftl, crates/ticad-ui/locales/qps.ftl
+- Do: The checked severity chips (`draw_severity_chip`, `violations.rs` around line 480) fail text
+  contrast: dark Errors 2.57:1, Warnings 2.75:1; light Errors 3.84:1, Warnings about 3.7:1, against
+  4.5:1 (UIG-128). Pick chip fills and text tokens that reach 4.5:1 checked and unchecked in both
+  themes. The list shows the check id ("shorting_items"), an ASCII "->" and 2-decimal locations:
+  show the check's display title, "→", and locations through the shared fixed-precision length
+  format (`DisplayUnits`). The last row is cut by the command line: keep a whole last row. The
+  marker message starts with "[ERR]" (`pick-menu-sev-error`, `en.ftl` around line 1039, used at
+  `canvas/pick_menu.rs:136`): use the severity word. The Group column repeats the group header:
+  drop it while the list is grouped.
+- Tests: severity_chip_text_contrast (both themes, checked and unchecked, ≥ 4.5:1);
+  violation_rows_use_display_titles_and_lengths; violations_last_row_whole;
+  marker_status_message_has_no_bracket_code.
+- Review focus: `violations_*` in both themes.
+
 #### T2.606 Third-review text and panel polish [M]
 - Requirements: none (infrastructure)
 - Architecture: ARCH_UI_003
-- Depends on: T2.597
+- Depends on: T2.597, T2.604
 - Files: crates/ticad-ui/src/dialogs/, crates/ticad-ui/src/panels/, crates/ticad-ui/src/tool_options.rs,
   crates/ticad-ui/src/documents.rs, crates/ticad-edit/src/commands/view.rs,
   crates/ticad-edit/src/tools/draw.rs, crates/ticad-ui/tests/conformance.rs (the "none"/"rule"
@@ -8919,7 +8923,7 @@ otherwise, and new Fluent keys go in their feature's section of `en.ftl`/`qps.ft
 #### T2.607 Canvas readout overlaps, overview and the screenshot harness [M]
 - Requirements: none (infrastructure)
 - Architecture: ARCH_UI_003
-- Depends on: T2.593
+- Depends on: T2.593, T2.601
 - Files: crates/ticad-ui/src/overlays/, crates/ticad-edit/src/tools/measure.rs,
   crates/ticad-ui/src/panels/overview.rs,
   crates/ticad-ui/tests/conformance.rs, docs/plan/checklists/stage2a-uig.md
