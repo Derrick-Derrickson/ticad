@@ -44,6 +44,13 @@ impl Stage for IndexStage {
     }
 }
 
+/// The item index of `snap`: the one its pipeline stored, else one built for its board.
+pub fn of(snap: &Snapshot) -> Arc<ItemIndex> {
+    snap.stage(KEY)
+        .and_then(|v| v.clone().downcast::<ItemIndex>().ok())
+        .unwrap_or_else(|| Arc::new(ItemIndex::build(&snap.board)))
+}
+
 /// The index of `snap`'s board from `prev`, the index of an earlier revision.
 fn update(prev: &ItemIndex, snap: &Snapshot, dirty: &ChangeSet, layers: &BTreeMap<LayerId, Rect>) -> ItemIndex {
     let b = &snap.board;

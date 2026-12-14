@@ -545,6 +545,8 @@ fn extra_item_selected(board: &Board, kind: ItemKind, selected: &HashSet<&str>) 
             .areas
             .nth(i as usize)
             .is_some_and(|a| selected.contains(a.uuid.as_str())),
+        // Its graphics (`FpGraphic`) already stand for the footprint's courtyard.
+        ItemKind::Courtyard { .. } => false,
     }
 }
 
