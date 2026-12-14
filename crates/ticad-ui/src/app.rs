@@ -1443,7 +1443,11 @@ impl ShellState {
             }
             "route" => {
                 let snapper = self.tool_snapper(&appearance, true);
-                let tool = ticad_edit::tools::RouteTool::new(appearance).with_snapper(snapper);
+                let tool = ticad_edit::tools::RouteTool::new_with_settings(
+                    appearance,
+                    self.handle.route_settings(),
+                )
+                .with_snapper(snapper);
                 let step = self.editor.activate_tool(Box::new(tool), &snap);
                 if let Some(active_route) = self.handle.active_route() {
                     self.editor.sync_route(Some(&active_route), Some(&snap));

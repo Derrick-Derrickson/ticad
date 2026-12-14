@@ -179,8 +179,11 @@ pub fn show(ui: &mut Ui, state: &mut ShellState) {
 fn field_width(kind: &FieldKind, tokens: &Tokens) -> f32 {
     match kind {
         FieldKind::Check => tokens.control,
-        FieldKind::TranslatedChoice { .. } | FieldKind::Choice { .. } => tokens.control * 4.5,
-        _ => tokens.control * 3.5,
+        FieldKind::Length { .. }
+        | FieldKind::Angle { .. }
+        | FieldKind::Int
+        | FieldKind::Float { .. } => tokens.control * 3.5,
+        _ => tokens.control * 4.5,
     }
 }
 
@@ -209,10 +212,16 @@ fn option_label(tool_id: &str, name: &str) -> String {
         (_, "net") => tr!("tool-opt-net", context: "Tool option: Net"),
         (_, "layers") => tr!("tool-opt-layers", context: "Tool option: Layers"),
         (_, "settings") => tr!("tool-opt-settings", context: "Tool option: Settings"),
-        (_, "vias") => tr!("tool-opt-vias", context: "Tool option: Vias"),
-        (_, "thickness") => tr!("tool-opt-thickness", context: "Tool option: Thickness"),
-        (_, "enabled") => tr!("tool-opt-enabled", context: "Tool option: Enabled"),
-        _ => name.replace('_', " "),
+        _ => title_case_key(name),
+    }
+}
+
+fn title_case_key(name: &str) -> String {
+    let replaced = name.replace('_', " ");
+    let mut chars = replaced.chars();
+    match chars.next() {
+        None => String::new(),
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
     }
 }
 
@@ -223,6 +232,7 @@ fn choice_label(choice: &str) -> String {
         "ignore" => tr!("tool-choice-ignore", context: "Tool choice: Ignore"),
         "walkaround" => tr!("tool-choice-walkaround", context: "Tool choice: Walkaround"),
         "shove" => tr!("tool-choice-shove", context: "Tool choice: Shove"),
+        "hug" => tr!("tool-choice-hug", context: "Tool choice: Hug"),
         "45" => tr!("tool-choice-45", context: "Tool choice: 45 degrees"),
         "90" => tr!("tool-choice-90", context: "Tool choice: 90 degrees"),
         "any" => tr!("tool-choice-any", context: "Tool choice: Any angle"),
@@ -329,10 +339,56 @@ fn field_from_spec(
                 for pair in &snap.board.route_layer_pairs.pairs {
                     options.push((pair.name.clone(), pair.name.clone()));
                 }
-                (FieldKind::TranslatedChoice { options }, FieldValue::Text(s))
+                let active = snap
+                    .board
+                    .route_layer_pairs
+                    .active
+                    .clone()
+                    .unwrap_or_else(|| "none".to_owned());
+                (
+                    FieldKind::TranslatedChoice { options },
+                    FieldValue::Text(active),
+                )
             } else {
                 (FieldKind::Text, FieldValue::Text(s))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ticad_model::Board;
+    use ticad_model::layerdefs::{NamedLayerPair, RouteLayerPairs};
+    use ticad_model::LayerId;
+
+    #[test]
+    fn layer_pair_field_reads_active_pair_from_snapshot() {
+        let mut board = Board::new();
+        board.route_layer_pairs = RouteLayerPairs {
+            pairs: vec![NamedLayerPair {
+                name: "sig".into(),
+                a: LayerId::F_CU,
+                b: LayerId::B_CU,
+            }],
+            active: Some("sig".into()),
+        };
+        let snap = Snapshot::new(1, Arc::new(board));
+        let spec = ParamSpec::optional("layer_pair", ParamType::Text, Value::Text("none".into()));
+
+        let (kind, val) = field_from_spec(
+            &spec,
+            Some(&Value::Text("none".into())),
+            LengthUnit::Mm,
+            Some(&snap),
+        );
+        assert!(matches!(kind, FieldKind::TranslatedChoice { .. }));
+        assert_eq!(val, FieldValue::Text("sig".into()));
+    }
+
+    #[test]
+    fn hug_choice_is_translated() {
+        assert_eq!(choice_label("hug"), "Hug");
     }
 }

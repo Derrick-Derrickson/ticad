@@ -89,7 +89,6 @@ pub struct RouteTool {
     appearance: AppearanceHandle,
     snapper: Option<Arc<Snapper>>,
     settings: RouteSettings,
-    layer_pair: Option<String>,
     preferred_layer: Option<LayerId>,
     pick_radius: Nm,
     pending_begin: Option<PendingBegin>,
@@ -130,7 +129,6 @@ impl RouteTool {
             appearance,
             snapper: None,
             settings,
-            layer_pair: None,
             preferred_layer: None,
             pick_radius: DEFAULT_PICK_RADIUS_NM,
             pending_begin: None,
@@ -652,10 +650,8 @@ impl RouteTool {
                     || trimmed.eq_ignore_ascii_case("none")
                     || trimmed.eq_ignore_ascii_case("off")
                 {
-                    self.layer_pair = None;
                     "none"
                 } else {
-                    self.layer_pair = Some(trimmed.to_owned());
                     trimmed
                 };
                 let mut step = ToolStep::emit(ToolCommand::new(
@@ -914,7 +910,7 @@ impl Tool for RouteTool {
                 ParamSpec::optional(
                     "layer_pair",
                     ParamType::Text,
-                    Value::Text(self.layer_pair.clone().unwrap_or_else(|| "none".into())),
+                    Value::Text("none".into()),
                 )
                 .doc("Active copper layer pair toggled when dropping a via, or \"none\"."),
             )
@@ -924,8 +920,8 @@ impl Tool for RouteTool {
                     ParamType::Text,
                     Value::Text(self.settings.conflict_mode.as_str().into()),
                 )
-                .choices(["reject", "stop", "ignore", "walkaround", "shove"])
-                .doc("Conflict mode: \"reject\", \"stop\", \"ignore\", \"walkaround\", or \"shove\"."),
+                .choices(["reject", "stop", "ignore", "walkaround", "shove", "hug"])
+                .doc("Conflict mode: \"reject\", \"stop\", \"ignore\", \"walkaround\", \"shove\", or \"hug\"."),
             )
             .with(
                 ParamSpec::optional(
@@ -1256,7 +1252,7 @@ fn point_to_segment_dist(p: Point, a: Point, b: Point) -> f64 {
 fn format_width_choice_str(w: WidthChoice) -> String {
     match w {
         WidthChoice::Rule => "rule".into(),
-        WidthChoice::Fixed(nm) => format!("{}mm", nm as f64 / 1_000_000.0),
+        WidthChoice::Fixed(nm) => format!("{}mm", ticad_model::units::fmt_mm(nm)),
     }
 }
 
@@ -1264,7 +1260,10 @@ fn format_via_choice_str(v: ViaChoice) -> String {
     match v {
         ViaChoice::Rule => "rule".into(),
         ViaChoice::Fixed { size, drill } => {
-            format!("{}/{}", size as f64 / 1_000_000.0, drill as f64 / 1_000_000.0)
+            ticad_route::sizes::fmt_via_size(ticad_model::defaults::ViaSize {
+                diameter: size,
+                drill,
+            })
         }
     }
 }

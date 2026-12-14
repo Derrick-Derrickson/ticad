@@ -680,5 +680,28 @@ fn route_tool_options_show_width_via_and_layer_pair() {
         .as_ref()
         .and_then(|s| s.board.route_layer_pairs.active.clone());
     assert_eq!(active_pair.as_deref(), Some("sig"));
+
+    // Re-activating the route tool from the shell preserves the active layer pair and route settings.
+    assert!(kit.shell_mut().state.activate_interactive_tool("route"));
+    redraw(&mut kit);
+    let reactivated_opts = kit
+        .shell()
+        .state
+        .editor
+        .active_tool()
+        .expect("route tool active")
+        .options();
+    let width_default = reactivated_opts
+        .options
+        .iter()
+        .find(|s| s.name == "width")
+        .and_then(|s| s.default.as_ref());
+    assert_eq!(width_default, Some(&Value::Text("0.35mm".into())));
+    let via_default = reactivated_opts
+        .options
+        .iter()
+        .find(|s| s.name == "via_size")
+        .and_then(|s| s.default.as_ref());
+    assert_eq!(via_default, Some(&Value::Text("0.8/0.4mm".into())));
     let _ = std::fs::remove_file(&board_path);
 }
