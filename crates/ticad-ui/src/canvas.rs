@@ -912,33 +912,10 @@ fn paint_overlay_list(
             }
         )
     });
-    let glyph_avoid_segments: Vec<(egui::Pos2, egui::Pos2)> = if has_glyph_label {
-        let mut segs = Vec::new();
-        for p in &list.primitives {
-            match p {
-                RenderOverlayPrimitive::Line { a_mm, b_mm, .. } => {
-                    let pa = to_egui_pos(Point::mm(a_mm.0, a_mm.1), view, viewport, rect);
-                    let pb = to_egui_pos(Point::mm(b_mm.0, b_mm.1), view, viewport, rect);
-                    segs.push((pa, pb));
-                }
-                RenderOverlayPrimitive::Polyline {
-                    points_mm, closed, ..
-                } if points_mm.len() >= 2 => {
-                    let pts: Vec<egui::Pos2> = points_mm
-                        .iter()
-                        .map(|pt| to_egui_pos(Point::mm(pt.0, pt.1), view, viewport, rect))
-                        .collect();
-                    for w in pts.windows(2) {
-                        segs.push((w[0], w[1]));
-                    }
-                    if *closed {
-                        segs.push((pts[pts.len() - 1], pts[0]));
-                    }
-                }
-                _ => {}
-            }
-        }
-        segs
+    let glyph_avoid_segments = if has_glyph_label {
+        crate::overlays::collect_glyph_obstacles(list, |pt| {
+            to_egui_pos(Point::mm(pt.0, pt.1), view, viewport, rect)
+        })
     } else {
         Vec::new()
     };

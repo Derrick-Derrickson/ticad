@@ -410,8 +410,10 @@ impl BoardSetupDialog {
         let mut action_reset = false;
 
         let bounds = state.dialog_bounds.unwrap_or_else(|| ctx.content_rect());
-        let avail = (bounds.size() - Vec2::splat(40.0)).max(Vec2::splat(200.0));
-        let default_sz = Vec2::new(820.0_f32.min(avail.x), 560.0_f32.min(avail.y));
+        let margin = Vec2::splat(16.0).min(bounds.size() * 0.1);
+        let avail = (bounds.size() - margin).max(Vec2::splat(80.0));
+        let max_inner = (avail - Vec2::new(0.0, 30.0)).max(Vec2::splat(80.0));
+        let default_sz = Vec2::new(820.0_f32.min(max_inner.x), 560.0_f32.min(max_inner.y));
         egui::Window::new(title)
             .id(egui::Id::unique("dialog_board_setup"))
             .collapsible(false)
@@ -419,79 +421,18 @@ impl BoardSetupDialog {
             .constrain_to(bounds)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .default_size(default_sz)
-            .min_width(600.0_f32.min(avail.x))
-            .min_height(400.0_f32.min(avail.y))
-            .max_size(avail)
+            .min_width(600.0_f32.min(max_inner.x))
+            .min_height(400.0_f32.min(max_inner.y))
+            .max_size(max_inner)
             .open(&mut window_open)
             .show(ctx, |ui| {
-                ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                    ui.horizontal(|ui| {
-                        let can_reset = !applying
-                            && !page_read_only
-                            && board.is_some()
-                            && selected_idx.is_some_and(|idx| {
-                                !self.pages[idx]
-                                    .default_values(board.expect("checked"))
-                                    .is_empty()
-                            });
-                        let reset_label = crate::tr!(
-                            "btn-board-setup-reset-page",
-                            context: "Button to reset active Board Setup page to defaults"
-                        );
-                        if ui
-                            .add_enabled(can_reset, egui::Button::new(reset_label))
-                            .clicked()
-                        {
-                            action_reset = true;
-                        }
-
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let save_label = crate::tr!(
-                                "btn-board-setup-save",
-                                context: "Confirming button in Board Setup dialog"
-                            );
-                            if ui
-                                .add_enabled(!applying && board.is_some(), egui::Button::new(save_label))
-                                .clicked()
-                            {
-                                action_save = true;
-                            }
-
-                            let apply_label = crate::tr!(
-                                "btn-board-setup-apply",
-                                context: "Apply button in Board Setup dialog"
-                            );
-                            if ui
-                                .add_enabled(
-                                    !applying && board.is_some() && self.is_dirty(),
-                                    egui::Button::new(apply_label),
-                                )
-                                .clicked()
-                            {
-                                action_apply = true;
-                            }
-
-                            let cancel_label = crate::tr!(
-                                "btn-board-setup-cancel",
-                                context: "Cancel button in Board Setup dialog"
-                            );
-                            if ui
-                                .add_enabled(!applying, egui::Button::new(cancel_label))
-                                .clicked()
-                            {
-                                action_cancel = true;
-                            }
-                        });
-                    });
-
-                    ui.separator();
-
-                    let content_size = ui.available_size();
-                    let content_height = content_size.y.max(120.0);
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(content_size.x, content_height),
-                        Layout::left_to_right(Align::Min),
-                        |ui| {
+                let footer_h = tokens.control + tokens.space_s * 2.0 + 6.0;
+                let content_size = ui.available_size();
+                let content_height = (content_size.y - footer_h).max(40.0);
+                ui.allocate_ui_with_layout(
+                    Vec2::new(content_size.x, content_height),
+                    Layout::left_to_right(Align::Min),
+                    |ui| {
                     // Left: searchable sidebar of pages (UIG-094).
                     ui.allocate_ui_with_layout(
                         Vec2::new(200.0, content_height),
@@ -648,6 +589,64 @@ impl BoardSetupDialog {
                     );
                 },
                     );
+                ui.separator();
+                ui.horizontal(|ui| {
+                    let can_reset = !applying
+                        && !page_read_only
+                        && board.is_some()
+                        && selected_idx.is_some_and(|idx| {
+                            !self.pages[idx]
+                                .default_values(board.expect("checked"))
+                                .is_empty()
+                        });
+                    let reset_label = crate::tr!(
+                        "btn-board-setup-reset-page",
+                        context: "Button to reset active Board Setup page to defaults"
+                    );
+                    if ui
+                        .add_enabled(can_reset, egui::Button::new(reset_label))
+                        .clicked()
+                    {
+                        action_reset = true;
+                    }
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let save_label = crate::tr!(
+                            "btn-board-setup-save",
+                            context: "Confirming button in Board Setup dialog"
+                        );
+                        if ui
+                            .add_enabled(!applying && board.is_some(), egui::Button::new(save_label))
+                            .clicked()
+                        {
+                            action_save = true;
+                        }
+
+                        let apply_label = crate::tr!(
+                            "btn-board-setup-apply",
+                            context: "Apply button in Board Setup dialog"
+                        );
+                        if ui
+                            .add_enabled(
+                                !applying && board.is_some() && self.is_dirty(),
+                                egui::Button::new(apply_label),
+                            )
+                            .clicked()
+                        {
+                            action_apply = true;
+                        }
+
+                        let cancel_label = crate::tr!(
+                            "btn-board-setup-cancel",
+                            context: "Cancel button in Board Setup dialog"
+                        );
+                        if ui
+                            .add_enabled(!applying, egui::Button::new(cancel_label))
+                            .clicked()
+                        {
+                            action_cancel = true;
+                        }
+                    });
                 });
             });
 

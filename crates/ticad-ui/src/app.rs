@@ -3205,12 +3205,19 @@ impl Shell {
             .exact_size(38.0)
             .frame(bar_frame(bar_alt))
             .show(root, |ui| {
+                ui.set_clip_rect(ui.max_rect());
                 let inner = ui.scope(|ui| {
-                    if let Some(slot) = &mut self.toolbox_slot {
-                        slot(ui, &mut self.state);
-                    } else {
-                        self.menus.draw_toolbox(ui, &mut self.state);
-                    }
+                    egui::ScrollArea::vertical()
+                        .id_salt("toolbox_scroll")
+                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            if let Some(slot) = &mut self.toolbox_slot {
+                                slot(ui, &mut self.state);
+                            } else {
+                                self.menus.draw_toolbox(ui, &mut self.state);
+                            }
+                        });
                 });
                 crate::a11y::label_response(
                     &inner.response,

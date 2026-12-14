@@ -458,13 +458,65 @@ pub fn render_offscreen_with_overlays(
     img
 }
 
+/// Screen-space line segment obstacle for [`choose_glyph_label_placement`].
+#[derive(Clone, Copy, Debug)]
+pub struct GlyphObstacle {
+    pub a: egui::Pos2,
+    pub b: egui::Pos2,
+    /// `true` for standalone `Line` primitives (vectors, crosshairs), `false` for `Polyline`s.
+    pub is_line: bool,
+}
+
+/// Collect screen-space obstacle segments from an assembled [`OverlayList`].
+pub fn collect_glyph_obstacles(
+    list: &OverlayList,
+    to_screen: impl Fn((f64, f64)) -> egui::Pos2,
+) -> Vec<GlyphObstacle> {
+    use ticad_render::overlay::OverlayPrimitive as RenderOverlayPrimitive;
+
+    let mut segs = Vec::new();
+    for p in &list.primitives {
+        match p {
+            RenderOverlayPrimitive::Line { a_mm, b_mm, .. } => {
+                segs.push(GlyphObstacle {
+                    a: to_screen(*a_mm),
+                    b: to_screen(*b_mm),
+                    is_line: true,
+                });
+            }
+            RenderOverlayPrimitive::Polyline {
+                points_mm, closed, ..
+            } if points_mm.len() >= 2 => {
+                let pts: Vec<egui::Pos2> = points_mm.iter().map(|pt| to_screen(*pt)).collect();
+                for w in pts.windows(2) {
+                    segs.push(GlyphObstacle {
+                        a: w[0],
+                        b: w[1],
+                        is_line: false,
+                    });
+                }
+                if *closed {
+                    segs.push(GlyphObstacle {
+                        a: pts[pts.len() - 1],
+                        b: pts[0],
+                        is_line: false,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    segs
+}
+
 /// Choose a quadrant around a glyph at `p` (half-size `half`) for a label of size `label_size`
-/// so that its bounding box does not cross any screen-space overlay line segment in `segments`.
+/// so that its bounding box avoids screen-space overlay segments in `obstacles`, prioritizing
+/// vector/line crossings over symmetric crosshairs and ghost polylines.
 pub fn choose_glyph_label_placement(
     p: egui::Pos2,
     half: f32,
     label_size: egui::Vec2,
-    segments: &[(egui::Pos2, egui::Pos2)],
+    obstacles: &[GlyphObstacle],
 ) -> (egui::Pos2, egui::Align2) {
     let dx = half + 3.0;
     let dy = 4.0;
@@ -474,19 +526,38 @@ pub fn choose_glyph_label_placement(
         (p + egui::vec2(-dx, -dy), egui::Align2::RIGHT_BOTTOM),
         (p + egui::vec2(-dx, dy), egui::Align2::RIGHT_TOP),
     ];
+    let mut best = candidates[0];
+    let mut best_score = u32::MAX;
     for &(pos, align) in &candidates {
         let rect = align.anchor_size(pos, label_size).expand(2.0);
-        if !segments
-            .iter()
-            .any(|&(a, b)| segment_intersects_rect(a, b, rect))
-        {
+        let mut score: u32 = 0;
+        for obs in obstacles {
+            if segment_intersects_rect(obs.a, obs.b, rect) {
+                let weight = if !obs.is_line {
+                    1
+                } else {
+                    // Symmetric crosshair lines centered on `p` cross all 4 quadrants equally;
+                    // weight vectors/non-crosshair lines much higher so they are avoided first.
+                    let mid = egui::pos2((obs.a.x + obs.b.x) * 0.5, (obs.a.y + obs.b.y) * 0.5);
+                    let is_centered_crosshair =
+                        mid.distance(p) < 2.0 && obs.a.distance(p) > 4.0 && obs.b.distance(p) > 4.0;
+                    if is_centered_crosshair { 1 } else { 100 }
+                };
+                score = score.saturating_add(weight);
+            }
+        }
+        if score == 0 {
             return (pos, align);
         }
+        if score < best_score {
+            best_score = score;
+            best = (pos, align);
+        }
     }
-    candidates[0]
+    best
 }
 
-fn segment_intersects_rect(a: egui::Pos2, b: egui::Pos2, rect: egui::Rect) -> bool {
+pub fn segment_intersects_rect(a: egui::Pos2, b: egui::Pos2, rect: egui::Rect) -> bool {
     if rect.contains(a) || rect.contains(b) {
         return true;
     }

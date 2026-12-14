@@ -207,8 +207,10 @@ impl PreferencesDialog {
             .as_ref()
             .and_then(|s| s.dialog_bounds)
             .unwrap_or_else(|| ctx.content_rect());
-        let avail = (bounds.size() - Vec2::splat(40.0)).max(Vec2::splat(200.0));
-        let default_sz = Vec2::new(780.0_f32.min(avail.x), 520.0_f32.min(avail.y));
+        let margin = Vec2::splat(16.0).min(bounds.size() * 0.1);
+        let avail = (bounds.size() - margin).max(Vec2::splat(80.0));
+        let max_inner = (avail - Vec2::new(0.0, 30.0)).max(Vec2::splat(80.0));
+        let default_sz = Vec2::new(780.0_f32.min(max_inner.x), 520.0_f32.min(max_inner.y));
         egui::Window::new(title)
             .id(egui::Id::unique("dialog_preferences"))
             .collapsible(false)
@@ -216,47 +218,18 @@ impl PreferencesDialog {
             .constrain_to(bounds)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .default_size(default_sz)
-            .min_width(560.0_f32.min(avail.x))
-            .min_height(380.0_f32.min(avail.y))
-            .max_size(avail)
+            .min_width(560.0_f32.min(max_inner.x))
+            .min_height(380.0_f32.min(max_inner.y))
+            .max_size(max_inner)
             .open(&mut window_open)
             .show(ctx, |ui| {
-                ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                    ui.horizontal(|ui| {
-                        let has_page_settings =
-                            !schema.page_settings(&self.selected_page).is_empty();
-                        let can_reset = has_page_settings
-                            || (self.selected_page == "Colours" && state.is_some());
-                        let reset_label = crate::tr!(
-                            "btn-prefs-reset-page",
-                            context: "Button to reset the active preferences page to its defaults"
-                        );
-                        if ui
-                            .add_enabled(can_reset, egui::Button::new(reset_label))
-                            .clicked()
-                        {
-                            reset_clicked = true;
-                        }
-
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let close_label = crate::tr!(
-                                "btn-prefs-close",
-                                context: "Close button in Configure ticad dialog"
-                            );
-                            if ui.button(close_label).clicked() {
-                                close_clicked = true;
-                            }
-                        });
-                    });
-
-                    ui.separator();
-
-                    let content_size = ui.available_size();
-                    let content_height = content_size.y.max(120.0);
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(content_size.x, content_height),
-                        Layout::left_to_right(Align::Min),
-                        |ui| {
+                let footer_h = tokens.control + tokens.space_s * 2.0 + 6.0;
+                let content_size = ui.available_size();
+                let content_height = (content_size.y - footer_h).max(40.0);
+                ui.allocate_ui_with_layout(
+                    Vec2::new(content_size.x, content_height),
+                    Layout::left_to_right(Align::Min),
+                    |ui| {
                     // Left: searchable sidebar of pages (UIG-094).
                     ui.allocate_ui_with_layout(
                         Vec2::new(190.0, content_height),
@@ -405,6 +378,32 @@ impl PreferencesDialog {
                     );
                 },
                     );
+                ui.separator();
+                ui.horizontal(|ui| {
+                    let has_page_settings =
+                        !schema.page_settings(&self.selected_page).is_empty();
+                    let can_reset = has_page_settings
+                        || (self.selected_page == "Colours" && state.is_some());
+                    let reset_label = crate::tr!(
+                        "btn-prefs-reset-page",
+                        context: "Button to reset the active preferences page to its defaults"
+                    );
+                    if ui
+                        .add_enabled(can_reset, egui::Button::new(reset_label))
+                        .clicked()
+                    {
+                        reset_clicked = true;
+                    }
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let close_label = crate::tr!(
+                            "btn-prefs-close",
+                            context: "Close button in Configure ticad dialog"
+                        );
+                        if ui.button(close_label).clicked() {
+                            close_clicked = true;
+                        }
+                    });
                 });
             });
 

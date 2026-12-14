@@ -1085,7 +1085,26 @@ fn check_live_tree(
     let mut clip_violations = Vec::new();
     let mut label_violations = Vec::new();
 
-    for (id, node, _in_scroll) in &nodes {
+    let dialog_window_bounds: Vec<(String, egui::Rect)> = nodes
+        .iter()
+        .filter_map(|(_, node, _)| {
+            if node.role() == Role::Window {
+                node.bounds().map(|b| {
+                    (
+                        node.label().unwrap_or("").to_owned(),
+                        egui::Rect::from_min_max(
+                            egui::pos2(b.x0 as f32, b.y0 as f32),
+                            egui::pos2(b.x1 as f32, b.y1 as f32),
+                        ),
+                    )
+                })
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    for (id, node, in_scroll) in &nodes {
         let role = node.role();
         let bounds = node.bounds().map(|b| {
             egui::Rect::from_min_max(
@@ -1113,6 +1132,34 @@ fn check_live_tree(
             ));
         }
 
+        // UIG-132: dialog header/content labels must not overlap the dialog title bar.
+        if role == Role::Label
+            && !*in_scroll
+            && let Some(r) = bounds
+            && r.width() > 0.0
+            && r.height() > 0.0
+        {
+            for (win_title, win_r) in &dialog_window_bounds {
+                let title_bar = egui::Rect::from_min_max(
+                    win_r.min,
+                    egui::pos2(win_r.max.x, win_r.min.y + 22.0),
+                );
+                if r.intersects(title_bar) && win_r.contains(r.center()) {
+                    clip_violations.push(format!(
+                        "Label {:?} ({:.1},{:.1})..({:.1},{:.1}) overlaps Window {:?} title bar ({:.1}..{:.1})",
+                        node.label().unwrap_or(""),
+                        r.min.x,
+                        r.min.y,
+                        r.max.x,
+                        r.max.y,
+                        win_title,
+                        title_bar.min.y,
+                        title_bar.max.y
+                    ));
+                }
+            }
+        }
+
         if is_interactive_role(role) {
             let label = node.label().unwrap_or("").trim();
             if label.is_empty() {
@@ -1132,7 +1179,8 @@ fn check_live_tree(
                         r.height()
                     ));
                 }
-                // UIG-132: dialog action buttons must never clip outside viewport.
+                // UIG-132: dialog action buttons and non-scrolled interactive widgets at 200%
+                // fixed-window must never lie outside the viewport.
                 let is_dialog_action = role == Role::Button
                     && matches!(
                         label,
@@ -1146,8 +1194,19 @@ fn check_live_tree(
                             | "Save & Close"
                             | "Discard"
                     );
-                if (is_dialog_action
-                    || matches!(label, "Reset Page" | "Reset" | "Defaults")
+                let is_main_window_chrome = screen_id == "main_window"
+                    && mode_label == "scale_2.0_fixed_window"
+                    && matches!(role, Role::MenuItem | Role::ComboBox | Role::TextInput);
+                if (is_main_window_chrome
+                    || is_dialog_action
+                    || matches!(
+                        label,
+                        "Reset Page"
+                            | "Reset"
+                            | "Defaults"
+                            | "Reset Page to Defaults"
+                            | "Reset to Defaults"
+                    )
                     || role == Role::Search)
                     && (r.min.x < -1.0
                         || r.min.y < -1.0
@@ -1644,32 +1703,7 @@ fn layouts_follow_ui_guide() {
 
     // 6c. 200% scale in a fixed 1280x800 physical window (640x400 logical) for main_window,
     //     preferences, and board_setup (UIG-132).
-    {
-        let mut w200_shell = HeadlessShell::new_with_adapter(None, [1280_u32, 800], Some("software"))
-            .expect("200% fixed-window headless shell starts");
-        w200_shell.shell.register_default_panels();
-        w200_shell.egui_ctx().enable_accesskit();
-        w200_shell.set_scale_factor(2.0);
-        let _w200_board =
-            common::TempBoard::open_with_tracks_and_violation(&mut w200_shell, "w200");
-        w200_shell.render_initial();
-        let mut ak = AccessKitSnapshot::default();
-        for id in ["main_window", "preferences", "board_setup"] {
-            let entry = catalogue
-                .entries()
-                .iter()
-                .find(|e| e.id == id)
-                .expect("200w screen in catalogue");
-            (entry.activate)(&mut w200_shell);
-            step_and_sync(&mut w200_shell, &mut ak);
-            check_live_tree(id, "scale_2.0_fixed_window", &ak, [640.0, 400.0], &mut findings);
-            let png = capture_entry_png(&w200_shell, entry);
-            screenshot_has_non_uniform_pixels(&png);
-            std::fs::write(shots_dir.path.join(format!("{id}_200w.png")), png)
-                .expect("write _200w screenshot");
-            (entry.deactivate)(&mut w200_shell);
-        }
-    }
+    run_200w_shots(&catalogue, &shots_dir, "w200", &mut findings);
 
     assert!(
         findings.is_empty(),
@@ -2998,58 +3032,13 @@ fn panel_headers_follow_locale_change() {
     );
 }
 
-fn segment_intersects_rect(a: egui::Pos2, b: egui::Pos2, rect: egui::Rect) -> bool {
-    if rect.contains(a) || rect.contains(b) {
-        return true;
-    }
-    let edges = [
-        (rect.left_top(), rect.right_top()),
-        (rect.right_top(), rect.right_bottom()),
-        (rect.right_bottom(), rect.left_bottom()),
-        (rect.left_bottom(), rect.left_top()),
-    ];
-    let orient = |p: egui::Pos2, q: egui::Pos2, r: egui::Pos2| -> f32 {
-        (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)
-    };
-    let on_seg = |p: egui::Pos2, q: egui::Pos2, r: egui::Pos2| -> bool {
-        r.x >= p.x.min(q.x) - 1e-3
-            && r.x <= p.x.max(q.x) + 1e-3
-            && r.y >= p.y.min(q.y) - 1e-3
-            && r.y <= p.y.max(q.y) + 1e-3
-    };
-    for (c, d) in edges {
-        let o1 = orient(a, b, c);
-        let o2 = orient(a, b, d);
-        let o3 = orient(c, d, a);
-        let o4 = orient(c, d, b);
-        if ((o1 > 0.0 && o2 < 0.0) || (o1 < 0.0 && o2 > 0.0))
-            && ((o3 > 0.0 && o4 < 0.0) || (o3 < 0.0 && o4 > 0.0))
-        {
-            return true;
-        }
-        if o1.abs() < 1e-3 && on_seg(a, b, c) {
-            return true;
-        }
-        if o2.abs() < 1e-3 && on_seg(a, b, d) {
-            return true;
-        }
-        if o3.abs() < 1e-3 && on_seg(c, d, a) {
-            return true;
-        }
-        if o4.abs() < 1e-3 && on_seg(c, d, b) {
-            return true;
-        }
-    }
-    false
-}
-
 #[test]
 fn measure_readout_clear_of_line() {
     use ticad_edit::tools::measure::MeasureTool;
     use ticad_edit::tool::{Input, MouseButton, Modifiers, Tool};
     use ticad_model::units::Point;
     use ticad_render::overlay::{LabelAnchor, OverlayPrimitive};
-    use ticad_ui::overlays::{OverlayProvider, ToolPreviewProvider};
+    use ticad_ui::overlays::{OverlayProvider, ToolPreviewProvider, segment_intersects_rect};
 
     let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
@@ -3139,25 +3128,108 @@ fn measure_readout_clear_of_line() {
 
 #[test]
 fn move_snap_label_clear_of_vector() {
-    use ticad_ui::overlays::choose_glyph_label_placement;
+    use ticad_edit::tool::OverlayPrimitive as ToolPrimitive;
+    use ticad_render::overlay::OverlayPrimitive as RenderOverlayPrimitive;
+    use ticad_ui::overlays::{
+        choose_glyph_label_placement, clamp_glyph_size_px, collect_glyph_obstacles,
+        segment_intersects_rect,
+    };
 
-    let p = egui::pos2(200.0, 200.0);
-    let half = 7.0;
-    let label_size = egui::vec2(48.0, 14.0);
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
+        .expect("headless shell starts");
+    shell.shell.register_default_panels();
+    let _board = common::TempBoard::open_with_tracks_and_violation(&mut shell, "move-clear");
+    shell.render_initial();
+    activate_move_mid_op(&mut shell);
 
-    // Vector pointing up-right (straight through the default LEFT_BOTTOM quadrant)
-    // and vectors in all 4 quadrants.
-    for end in [
-        egui::pos2(300.0, 140.0), // up-right (crosses default LEFT_BOTTOM)
-        egui::pos2(300.0, 260.0), // down-right
-        egui::pos2(100.0, 140.0), // up-left
-        egui::pos2(100.0, 260.0), // down-left
-    ] {
-        let (pos, align) = choose_glyph_label_placement(p, half, label_size, &[(p, end)]);
-        let rect = align.anchor_size(pos, label_size);
+    let snap = shell
+        .shell
+        .state
+        .snapshot
+        .as_ref()
+        .expect("snapshot open")
+        .clone();
+    let canvas_rect = shell.regions().canvas.expect("canvas region rect");
+    let vs = &shell.shell.state.editor.view;
+    let view = ticad_render::ViewRequest {
+        center_mm: Some((
+            vs.center.x as f64 / 1_000_000.0,
+            vs.center.y as f64 / 1_000_000.0,
+        )),
+        size_mm: Some((
+            canvas_rect.width() as f64 * vs.nm_per_px / 1_000_000.0,
+            canvas_rect.height() as f64 * vs.nm_per_px / 1_000_000.0,
+        )),
+        px: Some((
+            (canvas_rect.width().round() as u32).max(1),
+            (canvas_rect.height().round() as u32).max(1),
+        )),
+        ..Default::default()
+    }
+    .resolve(&snap.board, &shell.shell.state.tokens);
+    let list = shell
+        .shell
+        .state
+        .overlays
+        .assemble(&snap, &shell.shell.state.editor, &view);
+
+    let to_screen = |pt: (f64, f64)| board_to_egui_pos(&shell, pt.0, pt.1);
+    let obstacles = collect_glyph_obstacles(&list, to_screen);
+
+    let (at_mm, size_px, label_text) = list
+        .primitives
+        .iter()
+        .find_map(|p| match p {
+            RenderOverlayPrimitive::GlyphMarker {
+                at_mm,
+                size_px,
+                label: Some(txt),
+                ..
+            } => Some((*at_mm, *size_px, txt.clone())),
+            _ => None,
+        })
+        .expect("assembled move overlays include a labeled snap glyph");
+
+    let p = to_screen(at_mm);
+    let half = clamp_glyph_size_px(size_px) * 0.5;
+    let label_size = shell.egui_ctx().fonts_mut(|f| {
+        f.layout_no_wrap(
+            label_text.clone(),
+            egui::FontId::proportional(11.0),
+            egui::Color32::WHITE,
+        )
+        .size()
+    });
+    let (label_pos, align) = choose_glyph_label_placement(p, half, label_size, &obstacles);
+    let label_rect = align.anchor_size(label_pos, label_size);
+
+    let tool_preview = shell
+        .shell
+        .state
+        .editor
+        .active_tool()
+        .expect("move tool active")
+        .preview();
+    let vector_lines: Vec<(egui::Pos2, egui::Pos2)> = tool_preview
+        .primitives
+        .iter()
+        .filter_map(|prim| match prim {
+            ToolPrimitive::Line { a, b, .. } => Some((
+                to_screen((a.x as f64 / 1_000_000.0, a.y as f64 / 1_000_000.0)),
+                to_screen((b.x as f64 / 1_000_000.0, b.y as f64 / 1_000_000.0)),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !vector_lines.is_empty(),
+        "move tool preview must emit vector Line segments"
+    );
+    for (va, vb) in vector_lines {
         assert!(
-            !segment_intersects_rect(p, end, rect),
-            "snap label rect {rect:?} must be clear of move vector ({p:?} -> {end:?})"
+            !segment_intersects_rect(va, vb, label_rect),
+            "snap label '{label_text}' rect {label_rect:?} intersects move vector segment ({va:?} -> {vb:?})"
         );
     }
 }
@@ -3219,30 +3291,36 @@ fn overview_drawn_in_first_screenshot() {
     );
 }
 
-#[test]
-fn conformance_writes_200w_shots() {
-    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let shots_dir = ShotsDir::open();
+fn run_200w_shots(
+    catalogue: &ScreenCatalogue,
+    shots_dir: &ShotsDir,
+    board_tag: &str,
+    findings: &mut Vec<String>,
+) {
     let mut w200_shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
         .expect("200% fixed-window headless shell starts");
     w200_shell.shell.register_default_panels();
     w200_shell.egui_ctx().enable_accesskit();
     w200_shell.set_scale_factor(2.0);
-    let _board = common::TempBoard::open_with_tracks_and_violation(&mut w200_shell, "w200-test");
+    let _board = common::TempBoard::open_with_tracks_and_violation(&mut w200_shell, board_tag);
     w200_shell.render_initial();
 
-    let catalogue = ScreenCatalogue::stage2a();
     let mut ak = AccessKitSnapshot::default();
-    let mut findings = Vec::new();
     for id in ["main_window", "preferences", "board_setup"] {
         let entry = catalogue
             .entries()
             .iter()
             .find(|e| e.id == id)
-            .expect("screen in catalogue");
+            .expect("200w screen in catalogue");
         (entry.activate)(&mut w200_shell);
         step_and_sync(&mut w200_shell, &mut ak);
-        check_live_tree(id, "scale_2.0_fixed_window", &ak, [640.0, 400.0], &mut findings);
+        check_live_tree(
+            id,
+            "scale_2.0_fixed_window",
+            &ak,
+            [640.0, 400.0],
+            findings,
+        );
         let png = capture_entry_png(&w200_shell, entry);
         screenshot_has_non_uniform_pixels(&png);
         let out_path = shots_dir.path.join(format!("{id}_200w.png"));
@@ -3250,6 +3328,15 @@ fn conformance_writes_200w_shots() {
         assert!(out_path.exists(), "missing {}", out_path.display());
         (entry.deactivate)(&mut w200_shell);
     }
+}
+
+#[test]
+fn conformance_writes_200w_shots() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let shots_dir = ShotsDir::open();
+    let catalogue = ScreenCatalogue::stage2a();
+    let mut findings = Vec::new();
+    run_200w_shots(&catalogue, &shots_dir, "w200-test", &mut findings);
     assert!(
         findings.is_empty(),
         "200% fixed-window conformance findings ({}):\n{}",
