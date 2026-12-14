@@ -235,23 +235,24 @@ impl StatusBarState {
                 grid = format_length_readout(25_400_000, self.units)
             )
         };
-        let grid_width = measure_mono_width(ui, tokens, &longest_grid)
-            .max(measure_mono_width(ui, tokens, &grid_off))
-            .max(measure_mono_width(ui, tokens, &grid_text))
+        let grid_width = measure_font_width(ui, tokens, &longest_grid, &cursor_font)
+            .max(measure_font_width(ui, tokens, &grid_off, &cursor_font))
+            .max(measure_font_width(ui, tokens, &grid_text, &cursor_font))
             .ceil();
 
         // 4. Zoom
         let zoom_text = match self.zoom_pct {
-            Some(z) => format!("{z:.0}%"),
+            Some(z) => format!("{z:.0} %"),
             None => String::new(),
         };
-        let zoom_width = measure_mono_width(ui, tokens, "10000%")
-            .max(measure_mono_width(ui, tokens, &zoom_text))
+        let zoom_width = measure_font_width(ui, tokens, "10000 %", &cursor_font)
+            .max(measure_font_width(ui, tokens, &zoom_text, &cursor_font))
             .ceil();
 
         // 5. Active layer (size from all standard layer display names in the current locale)
         let layer_text = self.layer.as_deref().unwrap_or("--").to_owned();
-        let mut layer_max = measure_small_width(ui, tokens, "--");
+        let mut layer_max = measure_small_width(ui, tokens, "--")
+            .max(measure_small_width(ui, tokens, &layer_text));
         for id in (0..=38).map(LayerId).chain([LayerId::inner(30), LayerId::user(45)]) {
             let name = crate::panels::layers::layer_display_name_for_id(id);
             layer_max = layer_max.max(measure_small_width(ui, tokens, &name));
@@ -282,10 +283,11 @@ impl StatusBarState {
         };
         let mode_max = ticad_edit::tools::ALL_TOOL_TITLES
             .iter()
-            .copied()
-            .chain(std::iter::once(mode_select.as_str()))
-            .map(|t| measure_small_width(ui, tokens, t))
-            .fold(0.0_f32, f32::max);
+            .map(|t| crate::i18n::tool_title(t))
+            .chain(std::iter::once(mode_select.clone()))
+            .map(|t| measure_small_width(ui, tokens, &t))
+            .fold(0.0_f32, f32::max)
+            .max(measure_small_width(ui, tokens, &mode_text));
         let mode_width = mode_max.ceil();
 
         // Online DRC mode indicator (REQ_RUL_172)
@@ -314,7 +316,6 @@ impl StatusBarState {
         enum CellFont {
             Small,
             SmallMono,
-            Mono,
         }
 
         enum LeftItem {
@@ -342,9 +343,9 @@ impl StatusBarState {
             /// State-independent drop priority when horizontal space runs out (lowest dropped first).
             fn drop_priority(&self) -> u8 {
                 match self {
-                    Self::PendingKeys { .. } => 1,
-                    Self::Unrouted { .. } => 2,
-                    Self::SelectionFilter { .. } => 3,
+                    Self::Unrouted { .. } => 0,
+                    Self::SelectionFilter { .. } => 1,
+                    Self::PendingKeys { .. } => 2,
                     Self::Fixed { drop_priority, .. } => *drop_priority,
                 }
             }
@@ -352,12 +353,12 @@ impl StatusBarState {
 
         let mut left_items = vec![
             LeftItem::Fixed { width: cursor_width, text: cursor_text, font: CellFont::SmallMono, drop_priority: 10 },
-            LeftItem::Fixed { width: delta_width, text: delta_text, font: CellFont::SmallMono, drop_priority: 0 },
-            LeftItem::Fixed { width: grid_width, text: grid_text, font: CellFont::Mono, drop_priority: 5 },
-            LeftItem::Fixed { width: zoom_width, text: zoom_text, font: CellFont::Mono, drop_priority: 8 },
-            LeftItem::Fixed { width: layer_width, text: layer_text, font: CellFont::Small, drop_priority: 7 },
+            LeftItem::Fixed { width: delta_width, text: delta_text, font: CellFont::SmallMono, drop_priority: 7 },
+            LeftItem::Fixed { width: grid_width, text: grid_text, font: CellFont::SmallMono, drop_priority: 3 },
+            LeftItem::Fixed { width: zoom_width, text: zoom_text, font: CellFont::SmallMono, drop_priority: 8 },
+            LeftItem::Fixed { width: layer_width, text: layer_text, font: CellFont::Small, drop_priority: 6 },
             LeftItem::Fixed { width: units_width, text: units_text, font: CellFont::Small, drop_priority: 9 },
-            LeftItem::Fixed { width: mode_width, text: mode_text, font: CellFont::Small, drop_priority: 6 },
+            LeftItem::Fixed { width: mode_width, text: mode_text, font: CellFont::Small, drop_priority: 5 },
             LeftItem::Fixed { width: drc_width, text: drc_text, font: CellFont::Small, drop_priority: 4 },
         ];
 
@@ -480,7 +481,7 @@ impl StatusBarState {
         };
 
         // Single-row left cells + elided middle message/hint in the remaining space (UIG-015, UIG-058).
-        let cell_spacing = 1.0_f32;
+        let cell_spacing = tokens.space_s;
         let left_rect = Rect::from_min_max(row_rect.min, egui::pos2(right_min_x, row_rect.max.y));
         let left_needed = |items: &[LeftItem]| -> f32 {
             items.iter().map(LeftItem::width).sum::<f32>()
@@ -510,7 +511,6 @@ impl StatusBarState {
                             let resolved = match font {
                                 CellFont::Small => &tokens.text_small,
                                 CellFont::SmallMono => &cursor_font,
-                                CellFont::Mono => &tokens.text_mono,
                             };
                             fixed_cell(ui, width, &text, tokens, resolved, false);
                         }
@@ -560,14 +560,17 @@ impl StatusBarState {
                     } else if let Some(hint) = &self.tool_hint
                         && !hint.is_empty()
                     {
-                        let resp = ui.add(
-                            egui::Label::new(
-                                RichText::new(hint)
-                                    .font(tokens.text_small.clone())
-                                    .color(tokens.fg_text),
-                            )
-                            .truncate(),
+                        let (display_hint, truncate) =
+                            fit_tool_hint(ui, tokens, hint, middle_width);
+                        let mut label = egui::Label::new(
+                            RichText::new(&display_hint)
+                                .font(tokens.text_small.clone())
+                                .color(tokens.fg_text),
                         );
+                        if truncate {
+                            label = label.truncate();
+                        }
+                        let resp = ui.add(label);
                         crate::a11y::label_response(&resp, egui::accesskit::Role::Label, hint);
                     } else if let Some(hover) = &self.hover_info
                         && !hover.is_empty()
@@ -612,6 +615,32 @@ fn measure_small_width(ui: &Ui, tokens: &Tokens, text: &str) -> f32 {
             .size()
             .x
     })
+}
+
+/// Fit a tool hint into `max_width`:
+/// 1. Keep the whole hint if it fits.
+/// 2. Otherwise drop trailing `·`-separated parts while keeping leading parts whole.
+/// 3. Only if the first part alone does not fit, return `(first_part, true)` so the caller
+///    applies ellipsis truncation.
+fn fit_tool_hint(ui: &Ui, tokens: &Tokens, hint: &str, max_width: f32) -> (String, bool) {
+    if measure_small_width(ui, tokens, hint) <= max_width {
+        return (hint.to_owned(), false);
+    }
+    let parts: Vec<&str> = hint
+        .split('·')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect();
+    if parts.len() <= 1 {
+        return (hint.to_owned(), true);
+    }
+    for count in (1..parts.len()).rev() {
+        let candidate = parts[..count].join(" · ");
+        if measure_small_width(ui, tokens, &candidate) <= max_width {
+            return (candidate, false);
+        }
+    }
+    (parts[0].to_owned(), true)
 }
 
 fn format_journal_size(bytes: u64) -> String {
@@ -899,5 +928,40 @@ impl MessageBar {
         }
 
         events
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fit_tool_hint_drops_trailing_parts_before_ellipsis() {
+        let ctx = egui::Context::default();
+        let tokens = Tokens::dark();
+        let hint = "Click to add a corner · V via · / posture · Esc cancel";
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let full_w = measure_small_width(ui, &tokens, hint);
+            let two_w = measure_small_width(ui, &tokens, "Click to add a corner · V via");
+            let first_w = measure_small_width(ui, &tokens, "Click to add a corner");
+
+            assert_eq!(
+                fit_tool_hint(ui, &tokens, hint, full_w + 5.0),
+                (hint.to_owned(), false)
+            );
+            assert_eq!(
+                fit_tool_hint(ui, &tokens, hint, two_w + 1.0),
+                ("Click to add a corner · V via".to_owned(), false)
+            );
+            assert_eq!(
+                fit_tool_hint(ui, &tokens, hint, first_w + 1.0),
+                ("Click to add a corner".to_owned(), false)
+            );
+            assert_eq!(
+                fit_tool_hint(ui, &tokens, hint, first_w - 10.0),
+                ("Click to add a corner".to_owned(), true)
+            );
+        });
+        out.textures_delta.clear();
     }
 }

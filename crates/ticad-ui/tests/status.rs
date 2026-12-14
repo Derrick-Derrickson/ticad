@@ -612,13 +612,14 @@ fn status_bar_fields_not_truncated() {
     )
     .unwrap();
 
-    let mut shell = HeadlessShell::new(Some(board_path), [1280, 720]).expect("headless shell starts");
+    let mut shell = HeadlessShell::new(Some(board_path), [1920, 1080]).expect("headless shell starts");
     shell.render_initial();
 
     let assert_not_truncated = |shell: &HeadlessShell, text: &str| {
         let tokens = &shell.shell.state.ui_tokens;
+        let status_mono = egui::FontId::new(tokens.text_small.size, egui::FontFamily::Monospace);
         let needed_w = shell.egui_ctx().fonts_mut(|f| {
-            f.layout_no_wrap(text.to_owned(), tokens.text_mono.clone(), tokens.fg_text)
+            f.layout_no_wrap(text.to_owned(), status_mono, tokens.fg_text)
                 .size()
                 .x
         });
@@ -634,7 +635,7 @@ fn status_bar_fields_not_truncated() {
 
     assert_not_truncated(&shell, "Grid: 1.0000 mm");
     let zoom_initial = format!(
-        "{:.0}%",
+        "{:.0} %",
         ticad_edit::view_zoom::zoom_percent(&shell.shell.state.editor.view)
     );
     assert_not_truncated(&shell, &zoom_initial);
@@ -659,7 +660,7 @@ fn status_bar_fields_not_truncated() {
     );
 
     assert_not_truncated(&shell, "Grid: 1.0000 mm");
-    assert_not_truncated(&shell, "3200%");
+    assert_not_truncated(&shell, "3200 %");
 
     // Hide the grid ("(hidden)") and verify that label also fits without truncation.
     shell
@@ -671,7 +672,7 @@ fn status_bar_fields_not_truncated() {
         Duration::from_millis(70),
     );
     assert_not_truncated(&shell, "Grid: 1.0000 mm (hidden)");
-    assert_not_truncated(&shell, "3200%");
+    assert_not_truncated(&shell, "3200 %");
 
     drop(shell);
     let _ = std::fs::remove_dir_all(&dir);
@@ -695,7 +696,7 @@ fn status_zoom_matches_view() {
     shell.render_initial();
 
     let expected_initial = format!(
-        "{:.0}%",
+        "{:.0} %",
         ticad_edit::view_zoom::zoom_percent(&shell.shell.state.editor.view)
     );
     let initial = shell.visible_strings();
@@ -713,10 +714,10 @@ fn status_zoom_matches_view() {
         Duration::from_millis(50),
     );
     let expected_after = format!(
-        "{:.0}%",
+        "{:.0} %",
         ticad_edit::view_zoom::zoom_percent(&shell.shell.state.editor.view)
     );
-    assert_eq!(expected_after, "200%");
+    assert_eq!(expected_after, "200 %");
     let after = shell.visible_strings().to_vec();
     drop(shell);
     let _ = std::fs::remove_dir_all(&dir);
@@ -992,5 +993,305 @@ fn status_bar_cells_never_overlap() {
         }
     }
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn all_catalogue_tool_ids(shell: &HeadlessShell) -> Vec<String> {
+    let mut tool_ids: Vec<String> = shell
+        .shell
+        .menus
+        .tools()
+        .iter()
+        .map(|t| t.id.clone())
+        .collect();
+    for extra in ["drag", "vertex"] {
+        if !tool_ids.iter().any(|id| id == extra) {
+            tool_ids.push(extra.to_owned());
+        }
+    }
+    tool_ids
+}
+
+fn status_bar_cells(shell: &HeadlessShell) -> Vec<(String, egui::Rect, egui::Rect)> {
+    let status_bar = shell
+        .regions()
+        .status_bar
+        .expect("status_bar region must be present");
+    shell
+        .last_frame_clipped_texts()
+        .iter()
+        .filter(|(text, rect, _)| !text.is_empty() && status_bar.intersects(*rect))
+        .cloned()
+        .collect()
+}
+
+// Infrastructure test, no requirement (T2.600: every catalogue tool shows its whole hint at 1500x950, 100%, en).
+#[test]
+fn tool_hint_whole_at_default_size() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("ticad_tool_hint_whole_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let board_path = dir.join("board.kicad_pcb");
+    std::fs::write(
+        &board_path,
+        "(kicad_pcb (version 20240108) (generator \"pcbnew\") (general (thickness 1.6)) (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal) (44 \"Edge.Cuts\" user)) (setup (pad_to_mask_clearance 0)) (net 0 \"\") (net 1 \"SIG\") (gr_rect (start 0 0) (end 60 40) (stroke (width 0.1)) (layer \"Edge.Cuts\") (uuid \"edge-1\")))",
+    )
+    .unwrap();
+
+    let mut shell =
+        HeadlessShell::new(Some(board_path), [1500, 950])
+            .expect("headless shell starts");
+    shell.set_scale_factor(1.0);
+    shell.render_initial();
+
+    let tool_ids = all_catalogue_tool_ids(&shell);
+    let mut t_ms = 50u64;
+
+    for tool_id in &tool_ids {
+        assert!(
+            shell.shell.state.activate_interactive_tool(tool_id),
+            "failed to activate tool {tool_id}"
+        );
+        let canvas = shell.regions().canvas.expect("canvas region");
+        t_ms += 16;
+        shell.step_input(
+            egui::Event::PointerMoved(canvas.center()),
+            Duration::from_millis(t_ms),
+        );
+        shell.shell.state.status.cursor = Some(Point::new(mm_f64(24.0), mm_f64(27.0)));
+        shell.shell.state.status.delta = Some(Point::new(mm_f64(12.5), mm_f64(-36.1)));
+        shell.shell.state.status.unrouted_count = Some(2);
+        t_ms += 16;
+        shell.render_frame(Duration::from_millis(t_ms));
+
+        let hint = shell.shell.state.status.tool_hint.clone().unwrap_or_default();
+        if hint.is_empty() {
+            continue;
+        }
+        let cells = status_bar_cells(&shell);
+        assert!(
+            cells.iter().any(|(text, _, _)| text == &hint),
+            "expected whole tool hint '{hint}' for tool={tool_id} at 1500x950; got {:?}",
+            cells.iter().map(|(t, _, _)| t.as_str()).collect::<Vec<_>>()
+        );
+    }
+
+    drop(shell);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Infrastructure test, no requirement (T2.600: at 1280x800 in en and qps, at least the first hint part shows unelided).
+#[test]
+fn tool_hint_first_part_whole_at_1280() {
+    let _locale_guard = LOCALE_LOCK.write().unwrap_or_else(|e| e.into_inner());
+    struct LocaleReset;
+    impl Drop for LocaleReset {
+        fn drop(&mut self) {
+            ticad_ui::i18n::set_locale("en");
+        }
+    }
+    let _locale_reset = LocaleReset;
+
+    let dir = std::env::temp_dir().join(format!("ticad_tool_hint_1280_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let board_path = dir.join("board.kicad_pcb");
+    std::fs::write(
+        &board_path,
+        "(kicad_pcb (version 20240108) (generator \"pcbnew\") (general (thickness 1.6)) (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal) (44 \"Edge.Cuts\" user)) (setup (pad_to_mask_clearance 0)) (net 0 \"\") (net 1 \"SIG\") (gr_rect (start 0 0) (end 60 40) (stroke (width 0.1)) (layer \"Edge.Cuts\") (uuid \"edge-1\")))",
+    )
+    .unwrap();
+
+    let mut shell =
+        HeadlessShell::new(Some(board_path), [1280, 800])
+            .expect("headless shell starts");
+    shell.set_scale_factor(1.0);
+    shell.render_initial();
+
+    let tool_ids = all_catalogue_tool_ids(&shell);
+    let mut t_ms = 50u64;
+
+    for lang in ["en", "qps"] {
+        let mut params = ticad_engine::command::Params::default();
+        params.0.insert("language".into(), ticad_engine::command::Value::Text(lang.into()));
+        let reply = shell
+            .shell
+            .state
+            .handle
+            .invoke_tl("ui.language", params)
+            .recv()
+            .expect("ui.language reply");
+        assert!(!reply.is_error, "ui.language {lang} failed: {}", reply.text);
+
+        for tool_id in &tool_ids {
+            assert!(
+                shell.shell.state.activate_interactive_tool(tool_id),
+                "failed to activate tool {tool_id}"
+            );
+            let canvas = shell.regions().canvas.expect("canvas region");
+            t_ms += 16;
+            shell.step_input(
+                egui::Event::PointerMoved(canvas.center()),
+                Duration::from_millis(t_ms),
+            );
+            shell.shell.state.status.cursor = Some(Point::new(mm_f64(24.0), mm_f64(27.0)));
+            shell.shell.state.status.delta = Some(Point::new(mm_f64(12.5), mm_f64(-36.1)));
+            shell.shell.state.status.unrouted_count = Some(2);
+            t_ms += 16;
+            shell.render_frame(Duration::from_millis(t_ms));
+
+            let hint = shell.shell.state.status.tool_hint.clone().unwrap_or_default();
+            if hint.is_empty() {
+                continue;
+            }
+            let first_part = hint.split('·').next().unwrap_or("").trim();
+            let cells = status_bar_cells(&shell);
+            assert!(
+                cells
+                    .iter()
+                    .any(|(text, _, _)| text.starts_with(first_part) && !text.ends_with('…')),
+                "expected at least first hint part '{first_part}' unelided for tool={tool_id} lang={lang} at 1280x800; got {:?}",
+                cells.iter().map(|(t, _, _)| t.as_str()).collect::<Vec<_>>()
+            );
+        }
+    }
+
+    drop(shell);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Infrastructure test, no requirement (T2.600: dX/dY/D cell is kept in qps at 1280x800).
+#[test]
+fn delta_cell_kept_in_qps() {
+    let _locale_guard = LOCALE_LOCK.write().unwrap_or_else(|e| e.into_inner());
+    struct LocaleReset;
+    impl Drop for LocaleReset {
+        fn drop(&mut self) {
+            ticad_ui::i18n::set_locale("en");
+        }
+    }
+    let _locale_reset = LocaleReset;
+
+    let dir = std::env::temp_dir().join(format!("ticad_delta_qps_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let board_path = dir.join("board.kicad_pcb");
+    std::fs::write(
+        &board_path,
+        "(kicad_pcb (version 20240108) (generator \"pcbnew\") (general (thickness 1.6)) (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal) (44 \"Edge.Cuts\" user)) (setup (pad_to_mask_clearance 0)) (net 0 \"\") (net 1 \"SIG\") (gr_rect (start 0 0) (end 60 40) (stroke (width 0.1)) (layer \"Edge.Cuts\") (uuid \"edge-1\")))",
+    )
+    .unwrap();
+
+    let mut shell =
+        HeadlessShell::new(Some(board_path), [1280, 800])
+            .expect("headless shell starts");
+    shell.set_scale_factor(1.0);
+    shell.render_initial();
+
+    let mut params = ticad_engine::command::Params::default();
+    params.0.insert("language".into(), ticad_engine::command::Value::Text("qps".into()));
+    let reply = shell
+        .shell
+        .state
+        .handle
+        .invoke_tl("ui.language", params)
+        .recv()
+        .expect("ui.language reply");
+    assert!(!reply.is_error, "ui.language qps failed: {}", reply.text);
+
+    assert!(shell.shell.state.activate_interactive_tool("route"));
+    shell.shell.state.status.cursor = Some(Point::new(mm_f64(24.0), mm_f64(27.0)));
+    shell.shell.state.status.delta = Some(Point::new(mm_f64(12.5), mm_f64(-36.1)));
+    shell.shell.state.status.unrouted_count = Some(2);
+    shell.render_frame(Duration::from_millis(66));
+
+    let cells = status_bar_cells(&shell);
+    assert!(
+        cells.iter().any(|(text, _, _)| text.contains("đX:")),
+        "expected delta cell to be kept in qps at 1280x800; got {:?}",
+        cells.iter().map(|(t, _, _)| t.as_str()).collect::<Vec<_>>()
+    );
+
+    drop(shell);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Infrastructure test, no requirement (T2.600: adjacent status bar cells have a visible separator gap).
+#[test]
+fn status_cells_separated() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("ticad_cells_sep_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let board_path = dir.join("board.kicad_pcb");
+    std::fs::write(
+        &board_path,
+        "(kicad_pcb (version 20240108) (generator \"pcbnew\") (general (thickness 1.6)) (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal) (44 \"Edge.Cuts\" user)) (setup (pad_to_mask_clearance 0)) (net 0 \"\") (net 1 \"SIG\") (gr_rect (start 0 0) (end 60 40) (stroke (width 0.1)) (layer \"Edge.Cuts\") (uuid \"edge-1\")))",
+    )
+    .unwrap();
+
+    let mut shell =
+        HeadlessShell::new(Some(board_path), [1280, 800])
+            .expect("headless shell starts");
+    shell.set_scale_factor(1.0);
+    shell.render_initial();
+
+    assert!(shell.shell.state.activate_interactive_tool("route"));
+    shell.shell.state.status.cursor = Some(Point::new(mm_f64(24.0), mm_f64(27.0)));
+    shell.shell.state.status.delta = Some(Point::new(mm_f64(12.5), mm_f64(-36.1)));
+    shell.shell.state.status.unrouted_count = Some(4);
+    shell.render_frame(Duration::from_millis(66));
+
+    let mut cells = status_bar_cells(&shell);
+    cells.sort_by(|a, b| a.1.left().total_cmp(&b.1.left()));
+    let min_gap = shell.shell.state.ui_tokens.space_s - 1.5;
+    for pair in cells.windows(2) {
+        let (t1, r1, _) = &pair[0];
+        let (t2, r2, _) = &pair[1];
+        let gap = r2.left() - r1.right();
+        assert!(
+            gap >= min_gap,
+            "adjacent status cells '{t1}' ({r1:?}) and '{t2}' ({r2:?}) lack separator gap (gap={gap:.2} < {min_gap:.2})"
+        );
+    }
+
+    drop(shell);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Infrastructure test, no requirement (T2.600: zoom cell has a space before '%', e.g. '351 %').
+#[test]
+fn zoom_cell_has_space_before_percent() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("ticad_zoom_space_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let board_path = dir.join("board.kicad_pcb");
+    std::fs::write(
+        &board_path,
+        "(kicad_pcb (version 20240108) (generator \"pcbnew\") (general (thickness 1.6)) (layers (0 \"F.Cu\" signal)) (setup (pad_to_mask_clearance 0)) (net 0 \"\"))",
+    )
+    .unwrap();
+
+    let mut shell = HeadlessShell::new(Some(board_path), [1280, 800]).expect("headless shell starts");
+    shell.render_initial();
+    shell
+        .shell
+        .state
+        .send_command("view.zoom", ticad_engine::command::Params::new().text("level", "351%"));
+    shell.step_input(
+        egui::Event::PointerMoved(egui::pos2(20.0, 20.0)),
+        Duration::from_millis(50),
+    );
+
+    let cells = status_bar_cells(&shell);
+    assert!(
+        cells.iter().any(|(text, _, _)| text == "351 %"),
+        "expected zoom cell '351 %' with space before '%'; got {:?}",
+        cells.iter().map(|(t, _, _)| t.as_str()).collect::<Vec<_>>()
+    );
+
+    drop(shell);
     let _ = std::fs::remove_dir_all(&dir);
 }
