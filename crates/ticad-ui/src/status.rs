@@ -3,24 +3,21 @@
 
 use std::time::{Duration, Instant};
 
-use egui::{Align, CornerRadius, Frame, Layout, Margin, ProgressBar, RichText, Stroke, Ui, Vec2};
+use egui::{
+    Align, CornerRadius, Frame, Layout, Margin, ProgressBar, Rect, RichText, Stroke, Ui, UiBuilder,
+    Vec2,
+};
 use ticad_core::jobs::JobInfo;
 use ticad_edit::state::{EditorState, RuleMode};
-use ticad_model::numeric::{format_length, LengthUnit};
+use ticad_model::layer::LayerId;
+use ticad_model::numeric::LengthUnit;
 use ticad_model::units::{Nm, Point};
 
 use crate::tokens::Tokens;
+use crate::widgets::fields::format_length_readout;
 
 /// Default duration for transient status-bar messages (UIG-113 level 2).
 const TRANSIENT_MESSAGE_TTL: Duration = Duration::from_secs(5);
-
-/// Fixed widths (in logical pixels) for status-bar cells so values do not shift (UIG-015).
-const W_CURSOR: f32 = 170.0;
-const W_DELTA: f32 = 280.0;
-const W_LAYER: f32 = 76.0;
-const W_UNITS: f32 = 40.0;
-const W_MODE: f32 = 90.0;
-const W_DRC_MODE: f32 = 120.0;
 
 /// Background job progress shown in the status bar (UIG-110).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -178,239 +175,443 @@ impl StatusBarState {
         let now = Instant::now();
         self.expire_transient(now);
         let mut events = Vec::new();
-        let precision = unit_precision(self.units);
 
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = tokens.space_s;
+        let cursor_font = status_mono_font(tokens);
+        // 1. Cursor position
+        let cursor_text = crate::status_fields::format_cursor_readout(self.cursor, self.units);
+        let longest_cursor = crate::status_fields::format_cursor_readout(
+            Some(Point::new(-100_000_000, -100_000_000)),
+            self.units,
+        );
+        let cursor_empty = crate::status_fields::format_cursor_readout(None, self.units);
+        let cursor_width = measure_font_width(ui, tokens, &longest_cursor, &cursor_font)
+            .max(measure_font_width(ui, tokens, &cursor_empty, &cursor_font))
+            .max(measure_font_width(ui, tokens, &cursor_text, &cursor_font))
+            .ceil();
 
-            // 1. Cursor position
-            let cursor_text = crate::status_fields::format_cursor_readout(self.cursor, self.units);
-            fixed_cell(ui, W_CURSOR, &cursor_text, tokens, false);
+        // 2. Relative position (dx, dy, dist or polar R, angle); reserve delta cell even when inactive (UIG-015)
+        let delta_text = crate::status_fields::format_relative_readout(
+            self.delta,
+            self.units,
+            self.polar_coords,
+        );
+        let longest_delta = crate::status_fields::format_relative_readout(
+            Some(Point::new(-100_000_000, -100_000_000)),
+            self.units,
+            self.polar_coords,
+        );
+        let delta_width = measure_font_width(ui, tokens, &longest_delta, &cursor_font)
+            .max(measure_font_width(ui, tokens, &delta_text, &cursor_font))
+            .ceil();
 
-            // 2. Relative position (dx, dy, dist or polar R, angle); reserve W_DELTA even when inactive (UIG-015)
-            let delta_text = crate::status_fields::format_relative_readout(
-                self.delta,
-                self.units,
-                self.polar_coords,
-            );
-            fixed_cell(ui, W_DELTA, &delta_text, tokens, false);
-
-            // 3. Active grid
-            let grid_off = crate::tr!(
-                "status-grid-off",
-                context: "Status bar label when snap grid is disabled"
-            );
-            let grid_text = match (self.grid, self.grid_hidden) {
-                (Some(g), true) => crate::tr!(
-                    "status-grid-hidden",
-                    context: "Active snap grid spacing in the status bar when grid is hidden",
-                    grid = format_length(g, self.units, precision)
-                ),
-                (Some(g), false) => crate::tr!(
-                    "status-grid",
-                    context: "Active snap grid spacing in the status bar",
-                    grid = format_length(g, self.units, precision)
-                ),
-                (None, _) => grid_off.clone(),
-            };
-            let longest_grid = crate::tr!(
+        // 3. Active grid
+        let grid_off = crate::tr!(
+            "status-grid-off",
+            context: "Status bar label when snap grid is disabled"
+        );
+        let grid_text = match (self.grid, self.grid_hidden) {
+            (Some(g), true) => crate::tr!(
                 "status-grid-hidden",
                 context: "Active snap grid spacing in the status bar when grid is hidden",
-                grid = format_length(25_400_000, self.units, precision)
-            );
-            let grid_width = measure_mono_width(ui, tokens, &longest_grid)
-                .max(measure_mono_width(ui, tokens, &grid_off))
-                .max(measure_mono_width(ui, tokens, &grid_text))
-                .ceil()
-                + 2.0;
-            fixed_cell(ui, grid_width, &grid_text, tokens, false);
+                grid = format_length_readout(g, self.units)
+            ),
+            (Some(g), false) => crate::tr!(
+                "status-grid",
+                context: "Active snap grid spacing in the status bar",
+                grid = format_length_readout(g, self.units)
+            ),
+            (None, _) => grid_off.clone(),
+        };
+        let longest_grid = if self.grid_hidden {
+            crate::tr!(
+                "status-grid-hidden",
+                context: "Active snap grid spacing in the status bar when grid is hidden",
+                grid = format_length_readout(25_400_000, self.units)
+            )
+        } else {
+            crate::tr!(
+                "status-grid",
+                context: "Active snap grid spacing in the status bar",
+                grid = format_length_readout(25_400_000, self.units)
+            )
+        };
+        let grid_width = measure_mono_width(ui, tokens, &longest_grid)
+            .max(measure_mono_width(ui, tokens, &grid_off))
+            .max(measure_mono_width(ui, tokens, &grid_text))
+            .ceil();
 
-            // 4. Zoom
-            let zoom_text = match self.zoom_pct {
-                Some(z) => format!("{z:.0}%"),
-                None => String::new(),
-            };
-            let zoom_width = measure_mono_width(ui, tokens, "10000%")
-                .max(measure_mono_width(ui, tokens, &zoom_text))
-                .ceil()
-                + 2.0;
-            fixed_cell(ui, zoom_width, &zoom_text, tokens, false);
+        // 4. Zoom
+        let zoom_text = match self.zoom_pct {
+            Some(z) => format!("{z:.0}%"),
+            None => String::new(),
+        };
+        let zoom_width = measure_mono_width(ui, tokens, "10000%")
+            .max(measure_mono_width(ui, tokens, &zoom_text))
+            .ceil();
 
-            // 5. Active layer
-            let layer_text = self.layer.as_deref().unwrap_or("--");
-            fixed_cell(ui, W_LAYER, layer_text, tokens, false);
+        // 5. Active layer (size from all standard layer display names in the current locale)
+        let layer_text = self.layer.as_deref().unwrap_or("--").to_owned();
+        let mut layer_max = measure_small_width(ui, tokens, "--");
+        for id in (0..=38).map(LayerId).chain([LayerId::inner(30), LayerId::user(45)]) {
+            let name = crate::panels::layers::layer_display_name_for_id(id);
+            layer_max = layer_max.max(measure_small_width(ui, tokens, &name));
+        }
+        let layer_width = layer_max.ceil();
 
-            // 6. Unit system
-            fixed_cell(ui, W_UNITS, self.units.suffix(), tokens, false);
+        // 6. Unit system (size from all unit suffixes)
+        let units_text = self.units.suffix().to_owned();
+        let units_max = [
+            LengthUnit::Mm,
+            LengthUnit::Mil,
+            LengthUnit::In,
+            LengthUnit::Um,
+        ]
+        .iter()
+        .map(|u| measure_small_width(ui, tokens, u.suffix()))
+        .fold(0.0_f32, f32::max);
+        let units_width = units_max.ceil();
 
-            // 7. Active tool / mode
-            let mode_text = match &self.mode {
-                Some(m) => m.clone(),
-                None => crate::tr!(
-                    "status-mode-select",
-                    context: "Default active tool or mode label in the status bar when no tool is active"
-                ),
-            };
-            fixed_cell(ui, W_MODE, &mode_text, tokens, false);
+        // 7. Active tool / mode (size from all Tool::title() values in ticad-edit plus default)
+        let mode_select = crate::tr!(
+            "status-mode-select",
+            context: "Default active tool or mode label in the status bar when no tool is active"
+        );
+        let mode_text = match &self.mode {
+            Some(m) => m.clone(),
+            None => mode_select.clone(),
+        };
+        let mode_max = ticad_edit::tools::ALL_TOOL_TITLES
+            .iter()
+            .copied()
+            .chain(std::iter::once(mode_select.as_str()))
+            .map(|t| measure_small_width(ui, tokens, t))
+            .fold(0.0_f32, f32::max);
+        let mode_width = mode_max.ceil();
 
-            // Online DRC mode indicator (REQ_RUL_172)
-            let drc_text = match self.rule_mode {
-                RuleMode::Block => crate::tr!(
-                    "status-drc-block",
-                    context: "Online DRC mode indicator in the status bar when violations block the edit"
-                ),
-                RuleMode::Highlight => crate::tr!(
-                    "status-drc-highlight",
-                    context: "Online DRC mode indicator in the status bar when violations are highlighted"
-                ),
-                RuleMode::Ignore => crate::tr!(
-                    "status-drc-ignore",
-                    context: "Online DRC mode indicator in the status bar when violations are ignored"
-                ),
-            };
-            fixed_cell(ui, W_DRC_MODE, &drc_text, tokens, false);
+        // Online DRC mode indicator (REQ_RUL_172)
+        let drc_block = crate::tr!(
+            "status-drc-block",
+            context: "Online DRC mode indicator in the status bar when violations block the edit"
+        );
+        let drc_highlight = crate::tr!(
+            "status-drc-highlight",
+            context: "Online DRC mode indicator in the status bar when violations are highlighted"
+        );
+        let drc_ignore = crate::tr!(
+            "status-drc-ignore",
+            context: "Online DRC mode indicator in the status bar when violations are ignored"
+        );
+        let drc_width = measure_small_width(ui, tokens, &drc_block)
+            .max(measure_small_width(ui, tokens, &drc_highlight))
+            .max(measure_small_width(ui, tokens, &drc_ignore))
+            .ceil();
+        let drc_text = match self.rule_mode {
+            RuleMode::Block => drc_block,
+            RuleMode::Highlight => drc_highlight,
+            RuleMode::Ignore => drc_ignore,
+        };
 
-            // Active selection filter summary when non-default (REQ_UI_114)
-            if let Some(summary) = &self.selection_filter {
-                let resp = ui.label(
-                    RichText::new(summary)
-                        .font(tokens.text_small.clone())
-                        .color(tokens.accent),
-                );
-                crate::a11y::label_response(&resp, egui::accesskit::Role::Label, summary);
-            }
+        enum CellFont {
+            Small,
+            SmallMono,
+            Mono,
+        }
 
-            // 8. Pending key sequence (UIG-015)
-            if let Some(keys) = &self.pending_keys {
-                ui.label(
-                    RichText::new(keys)
-                        .font(tokens.text_mono.clone())
-                        .color(tokens.accent),
-                );
-            }
+        enum LeftItem {
+            Fixed {
+                width: f32,
+                text: String,
+                font: CellFont,
+                drop_priority: u8,
+            },
+            SelectionFilter { width: f32, text: String },
+            PendingKeys { width: f32, text: String },
+            Unrouted { width: f32, count: usize },
+        }
 
-            // Unrouted count (T2.118, ARCH_UI_013)
-            if let Some(unrouted) = self.unrouted_count
-                && crate::status_unrouted::show_unrouted_cell(ui, tokens, unrouted)
-            {
-                events.push(StatusBarEvent::NextUnrouted);
-            }
-
-            // Transient message (UIG-113 level 2) or active tool hint line (UIG-058)
-            if let Some(msg) = &self.transient {
-                let remaining = msg.expires_at.saturating_duration_since(now);
-                if !remaining.is_zero() {
-                    ui.ctx().request_repaint_after(remaining);
+        impl LeftItem {
+            fn width(&self) -> f32 {
+                match self {
+                    Self::Fixed { width, .. }
+                    | Self::SelectionFilter { width, .. }
+                    | Self::PendingKeys { width, .. }
+                    | Self::Unrouted { width, .. } => *width,
                 }
-                ui.label(
-                    RichText::new(&msg.text)
-                        .font(tokens.text_small.clone())
-                        .color(tokens.fg_text),
-                );
-            } else if let Some(hint) = &self.tool_hint
-                && !hint.is_empty()
-            {
-                let resp = ui.label(
-                    RichText::new(hint)
-                        .font(tokens.text_small.clone())
-                        .color(tokens.fg_text),
-                );
-                crate::a11y::label_response(&resp, egui::accesskit::Role::Label, hint);
             }
 
-            // Hovered object readout (UIG-053)
-            if self.transient.is_none()
-                && let Some(hover) = &self.hover_info
-                && !hover.is_empty()
-            {
-                let resp = ui.label(
-                    RichText::new(hover)
-                        .font(tokens.text_small.clone())
-                        .color(tokens.fg_text),
-                );
-                crate::a11y::label_response(&resp, egui::accesskit::Role::Label, hover);
+            /// State-independent drop priority when horizontal space runs out (lowest dropped first).
+            fn drop_priority(&self) -> u8 {
+                match self {
+                    Self::PendingKeys { .. } => 1,
+                    Self::Unrouted { .. } => 2,
+                    Self::SelectionFilter { .. } => 3,
+                    Self::Fixed { drop_priority, .. } => *drop_priority,
+                }
             }
+        }
 
-            // Menubar restore hint (UIG-010: shown while menubar is hidden until restored once)
-            if self.show_menubar_hint {
-                let hint = crate::tr!(
-                    "status-show-menubar-hint",
-                    context: "Status bar hint shown when the menu bar is hidden"
-                );
-                let resp = ui.label(
-                    RichText::new(&hint)
-                        .font(tokens.text_small.clone())
-                        .color(tokens.fg_text),
-                );
-                crate::a11y::label_response(&resp, egui::accesskit::Role::Label, &hint);
-            }
+        let mut left_items = vec![
+            LeftItem::Fixed { width: cursor_width, text: cursor_text, font: CellFont::SmallMono, drop_priority: 10 },
+            LeftItem::Fixed { width: delta_width, text: delta_text, font: CellFont::SmallMono, drop_priority: 0 },
+            LeftItem::Fixed { width: grid_width, text: grid_text, font: CellFont::Mono, drop_priority: 5 },
+            LeftItem::Fixed { width: zoom_width, text: zoom_text, font: CellFont::Mono, drop_priority: 8 },
+            LeftItem::Fixed { width: layer_width, text: layer_text, font: CellFont::Small, drop_priority: 7 },
+            LeftItem::Fixed { width: units_width, text: units_text, font: CellFont::Small, drop_priority: 9 },
+            LeftItem::Fixed { width: mode_width, text: mode_text, font: CellFont::Small, drop_priority: 6 },
+            LeftItem::Fixed { width: drc_width, text: drc_text, font: CellFont::Small, drop_priority: 4 },
+        ];
 
-            // Right-aligned indicators and background job progress (UIG-024, UIG-110)
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if let Some(bytes) = self.journal_bytes {
-                    ui.label(
-                        RichText::new(format_journal_size(bytes))
-                            .font(tokens.text_small.clone())
-                            .color(tokens.fg_inactive),
-                    );
-                }
-                if self.software_renderer {
-                    let sw_text = crate::tr!(
-                        "status-software-renderer",
-                        context: "Status bar indicator when running with a software GPU renderer"
-                    );
-                    ui.label(
-                        RichText::new(sw_text)
-                            .font(tokens.text_small.clone())
-                            .color(tokens.fg_neutral),
-                    );
-                }
-                if let Some(live) = &self.live_indicator {
-                    ui.label(
-                        RichText::new(live)
-                            .font(tokens.text_small.clone())
-                            .color(tokens.accent),
-                    );
-                }
-                for job in &self.jobs {
-                    let cancel_label = crate::tr!(
-                        "status-job-cancel",
-                        context: "Button in the status bar to cancel a running background job"
-                    );
-                    if !job.cancelled && ui.small_button(cancel_label).clicked() {
-                        events.push(StatusBarEvent::CancelJob {
-                            key: job.key.clone(),
-                        });
-                    }
-                    let frac = match job.progress {
-                        Some((done, total)) if total > 0 => {
-                            (done as f32 / total as f32).clamp(0.0, 1.0)
-                        }
-                        _ => 0.0,
-                    };
-                    let mut bar = ProgressBar::new(frac).desired_width(80.0);
-                    if let Some((done, total)) = job.progress {
-                        bar = bar.text(format!("{done}/{total}"));
-                    }
-                    ui.add(bar);
-                    ui.label(
-                        RichText::new(&job.title)
-                            .font(tokens.text_small.clone())
-                            .color(tokens.fg_text),
-                    );
-                }
+        if let Some(summary) = &self.selection_filter {
+            let w = measure_small_width(ui, tokens, summary).ceil() + 2.0;
+            left_items.push(LeftItem::SelectionFilter {
+                width: w,
+                text: summary.clone(),
             });
-        });
+        }
+        if let Some(keys) = &self.pending_keys {
+            let w = measure_mono_width(ui, tokens, keys).ceil() + 2.0;
+            left_items.push(LeftItem::PendingKeys {
+                width: w,
+                text: keys.clone(),
+            });
+        }
+        if let Some(unrouted) = self.unrouted_count {
+            let unrouted_text = crate::tr!(
+                "status-unrouted",
+                context: "Number of unrouted nets shown in the status bar",
+                count = unrouted
+            );
+            let w = measure_small_width(ui, tokens, &unrouted_text).ceil() + 2.0;
+            left_items.push(LeftItem::Unrouted {
+                width: w,
+                count: unrouted,
+            });
+        }
+
+        let spacing = tokens.space_s;
+        let journal_text = self.journal_bytes.map(format_journal_size);
+        let sw_text = if self.software_renderer {
+            Some(crate::tr!(
+                "status-software-renderer",
+                context: "Status bar indicator when running with a software GPU renderer"
+            ))
+        } else {
+            None
+        };
+        let cancel_label = if self.jobs.iter().any(|j| !j.cancelled) {
+            Some(crate::tr!(
+                "status-job-cancel",
+                context: "Button in the status bar to cancel a running background job"
+            ))
+        } else {
+            None
+        };
+        let has_right = journal_text.is_some()
+            || sw_text.is_some()
+            || self.live_indicator.is_some()
+            || !self.jobs.is_empty();
+
+        let total_width = ui.available_width().max(1.0);
+        let (row_rect, _) = ui.allocate_exact_size(Vec2::new(total_width, tokens.row), egui::Sense::hover());
+
+        // Right-aligned indicators and background job progress (UIG-024, UIG-110).
+        // Lay these out first so the middle hint receives the exact remaining space without
+        // hand-estimating widget widths.
+        let right_min_x = if has_right {
+            let right_resp = ui.scope_builder(
+                UiBuilder::new()
+                    .max_rect(row_rect)
+                    .layout(Layout::right_to_left(Align::Center)),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = spacing;
+                    if let Some(t) = &journal_text {
+                        ui.label(
+                            RichText::new(t)
+                                .font(tokens.text_small.clone())
+                                .color(tokens.fg_inactive),
+                        );
+                    }
+                    if let Some(t) = &sw_text {
+                        ui.label(
+                            RichText::new(t)
+                                .font(tokens.text_small.clone())
+                                .color(tokens.fg_neutral),
+                        );
+                    }
+                    if let Some(live) = &self.live_indicator {
+                        ui.label(
+                            RichText::new(live)
+                                .font(tokens.text_small.clone())
+                                .color(tokens.accent),
+                        );
+                    }
+                    for job in &self.jobs {
+                        if !job.cancelled
+                            && let Some(cl) = &cancel_label
+                            && ui.small_button(cl).clicked()
+                        {
+                            events.push(StatusBarEvent::CancelJob {
+                                key: job.key.clone(),
+                            });
+                        }
+                        let frac = match job.progress {
+                            Some((done, total)) if total > 0 => {
+                                (done as f32 / total as f32).clamp(0.0, 1.0)
+                            }
+                            _ => 0.0,
+                        };
+                        let mut bar = ProgressBar::new(frac).desired_width(80.0);
+                        if let Some((done, total)) = job.progress {
+                            bar = bar.text(format!("{done}/{total}"));
+                        }
+                        ui.add(bar);
+                        ui.label(
+                            RichText::new(&job.title)
+                                .font(tokens.text_small.clone())
+                                .color(tokens.fg_text),
+                        );
+                    }
+                    ui.min_rect().min.x
+                },
+            );
+            (right_resp.inner - spacing).max(row_rect.min.x)
+        } else {
+            row_rect.max.x
+        };
+
+        // Single-row left cells + elided middle message/hint in the remaining space (UIG-015, UIG-058).
+        let cell_spacing = 1.0_f32;
+        let left_rect = Rect::from_min_max(row_rect.min, egui::pos2(right_min_x, row_rect.max.y));
+        let left_needed = |items: &[LeftItem]| -> f32 {
+            items.iter().map(LeftItem::width).sum::<f32>()
+                + cell_spacing * items.len().saturating_sub(1) as f32
+        };
+        // Fixed, state-independent drop order when space runs out (never depends on self.delta or self.transient).
+        while !left_items.is_empty() && left_needed(&left_items) > left_rect.width() + 0.5 {
+            let drop_idx = left_items
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, item)| item.drop_priority())
+                .map(|(idx, _)| idx)
+                .unwrap();
+            left_items.remove(drop_idx);
+        }
+        ui.scope_builder(
+            UiBuilder::new()
+                .max_rect(left_rect)
+                .layout(Layout::left_to_right(Align::Center)),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = cell_spacing;
+                ui.set_clip_rect(left_rect.intersect(ui.clip_rect()));
+
+                for item in left_items {
+                    match item {
+                        LeftItem::Fixed { width, text, font, .. } => {
+                            let resolved = match font {
+                                CellFont::Small => &tokens.text_small,
+                                CellFont::SmallMono => &cursor_font,
+                                CellFont::Mono => &tokens.text_mono,
+                            };
+                            fixed_cell(ui, width, &text, tokens, resolved, false);
+                        }
+                        LeftItem::SelectionFilter { text, .. } => {
+                            let resp = ui.label(
+                                RichText::new(&text)
+                                    .font(tokens.text_small.clone())
+                                    .color(tokens.accent),
+                            );
+                            crate::a11y::label_response(
+                                &resp,
+                                egui::accesskit::Role::Label,
+                                &text,
+                            );
+                        }
+                        LeftItem::PendingKeys { text, .. } => {
+                            ui.label(
+                                RichText::new(&text)
+                                    .font(tokens.text_mono.clone())
+                                    .color(tokens.accent),
+                            );
+                        }
+                        LeftItem::Unrouted { count, .. } => {
+                            if crate::status_unrouted::show_unrouted_cell(ui, tokens, count) {
+                                events.push(StatusBarEvent::NextUnrouted);
+                            }
+                        }
+                    }
+                }
+
+                let middle_width = ui.available_width().max(0.0);
+                if middle_width >= 16.0 {
+                    // Transient message (UIG-113 level 2) or active tool hint line (UIG-058)
+                    if let Some(msg) = &self.transient {
+                        let remaining = msg.expires_at.saturating_duration_since(now);
+                        if !remaining.is_zero() {
+                            ui.ctx().request_repaint_after(remaining);
+                        }
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&msg.text)
+                                    .font(tokens.text_small.clone())
+                                    .color(tokens.fg_text),
+                            )
+                            .truncate(),
+                        );
+                    } else if let Some(hint) = &self.tool_hint
+                        && !hint.is_empty()
+                    {
+                        let resp = ui.add(
+                            egui::Label::new(
+                                RichText::new(hint)
+                                    .font(tokens.text_small.clone())
+                                    .color(tokens.fg_text),
+                            )
+                            .truncate(),
+                        );
+                        crate::a11y::label_response(&resp, egui::accesskit::Role::Label, hint);
+                    } else if let Some(hover) = &self.hover_info
+                        && !hover.is_empty()
+                    {
+                        // Hovered object readout (UIG-053)
+                        let resp = ui.add(
+                            egui::Label::new(
+                                RichText::new(hover)
+                                    .font(tokens.text_small.clone())
+                                    .color(tokens.fg_text),
+                            )
+                            .truncate(),
+                        );
+                        crate::a11y::label_response(&resp, egui::accesskit::Role::Label, hover);
+                    } else if self.show_menubar_hint {
+                        // Menubar restore hint (UIG-010: shown while menubar is hidden until restored once)
+                        let hint = crate::tr!(
+                            "status-show-menubar-hint",
+                            context: "Status bar hint shown when the menu bar is hidden"
+                        );
+                        let resp = ui.add(
+                            egui::Label::new(
+                                RichText::new(&hint)
+                                    .font(tokens.text_small.clone())
+                                    .color(tokens.fg_text),
+                            )
+                            .truncate(),
+                        );
+                        crate::a11y::label_response(&resp, egui::accesskit::Role::Label, &hint);
+                    }
+                }
+            },
+        );
 
         events
     }
 }
 
-fn unit_precision(unit: LengthUnit) -> u32 {
-    match unit {
-        LengthUnit::Mm | LengthUnit::In => 2,
-        LengthUnit::Mil | LengthUnit::Um => 1,
-    }
+fn measure_small_width(ui: &Ui, tokens: &Tokens, text: &str) -> f32 {
+    ui.fonts_mut(|f| {
+        f.layout_no_wrap(text.to_owned(), tokens.text_small.clone(), tokens.fg_text)
+            .size()
+            .x
+    })
 }
 
 fn format_journal_size(bytes: u64) -> String {
@@ -435,15 +636,30 @@ fn format_journal_size(bytes: u64) -> String {
     }
 }
 
-fn measure_mono_width(ui: &Ui, tokens: &Tokens, text: &str) -> f32 {
+fn status_mono_font(tokens: &Tokens) -> egui::FontId {
+    egui::FontId::new(tokens.text_small.size, egui::FontFamily::Monospace)
+}
+
+fn measure_font_width(ui: &Ui, tokens: &Tokens, text: &str, font: &egui::FontId) -> f32 {
     ui.fonts_mut(|f| {
-        f.layout_no_wrap(text.to_owned(), tokens.text_mono.clone(), tokens.fg_text)
+        f.layout_no_wrap(text.to_owned(), font.clone(), tokens.fg_text)
             .size()
             .x
     })
 }
 
-fn fixed_cell(ui: &mut Ui, width: f32, text: &str, tokens: &Tokens, muted: bool) {
+fn measure_mono_width(ui: &Ui, tokens: &Tokens, text: &str) -> f32 {
+    measure_font_width(ui, tokens, text, &tokens.text_mono)
+}
+
+fn fixed_cell(
+    ui: &mut Ui,
+    width: f32,
+    text: &str,
+    tokens: &Tokens,
+    font: &egui::FontId,
+    muted: bool,
+) {
     let color = if muted {
         tokens.fg_inactive
     } else {
@@ -456,12 +672,7 @@ fn fixed_cell(ui: &mut Ui, width: f32, text: &str, tokens: &Tokens, muted: bool)
             ui.set_min_width(width);
             ui.set_max_width(width);
             let resp = ui.add(
-                egui::Label::new(
-                    RichText::new(text)
-                        .font(tokens.text_mono.clone())
-                        .color(color),
-                )
-                .truncate(),
+                egui::Label::new(RichText::new(text).font(font.clone()).color(color)).truncate(),
             );
             crate::a11y::label_response(&resp, egui::accesskit::Role::Label, text);
         },

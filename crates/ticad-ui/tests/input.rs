@@ -381,7 +381,7 @@ fn req_ui_071_single_hotkey_switches_unit_system() {
         "unit toggle must not change board revision"
     );
     let mil_text = shell.visible_strings().join("\n");
-    let expected_mil_x = ticad_model::numeric::format_length(cursor_pt.x, LengthUnit::Mil, 1);
+    let expected_mil_x = ticad_ui::widgets::fields::format_length_readout(cursor_pt.x, LengthUnit::Mil);
     assert!(
         shell.visible_strings().iter().any(|s| s == "mil") && mil_text.contains(&expected_mil_x),
         "status bar and cursor readout must switch to mil in the same frame: {mil_text}"
@@ -395,7 +395,7 @@ fn req_ui_071_single_hotkey_switches_unit_system() {
     assert_eq!(shell.shell.state.status.units, LengthUnit::In);
     assert_eq!(shell.shell.state.snapshot.as_ref().unwrap().rev, rev0);
     let in_text = shell.visible_strings().join("\n");
-    let expected_in_x = ticad_model::numeric::format_length(cursor_pt.x, LengthUnit::In, 2);
+    let expected_in_x = ticad_ui::widgets::fields::format_length_readout(cursor_pt.x, LengthUnit::In);
     assert!(
         shell.visible_strings().iter().any(|s| s == "in") && in_text.contains(&expected_in_x),
         "status bar and cursor readout must switch to inch in the same frame: {in_text}"
@@ -409,7 +409,7 @@ fn req_ui_071_single_hotkey_switches_unit_system() {
     assert_eq!(shell.shell.state.status.units, LengthUnit::Mm);
     assert_eq!(shell.shell.state.snapshot.as_ref().unwrap().rev, rev0);
     let mm_text = shell.visible_strings().join("\n");
-    let expected_mm_x = ticad_model::numeric::format_length(cursor_pt.x, LengthUnit::Mm, 2);
+    let expected_mm_x = ticad_ui::widgets::fields::format_length_readout(cursor_pt.x, LengthUnit::Mm);
     assert!(
         shell.visible_strings().iter().any(|s| s == "mm") && mm_text.contains(&expected_mm_x),
         "status bar and cursor readout must cycle back to mm in the same frame: {mm_text}"

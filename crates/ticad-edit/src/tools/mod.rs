@@ -36,3 +36,20 @@ pub use select_rect::{
 pub use steps::{Segment, StepList, ToolBackHandle};
 pub use target::{TargetEvent, TargetPhase, TargetPickTool, Targets};
 pub use vertex::{VertexTool, VERTEX_TOOL_ID};
+
+/// All interactive tool titles returned by [`crate::tool::Tool::title`].
+pub const ALL_TOOL_TITLES: &[&str] = &[
+    "Select",
+    "Move",
+    "Route",
+    "Draw",
+    "Drag",
+    "Vertex Editor",
+    "Measure",
+    "Lasso Select",
+    "Select by Line",
+    "Select Outside Area",
+    "Placement Mode",
+    "Pick targets",
+    "Zoom to Rectangle",
+];

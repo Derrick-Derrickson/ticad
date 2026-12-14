@@ -11,11 +11,11 @@ use ticad_edit::tool::Modifiers as ToolModifiers;
 use ticad_edit::view::{ScreenPoint, ViewportSize};
 use ticad_edit::view_zoom::zoom_percent;
 use ticad_model::layerdefs::Origins;
-use ticad_model::numeric::{format_length, LengthUnit, Udeg, UDEG_PER_DEG};
+use ticad_model::numeric::{LengthUnit, Udeg, UDEG_PER_DEG};
 use ticad_model::units::{Nm, Point};
 
 use crate::app::ShellState;
-use crate::widgets::fields::format_angle_readout;
+use crate::widgets::fields::{format_angle_readout, format_length_readout};
 
 /// Preference key controlling whether the relative status readout is polar (`R`, `A:`) or
 /// Cartesian (`dX`, `dY`, `D`).
@@ -50,14 +50,6 @@ pub fn set_polar_coords_enabled(prefs: &PrefsHandle, enabled: bool) -> Result<()
         .map_err(|e| e.to_string())
 }
 
-/// Precision used for status-bar length readouts.
-pub(crate) fn status_unit_precision(unit: LengthUnit) -> u32 {
-    match unit {
-        LengthUnit::Mm | LengthUnit::In => 2,
-        LengthUnit::Mil | LengthUnit::Um => 1,
-    }
-}
-
 /// Convert a relative `(dx, dy)` vector in nanometres into polar `(radius_nm, angle_udeg)` with
 /// `angle_udeg` normalized to `[0°, 360°)`.
 pub fn polar_radius_and_angle(dx: Nm, dy: Nm) -> (Nm, Udeg) {
@@ -76,13 +68,12 @@ pub fn polar_radius_and_angle(dx: Nm, dy: Nm) -> (Nm, Udeg) {
 
 /// Format the absolute cursor position cell for the status bar.
 pub fn format_cursor_readout(cursor: Option<Point>, unit: LengthUnit) -> String {
-    let precision = status_unit_precision(unit);
     match cursor {
         Some(p) => crate::tr!(
             "status-cursor",
             context: "Cursor coordinates in the status bar",
-            x = format_length(p.x, unit, precision),
-            y = format_length(p.y, unit, precision)
+            x = format_length_readout(p.x, unit),
+            y = format_length_readout(p.y, unit)
         ),
         None => crate::tr!(
             "status-cursor-empty",
@@ -97,13 +88,12 @@ pub fn format_relative_readout(delta: Option<Point>, unit: LengthUnit, polar: bo
     let Some(d) = delta else {
         return String::new();
     };
-    let precision = status_unit_precision(unit);
     if polar {
         let (radius, angle_udeg) = polar_radius_and_angle(d.x, d.y);
         crate::tr!(
             "status-delta-polar",
             context: "Relative cursor polar radius and angle in the status bar",
-            r = format_length(radius, unit, precision),
+            r = format_length_readout(radius, unit),
             angle = format_angle_readout(angle_udeg)
         )
     } else {
@@ -111,9 +101,9 @@ pub fn format_relative_readout(delta: Option<Point>, unit: LengthUnit, polar: bo
         crate::tr!(
             "status-delta",
             context: "Relative cursor delta and distance in the status bar",
-            dx = format_length(d.x, unit, precision),
-            dy = format_length(d.y, unit, precision),
-            dist = format_length(dist, unit, precision)
+            dx = format_length_readout(d.x, unit),
+            dy = format_length_readout(d.y, unit),
+            dist = format_length_readout(dist, unit)
         )
     }
 }
@@ -314,12 +304,12 @@ mod tests {
     fn format_relative_readout_switches_between_cartesian_and_polar() {
         let delta = Some(Point::new(3_000_000, 4_000_000));
         let cart = format_relative_readout(delta, LengthUnit::Mm, false);
-        assert!(cart.contains("dX: 3.00mm"));
-        assert!(cart.contains("dY: 4.00mm"));
-        assert!(cart.contains("D: 5.00mm"));
+        assert!(cart.contains("dX: 3.0000 mm"));
+        assert!(cart.contains("dY: 4.0000 mm"));
+        assert!(cart.contains("D: 5.0000 mm"));
 
         let polar = format_relative_readout(delta, LengthUnit::Mm, true);
-        assert!(polar.contains("R: 5.00mm"));
+        assert!(polar.contains("R: 5.0000 mm"));
         assert!(polar.contains("53.1°"));
         assert!(!polar.contains("dX:"));
 

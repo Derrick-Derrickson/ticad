@@ -9,6 +9,8 @@ use ticad_model::units::{mm_f64, Point};
 use ticad_ui::app::HeadlessShell;
 use ticad_ui::status::{JobProgress, Message, MessageBarEvent, MessageSeverity, StatusBarEvent};
 
+static LOCALE_LOCK: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
 struct StubRouteTool;
 
 impl Tool for StubRouteTool {
@@ -32,6 +34,7 @@ impl Tool for StubRouteTool {
 // Infrastructure test, no requirement (T2.006: message bar shows info/warning/error with actions and dismisses non-modally).
 #[test]
 fn message_bar_shows_and_dismisses() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let mut shell = HeadlessShell::new(None, [1024, 640]).expect("headless shell starts");
     shell.render_initial();
     // Without a GPU (CI's lavapipe) the software-renderer notice is showing; this test is about the bar itself, so start from an empty one.
@@ -113,6 +116,7 @@ fn message_bar_shows_and_dismisses() {
 // Infrastructure test, no requirement (T2.006: status bar fields update from editor state and background jobs).
 #[test]
 fn status_fields_update_from_editor_state() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let mut shell =
         HeadlessShell::new_with_private_jobs(None, [1280, 720]).expect("headless shell starts");
     shell.render_initial();
@@ -144,10 +148,10 @@ fn status_fields_update_from_editor_state() {
         Duration::from_millis(100),
     );
     let texts = shell.visible_strings().join("\n");
-    assert!(texts.contains("12.00mm"), "cursor X missing: {texts}");
-    assert!(texts.contains("-4.00mm"), "cursor Y missing: {texts}");
+    assert!(texts.contains("12.0000 mm"), "cursor X missing: {texts}");
+    assert!(texts.contains("-4.0000 mm"), "cursor Y missing: {texts}");
     assert!(texts.contains("F.Cu"), "active layer missing: {texts}");
-    assert!(texts.contains("1.00mm"), "grid missing: {texts}");
+    assert!(texts.contains("1.0000 mm"), "grid missing: {texts}");
     assert!(
         shell.visible_strings().iter().any(|s| s == "mm"),
         "units cell missing: {texts}"
@@ -206,6 +210,7 @@ fn click_at(shell: &mut HeadlessShell, pos: egui::Pos2, t_ms: u64) {
 // Infrastructure test, no requirement (T2.006: clicking message bar action and status bar Cancel delivers events and cancels job).
 #[test]
 fn message_action_and_job_cancel_deliver_events() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let mut shell =
         HeadlessShell::new_with_private_jobs(None, [1280, 720]).expect("headless shell starts");
     shell.render_initial();
@@ -285,6 +290,7 @@ fn message_action_and_job_cancel_deliver_events() {
 // Infrastructure test, no requirement (T2.006 / UIG-015: status bar fields do not shift when delta appears).
 #[test]
 fn status_fields_do_not_shift_when_delta_appears() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let mut shell = HeadlessShell::new(None, [1280, 720]).expect("headless shell starts");
     shell.render_initial();
 
@@ -312,11 +318,29 @@ fn status_fields_do_not_shift_when_delta_appears() {
         grid_before.min.x,
         grid_after.min.x
     );
+
+    // Transient message must not drop the delta reservation or shift cells either (UIG-015).
+    shell.shell.state.status.delta = None;
+    shell.shell.state.status.set_transient("Transient status message");
+    shell.step_input(
+        egui::Event::PointerMoved(egui::pos2(14.0, 14.0)),
+        Duration::from_millis(140),
+    );
+    let grid_transient = shell
+        .find_text_rect("Grid: Off")
+        .expect("grid label with transient and no delta");
+    assert!(
+        (grid_before.min.x - grid_transient.min.x).abs() < 0.5,
+        "grid cell shifted when transient message appeared: before={} transient={}",
+        grid_before.min.x,
+        grid_transient.min.x
+    );
 }
 
 // Infrastructure test, no requirement (T2.006: transient message schedules wake and clears without input).
 #[test]
 fn transient_message_clears_without_input_when_ttl_expires() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let mut shell =
         HeadlessShell::new_with_private_jobs(None, [1280, 720]).expect("headless shell starts");
     shell.render_initial();
@@ -371,6 +395,7 @@ fn transient_message_clears_without_input_when_ttl_expires() {
 // Infrastructure test, no requirement (T2.006 / UIG-110: default status bar auto-syncs background jobs).
 #[test]
 fn status_bar_auto_syncs_background_jobs() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let mut shell =
         HeadlessShell::new_with_private_jobs(None, [1280, 720]).expect("headless shell starts");
     shell.render_initial();
@@ -440,6 +465,7 @@ fn status_bar_auto_syncs_background_jobs() {
 // Infrastructure test, no requirement (T2.454: status bar displays formatted recovery journal size).
 #[test]
 fn status_bar_shows_journal_size_when_set() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let mut shell = HeadlessShell::new(None, [1024, 640]).expect("headless shell starts");
     shell.render_initial();
 
@@ -458,6 +484,7 @@ fn status_bar_shows_journal_size_when_set() {
 // REQ_RUL_172: status bar displays the active online DRC mode set via `drc.online_mode`.
 #[test]
 fn status_bar_reflects_drc_online_mode_command() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let mut shell = HeadlessShell::new(None, [1280, 720]).expect("headless shell starts");
     shell.render_initial();
 
@@ -521,6 +548,7 @@ fn status_bar_reflects_drc_online_mode_command() {
 
 #[test]
 fn status_bar_grid_updates_in_same_frame() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("ticad_status_grid_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -536,8 +564,8 @@ fn status_bar_grid_updates_in_same_frame() {
 
     let initial = shell.visible_strings().join("\n");
     assert!(
-        initial.contains("1.00mm"),
-        "expected default 1.00mm grid in status bar: {initial}"
+        initial.contains("1.0000 mm"),
+        "expected default 1.0000 mm grid in status bar: {initial}"
     );
 
     shell.shell.state.send_command(
@@ -556,7 +584,7 @@ fn status_bar_grid_updates_in_same_frame() {
             Duration::from_millis(t_ms),
         );
         t_ms += 20;
-        if shell.visible_strings().iter().any(|s| s.contains("0.25mm")) {
+        if shell.visible_strings().iter().any(|s| s.contains("0.2500 mm")) {
             break;
         }
         std::thread::sleep(Duration::from_millis(10));
@@ -565,14 +593,15 @@ fn status_bar_grid_updates_in_same_frame() {
     drop(shell);
     let _ = std::fs::remove_dir_all(&dir);
     assert!(
-        updated.contains("0.25mm"),
-        "expected 0.25mm grid in status bar after grid.next: {updated}"
+        updated.contains("0.2500 mm"),
+        "expected 0.2500 mm grid in status bar after grid.next: {updated}"
     );
 }
 
 // Infrastructure test, no requirement (T2.588: grid and zoom cells are sized from their longest formatted value at the current scale and never truncate).
 #[test]
 fn status_bar_fields_not_truncated() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("ticad_status_trunc_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -603,7 +632,7 @@ fn status_bar_fields_not_truncated() {
         );
     };
 
-    assert_not_truncated(&shell, "Grid: 1.00mm");
+    assert_not_truncated(&shell, "Grid: 1.0000 mm");
     let zoom_initial = format!(
         "{:.0}%",
         ticad_edit::view_zoom::zoom_percent(&shell.shell.state.editor.view)
@@ -629,7 +658,7 @@ fn status_bar_fields_not_truncated() {
         shell.shell.state.ui_tokens.text_mono.size
     );
 
-    assert_not_truncated(&shell, "Grid: 1.00mm");
+    assert_not_truncated(&shell, "Grid: 1.0000 mm");
     assert_not_truncated(&shell, "3200%");
 
     // Hide the grid ("(hidden)") and verify that label also fits without truncation.
@@ -641,7 +670,7 @@ fn status_bar_fields_not_truncated() {
         egui::Event::PointerMoved(egui::pos2(22.0, 22.0)),
         Duration::from_millis(70),
     );
-    assert_not_truncated(&shell, "Grid: 1.00mm (hidden)");
+    assert_not_truncated(&shell, "Grid: 1.0000 mm (hidden)");
     assert_not_truncated(&shell, "3200%");
 
     drop(shell);
@@ -651,6 +680,7 @@ fn status_bar_fields_not_truncated() {
 // Infrastructure test, no requirement (T2.588: status bar zoom cell matches zoom_percent(&view) in full).
 #[test]
 fn status_zoom_matches_view() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("ticad_status_zoom_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -700,6 +730,7 @@ fn status_zoom_matches_view() {
 // Infrastructure test, no requirement (T2.588: with no board open, zoom_pct is None and zoom cell is blank).
 #[test]
 fn status_zoom_blank_without_board() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let mut shell = HeadlessShell::new(None, [1280, 720]).expect("headless shell starts");
     shell.render_initial();
     shell.step_input(
@@ -730,4 +761,236 @@ fn status_zoom_blank_without_board() {
         "zoom cell must be blank when no board is open, got: {:?}",
         shell.visible_strings()
     );
+}
+
+// Infrastructure test, no requirement (T2.592: status bar lengths use fixed-precision formatter with space before unit).
+#[test]
+fn status_lengths_use_fixed_precision() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
+    use ticad_ui::status_fields::{format_cursor_readout, format_relative_readout};
+
+    // Unit-level checks across all four length units (UIG-124, UIG-126).
+    let pt = Point::new(mm_f64(24.0), mm_f64(-1.5));
+    let mm_cursor = format_cursor_readout(Some(pt), LengthUnit::Mm);
+    assert!(mm_cursor.contains("24.0000 mm"), "expected 4 decimals + space: {mm_cursor}");
+    assert!(mm_cursor.contains("-1.5000 mm"), "expected 4 decimals + space: {mm_cursor}");
+
+    let mil_cursor = format_cursor_readout(Some(Point::new(203_200, 0)), LengthUnit::Mil);
+    assert!(mil_cursor.contains("8.00 mil"), "expected 2 decimals + space: {mil_cursor}");
+
+    let in_cursor = format_cursor_readout(Some(Point::new(25_400_000, 0)), LengthUnit::In);
+    assert!(in_cursor.contains("1.00000 in"), "expected 5 decimals + space: {in_cursor}");
+
+    let um_cursor = format_cursor_readout(Some(Point::new(35_000, 0)), LengthUnit::Um);
+    assert!(um_cursor.contains("35.0 µm"), "expected 1 decimal + space: {um_cursor}");
+
+    let delta = format_relative_readout(Some(Point::new(mm_f64(3.0), mm_f64(4.0))), LengthUnit::Mm, false);
+    assert!(delta.contains("3.0000 mm") && delta.contains("4.0000 mm") && delta.contains("5.0000 mm"), "{delta}");
+
+    // Live status bar check.
+    let mut shell =
+        HeadlessShell::new_with_private_jobs(None, [1280, 800]).expect("headless shell starts");
+    shell.render_initial();
+    shell.shell.state.status.update_from_editor(
+        &shell.shell.state.editor,
+        Some(Point::new(mm_f64(24.0), mm_f64(10.0))),
+        Some(mm_f64(1.0)),
+        Some(100.0),
+        Some("F.Cu"),
+        LengthUnit::Mm,
+    );
+    shell.step_input(
+        egui::Event::PointerMoved(egui::pos2(20.0, 20.0)),
+        Duration::from_millis(50),
+    );
+    let texts = shell.visible_strings().join("\n");
+    assert!(texts.contains("X: 24.0000 mm"), "status cursor missing fixed precision: {texts}");
+    assert!(texts.contains("Grid: 1.0000 mm"), "status grid missing fixed precision: {texts}");
+}
+
+// Infrastructure test, no requirement (T2.592: status bar cells never overlap or clip across all catalogue tools, en/qps, 100%/200%).
+#[test]
+fn status_bar_cells_never_overlap() {
+    let _locale_guard = LOCALE_LOCK.write().unwrap_or_else(|e| e.into_inner());
+    struct LocaleReset;
+    impl Drop for LocaleReset {
+        fn drop(&mut self) {
+            ticad_ui::i18n::set_locale("en");
+        }
+    }
+    let _locale_reset = LocaleReset;
+
+    let dir = std::env::temp_dir().join(format!("ticad_status_overlap_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let board_path = dir.join("board.kicad_pcb");
+    std::fs::write(
+        &board_path,
+        "(kicad_pcb (version 20240108) (generator \"pcbnew\") (general (thickness 1.6)) (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal) (44 \"Edge.Cuts\" user)) (setup (pad_to_mask_clearance 0)) (net 0 \"\") (net 1 \"SIG\") (gr_rect (start 0 0) (end 60 40) (stroke (width 0.1)) (layer \"Edge.Cuts\") (uuid \"edge-1\")))",
+    )
+    .unwrap();
+
+    for (scale, phys) in [(1.0_f32, [1280_u32, 800]), (2.0_f32, [2560, 1600])] {
+        let mut shell = HeadlessShell::new_with_adapter(Some(board_path.clone()), phys, Some("software"))
+            .expect("headless shell starts");
+        shell.set_scale_factor(scale);
+        shell.render_initial();
+        let mut first_status_h: Option<f32> = None;
+        let max_single_row_h = shell.shell.state.ui_tokens.row + 16.0;
+        let mut t_ms = 50u64;
+
+        // Collect every tool from the UI tool catalogue plus interactive-only tools.
+        let mut tool_ids: Vec<String> = shell
+            .shell
+            .menus
+            .tools()
+            .iter()
+            .map(|t| t.id.clone())
+            .collect();
+        for extra in ["drag", "vertex"] {
+            if !tool_ids.iter().any(|id| id == extra) {
+                tool_ids.push(extra.to_owned());
+            }
+        }
+
+        for lang in ["en", "qps"] {
+            let mut params = ticad_engine::command::Params::default();
+            params.0.insert("language".into(), ticad_engine::command::Value::Text(lang.into()));
+            let reply = shell
+                .shell
+                .state
+                .handle
+                .invoke_tl("ui.language", params)
+                .recv()
+                .expect("ui.language reply");
+            assert!(!reply.is_error, "ui.language {lang} failed: {}", reply.text);
+
+            for tool_id in &tool_ids {
+                assert!(
+                    shell.shell.state.activate_interactive_tool(tool_id),
+                    "failed to activate tool {tool_id}"
+                );
+
+                // Populate realistic status fields: cursor, delta, unrouted count, software renderer, journal.
+                let canvas = shell.regions().canvas.expect("canvas region");
+                t_ms += 16;
+                shell.step_input(
+                    egui::Event::PointerMoved(canvas.center()),
+                    Duration::from_millis(t_ms),
+                );
+                shell.shell.state.status.cursor = Some(Point::new(mm_f64(24.0), mm_f64(27.0)));
+                shell.shell.state.status.delta = Some(Point::new(mm_f64(12.5), mm_f64(-36.1)));
+                shell.shell.state.status.unrouted_count = Some(2);
+                shell.shell.state.status.software_renderer = true;
+                shell.shell.state.status.journal_bytes = Some(1234);
+                t_ms += 16;
+                shell.render_frame(Duration::from_millis(t_ms));
+
+                let status_bar = shell
+                    .regions()
+                    .status_bar
+                    .expect("status_bar region must be present");
+                let expected_h = *first_status_h.get_or_insert_with(|| status_bar.height());
+                assert!(
+                    (status_bar.height() - expected_h).abs() <= 4.0
+                        && status_bar.height() <= max_single_row_h,
+                    "status bar must stay one row high (got {}, expected {expected_h}, max {max_single_row_h}) for tool={tool_id} lang={lang} scale={scale}",
+                    status_bar.height()
+                );
+
+                let hint_text = shell.shell.state.status.tool_hint.clone().unwrap_or_default();
+                let cells: Vec<&(String, egui::Rect, egui::Rect)> = shell
+                    .last_frame_clipped_texts()
+                    .iter()
+                    .filter(|(text, rect, _)| !text.is_empty() && status_bar.intersects(*rect))
+                    .collect();
+
+                assert!(
+                    !cells.is_empty(),
+                    "expected status bar cells for tool={tool_id} lang={lang} scale={scale}"
+                );
+
+                let expected_mode = shell.shell.state.status.mode.clone().unwrap_or_else(|| {
+                    ticad_ui::tr!(
+                        "status-mode-select",
+                        context: "Default active tool or mode label in the status bar when no tool is active"
+                    )
+                });
+                let expected_layer = shell
+                    .shell
+                    .state
+                    .status
+                    .layer
+                    .clone()
+                    .unwrap_or_else(|| "--".to_owned());
+                let expected_units = shell.shell.state.status.units.suffix().to_owned();
+                let expected_drc = match shell.shell.state.status.rule_mode {
+                    ticad_edit::state::RuleMode::Block => ticad_ui::tr!(
+                        "status-drc-block",
+                        context: "Online DRC mode indicator in the status bar when violations block the edit"
+                    ),
+                    ticad_edit::state::RuleMode::Highlight => ticad_ui::tr!(
+                        "status-drc-highlight",
+                        context: "Online DRC mode indicator in the status bar when violations are highlighted"
+                    ),
+                    ticad_edit::state::RuleMode::Ignore => ticad_ui::tr!(
+                        "status-drc-ignore",
+                        context: "Online DRC mode indicator in the status bar when violations are ignored"
+                    ),
+                };
+                for (field_name, expected) in [
+                    ("mode", &expected_mode),
+                    ("layer", &expected_layer),
+                    ("units", &expected_units),
+                    ("drc", &expected_drc),
+                ] {
+                    assert!(
+                        cells.iter().any(|(text, _, _)| text == expected),
+                        "expected {field_name} cell '{expected}' in status bar for tool={tool_id} lang={lang} scale={scale}; got {:?}",
+                        cells.iter().map(|(t, _, _)| t.as_str()).collect::<Vec<_>>()
+                    );
+                }
+
+                for (text, rect, clip) in &cells {
+                    assert!(
+                        rect.left() >= status_bar.left() - 0.5
+                            && rect.right() <= status_bar.right() + 0.5,
+                        "status cell '{text}' out of status_bar bounds ({:?} vs {:?}) for tool={tool_id} lang={lang} scale={scale}",
+                        rect,
+                        status_bar
+                    );
+                    assert!(
+                        rect.right() <= clip.right() + 0.5,
+                        "status cell '{text}' clipped ({:?} vs {:?}) for tool={tool_id} lang={lang} scale={scale}",
+                        rect,
+                        clip
+                    );
+                    let is_hint = !hint_text.is_empty()
+                        && (text == &hint_text
+                            || (text.ends_with('…')
+                                && hint_text.starts_with(text.trim_end_matches('…'))));
+                    if !is_hint {
+                        assert!(
+                            !text.ends_with('…'),
+                            "fixed status cell '{text}' truncated for tool={tool_id} lang={lang} scale={scale}"
+                        );
+                    }
+                }
+
+                for i in 0..cells.len() {
+                    for j in (i + 1)..cells.len() {
+                        let (t1, r1, _) = cells[i];
+                        let (t2, r2, _) = cells[j];
+                        let inter = r1.intersect(*r2);
+                        assert!(
+                            inter.width() <= 0.5 || inter.height() <= 0.5,
+                            "status cells '{t1}' ({r1:?}) and '{t2}' ({r2:?}) overlap ({inter:?}) for tool={tool_id} lang={lang} scale={scale}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
 }
