@@ -51,7 +51,6 @@ struct SummaryCacheKey {
 
 /// Dockable Design Status summary panel (`REQ_RUL_183`).
 pub struct DesignStatusPanel {
-    title: String,
     source: Box<dyn ViolationSource>,
     last_drc_rev: Option<u64>,
     cached_key: Option<SummaryCacheKey>,
@@ -73,10 +72,6 @@ impl DesignStatusPanel {
     /// Create a Design Status panel backed by a custom [`ViolationSource`].
     pub fn with_source(source: Box<dyn ViolationSource>) -> Self {
         Self {
-            title: tr!(
-                "panel-design-status-title",
-                context: "Title of the Design Status panel"
-            ),
             source,
             last_drc_rev: None,
             cached_key: None,
@@ -187,8 +182,11 @@ impl Panel for DesignStatusPanel {
         PANEL_ID
     }
 
-    fn title(&self) -> &str {
-        &self.title
+    fn title(&self) -> String {
+        tr!(
+            "panel-design-status-title",
+            context: "Title of the Design Status panel"
+        )
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState) {

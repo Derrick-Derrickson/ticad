@@ -24,8 +24,8 @@ impl Panel for TestPanel {
         self.id
     }
 
-    fn title(&self) -> &str {
-        self.title
+    fn title(&self) -> String {
+        self.title.to_owned()
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _state: &mut ShellState) {

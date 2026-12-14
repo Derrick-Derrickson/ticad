@@ -144,47 +144,65 @@ impl FormSection {
         layers: &[String],
         nets: &[String],
     ) -> Vec<Self> {
-        let mut sections: Vec<FormSection> = Vec::new();
+        let mut sections: Vec<(String, FormSection)> = Vec::new();
         for desc in descs {
             let kind = field_kind_from_value_type(desc.ty, unit, layers, nets);
             let value = values
                 .get(desc.name)
                 .cloned()
                 .unwrap_or_else(|| default_value_for_kind(&kind));
-            let field = FormField::new(desc.name, desc.title, kind, value).read_only(desc.read_only);
-            if let Some(sec) = sections.iter_mut().find(|s| s.title == desc.section) {
+            let field = FormField::new(
+                desc.name,
+                crate::i18n::property_title(desc.name, desc.title),
+                kind,
+                value,
+            )
+            .read_only(desc.read_only);
+            if let Some((_, sec)) = sections.iter_mut().find(|(key, _)| key == desc.section) {
                 sec.fields.push(field);
             } else {
                 let idx = sections.len();
-                sections.push(
-                    FormSection::new(desc.section, vec![field]).with_default_open(idx < 2),
-                );
+                sections.push((
+                    desc.section.to_owned(),
+                    FormSection::new(crate::i18n::property_section(desc.section), vec![field])
+                        .with_default_open(idx < 2),
+                ));
             }
         }
-        sections
+        sections.into_iter().map(|(_, s)| s).collect()
     }
 
     /// Build form sections from preference [`SettingDef`] descriptors grouped by `page`.
     pub fn from_settings(defs: &[&SettingDef], values: &BTreeMap<String, PrefValue>) -> Vec<Self> {
-        let mut sections: Vec<FormSection> = Vec::new();
+        let mut sections: Vec<(String, FormSection)> = Vec::new();
         for def in defs {
-            let kind = field_kind_from_pref_type(&def.ty);
+            let kind = field_kind_from_pref_type(&def.path, &def.ty);
             let pref_val = values.get(&def.path).unwrap_or(&def.default);
             let value = field_value_from_pref(pref_val);
-            let mut field = FormField::new(&def.path, &def.title, kind, value);
+            let mut field = FormField::new(
+                &def.path,
+                crate::i18n::setting_title(&def.path, &def.title),
+                kind,
+                value,
+            );
             if !def.description.is_empty() {
-                field = field.with_description(&def.description);
+                field = field.with_description(crate::i18n::setting_description(
+                    &def.path,
+                    &def.description,
+                ));
             }
-            if let Some(sec) = sections.iter_mut().find(|s| s.title == def.page) {
+            if let Some((_, sec)) = sections.iter_mut().find(|(key, _)| key == &def.page) {
                 sec.fields.push(field);
             } else {
                 let idx = sections.len();
-                sections.push(
-                    FormSection::new(&def.page, vec![field]).with_default_open(idx < 2),
-                );
+                sections.push((
+                    def.page.clone(),
+                    FormSection::new(crate::i18n::setting_page(&def.page), vec![field])
+                        .with_default_open(idx < 2),
+                ));
             }
         }
-        sections
+        sections.into_iter().map(|(_, s)| s).collect()
     }
 }
 
@@ -224,14 +242,17 @@ fn field_kind_from_value_type(
     }
 }
 
-fn field_kind_from_pref_type(ty: &PrefType) -> FieldKind {
+fn field_kind_from_pref_type(path: &str, ty: &PrefType) -> FieldKind {
     match ty {
         PrefType::Bool => FieldKind::Check,
         PrefType::Int => FieldKind::Int,
         PrefType::Float => FieldKind::Float { optional: false },
         PrefType::String | PrefType::StringList => FieldKind::Text,
-        PrefType::Enum(options) => FieldKind::Choice {
-            options: options.clone(),
+        PrefType::Enum(options) => FieldKind::TranslatedChoice {
+            options: options
+                .iter()
+                .map(|opt| (opt.clone(), crate::i18n::setting_choice(path, opt)))
+                .collect(),
         },
     }
 }

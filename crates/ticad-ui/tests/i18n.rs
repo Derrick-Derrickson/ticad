@@ -180,3 +180,138 @@ fn numbers_keep_dot_and_no_grouping_in_every_locale() {
     assert_eq!(ticad_ui::i18n::format_int(-10000_i64), "-10000");
     set_locale("en");
 }
+
+// Infrastructure test, no requirement (T2.596: every character in qps.ftl is present in the bundled UI fonts).
+#[test]
+fn every_qps_glyph_is_in_the_font() {
+    let _guard = LOCALE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut shell = HeadlessShell::new(None, [1280, 800]).expect("headless shell starts");
+    shell.render_initial();
+
+    let qps_ftl = include_str!("../locales/qps.ftl");
+    let mut non_ascii: std::collections::BTreeSet<char> = std::collections::BTreeSet::new();
+    for line in qps_ftl.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        // Only inspect message values (after `=` or inside variant `[...]`).
+        let val = if let Some((_, rhs)) = trimmed.split_once('=') {
+            rhs
+        } else if trimmed.starts_with('[') || trimmed.starts_with("*[") {
+            trimmed
+        } else {
+            continue;
+        };
+        for ch in val.chars() {
+            if !ch.is_ascii() && !ch.is_control() && !ch.is_whitespace() {
+                non_ascii.insert(ch);
+            }
+        }
+    }
+    assert!(!non_ascii.is_empty(), "expected non-ASCII characters in qps.ftl");
+
+    let tokens = &shell.shell.state.ui_tokens;
+    let fonts_to_check = [
+        ("body", tokens.text_body.clone()),
+        ("small", tokens.text_small.clone()),
+        ("mono", tokens.text_mono.clone()),
+    ];
+
+    let mut missing: Vec<(String, char, u32)> = Vec::new();
+    shell.egui_ctx().fonts_mut(|f| {
+        for (font_name, font_id) in &fonts_to_check {
+            let replacement_uv = f
+                .layout_no_wrap(
+                    "\u{FFFD}".to_owned(),
+                    font_id.clone(),
+                    egui::Color32::WHITE,
+                )
+                .rows
+                .first()
+                .and_then(|r| r.glyphs.first())
+                .map(|g| g.uv_rect);
+            for &ch in &non_ascii {
+                let galley = f.layout_no_wrap(
+                    ch.to_string(),
+                    font_id.clone(),
+                    egui::Color32::WHITE,
+                );
+                let has_glyph = galley
+                    .rows
+                    .first()
+                    .and_then(|r| r.glyphs.first())
+                    .is_some_and(|g| {
+                        g.chr == ch && Some(g.uv_rect) != replacement_uv && g.size().x > 0.0
+                    });
+                if !has_glyph {
+                    missing.push(((*font_name).to_owned(), ch, ch as u32));
+                }
+            }
+        }
+    });
+
+    assert!(
+        missing.is_empty(),
+        "qps.ftl contains {} character(s) missing from bundled UI fonts: {:?}",
+        missing.len(),
+        missing
+            .iter()
+            .take(20)
+            .map(|(fnm, ch, cp)| format!("{fnm}: '{ch}' (U+{cp:04X})"))
+            .collect::<Vec<_>>()
+    );
+}
+
+// Infrastructure test, no requirement (T2.596: panel and tab titles update immediately on locale change).
+#[test]
+fn tab_titles_follow_locale_change() {
+    let _guard = LOCALE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    set_locale("en");
+    let mut shell = HeadlessShell::new(None, [1280, 800]).expect("headless shell starts");
+    shell.shell.register_default_panels();
+    shell.shell.workspace.show_panel("history");
+    shell.shell.workspace.show_panel("properties");
+    shell.render_initial();
+
+    let en_toggles: Vec<(String, String)> = shell
+        .shell
+        .workspace
+        .panel_toggles()
+        .into_iter()
+        .map(|t| (t.id, t.title))
+        .collect();
+    let en_history = en_toggles
+        .iter()
+        .find(|(id, _)| id == "history")
+        .expect("history panel registered")
+        .1
+        .clone();
+    assert_eq!(en_history, "History");
+
+    set_language(&mut shell, "qps");
+    let qps_toggles: Vec<(String, String)> = shell
+        .shell
+        .workspace
+        .panel_toggles()
+        .into_iter()
+        .map(|t| (t.id, t.title))
+        .collect();
+    for ((id, en_title), (_, qps_title)) in en_toggles.iter().zip(qps_toggles.iter()) {
+        assert_ne!(
+            en_title, qps_title,
+            "panel '{id}' title stayed '{en_title}' after switching to qps"
+        );
+    }
+
+    // Switching back to English must restore English titles everywhere (no cached qps text).
+    set_language(&mut shell, "en");
+    let back_toggles: Vec<(String, String)> = shell
+        .shell
+        .workspace
+        .panel_toggles()
+        .into_iter()
+        .map(|t| (t.id, t.title))
+        .collect();
+    assert_eq!(back_toggles, en_toggles);
+}

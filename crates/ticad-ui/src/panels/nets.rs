@@ -371,7 +371,12 @@ fn row_to_table_row(
             let text = r
                 .constraint_value
                 .clone()
-                .unwrap_or_else(|| "Unconstrained".to_owned());
+                .unwrap_or_else(|| {
+                tr!(
+                    "nets-class-unconstrained",
+                    context: "Fallback net class label when a net has no class assigned"
+                )
+            });
             cells.push(CellValue::Text(text));
         }
         NetsGroupMode::UserGroups => {
@@ -414,7 +419,6 @@ fn constraint_label(kind: &RuleKind) -> String {
 
 /// Dockable Nets panel (net inspector) with virtualised table, sorting, filtering, and grouping.
 pub struct NetsPanel {
-    title: String,
     table_state: ItemTableState,
     table_selection: HashSet<RowId>,
     table_sync: TableSync,
@@ -443,7 +447,6 @@ impl Default for NetsPanel {
 impl NetsPanel {
     pub fn new() -> Self {
         Self {
-            title: tr!("panel-nets-title", context: "Title of the Nets panel"),
             table_state: ItemTableState::new(egui::Id::unique("nets_panel_table")),
             table_selection: HashSet::new(),
             table_sync: TableSync::new(),
@@ -793,8 +796,8 @@ impl Panel for NetsPanel {
         PANEL_ID
     }
 
-    fn title(&self) -> &str {
-        &self.title
+    fn title(&self) -> String {
+        tr!("panel-nets-title", context: "Title of the Nets panel")
     }
 
     fn as_any(&self) -> Option<&dyn std::any::Any> {

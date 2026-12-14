@@ -462,7 +462,6 @@ pub fn build_board_sections(snapshot: &Snapshot, unit: LengthUnit) -> Vec<FormSe
 
 /// Dockable Properties panel (ARCH_UI_010, UIG-095 to UIG-099).
 pub struct PropertiesPanel {
-    title: String,
     form: PropertyForm,
     board_form: PropertyForm,
     worker: Option<PropertyWorker>,
@@ -482,7 +481,6 @@ impl Default for PropertiesPanel {
 impl PropertiesPanel {
     pub fn new() -> Self {
         Self {
-            title: tr!("panel-properties-title", context: "Title of the Properties panel"),
             form: PropertyForm::new("properties_panel"),
             board_form: PropertyForm::new("properties_panel_board"),
             worker: None,
@@ -602,8 +600,8 @@ impl Panel for PropertiesPanel {
         PANEL_ID
     }
 
-    fn title(&self) -> &str {
-        &self.title
+    fn title(&self) -> String {
+        tr!("panel-properties-title", context: "Title of the Properties panel")
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState) {

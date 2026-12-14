@@ -79,7 +79,6 @@ struct ViolationsCacheKey {
 
 /// Dockable Violations panel (DRC violation browser).
 pub struct ViolationsPanel {
-    title: String,
     source: Box<dyn ViolationSource>,
     table_state: ItemTableState,
     table_selection: HashSet<RowId>,
@@ -111,10 +110,6 @@ impl ViolationsPanel {
         let mut table_state = ItemTableState::new(egui::Id::unique("violations_panel_table"));
         table_state.group_by = Some(6);
         Self {
-            title: tr!(
-                "panel-violations-title",
-                context: "Title of the Violations panel"
-            ),
             source,
             table_state,
             table_selection: HashSet::new(),
@@ -399,8 +394,11 @@ impl Panel for ViolationsPanel {
         PANEL_ID
     }
 
-    fn title(&self) -> &str {
-        &self.title
+    fn title(&self) -> String {
+        tr!(
+            "panel-violations-title",
+            context: "Title of the Violations panel"
+        )
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState) {

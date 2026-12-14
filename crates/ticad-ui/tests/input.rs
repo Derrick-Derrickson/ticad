@@ -52,8 +52,8 @@ impl Panel for TextFieldPanel {
         "test.text_field"
     }
 
-    fn title(&self) -> &str {
-        "Text Field"
+    fn title(&self) -> String {
+        "Text Field".to_owned()
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _state: &mut ticad_ui::app::ShellState) {

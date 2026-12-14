@@ -159,7 +159,6 @@ impl Drop for HistoryWorker {
 
 /// Dockable Undo History panel (REQ_UI_177, UIG-019 to UIG-021, UIG-100 to UIG-103, UIG-133).
 pub struct HistoryPanel {
-    title: String,
     rows: Vec<DisplayRow>,
     worker: HistoryWorker,
     last_snapshot_rev: Option<u64>,
@@ -178,10 +177,6 @@ impl HistoryPanel {
     /// Create a new History panel.
     pub fn new() -> Self {
         Self {
-            title: tr!(
-                "panel-history-title",
-                context: "Title of the Undo History panel"
-            ),
             rows: Vec::new(),
             worker: HistoryWorker::new(),
             last_snapshot_rev: None,
@@ -241,15 +236,14 @@ impl Panel for HistoryPanel {
         PANEL_ID
     }
 
-    fn title(&self) -> &str {
-        &self.title
+    fn title(&self) -> String {
+        tr!(
+            "panel-history-title",
+            context: "Title of the Undo History panel"
+        )
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState) {
-        self.title = tr!(
-            "panel-history-title",
-            context: "Title of the Undo History panel"
-        );
         let tokens = state.ui_tokens.clone();
         let Some(snapshot) = state.snapshot.as_ref() else {
             self.rows.clear();

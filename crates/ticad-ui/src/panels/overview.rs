@@ -174,7 +174,6 @@ struct PendingRender {
 
 /// Dockable Overview panel showing the whole board and interactive view rectangle (REQ_UI_035–037).
 pub struct OverviewPanel {
-    title: String,
     texture: Option<egui::TextureHandle>,
     rendered_view: Option<View>,
     rendered_rev: Option<u64>,
@@ -194,10 +193,6 @@ impl OverviewPanel {
     /// Create a new Overview panel.
     pub fn new() -> Self {
         Self {
-            title: tr!(
-                "panel-overview-title",
-                context: "Title of the Overview dockable panel"
-            ),
             texture: None,
             rendered_view: None,
             rendered_rev: None,
@@ -337,8 +332,11 @@ impl Panel for OverviewPanel {
         PANEL_ID
     }
 
-    fn title(&self) -> &str {
-        &self.title
+    fn title(&self) -> String {
+        tr!(
+            "panel-overview-title",
+            context: "Title of the Overview dockable panel"
+        )
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState) {

@@ -589,6 +589,18 @@ dialog-preferences-title = Configure ticad
 prefs-search-label = Search preferences
 prefs-search-hint = Search settings…
 prefs-search-no-matches = No matching settings.
+nets-class-unconstrained = Unconstrained
+
+prefs-page-display = Display
+prefs-page-editing = Editing
+prefs-page-mouse = Mouse
+prefs-page-grids = Grids
+prefs-page-colours = Colours
+prefs-page-shortcuts = Shortcuts
+prefs-page-plugins = Plugins
+prefs-page-routing = Routing
+prefs-page-router = Router
+
 prefs-page-empty = No settings registered on this page.
 prefs-unavailable = Preferences store is unavailable.
 btn-prefs-reset-page = Reset Page to Defaults

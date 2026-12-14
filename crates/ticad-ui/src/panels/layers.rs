@@ -278,7 +278,6 @@ struct ColorEditState {
 
 /// Dockable Layers panel (REQ_UI_079, REQ_UI_092, REQ_UI_093).
 pub struct LayersPanel {
-    title: String,
     editing_color: Option<ColorEditState>,
     has_focus: bool,
 }
@@ -293,7 +292,6 @@ impl LayersPanel {
     /// Create a new Layers panel.
     pub fn new() -> Self {
         Self {
-            title: tr!("panel-layers-title", context: "Title of the Layers dockable panel"),
             editing_color: None,
             has_focus: false,
         }
@@ -713,8 +711,8 @@ impl Panel for LayersPanel {
         PANEL_ID
     }
 
-    fn title(&self) -> &str {
-        &self.title
+    fn title(&self) -> String {
+        tr!("panel-layers-title", context: "Title of the Layers dockable panel")
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState) {

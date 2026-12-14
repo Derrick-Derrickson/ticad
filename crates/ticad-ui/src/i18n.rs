@@ -170,6 +170,92 @@ fn command_lookup(key: &str, english_fallback: &str) -> String {
     english_fallback.to_owned()
 }
 
+fn slug(s: &str) -> String {
+    s.trim()
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect()
+}
+
+/// Return the translated title of an interactive tool (from `ticad-edit`) in the active locale.
+pub fn tool_title(raw_title: &str) -> String {
+    let key = match raw_title {
+        "Vertex Editor" => "tool-vertex".to_owned(),
+        "Lasso Select" => "tool-lasso".to_owned(),
+        _ => format!("tool-{}", slug(raw_title)),
+    };
+    command_lookup(&key, raw_title)
+}
+
+/// Translate a tool status hint or error from `ticad-edit` where shown in the UI.
+pub fn tool_hint(hint: &str) -> String {
+    if hint.is_empty() || hint.contains('·') {
+        return hint.to_owned();
+    }
+    let key = format!("tool-hint-{}", slug(hint));
+    command_lookup(&key, hint)
+}
+
+/// Translate an overlay marker/text label from `ticad-edit` where shown on the canvas.
+pub fn overlay_label(label: &str) -> String {
+    if label.is_empty() || label.contains('·') {
+        return label.to_owned();
+    }
+    let key = format!("overlay-label-{}", slug(label));
+    command_lookup(&key, label)
+}
+
+/// Translate a preferences page/section name.
+pub fn setting_page(page: &str) -> String {
+    let key = format!("prefs-page-{}", slug(page));
+    command_lookup(&key, page)
+}
+
+/// Translate a preference setting title.
+pub fn setting_title(path: &str, fallback: &str) -> String {
+    let key = format!("pref-{}-title", slug(path));
+    command_lookup(&key, fallback)
+}
+
+/// Translate a preference setting description.
+pub fn setting_description(path: &str, fallback: &str) -> String {
+    if fallback.is_empty() {
+        return String::new();
+    }
+    let key = format!("pref-{}-desc", slug(path));
+    command_lookup(&key, fallback)
+}
+
+/// Translate an enum option label for a preference setting.
+pub fn setting_choice(path: &str, option: &str) -> String {
+    let key = format!("pref-{}-opt-{}", slug(path), slug(option));
+    command_lookup(&key, option)
+}
+
+/// Translate a reflected object property section name.
+pub fn property_section(section: &str) -> String {
+    let key = format!("prop-section-{}", slug(section));
+    command_lookup(&key, section)
+}
+
+/// Translate a reflected object property title.
+pub fn property_title(name: &str, fallback: &str) -> String {
+    let key = format!("prop-{}-title", slug(name));
+    command_lookup(&key, fallback)
+}
+
+/// Translate an object kind name (for Object List, Query Builder, etc.).
+pub fn object_kind(kind: &str) -> String {
+    let mut chars = kind.chars();
+    let cap = match chars.next() {
+        Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
+        None => String::new(),
+    };
+    let key = format!("object-kind-{}", slug(kind));
+    command_lookup(&key, &cap)
+}
+
 /// Lengthen an English string by ~50 % for pseudo-locale layout checks (UIG-121).
 fn pseudolocalize(text: &str) -> String {
     let extra = (text.chars().count() / 2).max(3);

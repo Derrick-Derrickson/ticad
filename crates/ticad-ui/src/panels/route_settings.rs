@@ -90,7 +90,6 @@ struct ResolvedOption {
 
 /// Dockable Routing Settings panel (UIG-089).
 pub struct RouteSettingsPanel {
-    title: String,
     field_states: BTreeMap<String, FieldState>,
     tool_values: BTreeMap<String, Value>,
     pending_engine_edits: BTreeMap<String, Value>,
@@ -108,10 +107,6 @@ impl Default for RouteSettingsPanel {
 impl RouteSettingsPanel {
     pub fn new() -> Self {
         Self {
-            title: tr!(
-                "panel-route-settings-title",
-                context: "Title of the Routing Settings panel"
-            ),
             field_states: BTreeMap::new(),
             tool_values: BTreeMap::new(),
             pending_engine_edits: BTreeMap::new(),
@@ -642,8 +637,11 @@ impl Panel for RouteSettingsPanel {
         PANEL_ID
     }
 
-    fn title(&self) -> &str {
-        &self.title
+    fn title(&self) -> String {
+        tr!(
+            "panel-route-settings-title",
+            context: "Title of the Routing Settings panel"
+        )
     }
 
     fn ui(&mut self, ui: &mut Ui, state: &mut ShellState) {
@@ -902,7 +900,18 @@ fn field_from_spec(
                 _ => String::new(),
             };
             if let Some(options) = choices {
-                (FieldKind::Choice { options }, FieldValue::Text(s))
+                (
+                    FieldKind::TranslatedChoice {
+                        options: options
+                            .into_iter()
+                            .map(|opt| {
+                                let disp = crate::i18n::setting_choice(&spec.name, &opt);
+                                (opt, disp)
+                            })
+                            .collect(),
+                    },
+                    FieldValue::Text(s),
+                )
             } else {
                 (FieldKind::Text, FieldValue::Text(s))
             }

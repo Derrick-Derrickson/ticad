@@ -14,9 +14,7 @@ pub const PANEL_ID: &str = "select_filter";
 
 /// Dockable Selection Filter panel (UIG-089). Holds no copy of the filter; reads and mutates
 /// `EditorState::select_filter` directly.
-pub struct SelectFilterPanel {
-    title: String,
-}
+pub struct SelectFilterPanel {}
 
 impl Default for SelectFilterPanel {
     fn default() -> Self {
@@ -26,12 +24,7 @@ impl Default for SelectFilterPanel {
 
 impl SelectFilterPanel {
     pub fn new() -> Self {
-        Self {
-            title: tr!(
-                "panel-select-filter-title",
-                context: "Title of the Selection Filter panel"
-            ),
-        }
+        Self {}
     }
 
     /// Default placement: hidden on the trailing dock edge, matching Layers.
@@ -65,8 +58,11 @@ impl Panel for SelectFilterPanel {
         PANEL_ID
     }
 
-    fn title(&self) -> &str {
-        &self.title
+    fn title(&self) -> String {
+        tr!(
+            "panel-select-filter-title",
+            context: "Title of the Selection Filter panel"
+        )
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState) {
