@@ -386,6 +386,8 @@ pub fn rect_select_uuids(
             } else {
                 let extra = &idx.extra()[item_idx as usize - copper_count];
                 match extra.kind {
+                    // The footprint is selected through its courtyard graphics (`FpGraphic`).
+                    ExtraKind::Courtyard { .. } => continue,
                     ExtraKind::BoardGraphic(i) => {
                         let Some(g) = board.graphics.nth(i as usize) else { continue };
                         let vis =

@@ -2,20 +2,17 @@
 //! REQ_BRD_102, REQ_BRD_103, ARCH_PLACE_001).
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::Arc;
 use ticad_core::lock::{describe_item, is_locked};
 use ticad_core::{Op, Snapshot};
-use ticad_geom::poly::{Join, Polys};
-use ticad_geom::prim::P;
-use ticad_geom::{ItemIndex, ItemKind as IndexItemKind};
+use ticad_drc::courtyard::{courtyard_hits_with, courtyard_shape, shapes_overlap, Trial};
+use ticad_geom::ItemIndex;
 use ticad_model::board::Board;
 use ticad_model::footprint::Footprint;
 use ticad_model::item::ItemKind;
-use ticad_model::layer::LayerId;
 use ticad_model::units::{Nm, Point, Rect};
 
 use crate::transform::translate_footprint;
-use crate::{courtyard, courtyard_polys, outlines_overlap, EngineError};
+use crate::{courtyard, EngineError};
 
 /// Extra gap (10 nm) beyond touching so `courtyard_overlaps` (which offsets by 1 nm) sees 0 overlaps.
 const CLEARANCE_GAP: Nm = 10;
@@ -61,98 +58,35 @@ fn shift_rect(r: &Rect, d: Point) -> Rect {
     }
 }
 
-fn courtyard_polys_shifted(f: &Footprint, delta: Point) -> Option<Vec<Polys>> {
-    if delta == Point::ZERO {
-        return courtyard_polys(f);
-    }
-    let mut out = Vec::new();
-    for side in [LayerId::F_CRTYD, LayerId::B_CRTYD] {
-        if f.courtyard_open(side) {
-            return None;
-        }
-        let Some(outline) = f.courtyard(side) else {
-            continue;
-        };
-        let mut p = Polys::new();
-        for ring in &outline.rings {
-            let pts: Vec<P> = ring
-                .iter()
-                .map(|q| P::new((q.x + delta.x) as f64, (q.y + delta.y) as f64))
-                .collect();
-            p.push_ring(&pts);
-        }
-        let w = f
-            .graphics
-            .iter()
-            .filter(|g| g.layer == side)
-            .map(|g| g.width)
-            .max()
-            .unwrap_or(0);
-        out.push(if w > 0 {
-            ticad_geom::poly::offset(p, w as f64 / 2.0, Join::Miter)
-        } else {
-            p
-        });
-    }
-    Some(out)
-}
-
 fn overlaps_with_delta(
     a: &Footprint,
     a_delta: Point,
     b: &Footprint,
     b_delta: Point,
 ) -> bool {
-    if a.layer != b.layer {
-        return false;
-    }
-    let ra = shift_rect(&courtyard(a), a_delta);
-    let rb = shift_rect(&courtyard(b), b_delta);
-    if ra.is_empty() || rb.is_empty() || !ra.intersects(&rb) {
-        return false;
-    }
-    let (Some(pa), Some(pb)) = (
-        courtyard_polys_shifted(a, a_delta),
-        courtyard_polys_shifted(b, b_delta),
-    ) else {
-        return false;
-    };
-    outlines_overlap(&pa, &pb)
+    a.layer == b.layer
+        && shapes_overlap(
+            &courtyard_shape(a, Trial::moved(a_delta)),
+            &courtyard_shape(b, Trial::moved(b_delta)),
+        )
 }
 
 /// Bounded courtyard-overlap query over `index`: returns the sorted indices into `board.footprints`
 /// of same-side footprints whose closed courtyard outlines overlap `subject` when `subject` is
-/// translated by `delta`.
+/// translated by `delta`. The one courtyard query, `ticad_drc::courtyard::courtyard_hits`.
 pub fn courtyard_hits(
     board: &Board,
     index: &ItemIndex,
     subject: &Footprint,
     delta: Point,
 ) -> Vec<usize> {
-    let subj_rect = shift_rect(&courtyard(subject), delta);
-    if subj_rect.is_empty() {
+    let Some(i) = board.footprints.iter().position(|f| f.uuid == subject.uuid) else {
         return Vec::new();
-    }
-    let query_rect = subj_rect.inflate(2);
-    let mut candidates = Vec::new();
-    for side in [LayerId::F_CRTYD, LayerId::B_CRTYD] {
-        if subject.courtyard(side).is_none() {
-            continue;
-        }
-        for id in index.query(side, &query_rect) {
-            if let Some(IndexItemKind::FpGraphic { fp, .. }) = index.kind(id) {
-                let idx = fp as usize;
-                let other = &board.footprints[idx];
-                if other.uuid != subject.uuid && other.layer == subject.layer {
-                    candidates.push(idx);
-                }
-            }
-        }
-    }
-    candidates.sort_unstable();
-    candidates.dedup();
-    candidates.retain(|&idx| overlaps_with_delta(subject, delta, &board.footprints[idx], Point::ZERO));
-    candidates
+    };
+    ticad_drc::courtyard::courtyard_hits(board, index, i, Trial::moved(delta))
+        .into_iter()
+        .map(|h| h.footprint)
+        .collect()
 }
 
 /// Same as `courtyard_hits`, but accounts for footprints already moved in `deltas`.
@@ -163,45 +97,15 @@ fn hits_with_deltas(
     subj_idx: usize,
     subj_delta: Point,
 ) -> Vec<usize> {
-    let subject = &board.footprints[subj_idx];
-    let subj_rect = shift_rect(&courtyard(subject), subj_delta);
-    if subj_rect.is_empty() {
-        return Vec::new();
-    }
-    let query_rect = subj_rect.inflate(2);
-    let mut candidates = Vec::new();
-    for side in [LayerId::F_CRTYD, LayerId::B_CRTYD] {
-        if subject.courtyard(side).is_none() {
-            continue;
-        }
-        for id in index.query(side, &query_rect) {
-            if let Some(IndexItemKind::FpGraphic { fp, .. }) = index.kind(id) {
-                let idx = fp as usize;
-                if idx != subj_idx
-                    && !deltas.contains_key(&idx)
-                    && board.footprints[idx].layer == subject.layer
-                {
-                    candidates.push(idx);
-                }
-            }
-        }
-    }
-    for (&idx, &other_delta) in deltas {
-        if idx == subj_idx || board.footprints[idx].layer != subject.layer {
-            continue;
-        }
-        let other_rect = shift_rect(&courtyard(&board.footprints[idx]), other_delta);
-        if subj_rect.intersects(&other_rect) {
-            candidates.push(idx);
-        }
-    }
-    candidates.sort_unstable();
-    candidates.dedup();
-    candidates.retain(|&idx| {
-        let other_delta = deltas.get(&idx).copied().unwrap_or(Point::ZERO);
-        overlaps_with_delta(subject, subj_delta, &board.footprints[idx], other_delta)
-    });
-    candidates
+    let moved: BTreeMap<usize, Trial> = deltas
+        .iter()
+        .filter(|(i, _)| **i != subj_idx)
+        .map(|(&i, &d)| (i, Trial::moved(d)))
+        .collect();
+    courtyard_hits_with(board, index, subj_idx, Trial::moved(subj_delta), &moved)
+        .into_iter()
+        .map(|h| h.footprint)
+        .collect()
 }
 
 fn dist_sq(a: Point, b: Point) -> i128 {
@@ -357,10 +261,7 @@ pub fn resolve_move(
         return Ok(vec![translate_footprint(subj, target_delta)]);
     }
 
-    let index = snapshot
-        .stage(crate::pipeline::index::KEY)
-        .and_then(|v| v.clone().downcast::<ItemIndex>().ok())
-        .unwrap_or_else(|| Arc::new(ItemIndex::build(board)));
+    let index = crate::pipeline::index::of(snapshot);
 
     if mode == PlaceMode::Avoid {
         let best_delta = avoid_position(
