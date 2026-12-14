@@ -78,11 +78,11 @@ pub fn build_move_overlay(
         }
     }
 
-    // Offset readout next to the moved selection (UIG-060).
+    // Offset readout next to the moved selection (UIG-060), clear of cursor glyph and snap label.
     let readout = format_delta(preview.delta, units);
     out.text_label(
         (to_mm(preview.current_anchor.x), to_mm(preview.current_anchor.y)),
-        (10, -14),
+        (18, 18),
         readout,
         OverlayColor::Token(OverlayToken::Cursor),
         Some(OverlayColor::Rgba([16, 18, 24, 210])),

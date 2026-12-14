@@ -384,6 +384,7 @@ impl RouteOverlaySink for ToolOverlaySink<'_> {
             at,
             text: reason,
             color: ERROR_TOOL_COLOR,
+            cursor_anchored: false,
         });
     }
 }

@@ -713,8 +713,19 @@ fn paint_overlay(
                     );
                 }
             }
-            OverlayPrimitive::Text { at, text, color } => {
-                let p = to_egui_pos(*at, view, viewport, rect);
+            OverlayPrimitive::Text {
+                at,
+                text,
+                color,
+                cursor_anchored,
+            } => {
+                let offset = if *cursor_anchored {
+                    let pt = crate::overlays::tool_preview::CURSOR_READOUT_OFFSET_PT;
+                    egui::vec2(pt, pt)
+                } else {
+                    egui::Vec2::ZERO
+                };
+                let p = to_egui_pos(*at, view, viewport, rect) + offset;
                 painter.text(
                     p,
                     egui::Align2::LEFT_TOP,
@@ -1197,6 +1208,7 @@ mod tests {
             at: Point::mm(20.0, 30.0),
             text: "2.00 mm".to_string(),
             color: ToolColor::rgb(255, 255, 255),
+            cursor_anchored: false,
         });
         editor.activate_tool(Box::new(StaticPreviewTool(preview)), &snap);
 
@@ -1221,7 +1233,7 @@ mod tests {
 
         let mut list = OverlayList::new();
         crate::overlays::OverlayProvider::build(
-            &ToolPreviewProvider,
+            &ToolPreviewProvider::default(),
             &snap,
             &editor,
             &view,
