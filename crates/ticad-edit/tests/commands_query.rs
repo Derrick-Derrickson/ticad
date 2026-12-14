@@ -535,6 +535,8 @@ fn commands_query_make_no_commit() {
         ),
         ("rules.explain_item", Params::new().text("target", "U3.1")),
         ("rules.precedence", Params::new()),
+        ("rule.validate", Params::new()),
+        ("rule.validate", Params::new().text("text", "(rule \"x\" (constraint clearance (min 0.2)))")),
         (
             "matched.check",
             Params::new()

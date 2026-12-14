@@ -280,7 +280,7 @@ fn block_meta(text: &str) -> BlockMeta {
 
 /// Why the words of an `allowed` list cannot be used for `kind`, if they cannot: an unknown side,
 /// or a rotation that is not a number.
-fn bad_choice(kind: &RuleKind, words: &[String]) -> Option<String> {
+pub(crate) fn bad_choice(kind: &RuleKind, words: &[String]) -> Option<String> {
     match kind {
         RuleKind::AllowedSide => words
             .iter()
@@ -310,7 +310,7 @@ fn bad_choice(kind: &RuleKind, words: &[String]) -> Option<String> {
 
 /// `src` with every comment (from `#` to the end of its line, outside strings) replaced by
 /// spaces, byte for byte.
-fn blank_comments(src: &str) -> String {
+pub(crate) fn blank_comments(src: &str) -> String {
     let mut b = src.as_bytes().to_vec();
     let mut i = 0;
     while i < b.len() {

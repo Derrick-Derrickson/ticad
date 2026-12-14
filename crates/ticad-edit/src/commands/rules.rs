@@ -562,7 +562,47 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     s.read_only = true;
     s.example = Some("rules.precedence".into());
     reg.register(s, Box::new(|_: &mut Engine, _: &Params| Reply::text(precedence::describe())))?;
+
+    let mut s = CommandSpec::new("rule.validate", "Check Rule Syntax");
+    s.description = "Check custom design rules (`text`, else the file `file`, else the board's own rules) for syntax errors, unknown kinds, properties and functions, missing or wrong units and a minimum above the maximum, listing each problem with its line, column and fix.".into();
+    s.menu = Some("Tools/Inspect".into());
+    s.keywords = ["rules", "validate", "check", "syntax", "errors", "custom", "dru"].iter().map(|k| k.to_string()).collect();
+    s.read_only = true;
+    s.params = vec![
+        text("text").doc("Rule text to check, as written in a .kicad_dru file; empty to check `file` or the board's rules."),
+        text("file").doc("Path of a .kicad_dru file to check; empty to check the board's rules."),
+    ];
+    s.example = Some("rule.validate".into());
+    reg.register(
+        s,
+        Box::new(|e: &mut Engine, p| done(rule_validate(e, p.str("text").unwrap_or_default(), p.str("file").unwrap_or_default()))),
+    )?;
     register_edits(reg)
+}
+
+/// The problems of rule text (REQ_RUL_017), one line each: `line:column: level: message`.
+fn rule_validate(e: &Engine, text: &str, file: &str) -> Result<String, String> {
+    let (src, what) = if !text.is_empty() {
+        (text.to_owned(), "the rule text".to_owned())
+    } else if !file.is_empty() {
+        (std::fs::read_to_string(file).map_err(|x| format!("rule.validate: cannot read {file}: {x}"))?, file.to_owned())
+    } else {
+        (e.board().map_err(|x| x.0)?.custom_rules.clone(), "the board's rules".to_owned())
+    };
+    let found = ticad_rules::validate::validate(&src);
+    if found.is_empty() {
+        return Ok(format!("{what}: no problems"));
+    }
+    let mut out = format!("{what}: {} problem{}", found.len(), if found.len() == 1 { "" } else { "s" });
+    for d in &found {
+        let (line, col) = d.line_col(&src);
+        let level = match d.level {
+            ticad_rules::validate::Level::Error => "error",
+            ticad_rules::validate::Level::Warning => "warning",
+        };
+        out.push_str(&format!("\n{line}:{col}: {level}: {}", d.message));
+    }
+    Ok(out)
 }
 
 /// The text argument `k` of a command (empty when absent).

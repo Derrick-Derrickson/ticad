@@ -33,6 +33,7 @@ pub mod pinpair;
 pub mod resolver;
 pub mod scope;
 pub mod trace;
+pub mod validate;
 pub mod stored;
 pub mod sets;
 pub mod xnet;
