@@ -5,7 +5,6 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use ticad_edit::view::{MAX_NM_PER_PX, MIN_NM_PER_PX, ScreenPoint, ViewState, ViewportSize};
-use ticad_engine::command::{Params, Value};
 use ticad_model::Board;
 use ticad_model::units::{Point, mm_f64, to_mm};
 use ticad_render::{LayerFilter, TokenModel, View, ViewRequest};
@@ -303,29 +302,26 @@ impl OverviewPanel {
         }
 
         let ov = overview_view_for_board(&snap.board, &state.tokens);
-        let mut params = Params::new();
-        params
-            .0
-            .insert("tokens".into(), Value::Int(i64::from(OVERVIEW_TOKENS)));
-        params.0.insert("grid".into(), Value::Bool(false));
-        params.0.insert("labels".into(), Value::Bool(false));
-        params
-            .0
-            .insert("layers".into(), Value::Text("default".into()));
+        let req = ViewRequest {
+            center_mm: None,
+            size_mm: None,
+            tokens: Some(OVERVIEW_TOKENS),
+            px: None,
+            layers: LayerFilter::Default,
+            active: None,
+            highlight_net: None,
+            grid: false,
+            heat: false,
+            labels: false,
+        };
 
-        let reply_rx = state.handle.invoke("view.render", params);
+        let reply_rx = state.handle.render_view(req);
         let (img_tx, img_rx) = mpsc::channel();
         let wakeup_ctx = ctx.clone();
         std::thread::Builder::new()
             .name("ticad-overview-decode".into())
             .spawn(move || {
-                let decoded = reply_rx.recv().ok().and_then(|reply| {
-                    if reply.is_error {
-                        None
-                    } else {
-                        reply.png.as_deref().and_then(decode_png_to_color_image)
-                    }
-                });
+                let decoded = reply_rx.recv().ok().flatten().map(image_to_color_image);
                 let _ = img_tx.send(decoded);
                 wakeup_ctx.request_repaint();
             })
@@ -746,34 +742,11 @@ fn resize_view_from_drag(
     (center, scale)
 }
 
-fn decode_png_to_color_image(bytes: &[u8]) -> Option<egui::ColorImage> {
-    let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
-    let mut reader = decoder.read_info().ok()?;
-    let buf_size = reader.output_buffer_size()?;
-    let mut buf = vec![0; buf_size];
-    let info = reader.next_frame(&mut buf).ok()?;
-    let raw = &buf[..info.buffer_size()];
-    let rgba = match info.color_type {
-        png::ColorType::Rgba => raw.to_vec(),
-        png::ColorType::Rgb => raw
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .flat_map(|c| [c[0], c[1], c[2], 255])
-            .collect(),
-        png::ColorType::Grayscale => raw.iter().flat_map(|&g| [g, g, g, 255]).collect(),
-        png::ColorType::GrayscaleAlpha => raw
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .flat_map(|ga| [ga[0], ga[0], ga[0], ga[1]])
-            .collect(),
-        png::ColorType::Indexed => return None,
-    };
-    Some(egui::ColorImage::from_rgba_unmultiplied(
-        [info.width as usize, info.height as usize],
-        &rgba,
-    ))
+fn image_to_color_image(img: ticad_render::Image) -> egui::ColorImage {
+    egui::ColorImage::from_rgba_unmultiplied(
+        [img.width as usize, img.height as usize],
+        &img.rgba,
+    )
 }
 
 #[cfg(test)]
