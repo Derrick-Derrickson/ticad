@@ -10,6 +10,8 @@ use ticad_engine::command::Value;
 use ticad_ui::menus::{ToolEntry, ToolStage};
 use ticad_ui::testkit::UiTestKit;
 
+static LOCALE_TEST_LOCK: Mutex<()> = Mutex::new(());
+
 struct StubTool {
     id: &'static str,
     title: &'static str,
@@ -89,6 +91,7 @@ fn find_in_region(
 // Infrastructure test, no requirement (T2.102: tool options bar follows active tool, keeps height, shows hint in status bar and checked tool in toolbox).
 #[test]
 fn tool_options_bar_follows_active_tool() {
+    let _guard = LOCALE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut kit = common::start_shell(UiTestKit::DEFAULT_SIZE);
     kit.shell_mut().menus.register_tool(ToolEntry {
         id: "route".into(),
@@ -160,15 +163,15 @@ fn tool_options_bar_follows_active_tool() {
 
     // Options from Route's schema appear in the tool options bar.
     assert!(
-        find_in_region(&kit, route_bar, "width").is_some(),
+        find_in_region(&kit, route_bar, "Track Width").is_some(),
         "width option missing from tool_options bar"
     );
     assert!(
-        find_in_region(&kit, route_bar, "vias").is_some(),
+        find_in_region(&kit, route_bar, "Vias").is_some(),
         "vias option missing from tool_options bar"
     );
     assert!(
-        find_in_region(&kit, route_bar, "net").is_some(),
+        find_in_region(&kit, route_bar, "Net").is_some(),
         "net option missing from tool_options bar"
     );
 
@@ -231,11 +234,11 @@ fn tool_options_bar_follows_active_tool() {
         draw_bar.height()
     );
     assert!(
-        find_in_region(&kit, draw_bar, "thickness").is_some(),
+        find_in_region(&kit, draw_bar, "Thickness").is_some(),
         "thickness option missing from tool_options bar"
     );
     assert!(
-        find_in_region(&kit, draw_bar, "width").is_none(),
+        find_in_region(&kit, draw_bar, "Track Width").is_none(),
         "stale Route option 'width' still present"
     );
     assert!(
@@ -265,6 +268,7 @@ fn tool_options_bar_follows_active_tool() {
 // Infrastructure test, no requirement (T2.102: editing a tool option in the bar sends Input::Value to the active tool).
 #[test]
 fn tool_option_edit_reaches_tool() {
+    let _guard = LOCALE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut kit = common::start_shell(UiTestKit::DEFAULT_SIZE);
     kit.render_initial();
 
@@ -337,4 +341,344 @@ fn tool_option_edit_reaches_tool() {
         events.contains(&("enabled".to_owned(), Value::Bool(true))),
         "expected enabled=true in {events:?}"
     );
+}
+
+// Infrastructure test, no requirement (T2.594: no option key appears as visible text in en or qps).
+#[test]
+fn tool_options_labels_are_translated() {
+    use ticad_edit::tools::{DragTool, DrawTool, MeasureTool, MoveTool, RouteTool, VertexTool};
+
+    let _guard = LOCALE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut kit = common::start_shell(UiTestKit::DEFAULT_SIZE);
+    kit.render_initial();
+    let snap = snap();
+
+    let make_tools = || -> Vec<Box<dyn Tool>> {
+        vec![
+            Box::new(RouteTool::default()),
+            Box::new(MoveTool::default()),
+            Box::new(DragTool::default()),
+            Box::new(DrawTool::default()),
+            Box::new(MeasureTool::default()),
+            Box::new(VertexTool::new(Arc::new(Mutex::new(
+                ticad_edit::Selection::default(),
+            )))),
+        ]
+    };
+
+    for lang in ["en", "qps"] {
+        let mut params = ticad_engine::command::Params::default();
+        params.0.insert("language".into(), Value::Text(lang.into()));
+        let reply = kit
+            .shell_mut()
+            .state
+            .handle
+            .invoke_tl("ui.language", params)
+            .recv()
+            .unwrap();
+        assert!(!reply.is_error, "ui.language {lang} failed: {}", reply.text);
+
+        for tool in make_tools() {
+            let schema = tool.options();
+            let tool_id = tool.id().to_owned();
+            kit.shell_mut().state.editor.activate_tool(tool, &snap);
+            redraw(&mut kit);
+
+            let bar = kit
+                .regions()
+                .tool_options
+                .expect("tool_options region present");
+            for spec in &schema.options {
+                assert!(
+                    find_in_region(&kit, bar, &spec.name).is_none(),
+                    "[{lang}] tool '{tool_id}' option key '{}' appeared untranslated in tool_options bar",
+                    spec.name
+                );
+            }
+            if lang == "qps" {
+                let bar_strings: Vec<String> = kit
+                    .widget_tree()
+                    .into_iter()
+                    .filter(|n| {
+                        n.bounds.is_some_and(|b| bar.contains(b.center()))
+                            && matches!(
+                                n.role,
+                                egui::accesskit::Role::Label
+                                    | egui::accesskit::Role::ComboBox
+                                    | egui::accesskit::Role::CheckBox
+                            )
+                    })
+                    .filter_map(|n| n.name)
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                assert!(
+                    !bar_strings.is_empty(),
+                    "[qps] expected visible strings in tool_options bar for '{tool_id}'"
+                );
+                for s in &bar_strings {
+                    assert!(
+                        s.contains('['),
+                        "[qps] expected pseudo-localised string in tool_options bar for '{tool_id}', got {s:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    // Restore English locale so shared global locale state is clean.
+    let mut params = ticad_engine::command::Params::default();
+    params.0.insert("language".into(), Value::Text("en".into()));
+    let _ = kit
+        .shell_mut()
+        .state
+        .handle
+        .invoke_tl("ui.language", params)
+        .recv();
+}
+
+// Infrastructure test, no requirement (T2.594: enumerated options render as combo boxes and booleans as checkboxes).
+#[test]
+fn tool_options_enums_are_combos() {
+    use ticad_edit::tools::{DragTool, DrawTool, MeasureTool, MoveTool, RouteTool};
+
+    let _guard = LOCALE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut kit = common::start_shell(UiTestKit::DEFAULT_SIZE);
+    kit.render_initial();
+    let snap = snap();
+
+    let tools: Vec<Box<dyn Tool>> = vec![
+        Box::new(RouteTool::default()),
+        Box::new(MoveTool::default()),
+        Box::new(DragTool::default()),
+        Box::new(DrawTool::default()),
+        Box::new(MeasureTool::default()),
+    ];
+
+    for tool in tools {
+        let schema = tool.options();
+        let tool_id = tool.id().to_owned();
+        let enum_count = schema.options.iter().filter(|s| !s.choices.is_empty()).count();
+        let bool_count = schema
+            .options
+            .iter()
+            .filter(|s| s.ty == ParamType::Bool)
+            .count();
+        assert!(
+            enum_count > 0,
+            "expected enumerated options with choices on tool '{tool_id}'"
+        );
+
+        kit.shell_mut().state.editor.activate_tool(tool, &snap);
+        redraw(&mut kit);
+
+        let bar = kit
+            .regions()
+            .tool_options
+            .expect("tool_options region present");
+        let combos = kit
+            .widget_tree()
+            .into_iter()
+            .filter(|n| {
+                n.role == egui::accesskit::Role::ComboBox
+                    && n.bounds.is_some_and(|b| bar.intersects(b))
+            })
+            .count();
+        let checks = kit
+            .widget_tree()
+            .into_iter()
+            .filter(|n| {
+                n.role == egui::accesskit::Role::CheckBox
+                    && n.bounds.is_some_and(|b| bar.intersects(b))
+            })
+            .count();
+
+        assert!(
+            combos >= enum_count,
+            "tool '{tool_id}': expected at least {enum_count} combo boxes, found {combos}"
+        );
+        assert_eq!(
+            checks, bool_count,
+            "tool '{tool_id}': expected {bool_count} checkboxes, found {checks}"
+        );
+    }
+}
+
+// Infrastructure test, no requirement (T2.594: route tool options bar shows width, via size and layer pair bound to route commands).
+#[test]
+fn route_tool_options_show_width_via_and_layer_pair() {
+    use ticad_edit::tools::RouteTool;
+
+    let _guard = LOCALE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut kit = common::start_shell(UiTestKit::DEFAULT_SIZE);
+    kit.render_initial();
+
+    // Create a board in a temp file (deleted at the end) so route.layer_pair and route.use_pair can operate on it.
+    let board_path = std::env::temp_dir().join(format!(
+        "ticad_t2594_tool_options_{}.kicad_pcb",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&board_path);
+    let new_reply = kit
+        .shell_mut()
+        .state
+        .handle
+        .invoke_tl(
+            "board.new",
+            ticad_engine::command::Params::new().text("path", board_path.to_str().unwrap()),
+        )
+        .recv()
+        .unwrap();
+    assert!(!new_reply.is_error, "board.new failed: {}", new_reply.text);
+
+    // Define a layer pair on the board so layer_pair combo has a real target.
+    let define_reply = kit
+        .shell_mut()
+        .state
+        .handle
+        .invoke_tl(
+            "route.layer_pair",
+            ticad_engine::command::Params::new()
+                .text("name", "sig")
+                .text("a", "F.Cu")
+                .text("b", "B.Cu"),
+        )
+        .recv()
+        .unwrap();
+    assert!(!define_reply.is_error, "route.layer_pair failed: {}", define_reply.text);
+    redraw(&mut kit);
+
+    let snap = kit
+        .shell()
+        .state
+        .snapshot
+        .clone()
+        .unwrap_or_else(|| Arc::new(snap()));
+    kit.shell_mut().state.editor.activate_tool(
+        Box::new(RouteTool::default()),
+        &snap,
+    );
+    redraw(&mut kit);
+
+    let bar = kit
+        .regions()
+        .tool_options
+        .expect("tool_options region present for RouteTool");
+    assert!(
+        find_in_region(&kit, bar, "Track Width").is_some(),
+        "Track Width missing from RouteTool options bar"
+    );
+    assert!(
+        find_in_region(&kit, bar, "Via Size").is_some(),
+        "Via Size missing from RouteTool options bar"
+    );
+    assert!(
+        find_in_region(&kit, bar, "Layer Pair").is_some(),
+        "Layer Pair missing from RouteTool options bar"
+    );
+
+    // Edit Track Width in the tool options bar and verify it binds to route.options.
+    let width_rect = kit
+        .shell()
+        .state
+        .tool_options
+        .field_rect("width")
+        .expect("width field rect recorded");
+    kit.click_pos(width_rect.center());
+    kit.feed_event(egui::Event::Key {
+        key: egui::Key::A,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    });
+    kit.feed_event(egui::Event::Text("0.35mm".to_owned()));
+    kit.feed_event(egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    kit.settle();
+
+    let width_reply = kit
+        .shell_mut()
+        .state
+        .handle
+        .invoke_tl("route.options", ticad_engine::command::Params::new())
+        .recv()
+        .unwrap();
+    assert!(
+        width_reply.text.contains("width=0.35mm"),
+        "expected width=0.35mm in route.options reply, got {:?}",
+        width_reply.text
+    );
+
+    // Edit Via Size in the tool options bar and verify it binds to route.options.
+    let via_rect = kit
+        .shell()
+        .state
+        .tool_options
+        .field_rect("via_size")
+        .expect("via_size field rect recorded");
+    kit.click_pos(via_rect.center());
+    kit.feed_event(egui::Event::Key {
+        key: egui::Key::A,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    });
+    kit.feed_event(egui::Event::Text("0.8/0.4".to_owned()));
+    kit.feed_event(egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    kit.settle();
+
+    let via_reply = kit
+        .shell_mut()
+        .state
+        .handle
+        .invoke_tl("route.options", ticad_engine::command::Params::new())
+        .recv()
+        .unwrap();
+    assert!(
+        via_reply.text.contains("via=0.8/0.4mm"),
+        "expected via=0.8/0.4mm in route.options reply, got {:?}",
+        via_reply.text
+    );
+
+    // Selecting a Layer Pair binds to route.use_pair and updates board.route_layer_pairs.active.
+    let step = kit.shell_mut().state.editor.on_input(
+        &Input::Value {
+            name: "layer_pair".into(),
+            value: Value::Text("sig".into()),
+        },
+        &snap,
+    );
+    assert_eq!(step.commands.len(), 1);
+    assert_eq!(step.commands[0].id, "route.use_pair");
+    for cmd in step.commands {
+        let r = kit
+            .shell_mut()
+            .state
+            .handle
+            .invoke_tl(&cmd.id, cmd.params)
+            .recv()
+            .unwrap();
+        assert!(!r.is_error, "route.use_pair failed: {}", r.text);
+    }
+    redraw(&mut kit);
+    let active_pair = kit
+        .shell()
+        .state
+        .snapshot
+        .as_ref()
+        .and_then(|s| s.board.route_layer_pairs.active.clone());
+    assert_eq!(active_pair.as_deref(), Some("sig"));
+    let _ = std::fs::remove_file(&board_path);
 }

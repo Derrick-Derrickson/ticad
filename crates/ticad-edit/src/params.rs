@@ -60,18 +60,20 @@ pub struct ParamSpec {
     /// What the parameter means and the formats it takes (`.doc(..)`). Served as the parameter's
     /// description to MCP agents, so it names the accepted values and the defaults.
     pub doc: String,
+    /// Allowed values for an enumerated parameter (used by UI combo boxes).
+    pub choices: Vec<String>,
 }
 
 impl ParamSpec {
     pub fn required(name: &str, ty: ParamType) -> ParamSpec {
-        ParamSpec { name: name.into(), ty, unit: None, default: None, keep: false, rest: false, doc: String::new() }
+        ParamSpec { name: name.into(), ty, unit: None, default: None, keep: false, rest: false, doc: String::new(), choices: Vec::new() }
     }
     pub fn optional(name: &str, ty: ParamType, default: Value) -> ParamSpec {
-        ParamSpec { name: name.into(), ty, unit: None, default: Some(default), keep: false, rest: false, doc: String::new() }
+        ParamSpec { name: name.into(), ty, unit: None, default: Some(default), keep: false, rest: false, doc: String::new(), choices: Vec::new() }
     }
     /// Optional with no default: absent from the bound params when not given.
     pub fn optional_keep(name: &str, ty: ParamType) -> ParamSpec {
-        ParamSpec { name: name.into(), ty, unit: None, default: None, keep: true, rest: false, doc: String::new() }
+        ParamSpec { name: name.into(), ty, unit: None, default: None, keep: true, rest: false, doc: String::new(), choices: Vec::new() }
     }
     pub fn is_required(&self) -> bool {
         self.default.is_none() && !self.keep
@@ -88,6 +90,15 @@ impl ParamSpec {
     /// Set the description (see `doc`).
     pub fn doc(mut self, doc: &str) -> ParamSpec {
         self.doc = doc.into();
+        self
+    }
+    /// Set the allowed choice values for an enumerated parameter.
+    pub fn choices<I, S>(mut self, choices: I) -> ParamSpec
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.choices = choices.into_iter().map(Into::into).collect();
         self
     }
 }

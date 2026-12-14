@@ -16,6 +16,7 @@ use ticad_model::numeric::{LengthUnit, UDEG_PER_DEG};
 
 use crate::app::ShellState;
 use crate::tokens::Tokens;
+use crate::tr;
 use crate::widgets::FormField;
 use crate::widgets::fields::{FieldKind, FieldState, FieldValue, render_field};
 
@@ -65,6 +66,7 @@ impl ToolOptionsState {
         tool_id: &str,
         specs: &[ParamSpec],
         unit: LengthUnit,
+        snapshot: Option<&Snapshot>,
         tokens: &Tokens,
     ) -> Vec<(String, Value)> {
         self.sync_tool(tool_id);
@@ -89,20 +91,21 @@ impl ToolOptionsState {
                 }
 
                 let current = self.values.get(&spec.name).or(spec.default.as_ref());
-                let (kind, value) = field_from_spec(spec, current, unit);
+                let (kind, value) = field_from_spec(spec, current, unit, snapshot);
+                let title = option_label(tool_id, &spec.name);
 
                 let label_resp = ui.label(
-                    RichText::new(&spec.name)
+                    RichText::new(&title)
                         .font(tokens.text_body.clone())
                         .color(tokens.fg_text),
                 );
-                crate::a11y::label_response(&label_resp, egui::accesskit::Role::Label, &spec.name);
+                crate::a11y::label_response(&label_resp, egui::accesskit::Role::Label, &title);
                 if !spec.doc.is_empty() {
                     label_resp.on_hover_text(&spec.doc);
                 }
 
                 let field_w = field_width(&kind, tokens);
-                let form_field = FormField::new(&spec.name, &spec.name, kind, value);
+                let form_field = FormField::new(&spec.name, &title, kind, value);
                 let field_state = self.fields.entry(spec.name.clone()).or_default();
 
                 let committed = ui
@@ -148,9 +151,15 @@ pub fn show(ui: &mut Ui, state: &mut ShellState) {
 
     let unit = state.editor.display_unit();
     let tokens = state.ui_tokens.clone();
-    let edits = state
-        .tool_options
-        .render_schema(ui, &tool_id, &schema.options, unit, &tokens);
+    let snap_ref = state.snapshot.as_deref();
+    let edits = state.tool_options.render_schema(
+        ui,
+        &tool_id,
+        &schema.options,
+        unit,
+        snap_ref,
+        &tokens,
+    );
 
     if !edits.is_empty() {
         let snap = state
@@ -170,11 +179,81 @@ pub fn show(ui: &mut Ui, state: &mut ShellState) {
 fn field_width(kind: &FieldKind, tokens: &Tokens) -> f32 {
     match kind {
         FieldKind::Check => tokens.control,
-        FieldKind::Length { .. }
-        | FieldKind::Angle { .. }
-        | FieldKind::Int
-        | FieldKind::Float { .. } => tokens.control * 3.5,
-        _ => tokens.control * 4.5,
+        FieldKind::TranslatedChoice { .. } | FieldKind::Choice { .. } => tokens.control * 4.5,
+        _ => tokens.control * 3.5,
+    }
+}
+
+fn option_label(tool_id: &str, name: &str) -> String {
+    match (tool_id, name) {
+        ("route", "width") => tr!("tool-opt-route-width", context: "Tool option: Track width"),
+        (_, "width") => tr!("tool-opt-width", context: "Tool option: Width"),
+        (_, "via_size") => tr!("tool-opt-via-size", context: "Tool option: Via size"),
+        (_, "layer_pair") => tr!("tool-opt-layer-pair", context: "Tool option: Layer pair"),
+        (_, "mode") => tr!("tool-opt-mode", context: "Tool option: Mode"),
+        (_, "corner") => tr!("tool-opt-corner", context: "Tool option: Corner style"),
+        (_, "posture") => tr!("tool-opt-posture", context: "Tool option: Posture"),
+        (_, "shove_vias") => tr!("tool-opt-shove-vias", context: "Tool option: Shove vias"),
+        (_, "free_angle_modifier") => tr!(
+            "tool-opt-free-angle-modifier",
+            context: "Tool option: Free-angle modifier"
+        ),
+        (_, "free_angle") => tr!("tool-opt-free-angle", context: "Tool option: Free angle"),
+        (_, "arc") => tr!("tool-opt-arc", context: "Tool option: Arc"),
+        (_, "pick_radius") => tr!("tool-opt-pick-radius", context: "Tool option: Pick radius"),
+        (_, "pick_anchor") => tr!("tool-opt-pick-anchor", context: "Tool option: Pick anchor"),
+        (_, "move_each") => tr!("tool-opt-move-each", context: "Tool option: Move each"),
+        (_, "shape") => tr!("tool-opt-shape", context: "Tool option: Shape"),
+        (_, "target") => tr!("tool-opt-target", context: "Tool option: Target"),
+        (_, "layer") => tr!("tool-opt-layer", context: "Tool option: Layer"),
+        (_, "net") => tr!("tool-opt-net", context: "Tool option: Net"),
+        (_, "layers") => tr!("tool-opt-layers", context: "Tool option: Layers"),
+        (_, "settings") => tr!("tool-opt-settings", context: "Tool option: Settings"),
+        (_, "vias") => tr!("tool-opt-vias", context: "Tool option: Vias"),
+        (_, "thickness") => tr!("tool-opt-thickness", context: "Tool option: Thickness"),
+        (_, "enabled") => tr!("tool-opt-enabled", context: "Tool option: Enabled"),
+        _ => name.replace('_', " "),
+    }
+}
+
+fn choice_label(choice: &str) -> String {
+    match choice {
+        "reject" => tr!("tool-choice-reject", context: "Tool choice: Reject"),
+        "stop" => tr!("tool-choice-stop", context: "Tool choice: Stop"),
+        "ignore" => tr!("tool-choice-ignore", context: "Tool choice: Ignore"),
+        "walkaround" => tr!("tool-choice-walkaround", context: "Tool choice: Walkaround"),
+        "shove" => tr!("tool-choice-shove", context: "Tool choice: Shove"),
+        "45" => tr!("tool-choice-45", context: "Tool choice: 45 degrees"),
+        "90" => tr!("tool-choice-90", context: "Tool choice: 90 degrees"),
+        "any" => tr!("tool-choice-any", context: "Tool choice: Any angle"),
+        "arc45" => tr!("tool-choice-arc45", context: "Tool choice: Arc 45 degrees"),
+        "arc90" => tr!("tool-choice-arc90", context: "Tool choice: Arc 90 degrees"),
+        "auto" => tr!("tool-choice-auto", context: "Tool choice: Auto"),
+        "diagonal_first" => {
+            tr!("tool-choice-diagonal-first", context: "Tool choice: Diagonal first")
+        }
+        "straight_first" => {
+            tr!("tool-choice-straight-first", context: "Tool choice: Straight first")
+        }
+        "free" => tr!("tool-choice-free", context: "Tool choice: Free"),
+        "push" => tr!("tool-choice-push", context: "Tool choice: Push"),
+        "avoid" => tr!("tool-choice-avoid", context: "Tool choice: Avoid"),
+        "ctrl" => tr!("tool-choice-ctrl", context: "Tool choice: Ctrl"),
+        "shift" => tr!("tool-choice-shift", context: "Tool choice: Shift"),
+        "ctrl+shift" => tr!("tool-choice-ctrl-shift", context: "Tool choice: Ctrl+Shift"),
+        "none" => tr!("tool-choice-none", context: "Tool choice: None"),
+        "line" => tr!("tool-choice-line", context: "Tool choice: Line"),
+        "arc" => tr!("tool-choice-arc", context: "Tool choice: Arc"),
+        "circle" => tr!("tool-choice-circle", context: "Tool choice: Circle"),
+        "rect" => tr!("tool-choice-rect", context: "Tool choice: Rectangle"),
+        "polygon" => tr!("tool-choice-polygon", context: "Tool choice: Polygon"),
+        "bezier" => tr!("tool-choice-bezier", context: "Tool choice: Bezier"),
+        "graphic" => tr!("tool-choice-graphic", context: "Tool choice: Graphic"),
+        "zone" => tr!("tool-choice-zone", context: "Tool choice: Zone"),
+        "rule_area" => tr!("tool-choice-rule-area", context: "Tool choice: Rule area"),
+        "point" => tr!("tool-choice-point", context: "Tool choice: Point"),
+        "object" => tr!("tool-choice-object", context: "Tool choice: Object"),
+        other => other.to_owned(),
     }
 }
 
@@ -182,6 +261,7 @@ fn field_from_spec(
     spec: &ParamSpec,
     current: Option<&Value>,
     unit: LengthUnit,
+    snapshot: Option<&Snapshot>,
 ) -> (FieldKind, FieldValue) {
     match spec.ty {
         ParamType::Bool => {
@@ -234,7 +314,25 @@ fn field_from_spec(
                 Some(Value::Text(t)) => t.clone(),
                 _ => String::new(),
             };
-            (FieldKind::Text, FieldValue::Text(s))
+            if !spec.choices.is_empty() {
+                let options = spec
+                    .choices
+                    .iter()
+                    .map(|c| (c.clone(), choice_label(c)))
+                    .collect();
+                (FieldKind::TranslatedChoice { options }, FieldValue::Text(s))
+            } else if spec.name == "layer_pair"
+                && let Some(snap) = snapshot
+                && !snap.board.route_layer_pairs.pairs.is_empty()
+            {
+                let mut options = vec![("none".to_owned(), choice_label("none"))];
+                for pair in &snap.board.route_layer_pairs.pairs {
+                    options.push((pair.name.clone(), pair.name.clone()));
+                }
+                (FieldKind::TranslatedChoice { options }, FieldValue::Text(s))
+            } else {
+                (FieldKind::Text, FieldValue::Text(s))
+            }
         }
     }
 }

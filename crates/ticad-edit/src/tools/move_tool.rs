@@ -897,6 +897,7 @@ impl Tool for MoveTool {
         Schema::new()
             .with(
                 ParamSpec::optional("mode", ParamType::Text, Value::Text("free".into()))
+                    .choices(["free", "push", "avoid"])
                     .doc("Placement mode: free, push, or avoid"),
             )
             .with(

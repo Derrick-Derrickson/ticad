@@ -21,10 +21,12 @@ use ticad_core::Snapshot;
 use ticad_engine::command::{Params, Value};
 use ticad_model::grid::GridObjectType;
 use ticad_model::item::ItemKind;
+use ticad_model::numeric::{parse_length, LengthUnit};
 use ticad_model::{to_mm, Board, LayerId, Nm, Point, Track, TrackGeom};
 use ticad_route::endpoints::HeadRatsnest;
 use ticad_route::{
-    Blocker, ConflictMode, CornerStyle, Outcome, Posture, Route, RouteSettings, Start,
+    Blocker, ConflictMode, CornerStyle, Outcome, Posture, Route, RouteSettings, Start, ViaChoice,
+    WidthChoice,
 };
 
 /// Stable tool identifier for interactive single-track routing.
@@ -87,6 +89,7 @@ pub struct RouteTool {
     appearance: AppearanceHandle,
     snapper: Option<Arc<Snapper>>,
     settings: RouteSettings,
+    layer_pair: Option<String>,
     preferred_layer: Option<LayerId>,
     pick_radius: Nm,
     pending_begin: Option<PendingBegin>,
@@ -127,6 +130,7 @@ impl RouteTool {
             appearance,
             snapper: None,
             settings,
+            layer_pair: None,
             preferred_layer: None,
             pick_radius: DEFAULT_PICK_RADIUS_NM,
             pending_begin: None,
@@ -627,36 +631,71 @@ impl RouteTool {
 
     fn handle_value(&mut self, name: &str, value: &Value) -> ToolStep {
         let mut next = self.settings.clone();
-        let params = match (name, value) {
+        let (cmd_id, params) = match (name, value) {
+            ("width", Value::Text(raw)) => {
+                let Ok(choice) = parse_width_choice_str(raw) else {
+                    return ToolStep::cont();
+                };
+                next.width_choice = choice;
+                ("route.options", Params::new().text("width", raw.trim()))
+            }
+            ("via_size", Value::Text(raw)) => {
+                let Ok(choice) = parse_via_choice_str(raw) else {
+                    return ToolStep::cont();
+                };
+                next.via_choice = choice;
+                ("route.options", Params::new().text("via", raw.trim()))
+            }
+            ("layer_pair", Value::Text(raw)) => {
+                let trimmed = raw.trim();
+                let target = if trimmed.is_empty()
+                    || trimmed.eq_ignore_ascii_case("none")
+                    || trimmed.eq_ignore_ascii_case("off")
+                {
+                    self.layer_pair = None;
+                    "none"
+                } else {
+                    self.layer_pair = Some(trimmed.to_owned());
+                    trimmed
+                };
+                let mut step = ToolStep::emit(ToolCommand::new(
+                    "route.use_pair",
+                    Params::new().text("name", target),
+                ));
+                if let Some(hint) = self.status_hint() {
+                    step = step.with_hint(hint);
+                }
+                return step;
+            }
             ("mode", Value::Text(raw)) => {
                 let Ok(mode) = ConflictMode::parse(raw) else {
                     return ToolStep::cont();
                 };
                 next.conflict_mode = mode;
-                Params::new().text("mode", mode.as_str())
+                ("route.options", Params::new().text("mode", mode.as_str()))
             }
             ("corner", Value::Text(raw)) => {
                 let Ok(corner) = CornerStyle::parse(raw) else {
                     return ToolStep::cont();
                 };
                 next.corner_style = corner;
-                Params::new().text("corner", corner.as_str())
+                ("route.options", Params::new().text("corner", corner.as_str()))
             }
             ("posture", Value::Text(raw)) => {
                 let Ok(posture) = Posture::parse(raw) else {
                     return ToolStep::cont();
                 };
                 next.posture = posture;
-                Params::new().text("posture", posture.as_str())
+                ("route.options", Params::new().text("posture", posture.as_str()))
             }
             ("shove_vias", Value::Bool(b)) => {
                 next.shove_vias = *b;
-                Params::new().with("shove_vias", Value::Bool(*b))
+                ("route.options", Params::new().with("shove_vias", Value::Bool(*b)))
             }
             _ => return ToolStep::cont(),
         };
         self.sync_route_settings(&next);
-        let mut step = ToolStep::emit(ToolCommand::new("route.options", params));
+        let mut step = ToolStep::emit(ToolCommand::new(cmd_id, params));
         if let Some(hint) = self.status_hint() {
             step = step.with_hint(hint);
         }
@@ -857,10 +896,35 @@ impl Tool for RouteTool {
         Schema::new()
             .with(
                 ParamSpec::optional(
+                    "width",
+                    ParamType::Text,
+                    Value::Text(format_width_choice_str(self.settings.width_choice)),
+                )
+                .doc("Track width: \"rule\" (from netclass) or a length in mm."),
+            )
+            .with(
+                ParamSpec::optional(
+                    "via_size",
+                    ParamType::Text,
+                    Value::Text(format_via_choice_str(self.settings.via_choice)),
+                )
+                .doc("Via size/drill: \"rule\" (from netclass) or \"<size>/<drill>\" in mm."),
+            )
+            .with(
+                ParamSpec::optional(
+                    "layer_pair",
+                    ParamType::Text,
+                    Value::Text(self.layer_pair.clone().unwrap_or_else(|| "none".into())),
+                )
+                .doc("Active copper layer pair toggled when dropping a via, or \"none\"."),
+            )
+            .with(
+                ParamSpec::optional(
                     "mode",
                     ParamType::Text,
                     Value::Text(self.settings.conflict_mode.as_str().into()),
                 )
+                .choices(["reject", "stop", "ignore", "walkaround", "shove"])
                 .doc("Conflict mode: \"reject\", \"stop\", \"ignore\", \"walkaround\", or \"shove\"."),
             )
             .with(
@@ -869,6 +933,7 @@ impl Tool for RouteTool {
                     ParamType::Text,
                     Value::Text(self.settings.corner_style.as_str().into()),
                 )
+                .choices(["45", "90", "any", "arc45", "arc90"])
                 .doc("Corner style: \"45\" (default), \"90\", \"any\", \"arc45\", or \"arc90\"."),
             )
             .with(
@@ -877,6 +942,7 @@ impl Tool for RouteTool {
                     ParamType::Text,
                     Value::Text(self.settings.posture.as_str().into()),
                 )
+                .choices(["auto", "diagonal_first", "straight_first"])
                 .doc("Two-segment posture: \"auto\" (default), \"diagonal_first\", or \"straight_first\"."),
             )
             .with(
@@ -1185,4 +1251,50 @@ fn point_to_segment_dist(p: Point, a: Point, b: Point) -> f64 {
     let px = a.x as f64 + t * dx;
     let py = a.y as f64 + t * dy;
     ((p.x as f64 - px).powi(2) + (p.y as f64 - py).powi(2)).sqrt()
+}
+
+fn format_width_choice_str(w: WidthChoice) -> String {
+    match w {
+        WidthChoice::Rule => "rule".into(),
+        WidthChoice::Fixed(nm) => format!("{}mm", nm as f64 / 1_000_000.0),
+    }
+}
+
+fn format_via_choice_str(v: ViaChoice) -> String {
+    match v {
+        ViaChoice::Rule => "rule".into(),
+        ViaChoice::Fixed { size, drill } => {
+            format!("{}/{}", size as f64 / 1_000_000.0, drill as f64 / 1_000_000.0)
+        }
+    }
+}
+
+fn parse_width_choice_str(s: &str) -> Result<WidthChoice, String> {
+    let t = s.trim();
+    if t.eq_ignore_ascii_case("rule") || t.eq_ignore_ascii_case("auto") {
+        return Ok(WidthChoice::Rule);
+    }
+    let nm = parse_length(t, LengthUnit::Mm).map_err(|e| format!("invalid width '{s}': {e}"))?;
+    if nm <= 0 {
+        return Err(format!("width must be positive, got '{s}'"));
+    }
+    Ok(WidthChoice::Fixed(nm))
+}
+
+fn parse_via_choice_str(s: &str) -> Result<ViaChoice, String> {
+    let t = s.trim();
+    if t.eq_ignore_ascii_case("rule") || t.eq_ignore_ascii_case("auto") {
+        return Ok(ViaChoice::Rule);
+    }
+    let Some((sz, dr)) = t.split_once('/') else {
+        return Err(format!(
+            "invalid via '{s}' (expected 'rule' or '<size>/<drill>' in mm)"
+        ));
+    };
+    let size = parse_length(sz.trim(), LengthUnit::Mm).map_err(|e| format!("invalid via size: {e}"))?;
+    let drill = parse_length(dr.trim(), LengthUnit::Mm).map_err(|e| format!("invalid via drill: {e}"))?;
+    if size <= 0 || drill <= 0 || drill >= size {
+        return Err(format!("invalid via dimensions '{s}'"));
+    }
+    Ok(ViaChoice::Fixed { size, drill })
 }

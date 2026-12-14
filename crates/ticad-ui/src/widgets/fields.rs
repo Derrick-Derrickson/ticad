@@ -38,6 +38,10 @@ pub enum FieldKind {
     Choice {
         options: Vec<String>,
     },
+    /// Enumerated choices with `(raw_value, translated_label)` pairs.
+    TranslatedChoice {
+        options: Vec<(String, String)>,
+    },
     Check,
     Colour,
     Layer {
@@ -533,6 +537,12 @@ fn validate_and_format_cmd(
             }
             Ok((t.to_owned(), t.to_owned(), String::new()))
         }
+        FieldKind::TranslatedChoice { options } => {
+            if !options.is_empty() && !options.iter().any(|(v, _)| v == t) {
+                return Err(format!("unknown option '{t}'"));
+            }
+            Ok((t.to_owned(), t.to_owned(), String::new()))
+        }
         FieldKind::Layers { options } => {
             let mut chosen = Vec::new();
             for part in t.split(',').map(str::trim).filter(|p| !p.is_empty()) {
@@ -619,6 +629,55 @@ pub fn render_field_with_precision(
                 return Some(checked.to_string());
             }
             None
+        }
+        FieldKind::TranslatedChoice { options } if !options.is_empty() => {
+            let selected_text = if is_mixed {
+                MIXED_PLACEHOLDER.to_owned()
+            } else {
+                options
+                    .iter()
+                    .find(|(v, _)| v == &state.draft)
+                    .map(|(_, label)| label.clone())
+                    .unwrap_or_else(|| state.draft.clone())
+            };
+            let mut committed = None;
+            let combo_w = ui.available_width().clamp(48.0, 140.0);
+            let combo_resp = ComboBox::from_id_salt((id_salt, &field.name))
+                .width(combo_w)
+                .selected_text(
+                    RichText::new(&selected_text)
+                        .font(tokens.text_body.clone())
+                        .color(if is_mixed {
+                            tokens.fg_inactive
+                        } else {
+                            tokens.fg_text
+                        }),
+                )
+                .height(tokens.control * 8.0)
+                .show_ui(ui, |ui| {
+                    for (val, label) in options {
+                        let is_sel = !is_mixed && state.draft == *val;
+                        if ui.selectable_label(is_sel, label).clicked() {
+                            state.draft = val.clone();
+                            state.last_committed = val.clone();
+                            state.dirty = false;
+                            state.error = None;
+                            committed = Some(val.clone());
+                        }
+                    }
+                });
+            let combo_label = if is_mixed {
+                format!("{}: {MIXED_PLACEHOLDER}", field.title)
+            } else {
+                format!("{}: {selected_text}", field.title)
+            };
+            crate::a11y::label_response(
+                &combo_resp.response,
+                egui::accesskit::Role::ComboBox,
+                &combo_label,
+            );
+            state.rect = Some(combo_resp.response.rect);
+            committed
         }
         FieldKind::Choice { options } | FieldKind::Layer { options } | FieldKind::Net { options }
             if !options.is_empty() =>
