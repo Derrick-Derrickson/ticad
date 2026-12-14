@@ -3679,6 +3679,17 @@ impl Engine {
         }
     }
 
+    /// The conflicting custom rules of `snap`'s board (REQ_RUL_019), worked out on the snapshot
+    /// and its item index.
+    pub fn rule_conflicts_at(&self, snap: &ticad_core::Snapshot) -> R<Vec<ticad_rules::conflicts::Conflict>> {
+        if snap.board.custom_rules.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        let ix = self.stage_part_frozen::<ticad_geom::ItemIndex>(pipeline::index::KEY, snap)?;
+        let rules = ticad_rules::parse_rules(&snap.board.custom_rules);
+        Ok(ticad_rules::conflicts::conflicts(&ticad_rules::RuleSet(rules, Default::default()), &snap.board, &ix))
+    }
+
     /// The warning line naming the stale zones. A zone without a name is listed as NET@LAYER for
     /// each of its layers, the form the zone selectors accept.
     fn stale_warning(&self, stale: &std::collections::BTreeSet<String>) -> R<Option<String>> {
@@ -3700,15 +3711,12 @@ impl Engine {
     }
 
     /// A DRC report as a reply, with the stale-fill warning and parity notice beside the frozen text.
-    fn drc_text_reply(&mut self, text: String, parity_notice: Option<&str>) -> Reply {
+    /// `before` holds the warnings worked out before the check ran (conflicting rules).
+    fn drc_text_reply(&mut self, text: String, parity_notice: Option<&str>, before: &[String]) -> Reply {
         let mut r = Reply::text(text);
         let stale = self.drc_warning().ok().flatten();
-        r.warning = match (stale, parity_notice) {
-            (Some(w), Some(p)) => Some(format!("{w}\n{p}")),
-            (Some(w), None) => Some(w),
-            (None, Some(p)) => Some(p.to_owned()),
-            (None, None) => None,
-        };
+        let lines: Vec<String> = before.iter().cloned().chain(stale).chain(parity_notice.map(str::to_owned)).collect();
+        r.warning = (!lines.is_empty()).then(|| lines.join("\n"));
         r
     }
 
@@ -3724,12 +3732,14 @@ impl Engine {
         let r = (|| -> R<Option<Reply>> {
             let snap = self.route_snapshot()?;
             let t = std::time::Instant::now();
+            // Conflicting rules are reported before the checks start (REQ_RUL_019).
+            let before: Vec<String> = self.rule_conflicts_at(&snap)?.iter().map(|c| c.warning()).collect();
             let on = self.s()?.latest();
             let handle = match self.check_begin(&snap, region, true)? {
                 CheckStart::Ready(out, note) => {
                     let notice = out.parity_notice.clone();
                     let s = self.drc_report_with(&snap, region, limit, report, out, note, t.elapsed())?;
-                    return Ok(Some(self.drc_text_reply(s, notice.as_deref())));
+                    return Ok(Some(self.drc_text_reply(s, notice.as_deref(), &before)));
                 }
                 CheckStart::Running(h) => h,
             };
@@ -3737,7 +3747,7 @@ impl Engine {
                 let (out, note) = self.check_end(region, handle.recv())?;
                 let notice = out.parity_notice.clone();
                 let s = self.drc_report_with(&snap, region, limit, report, out, note, t.elapsed())?;
-                return Ok(Some(self.drc_text_reply(s, notice.as_deref())));
+                return Ok(Some(self.drc_text_reply(s, notice.as_deref(), &before)));
             }
             let finish = move |e: &mut Engine, r: DrcJobResult| -> Reply {
                 let same_board = e.s().is_ok_and(|s| Arc::ptr_eq(&s.latest(), &on));
@@ -3748,7 +3758,7 @@ impl Engine {
                     let notice = out.parity_notice.clone();
                     e.drc_report_with(&snap, region, limit, report, out, note, t.elapsed()).map(|s| (s, notice))
                 }) {
-                    Ok((s, notice)) => e.drc_text_reply(s, notice.as_deref()),
+                    Ok((s, notice)) => e.drc_text_reply(s, notice.as_deref(), &before),
                     Err(x) => Reply::error(x.0),
                 }
             };

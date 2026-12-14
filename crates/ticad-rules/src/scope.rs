@@ -406,6 +406,15 @@ pub struct Subject<'a> {
     pub prims: &'a [Prim],
 }
 
+/// The functions the evaluator works out. Any other function (such as `fromTo`) evaluates to
+/// false, and to unknown when asked whether a condition could match. `inPinPair` is not listed:
+/// it is always false for now.
+pub const EVALUATED_FUNCTIONS: &[&str] = &[
+    "intersectsArea", "enclosedByArea", "insideArea", "hasComponentClass", "inDiffPair", "isCoupledDiffPair",
+    "inNetGroup", "hasNetclass", "hasExactNetclass", "isPlated", "memberOf", "memberOfGroup", "memberOfFootprint",
+    "getField", "isBlindVia", "isBuriedVia", "isBlindBuriedVia", "existsOnLayer",
+];
+
 pub struct Ctx<'a> {
     pub b: &'a Board,
     pub a: Subject<'a>,
