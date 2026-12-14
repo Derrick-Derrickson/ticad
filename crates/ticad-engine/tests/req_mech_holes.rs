@@ -106,7 +106,7 @@ fn req_brd_213_plated_hole_with_ring_net_and_rule_area() {
 #[test]
 fn req_brd_213_unplated_hole_has_no_copper() {
     let p = MechParams { plated: false, keepout: Some(3.0), ..mounting(3.2) };
-    let f = build(MechKind::Mounting, &p, "H9", Point::mm(10.0, 10.0)).unwrap();
+    let f = build(&ticad_model::Board::new(), MechKind::Mounting, &p, "H9", Point::mm(10.0, 10.0)).unwrap();
     let [pad] = f.pads.as_slice() else { panic!("one pad") };
     assert_eq!(pad.kind, PadKind::NpThruHole);
     assert!(pad.number.is_empty());

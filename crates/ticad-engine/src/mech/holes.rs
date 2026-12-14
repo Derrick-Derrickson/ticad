@@ -88,8 +88,22 @@ fn check(kind: MechKind, p: &MechParams) -> Result<(), String> {
     Ok(())
 }
 
-/// The mechanical part `kind` with parameters `p`, named `reference`, centred on `at`.
-pub fn build(kind: MechKind, p: &MechParams, reference: &str, at: Point) -> Result<Footprint, String> {
+/// Read footprint text against the layers and stack of board `b`, as a netlist update reads a
+/// library footprint, so `*.Cu` means the board's copper layers.
+fn read_for_board(b: &Board, src: &str) -> Result<Footprint, String> {
+    let node = ticad_sexpr::parse(src).map_err(|e| format!("mechanical footprint: {e:?}"))?;
+    let mut scratch = Board::new();
+    scratch.layers = b.layers.clone();
+    scratch.stack = b.stack.clone();
+    match ticad_model::read::item_from_node(&mut scratch, &node, &std::collections::HashMap::new()) {
+        Some(Item::Footprint(f)) => Ok(f),
+        _ => Err("the mechanical footprint did not read".into()),
+    }
+}
+
+/// The mechanical part `kind` with parameters `p` for board `b`, named `reference`, centred on
+/// `at`.
+pub fn build(b: &Board, kind: MechKind, p: &MechParams, reference: &str, at: Point) -> Result<Footprint, String> {
     check(kind, p)?;
     let d = p.diameter;
     let (name, pad) = if p.plated {
@@ -129,7 +143,7 @@ pub fn build(kind: MechKind, p: &MechParams, reference: &str, at: Point) -> Resu
         if kind == MechKind::Tooling { "Tooling" } else { "Mounting" },
         kind.name()
     );
-    let (mut f, _) = ticad_model::read::read_footprint_file(&src).map_err(|e| format!("mechanical footprint: {e:?}"))?;
+    let mut f = read_for_board(b, &src)?;
     ticad_core::ops::place_footprint_in_place(&mut f, at, 0.0);
     f.reference = reference.to_owned();
     f.value = name;
@@ -163,7 +177,7 @@ impl Engine {
     pub fn place_mechanical(&mut self, kind: MechKind, p: &MechParams, at: Point) -> R<String> {
         let b = self.board()?;
         let reference = next_reference(b, kind.prefix());
-        let f = build(kind, p, &reference, at).map_err(EngineError)?;
+        let f = build(b, kind, p, &reference, at).map_err(EngineError)?;
         let mut ops = vec![Op::Add(Item::Footprint(f))];
         if let Some(net) = p.net.as_deref().filter(|n| !n.is_empty()) {
             ops.push(Op::SetPadNet { reference: reference.clone(), pad: "1".into(), net: net.to_owned() });
