@@ -245,6 +245,7 @@ pub enum OverlayPrimitive {
         color: OverlayColor,
         size_px: f32,
         label: Option<String>,
+        halo: bool,
     },
 }
 
@@ -380,7 +381,33 @@ impl OverlayList {
         size_px: f32,
         label: Option<String>,
     ) {
-        self.primitives.push(OverlayPrimitive::GlyphMarker { at_mm, kind, color, size_px, label });
+        self.primitives.push(OverlayPrimitive::GlyphMarker {
+            at_mm,
+            kind,
+            color,
+            size_px,
+            label,
+            halo: false,
+        });
+    }
+
+    /// Push a [`OverlayPrimitive::GlyphMarker`] with a contrasting outline halo behind it.
+    pub fn glyph_marker_with_halo(
+        &mut self,
+        at_mm: (f64, f64),
+        kind: GlyphKind,
+        color: OverlayColor,
+        size_px: f32,
+        label: Option<String>,
+    ) {
+        self.primitives.push(OverlayPrimitive::GlyphMarker {
+            at_mm,
+            kind,
+            color,
+            size_px,
+            label,
+            halo: true,
+        });
     }
 }
 
@@ -528,11 +555,11 @@ pub fn draw_overlays(
                 let bg = bg_color.map(|c| c.resolve(palette));
                 draw_label_rgba(img, x, y, text, fg, bg, (*scale).max(1), *anchor);
             }
-            OverlayPrimitive::GlyphMarker { at_mm, kind, color, size_px, label } => {
+            OverlayPrimitive::GlyphMarker { at_mm, kind, color, size_px, label, halo } => {
                 let c = mm_to_px_f32(view, *at_mm);
                 let rgba = color.resolve(palette);
                 let sz = size_px.clamp(4.0, 64.0);
-                draw_glyph_px(img, c, *kind, rgba, sz);
+                draw_glyph_px(img, c, *kind, rgba, sz, *halo);
                 if let Some(l) = label {
                     let x = (c.0 + sz * 0.5 + 3.0).round() as i64;
                     let y = (c.1 - 4.0).round() as i64;
@@ -755,7 +782,9 @@ fn stroke_circle_px(
     }
 }
 
-fn glyph_halo_rgba(rgba: [u8; 4]) -> [u8; 4] {
+/// Contrasting halo RGBA colour behind violation glyphs so they maintain >= 3:1 contrast
+/// against any copper layer colour in both dark and light themes.
+pub fn glyph_halo_rgba(rgba: [u8; 4]) -> [u8; 4] {
     let channel = |v: u8| -> f32 {
         let s = v as f32 / 255.0;
         if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
@@ -764,9 +793,18 @@ fn glyph_halo_rgba(rgba: [u8; 4]) -> [u8; 4] {
     if lum > 0.18 { [0x00, 0x10, 0x23, 255] } else { [0xFC, 0xFC, 0xFC, 255] }
 }
 
-fn draw_glyph_px(img: &mut Image, c: (f32, f32), kind: GlyphKind, rgba: [u8; 4], size_px: f32) {
-    let halo = glyph_halo_rgba(rgba);
-    draw_glyph_strokes(img, c, kind, halo, size_px, 4.5);
+fn draw_glyph_px(
+    img: &mut Image,
+    c: (f32, f32),
+    kind: GlyphKind,
+    rgba: [u8; 4],
+    size_px: f32,
+    halo: bool,
+) {
+    if halo {
+        let halo_rgba = glyph_halo_rgba(rgba);
+        draw_glyph_strokes(img, c, kind, halo_rgba, size_px, 4.5);
+    }
     draw_glyph_strokes(img, c, kind, rgba, size_px, 1.5);
 }
 

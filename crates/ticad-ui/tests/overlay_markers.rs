@@ -361,6 +361,9 @@ fn marker_shapes_differ_by_severity() {
     assert_eq!(waived_g.2, OverlayToken::Info.into());
 }
 
+/// Verifies >= 3:1 non-text contrast on every copper layer via a contrasting outline halo
+/// around the violation glyph (the raw error token itself is ~1.7:1 on F.Cu, so the halo
+/// provides the required 3:1 boundary contrast without altering the error token).
 #[test]
 fn marker_contrast_on_copper() {
     let err = make_violation("clearance", (25.0, 25.0), Severity::Error, ViolationState::Open);

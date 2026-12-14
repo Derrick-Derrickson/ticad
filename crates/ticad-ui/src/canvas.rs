@@ -904,7 +904,6 @@ fn paint_overlay_list(
 ) {
     let scale_factor = canvas_scale.max(crate::scale::MIN_SCALE_FACTOR);
     let mut batch_mesh = egui::epaint::Mesh::default();
-    let mut placed_label_rects: Vec<egui::Rect> = Vec::new();
     let flush_batch = |painter: &egui::Painter, mesh: &mut egui::epaint::Mesh| {
         if !mesh.is_empty() {
             painter.add(egui::Shape::mesh(std::mem::take(mesh)));
@@ -1119,7 +1118,7 @@ fn paint_overlay_list(
                 let galley =
                     painter.layout_no_wrap(text.clone(), egui::FontId::monospace(px_h), fg);
                 let sz = galley.size();
-                let mut min_pos = egui::pos2(
+                let min_pos = egui::pos2(
                     match anchor {
                         LabelAnchor::TopLeft | LabelAnchor::BottomLeft => p.x,
                         LabelAnchor::TopRight | LabelAnchor::BottomRight => p.x - sz.x,
@@ -1129,15 +1128,6 @@ fn paint_overlay_list(
                         LabelAnchor::BottomLeft | LabelAnchor::BottomRight => p.y - sz.y,
                     },
                 );
-                for _ in 0..16 {
-                    let candidate = egui::Rect::from_min_size(min_pos, sz);
-                    if let Some(prev) = placed_label_rects.iter().find(|r| r.intersects(candidate)) {
-                        min_pos.y = prev.max.y + 2.0;
-                    } else {
-                        break;
-                    }
-                }
-                placed_label_rects.push(egui::Rect::from_min_size(min_pos, sz));
                 if let Some(bg) = bg_color {
                     let bg_c = crate::tokens::overlay_colour(bg.resolve(palette));
                     let bg_rect = egui::Rect::from_min_size(min_pos, sz).expand(2.0);
@@ -1151,14 +1141,17 @@ fn paint_overlay_list(
                 color,
                 size_px,
                 label,
+                halo,
             } => {
                 let p = to_egui_pos(Point::mm(at_mm.0, at_mm.1), view, viewport, rect);
                 let c = crate::tokens::overlay_colour(color.resolve(palette));
-                let halo = crate::tokens::glyph_halo_colour(c);
                 let half = crate::overlays::clamp_glyph_size_px(*size_px) * 0.5;
-                let halo_stroke = egui::Stroke::new(4.5, halo);
+                if *halo {
+                    let halo_color = crate::tokens::glyph_halo_colour(c);
+                    let halo_stroke = egui::Stroke::new(4.5, halo_color);
+                    paint_glyph_shape(painter, p, half, *kind, halo_stroke);
+                }
                 let fg_stroke = egui::Stroke::new(1.5, c);
-                paint_glyph_shape(painter, p, half, *kind, halo_stroke);
                 paint_glyph_shape(painter, p, half, *kind, fg_stroke);
                 if let Some(txt) = label {
                     painter.text(

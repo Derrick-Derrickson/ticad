@@ -187,7 +187,7 @@ pub fn build_marker_overlay_with_budget(
 
 fn emit_glyph(m: &Marker, out: &mut OverlayList) {
     let (kind, token) = marker_glyph_and_token(m.severity, m.state);
-    out.glyph_marker(
+    out.glyph_marker_with_halo(
         (to_mm(m.pos.x), to_mm(m.pos.y)),
         kind,
         token.into(),
