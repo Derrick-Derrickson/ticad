@@ -14,7 +14,6 @@ use ticad_model::units::Point;
 use ticad_render::overlay::{
     GlyphKind, LabelAnchor, OverlayList, OverlayPalette,
     OverlayPrimitive as RenderOverlayPrimitive,
-    OverlayTheme,
 };
 use ticad_render::{
     CompositeParams, Gpu, GpuScene, LayerCache, PassStats, Target, View, ViewRequest,
@@ -419,11 +418,10 @@ pub(crate) fn canvas_ui(
         let mut assembled = state.overlays.assemble(snap, &state.editor, v);
         state.pick_menu.preview_overlay(&snap.board, &mut assembled);
         if !assembled.is_empty() {
-            let theme = match state.ui_tokens.mode {
-                crate::tokens::ThemeMode::Dark => OverlayTheme::Dark,
-                crate::tokens::ThemeMode::Light => OverlayTheme::Light,
+            let palette = match canvas_theme.kind {
+                ticad_edit::canvas_theme::ThemeKind::Light => canvas_theme.to_overlay_palette(),
+                ticad_edit::canvas_theme::ThemeKind::Dark => state.ui_tokens.overlay_palette(),
             };
-            let palette = OverlayPalette::for_theme(theme);
             let painter = ui.painter().with_clip_rect(rect);
             paint_overlay_list(
                 &painter,
@@ -470,10 +468,10 @@ pub(crate) fn canvas_ui(
             .collect();
         if pts.len() >= 2 {
             let painter = ui.painter().with_clip_rect(rect);
-            painter.circle_filled(pts[0], 4.0, state.ui_tokens.accent);
+            painter.circle_filled(pts[0], 4.0, state.ui_tokens.canvas_hover);
             painter.add(egui::Shape::line(
                 pts,
-                egui::Stroke::new(2.5, state.ui_tokens.accent),
+                egui::Stroke::new(2.5, state.ui_tokens.canvas_hover),
             ));
         }
     }
@@ -519,7 +517,7 @@ pub(crate) fn canvas_ui(
         ui.painter().rect_stroke(
             rect,
             0.0,
-            egui::Stroke::new(2.0, state.ui_tokens.focus),
+            egui::Stroke::new(2.0, state.ui_tokens.canvas_highlight),
             egui::StrokeKind::Inside,
         );
     }

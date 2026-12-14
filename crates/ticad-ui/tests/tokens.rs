@@ -247,3 +247,40 @@ fn tokens_meet_contrast() {
         }
     }
 }
+
+// UIG-051 & UIG-129: canvas stays dark in both themes, so every canvas overlay token must
+// contrast at least 3:1 against canvas_bg in both dark and light UI themes.
+#[test]
+fn canvas_overlays_contrast_with_canvas_in_both_themes() {
+    for (name, tokens) in [("dark", Tokens::dark()), ("light", Tokens::light())] {
+        let overlay_tokens = [
+            ("canvas.grid", tokens.canvas_grid),
+            ("canvas.cursor", tokens.canvas_cursor),
+            ("canvas.selection", tokens.canvas_selection),
+            ("canvas.hover", tokens.canvas_hover),
+            ("canvas.highlight", tokens.canvas_highlight),
+            ("canvas.ratsnest", tokens.canvas_ratsnest),
+            ("canvas.error", tokens.canvas_error),
+            ("canvas.warning", tokens.canvas_warning),
+            ("canvas.info", tokens.canvas_info),
+            ("canvas.agent", tokens.canvas_agent),
+            ("canvas.origin", tokens.canvas_origin),
+        ];
+
+        for (token_name, fg) in overlay_tokens {
+            let ratio = contrast_ratio(fg, tokens.canvas_bg);
+            assert!(
+                ratio >= 3.0,
+                "{name} theme {token_name} contrast {ratio:.2}:1 against canvas_bg is below 3.0:1 (UIG-051, UIG-129)"
+            );
+        }
+
+        let palette = tokens.overlay_palette();
+        let to_rgba = |c: egui::Color32| [c.r(), c.g(), c.b(), c.a()];
+        assert_eq!(palette.cursor, to_rgba(tokens.canvas_cursor));
+        assert_eq!(palette.selection, to_rgba(tokens.canvas_selection));
+        assert_eq!(palette.error, to_rgba(tokens.canvas_error));
+        assert_eq!(palette.warning, to_rgba(tokens.canvas_warning));
+        assert_eq!(palette.info, to_rgba(tokens.canvas_info));
+    }
+}
