@@ -2502,18 +2502,68 @@ fn is_fixture_board_data(screen_id: &str, s: &str) -> bool {
         "shortcuts" => {
             matches!(t, "Ctrl+N" | "Ctrl+O" | "Ctrl+S" | "board.new" | "board.open" | "board.save")
         }
-        // TextEdit raw config token in Preferences ("auto" scale setting).
-        "preferences" => t == "auto",
+        // TextEdit raw config tokens and colour hex values in Preferences.
+        "preferences" => {
+            matches!(
+                t,
+                "auto"
+                    | "standard-dark"
+                    | "down"
+                    | "free"
+                    | "page"
+                    | "Ctrl"
+                    | "Ctrl+Shift"
+                    | "Shift"
+                    | "footprints, tracks, vias, pads, zones, rule_areas, text, graphics, dimensions, points, locked, other"
+            ) || (t.starts_with('#')
+                && matches!(t.len(), 7 | 9)
+                && t[1..].chars().all(|c| c.is_ascii_hexdigit()))
+        }
         // TextEdit raw parameter tokens in Route / Tool Options ("none" layer_pair, "rule" width/via).
         "tool_options" | "route" => matches!(t, "none" | "rule"),
         _ => false,
     }
 }
 
+fn split_middle_dot_outside_brackets(s: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    let bytes = s.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'[' => {
+                depth += 1;
+                i += 1;
+            }
+            b']' => {
+                depth = depth.saturating_sub(1);
+                i += 1;
+            }
+            _ if depth == 0 && s[i..].starts_with(" · ") => {
+                parts.push(&s[start..i]);
+                i += " · ".len();
+                start = i;
+            }
+            _ => {
+                let ch_len = s[i..].chars().next().map_or(1, char::len_utf8);
+                i += ch_len;
+            }
+        }
+    }
+    parts.push(&s[start..]);
+    parts
+}
+
 fn is_allowed_non_qps_string(screen_id: &str, s: &str) -> bool {
     let t = s.trim();
     if t.is_empty() {
         return true;
+    }
+    let parts = split_middle_dot_outside_brackets(t);
+    if parts.len() > 1 {
+        return parts.into_iter().all(|part| is_allowed_non_qps_string(screen_id, part));
     }
     // Already pseudo-localised (qps.ftl entries use [...]), optionally followed by a unit suffix like " (mm)".
     if t.starts_with('[') && t.ends_with(']') {
@@ -2563,6 +2613,10 @@ fn qps_screens_have_no_english_words() {
     assert!(!is_allowed_non_qps_string("layers", "apply"));
     assert!(!is_allowed_non_qps_string("layers", "DRAG"));
     assert!(!is_allowed_non_qps_string("layers", "Pin"));
+    assert!(!is_allowed_non_qps_string(
+        "route",
+        "[Ćłīčķ ···] · Esc cancel · [Ēñŧēř ···]"
+    ));
 
     let mut violations: Vec<String> = Vec::new();
     for entry in catalogue.entries() {
@@ -2660,19 +2714,53 @@ fn preferences_qps_strings_accented() {
     let _board = common::TempBoard::open_with_tracks_and_violation(&mut shell, "prefs-qps");
 
     set_language(&mut shell, "qps");
-    shell.shell.preferences.open();
-    let mut ak = AccessKitSnapshot::default();
-    step_and_sync(&mut shell, &mut ak);
-
-    let mut bad: Vec<String> = Vec::new();
-    for s in shell.visible_strings() {
-        let t = s.trim();
-        if !is_allowed_non_qps_string("preferences", s) {
-            bad.push(format!("not-allowed: {t}"));
-        } else if t.starts_with('[') && t.ends_with(']') && t.chars().any(|c| c.is_ascii_alphabetic()) && !has_non_ascii_letter(t) {
-            bad.push(format!("unaccented: {t}"));
+    let mut pages: Vec<String> = vec![
+        "Display".to_owned(),
+        "Editing".to_owned(),
+        "Mouse".to_owned(),
+        "Grids".to_owned(),
+        "Colours".to_owned(),
+        "Shortcuts".to_owned(),
+        "Plugins".to_owned(),
+    ];
+    if let Some(prefs) = shell.shell.state.prefs_handle() {
+        let (schema, _) = prefs.snapshot();
+        for def in schema.iter() {
+            let qps_title = ticad_ui::i18n::setting_title(&def.path, &def.title);
+            assert!(
+                qps_title.contains(':'),
+                "preference {} missing qps.ftl entry with colon: {qps_title}",
+                def.path
+            );
+        }
+        for p in schema.pages() {
+            if !pages.iter().any(|existing| existing == p) {
+                pages.push(p.to_owned());
+            }
         }
     }
+
+    let mut bad: Vec<String> = Vec::new();
+    for page in &pages {
+        shell.shell.preferences.open_page(page);
+        let mut ak = AccessKitSnapshot::default();
+        step_and_sync(&mut shell, &mut ak);
+
+        for s in shell.visible_strings() {
+            let t = s.trim();
+            if !is_allowed_non_qps_string("preferences", s) {
+                bad.push(format!("{page}: not-allowed: {t}"));
+            } else if t.starts_with('[')
+                && t.ends_with(']')
+                && t.chars().any(|c| c.is_ascii_alphabetic())
+                && !has_non_ascii_letter(t)
+            {
+                bad.push(format!("{page}: unaccented: {t}"));
+            }
+        }
+    }
+    bad.sort();
+    bad.dedup();
     shell.shell.preferences.close();
     set_language(&mut shell, "en");
 

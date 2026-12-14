@@ -615,7 +615,8 @@ pub fn render_field_with_precision(
             let resp = ui.add(
                 egui::Checkbox::without_text(&mut checked).indeterminate(is_mixed),
             );
-            crate::a11y::label_response(&resp, egui::accesskit::Role::CheckBox, &field.title);
+            let a11y_title = strip_title_colon(&field.title);
+            crate::a11y::label_response(&resp, egui::accesskit::Role::CheckBox, &a11y_title);
             state.rect = Some(resp.rect);
             if resp.changed() {
                 return Some(checked.to_string());
@@ -658,10 +659,11 @@ pub fn render_field_with_precision(
                         }
                     }
                 });
+            let base_title = strip_title_colon(&field.title);
             let combo_label = if is_mixed {
-                format!("{}: {MIXED_PLACEHOLDER}", field.title)
+                format!("{base_title}: {MIXED_PLACEHOLDER}")
             } else {
-                format!("{}: {selected_text}", field.title)
+                format!("{base_title}: {selected_text}")
             };
             crate::a11y::label_response(
                 &combo_resp.response,
@@ -711,10 +713,11 @@ pub fn render_field_with_precision(
                         }
                     }
                 });
+            let base_title = strip_title_colon(&field.title);
             let combo_label = if is_mixed {
-                format!("{}: {MIXED_PLACEHOLDER}", field.title)
+                format!("{base_title}: {MIXED_PLACEHOLDER}")
             } else {
-                format!("{}: {selected_text}", field.title)
+                format!("{base_title}: {selected_text}")
             };
             crate::a11y::label_response(
                 &combo_resp.response,
@@ -728,7 +731,10 @@ pub fn render_field_with_precision(
         FieldKind::Point { .. } | FieldKind::Size { .. } => {
             render_pair_field(ui, kind, value, is_mixed, state, tokens)
         }
-        _ => render_text_field(ui, &field.title, kind, value, is_mixed, state, tokens),
+        _ => {
+            let a11y_title = strip_title_colon(&field.title);
+            render_text_field(ui, &a11y_title, kind, value, is_mixed, state, tokens)
+        }
     }
 }
 
@@ -1027,5 +1033,40 @@ fn try_commit_state(
             state.error = Some(msg);
             None
         }
+    }
+}
+
+/// Strip a trailing label colon from a field title (including inside qps `[...: ···]` brackets).
+pub(crate) fn strip_title_colon(title: &str) -> String {
+    if let Some(inner) = title.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        let trimmed_dots = inner.trim_end_matches('·');
+        let dots_suffix = &inner[trimmed_dots.len()..];
+        let trimmed_ws = trimmed_dots.trim_end();
+        let ws_suffix = &trimmed_dots[trimmed_ws.len()..];
+        if let Some(without_colon) = trimmed_ws.strip_suffix(':') {
+            return format!("[{without_colon}{ws_suffix}{dots_suffix}]");
+        }
+        return title.to_owned();
+    }
+    title.trim_end_matches(':').to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_title_colon;
+
+    #[test]
+    fn strip_title_colon_handles_plain_and_qps() {
+        assert_eq!(strip_title_colon("Via shoving:"), "Via shoving");
+        assert_eq!(strip_title_colon("Via shoving"), "Via shoving");
+        assert_eq!(
+            strip_title_colon("[Vīå şħøvīñğ: ····]"),
+            "[Vīå şħøvīñğ ····]"
+        );
+        assert_eq!(strip_title_colon("[Vīå şħøvīñğ:]"), "[Vīå şħøvīñğ]");
+        assert_eq!(
+            strip_title_colon("[Vīå şħøvīñğ ····]"),
+            "[Vīå şħøvīñğ ····]"
+        );
     }
 }
