@@ -45,6 +45,11 @@ pub trait Panel {
     fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
         None
     }
+
+    /// Optional minimum height when docked in the bottom dock band.
+    fn min_bottom_dock_height(&self) -> Option<f32> {
+        None
+    }
 }
 
 /// Which edge (or center) of the workspace a panel is docked to.

@@ -8,10 +8,11 @@ use std::sync::Arc;
 use egui::RichText;
 use ticad_core::Snapshot;
 use ticad_drc::Severity;
+use ticad_edit::units::{display_unit_label, readout_precision, DisplayUnits};
 use ticad_edit::view::ViewportSize;
 use ticad_edit::view_fit::{fit_margin_from_prefs, DEFAULT_FIT_MARGIN};
 use ticad_edit::violation_view::{
-    effective_row_severity, filter_violations, frame_violation_view, group_key,
+    effective_row_severity, filter_violations, frame_violation_view,
     select_violation_objects, SeverityFilter, SnapshotViolationSource, ViolationGroupBy,
     ViolationRow, ViolationSource,
 };
@@ -110,6 +111,8 @@ impl ViolationsPanel {
     pub fn with_source(source: Box<dyn ViolationSource>) -> Self {
         let mut table_state = ItemTableState::new(egui::Id::unique("violations_panel_table"));
         table_state.group_by = Some(6);
+        table_state.hidden_columns.insert(6);
+        table_state.snap_to_whole_rows = true;
         Self {
             source,
             table_state,
@@ -144,12 +147,25 @@ impl ViolationsPanel {
     /// Set the active grouping mode and sync `ItemTableState::group_by`.
     pub fn set_group_mode(&mut self, mode: ViolationsGroupMode) {
         self.group_mode = mode;
+        self.table_state.hidden_columns.clear();
         self.table_state.group_by = match mode {
             ViolationsGroupMode::None => None,
-            ViolationsGroupMode::Type => Some(0),
-            ViolationsGroupMode::Rule => Some(1),
-            ViolationsGroupMode::Severity => Some(2),
-            ViolationsGroupMode::TypeAndRule => Some(6),
+            ViolationsGroupMode::Type => {
+                self.table_state.hidden_columns.insert(6);
+                Some(0)
+            }
+            ViolationsGroupMode::Rule => {
+                self.table_state.hidden_columns.insert(6);
+                Some(1)
+            }
+            ViolationsGroupMode::Severity => {
+                self.table_state.hidden_columns.insert(6);
+                Some(2)
+            }
+            ViolationsGroupMode::TypeAndRule => {
+                self.table_state.hidden_columns.insert(6);
+                Some(6)
+            }
         };
         self.cached_key = None;
     }
@@ -220,7 +236,7 @@ impl ViolationsPanel {
     }
 
     fn draw_controls(&mut self, ui: &mut egui::Ui, tokens: &Tokens, state: &mut ShellState) {
-        let compact = ui.available_height() < 100.0 && ui.available_width() > 500.0;
+        let compact = ui.available_height() < 120.0 && ui.available_width() > 500.0;
         let inner = |ui: &mut egui::Ui| {
             let err_lbl = tr!(
                 "violations-filter-errors",
@@ -403,6 +419,12 @@ impl Panel for ViolationsPanel {
         )
     }
 
+    fn min_bottom_dock_height(&self) -> Option<f32> {
+        // Reserve enough height in the short bottom dock for tab bar, filter/chip controls,
+        // table header, and at least one whole violation row.
+        Some(128.0)
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState) {
         let tokens = state.ui_tokens.clone();
         let unit = state
@@ -427,7 +449,7 @@ impl Panel for ViolationsPanel {
 
         let rebuilt = self.rebuild_if_needed(&snapshot, unit);
         self.sync_from_editor(state, rebuilt);
-        if ui.available_height() < 100.0 {
+        if ui.available_height() < 120.0 {
             ui.spacing_mut().item_spacing.y = 0.0;
         }
         self.draw_controls(ui, &tokens, state);
@@ -479,6 +501,19 @@ impl Panel for ViolationsPanel {
     }
 }
 
+/// Return `(background_fill, foreground_color)` for a severity filter chip (UIG-128).
+pub fn severity_chip_colors(
+    tokens: &Tokens,
+    active: bool,
+    active_color: egui::Color32,
+) -> (egui::Color32, egui::Color32) {
+    if active {
+        (tokens.bg_button, active_color)
+    } else {
+        (tokens.bg_window, tokens.fg_inactive)
+    }
+}
+
 fn draw_severity_chip(
     ui: &mut egui::Ui,
     tokens: &Tokens,
@@ -488,20 +523,21 @@ fn draw_severity_chip(
     icon_name: &str,
     label: String,
 ) -> bool {
-    let color = if active {
-        active_color
-    } else {
-        tokens.fg_inactive
-    };
+    let (fill, color) = severity_chip_colors(tokens, active, active_color);
     let text = RichText::new(label)
         .font(tokens.text_body.clone())
         .color(color);
-    let btn = match icons.image(ui, icon_name, IconSize::Menu, color) {
+    let mut btn = match icons.image(ui, icon_name, IconSize::Menu, color) {
         Some(img) => egui::Button::image_and_text(img, text),
         None => egui::Button::new(text),
     }
-    .selected(active)
-    .frame(active);
+    .frame(active)
+    .selected(active);
+    if active {
+        btn = btn
+            .fill(fill)
+            .stroke(egui::Stroke::new(1.0, active_color));
+    }
     ui.add(btn).clicked()
 }
 
@@ -515,33 +551,118 @@ fn shell_viewport(state: &ShellState) -> ViewportSize {
 }
 
 fn unit_label(unit: LengthUnit) -> &'static str {
-    match unit {
-        LengthUnit::Mm => "mm",
-        LengthUnit::Mil => "mil",
-        LengthUnit::In => "in",
-        LengthUnit::Um => "µm",
-    }
+    display_unit_label(unit)
 }
 
 fn format_coord_pair(x: Nm, y: Nm, unit: LengthUnit) -> String {
-    let scale = match unit {
-        LengthUnit::Mm => 1_000_000.0,
-        LengthUnit::Mil => 25_400.0,
-        LengthUnit::In => 25_400_000.0,
-        LengthUnit::Um => 1_000.0,
+    let du = DisplayUnits::new(unit, readout_precision(unit));
+    let fmt = |nm: Nm| -> String {
+        let s = du.format_readout(nm);
+        s.split_once(' ').map_or(s.clone(), |(num, _)| num.to_owned())
     };
-    let decimals = match unit {
-        LengthUnit::Mm => 2,
-        LengthUnit::Mil => 1,
-        LengthUnit::In => 3,
-        LengthUnit::Um => 1,
-    };
-    format!(
-        "{:.prec$}, {:.prec$}",
-        x as f64 / scale,
-        y as f64 / scale,
-        prec = decimals
-    )
+    format!("{}, {}", fmt(x), fmt(y))
+}
+
+/// Format an item description string from `ticad-drc` for UI display without mutating `ticad-drc`.
+pub fn format_violation_object_display(raw: &str) -> String {
+    // Use an en dash (U+2013) rather than "→" (U+2192): the bundled proportional font
+    // (Ubuntu-Light) includes U+2013 but lacks U+2192, so the arrow would render as a missing glyph.
+    raw.replace("->", "–")
+}
+
+/// Human-facing display title for a DRC rule string from `ticad-drc`.
+pub fn drc_rule_display_title(rule: &str, kind_title: &str, kind: &str) -> String {
+    if rule == kind || rule.is_empty() {
+        return kind_title.to_owned();
+    }
+    match rule {
+        "shorting items" => tr!("drc-check-shorting-items", context: "DRC check display title"),
+        "via is not connected or connected on only one layer" => tr!(
+            "drc-rule-via-dangling",
+            context: "DRC rule display title for dangling via"
+        ),
+        "track has unconnected end" => tr!(
+            "drc-rule-track-dangling",
+            context: "DRC rule display title for dangling track"
+        ),
+        _ => rule.to_owned(),
+    }
+}
+
+/// Human-facing display title for a DRC check identifier (falls back to title-casing snake_case).
+pub fn drc_check_display_title(id: &str) -> String {
+    match id {
+        "shorting_items" => tr!("drc-check-shorting-items", context: "DRC check display title"),
+        "clearance" => tr!("drc-check-clearance", context: "DRC check display title"),
+        "copper_clearance" => tr!("drc-check-copper-clearance", context: "DRC check display title"),
+        "tracks_crossing" => tr!("drc-check-tracks-crossing", context: "DRC check display title"),
+        "copper_edge_clearance" => tr!("drc-check-copper-edge-clearance", context: "DRC check display title"),
+        "track_width" => tr!("drc-check-track-width", context: "DRC check display title"),
+        "unconnected_items" => tr!("drc-check-unconnected-items", context: "DRC check display title"),
+        "unconnected_pin" => tr!("drc-check-unconnected-pin", context: "DRC check display title"),
+        "hole_clearance" => tr!("drc-check-hole-clearance", context: "DRC check display title"),
+        "hole_to_hole" => tr!("drc-check-hole-to-hole", context: "DRC check display title"),
+        "annular_width" => tr!("drc-check-annular-width", context: "DRC check display title"),
+        "silk_over_copper" => tr!("drc-check-silk-over-copper", context: "DRC check display title"),
+        "silk_edge_clearance" => tr!("drc-check-silk-edge-clearance", context: "DRC check display title"),
+        "silk_overlap" => tr!("drc-check-silk-overlap", context: "DRC check display title"),
+        "solder_mask_bridge" => tr!("drc-check-solder-mask-bridge", context: "DRC check display title"),
+        "starved_thermal" => tr!("drc-check-starved-thermal", context: "DRC check display title"),
+        "overlapping_pads" => tr!("drc-check-overlapping-pads", context: "DRC check display title"),
+        "track_dangling" => tr!("drc-check-track-dangling", context: "DRC check display title"),
+        "via_dangling" => tr!("drc-check-via-dangling", context: "DRC check display title"),
+        "copper_sliver" => tr!("drc-check-copper-sliver", context: "DRC check display title"),
+        "isolated_copper" => tr!("drc-check-isolated-copper", context: "DRC check display title"),
+        "zones_intersect" => tr!("drc-check-zones-intersect", context: "DRC check display title"),
+        "invalid_outline" => tr!("drc-check-invalid-outline", context: "DRC check display title"),
+        "schematic_parity" => tr!("drc-check-schematic-parity", context: "DRC check display title"),
+        "drill_out_of_range" => tr!("drc-check-drill-out-of-range", context: "DRC check display title"),
+        "aspect_ratio" => tr!("drc-check-aspect-ratio", context: "DRC check display title"),
+        "microvia_stack" => tr!("drc-check-microvia-stack", context: "DRC check display title"),
+        "via_span" => tr!("drc-check-via-span", context: "DRC check display title"),
+        "via_style" => tr!("drc-check-via-style", context: "DRC check display title"),
+        "vias_under_smd" => tr!("drc-check-vias-under-smd", context: "DRC check display title"),
+        "creepage" => tr!("drc-check-creepage", context: "DRC check display title"),
+        "same_net_spacing" => tr!("drc-check-same-net-spacing", context: "DRC check display title"),
+        "inter_layer_clearance" => tr!("drc-check-inter-layer-clearance", context: "DRC check display title"),
+        "physical_clearance" => tr!("drc-check-physical-clearance", context: "DRC check display title"),
+        "connection_width" => tr!("drc-check-connection-width", context: "DRC check display title"),
+        "track_angle" => tr!("drc-check-track-angle", context: "DRC check display title"),
+        "track_segment_length" => tr!("drc-check-track-segment-length", context: "DRC check display title"),
+        "track_not_centered_on_via" => tr!("drc-check-track-not-centered-on-via", context: "DRC check display title"),
+        "smd_entry" => tr!("drc-check-smd-entry", context: "DRC check display title"),
+        "smd_fanout" => tr!("drc-check-smd-fanout", context: "DRC check display title"),
+        "text_height" => tr!("drc-check-text-height", context: "DRC check display title"),
+        "text_thickness" => tr!("drc-check-text-thickness", context: "DRC check display title"),
+        "text_on_edge_cuts" => tr!("drc-check-text-on-edge-cuts", context: "DRC check display title"),
+        "unresolved_variable" => tr!("drc-check-unresolved-variable", context: "DRC check display title"),
+        "footprint_net" => tr!("drc-check-footprint-net", context: "DRC check display title"),
+        "footprint_type_mismatch" => tr!("drc-check-footprint-type-mismatch", context: "DRC check display title"),
+        "lib_footprint_issues" => tr!("drc-check-lib-footprint-issues", context: "DRC check display title"),
+        "lib_footprint_mismatch" => tr!("drc-check-lib-footprint-mismatch", context: "DRC check display title"),
+        "item_on_disabled_layer" => tr!("drc-check-item-on-disabled-layer", context: "DRC check display title"),
+        "items_not_allowed" => tr!("drc-check-items-not-allowed", context: "DRC check display title"),
+        "routing_layers" => tr!("drc-check-routing-layers", context: "DRC check display title"),
+        "missing_mask_opening" => tr!("drc-check-missing-mask-opening", context: "DRC check display title"),
+        "missing_paste_opening" => tr!("drc-check-missing-paste-opening", context: "DRC check display title"),
+        "mask_web" => tr!("drc-check-mask-web", context: "DRC check display title"),
+        "through_hole_paste" => tr!("drc-check-through-hole-paste", context: "DRC check display title"),
+        "padstack" => tr!("drc-check-padstack", context: "DRC check display title"),
+        "sizes" => tr!("drc-check-sizes", context: "DRC check display title"),
+        "assertion" => tr!("drc-check-assertion", context: "DRC check display title"),
+        _ => id
+            .split('_')
+            .filter(|w| !w.is_empty())
+            .map(|w| {
+                let mut c = w.chars();
+                match c.next() {
+                    Some(first) => format!("{}{}", first.to_uppercase(), c.as_str()),
+                    None => String::new(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" "),
+    }
 }
 
 fn severity_cell_text(severity: Severity) -> String {
@@ -679,17 +800,31 @@ fn build_table_model(
         .iter()
         .enumerate()
         .map(|(idx, row)| {
-            let grp = group_key(row, edit_mode);
+            let kind_title = drc_check_display_title(&row.kind);
+            let rule_title = drc_rule_display_title(&row.rule, &kind_title, &row.kind);
+            let grp = match edit_mode {
+                ViolationGroupBy::None => String::new(),
+                ViolationGroupBy::TypeAndRule => {
+                    if row.rule == row.kind || row.rule.is_empty() {
+                        kind_title.clone()
+                    } else {
+                        format!("{kind_title} — {rule_title}")
+                    }
+                }
+                ViolationGroupBy::Type => kind_title.clone(),
+                ViolationGroupBy::Rule => rule_title.clone(),
+                ViolationGroupBy::Severity => severity_cell_text(row.severity),
+            };
             let objects_text = if row.objects.is_empty() {
                 row.object_uuids.join(", ")
             } else {
-                row.objects.join(", ")
+                format_violation_object_display(&row.objects.join(", "))
             };
             TableRow {
                 id: idx as RowId,
                 cells: vec![
-                    CellValue::Text(row.kind.clone()),
-                    CellValue::Text(row.rule.clone()),
+                    CellValue::Text(kind_title),
+                    CellValue::Text(rule_title),
                     CellValue::Text(severity_cell_text(row.severity)),
                     CellValue::Text(objects_text),
                     CellValue::Text(format_coord_pair(row.location.x, row.location.y, unit)),
