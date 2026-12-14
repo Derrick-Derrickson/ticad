@@ -198,10 +198,12 @@ pub fn run_tour(
     board: &Path,
     cfg: &FpsConfig,
 ) -> Result<FpsTourResult, Box<dyn std::error::Error>> {
-    let mut shell = HeadlessShell::new_with_adapter(
+    let jobs = std::sync::Arc::new(ticad_core::jobs::Jobs::new(2));
+    let mut shell = HeadlessShell::new_with_adapter_and_jobs(
         Some(board.to_path_buf()),
         cfg.size,
         cfg.prefer_adapter.as_deref(),
+        jobs,
     )?;
 
     // Disable the 500 ms hover card during the tour so keyframe captures are independent of wall-clock time.

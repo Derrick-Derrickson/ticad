@@ -224,73 +224,95 @@ struct SettingsActions<'a> {
     open_toolbars: &'a mut bool,
 }
 
+/// Shared list of all interactive canvas tool IDs used by both the toolbox and
+/// `ShellState::activate_interactive_tool` (T2.605, UIG-011, UIG-055).
+pub const INTERACTIVE_TOOL_IDS: &[&str] = &[
+    "select",
+    "select.lasso",
+    "move",
+    "route",
+    "drag",
+    "draw",
+    "vertex",
+    "measure",
+];
+
+fn tool_entry_for_id(id: &str) -> ToolEntry {
+    match id {
+        "select" => ToolEntry {
+            id: id.into(),
+            title: crate::tr!("tool-select", context: "Default active tool name"),
+            stage: ToolStage::SelectInspect,
+            binding: Some("Esc".into()),
+            icon: Some("select".into()),
+            command_id: None,
+        },
+        "select.lasso" => ToolEntry {
+            id: id.into(),
+            title: crate::tr!("tool-lasso", context: "Toolbox lasso select tool name"),
+            stage: ToolStage::SelectInspect,
+            binding: None,
+            icon: Some("select-lasso".into()),
+            command_id: None,
+        },
+        "move" => ToolEntry {
+            id: id.into(),
+            title: crate::tr!("tool-move", context: "Toolbox move tool name"),
+            stage: ToolStage::Place,
+            binding: Some("M".into()),
+            icon: Some("place".into()),
+            command_id: None,
+        },
+        "route" => ToolEntry {
+            id: id.into(),
+            title: crate::tr!("tool-route", context: "Toolbox route tool name"),
+            stage: ToolStage::Route,
+            binding: Some("X".into()),
+            icon: Some("route".into()),
+            command_id: None,
+        },
+        "drag" => ToolEntry {
+            id: id.into(),
+            title: crate::tr!("tool-drag", context: "Toolbox drag tool name"),
+            stage: ToolStage::Route,
+            binding: None,
+            icon: Some("drag".into()),
+            command_id: None,
+        },
+        "draw" => ToolEntry {
+            id: id.into(),
+            title: crate::tr!("tool-draw", context: "Toolbox draw tool name"),
+            stage: ToolStage::Draw,
+            binding: None,
+            icon: Some("zone".into()),
+            command_id: None,
+        },
+        "vertex" => ToolEntry {
+            id: id.into(),
+            title: crate::tr!("tool-vertex", context: "Toolbox vertex tool name"),
+            stage: ToolStage::Draw,
+            binding: None,
+            icon: Some("vertex".into()),
+            command_id: None,
+        },
+        "measure" => ToolEntry {
+            id: id.into(),
+            title: crate::tr!("tool-measure", context: "Toolbox measure tool name"),
+            stage: ToolStage::Measure,
+            binding: None,
+            icon: Some("measure".into()),
+            command_id: None,
+        },
+        other => unreachable!("unknown interactive tool id in INTERACTIVE_TOOL_IDS: {other}"),
+    }
+}
+
 impl MenuChrome {
     pub fn new() -> Self {
-        let select_title = crate::tr!("tool-select", context: "Default active tool name");
-        let move_title = crate::tr!("tool-move", context: "Toolbox move tool name");
-        let route_title = crate::tr!("tool-route", context: "Toolbox route tool name");
-        let drag_title = crate::tr!("tool-drag", context: "Toolbox drag tool name");
-        let draw_title = crate::tr!("tool-draw", context: "Toolbox draw tool name");
-        let lasso_title = crate::tr!("tool-lasso", context: "Toolbox lasso select tool name");
-        let measure_title = crate::tr!("tool-measure", context: "Toolbox measure tool name");
-        let tools = vec![
-            ToolEntry {
-                id: "select".into(),
-                title: select_title,
-                stage: ToolStage::SelectInspect,
-                binding: Some("Esc".into()),
-                icon: Some("select".into()),
-                command_id: None,
-            },
-            ToolEntry {
-                id: "select.lasso".into(),
-                title: lasso_title,
-                stage: ToolStage::SelectInspect,
-                binding: None,
-                icon: Some("select".into()),
-                command_id: None,
-            },
-            ToolEntry {
-                id: "move".into(),
-                title: move_title,
-                stage: ToolStage::Place,
-                binding: Some("M".into()),
-                icon: Some("place".into()),
-                command_id: None,
-            },
-            ToolEntry {
-                id: "route".into(),
-                title: route_title,
-                stage: ToolStage::Route,
-                binding: Some("X".into()),
-                icon: Some("route".into()),
-                command_id: None,
-            },
-            ToolEntry {
-                id: "drag".into(),
-                title: drag_title,
-                stage: ToolStage::Route,
-                binding: None,
-                icon: Some("drag".into()),
-                command_id: None,
-            },
-            ToolEntry {
-                id: "draw".into(),
-                title: draw_title,
-                stage: ToolStage::Draw,
-                binding: None,
-                icon: Some("zone".into()),
-                command_id: None,
-            },
-            ToolEntry {
-                id: "measure".into(),
-                title: measure_title,
-                stage: ToolStage::Measure,
-                binding: None,
-                icon: Some("measure".into()),
-                command_id: None,
-            },
-        ];
+        let tools = INTERACTIVE_TOOL_IDS
+            .iter()
+            .map(|&id| tool_entry_for_id(id))
+            .collect();
         Self {
             menu_model: None,
             toolbar_model: None,
