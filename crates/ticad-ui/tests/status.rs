@@ -9,6 +9,8 @@ use ticad_model::units::{mm_f64, Point};
 use ticad_ui::app::HeadlessShell;
 use ticad_ui::status::{JobProgress, Message, MessageBarEvent, MessageSeverity, StatusBarEvent};
 
+static LOCALE_LOCK: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
 struct StubRouteTool;
 
 impl Tool for StubRouteTool {
@@ -285,6 +287,7 @@ fn message_action_and_job_cancel_deliver_events() {
 // Infrastructure test, no requirement (T2.006 / UIG-015: status bar fields do not shift when delta appears).
 #[test]
 fn status_fields_do_not_shift_when_delta_appears() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let mut shell = HeadlessShell::new(None, [1280, 720]).expect("headless shell starts");
     shell.render_initial();
 
@@ -779,6 +782,7 @@ fn status_lengths_use_fixed_precision() {
 // Infrastructure test, no requirement (T2.592: status bar cells never overlap or clip across all catalogue tools, en/qps, 100%/200%).
 #[test]
 fn status_bar_cells_never_overlap() {
+    let _locale_guard = LOCALE_LOCK.write().unwrap_or_else(|e| e.into_inner());
     struct LocaleReset;
     impl Drop for LocaleReset {
         fn drop(&mut self) {
@@ -797,23 +801,28 @@ fn status_bar_cells_never_overlap() {
     )
     .unwrap();
 
-    let tool_ids = [
-        "select",
-        "select.lasso",
-        "move",
-        "route",
-        "draw",
-        "drag",
-        "vertex",
-        "measure",
-    ];
-
     for (scale, phys) in [(1.0_f32, [1280_u32, 800]), (2.0_f32, [2560, 1600])] {
         let mut shell = HeadlessShell::new_with_adapter(Some(board_path.clone()), phys, Some("software"))
             .expect("headless shell starts");
         shell.set_scale_factor(scale);
         shell.render_initial();
+        let mut first_status_h: Option<f32> = None;
+        let max_single_row_h = shell.shell.state.ui_tokens.row + 16.0;
         let mut t_ms = 50u64;
+
+        // Collect every tool from the UI tool catalogue plus interactive-only tools.
+        let mut tool_ids: Vec<String> = shell
+            .shell
+            .menus
+            .tools()
+            .iter()
+            .map(|t| t.id.clone())
+            .collect();
+        for extra in ["drag", "vertex"] {
+            if !tool_ids.iter().any(|id| id == extra) {
+                tool_ids.push(extra.to_owned());
+            }
+        }
 
         for lang in ["en", "qps"] {
             let mut params = ticad_engine::command::Params::default();
@@ -827,7 +836,7 @@ fn status_bar_cells_never_overlap() {
                 .expect("ui.language reply");
             assert!(!reply.is_error, "ui.language {lang} failed: {}", reply.text);
 
-            for &tool_id in &tool_ids {
+            for tool_id in &tool_ids {
                 assert!(
                     shell.shell.state.activate_interactive_tool(tool_id),
                     "failed to activate tool {tool_id}"
@@ -852,6 +861,13 @@ fn status_bar_cells_never_overlap() {
                     .regions()
                     .status_bar
                     .expect("status_bar region must be present");
+                let expected_h = *first_status_h.get_or_insert_with(|| status_bar.height());
+                assert!(
+                    (status_bar.height() - expected_h).abs() <= 4.0
+                        && status_bar.height() <= max_single_row_h,
+                    "status bar must stay one row high (got {}, expected {expected_h}, max {max_single_row_h}) for tool={tool_id} lang={lang} scale={scale}",
+                    status_bar.height()
+                );
 
                 let hint_text = shell.shell.state.status.tool_hint.clone().unwrap_or_default();
                 let cells: Vec<&(String, egui::Rect, egui::Rect)> = shell
