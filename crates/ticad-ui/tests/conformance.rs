@@ -2138,7 +2138,7 @@ fn console_lines_left_aligned() {
     }
 }
 
-// Infrastructure test, no requirement (T2.597: every tool including drag checks its toolbox button).
+// Infrastructure test, no requirement (T2.597, T2.605: every interactive tool checks its toolbox button).
 #[test]
 fn active_tool_button_checked_for_every_tool() {
     let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -2152,16 +2152,20 @@ fn active_tool_button_checked_for_every_tool() {
 
     let mut ak = AccessKitSnapshot::default();
     let tools = shell.shell.menus.tools().to_vec();
+    let shared_ids = ticad_ui::menus::INTERACTIVE_TOOL_IDS;
     assert!(
-        tools.iter().any(|t| t.id == "drag"),
-        "toolbox must include the drag tool"
+        shared_ids.contains(&"drag") && shared_ids.contains(&"vertex"),
+        "shared interactive tool list must include drag and vertex"
     );
 
-    for tool in &tools {
+    for &tool_id in shared_ids {
+        let tool = tools
+            .iter()
+            .find(|t| t.id == tool_id)
+            .unwrap_or_else(|| panic!("toolbox must include interactive tool {tool_id}"));
         assert!(
-            shell.shell.state.activate_interactive_tool(&tool.id),
-            "activate tool {}",
-            tool.id
+            shell.shell.state.activate_interactive_tool(tool_id),
+            "activate tool {tool_id}"
         );
         step_and_sync(&mut shell, &mut ak);
         let toggled_buttons: Vec<String> = ak
@@ -2182,9 +2186,90 @@ fn active_tool_button_checked_for_every_tool() {
         assert_eq!(
             toggled_buttons,
             vec![tool.title.clone()],
-            "when tool {} is active, exactly its toolbox button must be checked",
+            "when tool {tool_id} is active, exactly its toolbox button must be checked"
+        );
+    }
+}
+
+// Infrastructure test, no requirement (T2.605: every activatable tool is in the shared list).
+#[test]
+fn every_activatable_tool_is_in_the_list() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    set_locale("en");
+
+    let mut shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
+        .expect("headless shell starts on lavapipe");
+    shell.shell.register_default_panels();
+    let _board = common::TempBoard::open_with_tracks_and_violation(&mut shell, "tool-list-check");
+    shell.render_initial();
+
+    let shared_ids = ticad_ui::menus::INTERACTIVE_TOOL_IDS;
+    let unique_shared: HashSet<&str> = shared_ids.iter().copied().collect();
+    assert_eq!(
+        unique_shared.len(),
+        shared_ids.len(),
+        "INTERACTIVE_TOOL_IDS must not contain duplicates"
+    );
+
+    for &tool_id in shared_ids {
+        assert!(
+            shell.shell.state.activate_interactive_tool(tool_id),
+            "every id in INTERACTIVE_TOOL_IDS must activate ({tool_id})"
+        );
+    }
+
+    for tool in shell.shell.menus.tools() {
+        assert!(
+            shared_ids.contains(&tool.id.as_str()),
+            "toolbox tool {:?} must be in INTERACTIVE_TOOL_IDS",
             tool.id
         );
+    }
+
+    let catalogue = ScreenCatalogue::stage2a();
+    for tool_id in catalogue.ids_of(ScreenKind::Tool) {
+        assert!(
+            shared_ids.contains(&tool_id),
+            "catalogued tool {tool_id:?} must be in INTERACTIVE_TOOL_IDS"
+        );
+        assert!(
+            shell.shell.state.activate_interactive_tool(tool_id),
+            "catalogued tool {tool_id:?} must activate"
+        );
+    }
+
+    assert!(
+        !shell.shell.state.activate_interactive_tool("unknown.tool"),
+        "unknown tool id must not activate"
+    );
+}
+
+// Infrastructure test, no requirement (T2.605: every toolbox button has a distinct bundled icon).
+#[test]
+fn toolbox_icons_distinct() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    set_locale("en");
+
+    let menus = ticad_ui::menus::MenuChrome::new();
+    let loader = ticad_ui::icons::IconLoader::new();
+    let mut seen: HashMap<String, String> = HashMap::new();
+
+    for tool in menus.tools() {
+        let icon = tool
+            .icon
+            .as_deref()
+            .unwrap_or_else(|| panic!("toolbox tool {:?} must have an icon", tool.id));
+        assert!(
+            loader.has_icon(icon),
+            "toolbox tool {:?} references missing bundled icon {icon:?}",
+            tool.id
+        );
+        if let Some(prev_tool) = seen.insert(icon.to_owned(), tool.id.clone()) {
+            panic!(
+                "toolbox tools {prev_tool:?} and {:?} share icon {icon:?}",
+                tool.id
+            );
+        }
     }
 }
 
