@@ -54,6 +54,7 @@ pub mod outline;
 pub mod room;
 pub mod rules;
 pub mod route;
+pub mod route_auto;
 pub mod route_drag;
 pub mod route_layers;
 pub mod route_mode;
@@ -189,6 +190,7 @@ pub(crate) fn build_registry_with_macro(
     findings::register(&mut reg).expect("findings command family");
     route::register(&mut reg).expect("route command family");
     route_drag::register(&mut reg).expect("route drag command");
+    route_auto::register(&mut reg).expect("route completion command");
     route_optimise::register(&mut reg).expect("route optimise command");
     route_sizes::register(&mut reg).expect("route sizes commands");
     route_layers::register(&mut reg).expect("route layers commands");

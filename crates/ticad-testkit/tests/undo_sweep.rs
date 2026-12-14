@@ -70,6 +70,7 @@ const NOT_EXERCISED: &[(&str, &str)] = &[
     ("place.table", "reads positions.csv from the working directory, which does not exist"),
     ("region.bend_line", "names the region flex_tail, which neither board has"),
     ("route.auto", "needs an active route, or the pad R12.1 which neither board has"),
+    ("route.complete", "needs an active route; it extends the route in progress, which route.commit commits"),
     ("route.commit", "needs a route with segments, or an active route"),
     ("route.follow", "needs an active route, which the sweep does not start (route.begin is not swept)"),
     ("route.pick", "needs a route with variants"),
