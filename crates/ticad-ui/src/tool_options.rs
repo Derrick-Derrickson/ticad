@@ -225,7 +225,7 @@ fn title_case_key(name: &str) -> String {
     }
 }
 
-fn choice_label(choice: &str) -> String {
+pub fn choice_label(choice: &str) -> String {
     match choice {
         "reject" => tr!("tool-choice-reject", context: "Tool choice: Reject"),
         "stop" => tr!("tool-choice-stop", context: "Tool choice: Stop"),

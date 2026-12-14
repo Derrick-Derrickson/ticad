@@ -187,8 +187,29 @@ fn set_tool_option(kit: &mut UiTestKit, name: &str, value: &str) {
         .tool_options
         .field_rect(name)
         .unwrap_or_else(|| panic!("tool option '{name}' not rendered"));
+    let is_combo = kit.widget_tree().into_iter().any(|n| {
+        n.role == egui::accesskit::Role::ComboBox
+            && n.bounds.is_some_and(|b| b.contains(rect.center()))
+    });
     kit.click_pos(rect.center());
     kit.step_frames(1);
+    if is_combo {
+        let label = ticad_ui::tool_options::choice_label(value);
+        let item = kit
+            .find_all_by_name(&label)
+            .into_iter()
+            .rfind(|n| {
+                n.role != egui::accesskit::Role::ComboBox
+                    && n.role != egui::accesskit::Role::Label
+            })
+            .unwrap_or_else(|| panic!("combo choice '{label}' for '{name}={value}' not found"));
+        let bounds = item
+            .bounds
+            .unwrap_or_else(|| panic!("combo choice '{label}' has no bounds"));
+        kit.click_pos(bounds.center());
+        kit.step_frames(2);
+        return;
+    }
     kit.feed_event(key_press(
         egui::Key::A,
         egui::Modifiers::COMMAND | egui::Modifiers::CTRL,
