@@ -499,10 +499,21 @@ impl UiTestKit {
     }
 
     /// Find a widget by accessible `name` and click the center of its bounding box.
+    ///
+    /// When multiple widgets share `name` (for example a background `tool_options`
+    /// field and a foreground modal dialog button), the last (topmost) interactive
+    /// widget is preferred over static labels and background widgets.
     pub fn click_by_name(&mut self, name: &str) -> Result<AccessibleNode, String> {
-        let node = self
-            .find_by_name(name)
-            .ok_or_else(|| format!("accessible widget {name:?} not found in widget tree"))?;
+        let nodes = self.find_all_by_name(name);
+        if nodes.is_empty() {
+            return Err(format!("accessible widget {name:?} not found in widget tree"));
+        }
+        let node = nodes
+            .iter()
+            .rfind(|n| n.role != egui::accesskit::Role::Label)
+            .or_else(|| nodes.last())
+            .cloned()
+            .expect("nodes is non-empty");
         let bounds = node
             .bounds
             .ok_or_else(|| format!("accessible widget {name:?} has no bounding rect"))?;

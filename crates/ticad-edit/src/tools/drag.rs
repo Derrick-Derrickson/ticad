@@ -539,6 +539,7 @@ impl Tool for DragTool {
                     ParamType::Text,
                     Value::Text(self.free_angle_modifier.as_str().into()),
                 )
+                .choices(["ctrl", "shift", "ctrl+shift", "none"])
                 .doc("Modifier key for free-angle drag: ctrl, shift, ctrl+shift, or none."),
             )
             .with(

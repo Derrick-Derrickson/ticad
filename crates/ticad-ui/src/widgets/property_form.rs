@@ -262,7 +262,9 @@ fn default_value_for_kind(kind: &FieldKind) -> FieldValue {
         FieldKind::Layer { .. } => FieldValue::Layer(String::new()),
         FieldKind::Layers { .. } => FieldValue::Layers(Vec::new()),
         FieldKind::Net { .. } => FieldValue::Net(String::new()),
-        FieldKind::Text | FieldKind::Choice { .. } => FieldValue::Text(String::new()),
+        FieldKind::Text | FieldKind::Choice { .. } | FieldKind::TranslatedChoice { .. } => {
+            FieldValue::Text(String::new())
+        }
     }
 }
 

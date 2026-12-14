@@ -1121,7 +1121,18 @@ fn route_tool_options_match_command_and_apply_input_value() {
 
     let schema = state.active_tool().unwrap().options();
     let names: Vec<&str> = schema.options.iter().map(|s| s.name.as_str()).collect();
-    assert_eq!(names, vec!["mode", "corner", "posture", "shove_vias"]);
+    assert_eq!(
+        names,
+        vec![
+            "width",
+            "via_size",
+            "layer_pair",
+            "mode",
+            "corner",
+            "posture",
+            "shove_vias"
+        ]
+    );
     for opt in &schema.options {
         if opt.name != "shove_vias" {
             assert!(
@@ -1132,9 +1143,17 @@ fn route_tool_options_match_command_and_apply_input_value() {
             );
         }
     }
+    let mode_spec = schema.options.iter().find(|s| s.name == "mode").unwrap();
+    assert!(
+        mode_spec.choices.iter().any(|c| c == "hug"),
+        "route mode choices must include 'hug': {:?}",
+        mode_spec.choices
+    );
 
     for (name, value) in [
-        ("mode", ticad_engine::command::Value::Text("walkaround".into())),
+        ("width", ticad_engine::command::Value::Text("0.3mm".into())),
+        ("via_size", ticad_engine::command::Value::Text("0.8/0.4".into())),
+        ("mode", ticad_engine::command::Value::Text("hug".into())),
         ("corner", ticad_engine::command::Value::Text("90".into())),
         ("posture", ticad_engine::command::Value::Text("straight_first".into())),
         ("shove_vias", ticad_engine::command::Value::Bool(false)),
@@ -1152,8 +1171,39 @@ fn route_tool_options_match_command_and_apply_input_value() {
     }
 
     assert_eq!(
+        engine.route_settings.width_choice,
+        ticad_route::WidthChoice::Fixed(300_000)
+    );
+    assert_eq!(
+        engine.route_settings.via_choice,
+        ticad_route::ViaChoice::Fixed {
+            size: 800_000,
+            drill: 400_000,
+        }
+    );
+
+    assert_eq!(
         engine.route_settings.conflict_mode,
-        ticad_route::ConflictMode::Walkaround
+        ticad_route::ConflictMode::HugAndPush
+    );
+    let updated_schema = state.active_tool().unwrap().options();
+    let width_default = updated_schema
+        .options
+        .iter()
+        .find(|s| s.name == "width")
+        .and_then(|s| s.default.as_ref());
+    assert_eq!(
+        width_default,
+        Some(&ticad_engine::command::Value::Text("0.3mm".into()))
+    );
+    let via_default = updated_schema
+        .options
+        .iter()
+        .find(|s| s.name == "via_size")
+        .and_then(|s| s.default.as_ref());
+    assert_eq!(
+        via_default,
+        Some(&ticad_engine::command::Value::Text("0.8/0.4mm".into()))
     );
     assert_eq!(engine.route_settings.corner_style.as_str(), "90");
     assert_eq!(

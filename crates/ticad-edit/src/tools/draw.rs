@@ -668,6 +668,7 @@ impl Tool for DrawTool {
         Schema::new()
             .with(
                 ParamSpec::optional("shape", ParamType::Text, Value::Text(self.shape.as_str().into()))
+                    .choices(["line", "arc", "circle", "rect", "polygon", "bezier"])
                     .doc("Shape mode: line, arc, circle, rect, polygon, or bezier."),
             )
             .with(
@@ -676,6 +677,7 @@ impl Tool for DrawTool {
                     ParamType::Text,
                     Value::Text(self.target.as_str().into()),
                 )
+                .choices(["graphic", "zone", "rule_area"])
                 .doc("Target object: graphic, zone, or rule_area."),
             )
             .with(

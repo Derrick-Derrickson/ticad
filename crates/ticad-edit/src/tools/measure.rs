@@ -371,6 +371,7 @@ impl Tool for MeasureTool {
                 ParamType::Text,
                 Value::Text(self.mode.as_str().into()),
             )
+            .choices(["point", "object"])
             .doc("Measure mode: point or object."),
         )
     }
