@@ -22,6 +22,7 @@ pub mod diffpair;
 pub mod exchange;
 pub mod groups;
 pub mod file;
+pub mod matches;
 pub mod model;
 pub mod netclass;
 pub mod openings;

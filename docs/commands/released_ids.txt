@@ -442,3 +442,5 @@ highlight.toggle
 highlight.clear
 highlight.dim
 swap.optimise
+rule.preview_scope
+rule.unreachable

@@ -814,6 +814,7 @@ impl Ctx<'_> {
             }
             // `A.inPinPair('near')`: a pin-pair rule. No net or item is a pin pair as a whole, so
             // the condition is false here and the rule is read by `Resolver::pin_pair_limits`.
+            "inPinPair" if self.maybe.is_some() => Val::Unknown,
             "inPinPair" => Val::B(false),
             "hasNetclass" | "hasExactNetclass" => {
                 let c = b.netclass_for(s.net).map_or("Default".to_owned(), |c| c.name.clone());
@@ -865,6 +866,9 @@ impl Ctx<'_> {
                 Val::B(self.layer.is_some_and(|x| wild_eq(&l, &x.name())))
             }
             // Length / topology functions are not evaluated (constraints they gate are not checked).
+            // Asked whether the condition could match, the answer is unknown, not no: a rule they
+            // gate is not one that matches nothing.
+            _ if self.maybe.is_some() => Val::Unknown,
             _ => Val::B(false),
         }
     }
@@ -955,6 +959,16 @@ impl Ctx<'_> {
         let sw = Ctx { b: self.b, a: self.a, bb: Some(self.a), layer: self.layer, cache: self.cache, maybe: Some('A') };
         let _ = as_b;
         as_a.eval(e).truthy() || sw.eval_swapped(e).truthy()
+    }
+
+    /// [`Ctx::could_match`] with this item in one role only, `'A'` or `'B'`, and the other item
+    /// unknown.
+    pub fn could_match_as(&self, e: &Expr, role: char) -> bool {
+        if role == 'B' {
+            self.eval_swapped(e).truthy()
+        } else {
+            Ctx { b: self.b, a: self.a, bb: Some(self.a), layer: self.layer, cache: self.cache, maybe: Some('B') }.eval(e).truthy()
+        }
     }
 
     fn eval_swapped(&self, e: &Expr) -> Val {
