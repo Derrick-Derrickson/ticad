@@ -562,7 +562,73 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     s.read_only = true;
     s.example = Some("rules.precedence".into());
     reg.register(s, Box::new(|_: &mut Engine, _: &Params| Reply::text(precedence::describe())))?;
+
+    let hl = reg.highlight();
+    let mut s = CommandSpec::new("rule.preview_scope", "Preview Rule Scope");
+    s.description = "Highlight the objects a rule's scope matches, given a rule name or a condition expression, and reply with their count by kind.".into();
+    s.menu = Some("Tools/Inspect".into());
+    s.keywords = ["rule", "scope", "condition", "preview", "matches", "highlight", "query"].iter().map(|k| k.to_string()).collect();
+    s.read_only = true;
+    s.long = true;
+    s.params = vec![ParamSpec::required("scope", ParamType::Text)
+        .rest()
+        .doc("A custom rule's name, or a condition such as A.NetClass == 'Power'.")];
+    s.example = Some("rule.preview_scope A.NetClass == 'Power'".into());
+    reg.register(s, Box::new(move |e: &mut Engine, p| done(preview_scope(e, &hl, p.str("scope").unwrap_or_default()))))?;
+
+    let mut s = CommandSpec::new("rule.unreachable", "List Rules Matching Nothing");
+    s.description = "List the enabled custom rules whose scope matches no object on the board, with their conditions.".into();
+    s.menu = Some("Tools/Inspect".into());
+    s.keywords = ["rule", "unreachable", "unused", "scope", "matches", "nothing", "dead"].iter().map(|k| k.to_string()).collect();
+    s.read_only = true;
+    s.long = true;
+    s.example = Some("rule.unreachable".into());
+    reg.register(s, Box::new(|e: &mut Engine, _: &Params| done(unreachable_rules(e))))?;
     register_edits(reg)
+}
+
+/// `rule.preview_scope`: highlight what `scope` (a rule name or a condition) matches and count it
+/// (REQ_RUL_020).
+fn preview_scope(e: &mut Engine, hl: &crate::highlight::HighlightHandle, scope: &str) -> Result<String, String> {
+    let scope = scope.trim();
+    if scope.is_empty() {
+        return Err("rule.preview_scope: give a rule name or a condition such as A.NetClass == 'Power'".into());
+    }
+    let rules = rules_of(e)?;
+    let (label, expr) = match rules.iter().find(|r| r.name == scope) {
+        Some(r) => (format!("rule '{scope}'"), r.condition.clone()),
+        None => {
+            let expr = ticad_rules::scope::Expr::parse_located(scope)
+                .map_err(|x| format!("rule.preview_scope: no rule is named '{scope}', and as a condition: {} (at character {})", x.message, x.position + 1))?;
+            (format!("scope {scope}"), Some(expr))
+        }
+    };
+    let (snap, found) = e.scope_matches(expr.as_ref()).map_err(|x| x.0)?;
+    let b = &snap.board;
+    hl.set_items(found.iter().filter_map(|id| ticad_rules::matches::uuid_of(b, *id)).map(str::to_owned));
+    let mut by_kind: std::collections::BTreeMap<&str, usize> = Default::default();
+    for id in &found {
+        *by_kind.entry(id.kind.name()).or_default() += 1;
+    }
+    let kinds: Vec<String> = by_kind.iter().map(|(k, n)| format!("{n} {k}")).collect();
+    Ok(match found.len() {
+        0 => format!("{label} matches no object; highlight cleared"),
+        n => format!("{label} matches {n} object{} ({}), highlighted", if n == 1 { "" } else { "s" }, kinds.join(", ")),
+    })
+}
+
+/// `rule.unreachable`: the enabled rules whose scope matches nothing (REQ_RUL_018).
+fn unreachable_rules(e: &mut Engine) -> Result<String, String> {
+    let snap = e.snapshot().map_err(|x| x.0)?;
+    let found = e.unreachable_rules_at(&snap).map_err(|x| x.0)?;
+    if found.is_empty() {
+        return Ok("every enabled rule matches at least one object".into());
+    }
+    let mut out = format!("{} {} no object:", found.len(), if found.len() == 1 { "rule matches" } else { "rules match" });
+    for u in &found {
+        out.push_str(&format!("\n{}: {}", u.name, u.condition));
+    }
+    Ok(out)
 }
 
 /// The text argument `k` of a command (empty when absent).

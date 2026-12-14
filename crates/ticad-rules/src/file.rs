@@ -585,7 +585,7 @@ pub fn mm_text(n: Nm) -> String {
 
 /// A condition expression as text that parses back to the same tree. Binary operations are
 /// parenthesised; a number is a length (the reader stores lengths in nanometres).
-fn expr_text(e: &Expr) -> String {
+pub(crate) fn expr_text(e: &Expr) -> String {
     match e {
         Expr::Str(s) => {
             if s.contains('\'') {

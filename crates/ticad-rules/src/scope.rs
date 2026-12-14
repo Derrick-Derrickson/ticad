@@ -957,6 +957,16 @@ impl Ctx<'_> {
         as_a.eval(e).truthy() || sw.eval_swapped(e).truthy()
     }
 
+    /// [`Ctx::could_match`] with this item in one role only, `'A'` or `'B'`, and the other item
+    /// unknown.
+    pub fn could_match_as(&self, e: &Expr, role: char) -> bool {
+        if role == 'B' {
+            self.eval_swapped(e).truthy()
+        } else {
+            Ctx { b: self.b, a: self.a, bb: Some(self.a), layer: self.layer, cache: self.cache, maybe: Some('B') }.eval(e).truthy()
+        }
+    }
+
     fn eval_swapped(&self, e: &Expr) -> Val {
         // Treat references to B as our item and A as unknown.
         fn swap(e: &Expr) -> Expr {

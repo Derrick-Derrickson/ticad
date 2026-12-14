@@ -535,6 +535,8 @@ fn commands_query_make_no_commit() {
         ),
         ("rules.explain_item", Params::new().text("target", "U3.1")),
         ("rules.precedence", Params::new()),
+        ("rule.preview_scope", Params::new().text("scope", "A.Type == 'Track'")),
+        ("rule.unreachable", Params::new()),
         (
             "matched.check",
             Params::new()
