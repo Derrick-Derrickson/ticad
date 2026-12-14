@@ -3202,7 +3202,9 @@ for the own process at phase edges, which is read as 0.
      the sum of `sm` over the processes it lists that are not in ticad's own tree (a `-` for a
      foreign process counts as 0). Do not subtract a per-process figure from the separately read
      whole-GPU utilisation. Query `pmon` on every sample when a card's whole-GPU utilisation is over
-     1 %. Only when `pmon` is unavailable, fall back to the whole-GPU figure and say so in the note;
+     1 %. When the whole-GPU utilisation is over the limit and `pmon` accounts for less than half of
+     it, use the whole-GPU figure less the own processes' `sm` and say so in the note, so unattributed
+     load still voids. Only when `pmon` is unavailable, fall back to the whole-GPU figure and say so in the note;
      key the note on the `pmon` reading, not on `--query-compute-apps`.
   2. *CPU and run-queue attribution.* Find and fix the leak of ticad's own load into the foreign
      CPU busy and run queue figures. A likely cause, not confirmed: the machine figures
@@ -3212,19 +3214,25 @@ for the own process at phase edges, which is read as 0.
      machine and own figures in one pass, e.g. counting runnable threads from one `/proc/*/task/*/stat`
      scan and classifying each as own or foreign. Test on a synthetic process table, and with a
      test that saturates an own thread pool on an otherwise idle machine and checks that the foreign
-     run queue mean stays under 1 (ignored by default; run it once on the GPU machine).
+     run queue mean rises by less than 0.5 over a mean taken just before saturating (ignored by
+     default; run it once on the GPU machine). Finding no leak is a finding to report in the PR, not a
+     reason to raise the span.
   3. *Span rule.* Add `--quiet-span S`, in seconds of elapsed time, per limit: a guarded run is void
      when any one quantity (foreign CPU busy, foreign run queue, foreign GPU utilisation of any card)
      is over its own limit for S seconds in a row, measured from the first over-limit sample's time
-     to the last one's plus one interval, or when that quantity's mean over the run is over its
-     limit. Over-limit samples that do not void are counted and listed in `quiet.json`, and
+     to the last one's plus one nominal `spec.interval`, or when that quantity's mean over the run is at
+     or over its limit (as `Sample::is_quiet` compares). Over-limit samples that do not void are counted and listed in `quiet.json`, and
      `Verdict::summary` gives their count and the largest foreign GPU utilisation. The default is 0,
      which keeps today's rule (any over-limit sample voids), so `bench scale` and every other user of
      `with_quiet` is unchanged. `scripts/gpu_bench.sh` passes `--quiet-span 3` to `bench latency`
-     and `bench fps`. The settle wait before a run keeps its current rule.
+     and `bench fps`, and the latency test in `crates/ticad-ui/tests/latency.rs` uses span 3 in its
+     `QuietSpec`. The settle wait before a run keeps its current rule.
   4. *Bound misses.* When a run that had tolerated over-limit samples misses its bound (latency over
-     5 ms, fps under the target), treat the attempt as void and repeat it; report a miss as a
-     failure only from a run with no over-limit samples, as now.
+     5 ms, fps under the target), treat the attempt as void and repeat it; a miss is a failure
+     (exit 1) only from a run with no over-limit samples. Since a long run nearly always has some,
+     a regression will usually end as not measured (77); say so in `gpu_bench.sh`'s header. Move the
+     attempt loop of `with_quiet` into `ticad_agent::quiet` as a function whose closure returns
+     whether the bound was met, so this is testable without the binary.
   5. *Flags and outputs.* `bench_latency` in `apps/ticad/src/main.rs` forwards only a fixed list of
      value-taking flags: add `--quiet-run-queue` (missing today, so it is misparsed) and
      `--quiet-span`. In `gpu_bench.sh`, give fps and latency separate `--out` directories so the
@@ -3237,7 +3245,9 @@ for the own process at phase edges, which is read as 0.
   span_counts_elapsed_seconds_per_limit; mean_over_limit_voids; spikes_listed_in_report;
   bound_miss_with_spikes_is_void_and_repeated; bench_latency_forwards_quiet_flags;
   recorded_traces_under_span_3 (replays the two fixture files through the span rule with S=3 and
-  pins the expected valid and void attempts, so a later change to the rule is visible). Then run
+  pins the expected verdicts, so a later change to the rule is visible: at span 3, RTX 4070 0 of 5
+  valid and RTX 4070 Ti attempts 1 and 4 valid, every void on the run queue; at span 5, 10 of 10
+  valid). Then run
   `scripts/gpu_bench.sh` once per RTX card and record in the PR whether latency was measured (exit
   other than 77) and its result; a measured result over the bound is a finding, not a test failure.
 - Review focus: a busy machine must still void; `bench scale` is unchanged at the default span; own
