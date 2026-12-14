@@ -8545,35 +8545,25 @@ From the second UI guide review of 2026-12-14 (screenshot set from main 1ab1daa6
   `widgets/fields.rs` with a space before the unit ("X: 24.0000 mm", "Grid: 1.0000 mm") (UIG-124,
   UIG-126).
 - Tests: status_bar_cells_never_overlap (every catalogue tool, en and qps, 100 % and 200 %);
-  status_lengths_use_fixed_precision.
+  status_lengths_use_fixed_precision. Existing `status_fields.rs` tests that assert the old
+  format ("3.00mm") are updated to the new one, not deleted.
 - Review focus: `route_*`, `drag_*`, `vertex_*`, `select_*` and every `*_qps` show whole, separate
   status cells.
-
-#### T2.593 Drag and move readouts [S]
-- Requirements: none (infrastructure)
-- Architecture: ARCH_UI_003
-- Depends on: T2.584
-- Files: crates/ticad-edit/src/tools/drag.rs, crates/ticad-edit/src/tools/move_tool.rs,
-  crates/ticad-ui/src/overlays/readout.rs, crates/ticad-ui/src/overlays/cursor.rs
-- Do: The drag readout shows "ΔX 0.000000mm, ΔY +5.000000mm" and the move readout
-  "Δ +6.00, +4.00 mm"; both are drawn over the cursor glyph and the snap label (UIG-060,
-  UIG-124, UIG-126). Format both with the same fixed precision and unit spacing as the status bar
-  ("ΔX 0.0000 mm, ΔY +5.0000 mm"), and place the readout box so it never overlaps the cursor glyph
-  or the snap label.
-- Tests: drag_and_move_readouts_use_fixed_precision; readout_does_not_overlap_cursor_glyph.
-- Review focus: `drag_*` and `move_*` screenshots.
 
 #### T2.594 Tool options bar labels and controls [S]
 - Requirements: none (infrastructure)
 - Architecture: ARCH_UI_003
 - Depends on: T2.584
-- Files: crates/ticad-ui/src/tool_options.rs, crates/ticad-ui/locales/en.ftl,
+- Files: crates/ticad-ui/src/tool_options.rs, crates/ticad-edit/src/params.rs,
+  crates/ticad-edit/src/tools/ (tool option schemas), crates/ticad-ui/locales/en.ftl,
   crates/ticad-ui/locales/qps.ftl
 - Do: The tool options bar shows option keys as labels ("mode", "corner", "posture",
   "shove_vias", "free_angle_modifier", "pick_radius", "pick_anchor", "move_each"), untranslated
   in the pseudo-locale, and enumerated options as free-text fields (UIG-012, UIG-118, UIG-127).
-  Label every option with a translated title-case string from `en.ftl`/`qps.ftl`, show enumerated
-  options as combo boxes with translated choices, booleans as checkboxes, and add the route tool's
+  Label every option with a translated title-case string from `en.ftl`/`qps.ftl`. `ParamType` and
+  `ParamSpec` in `crates/ticad-edit/src/params.rs` carry no choice list: add one (the allowed
+  values of an enumerated option) and fill it in the tool option schemas under
+  `crates/ticad-edit/src/tools/`, then show enumerated options as combo boxes with translated choices, booleans as checkboxes, and add the route tool's
   track width, via size and layer pair (UIG-012), each bound to the existing route option or
   command.
 - Tests: tool_options_labels_are_translated (no option key appears as visible text in en or qps);
@@ -8587,49 +8577,96 @@ From the second UI guide review of 2026-12-14 (screenshot set from main 1ab1daa6
 - Files: crates/ticad-ui/src/overlays/, crates/ticad-ui/src/canvas.rs, crates/ticad-ui/src/tokens.rs
 - Do: In the light theme the canvas stays dark but the cursor glyph, the snap label and the
   violation marker take the chrome foreground colour and nearly vanish (UIG-051). Draw every canvas
-  overlay with canvas tokens (contrasting with the canvas background), not chrome tokens.
+  overlay with canvas tokens (contrasting with the canvas background), not chrome tokens. `Tokens`
+  has no canvas overlay colours today: add them (per theme) in `tokens.rs`.
 - Tests: canvas_overlays_contrast_with_canvas_in_both_themes (overlay colour against canvas
   background at least 3:1, both themes).
 - Review focus: `route_light`, `draw_light`, `measure_light`, `select.lasso_light`,
   `violation_marker_light`.
 
+#### T2.597 Second-review polish [M]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_UI_003
+- Depends on: T2.590
+- Files: crates/ticad-ui/src/dialogs/stack_preview.rs, crates/ticad-ui/tests/conformance.rs,
+  crates/ticad-ui/src/workspace.rs, crates/ticad-ui/src/panels/, crates/ticad-ui/src/panels/route_settings.rs,
+  crates/ticad-ui/src/cmdline.rs, crates/ticad-route/src/drag.rs, crates/ticad-ui/locales/en.ftl,
+  crates/ticad-ui/locales/qps.ftl
+- Do: Board Setup's cross-section (drawn in `dialogs/stack_preview.rs`, around line 382) still
+  shows "F.SilkS", "B.SilkS" and "dielectric 1": use `stack_layer_display_name`
+  (`panels/layers.rs`) and "Dielectric 1" (UIG-126). Let dialog fade-in finish before each
+  screenshot in `conformance.rs`. Widen the default trailing dock so Layers names and the Nets and
+  Versions columns are not elided at 1280 x 800. Inset panel bodies by `space.m` and keep the Query
+  expression box off the right edge (UIG-030). Left-align Console lines. Drop the colon after
+  checkbox labels in Route Settings (`panels/route_settings.rs`). The drag error ("drag would break
+  a required connection or layer transition on [...]", `crates/ticad-route/src/drag.rs` around
+  line 815): start it with a capital and add a remedy (UIG-114). Check the drag tool's toolbox button while it is active (UIG-011). Use the catalogue
+  titles "Query Builder" and "Route Settings", and title-case Object List kinds. Keep the
+  Violations filter field clear of the command line in `main_window_*`.
+- Tests: board_setup_cross_section_uses_display_names; screenshots_taken_after_animation;
+  console_lines_left_aligned; active_tool_button_checked_for_every_tool; panel_titles_match_catalogue;
+  default_trailing_dock_shows_layer_names_whole; panel_bodies_inset_from_dock_edge;
+  drag_error_is_capitalised_with_remedy; route_settings_checkbox_labels_have_no_colon;
+  violations_filter_clear_of_command_line.
+- Review focus: the screens named above in all variants.
+
+#### T2.598 End-to-end scenario on hardware GPUs [S]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_UI_003
+- Depends on: T2.591
+- Files: crates/ticad-ui/src/testkit.rs, tests/scenario/stage2a_shell.rs, tests/scenario/README.md
+- Do: `UiTestKit::new` and `with_state_dir` (`crates/ticad-ui/src/testkit.rs`) always pass
+  `Some("software")`, so the stage 2a scenario runs on lavapipe even with `TICAD_GPU` set. When
+  `TICAD_GPU` is set, open that adapter instead (default unchanged: software). In
+  `stage2a_shell.rs`, when `TICAD_GPU` is set, assert the opened adapter is not
+  `DeviceKind::Software` and print its name. Replace the by-hand instructions in
+  `tests/scenario/README.md` with the command that runs the scenario on each hardware GPU.
+- Tests: testkit_honours_ticad_gpu (with `TICAD_GPU=software` and unset: software; an unknown name
+  fails with a clear error); stage2a_shell_scenario_end_to_end on a hardware adapter when
+  `TICAD_GPU` names one.
+- Review focus: lavapipe stays the default for CI; nothing else in the test kit changes.
+
+### Wave 10 (gate closeout, second review, after wave 9)
+
+#### T2.593 Drag and move readouts [S]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_UI_003
+- Depends on: T2.592
+- Files: crates/ticad-edit/src/units.rs, crates/ticad-edit/src/tools/drag.rs,
+  crates/ticad-edit/src/tools/move_tool.rs, crates/ticad-ui/src/widgets/fields.rs,
+  crates/ticad-ui/src/overlays/readout.rs, crates/ticad-ui/src/overlays/cursor.rs
+- Do: The drag readout shows "ΔX 0.000000mm, ΔY +5.000000mm" and the move readout
+  "Δ +6.00, +4.00 mm"; both are drawn over the cursor glyph and the snap label (UIG-060,
+  UIG-124, UIG-126). `ticad-edit` cannot call the UI formatter (`format_length_readout` in
+  `ticad-ui`), so put the fixed-precision readout format in `DisplayUnits` in
+  `crates/ticad-edit/src/units.rs` (signed and unsigned, a space before the unit) and have
+  `widgets/fields.rs` delegate to it, so the status bar and the tool readouts share one format.
+  Format both readouts with it ("ΔX 0.0000 mm, ΔY +5.0000 mm"), and place the readout box so it never overlaps the cursor glyph
+  or the snap label.
+- Tests: drag_and_move_readouts_use_fixed_precision; readout_does_not_overlap_cursor_glyph.
+- Review focus: `drag_*` and `move_*` screenshots.
+
 #### T2.596 Pseudo-locale coverage [M]
 - Requirements: none (infrastructure)
 - Architecture: ARCH_UI_003
-- Depends on: T2.584
-- Files: crates/ticad-ui/src/ (hardcoded strings), crates/ticad-ui/src/workspace.rs,
-  crates/ticad-ui/locales/en.ftl, crates/ticad-ui/locales/qps.ftl, scripts/uig_lint.py
+- Depends on: T2.592, T2.597
+- Files: crates/ticad-ui/src/panels/, crates/ticad-ui/src/dialogs/, crates/ticad-ui/src/status.rs,
+  crates/ticad-ui/src/workspace.rs, crates/ticad-ui/src/i18n.rs, crates/ticad-ui/locales/en.ftl,
+  crates/ticad-ui/locales/qps.ftl, scripts/uig_lint.py (the hardcoded strings found in the `_qps` shots)
 - Do: In the `_qps` shots the Preferences body, the Properties panel, most panel titles, table
   headers, status tool names and the drag tool's error are still English, so they are hardcoded
   (UIG-121, UIG-127). Route every user-visible string through `tr!` with `en.ftl` and `qps.ftl`
   entries (tool names and errors from `ticad-edit` are translated where the UI shows them). Tab
   titles are cached across a language change (History shows qps text in English shots): rebuild them
   when the locale changes. In qps, Netlist Changes clips "Apply Changes" and loses "Discard": let
-  the button row wrap. Extend `scripts/uig_lint.py` so the string literals it misses fail it.
+  the button row wrap. Extend `scripts/uig_lint.py` so the string literals it misses fail it. The
+  pseudo-locale uses characters the bundled UI fonts lack, which draw as boxes: make every
+  character `qps.ftl` produces available (choose pseudo-locale characters the fonts have, or
+  bundle a font that covers them).
 - Tests: qps_screens_have_no_english_words (every visible string in every `_qps` catalogue screen
   is pseudo-localised, except numbers, units and layer names); tab_titles_follow_locale_change;
-  uig_lint test for the new rule.
+  every_qps_glyph_is_in_the_font; uig_lint test for the new rule.
 - Review focus: every `*_qps` screenshot.
-
-#### T2.597 Second-review polish [M]
-- Requirements: none (infrastructure)
-- Architecture: ARCH_UI_003
-- Depends on: T2.590
-- Files: crates/ticad-ui/src/dialogs/board_setup_stack.rs, crates/ticad-ui/tests/conformance.rs,
-  crates/ticad-ui/src/workspace.rs, crates/ticad-ui/src/panels/, crates/ticad-ui/src/cmdline.rs,
-  crates/ticad-edit/src/tools/drag.rs, crates/ticad-ui/locales/en.ftl, crates/ticad-ui/locales/qps.ftl
-- Do: Board Setup's cross-section still shows "F.SilkS", "B.SilkS" and "dielectric 1": use
-  `layer_display_name` and "Dielectric 1" (UIG-126). Let dialog fade-in finish before each
-  screenshot in `conformance.rs`. Widen the default trailing dock so Layers names and the Nets and
-  Versions columns are not elided at 1280 x 800. Inset panel bodies by `space.m` and keep the Query
-  expression box off the right edge (UIG-030). Left-align Console lines. Drop the colon after
-  checkbox labels in Route Settings. Start the drag error with a capital and add a remedy
-  (UIG-114). Check the drag tool's toolbox button while it is active (UIG-011). Use the catalogue
-  titles "Query Builder" and "Route Settings", and title-case Object List kinds. Keep the
-  Violations filter field clear of the command line in `main_window_*`.
-- Tests: board_setup_cross_section_uses_display_names; screenshots_taken_after_animation;
-  console_lines_left_aligned; active_tool_button_checked_for_every_tool; panel_titles_match_catalogue.
-- Review focus: the screens named above in all variants.
 
 ### Gate
 
@@ -8640,7 +8677,7 @@ Part B is complete when all of the following hold on `main`:
 2. **Requirement tests.** `python3 scripts/stage_gate.py 2` reports *pass* for every requirement
    of stages 1 and 2 (152 and 553), which includes the 312 of `docs/plan/parts/stage2b.txt`
    (`--reqs docs/plan/parts/stage2b.txt` reports this part alone); T2.580 and the gate closeout
-   tasks T2.584-T2.597 are merged.
+   tasks T2.584-T2.598 are merged.
 3. **Workspace tests.** `cargo test --release --workspace` is green, including every
    `parity(...)` command test: each part B command gives byte-identical boards through the
    registry, tl and MCP, and is one undo step.
