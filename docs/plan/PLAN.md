@@ -8669,6 +8669,39 @@ From the second UI guide review of 2026-12-14 (screenshot set from main 1ab1daa6
   every_qps_glyph_is_in_the_font; uig_lint test for the new rule.
 - Review focus: every `*_qps` screenshot.
 
+### Wave 11 (gate closeout, latency guard)
+
+From the stage 2 gate GPU runs of 2026-12-14 (`scripts/gpu_bench.sh` per card at main 1eead44b):
+`bench latency` was voided 5 of 5 times on both RTX cards while `bench fps` on the same guard was
+valid. The run-phase samples in `quiet.json` show foreign utilisation of 12-93 % on exactly the
+card under test (ticad's own rendering), and single 1 s CPU (up to 0.19) and run-queue (up to 14)
+spikes that also occur in the wait phase of an otherwise quiet desktop.
+
+#### T2.599 Latency quiet guard: own GPU use and one-sample spikes [S]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_CORE_010
+- Depends on: T2.598
+- Files: crates/ticad-agent/src/quiet.rs, crates/ticad-agent/tests/quiet.rs, apps/ticad/src/main.rs,
+  crates/ticad-ui/tests/latency.rs, scripts/gpu_bench.sh, docs/architecture/items/concurrency.rst
+- Do: `SystemSampler` asks the driver for per-process utilisation (`nvidia-smi pmon`) only when
+  `--query-compute-apps` lists a process of ticad's own tree. A Vulkan graphics context is not a
+  compute app, so ticad's own rendering is never subtracted and counts as foreign GPU load, against
+  the architecture ("GPU load is counted net of ticad's own processes"). Query `pmon` whenever a GPU
+  reads busy, and subtract every own-tree process it lists (graphics or compute); when the driver
+  gives no per-process reading, keep the whole-GPU figure and say so in the note, as now. Second,
+  any one 1 s sample over a limit voids the run, so a run of more than a minute on a desktop with
+  ordinary background activity is never valid. Add `--quiet-span S` (default 3): a run is void when
+  foreign load stays over a limit for S seconds in a row, or when its mean over the run is over the
+  limit; shorter spikes do not void it but are counted and listed in `quiet.json` and in the
+  report's summary line. The settle wait before a run keeps its current rule. Update the guard
+  sentence in `concurrency.rst` to describe both rules.
+- Tests: own_graphics_process_is_subtracted (a pmon listing with an own-tree type G process and an
+  empty compute-apps list gives zero foreign utilisation); one_second_spike_does_not_void;
+  sustained_load_voids; mean_over_limit_voids; spikes_listed_in_report. Then run
+  `scripts/gpu_bench.sh` on one hardware GPU and record that latency is measured (not 77) in the PR.
+- Review focus: a busy machine must still void; nothing in the identity or scaling checks loosens
+  beyond the span rule.
+
 ### Gate
 
 Part B is complete when all of the following hold on `main`:
@@ -8678,7 +8711,7 @@ Part B is complete when all of the following hold on `main`:
 2. **Requirement tests.** `python3 scripts/stage_gate.py 2` reports *pass* for every requirement
    of stages 1 and 2 (152 and 553), which includes the 312 of `docs/plan/parts/stage2b.txt`
    (`--reqs docs/plan/parts/stage2b.txt` reports this part alone); T2.580 and the gate closeout
-   tasks T2.584-T2.598 are merged.
+   tasks T2.584-T2.599 are merged.
 3. **Workspace tests.** `cargo test --release --workspace` is green, including every
    `parity(...)` command test: each part B command gives byte-identical boards through the
    registry, tl and MCP, and is one undo step.
