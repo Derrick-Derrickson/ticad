@@ -1242,11 +1242,17 @@ fn handle_keyboard(
         });
 
     if col_count > 0 {
-        if left && state.focused_col > 0 {
-            state.focused_col -= 1;
+        if left
+            && let Some(prev) = (0..state.focused_col.min(col_count))
+                .rfind(|c| !state.hidden_columns.contains(c))
+        {
+            state.focused_col = prev;
         }
-        if right && state.focused_col + 1 < col_count {
-            state.focused_col += 1;
+        if right
+            && let Some(next) = ((state.focused_col + 1)..col_count)
+                .find(|c| !state.hidden_columns.contains(c))
+        {
+            state.focused_col = next;
         }
     }
 
@@ -1448,4 +1454,62 @@ fn paint_truncated_text(
     let y = visible_rect.center().y - galley_size.y * 0.5;
     ui.painter_at(cell_rect.intersect(ui.clip_rect()))
         .galley(Pos2::new(x, y), galley, color);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keyboard_left_right_skips_hidden_columns() {
+        let col = |id: &str| TableColumn {
+            id: id.to_owned(),
+            title: id.to_owned(),
+            unit: None,
+            kind: ColumnKind::Text,
+            editable: false,
+            default_width: 80.0,
+        };
+        let model = TableModel {
+            columns: vec![col("c0"), col("c1"), col("c2"), col("c3")],
+            ..Default::default()
+        };
+        let mut state = ItemTableState::new(Id::unique("item_table_hidden_nav_test"));
+        state.hidden_columns.insert(0);
+        state.hidden_columns.insert(2);
+        state.focused_col = 1;
+
+        let selection = HashSet::new();
+        let ctx = egui::Context::default();
+
+        let press = |key: egui::Key, state: &mut ItemTableState| {
+            let mut input = egui::RawInput::default();
+            input.events.push(egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            });
+            let mut full_output = ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut output = TableOutput::default();
+                    handle_keyboard(ui, &model, state, &selection, &mut output);
+                });
+            });
+            full_output.textures_delta.clear();
+        };
+
+        // Right from col 1 skips hidden col 2 and lands on col 3.
+        press(Key::ArrowRight, &mut state);
+        assert_eq!(state.focused_col, 3);
+
+        // Left from col 3 skips hidden col 2 and lands on col 1.
+        press(Key::ArrowLeft, &mut state);
+        assert_eq!(state.focused_col, 1);
+
+        // Left from col 1 does not land on hidden col 0.
+        press(Key::ArrowLeft, &mut state);
+        assert_eq!(state.focused_col, 1);
+    }
 }

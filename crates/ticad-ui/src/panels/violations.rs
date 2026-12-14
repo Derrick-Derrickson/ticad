@@ -531,7 +531,8 @@ fn draw_severity_chip(
         Some(img) => egui::Button::image_and_text(img, text),
         None => egui::Button::new(text),
     }
-    .frame(active);
+    .frame(active)
+    .selected(active);
     if active {
         btn = btn
             .fill(fill)
@@ -564,10 +565,13 @@ fn format_coord_pair(x: Nm, y: Nm, unit: LengthUnit) -> String {
 
 /// Format an item description string from `ticad-drc` for UI display without mutating `ticad-drc`.
 pub fn format_violation_object_display(raw: &str) -> String {
+    // Use an en dash (U+2013) rather than "→" (U+2192): the bundled proportional font
+    // (Ubuntu-Light) includes U+2013 but lacks U+2192, so the arrow would render as a missing glyph.
     raw.replace("->", "–")
 }
 
-fn drc_rule_display_title(rule: &str, kind_title: &str, kind: &str) -> String {
+/// Human-facing display title for a DRC rule string from `ticad-drc`.
+pub fn drc_rule_display_title(rule: &str, kind_title: &str, kind: &str) -> String {
     if rule == kind || rule.is_empty() {
         return kind_title.to_owned();
     }

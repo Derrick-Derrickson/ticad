@@ -993,3 +993,137 @@ fn violations_last_row_whole() {
         cmd_rect.min.y
     );
 }
+
+#[test]
+fn severity_chips_expose_toggled_state() {
+    ticad_ui::i18n::set_locale("en");
+    let mut kit = common::start_shell([1280, 800]);
+    let dir = TempDir::new("sev_chip_toggle");
+    let pcb = dir.0.join("board.kicad_pcb");
+    let cmd = format!("board.new path=\"{}\"", pcb.display());
+    let r = ticad_dsl::exec_line(&mut &kit.shell_mut().state.handle, &cmd).expect("board.new");
+    assert!(!r.reply.is_error, "board.new failed: {}", r.reply.text);
+    for _ in 0..60 {
+        kit.shell_mut().state.poll_changes();
+        if kit.shell().state.snapshot.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    open_violations_panel(&mut kit);
+
+    for (label, initial) in [
+        ("Errors", true),
+        ("Warnings", true),
+        ("Ignored", true),
+        ("Waived", true),
+    ] {
+        let node = wait_for_node(&mut kit, label);
+        assert_eq!(
+            node.toggled,
+            Some(initial),
+            "{label} chip must expose initial toggled={initial} in AccessKit; got {:?}",
+            node.toggled
+        );
+        let bounds = node.bounds.expect("chip bounds");
+        kit.click_pos(bounds.center());
+        kit.settle();
+        let after = wait_for_node(&mut kit, label);
+        assert_eq!(
+            after.toggled,
+            Some(!initial),
+            "{label} chip must expose toggled={} after click; got {:?}",
+            !initial,
+            after.toggled
+        );
+    }
+}
+
+#[test]
+fn drc_rule_display_title_matches_ticad_drc_strings() {
+    use ticad_model::board::{LayerDef, Track, TrackGeom, Via};
+    use ticad_model::{Board, LayerId, NetId, Point};
+    use ticad_drc::{run_board, DrcOptions};
+    use ticad_ui::panels::violations::{drc_check_display_title, drc_rule_display_title};
+
+    let mut board = Board::new();
+    for id in [LayerId::F_CU, LayerId::B_CU] {
+        board.layers.push(LayerDef {
+            id,
+            kind: "signal".into(),
+            user_name: None,
+            function: None,
+        });
+    }
+    let net_a = board.intern_net("SIG_A");
+
+    // Track on SIG_A from (0, 0) to (10, 0) -> track_dangling ("track has unconnected end"),
+    // and overlapping via on NetId::NONE at (5, 0) -> shorting_items ("shorting items").
+    board.tracks.push(Track {
+        geom: TrackGeom::Segment {
+            a: Point::mm(0.0, 0.0),
+            b: Point::mm(10.0, 0.0),
+        },
+        width: 250_000,
+        layer: LayerId::F_CU,
+        net: net_a,
+        locked: false,
+        uuid: "t1".into(),
+    });
+    board.vias.push(Via {
+        pos: Point::mm(5.0, 0.0),
+        size: 600_000,
+        drill: 300_000,
+        layers: (LayerId::F_CU, LayerId::B_CU),
+        net: NetId::NONE,
+        locked: false,
+        unused: Default::default(),
+        padstack: Default::default(),
+        drill_info: Default::default(),
+        uuid: "v_short".into(),
+    });
+
+    // Via on SIG_A connected only on F.Cu -> via_dangling
+    // ("via is not connected or connected on only one layer").
+    board.vias.push(Via {
+        pos: Point::mm(20.0, 0.0),
+        size: 600_000,
+        drill: 300_000,
+        layers: (LayerId::F_CU, LayerId::B_CU),
+        net: net_a,
+        locked: false,
+        unused: Default::default(),
+        padstack: Default::default(),
+        drill_info: Default::default(),
+        uuid: "v1".into(),
+    });
+    board.tracks.push(Track {
+        geom: TrackGeom::Segment {
+            a: Point::mm(20.0, 0.0),
+            b: Point::mm(25.0, 0.0),
+        },
+        width: 250_000,
+        layer: LayerId::F_CU,
+        net: net_a,
+        locked: false,
+        uuid: "t3".into(),
+    });
+
+    let violations = run_board(&board, &DrcOptions::default());
+
+    ticad_ui::i18n::set_locale("qps");
+    for kind in ["shorting_items", "track_dangling", "via_dangling"] {
+        let v = violations
+            .iter()
+            .find(|v| v.kind == kind)
+            .unwrap_or_else(|| panic!("expected ticad-drc violation of kind {kind}"));
+        let kind_title = drc_check_display_title(v.kind);
+        let title = drc_rule_display_title(&v.rule, &kind_title, v.kind);
+        assert_ne!(
+            title, v.rule,
+            "drc_rule_display_title fell back to raw ticad-drc rule {:?} for kind {kind}",
+            v.rule
+        );
+    }
+    ticad_ui::i18n::set_locale("en");
+}
