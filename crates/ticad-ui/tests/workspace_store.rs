@@ -381,8 +381,8 @@ impl ticad_ui::panels::Panel for StubPanel {
     fn id(&self) -> &str {
         self.0
     }
-    fn title(&self) -> &str {
-        self.0
+    fn title(&self) -> String {
+        self.0.to_owned()
     }
     fn ui(&mut self, _ui: &mut egui::Ui, _state: &mut ticad_ui::app::ShellState) {}
 }

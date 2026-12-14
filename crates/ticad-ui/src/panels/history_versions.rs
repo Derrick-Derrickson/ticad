@@ -86,7 +86,6 @@ type DiffCache = HashMap<(String, String), (String, VersionDiff)>;
 
 /// Dockable Versions panel browsing local history (REQ_UI_184, UIG-021, UIG-100 to UIG-103).
 pub struct VersionsPanel {
-    title: String,
     slot: TableModelSlot,
     rows: Arc<Mutex<Vec<VersionRow>>>,
     visible_rows: Arc<Mutex<Vec<usize>>>,
@@ -126,10 +125,6 @@ impl VersionsPanel {
     pub fn new() -> Self {
         let initial_model = build_table_model(&[], false, 0);
         Self {
-            title: tr!(
-                "panel-versions-title",
-                context: "Dockable panel title for local version history"
-            ),
             slot: TableModelSlot::new(initial_model),
             rows: Arc::new(Mutex::new(Vec::new())),
             visible_rows: Arc::new(Mutex::new(Vec::new())),
@@ -260,8 +255,11 @@ impl Panel for VersionsPanel {
         PANEL_ID
     }
 
-    fn title(&self) -> &str {
-        &self.title
+    fn title(&self) -> String {
+        tr!(
+            "panel-versions-title",
+            context: "Dockable panel title for local version history"
+        )
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState) {

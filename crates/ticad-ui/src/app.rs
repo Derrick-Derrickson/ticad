@@ -3045,8 +3045,9 @@ impl Shell {
                             ui.ctx().request_repaint_after(Duration::from_millis(250));
                         }
                         if let Some(tool) = self.state.editor.active_tool() {
-                            self.state.status.mode = Some(tool.title().to_owned());
-                            self.state.status.tool_hint = tool.status_hint();
+                            self.state.status.mode = Some(crate::i18n::tool_title(tool.title()));
+                            self.state.status.tool_hint =
+                                tool.status_hint().map(|h| crate::i18n::tool_hint(&h));
                         } else {
                             self.state.status.mode = None;
                             self.state.status.tool_hint = None;
@@ -3583,7 +3584,7 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
             Pane::Panel(id) => self
                 .panels
                 .get(id)
-                .map(|p| p.title().to_owned())
+                .map(|p| p.title())
                 .unwrap_or_else(|| id.clone())
                 .into(),
         }
@@ -3723,7 +3724,7 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
             }
             Pane::Panel(id) => {
                 if let Some(panel) = self.panels.get_mut(id) {
-                    let title = panel.title().to_owned();
+                    let title = panel.title();
                     let is_solo = !self.tabbed_panes.contains(&tile_id);
                     let pane_rect = ui.max_rect();
                     ui.painter()

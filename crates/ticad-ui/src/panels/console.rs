@@ -31,7 +31,6 @@ struct DisplayLine {
 
 /// Dockable Console panel showing echoed `tl` commands, messages, warnings, and errors.
 pub struct ConsolePanel {
-    title: String,
     hide_view_only: bool,
     last_echo_version: u64,
     last_hide_view_only: bool,
@@ -52,7 +51,6 @@ impl Default for ConsolePanel {
 impl ConsolePanel {
     pub fn new() -> Self {
         Self {
-            title: tr!("panel-console-title", context: "Title of the Console panel"),
             hide_view_only: false,
             last_echo_version: u64::MAX,
             last_hide_view_only: false,
@@ -243,12 +241,11 @@ impl Panel for ConsolePanel {
         PANEL_ID
     }
 
-    fn title(&self) -> &str {
-        &self.title
+    fn title(&self) -> String {
+        tr!("panel-console-title", context: "Title of the Console panel")
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState) {
-        self.title = tr!("panel-console-title", context: "Title of the Console panel");
         let tokens = state.ui_tokens.clone();
         let Some(echo) = state.console_echo.clone() else {
             let msg = tr!(

@@ -259,12 +259,18 @@ pub fn sync_status_fields(state: &mut ShellState) -> bool {
         }
     }
 
-    let next_mode = state.editor.active_tool().map(|t| t.title().to_owned());
+    let next_mode = state
+        .editor
+        .active_tool()
+        .map(|t| crate::i18n::tool_title(t.title()));
     if state.status.mode != next_mode {
         state.status.mode = next_mode;
         changed = true;
     }
-    let next_hint = state.editor.status_hint();
+    let next_hint = state
+        .editor
+        .status_hint()
+        .map(|h| crate::i18n::tool_hint(&h));
     if state.status.tool_hint != next_hint {
         state.status.tool_hint = next_hint;
         changed = true;

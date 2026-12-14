@@ -160,7 +160,7 @@ impl OverlayProvider for ToolPreviewProvider {
                         ticad_render::overlay::GlyphKind::Cross,
                         to_render_color(color),
                         DEFAULT_GLYPH_SIZE_PX,
-                        label,
+                        label.as_deref().map(crate::i18n::overlay_label),
                     );
                 }
                 ToolPrimitive::Text {
@@ -182,12 +182,17 @@ impl OverlayProvider for ToolPreviewProvider {
                     } else {
                         (0, 0)
                     };
+                    let display_text = if cursor_anchored {
+                        text
+                    } else {
+                        crate::i18n::overlay_label(&text)
+                    };
                     push_label_px(
                         out,
                         (to_mm(at.x), to_mm(at.y)),
                         offset_px,
                         12.0,
-                        text,
+                        display_text,
                         to_render_color(color),
                         None,
                     );

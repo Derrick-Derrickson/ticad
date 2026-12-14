@@ -246,6 +246,10 @@ pub fn choice_label(choice: &str) -> String {
             tr!("tool-choice-straight-first", context: "Tool choice: Straight first")
         }
         "free" => tr!("tool-choice-free", context: "Tool choice: Free"),
+        "off" => tr!("tool-choice-off", context: "Tool choice: Off"),
+        "low" => tr!("tool-choice-low", context: "Tool choice: Low"),
+        "medium" => tr!("tool-choice-medium", context: "Tool choice: Medium"),
+        "high" => tr!("tool-choice-high", context: "Tool choice: High"),
         "push" => tr!("tool-choice-push", context: "Tool choice: Push"),
         "avoid" => tr!("tool-choice-avoid", context: "Tool choice: Avoid"),
         "ctrl" => tr!("tool-choice-ctrl", context: "Tool choice: Ctrl"),

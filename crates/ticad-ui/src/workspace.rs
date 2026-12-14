@@ -245,7 +245,7 @@ impl Workspace {
             .filter_map(|id| {
                 self.panels.get(id).map(|p| PanelToggle {
                     id: id.clone(),
-                    title: p.title().to_owned(),
+                    title: p.title(),
                     visible: self.is_panel_visible(id),
                 })
             })
@@ -524,7 +524,7 @@ impl Workspace {
         let Some(panel) = self.panels.get(id) else {
             return false;
         };
-        let title = panel.title().to_owned();
+        let title = panel.title();
         let prev_pos = self
             .floating
             .get(id)
@@ -739,7 +739,7 @@ impl Workspace {
                 fp.id.clone(),
                 FloatingPanel {
                     id: fp.id.clone(),
-                    title: panel.title().to_owned(),
+                    title: panel.title(),
                     viewport_id: egui::ViewportId::from_hash_of(("ticad_floating_panel", &fp.id)),
                     position: fp.position.map(|[x, y]| egui::pos2(x, y)),
                     size: egui::vec2(fp.size[0].max(160.0), fp.size[1].max(120.0)),
@@ -849,10 +849,14 @@ impl Workspace {
                 false
             };
             let panels = &mut self.panels;
+            let live_title = panels
+                .get(&id)
+                .map(|p| p.title())
+                .unwrap_or_else(|| fp.title.clone());
             let mut observed_pos: Option<egui::Pos2> = None;
             if ctx.embed_viewports() {
                 let mut open = true;
-                let mut win = egui::Window::new(&fp.title)
+                let mut win = egui::Window::new(&live_title)
                     .id(egui::Id::unique(("ticad_floating_panel", &id)))
                     .collapsible(false)
                     .default_size(fp.size)
@@ -875,7 +879,7 @@ impl Workspace {
                 }
             } else {
                 let mut builder = egui::ViewportBuilder::default()
-                    .with_title(fp.title)
+                    .with_title(live_title)
                     .with_inner_size(fp.size);
                 if let Some(pos) = fp.position {
                     builder = builder.with_position(pos);

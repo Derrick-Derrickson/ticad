@@ -707,7 +707,7 @@ fn paint_overlay(
                     painter.text(
                         p + egui::vec2(6.0, -6.0),
                         egui::Align2::LEFT_BOTTOM,
-                        txt,
+                        crate::i18n::overlay_label(txt),
                         egui::FontId::proportional(11.0),
                         c,
                     );

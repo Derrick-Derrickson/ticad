@@ -748,8 +748,8 @@ impl ticad_ui::app::Panel for FocusTestPanel {
         "focus_panel"
     }
 
-    fn title(&self) -> &str {
-        "Focus Panel"
+    fn title(&self) -> String {
+        "Focus Panel".to_owned()
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _state: &mut ticad_ui::app::ShellState) {

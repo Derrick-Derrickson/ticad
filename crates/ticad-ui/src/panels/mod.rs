@@ -31,7 +31,7 @@ pub trait Panel {
     fn id(&self) -> &str;
 
     /// Title-case noun title shown on tabs, floating window titles, and View > Panels (UIG-021).
-    fn title(&self) -> &str;
+    fn title(&self) -> String;
 
     /// Draw the panel's contents.
     fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState);

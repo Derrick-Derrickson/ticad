@@ -39,6 +39,7 @@ struct ListKey {
     board_ptr: usize,
     uuids: Vec<String>,
     unit: LengthUnit,
+    locale: String,
 }
 
 #[derive(Clone, Debug)]
@@ -492,7 +493,7 @@ fn build_all_items_list(snapshot: &Snapshot, unit: LengthUnit, version: u64) -> 
         rows.push(TableRow {
             id: (idx as RowId) + 1,
             cells: vec![
-                CellValue::Text(crate::widgets::capitalise_first(id.kind.name())),
+                CellValue::Text(crate::i18n::object_kind(id.kind.name())),
                 CellValue::Text(label.clone()),
                 layer_val.unwrap_or_else(|| CellValue::Text(String::new())),
                 net_val.unwrap_or_else(|| CellValue::Text(String::new())),
@@ -553,7 +554,7 @@ fn build_object_list(
     for desc in &descs {
         columns.push(TableColumn {
             id: desc.name.to_owned(),
-            title: desc.title.to_owned(),
+            title: crate::i18n::property_title(desc.name, desc.title),
             unit: column_unit_for(desc, unit),
             kind: column_kind_for(desc.ty),
             editable: !desc.read_only,
@@ -561,7 +562,7 @@ fn build_object_list(
         });
         columns_meta.push(ColumnMeta {
             prop_name: desc.name.to_owned(),
-            title: desc.title.to_owned(),
+            title: crate::i18n::property_title(desc.name, desc.title),
             ty: desc.ty,
             read_only: desc.read_only,
         });
@@ -718,7 +719,6 @@ fn validate_and_format_paste_value(
 
 /// Dockable Object List panel (ARCH_UI_010, UIG-101, UIG-102).
 pub struct ObjectListPanel {
-    title: String,
     table_state: ItemTableState,
     table_selection: HashSet<RowId>,
     worker: Option<ListWorker>,
@@ -740,10 +740,6 @@ impl Default for ObjectListPanel {
 impl ObjectListPanel {
     pub fn new() -> Self {
         Self {
-            title: tr!(
-                "panel-object-list-title",
-                context: "Title of the Object List panel"
-            ),
             table_state: ItemTableState::new(egui::Id::unique("object_list_table")),
             table_selection: HashSet::new(),
             worker: None,
@@ -1046,8 +1042,11 @@ impl Panel for ObjectListPanel {
         PANEL_ID
     }
 
-    fn title(&self) -> &str {
-        &self.title
+    fn title(&self) -> String {
+        tr!(
+            "panel-object-list-title",
+            context: "Title of the Object List panel"
+        )
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState) {
@@ -1088,6 +1087,7 @@ impl Panel for ObjectListPanel {
             board_ptr: Arc::as_ptr(&snapshot.board) as usize,
             uuids: uuids.clone(),
             unit,
+            locale: crate::i18n::locale(),
         };
 
         if self.cached_key.as_ref() != Some(&key) {

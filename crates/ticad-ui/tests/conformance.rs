@@ -2378,3 +2378,213 @@ fn violations_filter_clear_of_command_line() {
         cmd_rect.min.y
     );
 }
+
+fn is_number_or_unit_token(tok: &str) -> bool {
+    let tok = tok.trim_matches(|c: char| {
+        matches!(
+            c,
+            ',' | ';' | '(' | ')' | '[' | ']' | '{' | '}' | ':' | '/' | '×' | '±'
+        )
+    });
+    if tok.is_empty() {
+        return true;
+    }
+    let units = [
+        "mm", "mil", "in", "µm", "um", "px", "Hz", "kHz", "MHz", "GHz", "dB", "deg", "ms", "µs",
+        "ns",
+    ];
+    if units.contains(&tok) {
+        return true;
+    }
+    // Strip a single trailing unit only when preceded by a digit (e.g. "0.25mm", "90deg").
+    let core = units
+        .iter()
+        .find_map(|u| {
+            tok.strip_suffix(u)
+                .filter(|rest| rest.chars().last().is_some_and(|c| c.is_ascii_digit()))
+        })
+        .unwrap_or(tok);
+    // Pure number, coordinate, percentage, angle, date ("12/14/26"), or time ("09:19:14").
+    core.chars()
+        .all(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | '%' | '°' | 'µ' | '/' | ':'))
+        && core.chars().any(|c| c.is_ascii_digit())
+}
+
+fn is_kicad_layer_name(t: &str) -> bool {
+    let exact = [
+        "F.Cu",
+        "B.Cu",
+        "Edge.Cuts",
+        "Margin",
+        "Rescue",
+        "F.Adhes",
+        "B.Adhes",
+        "F.Adhesive",
+        "B.Adhesive",
+        "F.Paste",
+        "B.Paste",
+        "F.SilkS",
+        "B.SilkS",
+        "F.Silkscreen",
+        "B.Silkscreen",
+        "F.Mask",
+        "B.Mask",
+        "Dwgs.User",
+        "Cmts.User",
+        "Eco1.User",
+        "Eco2.User",
+        "F.CrtYd",
+        "B.CrtYd",
+        "F.Fab",
+        "B.Fab",
+        "User.Drawings",
+        "User.Comments",
+        "User.Eco1",
+        "User.Eco2",
+    ];
+    if exact.contains(&t) {
+        return true;
+    }
+    if let Some(rest) = t.strip_prefix("In").and_then(|s| s.strip_suffix(".Cu")) {
+        return !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit());
+    }
+    if let Some(rest) = t.strip_prefix("Dielectric ") {
+        return !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit());
+    }
+    false
+}
+
+fn is_measurement_or_delta_readout(t: &str) -> bool {
+    // Delta readouts on move/drag overlay: "ΔX +6.0000 mm, ΔY +4.0000 mm"
+    if t.starts_with("ΔX ") || t.starts_with("ΔY ") {
+        return t
+            .split_whitespace()
+            .all(|tok| matches!(tok, "ΔX" | "ΔY") || is_number_or_unit_token(tok));
+    }
+    // Measure tool readout: "d: 14.4222 mm  dx: 12.0000 mm  dy: 8.0000 mm  -33.7°"
+    if t.starts_with("d: ") && t.contains("dx:") && t.contains("dy:") {
+        return t
+            .split_whitespace()
+            .all(|tok| matches!(tok, "d:" | "dx:" | "dy:") || is_number_or_unit_token(tok));
+    }
+    false
+}
+
+fn is_fixture_board_data(screen_id: &str, s: &str) -> bool {
+    let t = s.trim();
+    // Fixture board net names, reference designators, footprint name, and stackup substrate.
+    if matches!(t, "SIG_A" | "SIG_B" | "U1" | "U2" | "SMD2" | "FR4") {
+        return true;
+    }
+    match screen_id {
+        // Fixture board DRC shorting violation rows produced by ticad-drc.
+        "violations" => {
+            t == "shorting_items"
+                || ((t.contains("SIG_A") || t.contains("SIG_B"))
+                    && (t.contains("shorting items")
+                        || t.contains("shorting_items")
+                        || t.starts_with("track [SIG_")))
+        }
+        // Fixture console command history & engine log lines from TempBoard / language switch.
+        "console" => {
+            matches!(
+                t,
+                "ui.language qps"
+                    | "view.zoom_fit_board"
+                    | "check.drc limit=30 report=all refill=false"
+                    | "Zoomed to fit board outline."
+                    | "ui language qps"
+            ) || t.starts_with("board open requested ")
+        }
+        // Fixture Query Builder DSL operator & expression.
+        "query_builder" => matches!(t, "==" | "Type == 'Track'"),
+        // Shortcuts dialog keybindings and command IDs.
+        "shortcuts" => {
+            matches!(t, "Ctrl+N" | "Ctrl+O" | "Ctrl+S" | "board.new" | "board.open" | "board.save")
+        }
+        // TextEdit raw config token in Preferences ("auto" scale setting).
+        "preferences" => t == "auto",
+        // TextEdit raw parameter tokens in Route / Tool Options ("none" layer_pair, "rule" width/via).
+        "tool_options" | "route" => matches!(t, "none" | "rule"),
+        _ => false,
+    }
+}
+
+fn is_allowed_non_qps_string(screen_id: &str, s: &str) -> bool {
+    let t = s.trim();
+    if t.is_empty() {
+        return true;
+    }
+    // Already pseudo-localised (qps.ftl entries use [...] and '·').
+    if t.contains('·') || (t.starts_with('[') && t.ends_with(']')) {
+        return true;
+    }
+    // Single-character symbols, numbers, or punctuation.
+    if t.chars().count() <= 1 {
+        return true;
+    }
+    if is_kicad_layer_name(t)
+        || is_measurement_or_delta_readout(t)
+        || is_fixture_board_data(screen_id, s)
+    {
+        return true;
+    }
+    // Numbers, dimensions, coordinates, timestamps, percentages, and unit tokens.
+    t.split_whitespace().all(is_number_or_unit_token)
+}
+
+// Infrastructure test, no requirement (T2.596: every visible string in every _qps catalogue screen is pseudo-localised).
+#[test]
+fn qps_screens_have_no_english_words() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    set_locale("en");
+
+    let mut shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
+        .expect("headless shell starts on lavapipe");
+    shell.shell.register_default_panels();
+    shell.shell.state.messages.dismiss_key(ticad_ui::sw_notice::KEY_SOFTWARE_RENDERER);
+    shell.render_initial();
+
+    let _board = common::TempBoard::open_with_tracks_and_violation(&mut shell, "qps-coverage");
+    let catalogue = ScreenCatalogue::stage2a();
+
+    set_language(&mut shell, "qps");
+    assert_eq!(locale(), "qps");
+
+    assert!(!is_allowed_non_qps_string("layers", "Drag failed: target is locked."));
+    assert!(!is_allowed_non_qps_string("layers", "none"));
+    assert!(!is_allowed_non_qps_string("layers", "apply"));
+    assert!(!is_allowed_non_qps_string("layers", "DRAG"));
+    assert!(!is_allowed_non_qps_string("layers", "Pin"));
+
+    let mut violations: Vec<String> = Vec::new();
+    for entry in catalogue.entries() {
+        if entry.id == "empty_window" {
+            continue;
+        }
+        let mut ak = AccessKitSnapshot::default();
+        (entry.activate)(&mut shell);
+        step_and_sync(&mut shell, &mut ak);
+
+        let mut bad_strings: Vec<String> = Vec::new();
+        for s in shell.visible_strings() {
+            if !is_allowed_non_qps_string(entry.id, s) {
+                bad_strings.push(s.clone());
+            }
+        }
+        bad_strings.sort();
+        bad_strings.dedup();
+        if !bad_strings.is_empty() {
+            violations.push(format!("{} ({}): {:?}", entry.id, bad_strings.len(), bad_strings));
+        }
+
+        (entry.deactivate)(&mut shell);
+    }
+
+    set_language(&mut shell, "en");
+    assert!(
+        violations.is_empty(),
+        "Found non-pseudo-localised strings in _qps catalogue screens:\n{}",
+        violations.join("\n")
+    );
+}
