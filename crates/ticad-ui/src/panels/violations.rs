@@ -75,6 +75,7 @@ struct ViolationsCacheKey {
     unit: LengthUnit,
     group_mode: ViolationsGroupMode,
     severity_filter: SeverityFilter,
+    locale: String,
 }
 
 /// Dockable Violations panel (DRC violation browser).
@@ -186,6 +187,7 @@ impl ViolationsPanel {
             unit,
             group_mode: self.group_mode,
             severity_filter: self.severity_filter,
+            locale: crate::i18n::locale(),
         };
         if self.cached_key.as_ref() == Some(&key) {
             return false;

@@ -338,6 +338,12 @@ impl PropertyForm {
                             // Left column: sentence-case label ending in ':', right-aligned (UIG-095).
                             let label_text = if field.title.ends_with(':') {
                                 field.title.clone()
+                            } else if field.title.starts_with('[') && field.title.ends_with(']') {
+                                if field.title.contains(':') {
+                                    field.title.clone()
+                                } else {
+                                    format!("{}:]", &field.title[..field.title.len() - 1])
+                                }
                             } else {
                                 format!("{}:", field.title)
                             };

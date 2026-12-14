@@ -648,7 +648,7 @@ fn activate_route_mid_op(shell: &mut HeadlessShell) {
     );
     assert_eq!(
         shell.shell.state.status.tool_hint.as_deref(),
-        Some(hint.as_str()),
+        Some(ticad_ui::i18n::tool_hint(&hint).as_str()),
         "status bar must display the route tool's status hint"
     );
     assert!(
@@ -2502,12 +2502,58 @@ fn is_fixture_board_data(screen_id: &str, s: &str) -> bool {
         "shortcuts" => {
             matches!(t, "Ctrl+N" | "Ctrl+O" | "Ctrl+S" | "board.new" | "board.open" | "board.save")
         }
-        // TextEdit raw config token in Preferences ("auto" scale setting).
-        "preferences" => t == "auto",
+        // TextEdit raw config tokens and colour hex values in Preferences.
+        "preferences" => {
+            matches!(
+                t,
+                "auto"
+                    | "standard-dark"
+                    | "down"
+                    | "free"
+                    | "page"
+                    | "Ctrl"
+                    | "Ctrl+Shift"
+                    | "Shift"
+                    | "footprints, tracks, vias, pads, zones, rule_areas, text, graphics, dimensions, points, locked, other"
+            ) || (t.starts_with('#')
+                && matches!(t.len(), 7 | 9)
+                && t[1..].chars().all(|c| c.is_ascii_hexdigit()))
+        }
         // TextEdit raw parameter tokens in Route / Tool Options ("none" layer_pair, "rule" width/via).
         "tool_options" | "route" => matches!(t, "none" | "rule"),
         _ => false,
     }
+}
+
+fn split_middle_dot_outside_brackets(s: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    let bytes = s.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'[' => {
+                depth += 1;
+                i += 1;
+            }
+            b']' => {
+                depth = depth.saturating_sub(1);
+                i += 1;
+            }
+            _ if depth == 0 && s[i..].starts_with(" · ") => {
+                parts.push(&s[start..i]);
+                i += " · ".len();
+                start = i;
+            }
+            _ => {
+                let ch_len = s[i..].chars().next().map_or(1, char::len_utf8);
+                i += ch_len;
+            }
+        }
+    }
+    parts.push(&s[start..]);
+    parts
 }
 
 fn is_allowed_non_qps_string(screen_id: &str, s: &str) -> bool {
@@ -2515,8 +2561,19 @@ fn is_allowed_non_qps_string(screen_id: &str, s: &str) -> bool {
     if t.is_empty() {
         return true;
     }
-    // Already pseudo-localised (qps.ftl entries use [...] and '·').
-    if t.contains('·') || (t.starts_with('[') && t.ends_with(']')) {
+    let parts = split_middle_dot_outside_brackets(t);
+    if parts.len() > 1 {
+        return parts.into_iter().all(|part| is_allowed_non_qps_string(screen_id, part));
+    }
+    // Already pseudo-localised (qps.ftl entries use [...]), optionally followed by a unit suffix like " (mm)".
+    if t.starts_with('[') && t.ends_with(']') {
+        return true;
+    }
+    if let Some((prefix, unit)) = t.rsplit_once(" (")
+        && prefix.starts_with('[')
+        && prefix.ends_with(']')
+        && matches!(unit.strip_suffix(')'), Some("mm" | "mil" | "in" | "B"))
+    {
         return true;
     }
     // Single-character symbols, numbers, or punctuation.
@@ -2556,6 +2613,10 @@ fn qps_screens_have_no_english_words() {
     assert!(!is_allowed_non_qps_string("layers", "apply"));
     assert!(!is_allowed_non_qps_string("layers", "DRAG"));
     assert!(!is_allowed_non_qps_string("layers", "Pin"));
+    assert!(!is_allowed_non_qps_string(
+        "route",
+        "[Ćłīčķ ···] · Esc cancel · [Ēñŧēř ···]"
+    ));
 
     let mut violations: Vec<String> = Vec::new();
     for entry in catalogue.entries() {
@@ -2586,5 +2647,220 @@ fn qps_screens_have_no_english_words() {
         violations.is_empty(),
         "Found non-pseudo-localised strings in _qps catalogue screens:\n{}",
         violations.join("\n")
+    );
+}
+
+fn has_non_ascii_letter(s: &str) -> bool {
+    s.chars().any(|c| c.is_alphabetic() && !c.is_ascii())
+}
+
+// Infrastructure test, no requirement (T2.601: multi-part tool hints translate each part and follow locale).
+#[test]
+fn tool_hints_follow_locale() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let hints = [
+        "Click to add a corner · V via · / posture · W mode · U undo · Enter finish · Esc cancel",
+        "Click a pad, via, track end, or ratsnest line to start routing · Esc cancel",
+        "Drag to position · ctrl free-angle · Esc cancel",
+        "Move selection · Esc cancel",
+        "Click end point · Backspace undo · Esc cancel",
+    ];
+
+    set_locale("en");
+    for hint in hints {
+        assert_eq!(ticad_ui::i18n::tool_hint(hint), hint);
+    }
+
+    set_locale("qps");
+    for hint in hints {
+        let translated = ticad_ui::i18n::tool_hint(hint);
+        assert_ne!(translated, hint, "hint must change in qps: {hint}");
+        let orig_parts: Vec<&str> = hint.split(" · ").map(str::trim).collect();
+        let qps_parts: Vec<&str> = translated.split(" · ").map(str::trim).collect();
+        assert_eq!(
+            orig_parts.len(),
+            qps_parts.len(),
+            "translated hint must preserve '·'-separated part count: {translated}"
+        );
+        for (orig, qps) in orig_parts.iter().zip(qps_parts.iter()) {
+            assert!(
+                qps.starts_with('[') && qps.ends_with(']'),
+                "qps hint part must be bracketed: {qps:?} (from {orig:?})"
+            );
+            assert!(
+                has_non_ascii_letter(qps),
+                "qps hint part must be accented: {qps:?} (from {orig:?})"
+            );
+        }
+    }
+
+    set_locale("en");
+    for hint in hints {
+        assert_eq!(ticad_ui::i18n::tool_hint(hint), hint);
+    }
+}
+
+// Infrastructure test, no requirement (T2.601: preferences qps strings are accented and keep the colon inside Fluent).
+#[test]
+fn preferences_qps_strings_accented() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    set_locale("en");
+
+    let mut shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
+        .expect("headless shell starts on lavapipe");
+    shell.shell.register_default_panels();
+    shell.shell.state.messages.dismiss_key(ticad_ui::sw_notice::KEY_SOFTWARE_RENDERER);
+    shell.render_initial();
+    let _board = common::TempBoard::open_with_tracks_and_violation(&mut shell, "prefs-qps");
+
+    set_language(&mut shell, "qps");
+    let mut pages: Vec<String> = vec![
+        "Display".to_owned(),
+        "Editing".to_owned(),
+        "Mouse".to_owned(),
+        "Grids".to_owned(),
+        "Colours".to_owned(),
+        "Shortcuts".to_owned(),
+        "Plugins".to_owned(),
+    ];
+    if let Some(prefs) = shell.shell.state.prefs_handle() {
+        let (schema, _) = prefs.snapshot();
+        for def in schema.iter() {
+            let qps_title = ticad_ui::i18n::setting_title(&def.path, &def.title);
+            assert!(
+                qps_title.contains(':'),
+                "preference {} missing qps.ftl entry with colon: {qps_title}",
+                def.path
+            );
+        }
+        for p in schema.pages() {
+            if !pages.iter().any(|existing| existing == p) {
+                pages.push(p.to_owned());
+            }
+        }
+    }
+
+    let mut bad: Vec<String> = Vec::new();
+    for page in &pages {
+        shell.shell.preferences.open_page(page);
+        let mut ak = AccessKitSnapshot::default();
+        step_and_sync(&mut shell, &mut ak);
+
+        for s in shell.visible_strings() {
+            let t = s.trim();
+            if !is_allowed_non_qps_string("preferences", s) {
+                bad.push(format!("{page}: not-allowed: {t}"));
+            } else if t.starts_with('[')
+                && t.ends_with(']')
+                && t.chars().any(|c| c.is_ascii_alphabetic())
+                && !has_non_ascii_letter(t)
+            {
+                bad.push(format!("{page}: unaccented: {t}"));
+            }
+        }
+    }
+    bad.sort();
+    bad.dedup();
+    shell.shell.preferences.close();
+    set_language(&mut shell, "en");
+
+    assert!(
+        bad.is_empty(),
+        "Preferences qps strings must be accented with colon inside Fluent string:\n{bad:?}"
+    );
+}
+
+// Infrastructure test, no requirement (T2.601: cached panel bodies and table headers rebuild on locale change).
+#[test]
+fn panel_headers_follow_locale_change() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    set_locale("en");
+
+    let mut shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
+        .expect("headless shell starts on lavapipe");
+    shell.shell.register_default_panels();
+    shell.shell.state.messages.dismiss_key(ticad_ui::sw_notice::KEY_SOFTWARE_RENDERER);
+    shell.render_initial();
+    let _board = common::TempBoard::open_with_tracks_and_violation(&mut shell, "panel-locale");
+
+    let panels = ["properties", "nets", "search", "versions", "violations"];
+    let mut ak = AccessKitSnapshot::default();
+
+    // Build all panels and shortcuts dialog in English first.
+    for id in panels {
+        shell.shell.workspace.show_panel(id);
+        step_and_sync(&mut shell, &mut ak);
+        shell.shell.workspace.reset();
+    }
+    shell.shell.shortcuts.open();
+    step_and_sync(&mut shell, &mut ak);
+    shell.shell.shortcuts.close();
+
+    // Switch to qps and verify each rebuilds without leftover English strings.
+    set_language(&mut shell, "qps");
+    for id in panels {
+        shell.shell.workspace.show_panel(id);
+        step_and_sync(&mut shell, &mut ak);
+        let bad: Vec<String> = shell
+            .visible_strings()
+            .iter()
+            .filter(|s| !is_allowed_non_qps_string(id, s))
+            .map(|s| (*s).clone())
+            .collect();
+        shell.shell.workspace.reset();
+        assert!(
+            bad.is_empty(),
+            "Panel `{id}` kept English strings after switching en -> qps: {bad:?}"
+        );
+    }
+    shell.shell.shortcuts.open();
+    step_and_sync(&mut shell, &mut ak);
+    let bad_shortcuts: Vec<String> = shell
+        .visible_strings()
+        .iter()
+        .filter(|s| !is_allowed_non_qps_string("shortcuts", s))
+        .map(|s| (*s).clone())
+        .collect();
+    shell.shell.shortcuts.close();
+    assert!(
+        bad_shortcuts.is_empty(),
+        "Shortcuts dialog kept English strings after switching en -> qps: {bad_shortcuts:?}"
+    );
+
+    // Switch back to en and verify no qps bracketed strings remain.
+    set_language(&mut shell, "en");
+    for id in panels {
+        shell.shell.workspace.show_panel(id);
+        step_and_sync(&mut shell, &mut ak);
+        let leftover_qps: Vec<String> = shell
+            .visible_strings()
+            .iter()
+            .filter(|s| {
+                let t = s.trim();
+                t.starts_with('[') && t.ends_with(']') && has_non_ascii_letter(t)
+            })
+            .map(|s| (*s).clone())
+            .collect();
+        shell.shell.workspace.reset();
+        assert!(
+            leftover_qps.is_empty(),
+            "Panel `{id}` kept qps strings after switching qps -> en: {leftover_qps:?}"
+        );
+    }
+    shell.shell.shortcuts.open();
+    step_and_sync(&mut shell, &mut ak);
+    let leftover_shortcuts: Vec<String> = shell
+        .visible_strings()
+        .iter()
+        .filter(|s| {
+            let t = s.trim();
+            t.starts_with('[') && t.ends_with(']') && has_non_ascii_letter(t)
+        })
+        .map(|s| (*s).clone())
+        .collect();
+    shell.shell.shortcuts.close();
+    assert!(
+        leftover_shortcuts.is_empty(),
+        "Shortcuts dialog kept qps strings after switching qps -> en: {leftover_shortcuts:?}"
     );
 }

@@ -82,6 +82,7 @@ struct SearchKey {
     connectivity_ptr: usize,
     tab: SearchTab,
     unit: LengthUnit,
+    locale: String,
 }
 
 #[derive(Clone, Debug)]
@@ -854,6 +855,7 @@ impl Panel for SearchPanel {
             connectivity_ptr,
             tab: self.active_tab,
             unit,
+            locale: crate::i18n::locale(),
         };
 
         if self.cached_key.as_ref() != Some(&key) {

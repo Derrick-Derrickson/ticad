@@ -231,6 +231,7 @@ pub struct HoverTracker {
     pub card_rules: Option<Vec<String>>,
     pub last_card_size: Option<egui::Vec2>,
     pub owner_canvas: Option<egui::Id>,
+    pub locale: String,
 }
 
 impl Default for HoverTracker {
@@ -251,6 +252,7 @@ impl HoverTracker {
             card_rules: None,
             last_card_size: None,
             owner_canvas: None,
+            locale: String::new(),
         }
     }
 
@@ -317,11 +319,13 @@ impl HoverTracker {
             return;
         };
 
+        let loc = crate::i18n::locale();
         let moved_board = self.pointer_board != Some(pt);
         let moved_screen = self.pointer_screen != pointer_screen;
         let rev_changed = self.snapshot_rev != snapshot.rev;
+        let locale_changed = self.locale != loc;
 
-        if !moved_board && !moved_screen && !rev_changed {
+        if !moved_board && !moved_screen && !rev_changed && !locale_changed {
             return;
         }
 
@@ -332,6 +336,7 @@ impl HoverTracker {
         self.pointer_board = Some(pt);
         self.pointer_screen = pointer_screen;
         self.snapshot_rev = snapshot.rev;
+        self.locale = loc;
 
         let next_target = pick(pt, DEFAULT_HOVER_PICK_RADIUS_NM, filter, appearance, snapshot)
             .into_iter()
@@ -339,7 +344,7 @@ impl HoverTracker {
 
         let target_changed =
             next_target.as_ref().map(|c| c.id) != self.target.as_ref().map(|c| c.id);
-        if target_changed || rev_changed {
+        if target_changed || rev_changed || locale_changed {
             self.card_rules = None;
             if target_changed {
                 self.last_card_size = None;
