@@ -612,7 +612,7 @@ fn status_bar_fields_not_truncated() {
     )
     .unwrap();
 
-    let mut shell = HeadlessShell::new(Some(board_path), [1920, 1080]).expect("headless shell starts");
+    let mut shell = HeadlessShell::new(Some(board_path), [1280, 720]).expect("headless shell starts");
     shell.render_initial();
 
     let assert_not_truncated = |shell: &HeadlessShell, text: &str| {
@@ -827,7 +827,7 @@ fn status_bar_cells_never_overlap() {
     let board_path = dir.join("board.kicad_pcb");
     std::fs::write(
         &board_path,
-        "(kicad_pcb (version 20240108) (generator \"pcbnew\") (general (thickness 1.6)) (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal) (44 \"Edge.Cuts\" user)) (setup (pad_to_mask_clearance 0)) (net 0 \"\") (net 1 \"SIG\") (gr_rect (start 0 0) (end 60 40) (stroke (width 0.1)) (layer \"Edge.Cuts\") (uuid \"edge-1\")))",
+        "(kicad_pcb (version 20240108) (generator \"pcbnew\") (general (thickness 1.6)) (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal) (44 \"Edge.Cuts\" user)) (setup (pad_to_mask_clearance 0)) (net 0 \"\") (net 1 \"SIG\") (gr_rect (start 0 0) (end 60 40) (stroke (width 0.1)) (layer \"Edge.Cuts\") (uuid \"edge-1\")) (footprint \"R_0603\" (layer \"F.Cu\") (at 20 20) (property \"Reference\" \"R1\" (at 0 0)) (pad \"1\" smd rect (at -1 0) (size 1 1) (layers \"F.Cu\") (net 1 \"SIG\")) (pad \"2\" smd rect (at 1 0) (size 1 1) (layers \"F.Cu\") (net 1 \"SIG\"))))",
     )
     .unwrap();
 
@@ -1035,7 +1035,7 @@ fn tool_hint_whole_at_default_size() {
     let board_path = dir.join("board.kicad_pcb");
     std::fs::write(
         &board_path,
-        "(kicad_pcb (version 20240108) (generator \"pcbnew\") (general (thickness 1.6)) (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal) (44 \"Edge.Cuts\" user)) (setup (pad_to_mask_clearance 0)) (net 0 \"\") (net 1 \"SIG\") (gr_rect (start 0 0) (end 60 40) (stroke (width 0.1)) (layer \"Edge.Cuts\") (uuid \"edge-1\")))",
+        "(kicad_pcb (version 20240108) (generator \"pcbnew\") (general (thickness 1.6)) (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal) (44 \"Edge.Cuts\" user)) (setup (pad_to_mask_clearance 0)) (net 0 \"\") (net 1 \"SIG\") (gr_rect (start 0 0) (end 60 40) (stroke (width 0.1)) (layer \"Edge.Cuts\") (uuid \"edge-1\")) (footprint \"R_0603\" (layer \"F.Cu\") (at 20 20) (property \"Reference\" \"R1\" (at 0 0)) (pad \"1\" smd rect (at -1 0) (size 1 1) (layers \"F.Cu\") (net 1 \"SIG\")) (pad \"2\" smd rect (at 1 0) (size 1 1) (layers \"F.Cu\") (net 1 \"SIG\"))))",
     )
     .unwrap();
 
@@ -1077,6 +1077,43 @@ fn tool_hint_whole_at_default_size() {
         );
     }
 
+    // Mid-operation state: active route after route.begin has a longer hint.
+    assert!(shell.shell.state.activate_interactive_tool("route"));
+    let begin_reply = shell.shell.state.handle.invoke_wait(
+        "route.begin",
+        ticad_engine::command::Params::new().text("from", "R1.1"),
+    );
+    assert!(!begin_reply.is_error, "route.begin failed: {}", begin_reply.text);
+    let canvas = shell.regions().canvas.expect("canvas region");
+    for _ in 0..3 {
+        t_ms += 16;
+        shell.step_input(
+            egui::Event::PointerMoved(canvas.center()),
+            Duration::from_millis(t_ms),
+        );
+    }
+    shell.shell.state.status.cursor = Some(Point::new(mm_f64(24.0), mm_f64(27.0)));
+    shell.shell.state.status.delta = Some(Point::new(mm_f64(12.5), mm_f64(-36.1)));
+    shell.shell.state.status.unrouted_count = Some(2);
+    t_ms += 16;
+    shell.render_frame(Duration::from_millis(t_ms));
+    let active_hint = shell.shell.state.status.tool_hint.clone().unwrap_or_default();
+    assert!(
+        active_hint.contains("Click to add a corner"),
+        "expected active route hint after route.begin, got '{active_hint}'"
+    );
+    let cells = status_bar_cells(&shell);
+    assert!(
+        cells.iter().any(|(text, _, _)| text == &active_hint),
+        "expected whole active-route hint '{active_hint}' at 1500x950; got {:?}",
+        cells.iter().map(|(t, _, _)| t.as_str()).collect::<Vec<_>>()
+    );
+    let _ = shell
+        .shell
+        .state
+        .handle
+        .invoke_wait("route.abort", ticad_engine::command::Params::new());
+
     drop(shell);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1099,7 +1136,7 @@ fn tool_hint_first_part_whole_at_1280() {
     let board_path = dir.join("board.kicad_pcb");
     std::fs::write(
         &board_path,
-        "(kicad_pcb (version 20240108) (generator \"pcbnew\") (general (thickness 1.6)) (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal) (44 \"Edge.Cuts\" user)) (setup (pad_to_mask_clearance 0)) (net 0 \"\") (net 1 \"SIG\") (gr_rect (start 0 0) (end 60 40) (stroke (width 0.1)) (layer \"Edge.Cuts\") (uuid \"edge-1\")))",
+        "(kicad_pcb (version 20240108) (generator \"pcbnew\") (general (thickness 1.6)) (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal) (44 \"Edge.Cuts\" user)) (setup (pad_to_mask_clearance 0)) (net 0 \"\") (net 1 \"SIG\") (gr_rect (start 0 0) (end 60 40) (stroke (width 0.1)) (layer \"Edge.Cuts\") (uuid \"edge-1\")) (footprint \"R_0603\" (layer \"F.Cu\") (at 20 20) (property \"Reference\" \"R1\" (at 0 0)) (pad \"1\" smd rect (at -1 0) (size 1 1) (layers \"F.Cu\") (net 1 \"SIG\")) (pad \"2\" smd rect (at 1 0) (size 1 1) (layers \"F.Cu\") (net 1 \"SIG\"))))",
     )
     .unwrap();
 
@@ -1155,6 +1192,46 @@ fn tool_hint_first_part_whole_at_1280() {
                 cells.iter().map(|(t, _, _)| t.as_str()).collect::<Vec<_>>()
             );
         }
+
+        // Mid-operation state: active route after route.begin.
+        assert!(shell.shell.state.activate_interactive_tool("route"));
+        let begin_reply = shell.shell.state.handle.invoke_wait(
+            "route.begin",
+            ticad_engine::command::Params::new().text("from", "R1.1"),
+        );
+        assert!(!begin_reply.is_error, "route.begin failed: {}", begin_reply.text);
+        let canvas = shell.regions().canvas.expect("canvas region");
+        for _ in 0..3 {
+            t_ms += 16;
+            shell.step_input(
+                egui::Event::PointerMoved(canvas.center()),
+                Duration::from_millis(t_ms),
+            );
+        }
+        shell.shell.state.status.cursor = Some(Point::new(mm_f64(24.0), mm_f64(27.0)));
+        shell.shell.state.status.delta = Some(Point::new(mm_f64(12.5), mm_f64(-36.1)));
+        shell.shell.state.status.unrouted_count = Some(2);
+        t_ms += 16;
+        shell.render_frame(Duration::from_millis(t_ms));
+        let active_hint = shell.shell.state.status.tool_hint.clone().unwrap_or_default();
+        assert!(
+            !active_hint.is_empty(),
+            "expected active route hint after route.begin for lang={lang}"
+        );
+        let first_part = active_hint.split('·').next().unwrap_or("").trim();
+        let cells = status_bar_cells(&shell);
+        assert!(
+            cells
+                .iter()
+                .any(|(text, _, _)| text.starts_with(first_part) && !text.ends_with('…')),
+            "expected at least first active-route hint part '{first_part}' unelided for lang={lang} at 1280x800; got {:?}",
+            cells.iter().map(|(t, _, _)| t.as_str()).collect::<Vec<_>>()
+        );
+        let _ = shell
+            .shell
+            .state
+            .handle
+            .invoke_wait("route.abort", ticad_engine::command::Params::new());
     }
 
     drop(shell);
@@ -1179,7 +1256,7 @@ fn delta_cell_kept_in_qps() {
     let board_path = dir.join("board.kicad_pcb");
     std::fs::write(
         &board_path,
-        "(kicad_pcb (version 20240108) (generator \"pcbnew\") (general (thickness 1.6)) (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal) (44 \"Edge.Cuts\" user)) (setup (pad_to_mask_clearance 0)) (net 0 \"\") (net 1 \"SIG\") (gr_rect (start 0 0) (end 60 40) (stroke (width 0.1)) (layer \"Edge.Cuts\") (uuid \"edge-1\")))",
+        "(kicad_pcb (version 20240108) (generator \"pcbnew\") (general (thickness 1.6)) (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal) (44 \"Edge.Cuts\" user)) (setup (pad_to_mask_clearance 0)) (net 0 \"\") (net 1 \"SIG\") (gr_rect (start 0 0) (end 60 40) (stroke (width 0.1)) (layer \"Edge.Cuts\") (uuid \"edge-1\")) (footprint \"R_0603\" (layer \"F.Cu\") (at 20 20) (property \"Reference\" \"R1\" (at 0 0)) (pad \"1\" smd rect (at -1 0) (size 1 1) (layers \"F.Cu\") (net 1 \"SIG\")) (pad \"2\" smd rect (at 1 0) (size 1 1) (layers \"F.Cu\") (net 1 \"SIG\"))))",
     )
     .unwrap();
 
@@ -1227,7 +1304,7 @@ fn status_cells_separated() {
     let board_path = dir.join("board.kicad_pcb");
     std::fs::write(
         &board_path,
-        "(kicad_pcb (version 20240108) (generator \"pcbnew\") (general (thickness 1.6)) (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal) (44 \"Edge.Cuts\" user)) (setup (pad_to_mask_clearance 0)) (net 0 \"\") (net 1 \"SIG\") (gr_rect (start 0 0) (end 60 40) (stroke (width 0.1)) (layer \"Edge.Cuts\") (uuid \"edge-1\")))",
+        "(kicad_pcb (version 20240108) (generator \"pcbnew\") (general (thickness 1.6)) (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal) (44 \"Edge.Cuts\" user)) (setup (pad_to_mask_clearance 0)) (net 0 \"\") (net 1 \"SIG\") (gr_rect (start 0 0) (end 60 40) (stroke (width 0.1)) (layer \"Edge.Cuts\") (uuid \"edge-1\")) (footprint \"R_0603\" (layer \"F.Cu\") (at 20 20) (property \"Reference\" \"R1\" (at 0 0)) (pad \"1\" smd rect (at -1 0) (size 1 1) (layers \"F.Cu\") (net 1 \"SIG\")) (pad \"2\" smd rect (at 1 0) (size 1 1) (layers \"F.Cu\") (net 1 \"SIG\"))))",
     )
     .unwrap();
 

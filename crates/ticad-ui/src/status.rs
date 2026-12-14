@@ -340,7 +340,7 @@ impl StatusBarState {
                 }
             }
 
-            /// State-independent drop priority when horizontal space runs out (lowest dropped first).
+            /// Drop priority when horizontal space runs out (lowest dropped first).
             fn drop_priority(&self) -> u8 {
                 match self {
                     Self::Unrouted { .. } => 0,
@@ -351,9 +351,10 @@ impl StatusBarState {
             }
         }
 
+        let delta_drop_priority = if delta_text.is_empty() { 1 } else { 7 };
         let mut left_items = vec![
             LeftItem::Fixed { width: cursor_width, text: cursor_text, font: CellFont::SmallMono, drop_priority: 10 },
-            LeftItem::Fixed { width: delta_width, text: delta_text, font: CellFont::SmallMono, drop_priority: 7 },
+            LeftItem::Fixed { width: delta_width, text: delta_text, font: CellFont::SmallMono, drop_priority: delta_drop_priority },
             LeftItem::Fixed { width: grid_width, text: grid_text, font: CellFont::SmallMono, drop_priority: 3 },
             LeftItem::Fixed { width: zoom_width, text: zoom_text, font: CellFont::SmallMono, drop_priority: 8 },
             LeftItem::Fixed { width: layer_width, text: layer_text, font: CellFont::Small, drop_priority: 6 },
@@ -487,7 +488,7 @@ impl StatusBarState {
             items.iter().map(LeftItem::width).sum::<f32>()
                 + cell_spacing * items.len().saturating_sub(1) as f32
         };
-        // Fixed, state-independent drop order when space runs out (never depends on self.delta or self.transient).
+        // Drop lowest-priority items first when space runs out (an empty delta reservation is dropped before Grid).
         while !left_items.is_empty() && left_needed(&left_items) > left_rect.width() + 0.5 {
             let drop_idx = left_items
                 .iter()
@@ -495,6 +496,34 @@ impl StatusBarState {
                 .min_by_key(|(_, item)| item.drop_priority())
                 .map(|(idx, _)| idx)
                 .unwrap();
+            left_items.remove(drop_idx);
+        }
+        // If an active tool hint's first part still does not fit, drop lower-priority cells
+        // (up to priority 3: Unrouted, empty delta, SelectionFilter, PendingKeys, Grid),
+        // preserving DRC, mode, layer, active delta, zoom, units, and cursor.
+        let hint_first_part_needed = if self.transient.is_none() {
+            self.tool_hint
+                .as_deref()
+                .filter(|h| !h.is_empty())
+                .map(|h| {
+                    let first = h.split('·').next().unwrap_or(h).trim();
+                    measure_small_width(ui, tokens, first).ceil() + cell_spacing
+                })
+                .unwrap_or(0.0)
+        } else {
+            0.0
+        };
+        while hint_first_part_needed > 0.0
+            && left_needed(&left_items) + hint_first_part_needed > left_rect.width() + 0.5
+        {
+            let Some((drop_idx, _)) = left_items
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| item.drop_priority() <= 3)
+                .min_by_key(|(_, item)| item.drop_priority())
+            else {
+                break;
+            };
             left_items.remove(drop_idx);
         }
         ui.scope_builder(
