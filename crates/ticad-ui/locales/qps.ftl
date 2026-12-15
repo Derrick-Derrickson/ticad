@@ -1126,6 +1126,7 @@ drc-check-lib-footprint-mismatch = [Ŀīþřåřŷ Føøŧpřīñŧ Mīşmåŧč
 drc-check-item-on-disabled-layer = [Īŧēm øñ Ďīşåþŀēđ Ŀåŷēř ·······]
 drc-check-items-not-allowed = [Īŧēmş Ñøŧ Åŀŀøŵēđ ·····]
 drc-check-routing-layers = [Řøŭŧīñğ Ŀåŷēřş ····]
+drc-check-component-height = [Čømpøñēñŧ Ħēīğħŧ ········]
 drc-check-missing-mask-opening = [Mīşşīñğ Måşķ Øpēñīñğ ·····]
 drc-check-missing-paste-opening = [Mīşşīñğ Påşŧē Øpēñīñğ ······]
 drc-check-mask-web = [Måşķ Ŵēþ ··]

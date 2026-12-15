@@ -1124,6 +1124,7 @@ drc-check-lib-footprint-mismatch = Library Footprint Mismatch
 drc-check-item-on-disabled-layer = Item on Disabled Layer
 drc-check-items-not-allowed = Items Not Allowed
 drc-check-routing-layers = Routing Layers
+drc-check-component-height = Component Height
 drc-check-missing-mask-opening = Missing Mask Opening
 drc-check-missing-paste-opening = Missing Paste Opening
 drc-check-mask-web = Mask Web
