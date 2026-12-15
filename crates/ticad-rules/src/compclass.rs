@@ -71,8 +71,10 @@ impl Resolver {
     /// The placement limits of footprint `fp` (an index into `b.footprints`). The component is
     /// the subject of the rule scopes, so a scope may name its reference, its classes
     /// (`A.ComponentClass`, `A.hasComponentClass('X')`) or its net. The subject is the footprint's
-    /// first pad, or the footprint itself when it has none (logos, mechanical parts). A rule whose
-    /// allowed list is empty sets no limit.
+    /// first pad, or the footprint itself when it has none (logos, mechanical parts); its shape
+    /// is that of all the footprint's pads (or its origin), so an area scope (`A.intersectsArea`,
+    /// `A.enclosedByArea`) selects the components in the area. A rule whose allowed list is empty
+    /// sets no limit.
     pub fn placement_limits(&self, b: &Board, fp: u32) -> PlacementLimits {
         let mut out = PlacementLimits::default();
         let Some(f) = b.footprints.nth(fp as usize) else { return out };
@@ -80,7 +82,12 @@ impl Resolver {
             Some(pad) => (ItemRef::Pad { fp, pad: 0 }, pad.net),
             None => (ItemRef::FpGraphic { fp, idx: 0 }, NetId::NONE),
         };
-        let a = Subject { item, net, prims: &[] };
+        let mut prims: Vec<ticad_geom::Prim> = f.pads.iter().flat_map(ticad_geom::index::pad_prims).collect();
+        if prims.is_empty() {
+            let o = ticad_geom::prim::P::from(f.pos);
+            prims.push(ticad_geom::Prim::Cap { a: o, b: o, r: 0.0 });
+        }
+        let a = Subject { item, net, prims: &prims };
         let ctx = Ctx { b, a, bb: None, layer: None, cache: None, maybe: None };
         for r in self.custom.iter() {
             if !r.enabled || !r.condition.as_ref().is_none_or(|e| ctx.matches(e)) {
