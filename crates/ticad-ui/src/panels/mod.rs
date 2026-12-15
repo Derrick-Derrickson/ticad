@@ -20,6 +20,7 @@ pub mod overview;
 pub mod properties;
 pub mod query_builder;
 pub mod route_settings;
+pub mod rule_help;
 pub mod search;
 pub mod select_filter;
 pub mod violations;

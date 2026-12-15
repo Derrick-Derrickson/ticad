@@ -890,6 +890,19 @@ drc-prefill-refill-and-run = [Řēfīŀŀ åñđ Řŭñ ····]
 drc-prefill-run-anyway = [Řŭñ Åñŷŵåŷ ···]
 drc-prefill-cancel = [Čåñčēŀ ··]
 
+## Rule Help panel (T3.041)
+panel-rule-help-title = [Řŭŀē Ħēŀp ····]
+rule-help-topic = [Ŧøpīč ···]
+rule-help-topic-hint = [Å řŭŀē ķīñđ, přøpēřŧŷ øř fŭñčŧīøñ ················]
+rule-help-empty = [Pŭŧ ŧħē ŧēxŧ čŭřşøř øñ å ŵøřđ īñ å řŭŀē øř ēxpřēşşīøñ, øř ŧŷpē å ŧøpīč. ···································]
+rule-help-not-found = [Ñø řŭŀē ķīñđ, přøpēřŧŷ øř fŭñčŧīøñ ħåş ŧħåŧ ñåmē. ························]
+rule-help-kind = [řŭŀē ķīñđ ····]
+rule-help-property = [přøpēřŧŷ ····]
+rule-help-function = [fŭñčŧīøñ ····]
+rule-help-syntax = [Şŷñŧåx ···]
+rule-help-units = [Ŭñīŧş ···]
+rule-help-example = [Ēxåmpŀē ···]
+
 ## Routing Settings panel (T2.134)
 panel-route-settings-title = [Řøŭŧē Şēŧŧīñğş ····]
 route-settings-reset = [Řēşēŧ ŧø Ďēfåŭŀŧş ·····]

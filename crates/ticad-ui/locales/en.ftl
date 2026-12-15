@@ -888,6 +888,19 @@ drc-prefill-refill-and-run = Refill and Run
 drc-prefill-run-anyway = Run Anyway
 drc-prefill-cancel = Cancel
 
+## Rule Help panel (T3.041)
+panel-rule-help-title = Rule Help
+rule-help-topic = Topic
+rule-help-topic-hint = A rule kind, property or function
+rule-help-empty = Put the text cursor on a word in a rule or expression, or type a topic.
+rule-help-not-found = No rule kind, property or function has that name.
+rule-help-kind = rule kind
+rule-help-property = property
+rule-help-function = function
+rule-help-syntax = Syntax
+rule-help-units = Units
+rule-help-example = Example
+
 ## Routing Settings panel (T2.134)
 panel-route-settings-title = Route Settings
 route-settings-reset = Reset to Defaults

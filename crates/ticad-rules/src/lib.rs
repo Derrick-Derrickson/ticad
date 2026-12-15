@@ -19,6 +19,7 @@
 pub mod areas;
 pub mod compclass;
 pub mod diffpair;
+pub mod docs;
 pub mod exchange;
 pub mod groups;
 pub mod file;

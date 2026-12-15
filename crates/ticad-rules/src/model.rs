@@ -71,6 +71,39 @@ pub enum RuleKind {
 }
 
 impl RuleKind {
+    /// Every kind other than `Other`, in declaration order. The rule documentation is generated
+    /// from this list (REQ_RUL_024); its test checks that the list names every variant.
+    pub const ALL: [RuleKind; 28] = [
+        RuleKind::Clearance,
+        RuleKind::HoleClearance,
+        RuleKind::TrackWidth,
+        RuleKind::ViaDiameter,
+        RuleKind::HoleSize,
+        RuleKind::AnnularWidth,
+        RuleKind::DiffPairWidth,
+        RuleKind::DiffPairGap,
+        RuleKind::DiffPairUncoupled,
+        RuleKind::Length,
+        RuleKind::Delay,
+        RuleKind::Skew,
+        RuleKind::AllowedSide,
+        RuleKind::AllowedRotation,
+        RuleKind::Height,
+        RuleKind::SolderMaskExpansion,
+        RuleKind::SolderPasteAbsMargin,
+        RuleKind::SolderPasteRelMargin,
+        RuleKind::ZoneConnection,
+        RuleKind::ThermalReliefGap,
+        RuleKind::ThermalSpokeWidth,
+        RuleKind::ThermalSpokeCount,
+        RuleKind::ThermalSpokeAngle,
+        RuleKind::NeckWidth,
+        RuleKind::NeckLength,
+        RuleKind::ViaCount,
+        RuleKind::ParallelLength,
+        RuleKind::ParallelClearance,
+    ];
+
     pub fn as_str(&self) -> &str {
         match self {
             RuleKind::Clearance => "clearance",

@@ -555,6 +555,15 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
+    let mut s = CommandSpec::new("rule.help", "Show Rule Language Help");
+    s.description = "Print the reference entry for `topic`: a rule kind, an object property or an expression function, with its syntax, units and an example. With no topic, list the topics.".into();
+    s.menu = Some("Tools/Inspect".into());
+    s.keywords = ["rule", "help", "reference", "syntax", "property", "function", "constraint", "documentation"].iter().map(|k| k.to_string()).collect();
+    s.read_only = true;
+    s.params = vec![text("topic").doc("A rule kind, property or function, such as track_width, A.NetClass or isPlated; empty to list the topics.")];
+    s.example = Some("rule.help track_width".into());
+    reg.register(s, Box::new(|_: &mut Engine, p| done(ticad_rules::docs::help_text(p.str("topic").unwrap_or_default()))))?;
+
     let mut s = CommandSpec::new("rules.precedence", "Show Rule Precedence");
     s.description = "Print the order in which clearance rules take precedence, highest first, from the object override down to the board minimum.".into();
     s.menu = Some("Tools/Inspect".into());

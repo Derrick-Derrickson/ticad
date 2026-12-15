@@ -2202,6 +2202,7 @@ impl Shell {
         crate::panels::properties::PropertiesPanel::register(&mut shell);
         crate::panels::query_builder::QueryBuilderPanel::register(&mut shell);
         crate::panels::route_settings::RouteSettingsPanel::register(&mut shell);
+        crate::panels::rule_help::RuleHelpPanel::register(&mut shell);
         crate::panels::search::SearchPanel::register(&mut shell);
         crate::panels::select_filter::SelectFilterPanel::register(&mut shell);
         crate::panels::violations::ViolationsPanel::register(&mut shell);

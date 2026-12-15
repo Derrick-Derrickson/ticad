@@ -1211,6 +1211,8 @@ impl Panel for QueryBuilderPanel {
                 if expr_resp.changed() {
                     self.sync_group_from_text();
                 }
+                // REQ_RUL_024: the Rule Help panel follows the word under the cursor.
+                crate::panels::rule_help::follow_editor(ui, &expr_resp, &self.expr_text);
 
                 // UIG-098: invalid expression shows fg.negative border and one-line reason below.
                 if let Some(err) = &self.parse_error {

@@ -58,6 +58,49 @@ pub(crate) fn parse_ratio(s: &str) -> Option<Nm> {
     s.parse::<f64>().ok().map(|v| (v * 1_000_000.0).round() as Nm)
 }
 
+/// Constraint kinds outside [`RuleKind`] whose values are angles in degrees.
+pub const ANGLE_KINDS: [&str; 3] = ["track_angle", "smd_entry_angle", "bend_track_angle"];
+
+/// Constraint kinds outside [`RuleKind`] whose values are counts.
+pub const COUNT_KINDS: [&str; 1] = ["microvia_stack_height"];
+
+/// Constraint kinds outside [`RuleKind`] that take words (an expression, item types, layers or a
+/// fill) instead of values.
+pub const WORD_KINDS: [&str; 6] = ["assertion", "disallow", "via_in_pad", "vias_under_smd", "routing_layers", "permitted_layers"];
+
+/// What a constraint's values are, as the reader parses them and the writer writes them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ValueUnit {
+    /// A length: millimetres, or a number with an `mm`, `mil`, `in` or `um` suffix.
+    Length,
+    /// A delay in picoseconds.
+    Picoseconds,
+    /// A ratio (`0.05`) or a percentage (`5%`).
+    Ratio,
+    /// An integer count.
+    Count,
+    /// An angle in degrees.
+    Angle,
+    /// Words instead of values: sides, rotations, a connection style, item types, layers, a
+    /// fill or an expression.
+    Words,
+}
+
+/// The unit of the values of `kind`.
+pub fn value_unit(kind: &RuleKind) -> ValueUnit {
+    match kind {
+        RuleKind::Delay => ValueUnit::Picoseconds,
+        RuleKind::SolderPasteRelMargin => ValueUnit::Ratio,
+        RuleKind::ThermalSpokeCount | RuleKind::ViaCount => ValueUnit::Count,
+        RuleKind::ThermalSpokeAngle => ValueUnit::Angle,
+        RuleKind::AllowedSide | RuleKind::AllowedRotation | RuleKind::ZoneConnection => ValueUnit::Words,
+        RuleKind::Other(k) if COUNT_KINDS.contains(&k.as_str()) => ValueUnit::Count,
+        RuleKind::Other(k) if ANGLE_KINDS.contains(&k.as_str()) => ValueUnit::Angle,
+        RuleKind::Other(k) if WORD_KINDS.contains(&k.as_str()) => ValueUnit::Words,
+        _ => ValueUnit::Length,
+    }
+}
+
 /// An integer count (e.g. thermal spoke count).
 pub(crate) fn parse_count(s: &str) -> Option<Nm> {
     s.parse::<i64>().ok()
@@ -143,16 +186,12 @@ pub(crate) fn parse_file(src: &str) -> (Vec<Rule>, Layout, Vec<String>) {
                     // Delay is in picoseconds; relative paste margin is a ratio/percentage;
                     // spoke count is an integer; spoke angle is in millidegrees; every other
                     // constraint is a length.
-                    let parse_val = |t: &str| match &kind {
-                        RuleKind::Delay => parse_ps(t),
-                        RuleKind::SolderPasteRelMargin => parse_ratio(t),
-                        RuleKind::ThermalSpokeCount | RuleKind::ViaCount => parse_count(t),
-                        RuleKind::Other(k) if k == "microvia_stack_height" => parse_count(t),
-                        RuleKind::ThermalSpokeAngle => parse_angle(t),
-                        RuleKind::Other(k) if matches!(k.as_str(), "track_angle" | "smd_entry_angle" | "bend_track_angle") => {
-                            parse_angle(t)
-                        }
-                        _ => parse_len(t),
+                    let parse_val = |t: &str| match value_unit(&kind) {
+                        ValueUnit::Picoseconds => parse_ps(t),
+                        ValueUnit::Ratio => parse_ratio(t),
+                        ValueUnit::Count => parse_count(t),
+                        ValueUnit::Angle => parse_angle(t),
+                        ValueUnit::Length | ValueUnit::Words => parse_len(t),
                     };
                     let val = text.and_then(parse_val);
                     match x.head() {
@@ -173,19 +212,7 @@ pub(crate) fn parse_file(src: &str) -> (Vec<Rule>, Layout, Vec<String>) {
                         None => {
                             if let Some(atom) = x.as_str() {
                                 if kind == RuleKind::ZoneConnection
-                                    || matches!(
-                                        &kind,
-                                        RuleKind::Other(k)
-                                            if matches!(
-                                                k.as_str(),
-                                                "assertion"
-                                                    | "disallow"
-                                                    | "via_in_pad"
-                                                    | "vias_under_smd"
-                                                    | "routing_layers"
-                                                    | "permitted_layers"
-                                            )
-                                    )
+                                    || matches!(&kind, RuleKind::Other(k) if WORD_KINDS.contains(&k.as_str()))
                                 {
                                     choices.push(atom.to_owned());
                                 } else if matches!(kind, RuleKind::ThermalSpokeCount | RuleKind::ThermalSpokeAngle) {
@@ -552,23 +579,13 @@ fn quote(s: &str) -> String {
 /// A constraint value as `.kicad_dru` writes it: a delay in picoseconds, a length in millimetres
 /// (exact to the nanometre).
 fn value_text(kind: &RuleKind, n: Nm) -> String {
-    if *kind == RuleKind::Delay {
-        return format!("{n}ps");
+    match value_unit(kind) {
+        ValueUnit::Picoseconds => format!("{n}ps"),
+        ValueUnit::Ratio => format!("{}%", n as f64 / 10_000.0),
+        ValueUnit::Count => format!("{n}"),
+        ValueUnit::Angle => format!("{}", n as f64 / 1000.0),
+        ValueUnit::Length | ValueUnit::Words => mm_text(n),
     }
-    if *kind == RuleKind::SolderPasteRelMargin {
-        return format!("{}%", n as f64 / 10_000.0);
-    }
-    if matches!(*kind, RuleKind::ThermalSpokeCount | RuleKind::ViaCount)
-        || matches!(kind, RuleKind::Other(k) if k == "microvia_stack_height")
-    {
-        return format!("{n}");
-    }
-    if *kind == RuleKind::ThermalSpokeAngle
-        || matches!(kind, RuleKind::Other(k) if matches!(k.as_str(), "track_angle" | "smd_entry_angle" | "bend_track_angle"))
-    {
-        return format!("{}", n as f64 / 1000.0);
-    }
-    mm_text(n)
 }
 
 /// A length as `.kicad_dru` writes it: millimetres, exact to the nanometre.
