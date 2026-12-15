@@ -677,6 +677,7 @@ fn commands_query_make_no_commit() {
         ("inspect.report", Params::new().text("item", &obj_a)),
         ("inspect.report_copy", Params::new().text("item", &obj_a)),
         ("inspect.under_cursor", Params::new()),
+        ("inspect.courtyards", Params::new()),
         ("layer.set", Params::new().text("name", "F.Cu")),
         (
             "view.opacity",

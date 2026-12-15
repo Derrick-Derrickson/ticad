@@ -614,6 +614,8 @@ pub fn drc_check_display_title(id: &str) -> String {
         "copper_sliver" => tr!("drc-check-copper-sliver", context: "DRC check display title"),
         "isolated_copper" => tr!("drc-check-isolated-copper", context: "DRC check display title"),
         "zones_intersect" => tr!("drc-check-zones-intersect", context: "DRC check display title"),
+        "missing_courtyard" => tr!("drc-check-missing-courtyard", context: "DRC check display title"),
+        "malformed_courtyard" => tr!("drc-check-malformed-courtyard", context: "DRC check display title"),
         "invalid_outline" => tr!("drc-check-invalid-outline", context: "DRC check display title"),
         "schematic_parity" => tr!("drc-check-schematic-parity", context: "DRC check display title"),
         "drill_out_of_range" => tr!("drc-check-drill-out-of-range", context: "DRC check display title"),

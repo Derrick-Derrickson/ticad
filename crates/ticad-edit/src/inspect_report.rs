@@ -631,7 +631,47 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         )?;
     }
 
+    let units_c = r.units();
+    let mut courtyards_spec = CommandSpec::new("inspect.courtyards", "Courtyard Problems Report");
+    courtyards_spec.description = "List the footprints with no courtyard and those whose courtyard is not closed or crosses itself.".into();
+    courtyards_spec.keywords = vec!["inspect".into(), "courtyard".into(), "missing".into(), "malformed".into(), "report".into(), "footprint".into()];
+    courtyards_spec.menu = Some("Tools/Inspect".into());
+    courtyards_spec.example = Some("inspect.courtyards".into());
+    courtyards_spec.read_only = true;
+    r.register(
+        courtyards_spec,
+        Box::new(move |e: &mut Engine, _p| match e.snapshot() {
+            Ok(snap) => Reply::text(courtyards_report(&snap.board, units_c.get().unit)),
+            Err(err) => Reply::error(format!("inspect.courtyards: {}", err.0)),
+        }),
+    )?;
+
     Ok(())
+}
+
+/// The `inspect.courtyards` report (REQ_BRD_204): a count line, then one line per problem with
+/// the footprint's reference, the kind (`missing_courtyard` or `malformed_courtyard`), the layer,
+/// what is wrong and where. Missing courtyards are listed whatever severity the check has.
+pub fn courtyards_report(b: &Board, unit: LengthUnit) -> String {
+    use ticad_drc::checks::courtyard_valid::{courtyard_issues, MISSING};
+    let issues = courtyard_issues(b);
+    let missing = issues.iter().filter(|i| i.kind() == MISSING).count();
+    let mut out = format!("courtyards: {missing} missing, {} malformed", issues.len() - missing);
+    for i in &issues {
+        let p = i.pos(b);
+        let layer = i.layer().map_or("-".to_owned(), |l| l.name());
+        let _ = write!(
+            out,
+            "\n{}\t{}\t{}\t{}\tat ({}, {})",
+            b.footprints[i.footprint].reference,
+            i.kind(),
+            layer,
+            i.text(),
+            format_length_readout(p.x, unit),
+            format_length_readout(p.y, unit)
+        );
+    }
+    out
 }
 
 #[cfg(test)]
