@@ -88,6 +88,8 @@ fn req_brd_213_plated_hole_with_ring_net_and_rule_area() {
     assert_eq!(g.pads[0].size, pad.size);
     assert_eq!(e2.board().unwrap().net_name(g.pads[0].net), "GND");
     assert_eq!(g.zones.len(), 1);
+    assert!(g.zones[0].net.is_none(), "the rule area has no net after a reload");
+    assert!(g == e.board().unwrap().footprint("H1").unwrap(), "the reloaded part is the placed part");
 
     // A second hole takes the next reference; bad parameters are refused.
     let msg = e.place_mechanical(MechKind::Mounting, &mounting(2.2), Point::mm(150.0, 95.0)).unwrap();

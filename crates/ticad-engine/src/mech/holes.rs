@@ -126,7 +126,7 @@ pub fn build(b: &Board, kind: MechKind, p: &MechParams, reference: &str, at: Poi
                 })
                 .collect();
             format!(
-                "\n  (zone (net 0) (net_name \"\") (layers \"*.Cu\") (name \"{} keep-out\") (hatch edge 0.5) (connect_pads (clearance 0)) (min_thickness 0.25) (keepout (tracks not_allowed) (vias not_allowed) (pads allowed) (copperpour not_allowed) (footprints allowed)) (fill (thermal_gap 0.5) (thermal_bridge_width 0.5)) (polygon (pts{pts})))",
+                "\n  (zone (layers \"*.Cu\") (name \"{} keep-out\") (hatch edge 0.5) (connect_pads (clearance 0)) (min_thickness 0.25) (keepout (tracks not_allowed) (vias not_allowed) (pads allowed) (copperpour not_allowed) (footprints allowed)) (fill (thermal_gap 0.5) (thermal_bridge_width 0.5)) (polygon (pts{pts})))",
                 kind.name()
             )
         }
@@ -134,7 +134,7 @@ pub fn build(b: &Board, kind: MechKind, p: &MechParams, reference: &str, at: Poi
     // Reference and Value fields: the board file saves a footprint's reference and value in them.
     let outer = if p.plated { d / 2.0 + p.ring.unwrap_or(d / 2.0) } else { d / 2.0 } + 1.0;
     let fields = format!(
-        "(property \"Reference\" \"REF**\" (at 0 {:.3}) (layer \"F.SilkS\") (effects (font (size 1 1) (thickness 0.15))))\n  (property \"Value\" \"{name}\" (at 0 {:.3}) (layer \"F.Fab\") (effects (font (size 1 1) (thickness 0.15))))",
+        "(property \"Reference\" \"{reference}\" (at 0 {:.3}) (layer \"F.SilkS\") (effects (font (size 1 1) (thickness 0.15))))\n  (property \"Value\" \"{name}\" (at 0 {:.3}) (layer \"F.Fab\") (effects (font (size 1 1) (thickness 0.15))))",
         -outer,
         outer
     );
@@ -154,6 +154,20 @@ pub fn build(b: &Board, kind: MechKind, p: &MechParams, reference: &str, at: Poi
     }
     for z in f.zones.iter_mut() {
         z.uuid = ticad_core::new_uuid();
+        z.net = ticad_model::NetId::NONE;
+    }
+    // The ids the board writer gives the fields of a new footprint, so the part in memory is the
+    // part a reload of the saved board gives.
+    // (A visible field is also read as a text graphic, which carries the field's id.)
+    let ids: Vec<(String, ticad_model::LayerId, String)> =
+        f.fields.iter().enumerate().map(|(k, fd)| (fd.text.clone(), fd.layer, ticad_core::derived_field_uuid(&f.uuid, k))).collect();
+    for g in f.graphics.iter_mut() {
+        if let ticad_model::GraphicGeom::Text { item, .. } = &mut g.geom
+            && let Some((_, _, id)) = ids.iter().find(|(t, l, _)| *t == item.text && *l == item.layer)
+        {
+            item.uuid = id.clone();
+            g.uuid = id.clone();
+        }
     }
     Ok(f)
 }
