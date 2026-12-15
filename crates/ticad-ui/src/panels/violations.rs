@@ -636,6 +636,7 @@ pub fn drc_check_display_title(id: &str) -> String {
         "text_thickness" => tr!("drc-check-text-thickness", context: "DRC check display title"),
         "text_on_edge_cuts" => tr!("drc-check-text-on-edge-cuts", context: "DRC check display title"),
         "unresolved_variable" => tr!("drc-check-unresolved-variable", context: "DRC check display title"),
+        "testpoint_rules" => tr!("drc-check-testpoint-rules", context: "DRC check display title"),
         "footprint_net" => tr!("drc-check-footprint-net", context: "DRC check display title"),
         "footprint_type_mismatch" => tr!("drc-check-footprint-type-mismatch", context: "DRC check display title"),
         "lib_footprint_issues" => tr!("drc-check-lib-footprint-issues", context: "DRC check display title"),

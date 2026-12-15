@@ -23,6 +23,7 @@ pub mod routing_layers;
 pub mod silk;
 pub mod smd_entry;
 pub mod spacing;
+pub mod testpoint;
 pub mod text;
 pub mod text_vars;
 pub mod track_geometry;
@@ -58,6 +59,7 @@ pub fn register(reg: &mut Registry) {
     silk::register(reg);
     smd_entry::register(reg);
     spacing::register(reg);
+    testpoint::register(reg);
     text::register(reg);
     text_vars::register(reg);
     track_geometry::register(reg);
