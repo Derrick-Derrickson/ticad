@@ -625,7 +625,7 @@ fn register_edits(reg: &mut Registry) -> Result<(), String> {
     s.menu = Some("Edit/Rules/Set rule values".into());
     s.keywords = ["rule", "set", "value", "min", "max", "constraint", "edit"].iter().map(|k| k.to_string()).collect();
     s.params = vec![req("name"), req("values")];
-    s.example = Some("rule.set fine_pitch min=0.12".into());
+    s.example = Some("rule.set fine_pitch \"min=0.12\"".into());
     reg.register(s, Box::new(|e: &mut Engine, p| done(rule_set(e, &arg(p, "name"), &arg(p, "values")))))?;
 
     let mut s = CommandSpec::new("rule.enable", "Enable or Disable a Rule");
