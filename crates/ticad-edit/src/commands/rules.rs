@@ -710,7 +710,7 @@ fn register_edits(reg: &mut Registry) -> Result<(), String> {
     s.menu = Some("Edit/Rules/Clearance matrix".into());
     s.keywords = ["clearance", "class", "netclass", "matrix", "pair", "rule"].iter().map(|k| k.to_string()).collect();
     s.params = vec![req("row"), req("col"), ParamSpec::required("mm", ParamType::Length).unit("mm"), opt("pair", "any"), opt("layer", "any")];
-    s.example = Some("clearance.set_class_pair Power Default 0.3mm track-pad F.Cu".into());
+    s.example = Some("clearance.set_class_pair Default Default 0.3mm track-pad F.Cu".into());
     reg.register(
         s,
         Box::new(|e: &mut Engine, p| {

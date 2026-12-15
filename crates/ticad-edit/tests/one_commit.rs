@@ -318,6 +318,7 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             Params::new().text("name", "wf_group").text("members", &format!("{},{}", nets[0], nets[1]))
         }
         "clearance.set_pair" => Params::new().text("a", "via").text("b", "track").text("mm", "0.3"),
+        "clearance.set_class_pair" => Params::new().text("row", "Default").text("col", "Default").text("mm", "0.3").text("pair", "track-pad"),
         "clearance.clear_pair" => {
             let r = e.invoke("clearance.set_pair", Params::new().text("a", "via").text("b", "track").text("mm", "0.3"));
             assert!(!r.is_error, "setup clearance.set_pair: {}", r.text);
