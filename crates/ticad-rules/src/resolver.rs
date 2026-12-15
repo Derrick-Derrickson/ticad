@@ -1028,6 +1028,15 @@ impl Resolver {
         self.overlay(&ctx, Self::default_value(b, kind, it.net), kind, layer, None).0
     }
 
+    /// The custom rule that supplies the limits (`min`, `max`) of `kind` on `layer` for the object
+    /// `it`, with the values it sets: the last enabled rule whose scope matches, as in `value`.
+    /// `None` when no custom rule sets a limit for the object.
+    pub fn limit_rule(&self, b: &Board, kind: &RuleKind, it: Subject, layer: Option<LayerId>) -> Option<(&Rule, MinOptMax)> {
+        let ctx = Ctx { b, a: it, bb: None, layer, cache: Some(&self.areas), maybe: None };
+        let (i, v) = self.winners(&ctx, kind, layer, None).limit?;
+        Some((&self.custom[i], v))
+    }
+
     /// The custom rules that supply the limits and the preferred value of `kind` on `layer` for
     /// the subject in `ctx`: the last matching enabled rule that sets a limit (`min` or `max`,
     /// as KiCad's highest-priority matching rule supplies the whole constraint) and the last
