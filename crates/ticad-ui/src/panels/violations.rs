@@ -643,6 +643,8 @@ pub fn drc_check_display_title(id: &str) -> String {
         "item_on_disabled_layer" => tr!("drc-check-item-on-disabled-layer", context: "DRC check display title"),
         "items_not_allowed" => tr!("drc-check-items-not-allowed", context: "DRC check display title"),
         "routing_layers" => tr!("drc-check-routing-layers", context: "DRC check display title"),
+        "component_side" => tr!("drc-check-component-side", context: "DRC check display title"),
+        "component_rotation" => tr!("drc-check-component-rotation", context: "DRC check display title"),
         "missing_mask_opening" => tr!("drc-check-missing-mask-opening", context: "DRC check display title"),
         "missing_paste_opening" => tr!("drc-check-missing-paste-opening", context: "DRC check display title"),
         "mask_web" => tr!("drc-check-mask-web", context: "DRC check display title"),
