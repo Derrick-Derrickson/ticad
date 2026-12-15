@@ -556,7 +556,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     )?;
 
     let mut s = CommandSpec::new("rule.help", "Show Rule Language Help");
-    s.description = "Print the reference entry for `topic`: a rule kind, an object property or an expression function, with its syntax, units and an example. With no topic, list the topics.".into();
+    s.description = "Print the reference entry for `topic` (a rule kind, an object property or an expression function) with its syntax, units and an example, or with no topic the list of topics.".into();
     s.menu = Some("Tools/Inspect".into());
     s.keywords = ["rule", "help", "reference", "syntax", "property", "function", "constraint", "documentation"].iter().map(|k| k.to_string()).collect();
     s.read_only = true;
