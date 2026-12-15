@@ -231,6 +231,34 @@ fn rule_remove(e: &mut Engine, name: &str) -> Result<String, String> {
     Ok(format!("removed rule {name}"))
 }
 
+/// Set the values given in `values` (`min=0.2 opt=0.3 max=0.5`, mm; a bare number is the
+/// minimum) on the rule `name`, in each of its layer entries; the values not given are kept.
+fn rule_set(e: &mut Engine, name: &str, values: &str) -> Result<String, String> {
+    let v = values_of(values).map_err(|m| m.replacen("rule.add", "rule.set", 1))?;
+    let mut rs = rules_of(e)?;
+    let k = rule_index(&rs, name)?;
+    let r = &mut rs.0[k];
+    if !r.choices.is_empty() {
+        return Err(format!("rule.set: {name} sets choices, not values"));
+    }
+    if r.values.0.is_empty() {
+        r.values.0.push((LayerSel::Any, MinOptMax::default()));
+    }
+    for (_, cur) in r.values.0.iter_mut() {
+        if v.min.is_some() {
+            cur.min = v.min;
+        }
+        if v.opt.is_some() {
+            cur.opt = v.opt;
+        }
+        if v.max.is_some() {
+            cur.max = v.max;
+        }
+    }
+    set_rules(e, &rs)?;
+    Ok(format!("set the values of rule {name}"))
+}
+
 fn rule_enable(e: &mut Engine, name: &str, state: &str) -> Result<String, String> {
     let on = match state {
         "on" => true,
@@ -591,6 +619,14 @@ fn register_edits(reg: &mut Registry) -> Result<(), String> {
     s.params = vec![req("name")];
     s.example = Some("rule.remove fine_pitch".into());
     reg.register(s, Box::new(|e: &mut Engine, p| done(rule_remove(e, &arg(p, "name")))))?;
+
+    let mut s = CommandSpec::new("rule.set", "Set the Values of a Rule");
+    s.description = "Set the values `values` of the rule `name` as one undoable edit: words min=0.2 opt=0.3 max=0.5 in mm, a bare number being the minimum; the values not given are kept.".into();
+    s.menu = Some("Edit/Rules/Set rule values".into());
+    s.keywords = ["rule", "set", "value", "min", "max", "constraint", "edit"].iter().map(|k| k.to_string()).collect();
+    s.params = vec![req("name"), req("values")];
+    s.example = Some("rule.set fine_pitch \"min=0.12\"".into());
+    reg.register(s, Box::new(|e: &mut Engine, p| done(rule_set(e, &arg(p, "name"), &arg(p, "values")))))?;
 
     let mut s = CommandSpec::new("rule.enable", "Enable or Disable a Rule");
     s.description = "Set the rule `name` enabled (`on`) or disabled (`off`) in the rule file.".into();

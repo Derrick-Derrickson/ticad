@@ -888,6 +888,23 @@ drc-prefill-refill-and-run = Refill and Run
 drc-prefill-run-anyway = Run Anyway
 drc-prefill-cancel = Cancel
 
+## Selection Rules panel (T3.040)
+panel-selection-rules-title = Selection Rules
+selection-rules-empty = Select a track, via, pad or zone to see its rules.
+selection-rules-no-board = No board is open.
+selection-rules-not-length = Only length values can be edited here.
+selection-rules-no-row = That rule does not apply to the selection.
+selection-rules-negative = A rule value cannot be negative.
+selection-rules-nothing-selected = Nothing is selected.
+selection-rules-mixed = (mixed)
+selection-rules-override = Edits add a rule for the selection
+selection-rules-col-rule = Rule
+selection-rules-col-min = Minimum
+selection-rules-col-opt = Preferred
+selection-rules-col-max = Maximum
+selection-rules-col-source = From
+selection-rules-jump = Jump to Rule
+
 ## Routing Settings panel (T2.134)
 panel-route-settings-title = Route Settings
 route-settings-reset = Reset to Defaults

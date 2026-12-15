@@ -247,6 +247,7 @@ const FIXTURE_CASES: &[FixtureCase] = &[
     FixtureCase { id: "route.variants", pre: &[], line: Some("route.variants {P0} {P1} count=4") },
     FixtureCase { id: "rule.enable", pre: &["rule.add fine_pitch clearance \"A.NetClass=='fine'\" - \"min=0.1\""], line: None },
     FixtureCase { id: "rule.remove", pre: &["rule.add fine_pitch clearance \"A.NetClass=='fine'\" - \"min=0.1\""], line: None },
+    FixtureCase { id: "rule.set", pre: &["rule.add fine_pitch clearance \"A.NetClass=='fine'\" - \"min=0.1\""], line: None },
     FixtureCase { id: "rules.export", pre: &[], line: Some("rules.export {DIR}/rules.kicad_dru") },
     FixtureCase { id: "rules.import", pre: &["rules.export {DIR}/zse.kicad_dru"], line: Some("rules.import {DIR}/zse.kicad_dru replace") },
     FixtureCase { id: "ruleset.assign", pre: &["ruleset.define fine \"clearance=0.15 track_width=0.15\"", "netclass.assign * Default"], line: None },

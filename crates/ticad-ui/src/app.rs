@@ -2204,6 +2204,7 @@ impl Shell {
         crate::panels::route_settings::RouteSettingsPanel::register(&mut shell);
         crate::panels::search::SearchPanel::register(&mut shell);
         crate::panels::select_filter::SelectFilterPanel::register(&mut shell);
+        crate::panels::selection_rules::SelectionRulesPanel::register(&mut shell);
         crate::panels::violations::ViolationsPanel::register(&mut shell);
         shell.restore_workspace_layout();
         shell

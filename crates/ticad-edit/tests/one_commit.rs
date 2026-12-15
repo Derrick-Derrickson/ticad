@@ -293,11 +293,13 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             Params::new().text("file", dir.join("in.kicad_dru").to_str().unwrap())
         }
         "rule.add" => Params::new().text("name", "wf_clear").text("kind", "clearance").text("values", "min=0.2"),
-        "rule.remove" | "rule.enable" => {
+        "rule.remove" | "rule.enable" | "rule.set" => {
             let r = e.invoke("rule.add", Params::new().text("name", "wf_clear").text("kind", "clearance").text("values", "min=0.2"));
             assert!(!r.is_error, "setup rule.add: {}", r.text);
             if id == "rule.remove" {
                 Params::new().text("name", "wf_clear")
+            } else if id == "rule.set" {
+                Params::new().text("name", "wf_clear").text("values", "min=0.25")
             } else {
                 Params::new().text("name", "wf_clear").text("state", "off")
             }

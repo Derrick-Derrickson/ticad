@@ -890,6 +890,23 @@ drc-prefill-refill-and-run = [Řēfīŀŀ åñđ Řŭñ ····]
 drc-prefill-run-anyway = [Řŭñ Åñŷŵåŷ ···]
 drc-prefill-cancel = [Čåñčēŀ ··]
 
+## Selection Rules panel (T3.040)
+panel-selection-rules-title = [Şēŀēčŧīøñ Řŭŀēş ·······]
+selection-rules-empty = [Şēŀēčŧ å ŧřåčķ, vīå, påđ øř žøñē ŧø şēē īŧş řŭŀēş. ·························]
+selection-rules-no-board = [Ñø þøåřđ īş øpēñ. ········]
+selection-rules-not-length = [Øñŀŷ ŀēñğŧħ våŀŭēş čåñ þē ēđīŧēđ ħēřē. ···················]
+selection-rules-no-row = [Ŧħåŧ řŭŀē đøēş ñøŧ åppŀŷ ŧø ŧħē şēŀēčŧīøñ. ·····················]
+selection-rules-negative = [Å řŭŀē våŀŭē čåññøŧ þē ñēğåŧīvē. ················]
+selection-rules-nothing-selected = [Ñøŧħīñğ īş şēŀēčŧēđ. ··········]
+selection-rules-mixed = [(mīxēđ) ···]
+selection-rules-override = [Ēđīŧş åđđ å řŭŀē føř ŧħē şēŀēčŧīøñ ·················]
+selection-rules-col-rule = [Řŭŀē ···]
+selection-rules-col-min = [Mīñīmŭm ···]
+selection-rules-col-opt = [Přēfēřřēđ ····]
+selection-rules-col-max = [Måxīmŭm ···]
+selection-rules-col-source = [Fřøm ···]
+selection-rules-jump = [Ĵŭmp ŧø Řŭŀē ······]
+
 ## Routing Settings panel (T2.134)
 panel-route-settings-title = [Řøŭŧē Şēŧŧīñğş ····]
 route-settings-reset = [Řēşēŧ ŧø Ďēfåŭŀŧş ·····]
