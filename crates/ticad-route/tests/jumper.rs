@@ -109,7 +109,16 @@ fn req_rte_036_jumper_completes_blocked_single_layer_connection() {
     assert_eq!(jp.jumper_groups, vec![vec!["1".to_owned(), "2".to_owned()]]);
     let sig = b.net("SIG").unwrap();
     assert!(jp.pads.iter().all(|p| p.net == sig));
+    assert_eq!(jp.pads[0].layers.copper(), b.copper_layers(), "its pads are on the board's copper layers");
+    let placed = jp.clone();
     assert!(e.drc_violations(None).unwrap().iter().all(|v| !format!("{v:?}").contains("JP1")), "the jumper is clear of GND");
+
+    // The jumper saves and reloads as itself.
+    e.save(None).unwrap();
+    let mut again = Engine::new();
+    again.open(&s.path).unwrap();
+    assert!(again.board().unwrap().footprint("JP1") == Some(&placed), "the reloaded jumper is the placed one");
+    let e = &mut s.e;
 
     // A jumper that would land on other copper is refused.
     e.route_begin("J1.1", Some("F.Cu"), Some(0.25), None).unwrap();
@@ -172,7 +181,7 @@ fn req_rte_036_not_used_unless_allowed() {
 
 #[test]
 fn wire_jumper_fits_pointing_at_the_target() {
-    let f = wire_jumper(5_080_000, 1_600_000, 800_000);
+    let f = wire_jumper(&ticad_model::Board::new(), 5_080_000, 1_600_000, 800_000);
     assert_eq!(jumper_pads(&f), Some(("1".to_owned(), "2".to_owned())));
     assert!(f.is_board_only());
     let net = NetId(3);
@@ -192,6 +201,8 @@ fn wire_jumper_fits_pointing_at_the_target() {
     let mut s = blocked("clear");
     let b = s.e.board().unwrap().clone();
     let ix = s.e.item_index().unwrap();
+    // Built for this board, the jumper's pads are on its copper layers.
+    let f = wire_jumper(&b, 5_080_000, 1_600_000, 800_000);
     let (on_gnd, _) = fit(&f, "JP1", NetId(9), Point::mm(19.0, 15.0), Point::mm(30.0, 15.0)).unwrap();
     assert!(!clear(&b, ix.copper(), &on_gnd, 200_000), "pad 1 overlaps GND");
     let (over, _) = fit(&f, "JP1", NetId(9), Point::mm(17.5, 15.0), Point::mm(30.0, 15.0)).unwrap();

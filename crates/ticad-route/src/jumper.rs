@@ -26,18 +26,63 @@ pub const SPANS: [Nm; 5] = [2_540_000, 5_080_000, 7_620_000, 10_160_000, 12_700_
 /// The default cost of one jumper, in the planner's units (nm of track): 10 mm.
 pub const JUMPER_COST: f64 = 10_000_000.0;
 
-/// A two-pad board-only wire jumper: through-hole pads `1` and `2`, `span` apart, of diameter
-/// `pad` and drill `drill`, joined by a jumper pad group.
-pub fn wire_jumper(span: Nm, pad: Nm, drill: Nm) -> Footprint {
+/// Read footprint text (a `.kicad_mod` file) against the layers and stack of board `b`, as a
+/// netlist update reads a library footprint, so `*.Cu` means the board's copper layers.
+pub fn read_for_board(b: &Board, src: &str) -> Result<Footprint, String> {
+    let node = ticad_sexpr::parse(src).map_err(|e| format!("footprint text: {e:?}"))?;
+    let mut scratch = Board::new();
+    scratch.layers = b.layers.clone();
+    scratch.stack = b.stack.clone();
+    match ticad_model::read::item_from_node(&mut scratch, &node, &std::collections::HashMap::new()) {
+        Some(ticad_model::Item::Footprint(f)) => Ok(f),
+        _ => Err("not a footprint".into()),
+    }
+}
+
+/// Make `f` a new footprint named `reference`: fresh ids, the reference in its Reference field
+/// and that field's text, and the field ids the board writer gives a new footprint's fields, so
+/// the footprint in memory is the one a reload of the saved board gives.
+pub fn finish_new_footprint(f: &mut Footprint, reference: &str) {
+    let old = std::mem::replace(&mut f.reference, reference.to_owned());
+    f.uuid = ticad_core::new_uuid();
+    for p in f.pads.iter_mut() {
+        p.uuid = ticad_core::new_uuid();
+    }
+    for z in f.zones.iter_mut() {
+        z.uuid = ticad_core::new_uuid();
+    }
+    if let Some(fd) = f.field_mut("Reference") {
+        fd.text = reference.to_owned();
+    }
+    let ids: Vec<(String, ticad_model::LayerId, String)> =
+        f.fields.iter().enumerate().map(|(k, fd)| (fd.name.clone(), fd.layer, ticad_core::derived_field_uuid(&f.uuid, k))).collect();
+    for g in f.graphics.iter_mut() {
+        if let ticad_model::GraphicGeom::Text { item, .. } = &mut g.geom {
+            let is_ref = item.text == old || item.text == "REF**" || item.text == "${REFERENCE}";
+            let name = if is_ref { "Reference" } else if item.text == f.value { "Value" } else { continue };
+            if let Some((_, _, id)) = ids.iter().find(|(n, l, _)| n == name && *l == item.layer) {
+                if is_ref && item.text != "${REFERENCE}" {
+                    item.text = reference.to_owned();
+                }
+                item.uuid = id.clone();
+                g.uuid = id.clone();
+            }
+        }
+    }
+}
+
+/// A two-pad board-only wire jumper for board `b`: through-hole pads `1` and `2`, `span` apart,
+/// of diameter `pad` and drill `drill`, joined by a jumper pad group.
+pub fn wire_jumper(b: &Board, span: Nm, pad: Nm, drill: Nm) -> Footprint {
     let mm = |v: Nm| v as f64 / 1e6;
     let src = format!(
-        "(footprint \"{WIRE_JUMPER}\" (layer \"F.Cu\")\n  (descr \"Wire jumper (board only), placed by route.jumper\")\n  (attr through_hole board_only exclude_from_pos_files exclude_from_bom)\n  (jumper_pad_groups (\"1\" \"2\"))\n  (pad \"1\" thru_hole circle (at 0 0) (size {p} {p}) (drill {d}) (layers \"*.Cu\" \"*.Mask\"))\n  (pad \"2\" thru_hole circle (at {s} 0) (size {p} {p}) (drill {d}) (layers \"*.Cu\" \"*.Mask\"))\n)\n",
+        "(footprint \"{WIRE_JUMPER}\" (layer \"F.Cu\")\n  (descr \"Wire jumper (board only), placed by route.jumper\")\n  (attr through_hole board_only exclude_from_pos_files exclude_from_bom)\n  (property \"Reference\" \"REF**\" (at {h} -2) (layer \"F.SilkS\") (effects (font (size 1 1) (thickness 0.15))))\n  (property \"Value\" \"Jumper_Wire\" (at {h} 2) (layer \"F.Fab\") (effects (font (size 1 1) (thickness 0.15))))\n  (jumper_pad_groups (\"1\" \"2\"))\n  (pad \"1\" thru_hole circle (at 0 0) (size {p} {p}) (drill {d}) (layers \"*.Cu\" \"*.Mask\"))\n  (pad \"2\" thru_hole circle (at {s} 0) (size {p} {p}) (drill {d}) (layers \"*.Cu\" \"*.Mask\"))\n)\n",
         p = mm(pad),
         d = mm(drill),
-        s = mm(span)
+        s = mm(span),
+        h = mm(span) / 2.0
     );
-    let (f, _) = ticad_model::read::read_footprint_file(&src).expect("the wire jumper footprint reads");
-    f
+    read_for_board(b, &src).expect("the wire jumper footprint reads")
 }
 
 /// The two pads a jumper joins: the first two pads (by number) of its first jumper pad group that
@@ -84,11 +129,7 @@ pub fn fit(f: &Footprint, reference: &str, net: NetId, at: Point, toward: Point)
     let angle = h.angle;
     let pos = h.pos + shift;
     place_footprint_in_place(&mut h, pos, angle);
-    h.reference = reference.to_owned();
-    h.uuid = ticad_core::new_uuid();
-    for p in h.pads.iter_mut() {
-        p.uuid = ticad_core::new_uuid();
-    }
+    finish_new_footprint(&mut h, reference);
     for p in h.pads.iter_mut() {
         if p.number == a || p.number == b {
             p.net = net;

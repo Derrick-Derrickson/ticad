@@ -32,13 +32,13 @@ impl Engine {
     /// the board-only wire jumper of span `span`.
     fn jumper_footprint(&self, footprint: Option<&str>, span: Nm) -> R<Footprint> {
         let Some(id) = footprint.filter(|s| !s.is_empty()) else {
-            return Ok(wire_jumper(span, WIRE_PAD, WIRE_DRILL));
+            return Ok(wire_jumper(self.board()?, span, WIRE_PAD, WIRE_DRILL));
         };
         let board = self.board_path();
         let libs = crate::structure::FootprintLibs::new(&[], board.as_deref());
         let path: PathBuf = libs.find(id).map_err(|tried| EngineError(format!("no footprint {id} in the libraries ({} places searched)", tried.len())))?;
         let src = std::fs::read_to_string(&path).map_err(|e| EngineError(format!("{}: {e}", path.display())))?;
-        let (mut f, _) = ticad_model::read::read_footprint_file(&src).map_err(|e| EngineError(format!("{}: {e:?}", path.display())))?;
+        let mut f = jumper::read_for_board(self.board()?, &src).map_err(|e| EngineError(format!("{}: {e}", path.display())))?;
         if jumper_pads(&f).is_none() {
             return Err(EngineError(format!("{id} has no jumper pad group: a jumper must join two of its pads")));
         }
@@ -131,7 +131,7 @@ impl Engine {
         let Some(r) = self.route.as_ref() else { return Ok(failed) };
         let o = ticad_route::auto::AutoOptions { layers: self.auto_layers.clone(), ..Default::default() };
         let reference = next_reference(&b);
-        let make = |span: Nm| Some(wire_jumper(span, WIRE_PAD, WIRE_DRILL));
+        let make = |span: Nm| Some(wire_jumper(&b, span, WIRE_PAD, WIRE_DRILL));
         let Some(plan) = jumper::plan(&b, ix.copper(), r, pt, layers, &o, &make, &jumper::SPANS, &reference, jumper::JUMPER_COST, 48) else {
             return Ok(Reply { text: format!("{}; no jumper placement completes it either", failed.text), ..failed });
         };
