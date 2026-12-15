@@ -638,6 +638,8 @@ pub fn drc_check_display_title(id: &str) -> String {
         "unresolved_variable" => tr!("drc-check-unresolved-variable", context: "DRC check display title"),
         "footprint_net" => tr!("drc-check-footprint-net", context: "DRC check display title"),
         "footprint_type_mismatch" => tr!("drc-check-footprint-type-mismatch", context: "DRC check display title"),
+        "escape_feasibility" => tr!("drc-check-escape-feasibility", context: "DRC check display title"),
+        "pad_dispersal" => tr!("drc-check-pad-dispersal", context: "DRC check display title"),
         "lib_footprint_issues" => tr!("drc-check-lib-footprint-issues", context: "DRC check display title"),
         "lib_footprint_mismatch" => tr!("drc-check-lib-footprint-mismatch", context: "DRC check display title"),
         "item_on_disabled_layer" => tr!("drc-check-item-on-disabled-layer", context: "DRC check display title"),
