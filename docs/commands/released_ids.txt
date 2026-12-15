@@ -442,3 +442,5 @@ highlight.toggle
 highlight.clear
 highlight.dim
 swap.optimise
+place.mounting_hole
+place.tooling_hole

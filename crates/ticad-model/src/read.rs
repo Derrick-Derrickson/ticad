@@ -648,6 +648,11 @@ fn remap_footprint(f: &mut Footprint, map: &[NetId]) {
     for g in f.graphics.iter_mut() {
         remap_graphic(g, map);
     }
+    // Footprint rule areas and zones read their net like any zone: without the remap a zone's
+    // `(net "")` kept the reading task's local id.
+    for z in f.zones.iter_mut() {
+        remap_zone(z, map);
+    }
 }
 
 /// Transform from footprint-local to board coordinates.

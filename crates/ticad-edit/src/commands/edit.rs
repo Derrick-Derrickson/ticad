@@ -98,6 +98,55 @@ them about the footprint origin, with `axis` top-bottom (mirror y, the angle bec
     s.params = vec![ParamSpec::required("path", ParamType::Text).doc("Path to the table: CSV or TSV with a header row naming ref, x, y and optionally rot (or rotation) and side; a KiCad .pos file works too.")];
     r.register(s, Box::new(|e, p| reply(e.place_table(std::path::Path::new(p.str("path").unwrap_or(""))))))?;
 
+    {
+        use ticad_engine::mech::holes::{MechKind, MechParams};
+        let at = |p: &ticad_engine::command::Params| Point::mm(p.num("x").unwrap_or(0.0), p.num("y").unwrap_or(0.0));
+        let xy = || {
+            vec![
+                ParamSpec::required("x", ParamType::Num).doc("Hole centre x in mm."),
+                ParamSpec::required("y", ParamType::Num).doc("Hole centre y in mm."),
+                ParamSpec::required("diameter", ParamType::Num).doc("Hole (drill) diameter in mm."),
+            ]
+        };
+
+        let mut s = CommandSpec::new("place.mounting_hole", "Place Mounting Hole");
+        s.description = "Place a board-only mounting hole, plated with a copper ring and optionally on a net or unplated, with an optional keep-out rule area around it.".into();
+        s.keywords = vec!["mounting".into(), "hole".into(), "screw".into(), "mechanical".into(), "keepout".into()];
+        s.menu = Some("Place/Mounting hole".into());
+        s.mcp_name = Some("place_mounting_hole".into());
+        s.example = Some("place.mounting_hole 105 95 3.2 plated=true ring=1.6 keepout=4 net=GND".into());
+        let mut params = xy();
+        params.extend([
+            ParamSpec::optional("plated", ParamType::Bool, Value::Bool(true)).doc("Plated hole with a copper ring (default true); false gives a bare non-plated hole."),
+            ParamSpec::optional_keep("ring", ParamType::Num).doc("Copper ring width around a plated hole in mm (default half the diameter)."),
+            ParamSpec::optional_keep("keepout", ParamType::Num).doc("Radius in mm of a keep-out rule area (no tracks, vias or pours) around the hole; none by default."),
+            ParamSpec::optional_keep("net", ParamType::Text).doc("Net of a plated hole's pad, e.g. GND."),
+        ]);
+        s.params = params;
+        r.register(
+            s,
+            Box::new(move |e, p| {
+                let mp = MechParams {
+                    diameter: p.num("diameter").unwrap_or(0.0),
+                    plated: p.bool("plated").unwrap_or(true),
+                    ring: p.num("ring"),
+                    keepout: p.num("keepout"),
+                    net: p.str("net").filter(|n| !n.is_empty()).map(str::to_owned),
+                };
+                reply(e.place_mechanical(MechKind::Mounting, &mp, at(p)))
+            }),
+        )?;
+
+        let mut s = CommandSpec::new("place.tooling_hole", "Place Tooling Hole");
+        s.description = "Place a board-only non-plated tooling hole, which the drill output lists in the non-plated file and panel outputs read as a tooling hole.".into();
+        s.keywords = vec!["tooling".into(), "hole".into(), "npth".into(), "mechanical".into(), "panel".into()];
+        s.menu = Some("Place/Tooling hole".into());
+        s.mcp_name = Some("place_tooling_hole".into());
+        s.example = Some("place.tooling_hole 102 92 1.152".into());
+        s.params = xy();
+        r.register(s, Box::new(move |e, p| reply(e.place_mechanical(MechKind::Tooling, &MechParams::tooling(p.num("diameter").unwrap_or(0.0)), at(p)))))?;
+    }
+
     let mut s = CommandSpec::new("edit.delete_at", "Delete Tracks and Vias at a Point");
     s.description = "Delete tracks and vias under a point, where `layer` is needed when copper of several layers or nets crosses there (or \"all\")."
         .into();

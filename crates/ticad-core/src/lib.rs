@@ -13,6 +13,8 @@ pub mod pipeline;
 pub mod repair;
 pub mod save;
 mod save_fields;
+/// The uuid the board writer gives a footprint's new field `index` (see `save_fields`).
+pub use save_fields::derived_uuid as derived_field_uuid;
 pub mod session;
 pub mod snapshot;
 
