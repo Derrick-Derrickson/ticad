@@ -1095,6 +1095,7 @@ drc-check-via-dangling = Via Dangling
 drc-check-copper-sliver = Copper Sliver
 drc-check-isolated-copper = Isolated Copper
 drc-check-zones-intersect = Zones Intersect
+drc-check-courtyards-overlap = Courtyards Overlap
 drc-check-invalid-outline = Invalid Outline
 drc-check-schematic-parity = Schematic Parity
 drc-check-drill-out-of-range = Drill Out of Range

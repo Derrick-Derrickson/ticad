@@ -3,6 +3,7 @@
 pub mod assertion;
 pub mod clearance;
 pub mod connectivity;
+pub mod courtyard_overlap;
 pub mod copper_shape;
 pub mod creepage;
 pub mod dangling;
@@ -38,6 +39,7 @@ pub fn register(reg: &mut Registry) {
     assertion::register(reg);
     clearance::register(reg);
     connectivity::register(reg);
+    courtyard_overlap::register(reg);
     copper_shape::register(reg);
     creepage::register(reg);
     dangling::register(reg);
