@@ -890,6 +890,16 @@ drc-prefill-refill-and-run = [Řēfīŀŀ åñđ Řŭñ ····]
 drc-prefill-run-anyway = [Řŭñ Åñŷŵåŷ ···]
 drc-prefill-cancel = [Čåñčēŀ ··]
 
+## Clearance Matrix panel (T3.039)
+panel-clearance-matrix-title = [Čŀēåřåñčē Måŧřīx ········]
+clearance-matrix-col-class = [Ñēŧ čŀåşş ····]
+clearance-matrix-empty = [Ñø þøåřđ īş øpēñ. ········]
+clearance-matrix-negative = [Å čŀēåřåñčē čåññøŧ þē ñēğåŧīvē. ···············]
+clearance-matrix-pair = [Øþĵēčŧş ···]
+clearance-matrix-layer = [Ŀåŷēř ···]
+clearance-matrix-every-layer = [Ēvēřŷ ŀåŷēř ·····]
+clearance-matrix-any-pair = [Åñŷ øþĵēčŧş ·····]
+
 ## Routing Settings panel (T2.134)
 panel-route-settings-title = [Řøŭŧē Şēŧŧīñğş ····]
 route-settings-reset = [Řēşēŧ ŧø Ďēfåŭŀŧş ·····]

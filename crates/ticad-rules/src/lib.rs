@@ -17,6 +17,7 @@
 //! * `sets`: named rule sets assigned by reference to nets and net classes (REQ_RUL_010).
 
 pub mod areas;
+pub mod class_matrix;
 pub mod compclass;
 pub mod diffpair;
 pub mod exchange;

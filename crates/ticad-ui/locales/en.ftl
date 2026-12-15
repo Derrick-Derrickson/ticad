@@ -888,6 +888,16 @@ drc-prefill-refill-and-run = Refill and Run
 drc-prefill-run-anyway = Run Anyway
 drc-prefill-cancel = Cancel
 
+## Clearance Matrix panel (T3.039)
+panel-clearance-matrix-title = Clearance Matrix
+clearance-matrix-col-class = Net class
+clearance-matrix-empty = No board is open.
+clearance-matrix-negative = A clearance cannot be negative.
+clearance-matrix-pair = Objects
+clearance-matrix-layer = Layer
+clearance-matrix-every-layer = Every layer
+clearance-matrix-any-pair = Any objects
+
 ## Routing Settings panel (T2.134)
 panel-route-settings-title = Route Settings
 route-settings-reset = Reset to Defaults

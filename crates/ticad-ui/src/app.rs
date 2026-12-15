@@ -2191,6 +2191,7 @@ impl Shell {
             last_canvas_id: None,
         };
         shell.palette.warm(&shell.state);
+        crate::panels::clearance_matrix::ClearanceMatrixPanel::register(&mut shell);
         crate::panels::console::ConsolePanel::register(&mut shell);
         crate::panels::design_status::DesignStatusPanel::register(&mut shell);
         crate::panels::history::HistoryPanel::register(&mut shell);

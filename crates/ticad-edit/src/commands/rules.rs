@@ -363,6 +363,41 @@ fn set_pair_table(e: &mut Engine, pairs: &[(String, String, Nm)]) -> Result<(), 
     e.apply(vec![Op::SetSetting { path: "rules.clearance_pairs".into(), value: Reflect::Str(text) }]).map_err(|x| x.0)
 }
 
+/// Set the class matrix cell of classes `row` and `col`, object pair `pair` and layer `layer` to
+/// `clearance` by changing or adding the clearance rule that holds it (REQ_RUL_030).
+fn clearance_set_class_pair(e: &mut Engine, row: &str, col: &str, clearance: Nm, pair: &str, layer: &str) -> Result<String, String> {
+    use ticad_rules::class_matrix::{set_cell, CellKey, PairType};
+    const CMD: &str = "clearance.set_class_pair";
+    if clearance < 0 {
+        return Err(format!("{CMD}: the clearance cannot be negative"));
+    }
+    let b = e.board().map_err(|x| x.0)?;
+    for class in [row, col] {
+        if class != "Default" && !b.rules.netclasses().iter().any(|c| c.name == class) {
+            return Err(format!("{CMD}: no net class named {class}"));
+        }
+    }
+    let pair_type = PairType::parse(pair).ok_or_else(|| format!("{CMD}: {pair} is not an object pair (any, or two of track, via, pad, zone such as track-pad)"))?;
+    let layer_id = if layer.is_empty() || layer.eq_ignore_ascii_case("any") {
+        None
+    } else {
+        match LayerId::from_name(layer) {
+            Some(l) if l.is_copper() && b.copper_layers().contains(l) => Some(l),
+            _ => return Err(format!("{CMD}: {layer} is not a copper layer of the board")),
+        }
+    };
+    // The pair names its types in order; `row` is the class of the first type as written.
+    let (row, col) = match (PairType::parse(pair), pair.split_once(['-', '/'])) {
+        (Some(PairType::Pair(a, c)), Some((first, _))) if a != c && !first.eq_ignore_ascii_case(a.scope_name()) => (col, row),
+        _ => (row, col),
+    };
+    let key = CellKey::new(row, col, pair_type, layer_id);
+    let mut rs = rules_of(e)?;
+    let name = set_cell(&mut rs, &key, clearance).map_err(|m| format!("{CMD}: {m}"))?;
+    set_rules(e, &rs)?;
+    Ok(format!("set the {} clearance of {} and {} on {} to {} mm (rule {name})", pair_type.name(), key.row, key.col, layer_id.map_or("every layer".to_owned(), |l| l.name()), ticad_model::units::fmt_mm(clearance)))
+}
+
 /// Set the clearance between object types `a` and `b` to `clearance` (a length), replacing the
 /// cell the unordered pair already has.
 fn clearance_set_pair(e: &mut Engine, a: &str, b: &str, clearance: Nm) -> Result<String, String> {
@@ -669,6 +704,20 @@ fn register_edits(reg: &mut Registry) -> Result<(), String> {
     s.params = vec![req("a"), req("b")];
     s.example = Some("clearance.clear_pair via track".into());
     reg.register(s, Box::new(|e: &mut Engine, p| done(clearance_clear_pair(e, &arg(p, "a"), &arg(p, "b")))))?;
+
+    let mut s = CommandSpec::new("clearance.set_class_pair", "Set a Clearance Between Net Classes");
+    s.description = "Set the clearance between the net classes `row` and `col` to `mm` for the object pair `pair` (any, or two of track, via, pad and zone such as track-pad; `row` is the class of the first) on `layer` (any, or a copper layer), by changing the clearance rule that holds that cell of the class matrix or adding one.".into();
+    s.menu = Some("Edit/Rules/Clearance matrix".into());
+    s.keywords = ["clearance", "class", "netclass", "matrix", "pair", "rule"].iter().map(|k| k.to_string()).collect();
+    s.params = vec![req("row"), req("col"), ParamSpec::required("mm", ParamType::Length).unit("mm"), opt("pair", "any"), opt("layer", "any")];
+    s.example = Some("clearance.set_class_pair Power Default 0.3mm track-pad F.Cu".into());
+    reg.register(
+        s,
+        Box::new(|e: &mut Engine, p| {
+            let clearance = p.length("mm").unwrap_or_default();
+            done(clearance_set_class_pair(e, &arg(p, "row"), &arg(p, "col"), clearance, &arg(p, "pair"), &arg(p, "layer")))
+        }),
+    )?;
 
     let mut s = CommandSpec::new("matched.set", "Set a Matched Group");
     s.description = "Define or change the matched group of the net group `group`: `measure` is length or delay, `reference` is longest or a value the members are held to, and `tolerance` is the allowed difference (mm for a length, ps for a delay).".into();
