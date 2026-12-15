@@ -646,6 +646,8 @@ pub fn drc_check_display_title(id: &str) -> String {
         "missing_mask_opening" => tr!("drc-check-missing-mask-opening", context: "DRC check display title"),
         "missing_paste_opening" => tr!("drc-check-missing-paste-opening", context: "DRC check display title"),
         "mask_web" => tr!("drc-check-mask-web", context: "DRC check display title"),
+        "acid_trap" => tr!("drc-check-acid-trap", context: "DRC check display title"),
+        "mask_sliver" => tr!("drc-check-mask-sliver", context: "DRC check display title"),
         "through_hole_paste" => tr!("drc-check-through-hole-paste", context: "DRC check display title"),
         "padstack" => tr!("drc-check-padstack", context: "DRC check display title"),
         "sizes" => tr!("drc-check-sizes", context: "DRC check display title"),

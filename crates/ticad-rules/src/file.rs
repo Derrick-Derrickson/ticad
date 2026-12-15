@@ -149,7 +149,7 @@ pub(crate) fn parse_file(src: &str) -> (Vec<Rule>, Layout, Vec<String>) {
                         RuleKind::ThermalSpokeCount | RuleKind::ViaCount => parse_count(t),
                         RuleKind::Other(k) if k == "microvia_stack_height" => parse_count(t),
                         RuleKind::ThermalSpokeAngle => parse_angle(t),
-                        RuleKind::Other(k) if matches!(k.as_str(), "track_angle" | "smd_entry_angle" | "bend_track_angle") => {
+                        RuleKind::Other(k) if matches!(k.as_str(), "track_angle" | "smd_entry_angle" | "bend_track_angle" | "acid_trap_angle") => {
                             parse_angle(t)
                         }
                         _ => parse_len(t),
@@ -564,7 +564,7 @@ fn value_text(kind: &RuleKind, n: Nm) -> String {
         return format!("{n}");
     }
     if *kind == RuleKind::ThermalSpokeAngle
-        || matches!(kind, RuleKind::Other(k) if matches!(k.as_str(), "track_angle" | "smd_entry_angle" | "bend_track_angle"))
+        || matches!(kind, RuleKind::Other(k) if matches!(k.as_str(), "track_angle" | "smd_entry_angle" | "bend_track_angle" | "acid_trap_angle"))
     {
         return format!("{}", n as f64 / 1000.0);
     }
