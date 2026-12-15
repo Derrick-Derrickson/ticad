@@ -101,6 +101,7 @@ fn legacy_sorted_lines(v: &[Violation]) -> Vec<String> {
                     | "missing_mask_opening"
                     | "missing_paste_opening"
                     | "through_hole_paste"
+                    | "courtyards_overlap"
             )
         })
         .map(|x| {
