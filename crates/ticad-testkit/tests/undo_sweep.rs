@@ -200,6 +200,7 @@ const CASES: &[Case] = &[
     Case { id: "pinpair.define", setup: &[], line: "pinpair.define clk_pads {NP} {P0} {P1}", setup_may_refuse: false },
     Case { id: "rule.enable", setup: &[RULE], line: "rule.enable fine_pitch off", setup_may_refuse: false },
     Case { id: "rule.remove", setup: &[RULE], line: "rule.remove fine_pitch", setup_may_refuse: false },
+    Case { id: "rule.set", setup: &[RULE], line: "rule.set fine_pitch min=0.12", setup_may_refuse: false },
     Case { id: "ruleset.assign", setup: &[RULE_SET, "netclass.assign * Default"], line: "ruleset.assign fine class:Default", setup_may_refuse: false },
     // `outline.cutout` requires a closed Edge.Cuts body, which the corpus board has and the
     // all-kinds fixture lacks (its Edge.Cuts is a single open gr_line); no other command in the
