@@ -145,6 +145,7 @@ pub(crate) fn parse_file(src: &str) -> (Vec<Rule>, Layout, Vec<String>) {
                     // constraint is a length.
                     let parse_val = |t: &str| match &kind {
                         RuleKind::Delay => parse_ps(t),
+                        RuleKind::Other(k) if k == "pad_density" => parse_count(t),
                         RuleKind::SolderPasteRelMargin => parse_ratio(t),
                         RuleKind::ThermalSpokeCount | RuleKind::ViaCount => parse_count(t),
                         RuleKind::Other(k) if k == "microvia_stack_height" => parse_count(t),
@@ -552,6 +553,9 @@ fn quote(s: &str) -> String {
 /// A constraint value as `.kicad_dru` writes it: a delay in picoseconds, a length in millimetres
 /// (exact to the nanometre).
 fn value_text(kind: &RuleKind, n: Nm) -> String {
+    if matches!(kind, RuleKind::Other(k) if k == "pad_density") {
+        return format!("{n}");
+    }
     if *kind == RuleKind::Delay {
         return format!("{n}ps");
     }
