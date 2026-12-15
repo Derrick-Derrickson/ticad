@@ -7,7 +7,7 @@
 //!   component is on. The component stands in the area when its body outline overlaps the
 //!   area's outline: the body is the courtyard on its side, or the box around its pads when it
 //!   has none, so a component whose anchor is outside but whose body reaches in is limited too.
-//! - a `height` rule whose scope matches it (`Resolver::limit_rule`, the last matching rule;
+//! - a `height` rule whose scope matches it (`Resolver::item_limits_rule`, the last matching rule;
 //!   severity `ignore` lifts it). The rule sees the component's body as its shape and the
 //!   copper layer of its side as its layer, so a rule may be limited to one side with `(layer)`.
 //!
@@ -155,10 +155,10 @@ fn limits(b: &Board, res: Option<&Resolver>, areas: &[RuleArea], i: usize, f: &F
         let item = if f.pads.is_empty() { ItemRef::FpGraphic { fp: i as u32, idx: 0 } } else { ItemRef::Pad { fp: i as u32, pad: 0 } };
         let net = f.pads.first().map_or(NetId::NONE, |p| p.net);
         let subject = Subject { item, net, prims: &prims };
-        if let Some((rule, v)) = res.limit_rule(b, &RuleKind::Height, subject, Some(cu))
-            && rule.severity != Severity::Ignore
+        if let (min, max, Some(name), severity) = res.item_limits_rule(b, &RuleKind::Height, subject, Some(cu))
+            && severity != Severity::Ignore
         {
-            out.push(Limit { source: format!("rule '{}'", rule.name), range: HeightRange { min: v.min, max: v.max }, severity: rule.severity });
+            out.push(Limit { source: format!("rule '{name}'"), range: HeightRange { min, max }, severity });
         }
     }
     out
