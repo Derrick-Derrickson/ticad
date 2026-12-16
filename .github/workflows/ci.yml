@@ -4,7 +4,8 @@ name: ci
 # pr-ci.yml when the maintainer adds the `run-ci` label (the required checks are then named
 # "ci / test" and so on); they can also be run by hand (Actions > ci > Run workflow, or
 # gh workflow run ci.yml). There is no job-level condition here on purpose: a job skipped by a
-# condition reports success, which would satisfy a required check without running.
+# condition reports success, which would satisfy a required check without running. The one
+# exception is `test`, which runs `if: always()` (never skipped) and fails unless its needs passed.
 on:
   workflow_call:
   workflow_dispatch:
@@ -38,11 +39,62 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-  test:
-    # Build, unit/integration tests (GPU tests run on Mesa's software Vulkan, lavapipe),
-    # the offline routing replay, and item-level DRC parity against kicad-cli.
+  test-shard:
+    # The workspace suite split over four runners (scripts/ci_shards.py: which packages and tests
+    # each runs; the last shard is the rest of the workspace, so nothing is left out). GPU tests run
+    # on Mesa's software Vulkan, lavapipe. Each shard's libtest output goes to the `test` job, which
+    # runs the stage gate over all of it.
+    name: test shard ${{ matrix.shard }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: shard-${{ matrix.shard }}
+      - name: System packages (lavapipe, KiCad 10 for demo boards + kicad-cli oracle, CPython headers for ticad-script's python feature)
+        run: |
+          sudo add-apt-repository -y ppa:kicad/kicad-10.0-releases
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 kicad kicad-demos python3-dev locales
+          sudo locale-gen de_DE.UTF-8
+          sudo update-locale
+          kicad-cli version
+          dpkg -L kicad-demos | grep -m3 kicad_pcb || true
+      - name: Corpus
+        # Directories read-only, as on a developer machine: a test that edits a corpus board in
+        # place would otherwise leave a recovery journal there, and later steps would open the
+        # board modified. Files stay writable so that tests' copies of them can be saved.
+        run: |
+          scripts/make-corpus.sh
+          find corpus/boards -type d -exec chmod a-w {} +
+      - name: Tests (with the python feature)
+        # Only stdout goes to the file (stderr carries cargo's progress); bash -o pipefail makes a
+        # failing test fail this step.
+        shell: bash
+        run: python3 scripts/ci_shards.py run ${{ matrix.shard }} | tee test-output-${{ matrix.shard }}.txt
+      - name: Stage 1 scenario (tl, MCP and Python at 1 and 8 threads give identical files)
+        if: matrix.shard == 1
+        run: scripts/stage1-scenario.sh
+      - name: Upload the shard's test output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ matrix.shard }}-${{ github.sha }}
+          path: test-output-${{ matrix.shard }}.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  checks:
+    # Lints, the scripting-disabled build, parity with KiCad and the release binary: everything of
+    # the old single test job except the test suite, alongside the shards.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -71,15 +123,10 @@ jobs:
         run: python3 scripts/uig_lint.py
       - name: Architecture covers every requirement
         run: python3 scripts/arch_coverage.py
-      - name: Build (with the python feature, so the scripting path compiles)
-        run: cargo build --release --workspace --all-targets --features ticad-script/python
-      - name: Tests (with the python feature)
-        # The whole suite runs once; the stage gate below reads this output instead of running
-        # it again. bash runs with -o pipefail, so a failing test still fails this step.
-        shell: bash
-        run: cargo test --release --workspace --features ticad-script/python --no-fail-fast | tee test-output.txt
-      - name: Stage 1 scenario (tl, MCP and Python at 1 and 8 threads give identical files)
-        run: scripts/stage1-scenario.sh
+      - name: Test shards cover the workspace
+        run: python3 scripts/ci_shards.py check
+      - name: Build the ticad binary (with the python feature, so the scripting path compiles)
+        run: cargo build --release -p ticad --features ticad-script/python
       - name: Tests without Python (scripting disabled says why)
         run: cargo test --release -p ticad-script --no-default-features
       - name: Route-mode replay of original routing (no false rejections)
@@ -89,23 +136,6 @@ jobs:
         run: scripts/parity-checks.sh drc
       - name: Pick-and-place parity with KiCad
         run: scripts/parity-checks.sh pos
-      - name: Stage gate (stage 1)
-        # REQ_UI_293 (multi-core scaling) is measured by scale.yml on the self-hosted performance
-        # machine; hosted runners have fewer than 4 physical cores or are noisy, so exclude it here.
-        # Reads the output of the Tests step (release build with ticad-script/python, --no-fail-fast)
-        # rather than running the suite a second time.
-        shell: bash
-        run: |
-          grep -vxF REQ_UI_293 docs/plan/parts/stage1.txt > stage1-ci-reqs.txt
-          python3 scripts/stage_gate.py 1 --reqs stage1-ci-reqs.txt --test-cmd 'cat test-output.txt' | tee stage-gate-report.txt
-      - name: Upload the stage gate report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: stage-gate-run-report-${{ github.sha }}
-          path: stage-gate-report.txt
-          if-no-files-found: warn
-          retention-days: 30
       - name: Package the binary (built on Ubuntu 24.04, glibc 2.39)
         run: |
           d=ticad-linux-x86_64
@@ -120,6 +150,48 @@ jobs:
           path: |
             ticad-linux-x86_64.tar.gz
             ticad-linux-x86_64.tar.gz.sha256
+          retention-days: 30
+
+  test:
+    # The required "ci / test" check. It always runs (a job skipped because a needed job failed
+    # would report success to a required check), fails unless every shard and the checks job
+    # succeeded, and runs the enforcing stage gate over the shards' combined test output.
+    needs: [test-shard, checks]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Every shard and the checks job passed
+        run: |
+          echo "test-shard: ${{ needs.test-shard.result }}, checks: ${{ needs.checks.result }}"
+          test "${{ needs.test-shard.result }}" = success
+          test "${{ needs.checks.result }}" = success
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: test-output-*-${{ github.sha }}
+          merge-multiple: true
+      - name: Combined test output of the shards
+        shell: bash
+        run: |
+          for n in 1 2 3 4; do test -s test-output-$n.txt; done
+          cat test-output-1.txt test-output-2.txt test-output-3.txt test-output-4.txt > test-output.txt
+      - name: Stage gate (stage 1)
+        # REQ_UI_293 (multi-core scaling) is measured by scale.yml on the self-hosted performance
+        # machine; hosted runners have fewer than 4 physical cores or are noisy, so exclude it here.
+        # Reads the shards' combined output (release build with ticad-script/python, --no-fail-fast)
+        # rather than running the suite a second time.
+        shell: bash
+        run: |
+          grep -vxF REQ_UI_293 docs/plan/parts/stage1.txt > stage1-ci-reqs.txt
+          python3 scripts/stage_gate.py 1 --reqs stage1-ci-reqs.txt --test-cmd 'cat test-output.txt' | tee stage-gate-report.txt
+      - name: Upload the stage gate report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage-gate-run-report-${{ github.sha }}
+          path: stage-gate-report.txt
+          if-no-files-found: warn
           retention-days: 30
 
   scale-identity:
