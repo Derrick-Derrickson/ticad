@@ -4446,6 +4446,15 @@ impl Engine {
         Ok(s)
     }
 
+    /// Render `req` offscreen to an RGBA [`Image`] without running a command or encoding PNG.
+    pub fn render_image(&mut self, req: &ViewRequest) -> R<ticad_render::Image> {
+        let scene = self.scene()?;
+        let gpu = self.gpu()?;
+        let b = self.board()?;
+        let v = req.resolve(b, &self.tokens);
+        Ok(gpu.render(&scene, &v))
+    }
+
     /// Render a view. Returns sidecar text + PNG.
     pub fn view(&mut self, req: &ViewRequest, markers: &[(Point, String)]) -> R<Reply> {
         let scene = self.scene()?;
