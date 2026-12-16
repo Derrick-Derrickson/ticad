@@ -726,7 +726,7 @@ pub struct ObjectListPanel {
     cached_key: Option<ListKey>,
     pending_gen: Option<u64>,
     model_version: u64,
-    sized_model_version: u64,
+    sized_columns: Vec<(String, String)>,
     computed: Option<ComputedList>,
     last_copied_tsv: Option<String>,
     pending_paste_rx: Option<Receiver<Reply>>,
@@ -748,7 +748,7 @@ impl ObjectListPanel {
             cached_key: None,
             pending_gen: None,
             model_version: 0,
-            sized_model_version: 0,
+            sized_columns: Vec::new(),
             computed: None,
             last_copied_tsv: None,
             pending_paste_rx: None,
@@ -1172,11 +1172,16 @@ impl Panel for ObjectListPanel {
         }
 
         let table_model = computed.model.clone();
-        if self.sized_model_version != table_model.version
+        let col_sig: Vec<(String, String)> = table_model
+            .columns
+            .iter()
+            .map(|c| (c.id.clone(), c.header_label()))
+            .collect();
+        if self.sized_columns != col_sig
             || self.table_state.column_widths.len() != table_model.columns.len()
         {
             size_columns_to_content(ui, &tokens, &table_model, &mut self.table_state);
-            self.sized_model_version = table_model.version;
+            self.sized_columns = col_sig;
         }
         let out = ItemTable::show(
             ui,
