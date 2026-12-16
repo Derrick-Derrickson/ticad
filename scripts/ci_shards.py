@@ -26,8 +26,9 @@ SEQUENCES = ["req_ui_174_random_sequence_undoes_and_redoes", "req_ui_176_every_c
 
 # shard -> list of (selection args, libtest args)
 NAMED = {
-    1: [(["-p", "ticad-testkit"], [a for s in SEQUENCES for a in ("--skip", s)]),
-        (["-p", "ticad", "-p", "ticad-fab"], [])],
+    # One command, so one build (a separate `-p ticad -p ticad-fab` resolved third-party features
+    # differently and rebuilt for 8 min); the --skip names occur only in ticad-testkit.
+    1: [(["-p", "ticad-testkit", "-p", "ticad", "-p", "ticad-fab"], [a for s in SEQUENCES for a in ("--skip", s)])],
     2: [(["-p", "ticad-testkit", "--test", "undo_sweep"], SEQUENCES)],
     3: [(["-p", "ticad-ui", "-p", "ticad-route", "-p", "ticad-script"], [])],
 }
