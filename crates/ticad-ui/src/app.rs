@@ -88,6 +88,7 @@ pub struct ShellState {
     pub log: Vec<String>,
     pub(crate) remote: Vec<Remote>,
     pub(crate) scene_cache: Option<(u64, Arc<ticad_model::Board>, Arc<GpuScene>)>,
+    pub(crate) gpu: Option<Gpu>,
     pub editor: EditorState,
     pub overlays: crate::overlays::OverlayRegistry,
     pub(crate) label_settings: crate::overlays::LabelSettingsHandle,
@@ -396,6 +397,7 @@ impl ShellState {
             log,
             remote,
             scene_cache: None,
+            gpu: None,
             editor,
             overlays: crate::overlays::OverlayRegistry::with_shell_settings(
                 label_settings.clone(),
@@ -2008,6 +2010,7 @@ impl ShellState {
         s.snapshot = self.snapshot.clone();
         s.board_path = self.board_path.clone();
         s.scene_cache = self.scene_cache.clone();
+        s.gpu = self.gpu.clone();
         s.fitted = self.fitted;
         s.hover_tracker = self.hover_tracker.clone();
         let view_handle = self
@@ -2041,7 +2044,7 @@ impl ShellState {
         s
     }
 
-    fn scene_for_draw(&mut self, gpu: &Gpu) -> Option<Arc<GpuScene>> {
+    pub(crate) fn scene_for_draw(&mut self, gpu: &Gpu) -> Option<Arc<GpuScene>> {
         let snap = self.snapshot.as_ref()?;
         if let Some((rev, board, scene)) = &self.scene_cache
             && *rev == snap.rev
@@ -2858,7 +2861,7 @@ impl Shell {
             .workspace
             .panel_mut::<crate::panels::overview::OverviewPanel>(crate::panels::overview::PANEL_ID)
         {
-            ov.background_tick(root.ctx(), &self.state);
+            ov.background_tick(root.ctx(), &mut self.state);
         }
         root.ctx().input(|i| {
             if let Some(focused) = i.viewport().focused {
@@ -4092,6 +4095,9 @@ impl Core {
     ) -> (egui::PlatformOutput, Option<Instant>) {
         let t0 = Instant::now();
         let t_sync = Instant::now();
+        if shell.state.gpu.is_none() {
+            shell.state.gpu = Some(self.gpu.clone());
+        }
         shell.state.sync_theme();
         shell.state.sync_language();
         shell.state.sync_scale(self.egui_ctx.pixels_per_point());
