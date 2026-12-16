@@ -11,7 +11,9 @@ those, so a new crate is always tested. Balanced on CI timings of 2026-12-16 (ab
 one job): the undo sweep alone took 13.6 min, so its three tests are split over shards 1 and 2
 (they take turns inside one process, which no longer matters on separate runners).
 A package selection must reach ticad-script, or cargo rejects the feature; each named shard
-therefore includes a package that depends on it (ticad-testkit, ticad-fab, ticad-script).
+therefore includes a package that depends on it (ticad-testkit, ticad-fab, ticad-script). The
+project's own crates then resolve their features as under --workspace; a few additive features of
+third-party crates (serde on smallvec and uuid, for example) may differ in shards 1 and 4.
 """
 import json
 import subprocess
@@ -59,6 +61,10 @@ def check():
     missing = named - ws
     if missing:
         raise SystemExit(f"shards name packages not in the workspace: {sorted(missing)}")
+    sweep = open("crates/ticad-testkit/tests/undo_sweep.rs").read()
+    for name in SEQUENCES:
+        if sweep.count(f"fn {name}(") != 1 or sum(sweep.count(o) for o in SEQUENCES if o != name and name in o):
+            raise SystemExit(f"{name} must be defined once in undo_sweep.rs (shard 2 runs it, shard 1 skips it)")
     # The last shard tests the rest, so every package is covered by construction; the undo sweep's
     # sequence tests run in shard 2 and are skipped in shard 1, so each test runs once.
     print(f"{len(ws)} packages: {len(named)} in shards 1-{LAST - 1}, {len(ws - named)} in shard {LAST}")

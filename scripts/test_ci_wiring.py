@@ -107,8 +107,11 @@ class CiWiring(unittest.TestCase):
         combine = [st for st in steps if f"> {out}" in st.get("run", "")]
         self.assertEqual(len(combine), 1, "exactly one step writes the test output the gate reads")
         self.assertLess(steps.index(combine[0]), steps.index(gate[0]))
-        self.assertIn("needs", job)
-        self.assertIn("test-shard", job["needs"])
+        # Lints, parity and packaging are required only through `checks` being in needs, and a
+        # needed job that may continue on error would report success to needs.*.result.
+        self.assertEqual(set(job["needs"]), {"test-shard", "checks"})
+        for need in job["needs"]:
+            self.assertFalse(wf["jobs"][need].get("continue-on-error", False), f"{need} must not continue on error")
         shard = wf["jobs"]["test-shard"]
         shards = shard["strategy"]["matrix"]["shard"]
         self.assertFalse(shard["strategy"].get("fail-fast", True), "every shard runs to the end")
