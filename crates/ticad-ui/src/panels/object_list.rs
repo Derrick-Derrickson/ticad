@@ -319,10 +319,11 @@ fn item_display_label(board: &Board, id: ItemId, uuid: &str) -> String {
                     .map(|p| format!("{}.{}", fp.reference, p.number))
             })
             .unwrap_or_else(|| uuid.to_owned()),
-        _ => format!(
-            "{} {}",
-            crate::widgets::capitalise_first(id.kind.name()),
-            &uuid[..uuid.len().min(8)]
+        _ => tr!(
+            "object-list-item-label",
+            context: "Fallback display label for an object in the Object List panel",
+            kind = crate::i18n::object_kind(id.kind.name()),
+            id = &uuid[..uuid.len().min(8)]
         ),
     }
 }

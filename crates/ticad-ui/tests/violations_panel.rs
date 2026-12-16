@@ -235,16 +235,16 @@ fn req_rul_154_violations_grouped_by_type_and_rule_filtered_by_severity() {
 
     // Default grouping is TypeAndRule: we should see separate group header nodes for each
     // type+rule combination, with the corresponding rows positioned under each header.
-    wait_for_node(&mut kit, "clearance — Clearance");
+    wait_for_node(&mut kit, "Clearance — Clearance");
     let headers = group_header_nodes(&kit);
     let header_names: Vec<&str> = headers.iter().filter_map(|n| n.name.as_deref()).collect();
     assert_eq!(
         header_names,
         vec![
-            "clearance — Clearance (1)",
-            "clearance — HighVoltage (1)",
-            "silk_overlap — SilkOverPad (1)",
-            "track_width — MinTrackWidth (1)",
+            "Clearance — Clearance (1)",
+            "Clearance — HighVoltage (1)",
+            "Silk Overlap — SilkOverPad (1)",
+            "Track Width — MinTrackWidth (1)",
         ],
         "expected separate group header nodes for each type/rule pair"
     );
@@ -277,7 +277,7 @@ fn req_rul_154_violations_grouped_by_type_and_rule_filtered_by_severity() {
         .expect("Violations panel")
         .set_group_mode(ViolationsGroupMode::Type);
     kit.settle();
-    wait_for_node(&mut kit, "clearance (2)");
+    wait_for_node(&mut kit, "Clearance (2)");
     let type_headers = group_header_nodes(&kit);
     let type_header_names: Vec<&str> = type_headers
         .iter()
@@ -286,9 +286,9 @@ fn req_rul_154_violations_grouped_by_type_and_rule_filtered_by_severity() {
     assert_eq!(
         type_header_names,
         vec![
-            "clearance (2)",
-            "silk_overlap (1)",
-            "track_width (1)",
+            "Clearance (2)",
+            "Silk Overlap (1)",
+            "Track Width (1)",
         ],
         "switching to Type grouping must merge clearance rules into one header"
     );
@@ -404,14 +404,16 @@ fn req_rul_155_select_violation_zooms_and_highlights() {
             let objects_text = if r.objects.is_empty() {
                 r.object_uuids.join(", ")
             } else {
-                r.objects.join(", ")
+                ticad_ui::panels::violations::format_violation_object_display(
+                    &r.objects.join(", "),
+                )
             };
             let loc_text = format!(
-                "{:.2}, {:.2}",
+                "{:.4}, {:.4}",
                 r.location.x as f64 / 1_000_000.0,
                 r.location.y as f64 / 1_000_000.0
             );
-            r.kind == parts[0]
+            ticad_ui::panels::violations::drc_check_display_title(&r.kind) == parts[0]
                 && r.rule == parts[1]
                 && objects_text == parts[3]
                 && loc_text == parts[4]
@@ -535,7 +537,7 @@ fn violations_panel_selection_does_not_drift_on_rebuild() {
         ViolationsPanel::default_placement(),
     );
     open_violations_panel(&mut kit);
-    wait_for_node(&mut kit, "clearance | Clearance");
+    wait_for_node(&mut kit, "Clearance | Clearance");
 
     // Select row 0 (Warning: clearance / Clearance).
     let rows_before = row_nodes(&kit);
@@ -621,11 +623,11 @@ fn violations_panel_shows_online_drc_violation_without_batch_run() {
         "batch marker store must be absent"
     );
 
-    wait_for_node(&mut kit, "clearance | ");
+    wait_for_node(&mut kit, "Clearance | ");
     let rows = row_nodes(&kit);
     assert!(
         rows.iter()
-            .any(|r| r.name.as_deref().is_some_and(|s| s.contains("clearance"))),
+            .any(|r| r.name.as_deref().is_some_and(|s| s.contains("Clearance"))),
         "Violations panel must show the online clearance row, got {rows:?}"
     );
     let names: Vec<String> = kit
@@ -706,4 +708,422 @@ fn severity_chips_have_distinct_icons() {
             "{label} chip must not use missing-glyph shape characters: {name:?}"
         );
     }
+}
+
+fn measure_chip_contrast(
+    shot: &ticad_ui::testkit::Screenshot,
+    rect: egui::Rect,
+) -> (f32, [u8; 3], [u8; 3]) {
+    use ticad_ui::tokens::{contrast_ratio, user_colour};
+
+    let w = shot.width as usize;
+    let h = shot.height as usize;
+    let x0 = (rect.min.x.floor().max(0.0) as usize).min(w);
+    let y0 = (rect.min.y.floor().max(0.0) as usize).min(h);
+    let x1 = (rect.max.x.ceil().max(0.0) as usize).min(w);
+    let y1 = (rect.max.y.ceil().max(0.0) as usize).min(h);
+
+    let mut counts = std::collections::HashMap::<[u8; 3], usize>::new();
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let p = shot.pixel(x as u32, y as u32);
+            *counts.entry([p[0], p[1], p[2]]).or_insert(0) += 1;
+        }
+    }
+    let bg_rgb = counts
+        .into_iter()
+        .max_by_key(|&(_, c)| c)
+        .map(|(rgb, _)| rgb)
+        .expect("non-empty chip rect");
+    let bg = user_colour([bg_rgb[0], bg_rgb[1], bg_rgb[2], 255]);
+
+    let mut best_ratio = 1.0_f32;
+    let mut best_fg = bg_rgb;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let p = shot.pixel(x as u32, y as u32);
+            let rgb = [p[0], p[1], p[2]];
+            let fg = user_colour([rgb[0], rgb[1], rgb[2], 255]);
+            let ratio = contrast_ratio(fg, bg);
+            if ratio > best_ratio {
+                best_ratio = ratio;
+                best_fg = rgb;
+            }
+        }
+    }
+    (best_ratio, best_fg, bg_rgb)
+}
+
+#[test]
+fn severity_chip_text_contrast() {
+    use ticad_ui::panels::violations::severity_chip_colors;
+    use ticad_ui::tokens::{contrast_ratio, Tokens};
+
+    for (theme_name, tokens) in [("dark", Tokens::dark()), ("light", Tokens::light())] {
+        let chips = [
+            ("Errors", tokens.fg_negative),
+            ("Warnings", tokens.fg_neutral),
+            ("Ignored", tokens.fg_text),
+        ];
+        for (chip_name, active_color) in chips {
+            for active in [true, false] {
+                let (bg, fg) = severity_chip_colors(&tokens, active, active_color);
+                let ratio = contrast_ratio(fg, bg);
+                assert!(
+                    ratio >= 4.5,
+                    "{theme_name} theme {chip_name} chip (active={active}) token contrast {ratio:.2}:1 must be >= 4.5:1 (fg={fg:?}, bg={bg:?})"
+                );
+            }
+        }
+    }
+
+    // Verify the actually painted chip pixels in both themes and both checked/unchecked states.
+    ticad_ui::i18n::set_locale("en");
+    let mut kit = common::start_shell([1280, 800]);
+    let dir = TempDir::new("sev_chip_contrast");
+    let pcb = dir.0.join("board.kicad_pcb");
+    let cmd = format!("board.new path=\"{}\"", pcb.display());
+    let r = ticad_dsl::exec_line(&mut &kit.shell_mut().state.handle, &cmd).expect("board.new");
+    assert!(!r.reply.is_error, "board.new failed: {}", r.reply.text);
+    for _ in 0..60 {
+        kit.shell_mut().state.poll_changes();
+        if kit.shell().state.snapshot.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    open_violations_panel(&mut kit);
+    wait_for_node(&mut kit, "Errors");
+
+    for theme_name in ["dark", "light"] {
+        kit.shell_mut().state.send_command(
+            "view.theme",
+            ticad_engine::command::Params::new().text("theme", theme_name),
+        );
+        kit.feed_event(egui::Event::PointerMoved(egui::Pos2::ZERO));
+        kit.settle();
+
+        for chip_label in ["Errors", "Warnings", "Ignored"] {
+            // Measure initial state, then click to toggle and measure the opposite state.
+            for pass in 0..2 {
+                let node = wait_for_node(&mut kit, chip_label);
+                let bounds = node.bounds.expect("chip bounds");
+                // Inset slightly to avoid the 1px focus/button border stroke.
+                let inner = bounds.shrink(2.0);
+                let shot = kit.screenshot();
+                let (ratio, fg, bg) = measure_chip_contrast(&shot, inner);
+                assert!(
+                    ratio >= 4.5,
+                    "{theme_name} theme {chip_label} chip (pass={pass}) painted contrast {ratio:.2}:1 must be >= 4.5:1 (fg={fg:?}, bg={bg:?}, bounds={bounds:?})"
+                );
+                let center = bounds.center();
+                kit.click_pos(center);
+                kit.settle();
+            }
+        }
+    }
+}
+
+#[test]
+fn violation_rows_use_display_titles_and_lengths() {
+    ticad_ui::i18n::set_locale("en");
+    let mut kit = common::start_shell([1280, 800]);
+    let dir = TempDir::new("viol_fmt");
+    let pcb = dir.0.join("board.kicad_pcb");
+    let cmd = format!("board.new path=\"{}\"", pcb.display());
+    let r = ticad_dsl::exec_line(&mut &kit.shell_mut().state.handle, &cmd).expect("board.new");
+    assert!(!r.reply.is_error, "board.new failed: {}", r.reply.text);
+    for _ in 0..60 {
+        kit.shell_mut().state.poll_changes();
+        if kit.shell().state.snapshot.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let source = ScriptedViolationSource {
+        rows: vec![make_row(
+            "shorting_items",
+            "",
+            Severity::Error,
+            vec!["track [SIG_A] F.Cu (0, 0)->(10, 0) w0.25 mm"],
+            vec!["trk-1"],
+            Point::mm(10.0, 20.0),
+            false,
+        )],
+    };
+    let custom_panel = ViolationsPanel::with_source(Box::new(source));
+    kit.shell_mut()
+        .add_panel_with_default(Box::new(custom_panel), ViolationsPanel::default_placement());
+    open_violations_panel(&mut kit);
+
+    wait_for_node(&mut kit, "Shorting Items");
+    let names: Vec<String> = kit
+        .widget_tree()
+        .into_iter()
+        .filter_map(|n| n.name)
+        .collect();
+    assert!(
+        !names.iter().any(|n| n.contains("shorting_items")),
+        "Violations panel must not show raw check id 'shorting_items': {names:?}"
+    );
+    assert!(
+        names.iter().any(|n| n.contains('–') && !n.contains("->")),
+        "Violations panel must format track endpoints with '–', not '->': {names:?}"
+    );
+    assert!(
+        names.iter().any(|n| n.contains("10.0000, 20.0000")),
+        "Violations panel must format locations with DisplayUnits fixed precision (4 decimals in mm): {names:?}"
+    );
+    assert!(
+        !names.iter().any(|n| n == "Group" || n.starts_with("Group (")),
+        "Group column header must be hidden while grouped: {names:?}"
+    );
+
+    // Switch display units to mil and verify location updates to 2 decimals.
+    kit.shell_mut().state.send_command(
+        "view.units",
+        ticad_engine::command::Params::new().text("unit", "mil"),
+    );
+    kit.feed_event(egui::Event::PointerMoved(egui::Pos2::ZERO));
+    kit.settle();
+    let mil_names: Vec<String> = kit
+        .widget_tree()
+        .into_iter()
+        .filter_map(|n| n.name)
+        .collect();
+    assert!(
+        mil_names.iter().any(|n| n.contains("393.70, 787.40")),
+        "Violations panel must format mil locations with DisplayUnits fixed precision (2 decimals): {mil_names:?}"
+    );
+
+    // Ungrouped mode restores the Group column.
+    kit.shell_mut()
+        .workspace
+        .panel_mut::<ViolationsPanel>(PANEL_ID)
+        .expect("Violations panel")
+        .set_group_mode(ViolationsGroupMode::None);
+    kit.settle();
+    let ungrouped_names: Vec<String> = kit
+        .widget_tree()
+        .into_iter()
+        .filter_map(|n| n.name)
+        .collect();
+    assert!(
+        ungrouped_names.iter().any(|n| n.starts_with("Group")),
+        "Group column header must appear when ungrouped: {ungrouped_names:?}"
+    );
+}
+
+#[test]
+fn violations_last_row_whole() {
+    ticad_ui::i18n::set_locale("en");
+    let mut kit = common::start_shell([1280, 800]);
+    let dir = TempDir::new("viol_last_row");
+    let pcb = dir.0.join("board.kicad_pcb");
+    let cmd = format!("board.new path=\"{}\"", pcb.display());
+    let r = ticad_dsl::exec_line(&mut &kit.shell_mut().state.handle, &cmd).expect("board.new");
+    assert!(!r.reply.is_error, "board.new failed: {}", r.reply.text);
+    for _ in 0..60 {
+        kit.shell_mut().state.poll_changes();
+        if kit.shell().state.snapshot.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let rows: Vec<ViolationRow> = (0..12)
+        .map(|i| {
+            let uuid = Box::leak(format!("trk-{i}").into_boxed_str());
+            make_row(
+                "clearance",
+                "Clearance",
+                Severity::Error,
+                vec!["track [SIG_A] F.Cu (0, 0)->(10, 0) w0.25 mm"],
+                vec![uuid],
+                Point::mm(i as f64, 5.0),
+                false,
+            )
+        })
+        .collect();
+    let mut custom_panel = ViolationsPanel::with_source(Box::new(ScriptedViolationSource { rows }));
+    custom_panel.set_group_mode(ViolationsGroupMode::None);
+    kit.shell_mut()
+        .add_panel_with_default(Box::new(custom_panel), ViolationsPanel::default_placement());
+    kit.shell_mut().workspace.apply_shipped_preset("Routing");
+    kit.settle();
+
+    wait_for_node(&mut kit, "Clearance");
+    let visible_rows = row_nodes(&kit);
+    assert!(
+        !visible_rows.is_empty(),
+        "expected visible violation rows in Routing preset"
+    );
+
+    let row_h = kit.shell().state.ui_tokens.row;
+    let viewport = kit
+        .shell()
+        .workspace
+        .panel::<ViolationsPanel>(PANEL_ID)
+        .expect("Violations panel")
+        .table_state()
+        .last_viewport_rect()
+        .expect("table viewport rect");
+    let cmd_rect = kit.shell().regions.command_line.expect("command_line rect");
+
+    let last = visible_rows.last().unwrap();
+    let b = last.bounds.expect("last row bounds");
+    let rendered_h = b.max.y - b.min.y;
+    assert!(
+        rendered_h >= row_h - 0.5,
+        "last visible row height {rendered_h:.1} must be a whole row (>= {row_h:.1}), bounds={b:?}, viewport={viewport:?}"
+    );
+    assert!(
+        b.max.y <= viewport.max.y + 0.5,
+        "last visible row bottom {:.1} must not exceed viewport bottom {:.1} (row_h={row_h:.1}, rows={}, first_y={:?}, last_b={b:?}, viewport={viewport:?}, cmd_rect={cmd_rect:?})",
+        b.max.y,
+        viewport.max.y,
+        visible_rows.len(),
+        visible_rows.first().and_then(|r| r.bounds).map(|r| r.min.y),
+    );
+    assert!(
+        b.max.y <= cmd_rect.min.y + 0.5,
+        "last visible row bottom {:.1} must stay above command line top {:.1}",
+        b.max.y,
+        cmd_rect.min.y
+    );
+}
+
+#[test]
+fn severity_chips_expose_toggled_state() {
+    ticad_ui::i18n::set_locale("en");
+    let mut kit = common::start_shell([1280, 800]);
+    let dir = TempDir::new("sev_chip_toggle");
+    let pcb = dir.0.join("board.kicad_pcb");
+    let cmd = format!("board.new path=\"{}\"", pcb.display());
+    let r = ticad_dsl::exec_line(&mut &kit.shell_mut().state.handle, &cmd).expect("board.new");
+    assert!(!r.reply.is_error, "board.new failed: {}", r.reply.text);
+    for _ in 0..60 {
+        kit.shell_mut().state.poll_changes();
+        if kit.shell().state.snapshot.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    open_violations_panel(&mut kit);
+
+    for (label, initial) in [
+        ("Errors", true),
+        ("Warnings", true),
+        ("Ignored", true),
+        ("Waived", true),
+    ] {
+        let node = wait_for_node(&mut kit, label);
+        assert_eq!(
+            node.toggled,
+            Some(initial),
+            "{label} chip must expose initial toggled={initial} in AccessKit; got {:?}",
+            node.toggled
+        );
+        let bounds = node.bounds.expect("chip bounds");
+        kit.click_pos(bounds.center());
+        kit.settle();
+        let after = wait_for_node(&mut kit, label);
+        assert_eq!(
+            after.toggled,
+            Some(!initial),
+            "{label} chip must expose toggled={} after click; got {:?}",
+            !initial,
+            after.toggled
+        );
+    }
+}
+
+#[test]
+fn drc_rule_display_title_matches_ticad_drc_strings() {
+    use ticad_model::board::{LayerDef, Track, TrackGeom, Via};
+    use ticad_model::{Board, LayerId, NetId, Point};
+    use ticad_drc::{run_board, DrcOptions};
+    use ticad_ui::panels::violations::{drc_check_display_title, drc_rule_display_title};
+
+    let mut board = Board::new();
+    for id in [LayerId::F_CU, LayerId::B_CU] {
+        board.layers.push(LayerDef {
+            id,
+            kind: "signal".into(),
+            user_name: None,
+            function: None,
+        });
+    }
+    let net_a = board.intern_net("SIG_A");
+
+    // Track on SIG_A from (0, 0) to (10, 0) -> track_dangling ("track has unconnected end"),
+    // and overlapping via on NetId::NONE at (5, 0) -> shorting_items ("shorting items").
+    board.tracks.push(Track {
+        geom: TrackGeom::Segment {
+            a: Point::mm(0.0, 0.0),
+            b: Point::mm(10.0, 0.0),
+        },
+        width: 250_000,
+        layer: LayerId::F_CU,
+        net: net_a,
+        locked: false,
+        uuid: "t1".into(),
+    });
+    board.vias.push(Via {
+        pos: Point::mm(5.0, 0.0),
+        size: 600_000,
+        drill: 300_000,
+        layers: (LayerId::F_CU, LayerId::B_CU),
+        net: NetId::NONE,
+        locked: false,
+        unused: Default::default(),
+        padstack: Default::default(),
+        drill_info: Default::default(),
+        uuid: "v_short".into(),
+    });
+
+    // Via on SIG_A connected only on F.Cu -> via_dangling
+    // ("via is not connected or connected on only one layer").
+    board.vias.push(Via {
+        pos: Point::mm(20.0, 0.0),
+        size: 600_000,
+        drill: 300_000,
+        layers: (LayerId::F_CU, LayerId::B_CU),
+        net: net_a,
+        locked: false,
+        unused: Default::default(),
+        padstack: Default::default(),
+        drill_info: Default::default(),
+        uuid: "v1".into(),
+    });
+    board.tracks.push(Track {
+        geom: TrackGeom::Segment {
+            a: Point::mm(20.0, 0.0),
+            b: Point::mm(25.0, 0.0),
+        },
+        width: 250_000,
+        layer: LayerId::F_CU,
+        net: net_a,
+        locked: false,
+        uuid: "t3".into(),
+    });
+
+    let violations = run_board(&board, &DrcOptions::default());
+
+    ticad_ui::i18n::set_locale("qps");
+    for kind in ["shorting_items", "track_dangling", "via_dangling"] {
+        let v = violations
+            .iter()
+            .find(|v| v.kind == kind)
+            .unwrap_or_else(|| panic!("expected ticad-drc violation of kind {kind}"));
+        let kind_title = drc_check_display_title(v.kind);
+        let title = drc_rule_display_title(&v.rule, &kind_title, v.kind);
+        assert_ne!(
+            title, v.rule,
+            "drc_rule_display_title fell back to raw ticad-drc rule {:?} for kind {kind}",
+            v.rule
+        );
+    }
+    ticad_ui::i18n::set_locale("en");
 }
