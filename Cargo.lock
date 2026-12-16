@@ -3743,6 +3743,8 @@ dependencies = [
  "ticad-agent",
  "ticad-conn",
  "ticad-core",
+ "ticad-edit",
+ "ticad-engine",
  "ticad-geom",
  "ticad-gpu",
  "ticad-model",
