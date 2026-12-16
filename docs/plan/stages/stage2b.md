@@ -3452,6 +3452,86 @@ otherwise, and new Fluent keys go in their feature's section of `en.ftl`/`qps.ft
   matches the conformance catalogue (a test reading both).
 - Review focus: `measure_*`, `move_*`, `overview_*` and the new `_200w` shots.
 
+### Wave 14 (gate closeout, fourth review)
+
+From the fourth UI guide review of 2026-12-16 (shots of main 70eeaff3 merged with T2.600, T2.604 and
+T2.607; review notes in `bench/stage2-uig-review4.md`). Two blocking findings, both in the
+pseudo-locale, plus one canvas overlap. New tests go in their own test files unless a task says
+otherwise.
+
+#### T2.608 Status bar in the pseudo-locale and the Grid cell [S]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_UI_003
+- Depends on: T2.600
+- Files: crates/ticad-ui/src/status.rs, crates/ticad-ui/src/status_fields.rs,
+  crates/ticad-ui/tests/status.rs, crates/ticad-ui/tests/conformance.rs
+- Do: In every `_qps` shot with a cursor position the Grid cell is dropped, and the tool hint gets
+  about 40 px ("[Čłīčķ …") in `route_qps`, `drag_qps`, `move_qps`, `draw_qps`, `vertex_qps`,
+  `measure_qps`, `select_qps` and `violation_marker_qps`; in English `drag_*` and `measure_*` also drop
+  Grid, whose hint is one long part that is elided anyway (UIG-015, UIG-058, UIG-121). Grid has the
+  lowest drop priority of the UIG-015 cells (`status.rs`, around lines 354-363) and the drop loops
+  (around 493-527) remove it even when the hint stays elided. Make Grid as stable as the other
+  UIG-015 cells; drop a fixed cell only when that makes the first hint part fit whole, never to
+  gain room for text that is elided regardless; and size reserved widths to the longest value
+  actually shown, not wider (`status_fields.rs`). Status cells that are not UIG-015 cells (the
+  "Software renderer" and "Journal" indicators, about 310 px in qps) give way first. The T2.600
+  test `tool_hint_first_part_whole_at_1280` (`tests/status.rs`) passed while the shots fail. It
+  already sets the indicators; the gaps are that only Route is tested mid-operation (other tools
+  are skipped when their idle hint is empty), that it splits parts on every "·" although the qps
+  padding uses the same character (U+00B7), and that nothing asserts the Grid cell. First make the
+  test fail on today's code: put the assertions on the conformance screenshot sessions themselves
+  (every tool screen as captured, en and qps), split hint parts on " · " outside brackets, and
+  assert Grid.
+- Tests: status_bar_of_every_captured_screen (in `tests/conformance.rs`: for each tool screen as
+  captured, en and qps, the first hint part shows unelided and Grid is present; shown failing
+  before the fix); no_cell_dropped_for_an_elided_hint.
+- Review focus: the status bar of every `_qps` shot and of `drag_*` and `measure_*`.
+
+#### T2.609 Table headers and the overflow button in the pseudo-locale [S]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_UI_003
+- Depends on: T2.604, T2.606
+- Files: crates/ticad-ui/src/widgets/item_table.rs, crates/ticad-ui/tests/i18n.rs,
+  crates/ticad-ui/tests/icons.rs, crates/ticad-ui/src/dialogs/shortcuts.rs, crates/ticad-ui/src/tool_options.rs,
+  crates/ticad-ui/src/panels/search.rs, crates/ticad-ui/src/panels/violations.rs,
+  crates/ticad-ui/src/panels/eco_review.rs, crates/ticad-ui/locales/en.ftl,
+  crates/ticad-ui/locales/qps.ftl
+- Do: The tool options overflow button reads "[Møřē ▯ ··]" in `route_qps` and `tool_options_qps`:
+  the "▾" of `tool-options-more` (`en.ftl` around line 1174, `qps.ftl` around 1176, used at
+  `tool_options.rs:174`) is not in the bundled font, so English shows the box too whenever the bar
+  overflows. Draw the arrow as an icon, not a text glyph. Table headers are still elided in qps:
+  "Reference" in `search_qps` (`panels/search.rs`, fixed width 90), "Waived" in `violations_qps`
+  and "Include" in `netlist_changes_qps`, where the empty-state text is also cut by the buttons
+  (UIG-121). T2.604 fixed Layers and Object List one panel at a time; fix it once in the shared
+  table: `widgets/item_table.rs` uses each column's fixed `default_width` (around lines 310 and
+  674), so make a column's minimum width its translated header plus padding. The glyph tests did
+  not catch the box: `every_qps_glyph_is_in_the_font` (`tests/i18n.rs`) already scans `qps.ftl`,
+  which contains "▾", and the English check (`tests/icons.rs`) uses egui's default fonts, not the
+  bundled ones. First make the glyph test fail on "▾" by checking against the fonts the app
+  actually installs, then fix the string.
+- Tests: no_item_table_header_elided (every panel and dialog that uses `ItemTable`, Shortcuts
+  included, en and qps); every_ftl_glyph_is_in_the_bundled_fonts (en and qps, against the installed
+  fonts; shown failing on "▾" before the fix);
+  netlist_changes_empty_state_whole_in_qps.
+- Review focus: `search_qps`, `violations_qps`, `netlist_changes_qps`, `route_qps`,
+  `tool_options_qps`.
+
+#### T2.610 Snap label over the drag error, marker label [S]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_UI_003
+- Depends on: T2.607
+- Files: crates/ticad-ui/src/overlays/cursor.rs, crates/ticad-ui/src/overlays/mod.rs,
+  crates/ticad-edit/src/overlays/markers.rs
+- Do: In `drag_*` the "Grid" snap label is drawn over the first word of the reject reason, so it
+  reads "Grid would break a required connection…" (`overlays/cursor.rs` around line 227): place
+  the snap label clear of the drag reason. The obstacle placement T2.607 added for move and
+  measure (`overlays/mod.rs`) handles line segments only: extend it to text rectangles. In `violation_marker_*` the clearance label "0.000 mm" is partly under the marker glyph
+  and has 3 decimals where UIG-126 gives 4 (`overlays/markers.rs` around line 328): offset it
+  clear of the glyph and format it with the shared readout format (`DisplayUnits`).
+- Tests: drag_snap_label_clear_of_reason; marker_label_clear_of_glyph;
+  marker_label_uses_readout_precision.
+- Review focus: `drag_*` and `violation_marker_*`.
+
 ### Gate
 
 Part B is complete when all of the following hold on `main`:
@@ -3461,7 +3541,7 @@ Part B is complete when all of the following hold on `main`:
 2. **Requirement tests.** `python3 scripts/stage_gate.py 2` reports *pass* for every requirement
    of stages 1 and 2 (152 and 553), which includes the 312 of `docs/plan/parts/stage2b.txt`
    (`--reqs docs/plan/parts/stage2b.txt` reports this part alone); T2.580 and the gate closeout
-   tasks T2.584-T2.607 are merged.
+   tasks T2.584-T2.610 are merged.
 3. **Workspace tests.** `cargo test --release --workspace` is green, including every
    `parity(...)` command test: each part B command gives byte-identical boards through the
    registry, tl and MCP, and is one undo step.
