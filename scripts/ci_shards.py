@@ -9,7 +9,9 @@ Every command is `cargo test --release --features ticad-script/python --no-fail-
 single full run was. Shards 1 to 3 name their packages; the last shard is the workspace minus
 those, so a new crate is always tested. Balanced on CI timings of 2026-12-16 (about 40 min in
 one job): the undo sweep alone took 13.6 min, so its three tests are split over shards 1 and 2
-(they take turns inside one process, which no longer matters on separate runners).
+(they take turns inside one process, which no longer matters on separate runners). First run of
+this layout (2026-12-16): shards 13, 28, 18 and 17 min with ticad and ticad-fab in shard 2, so
+they moved to shard 1.
 A package selection must reach ticad-script, or cargo rejects the feature; each named shard
 therefore includes a package that depends on it (ticad-testkit, ticad-fab, ticad-script). The
 project's own crates then resolve their features as under --workspace; a few additive features of
@@ -24,9 +26,9 @@ SEQUENCES = ["req_ui_174_random_sequence_undoes_and_redoes", "req_ui_176_every_c
 
 # shard -> list of (selection args, libtest args)
 NAMED = {
-    1: [(["-p", "ticad-testkit"], [a for s in SEQUENCES for a in ("--skip", s)])],
-    2: [(["-p", "ticad-testkit", "--test", "undo_sweep"], SEQUENCES),
+    1: [(["-p", "ticad-testkit"], [a for s in SEQUENCES for a in ("--skip", s)]),
         (["-p", "ticad", "-p", "ticad-fab"], [])],
+    2: [(["-p", "ticad-testkit", "--test", "undo_sweep"], SEQUENCES)],
     3: [(["-p", "ticad-ui", "-p", "ticad-route", "-p", "ticad-script"], [])],
 }
 LAST = 4
