@@ -3456,7 +3456,8 @@ otherwise, and new Fluent keys go in their feature's section of `en.ftl`/`qps.ft
 
 From the fourth UI guide review of 2026-12-16 (shots of main 70eeaff3 merged with T2.600, T2.604 and
 T2.607; review notes in `bench/stage2-uig-review4.md`). Two blocking findings, both in the
-pseudo-locale, plus one canvas overlap. New tests go in their own test files.
+pseudo-locale, plus one canvas overlap. New tests go in their own test files unless a task says
+otherwise.
 
 #### T2.608 Status bar in the pseudo-locale and the Grid cell [S]
 - Requirements: none (infrastructure)
