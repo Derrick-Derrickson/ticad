@@ -928,11 +928,11 @@ fn generic_library() -> String {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/materials/generic.toml").display().to_string()
 }
 
-/// Route commands that cannot run alone: the first five need an open route, and `route.variants`
+/// Route commands that cannot run alone: all but `route.variants` need an open route, and it
 /// needs the pads of an unrouted connection. The interactive route test runs the open-route
 /// commands in sequence, and `commands_route.rs` runs them and `route.variants` against the
 /// engine's own methods.
-const NEEDS_ROUTE: &[&str] = &["route.abort", "route.auto", "route.commit", "route.follow", "route.pick", "route.shove", "route.to", "route.undo", "route.variants", "route.via", "tool.back"];
+const NEEDS_ROUTE: &[&str] = &["route.abort", "route.auto", "route.commit", "route.complete", "route.follow", "route.pick", "route.shove", "route.to", "route.undo", "route.variants", "route.via", "tool.back"];
 
 // req: REQ_UI_176
 #[test]
