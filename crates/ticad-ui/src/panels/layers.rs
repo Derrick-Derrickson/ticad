@@ -276,6 +276,36 @@ struct ColorEditState {
     pending_commit: bool,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct LayerColWidths {
+    active: f32,
+    visible: f32,
+    color: f32,
+    name: f32,
+    layer_type: f32,
+    side: f32,
+}
+
+impl LayerColWidths {
+    fn total(self) -> f32 {
+        self.active + self.visible + self.color + self.name + self.layer_type + self.side
+    }
+}
+
+fn header_col_width(ui: &egui::Ui, tokens: &Tokens, label: &str, min_w: f32) -> f32 {
+    let pad = tokens.space_s * 0.5;
+    let text_w = ui.fonts_mut(|f| {
+        f.layout_no_wrap(
+            label.to_owned(),
+            tokens.text_small.clone(),
+            tokens.fg_inactive,
+        )
+        .size()
+        .x
+    });
+    (text_w + pad * 2.0).ceil().max(min_w)
+}
+
 /// Dockable Layers panel (REQ_UI_079, REQ_UI_092, REQ_UI_093).
 pub struct LayersPanel {
     editing_color: Option<ColorEditState>,
@@ -308,28 +338,21 @@ impl LayersPanel {
         shell.add_panel_with_default(Box::new(Self::new()), Self::default_placement());
     }
 
-    fn draw_header(
-        &self,
-        ui: &mut egui::Ui,
-        tokens: &Tokens,
-        name_w: f32,
-        type_w: f32,
-        side_w: f32,
-    ) {
-        let total_w = COL_ACTIVE_W + COL_VISIBLE_W + COL_COLOR_W + name_w + type_w + side_w;
+    fn draw_header(&self, ui: &mut egui::Ui, tokens: &Tokens, cols: LayerColWidths) {
+        let total_w = cols.total();
         let (rect, _) = ui.allocate_exact_size(egui::vec2(total_w, tokens.row), egui::Sense::hover());
         ui.painter()
             .rect_filled(rect, egui::CornerRadius::ZERO, tokens.bg_window_alt);
         let mut x = rect.left();
         let headers = [
-            (tr!("layers-col-active", context: "Layers table header: active"), COL_ACTIVE_W),
-            (tr!("layers-col-visible", context: "Layers table header: visibility"), COL_VISIBLE_W),
-            (tr!("layers-col-color", context: "Layers table header: colour"), COL_COLOR_W),
-            (tr!("layers-col-name", context: "Layers table header: layer name"), name_w),
-            (tr!("layers-col-type", context: "Layers table header: layer type"), type_w),
-            (tr!("layers-col-side", context: "Layers table header: layer side"), side_w),
+            (tr!("layers-col-active", context: "Layers table header: active"), cols.active),
+            (tr!("layers-col-visible", context: "Layers table header: visibility"), cols.visible),
+            (tr!("layers-col-color", context: "Layers table header: colour"), cols.color),
+            (tr!("layers-col-name", context: "Layers table header: layer name"), cols.name),
+            (tr!("layers-col-type", context: "Layers table header: layer type"), cols.layer_type),
+            (tr!("layers-col-side", context: "Layers table header: layer side"), cols.side),
         ];
-        for (label, w) in headers {
+        for (idx, (label, w)) in headers.into_iter().enumerate() {
             if w <= 0.0 {
                 continue;
             }
@@ -337,6 +360,14 @@ impl LayersPanel {
                 egui::pos2(x, rect.top()),
                 egui::vec2(w, tokens.row),
             );
+            let resp = ui.interact(
+                cell,
+                ui.make_persistent_id(("layers_hdr", idx)),
+                egui::Sense::hover(),
+            );
+            resp.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::ColumnHeader, true, label.clone())
+            });
             paint_truncated_text(
                 ui,
                 cell,
@@ -355,16 +386,14 @@ impl LayersPanel {
         ui: &mut egui::Ui,
         row: &LayerRow,
         row_idx: usize,
-        name_w: f32,
-        type_w: f32,
-        side_w: f32,
+        cols: LayerColWidths,
         has_focus: bool,
         tokens: &Tokens,
         theme_name: &str,
         state: &mut ShellState,
     ) -> bool {
         let row_h = tokens.row;
-        let total_w = COL_ACTIVE_W + COL_VISIBLE_W + COL_COLOR_W + name_w + type_w + side_w;
+        let total_w = cols.total();
         let (rect, row_resp) = ui.allocate_exact_size(egui::vec2(total_w, row_h), egui::Sense::click());
 
         row_resp.widget_info(|| {
@@ -401,7 +430,7 @@ impl LayersPanel {
         let mut x = rect.left();
 
         // 1. Active-layer selector.
-        let active_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(COL_ACTIVE_W, row_h));
+        let active_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(cols.active, row_h));
         let active_resp = ui.interact(
             active_rect,
             ui.make_persistent_id(("layer_active", row.id.0)),
@@ -428,10 +457,10 @@ impl LayersPanel {
             active_resp.request_focus();
             state.send_command("layer.set", Params::new().text("name", &row.canonical_name));
         }
-        x += COL_ACTIVE_W;
+        x += cols.active;
 
         // 2. Visibility toggle.
-        let vis_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(COL_VISIBLE_W, row_h));
+        let vis_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(cols.visible, row_h));
         let vis_resp = ui.interact(
             vis_rect,
             ui.make_persistent_id(("layer_visible", row.id.0)),
@@ -461,10 +490,10 @@ impl LayersPanel {
             params.0.insert("visible".into(), Value::Bool(!row.visible));
             state.send_command("layer.show", params);
         }
-        x += COL_VISIBLE_W;
+        x += cols.visible;
 
         // 3. Colour swatch (opens theme colour picker for this layer).
-        let col_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(COL_COLOR_W, row_h));
+        let col_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(cols.color, row_h));
         let col_resp = ui.interact(
             col_rect,
             ui.make_persistent_id(("layer_color", row.id.0)),
@@ -501,10 +530,10 @@ impl LayersPanel {
                 });
             }
         }
-        x += COL_COLOR_W;
+        x += cols.color;
 
         // 4. User-defined (or canonical) layer name.
-        let name_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(name_w, row_h));
+        let name_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(cols.name, row_h));
         paint_truncated_text(
             ui,
             name_rect,
@@ -513,11 +542,11 @@ impl LayersPanel {
             tokens.text_body.clone(),
             text_color,
         );
-        x += name_w;
+        x += cols.name;
 
         // 5. Layer type text (UIG-133).
-        if type_w > 0.0 {
-            let type_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(type_w, row_h));
+        if cols.layer_type > 0.0 {
+            let type_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(cols.layer_type, row_h));
             paint_truncated_text(
                 ui,
                 type_rect,
@@ -526,12 +555,12 @@ impl LayersPanel {
                 tokens.text_small.clone(),
                 tokens.fg_inactive,
             );
-            x += type_w;
+            x += cols.layer_type;
         }
 
         // 6. Layer side marker (UIG-133).
-        if side_w > 0.0 {
-            let side_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(side_w, row_h));
+        if cols.side > 0.0 {
+            let side_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(cols.side, row_h));
             paint_truncated_text(
                 ui,
                 side_rect,
@@ -747,17 +776,62 @@ impl Panel for LayersPanel {
         let has_focus = self.has_focus;
 
         let avail_w = ui.available_width();
-        let icon_cols_w = COL_ACTIVE_W + COL_VISIBLE_W + COL_COLOR_W;
+        let active_w = header_col_width(
+            ui,
+            &tokens,
+            &tr!("layers-col-active", context: "Layers table header: active"),
+            COL_ACTIVE_W,
+        );
+        let vis_w = header_col_width(
+            ui,
+            &tokens,
+            &tr!("layers-col-visible", context: "Layers table header: visibility"),
+            COL_VISIBLE_W,
+        );
+        let color_w = header_col_width(
+            ui,
+            &tokens,
+            &tr!("layers-col-color", context: "Layers table header: colour"),
+            COL_COLOR_W,
+        );
+        let name_min_w = header_col_width(
+            ui,
+            &tokens,
+            &tr!("layers-col-name", context: "Layers table header: layer name"),
+            90.0,
+        );
+        let type_min_w = header_col_width(
+            ui,
+            &tokens,
+            &tr!("layers-col-type", context: "Layers table header: layer type"),
+            COL_TYPE_W,
+        );
+        let side_min_w = header_col_width(
+            ui,
+            &tokens,
+            &tr!("layers-col-side", context: "Layers table header: layer side"),
+            COL_SIDE_W,
+        );
+
+        let icon_cols_w = active_w + vis_w + color_w;
         let remaining = (avail_w - icon_cols_w).max(30.0);
-        let (name_w, type_w, side_w) = if remaining >= 90.0 + COL_TYPE_W + COL_SIDE_W {
-            (remaining - COL_TYPE_W - COL_SIDE_W, COL_TYPE_W, COL_SIDE_W)
-        } else if remaining >= 90.0 + COL_SIDE_W {
-            (remaining - COL_SIDE_W, 0.0, COL_SIDE_W)
+        let (name_w, type_w, side_w) = if remaining >= name_min_w + type_min_w + side_min_w {
+            (remaining - type_min_w - side_min_w, type_min_w, side_min_w)
+        } else if remaining >= name_min_w + side_min_w {
+            (remaining - side_min_w, 0.0, side_min_w)
         } else {
             (remaining.max(24.0), 0.0, 0.0)
         };
+        let cols = LayerColWidths {
+            active: active_w,
+            visible: vis_w,
+            color: color_w,
+            name: name_w,
+            layer_type: type_w,
+            side: side_w,
+        };
 
-        self.draw_header(ui, &tokens, name_w, type_w, side_w);
+        self.draw_header(ui, &tokens, cols);
         ui.separator();
 
         let mut any_focused = false;
@@ -773,9 +847,7 @@ impl Panel for LayersPanel {
                         ui,
                         row,
                         idx,
-                        name_w,
-                        type_w,
-                        side_w,
+                        cols,
                         has_focus,
                         &tokens,
                         &theme_name,

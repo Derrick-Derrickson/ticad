@@ -1229,7 +1229,7 @@ impl Panel for QueryBuilderPanel {
                 let mut run_filter = false;
                 let mut run_save = false;
 
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     let select_label = tr!(
                         "query-builder-action-select",
                         context: "Button to select board objects matching the query"
@@ -1298,7 +1298,7 @@ impl Panel for QueryBuilderPanel {
                 });
 
                 if save_cmd_registered {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         let name_label = tr!(
                             "query-builder-save-name-label",
                             context: "Label for saved query name field"
@@ -1308,7 +1308,8 @@ impl Panel for QueryBuilderPanel {
                                 .font(tokens.text_small.clone())
                                 .color(tokens.fg_inactive),
                         );
-                        let name_resp = ui.add(TextEdit::singleline(&mut self.save_name).desired_width(140.0));
+                        let field_w = 140.0_f32.min(ui.available_width().max(48.0));
+                        let name_resp = ui.add(TextEdit::singleline(&mut self.save_name).desired_width(field_w));
                         crate::a11y::label_response(
                             &name_resp,
                             egui::accesskit::Role::TextInput,

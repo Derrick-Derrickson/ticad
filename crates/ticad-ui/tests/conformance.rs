@@ -2955,3 +2955,377 @@ fn panel_headers_follow_locale_change() {
         "Shortcuts dialog kept qps strings after switching qps -> en: {leftover_shortcuts:?}"
     );
 }
+
+fn find_container_for_widget(
+    r: egui::Rect,
+    screen_kind: ScreenKind,
+    screen_id: &str,
+    regions: &ticad_ui::app::RegionRects,
+    dialog_rects: &[egui::Rect],
+) -> Option<(&'static str, egui::Rect)> {
+    let center = r.center();
+    // Top bars and toolbox never overlap panels.
+    let top_bars: &[(&str, Option<egui::Rect>)] = &[
+        ("menubar", regions.menubar),
+        ("toolbar", regions.toolbar),
+        ("tool_options", regions.tool_options),
+        ("toolbox", regions.toolbox),
+    ];
+    for &(name, maybe_rect) in top_bars {
+        if let Some(bar) = maybe_rect {
+            let matches_axis = if name == "toolbox" {
+                bar.y_range().contains(center.y) && center.x <= bar.max.x + 24.0
+            } else {
+                bar.y_range().contains(center.y)
+            };
+            if matches_axis {
+                return Some((name, bar));
+            }
+        }
+    }
+    if screen_kind == ScreenKind::Dialog {
+        for &win in dialog_rects {
+            if win.x_range().contains(center.x) && center.y >= win.min.y - 2.0 {
+                return Some(("dialog", win));
+            }
+        }
+    }
+    if screen_kind == ScreenKind::Panel
+        && let Some(&panel_rect) = regions.panel_rects.get(screen_id)
+        && panel_rect.x_range().contains(center.x)
+        && center.y >= panel_rect.min.y - 28.0
+    {
+        return Some(("panel", panel_rect));
+    }
+    let bottom_bars: &[(&str, Option<egui::Rect>)] = &[
+        ("command_line", regions.command_line),
+        ("status_bar", regions.status_bar),
+    ];
+    for &(name, maybe_rect) in bottom_bars {
+        if let Some(bar) = maybe_rect
+            && bar.y_range().contains(center.y)
+        {
+            return Some((name, bar));
+        }
+    }
+    for &panel_rect in regions.panel_rects.values() {
+        if panel_rect.expand(2.0).contains(center) {
+            return Some(("panel", panel_rect));
+        }
+    }
+    if let Some(canvas) = regions.canvas
+        && canvas.expand(2.0).contains(center)
+    {
+        return Some(("canvas", canvas));
+    }
+    None
+}
+
+// Infrastructure test, no requirement (T2.604: every interactive widget rect lies inside its panel or bar in qps).
+#[test]
+fn no_control_outside_its_container_in_qps() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let catalogue = ScreenCatalogue::stage2a();
+    let mut shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
+        .expect("headless shell starts on lavapipe");
+    shell.shell.register_default_panels();
+    shell.egui_ctx().enable_accesskit();
+
+    let _board = common::TempBoard::open_with_tracks_and_violation(&mut shell, "qps_containers");
+
+    set_theme(&mut shell, ThemeMode::Dark);
+    set_language(&mut shell, "qps");
+    shell.set_scale_factor(1.0);
+
+    let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
+    let mut violations = Vec::new();
+
+    for entry in catalogue.entries() {
+        if entry.id == "empty_window" {
+            continue;
+        }
+        let mut ak = AccessKitSnapshot::default();
+        (entry.activate)(&mut shell);
+        step_and_sync(&mut shell, &mut ak);
+
+        let regions = shell.regions().clone();
+        let nodes = ak.live_nodes();
+        let dialog_rects: Vec<egui::Rect> = nodes
+            .iter()
+            .filter(|(_, n, _)| n.role() == Role::Window)
+            .filter_map(|(_, n, _)| {
+                n.bounds().map(|b| {
+                    egui::Rect::from_min_max(
+                        egui::pos2(b.x0 as f32, b.y0 as f32),
+                        egui::pos2(b.x1 as f32, b.y1 as f32),
+                    )
+                })
+            })
+            .collect();
+
+        for (id, node, in_scroll) in &nodes {
+            let role = node.role();
+            if !is_interactive_role(role) {
+                continue;
+            }
+            let Some(b) = node.bounds() else {
+                continue;
+            };
+            let r = egui::Rect::from_min_max(
+                egui::pos2(b.x0 as f32, b.y0 as f32),
+                egui::pos2(b.x1 as f32, b.y1 as f32),
+            );
+            if r.width() <= 0.0 || r.height() <= 0.0 {
+                continue;
+            }
+            let label = node.label().unwrap_or("");
+            if role == Role::Button && label == "Close window" {
+                continue;
+            }
+
+            let is_horizontal_table_screen = matches!(
+                entry.id,
+                "main_window"
+                    | "object_list"
+                    | "netlist_changes"
+                    | "versions"
+                    | "board_setup"
+                    | "nets"
+                    | "search"
+            );
+
+            if let Some((cname, crect)) =
+                find_container_for_widget(r, entry.kind, entry.id, &regions, &dialog_rects)
+            {
+                // Dock tab bar buttons sit just above `panel_rect` inside `dock_area` or `bottom_dock`.
+                if cname == "panel" && r.max.y <= crect.min.y + 1.0 {
+                    let in_dock = regions
+                        .dock_area
+                        .is_some_and(|d| d.expand(2.5).contains_rect(r))
+                        || regions
+                            .bottom_dock
+                            .is_some_and(|d| d.expand(2.5).contains_rect(r));
+                    if !in_dock {
+                        violations.push(format!(
+                            "[{}] {:?} ({:?}) rect=({:.1},{:.1})..({:.1},{:.1}) outside dock",
+                            entry.id, label, role, r.min.x, r.min.y, r.max.x, r.max.y,
+                        ));
+                    }
+                    continue;
+                }
+                let is_fixed_bar = matches!(
+                    cname,
+                    "menubar" | "toolbar" | "tool_options" | "toolbox" | "command_line" | "status_bar"
+                );
+                let fits = if is_fixed_bar {
+                    crect.expand(2.5).contains_rect(r) && viewport.expand(2.5).contains_rect(r)
+                } else if is_horizontal_table_screen {
+                    // Horizontally scrolled tables (ItemTable) may extend horizontally inside ScrollView.
+                    true
+                } else {
+                    // Vertical ScrollAreas in panels/dialogs clip vertically; check horizontal bounds
+                    // for widgets within the visible vertical band.
+                    let in_y_band = r.max.y >= crect.min.y - 2.5 && r.min.y <= crect.max.y + 2.5;
+                    !in_y_band || (r.min.x >= crect.min.x - 2.5 && r.max.x <= crect.max.x + 2.5)
+                };
+                if !fits {
+                    violations.push(format!(
+                        "[{}] {:?} ({:?}) rect=({:.1},{:.1})..({:.1},{:.1}) outside {} rect=({:.1},{:.1})..({:.1},{:.1})",
+                        entry.id,
+                        label,
+                        role,
+                        r.min.x,
+                        r.min.y,
+                        r.max.x,
+                        r.max.y,
+                        cname,
+                        crect.min.x,
+                        crect.min.y,
+                        crect.max.x,
+                        crect.max.y,
+                    ));
+                }
+            } else if !is_horizontal_table_screen && !*in_scroll && !viewport.expand(2.5).contains_rect(r) {
+                violations.push(format!(
+                    "[{}] {:?} ({:?}) {:?} outside viewport {:?}",
+                    entry.id, label, id, r, viewport
+                ));
+            }
+        }
+
+        (entry.deactivate)(&mut shell);
+    }
+
+    set_language(&mut shell, "en");
+    assert!(
+        violations.is_empty(),
+        "Interactive controls clipped outside their containers in qps:\n{}",
+        violations.join("\n")
+    );
+}
+
+// Infrastructure test, no requirement (T2.604: column headers in layers_qps and object_list_qps are not elided).
+#[test]
+fn headers_not_elided_in_qps() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
+        .expect("headless shell starts on lavapipe");
+    shell.shell.register_default_panels();
+    shell.egui_ctx().enable_accesskit();
+
+    let _board = common::TempBoard::open_with_tracks_and_violation(&mut shell, "qps_headers");
+    set_theme(&mut shell, ThemeMode::Dark);
+    set_language(&mut shell, "qps");
+    shell.set_scale_factor(1.0);
+
+    let tokens = Tokens::for_theme(ThemeMode::Dark);
+    let mut violations = Vec::new();
+
+    // 1. layers_qps: check every ColumnHeader node emitted by LayersPanel::draw_header.
+    {
+        let mut ak = AccessKitSnapshot::default();
+        shell.shell.workspace.show_panel("layers");
+        step_and_sync(&mut shell, &mut ak);
+
+        let expected_headers = [
+            ticad_ui::tr!("layers-col-active"),
+            ticad_ui::tr!("layers-col-visible"),
+            ticad_ui::tr!("layers-col-color"),
+            ticad_ui::tr!("layers-col-name"),
+            ticad_ui::tr!("layers-col-type"),
+            ticad_ui::tr!("layers-col-side"),
+        ];
+        let hdr_nodes: Vec<_> = ak
+            .live_nodes()
+            .into_iter()
+            .filter(|(_, n, _)| n.role() == Role::ColumnHeader)
+            .collect();
+        if hdr_nodes.len() < 4 {
+            violations.push(format!(
+                "[layers_qps] expected at least 4 ColumnHeader nodes, found {}",
+                hdr_nodes.len()
+            ));
+        }
+        let pad = tokens.space_s * 0.5;
+        for (_, node, _) in &hdr_nodes {
+            let title = node.label().unwrap_or("");
+            if !expected_headers.iter().any(|h| h == title) {
+                continue;
+            }
+            let text_w = shell.egui_ctx().fonts_mut(|f| {
+                f.layout_no_wrap(title.to_owned(), tokens.text_small.clone(), tokens.fg_inactive)
+                    .size()
+                    .x
+            });
+            let b = node.bounds().expect("header bounds");
+            let col_w = (b.x1 - b.x0) as f32;
+            if text_w > col_w - pad + 0.5 {
+                violations.push(format!(
+                    "[layers_qps] header {title:?} text_w={text_w:.1} > available={:.1} (col_w={col_w:.1})",
+                    col_w - pad
+                ));
+            }
+        }
+        shell.shell.workspace.reset();
+    }
+
+    // 2. object_list_qps: check every column header button in ItemTable.
+    {
+        let mut ak = AccessKitSnapshot::default();
+        shell.shell.workspace.show_panel("object_list");
+        step_and_sync(&mut shell, &mut ak);
+
+        let expected_headers = [
+            ticad_ui::tr!("object-list-col-kind"),
+            ticad_ui::tr!("object-list-col-summary"),
+            ticad_ui::tr!("object-list-col-layer"),
+            ticad_ui::tr!("object-list-col-net"),
+            ticad_ui::tr!("object-list-col-locked"),
+            ticad_ui::tr!("object-list-col-uuid"),
+        ];
+        let nodes = ak.live_nodes();
+        for title in &expected_headers {
+            let text_w = shell.egui_ctx().fonts_mut(|f| {
+                f.layout_no_wrap(title.clone(), tokens.text_heading.clone(), tokens.fg_text)
+                    .size()
+                    .x
+            });
+            if let Some((_, node, _)) = nodes.iter().find(|(_, n, _)| {
+                n.role() == Role::Button
+                    && n.label().is_some_and(|l| l.starts_with(title.as_str()))
+            }) {
+                let b = node.bounds().expect("object_list header bounds");
+                // ItemTable click_rect is (col_w - 6.0); text_rect is col_w - 2 * space_m.
+                let col_w = (b.x1 - b.x0) as f32 + 6.0;
+                let avail_w = col_w - tokens.space_m * 2.0;
+                if text_w > avail_w + 0.5 {
+                    violations.push(format!(
+                        "[object_list_qps] header {title:?} text_w={text_w:.1} > available={avail_w:.1} (col_w={col_w:.1})"
+                    ));
+                }
+            } else {
+                violations.push(format!("[object_list_qps] missing header button for {title:?}"));
+            }
+        }
+        shell.shell.workspace.reset();
+    }
+
+    set_language(&mut shell, "en");
+    assert!(
+        violations.is_empty(),
+        "Column headers elided in qps:\n{}",
+        violations.join("\n")
+    );
+}
+
+// Infrastructure test, no requirement (T2.604: Apply Changes and Discard remain visible inside netlist_changes_qps).
+#[test]
+fn netlist_changes_actions_visible_in_qps() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
+        .expect("headless shell starts on lavapipe");
+    shell.shell.register_default_panels();
+    shell.egui_ctx().enable_accesskit();
+
+    let _board = common::TempBoard::open_with_tracks_and_violation(&mut shell, "qps_eco_actions");
+    set_theme(&mut shell, ThemeMode::Dark);
+    set_language(&mut shell, "qps");
+    shell.set_scale_factor(1.0);
+
+    let mut ak = AccessKitSnapshot::default();
+    shell
+        .shell
+        .workspace
+        .dock_panel("netlist_changes", ticad_ui::panels::DockEdge::Bottom);
+    shell.shell.workspace.show_panel("netlist_changes");
+    step_and_sync(&mut shell, &mut ak);
+
+    let panel_rect = shell
+        .regions()
+        .panel_rects
+        .get("netlist_changes")
+        .copied()
+        .expect("netlist_changes panel rect");
+    let apply_label = ticad_ui::tr!("eco-btn-apply");
+    let discard_label = ticad_ui::tr!("eco-btn-discard");
+
+    for label in [&apply_label, &discard_label] {
+        let (_, node, in_scroll) = ak
+            .live_nodes()
+            .into_iter()
+            .find(|(_, n, _)| n.role() == Role::Button && n.label() == Some(label.as_str()))
+            .unwrap_or_else(|| panic!("missing button {label:?} in netlist_changes_qps"));
+        assert!(!in_scroll, "action button {label:?} must not be inside the scroll area");
+        let b = node.bounds().expect("button bounds");
+        let r = egui::Rect::from_min_max(
+            egui::pos2(b.x0 as f32, b.y0 as f32),
+            egui::pos2(b.x1 as f32, b.y1 as f32),
+        );
+        assert!(
+            panel_rect.expand(1.5).contains_rect(r),
+            "action button {label:?} rect={r:?} falls outside netlist_changes panel rect={panel_rect:?}"
+        );
+    }
+
+    set_language(&mut shell, "en");
+}

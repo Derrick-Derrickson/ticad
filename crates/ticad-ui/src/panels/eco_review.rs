@@ -575,22 +575,30 @@ impl Panel for EcoReviewPanel {
         let footer_rows = if wraps { 2.0 } else { 1.0 };
         let footer_height = state.ui_tokens.control * footer_rows
             + if wraps { space_s } else { 0.0 }
-            + state.ui_tokens.space_m * 2.0;
-        self.draw_options(ui, eco.as_ref(), state);
-        ui.add_space(space_s);
+            + state.ui_tokens.space_m;
 
-        // Reserve space for the bottom action bar so buttons remain visible.
-        let table_height = (ui.available_height() - footer_height).max(120.0);
-
-        let table_out = ui
-            .allocate_ui(egui::vec2(ui.available_width(), table_height), |ui| {
-                ItemTable::show(
-                    ui,
-                    &state.ui_tokens,
-                    &self.cached_model,
-                    &mut self.table_state,
-                    &self.selected_rows,
-                )
+        // Keep the bottom action row visible and scroll the options + list above it (UIG-121).
+        let scroll_height = (ui.available_height() - footer_height - space_s).max(0.0);
+        let table_out = egui::ScrollArea::vertical()
+            .id_salt("eco_review_content_scroll")
+            .max_height(scroll_height)
+            .min_scrolled_height(scroll_height)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                crate::a11y::record_scroll_clip(ui);
+                self.draw_options(ui, eco.as_ref(), state);
+                ui.add_space(space_s);
+                let inner_table_h = ui.available_height().max(120.0);
+                ui.allocate_ui(egui::vec2(ui.available_width(), inner_table_h), |ui| {
+                    ItemTable::show(
+                        ui,
+                        &state.ui_tokens,
+                        &self.cached_model,
+                        &mut self.table_state,
+                        &self.selected_rows,
+                    )
+                })
+                .inner
             })
             .inner;
 
