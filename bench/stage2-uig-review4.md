@@ -83,8 +83,13 @@ Detail:
 - UIG-058 wants the next expected input in one line. In qps the hint gets about 40 px, so
   Grid is dropped and the hint is still elided: both losses at once. T2.600's own test
   `tool_hint_first_part_whole_at_1280` requires the first part whole in qps at this size; the
-  screenshots do not meet it (the shots carry "Software renderer" and "Journal" cells on the
-  right, about 310 px in qps, which the test session may not have).
+  screenshots do not meet it. Correction (2026-12-16, after reading the test): the test already
+  sets `software_renderer` and `journal_bytes` (`crates/ticad-ui/tests/status.rs`, around
+  lines 1226-1227), so missing indicators are not the reason it passes. It differs from the
+  screenshot session in other ways: only Route is tested mid-operation, the other tools are
+  skipped when their idle hint is empty; it splits the hint on every "·", and the qps padding
+  is the same character (U+00B7); it never asserts the Grid cell. Why it passes was not
+  established (nothing was run).
 - English `drag_*` and `measure_*`: the message is one long part ("Drag would break a required
   connection or layer …", "d: 14.4222 mm dx: 12.0000 mm dy: 8.0000 mm …"), so the code drops
   Grid to make room and the text is elided anyway.
@@ -98,8 +103,8 @@ Detail:
     cell also reserves the "····]" padding. `status_fields.rs` holds the width strings.
 - Suggested fix: tighten the reserved widths; elide the message before dropping any UIG-015
   cell; drop "Unrouted", "DRC" and "Journal" (not UIG-015 fields) before Grid; do not drop a
-  cell when the hint will be elided anyway. Add "Software renderer" and a journal size to the
-  T2.600 test sessions so they match the screenshots.
+  cell when the hint will be elided anyway. Assert Grid and the first hint part on the
+  conformance screenshot sessions themselves, so the test and the shots cannot differ.
 
 ### 2. Pseudo-locale layouts: box glyph on the new overflow button, and three table headers clipped (UIG-121)
 
@@ -111,7 +116,10 @@ Detail:
   overflows; no English shot overflows. Review 3 recorded "no box glyphs in any variant";
   this is a regression from T2.604. `violations.rs:568` already notes that the font lacks
   U+2192 and avoids it. Fix: draw the arrow with the painter as the combo boxes do, or use
-  the dropdown icon, and add the label to the missing-glyph test.
+  the dropdown icon. The existing glyph test does not catch this: `every_qps_glyph_is_in_the_font`
+  (`crates/ticad-ui/tests/i18n.rs:186`) already scans `qps.ftl`, which has the "▾", and T2.604's
+  CI is green; it compares against the U+FFFD glyph, which is probably not what the font draws
+  for a missing character.
 - `search_qps`: header "[Řēƒēřēñč…" (Reference) is elided.
   Source: `crates/ticad-ui/src/panels/search.rs:312` (fixed `default_width` 90).
 - `violations_qps`: header "[Ŵåīv…" (Waived) is elided, with free width to its right.

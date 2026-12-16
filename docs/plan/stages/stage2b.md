@@ -3461,8 +3461,9 @@ pseudo-locale, plus one canvas overlap. New tests go in their own test files.
 #### T2.608 Status bar in the pseudo-locale and the Grid cell [S]
 - Requirements: none (infrastructure)
 - Architecture: ARCH_UI_003
-- Depends on: T2.600, T2.606
-- Files: crates/ticad-ui/src/status.rs, crates/ticad-ui/src/status_fields.rs
+- Depends on: T2.600
+- Files: crates/ticad-ui/src/status.rs, crates/ticad-ui/src/status_fields.rs,
+  crates/ticad-ui/tests/status.rs, crates/ticad-ui/tests/conformance.rs
 - Do: In every `_qps` shot with a cursor position the Grid cell is dropped, and the tool hint gets
   about 40 px ("[Čłīčķ …") in `route_qps`, `drag_qps`, `move_qps`, `draw_qps`, `vertex_qps`,
   `measure_qps`, `select_qps` and `violation_marker_qps`; in English `drag_*` and `measure_*` also drop
@@ -3473,18 +3474,24 @@ pseudo-locale, plus one canvas overlap. New tests go in their own test files.
   gain room for text that is elided regardless; and size reserved widths to the longest value
   actually shown, not wider (`status_fields.rs`). Status cells that are not UIG-015 cells (the
   "Software renderer" and "Journal" indicators, about 310 px in qps) give way first. The T2.600
-  test `tool_hint_first_part_whole_at_1280` passed while the shots fail: run it with the
-  indicators the screenshot session shows (software adapter, journal active).
-- Tests: tool_hint_first_part_whole_at_1280 with the screenshot session's indicators (en and qps,
-  every catalogue tool); grid_cell_kept_for_every_tool (en and qps, 1280 x 800);
-  no_cell_dropped_for_an_elided_hint.
+  test `tool_hint_first_part_whole_at_1280` (`tests/status.rs`) passed while the shots fail. It
+  already sets the indicators; the gaps are that only Route is tested mid-operation (other tools
+  are skipped when their idle hint is empty), that it splits parts on every "·" although the qps
+  padding uses the same character (U+00B7), and that nothing asserts the Grid cell. First make the
+  test fail on today's code: put the assertions on the conformance screenshot sessions themselves
+  (every tool screen as captured, en and qps), split hint parts on " · " outside brackets, and
+  assert Grid.
+- Tests: status_bar_of_every_captured_screen (in `tests/conformance.rs`: for each tool screen as
+  captured, en and qps, the first hint part shows unelided and Grid is present; shown failing
+  before the fix); no_cell_dropped_for_an_elided_hint.
 - Review focus: the status bar of every `_qps` shot and of `drag_*` and `measure_*`.
 
 #### T2.609 Table headers and the overflow button in the pseudo-locale [S]
 - Requirements: none (infrastructure)
 - Architecture: ARCH_UI_003
-- Depends on: T2.604
-- Files: crates/ticad-ui/src/widgets/item_table.rs, crates/ticad-ui/src/tool_options.rs,
+- Depends on: T2.604, T2.606
+- Files: crates/ticad-ui/src/widgets/item_table.rs, crates/ticad-ui/tests/i18n.rs,
+  crates/ticad-ui/tests/icons.rs, crates/ticad-ui/src/dialogs/shortcuts.rs, crates/ticad-ui/src/tool_options.rs,
   crates/ticad-ui/src/panels/search.rs, crates/ticad-ui/src/panels/violations.rs,
   crates/ticad-ui/src/panels/eco_review.rs, crates/ticad-ui/locales/en.ftl,
   crates/ticad-ui/locales/qps.ftl
@@ -3496,9 +3503,14 @@ pseudo-locale, plus one canvas overlap. New tests go in their own test files.
   and "Include" in `netlist_changes_qps`, where the empty-state text is also cut by the buttons
   (UIG-121). T2.604 fixed Layers and Object List one panel at a time; fix it once in the shared
   table: `widgets/item_table.rs` uses each column's fixed `default_width` (around lines 310 and
-  674), so make a column's minimum width its translated header plus padding.
-- Tests: no_item_table_header_elided (every panel that uses `ItemTable`, en and qps);
-  every_ftl_glyph_is_in_the_font (en and qps, extending `every_qps_glyph_is_in_the_font`);
+  674), so make a column's minimum width its translated header plus padding. The glyph tests did
+  not catch the box: `every_qps_glyph_is_in_the_font` (`tests/i18n.rs`) already scans `qps.ftl`,
+  which contains "▾", and the English check (`tests/icons.rs`) uses egui's default fonts, not the
+  bundled ones. First make the glyph test fail on "▾" by checking against the fonts the app
+  actually installs, then fix the string.
+- Tests: no_item_table_header_elided (every panel and dialog that uses `ItemTable`, Shortcuts
+  included, en and qps); every_ftl_glyph_is_in_the_bundled_fonts (en and qps, against the installed
+  fonts; shown failing on "▾" before the fix);
   netlist_changes_empty_state_whole_in_qps.
 - Review focus: `search_qps`, `violations_qps`, `netlist_changes_qps`, `route_qps`,
   `tool_options_qps`.
@@ -3507,11 +3519,12 @@ pseudo-locale, plus one canvas overlap. New tests go in their own test files.
 - Requirements: none (infrastructure)
 - Architecture: ARCH_UI_003
 - Depends on: T2.607
-- Files: crates/ticad-ui/src/overlays/cursor.rs, crates/ticad-edit/src/overlays/markers.rs
+- Files: crates/ticad-ui/src/overlays/cursor.rs, crates/ticad-ui/src/overlays/mod.rs,
+  crates/ticad-edit/src/overlays/markers.rs
 - Do: In `drag_*` the "Grid" snap label is drawn over the first word of the reject reason, so it
   reads "Grid would break a required connection…" (`overlays/cursor.rs` around line 227): place
-  the snap label clear of the drag reason with the obstacle placement T2.607 added for move and
-  measure. In `violation_marker_*` the clearance label "0.000 mm" is partly under the marker glyph
+  the snap label clear of the drag reason. The obstacle placement T2.607 added for move and
+  measure (`overlays/mod.rs`) handles line segments only: extend it to text rectangles. In `violation_marker_*` the clearance label "0.000 mm" is partly under the marker glyph
   and has 3 decimals where UIG-126 gives 4 (`overlays/markers.rs` around line 328): offset it
   clear of the glyph and format it with the shared readout format (`DisplayUnits`).
 - Tests: drag_snap_label_clear_of_reason; marker_label_clear_of_glyph;
