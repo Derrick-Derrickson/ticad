@@ -524,6 +524,7 @@ fn bound_miss_with_spikes_is_void_and_repeated() {
             }
         },
         &mut clock,
+        false,
         |g| {
             g.poll();
             g.poll();
@@ -554,6 +555,7 @@ fn bound_miss_with_spikes_is_void_and_repeated() {
         3,
         || Script(vec![quiet_s.clone()], 0),
         &mut clock2,
+        false,
         |g| {
             calls += 1;
             g.poll();
@@ -641,6 +643,38 @@ fn recorded_traces_under_span_3() {
         .map(|t| !evaluate_trace(t, &spec_4070ti, secs(120)).is_void())
         .collect();
     assert_eq!(valid_4070ti, vec![true, false, false, true, false], "RTX 4070 Ti at span 3");
+
+    // Every void at span 3 voids on the run queue; only RTX 4070 Ti attempt 2 also voids on CPU.
+    for (spec, traces, valid, also_cpu_indices, label) in [
+        (&spec_4070, &traces_4070, &valid_4070, &[false; 5][..], "RTX 4070"),
+        (&spec_4070ti, &traces_4070ti, &valid_4070ti, &[false, false, true, false, false][..], "RTX 4070 Ti"),
+    ] {
+        let rq_only = QuietSpec {
+            cpu_busy_max: 1.1,
+            gpu_util_max: 101.0,
+            gpu_mem_max_mib: None,
+            ..spec.clone()
+        };
+        let no_rq = QuietSpec {
+            run_queue_max: u32::MAX,
+            ..spec.clone()
+        };
+        for (i, ((t, &is_valid), &also_cpu)) in
+            traces.iter().zip(valid.iter()).zip(also_cpu_indices.iter()).enumerate()
+        {
+            if !is_valid {
+                assert!(
+                    evaluate_trace(t, &rq_only, secs(120)).is_void(),
+                    "{label} attempt {i} should still void on run_queue alone"
+                );
+                assert_eq!(
+                    evaluate_trace(t, &no_rq, secs(120)).is_void(),
+                    also_cpu,
+                    "{label} attempt {i} voidness when run_queue_max is raised"
+                );
+            }
+        }
+    }
 
     // At span 5, 10 of 10 valid.
     spec_4070.span = secs(5);

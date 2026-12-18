@@ -458,63 +458,24 @@ pub fn run_with_quiet<T>(
     max_attempts: u32,
     mut f: impl FnMut() -> (T, bool),
 ) -> RetryOutcome<T> {
-    let max_attempts = max_attempts.max(1);
-    let start = Instant::now();
-    let mut attempts = vec![];
-    let make_report = |attempts: &Vec<Json>, status: &str| {
-        json!({"status": status, "spec": spec.to_json(), "attempts": attempts})
-    };
-    for n in 1..=max_attempts {
-        let remaining = spec.timeout.saturating_sub(start.elapsed());
-        let wait_spec = QuietSpec { timeout: remaining, ..spec.clone() };
-        let before = wait(&wait_spec);
-        if !before.is_quiet() {
-            attempts.push(json!({"attempt": n, "before": before.to_json(), "run": null}));
-            return RetryOutcome::NotMeasured {
-                report: make_report(&attempts, "not measured"),
-                reason: "machine not quiet within the timeout".into(),
-            };
-        }
-        let g = guard(spec);
-        let (value, bound_met) = f();
-        let verdict = g.finish();
-        let over_limit = verdict.report().over_limit_count();
-        let treated_void = verdict.is_void() || (!bound_met && over_limit > 0);
-        let stored_verdict = if treated_void && !verdict.is_void() {
-            Verdict::Void(verdict.into_report())
-        } else {
-            verdict
-        };
-        attempts.push(json!({"attempt": n, "before": before.to_json(), "run": stored_verdict.to_json()}));
-        if !treated_void {
-            return RetryOutcome::Measured {
-                value,
-                summary: stored_verdict.summary(),
-                report: make_report(&attempts, "valid"),
-                bound_met,
-            };
-        }
-        if !stored_verdict.is_void() || (!bound_met && over_limit > 0) {
-            eprintln!("ticad: bound missed with {over_limit} over-limit samples (attempt {n} of {max_attempts}): void");
-        } else {
-            eprintln!("ticad: foreign load rose during the run (attempt {n} of {max_attempts}): void");
-        }
-        if start.elapsed() >= spec.timeout {
-            break;
-        }
-    }
-    RetryOutcome::NotMeasured {
-        report: make_report(&attempts, "not measured"),
-        reason: "every attempt was voided by foreign load or the timeout ran out".into(),
-    }
+    let mut clock = SystemClock::new();
+    run_with_quiet_using(
+        spec,
+        max_attempts,
+        || SystemSampler::with_gpu_util_max(spec.gpu_util_max),
+        &mut clock,
+        true,
+        |_| f(),
+    )
 }
 
-/// Testable guarded retry loop using injected samplers and clock.
+/// Guarded retry loop using injected samplers and clock.
 pub fn run_with_quiet_using<T, S: Sampler + Send + 'static>(
     spec: &QuietSpec,
     max_attempts: u32,
     mut make_sampler: impl FnMut() -> S,
     clock: &mut dyn Clock,
+    spawn_guard: bool,
     mut f: impl FnMut(&Guard) -> (T, bool),
 ) -> RetryOutcome<T> {
     let max_attempts = max_attempts.max(1);
@@ -536,7 +497,10 @@ pub fn run_with_quiet_using<T, S: Sampler + Send + 'static>(
                 reason: "machine not quiet within the timeout".into(),
             };
         }
-        let g = Guard::manual(spec, Box::new(make_sampler()));
+        let mut g = Guard::manual(spec, Box::new(make_sampler()));
+        if spawn_guard {
+            g.spawn();
+        }
         let (value, bound_met) = f(&g);
         let verdict = g.finish();
         let over_limit = verdict.report().over_limit_count();
@@ -554,6 +518,11 @@ pub fn run_with_quiet_using<T, S: Sampler + Send + 'static>(
                 report: make_report(&attempts, "valid"),
                 bound_met,
             };
+        }
+        if !bound_met && over_limit > 0 {
+            eprintln!("ticad: bound missed with {over_limit} over-limit samples (attempt {n} of {max_attempts}): void");
+        } else {
+            eprintln!("ticad: foreign load rose during the run (attempt {n} of {max_attempts}): void");
         }
         if clock.now().saturating_sub(start) >= spec.timeout {
             break;
