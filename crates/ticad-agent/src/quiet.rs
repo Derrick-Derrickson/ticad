@@ -32,6 +32,9 @@ pub struct QuietSpec {
     pub timeout: Duration,
     /// Time between samples.
     pub interval: Duration,
+    /// Elapsed time (seconds) a single quantity must stay over its limit to void a guarded run.
+    /// Zero keeps the strict rule (any single over-limit sample voids).
+    pub span: Duration,
 }
 
 impl Default for QuietSpec {
@@ -45,6 +48,7 @@ impl Default for QuietSpec {
             settle: Duration::from_secs(60),
             timeout: Duration::from_secs(12 * 3600),
             interval: Duration::from_secs(1),
+            span: Duration::ZERO,
         }
     }
 }
@@ -55,7 +59,7 @@ impl QuietSpec {
             "cpu_busy_max": self.cpu_busy_max, "run_queue_max": self.run_queue_max,
             "gpu_util_max": self.gpu_util_max, "gpu_mem_max_mib": self.gpu_mem_max_mib, "require_gpu": self.require_gpu,
             "settle_s": self.settle.as_secs_f64(), "timeout_s": self.timeout.as_secs_f64(),
-            "interval_s": self.interval.as_secs_f64(),
+            "interval_s": self.interval.as_secs_f64(), "span_s": self.span.as_secs_f64(),
         })
     }
 }
@@ -142,8 +146,22 @@ pub struct Report {
 }
 
 impl Report {
+    pub fn over_limit_samples(&self) -> Vec<(Duration, &Sample)> {
+        self.samples.0.iter().filter(|(_, s)| !s.is_quiet(&self.spec)).map(|(t, s)| (*t, s)).collect()
+    }
+    pub fn over_limit_count(&self) -> usize {
+        self.samples.0.iter().filter(|(_, s)| !s.is_quiet(&self.spec)).count()
+    }
     pub fn to_json(&self, status: &str) -> Value {
-        json!({"status": status, "spec": self.spec.to_json(), "waited_s": self.waited.as_secs_f64(), "samples": self.samples.to_json()})
+        let over: Vec<Value> = self.over_limit_samples().into_iter().map(|(t, s)| s.to_json(t)).collect();
+        json!({
+            "status": status,
+            "spec": self.spec.to_json(),
+            "waited_s": self.waited.as_secs_f64(),
+            "over_limit_count": over.len(),
+            "over_limit_samples": over,
+            "samples": self.samples.to_json(),
+        })
     }
 }
 
@@ -170,7 +188,7 @@ impl Outcome {
 
 /// Wait on this machine, with real readings and real time.
 pub fn wait(spec: &QuietSpec) -> Outcome {
-    wait_with(spec, &mut SystemSampler::new(), &mut SystemClock::new())
+    wait_with(spec, &mut SystemSampler::with_gpu_util_max(spec.gpu_util_max), &mut SystemClock::new())
 }
 
 /// Wait with injected readings and time.
@@ -215,16 +233,21 @@ impl Verdict {
     /// largest foreign CPU busy fraction and run queue among them (T1.153: the scaling report
     /// records its load samples).
     pub fn summary(&self) -> String {
-        let s = &self.report().samples.0;
+        let r = self.report();
+        let s = &r.samples.0;
         let busy = s.iter().map(|(_, x)| x.cpu_busy).fold(0.0_f64, f64::max);
         let queue = s.iter().map(|(_, x)| x.run_queue).max().unwrap_or(0);
+        let gpu = s.iter().flat_map(|(_, x)| &x.gpus).map(|g| g.util_pct).fold(0.0_f64, f64::max);
+        let over = r.over_limit_count();
         let verdict = if self.is_void() { "void" } else { "valid" };
         format!(
-            "load samples {}: {} samples, max foreign cpu busy {:.1} per cent, max foreign run queue {}",
+            "load samples {}: {} samples ({} over limit), max foreign cpu busy {:.1} per cent, max foreign run queue {}, max foreign gpu {:.1} per cent",
             verdict,
             s.len(),
+            over,
             busy * 100.0,
-            queue
+            queue,
+            gpu,
         )
     }
     pub fn report(&self) -> &Report {
@@ -232,8 +255,93 @@ impl Verdict {
             Verdict::Valid(r) | Verdict::Void(r) => r,
         }
     }
+    pub fn into_report(self) -> Report {
+        match self {
+            Verdict::Valid(r) | Verdict::Void(r) => r,
+        }
+    }
     pub fn to_json(&self) -> Value {
         self.report().to_json(if self.is_void() { "void" } else { "valid" })
+    }
+}
+
+fn span_exceeded(samples: &[(Duration, Sample)], span: Duration, interval: Duration, mut over: impl FnMut(&Sample) -> bool) -> bool {
+    let mut first: Option<Duration> = None;
+    for &(t, ref s) in samples {
+        if over(s) {
+            let start = *first.get_or_insert(t);
+            if t.saturating_sub(start) + interval >= span {
+                return true;
+            }
+        } else {
+            first = None;
+        }
+    }
+    false
+}
+
+fn trace_is_void(trace: &Trace, spec: &QuietSpec, check_mean: bool) -> bool {
+    let samples = &trace.0;
+    if spec.span.is_zero() {
+        return samples.iter().any(|(_, s)| !s.is_quiet(spec));
+    }
+    if samples.is_empty() {
+        return false;
+    }
+    if spec.require_gpu && span_exceeded(samples, spec.span, spec.interval, |s| s.gpu_error.is_some() || s.gpus.is_empty()) {
+        return true;
+    }
+    if span_exceeded(samples, spec.span, spec.interval, |s| s.cpu_busy >= spec.cpu_busy_max) {
+        return true;
+    }
+    if span_exceeded(samples, spec.span, spec.interval, |s| s.run_queue >= spec.run_queue_max) {
+        return true;
+    }
+    let max_gpus = samples.iter().map(|(_, s)| s.gpus.len()).max().unwrap_or(0);
+    for i in 0..max_gpus {
+        if span_exceeded(samples, spec.span, spec.interval, |s| {
+            s.gpus.get(i).is_some_and(|g| {
+                g.util_pct >= spec.gpu_util_max || spec.gpu_mem_max_mib.is_some_and(|m| g.mem_used_mib >= m)
+            })
+        }) {
+            return true;
+        }
+    }
+    if check_mean {
+        let n = samples.len() as f64;
+        let mean_cpu = samples.iter().map(|(_, s)| s.cpu_busy).sum::<f64>() / n;
+        if mean_cpu >= spec.cpu_busy_max {
+            return true;
+        }
+        let mean_rq = samples.iter().map(|(_, s)| s.run_queue as f64).sum::<f64>() / n;
+        if mean_rq >= spec.run_queue_max as f64 {
+            return true;
+        }
+        for i in 0..max_gpus {
+            let mut sum = 0.0;
+            let mut cnt = 0usize;
+            for (_, s) in samples {
+                if let Some(g) = s.gpus.get(i) {
+                    sum += g.util_pct;
+                    cnt += 1;
+                }
+            }
+            if cnt > 0 && (sum / cnt as f64) >= spec.gpu_util_max {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Evaluate a recorded trace against `spec` using the span and mean rules.
+pub fn evaluate_trace(trace: &Trace, spec: &QuietSpec, waited: Duration) -> Verdict {
+    let void = trace_is_void(trace, spec, true);
+    let r = Report { spec: spec.clone(), samples: trace.clone(), waited };
+    if void {
+        Verdict::Void(r)
+    } else {
+        Verdict::Valid(r)
     }
 }
 
@@ -257,7 +365,7 @@ pub struct Guard {
 
 /// Start guarding with the real sampler, sampling in the background.
 pub fn guard(spec: &QuietSpec) -> Guard {
-    let mut g = Guard::manual(spec, Box::new(SystemSampler::new()));
+    let mut g = Guard::manual(spec, Box::new(SystemSampler::with_gpu_util_max(spec.gpu_util_max)));
     g.spawn();
     g
 }
@@ -295,10 +403,9 @@ impl Guard {
         start: Instant,
     ) {
         let s = sampler.lock().unwrap().sample();
-        let quiet = s.is_quiet(spec);
         let mut d = data.lock().unwrap();
-        d.void |= !quiet;
         d.trace.0.push((start.elapsed(), s));
+        d.void |= trace_is_void(&d.trace, spec, false);
     }
     /// Take one reading now.
     pub fn poll(&self) {
@@ -318,18 +425,143 @@ impl Guard {
         self.stop_worker();
         self.poll();
         let d = self.data.lock().unwrap();
-        let r = Report { spec: self.spec.clone(), samples: d.trace.clone(), waited: self.start.elapsed() };
-        if d.void {
-            Verdict::Void(r)
-        } else {
-            Verdict::Valid(r)
-        }
+        evaluate_trace(&d.trace, &self.spec, self.start.elapsed())
     }
 }
 
 impl Drop for Guard {
     fn drop(&mut self) {
         self.stop_worker();
+    }
+}
+
+/// Outcome of a guarded retry loop.
+#[derive(Clone, Debug)]
+pub enum RetryOutcome<T> {
+    Measured {
+        value: T,
+        summary: String,
+        report: Json,
+        bound_met: bool,
+    },
+    NotMeasured {
+        report: Json,
+        reason: String,
+    },
+}
+
+/// Run `f` after a quiet wait, guarded by load sampling, repeating void runs up to
+/// `max_attempts` within `spec.timeout`. A run with tolerated over-limit samples that misses its
+/// bound (`bound_met == false`) is treated as void and repeated.
+pub fn run_with_quiet<T>(
+    spec: &QuietSpec,
+    max_attempts: u32,
+    mut f: impl FnMut() -> (T, bool),
+) -> RetryOutcome<T> {
+    let max_attempts = max_attempts.max(1);
+    let start = Instant::now();
+    let mut attempts = vec![];
+    let make_report = |attempts: &Vec<Json>, status: &str| {
+        json!({"status": status, "spec": spec.to_json(), "attempts": attempts})
+    };
+    for n in 1..=max_attempts {
+        let remaining = spec.timeout.saturating_sub(start.elapsed());
+        let wait_spec = QuietSpec { timeout: remaining, ..spec.clone() };
+        let before = wait(&wait_spec);
+        if !before.is_quiet() {
+            attempts.push(json!({"attempt": n, "before": before.to_json(), "run": null}));
+            return RetryOutcome::NotMeasured {
+                report: make_report(&attempts, "not measured"),
+                reason: "machine not quiet within the timeout".into(),
+            };
+        }
+        let g = guard(spec);
+        let (value, bound_met) = f();
+        let verdict = g.finish();
+        let over_limit = verdict.report().over_limit_count();
+        let treated_void = verdict.is_void() || (!bound_met && over_limit > 0);
+        let stored_verdict = if treated_void && !verdict.is_void() {
+            Verdict::Void(verdict.into_report())
+        } else {
+            verdict
+        };
+        attempts.push(json!({"attempt": n, "before": before.to_json(), "run": stored_verdict.to_json()}));
+        if !treated_void {
+            return RetryOutcome::Measured {
+                value,
+                summary: stored_verdict.summary(),
+                report: make_report(&attempts, "valid"),
+                bound_met,
+            };
+        }
+        if !stored_verdict.is_void() || (!bound_met && over_limit > 0) {
+            eprintln!("ticad: bound missed with {over_limit} over-limit samples (attempt {n} of {max_attempts}): void");
+        } else {
+            eprintln!("ticad: foreign load rose during the run (attempt {n} of {max_attempts}): void");
+        }
+        if start.elapsed() >= spec.timeout {
+            break;
+        }
+    }
+    RetryOutcome::NotMeasured {
+        report: make_report(&attempts, "not measured"),
+        reason: "every attempt was voided by foreign load or the timeout ran out".into(),
+    }
+}
+
+/// Testable guarded retry loop using injected samplers and clock.
+pub fn run_with_quiet_using<T, S: Sampler + Send + 'static>(
+    spec: &QuietSpec,
+    max_attempts: u32,
+    mut make_sampler: impl FnMut() -> S,
+    clock: &mut dyn Clock,
+    mut f: impl FnMut(&Guard) -> (T, bool),
+) -> RetryOutcome<T> {
+    let max_attempts = max_attempts.max(1);
+    let start = clock.now();
+    let mut attempts = vec![];
+    let make_report = |attempts: &Vec<Json>, status: &str| {
+        json!({"status": status, "spec": spec.to_json(), "attempts": attempts})
+    };
+    for n in 1..=max_attempts {
+        let elapsed = clock.now().saturating_sub(start);
+        let remaining = spec.timeout.saturating_sub(elapsed);
+        let wait_spec = QuietSpec { timeout: remaining, ..spec.clone() };
+        let mut wait_sampler = make_sampler();
+        let before = wait_with(&wait_spec, &mut wait_sampler, clock);
+        if !before.is_quiet() {
+            attempts.push(json!({"attempt": n, "before": before.to_json(), "run": null}));
+            return RetryOutcome::NotMeasured {
+                report: make_report(&attempts, "not measured"),
+                reason: "machine not quiet within the timeout".into(),
+            };
+        }
+        let g = Guard::manual(spec, Box::new(make_sampler()));
+        let (value, bound_met) = f(&g);
+        let verdict = g.finish();
+        let over_limit = verdict.report().over_limit_count();
+        let treated_void = verdict.is_void() || (!bound_met && over_limit > 0);
+        let stored_verdict = if treated_void && !verdict.is_void() {
+            Verdict::Void(verdict.into_report())
+        } else {
+            verdict
+        };
+        attempts.push(json!({"attempt": n, "before": before.to_json(), "run": stored_verdict.to_json()}));
+        if !treated_void {
+            return RetryOutcome::Measured {
+                value,
+                summary: stored_verdict.summary(),
+                report: make_report(&attempts, "valid"),
+                bound_met,
+            };
+        }
+        if clock.now().saturating_sub(start) >= spec.timeout {
+            break;
+        }
+    }
+    RetryOutcome::NotMeasured {
+        report: make_report(&attempts, "not measured"),
+        reason: "every attempt was voided by foreign load or the timeout ran out".into(),
     }
 }
 
@@ -490,32 +722,120 @@ pub fn parse_pmon(text: &str) -> Vec<(u32, u32, f64)> {
         .collect()
 }
 
-/// Foreign load per GPU. Rule: whole-GPU utilisation and memory, less what the processes of our
-/// own tree use on that GPU (per-process memory and per-process utilisation from the driver).
-/// If the driver does not give per-process utilisation while we use the GPU, the whole-GPU figure
-/// is kept (conservative) and the shortfall is reported in the note.
+/// Runnable thread counts split into own process tree vs foreign.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct RunQueueSplit {
+    pub own: u32,
+    pub foreign: u32,
+}
+
+/// Read `/proc/<pid>/stat` and `/proc/<pid>/task/<tid>/stat` in one pass.
+pub fn read_proc_scan() -> (ProcTable, HashMap<u32, u32>) {
+    let mut table = ProcTable::new();
+    let mut runnable = HashMap::new();
+    if let Ok(rd) = std::fs::read_dir("/proc") {
+        for e in rd.flatten() {
+            let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else {
+                continue;
+            };
+            if let Ok(t) = std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                && let Some(x) = parse_pid_stat(&t)
+            {
+                table.insert(pid, x);
+            }
+            let mut r = 0u32;
+            if let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) {
+                for task in tasks.flatten() {
+                    if let Some(tid) = task.file_name().to_str().and_then(|s| s.parse::<u32>().ok())
+                        && let Ok(text) = std::fs::read_to_string(format!("/proc/{pid}/task/{tid}/stat"))
+                        && parse_pid_stat(&text).is_some_and(|x| x.2 == 'R')
+                    {
+                        r += 1;
+                    }
+                }
+            }
+            runnable.insert(pid, r);
+        }
+    }
+    (table, runnable)
+}
+
+/// Classify runnable thread counts per pid into own-tree vs foreign.
+pub fn classify_runnable(table: &ProcTable, runnable_per_pid: &HashMap<u32, u32>, root: u32) -> RunQueueSplit {
+    let tree = own_tree(table, root);
+    let mut own = 0u32;
+    let mut foreign = 0u32;
+    for (&pid, &count) in runnable_per_pid {
+        if tree.contains(&pid) {
+            own += count;
+        } else {
+            foreign += count;
+        }
+    }
+    RunQueueSplit { own, foreign }
+}
+
+/// Foreign load per GPU. Rule: foreign GPU utilisation of each card is taken from one `pmon`
+/// reading (sum of `sm` over processes not in ticad's own tree). When the whole-GPU utilisation
+/// is at or over `gpu_util_max` and `pmon` accounts for less than half of it, fall back to
+/// whole-GPU less own `sm` and note the shortfall. Only when `pmon` is unavailable, fall back
+/// to the whole-GPU figure and note it.
 pub fn foreign_gpus(
     rows: &[GpuRow],
     apps: &[(String, u32, f64)],
     pmon: Option<&[(u32, u32, f64)]>,
     tree: &HashSet<u32>,
 ) -> (Vec<GpuSample>, Option<String>) {
+    foreign_gpus_with_limit(rows, apps, pmon, tree, QuietSpec::default().gpu_util_max)
+}
+
+pub fn foreign_gpus_with_limit(
+    rows: &[GpuRow],
+    apps: &[(String, u32, f64)],
+    pmon: Option<&[(u32, u32, f64)]>,
+    tree: &HashSet<u32>,
+    gpu_util_max: f64,
+) -> (Vec<GpuSample>, Option<String>) {
     let mut note = None;
     let gpus = rows
         .iter()
         .map(|g| {
-            let own: Vec<&(String, u32, f64)> = apps.iter().filter(|a| a.0 == g.uuid && tree.contains(&a.1)).collect();
-            let own_mem: f64 = own.iter().map(|a| a.2).sum();
-            let own_sm: f64 = pmon
-                .unwrap_or(&[])
+            let own_mem: f64 = apps
                 .iter()
-                .filter(|p| p.0 == g.index && tree.contains(&p.1))
-                .map(|p| p.2)
+                .filter(|a| a.0 == g.uuid && tree.contains(&a.1))
+                .map(|a| a.2)
                 .sum();
-            if !own.is_empty() && pmon.is_none() {
-                note = Some(format!("GPU {}: own use not subtracted from utilisation (per-process reading unavailable)", g.index));
-            }
-            GpuSample { util_pct: (g.util_pct - own_sm).max(0.0), mem_used_mib: (g.mem_used_mib - own_mem).max(0.0) }
+            let util_pct = match pmon {
+                None => {
+                    note = Some(format!(
+                        "GPU {}: per-process utilisation unavailable (pmon missing); using whole-GPU figure",
+                        g.index
+                    ));
+                    g.util_pct
+                }
+                Some(pmon_rows) => {
+                    let mut own_sm = 0.0;
+                    let mut foreign_sm = 0.0;
+                    for p in pmon_rows.iter().filter(|p| p.0 == g.index) {
+                        if tree.contains(&p.1) {
+                            own_sm += p.2;
+                        } else {
+                            foreign_sm += p.2;
+                        }
+                    }
+                    let total_sm = own_sm + foreign_sm;
+                    if g.util_pct >= gpu_util_max && total_sm < 0.5 * g.util_pct {
+                        note = Some(format!(
+                            "GPU {}: pmon accounted for {:.0}% of {:.0}% whole-GPU utilisation; using whole-GPU less own",
+                            g.index, total_sm, g.util_pct
+                        ));
+                        (g.util_pct - own_sm).max(0.0)
+                    } else {
+                        foreign_sm
+                    }
+                }
+            };
+            GpuSample { util_pct, mem_used_mib: (g.mem_used_mib - own_mem).max(0.0) }
         })
         .collect();
     (gpus, note)
@@ -530,11 +850,23 @@ pub fn foreign_run_queue(machine_running: u32, own_running: u32) -> u32 {
 pub struct SystemSampler {
     prev: Option<(CpuTicks, u64)>,
     root: u32,
+    gpu_util_max: f64,
 }
 
 impl SystemSampler {
     pub fn new() -> Self {
-        SystemSampler { prev: None, root: std::process::id() }
+        SystemSampler {
+            prev: None,
+            root: std::process::id(),
+            gpu_util_max: QuietSpec::default().gpu_util_max,
+        }
+    }
+    pub fn with_gpu_util_max(gpu_util_max: f64) -> Self {
+        SystemSampler {
+            prev: None,
+            root: std::process::id(),
+            gpu_util_max,
+        }
     }
     fn smi(args: &[&str]) -> Result<String, String> {
         let out = std::process::Command::new("nvidia-smi")
@@ -547,7 +879,7 @@ impl SystemSampler {
         }
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     }
-    fn gpus(tree: &HashSet<u32>) -> (Vec<GpuSample>, Option<String>) {
+    fn gpus(tree: &HashSet<u32>, gpu_util_max: f64) -> (Vec<GpuSample>, Option<String>) {
         let csv = "--format=csv,noheader,nounits";
         let rows = match Self::smi(&["--query-gpu=index,uuid,utilization.gpu,memory.used", csv]) {
             Ok(t) => parse_gpu_rows(&t),
@@ -556,18 +888,16 @@ impl SystemSampler {
         let Some(rows) = rows.filter(|r| !r.is_empty()) else {
             return (vec![], Some("nvidia-smi: no GPU readings could be parsed".into()));
         };
-        let apps = Self::smi(&["--query-compute-apps=gpu_uuid,pid,used_memory", csv]).ok().and_then(|t| parse_compute_apps(&t));
-        let Some(apps) = apps else {
-            // Own use cannot be told apart: report whole-GPU figures and say so.
-            let g = rows.iter().map(|g| GpuSample { util_pct: g.util_pct, mem_used_mib: g.mem_used_mib }).collect();
-            return (g, Some("per-process GPU readings unavailable: own use not subtracted".into()));
-        };
-        let pmon = if apps.iter().any(|a| tree.contains(&a.1)) {
+        let apps = Self::smi(&["--query-compute-apps=gpu_uuid,pid,used_memory", csv])
+            .ok()
+            .and_then(|t| parse_compute_apps(&t))
+            .unwrap_or_default();
+        let pmon = if rows.iter().any(|g| g.util_pct > 1.0) {
             Self::smi(&["pmon", "-c", "1", "-s", "u"]).ok().map(|t| parse_pmon(&t))
         } else {
             Some(vec![])
         };
-        foreign_gpus(&rows, &apps, pmon.as_deref(), tree)
+        foreign_gpus_with_limit(&rows, &apps, pmon.as_deref(), tree, gpu_util_max)
     }
 }
 
@@ -579,23 +909,17 @@ impl Default for SystemSampler {
 
 impl Sampler for SystemSampler {
     fn sample(&mut self) -> Sample {
-        let table = read_proc_table();
+        let cur = std::fs::read_to_string("/proc/stat").ok().and_then(|t| parse_proc_stat(&t)).unwrap_or_default();
+        let (table, runnable) = read_proc_scan();
         let tree = own_tree(&table, self.root);
         let own_ticks = own_cpu_ticks(&table, &tree);
-        let cur = std::fs::read_to_string("/proc/stat").ok().and_then(|t| parse_proc_stat(&t)).unwrap_or_default();
         let cpu_busy = match self.prev {
             Some((p, o)) => foreign_cpu_busy(p, cur, o, own_ticks),
             None => 0.0,
         };
         self.prev = Some((cur, own_ticks));
-        // Fourth `/proc/loadavg` field is "running/total" scheduling entities, that is threads:
-        // our own runnable threads are subtracted in the same unit.
-        let running = std::fs::read_to_string("/proc/loadavg")
-            .ok()
-            .and_then(|t| t.split_whitespace().nth(3).and_then(|x| x.split('/').next()?.parse::<u32>().ok()))
-            .unwrap_or(0);
-        let own_running = own_running_threads(&tree);
-        let (gpus, gpu_error) = Self::gpus(&tree);
-        Sample { cpu_busy, run_queue: foreign_run_queue(running, own_running), gpus, gpu_error }
+        let split = classify_runnable(&table, &runnable, self.root);
+        let (gpus, gpu_error) = Self::gpus(&tree, self.gpu_util_max);
+        Sample { cpu_busy, run_queue: split.foreign, gpus, gpu_error }
     }
 }

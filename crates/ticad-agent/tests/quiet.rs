@@ -198,8 +198,8 @@ fn gpu_load_is_split_into_own_and_foreign() {
     assert_eq!(pmon.len(), 3);
     let tree: std::collections::HashSet<u32> = [100].into();
     let (g, note) = foreign_gpus(&rows, &apps, Some(&pmon), &tree);
-    assert!(note.is_none());
-    assert_eq!(g[0], GpuSample { util_pct: 20.0, mem_used_mib: 2000.0 });
+    assert!(note.is_some(), "card 1 has over-limit load with 0% in pmon");
+    assert_eq!(g[0], GpuSample { util_pct: 5.0, mem_used_mib: 2000.0 });
     assert_eq!(g[1], GpuSample { util_pct: 20.0, mem_used_mib: 1000.0 });
     // Without per-process utilisation, our use is not subtracted and the report says so.
     let (g, note) = foreign_gpus(&rows, &apps, None, &tree);
@@ -244,4 +244,407 @@ fn quiet_helper_issues_no_signal_and_no_priority_call() {
     // The only program it starts is the driver's query interface.
     assert_eq!(src.matches("command::new(").count(), 1);
     assert!(src.contains("command::new(\"nvidia-smi\")") && src.contains("--query-gpu"));
+}
+
+// infrastructure, no requirement
+#[test]
+fn foreign_gpu_from_one_pmon_reading() {
+    use std::collections::HashSet;
+    let rows = parse_gpu_rows("0, GPU-aaa, 85, 5000\n1, GPU-bbb, 25, 1000\n").unwrap();
+    let apps = parse_compute_apps("GPU-aaa, 100, 3000\nGPU-aaa, 555, 2000\n").unwrap();
+    // Own C+G process (100) has 70% sm; foreign (555) has 12%; card 1 has foreign '-' (0%).
+    let pmon = parse_pmon(
+        "# gpu pid type sm mem enc dec jpg ofa command\n\
+         # Idx # C/G % % % % % % name\n\
+         0 100 C+G 70 10 - - - - ticad\n\
+         0 555 C 12 1 - - - - other\n\
+         1 555 G - - - - - - Xorg\n",
+    );
+    let tree: HashSet<u32> = [100].into();
+    // Card 0: pmon accounts for 82% >= 42.5% -> foreign_sm = 12.0 (not 85 - 70 = 15).
+    // Card 1: whole-GPU 25% >= 10% and pmon accounts for 0% < 12.5% -> whole-GPU less own (25.0) + note.
+    let (g, note) = foreign_gpus_with_limit(&rows, &apps, Some(&pmon), &tree, 10.0);
+    assert_eq!(g[0], GpuSample { util_pct: 12.0, mem_used_mib: 2000.0 });
+    assert_eq!(g[1], GpuSample { util_pct: 25.0, mem_used_mib: 1000.0 });
+    assert!(note.is_some(), "shortfall note expected when pmon < half of over-limit whole-GPU");
+
+    // When all cards are accounted for by pmon, no note.
+    let rows0 = parse_gpu_rows("0, GPU-aaa, 85, 5000\n").unwrap();
+    let (g0, note0) = foreign_gpus_with_limit(&rows0, &apps, Some(&pmon), &tree, 10.0);
+    assert!(note0.is_none());
+    assert_eq!(g0[0].util_pct, 12.0);
+
+    // When pmon is unavailable (None), fall back to whole-GPU figure even with no compute apps, with note.
+    let (g_none, note_none) = foreign_gpus_with_limit(&rows0, &[], None, &tree, 10.0);
+    assert_eq!(g_none[0].util_pct, 85.0);
+    assert!(note_none.is_some(), "fallback note expected when pmon is missing");
+}
+
+// infrastructure, no requirement
+#[test]
+fn own_load_classified_in_one_scan() {
+    use std::collections::HashMap;
+    let mut table = ProcTable::new();
+    table.insert(10, (1, 100, 'S'));   // root (ticad)
+    table.insert(11, (10, 50, 'R'));   // child
+    table.insert(12, (11, 20, 'R'));   // grandchild
+    table.insert(20, (1, 200, 'R'));   // foreign
+    table.insert(21, (20, 30, 'S'));   // foreign child
+
+    let mut runnable = HashMap::new();
+    runnable.insert(10, 4); // 4 runnable threads in root
+    runnable.insert(11, 2); // 2 runnable threads in child
+    runnable.insert(12, 1); // 1 runnable thread in grandchild
+    runnable.insert(20, 3); // 3 runnable threads in foreign
+    runnable.insert(21, 0);
+
+    let split = classify_runnable(&table, &runnable, 10);
+    assert_eq!(split, RunQueueSplit { own: 7, foreign: 3 });
+}
+
+// infrastructure, no requirement
+#[test]
+#[ignore = "GPU machine test: saturates own thread pool on an idle machine"]
+fn saturated_own_pool_is_not_foreign() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    let mut sampler = SystemSampler::new();
+    // Prime CPU prev reading.
+    let _ = sampler.sample();
+    std::thread::sleep(Duration::from_millis(200));
+
+    let mut baseline = Vec::new();
+    for _ in 0..10 {
+        baseline.push(sampler.sample().run_queue as f64);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let base_mean = baseline.iter().sum::<f64>() / baseline.len() as f64;
+
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let stop = Arc::new(AtomicBool::new(false));
+    let workers: Vec<_> = (0..threads)
+        .map(|_| {
+            let s = stop.clone();
+            std::thread::spawn(move || {
+                let mut x = 0u64;
+                while !s.load(Ordering::Relaxed) {
+                    x = std::hint::black_box(x.wrapping_add(1));
+                }
+            })
+        })
+        .collect();
+
+    std::thread::sleep(Duration::from_millis(200));
+    let mut loaded = Vec::new();
+    for _ in 0..15 {
+        loaded.push(sampler.sample().run_queue as f64);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    stop.store(true, Ordering::Relaxed);
+    for w in workers {
+        w.join().unwrap();
+    }
+
+    let load_mean = loaded.iter().sum::<f64>() / loaded.len() as f64;
+    assert!(
+        load_mean - base_mean < 0.5,
+        "foreign run queue mean rose from {base_mean:.3} to {load_mean:.3} while saturating own pool"
+    );
+}
+
+// infrastructure, no requirement
+#[test]
+fn span_zero_keeps_todays_rule() {
+    let s = QuietSpec { span: Duration::ZERO, ..spec(1, 10) };
+    let trace = Trace(vec![
+        (secs(0), load(0.0)),
+        (secs(1), load(0.5)), // single spike
+        (secs(2), load(0.0)),
+    ]);
+    let v = evaluate_trace(&trace, &s, secs(3));
+    assert!(v.is_void(), "span=0 must void on any single over-limit sample");
+}
+
+// infrastructure, no requirement
+#[test]
+fn span_counts_elapsed_seconds_per_limit() {
+    let s = QuietSpec {
+        span: secs(3),
+        cpu_busy_max: 0.10,
+        run_queue_max: 2,
+        gpu_util_max: 10.0,
+        interval: secs(1),
+        ..Default::default()
+    };
+    let gpu = |u: f64| Sample {
+        cpu_busy: 0.0,
+        run_queue: 0,
+        gpus: vec![GpuSample { util_pct: u, mem_used_mib: 0.0 }],
+        gpu_error: None,
+    };
+    let rq = |q: u32| Sample {
+        cpu_busy: 0.0,
+        run_queue: q,
+        gpus: vec![GpuSample { util_pct: 0.0, mem_used_mib: 0.0 }],
+        gpu_error: None,
+    };
+
+    // Alternating different quantities (CPU at t=1, RQ at t=2, GPU at t=3) do NOT combine to 3s.
+    let alternating = Trace(vec![
+        (secs(0), load(0.0)),
+        (secs(1), load(0.5)),
+        (secs(2), rq(5)),
+        (secs(3), gpu(50.0)),
+        (secs(4), load(0.0)),
+        (secs(5), load(0.0)),
+        (secs(6), load(0.0)),
+        (secs(7), load(0.0)),
+        (secs(8), load(0.0)),
+        (secs(9), load(0.0)),
+    ]);
+    assert!(
+        !evaluate_trace(&alternating, &s, secs(10)).is_void(),
+        "different quantities must not add up into one span"
+    );
+
+    // 2 consecutive samples of CPU over limit (t=1, t=2 -> 1+1 = 2s < 3s) is valid.
+    let two_cpu = Trace(vec![
+        (secs(0), load(0.0)),
+        (secs(1), load(0.2)),
+        (secs(2), load(0.2)),
+        (secs(3), load(0.0)),
+        (secs(4), load(0.0)),
+        (secs(5), load(0.0)),
+        (secs(6), load(0.0)),
+        (secs(7), load(0.0)),
+        (secs(8), load(0.0)),
+        (secs(9), load(0.0)),
+    ]);
+    assert!(!evaluate_trace(&two_cpu, &s, secs(10)).is_void());
+
+    // 3 consecutive samples of CPU over limit (t=1, t=2, t=3 -> (3-1)+1 = 3s >= 3s) voids.
+    let three_cpu = Trace(vec![
+        (secs(0), load(0.0)),
+        (secs(1), load(0.2)),
+        (secs(2), load(0.2)),
+        (secs(3), load(0.2)),
+        (secs(4), load(0.0)),
+        (secs(5), load(0.0)),
+        (secs(6), load(0.0)),
+        (secs(7), load(0.0)),
+        (secs(8), load(0.0)),
+        (secs(9), load(0.0)),
+    ]);
+    assert!(evaluate_trace(&three_cpu, &s, secs(10)).is_void());
+}
+
+// infrastructure, no requirement
+#[test]
+fn mean_over_limit_voids() {
+    let s = QuietSpec {
+        span: secs(3),
+        cpu_busy_max: 0.10,
+        run_queue_max: 2,
+        interval: secs(1),
+        ..Default::default()
+    };
+    // Alternating 1-second spikes: never 3s in a row, but mean CPU = 0.125 >= 0.10 -> void.
+    let trace = Trace(vec![
+        (secs(0), load(0.25)),
+        (secs(1), load(0.0)),
+        (secs(2), load(0.25)),
+        (secs(3), load(0.0)),
+    ]);
+    assert!(evaluate_trace(&trace, &s, secs(4)).is_void());
+}
+
+// infrastructure, no requirement
+#[test]
+fn spikes_listed_in_report() {
+    let s = QuietSpec {
+        span: secs(3),
+        cpu_busy_max: 0.10,
+        run_queue_max: 2,
+        gpu_util_max: 10.0,
+        interval: secs(1),
+        ..Default::default()
+    };
+    let spike = Sample {
+        cpu_busy: 0.20,
+        run_queue: 0,
+        gpus: vec![GpuSample { util_pct: 42.5, mem_used_mib: 500.0 }],
+        gpu_error: None,
+    };
+    let trace = Trace(vec![
+        (secs(0), load(0.0)),
+        (secs(1), spike),
+        (secs(2), load(0.0)),
+        (secs(3), load(0.0)),
+        (secs(4), load(0.0)),
+    ]);
+    let v = evaluate_trace(&trace, &s, secs(5));
+    assert!(!v.is_void());
+    let j = v.to_json();
+    assert_eq!(j["over_limit_count"], 1);
+    assert_eq!(j["over_limit_samples"].as_array().unwrap().len(), 1);
+    assert_eq!(j["over_limit_samples"][0]["t_s"], 1.0);
+    let summary = v.summary();
+    assert!(summary.contains("1 over limit"), "{summary}");
+    assert!(summary.contains("42.5"), "{summary}");
+}
+
+// infrastructure, no requirement
+#[test]
+fn bound_miss_with_spikes_is_void_and_repeated() {
+    let s = QuietSpec {
+        span: secs(3),
+        settle: secs(0),
+        timeout: secs(60),
+        interval: secs(1),
+        ..Default::default()
+    };
+    let spike = load(0.5);
+    let quiet_s = load(0.0);
+
+    // Attempt 1: has a tolerated spike and misses bound -> treated as void, repeated!
+    // Attempt 2: clean (0 spikes) and meets bound -> Measured & bound_met=true.
+    let attempt_idx = std::sync::atomic::AtomicUsize::new(0);
+    let mut clock = FakeClock(Duration::ZERO);
+    let out = run_with_quiet_using(
+        &s,
+        3,
+        || {
+            let idx = attempt_idx.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            if idx <= 2 {
+                // before_wait (attempt 1) or guard (attempt 1):
+                Script(vec![quiet_s.clone(), spike.clone(), quiet_s.clone(), quiet_s.clone()], 0)
+            } else {
+                Script(vec![quiet_s.clone()], 0)
+            }
+        },
+        &mut clock,
+        |g| {
+            g.poll();
+            g.poll();
+            g.poll();
+            if attempt_idx.load(std::sync::atomic::Ordering::Relaxed) == 2 {
+                ("first", false)
+            } else {
+                ("second", true)
+            }
+        },
+    );
+    match out {
+        RetryOutcome::Measured { value, bound_met, report, .. } => {
+            assert_eq!(value, "second");
+            assert!(bound_met);
+            assert_eq!(report["attempts"].as_array().unwrap().len(), 2);
+            assert_eq!(report["attempts"][0]["run"]["status"], "void");
+            assert_eq!(report["attempts"][1]["run"]["status"], "valid");
+        }
+        RetryOutcome::NotMeasured { reason, .. } => panic!("unexpected NotMeasured: {reason}"),
+    }
+
+    // Now test: clean run (0 spikes) that misses bound -> Measured with bound_met=false (not repeated).
+    let mut calls = 0usize;
+    let mut clock2 = FakeClock(Duration::ZERO);
+    let out2 = run_with_quiet_using(
+        &s,
+        3,
+        || Script(vec![quiet_s.clone()], 0),
+        &mut clock2,
+        |g| {
+            calls += 1;
+            g.poll();
+            ("clean-miss", false)
+        },
+    );
+    assert_eq!(calls, 1);
+    match out2 {
+        RetryOutcome::Measured { value, bound_met, .. } => {
+            assert_eq!(value, "clean-miss");
+            assert!(!bound_met);
+        }
+        RetryOutcome::NotMeasured { reason, .. } => panic!("unexpected NotMeasured: {reason}"),
+    }
+}
+
+// infrastructure, no requirement
+#[test]
+fn recorded_traces_under_span_3() {
+    fn load_attempts(json_str: &str) -> (QuietSpec, Vec<Trace>) {
+        let v: serde_json::Value = serde_json::from_str(json_str).unwrap();
+        let sp = &v["spec"];
+        let spec = QuietSpec {
+            cpu_busy_max: sp["cpu_busy_max"].as_f64().unwrap(),
+            run_queue_max: sp["run_queue_max"].as_u64().unwrap() as u32,
+            gpu_util_max: sp["gpu_util_max"].as_f64().unwrap(),
+            gpu_mem_max_mib: sp["gpu_mem_max_mib"].as_f64(),
+            require_gpu: sp["require_gpu"].as_bool().unwrap(),
+            settle: Duration::from_secs_f64(sp["settle_s"].as_f64().unwrap()),
+            timeout: Duration::from_secs_f64(sp["timeout_s"].as_f64().unwrap()),
+            interval: Duration::from_secs_f64(sp["interval_s"].as_f64().unwrap()),
+            span: Duration::ZERO,
+        };
+        let traces = v["attempts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| {
+                let samples = a["run"]["samples"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|s| {
+                        let t = Duration::from_secs_f64(s["t_s"].as_f64().unwrap());
+                        let gpus = s["gpus"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|g| GpuSample {
+                                util_pct: g["util_pct"].as_f64().unwrap(),
+                                mem_used_mib: g["mem_used_mib"].as_f64().unwrap(),
+                            })
+                            .collect();
+                        let sample = Sample {
+                            cpu_busy: s["cpu_busy"].as_f64().unwrap(),
+                            run_queue: s["run_queue"].as_u64().unwrap() as u32,
+                            gpus,
+                            gpu_error: s["gpu_error"].as_str().map(String::from),
+                        };
+                        (t, sample)
+                    })
+                    .collect();
+                Trace(samples)
+            })
+            .collect();
+        (spec, traces)
+    }
+
+    let (mut spec_4070, traces_4070) =
+        load_attempts(include_str!("data/quiet_latency_rtx4070.json"));
+    let (mut spec_4070ti, traces_4070ti) =
+        load_attempts(include_str!("data/quiet_latency_rtx4070ti.json"));
+
+    spec_4070.span = secs(3);
+    spec_4070ti.span = secs(3);
+
+    let valid_4070: Vec<bool> = traces_4070
+        .iter()
+        .map(|t| !evaluate_trace(t, &spec_4070, secs(120)).is_void())
+        .collect();
+    assert_eq!(valid_4070, vec![false, false, false, false, false], "RTX 4070 at span 3");
+
+    let valid_4070ti: Vec<bool> = traces_4070ti
+        .iter()
+        .map(|t| !evaluate_trace(t, &spec_4070ti, secs(120)).is_void())
+        .collect();
+    assert_eq!(valid_4070ti, vec![true, false, false, true, false], "RTX 4070 Ti at span 3");
+
+    // At span 5, 10 of 10 valid.
+    spec_4070.span = secs(5);
+    spec_4070ti.span = secs(5);
+    assert!(traces_4070.iter().all(|t| !evaluate_trace(t, &spec_4070, secs(120)).is_void()));
+    assert!(traces_4070ti.iter().all(|t| !evaluate_trace(t, &spec_4070ti, secs(120)).is_void()));
 }
