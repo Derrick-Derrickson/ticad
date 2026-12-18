@@ -1171,6 +1171,7 @@ tool-opt-width = Width
 tool-opt-net = Net
 tool-opt-layers = Layers
 tool-opt-settings = Settings
+tool-options-more = More…
 tool-choice-reject = Reject
 tool-choice-stop = Stop
 tool-choice-ignore = Ignore
