@@ -1025,6 +1025,87 @@ fn status_bar_cells(shell: &HeadlessShell) -> Vec<(String, egui::Rect, egui::Rec
         .collect()
 }
 
+fn split_hint_parts(hint: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    let bytes = hint.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'[' => {
+                depth += 1;
+                i += 1;
+            }
+            b']' => {
+                depth = depth.saturating_sub(1);
+                i += 1;
+            }
+            _ if depth == 0 && hint[i..].starts_with(" · ") => {
+                let part = hint[start..i].trim();
+                if !part.is_empty() {
+                    parts.push(part);
+                }
+                i += " · ".len();
+                start = i;
+            }
+            _ => {
+                i += hint[i..].chars().next().map_or(1, char::len_utf8);
+            }
+        }
+    }
+    let tail = hint[start..].trim();
+    if !tail.is_empty() {
+        parts.push(tail);
+    }
+    parts
+}
+
+fn assert_hint_not_truncated(
+    shell: &HeadlessShell,
+    cells: &[(String, egui::Rect, egui::Rect)],
+    expected_prefix: &str,
+    exact: bool,
+    context: &str,
+) {
+    let tokens = &shell.shell.state.ui_tokens;
+    let needed_w = shell.egui_ctx().fonts_mut(|f| {
+        f.layout_no_wrap(
+            expected_prefix.to_owned(),
+            tokens.text_small.clone(),
+            tokens.fg_text,
+        )
+        .size()
+        .x
+    });
+    let matching = cells.iter().find(|(text, _, _)| {
+        if exact {
+            text == expected_prefix
+        } else {
+            text.starts_with(expected_prefix)
+        }
+    });
+    let (drawn_text, rect, clip_rect) = matching.unwrap_or_else(|| {
+        panic!(
+            "expected hint '{expected_prefix}' ({context}); got {:?}",
+            cells
+                .iter()
+                .map(|(t, r, _)| format!("{t} ({:.1})", r.width()))
+                .collect::<Vec<_>>()
+        )
+    });
+    assert!(
+        !drawn_text.ends_with('…'),
+        "expected unelided hint '{expected_prefix}' ({context}), got '{drawn_text}'"
+    );
+    let drawn_w = rect.intersect(*clip_rect).width();
+    assert!(
+        drawn_w + 5.0 >= needed_w,
+        "hint '{expected_prefix}' truncated ({context}): drawn_w={drawn_w:.2} (rect_w={:.2}) < needed_w={needed_w:.2}",
+        rect.width()
+    );
+}
+
 // Infrastructure test, no requirement (T2.600: every catalogue tool shows its whole hint at 1500x950, 100%, en).
 #[test]
 fn tool_hint_whole_at_default_size() {
@@ -1085,19 +1166,21 @@ fn tool_hint_whole_at_default_size() {
                 continue;
             }
             if sw_mode {
-                let first_part = hint.split('·').next().unwrap_or("").trim();
-                assert!(
-                    cells
-                        .iter()
-                        .any(|(text, _, _)| text.starts_with(first_part) && !text.ends_with('…')),
-                    "expected at least first hint part '{first_part}' unelided with software renderer for tool={tool_id} at 1500x950; got {:?}",
-                    cells.iter().map(|(t, _, _)| t.as_str()).collect::<Vec<_>>()
+                let first_part = split_hint_parts(&hint).into_iter().next().unwrap_or("");
+                assert_hint_not_truncated(
+                    &shell,
+                    &cells,
+                    first_part,
+                    false,
+                    &format!("tool={tool_id} sw_mode=true at 1500x950"),
                 );
             } else {
-                assert!(
-                    cells.iter().any(|(text, _, _)| text == &hint),
-                    "expected whole tool hint '{hint}' for tool={tool_id} at 1500x950; got {:?}",
-                    cells.iter().map(|(t, r, _)| format!("{t} ({:.1})", r.width())).collect::<Vec<_>>()
+                assert_hint_not_truncated(
+                    &shell,
+                    &cells,
+                    &hint,
+                    true,
+                    &format!("tool={tool_id} sw_mode=false at 1500x950"),
                 );
             }
         }
@@ -1140,19 +1223,21 @@ fn tool_hint_whole_at_default_size() {
                 "expected software renderer cell '{sw_label}' for active route at 1500x950; got {:?}",
                 cells.iter().map(|(t, _, _)| t.as_str()).collect::<Vec<_>>()
             );
-            let first_part = active_hint.split('·').next().unwrap_or("").trim();
-            assert!(
-                cells
-                    .iter()
-                    .any(|(text, _, _)| text.starts_with(first_part) && !text.ends_with('…')),
-                "expected at least first active-route hint part '{first_part}' unelided with software renderer at 1500x950; got {:?}",
-                cells.iter().map(|(t, _, _)| t.as_str()).collect::<Vec<_>>()
+            let first_part = split_hint_parts(&active_hint).into_iter().next().unwrap_or("");
+            assert_hint_not_truncated(
+                &shell,
+                &cells,
+                first_part,
+                false,
+                "active route sw_mode=true at 1500x950",
             );
         } else {
-            assert!(
-                cells.iter().any(|(text, _, _)| text == &active_hint),
-                "expected whole active-route hint '{active_hint}' at 1500x950; got {:?}",
-                cells.iter().map(|(t, _, _)| t.as_str()).collect::<Vec<_>>()
+            assert_hint_not_truncated(
+                &shell,
+                &cells,
+                &active_hint,
+                true,
+                "active route sw_mode=false at 1500x950",
             );
         }
         let _ = shell
@@ -1242,13 +1327,13 @@ fn tool_hint_first_part_whole_at_1280() {
             if hint.is_empty() {
                 continue;
             }
-            let first_part = hint.split('·').next().unwrap_or("").trim();
-            assert!(
-                cells
-                    .iter()
-                    .any(|(text, _, _)| text.starts_with(first_part) && !text.ends_with('…')),
-                "expected at least first hint part '{first_part}' unelided for tool={tool_id} lang={lang} at 1280x800; got {:?}",
-                cells.iter().map(|(t, _, _)| t.as_str()).collect::<Vec<_>>()
+            let first_part = split_hint_parts(&hint).into_iter().next().unwrap_or("");
+            assert_hint_not_truncated(
+                &shell,
+                &cells,
+                first_part,
+                false,
+                &format!("tool={tool_id} lang={lang} at 1280x800"),
             );
         }
 
@@ -1283,19 +1368,19 @@ fn tool_hint_first_part_whole_at_1280() {
             "status-software-renderer",
             context: "Status bar indicator when running with a software GPU renderer"
         );
-        let first_part = active_hint.split('·').next().unwrap_or("").trim();
+        let first_part = split_hint_parts(&active_hint).into_iter().next().unwrap_or("");
         let cells = status_bar_cells(&shell);
         assert!(
             cells.iter().any(|(text, _, _)| text == &sw_label),
             "expected software renderer cell '{sw_label}' for active route lang={lang} at 1280x800; got {:?}",
             cells.iter().map(|(t, _, _)| t.as_str()).collect::<Vec<_>>()
         );
-        assert!(
-            cells
-                .iter()
-                .any(|(text, _, _)| text.starts_with(first_part) && !text.ends_with('…')),
-            "expected at least first active-route hint part '{first_part}' unelided for lang={lang} at 1280x800; got {:?}",
-            cells.iter().map(|(t, _, _)| t.as_str()).collect::<Vec<_>>()
+        assert_hint_not_truncated(
+            &shell,
+            &cells,
+            first_part,
+            false,
+            &format!("active route lang={lang} at 1280x800"),
         );
         let _ = shell
             .shell
@@ -1347,7 +1432,7 @@ fn delta_cell_kept_in_qps() {
         .expect("ui.language reply");
     assert!(!reply.is_error, "ui.language qps failed: {}", reply.text);
 
-    assert!(shell.shell.state.activate_interactive_tool("route"));
+    assert!(shell.shell.state.activate_interactive_tool("select"));
     shell.shell.state.status.cursor = Some(Point::new(mm_f64(24.0), mm_f64(27.0)));
     shell.shell.state.status.delta = Some(Point::new(mm_f64(12.5), mm_f64(-36.1)));
     shell.shell.state.status.unrouted_count = Some(2);

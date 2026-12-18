@@ -351,16 +351,16 @@ impl StatusBarState {
             }
         }
 
-        let delta_drop_priority = if delta_text.is_empty() { 1 } else { 7 };
+        let delta_drop_priority = if delta_text.is_empty() { 1 } else { 4 };
         let mut left_items = vec![
             LeftItem::Fixed { width: cursor_width, text: cursor_text, font: CellFont::SmallMono, drop_priority: 10 },
             LeftItem::Fixed { width: delta_width, text: delta_text, font: CellFont::SmallMono, drop_priority: delta_drop_priority },
             LeftItem::Fixed { width: grid_width, text: grid_text, font: CellFont::SmallMono, drop_priority: 3 },
             LeftItem::Fixed { width: zoom_width, text: zoom_text, font: CellFont::SmallMono, drop_priority: 8 },
-            LeftItem::Fixed { width: layer_width, text: layer_text, font: CellFont::Small, drop_priority: 6 },
+            LeftItem::Fixed { width: layer_width, text: layer_text, font: CellFont::Small, drop_priority: 7 },
             LeftItem::Fixed { width: units_width, text: units_text, font: CellFont::Small, drop_priority: 9 },
-            LeftItem::Fixed { width: mode_width, text: mode_text, font: CellFont::Small, drop_priority: 5 },
-            LeftItem::Fixed { width: drc_width, text: drc_text, font: CellFont::Small, drop_priority: 4 },
+            LeftItem::Fixed { width: mode_width, text: mode_text, font: CellFont::Small, drop_priority: 6 },
+            LeftItem::Fixed { width: drc_width, text: drc_text, font: CellFont::Small, drop_priority: 5 },
         ];
 
         if let Some(summary) = &self.selection_filter {
@@ -502,18 +502,18 @@ impl StatusBarState {
         }
         // If a transient status message (e.g. "Cancelling…") or an active tool hint's first part
         // still does not fit, drop lower-priority cells (up to priority 2 for transient messages so
-        // Grid stays visible, up to priority 3 for active tool hints), preserving DRC, mode, layer,
-        // active delta, zoom, units, and cursor.
+        // Grid stays visible, up to priority 4 for active tool hints), preserving DRC, mode, layer,
+        // zoom, units, and cursor.
         let (middle_min_needed, max_drop_priority) = if let Some(msg) = &self.transient {
-            (measure_small_width(ui, tokens, &msg.text).ceil() + cell_spacing, 2)
+            (measure_small_width(ui, tokens, &msg.text).ceil() + cell_spacing + 2.0, 2)
         } else if let Some(h) = self.tool_hint.as_deref().filter(|h| !h.is_empty()) {
             let first = split_hint_parts(h).into_iter().next().unwrap_or(h);
-            (measure_small_width(ui, tokens, first).ceil() + cell_spacing, 3)
+            (measure_small_width(ui, tokens, first).ceil() + cell_spacing + 2.0, 4)
         } else {
             (0.0, 0)
         };
         while middle_min_needed > 0.0
-            && left_needed(&left_items) + middle_min_needed > left_rect.width() + 0.5
+            && left_needed(&left_items) + middle_min_needed > left_rect.width()
         {
             let Some((drop_idx, _)) = left_items
                 .iter()
