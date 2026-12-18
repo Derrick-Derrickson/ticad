@@ -427,63 +427,64 @@ impl StatusBarState {
         // Lay these out first so the middle hint receives the exact remaining space without
         // hand-estimating widget widths.
         let right_min_x = if has_right {
-            let right_resp = ui.scope_builder(
+            let mut right_ui = ui.new_child(
                 UiBuilder::new()
                     .max_rect(row_rect)
                     .layout(Layout::right_to_left(Align::Center)),
-                |ui| {
-                    ui.spacing_mut().item_spacing.x = spacing;
-                    if let Some(t) = &journal_text {
-                        ui.label(
-                            RichText::new(t)
-                                .font(tokens.text_small.clone())
-                                .color(tokens.fg_inactive),
-                        );
-                    }
-                    if let Some(t) = &sw_text {
-                        ui.label(
-                            RichText::new(t)
-                                .font(tokens.text_small.clone())
-                                .color(tokens.fg_neutral),
-                        );
-                    }
-                    if let Some(live) = &self.live_indicator {
-                        ui.label(
-                            RichText::new(live)
-                                .font(tokens.text_small.clone())
-                                .color(tokens.accent),
-                        );
-                    }
-                    for job in &self.jobs {
-                        if !job.cancelled
-                            && let Some(cl) = &cancel_label
-                            && ui.small_button(cl).clicked()
-                        {
-                            events.push(StatusBarEvent::CancelJob {
-                                key: job.key.clone(),
-                            });
-                        }
-                        let frac = match job.progress {
-                            Some((done, total)) if total > 0 => {
-                                (done as f32 / total as f32).clamp(0.0, 1.0)
-                            }
-                            _ => 0.0,
-                        };
-                        let mut bar = ProgressBar::new(frac).desired_width(80.0);
-                        if let Some((done, total)) = job.progress {
-                            bar = bar.text(format!("{done}/{total}"));
-                        }
-                        ui.add(bar);
-                        ui.label(
-                            RichText::new(&job.title)
-                                .font(tokens.text_small.clone())
-                                .color(tokens.fg_text),
-                        );
-                    }
-                    ui.min_rect().min.x
-                },
             );
-            (right_resp.inner - spacing).max(row_rect.min.x)
+            {
+                let ui = &mut right_ui;
+                ui.spacing_mut().item_spacing.x = spacing;
+                ui.spacing_mut().button_padding.y = ui.spacing().button_padding.y.min(2.0);
+                if let Some(t) = &journal_text {
+                    ui.label(
+                        RichText::new(t)
+                            .font(tokens.text_small.clone())
+                            .color(tokens.fg_inactive),
+                    );
+                }
+                if let Some(t) = &sw_text {
+                    ui.label(
+                        RichText::new(t)
+                            .font(tokens.text_small.clone())
+                            .color(tokens.fg_neutral),
+                    );
+                }
+                if let Some(live) = &self.live_indicator {
+                    ui.label(
+                        RichText::new(live)
+                            .font(tokens.text_small.clone())
+                            .color(tokens.accent),
+                    );
+                }
+                for job in &self.jobs {
+                    if !job.cancelled
+                        && let Some(cl) = &cancel_label
+                        && ui.small_button(cl).clicked()
+                    {
+                        events.push(StatusBarEvent::CancelJob {
+                            key: job.key.clone(),
+                        });
+                    }
+                    let frac = match job.progress {
+                        Some((done, total)) if total > 0 => {
+                            (done as f32 / total as f32).clamp(0.0, 1.0)
+                        }
+                        _ => 0.0,
+                    };
+                    let mut bar = ProgressBar::new(frac).desired_width(80.0);
+                    if let Some((done, total)) = job.progress {
+                        bar = bar.text(format!("{done}/{total}"));
+                    }
+                    ui.add(bar);
+                    ui.label(
+                        RichText::new(&job.title)
+                            .font(tokens.text_small.clone())
+                            .color(tokens.fg_text),
+                    );
+                }
+            }
+            (right_ui.min_rect().min.x - spacing).max(row_rect.min.x)
         } else {
             row_rect.max.x
         };
@@ -525,13 +526,16 @@ impl StatusBarState {
             };
             left_items.remove(drop_idx);
         }
-        ui.scope_builder(
+        let mut left_ui = ui.new_child(
             UiBuilder::new()
                 .max_rect(left_rect)
                 .layout(Layout::left_to_right(Align::Center)),
-            |ui| {
-                ui.spacing_mut().item_spacing.x = cell_spacing;
-                ui.set_clip_rect(left_rect.intersect(ui.clip_rect()));
+        );
+        {
+            let ui = &mut left_ui;
+            ui.spacing_mut().item_spacing.x = cell_spacing;
+            ui.spacing_mut().button_padding.y = ui.spacing().button_padding.y.min(2.0);
+            ui.set_clip_rect(left_rect.intersect(ui.clip_rect()));
 
                 for item in left_items {
                     match item {
@@ -630,8 +634,7 @@ impl StatusBarState {
                         crate::a11y::label_response(&resp, egui::accesskit::Role::Label, &hint);
                     }
                 }
-            },
-        );
+        }
 
         events
     }
@@ -1038,5 +1041,52 @@ mod tests {
             );
         });
         out.textures_delta.clear();
+    }
+
+    #[test]
+    fn status_bar_height_constant_with_unrouted_and_transient() {
+        let ctx = egui::Context::default();
+        let tokens = Tokens::dark();
+        tokens.apply(&ctx);
+
+        let measure_height = |unrouted_count: Option<usize>, transient: Option<&str>| -> f32 {
+            let mut state = StatusBarState {
+                unrouted_count,
+                ..Default::default()
+            };
+            if let Some(msg) = transient {
+                state.set_transient(msg);
+            }
+            let mut height = 0.0_f32;
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 800.0),
+                )),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                egui::Panel::bottom("test_status_bar")
+                    .frame(egui::Frame::NONE)
+                    .show(ui, |ui| {
+                        state.show(ui, &tokens);
+                        height = ui.min_rect().height();
+                    });
+            });
+            out.textures_delta.clear();
+            height
+        };
+
+        let h_with_unrouted = measure_height(Some(12), None);
+        let h_with_transient = measure_height(None, Some("Scrollbars: off"));
+        assert!(
+            (h_with_unrouted - tokens.row).abs() < 0.5,
+            "status bar with unrouted cell should stay at tokens.row ({}), got {h_with_unrouted}",
+            tokens.row
+        );
+        assert!(
+            (h_with_unrouted - h_with_transient).abs() < 0.5,
+            "status bar height should not jump when unrouted is replaced by transient ({h_with_unrouted} vs {h_with_transient})"
+        );
     }
 }
