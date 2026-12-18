@@ -352,15 +352,17 @@ impl StatusBarState {
         }
 
         let delta_drop_priority = if delta_text.is_empty() { 1 } else { 4 };
+        let grid_drop_priority = if delta_text.is_empty() { 5 } else { 3 };
+        let drc_drop_priority = if delta_text.is_empty() { 4 } else { 5 };
         let mut left_items = vec![
             LeftItem::Fixed { width: cursor_width, text: cursor_text, font: CellFont::SmallMono, drop_priority: 10 },
             LeftItem::Fixed { width: delta_width, text: delta_text, font: CellFont::SmallMono, drop_priority: delta_drop_priority },
-            LeftItem::Fixed { width: grid_width, text: grid_text, font: CellFont::SmallMono, drop_priority: 3 },
+            LeftItem::Fixed { width: grid_width, text: grid_text, font: CellFont::SmallMono, drop_priority: grid_drop_priority },
             LeftItem::Fixed { width: zoom_width, text: zoom_text, font: CellFont::SmallMono, drop_priority: 8 },
             LeftItem::Fixed { width: layer_width, text: layer_text, font: CellFont::Small, drop_priority: 7 },
             LeftItem::Fixed { width: units_width, text: units_text, font: CellFont::Small, drop_priority: 9 },
             LeftItem::Fixed { width: mode_width, text: mode_text, font: CellFont::Small, drop_priority: 6 },
-            LeftItem::Fixed { width: drc_width, text: drc_text, font: CellFont::Small, drop_priority: 5 },
+            LeftItem::Fixed { width: drc_width, text: drc_text, font: CellFont::Small, drop_priority: drc_drop_priority },
         ];
 
         if let Some(summary) = &self.selection_filter {
