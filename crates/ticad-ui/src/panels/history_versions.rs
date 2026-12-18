@@ -576,7 +576,7 @@ fn load_history_rows(
         if active_gen.load(Ordering::Relaxed) != load_gen {
             return None;
         }
-        let formatted_time = ticad_platform::format_local_timestamp(entry.timestamp_ms);
+        let formatted_time = crate::recovery::format_record_time(entry.timestamp_ms);
         let (summary, diff) = if i + 1 >= entries.len() {
             (
                 tr!(

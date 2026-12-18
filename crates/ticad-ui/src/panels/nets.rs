@@ -585,37 +585,45 @@ impl NetsPanel {
             crate::a11y::label_response(&resp, egui::accesskit::Role::Label, &count_text);
 
             let group_lbl = tr!("nets-panel-group-label", context: "Label before group-by selector");
-            ui.label(RichText::new(group_lbl.clone()).font(tokens.text_small.clone()));
-
-            let current_label = self.group_mode_label(&self.group_mode);
             let mut next_mode: Option<NetsGroupMode> = None;
-            let group_combo = egui::ComboBox::from_id_salt(self.table_state.id.with("group_mode"))
-                .selected_text(current_label)
-                .show_ui(ui, |ui| {
-                    let candidates = [
-                        NetsGroupMode::None,
-                        NetsGroupMode::NetClass,
-                        NetsGroupMode::Constraint(self.selected_constraint.clone()),
-                        NetsGroupMode::UserGroups,
-                        NetsGroupMode::Column(NetColumn::Name),
-                        NetsGroupMode::Column(NetColumn::PadCount),
-                        NetsGroupMode::Column(NetColumn::ViaCount),
-                        NetsGroupMode::Column(NetColumn::RoutedLength),
-                        NetsGroupMode::Column(NetColumn::UnroutedCount),
-                    ];
-                    for cand in candidates {
-                        let lbl = self.group_mode_label(&cand);
-                        let selected = self.group_mode == cand;
-                        if ui.selectable_label(selected, lbl).clicked() {
-                            next_mode = Some(cand);
+            ui.horizontal(|ui| {
+                let group_lbl_resp =
+                    ui.label(RichText::new(group_lbl.clone()).font(tokens.text_small.clone()));
+                crate::a11y::label_response(
+                    &group_lbl_resp,
+                    egui::accesskit::Role::Label,
+                    &group_lbl,
+                );
+
+                let current_label = self.group_mode_label(&self.group_mode);
+                let group_combo = egui::ComboBox::from_id_salt(self.table_state.id.with("group_mode"))
+                    .selected_text(current_label)
+                    .show_ui(ui, |ui| {
+                        let candidates = [
+                            NetsGroupMode::None,
+                            NetsGroupMode::NetClass,
+                            NetsGroupMode::Constraint(self.selected_constraint.clone()),
+                            NetsGroupMode::UserGroups,
+                            NetsGroupMode::Column(NetColumn::Name),
+                            NetsGroupMode::Column(NetColumn::PadCount),
+                            NetsGroupMode::Column(NetColumn::ViaCount),
+                            NetsGroupMode::Column(NetColumn::RoutedLength),
+                            NetsGroupMode::Column(NetColumn::UnroutedCount),
+                        ];
+                        for cand in candidates {
+                            let lbl = self.group_mode_label(&cand);
+                            let selected = self.group_mode == cand;
+                            if ui.selectable_label(selected, lbl).clicked() {
+                                next_mode = Some(cand);
+                            }
                         }
-                    }
-                });
-            crate::a11y::label_response(
-                &group_combo.response,
-                egui::accesskit::Role::ComboBox,
-                &group_lbl,
-            );
+                    });
+                crate::a11y::label_response(
+                    &group_combo.response,
+                    egui::accesskit::Role::ComboBox,
+                    &group_lbl,
+                );
+            });
             if let Some(m) = next_mode {
                 self.set_group_mode(m);
             }
@@ -719,7 +727,7 @@ impl NetsPanel {
             let edit_groups_lbl =
                 tr!("nets-user-groups-btn", context: "Toggle user-defined net groups editor");
             if ui
-                .selectable_label(self.show_group_editor, edit_groups_lbl)
+                .add(egui::Button::new(edit_groups_lbl).selected(self.show_group_editor))
                 .clicked()
             {
                 self.show_group_editor = !self.show_group_editor;

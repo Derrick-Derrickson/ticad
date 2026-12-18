@@ -289,13 +289,6 @@ impl PreferencesDialog {
                         Vec2::new(ui.available_width(), content_height),
                         Layout::top_down(Align::Min),
                         |ui| {
-                            ui.label(
-                                RichText::new(crate::i18n::setting_page(&self.selected_page))
-                                    .font(tokens.text_heading.clone())
-                                    .color(tokens.fg_text),
-                            );
-                            ui.add_space(tokens.space_s);
-
                             let page_defs: Vec<&SettingDef> = if query.is_empty() {
                                 schema.page_settings(&self.selected_page)
                             } else {
@@ -317,12 +310,23 @@ impl PreferencesDialog {
                                 }
                             };
 
+                            let show_colours_editor =
+                                self.selected_page == "Colours" && state.is_some();
+                            // Avoid repeating the page name when PropertyForm renders a single
+                            // section with the same title (e.g. "Display").
+                            if page_defs.is_empty() || show_colours_editor {
+                                ui.label(
+                                    RichText::new(crate::i18n::setting_page(&self.selected_page))
+                                        .font(tokens.text_heading.clone())
+                                        .color(tokens.fg_text),
+                                );
+                                ui.add_space(tokens.space_s);
+                            }
+
                             ScrollArea::both()
                                 .id_salt(("prefs_page_scroll", &self.selected_page))
                                 .auto_shrink([false, false])
                                 .show(ui, |ui| {
-                                    let show_colours_editor =
-                                        self.selected_page == "Colours" && state.is_some();
                                     if visible_pages.is_empty() && !query.is_empty() {
                                         ui.label(
                                             RichText::new(crate::tr!(

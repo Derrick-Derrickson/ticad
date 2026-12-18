@@ -93,7 +93,7 @@ impl DrcPrefillDialog {
                 let cb = ui.checkbox(&mut self.always_refill, &always_lbl);
                 a11y::label_response(&cb, egui::accesskit::Role::CheckBox, always_lbl);
                 ui.add_space(tokens.space_m);
-                ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let refill_lbl = crate::tr!(
                         "drc-prefill-refill-and-run",
                         context: "Action button to refill out-of-date zones and then run DRC"
