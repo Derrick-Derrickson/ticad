@@ -903,6 +903,22 @@ fn paint_overlay_list(
     palette: &OverlayPalette,
 ) {
     let scale_factor = canvas_scale.max(crate::scale::MIN_SCALE_FACTOR);
+    let has_glyph_label = list.primitives.iter().any(|p| {
+        matches!(
+            p,
+            RenderOverlayPrimitive::GlyphMarker {
+                label: Some(_),
+                ..
+            }
+        )
+    });
+    let glyph_avoid_segments = if has_glyph_label {
+        crate::overlays::collect_glyph_obstacles(list, |pt| {
+            to_egui_pos(Point::mm(pt.0, pt.1), view, viewport, rect)
+        })
+    } else {
+        Vec::new()
+    };
     let mut batch_mesh = egui::epaint::Mesh::default();
     let flush_batch = |painter: &egui::Painter, mesh: &mut egui::epaint::Mesh| {
         if !mesh.is_empty() {
@@ -1154,13 +1170,19 @@ fn paint_overlay_list(
                 let fg_stroke = egui::Stroke::new(1.5, c);
                 paint_glyph_shape(painter, p, half, *kind, fg_stroke);
                 if let Some(txt) = label {
-                    painter.text(
-                        p + egui::vec2(half + 3.0, -4.0),
-                        egui::Align2::LEFT_BOTTOM,
-                        txt,
+                    let galley = painter.layout_no_wrap(
+                        txt.clone(),
                         egui::FontId::proportional(11.0),
                         c,
                     );
+                    let (label_pos, align) = crate::overlays::choose_glyph_label_placement(
+                        p,
+                        half,
+                        galley.size(),
+                        &glyph_avoid_segments,
+                    );
+                    let text_rect = align.anchor_size(label_pos, galley.size());
+                    painter.galley(text_rect.min, galley, c);
                 }
             }
         }

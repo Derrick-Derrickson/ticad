@@ -56,6 +56,8 @@ enum Msg {
     },
     /// Read-only: the engine is borrowed, never mutated.
     Query(Query, Sender<Box<dyn Any + Send>>),
+    /// Render an offscreen image on the commit thread without dispatching a command.
+    RenderView(ticad_render::ViewRequest, Sender<Option<ticad_render::Image>>),
     /// Answered with None when no board is open.
     Subscribe(Sender<Option<Receiver<Arc<ChangeSet>>>>),
     /// The last step of a command whose work ran on a worker, with the caller's reply channel.
@@ -233,6 +235,14 @@ impl EngineHandle {
         self.tx.send(Msg::Query(q, reply)).ok()?;
         let out = rx.recv().ok()?;
         out.downcast::<T>().ok().map(|b| *b)
+    }
+
+    /// Render `req` offscreen on the commit thread without dispatching a user command or
+    /// recording to `console_echo`.
+    pub fn render_view(&self, req: ticad_render::ViewRequest) -> Receiver<Option<ticad_render::Image>> {
+        let (reply, rx) = mpsc::channel();
+        let _ = self.tx.send(Msg::RenderView(req, reply));
+        rx
     }
 
     /// Answer `f` from the newest snapshot, on the calling thread: it never enters the commit
@@ -621,6 +631,12 @@ fn run(mut engine: Engine, rx: Receiver<Msg>, published: Arc<Published>) {
                 if let Ok(out) = catch_unwind(AssertUnwindSafe(|| q(&engine))) {
                     let _ = reply.send(out);
                 }
+            }
+            Msg::RenderView(req, reply) => {
+                let img = catch_unwind(AssertUnwindSafe(|| engine.render_image(&req).ok()))
+                    .ok()
+                    .flatten();
+                let _ = reply.send(img);
             }
             Msg::Subscribe(reply) => {
                 let answer = match (current(&engine), engine.s_mut()) {

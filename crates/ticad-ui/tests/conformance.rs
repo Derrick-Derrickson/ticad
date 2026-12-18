@@ -95,7 +95,24 @@ impl ScreenCatalogue {
                     "layers" => |s| { s.shell.workspace.show_panel("layers"); },
                     "nets" => |s| { s.shell.workspace.show_panel("nets"); },
                     "object_list" => |s| { s.shell.workspace.show_panel("object_list"); },
-                    "overview" => |s| { s.shell.workspace.show_panel("overview"); },
+                    "overview" => |s| {
+                        s.shell.workspace.show_panel("overview");
+                        for _ in 0..200 {
+                            let rev = s.shell.state.snapshot.as_ref().map(|sn| sn.rev);
+                            let ready = s
+                                .shell
+                                .workspace
+                                .panel::<ticad_ui::panels::overview::OverviewPanel>(
+                                    ticad_ui::panels::overview::PANEL_ID,
+                                )
+                                .is_some_and(|ov| rev.is_some_and(|r| ov.is_ready_for_rev(r)));
+                            if ready {
+                                break;
+                            }
+                            let _ = s.step_inputs(Vec::new(), Duration::from_millis(next_time_ms()));
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
+                    },
                     "properties" => |s| { s.shell.workspace.show_panel("properties"); },
                     "query_builder" => |s| { s.shell.workspace.show_panel("query_builder"); },
                     "route_settings" => |s| { s.shell.workspace.show_panel("route_settings"); },
@@ -1068,7 +1085,26 @@ fn check_live_tree(
     let mut clip_violations = Vec::new();
     let mut label_violations = Vec::new();
 
-    for (id, node, _in_scroll) in &nodes {
+    let dialog_window_bounds: Vec<(String, egui::Rect)> = nodes
+        .iter()
+        .filter_map(|(_, node, _)| {
+            if node.role() == Role::Window {
+                node.bounds().map(|b| {
+                    (
+                        node.label().unwrap_or("").to_owned(),
+                        egui::Rect::from_min_max(
+                            egui::pos2(b.x0 as f32, b.y0 as f32),
+                            egui::pos2(b.x1 as f32, b.y1 as f32),
+                        ),
+                    )
+                })
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    for (id, node, in_scroll) in &nodes {
         let role = node.role();
         let bounds = node.bounds().map(|b| {
             egui::Rect::from_min_max(
@@ -1096,6 +1132,34 @@ fn check_live_tree(
             ));
         }
 
+        // UIG-132: dialog header/content labels must not overlap the dialog title bar.
+        if role == Role::Label
+            && !*in_scroll
+            && let Some(r) = bounds
+            && r.width() > 0.0
+            && r.height() > 0.0
+        {
+            for (win_title, win_r) in &dialog_window_bounds {
+                let title_bar = egui::Rect::from_min_max(
+                    win_r.min,
+                    egui::pos2(win_r.max.x, win_r.min.y + 22.0),
+                );
+                if r.intersects(title_bar) && win_r.contains(r.center()) {
+                    clip_violations.push(format!(
+                        "Label {:?} ({:.1},{:.1})..({:.1},{:.1}) overlaps Window {:?} title bar ({:.1}..{:.1})",
+                        node.label().unwrap_or(""),
+                        r.min.x,
+                        r.min.y,
+                        r.max.x,
+                        r.max.y,
+                        win_title,
+                        title_bar.min.y,
+                        title_bar.max.y
+                    ));
+                }
+            }
+        }
+
         if is_interactive_role(role) {
             let label = node.label().unwrap_or("").trim();
             if label.is_empty() {
@@ -1115,7 +1179,8 @@ fn check_live_tree(
                         r.height()
                     ));
                 }
-                // UIG-132: dialog action buttons must never clip outside viewport.
+                // UIG-132: dialog action buttons and non-scrolled interactive widgets at 200%
+                // fixed-window must never lie outside the viewport.
                 let is_dialog_action = role == Role::Button
                     && matches!(
                         label,
@@ -1129,7 +1194,20 @@ fn check_live_tree(
                             | "Save & Close"
                             | "Discard"
                     );
-                if is_dialog_action
+                let is_main_window_chrome = screen_id == "main_window"
+                    && mode_label == "scale_2.0_fixed_window"
+                    && matches!(role, Role::MenuItem | Role::ComboBox | Role::TextInput);
+                if (is_main_window_chrome
+                    || is_dialog_action
+                    || matches!(
+                        label,
+                        "Reset Page"
+                            | "Reset"
+                            | "Defaults"
+                            | "Reset Page to Defaults"
+                            | "Reset to Defaults"
+                    )
+                    || role == Role::Search)
                     && (r.min.x < -1.0
                         || r.min.y < -1.0
                         || r.max.x > logical_size[0] + 1.0
@@ -1622,6 +1700,10 @@ fn layouts_follow_ui_guide() {
             (entry.deactivate)(&mut dpi_shell);
         }
     }
+
+    // 6c. 200% scale in a fixed 1280x800 physical window (640x400 logical) for main_window,
+    //     preferences, and board_setup (UIG-132).
+    run_200w_shots(&catalogue, &shots_dir, "w200", &mut findings);
 
     assert!(
         findings.is_empty(),
@@ -3328,4 +3410,398 @@ fn netlist_changes_actions_visible_in_qps() {
     }
 
     set_language(&mut shell, "en");
+}
+
+#[test]
+fn measure_readout_clear_of_line() {
+    use ticad_edit::tools::measure::MeasureTool;
+    use ticad_edit::tool::{Input, MouseButton, Modifiers, Tool};
+    use ticad_model::units::Point;
+    use ticad_render::overlay::{LabelAnchor, OverlayPrimitive};
+    use ticad_ui::overlays::{OverlayProvider, ToolPreviewProvider, segment_intersects_rect};
+
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
+        .expect("headless shell starts");
+    shell.shell.register_default_panels();
+    let _board = common::TempBoard::open_with_tracks_and_violation(&mut shell, "measure-clear");
+    let snap = shell.shell.state.snapshot.clone().expect("snapshot open");
+    let view = ticad_render::ViewRequest::default().resolve(&snap.board, &shell.shell.state.tokens);
+
+    for (ax, ay, bx, by) in [
+        (6.0, 6.0, 18.0, 14.0),   // diagonal down-right (same as activate_measure_mid_op)
+        (6.0, 14.0, 18.0, 6.0),   // diagonal up-right
+        (6.0, 10.0, 18.0, 10.0),  // horizontal
+        (10.0, 6.0, 10.0, 18.0),  // vertical
+    ] {
+        let mut tool = MeasureTool::new(ticad_edit::appearance::AppearanceHandle::default());
+        tool.on_input(
+            &Input::PointerDown {
+                point: Point::mm(ax, ay),
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+            },
+            &snap,
+        );
+        tool.on_input(
+            &Input::PointerMove {
+                point: Point::mm(bx, by),
+                modifiers: Modifiers::default(),
+            },
+            &snap,
+        );
+        let mut editor = ticad_edit::state::EditorState::default();
+        editor.activate_tool(Box::new(tool), &snap);
+        let provider = ToolPreviewProvider::default();
+        let mut list = ticad_render::overlay::OverlayList::new();
+        provider.build(&snap, &editor, &view, &mut list);
+
+        let line = list
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                OverlayPrimitive::Line { a_mm, b_mm, .. } => Some((*a_mm, *b_mm)),
+                _ => None,
+            })
+            .expect("measure preview emits line");
+        let label = list
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                OverlayPrimitive::TextLabel {
+                    at_mm,
+                    offset_px,
+                    text,
+                    scale,
+                    anchor,
+                    ..
+                } => Some((*at_mm, *offset_px, text.clone(), *scale, *anchor)),
+                _ => None,
+            })
+            .expect("measure preview emits text readout");
+
+        let (pa_x, pa_y) = view.mm_to_px(line.0 .0, line.0 .1);
+        let (pb_x, pb_y) = view.mm_to_px(line.1 .0, line.1 .1);
+        let pa = egui::pos2(pa_x as f32, pa_y as f32);
+        let pb = egui::pos2(pb_x as f32, pb_y as f32);
+
+        let (tx, ty) = view.mm_to_px(label.0 .0, label.0 .1);
+        let anchor_pt = egui::pos2(tx as f32 + label.1 .0 as f32, ty as f32 + label.1 .1 as f32);
+        let font_pt = 8.0 * label.3 as f32;
+        let w = (label.2.chars().count() as f32) * font_pt * 0.6;
+        let h = font_pt * 1.25;
+        let min_x = match label.4 {
+            LabelAnchor::TopLeft | LabelAnchor::BottomLeft => anchor_pt.x,
+            LabelAnchor::TopRight | LabelAnchor::BottomRight => anchor_pt.x - w,
+        };
+        let min_y = match label.4 {
+            LabelAnchor::TopLeft | LabelAnchor::TopRight => anchor_pt.y,
+            LabelAnchor::BottomLeft | LabelAnchor::BottomRight => anchor_pt.y - h,
+        };
+        let label_rect = egui::Rect::from_min_size(egui::pos2(min_x, min_y), egui::vec2(w, h));
+        assert!(
+            !segment_intersects_rect(pa, pb, label_rect),
+            "measure readout {label_rect:?} intersects line ({pa:?} -> {pb:?}) for ({ax},{ay})->({bx},{by})"
+        );
+    }
+}
+
+#[test]
+fn move_snap_label_clear_of_vector() {
+    use ticad_edit::tool::OverlayPrimitive as ToolPrimitive;
+    use ticad_render::overlay::OverlayPrimitive as RenderOverlayPrimitive;
+    use ticad_ui::overlays::{
+        choose_glyph_label_placement, clamp_glyph_size_px, collect_glyph_obstacles,
+        segment_intersects_rect,
+    };
+
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
+        .expect("headless shell starts");
+    shell.shell.register_default_panels();
+    let _board = common::TempBoard::open_with_tracks_and_violation(&mut shell, "move-clear");
+    shell.render_initial();
+    activate_move_mid_op(&mut shell);
+
+    let snap = shell
+        .shell
+        .state
+        .snapshot
+        .as_ref()
+        .expect("snapshot open")
+        .clone();
+    let canvas_rect = shell.regions().canvas.expect("canvas region rect");
+    let vs = &shell.shell.state.editor.view;
+    let view = ticad_render::ViewRequest {
+        center_mm: Some((
+            vs.center.x as f64 / 1_000_000.0,
+            vs.center.y as f64 / 1_000_000.0,
+        )),
+        size_mm: Some((
+            canvas_rect.width() as f64 * vs.nm_per_px / 1_000_000.0,
+            canvas_rect.height() as f64 * vs.nm_per_px / 1_000_000.0,
+        )),
+        px: Some((
+            (canvas_rect.width().round() as u32).max(1),
+            (canvas_rect.height().round() as u32).max(1),
+        )),
+        ..Default::default()
+    }
+    .resolve(&snap.board, &shell.shell.state.tokens);
+    let list = shell
+        .shell
+        .state
+        .overlays
+        .assemble(&snap, &shell.shell.state.editor, &view);
+
+    let to_screen = |pt: (f64, f64)| board_to_egui_pos(&shell, pt.0, pt.1);
+    let obstacles = collect_glyph_obstacles(&list, to_screen);
+
+    let (at_mm, size_px, label_text) = list
+        .primitives
+        .iter()
+        .find_map(|p| match p {
+            RenderOverlayPrimitive::GlyphMarker {
+                at_mm,
+                size_px,
+                label: Some(txt),
+                ..
+            } => Some((*at_mm, *size_px, txt.clone())),
+            _ => None,
+        })
+        .expect("assembled move overlays include a labeled snap glyph");
+
+    let p = to_screen(at_mm);
+    let half = clamp_glyph_size_px(size_px) * 0.5;
+    let label_size = shell.egui_ctx().fonts_mut(|f| {
+        f.layout_no_wrap(
+            label_text.clone(),
+            egui::FontId::proportional(11.0),
+            egui::Color32::WHITE,
+        )
+        .size()
+    });
+    let (label_pos, align) = choose_glyph_label_placement(p, half, label_size, &obstacles);
+    let label_rect = align.anchor_size(label_pos, label_size);
+
+    let tool_preview = shell
+        .shell
+        .state
+        .editor
+        .active_tool()
+        .expect("move tool active")
+        .preview();
+    let vector_lines: Vec<(egui::Pos2, egui::Pos2)> = tool_preview
+        .primitives
+        .iter()
+        .filter_map(|prim| match prim {
+            ToolPrimitive::Line { a, b, .. } => Some((
+                to_screen((a.x as f64 / 1_000_000.0, a.y as f64 / 1_000_000.0)),
+                to_screen((b.x as f64 / 1_000_000.0, b.y as f64 / 1_000_000.0)),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !vector_lines.is_empty(),
+        "move tool preview must emit vector Line segments"
+    );
+    for (va, vb) in vector_lines {
+        assert!(
+            !segment_intersects_rect(va, vb, label_rect),
+            "snap label '{label_text}' rect {label_rect:?} intersects move vector segment ({va:?} -> {vb:?})"
+        );
+    }
+}
+
+#[test]
+fn overview_drawn_in_first_screenshot() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
+        .expect("headless shell starts");
+    shell.shell.register_default_panels();
+    let _board = common::TempBoard::open_with_tracks_and_violation(&mut shell, "overview-first");
+    shell.render_initial();
+
+    // Activate Overview and capture immediately (with harness wait).
+    let cat = ScreenCatalogue::stage2a();
+    let ov_entry = cat
+        .entries()
+        .iter()
+        .find(|e| e.id == "overview")
+        .expect("overview in catalogue");
+    (ov_entry.activate)(&mut shell);
+    let mut ak = AccessKitSnapshot::default();
+    step_and_sync(&mut shell, &mut ak);
+
+    let rev = shell
+        .shell
+        .state
+        .snapshot
+        .as_ref()
+        .map(|s| s.rev)
+        .expect("snapshot open");
+    let ready = shell
+        .shell
+        .workspace
+        .panel::<ticad_ui::panels::overview::OverviewPanel>(ticad_ui::panels::overview::PANEL_ID)
+        .is_some_and(|ov| ov.is_ready_for_rev(rev));
+    assert!(ready, "Overview texture must be ready in the first screenshot");
+
+    let png = capture_entry_png(&shell, ov_entry);
+    let shot = ticad_ui::testkit::Screenshot::from_png(&png).expect("decode overview png");
+    let panel_rect = shell
+        .shell
+        .regions
+        .panel_rects
+        .get(ticad_ui::panels::overview::PANEL_ID)
+        .copied()
+        .expect("overview panel rect recorded");
+    let cropped = shot.crop(panel_rect);
+    let mut distinct = HashSet::new();
+    for px in cropped.rgba.as_chunks::<4>().0 {
+        distinct.insert((px[0], px[1], px[2]));
+        if distinct.len() > 8 {
+            break;
+        }
+    }
+    assert!(
+        distinct.len() > 8,
+        "Overview panel must draw the board thumbnail in the first screenshot"
+    );
+}
+
+fn run_200w_shots(
+    catalogue: &ScreenCatalogue,
+    shots_dir: &ShotsDir,
+    board_tag: &str,
+    findings: &mut Vec<String>,
+) {
+    let mut w200_shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
+        .expect("200% fixed-window headless shell starts");
+    w200_shell.shell.register_default_panels();
+    w200_shell.egui_ctx().enable_accesskit();
+    w200_shell.set_scale_factor(2.0);
+    let _board = common::TempBoard::open_with_tracks_and_violation(&mut w200_shell, board_tag);
+    w200_shell.render_initial();
+
+    let mut ak = AccessKitSnapshot::default();
+    for id in ["main_window", "preferences", "board_setup"] {
+        let entry = catalogue
+            .entries()
+            .iter()
+            .find(|e| e.id == id)
+            .expect("200w screen in catalogue");
+        (entry.activate)(&mut w200_shell);
+        step_and_sync(&mut w200_shell, &mut ak);
+        check_live_tree(
+            id,
+            "scale_2.0_fixed_window",
+            &ak,
+            [640.0, 400.0],
+            findings,
+        );
+        let png = capture_entry_png(&w200_shell, entry);
+        screenshot_has_non_uniform_pixels(&png);
+        let out_path = shots_dir.path.join(format!("{id}_200w.png"));
+        std::fs::write(&out_path, &png).expect("write _200w screenshot");
+        assert!(out_path.exists(), "missing {}", out_path.display());
+        (entry.deactivate)(&mut w200_shell);
+    }
+}
+
+#[test]
+fn conformance_writes_200w_shots() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let shots_dir = ShotsDir::open();
+    let catalogue = ScreenCatalogue::stage2a();
+    let mut findings = Vec::new();
+    run_200w_shots(&catalogue, &shots_dir, "w200-test", &mut findings);
+    assert!(
+        findings.is_empty(),
+        "200% fixed-window conformance findings ({}):\n{}",
+        findings.len(),
+        findings.join("\n")
+    );
+}
+
+#[test]
+fn uig_checklist_catalogue_matches_conformance_catalogue() {
+    let checklist_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs/plan/checklists/stage2a-uig.md");
+    let text = std::fs::read_to_string(&checklist_path)
+        .unwrap_or_else(|e| panic!("read {}: {e}", checklist_path.display()));
+
+    let mut parsed: Vec<(String, String, String)> = Vec::new();
+    let mut in_table = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("| Screen ID |") {
+            in_table = true;
+            continue;
+        }
+        if in_table {
+            if trimmed.starts_with("|---") {
+                continue;
+            }
+            if !trimmed.starts_with('|') {
+                break;
+            }
+            let cols: Vec<&str> = trimmed
+                .split('|')
+                .map(|c| c.trim())
+                .filter(|c| !c.is_empty())
+                .collect();
+            assert!(
+                cols.len() >= 3,
+                "malformed Screen Catalogue row in stage2a-uig.md: {trimmed}"
+            );
+            let id = cols[0].trim_matches('`').to_owned();
+            let kind = cols[1].to_owned();
+            let title = cols[2].to_owned();
+            parsed.push((id, kind, title));
+        }
+    }
+
+    let catalogue = ScreenCatalogue::stage2a();
+    let expected: Vec<(String, String, String)> = catalogue
+        .entries()
+        .iter()
+        .map(|e| {
+            let kind = match e.kind {
+                ScreenKind::MainWindow => "MainWindow",
+                ScreenKind::Panel => "Panel",
+                ScreenKind::Dialog => "Dialog",
+                ScreenKind::Toolbar => "Toolbar",
+                ScreenKind::Tool => "Tool",
+            };
+            (e.id.to_owned(), kind.to_owned(), e.title.to_owned())
+        })
+        .collect();
+
+    let parsed_map: HashMap<String, (String, String)> = parsed
+        .iter()
+        .map(|(id, k, t)| (id.clone(), (k.clone(), t.clone())))
+        .collect();
+    assert_eq!(
+        parsed.len(),
+        parsed_map.len(),
+        "duplicate screen IDs in stage2a-uig.md"
+    );
+
+    for (id, kind, title) in &expected {
+        let got = parsed_map
+            .get(id)
+            .unwrap_or_else(|| panic!("screen `{id}` missing from stage2a-uig.md catalogue"));
+        assert_eq!(
+            got,
+            &(kind.clone(), title.clone()),
+            "screen `{id}` mismatch between stage2a-uig.md and conformance.rs"
+        );
+    }
+    assert_eq!(
+        parsed.len(),
+        expected.len(),
+        "extra screens in stage2a-uig.md not in conformance.rs"
+    );
 }

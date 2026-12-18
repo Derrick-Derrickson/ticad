@@ -47,6 +47,13 @@ class CiWiring(unittest.TestCase):
         on = wf.get("on", wf.get(True))
         self.assertEqual(set(on), {"workflow_call", "workflow_dispatch"})
         for name, job in wf["jobs"].items():
+            if name == "test":
+                # The aggregating job runs always (never skipped) and checks its needs itself.
+                self.assertEqual(job.get("if"), "always()")
+                first = job["steps"][0]["run"]
+                for need in job["needs"]:
+                    self.assertIn(f'test "${{{{ needs.{need}.result }}}}" = success', first)
+                continue
             self.assertNotIn("if", job, f"job {name} must not be skippable by a condition")
         pr = pr_workflow()
         pr_on = pr.get("on", pr.get(True))
@@ -95,17 +102,38 @@ class CiWiring(unittest.TestCase):
         self.assertEqual(gate[0].get("shell"), "bash", "bash -eo pipefail so the script's status counts")
         self.assertIn("--reqs", run)
         self.assertIn("REQ_UI_293", run, "hosted runner excludes REQ_UI_293 explicitly (measured by scale.yml)")
-        # The gate reads the output of the one full test run instead of running the suite again.
+        # The gate reads the shards' combined output instead of running the suite again.
         out = re.search(r"--test-cmd 'cat (\S+)'", run).group(1)
-        tests = [s for s in steps if f"tee {out}" in s.get("run", "")]
-        self.assertEqual(len(tests), 1, "exactly one step writes the test output the gate reads")
-        self.assertLess(steps.index(tests[0]), steps.index(gate[0]))
+        combine = [st for st in steps if f"> {out}" in st.get("run", "")]
+        self.assertEqual(len(combine), 1, "exactly one step writes the test output the gate reads")
+        self.assertLess(steps.index(combine[0]), steps.index(gate[0]))
+        # Lints, parity and packaging are required only through `checks` being in needs, and a
+        # needed job that may continue on error would report success to needs.*.result.
+        self.assertEqual(set(job["needs"]), {"test-shard", "checks"})
+        for need in job["needs"]:
+            self.assertFalse(wf["jobs"][need].get("continue-on-error", False), f"{need} must not continue on error")
+        shard = wf["jobs"]["test-shard"]
+        shards = shard["strategy"]["matrix"]["shard"]
+        self.assertFalse(shard["strategy"].get("fail-fast", True), "every shard runs to the end")
+        for n in shards:
+            self.assertIn(f"test-output-{n}.txt", combine[0]["run"])
+        tests = [st for st in shard["steps"] if "scripts/ci_shards.py run" in st.get("run", "")]
+        self.assertEqual(len(tests), 1)
         trun = tests[0]["run"]
         self.assertEqual(tests[0].get("shell"), "bash", "bash -o pipefail so a failing test fails the step")
-        for flag in ("cargo test", "--release", "--workspace", "--features ticad-script/python", "--no-fail-fast"):
-            self.assertIn(flag, trun)
+        self.assertIn("tee test-output-${{ matrix.shard }}.txt", trun)
         # Only stdout goes to the file: stderr lines (cargo progress) could split a libtest line.
         self.assertNotIn("2>&1", trun)
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("ci_shards", ROOT / "scripts/ci_shards.py")
+        cs = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cs)
+        self.assertEqual(sorted(shards), list(range(1, cs.LAST + 1)))
+        for n in shards:
+            for c in cs.commands(n):
+                for flag in ("cargo test", "--release", "--features ticad-script/python", "--no-fail-fast"):
+                    self.assertIn(flag, " ".join(c))
+        self.assertIn("--workspace", " ".join(cs.commands(cs.LAST)[0]), "the last shard is the rest of the workspace")
         report = re.search(r"tee (\S+)", run).group(1)
         up = [s for s in steps
               if str(s.get("uses", "")).startswith("actions/upload-artifact")
