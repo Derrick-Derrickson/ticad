@@ -467,7 +467,11 @@ impl RouteSettingsPanel {
                         .inner
                     };
                     if let Some(text) = committed {
-                        let text = crate::tool_options::canonical_text_token(&text);
+                        let text = if crate::tool_options::uses_text_token(&opt.name) {
+                            crate::tool_options::canonical_text_token(&text)
+                        } else {
+                            text
+                        };
                         edits.push((opt.name.clone(), text));
                     }
                 }
@@ -917,11 +921,13 @@ fn field_from_spec(
                     },
                     FieldValue::Text(s),
                 )
-            } else {
+            } else if crate::tool_options::uses_text_token(&spec.name) {
                 (
                     FieldKind::Text,
                     FieldValue::Text(crate::tool_options::display_text_token(&s)),
                 )
+            } else {
+                (FieldKind::Text, FieldValue::Text(s))
             }
         }
     }

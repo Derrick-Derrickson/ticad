@@ -215,10 +215,11 @@ fn stack_cross_section_2d_shows_layers_and_via_spans() {
     assert_eq!(kit.shell().board_setup.selected_page_id(), "layer_stack");
 
     let tree = kit.widget_tree();
+    let expected = ticad_ui::tr!("board-setup-stack-preview");
     assert!(
         tree.iter()
-            .any(|n| n.name.as_deref() == Some("Stackup cross-section")),
-        "Layer Stack page should render Stackup cross-section heading; visible={:?}",
+            .any(|n| n.name.as_deref() == Some(expected.as_str())),
+        "Layer Stack page should render {expected} heading; visible={:?}",
         tree.iter().filter_map(|n| n.name.as_deref()).collect::<Vec<_>>()
     );
 }

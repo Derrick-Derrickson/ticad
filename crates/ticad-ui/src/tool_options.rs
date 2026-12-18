@@ -114,7 +114,11 @@ impl ToolOptionsState {
             .inner;
 
         if let Some(text) = committed {
-            let text = canonical_text_token(&text);
+            let text = if uses_text_token(&spec.name) {
+                canonical_text_token(&text)
+            } else {
+                text
+            };
             let mut given = Params::new();
             given.0.insert(spec.name.clone(), Value::Text(text));
             if let Ok(bound) = bind(
@@ -391,6 +395,10 @@ pub fn choice_label(choice: &str) -> String {
     }
 }
 
+pub(crate) fn uses_text_token(param_name: &str) -> bool {
+    matches!(param_name, "width" | "via_size" | "via" | "layer_pair")
+}
+
 pub(crate) fn display_text_token(s: &str) -> String {
     match s.trim() {
         "rule" => choice_label("rule"),
@@ -488,8 +496,10 @@ fn field_from_spec(
                     FieldKind::TranslatedChoice { options },
                     FieldValue::Text(active),
                 )
-            } else {
+            } else if uses_text_token(&spec.name) {
                 (FieldKind::Text, FieldValue::Text(display_text_token(&s)))
+            } else {
+                (FieldKind::Text, FieldValue::Text(s))
             }
         }
     }
@@ -529,5 +539,32 @@ mod tests {
     #[test]
     fn hug_choice_is_translated() {
         assert_eq!(choice_label("hug"), "Hug");
+    }
+
+    #[test]
+    fn text_token_mapping_only_applies_to_token_params() {
+        assert!(uses_text_token("width"));
+        assert!(uses_text_token("via_size"));
+        assert!(uses_text_token("via"));
+        assert!(uses_text_token("layer_pair"));
+        assert!(!uses_text_token("net"));
+
+        let net_spec = ParamSpec::optional("net", ParamType::Text, Value::Text(String::new()));
+        let (_, val) = field_from_spec(
+            &net_spec,
+            Some(&Value::Text("none".into())),
+            LengthUnit::Mm,
+            None,
+        );
+        assert_eq!(val, FieldValue::Text("none".into()));
+
+        let width_spec = ParamSpec::optional("width", ParamType::Text, Value::Text("rule".into()));
+        let (_, val) = field_from_spec(
+            &width_spec,
+            Some(&Value::Text("rule".into())),
+            LengthUnit::Mm,
+            None,
+        );
+        assert_eq!(val, FieldValue::Text(display_text_token("rule")));
     }
 }

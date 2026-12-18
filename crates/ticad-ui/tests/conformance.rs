@@ -2639,11 +2639,13 @@ fn is_measurement_or_delta_readout(t: &str) -> bool {
 
 fn is_fixture_board_data(screen_id: &str, s: &str) -> bool {
     let t = s.trim();
-    // Fixture board net names, reference designators, footprint name, default netclass, and stackup substrate.
-    if matches!(t, "SIG_A" | "SIG_B" | "U1" | "U2" | "SMD2" | "FR4" | "Default") {
+    // Fixture board net names, reference designators, footprint name, and stackup substrate.
+    if matches!(t, "SIG_A" | "SIG_B" | "U1" | "U2" | "SMD2" | "FR4") {
         return true;
     }
     match screen_id {
+        // Fixture board default netclass name on screens that display netclasses.
+        "nets" | "board_setup" | "main_window" => t == "Default",
         // Fixture board DRC shorting/dangling violation rows produced by ticad-drc.
         "violations" => {
             t == "shorting_items"
