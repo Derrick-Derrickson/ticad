@@ -584,3 +584,66 @@ fn object_list_paste_into_filter_field_changes_nothing() {
         "pasting into filter field must not create a commit"
     );
 }
+
+#[test]
+fn object_list_manual_column_resize_survives_selection_change() {
+    let mut kit = common::start_with_corpus("pic_programmer/pic_programmer.kicad_pcb", [1280, 800]);
+    open_object_list(&mut kit);
+    kit.feed_event(egui::Event::PointerMoved(egui::Pos2::ZERO));
+    kit.settle();
+
+    let (t1_uuid, t2_uuid) = {
+        let snap = kit.shell().state.snapshot.as_ref().expect("snapshot");
+        let mut iter = snap.board.tracks.iter();
+        let t1 = iter.next().expect("track 1").uuid.clone();
+        let t2 = iter.next().expect("track 2").uuid.clone();
+        (t1, t2)
+    };
+
+    set_selection(&kit, vec![t1_uuid]);
+    wait_for_node(&mut kit, "Width (mm)");
+
+    let hdr_before = find_header(&kit, "Width (mm)").bounds.unwrap();
+    let orig_width = hdr_before.width();
+    // Header click rect is `width - 6.0` wide; the resize handle sits 6 px past `click_rect.max.x`.
+    let start = egui::pos2(hdr_before.max.x + 6.0, hdr_before.center().y);
+    let end = egui::pos2(start.x + 60.0, start.y);
+
+    kit.feed_event(egui::Event::PointerMoved(start));
+    kit.feed_event(egui::Event::PointerButton {
+        pos: start,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    kit.step_frame();
+    kit.feed_event(egui::Event::PointerMoved(end));
+    kit.step_frame();
+    kit.feed_event(egui::Event::PointerButton {
+        pos: end,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    kit.settle();
+
+    let resized_width = find_header(&kit, "Width (mm)").bounds.unwrap().width();
+    assert!(
+        resized_width > orig_width + 40.0,
+        "dragging column resize handle must widen Width column (orig={orig_width}, resized={resized_width})"
+    );
+
+    // Change selection to another track (same column set) and let the list worker recompute.
+    set_selection(&kit, vec![t2_uuid]);
+    for _ in 0..20 {
+        kit.step_frame();
+        kit.settle();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    let after_width = find_header(&kit, "Width (mm)").bounds.unwrap().width();
+    assert!(
+        (after_width - resized_width).abs() <= 1.0,
+        "user-resized column width must survive selection change (resized={resized_width}, after={after_width})"
+    );
+}

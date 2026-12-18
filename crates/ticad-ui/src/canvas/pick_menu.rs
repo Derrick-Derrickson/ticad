@@ -134,23 +134,24 @@ impl ViolationEntry {
         let sev = match m.severity {
             Severity::Error => crate::tr!(
                 "pick-menu-sev-error",
-                context: "Short severity tag for DRC error in pick menu"
+                context: "Severity word for DRC error in pick menu"
             ),
             Severity::Warning => crate::tr!(
                 "pick-menu-sev-warning",
-                context: "Short severity tag for DRC warning in pick menu"
+                context: "Severity word for DRC warning in pick menu"
             ),
             Severity::Ignore => crate::tr!(
                 "pick-menu-sev-ignore",
-                context: "Short severity tag for ignored DRC violation in pick menu"
+                context: "Severity word for ignored DRC violation in pick menu"
             ),
         };
-        let label = if m.rule.is_empty() {
-            format!("[{sev}] {}", m.kind)
+        let kind_title = crate::panels::violations::drc_check_display_title(m.kind);
+        let label = if m.rule.is_empty() || m.rule == m.kind {
+            format!("{sev}: {kind_title}")
         } else {
-            format!("[{sev}] {}", m.rule)
+            format!("{sev}: {}", m.rule)
         };
-        let detail = m.items.join(" · ");
+        let detail = crate::panels::violations::format_violation_object_display(&m.items.join(" · "));
         Self {
             key: m.key.clone(),
             selection_id,

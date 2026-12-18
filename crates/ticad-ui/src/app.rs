@@ -88,6 +88,7 @@ pub struct ShellState {
     pub log: Vec<String>,
     pub(crate) remote: Vec<Remote>,
     pub(crate) scene_cache: Option<(u64, Arc<ticad_model::Board>, Arc<GpuScene>)>,
+    pub(crate) gpu: Option<Gpu>,
     pub editor: EditorState,
     pub overlays: crate::overlays::OverlayRegistry,
     pub(crate) label_settings: crate::overlays::LabelSettingsHandle,
@@ -396,6 +397,7 @@ impl ShellState {
             log,
             remote,
             scene_cache: None,
+            gpu: None,
             editor,
             overlays: crate::overlays::OverlayRegistry::with_shell_settings(
                 label_settings.clone(),
@@ -2008,6 +2010,7 @@ impl ShellState {
         s.snapshot = self.snapshot.clone();
         s.board_path = self.board_path.clone();
         s.scene_cache = self.scene_cache.clone();
+        s.gpu = self.gpu.clone();
         s.fitted = self.fitted;
         s.hover_tracker = self.hover_tracker.clone();
         let view_handle = self
@@ -2041,7 +2044,7 @@ impl ShellState {
         s
     }
 
-    fn scene_for_draw(&mut self, gpu: &Gpu) -> Option<Arc<GpuScene>> {
+    pub(crate) fn scene_for_draw(&mut self, gpu: &Gpu) -> Option<Arc<GpuScene>> {
         let snap = self.snapshot.as_ref()?;
         if let Some((rev, board, scene)) = &self.scene_cache
             && *rev == snap.rev
@@ -2854,6 +2857,12 @@ impl Shell {
             self.toolbars.open();
         }
         self.frame_regions = FrameRegions::default();
+        if let Some(ov) = self
+            .workspace
+            .panel_mut::<crate::panels::overview::OverviewPanel>(crate::panels::overview::PANEL_ID)
+        {
+            ov.background_tick(root.ctx(), &mut self.state);
+        }
         root.ctx().input(|i| {
             if let Some(focused) = i.viewport().focused {
                 self.state.window_focused = focused;
@@ -3128,10 +3137,14 @@ impl Shell {
         if let Some(mut bottom_tree) = self.workspace.bottom_tree.take() {
             let needs_tall = !tree_has_side_dock(&self.workspace.tree)
                 && bottom_tree_needs_tall_dock(&bottom_tree);
+            let panel_min_h = bottom_tree_active_min_height(&bottom_tree, &self.workspace);
             let avail_h = root.available_rect_before_wrap().height();
             let (min_bottom_h, default_h) = if needs_tall {
                 let min_h = 186.0_f32.min(avail_h * 0.40).max(80.0);
                 (min_h, (avail_h * 0.28).clamp(min_h, 224.0))
+            } else if let Some(req_h) = panel_min_h {
+                let min_h = req_h.min(avail_h * 0.30).max(81.0);
+                (min_h, (avail_h * 0.12).max(min_h))
             } else {
                 const MIN_DEFAULT: f32 = 81.0;
                 (MIN_DEFAULT, (avail_h * 0.12).max(MIN_DEFAULT))
@@ -3199,12 +3212,19 @@ impl Shell {
             .exact_size(38.0)
             .frame(bar_frame(bar_alt))
             .show(root, |ui| {
+                ui.set_clip_rect(ui.max_rect());
                 let inner = ui.scope(|ui| {
-                    if let Some(slot) = &mut self.toolbox_slot {
-                        slot(ui, &mut self.state);
-                    } else {
-                        self.menus.draw_toolbox(ui, &mut self.state);
-                    }
+                    egui::ScrollArea::vertical()
+                        .id_salt("toolbox_scroll")
+                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            if let Some(slot) = &mut self.toolbox_slot {
+                                slot(ui, &mut self.state);
+                            } else {
+                                self.menus.draw_toolbox(ui, &mut self.state);
+                            }
+                        });
                 });
                 crate::a11y::label_response(
                     &inner.response,
@@ -3395,6 +3415,21 @@ fn tree_has_side_dock(tree: &egui_tiles::Tree<Pane>) -> bool {
         return false;
     };
     lin.dir == egui_tiles::LinearDir::Horizontal && lin.children.len() > 1
+}
+
+fn bottom_tree_active_min_height(
+    tree: &egui_tiles::Tree<Pane>,
+    workspace: &Workspace,
+) -> Option<f32> {
+    tree.active_tiles()
+        .into_iter()
+        .filter_map(|tile_id| match tree.tiles.get(tile_id) {
+            Some(egui_tiles::Tile::Pane(Pane::Panel(id))) => {
+                workspace.panel_min_bottom_dock_height(id)
+            }
+            _ => None,
+        })
+        .reduce(f32::max)
 }
 
 fn bottom_tree_needs_tall_dock(tree: &egui_tiles::Tree<Pane>) -> bool {
@@ -4060,6 +4095,9 @@ impl Core {
     ) -> (egui::PlatformOutput, Option<Instant>) {
         let t0 = Instant::now();
         let t_sync = Instant::now();
+        if shell.state.gpu.is_none() {
+            shell.state.gpu = Some(self.gpu.clone());
+        }
         shell.state.sync_theme();
         shell.state.sync_language();
         shell.state.sync_scale(self.egui_ctx.pixels_per_point());

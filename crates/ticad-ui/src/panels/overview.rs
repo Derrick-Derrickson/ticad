@@ -5,7 +5,6 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use ticad_edit::view::{MAX_NM_PER_PX, MIN_NM_PER_PX, ScreenPoint, ViewState, ViewportSize};
-use ticad_engine::command::{Params, Value};
 use ticad_model::Board;
 use ticad_model::units::{Point, mm_f64, to_mm};
 use ticad_render::{LayerFilter, TokenModel, View, ViewRequest};
@@ -214,6 +213,18 @@ impl OverviewPanel {
         shell.add_panel_with_default(Box::new(Self::new()), Self::default_placement());
     }
 
+    /// Whether the overview thumbnail texture is loaded for snapshot revision `rev`.
+    pub fn is_ready_for_rev(&self, rev: u64) -> bool {
+        self.texture.is_some() && self.rendered_rev == Some(rev)
+    }
+
+    /// Poll any in-flight overview render and schedule one after commits settle,
+    /// even while the panel is hidden.
+    pub fn background_tick(&mut self, ctx: &egui::Context, state: &mut ShellState) {
+        self.poll_pending_render(ctx);
+        self.maybe_schedule_render(ctx, state, false);
+    }
+
     fn poll_pending_render(&mut self, ctx: &egui::Context) {
         let Some(pending) = &self.pending_render else {
             return;
@@ -244,8 +255,13 @@ impl OverviewPanel {
         }
     }
 
-    fn maybe_schedule_render(&mut self, ctx: &egui::Context, state: &ShellState) {
-        let Some(snap) = &state.snapshot else {
+    fn maybe_schedule_render(
+        &mut self,
+        ctx: &egui::Context,
+        state: &mut ShellState,
+        allow_immediate: bool,
+    ) {
+        let Some(snap) = state.snapshot.clone() else {
             self.texture = None;
             self.rendered_view = None;
             self.rendered_rev = None;
@@ -271,9 +287,10 @@ impl OverviewPanel {
             return;
         }
 
-        // First render fires immediately; subsequent commit refreshes wait for commits to settle
-        // so the overview render runs at low priority and never delays active edits or the canvas.
-        let ready = if self.rendered_rev.is_none() {
+        // When visible, the first render fires immediately; hidden pre-renders and subsequent
+        // commit refreshes wait for commits to settle so the overview render never delays
+        // startup frames, active edits, or the canvas.
+        let ready = if allow_immediate && self.rendered_rev.is_none() {
             true
         } else if let Some(t) = self.commit_settled_at {
             let elapsed = t.elapsed();
@@ -291,33 +308,45 @@ impl OverviewPanel {
         }
 
         let ov = overview_view_for_board(&snap.board, &state.tokens);
-        let mut params = Params::new();
-        params
-            .0
-            .insert("tokens".into(), Value::Int(i64::from(OVERVIEW_TOKENS)));
-        params.0.insert("grid".into(), Value::Bool(false));
-        params.0.insert("labels".into(), Value::Bool(false));
-        params
-            .0
-            .insert("layers".into(), Value::Text("default".into()));
-
-        let reply_rx = state.handle.invoke("view.render", params);
         let (img_tx, img_rx) = mpsc::channel();
         let wakeup_ctx = ctx.clone();
-        std::thread::Builder::new()
-            .name("ticad-overview-decode".into())
-            .spawn(move || {
-                let decoded = reply_rx.recv().ok().and_then(|reply| {
-                    if reply.is_error {
-                        None
-                    } else {
-                        reply.png.as_deref().and_then(decode_png_to_color_image)
-                    }
-                });
-                let _ = img_tx.send(decoded);
-                wakeup_ctx.request_repaint();
-            })
-            .ok();
+
+        if let Some(gpu) = state.gpu.clone()
+            && let Some(scene) = state.scene_for_draw(&gpu)
+        {
+            let ov_render = ov.clone();
+            std::thread::Builder::new()
+                .name("ticad-overview-render".into())
+                .spawn(move || {
+                    let img = gpu.render(&scene, &ov_render);
+                    let _ = img_tx.send(Some(image_to_color_image(img)));
+                    wakeup_ctx.request_repaint();
+                })
+                .ok();
+        } else {
+            let req = ViewRequest {
+                center_mm: None,
+                size_mm: None,
+                tokens: Some(OVERVIEW_TOKENS),
+                px: None,
+                layers: LayerFilter::Default,
+                active: None,
+                highlight_net: None,
+                grid: false,
+                heat: false,
+                labels: false,
+            };
+
+            let reply_rx = state.handle.render_view(req);
+            std::thread::Builder::new()
+                .name("ticad-overview-decode".into())
+                .spawn(move || {
+                    let decoded = reply_rx.recv().ok().flatten().map(image_to_color_image);
+                    let _ = img_tx.send(decoded);
+                    wakeup_ctx.request_repaint();
+                })
+                .ok();
+        }
 
         self.pending_render = Some(PendingRender {
             rev,
@@ -339,9 +368,17 @@ impl Panel for OverviewPanel {
         )
     }
 
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState) {
         self.poll_pending_render(ui.ctx());
-        self.maybe_schedule_render(ui.ctx(), state);
+        self.maybe_schedule_render(ui.ctx(), state, true);
 
         let tokens = state.ui_tokens.clone();
         let avail = ui.available_rect_before_wrap();
@@ -726,34 +763,11 @@ fn resize_view_from_drag(
     (center, scale)
 }
 
-fn decode_png_to_color_image(bytes: &[u8]) -> Option<egui::ColorImage> {
-    let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
-    let mut reader = decoder.read_info().ok()?;
-    let buf_size = reader.output_buffer_size()?;
-    let mut buf = vec![0; buf_size];
-    let info = reader.next_frame(&mut buf).ok()?;
-    let raw = &buf[..info.buffer_size()];
-    let rgba = match info.color_type {
-        png::ColorType::Rgba => raw.to_vec(),
-        png::ColorType::Rgb => raw
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .flat_map(|c| [c[0], c[1], c[2], 255])
-            .collect(),
-        png::ColorType::Grayscale => raw.iter().flat_map(|&g| [g, g, g, 255]).collect(),
-        png::ColorType::GrayscaleAlpha => raw
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .flat_map(|ga| [ga[0], ga[0], ga[0], ga[1]])
-            .collect(),
-        png::ColorType::Indexed => return None,
-    };
-    Some(egui::ColorImage::from_rgba_unmultiplied(
-        [info.width as usize, info.height as usize],
-        &rgba,
-    ))
+fn image_to_color_image(img: ticad_render::Image) -> egui::ColorImage {
+    egui::ColorImage::from_rgba_unmultiplied(
+        [img.width as usize, img.height as usize],
+        &img.rgba,
+    )
 }
 
 #[cfg(test)]

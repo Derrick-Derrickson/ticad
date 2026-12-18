@@ -876,7 +876,6 @@ impl Panel for NetsPanel {
 
         let model = Arc::clone(&computed.model);
         let available_classes = computed.available_classes.clone();
-        self.draw_controls(ui, &tokens, &available_classes, model.rows.len());
 
         self.table_sync.sync_from_editor(
             &state.editor,
@@ -890,13 +889,31 @@ impl Panel for NetsPanel {
             },
         );
 
-        let out = ItemTable::show(
-            ui,
-            &tokens,
-            &model,
-            &mut self.table_state,
-            &self.table_selection,
-        );
+        let out = if ui.available_height() < 180.0 {
+            egui::ScrollArea::vertical()
+                .id_salt("nets_compact_scroll")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    self.draw_controls(ui, &tokens, &available_classes, model.rows.len());
+                    ItemTable::show(
+                        ui,
+                        &tokens,
+                        &model,
+                        &mut self.table_state,
+                        &self.table_selection,
+                    )
+                })
+                .inner
+        } else {
+            self.draw_controls(ui, &tokens, &available_classes, model.rows.len());
+            ItemTable::show(
+                ui,
+                &tokens,
+                &model,
+                &mut self.table_state,
+                &self.table_selection,
+            )
+        };
         if self.pending_gen.is_some() {
             // Do not publish a stale model tagged with the new snapshot while the worker
             // is still computing the updated table.

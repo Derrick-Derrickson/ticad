@@ -319,10 +319,11 @@ fn item_display_label(board: &Board, id: ItemId, uuid: &str) -> String {
                     .map(|p| format!("{}.{}", fp.reference, p.number))
             })
             .unwrap_or_else(|| uuid.to_owned()),
-        _ => format!(
-            "{} {}",
-            crate::widgets::capitalise_first(id.kind.name()),
-            &uuid[..uuid.len().min(8)]
+        _ => tr!(
+            "object-list-item-label",
+            context: "Fallback display label for an object in the Object List panel",
+            kind = crate::i18n::object_kind(id.kind.name()),
+            id = &uuid[..uuid.len().min(8)]
         ),
     }
 }
@@ -725,6 +726,7 @@ pub struct ObjectListPanel {
     cached_key: Option<ListKey>,
     pending_gen: Option<u64>,
     model_version: u64,
+    sized_columns: Vec<(String, String)>,
     computed: Option<ComputedList>,
     last_copied_tsv: Option<String>,
     pending_paste_rx: Option<Receiver<Reply>>,
@@ -746,6 +748,7 @@ impl ObjectListPanel {
             cached_key: None,
             pending_gen: None,
             model_version: 0,
+            sized_columns: Vec::new(),
             computed: None,
             last_copied_tsv: None,
             pending_paste_rx: None,
@@ -1169,6 +1172,17 @@ impl Panel for ObjectListPanel {
         }
 
         let table_model = computed.model.clone();
+        let col_sig: Vec<(String, String)> = table_model
+            .columns
+            .iter()
+            .map(|c| (c.id.clone(), c.header_label()))
+            .collect();
+        if self.sized_columns != col_sig
+            || self.table_state.column_widths.len() != table_model.columns.len()
+        {
+            size_columns_to_content(ui, &tokens, &table_model, &mut self.table_state);
+            self.sized_columns = col_sig;
+        }
         let out = ItemTable::show(
             ui,
             &tokens,
@@ -1214,4 +1228,72 @@ impl Panel for ObjectListPanel {
             self.apply_paste(state, &text, unit);
         }
     }
+}
+
+fn size_columns_to_content(
+    ui: &egui::Ui,
+    tokens: &Tokens,
+    model: &TableModel,
+    state: &mut ItemTableState,
+) {
+    let pad = tokens.space_m * 2.0;
+    let sort_triangle_reserve = 12.0;
+    let mut widths = Vec::with_capacity(model.columns.len());
+    let mut uuid_idx = None;
+    let mut uuid_min_w = 0.0_f32;
+    let mut other_sum = 0.0_f32;
+
+    for (col_idx, col) in model.columns.iter().enumerate() {
+        let hdr_label = col.header_label();
+        let hdr_w = ui.fonts_mut(|f| {
+            f.layout_no_wrap(hdr_label, tokens.text_heading.clone(), tokens.fg_text)
+                .size()
+                .x
+        }) + pad
+            + sort_triangle_reserve;
+
+        if col.id == "UUID" {
+            uuid_idx = Some(col_idx);
+            uuid_min_w = hdr_w.ceil().max(48.0);
+            widths.push(uuid_min_w);
+            continue;
+        }
+
+        let content_w = match col.kind {
+            ColumnKind::Check => 24.0 + pad,
+            ColumnKind::Text | ColumnKind::Number => {
+                // Find the longest cell text by byte length first to stay < 1 ms (UIG-107).
+                let mut longest = String::new();
+                for row in &model.rows {
+                    if let Some(cell) = row.cells.get(col_idx) {
+                        let s = cell.display_str();
+                        if s.len() > longest.len() {
+                            longest = s.to_owned();
+                        }
+                    }
+                }
+                if longest.is_empty() {
+                    0.0
+                } else {
+                    ui.fonts_mut(|f| {
+                        f.layout_no_wrap(longest, tokens.text_body.clone(), tokens.fg_text)
+                            .size()
+                            .x
+                    }) + pad
+                        + 2.0
+                }
+            }
+        };
+
+        let w = hdr_w.max(content_w).ceil().max(36.0);
+        other_sum += w;
+        widths.push(w);
+    }
+
+    if let Some(idx) = uuid_idx {
+        let avail_w = ui.available_width();
+        widths[idx] = (avail_w - other_sum).max(uuid_min_w);
+    }
+
+    state.column_widths = widths;
 }

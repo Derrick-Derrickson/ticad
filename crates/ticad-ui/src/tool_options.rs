@@ -59,7 +59,78 @@ impl ToolOptionsState {
         self.fields.get(name).and_then(FieldState::rect)
     }
 
-    /// Render `schema` controls horizontally and return `(name, value)` pairs committed this frame.
+    /// Sync cached defaults for all `specs` so overflowed options retain valid values.
+    fn sync_defaults(&mut self, specs: &[ParamSpec]) {
+        for spec in specs {
+            let default_changed = self.last_defaults.get(&spec.name) != Some(&spec.default);
+            if default_changed {
+                self.last_defaults
+                    .insert(spec.name.clone(), spec.default.clone());
+                if let Some(val) = &spec.default {
+                    self.values.insert(spec.name.clone(), val.clone());
+                } else {
+                    self.values.remove(&spec.name);
+                }
+            }
+        }
+    }
+
+    /// Render a single option (label + field) and return `(name, value)` if committed.
+    #[allow(clippy::too_many_arguments)]
+    fn render_option(
+        &mut self,
+        ui: &mut Ui,
+        tool_id: &str,
+        spec: &ParamSpec,
+        unit: LengthUnit,
+        snapshot: Option<&Snapshot>,
+        tokens: &Tokens,
+        bar_tokens: &Tokens,
+        control_h: f32,
+        display_units: &DisplayUnits,
+    ) -> Option<(String, Value)> {
+        let current = self.values.get(&spec.name).or(spec.default.as_ref());
+        let (kind, value) = field_from_spec(spec, current, unit, snapshot);
+        let title = option_label(tool_id, &spec.name);
+
+        let label_resp = ui.label(
+            RichText::new(&title)
+                .font(tokens.text_body.clone())
+                .color(tokens.fg_text),
+        );
+        crate::a11y::label_response(&label_resp, egui::accesskit::Role::Label, &title);
+        if !spec.doc.is_empty() {
+            label_resp.on_hover_text(&spec.doc);
+        }
+
+        let field_w = field_width(&kind, tokens);
+        let form_field = FormField::new(&spec.name, &title, kind, value);
+        let field_state = self.fields.entry(spec.name.clone()).or_default();
+
+        let committed = ui
+            .allocate_ui(egui::vec2(field_w, control_h), |ui| {
+                render_field(ui, tool_id, &form_field, field_state, bar_tokens)
+            })
+            .inner;
+
+        if let Some(text) = committed {
+            let mut given = Params::new();
+            given.0.insert(spec.name.clone(), Value::Text(text));
+            if let Ok(bound) = bind(
+                "tool.options",
+                std::slice::from_ref(spec),
+                &given,
+                display_units,
+            ) && let Some(val) = bound.0.get(&spec.name).cloned()
+            {
+                self.values.insert(spec.name.clone(), val.clone());
+                return Some((spec.name.clone(), val));
+            }
+        }
+        None
+    }
+
+    /// Render `schema` controls horizontally, moving trailing options into an overflow menu if needed.
     fn render_schema(
         &mut self,
         ui: &mut Ui,
@@ -70,6 +141,7 @@ impl ToolOptionsState {
         tokens: &Tokens,
     ) -> Vec<(String, Value)> {
         self.sync_tool(tool_id);
+        self.sync_defaults(specs);
         let display_units = DisplayUnits::new(unit, 6);
         let mut edits = Vec::new();
 
@@ -77,57 +149,103 @@ impl ToolOptionsState {
             let control_h = ui.available_height().min(tokens.control).max(1.0);
             let mut bar_tokens = tokens.clone();
             bar_tokens.control = control_h;
-            ui.spacing_mut().item_spacing.x = tokens.space_m;
-            for spec in specs {
-                let default_changed = self.last_defaults.get(&spec.name) != Some(&spec.default);
-                if default_changed {
-                    self.last_defaults
-                        .insert(spec.name.clone(), spec.default.clone());
-                    if let Some(val) = &spec.default {
-                        self.values.insert(spec.name.clone(), val.clone());
+            let spacing_x = tokens.space_m;
+            ui.spacing_mut().item_spacing.x = spacing_x;
+
+            let avail_w = ui.available_width();
+            let item_widths: Vec<f32> = specs
+                .iter()
+                .map(|spec| {
+                    let current = self.values.get(&spec.name).or(spec.default.as_ref());
+                    let (kind, _) = field_from_spec(spec, current, unit, snapshot);
+                    let title = option_label(tool_id, &spec.name);
+                    let label_w = ui.fonts_mut(|f| {
+                        f.layout_no_wrap(title, tokens.text_body.clone(), tokens.fg_text)
+                            .size()
+                            .x
+                    });
+                    label_w + spacing_x + field_width(&kind, tokens)
+                })
+                .collect();
+
+            let total_w: f32 = item_widths.iter().sum::<f32>()
+                + spacing_x * specs.len().saturating_sub(1) as f32;
+
+            let more_label = tr!(
+                "tool-options-more",
+                context: "Overflow menu button in the tool options bar"
+            );
+            let inline_count = if total_w <= avail_w + 0.5 {
+                specs.len()
+            } else {
+                let more_w = ui.fonts_mut(|f| {
+                    f.layout_no_wrap(more_label.clone(), tokens.text_body.clone(), tokens.fg_text)
+                        .size()
+                        .x
+                }) + ui.spacing().button_padding.x * 2.0
+                    + 4.0;
+                let mut used = 0.0_f32;
+                let mut count = 0;
+                for &w in &item_widths {
+                    let next_used = if count == 0 { w } else { used + spacing_x + w };
+                    if next_used + spacing_x + more_w <= avail_w {
+                        used = next_used;
+                        count += 1;
                     } else {
-                        self.values.remove(&spec.name);
+                        break;
                     }
                 }
+                count
+            };
 
-                let current = self.values.get(&spec.name).or(spec.default.as_ref());
-                let (kind, value) = field_from_spec(spec, current, unit, snapshot);
-                let title = option_label(tool_id, &spec.name);
+            for spec in &specs[..inline_count] {
+                if let Some(edit) = self.render_option(
+                    ui,
+                    tool_id,
+                    spec,
+                    unit,
+                    snapshot,
+                    tokens,
+                    &bar_tokens,
+                    control_h,
+                    &display_units,
+                ) {
+                    edits.push(edit);
+                }
+            }
 
-                let label_resp = ui.label(
-                    RichText::new(&title)
+            if inline_count < specs.len() {
+                let menu_resp = ui.menu_button(
+                    RichText::new(&more_label)
                         .font(tokens.text_body.clone())
                         .color(tokens.fg_text),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.y = tokens.space_s;
+                        for spec in &specs[inline_count..] {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = tokens.space_m;
+                                if let Some(edit) = self.render_option(
+                                    ui,
+                                    tool_id,
+                                    spec,
+                                    unit,
+                                    snapshot,
+                                    tokens,
+                                    tokens,
+                                    tokens.control,
+                                    &display_units,
+                                ) {
+                                    edits.push(edit);
+                                }
+                            });
+                        }
+                    },
                 );
-                crate::a11y::label_response(&label_resp, egui::accesskit::Role::Label, &title);
-                if !spec.doc.is_empty() {
-                    label_resp.on_hover_text(&spec.doc);
-                }
-
-                let field_w = field_width(&kind, tokens);
-                let form_field = FormField::new(&spec.name, &title, kind, value);
-                let field_state = self.fields.entry(spec.name.clone()).or_default();
-
-                let committed = ui
-                    .allocate_ui(egui::vec2(field_w, control_h), |ui| {
-                        render_field(ui, tool_id, &form_field, field_state, &bar_tokens)
-                    })
-                    .inner;
-
-                if let Some(text) = committed {
-                    let mut given = Params::new();
-                    given.0.insert(spec.name.clone(), Value::Text(text));
-                    if let Ok(bound) = bind(
-                        "tool.options",
-                        std::slice::from_ref(spec),
-                        &given,
-                        &display_units,
-                    ) && let Some(val) = bound.0.get(&spec.name).cloned()
-                    {
-                        self.values.insert(spec.name.clone(), val.clone());
-                        edits.push((spec.name.clone(), val));
-                    }
-                }
+                crate::a11y::label_response(
+                    &menu_resp.response,
+                    egui::accesskit::Role::Button,
+                    &more_label,
+                );
             }
         });
 

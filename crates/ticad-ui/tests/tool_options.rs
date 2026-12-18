@@ -705,3 +705,60 @@ fn route_tool_options_show_width_via_and_layer_pair() {
     assert_eq!(via_default, Some(&Value::Text("0.8/0.4mm".into())));
     let _ = std::fs::remove_file(&board_path);
 }
+
+// Infrastructure test, no requirement (T2.604: overflowing tool options bar moves trailing options into an overflow menu).
+#[test]
+fn tool_options_overflow_menu_holds_trailing_options() {
+    let _guard = LOCALE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut kit = common::start_with_corpus("pic_programmer/pic_programmer.kicad_pcb", [1280, 800]);
+    let mut lang_params = ticad_engine::command::Params::default();
+    lang_params.0.insert("language".into(), Value::Text("qps".into()));
+    let reply = kit
+        .shell()
+        .state
+        .handle
+        .invoke_tl("ui.language", lang_params)
+        .recv()
+        .expect("ui.language reply");
+    assert!(!reply.is_error, "ui.language qps failed: {}", reply.text);
+    redraw(&mut kit);
+    assert!(kit.shell_mut().state.activate_interactive_tool("route"));
+    redraw(&mut kit);
+
+    let bar_rect = kit
+        .regions()
+        .tool_options
+        .expect("tool_options region rect");
+    let shove_label = ticad_ui::tr!("tool-opt-shove-vias");
+    let more_label = ticad_ui::tr!("tool-options-more");
+
+    // In qps at 1280px, Shove Vias would overflow the bar, so it must NOT be outside bar_rect.
+    if let Some(shove_node) = find_in_region(&kit, bar_rect, &shove_label)
+        && let Some(b) = shove_node.bounds
+    {
+        assert!(
+            bar_rect.expand(1.5).contains_rect(b),
+            "Shove Vias widget {b:?} must not extend outside tool_options bar {bar_rect:?}"
+        );
+    }
+
+    // Overflow menu button must be present inside tool_options bar.
+    let more_btn = find_in_region(&kit, bar_rect, &more_label)
+        .unwrap_or_else(|| panic!("expected overflow menu button {more_label:?} in tool_options bar"));
+    let more_rect = more_btn.bounds.expect("overflow button bounds");
+    assert!(
+        bar_rect.expand(2.5).contains_rect(more_rect),
+        "overflow button {more_rect:?} must lie inside {bar_rect:?}"
+    );
+
+    // Clicking the overflow menu button opens the menu containing Shove Vias.
+    kit.click_pos(more_rect.center());
+    kit.settle();
+    let shove_in_menu = kit.find_by_name(&shove_label);
+    assert!(
+        shove_in_menu.is_some(),
+        "expected {shove_label:?} inside overflow menu after clicking {more_label:?}"
+    );
+
+    ticad_ui::i18n::set_locale("en");
+}
