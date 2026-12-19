@@ -938,15 +938,31 @@ fn status_bar_cells_never_overlap() {
                         context: "Online DRC mode indicator in the status bar when violations are ignored"
                     ),
                 };
+                let first_hint_shown_whole = !hint_text.is_empty() && {
+                    let parts = ticad_ui::status_fields::split_hint_parts(&hint_text);
+                    let first = parts[0];
+                    cells.iter().any(|(text, rect, clip)| {
+                        rect.right() <= clip.right() + 0.5
+                            && (text == first || text.starts_with(&format!("{first} · ")))
+                    })
+                };
                 for (field_name, expected) in [
                     ("mode", &expected_mode),
                     ("layer", &expected_layer),
                     ("units", &expected_units),
-                    ("drc", &expected_drc),
                 ] {
                     assert!(
                         cells.iter().any(|(text, _, _)| text == expected),
                         "expected {field_name} cell '{expected}' in status bar for tool={tool_id} lang={lang} scale={scale}; got {:?}",
+                        cells.iter().map(|(t, _, _)| t.as_str()).collect::<Vec<_>>()
+                    );
+                }
+                // In qps at 1280 px, the non-UIG-015 DRC indicator (priority 3) may yield
+                // only when doing so makes the active tool hint's first part fit whole.
+                if !(lang == "qps" && first_hint_shown_whole) {
+                    assert!(
+                        cells.iter().any(|(text, _, _)| text == &expected_drc),
+                        "expected drc cell '{expected_drc}' in status bar for tool={tool_id} lang={lang} scale={scale}; got {:?}",
                         cells.iter().map(|(t, _, _)| t.as_str()).collect::<Vec<_>>()
                     );
                 }
@@ -992,5 +1008,93 @@ fn status_bar_cells_never_overlap() {
         }
     }
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Infrastructure test, no requirement (T2.608: never drop a UIG-015 fixed cell when the hint stays elided anyway).
+#[test]
+fn no_cell_dropped_for_an_elided_hint() {
+    let _locale_guard = LOCALE_LOCK.write().unwrap_or_else(|e| e.into_inner());
+    struct LocaleReset;
+    impl Drop for LocaleReset {
+        fn drop(&mut self) {
+            ticad_ui::i18n::set_locale("en");
+        }
+    }
+    let _locale_reset = LocaleReset;
+
+    let dir = std::env::temp_dir().join(format!("ticad_status_elided_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let board_path = dir.join("board.kicad_pcb");
+    std::fs::write(
+        &board_path,
+        "(kicad_pcb (version 20240108) (generator \"pcbnew\") (general (thickness 1.6)) (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal) (44 \"Edge.Cuts\" user)) (setup (pad_to_mask_clearance 0)) (net 0 \"\") (net 1 \"SIG\") (gr_rect (start 0 0) (end 60 40) (stroke (width 0.1)) (layer \"Edge.Cuts\") (uuid \"edge-1\")))",
+    )
+    .unwrap();
+
+    let mut shell = HeadlessShell::new_with_adapter(Some(board_path), [1280, 800], Some("software"))
+        .expect("headless shell starts");
+    shell.render_initial();
+
+    for lang in ["en", "qps"] {
+        let mut params = ticad_engine::command::Params::default();
+        params
+            .0
+            .insert("language".into(), ticad_engine::command::Value::Text(lang.into()));
+        let reply = shell
+            .shell
+            .state
+            .handle
+            .invoke_tl("ui.language", params)
+            .recv()
+            .expect("ui.language reply");
+        assert!(!reply.is_error, "ui.language {lang} failed: {}", reply.text);
+
+        let long_unbreakable_hint = "Drag would break a required connection or layer clearance rule on this net and cannot proceed at this cursor position without violating design rules in this board layout";
+        shell.shell.state.status.cursor = Some(Point::new(mm_f64(24.0), mm_f64(27.0)));
+        shell.shell.state.status.delta = Some(Point::new(mm_f64(12.5), mm_f64(-36.1)));
+        shell.shell.state.status.grid = Some(mm_f64(1.0));
+        shell.shell.state.status.software_renderer = true;
+        shell.shell.state.status.journal_bytes = Some(1234);
+        shell.shell.state.status.tool_hint = Some(long_unbreakable_hint.to_owned());
+        shell.render_frame(Duration::from_millis(100));
+
+        let status_bar = shell
+            .regions()
+            .status_bar
+            .expect("status_bar region must be present");
+        let cells: Vec<&(String, egui::Rect, egui::Rect)> = shell
+            .last_frame_clipped_texts()
+            .iter()
+            .filter(|(text, rect, _)| !text.is_empty() && status_bar.intersects(*rect))
+            .collect();
+
+        let expected_grid = ticad_ui::tr!(
+            "status-grid",
+            context: "Active snap grid spacing in the status bar",
+            grid = ticad_ui::widgets::fields::format_length_readout(
+                mm_f64(1.0),
+                shell.shell.state.status.units
+            )
+        );
+        assert!(
+            cells.iter().any(|(text, _, _)| text == &expected_grid),
+            "Grid cell '{expected_grid}' must not be dropped for an elided hint ({lang}); got {:?}",
+            cells.iter().map(|(t, _, _)| t.as_str()).collect::<Vec<_>>()
+        );
+        let expected_delta = ticad_ui::status_fields::format_relative_readout(
+            shell.shell.state.status.delta,
+            shell.shell.state.status.units,
+            shell.shell.state.status.polar_coords,
+        );
+        assert!(
+            cells.iter().any(|(text, _, _)| text == &expected_delta),
+            "Delta cell '{expected_delta}' must not be dropped for an elided hint ({lang}); got {:?}",
+            cells.iter().map(|(t, _, _)| t.as_str()).collect::<Vec<_>>()
+        );
+    }
+
+    drop(shell);
     let _ = std::fs::remove_dir_all(&dir);
 }
