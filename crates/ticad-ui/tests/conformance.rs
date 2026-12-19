@@ -4432,6 +4432,76 @@ fn no_item_table_header_elided() {
             check_headers(&format!("shortcuts_{loc}"), &ak, &expected, &mut shell, &mut violations);
             shell.shell.shortcuts.close();
         }
+
+        // Board Setup dialog pages with ItemTable.
+        let board_setup_cases: Vec<(&str, Vec<String>)> = vec![
+            (
+                "layer_stack",
+                vec![
+                    ticad_ui::tr!("board-setup-col-layer"),
+                    ticad_ui::tr!("board-setup-col-type"),
+                    ticad_ui::tr!("board-setup-col-material"),
+                    format!("{} (mm)", ticad_ui::tr!("board-setup-col-thickness")),
+                    ticad_ui::tr!("board-setup-col-epsilon-r"),
+                    ticad_ui::tr!("board-setup-col-loss-tangent"),
+                ],
+            ),
+            (
+                "layers",
+                vec![
+                    ticad_ui::tr!("board-setup-col-layer"),
+                    ticad_ui::tr!("board-setup-col-user-name"),
+                    ticad_ui::tr!("board-setup-col-type"),
+                    ticad_ui::tr!("board-setup-col-function"),
+                ],
+            ),
+            (
+                "design_rules",
+                vec![
+                    ticad_ui::tr!("board-setup-col-enabled"),
+                    ticad_ui::tr!("board-setup-col-rule"),
+                    ticad_ui::tr!("board-setup-col-kind"),
+                    ticad_ui::tr!("board-setup-col-scope"),
+                    ticad_ui::tr!("board-setup-col-values"),
+                ],
+            ),
+            (
+                "net_classes",
+                vec![
+                    ticad_ui::tr!("board-setup-col-netclass"),
+                    format!("{} (mm)", ticad_ui::tr!("board-setup-field-clearance")),
+                    format!("{} (mm)", ticad_ui::tr!("board-setup-field-track-width")),
+                    format!("{} (mm)", ticad_ui::tr!("board-setup-field-via-size")),
+                    format!("{} (mm)", ticad_ui::tr!("board-setup-field-via-drill")),
+                    ticad_ui::tr!("board-setup-col-patterns"),
+                ],
+            ),
+            (
+                "predefined_sizes",
+                vec![
+                    format!("{} (mm)", ticad_ui::tr!("board-setup-field-track-width")),
+                    format!("{} (mm)", ticad_ui::tr!("board-setup-field-via-size")),
+                    format!("{} (mm)", ticad_ui::tr!("board-setup-field-via-drill")),
+                    format!("{} (mm)", ticad_ui::tr!("board-setup-field-dp-width")),
+                    format!("{} (mm)", ticad_ui::tr!("board-setup-field-dp-gap")),
+                    format!("{} (mm)", ticad_ui::tr!("board-setup-field-dp-via-gap")),
+                ],
+            ),
+        ];
+
+        for (page_id, expected) in &board_setup_cases {
+            let mut ak = AccessKitSnapshot::default();
+            shell.shell.board_setup.open_page(page_id);
+            step_and_sync(&mut shell, &mut ak);
+            check_headers(
+                &format!("board_setup_{page_id}_{loc}"),
+                &ak,
+                expected,
+                &mut shell,
+                &mut violations,
+            );
+        }
+        shell.shell.board_setup.close();
     }
 
     set_language(&mut shell, "en");
