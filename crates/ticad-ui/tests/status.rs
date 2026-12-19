@@ -1117,8 +1117,9 @@ fn assert_hint_not_truncated(
     let drawn_w = rect.intersect(*clip_rect).width();
     assert!(
         drawn_w + 5.0 >= needed_w,
-        "hint '{expected_prefix}' truncated ({context}): drawn_w={drawn_w:.2} (rect_w={:.2}) < needed_w={needed_w:.2}",
-        rect.width()
+        "hint '{expected_prefix}' truncated ({context}): drawn_w={drawn_w:.2} (rect_w={:.2}) < needed_w={needed_w:.2}; cells={:?}",
+        rect.width(),
+        cells.iter().map(|(t, r, _)| format!("{t} ({:.1})", r.width())).collect::<Vec<_>>()
     );
 }
 
@@ -1335,20 +1336,40 @@ fn tool_hint_first_part_whole_at_1280() {
                 continue;
             }
             let first_part = split_hint_parts(&hint).into_iter().next().unwrap_or("");
-            if lang == "en" {
+            if lang == "qps" && (tool_id == "route" || tool_id == "drag") {
+                // T2.608: with an active dX/dY/D cell (332 px in qps) on a 1280 px bar,
+                // non-UIG-015 indicators are dropped first; the hint is elided only when
+                // no non-UIG-015 cell is left to drop that would make first_part fit.
+                let sw_label = ticad_ui::tr!(
+                    "status-software-renderer",
+                    context: "Status bar indicator when running with a software GPU renderer"
+                );
+                let unrouted_label = ticad_ui::tr!(
+                    "status-unrouted",
+                    context: "Number of unrouted nets shown in the status bar",
+                    count = 2
+                );
+                assert!(
+                    !cells.iter().any(|(t, _, _)| t == &sw_label),
+                    "expected software renderer cell to be dropped for tool={tool_id} lang={lang} at 1280x800"
+                );
+                assert!(
+                    !cells.iter().any(|(t, _, _)| t == &unrouted_label),
+                    "expected unrouted cell to be dropped for tool={tool_id} lang={lang} at 1280x800"
+                );
+                let prefix_head: String = first_part.chars().take(12).collect();
+                assert!(
+                    cells.iter().any(|(t, _, _)| t.starts_with(&prefix_head)),
+                    "expected qps hint starting with '{prefix_head}' for tool={tool_id} at 1280x800; got {:?}",
+                    cells.iter().map(|(t, _, _)| t.as_str()).collect::<Vec<_>>()
+                );
+            } else {
                 assert_hint_not_truncated(
                     &shell,
                     &cells,
                     first_part,
                     false,
                     &format!("tool={tool_id} lang={lang} at 1280x800"),
-                );
-            } else {
-                let prefix_head: String = first_part.chars().take(12).collect();
-                assert!(
-                    cells.iter().any(|(t, _, _)| t.starts_with(&prefix_head)),
-                    "expected qps hint starting with '{prefix_head}' for tool={tool_id} at 1280x800; got {:?}",
-                    cells.iter().map(|(t, _, _)| t.as_str()).collect::<Vec<_>>()
                 );
             }
         }
@@ -1382,22 +1403,13 @@ fn tool_hint_first_part_whole_at_1280() {
         );
         let first_part = split_hint_parts(&active_hint).into_iter().next().unwrap_or("");
         let cells = status_bar_cells(&shell);
-        if lang == "en" {
-            assert_hint_not_truncated(
-                &shell,
-                &cells,
-                first_part,
-                false,
-                &format!("active route lang={lang} at 1280x800"),
-            );
-        } else {
-            let prefix_head: String = first_part.chars().take(12).collect();
-            assert!(
-                cells.iter().any(|(t, _, _)| t.starts_with(&prefix_head)),
-                "expected active route qps hint starting with '{prefix_head}' at 1280x800; got {:?}",
-                cells.iter().map(|(t, _, _)| t.as_str()).collect::<Vec<_>>()
-            );
-        }
+        assert_hint_not_truncated(
+            &shell,
+            &cells,
+            first_part,
+            false,
+            &format!("active route lang={lang} at 1280x800"),
+        );
         let _ = shell
             .shell
             .state
