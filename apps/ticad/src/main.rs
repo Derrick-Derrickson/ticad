@@ -527,12 +527,7 @@ fn collect_pcb_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
     }
 }
 
-/// ticad bench latency BOARD... [--gui] [--corpus DIR] [--threads N] [--queries N] [--rounds N] [--gpu NAME] [--size WxH] [--report FILE] [--out DIR] [--wait-quiet [S]]
-/// Always timed: waits for a quiet machine and repeats a void run (see `with_quiet`). The report
-/// (`ticad-report 1 latency`) goes to FILE, or to stdout; the summary goes to stdout after it.
-/// `--out DIR` receives `quiet.json`; without it the samples go to stderr.
-fn bench_latency(args: &[String]) {
-    let gui = args.iter().any(|a| a == "--gui");
+fn parse_bench_latency_args(args: &[String]) -> (Vec<std::path::PathBuf>, Vec<String>) {
     let mut boards: Vec<std::path::PathBuf> = Vec::new();
     let mut wait_args = vec![];
     let mut i = 0;
@@ -556,6 +551,8 @@ fn bench_latency(args: &[String]) {
                 | "--out"
                 | "--quiet-cpu"
                 | "--quiet-gpu"
+                | "--quiet-run-queue"
+                | "--quiet-span"
                 | "--settle"
                 | "--quiet-attempts"
                 | "--quiet-interval"
@@ -585,6 +582,16 @@ fn bench_latency(args: &[String]) {
         boards.push(std::path::PathBuf::from(a));
         i += 1;
     }
+    (boards, wait_args)
+}
+
+/// ticad bench latency BOARD... [--gui] [--corpus DIR] [--threads N] [--queries N] [--rounds N] [--gpu NAME] [--size WxH] [--report FILE] [--out DIR] [--wait-quiet [S]]
+/// Always timed: waits for a quiet machine and repeats a void run (see `with_quiet`). The report
+/// (`ticad-report 1 latency`) goes to FILE, or to stdout; the summary goes to stdout after it.
+/// `--out DIR` receives `quiet.json`; without it the samples go to stderr.
+fn bench_latency(args: &[String]) {
+    let gui = args.iter().any(|a| a == "--gui");
+    let (mut boards, mut wait_args) = parse_bench_latency_args(args);
     if let Some(corpus_dir) = flag(args, "--corpus") {
         let mut corpus_boards = Vec::new();
         collect_pcb_files(std::path::Path::new(&corpus_dir), &mut corpus_boards);
@@ -629,8 +636,7 @@ fn bench_latency(args: &[String]) {
             threads,
             rounds,
         };
-        let results = std::cell::RefCell::new(Vec::new());
-        let measure = || {
+        let (runs, _) = with_quiet_checked(&wait_args, || {
             let mut batch = Vec::with_capacity(boards.len());
             for board in &boards {
                 match ticad_ui::latency::run_gui_latency(Some(board), &cfg) {
@@ -641,24 +647,13 @@ fn bench_latency(args: &[String]) {
                     }
                 }
             }
-            *results.borrow_mut() = batch;
-        };
-        with_quiet(&wait_args, measure);
-        let runs = results.into_inner();
-        let Some(first) = runs.first() else {
+            let ok = gui_latency_bounds_ok(&batch);
+            (batch, ok)
+        });
+        let Some(combined) = combine_gui_latency_runs(&runs) else {
             std::process::exit(1)
         };
-        let mut combined_idle = first.idle.clone();
-        let mut combined_loaded = first.loaded.clone();
-        let mut combined_all = first.combined.clone();
-        let mut max_timings = first.max_frame_timings;
-        for r in runs.iter().skip(1) {
-            combined_idle = ticad_ui::latency::GuiLatencyResult::merge_reports(&combined_idle, &r.idle);
-            combined_loaded = ticad_ui::latency::GuiLatencyResult::merge_reports(&combined_loaded, &r.loaded);
-            combined_all = ticad_ui::latency::GuiLatencyResult::merge_reports(&combined_all, &r.combined);
-            max_timings = ticad_ui::latency::FrameTimings::max_of(max_timings, r.max_frame_timings);
-        }
-        let text = combined_all.to_text();
+        let text = combined.combined.to_text();
         match flag(args, "--report") {
             Some(out) => {
                 if let Err(e) = std::fs::write(&out, &text) {
@@ -676,20 +671,8 @@ fn bench_latency(args: &[String]) {
             }
         }
         if runs.len() > 1 {
-            let max_summary = ticad_ui::latency::GuiLatencyResult {
-                board: format!("{} boards (max)", runs.len()),
-                adapter: first.adapter.clone(),
-                kind: first.kind,
-                idle: combined_idle,
-                loaded: combined_loaded,
-                combined: combined_all,
-                max_frame_timings: max_timings,
-                classes_covered: first.classes_covered.clone(),
-                load_tasks_completed: runs.iter().map(|r| r.load_tasks_completed).min().unwrap_or(0),
-                load_tasks_overlapped: runs.iter().map(|r| r.load_tasks_overlapped).min().unwrap_or(0),
-            };
-            sayln!("{}", max_summary.summary());
-            if let Err(e) = max_summary.check().and_then(|()| max_summary.check_ui_thread_1ms()) {
+            sayln!("{}", combined.summary());
+            if let Err(e) = combined.check().and_then(|()| combined.check_ui_thread_1ms()) {
                 eprintln!("ticad bench latency: combined bound missed: {e}");
                 std::process::exit(1)
             }
@@ -697,16 +680,16 @@ fn bench_latency(args: &[String]) {
         return;
     }
     let board = &boards[0];
-    let result = std::cell::RefCell::new(None);
-    let measure = || match ticad_agent::scale::measure_latency(board, threads, queries) {
-        Ok(r) => *result.borrow_mut() = Some(r),
+    let (run, _) = with_quiet_checked(&wait_args, || match ticad_agent::scale::measure_latency(board, threads, queries) {
+        Ok(r) => {
+            let ok = r.check().is_ok();
+            (r, ok)
+        }
         Err(e) => {
             eprintln!("ticad bench latency: {e}");
             std::process::exit(1)
         }
-    };
-    with_quiet(&wait_args, measure);
-    let Some(run) = result.into_inner() else { std::process::exit(1) };
+    });
     let text = run.loaded.to_text();
     match flag(args, "--report") {
         Some(out) => {
@@ -778,16 +761,16 @@ fn bench_fps(args: &[String]) {
         prefer_adapter,
         capture_keyframes: false,
     };
-    let result = std::cell::RefCell::new(None);
-    let measure = || match ticad_ui::fps::run_tour(std::path::Path::new(board), &cfg) {
-        Ok(r) => *result.borrow_mut() = Some(r),
+    let (res, quiet_summary) = with_quiet_checked(&wait_args, || match ticad_ui::fps::run_tour(std::path::Path::new(board), &cfg) {
+        Ok(r) => {
+            let ok = !check || r.report.check().and_then(|()| r.report.check_reference_size()).is_ok();
+            (r, ok)
+        }
         Err(e) => {
             eprintln!("ticad bench fps: {e}");
             std::process::exit(1)
         }
-    };
-    let quiet_summary = with_quiet(&wait_args, measure);
-    let Some(res) = result.into_inner() else { std::process::exit(1) };
+    });
     let text = res.report.to_text();
     match flag(args, "--report") {
         Some(out) => {
@@ -820,7 +803,7 @@ fn num_flag(args: &[String], name: &str) -> Result<Option<f64>, String> {
 }
 
 /// Quiet-machine settings from `--wait-quiet [TIMEOUT_S] --quiet-cpu PCT --quiet-gpu PCT
-/// --quiet-run-queue N --settle S --require-gpu`. A bad value is an error.
+/// --quiet-run-queue N --quiet-span S --settle S --require-gpu`. A bad value is an error.
 fn quiet_spec(args: &[String]) -> Result<ticad_agent::quiet::QuietSpec, String> {
     let secs = |v: f64| std::time::Duration::from_secs_f64(v);
     let mut q = ticad_agent::quiet::QuietSpec::default();
@@ -833,6 +816,9 @@ fn quiet_spec(args: &[String]) -> Result<ticad_agent::quiet::QuietSpec, String> 
     if let Some(v) = num_flag(args, "--quiet-run-queue")? {
         // The queue is a count of threads; the limit is recorded in quiet.json with the samples.
         q.run_queue_max = v as u32;
+    }
+    if let Some(v) = num_flag(args, "--quiet-span")? {
+        q.span = secs(v);
     }
     if let Some(v) = num_flag(args, "--settle")? {
         q.settle = secs(v);
@@ -891,14 +877,63 @@ fn bench_wait_quiet(args: &[String]) {
 /// Most guarded attempts before the run is reported as not measured.
 const QUIET_ATTEMPTS: u32 = 3;
 
+fn combine_gui_latency_runs(
+    runs: &[ticad_ui::latency::GuiLatencyResult],
+) -> Option<ticad_ui::latency::GuiLatencyResult> {
+    let first = runs.first()?;
+    if runs.len() == 1 {
+        return Some(first.clone());
+    }
+    let mut combined_idle = first.idle.clone();
+    let mut combined_loaded = first.loaded.clone();
+    let mut combined_all = first.combined.clone();
+    let mut max_timings = first.max_frame_timings;
+    for r in runs.iter().skip(1) {
+        combined_idle = ticad_ui::latency::GuiLatencyResult::merge_reports(&combined_idle, &r.idle);
+        combined_loaded = ticad_ui::latency::GuiLatencyResult::merge_reports(&combined_loaded, &r.loaded);
+        combined_all = ticad_ui::latency::GuiLatencyResult::merge_reports(&combined_all, &r.combined);
+        max_timings = ticad_ui::latency::FrameTimings::max_of(max_timings, r.max_frame_timings);
+    }
+    Some(ticad_ui::latency::GuiLatencyResult {
+        board: format!("{} boards (max)", runs.len()),
+        adapter: first.adapter.clone(),
+        kind: first.kind,
+        idle: combined_idle,
+        loaded: combined_loaded,
+        combined: combined_all,
+        max_frame_timings: max_timings,
+        classes_covered: first.classes_covered.clone(),
+        load_tasks_completed: runs.iter().map(|r| r.load_tasks_completed).min().unwrap_or(0),
+        load_tasks_overlapped: runs.iter().map(|r| r.load_tasks_overlapped).min().unwrap_or(0),
+    })
+}
+
+fn gui_latency_bounds_ok(runs: &[ticad_ui::latency::GuiLatencyResult]) -> bool {
+    let Some(combined) = combine_gui_latency_runs(runs) else {
+        return false;
+    };
+    if !runs.iter().all(|r| r.check().and_then(|()| r.check_ui_thread_1ms()).is_ok()) {
+        return false;
+    }
+    if runs.len() > 1 && combined.check().and_then(|()| combined.check_ui_thread_1ms()).is_err() {
+        return false;
+    }
+    true
+}
+
 /// Runs `f` after a quiet wait when `--wait-quiet [TIMEOUT]` is given, guarded by load sampling.
-/// A void run (foreign load rose) is repeated, at most `--quiet-attempts N` times (default 3), and
-/// the timeout bounds the waits and repeats together; running out of either is *not measured*
-/// (exit 3). Every attempt's samples, void ones included, go into `quiet.json`.
-fn with_quiet(args: &[String], f: impl Fn()) -> Option<String> {
-    if !args.iter().any(|a| a == "--wait-quiet") {
+fn with_quiet(args: &[String], mut f: impl FnMut()) -> Option<String> {
+    with_quiet_checked(args, || {
         f();
-        return None;
+        ((), true)
+    })
+    .1
+}
+
+fn with_quiet_checked<T>(args: &[String], mut f: impl FnMut() -> (T, bool)) -> (T, Option<String>) {
+    if !args.iter().any(|a| a == "--wait-quiet") {
+        let (v, _) = f();
+        return (v, None);
     }
     let spec = quiet_spec_or_exit(args);
     let max_attempts = num_flag(args, "--quiet-attempts").unwrap_or_else(|e| {
@@ -906,33 +941,15 @@ fn with_quiet(args: &[String], f: impl Fn()) -> Option<String> {
         std::process::exit(2)
     });
     let max_attempts = max_attempts.map_or(QUIET_ATTEMPTS, |n| n as u32).max(1);
-    let start = std::time::Instant::now();
-    let mut attempts = vec![];
-    let report = |attempts: &Vec<ticad_agent::quiet::Json>, status: &str| {
-        serde_json::json!({"status": status, "spec": spec.to_json(), "attempts": attempts})
-    };
-    for n in 1..=max_attempts {
-        let remaining = spec.timeout.saturating_sub(start.elapsed());
-        let wait_spec = ticad_agent::quiet::QuietSpec { timeout: remaining, ..spec.clone() };
-        let before = ticad_agent::quiet::wait(&wait_spec);
-        if !before.is_quiet() {
-            attempts.push(serde_json::json!({"attempt": n, "before": before.to_json(), "run": null}));
-            not_measured(args, report(&attempts, "not measured"), "machine not quiet within the timeout");
+    match ticad_agent::quiet::run_with_quiet(&spec, max_attempts, f) {
+        ticad_agent::quiet::RetryOutcome::Measured { value, summary, report, .. } => {
+            write_quiet(args, &report);
+            (value, Some(summary))
         }
-        let g = ticad_agent::quiet::guard(&spec);
-        f();
-        let verdict = g.finish();
-        attempts.push(serde_json::json!({"attempt": n, "before": before.to_json(), "run": verdict.to_json()}));
-        if !verdict.is_void() {
-            write_quiet(args, &report(&attempts, "valid"));
-            return Some(verdict.summary());
-        }
-        eprintln!("ticad: foreign load rose during the run (attempt {n} of {max_attempts}): void");
-        if start.elapsed() >= spec.timeout {
-            break;
+        ticad_agent::quiet::RetryOutcome::NotMeasured { report, reason } => {
+            not_measured(args, report, &reason)
         }
     }
-    not_measured(args, report(&attempts, "not measured"), "every attempt was voided by foreign load or the timeout ran out");
 }
 
 /// ticad bench [--corpus DIR] [--nets N] [--modes native,tools] [--oracle] [--model M] [--auto] [--stop-on-query] [--out DIR] [--repeat N]
@@ -1146,5 +1163,48 @@ mod version_tests {
         assert_eq!(parse_version_args(&s(&["-V", "-v"])), Some(true));
         assert_eq!(parse_version_args(&s(&["run", "board.kicad_pcb", "cmd", "--version"])), None);
         assert_eq!(parse_version_args(&s(&["run", "board.kicad_pcb", "-V"])), None);
+    }
+
+    #[test]
+    fn bench_latency_forwards_quiet_flags() {
+        let s = |v: &[&str]| v.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
+        let args = s(&[
+            "board.kicad_pcb",
+            "--gui",
+            "--corpus",
+            "corpus/boards",
+            "--gpu",
+            "RTX 4070",
+            "--wait-quiet",
+            "300",
+            "--quiet-run-queue",
+            "4",
+            "--quiet-span",
+            "3",
+            "--quiet-cpu",
+            "15",
+            "--quiet-gpu",
+            "20",
+            "--settle",
+            "20",
+            "--quiet-attempts",
+            "5",
+            "--out",
+            "/tmp/out",
+            "--require-gpu",
+        ]);
+        let (boards, wait_args) = parse_bench_latency_args(&args);
+        assert_eq!(boards, vec![std::path::PathBuf::from("board.kicad_pcb")]);
+        assert!(wait_args.windows(2).any(|w| w == ["--quiet-run-queue", "4"]));
+        assert!(wait_args.windows(2).any(|w| w == ["--quiet-span", "3"]));
+        assert!(wait_args.windows(2).any(|w| w == ["--wait-quiet", "300"]));
+        assert!(wait_args.windows(2).any(|w| w == ["--out", "/tmp/out"]));
+        assert!(wait_args.iter().any(|a| a == "--require-gpu"));
+
+        let spec = quiet_spec(&wait_args).expect("quiet_spec parses forwarded flags");
+        assert_eq!(spec.run_queue_max, 4);
+        assert_eq!(spec.span, std::time::Duration::from_secs(3));
+        assert_eq!(spec.timeout, std::time::Duration::from_secs(300));
+        assert!(spec.require_gpu);
     }
 }

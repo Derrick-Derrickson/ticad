@@ -553,7 +553,7 @@ const EXEMPT_CALLS: &[(&str, &str, &str)] = &[
     ("crates/ticad-agent/src/exittest.rs", "fill_zones", "the exit test refills the zones of its own copy: a benchmark set-up"),
     ("crates/ticad-agent/src/bench.rs", "rip_net", "the scale benchmark rips nets of its own copy of a board: a benchmark set-up"),
     ("crates/ticad-agent/src/lib.rs", "finish", "`finish` of the script executor (StreamExec), not an Engine method"),
-    ("apps/ticad/src/main.rs", "finish", "`finish` of the quiet-machine guard in the bench command, not an Engine method"),
+    ("crates/ticad-agent/src/quiet.rs", "finish", "`finish` of the quiet-machine guard, not an Engine method"),
     ("crates/ticad-agent/src/lib.rs", "s_mut", "`on_branch` takes a branch of the session and lands an agent run's operations on the user's board as one commit (`accept`): the run is a sequence of registry commands on a fork, and this is its landing, not a command the user types; to move behind a registry command that carries the run's log"),
     ("apps/ticad/src/main.rs", "open", "the `ticad` command line opens the board named on its command line, before any session exists (the `open` helper of its verbs, and the board a server starts with): a start-up, not an edit a command makes; `board.open` is the registry route for an open inside a session"),
     ("crates/ticad-agent/src/bench.rs", "open", "the bench opens its own copy of a board to measure: a benchmark set-up"),

@@ -179,7 +179,7 @@ the model as a whole and how each subsystem divides its work; these items are th
    fill, a connectivity rebuild and fabrication output at each thread count and prints time,
    speed-up, and the serial fraction implied; ``--check`` exits non-zero below the required
    speed-up or if any result differs from the one-thread result; ``--wait-quiet [TIMEOUT]``
-   and ``--quiet-cpu``, ``--quiet-gpu``, ``--quiet-run-queue``, ``--settle``, ``--require-gpu``, ``--quiet-attempts`` set the quiet-machine gate (a void run is repeated at most that many times within the timeout, then reported not measured; GPU load is counted net of ticad's own processes). The GUI's
+   and ``--quiet-cpu``, ``--quiet-gpu``, ``--quiet-run-queue``, ``--quiet-span``, ``--settle``, ``--require-gpu``, ``--quiet-attempts`` set the quiet-machine gate (the run-queue limit bounds foreign runnable threads; GPU load is taken from the per-process ``pmon`` reading, falling back to whole-GPU less own when ``pmon`` accounts for less than half of an over-limit reading or to whole-GPU when ``pmon`` is unavailable; a guarded run voids when any single quantity exceeds its limit for ``--quiet-span`` seconds in a row or its mean is at or over the limit, with default 0 meaning any over-limit sample voids; a void run is repeated at most ``--quiet-attempts`` times within the timeout, then reported not measured). The GUI's
    latency probe (:need:`ARCH_UI_001`) writes the same report format.
 
    **Design.** ``ticad bench`` exists for agent routing tasks and there are timing examples
