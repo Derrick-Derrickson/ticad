@@ -219,18 +219,18 @@ impl StatusBarState {
         };
         let longest_grid =
             crate::status_fields::longest_grid_readout(self.units, self.grid_hidden);
-        let grid_width = measure_mono_width(ui, tokens, &longest_grid)
-            .max(measure_mono_width(ui, tokens, &grid_off))
-            .max(measure_mono_width(ui, tokens, &grid_text))
+        let grid_width = measure_font_width(ui, tokens, &longest_grid, &cursor_font)
+            .max(measure_font_width(ui, tokens, &grid_off, &cursor_font))
+            .max(measure_font_width(ui, tokens, &grid_text, &cursor_font))
             .ceil();
 
         // 4. Zoom
         let zoom_text = match self.zoom_pct {
-            Some(z) => format!("{z:.0}%"),
+            Some(z) => format!("{z:.0} %"),
             None => String::new(),
         };
-        let zoom_width = measure_mono_width(ui, tokens, "10000%")
-            .max(measure_mono_width(ui, tokens, &zoom_text))
+        let zoom_width = measure_font_width(ui, tokens, "10000 %", &cursor_font)
+            .max(measure_font_width(ui, tokens, &zoom_text, &cursor_font))
             .ceil();
 
         // 5. Active layer (size from the open board's layers in the current locale, or current layer)
@@ -298,7 +298,6 @@ impl StatusBarState {
         enum CellFont {
             Small,
             SmallMono,
-            Mono,
         }
 
         enum LeftItem {
@@ -339,8 +338,8 @@ impl StatusBarState {
         let mut left_items = vec![
             LeftItem::Fixed { width: cursor_width, text: cursor_text, font: CellFont::SmallMono, drop_priority: 11 },
             LeftItem::Fixed { width: delta_width, text: delta_text, font: CellFont::SmallMono, drop_priority: delta_priority },
-            LeftItem::Fixed { width: grid_width, text: grid_text, font: CellFont::Mono, drop_priority: 6 },
-            LeftItem::Fixed { width: zoom_width, text: zoom_text, font: CellFont::Mono, drop_priority: 9 },
+            LeftItem::Fixed { width: grid_width, text: grid_text, font: CellFont::SmallMono, drop_priority: 6 },
+            LeftItem::Fixed { width: zoom_width, text: zoom_text, font: CellFont::SmallMono, drop_priority: 9 },
             LeftItem::Fixed { width: layer_width, text: layer_text, font: CellFont::Small, drop_priority: 8 },
             LeftItem::Fixed { width: units_width, text: units_text, font: CellFont::Small, drop_priority: 10 },
             LeftItem::Fixed { width: mode_width, text: mode_text, font: CellFont::Small, drop_priority: 7 },
@@ -394,7 +393,6 @@ impl StatusBarState {
         } else {
             None
         };
-
         let total_width = ui.available_width().max(1.0);
         let (row_rect, _) = ui.allocate_exact_size(Vec2::new(total_width, tokens.row), egui::Sense::hover());
 
@@ -631,7 +629,6 @@ impl StatusBarState {
                             let resolved = match font {
                                 CellFont::Small => &tokens.text_small,
                                 CellFont::SmallMono => &cursor_font,
-                                CellFont::Mono => &tokens.text_mono,
                             };
                             fixed_cell(ui, width, &text, tokens, resolved, false);
                         }
@@ -1042,5 +1039,100 @@ impl MessageBar {
         }
 
         events
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fit_tool_hint_drops_trailing_parts_before_ellipsis() {
+        let ctx = egui::Context::default();
+        let tokens = Tokens::dark();
+        let hint = "Click to add a corner · V via · / posture · Esc cancel";
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let full_w = measure_small_width(ui, &tokens, hint);
+            let two_w = measure_small_width(ui, &tokens, "Click to add a corner · V via");
+            let first_w = measure_small_width(ui, &tokens, "Click to add a corner");
+
+            assert_eq!(
+                fit_hint_parts(ui, &tokens, hint, full_w + 5.0),
+                hint
+            );
+            assert_eq!(
+                fit_hint_parts(ui, &tokens, hint, two_w + 1.0),
+                "Click to add a corner · V via"
+            );
+            assert_eq!(
+                fit_hint_parts(ui, &tokens, hint, first_w + 1.0),
+                "Click to add a corner"
+            );
+            assert_eq!(
+                fit_hint_parts(ui, &tokens, hint, first_w - 10.0),
+                "Click to add a corner"
+            );
+
+            // Pseudo-localised parts with `···` padding inside `[...]` must stay intact.
+            let qps_first = "[Čŀīčķ ŧø åđđ å čøřñēř ···········]";
+            let qps_hint = format!("{qps_first} · [V vīå ···]");
+            let qps_first_w = measure_small_width(ui, &tokens, qps_first);
+            assert_eq!(
+                fit_hint_parts(ui, &tokens, &qps_hint, qps_first_w + 1.0),
+                qps_first
+            );
+            assert_eq!(
+                fit_hint_parts(ui, &tokens, &qps_hint, qps_first_w - 10.0),
+                qps_first
+            );
+        });
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn status_bar_height_constant_with_unrouted_and_transient() {
+        let ctx = egui::Context::default();
+        let tokens = Tokens::dark();
+        tokens.apply(&ctx);
+
+        let measure_height = |unrouted_count: Option<usize>, transient: Option<&str>| -> f32 {
+            let mut state = StatusBarState {
+                unrouted_count,
+                ..Default::default()
+            };
+            if let Some(msg) = transient {
+                state.set_transient(msg);
+            }
+            let mut height = 0.0_f32;
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 800.0),
+                )),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                egui::Panel::bottom("test_status_bar")
+                    .frame(egui::Frame::NONE)
+                    .show(ui, |ui| {
+                        state.show(ui, &tokens);
+                        height = ui.min_rect().height();
+                    });
+            });
+            out.textures_delta.clear();
+            height
+        };
+
+        let h_with_unrouted = measure_height(Some(12), None);
+        let h_with_transient = measure_height(None, Some("Scrollbars: off"));
+        assert!(
+            (h_with_unrouted - tokens.row).abs() < 0.5,
+            "status bar with unrouted cell should stay at tokens.row ({}), got {h_with_unrouted}",
+            tokens.row
+        );
+        assert!(
+            (h_with_unrouted - h_with_transient).abs() < 0.5,
+            "status bar height should not jump when unrouted is replaced by transient ({h_with_unrouted} vs {h_with_transient})"
+        );
     }
 }

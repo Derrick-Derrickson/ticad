@@ -209,10 +209,10 @@ fn req_ui_073_status_bar_position_relative_grid_zoom_layer() {
         .shell
         .state
         .send_command("view.zoom", Params::new().text("level", "200%"));
-    let after_zoom = wait_for_text(&mut shell, "200%", Duration::from_secs(2), &mut t_ms);
+    let after_zoom = wait_for_text(&mut shell, "200 %", Duration::from_secs(2), &mut t_ms);
     assert!(
-        after_zoom.contains("200%"),
-        "status bar must update zoom to 200%: {after_zoom}"
+        after_zoom.contains("200 %"),
+        "status bar must update zoom to 200 %: {after_zoom}"
     );
 }
 

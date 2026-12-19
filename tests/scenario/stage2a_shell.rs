@@ -943,6 +943,12 @@ fn stage2a_shell_scenario_end_to_end() {
 
     // 12. Switch to the KiCad shortcut preset and run a command by its KiCad key (`O` -> select.unconnected).
     run_cmdline(&mut kit, "keys.preset kicad");
+    wait_until(&mut kit, "keys.preset kicad applied", |k| {
+        k.shell()
+            .state
+            .keymap_handle()
+            .is_some_and(|km| km.lock().preset_name() == "kicad")
+    });
     let (vx, vy) = {
         let snap = kit.shell().state.snapshot.as_ref().unwrap();
         let via = snap.board.vias.iter().next().expect("at least one via");
