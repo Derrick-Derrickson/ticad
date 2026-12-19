@@ -558,6 +558,7 @@ impl StatusBarState {
                     .layout(Layout::right_to_left(Align::Center)),
                 |ui| {
                     ui.spacing_mut().item_spacing.x = spacing;
+                    ui.spacing_mut().interact_size.y = ui.spacing().interact_size.y.min(tokens.row);
                     if let Some(t) = &journal_text {
                         ui.label(
                             RichText::new(t)
@@ -621,6 +622,7 @@ impl StatusBarState {
                 .layout(Layout::left_to_right(Align::Center)),
             |ui| {
                 ui.spacing_mut().item_spacing.x = cell_spacing;
+                ui.spacing_mut().interact_size.y = ui.spacing().interact_size.y.min(tokens.row);
                 ui.set_clip_rect(left_rect.intersect(ui.clip_rect()));
 
                 for item in left_items {
