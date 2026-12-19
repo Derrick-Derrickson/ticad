@@ -650,20 +650,10 @@ fn bench_latency(args: &[String]) {
             let ok = gui_latency_bounds_ok(&batch);
             (batch, ok)
         });
-        let Some(first) = runs.first() else {
+        let Some(combined) = combine_gui_latency_runs(&runs) else {
             std::process::exit(1)
         };
-        let mut combined_idle = first.idle.clone();
-        let mut combined_loaded = first.loaded.clone();
-        let mut combined_all = first.combined.clone();
-        let mut max_timings = first.max_frame_timings;
-        for r in runs.iter().skip(1) {
-            combined_idle = ticad_ui::latency::GuiLatencyResult::merge_reports(&combined_idle, &r.idle);
-            combined_loaded = ticad_ui::latency::GuiLatencyResult::merge_reports(&combined_loaded, &r.loaded);
-            combined_all = ticad_ui::latency::GuiLatencyResult::merge_reports(&combined_all, &r.combined);
-            max_timings = ticad_ui::latency::FrameTimings::max_of(max_timings, r.max_frame_timings);
-        }
-        let text = combined_all.to_text();
+        let text = combined.combined.to_text();
         match flag(args, "--report") {
             Some(out) => {
                 if let Err(e) = std::fs::write(&out, &text) {
@@ -681,20 +671,8 @@ fn bench_latency(args: &[String]) {
             }
         }
         if runs.len() > 1 {
-            let max_summary = ticad_ui::latency::GuiLatencyResult {
-                board: format!("{} boards (max)", runs.len()),
-                adapter: first.adapter.clone(),
-                kind: first.kind,
-                idle: combined_idle,
-                loaded: combined_loaded,
-                combined: combined_all,
-                max_frame_timings: max_timings,
-                classes_covered: first.classes_covered.clone(),
-                load_tasks_completed: runs.iter().map(|r| r.load_tasks_completed).min().unwrap_or(0),
-                load_tasks_overlapped: runs.iter().map(|r| r.load_tasks_overlapped).min().unwrap_or(0),
-            };
-            sayln!("{}", max_summary.summary());
-            if let Err(e) = max_summary.check().and_then(|()| max_summary.check_ui_thread_1ms()) {
+            sayln!("{}", combined.summary());
+            if let Err(e) = combined.check().and_then(|()| combined.check_ui_thread_1ms()) {
                 eprintln!("ticad bench latency: combined bound missed: {e}");
                 std::process::exit(1)
             }
@@ -899,39 +877,46 @@ fn bench_wait_quiet(args: &[String]) {
 /// Most guarded attempts before the run is reported as not measured.
 const QUIET_ATTEMPTS: u32 = 3;
 
+fn combine_gui_latency_runs(
+    runs: &[ticad_ui::latency::GuiLatencyResult],
+) -> Option<ticad_ui::latency::GuiLatencyResult> {
+    let first = runs.first()?;
+    if runs.len() == 1 {
+        return Some(first.clone());
+    }
+    let mut combined_idle = first.idle.clone();
+    let mut combined_loaded = first.loaded.clone();
+    let mut combined_all = first.combined.clone();
+    let mut max_timings = first.max_frame_timings;
+    for r in runs.iter().skip(1) {
+        combined_idle = ticad_ui::latency::GuiLatencyResult::merge_reports(&combined_idle, &r.idle);
+        combined_loaded = ticad_ui::latency::GuiLatencyResult::merge_reports(&combined_loaded, &r.loaded);
+        combined_all = ticad_ui::latency::GuiLatencyResult::merge_reports(&combined_all, &r.combined);
+        max_timings = ticad_ui::latency::FrameTimings::max_of(max_timings, r.max_frame_timings);
+    }
+    Some(ticad_ui::latency::GuiLatencyResult {
+        board: format!("{} boards (max)", runs.len()),
+        adapter: first.adapter.clone(),
+        kind: first.kind,
+        idle: combined_idle,
+        loaded: combined_loaded,
+        combined: combined_all,
+        max_frame_timings: max_timings,
+        classes_covered: first.classes_covered.clone(),
+        load_tasks_completed: runs.iter().map(|r| r.load_tasks_completed).min().unwrap_or(0),
+        load_tasks_overlapped: runs.iter().map(|r| r.load_tasks_overlapped).min().unwrap_or(0),
+    })
+}
+
 fn gui_latency_bounds_ok(runs: &[ticad_ui::latency::GuiLatencyResult]) -> bool {
-    let Some(first) = runs.first() else {
+    let Some(combined) = combine_gui_latency_runs(runs) else {
         return false;
     };
     if !runs.iter().all(|r| r.check().and_then(|()| r.check_ui_thread_1ms()).is_ok()) {
         return false;
     }
-    if runs.len() > 1 {
-        let mut combined_idle = first.idle.clone();
-        let mut combined_loaded = first.loaded.clone();
-        let mut combined_all = first.combined.clone();
-        let mut max_timings = first.max_frame_timings;
-        for r in runs.iter().skip(1) {
-            combined_idle = ticad_ui::latency::GuiLatencyResult::merge_reports(&combined_idle, &r.idle);
-            combined_loaded = ticad_ui::latency::GuiLatencyResult::merge_reports(&combined_loaded, &r.loaded);
-            combined_all = ticad_ui::latency::GuiLatencyResult::merge_reports(&combined_all, &r.combined);
-            max_timings = ticad_ui::latency::FrameTimings::max_of(max_timings, r.max_frame_timings);
-        }
-        let max_summary = ticad_ui::latency::GuiLatencyResult {
-            board: format!("{} boards (max)", runs.len()),
-            adapter: first.adapter.clone(),
-            kind: first.kind,
-            idle: combined_idle,
-            loaded: combined_loaded,
-            combined: combined_all,
-            max_frame_timings: max_timings,
-            classes_covered: first.classes_covered.clone(),
-            load_tasks_completed: runs.iter().map(|r| r.load_tasks_completed).min().unwrap_or(0),
-            load_tasks_overlapped: runs.iter().map(|r| r.load_tasks_overlapped).min().unwrap_or(0),
-        };
-        if max_summary.check().and_then(|()| max_summary.check_ui_thread_1ms()).is_err() {
-            return false;
-        }
+    if runs.len() > 1 && combined.check().and_then(|()| combined.check_ui_thread_1ms()).is_err() {
+        return false;
     }
     true
 }

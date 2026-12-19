@@ -27,7 +27,7 @@ impl Sampler for Script {
 }
 
 fn load(cpu: f64) -> Sample {
-    Sample { cpu_busy: cpu, run_queue: 0, gpus: vec![GpuSample { util_pct: 0.0, mem_used_mib: 500.0 }], gpu_error: None }
+    Sample { cpu_busy: cpu, run_queue: 0, gpus: vec![GpuSample { util_pct: 0.0, mem_used_mib: 500.0 }], gpu_error: None, gpu_note: None }
 }
 
 fn spec(settle: u64, timeout: u64) -> QuietSpec {
@@ -382,12 +382,14 @@ fn span_counts_elapsed_seconds_per_limit() {
         run_queue: 0,
         gpus: vec![GpuSample { util_pct: u, mem_used_mib: 0.0 }],
         gpu_error: None,
+        gpu_note: None,
     };
     let rq = |q: u32| Sample {
         cpu_busy: 0.0,
         run_queue: q,
         gpus: vec![GpuSample { util_pct: 0.0, mem_used_mib: 0.0 }],
         gpu_error: None,
+        gpu_note: None,
     };
 
     // Alternating different quantities (CPU at t=1, RQ at t=2, GPU at t=3) do NOT combine to 3s.
@@ -475,6 +477,7 @@ fn spikes_listed_in_report() {
         run_queue: 0,
         gpus: vec![GpuSample { util_pct: 42.5, mem_used_mib: 500.0 }],
         gpu_error: None,
+        gpu_note: None,
     };
     let trace = Trace(vec![
         (secs(0), load(0.0)),
@@ -504,10 +507,11 @@ fn bound_miss_with_spikes_is_void_and_repeated() {
         interval: secs(1),
         ..Default::default()
     };
-    let spike = load(0.5);
+    let spike = load(0.15);
     let quiet_s = load(0.0);
 
-    // Attempt 1: has a tolerated spike and misses bound -> treated as void, repeated!
+    // Attempt 1: has a tolerated spike (mean 0.0375 < 0.10, span 1s < 3s) and misses bound ->
+    // treated as void, repeated!
     // Attempt 2: clean (0 spikes) and meets bound -> Measured & bound_met=true.
     let attempt_idx = std::sync::atomic::AtomicUsize::new(0);
     let mut clock = FakeClock(Duration::ZERO);
@@ -570,6 +574,61 @@ fn bound_miss_with_spikes_is_void_and_repeated() {
         }
         RetryOutcome::NotMeasured { reason, .. } => panic!("unexpected NotMeasured: {reason}"),
     }
+
+    // Same tolerated-spike trace as attempt 1 above, but with the bound met -> Measured on attempt 1.
+    let mut calls3 = 0usize;
+    let mut clock3 = FakeClock(Duration::ZERO);
+    let out3 = run_with_quiet_using(
+        &s,
+        3,
+        || Script(vec![quiet_s.clone(), spike.clone(), quiet_s.clone(), quiet_s.clone()], 0),
+        &mut clock3,
+        false,
+        |g| {
+            calls3 += 1;
+            g.poll();
+            g.poll();
+            g.poll();
+            ("first-met", true)
+        },
+    );
+    assert_eq!(calls3, 1);
+    match out3 {
+        RetryOutcome::Measured { value, bound_met, report, .. } => {
+            assert_eq!(value, "first-met");
+            assert!(bound_met);
+            assert_eq!(report["attempts"].as_array().unwrap().len(), 1);
+            assert_eq!(report["attempts"][0]["run"]["status"], "valid");
+        }
+        RetryOutcome::NotMeasured { reason, .. } => panic!("unexpected NotMeasured: {reason}"),
+    }
+}
+
+// infrastructure, no requirement
+#[test]
+fn gpu_note_does_not_void_when_under_limit() {
+    let spec = QuietSpec {
+        require_gpu: true,
+        gpu_util_max: 10.0,
+        ..Default::default()
+    };
+    let with_note = Sample {
+        cpu_busy: 0.0,
+        run_queue: 0,
+        gpus: vec![GpuSample { util_pct: 5.0, mem_used_mib: 100.0 }],
+        gpu_error: None,
+        gpu_note: Some("GPU 0: pmon accounted for 0% of 5% whole-GPU utilisation; using whole-GPU less own".into()),
+    };
+    assert!(with_note.is_quiet(&spec));
+
+    let with_error = Sample {
+        cpu_busy: 0.0,
+        run_queue: 0,
+        gpus: vec![],
+        gpu_error: Some("nvidia-smi: failed".into()),
+        gpu_note: None,
+    };
+    assert!(!with_error.is_quiet(&spec));
 }
 
 // infrastructure, no requirement
@@ -614,6 +673,7 @@ fn recorded_traces_under_span_3() {
                             run_queue: s["run_queue"].as_u64().unwrap() as u32,
                             gpus,
                             gpu_error: s["gpu_error"].as_str().map(String::from),
+                            gpu_note: s["gpu_note"].as_str().map(String::from),
                         };
                         (t, sample)
                     })

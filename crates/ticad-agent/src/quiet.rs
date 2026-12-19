@@ -77,9 +77,12 @@ pub struct Sample {
     pub run_queue: u32,
     /// Foreign load per GPU (ticad's own processes already excluded).
     pub gpus: Vec<GpuSample>,
-    /// Why the GPU reading is missing or incomplete (driver tool absent, failed, unparseable
-    /// output, or own use not attributable). `None` when every GPU was read in full.
+    /// Why the GPU reading is missing or unparseable (driver tool absent, failed, or no rows).
+    /// `None` when GPU readings were obtained.
     pub gpu_error: Option<String>,
+    /// Informational note when per-process attribution fell back (e.g. `pmon` missing or
+    /// accounted for less than half of whole-GPU utilisation).
+    pub gpu_note: Option<String>,
 }
 
 impl Sample {
@@ -91,7 +94,8 @@ impl Sample {
     }
     fn to_json(&self, t: Duration) -> Value {
         json!({
-            "t_s": t.as_secs_f64(), "cpu_busy": self.cpu_busy, "run_queue": self.run_queue, "gpu_error": self.gpu_error,
+            "t_s": t.as_secs_f64(), "cpu_busy": self.cpu_busy, "run_queue": self.run_queue,
+            "gpu_error": self.gpu_error, "gpu_note": self.gpu_note,
             "gpus": self.gpus.iter().map(|g| json!({"util_pct": g.util_pct, "mem_used_mib": g.mem_used_mib})).collect::<Vec<_>>(),
         })
     }
@@ -411,7 +415,7 @@ impl Guard {
     pub fn poll(&self) {
         Guard::poll_state(&self.sampler, &self.data, &self.spec, self.start);
     }
-    /// True once any reading has been above a threshold.
+    /// True once the recorded trace has exceeded a threshold for the configured span.
     pub fn is_void(&self) -> bool {
         self.data.lock().unwrap().void
     }
@@ -848,14 +852,14 @@ impl SystemSampler {
         }
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     }
-    fn gpus(tree: &HashSet<u32>, gpu_util_max: f64) -> (Vec<GpuSample>, Option<String>) {
+    fn gpus(tree: &HashSet<u32>, gpu_util_max: f64) -> (Vec<GpuSample>, Option<String>, Option<String>) {
         let csv = "--format=csv,noheader,nounits";
         let rows = match Self::smi(&["--query-gpu=index,uuid,utilization.gpu,memory.used", csv]) {
             Ok(t) => parse_gpu_rows(&t),
-            Err(e) => return (vec![], Some(e)),
+            Err(e) => return (vec![], Some(e), None),
         };
         let Some(rows) = rows.filter(|r| !r.is_empty()) else {
-            return (vec![], Some("nvidia-smi: no GPU readings could be parsed".into()));
+            return (vec![], Some("nvidia-smi: no GPU readings could be parsed".into()), None);
         };
         let apps = Self::smi(&["--query-compute-apps=gpu_uuid,pid,used_memory", csv])
             .ok()
@@ -866,7 +870,8 @@ impl SystemSampler {
         } else {
             Some(vec![])
         };
-        foreign_gpus_with_limit(&rows, &apps, pmon.as_deref(), tree, gpu_util_max)
+        let (gpus, note) = foreign_gpus_with_limit(&rows, &apps, pmon.as_deref(), tree, gpu_util_max);
+        (gpus, None, note)
     }
 }
 
@@ -888,7 +893,7 @@ impl Sampler for SystemSampler {
         };
         self.prev = Some((cur, own_ticks));
         let split = classify_runnable(&table, &runnable, self.root);
-        let (gpus, gpu_error) = Self::gpus(&tree, self.gpu_util_max);
-        Sample { cpu_busy, run_queue: split.foreign, gpus, gpu_error }
+        let (gpus, gpu_error, gpu_note) = Self::gpus(&tree, self.gpu_util_max);
+        Sample { cpu_busy, run_queue: split.foreign, gpus, gpu_error, gpu_note }
     }
 }
