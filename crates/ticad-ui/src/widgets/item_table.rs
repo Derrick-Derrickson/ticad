@@ -218,6 +218,7 @@ pub struct ItemTableState {
     cached_sort: Option<SortSpec>,
     cached_group_by: Option<usize>,
     cached_collapsed: HashSet<String>,
+    cached_headers: Vec<String>,
     entries: Vec<DisplayEntry>,
 }
 
@@ -246,6 +247,7 @@ impl ItemTableState {
             cached_sort: None,
             cached_group_by: None,
             cached_collapsed: HashSet::new(),
+            cached_headers: Vec::new(),
             entries: Vec::new(),
         }
     }
@@ -303,12 +305,19 @@ impl ItemTableState {
         }
     }
 
-    fn sync_column_widths(&mut self, columns: &[TableColumn]) {
+    fn sync_column_widths(&mut self, ui: &egui::Ui, tokens: &Tokens, columns: &[TableColumn]) {
+        let current_headers: Vec<String> = columns.iter().map(TableColumn::header_label).collect();
         if self.column_widths.len() != columns.len() {
             self.column_widths = columns
                 .iter()
-                .map(|c| c.default_width.max(MIN_COLUMN_WIDTH))
+                .map(|c| c.default_width.max(header_min_width(ui, tokens, c)))
                 .collect();
+            self.cached_headers = current_headers;
+        } else if self.cached_headers != current_headers {
+            for (w, col) in self.column_widths.iter_mut().zip(columns.iter()) {
+                *w = (*w).max(header_min_width(ui, tokens, col));
+            }
+            self.cached_headers = current_headers;
         }
     }
 
@@ -439,7 +448,7 @@ impl ItemTable {
     ) -> TableOutput {
         let table_top_y = ui.cursor().min.y;
         let mut output = TableOutput::default();
-        state.sync_column_widths(&model.columns);
+        state.sync_column_widths(ui, tokens, &model.columns);
         state.ensure_projected(model);
 
         let filter_has_focus = draw_filter_bar(ui, tokens, state);
@@ -1463,6 +1472,19 @@ fn paint_truncated_text(
     let y = visible_rect.center().y - galley_size.y * 0.5;
     ui.painter_at(cell_rect.intersect(ui.clip_rect()))
         .galley(Pos2::new(x, y), galley, color);
+}
+
+fn header_min_width(ui: &egui::Ui, tokens: &Tokens, col: &TableColumn) -> f32 {
+    let label = col.header_label();
+    let text_w = ui.fonts_mut(|f| {
+        f.layout_no_wrap(label, tokens.text_heading.clone(), tokens.fg_text)
+            .size()
+            .x
+    });
+    // Header cell reserves `tokens.space_m` padding on both sides plus 12 px for the sort triangle.
+    (text_w + tokens.space_m * 2.0 + 12.0)
+        .ceil()
+        .max(MIN_COLUMN_WIDTH)
 }
 
 #[cfg(test)]
