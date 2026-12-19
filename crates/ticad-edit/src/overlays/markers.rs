@@ -8,12 +8,15 @@ use ticad_drc::{Severity, Violation, ViolationKey, ViolationState};
 use ticad_engine::markers::{any_from_snapshot as markers_any_from_snapshot, Marker};
 use ticad_geom::prim::Prim;
 use ticad_model::{to_mm, Board, Point, Rect};
-use ticad_render::overlay::{GlyphKind, OverlayColor, OverlayList, OverlayToken, StrokePattern};
+use ticad_render::overlay::{
+    GlyphKind, LabelAnchor, OverlayColor, OverlayList, OverlayToken, StrokePattern,
+};
 use ticad_render::View;
 
 use crate::measure_objects::{measure_selected_distance, resolve_object};
 use crate::selection::Selection;
 use crate::state::EditorState;
+use crate::units::DisplayUnits;
 
 /// Prefix used to distinguish selected DRC markers from board object UUIDs in [`Selection`].
 pub const MARKER_ID_PREFIX: &str = "marker:";
@@ -134,12 +137,13 @@ pub fn build_marker_overlay_with_budget(
     let half_h = view.size_mm.1.abs() * 0.5 + margin_mm;
 
     // 1. Always emit selected markers first (glyph, selection ring, object outlines, dimension line).
+    let units = editor.display_units();
     for m in markers.iter() {
         if out.len() >= max_len {
             break;
         }
         if is_marker_selected(&editor.selection, &m.key) {
-            emit_selected_marker(&snapshot.board, m, view, mm_per_px, out);
+            emit_selected_marker(&snapshot.board, m, view, mm_per_px, units, out);
         }
     }
     if out.len() > max_len {
@@ -201,6 +205,7 @@ fn emit_selected_marker(
     m: &Marker,
     view: &View,
     mm_per_px: f64,
+    units: DisplayUnits,
     out: &mut OverlayList,
 ) {
     emit_glyph(m, out);
@@ -257,28 +262,75 @@ fn emit_selected_marker(
             },
         );
         let mid_mm = ((a_mm.0 + b_mm.0) * 0.5, (a_mm.1 + b_mm.1) * 0.5);
-        let label = format_measured_value(m.kind, m.actual.or(Some(measured_nm)));
+        let label = format_measured_value(m.kind, m.actual.or(Some(measured_nm)), units);
         if let Some(text) = label {
-            out.text_label(
-                mid_mm,
-                (4, -12),
-                text,
-                OverlayToken::Selection.into(),
-                Some(OverlayColor::Rgba([0, 0, 0, 180])),
-                1,
-            );
+            emit_marker_label(mid_mm, pos_mm, view, text, out);
         }
-    } else if let Some(text) = format_measured_value(m.kind, m.actual) {
-        let _ = view;
-        out.text_label(
-            pos_mm,
-            (10, -10),
-            text,
-            OverlayToken::Selection.into(),
-            Some(OverlayColor::Rgba([0, 0, 0, 180])),
-            1,
-        );
+    } else if let Some(text) = format_measured_value(m.kind, m.actual, units) {
+        emit_marker_label(pos_mm, pos_mm, view, text, out);
     }
+}
+
+fn emit_marker_label(
+    at_mm: (f64, f64),
+    glyph_mm: (f64, f64),
+    view: &View,
+    text: String,
+    out: &mut OverlayList,
+) {
+    let (ax, ay) = view.mm_to_px(at_mm.0, at_mm.1);
+    let (gx, gy) = view.mm_to_px(glyph_mm.0, glyph_mm.1);
+    let clear_r = f64::from(MARKER_GLYPH_SIZE_PX) * 0.65 + 2.0;
+    let gx0 = gx - clear_r;
+    let gx1 = gx + clear_r;
+    let gy0 = gy - clear_r;
+    let gy1 = gy + clear_r;
+
+    let font_h = 12.0;
+    let w = (text.chars().count().max(1) as f64) * font_h * 0.62;
+    let h = font_h * 1.25;
+
+    let candidates = [
+        ((12_i64, -12_i64), LabelAnchor::BottomLeft),
+        ((12, 12), LabelAnchor::TopLeft),
+        ((-12, -12), LabelAnchor::BottomRight),
+        ((-12, 12), LabelAnchor::TopRight),
+    ];
+
+    let mut chosen = candidates[0];
+    let mut found = false;
+    for &(offset, anchor) in &candidates {
+        let px = ax + offset.0 as f64;
+        let py = ay + offset.1 as f64;
+        let (lx0, lx1) = match anchor {
+            LabelAnchor::TopLeft | LabelAnchor::BottomLeft => (px, px + w),
+            LabelAnchor::TopRight | LabelAnchor::BottomRight => (px - w, px),
+        };
+        let (ly0, ly1) = match anchor {
+            LabelAnchor::TopLeft | LabelAnchor::TopRight => (py, py + h),
+            LabelAnchor::BottomLeft | LabelAnchor::BottomRight => (py - h, py),
+        };
+        if !(lx0 < gx1 && lx1 > gx0 && ly0 < gy1 && ly1 > gy0) {
+            chosen = (offset, anchor);
+            found = true;
+            break;
+        }
+    }
+    if !found {
+        let dx = (gx1 - ax).ceil() as i64 + 2;
+        let dy = (gy0 - ay).floor() as i64 - 2;
+        chosen = ((dx, dy), LabelAnchor::BottomLeft);
+    }
+
+    out.text_label_anchored(
+        at_mm,
+        chosen.0,
+        text,
+        OverlayToken::Selection.into(),
+        Some(OverlayColor::Rgba([0, 0, 0, 180])),
+        1,
+        chosen.1,
+    );
 }
 
 fn closest_offending_points(board: &Board, m: &Marker) -> Option<(Point, Point, i64)> {
@@ -320,12 +372,12 @@ fn closest_rect_points(r1: &Rect, r2: &Rect) -> (Point, Point, i64) {
     (a, b, d)
 }
 
-fn format_measured_value(kind: &str, actual: Option<i64>) -> Option<String> {
+fn format_measured_value(kind: &str, actual: Option<i64>, units: DisplayUnits) -> Option<String> {
     let v = actual?;
     if kind == "starved_thermal" {
         return Some(format!("{v} spokes"));
     }
-    Some(format!("{:.3} mm", to_mm(v)))
+    Some(units.format_readout(v))
 }
 
 fn emit_prim_outline(prim: &Prim, color: OverlayColor, out: &mut OverlayList) {

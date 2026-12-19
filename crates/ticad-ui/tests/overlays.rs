@@ -316,3 +316,119 @@ fn tool_preview_provider_and_offscreen_assembly() {
     drop(handle);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn drag_snap_label_clear_of_reason() {
+    use ticad_edit::snap::SnapKind;
+    use ticad_edit::state::CursorState;
+    use ticad_ui::overlays::{
+        CursorSettings, CursorSettingsHandle, GlyphObstacle, LabelSettingsHandle,
+        ClearanceSettingsHandle, choose_glyph_label_placement, collect_glyph_obstacles,
+    };
+
+    let dir = std::env::temp_dir().join(format!("ticad-ui-drag-snap-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let pcb = dir.join("board.kicad_pcb");
+
+    let mut engine = ticad_dsl::front_end_engine();
+    engine.new_board(&pcb, 2, &[], None).expect("new board");
+    let handle = EngineHandle::spawn(engine);
+    let snapshot = handle.latest().expect("snapshot");
+
+    let mut editor = EditorState::new();
+    let mut preview = Overlay::new();
+    preview.push(ToolPrimitive::Text {
+        at: Point::mm(25.0, 25.0),
+        text: "+1.0000, +0.0000 mm".to_owned(),
+        color: OverlayColor::rgb(220, 220, 220),
+        cursor_anchored: true,
+    });
+    preview.push(ToolPrimitive::Marker {
+        at: Point::mm(25.0, 25.0),
+        label: Some("Would break a required connection".to_owned()),
+        color: OverlayColor::rgb(255, 80, 80),
+    });
+    editor.activate_tool(Box::new(DummyTool { overlay: preview }), &snapshot);
+    editor.set_cursor(CursorState {
+        raw: Point::mm(25.1, 25.1),
+        snapped: Point::mm(25.0, 25.0),
+        snap_kind: SnapKind::Grid,
+        snap_target: Some("Grid".to_owned()),
+    });
+
+    let view = test_view((50.0, 50.0), (500, 500));
+    let cursor_settings = CursorSettingsHandle::new(CursorSettings {
+        always_visible: true,
+        ..Default::default()
+    });
+    let registry = OverlayRegistry::with_settings(
+        LabelSettingsHandle::default(),
+        cursor_settings,
+        ClearanceSettingsHandle::default(),
+    );
+    let list = registry.assemble(&snapshot, &editor, &view);
+
+    let to_screen = |pt: (f64, f64)| {
+        let (x, y) = view.mm_to_px(pt.0, pt.1);
+        egui::pos2(x as f32, y as f32)
+    };
+    let mut obstacles = collect_glyph_obstacles(&list, to_screen);
+    let text_rects: Vec<egui::Rect> = obstacles
+        .iter()
+        .filter_map(|o| match o {
+            GlyphObstacle::Rect(r) => Some(*r),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !text_rects.is_empty(),
+        "collect_glyph_obstacles must include TextLabel rectangles"
+    );
+
+    let labeled_glyphs: Vec<((f64, f64), f32, String)> = list
+        .primitives
+        .iter()
+        .filter_map(|p| match p {
+            OverlayPrimitive::GlyphMarker {
+                at_mm,
+                size_px,
+                label: Some(txt),
+                ..
+            } => Some((*at_mm, *size_px, txt.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        labeled_glyphs.len(),
+        2,
+        "expected drag reason glyph and snap glyph"
+    );
+
+    let mut placed: Vec<(String, egui::Rect)> = Vec::new();
+    for (at_mm, size_px, txt) in labeled_glyphs {
+        let p = to_screen(at_mm);
+        let half = clamp_glyph_size_px(size_px) * 0.5;
+        let label_sz = egui::vec2((txt.chars().count().max(1) as f32) * 7.0, 14.0);
+        let (pos, align) = choose_glyph_label_placement(p, half, label_sz, &obstacles);
+        let rect = align.anchor_size(pos, label_sz);
+        obstacles.push(GlyphObstacle::Rect(rect));
+        placed.push((txt, rect));
+    }
+
+    let (reason_txt, reason_rect) = &placed[0];
+    let (snap_txt, snap_rect) = &placed[1];
+    assert!(
+        !snap_rect.intersects(*reason_rect),
+        "snap label '{snap_txt}' ({snap_rect:?}) must not overlap drag reason '{reason_txt}' ({reason_rect:?})"
+    );
+    for tr in &text_rects {
+        assert!(
+            !snap_rect.intersects(*tr),
+            "snap label '{snap_txt}' ({snap_rect:?}) must not overlap text readout ({tr:?})"
+        );
+    }
+
+    drop(handle);
+    let _ = std::fs::remove_dir_all(&dir);
+}
