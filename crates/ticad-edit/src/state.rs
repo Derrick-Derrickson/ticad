@@ -577,6 +577,11 @@ impl EditorState {
         self.units.get().unit
     }
 
+    /// Active display units and precision for readouts.
+    pub fn display_units(&self) -> crate::units::DisplayUnits {
+        self.units.get()
+    }
+
     /// Attach a shared [`RatsnestViewHandle`] so `view.ratsnest*` commands and canvas overlays share one state.
     pub fn attach_ratsnest(&mut self, handle: RatsnestViewHandle) {
         self.ratsnest = handle;

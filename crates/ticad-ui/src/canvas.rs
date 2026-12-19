@@ -912,10 +912,21 @@ fn paint_overlay_list(
             }
         )
     });
-    let glyph_avoid_segments = if has_glyph_label {
-        crate::overlays::collect_glyph_obstacles(list, |pt| {
-            to_egui_pos(Point::mm(pt.0, pt.1), view, viewport, rect)
-        })
+    let mut glyph_avoid_segments = if has_glyph_label {
+        let measure_fg = crate::tokens::overlay_colour(
+            ticad_render::overlay::OverlayColor::from(ticad_render::overlay::OverlayToken::Cursor)
+                .resolve(palette),
+        );
+        crate::overlays::collect_glyph_obstacles_with_text(
+            list,
+            |pt| to_egui_pos(Point::mm(pt.0, pt.1), view, viewport, rect),
+            scale_factor,
+            |text, px_h| {
+                painter
+                    .layout_no_wrap(text.to_owned(), egui::FontId::monospace(px_h), measure_fg)
+                    .size()
+            },
+        )
     } else {
         Vec::new()
     };
@@ -1183,6 +1194,7 @@ fn paint_overlay_list(
                     );
                     let text_rect = align.anchor_size(label_pos, galley.size());
                     painter.galley(text_rect.min, galley, c);
+                    glyph_avoid_segments.push(crate::overlays::GlyphObstacle::Rect(text_rect));
                 }
             }
         }
