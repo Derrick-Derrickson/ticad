@@ -3997,6 +3997,7 @@ pub(crate) struct Core {
     last_frame_texts: Vec<String>,
     last_frame_text_rects: Vec<(String, egui::Rect)>,
     last_frame_clipped_texts: Vec<(String, egui::Rect, egui::Rect)>,
+    last_frame_rendered_texts: Vec<(String, egui::Rect, egui::Rect, bool)>,
     last_frame_scroll_clips: Vec<egui::Rect>,
     focus: FocusManager,
     pub(crate) last_accesskit_update: Option<egui::accesskit::TreeUpdate>,
@@ -4012,18 +4013,30 @@ fn collect_shape_texts(
     texts: &mut Vec<String>,
     rects: &mut Vec<(String, egui::Rect)>,
     clipped: &mut Vec<(String, egui::Rect, egui::Rect)>,
+    rendered: &mut Vec<(String, egui::Rect, egui::Rect, bool)>,
 ) {
     match shape {
         egui::epaint::Shape::Text(t) => {
             let text = t.galley.text().to_owned();
             let rect = t.visual_bounding_rect();
+            let laid_out = if t.galley.rows.is_empty() {
+                text.clone()
+            } else {
+                t.galley
+                    .rows
+                    .iter()
+                    .map(|r| r.glyphs.iter().map(|g| g.chr).collect::<String>())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
             texts.push(text.clone());
             rects.push((text.clone(), rect));
             clipped.push((text, rect, clip_rect));
+            rendered.push((laid_out, rect, clip_rect, t.galley.elided));
         }
         egui::epaint::Shape::Vec(v) => {
             for s in v {
-                collect_shape_texts(s, clip_rect, texts, rects, clipped);
+                collect_shape_texts(s, clip_rect, texts, rects, clipped, rendered);
             }
         }
         _ => {}
@@ -4065,6 +4078,7 @@ impl Core {
             last_frame_texts: Vec::new(),
             last_frame_text_rects: Vec::new(),
             last_frame_clipped_texts: Vec::new(),
+            last_frame_rendered_texts: Vec::new(),
             last_frame_scroll_clips: Vec::new(),
             focus: FocusManager::default(),
             last_accesskit_update: None,
@@ -4278,6 +4292,7 @@ impl Core {
         self.last_frame_texts.clear();
         self.last_frame_text_rects.clear();
         self.last_frame_clipped_texts.clear();
+        self.last_frame_rendered_texts.clear();
         self.last_frame_scroll_clips = crate::a11y::take_scroll_clips(&self.egui_ctx);
         for clipped in &out.shapes {
             collect_shape_texts(
@@ -4286,6 +4301,7 @@ impl Core {
                 &mut self.last_frame_texts,
                 &mut self.last_frame_text_rects,
                 &mut self.last_frame_clipped_texts,
+                &mut self.last_frame_rendered_texts,
             );
         }
         self.last_viewport_outputs = out.viewport_output.clone();
@@ -5320,6 +5336,12 @@ impl HeadlessShell {
         &self.core.last_frame_clipped_texts
     }
 
+    /// Laid-out row text, bounding rect, clip rect, and `galley.elided` flag of all visible texts
+    /// in the last frame.
+    pub fn last_frame_rendered_texts(&self) -> &[(String, egui::Rect, egui::Rect, bool)] {
+        &self.core.last_frame_rendered_texts
+    }
+
     /// Viewport clip rects of all `ScrollArea`s rendered in the last frame.
     pub fn last_frame_scroll_clips(&self) -> &[egui::Rect] {
         &self.core.last_frame_scroll_clips
@@ -5388,6 +5410,22 @@ impl HeadlessShell {
         for i in 0..4 {
             self.redraw.mark_change();
             self.draw_frame(Vec::new(), Duration::from_millis(i * 16));
+        }
+        // Wait for any initial async panel fetch (e.g. HistoryPanel) so screenshots taken
+        // immediately after `render_initial()` are deterministic even on slow runners.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut frame = 4u64;
+        while self
+            .shell
+            .workspace
+            .panel_mut::<crate::panels::history::HistoryPanel>(crate::panels::history::PANEL_ID)
+            .is_some_and(|p| p.is_pending_fetch())
+            && Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(2));
+            self.redraw.mark_change();
+            self.draw_frame(Vec::new(), Duration::from_millis(frame * 16));
+            frame += 1;
         }
         // Clear any trailing egui settle flag and initial wake so idle starts cleanly.
         let _ = self.redraw.take_should_draw();

@@ -196,6 +196,11 @@ impl HistoryPanel {
         shell.add_panel_with_default(Box::new(Self::new()), Self::default_placement());
     }
 
+    /// Whether an asynchronous history fetch is still in flight.
+    pub(crate) fn is_pending_fetch(&self) -> bool {
+        self.pending_fetch
+    }
+
     fn build_rows(data: &HistoryData) -> Vec<DisplayRow> {
         let newest_first: Vec<Entry> = data.entries.iter().rev().cloned().collect();
         let current_idx = newest_first.iter().position(|e| e.applied);

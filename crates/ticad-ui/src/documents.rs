@@ -642,16 +642,31 @@ impl Documents {
         tokens: &Tokens,
     ) -> Option<PlaceholderAction> {
         let mut action = None;
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-        child.centered_and_justified(|ui| {
-            let card_w = 420.0_f32.min((rect.width() - 32.0).max(220.0));
-            egui::Frame::new()
-                .fill(tokens.bg_window_alt)
-                .stroke(egui::Stroke::new(1.0, tokens.border_subtle))
-                .corner_radius(tokens.radius)
-                .inner_margin(egui::Margin::same(24))
-                .show(ui, |ui| {
-                    ui.set_max_width(card_w);
+        let card_w = 420.0_f32.min((rect.width() - 32.0).max(220.0));
+        let card_id = egui::Id::unique("empty_workspace_placeholder_size");
+        let last_h = ui
+            .ctx()
+            .data(|d| d.get_temp::<f32>(card_id))
+            .unwrap_or(240.0)
+            .min((rect.height() - 32.0).max(120.0));
+        let top_pad = ((rect.height() - last_h) * 0.5).max(16.0);
+        let left_pad = ((rect.width() - card_w) * 0.5).max(16.0);
+        let card_rect = egui::Rect::from_min_size(
+            egui::pos2(rect.min.x + left_pad, rect.min.y + top_pad),
+            egui::vec2(card_w, (rect.height() - top_pad).max(120.0)),
+        );
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(card_rect)
+                .layout(egui::Layout::top_down(egui::Align::Center)),
+        );
+        let frame_resp = egui::Frame::new()
+            .fill(tokens.bg_window_alt)
+            .stroke(egui::Stroke::new(1.0, tokens.border_subtle))
+            .corner_radius(tokens.radius)
+            .inner_margin(egui::Margin::same(24))
+            .show(&mut child, |ui| {
+                ui.set_max_width(card_w - 48.0);
                     ui.vertical_centered(|ui| {
                         ui.label(
                             egui::RichText::new(crate::tr!(
@@ -757,7 +772,8 @@ impl Documents {
                         }
                     });
                 });
-        });
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(card_id, frame_resp.response.rect.height()));
         action
     }
 
@@ -789,35 +805,37 @@ impl Documents {
                 );
                 ui.add_space(tokens.space_m);
                 ui.horizontal(|ui| {
-                    let save_lbl = crate::tr!(
-                        "doc-close-save",
-                        context: "Save and close button"
-                    );
-                    let save_btn = ui.button(&save_lbl);
-                    a11y::label_response(&save_btn, egui::accesskit::Role::Button, save_lbl);
-                    if save_btn.clicked() {
-                        action = Some(CloseDialogAction::SaveAndClose(conf.id));
-                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let save_lbl = crate::tr!(
+                            "doc-close-save",
+                            context: "Save and close button"
+                        );
+                        let save_btn = ui.button(&save_lbl);
+                        a11y::label_response(&save_btn, egui::accesskit::Role::Button, save_lbl);
+                        if save_btn.clicked() {
+                            action = Some(CloseDialogAction::SaveAndClose(conf.id));
+                        }
 
-                    let discard_lbl = crate::tr!(
-                        "doc-close-discard",
-                        context: "Discard changes and close button"
-                    );
-                    let discard_btn = ui.button(&discard_lbl);
-                    a11y::label_response(&discard_btn, egui::accesskit::Role::Button, discard_lbl);
-                    if discard_btn.clicked() {
-                        action = Some(CloseDialogAction::Discard(conf.id));
-                    }
+                        let discard_lbl = crate::tr!(
+                            "doc-close-discard",
+                            context: "Discard changes and close button"
+                        );
+                        let discard_btn = ui.button(&discard_lbl);
+                        a11y::label_response(&discard_btn, egui::accesskit::Role::Button, discard_lbl);
+                        if discard_btn.clicked() {
+                            action = Some(CloseDialogAction::Discard(conf.id));
+                        }
 
-                    let cancel_lbl = crate::tr!(
-                        "doc-close-cancel",
-                        context: "Cancel closing button"
-                    );
-                    let cancel_btn = ui.button(&cancel_lbl);
-                    a11y::label_response(&cancel_btn, egui::accesskit::Role::Button, cancel_lbl);
-                    if cancel_btn.clicked() {
-                        action = Some(CloseDialogAction::Cancel);
-                    }
+                        let cancel_lbl = crate::tr!(
+                            "doc-close-cancel",
+                            context: "Cancel closing button"
+                        );
+                        let cancel_btn = ui.button(&cancel_lbl);
+                        a11y::label_response(&cancel_btn, egui::accesskit::Role::Button, cancel_lbl);
+                        if cancel_btn.clicked() {
+                            action = Some(CloseDialogAction::Cancel);
+                        }
+                    });
                 });
             });
         action

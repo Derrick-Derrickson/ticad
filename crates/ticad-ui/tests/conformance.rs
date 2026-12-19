@@ -1455,6 +1455,171 @@ impl Drop for ShotsDir {
     }
 }
 
+fn check_status_bar_for_captured_screen(
+    shell: &HeadlessShell,
+    entry: &ScreenEntry,
+    lang: &str,
+    drc_x_by_lang: &mut HashMap<String, f32>,
+    findings: &mut Vec<String>,
+) {
+    if entry.kind != ScreenKind::Tool
+        && !matches!(
+            entry.id,
+            "violation_marker" | "recovery_bar" | "file_change_bar"
+        )
+    {
+        return;
+    }
+
+    let Some(status_bar) = shell.regions().status_bar else {
+        findings.push(format!("status_bar missing on {} ({lang})", entry.id));
+        return;
+    };
+    let cells: Vec<&(String, egui::Rect, egui::Rect, bool)> = shell
+        .last_frame_rendered_texts()
+        .iter()
+        .filter(|(text, rect, _, _)| !text.is_empty() && status_bar.intersects(*rect))
+        .collect();
+
+    let expected_grid = match (
+        shell.shell.state.status.grid,
+        shell.shell.state.status.grid_hidden,
+    ) {
+        (Some(g), true) => ticad_ui::tr!(
+            "status-grid-hidden",
+            context: "Active snap grid spacing in the status bar when grid is hidden",
+            grid = ticad_ui::widgets::fields::format_length_readout(
+                g,
+                shell.shell.state.status.units
+            )
+        ),
+        (Some(g), false) => ticad_ui::tr!(
+            "status-grid",
+            context: "Active snap grid spacing in the status bar",
+            grid = ticad_ui::widgets::fields::format_length_readout(
+                g,
+                shell.shell.state.status.units
+            )
+        ),
+        (None, _) => ticad_ui::tr!(
+            "status-grid-off",
+            context: "Status bar label when snap grid is disabled"
+        ),
+    };
+    if !cells
+        .iter()
+        .any(|(text, rect, clip, elided)| text == &expected_grid && !*elided && rect.right() <= clip.right() + 0.5)
+    {
+        findings.push(format!(
+            "Grid cell '{expected_grid}' missing or clipped on {} ({lang}); got {:?}",
+            entry.id,
+            cells.iter().map(|(t, _, _, _)| t.as_str()).collect::<Vec<_>>()
+        ));
+    }
+
+    if shell.shell.state.status.delta.is_some() {
+        let expected_delta = ticad_ui::status_fields::format_relative_readout(
+            shell.shell.state.status.delta,
+            shell.shell.state.status.units,
+            shell.shell.state.status.polar_coords,
+        );
+        if !cells
+            .iter()
+            .any(|(text, rect, clip, elided)| text == &expected_delta && !*elided && rect.right() <= clip.right() + 0.5)
+        {
+            findings.push(format!(
+                "Delta cell '{expected_delta}' missing or clipped on {} ({lang}); got {:?}",
+                entry.id,
+                cells.iter().map(|(t, _, _, _)| t.as_str()).collect::<Vec<_>>()
+            ));
+        }
+    }
+
+    if entry.kind == ScreenKind::Tool {
+        let expected_drc = match shell.shell.state.status.rule_mode {
+            ticad_edit::state::RuleMode::Block => ticad_ui::tr!(
+                "status-drc-block",
+                context: "Online DRC mode indicator in the status bar when violations block the edit"
+            ),
+            ticad_edit::state::RuleMode::Highlight => ticad_ui::tr!(
+                "status-drc-highlight",
+                context: "Online DRC mode indicator in the status bar when violations are highlighted"
+            ),
+            ticad_edit::state::RuleMode::Ignore => ticad_ui::tr!(
+                "status-drc-ignore",
+                context: "Online DRC mode indicator in the status bar when violations are ignored"
+            ),
+        };
+        let first_hint_shown_whole = shell
+            .shell
+            .state
+            .status
+            .tool_hint
+            .as_deref()
+            .filter(|h| !h.is_empty())
+            .is_some_and(|hint| {
+                let parts = ticad_ui::status_fields::split_hint_parts(hint);
+                let first_part = parts[0];
+                cells.iter().any(|(text, rect, clip, elided)| {
+                    !*elided
+                        && rect.right() <= clip.right() + 0.5
+                        && (text == first_part || text.starts_with(&format!("{first_part} · ")))
+                })
+            });
+        if let Some((_, drc_rect, _, _)) = cells.iter().find(|(t, _, _, _)| t == &expected_drc) {
+            let expected_x = *drc_x_by_lang
+                .entry(lang.to_owned())
+                .or_insert(drc_rect.min.x);
+            if (drc_rect.min.x - expected_x).abs() > 0.5 {
+                findings.push(format!(
+                    "DRC cell shifted on {} ({lang}): x={} vs expected {expected_x}",
+                    entry.id, drc_rect.min.x
+                ));
+            }
+        } else if !(lang == "qps" && first_hint_shown_whole) {
+            // Explicit exemption: in qps at 1280 px, the non-UIG-015 DRC indicator (priority 3)
+            // may yield only when doing so makes the active tool hint's first part fit whole.
+            findings.push(format!(
+                "DRC cell '{expected_drc}' missing on {} ({lang})",
+                entry.id
+            ));
+        }
+
+        if let Some(hint) = shell
+            .shell
+            .state
+            .status
+            .tool_hint
+            .as_deref()
+            .filter(|h| !h.is_empty())
+        {
+            let parts = ticad_ui::status_fields::split_hint_parts(hint);
+            let first_part = parts[0];
+            let shown_whole = cells.iter().any(|(text, rect, clip, elided)| {
+                !*elided
+                    && rect.right() <= clip.right() + 0.5
+                    && (text == first_part || text.starts_with(&format!("{first_part} · ")))
+            });
+            let single_part_elided = parts.len() == 1
+                && cells.iter().any(|(text, _, _, elided)| {
+                    *elided
+                        && text.ends_with('…')
+                        && first_part.starts_with(text.trim_end_matches('…'))
+                });
+            if !shown_whole && !single_part_elided {
+                findings.push(format!(
+                    "first hint part '{first_part}' is elided or missing on {} ({lang}); cells={:?}",
+                    entry.id,
+                    cells
+                        .iter()
+                        .map(|(t, _, _, elided)| (t.as_str(), *elided))
+                        .collect::<Vec<_>>()
+                ));
+            }
+        }
+    }
+}
+
 // Infrastructure test, no requirement (T2.161: UI guide conformance check over all stage 2a screens).
 #[test]
 fn layouts_follow_ui_guide() {
@@ -1512,6 +1677,7 @@ fn layouts_follow_ui_guide() {
     }
 
     let mut findings = Vec::new();
+    let mut drc_x_by_lang: HashMap<String, f32> = HashMap::new();
 
     // 3. Label & title rules across panels and registry commands.
     check_labels_and_titles(&shell, &mut findings);
@@ -1593,6 +1759,15 @@ fn layouts_follow_ui_guide() {
             (entry.activate)(&mut shell);
             step_and_sync(&mut shell, &mut ak);
             check_live_tree(entry.id, suffix, &ak, [1280.0, 800.0], &mut findings);
+            if mode == ThemeMode::Dark {
+                check_status_bar_for_captured_screen(
+                    &shell,
+                    entry,
+                    "en",
+                    &mut drc_x_by_lang,
+                    &mut findings,
+                );
+            }
             let png = capture_entry_png(&shell, entry);
             screenshot_has_non_uniform_pixels(&png);
             if mode == ThemeMode::Dark {
@@ -1613,6 +1788,13 @@ fn layouts_follow_ui_guide() {
         (entry.activate)(&mut shell);
         step_and_sync(&mut shell, &mut ak);
         check_live_tree(entry.id, "qps", &ak, [1280.0, 800.0], &mut findings);
+        check_status_bar_for_captured_screen(
+            &shell,
+            entry,
+            "qps",
+            &mut drc_x_by_lang,
+            &mut findings,
+        );
         let qps_png = capture_entry_png(&shell, entry);
         screenshot_has_non_uniform_pixels(&qps_png);
         assert!(
@@ -2075,7 +2257,7 @@ fn light_theme_panels_use_light_fill() {
                     || !panel_rect.contains_rect(*text_rect)
                     || !clip_rect.contains_rect(*text_rect)
                     || text_rect.width() < 2.0
-                    || text_rect.height() < 12.0
+                    || text_rect.height() < 8.0
                 {
                     continue;
                 }
@@ -2558,7 +2740,7 @@ fn is_number_or_unit_token(tok: &str) -> bool {
     }
     let units = [
         "mm", "mil", "in", "µm", "um", "px", "Hz", "kHz", "MHz", "GHz", "dB", "deg", "ms", "µs",
-        "ns", "%",
+        "ns", "%", "UTC",
     ];
     if units.contains(&tok) {
         return true;
@@ -2644,6 +2826,8 @@ fn is_fixture_board_data(screen_id: &str, s: &str) -> bool {
         return true;
     }
     match screen_id {
+        // Fixture board default netclass name on screens that display netclasses.
+        "nets" | "board_setup" | "main_window" => t == "Default",
         // Fixture board DRC shorting/dangling violation rows produced by ticad-drc.
         "violations" => {
             t == "shorting_items"
@@ -2687,8 +2871,6 @@ fn is_fixture_board_data(screen_id: &str, s: &str) -> bool {
                 && matches!(t.len(), 7 | 9)
                 && t[1..].chars().all(|c| c.is_ascii_hexdigit()))
         }
-        // TextEdit raw parameter tokens in Route / Tool Options ("none" layer_pair, "rule" width/via).
-        "tool_options" | "route" => matches!(t, "none" | "rule"),
         _ => false,
     }
 }
@@ -3804,4 +3986,794 @@ fn uig_checklist_catalogue_matches_conformance_catalogue() {
         expected.len(),
         "extra screens in stage2a-uig.md not in conformance.rs"
     );
+}
+
+// ---------------------------------------------------------------------------
+// T2.606 Third-review text and panel polish tests
+// ---------------------------------------------------------------------------
+
+#[test]
+fn no_banned_glossary_terms_in_en() {
+    let en_ftl = include_str!("../locales/en.ftl");
+    let banned = [
+        "stackup",
+        "airwire",
+        "airwires",
+        "keepout",
+        "keep-in",
+        "land pattern",
+        "decal",
+        "package symbol",
+        "edge cuts",
+        "board shape",
+        "pcb document",
+        "spacing rule",
+        "reuse block",
+    ];
+    let mut hits = Vec::new();
+    for (idx, line) in en_ftl.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let Some((key, val)) = trimmed.split_once('=') else {
+            continue;
+        };
+        let val_lower = val.trim().to_ascii_lowercase();
+        let tokens: Vec<String> = val_lower
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+            .filter(|t| !t.is_empty())
+            .map(ToOwned::to_owned)
+            .collect();
+        for term in banned {
+            let matched = if term.contains(' ') {
+                val_lower.contains(term)
+            } else {
+                tokens.iter().any(|t| t == term)
+            };
+            if matched {
+                hits.push(format!("line {}: {} = {} (banned: {term})", idx + 1, key.trim(), val.trim()));
+            }
+        }
+    }
+    assert!(
+        hits.is_empty(),
+        "banned glossary terms found in en.ftl:\n{}",
+        hits.join("\n")
+    );
+}
+
+#[test]
+fn capitalisation_rules_hold_in_en() {
+    let en_ftl = include_str!("../locales/en.ftl");
+    let minor_words = ["and", "or", "of", "the", "to", "for", "in", "on", "a", "an"];
+    let allowed_caps_in_sentence = ["Console", "DRC", "px", "ID", "KiCad", "USB", "CAD", "URL", "X", "Y", "3D", "IPC", "BOM", "SMD", "THT", "BGA", "MCP", "ODB++"];
+    let mut issues = Vec::new();
+
+    for (idx, line) in en_ftl.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let Some((key, val)) = trimmed.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        let val = val.trim();
+        if val.is_empty() {
+            continue;
+        }
+
+        // Combo option values must start with uppercase (or digit) and contain no raw underscores.
+        if (key.starts_with("pref-") && key.contains("-opt-")) || key.starts_with("tool-choice-") {
+            let first = val.chars().next().unwrap();
+            if first.is_ascii_lowercase() || val.contains('_') {
+                issues.push(format!("line {}: combo option `{key}` = `{val}` must be title case without underscores", idx + 1));
+            }
+        }
+
+        // Section headings must be Title Case (UIG-118).
+        if key.contains("-sec-") || key.contains("-section-") || key.contains("-heading") || key == "board-setup-stack-preview" {
+            for word in val.split_whitespace() {
+                if word.starts_with('{') || word.starts_with('$') || word.ends_with('}') {
+                    continue;
+                }
+                let clean = word.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+                if clean.is_empty() {
+                    continue;
+                }
+                if !minor_words.contains(&clean.to_ascii_lowercase().as_str())
+                    && clean.chars().next().is_some_and(|c| c.is_ascii_lowercase())
+                {
+                    issues.push(format!("line {}: heading `{key}` = `{val}` has lowercase word `{clean}`", idx + 1));
+                }
+            }
+        }
+
+        // Preference form labels must be sentence case (UIG-095, UIG-118).
+        if key.starts_with("pref-") && key.ends_with("-title") {
+            let words: Vec<&str> = val.trim_end_matches(':').split_whitespace().collect();
+            for word in words.iter().skip(1) {
+                let clean = word.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+                if clean.is_empty() || allowed_caps_in_sentence.contains(&clean) {
+                    continue;
+                }
+                if clean.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
+                    issues.push(format!("line {}: form label `{key}` = `{val}` should be sentence case (`{clean}`)", idx + 1));
+                }
+            }
+        }
+
+        // Netlist Changes empty message must name the command in Title Case.
+        if key == "eco-no-plan" && val.contains("Plan netlist update") {
+            issues.push(format!("line {}: `{key}` names command in sentence case: `{val}`", idx + 1));
+        }
+    }
+
+    assert!(
+        issues.is_empty(),
+        "capitalisation rule violations in en.ftl:\n{}",
+        issues.join("\n")
+    );
+}
+
+#[test]
+fn option_values_translated() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    set_locale("en");
+
+    let mut shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
+        .expect("headless shell starts on lavapipe");
+    shell.shell.register_default_panels();
+    shell.shell.state.messages.dismiss_key(ticad_ui::sw_notice::KEY_SOFTWARE_RENDERER);
+    shell.render_initial();
+    let _board = common::TempBoard::open_with_tracks_and_violation(&mut shell, "opt-translated");
+
+    // Check en: route tool options and route settings must not show raw "none" or "rule".
+    let catalogue = ScreenCatalogue::stage2a();
+    let mut ak = AccessKitSnapshot::default();
+    step_and_sync(&mut shell, &mut ak);
+    for screen_id in ["route_settings", "tool_options", "preferences", "shortcuts"] {
+        if screen_id == "tool_options" {
+            assert!(shell.shell.state.activate_interactive_tool("route"));
+        } else {
+            let entry = catalogue
+                .entries()
+                .iter()
+                .find(|e| e.id == screen_id)
+                .unwrap_or_else(|| panic!("missing screen {screen_id}"));
+            (entry.activate)(&mut shell);
+        }
+        step_and_sync(&mut shell, &mut ak);
+        let strings = shell.visible_strings();
+        for s in strings {
+            assert_ne!(s.trim(), "none", "raw 'none' shown on {screen_id} in en");
+            assert_ne!(s.trim(), "rule", "raw 'rule' shown on {screen_id} in en");
+            assert_ne!(s.trim(), "high", "raw 'high' shown on {screen_id} in en");
+            assert!(
+                !s.contains("Preset: custom"),
+                "raw 'Preset: custom' shown on {screen_id} in en: {s}"
+            );
+        }
+    }
+}
+
+#[test]
+fn dialog_buttons_right_aligned() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    set_locale("en");
+
+    let mut kit = common::start_with_corpus("pic_programmer/pic_programmer.kicad_pcb", [1280, 800]);
+    kit.settle();
+
+    // DRC prefill dialog
+    kit.shell_mut()
+        .state
+        .drc_prefill
+        .open(2, ticad_engine::command::Params::new(), false);
+    kit.render_initial();
+    kit.settle();
+
+    let drc_title = ticad_ui::tr!("drc-prefill-title");
+    let tree = kit.widget_tree();
+    let win_rect = tree
+        .iter()
+        .find(|n| n.role == egui::accesskit::Role::Window && n.name.as_deref() == Some(&drc_title))
+        .and_then(|n| n.bounds)
+        .expect("DRC prefill window bounds");
+    let refill_lbl = ticad_ui::tr!("drc-prefill-refill-and-run");
+    let refill_rect = tree
+        .iter()
+        .find(|n| n.role == egui::accesskit::Role::Button && n.name.as_deref() == Some(&refill_lbl))
+        .and_then(|n| n.bounds)
+        .expect("DRC prefill refill button");
+    let right_gap = (win_rect.max.x - refill_rect.max.x).abs();
+    assert!(
+        right_gap <= 24.0,
+        "DRC prefill buttons should be right-aligned: win={win_rect:?} refill={refill_rect:?} gap={right_gap}"
+    );
+    kit.shell_mut().state.drc_prefill.close();
+    kit.render_initial();
+    kit.settle();
+
+    // Close confirmation dialog
+    if let Some(idx) = kit.shell().documents.active_index() {
+        kit.shell_mut().documents.set_unsaved(idx, true);
+        let _ = kit.shell_mut().documents.request_close(idx);
+    }
+    kit.render_initial();
+    kit.settle();
+
+    let close_title = ticad_ui::tr!("doc-close-confirm-title");
+    let tree = kit.widget_tree();
+    let win_rect = tree
+        .iter()
+        .find(|n| n.role == egui::accesskit::Role::Window && n.name.as_deref() == Some(&close_title))
+        .and_then(|n| n.bounds)
+        .expect("Close confirm window bounds");
+    let save_lbl = ticad_ui::tr!("doc-close-save");
+    let save_rect = tree
+        .iter()
+        .find(|n| n.role == egui::accesskit::Role::Button && n.name.as_deref() == Some(&save_lbl))
+        .and_then(|n| n.bounds)
+        .expect("Close confirm save button");
+    let right_gap = (win_rect.max.x - save_rect.max.x).abs();
+    assert!(
+        right_gap <= 24.0,
+        "Close confirmation buttons should be right-aligned: win={win_rect:?} save={save_rect:?} gap={right_gap}"
+    );
+    kit.shell_mut().documents.cancel_close();
+}
+
+#[test]
+fn empty_window_placeholder_centred() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    set_locale("en");
+
+    let mut kit = common::start_shell([1280, 800]);
+    kit.render_initial();
+    kit.settle();
+
+    let canvas_rect = kit
+        .regions()
+        .dock_area
+        .expect("dock_area rect recorded on empty shell");
+    let open_lbl = ticad_ui::tr!("placeholder-open-board");
+    let new_lbl = ticad_ui::tr!("placeholder-new-board");
+    let tree = kit.widget_tree();
+    let open_rect = tree
+        .iter()
+        .find(|n| n.role == egui::accesskit::Role::Button && n.name.as_deref() == Some(&open_lbl))
+        .and_then(|n| n.bounds)
+        .expect("placeholder open button bounds");
+    let new_rect = tree
+        .iter()
+        .find(|n| n.role == egui::accesskit::Role::Button && n.name.as_deref() == Some(&new_lbl))
+        .and_then(|n| n.bounds)
+        .expect("placeholder new button bounds");
+
+    let top_margin = open_rect.min.y - canvas_rect.min.y;
+    assert!(
+        top_margin > 120.0,
+        "placeholder card should be centred in canvas, not against tool options bar: top_margin={top_margin}, canvas={canvas_rect:?}, open={open_rect:?}"
+    );
+    let card_center_x = open_rect.union(new_rect).center().x;
+    assert!(
+        (card_center_x - canvas_rect.center().x).abs() <= 120.0,
+        "placeholder card should be horizontally centred: card_center_x={card_center_x}, canvas_center_x={}",
+        canvas_rect.center().x
+    );
+}
+
+#[test]
+fn filter_fields_full_width() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    set_locale("en");
+
+    let mut kit = common::start_with_corpus("pic_programmer/pic_programmer.kicad_pcb", [1280, 800]);
+    kit.settle();
+
+    // Shortcuts dialog filter field
+    kit.shell_mut().shortcuts.open();
+    kit.render_initial();
+    kit.settle();
+    let sc_title = ticad_ui::tr!("dialog-shortcuts-title");
+    let filter_hint = ticad_ui::tr!("table-filter-hint");
+    let tree = kit.widget_tree();
+    let sc_win = tree
+        .iter()
+        .find(|n| n.role == egui::accesskit::Role::Window && n.name.as_deref() == Some(&sc_title))
+        .and_then(|n| n.bounds)
+        .expect("Shortcuts window bounds");
+    let sc_filter = tree
+        .iter()
+        .find(|n| n.role == egui::accesskit::Role::TextInput && n.name.as_deref() == Some(&filter_hint))
+        .and_then(|n| n.bounds)
+        .expect("Shortcuts filter input bounds");
+    assert!(
+        sc_filter.width() >= sc_win.width() - 48.0,
+        "Shortcuts filter field should span dialog width: filter={}, win={}",
+        sc_filter.width(),
+        sc_win.width()
+    );
+    kit.shell_mut().shortcuts.close();
+    kit.render_initial();
+    kit.settle();
+
+    // Nets panel filter field
+    let mut p = ticad_engine::command::Params::new();
+    p.0.insert(
+        "id".into(),
+        ticad_engine::command::Value::Text(ticad_ui::panels::nets::PANEL_ID.into()),
+    );
+    kit.shell_mut().state.send_command("panel.show", p);
+    kit.render_initial();
+    kit.settle();
+    let nets_title = ticad_ui::tr!("panel-nets-title");
+    let tree = kit.widget_tree();
+    let nets_panel = tree
+        .iter()
+        .find(|n| n.name.as_deref() == Some(&nets_title) && n.bounds.is_some_and(|b| b.height() > 100.0))
+        .and_then(|n| n.bounds);
+    let nets_filter = tree
+        .iter()
+        .find(|n| n.role == egui::accesskit::Role::TextInput && n.name.as_deref() == Some(&filter_hint))
+        .and_then(|n| n.bounds)
+        .expect("Nets filter input bounds");
+    if let Some(panel_rect) = nets_panel {
+        assert!(
+            nets_filter.width() >= panel_rect.width() - 40.0,
+            "Nets filter field should span panel width: filter={}, panel={}",
+            nets_filter.width(),
+            panel_rect.width()
+        );
+    } else {
+        assert!(
+            nets_filter.width() >= 220.0,
+            "Nets filter field too narrow: {}",
+            nets_filter.width()
+        );
+    }
+}
+
+#[test]
+fn draw_options_hide_net_for_graphic_target() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    set_locale("en");
+
+    let mut shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
+        .expect("headless shell starts on lavapipe");
+    shell.shell.register_default_panels();
+    shell.shell.state.messages.dismiss_key(ticad_ui::sw_notice::KEY_SOFTWARE_RENDERER);
+    shell.render_initial();
+    let _board = common::TempBoard::open_with_tracks_and_violation(&mut shell, "draw-opts");
+
+    assert!(
+        shell.shell.state.activate_interactive_tool("draw"),
+        "activate draw tool"
+    );
+    let mut ak = AccessKitSnapshot::default();
+    step_and_sync(&mut shell, &mut ak);
+
+    let opt_names: Vec<String> = shell
+        .shell
+        .state
+        .editor
+        .active_tool()
+        .expect("draw tool active")
+        .options()
+        .options
+        .iter()
+        .map(|o| o.name.clone())
+        .collect();
+    assert!(opt_names.iter().any(|n| n == "layer"));
+    assert!(!opt_names.iter().any(|n| n == "layers"));
+    assert!(!opt_names.iter().any(|n| n == "net"));
+    assert!(!opt_names.iter().any(|n| n == "settings"));
+
+    let strings = shell.visible_strings();
+    let layer_lbl = ticad_ui::tr!("tool-opt-layer");
+    let layers_lbl = ticad_ui::tr!("tool-opt-layers");
+    let net_lbl = ticad_ui::tr!("tool-opt-net");
+    let settings_lbl = ticad_ui::tr!("tool-opt-settings");
+    assert!(strings.iter().any(|s| s == &layer_lbl), "graphic target should show Layer");
+    assert!(!strings.iter().any(|s| s == &layers_lbl), "graphic target should hide Layers");
+    assert!(!strings.iter().any(|s| s == &net_lbl), "graphic target should hide Net");
+    assert!(
+        strings.iter().filter(|s| *s == &settings_lbl).count() <= 1,
+        "graphic target should hide Settings in tool options bar (only menubar item allowed)"
+    );
+}
+
+#[test]
+fn versions_dates_iso() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    set_locale("en");
+
+    let mut shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
+        .expect("headless shell starts on lavapipe");
+    shell.shell.register_default_panels();
+    shell.shell.state.messages.dismiss_key(ticad_ui::sw_notice::KEY_SOFTWARE_RENDERER);
+    shell.render_initial();
+    let _board = common::TempBoard::open_with_tracks_and_violation(&mut shell, "versions-iso");
+
+    shell.shell.state.send_command("history.save_version", ticad_engine::command::Params::new());
+    let mut ak = AccessKitSnapshot::default();
+    for _ in 0..4 {
+        step_and_sync(&mut shell, &mut ak);
+    }
+    let mut p = ticad_engine::command::Params::new();
+    p.0.insert(
+        "id".into(),
+        ticad_engine::command::Value::Text(ticad_ui::panels::history_versions::PANEL_ID.into()),
+    );
+    shell.shell.state.send_command("panel.show", p);
+    step_and_sync(&mut shell, &mut ak);
+
+    let strings = shell.visible_strings();
+    let has_iso = strings.iter().any(|s| {
+        let b = s.as_bytes();
+        b.len() >= 10
+            && b[0..4].iter().all(|c| c.is_ascii_digit())
+            && b[4] == b'-'
+            && b[5..7].iter().all(|c| c.is_ascii_digit())
+            && b[7] == b'-'
+            && b[8..10].iter().all(|c| c.is_ascii_digit())
+    });
+    assert!(
+        has_iso,
+        "Versions panel should format dates in ISO YYYY-MM-DD form; visible={strings:?}"
+    );
+}
+
+#[test]
+fn nets_group_label_beside_combo() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    set_locale("en");
+
+    let mut kit = common::start_with_corpus("pic_programmer/pic_programmer.kicad_pcb", [1280, 800]);
+    kit.settle();
+
+    let mut p = ticad_engine::command::Params::new();
+    p.0.insert(
+        "id".into(),
+        ticad_engine::command::Value::Text(ticad_ui::panels::nets::PANEL_ID.into()),
+    );
+    kit.shell_mut().state.send_command("panel.show", p);
+    kit.render_initial();
+    kit.settle();
+
+    let group_lbl = ticad_ui::tr!("nets-panel-group-label");
+    let tree = kit.widget_tree();
+    let lbl_node = tree
+        .iter()
+        .find(|n| n.role == egui::accesskit::Role::Label && n.name.as_deref() == Some(&group_lbl))
+        .and_then(|n| n.bounds)
+        .expect("Group: label bounds in Nets panel");
+    let combo_node = tree
+        .iter()
+        .find(|n| n.role == egui::accesskit::Role::ComboBox && n.name.as_deref() == Some(&group_lbl))
+        .and_then(|n| n.bounds)
+        .expect("Group combo bounds in Nets panel");
+
+    assert!(
+        (lbl_node.center().y - combo_node.center().y).abs() <= 8.0,
+        "Group: label and combo must be on the same row: lbl={lbl_node:?}, combo={combo_node:?}"
+    );
+    let gap = combo_node.min.x - lbl_node.max.x;
+    assert!(
+        (0.0..=24.0).contains(&gap),
+        "Group: label must sit right beside its combo: gap={gap}, lbl={lbl_node:?}, combo={combo_node:?}"
+    );
+}
+
+// Infrastructure test, no requirement (T2.609: no ItemTable column header is elided in en or qps).
+#[test]
+fn no_item_table_header_elided() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
+        .expect("headless shell starts on lavapipe");
+    shell.shell.register_default_panels();
+    shell.egui_ctx().enable_accesskit();
+
+    let _board = common::TempBoard::open_with_tracks_and_violation(&mut shell, "t2609_headers");
+    set_theme(&mut shell, ThemeMode::Dark);
+    shell.set_scale_factor(1.0);
+
+    let tokens = Tokens::for_theme(ThemeMode::Dark);
+    let mut violations = Vec::new();
+
+    let check_headers = |ctx_name: &str,
+                         ak: &AccessKitSnapshot,
+                         expected: &[String],
+                         shell: &mut HeadlessShell,
+                         violations: &mut Vec<String>| {
+        let nodes = ak.live_nodes();
+        for title in expected {
+            let text_w = shell.egui_ctx().fonts_mut(|f| {
+                f.layout_no_wrap(title.clone(), tokens.text_heading.clone(), tokens.fg_text)
+                    .size()
+                    .x
+            });
+            if let Some((_, node, _)) = nodes.iter().find(|(_, n, _)| {
+                n.role() == Role::Button
+                    && n.label().is_some_and(|l| {
+                        let base = l
+                            .strip_suffix(" (ascending)")
+                            .or_else(|| l.strip_suffix(" (descending)"))
+                            .unwrap_or(l);
+                        base == title.as_str()
+                    })
+            }) {
+                let b = node.bounds().expect("header bounds");
+                // ItemTable click_rect is (col_w - 6.0); text_rect is col_w - 2 * space_m.
+                let col_w = (b.x1 - b.x0) as f32 + 6.0;
+                let avail_w = col_w - tokens.space_m * 2.0;
+                if text_w > avail_w + 0.5 {
+                    violations.push(format!(
+                        "[{ctx_name}] header {title:?} text_w={text_w:.1} > avail_w={avail_w:.1} (col_w={col_w:.1})"
+                    ));
+                }
+            } else {
+                violations.push(format!("[{ctx_name}] missing header button for {title:?}"));
+            }
+        }
+    };
+
+    for loc in ["en", "qps"] {
+        set_language(&mut shell, loc);
+
+        let panel_cases: Vec<(&str, Vec<String>)> = vec![
+            (
+                "object_list",
+                vec![
+                    ticad_ui::tr!("object-list-col-kind"),
+                    ticad_ui::tr!("object-list-col-summary"),
+                    ticad_ui::tr!("object-list-col-layer"),
+                    ticad_ui::tr!("object-list-col-net"),
+                    ticad_ui::tr!("object-list-col-locked"),
+                    ticad_ui::tr!("object-list-col-uuid"),
+                ],
+            ),
+            (
+                "search",
+                vec![
+                    ticad_ui::tr!("search-col-reference"),
+                    ticad_ui::tr!("search-col-value"),
+                    ticad_ui::tr!("search-col-footprint"),
+                    ticad_ui::tr!("search-col-layer"),
+                    format!("{} (mm)", ticad_ui::tr!("search-col-x")),
+                    format!("{} (mm)", ticad_ui::tr!("search-col-y")),
+                    format!("{} (°)", ticad_ui::tr!("search-col-rotation")),
+                    ticad_ui::tr!("search-col-pads"),
+                ],
+            ),
+            (
+                "nets",
+                vec![
+                    ticad_ui::tr!("nets-col-name"),
+                    ticad_ui::tr!("nets-col-class"),
+                    ticad_ui::tr!("nets-col-pads"),
+                    ticad_ui::tr!("nets-col-vias"),
+                    format!("{} (mm)", ticad_ui::tr!("nets-col-routed-length")),
+                    ticad_ui::tr!("nets-col-unrouted"),
+                ],
+            ),
+            (
+                "violations",
+                vec![
+                    ticad_ui::tr!("violations-col-type"),
+                    ticad_ui::tr!("violations-col-rule"),
+                    ticad_ui::tr!("violations-col-severity"),
+                    ticad_ui::tr!("violations-col-objects"),
+                    format!("{} (mm)", ticad_ui::tr!("violations-col-location")),
+                    ticad_ui::tr!("violations-col-waived"),
+                ],
+            ),
+            (
+                "netlist_changes",
+                vec![
+                    ticad_ui::tr!("eco-col-include"),
+                    ticad_ui::tr!("eco-col-kind"),
+                    ticad_ui::tr!("eco-col-reference"),
+                    ticad_ui::tr!("eco-col-what"),
+                    ticad_ui::tr!("eco-col-from"),
+                    ticad_ui::tr!("eco-col-to"),
+                ],
+            ),
+            (
+                "versions",
+                vec![
+                    ticad_ui::tr!("versions-col-time"),
+                    ticad_ui::tr!("versions-col-kind"),
+                    format!("{} (B)", ticad_ui::tr!("versions-col-size")),
+                    ticad_ui::tr!("versions-col-summary"),
+                ],
+            ),
+        ];
+
+        for (panel_id, expected) in &panel_cases {
+            let mut ak = AccessKitSnapshot::default();
+            shell.shell.workspace.show_panel(panel_id);
+            step_and_sync(&mut shell, &mut ak);
+            check_headers(&format!("{panel_id}_{loc}"), &ak, expected, &mut shell, &mut violations);
+            shell.shell.workspace.reset();
+        }
+
+        // Shortcuts dialog.
+        {
+            let mut ak = AccessKitSnapshot::default();
+            shell.shell.shortcuts.open();
+            step_and_sync(&mut shell, &mut ak);
+            let expected = vec![
+                ticad_ui::tr!("shortcuts-col-command"),
+                ticad_ui::tr!("shortcuts-col-id"),
+                ticad_ui::tr!("shortcuts-col-shortcut"),
+                ticad_ui::tr!("shortcuts-col-notes"),
+            ];
+            check_headers(&format!("shortcuts_{loc}"), &ak, &expected, &mut shell, &mut violations);
+            shell.shell.shortcuts.close();
+        }
+
+        // Board Setup dialog pages with ItemTable.
+        let board_setup_cases: Vec<(&str, Vec<String>)> = vec![
+            (
+                "layer_stack",
+                vec![
+                    ticad_ui::tr!("board-setup-col-layer"),
+                    ticad_ui::tr!("board-setup-col-type"),
+                    ticad_ui::tr!("board-setup-col-material"),
+                    format!("{} (mm)", ticad_ui::tr!("board-setup-col-thickness")),
+                    ticad_ui::tr!("board-setup-col-epsilon-r"),
+                    ticad_ui::tr!("board-setup-col-loss-tangent"),
+                ],
+            ),
+            (
+                "layers",
+                vec![
+                    ticad_ui::tr!("board-setup-col-layer"),
+                    ticad_ui::tr!("board-setup-col-user-name"),
+                    ticad_ui::tr!("board-setup-col-type"),
+                    ticad_ui::tr!("board-setup-col-function"),
+                ],
+            ),
+            (
+                "design_rules",
+                vec![
+                    ticad_ui::tr!("board-setup-col-enabled"),
+                    ticad_ui::tr!("board-setup-col-rule"),
+                    ticad_ui::tr!("board-setup-col-kind"),
+                    ticad_ui::tr!("board-setup-col-scope"),
+                    ticad_ui::tr!("board-setup-col-values"),
+                ],
+            ),
+            (
+                "net_classes",
+                vec![
+                    ticad_ui::tr!("board-setup-col-netclass"),
+                    format!("{} (mm)", ticad_ui::tr!("board-setup-field-clearance")),
+                    format!("{} (mm)", ticad_ui::tr!("board-setup-field-track-width")),
+                    format!("{} (mm)", ticad_ui::tr!("board-setup-field-via-size")),
+                    format!("{} (mm)", ticad_ui::tr!("board-setup-field-via-drill")),
+                    ticad_ui::tr!("board-setup-col-patterns"),
+                ],
+            ),
+            (
+                "predefined_sizes",
+                vec![
+                    format!("{} (mm)", ticad_ui::tr!("board-setup-field-track-width")),
+                    format!("{} (mm)", ticad_ui::tr!("board-setup-field-via-size")),
+                    format!("{} (mm)", ticad_ui::tr!("board-setup-field-via-drill")),
+                    format!("{} (mm)", ticad_ui::tr!("board-setup-field-dp-width")),
+                    format!("{} (mm)", ticad_ui::tr!("board-setup-field-dp-gap")),
+                    format!("{} (mm)", ticad_ui::tr!("board-setup-field-dp-via-gap")),
+                ],
+            ),
+        ];
+
+        for (page_id, expected) in &board_setup_cases {
+            let mut ak = AccessKitSnapshot::default();
+            shell.shell.board_setup.open_page(page_id);
+            step_and_sync(&mut shell, &mut ak);
+            check_headers(
+                &format!("board_setup_{page_id}_{loc}"),
+                &ak,
+                expected,
+                &mut shell,
+                &mut violations,
+            );
+        }
+        shell.shell.board_setup.close();
+    }
+
+    set_language(&mut shell, "en");
+    assert!(
+        violations.is_empty(),
+        "ItemTable column headers elided:\n{}",
+        violations.join("\n")
+    );
+}
+
+// Infrastructure test, no requirement (T2.609: Netlist Changes empty-state text is not cut by buttons in qps).
+#[test]
+fn netlist_changes_empty_state_whole_in_qps() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
+        .expect("headless shell starts on lavapipe");
+    shell.shell.register_default_panels();
+    shell.egui_ctx().enable_accesskit();
+
+    let _board = common::TempBoard::open_with_tracks_and_violation(&mut shell, "t2609_eco_empty");
+    set_theme(&mut shell, ThemeMode::Dark);
+    set_language(&mut shell, "qps");
+    shell.set_scale_factor(1.0);
+
+    let mut ak = AccessKitSnapshot::default();
+    shell
+        .shell
+        .workspace
+        .dock_panel("netlist_changes", ticad_ui::panels::DockEdge::Bottom);
+    shell.shell.workspace.show_panel("netlist_changes");
+    step_and_sync(&mut shell, &mut ak);
+
+    let panel_rect = shell
+        .regions()
+        .panel_rects
+        .get("netlist_changes")
+        .copied()
+        .expect("netlist_changes panel rect");
+    let empty_msg = ticad_ui::tr!("eco-no-plan");
+    let (_, empty_node, _) = ak
+        .live_nodes()
+        .into_iter()
+        .find(|(_, n, _)| n.role() == Role::Label && n.label() == Some(empty_msg.as_str()))
+        .unwrap_or_else(|| panic!("missing empty-state label {empty_msg:?} in netlist_changes_qps"));
+    let eb = empty_node.bounds().expect("empty-state bounds");
+    let empty_rect = egui::Rect::from_min_max(
+        egui::pos2(eb.x0 as f32, eb.y0 as f32),
+        egui::pos2(eb.x1 as f32, eb.y1 as f32),
+    );
+
+    // Check that the rendered empty-state text is not clipped by any scroll/clip rect.
+    let eps = 1.5;
+    let clipped: Vec<_> = shell
+        .last_frame_clipped_texts()
+        .iter()
+        .filter(|(txt, text_rect, clip_rect)| {
+            txt == &empty_msg
+                && (text_rect.min.x < clip_rect.min.x - eps
+                    || text_rect.max.x > clip_rect.max.x + eps
+                    || text_rect.min.y < clip_rect.min.y - eps
+                    || text_rect.max.y > clip_rect.max.y + eps)
+        })
+        .collect();
+    assert!(
+        clipped.is_empty(),
+        "empty-state text in netlist_changes_qps was clipped: {clipped:?}"
+    );
+
+    // Also verify it does not overlap the Apply / Discard buttons.
+    for btn_key in ["eco-btn-apply", "eco-btn-discard"] {
+        let label = ticad_ui::tr!(btn_key);
+        let (_, btn_node, _) = ak
+            .live_nodes()
+            .into_iter()
+            .find(|(_, n, _)| n.role() == Role::Button && n.label() == Some(label.as_str()))
+            .unwrap_or_else(|| panic!("missing button {label:?} in netlist_changes_qps"));
+        let bb = btn_node.bounds().expect("button bounds");
+        let btn_rect = egui::Rect::from_min_max(
+            egui::pos2(bb.x0 as f32, bb.y0 as f32),
+            egui::pos2(bb.x1 as f32, bb.y1 as f32),
+        );
+        assert!(
+            !empty_rect.intersects(btn_rect),
+            "empty-state text {empty_rect:?} overlaps button {label:?} {btn_rect:?}"
+        );
+        assert!(
+            empty_rect.max.y <= btn_rect.min.y + 0.5,
+            "empty-state text {empty_rect:?} extends below button {label:?} top {btn_rect:?} (panel_rect={panel_rect:?})"
+        );
+    }
+
+    set_language(&mut shell, "en");
 }

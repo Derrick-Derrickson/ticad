@@ -3,7 +3,10 @@
 
 mod common;
 
+use std::sync::RwLock;
 use std::time::Duration;
+
+static LOCALE_LOCK: RwLock<()> = RwLock::new(());
 
 use ticad_core::Snapshot;
 use ticad_drc::{Severity, ViolationKey};
@@ -182,6 +185,7 @@ fn row_nodes(kit: &ticad_ui::testkit::UiTestKit) -> Vec<AccessibleNode> {
 // req: REQ_RUL_154
 #[test]
 fn req_rul_154_violations_grouped_by_type_and_rule_filtered_by_severity() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let mut kit = common::start_with_corpus("interf_u/interf_u.kicad_pcb", [1200, 800]);
 
     let scripted = ScriptedViolationSource {
@@ -356,6 +360,7 @@ fn req_rul_154_violations_grouped_by_type_and_rule_filtered_by_severity() {
 // req: REQ_RUL_155
 #[test]
 fn req_rul_155_select_violation_zooms_and_highlights() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let mut kit = common::start_with_corpus("interf_u/interf_u.kicad_pcb", [1200, 800]);
 
     // Run DRC on the corpus board so real DRC violations are published to the snapshot.
@@ -478,6 +483,7 @@ fn req_rul_155_select_violation_zooms_and_highlights() {
 
 #[test]
 fn violations_panel_refreshes_when_drc_runs_while_open() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
     // REQ_RUL_154: when online DRC is off and no batch DRC has run, the Violations panel shows
     // the not-run placeholder until DRC runs.
     let (_dir, mut kit) = start_corpus_online_drc_off("interf_u/interf_u.kicad_pcb", [1200, 800]);
@@ -507,6 +513,7 @@ fn violations_panel_refreshes_when_drc_runs_while_open() {
 
 #[test]
 fn violations_panel_selection_does_not_drift_on_rebuild() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let mut kit = common::start_with_corpus("interf_u/interf_u.kicad_pcb", [1200, 800]);
 
     let scripted = ScriptedViolationSource {
@@ -567,6 +574,7 @@ fn violations_panel_selection_does_not_drift_on_rebuild() {
 
 #[test]
 fn violations_panel_shows_online_drc_violation_without_batch_run() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
     let dir = TempDir::new("online_drc");
     let pcb_path = dir.0.join("board.kicad_pcb");
     let pcb = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
@@ -778,6 +786,7 @@ fn severity_chip_text_contrast() {
     }
 
     // Verify the actually painted chip pixels in both themes and both checked/unchecked states.
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
     ticad_ui::i18n::set_locale("en");
     let mut kit = common::start_shell([1280, 800]);
     let dir = TempDir::new("sev_chip_contrast");
@@ -826,6 +835,7 @@ fn severity_chip_text_contrast() {
 
 #[test]
 fn violation_rows_use_display_titles_and_lengths() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
     ticad_ui::i18n::set_locale("en");
     let mut kit = common::start_shell([1280, 800]);
     let dir = TempDir::new("viol_fmt");
@@ -917,6 +927,7 @@ fn violation_rows_use_display_titles_and_lengths() {
 
 #[test]
 fn violations_last_row_whole() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
     ticad_ui::i18n::set_locale("en");
     let mut kit = common::start_shell([1280, 800]);
     let dir = TempDir::new("viol_last_row");
@@ -996,6 +1007,7 @@ fn violations_last_row_whole() {
 
 #[test]
 fn severity_chips_expose_toggled_state() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
     ticad_ui::i18n::set_locale("en");
     let mut kit = common::start_shell([1280, 800]);
     let dir = TempDir::new("sev_chip_toggle");
@@ -1111,6 +1123,15 @@ fn drc_rule_display_title_matches_ticad_drc_strings() {
 
     let violations = run_board(&board, &DrcOptions::default());
 
+    let _locale_guard = LOCALE_LOCK.write().unwrap_or_else(|e| e.into_inner());
+    struct LocaleReset;
+    impl Drop for LocaleReset {
+        fn drop(&mut self) {
+            ticad_ui::i18n::set_locale("en");
+        }
+    }
+    let _locale_reset = LocaleReset;
+
     ticad_ui::i18n::set_locale("qps");
     for kind in ["shorting_items", "track_dangling", "via_dangling"] {
         let v = violations
@@ -1125,5 +1146,4 @@ fn drc_rule_display_title_matches_ticad_drc_strings() {
             v.rule
         );
     }
-    ticad_ui::i18n::set_locale("en");
 }

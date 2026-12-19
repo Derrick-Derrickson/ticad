@@ -458,27 +458,46 @@ pub fn render_offscreen_with_overlays(
     img
 }
 
-/// Screen-space line segment obstacle for [`choose_glyph_label_placement`].
+/// Screen-space obstacle (line segment or text rectangle) for [`choose_glyph_label_placement`].
 #[derive(Clone, Copy, Debug)]
-pub struct GlyphObstacle {
-    pub a: egui::Pos2,
-    pub b: egui::Pos2,
-    /// `true` for standalone `Line` primitives (vectors, crosshairs), `false` for `Polyline`s.
-    pub is_line: bool,
+pub enum GlyphObstacle {
+    Segment {
+        a: egui::Pos2,
+        b: egui::Pos2,
+        /// `true` for standalone `Line` primitives (vectors, crosshairs), `false` for `Polyline`s.
+        is_line: bool,
+    },
+    Rect(egui::Rect),
 }
 
-/// Collect screen-space obstacle segments from an assembled [`OverlayList`].
+/// Collect screen-space obstacle segments and text rectangles from an assembled [`OverlayList`].
 pub fn collect_glyph_obstacles(
     list: &OverlayList,
     to_screen: impl Fn((f64, f64)) -> egui::Pos2,
 ) -> Vec<GlyphObstacle> {
+    collect_glyph_obstacles_with_text(list, to_screen, 1.0, |text, px_h| {
+        egui::vec2(
+            (text.chars().count().max(1) as f32) * px_h * 0.62,
+            px_h * 1.25,
+        )
+    })
+}
+
+/// Collect screen-space obstacle segments and text rectangles from an assembled [`OverlayList`]
+/// using `scale_factor` and `measure_text` for exact [`TextLabel`](ticad_render::overlay::OverlayPrimitive::TextLabel) bounds.
+pub fn collect_glyph_obstacles_with_text(
+    list: &OverlayList,
+    to_screen: impl Fn((f64, f64)) -> egui::Pos2,
+    scale_factor: f32,
+    mut measure_text: impl FnMut(&str, f32) -> egui::Vec2,
+) -> Vec<GlyphObstacle> {
     use ticad_render::overlay::OverlayPrimitive as RenderOverlayPrimitive;
 
-    let mut segs = Vec::new();
+    let mut obstacles = Vec::new();
     for p in &list.primitives {
         match p {
             RenderOverlayPrimitive::Line { a_mm, b_mm, .. } => {
-                segs.push(GlyphObstacle {
+                obstacles.push(GlyphObstacle::Segment {
                     a: to_screen(*a_mm),
                     b: to_screen(*b_mm),
                     is_line: true,
@@ -489,29 +508,62 @@ pub fn collect_glyph_obstacles(
             } if points_mm.len() >= 2 => {
                 let pts: Vec<egui::Pos2> = points_mm.iter().map(|pt| to_screen(*pt)).collect();
                 for w in pts.windows(2) {
-                    segs.push(GlyphObstacle {
+                    obstacles.push(GlyphObstacle::Segment {
                         a: w[0],
                         b: w[1],
                         is_line: false,
                     });
                 }
                 if *closed {
-                    segs.push(GlyphObstacle {
+                    obstacles.push(GlyphObstacle::Segment {
                         a: pts[pts.len() - 1],
                         b: pts[0],
                         is_line: false,
                     });
                 }
             }
+            RenderOverlayPrimitive::TextLabel {
+                at_mm,
+                offset_px,
+                text,
+                scale,
+                anchor,
+                bg_color,
+                ..
+            } => {
+                let p = to_screen(*at_mm)
+                    + egui::vec2(
+                        offset_px.0 as f32 / scale_factor,
+                        offset_px.1 as f32 / scale_factor,
+                    );
+                let px_h = ((*scale).max(1) as f32 * 8.0).max(12.0);
+                let sz = measure_text(text, px_h);
+                let min_pos = egui::pos2(
+                    match anchor {
+                        LabelAnchor::TopLeft | LabelAnchor::BottomLeft => p.x,
+                        LabelAnchor::TopRight | LabelAnchor::BottomRight => p.x - sz.x,
+                    },
+                    match anchor {
+                        LabelAnchor::TopLeft | LabelAnchor::TopRight => p.y,
+                        LabelAnchor::BottomLeft | LabelAnchor::BottomRight => p.y - sz.y,
+                    },
+                );
+                let mut rect = egui::Rect::from_min_size(min_pos, sz);
+                if bg_color.is_some() {
+                    rect = rect.expand(2.0);
+                }
+                obstacles.push(GlyphObstacle::Rect(rect));
+            }
             _ => {}
         }
     }
-    segs
+    obstacles
 }
 
 /// Choose a quadrant around a glyph at `p` (half-size `half`) for a label of size `label_size`
-/// so that its bounding box avoids screen-space overlay segments in `obstacles`, prioritizing
-/// vector/line crossings over symmetric crosshairs and ghost polylines.
+/// so that its bounding box avoids screen-space overlay segments and text rectangles in
+/// `obstacles`, prioritizing vector/line crossings and text rectangles over symmetric crosshairs
+/// and ghost polylines.
 pub fn choose_glyph_label_placement(
     p: egui::Pos2,
     half: f32,
@@ -532,18 +584,27 @@ pub fn choose_glyph_label_placement(
         let rect = align.anchor_size(pos, label_size).expand(2.0);
         let mut score: u32 = 0;
         for obs in obstacles {
-            if segment_intersects_rect(obs.a, obs.b, rect) {
-                let weight = if !obs.is_line {
-                    1
-                } else {
-                    // Symmetric crosshair lines centered on `p` cross all 4 quadrants equally;
-                    // weight vectors/non-crosshair lines much higher so they are avoided first.
-                    let mid = egui::pos2((obs.a.x + obs.b.x) * 0.5, (obs.a.y + obs.b.y) * 0.5);
-                    let is_centered_crosshair =
-                        mid.distance(p) < 2.0 && obs.a.distance(p) > 4.0 && obs.b.distance(p) > 4.0;
-                    if is_centered_crosshair { 1 } else { 100 }
-                };
-                score = score.saturating_add(weight);
+            match *obs {
+                GlyphObstacle::Segment { a, b, is_line } => {
+                    if segment_intersects_rect(a, b, rect) {
+                        let weight = if !is_line {
+                            1
+                        } else {
+                            // Symmetric crosshair lines centered on `p` cross all 4 quadrants equally;
+                            // weight vectors/non-crosshair lines much higher so they are avoided first.
+                            let mid = egui::pos2((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
+                            let is_centered_crosshair =
+                                mid.distance(p) < 2.0 && a.distance(p) > 4.0 && b.distance(p) > 4.0;
+                            if is_centered_crosshair { 1 } else { 100 }
+                        };
+                        score = score.saturating_add(weight);
+                    }
+                }
+                GlyphObstacle::Rect(r) => {
+                    if rect.intersects(r) {
+                        score = score.saturating_add(100);
+                    }
+                }
             }
         }
         if score == 0 {

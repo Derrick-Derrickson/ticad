@@ -3474,7 +3474,9 @@ otherwise.
   UIG-015 cells; drop a fixed cell only when that makes the first hint part fit whole, never to
   gain room for text that is elided regardless; and size reserved widths to the longest value
   actually shown, not wider (`status_fields.rs`). Status cells that are not UIG-015 cells (the
-  "Software renderer" and "Journal" indicators, about 310 px in qps) give way first. The T2.600
+  "Software renderer" and "Journal" indicators, about 310 px in qps, and in `qps` at 1280 px the
+  non-UIG-015 DRC indicator at priority 3 when needed to make the first hint part fit whole while
+  keeping the fixed-width Mode cell) give way first. The T2.600
   test `tool_hint_first_part_whole_at_1280` (`tests/status.rs`) passed while the shots fail. It
   already sets the indicators; the gaps are that only Route is tested mid-operation (other tools
   are skipped when their idle hint is empty), that it splits parts on every "·" although the qps

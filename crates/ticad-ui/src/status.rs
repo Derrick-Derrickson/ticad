@@ -9,7 +9,6 @@ use egui::{
 };
 use ticad_core::jobs::JobInfo;
 use ticad_edit::state::{EditorState, RuleMode};
-use ticad_model::layer::LayerId;
 use ticad_model::numeric::LengthUnit;
 use ticad_model::units::{Nm, Point};
 
@@ -64,6 +63,7 @@ pub struct StatusBarState {
     pub grid_hidden: bool,
     pub zoom_pct: Option<f64>,
     pub layer: Option<String>,
+    pub board_layers: Vec<String>,
     pub units: LengthUnit,
     pub polar_coords: bool,
     pub mode: Option<String>,
@@ -90,6 +90,7 @@ impl Default for StatusBarState {
             grid_hidden: false,
             zoom_pct: None,
             layer: None,
+            board_layers: Vec::new(),
             units: LengthUnit::Mm,
             polar_coords: false,
             mode: None,
@@ -179,10 +180,7 @@ impl StatusBarState {
         let cursor_font = status_mono_font(tokens);
         // 1. Cursor position
         let cursor_text = crate::status_fields::format_cursor_readout(self.cursor, self.units);
-        let longest_cursor = crate::status_fields::format_cursor_readout(
-            Some(Point::new(-100_000_000, -100_000_000)),
-            self.units,
-        );
+        let longest_cursor = crate::status_fields::longest_cursor_readout(self.units);
         let cursor_empty = crate::status_fields::format_cursor_readout(None, self.units);
         let cursor_width = measure_font_width(ui, tokens, &longest_cursor, &cursor_font)
             .max(measure_font_width(ui, tokens, &cursor_empty, &cursor_font))
@@ -195,11 +193,8 @@ impl StatusBarState {
             self.units,
             self.polar_coords,
         );
-        let longest_delta = crate::status_fields::format_relative_readout(
-            Some(Point::new(-100_000_000, -100_000_000)),
-            self.units,
-            self.polar_coords,
-        );
+        let longest_delta =
+            crate::status_fields::longest_relative_readout(self.units, self.polar_coords);
         let delta_width = measure_font_width(ui, tokens, &longest_delta, &cursor_font)
             .max(measure_font_width(ui, tokens, &delta_text, &cursor_font))
             .ceil();
@@ -222,19 +217,8 @@ impl StatusBarState {
             ),
             (None, _) => grid_off.clone(),
         };
-        let longest_grid = if self.grid_hidden {
-            crate::tr!(
-                "status-grid-hidden",
-                context: "Active snap grid spacing in the status bar when grid is hidden",
-                grid = format_length_readout(25_400_000, self.units)
-            )
-        } else {
-            crate::tr!(
-                "status-grid",
-                context: "Active snap grid spacing in the status bar",
-                grid = format_length_readout(25_400_000, self.units)
-            )
-        };
+        let longest_grid =
+            crate::status_fields::longest_grid_readout(self.units, self.grid_hidden);
         let grid_width = measure_font_width(ui, tokens, &longest_grid, &cursor_font)
             .max(measure_font_width(ui, tokens, &grid_off, &cursor_font))
             .max(measure_font_width(ui, tokens, &grid_text, &cursor_font))
@@ -249,13 +233,12 @@ impl StatusBarState {
             .max(measure_font_width(ui, tokens, &zoom_text, &cursor_font))
             .ceil();
 
-        // 5. Active layer (size from all standard layer display names in the current locale)
+        // 5. Active layer (size from the open board's layers in the current locale, or current layer)
         let layer_text = self.layer.as_deref().unwrap_or("--").to_owned();
         let mut layer_max = measure_small_width(ui, tokens, "--")
             .max(measure_small_width(ui, tokens, &layer_text));
-        for id in (0..=38).map(LayerId).chain([LayerId::inner(30), LayerId::user(45)]) {
-            let name = crate::panels::layers::layer_display_name_for_id(id);
-            layer_max = layer_max.max(measure_small_width(ui, tokens, &name));
+        for name in &self.board_layers {
+            layer_max = layer_max.max(measure_small_width(ui, tokens, name));
         }
         let layer_width = layer_max.ceil();
 
@@ -272,7 +255,7 @@ impl StatusBarState {
         .fold(0.0_f32, f32::max);
         let units_width = units_max.ceil();
 
-        // 7. Active tool / mode (size from all Tool::title() values in ticad-edit plus default)
+        // 7. Active tool / mode (size from all localized registered tool titles plus default)
         let mode_select = crate::tr!(
             "status-mode-select",
             context: "Default active tool or mode label in the status bar when no tool is active"
@@ -281,14 +264,13 @@ impl StatusBarState {
             Some(m) => m.clone(),
             None => mode_select.clone(),
         };
-        let mode_max = ticad_edit::tools::ALL_TOOL_TITLES
+        let mode_width = ticad_edit::tools::ALL_TOOL_TITLES
             .iter()
             .map(|t| crate::i18n::tool_title(t))
-            .chain(std::iter::once(mode_select.clone()))
+            .chain([mode_select.clone(), mode_text.clone()])
             .map(|t| measure_small_width(ui, tokens, &t))
             .fold(0.0_f32, f32::max)
-            .max(measure_small_width(ui, tokens, &mode_text));
-        let mode_width = mode_max.ceil();
+            .ceil();
 
         // Online DRC mode indicator (REQ_RUL_172)
         let drc_block = crate::tr!(
@@ -340,29 +322,28 @@ impl StatusBarState {
                 }
             }
 
-            /// Drop priority when horizontal space runs out (lowest dropped first).
+            /// State-independent drop priority when horizontal space runs out (lowest dropped first).
+            /// Non-UIG-015 cells give way before any UIG-015 cell.
             fn drop_priority(&self) -> u8 {
                 match self {
-                    Self::Unrouted { .. } => 0,
-                    Self::SelectionFilter { .. } => 1,
-                    Self::PendingKeys { .. } => 2,
+                    Self::Unrouted { .. } => 1,
+                    Self::SelectionFilter { .. } => 2,
+                    Self::PendingKeys { .. } => 4,
                     Self::Fixed { drop_priority, .. } => *drop_priority,
                 }
             }
         }
 
-        let delta_drop_priority = if delta_text.is_empty() { 1 } else { 4 };
-        let grid_drop_priority = if delta_text.is_empty() { 5 } else { 3 };
-        let drc_drop_priority = if delta_text.is_empty() { 4 } else { 5 };
+        let delta_priority = if self.delta.is_some() { 5 } else { 0 };
         let mut left_items = vec![
-            LeftItem::Fixed { width: cursor_width, text: cursor_text, font: CellFont::SmallMono, drop_priority: 10 },
-            LeftItem::Fixed { width: delta_width, text: delta_text, font: CellFont::SmallMono, drop_priority: delta_drop_priority },
-            LeftItem::Fixed { width: grid_width, text: grid_text, font: CellFont::SmallMono, drop_priority: grid_drop_priority },
-            LeftItem::Fixed { width: zoom_width, text: zoom_text, font: CellFont::SmallMono, drop_priority: 8 },
-            LeftItem::Fixed { width: layer_width, text: layer_text, font: CellFont::Small, drop_priority: 7 },
-            LeftItem::Fixed { width: units_width, text: units_text, font: CellFont::Small, drop_priority: 9 },
-            LeftItem::Fixed { width: mode_width, text: mode_text, font: CellFont::Small, drop_priority: 6 },
-            LeftItem::Fixed { width: drc_width, text: drc_text, font: CellFont::Small, drop_priority: drc_drop_priority },
+            LeftItem::Fixed { width: cursor_width, text: cursor_text, font: CellFont::SmallMono, drop_priority: 11 },
+            LeftItem::Fixed { width: delta_width, text: delta_text, font: CellFont::SmallMono, drop_priority: delta_priority },
+            LeftItem::Fixed { width: grid_width, text: grid_text, font: CellFont::SmallMono, drop_priority: 6 },
+            LeftItem::Fixed { width: zoom_width, text: zoom_text, font: CellFont::SmallMono, drop_priority: 9 },
+            LeftItem::Fixed { width: layer_width, text: layer_text, font: CellFont::Small, drop_priority: 8 },
+            LeftItem::Fixed { width: units_width, text: units_text, font: CellFont::Small, drop_priority: 10 },
+            LeftItem::Fixed { width: mode_width, text: mode_text, font: CellFont::Small, drop_priority: 7 },
+            LeftItem::Fixed { width: drc_width, text: drc_text, font: CellFont::Small, drop_priority: 3 },
         ];
 
         if let Some(summary) = &self.selection_filter {
@@ -394,8 +375,8 @@ impl StatusBarState {
 
         let spacing = tokens.space_s;
         let cell_spacing = tokens.space_s;
-        let journal_text = self.journal_bytes.map(format_journal_size);
-        let sw_text = if self.software_renderer {
+        let mut journal_text = self.journal_bytes.map(format_journal_size);
+        let mut sw_text = if self.software_renderer {
             Some(crate::tr!(
                 "status-software-renderer",
                 context: "Status bar indicator when running with a software GPU renderer"
@@ -403,6 +384,7 @@ impl StatusBarState {
         } else {
             None
         };
+        let mut live_text = self.live_indicator.clone();
         let cancel_label = if self.jobs.iter().any(|j| !j.cancelled) {
             Some(crate::tr!(
                 "status-job-cancel",
@@ -411,133 +393,235 @@ impl StatusBarState {
         } else {
             None
         };
-
         let total_width = ui.available_width().max(1.0);
         let (row_rect, _) = ui.allocate_exact_size(Vec2::new(total_width, tokens.row), egui::Sense::hover());
+
+        let right_item_widths = |journal: &Option<String>, sw: &Option<String>, live: &Option<String>| -> f32 {
+            let mut widths: Vec<f32> = Vec::new();
+            if let Some(t) = journal {
+                widths.push(measure_small_width(ui, tokens, t).ceil());
+            }
+            if let Some(t) = sw {
+                widths.push(measure_small_width(ui, tokens, t).ceil());
+            }
+            if let Some(t) = live {
+                widths.push(measure_small_width(ui, tokens, t).ceil());
+            }
+            for job in &self.jobs {
+                if !job.cancelled
+                    && let Some(cl) = &cancel_label
+                {
+                    widths.push(measure_small_width(ui, tokens, cl).ceil() + tokens.space_m);
+                }
+                widths.push(80.0);
+                widths.push(measure_small_width(ui, tokens, &job.title).ceil());
+            }
+            if widths.is_empty() {
+                0.0
+            } else {
+                widths.iter().sum::<f32>() + spacing * widths.len() as f32
+            }
+        };
 
         let left_needed = |items: &[LeftItem]| -> f32 {
             items.iter().map(LeftItem::width).sum::<f32>()
                 + cell_spacing * items.len().saturating_sub(1) as f32
         };
 
+        // Drop empty delta spacer first, then non-UIG-015 right indicators, then left items by priority.
+        while left_needed(&left_items) > (total_width - right_item_widths(&journal_text, &sw_text, &live_text)).max(0.0) + 0.5 {
+            if let Some(empty_delta_idx) = left_items
+                .iter()
+                .position(|item| matches!(item, LeftItem::Fixed { text, drop_priority: 0, .. } if text.is_empty()))
+            {
+                left_items.remove(empty_delta_idx);
+            } else if journal_text.is_some() {
+                journal_text = None;
+            } else if sw_text.is_some() {
+                sw_text = None;
+            } else if live_text.is_some() {
+                live_text = None;
+            } else if !left_items.is_empty() {
+                let drop_idx = left_items
+                    .iter()
+                    .enumerate()
+                    .min_by_key(|(_, item)| item.drop_priority())
+                    .map(|(idx, _)| idx)
+                    .unwrap();
+                left_items.remove(drop_idx);
+            } else {
+                break;
+            }
+        }
+
+        // If a tool hint is active and its first part doesn't fit:
+        // 1. Drop non-UIG-015 indicators (right-side indicators and priority <= 2 left cells)
+        //    so the hint gets room instead of disappearing.
+        // 2. If still needed, drop the non-UIG-015 DRC indicator (priority <= 3) ONLY if doing so
+        //    makes the first hint part fit whole (never for a hint that stays elided, and never
+        //    drop UIG-015 cells such as PendingKeys/delta/Grid).
+        if self.transient.is_none()
+            && let Some(hint) = &self.tool_hint
+            && !hint.is_empty()
+            && let Some(&first_part) = crate::status_fields::split_hint_parts(hint).first()
+        {
+            let first_w = measure_small_width(ui, tokens, first_part).ceil();
+            loop {
+                let avail_hint = (total_width
+                    - right_item_widths(&journal_text, &sw_text, &live_text)
+                    - left_needed(&left_items)
+                    - cell_spacing)
+                    .max(0.0);
+                if first_w <= avail_hint + 0.5 {
+                    break;
+                }
+                if journal_text.is_some() {
+                    journal_text = None;
+                } else if sw_text.is_some() {
+                    sw_text = None;
+                } else if live_text.is_some() {
+                    live_text = None;
+                } else if let Some(pos) = left_items
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, item)| item.drop_priority() <= 2)
+                    .min_by_key(|(_, item)| item.drop_priority())
+                    .map(|(idx, _)| idx)
+                {
+                    left_items.remove(pos);
+                } else {
+                    break;
+                }
+            }
+
+            let avail_hint = (total_width
+                - right_item_widths(&journal_text, &sw_text, &live_text)
+                - left_needed(&left_items)
+                - cell_spacing)
+                .max(0.0);
+            if first_w > avail_hint + 0.5 {
+                let mut sim_left: Vec<(usize, f32, u8)> = left_items
+                    .iter()
+                    .enumerate()
+                    .map(|(i, item)| (i, item.width(), item.drop_priority()))
+                    .collect();
+                let mut dropped_indices = Vec::new();
+                let mut fits = false;
+                loop {
+                    let sim_left_w: f32 = sim_left.iter().map(|(_, w, _)| *w).sum::<f32>()
+                        + cell_spacing * sim_left.len().saturating_sub(1) as f32;
+                    let sim_avail = (total_width
+                        - right_item_widths(&journal_text, &sw_text, &live_text)
+                        - sim_left_w
+                        - cell_spacing)
+                        .max(0.0);
+                    if first_w <= sim_avail + 0.5 {
+                        fits = true;
+                        break;
+                    }
+                    if let Some(pos) = sim_left
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, (_, _, p))| *p <= 3)
+                        .min_by_key(|(_, (_, _, p))| *p)
+                        .map(|(idx, _)| idx)
+                    {
+                        let (orig_idx, _, _) = sim_left.remove(pos);
+                        dropped_indices.push(orig_idx);
+                    } else {
+                        break;
+                    }
+                }
+                if fits {
+                    dropped_indices.sort_unstable_by(|a, b| b.cmp(a));
+                    for idx in dropped_indices {
+                        left_items.remove(idx);
+                    }
+                }
+            }
+        }
+
         let has_right = journal_text.is_some()
             || sw_text.is_some()
-            || self.live_indicator.is_some()
+            || live_text.is_some()
             || !self.jobs.is_empty();
 
         // Right-aligned indicators and background job progress (UIG-024, UIG-110).
         // Lay these out first so the middle hint receives the exact remaining space without
         // hand-estimating widget widths.
         let right_min_x = if has_right {
-            let mut right_ui = ui.new_child(
+            let right_resp = ui.scope_builder(
                 UiBuilder::new()
                     .max_rect(row_rect)
                     .layout(Layout::right_to_left(Align::Center)),
-            );
-            {
-                let ui = &mut right_ui;
-                ui.spacing_mut().item_spacing.x = spacing;
-                ui.spacing_mut().button_padding.y = ui.spacing().button_padding.y.min(2.0);
-                if let Some(t) = &journal_text {
-                    ui.label(
-                        RichText::new(t)
-                            .font(tokens.text_small.clone())
-                            .color(tokens.fg_inactive),
-                    );
-                }
-                if let Some(t) = &sw_text {
-                    ui.label(
-                        RichText::new(t)
-                            .font(tokens.text_small.clone())
-                            .color(tokens.fg_neutral),
-                    );
-                }
-                if let Some(live) = &self.live_indicator {
-                    ui.label(
-                        RichText::new(live)
-                            .font(tokens.text_small.clone())
-                            .color(tokens.accent),
-                    );
-                }
-                for job in &self.jobs {
-                    if !job.cancelled
-                        && let Some(cl) = &cancel_label
-                        && ui.small_button(cl).clicked()
-                    {
-                        events.push(StatusBarEvent::CancelJob {
-                            key: job.key.clone(),
-                        });
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = spacing;
+                    ui.spacing_mut().interact_size.y = ui.spacing().interact_size.y.min(tokens.row);
+                    if let Some(t) = &journal_text {
+                        ui.label(
+                            RichText::new(t)
+                                .font(tokens.text_small.clone())
+                                .color(tokens.fg_inactive),
+                        );
                     }
-                    let frac = match job.progress {
-                        Some((done, total)) if total > 0 => {
-                            (done as f32 / total as f32).clamp(0.0, 1.0)
+                    if let Some(t) = &sw_text {
+                        ui.label(
+                            RichText::new(t)
+                                .font(tokens.text_small.clone())
+                                .color(tokens.fg_neutral),
+                        );
+                    }
+                    if let Some(live) = &live_text {
+                        ui.label(
+                            RichText::new(live)
+                                .font(tokens.text_small.clone())
+                                .color(tokens.accent),
+                        );
+                    }
+                    for job in &self.jobs {
+                        if !job.cancelled
+                            && let Some(cl) = &cancel_label
+                            && ui.small_button(cl).clicked()
+                        {
+                            events.push(StatusBarEvent::CancelJob {
+                                key: job.key.clone(),
+                            });
                         }
-                        _ => 0.0,
-                    };
-                    let mut bar = ProgressBar::new(frac).desired_width(80.0);
-                    if let Some((done, total)) = job.progress {
-                        bar = bar.text(format!("{done}/{total}"));
+                        let frac = match job.progress {
+                            Some((done, total)) if total > 0 => {
+                                (done as f32 / total as f32).clamp(0.0, 1.0)
+                            }
+                            _ => 0.0,
+                        };
+                        let mut bar = ProgressBar::new(frac).desired_width(80.0);
+                        if let Some((done, total)) = job.progress {
+                            bar = bar.text(format!("{done}/{total}"));
+                        }
+                        ui.add(bar);
+                        ui.label(
+                            RichText::new(&job.title)
+                                .font(tokens.text_small.clone())
+                                .color(tokens.fg_text),
+                        );
                     }
-                    ui.add(bar);
-                    ui.label(
-                        RichText::new(&job.title)
-                            .font(tokens.text_small.clone())
-                            .color(tokens.fg_text),
-                    );
-                }
-            }
-            (right_ui.min_rect().min.x - spacing).max(row_rect.min.x)
+                    ui.min_rect().min.x
+                },
+            );
+            (right_resp.inner - spacing).max(row_rect.min.x)
         } else {
             row_rect.max.x
         };
 
         // Single-row left cells + elided middle message/hint in the remaining space (UIG-015, UIG-058).
         let left_rect = Rect::from_min_max(row_rect.min, egui::pos2(right_min_x, row_rect.max.y));
-        // Drop lowest-priority items first when space runs out (an empty delta reservation is dropped before Grid).
-        while !left_items.is_empty() && left_needed(&left_items) > left_rect.width() + 0.5 {
-            let drop_idx = left_items
-                .iter()
-                .enumerate()
-                .min_by_key(|(_, item)| item.drop_priority())
-                .map(|(idx, _)| idx)
-                .unwrap();
-            left_items.remove(drop_idx);
-        }
-        // If a transient status message (e.g. "Cancelling…") or an active tool hint's first part
-        // still does not fit, drop lower-priority cells (up to priority 2 for transient messages so
-        // Grid stays visible, up to priority 4 for active tool hints), preserving DRC, mode, layer,
-        // zoom, units, and cursor.
-        let (middle_min_needed, max_drop_priority) = if let Some(msg) = &self.transient {
-            (measure_small_width(ui, tokens, &msg.text).ceil() + cell_spacing + 2.0, 2)
-        } else if let Some(h) = self.tool_hint.as_deref().filter(|h| !h.is_empty()) {
-            let first = split_hint_parts(h).into_iter().next().unwrap_or(h);
-            (measure_small_width(ui, tokens, first).ceil() + cell_spacing + 2.0, 4)
-        } else {
-            (0.0, 0)
-        };
-        while middle_min_needed > 0.0
-            && left_needed(&left_items) + middle_min_needed > left_rect.width()
-        {
-            let Some((drop_idx, _)) = left_items
-                .iter()
-                .enumerate()
-                .filter(|(_, item)| item.drop_priority() <= max_drop_priority)
-                .min_by_key(|(_, item)| item.drop_priority())
-            else {
-                break;
-            };
-            left_items.remove(drop_idx);
-        }
-        let mut left_ui = ui.new_child(
+        ui.scope_builder(
             UiBuilder::new()
                 .max_rect(left_rect)
                 .layout(Layout::left_to_right(Align::Center)),
-        );
-        {
-            let ui = &mut left_ui;
-            ui.spacing_mut().item_spacing.x = cell_spacing;
-            ui.spacing_mut().button_padding.y = ui.spacing().button_padding.y.min(2.0);
-            ui.set_clip_rect(left_rect.intersect(ui.clip_rect()));
+            |ui| {
+                ui.spacing_mut().item_spacing.x = cell_spacing;
+                ui.spacing_mut().interact_size.y = ui.spacing().interact_size.y.min(tokens.row);
+                ui.set_clip_rect(left_rect.intersect(ui.clip_rect()));
 
                 for item in left_items {
                     match item {
@@ -594,18 +678,20 @@ impl StatusBarState {
                     } else if let Some(hint) = &self.tool_hint
                         && !hint.is_empty()
                     {
-                        let (display_hint, truncate) =
-                            fit_tool_hint(ui, tokens, hint, middle_width);
-                        let mut label = egui::Label::new(
-                            RichText::new(&display_hint)
-                                .font(tokens.text_small.clone())
-                                .color(tokens.fg_text),
+                        let display_hint = fit_hint_parts(ui, tokens, hint, middle_width);
+                        let resp = ui.add(
+                            egui::Label::new(
+                                RichText::new(&display_hint)
+                                    .font(tokens.text_small.clone())
+                                    .color(tokens.fg_text),
+                            )
+                            .truncate(),
                         );
-                        if truncate {
-                            label = label.truncate();
-                        }
-                        let resp = ui.add(label);
-                        crate::a11y::label_response(&resp, egui::accesskit::Role::Label, hint);
+                        crate::a11y::label_response(
+                            &resp,
+                            egui::accesskit::Role::Label,
+                            hint,
+                        );
                     } else if let Some(hover) = &self.hover_info
                         && !hover.is_empty()
                     {
@@ -636,10 +722,28 @@ impl StatusBarState {
                         crate::a11y::label_response(&resp, egui::accesskit::Role::Label, &hint);
                     }
                 }
-        }
+            },
+        );
 
         events
     }
+}
+
+fn fit_hint_parts(ui: &Ui, tokens: &Tokens, hint: &str, max_width: f32) -> String {
+    let parts = crate::status_fields::split_hint_parts(hint);
+    if parts.len() <= 1 {
+        return hint.to_owned();
+    }
+    let mut fitted = parts[0].to_owned();
+    for part in &parts[1..] {
+        let candidate = format!("{fitted} · {part}");
+        if measure_small_width(ui, tokens, &candidate) <= max_width {
+            fitted = candidate;
+        } else {
+            break;
+        }
+    }
+    fitted
 }
 
 fn measure_small_width(ui: &Ui, tokens: &Tokens, text: &str) -> f32 {
@@ -648,66 +752,6 @@ fn measure_small_width(ui: &Ui, tokens: &Tokens, text: &str) -> f32 {
             .size()
             .x
     })
-}
-
-/// Split a tool hint on `" · "` outside `[...]` brackets so pseudo-localised padding
-/// (`[... ···]`) is never split.
-fn split_hint_parts(hint: &str) -> Vec<&str> {
-    let mut parts = Vec::new();
-    let mut depth = 0usize;
-    let mut start = 0usize;
-    let bytes = hint.as_bytes();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'[' => {
-                depth += 1;
-                i += 1;
-            }
-            b']' => {
-                depth = depth.saturating_sub(1);
-                i += 1;
-            }
-            _ if depth == 0 && hint[i..].starts_with(" · ") => {
-                let part = hint[start..i].trim();
-                if !part.is_empty() {
-                    parts.push(part);
-                }
-                i += " · ".len();
-                start = i;
-            }
-            _ => {
-                i += hint[i..].chars().next().map_or(1, char::len_utf8);
-            }
-        }
-    }
-    let tail = hint[start..].trim();
-    if !tail.is_empty() {
-        parts.push(tail);
-    }
-    parts
-}
-
-/// Fit a tool hint into `max_width`:
-/// 1. Keep the whole hint if it fits.
-/// 2. Otherwise drop trailing `·`-separated parts while keeping leading parts whole.
-/// 3. Only if the first part alone does not fit, return `(first_part, true)` so the caller
-///    applies ellipsis truncation.
-fn fit_tool_hint(ui: &Ui, tokens: &Tokens, hint: &str, max_width: f32) -> (String, bool) {
-    if measure_small_width(ui, tokens, hint) <= max_width {
-        return (hint.to_owned(), false);
-    }
-    let parts = split_hint_parts(hint);
-    if parts.len() <= 1 {
-        return (hint.to_owned(), true);
-    }
-    for count in (1..parts.len()).rev() {
-        let candidate = parts[..count].join(" · ");
-        if measure_small_width(ui, tokens, &candidate) <= max_width {
-            return (candidate, false);
-        }
-    }
-    (parts[0].to_owned(), true)
 }
 
 fn format_journal_size(bytes: u64) -> String {
@@ -1013,20 +1057,20 @@ mod tests {
             let first_w = measure_small_width(ui, &tokens, "Click to add a corner");
 
             assert_eq!(
-                fit_tool_hint(ui, &tokens, hint, full_w + 5.0),
-                (hint.to_owned(), false)
+                fit_hint_parts(ui, &tokens, hint, full_w + 5.0),
+                hint
             );
             assert_eq!(
-                fit_tool_hint(ui, &tokens, hint, two_w + 1.0),
-                ("Click to add a corner · V via".to_owned(), false)
+                fit_hint_parts(ui, &tokens, hint, two_w + 1.0),
+                "Click to add a corner · V via"
             );
             assert_eq!(
-                fit_tool_hint(ui, &tokens, hint, first_w + 1.0),
-                ("Click to add a corner".to_owned(), false)
+                fit_hint_parts(ui, &tokens, hint, first_w + 1.0),
+                "Click to add a corner"
             );
             assert_eq!(
-                fit_tool_hint(ui, &tokens, hint, first_w - 10.0),
-                ("Click to add a corner".to_owned(), true)
+                fit_hint_parts(ui, &tokens, hint, first_w - 10.0),
+                "Click to add a corner"
             );
 
             // Pseudo-localised parts with `···` padding inside `[...]` must stay intact.
@@ -1034,12 +1078,12 @@ mod tests {
             let qps_hint = format!("{qps_first} · [V vīå ···]");
             let qps_first_w = measure_small_width(ui, &tokens, qps_first);
             assert_eq!(
-                fit_tool_hint(ui, &tokens, &qps_hint, qps_first_w + 1.0),
-                (qps_first.to_owned(), false)
+                fit_hint_parts(ui, &tokens, &qps_hint, qps_first_w + 1.0),
+                qps_first
             );
             assert_eq!(
-                fit_tool_hint(ui, &tokens, &qps_hint, qps_first_w - 10.0),
-                (qps_first.to_owned(), true)
+                fit_hint_parts(ui, &tokens, &qps_hint, qps_first_w - 10.0),
+                qps_first
             );
         });
         out.textures_delta.clear();
