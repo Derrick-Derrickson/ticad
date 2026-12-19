@@ -290,7 +290,7 @@ fn req_rul_153_marker_shows_offending_objects_and_measured_location_and_differs_
     );
 
     let has_measured_label = list_sel.primitives.iter().any(|p| match p {
-        OverlayPrimitive::TextLabel { text, .. } => text.contains("0.100 mm"),
+        OverlayPrimitive::TextLabel { text, .. } => text.contains("0.1000 mm"),
         _ => false,
     });
     assert!(
@@ -529,4 +529,160 @@ fn online_drc_markers_visible_in_violation_source_and_survive_sync_snapshot() {
     // Goto resolution and completion must also find the online marker.
     assert!(resolve_goto_target(&snap, "marker:#1", DisplayUnits::default()).is_ok());
     assert!(!search_goto(&snap, "clearance", DisplayUnits::default()).is_empty());
+}
+
+#[test]
+fn marker_label_clear_of_glyph() {
+    use ticad_render::overlay::LabelAnchor;
+
+    // Two overlapping tracks at (10, 10) -> measured clearance 0, midpoint == marker pos.
+    let t1 = Track {
+        geom: TrackGeom::Segment {
+            a: Point::mm(8.0, 10.0),
+            b: Point::mm(12.0, 10.0),
+        },
+        width: 250_000,
+        layer: LayerId::F_CU,
+        net: NetId(1),
+        locked: false,
+        uuid: "00000000-0000-0000-0000-000000000101".to_owned(),
+    };
+    let t2 = Track {
+        geom: TrackGeom::Segment {
+            a: Point::mm(10.0, 8.0),
+            b: Point::mm(10.0, 12.0),
+        },
+        width: 250_000,
+        layer: LayerId::F_CU,
+        net: NetId(2),
+        locked: false,
+        uuid: "00000000-0000-0000-0000-000000000102".to_owned(),
+    };
+    let key = ViolationKey {
+        check: "clearance",
+        item_uuids: vec![t1.uuid.clone(), t2.uuid.clone()],
+        layer: Some(LayerId::F_CU),
+    };
+    let m = Marker {
+        key: key.clone(),
+        kind: "clearance",
+        rule: "clearance".to_owned(),
+        pos: Point::mm(10.0, 10.0),
+        layer: Some(LayerId::F_CU),
+        required: Some(200_000),
+        actual: Some(0),
+        severity: Severity::Error,
+        state: ViolationState::Open,
+        items: vec![t1.uuid.clone(), t2.uuid.clone()],
+        boxes: vec![],
+    };
+    let (_dir, snap) = snapshot_with_tracks_and_markers("clear_glyph", vec![t1, t2], vec![m]);
+    let view = test_view((10.0, 10.0), (10.0, 10.0), (400, 400));
+
+    let mut editor = EditorState::new();
+    assert!(select_marker(&mut editor, &key));
+    let mut list = OverlayList::new();
+    build_marker_overlay(&snap, &editor, &view, &mut list);
+
+    let (glyph_x, glyph_y) = view.mm_to_px(10.0, 10.0);
+    // Selection ring around the marker glyph has radius MARKER_GLYPH_SIZE_PX * 0.65 (~9.1 px).
+    let glyph_r = f64::from(MARKER_GLYPH_SIZE_PX) * 0.65;
+    let gx0 = glyph_x - glyph_r;
+    let gx1 = glyph_x + glyph_r;
+    let gy0 = glyph_y - glyph_r;
+    let gy1 = glyph_y + glyph_r;
+
+    let label_prim = list
+        .primitives
+        .iter()
+        .find_map(|p| match p {
+            OverlayPrimitive::TextLabel {
+                at_mm,
+                offset_px,
+                text,
+                scale,
+                anchor,
+                ..
+            } => Some((*at_mm, *offset_px, text.clone(), *scale, *anchor)),
+            _ => None,
+        })
+        .expect("selected marker must emit a measured value TextLabel");
+
+    let (at_mm, offset_px, text, scale, anchor) = label_prim;
+    let (ax, ay) = view.mm_to_px(at_mm.0, at_mm.1);
+    let px = ax + offset_px.0 as f64;
+    let py = ay + offset_px.1 as f64;
+    let font_h = ((scale.max(1) as f64) * 8.0).max(12.0);
+    let w = (text.chars().count().max(1) as f64) * font_h * 0.62;
+    let h = font_h * 1.25;
+    let (lx0, lx1) = match anchor {
+        LabelAnchor::TopLeft | LabelAnchor::BottomLeft => (px, px + w),
+        LabelAnchor::TopRight | LabelAnchor::BottomRight => (px - w, px),
+    };
+    let (ly0, ly1) = match anchor {
+        LabelAnchor::TopLeft | LabelAnchor::TopRight => (py, py + h),
+        LabelAnchor::BottomLeft | LabelAnchor::BottomRight => (py - h, py),
+    };
+    let intersects = lx0 < gx1 && lx1 > gx0 && ly0 < gy1 && ly1 > gy0;
+    assert!(
+        !intersects,
+        "marker label '{text}' rect [{lx0:.1}..{lx1:.1}, {ly0:.1}..{ly1:.1}] must be clear of glyph [{gx0:.1}..{gx1:.1}, {gy0:.1}..{gy1:.1}]"
+    );
+}
+
+#[test]
+fn marker_label_uses_readout_precision() {
+    use ticad_edit::units::UnitsHandle;
+    use ticad_model::numeric::LengthUnit;
+
+    let key = ViolationKey {
+        check: "clearance",
+        item_uuids: vec!["a".to_owned(), "b".to_owned()],
+        layer: Some(LayerId::F_CU),
+    };
+    let m = Marker {
+        key: key.clone(),
+        kind: "clearance",
+        rule: "clearance".to_owned(),
+        pos: Point::mm(10.0, 10.0),
+        layer: Some(LayerId::F_CU),
+        required: Some(200_000),
+        actual: Some(0),
+        severity: Severity::Error,
+        state: ViolationState::Open,
+        items: vec!["a".to_owned(), "b".to_owned()],
+        boxes: vec![],
+    };
+    let (_dir, snap) = snapshot_with_tracks_and_markers("precision", vec![], vec![m]);
+    let view = test_view((10.0, 10.0), (10.0, 10.0), (400, 400));
+
+    let units = UnitsHandle::default();
+    let mut editor = EditorState::new();
+    editor.attach_units(units.clone());
+    assert!(select_marker(&mut editor, &key));
+
+    let mut list_mm = OverlayList::new();
+    build_marker_overlay(&snap, &editor, &view, &mut list_mm);
+    let text_mm = list_mm
+        .primitives
+        .iter()
+        .find_map(|p| match p {
+            OverlayPrimitive::TextLabel { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .expect("marker label in mm");
+    assert_eq!(text_mm, "0.0000 mm");
+
+    units.set(DisplayUnits::new(LengthUnit::Mil, 6));
+    let mut list_mil = OverlayList::new();
+    build_marker_overlay(&snap, &editor, &view, &mut list_mil);
+    let text_mil = list_mil
+        .primitives
+        .iter()
+        .find_map(|p| match p {
+            OverlayPrimitive::TextLabel { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .expect("marker label in mil");
+    assert_eq!(text_mil, "0.00 mil");
 }
