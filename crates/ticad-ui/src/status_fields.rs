@@ -82,6 +82,11 @@ pub fn format_cursor_readout(cursor: Option<Point>, unit: LengthUnit) -> String 
     }
 }
 
+/// Representative longest cursor readout used to reserve a stable fixed width (UIG-015).
+pub fn longest_cursor_readout(unit: LengthUnit) -> String {
+    format_cursor_readout(Some(Point::new(-99_999_900, -99_999_900)), unit)
+}
+
 /// Format the relative cursor position cell in either Cartesian (`dX`, `dY`, `D`) or polar (`R`,
 /// `A:`) form.
 pub fn format_relative_readout(delta: Option<Point>, unit: LengthUnit, polar: bool) -> String {
@@ -106,6 +111,59 @@ pub fn format_relative_readout(delta: Option<Point>, unit: LengthUnit, polar: bo
             dist = format_length_readout(dist, unit)
         )
     }
+}
+
+/// Representative longest relative readout used to reserve a stable fixed width (UIG-015).
+pub fn longest_relative_readout(unit: LengthUnit, polar: bool) -> String {
+    format_relative_readout(Some(Point::new(-99_999_900, -99_999_900)), unit, polar)
+}
+
+/// Representative longest grid readout used to reserve a stable fixed width (UIG-015).
+pub fn longest_grid_readout(unit: LengthUnit, hidden: bool) -> String {
+    if hidden {
+        crate::tr!(
+            "status-grid-hidden",
+            context: "Active snap grid spacing in the status bar when grid is hidden",
+            grid = format_length_readout(25_400_000, unit)
+        )
+    } else {
+        crate::tr!(
+            "status-grid",
+            context: "Active snap grid spacing in the status bar",
+            grid = format_length_readout(25_400_000, unit)
+        )
+    }
+}
+
+/// Split a tool status hint on `" · "` separators outside `[...]` pseudo-locale brackets.
+pub fn split_hint_parts(hint: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0usize;
+    let mut depth = 0usize;
+    let sep = " · ";
+    let mut i = 0usize;
+    while i < hint.len() {
+        let ch = hint[i..].chars().next().unwrap();
+        if ch == '[' {
+            depth += 1;
+        } else if ch == ']' {
+            depth = depth.saturating_sub(1);
+        } else if depth == 0 && hint[i..].starts_with(sep) {
+            let part = hint[start..i].trim();
+            if !part.is_empty() {
+                parts.push(part);
+            }
+            i += sep.len();
+            start = i;
+            continue;
+        }
+        i += ch.len_utf8();
+    }
+    let tail = hint[start..].trim();
+    if !tail.is_empty() {
+        parts.push(tail);
+    }
+    parts
 }
 
 pub(crate) fn coord_display_for_state(state: &ShellState) -> CoordDisplay {
@@ -224,6 +282,21 @@ pub fn sync_status_fields(state: &mut ShellState) -> bool {
         let next_layer = active_layer_name(state);
         if state.status.layer != next_layer {
             state.status.layer = next_layer;
+            changed = true;
+        }
+        let next_board_layers: Vec<String> = state
+            .snapshot
+            .as_ref()
+            .map(|s| {
+                s.board
+                    .layers
+                    .iter()
+                    .map(crate::panels::layers::layer_def_display_name)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if state.status.board_layers != next_board_layers {
+            state.status.board_layers = next_board_layers;
             changed = true;
         }
         let next_grid = state
