@@ -665,7 +665,7 @@ impl Tool for DrawTool {
     }
 
     fn options(&self) -> Schema {
-        Schema::new()
+        let mut schema = Schema::new()
             .with(
                 ParamSpec::optional("shape", ParamType::Text, Value::Text(self.shape.as_str().into()))
                     .choices(["line", "arc", "circle", "rect", "polygon", "bezier"])
@@ -679,40 +679,68 @@ impl Tool for DrawTool {
                 )
                 .choices(["graphic", "zone", "rule_area"])
                 .doc("Target object: graphic, zone, or rule_area."),
-            )
-            .with(
-                ParamSpec::optional(
-                    "layer",
-                    ParamType::Text,
-                    Value::Text(self.effective_layer().name()),
-                )
-                .doc("Drawing layer name (defaults to the active layer)."),
-            )
-            .with(
-                ParamSpec::optional_keep("width", ParamType::Length)
-                    .unit("mm")
-                    .doc("Optional stroke width in mm for graphics."),
-            )
-            .with(
-                ParamSpec::optional("net", ParamType::Text, Value::Text(self.zone_net.clone()))
-                    .doc("Net name when drawing a copper zone."),
-            )
-            .with(
-                ParamSpec::optional(
-                    "layers",
-                    ParamType::Text,
-                    Value::Text(self.effective_zone_layers()),
-                )
-                .doc("Comma-separated layers for a zone or rule area."),
-            )
-            .with(
-                ParamSpec::optional(
-                    "settings",
-                    ParamType::Text,
-                    Value::Text(self.zone_settings.clone()),
-                )
-                .doc("Extra key=value settings for a zone or rule area."),
-            )
+            );
+        match self.target {
+            DrawTarget::Graphic => {
+                schema = schema
+                    .with(
+                        ParamSpec::optional(
+                            "layer",
+                            ParamType::Text,
+                            Value::Text(self.effective_layer().name()),
+                        )
+                        .doc("Drawing layer name (defaults to the active layer)."),
+                    )
+                    .with(
+                        ParamSpec::optional_keep("width", ParamType::Length)
+                            .unit("mm")
+                            .doc("Optional stroke width in mm for graphics."),
+                    );
+            }
+            DrawTarget::Zone => {
+                schema = schema
+                    .with(
+                        ParamSpec::optional("net", ParamType::Text, Value::Text(self.zone_net.clone()))
+                            .doc("Net name when drawing a copper zone."),
+                    )
+                    .with(
+                        ParamSpec::optional(
+                            "layers",
+                            ParamType::Text,
+                            Value::Text(self.effective_zone_layers()),
+                        )
+                        .doc("Comma-separated layers for a zone or rule area."),
+                    )
+                    .with(
+                        ParamSpec::optional(
+                            "settings",
+                            ParamType::Text,
+                            Value::Text(self.zone_settings.clone()),
+                        )
+                        .doc("Extra key=value settings for a zone or rule area."),
+                    );
+            }
+            DrawTarget::RuleArea => {
+                schema = schema
+                    .with(
+                        ParamSpec::optional(
+                            "layers",
+                            ParamType::Text,
+                            Value::Text(self.effective_zone_layers()),
+                        )
+                        .doc("Comma-separated layers for a zone or rule area."),
+                    )
+                    .with(
+                        ParamSpec::optional(
+                            "settings",
+                            ParamType::Text,
+                            Value::Text(self.zone_settings.clone()),
+                        )
+                        .doc("Extra key=value settings for a zone or rule area."),
+                    );
+            }
+        }
+        schema
     }
 
     fn step_back(&mut self) -> bool {

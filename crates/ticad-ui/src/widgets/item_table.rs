@@ -616,11 +616,12 @@ fn draw_filter_bar(ui: &mut egui::Ui, tokens: &Tokens, state: &mut ItemTableStat
         } else {
             tokens.control + tokens.space_s
         };
+        let target_w = (ui.available_width() - clear_reserve).max(32.0);
         let edit = egui::TextEdit::singleline(&mut state.filter)
             .id(state.id.with("filter"))
             .hint_text(hint.clone())
-            .desired_width((ui.available_width() - clear_reserve).max(32.0));
-        let resp = ui.add(edit);
+            .desired_width(target_w);
+        let resp = ui.add_sized([target_w, ui.spacing().interact_size.y], edit);
         crate::a11y::label_response(&resp, egui::accesskit::Role::TextInput, &hint);
         filter_focused = resp.has_focus();
 
@@ -1398,8 +1399,11 @@ fn draw_empty_state(
     crate::a11y::label_response(&resp, egui::accesskit::Role::Label, msg.clone());
     let inner = rect.shrink2(Vec2::new(tokens.space_m, tokens.space_s));
     if inner.width() > 4.0 && inner.height() > 4.0 {
-        ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
-            ui.centered_and_justified(|ui| {
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(inner)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+            |ui| {
                 ui.add(
                     egui::Label::new(
                         egui::RichText::new(msg)
@@ -1408,8 +1412,8 @@ fn draw_empty_state(
                     )
                     .wrap(),
                 );
-            });
-        });
+            },
+        );
     }
     rect
 }

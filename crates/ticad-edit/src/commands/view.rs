@@ -57,7 +57,7 @@ pub fn register_view_prefs(schema: &mut PrefSchema) {
         let _ = schema.register(SettingDef::new(
             PREF_CURSOR_READOUT,
             "Display",
-            "Cursor Readout Overlay",
+            "Cursor readout overlay",
             "Show a heads-up readout near the cursor with position, delta, layer, grid, and hovered object details.",
             PrefValue::Bool(false),
         ));
