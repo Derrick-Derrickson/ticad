@@ -5389,6 +5389,22 @@ impl HeadlessShell {
             self.redraw.mark_change();
             self.draw_frame(Vec::new(), Duration::from_millis(i * 16));
         }
+        // Wait for any initial async panel fetch (e.g. HistoryPanel) so screenshots taken
+        // immediately after `render_initial()` are deterministic even on slow runners.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut frame = 4u64;
+        while self
+            .shell
+            .workspace
+            .panel_mut::<crate::panels::history::HistoryPanel>(crate::panels::history::PANEL_ID)
+            .is_some_and(|p| p.is_pending_fetch())
+            && Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(2));
+            self.redraw.mark_change();
+            self.draw_frame(Vec::new(), Duration::from_millis(frame * 16));
+            frame += 1;
+        }
         // Clear any trailing egui settle flag and initial wake so idle starts cleanly.
         let _ = self.redraw.take_should_draw();
         self.woken.store(false, Ordering::Release);

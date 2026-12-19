@@ -79,6 +79,7 @@ fn quiet_spec() -> QuietSpec {
         settle: Duration::from_secs(2),
         timeout: Duration::from_secs(10),
         interval: Duration::from_millis(500),
+        span: Duration::from_secs(3),
         ..QuietSpec::default()
     }
 }

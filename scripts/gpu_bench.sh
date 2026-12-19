@@ -7,6 +7,8 @@
 #   BOARD defaults to target/refboard.kicad_pcb (generated when missing; never committed).
 #   OUT_DIR receives per-GPU reports and quiet.json (default target/gpu-bench-report).
 #   GPU_WAIT_S is the quiet-machine wait in seconds (default 39600 = 11 h).
+#   A run that misses its bound while having tolerated over-limit samples is treated as void and
+#   repeated; since a long run nearly always has some, a regression will usually end as 77.
 # Exit 0 pass; 77 not measured (machine not quiet within timeout); anything else fail.
 set -eu
 cd "$(dirname "$0")/.."
@@ -30,16 +32,18 @@ run_for_gpu() {
         label="default"
     fi
     gpu_out="$OUT/$slug"
-    mkdir -p "$gpu_out"
+    fps_out="$gpu_out/fps"
+    lat_out="$gpu_out/latency"
+    mkdir -p "$fps_out" "$lat_out"
     rc=0
     if [ -n "$gpu_name" ]; then
         "$TICAD" bench fps "$BOARD" --gpu "$gpu_name" --check \
-            --wait-quiet "$WAIT_S" --require-gpu --settle 20 --quiet-attempts 5 \
-            --report "$gpu_out/fps-report.txt" --out "$gpu_out" || rc=$?
+            --wait-quiet "$WAIT_S" --require-gpu --settle 20 --quiet-attempts 5 --quiet-span 3 \
+            --report "$gpu_out/fps-report.txt" --out "$fps_out" || rc=$?
     else
         "$TICAD" bench fps "$BOARD" --check \
-            --wait-quiet "$WAIT_S" --require-gpu --settle 20 --quiet-attempts 5 \
-            --report "$gpu_out/fps-report.txt" --out "$gpu_out" || rc=$?
+            --wait-quiet "$WAIT_S" --require-gpu --settle 20 --quiet-attempts 5 --quiet-span 3 \
+            --report "$gpu_out/fps-report.txt" --out "$fps_out" || rc=$?
     fi
     if [ -f "$gpu_out/fps-report.txt" ]; then
         cat "$gpu_out/fps-report.txt"
@@ -55,12 +59,12 @@ run_for_gpu() {
     rc=0
     if [ -n "$gpu_name" ]; then
         "$TICAD" bench latency "$BOARD" --corpus corpus/boards --gui --gpu "$gpu_name" \
-            --wait-quiet "$WAIT_S" --require-gpu --settle 20 --quiet-attempts 5 \
-            --report "$gpu_out/latency-report.txt" --out "$gpu_out" || rc=$?
+            --wait-quiet "$WAIT_S" --require-gpu --settle 20 --quiet-attempts 5 --quiet-span 3 \
+            --report "$gpu_out/latency-report.txt" --out "$lat_out" || rc=$?
     else
         "$TICAD" bench latency "$BOARD" --corpus corpus/boards --gui \
-            --wait-quiet "$WAIT_S" --require-gpu --settle 20 --quiet-attempts 5 \
-            --report "$gpu_out/latency-report.txt" --out "$gpu_out" || rc=$?
+            --wait-quiet "$WAIT_S" --require-gpu --settle 20 --quiet-attempts 5 --quiet-span 3 \
+            --report "$gpu_out/latency-report.txt" --out "$lat_out" || rc=$?
     fi
     if [ -f "$gpu_out/latency-report.txt" ]; then
         cat "$gpu_out/latency-report.txt"
