@@ -408,3 +408,109 @@ fn tool_preview_overlay_labels_are_pseudolocalised() {
 
     set_locale("en");
 }
+
+// Infrastructure test, no requirement (T2.609: every character in en.ftl and qps.ftl is in the installed UI fonts).
+#[test]
+fn every_ftl_glyph_is_in_the_bundled_fonts() {
+    let _guard = LOCALE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut shell = HeadlessShell::new(None, [1280, 800]).expect("headless shell starts");
+    shell.render_initial();
+
+    let tokens = &shell.shell.state.ui_tokens;
+    let fonts_to_check = [
+        ("body", tokens.text_body.clone()),
+        ("small", tokens.text_small.clone()),
+        ("mono", tokens.text_mono.clone()),
+        ("heading", tokens.text_heading.clone()),
+        ("title", tokens.text_title.clone()),
+    ];
+
+    let mut missing: Vec<(String, String, usize, char)> = Vec::new();
+    let files = [
+        ("en.ftl", include_str!("../locales/en.ftl")),
+        ("qps.ftl", include_str!("../locales/qps.ftl")),
+    ];
+
+    shell.egui_ctx().fonts_mut(|f| {
+        for (file_name, src) in files {
+            for (idx, raw_line) in src.lines().enumerate() {
+                let line_no = idx + 1;
+                let trimmed = raw_line.trim();
+                if trimmed.is_empty() || trimmed.starts_with('#') {
+                    continue;
+                }
+                let value = if let Some((_, rhs)) = trimmed.split_once('=') {
+                    rhs.trim()
+                } else {
+                    trimmed
+                };
+                let text = value.strip_prefix('*').unwrap_or(value);
+                let mut in_brace = 0usize;
+                for ch in text.chars() {
+                    match ch {
+                        '{' => {
+                            in_brace += 1;
+                            continue;
+                        }
+                        '}' => {
+                            in_brace = in_brace.saturating_sub(1);
+                            continue;
+                        }
+                        _ if in_brace > 0 => continue,
+                        _ if ch.is_whitespace() || ch.is_control() => continue,
+                        _ => {}
+                    }
+                    for (font_name, font_id) in &fonts_to_check {
+                        let replacement_uv = f
+                            .layout_no_wrap(
+                                "\u{FFFD}".to_owned(),
+                                font_id.clone(),
+                                egui::Color32::WHITE,
+                            )
+                            .rows
+                            .first()
+                            .and_then(|r| r.glyphs.first())
+                            .map(|g| g.uv_rect);
+                        let has_glyph = f.has_glyph(font_id, ch)
+                            && f.layout_no_wrap(
+                                ch.to_string(),
+                                font_id.clone(),
+                                egui::Color32::WHITE,
+                            )
+                            .rows
+                            .first()
+                            .and_then(|r| r.glyphs.first())
+                            .is_some_and(|g| {
+                                g.chr == ch
+                                    && Some(g.uv_rect) != replacement_uv
+                                    && g.size().x > 0.0
+                            });
+                        if !has_glyph {
+                            missing.push((
+                                (*file_name).to_owned(),
+                                (*font_name).to_owned(),
+                                line_no,
+                                ch,
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    });
+
+    assert!(
+        missing.is_empty(),
+        "FTL files contain {} character(s) missing from installed UI fonts:\n{}",
+        missing.len(),
+        missing
+            .iter()
+            .take(20)
+            .map(|(file, fnm, line, ch)| format!(
+                "  {file}:{line} ({fnm}): U+{:04X} {ch:?}",
+                *ch as u32
+            ))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}

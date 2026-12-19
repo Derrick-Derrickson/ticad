@@ -218,6 +218,7 @@ pub struct ItemTableState {
     cached_sort: Option<SortSpec>,
     cached_group_by: Option<usize>,
     cached_collapsed: HashSet<String>,
+    cached_headers: Vec<String>,
     entries: Vec<DisplayEntry>,
 }
 
@@ -246,6 +247,7 @@ impl ItemTableState {
             cached_sort: None,
             cached_group_by: None,
             cached_collapsed: HashSet::new(),
+            cached_headers: Vec::new(),
             entries: Vec::new(),
         }
     }
@@ -303,12 +305,19 @@ impl ItemTableState {
         }
     }
 
-    fn sync_column_widths(&mut self, columns: &[TableColumn]) {
+    fn sync_column_widths(&mut self, ui: &egui::Ui, tokens: &Tokens, columns: &[TableColumn]) {
+        let current_headers: Vec<String> = columns.iter().map(TableColumn::header_label).collect();
         if self.column_widths.len() != columns.len() {
             self.column_widths = columns
                 .iter()
-                .map(|c| c.default_width.max(MIN_COLUMN_WIDTH))
+                .map(|c| c.default_width.max(header_min_width(ui, tokens, c)))
                 .collect();
+            self.cached_headers = current_headers;
+        } else if self.cached_headers != current_headers {
+            for (w, col) in self.column_widths.iter_mut().zip(columns.iter()) {
+                *w = (*w).max(header_min_width(ui, tokens, col));
+            }
+            self.cached_headers = current_headers;
         }
     }
 
@@ -439,7 +448,7 @@ impl ItemTable {
     ) -> TableOutput {
         let table_top_y = ui.cursor().min.y;
         let mut output = TableOutput::default();
-        state.sync_column_widths(&model.columns);
+        state.sync_column_widths(ui, tokens, &model.columns);
         state.ensure_projected(model);
 
         let filter_has_focus = draw_filter_bar(ui, tokens, state);
@@ -769,7 +778,7 @@ fn draw_header_row(
         if drag.dragged()
             && let Some(w) = state.column_widths.get_mut(col_idx)
         {
-            *w = (*w + drag.drag_delta().x).max(MIN_COLUMN_WIDTH);
+            *w = (*w + drag.drag_delta().x).max(header_min_width(ui, tokens, col));
         }
 
         x += width;
@@ -1465,6 +1474,19 @@ fn paint_truncated_text(
         .galley(Pos2::new(x, y), galley, color);
 }
 
+fn header_min_width(ui: &egui::Ui, tokens: &Tokens, col: &TableColumn) -> f32 {
+    let label = col.header_label();
+    let text_w = ui.fonts_mut(|f| {
+        f.layout_no_wrap(label, tokens.text_heading.clone(), tokens.fg_text)
+            .size()
+            .x
+    });
+    // Header cell reserves `tokens.space_m` padding on both sides plus 12 px for the sort triangle.
+    (text_w + tokens.space_m * 2.0 + 12.0)
+        .ceil()
+        .max(MIN_COLUMN_WIDTH)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1520,5 +1542,80 @@ mod tests {
         // Left from col 1 does not land on hidden col 0.
         press(Key::ArrowLeft, &mut state);
         assert_eq!(state.focused_col, 1);
+    }
+
+    #[test]
+    fn resize_drag_clamps_to_header_min_width() {
+        let col = TableColumn {
+            id: "reference".to_owned(),
+            title: "Reference (wide header)".to_owned(),
+            unit: None,
+            kind: ColumnKind::Text,
+            editable: false,
+            default_width: 140.0,
+        };
+        let model = TableModel {
+            columns: vec![col.clone()],
+            ..Default::default()
+        };
+        let mut state = ItemTableState::new(Id::unique("item_table_resize_clamp_test"));
+        let selection = HashSet::new();
+        let tokens = Tokens::for_theme(crate::tokens::ThemeMode::Dark);
+        let ctx = egui::Context::default();
+
+        // First frame: initialize column width and record header divider position.
+        let mut min_w = 0.0;
+        let mut div_x = 0.0;
+        let mut div_y = 0.0;
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                min_w = header_min_width(ui, &tokens, &col);
+                let top = ui.cursor().top();
+                ItemTable::show(ui, &tokens, &model, &mut state, &selection);
+                div_x = ui.max_rect().left() + state.column_widths[0];
+                div_y = top + tokens.row * 0.5;
+            });
+        });
+        out.textures_delta.clear();
+        assert!(min_w > MIN_COLUMN_WIDTH);
+
+        // Press and drag the divider 200 px to the left; width must clamp to header_min_width.
+        let drag_events = [
+            vec![
+                egui::Event::PointerMoved(Pos2::new(div_x, div_y)),
+                egui::Event::PointerButton {
+                    pos: Pos2::new(div_x, div_y),
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            vec![egui::Event::PointerMoved(Pos2::new(div_x - 200.0, div_y))],
+            vec![egui::Event::PointerButton {
+                pos: Pos2::new(div_x - 200.0, div_y),
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        ];
+        for events in drag_events {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    ItemTable::show(ui, &tokens, &model, &mut state, &selection);
+                });
+            });
+            out.textures_delta.clear();
+        }
+
+        assert!(
+            (state.column_widths[0] - min_w).abs() < 0.01,
+            "column width {} should clamp to header_min_width {}",
+            state.column_widths[0],
+            min_w
+        );
     }
 }
