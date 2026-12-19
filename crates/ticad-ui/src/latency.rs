@@ -493,7 +493,7 @@ fn find_clickable_board_point(
         return (canvas_rect.center(), egui::Modifiers::NONE);
     };
 
-    let app = ticad_edit::appearance::Appearance::default();
+    let (app, _) = shell.shell.state.appearance_and_theme();
     let filter = shell.shell.state.editor.select_filter().get();
     let radius: ticad_model::Nm = 500_000;
 
@@ -508,7 +508,7 @@ fn find_clickable_board_point(
     let pick_uuid = |pt: ticad_model::Point| -> Option<String> {
         ticad_edit::pick::pick(pt, radius, &filter, &app, snap)
             .into_iter()
-            .next()
+            .find(|c| !c.uuid.is_empty())
             .map(|c| c.uuid)
     };
 
@@ -524,19 +524,31 @@ fn find_clickable_board_point(
     let mut any_on_screen: Option<egui::Pos2> = None;
     let mut any_off_screen_unselected: Option<ticad_model::Point> = None;
     for pt in candidate_points {
-        let Some(uuid) = pick_uuid(pt) else {
-            continue;
-        };
-        let is_selected = before_sel_items.contains(&uuid);
         if let Some(pos) = to_screen(pt, view) {
+            let board_pt = view.screen_to_board(
+                ticad_edit::view::ScreenPoint::new(
+                    (pos.x - canvas_rect.left()) as f64,
+                    (pos.y - canvas_rect.top()) as f64,
+                ),
+                vp,
+            );
+            let Some(uuid) = pick_uuid(board_pt) else {
+                continue;
+            };
+            let is_selected = before_sel_items.contains(&uuid);
             if !is_selected {
                 return (pos, egui::Modifiers::NONE);
             }
             if any_on_screen.is_none() {
                 any_on_screen = Some(pos);
             }
-        } else if !is_selected && any_off_screen_unselected.is_none() {
-            any_off_screen_unselected = Some(pt);
+        } else {
+            let Some(uuid) = pick_uuid(pt) else {
+                continue;
+            };
+            if !before_sel_items.contains(&uuid) && any_off_screen_unselected.is_none() {
+                any_off_screen_unselected = Some(pt);
+            }
         }
     }
 
