@@ -148,9 +148,9 @@ fn req_ui_184_history_browsed_by_timestamp_in_panel() {
 
     wait_for_rows(&mut kit, &shared_rows, 3);
 
-    let t_new = ticad_platform::format_local_timestamp(ts_new);
-    let t_mid = ticad_platform::format_local_timestamp(ts_mid);
-    let t_old = ticad_platform::format_local_timestamp(ts_old);
+    let t_new = ticad_ui::recovery::format_record_time(ts_new);
+    let t_mid = ticad_ui::recovery::format_record_time(ts_mid);
+    let t_old = ticad_ui::recovery::format_record_time(ts_old);
 
     // Verify newest-first ordering in the loaded rows and visible table projection.
     let rows = shared_rows.lock().unwrap().clone();

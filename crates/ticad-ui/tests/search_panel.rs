@@ -168,7 +168,8 @@ fn req_ui_162_search_tabs_for_each_object_kind() {
 
     // 4. Zones tab
     kit.click_by_name("Zones").expect("click Zones tab");
-    wait_for_node(&mut kit, "Keepout");
+    let keepout_col = ticad_ui::tr!("search-col-keepout");
+    wait_for_node(&mut kit, &keepout_col);
     if board.zones.is_empty() {
         assert!(row_nodes(&kit).is_empty());
     } else {

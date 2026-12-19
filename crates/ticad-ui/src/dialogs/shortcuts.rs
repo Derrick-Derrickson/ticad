@@ -388,7 +388,22 @@ impl ShortcutsDialog {
                     }
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let preset_name = keymap_handle.lock().preset_name().to_owned();
+                        let raw_preset = keymap_handle.lock().preset_name().to_owned();
+                        let preset_name = match raw_preset.as_str() {
+                            "custom" => crate::tr!(
+                                "shortcuts-preset-custom",
+                                context: "Custom shortcut preset name"
+                            ),
+                            "default" => crate::tr!(
+                                "shortcuts-preset-default",
+                                context: "Default shortcut preset name"
+                            ),
+                            "kicad" => crate::tr!(
+                                "shortcuts-preset-kicad",
+                                context: "KiCad shortcut preset name"
+                            ),
+                            _ => raw_preset,
+                        };
                         ui.label(
                             RichText::new(crate::tr!(
                                 "shortcuts-preset-label",

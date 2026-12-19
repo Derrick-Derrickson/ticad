@@ -622,6 +622,9 @@ impl BoardSetupDialog {
                             action_save = true;
                         }
 
+                        // UIG-093: Apply is retained here because Board Setup stages changes across
+                        // layer stack, design rules, and zones and commits them as one atomic
+                        // `invoke_batch` that can trigger expensive zone refills / DRC checks.
                         let apply_label = crate::tr!(
                             "btn-board-setup-apply",
                             context: "Apply button in Board Setup dialog"
