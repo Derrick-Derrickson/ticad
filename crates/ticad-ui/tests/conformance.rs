@@ -2075,7 +2075,7 @@ fn light_theme_panels_use_light_fill() {
                     || !panel_rect.contains_rect(*text_rect)
                     || !clip_rect.contains_rect(*text_rect)
                     || text_rect.width() < 2.0
-                    || text_rect.height() < 12.0
+                    || text_rect.height() < 8.0
                 {
                     continue;
                 }

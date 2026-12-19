@@ -804,36 +804,38 @@ impl Documents {
                     .color(tokens.fg_text),
                 );
                 ui.add_space(tokens.space_m);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let save_lbl = crate::tr!(
-                        "doc-close-save",
-                        context: "Save and close button"
-                    );
-                    let save_btn = ui.button(&save_lbl);
-                    a11y::label_response(&save_btn, egui::accesskit::Role::Button, save_lbl);
-                    if save_btn.clicked() {
-                        action = Some(CloseDialogAction::SaveAndClose(conf.id));
-                    }
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let save_lbl = crate::tr!(
+                            "doc-close-save",
+                            context: "Save and close button"
+                        );
+                        let save_btn = ui.button(&save_lbl);
+                        a11y::label_response(&save_btn, egui::accesskit::Role::Button, save_lbl);
+                        if save_btn.clicked() {
+                            action = Some(CloseDialogAction::SaveAndClose(conf.id));
+                        }
 
-                    let discard_lbl = crate::tr!(
-                        "doc-close-discard",
-                        context: "Discard changes and close button"
-                    );
-                    let discard_btn = ui.button(&discard_lbl);
-                    a11y::label_response(&discard_btn, egui::accesskit::Role::Button, discard_lbl);
-                    if discard_btn.clicked() {
-                        action = Some(CloseDialogAction::Discard(conf.id));
-                    }
+                        let discard_lbl = crate::tr!(
+                            "doc-close-discard",
+                            context: "Discard changes and close button"
+                        );
+                        let discard_btn = ui.button(&discard_lbl);
+                        a11y::label_response(&discard_btn, egui::accesskit::Role::Button, discard_lbl);
+                        if discard_btn.clicked() {
+                            action = Some(CloseDialogAction::Discard(conf.id));
+                        }
 
-                    let cancel_lbl = crate::tr!(
-                        "doc-close-cancel",
-                        context: "Cancel closing button"
-                    );
-                    let cancel_btn = ui.button(&cancel_lbl);
-                    a11y::label_response(&cancel_btn, egui::accesskit::Role::Button, cancel_lbl);
-                    if cancel_btn.clicked() {
-                        action = Some(CloseDialogAction::Cancel);
-                    }
+                        let cancel_lbl = crate::tr!(
+                            "doc-close-cancel",
+                            context: "Cancel closing button"
+                        );
+                        let cancel_btn = ui.button(&cancel_lbl);
+                        a11y::label_response(&cancel_btn, egui::accesskit::Role::Button, cancel_lbl);
+                        if cancel_btn.clicked() {
+                            action = Some(CloseDialogAction::Cancel);
+                        }
+                    });
                 });
             });
         action

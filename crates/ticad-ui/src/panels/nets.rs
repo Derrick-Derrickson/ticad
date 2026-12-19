@@ -571,62 +571,63 @@ impl NetsPanel {
     }
 
     fn draw_controls(&mut self, ui: &mut egui::Ui, tokens: &Tokens, available_classes: &[String], net_count: usize) {
-        ui.horizontal_wrapped(|ui| {
-            let count_text = tr!(
-                "nets-panel-count",
-                context: "Total net count displayed in Nets panel header",
-                count = net_count
-            );
-            let resp = ui.label(
-                RichText::new(&count_text)
-                    .font(tokens.text_small.clone())
-                    .color(tokens.fg_inactive),
-            );
-            crate::a11y::label_response(&resp, egui::accesskit::Role::Label, &count_text);
+        let count_text = tr!(
+            "nets-panel-count",
+            context: "Total net count displayed in Nets panel header",
+            count = net_count
+        );
+        let resp = ui.label(
+            RichText::new(&count_text)
+                .font(tokens.text_small.clone())
+                .color(tokens.fg_inactive),
+        );
+        crate::a11y::label_response(&resp, egui::accesskit::Role::Label, &count_text);
 
-            let group_lbl = tr!("nets-panel-group-label", context: "Label before group-by selector");
-            let mut next_mode: Option<NetsGroupMode> = None;
-            ui.horizontal(|ui| {
-                let group_lbl_resp =
-                    ui.label(RichText::new(group_lbl.clone()).font(tokens.text_small.clone()));
-                crate::a11y::label_response(
-                    &group_lbl_resp,
-                    egui::accesskit::Role::Label,
-                    &group_lbl,
-                );
+        let group_lbl = tr!("nets-panel-group-label", context: "Label before group-by selector");
+        let mut next_mode: Option<NetsGroupMode> = None;
+        ui.horizontal(|ui| {
+            let group_lbl_resp =
+                ui.label(RichText::new(group_lbl.clone()).font(tokens.text_small.clone()));
+            crate::a11y::label_response(
+                &group_lbl_resp,
+                egui::accesskit::Role::Label,
+                &group_lbl,
+            );
 
-                let current_label = self.group_mode_label(&self.group_mode);
-                let group_combo = egui::ComboBox::from_id_salt(self.table_state.id.with("group_mode"))
-                    .selected_text(current_label)
-                    .show_ui(ui, |ui| {
-                        let candidates = [
-                            NetsGroupMode::None,
-                            NetsGroupMode::NetClass,
-                            NetsGroupMode::Constraint(self.selected_constraint.clone()),
-                            NetsGroupMode::UserGroups,
-                            NetsGroupMode::Column(NetColumn::Name),
-                            NetsGroupMode::Column(NetColumn::PadCount),
-                            NetsGroupMode::Column(NetColumn::ViaCount),
-                            NetsGroupMode::Column(NetColumn::RoutedLength),
-                            NetsGroupMode::Column(NetColumn::UnroutedCount),
-                        ];
-                        for cand in candidates {
-                            let lbl = self.group_mode_label(&cand);
-                            let selected = self.group_mode == cand;
-                            if ui.selectable_label(selected, lbl).clicked() {
-                                next_mode = Some(cand);
-                            }
+            let current_label = self.group_mode_label(&self.group_mode);
+            let group_combo = egui::ComboBox::from_id_salt(self.table_state.id.with("group_mode"))
+                .selected_text(current_label)
+                .show_ui(ui, |ui| {
+                    let candidates = [
+                        NetsGroupMode::None,
+                        NetsGroupMode::NetClass,
+                        NetsGroupMode::Constraint(self.selected_constraint.clone()),
+                        NetsGroupMode::UserGroups,
+                        NetsGroupMode::Column(NetColumn::Name),
+                        NetsGroupMode::Column(NetColumn::PadCount),
+                        NetsGroupMode::Column(NetColumn::ViaCount),
+                        NetsGroupMode::Column(NetColumn::RoutedLength),
+                        NetsGroupMode::Column(NetColumn::UnroutedCount),
+                    ];
+                    for cand in candidates {
+                        let lbl = self.group_mode_label(&cand);
+                        let selected = self.group_mode == cand;
+                        if ui.selectable_label(selected, lbl).clicked() {
+                            next_mode = Some(cand);
                         }
-                    });
-                crate::a11y::label_response(
-                    &group_combo.response,
-                    egui::accesskit::Role::ComboBox,
-                    &group_lbl,
-                );
-            });
-            if let Some(m) = next_mode {
-                self.set_group_mode(m);
-            }
+                    }
+                });
+            crate::a11y::label_response(
+                &group_combo.response,
+                egui::accesskit::Role::ComboBox,
+                &group_lbl,
+            );
+        });
+        if let Some(m) = next_mode {
+            self.set_group_mode(m);
+        }
+
+        ui.horizontal_wrapped(|ui| {
 
             if let NetsGroupMode::Constraint(active_kind) = &self.group_mode {
                 let mut next_kind: Option<RuleKind> = None;

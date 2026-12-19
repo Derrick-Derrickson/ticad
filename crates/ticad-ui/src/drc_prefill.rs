@@ -93,36 +93,38 @@ impl DrcPrefillDialog {
                 let cb = ui.checkbox(&mut self.always_refill, &always_lbl);
                 a11y::label_response(&cb, egui::accesskit::Role::CheckBox, always_lbl);
                 ui.add_space(tokens.space_m);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let refill_lbl = crate::tr!(
-                        "drc-prefill-refill-and-run",
-                        context: "Action button to refill out-of-date zones and then run DRC"
-                    );
-                    let refill_btn = ui.button(&refill_lbl);
-                    a11y::label_response(&refill_btn, egui::accesskit::Role::Button, refill_lbl);
-                    if refill_btn.clicked() {
-                        action = Some(DrcPrefillAction::RefillAndRun);
-                    }
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let refill_lbl = crate::tr!(
+                            "drc-prefill-refill-and-run",
+                            context: "Action button to refill out-of-date zones and then run DRC"
+                        );
+                        let refill_btn = ui.button(&refill_lbl);
+                        a11y::label_response(&refill_btn, egui::accesskit::Role::Button, refill_lbl);
+                        if refill_btn.clicked() {
+                            action = Some(DrcPrefillAction::RefillAndRun);
+                        }
 
-                    let anyway_lbl = crate::tr!(
-                        "drc-prefill-run-anyway",
-                        context: "Action button to run DRC without refilling out-of-date zones"
-                    );
-                    let anyway_btn = ui.button(&anyway_lbl);
-                    a11y::label_response(&anyway_btn, egui::accesskit::Role::Button, anyway_lbl);
-                    if anyway_btn.clicked() {
-                        action = Some(DrcPrefillAction::RunAnyway);
-                    }
+                        let anyway_lbl = crate::tr!(
+                            "drc-prefill-run-anyway",
+                            context: "Action button to run DRC without refilling out-of-date zones"
+                        );
+                        let anyway_btn = ui.button(&anyway_lbl);
+                        a11y::label_response(&anyway_btn, egui::accesskit::Role::Button, anyway_lbl);
+                        if anyway_btn.clicked() {
+                            action = Some(DrcPrefillAction::RunAnyway);
+                        }
 
-                    let cancel_lbl = crate::tr!(
-                        "drc-prefill-cancel",
-                        context: "Cancel button in DRC zone refill prompt"
-                    );
-                    let cancel_btn = ui.button(&cancel_lbl);
-                    a11y::label_response(&cancel_btn, egui::accesskit::Role::Button, cancel_lbl);
-                    if cancel_btn.clicked() {
-                        action = Some(DrcPrefillAction::Cancel);
-                    }
+                        let cancel_lbl = crate::tr!(
+                            "drc-prefill-cancel",
+                            context: "Cancel button in DRC zone refill prompt"
+                        );
+                        let cancel_btn = ui.button(&cancel_lbl);
+                        a11y::label_response(&cancel_btn, egui::accesskit::Role::Button, cancel_lbl);
+                        if cancel_btn.clicked() {
+                            action = Some(DrcPrefillAction::Cancel);
+                        }
+                    });
                 });
             });
 
