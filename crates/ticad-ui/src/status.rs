@@ -255,7 +255,7 @@ impl StatusBarState {
         .fold(0.0_f32, f32::max);
         let units_width = units_max.ceil();
 
-        // 7. Active tool / mode (size to the active tool or default Select, not unused long titles)
+        // 7. Active tool / mode (size from all localized registered tool titles plus default)
         let mode_select = crate::tr!(
             "status-mode-select",
             context: "Default active tool or mode label in the status bar when no tool is active"
@@ -264,8 +264,12 @@ impl StatusBarState {
             Some(m) => m.clone(),
             None => mode_select.clone(),
         };
-        let mode_width = measure_small_width(ui, tokens, &mode_select)
-            .max(measure_small_width(ui, tokens, &mode_text))
+        let mode_width = ticad_edit::tools::ALL_TOOL_TITLES
+            .iter()
+            .map(|t| crate::i18n::tool_title(t))
+            .chain([mode_select.clone(), mode_text.clone()])
+            .map(|t| measure_small_width(ui, tokens, &t))
+            .fold(0.0_f32, f32::max)
             .ceil();
 
         // Online DRC mode indicator (REQ_RUL_172)
@@ -452,23 +456,51 @@ impl StatusBarState {
             }
         }
 
-        // If a tool hint is active and its first part doesn't fit, drop droppable cells ONLY if doing so
-        // makes the first hint part fit whole (never drop a fixed cell for a hint that stays elided).
+        // If a tool hint is active and its first part doesn't fit:
+        // 1. Drop non-UIG-015 indicators (right-side indicators and priority <= 2 left cells)
+        //    so the hint gets room instead of disappearing.
+        // 2. If still needed, drop lower-priority fixed cells (priority <= 4: DRC, PendingKeys)
+        //    ONLY if doing so makes the first hint part fit whole (never for a hint that stays elided).
         if self.transient.is_none()
             && let Some(hint) = &self.tool_hint
             && !hint.is_empty()
             && let Some(&first_part) = crate::status_fields::split_hint_parts(hint).first()
         {
             let first_w = measure_small_width(ui, tokens, first_part).ceil();
+            loop {
+                let avail_hint = (total_width
+                    - right_item_widths(&journal_text, &sw_text, &live_text)
+                    - left_needed(&left_items)
+                    - cell_spacing)
+                    .max(0.0);
+                if first_w <= avail_hint + 0.5 {
+                    break;
+                }
+                if journal_text.is_some() {
+                    journal_text = None;
+                } else if sw_text.is_some() {
+                    sw_text = None;
+                } else if live_text.is_some() {
+                    live_text = None;
+                } else if let Some(pos) = left_items
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, item)| item.drop_priority() <= 2)
+                    .min_by_key(|(_, item)| item.drop_priority())
+                    .map(|(idx, _)| idx)
+                {
+                    left_items.remove(pos);
+                } else {
+                    break;
+                }
+            }
+
             let avail_hint = (total_width
                 - right_item_widths(&journal_text, &sw_text, &live_text)
                 - left_needed(&left_items)
                 - cell_spacing)
                 .max(0.0);
             if first_w > avail_hint + 0.5 {
-                let mut sim_journal = journal_text.clone();
-                let mut sim_sw = sw_text.clone();
-                let mut sim_live = live_text.clone();
                 let mut sim_left: Vec<(usize, f32, u8)> = left_items
                     .iter()
                     .enumerate()
@@ -480,7 +512,7 @@ impl StatusBarState {
                     let sim_left_w: f32 = sim_left.iter().map(|(_, w, _)| *w).sum::<f32>()
                         + cell_spacing * sim_left.len().saturating_sub(1) as f32;
                     let sim_avail = (total_width
-                        - right_item_widths(&sim_journal, &sim_sw, &sim_live)
+                        - right_item_widths(&journal_text, &sw_text, &live_text)
                         - sim_left_w
                         - cell_spacing)
                         .max(0.0);
@@ -488,16 +520,10 @@ impl StatusBarState {
                         fits = true;
                         break;
                     }
-                    if sim_journal.is_some() {
-                        sim_journal = None;
-                    } else if sim_sw.is_some() {
-                        sim_sw = None;
-                    } else if sim_live.is_some() {
-                        sim_live = None;
-                    } else if let Some(pos) = sim_left
+                    if let Some(pos) = sim_left
                         .iter()
                         .enumerate()
-                        .filter(|(_, (_, _, p))| *p <= 2)
+                        .filter(|(_, (_, _, p))| *p <= 4)
                         .min_by_key(|(_, (_, _, p))| *p)
                         .map(|(idx, _)| idx)
                     {
@@ -508,9 +534,6 @@ impl StatusBarState {
                     }
                 }
                 if fits {
-                    journal_text = sim_journal;
-                    sw_text = sim_sw;
-                    live_text = sim_live;
                     dropped_indices.sort_unstable_by(|a, b| b.cmp(a));
                     for idx in dropped_indices {
                         left_items.remove(idx);
@@ -667,7 +690,7 @@ impl StatusBarState {
                         crate::a11y::label_response(
                             &resp,
                             egui::accesskit::Role::Label,
-                            &display_hint,
+                            hint,
                         );
                     } else if let Some(hover) = &self.hover_info
                         && !hover.is_empty()

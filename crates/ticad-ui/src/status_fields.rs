@@ -394,4 +394,22 @@ mod tests {
 
         assert_eq!(format_relative_readout(None, LengthUnit::Mm, true), "");
     }
+
+    #[test]
+    fn split_hint_parts_handles_qps_brackets_and_separators() {
+        assert_eq!(
+            split_hint_parts("Click to add a corner · V via · Esc cancel"),
+            vec!["Click to add a corner", "V via", "Esc cancel"]
+        );
+        assert_eq!(
+            split_hint_parts("[Čłīčķ ŧø åđđ å čøřňēř · V vīå ···] · [Ēšč čåňčēł ·]"),
+            vec!["[Čłīčķ ŧø åđđ å čøřňēř · V vīå ···]", "[Ēšč čåňčēł ·]"]
+        );
+        assert_eq!(split_hint_parts(""), Vec::<&str>::new());
+        assert_eq!(split_hint_parts(" ·  · "), Vec::<&str>::new());
+        assert_eq!(
+            split_hint_parts("Single long hint without separator"),
+            vec!["Single long hint without separator"]
+        );
+    }
 }

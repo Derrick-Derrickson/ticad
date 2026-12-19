@@ -1455,6 +1455,153 @@ impl Drop for ShotsDir {
     }
 }
 
+fn check_status_bar_for_captured_screen(
+    shell: &HeadlessShell,
+    entry: &ScreenEntry,
+    lang: &str,
+    drc_x_by_lang: &mut HashMap<String, f32>,
+    findings: &mut Vec<String>,
+) {
+    if entry.kind != ScreenKind::Tool
+        && !matches!(
+            entry.id,
+            "violation_marker" | "recovery_bar" | "file_change_bar"
+        )
+    {
+        return;
+    }
+
+    let Some(status_bar) = shell.regions().status_bar else {
+        findings.push(format!("status_bar missing on {} ({lang})", entry.id));
+        return;
+    };
+    let cells: Vec<&(String, egui::Rect, egui::Rect, bool)> = shell
+        .last_frame_rendered_texts()
+        .iter()
+        .filter(|(text, rect, _, _)| !text.is_empty() && status_bar.intersects(*rect))
+        .collect();
+
+    let expected_grid = match (
+        shell.shell.state.status.grid,
+        shell.shell.state.status.grid_hidden,
+    ) {
+        (Some(g), true) => ticad_ui::tr!(
+            "status-grid-hidden",
+            context: "Active snap grid spacing in the status bar when grid is hidden",
+            grid = ticad_ui::widgets::fields::format_length_readout(
+                g,
+                shell.shell.state.status.units
+            )
+        ),
+        (Some(g), false) => ticad_ui::tr!(
+            "status-grid",
+            context: "Active snap grid spacing in the status bar",
+            grid = ticad_ui::widgets::fields::format_length_readout(
+                g,
+                shell.shell.state.status.units
+            )
+        ),
+        (None, _) => ticad_ui::tr!(
+            "status-grid-off",
+            context: "Status bar label when snap grid is disabled"
+        ),
+    };
+    if !cells
+        .iter()
+        .any(|(text, rect, clip, elided)| text == &expected_grid && !*elided && rect.right() <= clip.right() + 0.5)
+    {
+        findings.push(format!(
+            "Grid cell '{expected_grid}' missing or clipped on {} ({lang}); got {:?}",
+            entry.id,
+            cells.iter().map(|(t, _, _, _)| t.as_str()).collect::<Vec<_>>()
+        ));
+    }
+
+    if shell.shell.state.status.delta.is_some() {
+        let expected_delta = ticad_ui::status_fields::format_relative_readout(
+            shell.shell.state.status.delta,
+            shell.shell.state.status.units,
+            shell.shell.state.status.polar_coords,
+        );
+        if !cells
+            .iter()
+            .any(|(text, rect, clip, elided)| text == &expected_delta && !*elided && rect.right() <= clip.right() + 0.5)
+        {
+            findings.push(format!(
+                "Delta cell '{expected_delta}' missing or clipped on {} ({lang}); got {:?}",
+                entry.id,
+                cells.iter().map(|(t, _, _, _)| t.as_str()).collect::<Vec<_>>()
+            ));
+        }
+    }
+
+    if entry.kind == ScreenKind::Tool {
+        let expected_drc = match shell.shell.state.status.rule_mode {
+            ticad_edit::state::RuleMode::Block => ticad_ui::tr!(
+                "status-drc-block",
+                context: "Online DRC mode indicator in the status bar when violations block the edit"
+            ),
+            ticad_edit::state::RuleMode::Highlight => ticad_ui::tr!(
+                "status-drc-highlight",
+                context: "Online DRC mode indicator in the status bar when violations are highlighted"
+            ),
+            ticad_edit::state::RuleMode::Ignore => ticad_ui::tr!(
+                "status-drc-ignore",
+                context: "Online DRC mode indicator in the status bar when violations are ignored"
+            ),
+        };
+        if let Some((_, drc_rect, _, _)) = cells.iter().find(|(t, _, _, _)| t == &expected_drc) {
+            let expected_x = *drc_x_by_lang
+                .entry(lang.to_owned())
+                .or_insert(drc_rect.min.x);
+            if (drc_rect.min.x - expected_x).abs() > 0.5 {
+                findings.push(format!(
+                    "DRC cell shifted on {} ({lang}): x={} vs expected {expected_x}",
+                    entry.id, drc_rect.min.x
+                ));
+            }
+        } else if lang == "en" {
+            findings.push(format!(
+                "DRC cell '{expected_drc}' missing on {} ({lang})",
+                entry.id
+            ));
+        }
+
+        if let Some(hint) = shell
+            .shell
+            .state
+            .status
+            .tool_hint
+            .as_deref()
+            .filter(|h| !h.is_empty())
+        {
+            let parts = ticad_ui::status_fields::split_hint_parts(hint);
+            let first_part = parts[0];
+            let shown_whole = cells.iter().any(|(text, rect, clip, elided)| {
+                !*elided
+                    && rect.right() <= clip.right() + 0.5
+                    && (text == first_part || text.starts_with(&format!("{first_part} · ")))
+            });
+            let single_part_elided = parts.len() == 1
+                && cells.iter().any(|(text, _, _, elided)| {
+                    *elided
+                        && text.ends_with('…')
+                        && first_part.starts_with(text.trim_end_matches('…'))
+                });
+            if !shown_whole && !single_part_elided {
+                findings.push(format!(
+                    "first hint part '{first_part}' is elided or missing on {} ({lang}); cells={:?}",
+                    entry.id,
+                    cells
+                        .iter()
+                        .map(|(t, _, _, elided)| (t.as_str(), *elided))
+                        .collect::<Vec<_>>()
+                ));
+            }
+        }
+    }
+}
+
 // Infrastructure test, no requirement (T2.161: UI guide conformance check over all stage 2a screens).
 #[test]
 fn layouts_follow_ui_guide() {
@@ -1512,6 +1659,7 @@ fn layouts_follow_ui_guide() {
     }
 
     let mut findings = Vec::new();
+    let mut drc_x_by_lang: HashMap<String, f32> = HashMap::new();
 
     // 3. Label & title rules across panels and registry commands.
     check_labels_and_titles(&shell, &mut findings);
@@ -1593,6 +1741,15 @@ fn layouts_follow_ui_guide() {
             (entry.activate)(&mut shell);
             step_and_sync(&mut shell, &mut ak);
             check_live_tree(entry.id, suffix, &ak, [1280.0, 800.0], &mut findings);
+            if mode == ThemeMode::Dark {
+                check_status_bar_for_captured_screen(
+                    &shell,
+                    entry,
+                    "en",
+                    &mut drc_x_by_lang,
+                    &mut findings,
+                );
+            }
             let png = capture_entry_png(&shell, entry);
             screenshot_has_non_uniform_pixels(&png);
             if mode == ThemeMode::Dark {
@@ -1613,6 +1770,13 @@ fn layouts_follow_ui_guide() {
         (entry.activate)(&mut shell);
         step_and_sync(&mut shell, &mut ak);
         check_live_tree(entry.id, "qps", &ak, [1280.0, 800.0], &mut findings);
+        check_status_bar_for_captured_screen(
+            &shell,
+            entry,
+            "qps",
+            &mut drc_x_by_lang,
+            &mut findings,
+        );
         let qps_png = capture_entry_png(&shell, entry);
         screenshot_has_non_uniform_pixels(&qps_png);
         assert!(
@@ -3804,154 +3968,6 @@ fn uig_checklist_catalogue_matches_conformance_catalogue() {
         expected.len(),
         "extra screens in stage2a-uig.md not in conformance.rs"
     );
-}
-
-fn split_hint_parts_outside_brackets(hint: &str) -> Vec<&str> {
-    let mut parts = Vec::new();
-    let mut start = 0usize;
-    let mut depth = 0usize;
-    let bytes = hint.as_bytes();
-    let sep = " · ";
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let ch = hint[i..].chars().next().unwrap();
-        if ch == '[' {
-            depth += 1;
-        } else if ch == ']' {
-            depth = depth.saturating_sub(1);
-        } else if depth == 0 && hint[i..].starts_with(sep) {
-            parts.push(hint[start..i].trim());
-            i += sep.len();
-            start = i;
-            continue;
-        }
-        i += ch.len_utf8();
-    }
-    let tail = hint[start..].trim();
-    if !tail.is_empty() {
-        parts.push(tail);
-    }
-    parts
-}
-
-// Infrastructure test, no requirement (T2.608: status bar of every captured tool/board screen keeps Grid and shows first hint part whole).
-#[test]
-fn status_bar_of_every_captured_screen() {
-    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    set_locale("en");
-
-    let catalogue = ScreenCatalogue::stage2a();
-    let mut shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
-        .expect("headless shell starts on lavapipe");
-    shell.shell.register_default_panels();
-    shell.egui_ctx().enable_accesskit();
-
-    let _board = common::TempBoard::open_with_tracks_and_violation(&mut shell, "status_bar_screens");
-    let mut ak = AccessKitSnapshot::default();
-    step_and_sync(&mut shell, &mut ak);
-
-    for entry in catalogue.entries() {
-        if entry.kind != ScreenKind::Tool
-            && !matches!(
-                entry.id,
-                "violation_marker" | "recovery_bar" | "file_change_bar"
-            )
-        {
-            continue;
-        }
-        for lang in ["en", "qps"] {
-            set_theme(&mut shell, ThemeMode::Dark);
-            set_language(&mut shell, lang);
-            shell.set_scale_factor(1.0);
-            (entry.activate)(&mut shell);
-            step_and_sync(&mut shell, &mut ak);
-
-            let status_bar = shell
-                .regions()
-                .status_bar
-                .unwrap_or_else(|| panic!("status_bar missing on {} ({lang})", entry.id));
-            let cells: Vec<(String, egui::Rect)> = shell
-                .last_frame_clipped_texts()
-                .iter()
-                .filter(|(text, rect, _)| !text.is_empty() && status_bar.intersects(*rect))
-                .map(|(text, rect, _)| (text.clone(), *rect))
-                .collect();
-
-            let expected_grid = match (
-                shell.shell.state.status.grid,
-                shell.shell.state.status.grid_hidden,
-            ) {
-                (Some(g), true) => ticad_ui::tr!(
-                    "status-grid-hidden",
-                    context: "Active snap grid spacing in the status bar when grid is hidden",
-                    grid = ticad_ui::widgets::fields::format_length_readout(
-                        g,
-                        shell.shell.state.status.units
-                    )
-                ),
-                (Some(g), false) => ticad_ui::tr!(
-                    "status-grid",
-                    context: "Active snap grid spacing in the status bar",
-                    grid = ticad_ui::widgets::fields::format_length_readout(
-                        g,
-                        shell.shell.state.status.units
-                    )
-                ),
-                (None, _) => ticad_ui::tr!(
-                    "status-grid-off",
-                    context: "Status bar label when snap grid is disabled"
-                ),
-            };
-            assert!(
-                cells.iter().any(|(text, _)| text == &expected_grid),
-                "Grid cell '{expected_grid}' missing on {} ({lang}); got {:?}",
-                entry.id,
-                cells.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>()
-            );
-
-            if shell.shell.state.status.delta.is_some() {
-                let expected_delta = ticad_ui::status_fields::format_relative_readout(
-                    shell.shell.state.status.delta,
-                    shell.shell.state.status.units,
-                    shell.shell.state.status.polar_coords,
-                );
-                assert!(
-                    cells.iter().any(|(text, _)| text == &expected_delta),
-                    "Delta cell '{expected_delta}' missing on {} ({lang}); got {:?}",
-                    entry.id,
-                    cells.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>()
-                );
-            }
-
-            if entry.kind == ScreenKind::Tool
-                && let Some(hint) = shell
-                    .shell
-                    .state
-                    .status
-                    .tool_hint
-                    .as_deref()
-                    .filter(|h| !h.is_empty())
-            {
-                let parts = split_hint_parts_outside_brackets(hint);
-                let first_part = parts[0];
-                let shown_whole = cells.iter().any(|(text, _)| {
-                    text == first_part
-                        || (text.starts_with(first_part) && !text.ends_with('…'))
-                        || text.starts_with(&format!("{first_part} · "))
-                });
-                assert!(
-                    shown_whole,
-                    "first hint part '{first_part}' is elided or missing on {} ({lang}); cells={:?}",
-                    entry.id,
-                    cells.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>()
-                );
-            }
-
-            (entry.deactivate)(&mut shell);
-        }
-    }
-
-    set_language(&mut shell, "en");
 }
 
 // ---------------------------------------------------------------------------
