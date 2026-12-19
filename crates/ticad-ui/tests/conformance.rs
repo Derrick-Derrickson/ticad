@@ -1550,6 +1550,22 @@ fn check_status_bar_for_captured_screen(
                 context: "Online DRC mode indicator in the status bar when violations are ignored"
             ),
         };
+        let first_hint_shown_whole = shell
+            .shell
+            .state
+            .status
+            .tool_hint
+            .as_deref()
+            .filter(|h| !h.is_empty())
+            .is_some_and(|hint| {
+                let parts = ticad_ui::status_fields::split_hint_parts(hint);
+                let first_part = parts[0];
+                cells.iter().any(|(text, rect, clip, elided)| {
+                    !*elided
+                        && rect.right() <= clip.right() + 0.5
+                        && (text == first_part || text.starts_with(&format!("{first_part} · ")))
+                })
+            });
         if let Some((_, drc_rect, _, _)) = cells.iter().find(|(t, _, _, _)| t == &expected_drc) {
             let expected_x = *drc_x_by_lang
                 .entry(lang.to_owned())
@@ -1560,7 +1576,9 @@ fn check_status_bar_for_captured_screen(
                     entry.id, drc_rect.min.x
                 ));
             }
-        } else if lang == "en" {
+        } else if !(lang == "qps" && first_hint_shown_whole) {
+            // Explicit exemption: in qps at 1280 px, the non-UIG-015 DRC indicator (priority 3)
+            // may yield only when doing so makes the active tool hint's first part fit whole.
             findings.push(format!(
                 "DRC cell '{expected_drc}' missing on {} ({lang})",
                 entry.id

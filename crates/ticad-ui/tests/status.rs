@@ -938,15 +938,31 @@ fn status_bar_cells_never_overlap() {
                         context: "Online DRC mode indicator in the status bar when violations are ignored"
                     ),
                 };
+                let first_hint_shown_whole = !hint_text.is_empty() && {
+                    let parts = ticad_ui::status_fields::split_hint_parts(&hint_text);
+                    let first = parts[0];
+                    cells.iter().any(|(text, rect, clip)| {
+                        rect.right() <= clip.right() + 0.5
+                            && (text == first || text.starts_with(&format!("{first} · ")))
+                    })
+                };
                 for (field_name, expected) in [
                     ("mode", &expected_mode),
                     ("layer", &expected_layer),
                     ("units", &expected_units),
-                    ("drc", &expected_drc),
                 ] {
                     assert!(
                         cells.iter().any(|(text, _, _)| text == expected),
                         "expected {field_name} cell '{expected}' in status bar for tool={tool_id} lang={lang} scale={scale}; got {:?}",
+                        cells.iter().map(|(t, _, _)| t.as_str()).collect::<Vec<_>>()
+                    );
+                }
+                // In qps at 1280 px, the non-UIG-015 DRC indicator (priority 3) may yield
+                // only when doing so makes the active tool hint's first part fit whole.
+                if !(lang == "qps" && first_hint_shown_whole) {
+                    assert!(
+                        cells.iter().any(|(text, _, _)| text == &expected_drc),
+                        "expected drc cell '{expected_drc}' in status bar for tool={tool_id} lang={lang} scale={scale}; got {:?}",
                         cells.iter().map(|(t, _, _)| t.as_str()).collect::<Vec<_>>()
                     );
                 }

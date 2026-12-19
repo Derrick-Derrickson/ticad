@@ -459,8 +459,9 @@ impl StatusBarState {
         // If a tool hint is active and its first part doesn't fit:
         // 1. Drop non-UIG-015 indicators (right-side indicators and priority <= 2 left cells)
         //    so the hint gets room instead of disappearing.
-        // 2. If still needed, drop lower-priority fixed cells (priority <= 4: DRC, PendingKeys)
-        //    ONLY if doing so makes the first hint part fit whole (never for a hint that stays elided).
+        // 2. If still needed, drop the non-UIG-015 DRC indicator (priority <= 3) ONLY if doing so
+        //    makes the first hint part fit whole (never for a hint that stays elided, and never
+        //    drop UIG-015 cells such as PendingKeys/delta/Grid).
         if self.transient.is_none()
             && let Some(hint) = &self.tool_hint
             && !hint.is_empty()
@@ -523,7 +524,7 @@ impl StatusBarState {
                     if let Some(pos) = sim_left
                         .iter()
                         .enumerate()
-                        .filter(|(_, (_, _, p))| *p <= 4)
+                        .filter(|(_, (_, _, p))| *p <= 3)
                         .min_by_key(|(_, (_, _, p))| *p)
                         .map(|(idx, _)| idx)
                     {
