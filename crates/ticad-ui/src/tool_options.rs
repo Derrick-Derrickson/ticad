@@ -114,6 +114,11 @@ impl ToolOptionsState {
             .inner;
 
         if let Some(text) = committed {
+            let text = if uses_text_token(&spec.name) {
+                canonical_text_token(&text)
+            } else {
+                text
+            };
             let mut given = Params::new();
             given.0.insert(spec.name.clone(), Value::Text(text));
             if let Ok(bound) = bind(
@@ -374,6 +379,7 @@ pub fn choice_label(choice: &str) -> String {
         "shift" => tr!("tool-choice-shift", context: "Tool choice: Shift"),
         "ctrl+shift" => tr!("tool-choice-ctrl-shift", context: "Tool choice: Ctrl+Shift"),
         "none" => tr!("tool-choice-none", context: "Tool choice: None"),
+        "rule" => tr!("tool-choice-rule", context: "Tool choice: Rule"),
         "line" => tr!("tool-choice-line", context: "Tool choice: Line"),
         "arc" => tr!("tool-choice-arc", context: "Tool choice: Arc"),
         "circle" => tr!("tool-choice-circle", context: "Tool choice: Circle"),
@@ -386,6 +392,29 @@ pub fn choice_label(choice: &str) -> String {
         "point" => tr!("tool-choice-point", context: "Tool choice: Point"),
         "object" => tr!("tool-choice-object", context: "Tool choice: Object"),
         other => other.to_owned(),
+    }
+}
+
+pub(crate) fn uses_text_token(param_name: &str) -> bool {
+    matches!(param_name, "width" | "via_size" | "via" | "layer_pair")
+}
+
+pub(crate) fn display_text_token(s: &str) -> String {
+    match s.trim() {
+        "rule" => choice_label("rule"),
+        "none" => choice_label("none"),
+        _ => s.to_owned(),
+    }
+}
+
+pub(crate) fn canonical_text_token(s: &str) -> String {
+    let trimmed = s.trim();
+    if trimmed == choice_label("rule") {
+        "rule".to_owned()
+    } else if trimmed == choice_label("none") {
+        "none".to_owned()
+    } else {
+        s.to_owned()
     }
 }
 
@@ -453,24 +482,22 @@ fn field_from_spec(
                     .map(|c| (c.clone(), choice_label(c)))
                     .collect();
                 (FieldKind::TranslatedChoice { options }, FieldValue::Text(s))
-            } else if spec.name == "layer_pair"
-                && let Some(snap) = snapshot
-                && !snap.board.route_layer_pairs.pairs.is_empty()
-            {
+            } else if spec.name == "layer_pair" {
                 let mut options = vec![("none".to_owned(), choice_label("none"))];
-                for pair in &snap.board.route_layer_pairs.pairs {
-                    options.push((pair.name.clone(), pair.name.clone()));
+                if let Some(snap) = snapshot {
+                    for pair in &snap.board.route_layer_pairs.pairs {
+                        options.push((pair.name.clone(), pair.name.clone()));
+                    }
                 }
-                let active = snap
-                    .board
-                    .route_layer_pairs
-                    .active
-                    .clone()
+                let active = snapshot
+                    .and_then(|snap| snap.board.route_layer_pairs.active.clone())
                     .unwrap_or_else(|| "none".to_owned());
                 (
                     FieldKind::TranslatedChoice { options },
                     FieldValue::Text(active),
                 )
+            } else if uses_text_token(&spec.name) {
+                (FieldKind::Text, FieldValue::Text(display_text_token(&s)))
             } else {
                 (FieldKind::Text, FieldValue::Text(s))
             }
@@ -512,5 +539,32 @@ mod tests {
     #[test]
     fn hug_choice_is_translated() {
         assert_eq!(choice_label("hug"), "Hug");
+    }
+
+    #[test]
+    fn text_token_mapping_only_applies_to_token_params() {
+        assert!(uses_text_token("width"));
+        assert!(uses_text_token("via_size"));
+        assert!(uses_text_token("via"));
+        assert!(uses_text_token("layer_pair"));
+        assert!(!uses_text_token("net"));
+
+        let net_spec = ParamSpec::optional("net", ParamType::Text, Value::Text(String::new()));
+        let (_, val) = field_from_spec(
+            &net_spec,
+            Some(&Value::Text("none".into())),
+            LengthUnit::Mm,
+            None,
+        );
+        assert_eq!(val, FieldValue::Text("none".into()));
+
+        let width_spec = ParamSpec::optional("width", ParamType::Text, Value::Text("rule".into()));
+        let (_, val) = field_from_spec(
+            &width_spec,
+            Some(&Value::Text("rule".into())),
+            LengthUnit::Mm,
+            None,
+        );
+        assert_eq!(val, FieldValue::Text(display_text_token("rule")));
     }
 }

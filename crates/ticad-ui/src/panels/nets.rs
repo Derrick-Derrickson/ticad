@@ -571,24 +571,30 @@ impl NetsPanel {
     }
 
     fn draw_controls(&mut self, ui: &mut egui::Ui, tokens: &Tokens, available_classes: &[String], net_count: usize) {
-        ui.horizontal_wrapped(|ui| {
-            let count_text = tr!(
-                "nets-panel-count",
-                context: "Total net count displayed in Nets panel header",
-                count = net_count
-            );
-            let resp = ui.label(
-                RichText::new(&count_text)
-                    .font(tokens.text_small.clone())
-                    .color(tokens.fg_inactive),
-            );
-            crate::a11y::label_response(&resp, egui::accesskit::Role::Label, &count_text);
+        let count_text = tr!(
+            "nets-panel-count",
+            context: "Total net count displayed in Nets panel header",
+            count = net_count
+        );
+        let resp = ui.label(
+            RichText::new(&count_text)
+                .font(tokens.text_small.clone())
+                .color(tokens.fg_inactive),
+        );
+        crate::a11y::label_response(&resp, egui::accesskit::Role::Label, &count_text);
 
-            let group_lbl = tr!("nets-panel-group-label", context: "Label before group-by selector");
-            ui.label(RichText::new(group_lbl.clone()).font(tokens.text_small.clone()));
+        let group_lbl = tr!("nets-panel-group-label", context: "Label before group-by selector");
+        let mut next_mode: Option<NetsGroupMode> = None;
+        ui.horizontal(|ui| {
+            let group_lbl_resp =
+                ui.label(RichText::new(group_lbl.clone()).font(tokens.text_small.clone()));
+            crate::a11y::label_response(
+                &group_lbl_resp,
+                egui::accesskit::Role::Label,
+                &group_lbl,
+            );
 
             let current_label = self.group_mode_label(&self.group_mode);
-            let mut next_mode: Option<NetsGroupMode> = None;
             let group_combo = egui::ComboBox::from_id_salt(self.table_state.id.with("group_mode"))
                 .selected_text(current_label)
                 .show_ui(ui, |ui| {
@@ -616,9 +622,12 @@ impl NetsPanel {
                 egui::accesskit::Role::ComboBox,
                 &group_lbl,
             );
-            if let Some(m) = next_mode {
-                self.set_group_mode(m);
-            }
+        });
+        if let Some(m) = next_mode {
+            self.set_group_mode(m);
+        }
+
+        ui.horizontal_wrapped(|ui| {
 
             if let NetsGroupMode::Constraint(active_kind) = &self.group_mode {
                 let mut next_kind: Option<RuleKind> = None;
@@ -719,7 +728,7 @@ impl NetsPanel {
             let edit_groups_lbl =
                 tr!("nets-user-groups-btn", context: "Toggle user-defined net groups editor");
             if ui
-                .selectable_label(self.show_group_editor, edit_groups_lbl)
+                .add(egui::Button::new(edit_groups_lbl).selected(self.show_group_editor))
                 .clicked()
             {
                 self.show_group_editor = !self.show_group_editor;
