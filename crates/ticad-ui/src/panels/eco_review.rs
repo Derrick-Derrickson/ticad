@@ -541,6 +541,12 @@ impl Panel for EcoReviewPanel {
         tr!("eco-panel-title")
     }
 
+    fn min_bottom_dock_height(&self) -> Option<f32> {
+        // Reserve enough height in the bottom dock for tab bar, table header,
+        // empty-state / change rows, and the Apply/Discard action row (UIG-121).
+        Some(190.0)
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState) {
         let eco_gen = state.handle.pending_eco_gen();
         let eco = state.handle.pending_eco();
@@ -586,8 +592,10 @@ impl Panel for EcoReviewPanel {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 crate::a11y::record_scroll_clip(ui);
-                self.draw_options(ui, eco.as_ref(), state);
-                ui.add_space(space_s);
+                if eco.is_some() {
+                    self.draw_options(ui, eco.as_ref(), state);
+                    ui.add_space(space_s);
+                }
                 let inner_table_h = ui.available_height().max(120.0);
                 ui.allocate_ui(egui::vec2(ui.available_width(), inner_table_h), |ui| {
                     ItemTable::show(

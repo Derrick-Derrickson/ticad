@@ -180,6 +180,7 @@ impl ToolOptionsState {
                 "tool-options-more",
                 context: "Overflow menu button in the tool options bar"
             );
+            let more_arrow_w = 8.0_f32;
             let inline_count = if total_w <= avail_w + 0.5 {
                 specs.len()
             } else {
@@ -187,7 +188,9 @@ impl ToolOptionsState {
                     f.layout_no_wrap(more_label.clone(), tokens.text_body.clone(), tokens.fg_text)
                         .size()
                         .x
-                }) + ui.spacing().button_padding.x * 2.0
+                }) + ui.spacing().item_spacing.x
+                    + more_arrow_w
+                    + ui.spacing().button_padding.x * 2.0
                     + 4.0;
                 let mut used = 0.0_f32;
                 let mut count = 0;
@@ -220,10 +223,17 @@ impl ToolOptionsState {
             }
 
             if inline_count < specs.len() {
-                let menu_resp = ui.menu_button(
+                let btn = egui::Button::new((
                     RichText::new(&more_label)
                         .font(tokens.text_body.clone())
                         .color(tokens.fg_text),
+                    egui::Atom::custom(
+                        egui::IdSalt::new("tool_options_more_arrow"),
+                        egui::vec2(more_arrow_w, more_arrow_w),
+                    ),
+                ));
+                let (btn_resp, _) = egui::containers::menu::MenuButton::from_button(btn).ui(
+                    ui,
                     |ui| {
                         ui.spacing_mut().item_spacing.y = tokens.space_s;
                         for spec in &specs[inline_count..] {
@@ -246,8 +256,24 @@ impl ToolOptionsState {
                         }
                     },
                 );
+                let arrow_center = egui::pos2(
+                    btn_resp.rect.right() - ui.spacing().button_padding.x - more_arrow_w * 0.5,
+                    btn_resp.rect.center().y,
+                );
+                let half_w = 3.5_f32;
+                let half_h = 2.5_f32;
+                let pts = vec![
+                    egui::pos2(arrow_center.x - half_w, arrow_center.y - half_h),
+                    egui::pos2(arrow_center.x + half_w, arrow_center.y - half_h),
+                    egui::pos2(arrow_center.x, arrow_center.y + half_h),
+                ];
+                ui.painter().add(egui::Shape::convex_polygon(
+                    pts,
+                    tokens.fg_text,
+                    egui::Stroke::NONE,
+                ));
                 crate::a11y::label_response(
-                    &menu_resp.response,
+                    &btn_resp,
                     egui::accesskit::Role::Button,
                     &more_label,
                 );
