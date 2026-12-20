@@ -210,21 +210,23 @@ This checklist is the reviewer's pass over `docs/requirements/ui_design_guide.rs
 ## 3. Reviewer Sign-off
 
 - **Reviewer:** Fable (model reviewer), for the maintainer
-- **Date:** 2026-12-19
+- **Date:** 2026-12-19, completed 2026-12-20 (every screen opened in every variant)
 - **Verdict:** `[x] Approved` (UIG-106, UIG-107 and UIG-108 excepted: carried over to stage 3)
 
 ---
 
 ## Sign-off
 
-Reviewed on 2026-12-19 against the 183 conformance screenshots of main 4a73c79e
-(`the gate screenshot set`: 36 screens in dark, light, 150 %, 200 % and the pseudo-locale,
-plus the 200 % fixed-window shots of the main window, Preferences and Board Setup), with the
-conformance suite passing (36 tests). The two blocking findings of the fourth review are fixed:
-the status bar keeps the Grid cell and shows the first tool hint part whole in the
-pseudo-locale, the tool options overflow button draws its arrow, and no table header is
-elided. The third-review minor items of T2.606 are fixed. No blocking finding remains and the
-UI guide checklist is met for the Stage 2A screens. Minor findings that stay open are recorded
-in `bench/stage2-uig-final.md`; the main ones are the elided hover and marker
-messages in the status bar and the Measure hint that cuts off its next expected input.
+Reviewed on 2026-12-19, with the full set opened by 2026-12-20, against the 183 conformance
+screenshots of main 4a73c79e (`the gate screenshot set`: 36 screens in dark, light, 150 %,
+200 % and the pseudo-locale, plus the 200 % fixed-window shots of the main window, Preferences
+and Board Setup), with the conformance suite passing (36 tests). Every screen was opened in
+every variant. The two blocking findings of the fourth review are fixed: the status bar keeps
+the Grid cell and shows the first tool hint part whole in the pseudo-locale, the tool options
+overflow button draws its arrow, and no table header is elided. The third-review minor items of
+T2.606 are fixed. No blocking finding remains and the UI guide checklist is met for the
+Stage 2A screens. Minor findings that stay open are recorded in
+`bench/stage2-uig-final.md`; the main ones are the elided hover and marker messages
+in the status bar, the Measure hint that cuts off its next expected input, and canvas label
+offsets that do not follow the UI scale at 150 % and 200 %.
 Verdict: Approved.

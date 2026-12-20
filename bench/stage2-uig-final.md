@@ -1,6 +1,6 @@
 # Stage 2 gate: final UI guide review
 
-- Date: 2026-12-19
+- Date: 2026-12-19, completed 2026-12-20
 - Build: main 4a73c79e (closeout tasks T2.584-T2.610 merged)
 - Shots: `gate evidence shots` (183 PNGs: 36 screens x `_dark`, `_light`,
   `_150`, `_200`, `_qps`, plus `_200w` for main_window, preferences, board_setup)
@@ -14,17 +14,64 @@ No blocking findings. Both blocking findings of the fourth review are fixed in t
 Two leftovers of its finding 1 remain and are listed first under Minor findings. I judged them
 non-blocking; the reasons are given there so the gate owner can overrule.
 
-How this was checked: about 80 of the 183 shots opened at full size and read by eye.
-- All 36 screens in `_qps` except `history`, `overview` and `main_toolbar`.
-- All eight prioritised tool screens in `_dark` and `_qps`, and all but `draw` in `_light`.
-- Most panels and dialogs in `_dark` or `_light`.
-- All three `_200w`, and five `_150`/`_200` shots (route, drag, measure, violations,
-  violation_marker).
-- Source causes by grep only.
+How this was checked: all 183 shots have now been opened and read by eye, in two passes.
+- First pass (2026-12-19, machine kept quiet): about 80 shots at full size. Every `_qps` screen
+  except three, the eight tool screens in `_dark` and `_qps`, most panels and dialogs in one
+  theme, all three `_200w`, and five `_150`/`_200` shots.
+- Second pass (2026-12-20, after the gate reviewer asked for full coverage): the remaining 17
+  `_dark`, 22 `_light`, 67 `_150`/`_200` shots and `history_qps`, `overview_qps` and
+  `main_toolbar_qps`.
+- Contact sheets for the second pass are in `gate2/final/rev-final/`: `theme_<screen>.png`
+  (dark over light, full size) and `scale_<screen>.png` (150 % over 200 %, each reduced to
+  1280 px wide so the two can be compared with the 100 % shot).
+- Limits: the `_150` and `_200` shots of the second pass were read at logical size, which shows
+  layout, elision and overlap but not sharpness. Sharpness was checked at native size on five
+  shots in the first pass and on four crops (`rev-final/crop_*.png`). Nothing was built or run,
+  and there were no pixel comparisons or contrast measurements. Source causes by grep only.
 
-Not done: nothing was built, run or measured (the machine had to stay quiet). No pixel
-comparisons and no contrast measurements, unlike the fourth review. Most `_150` and `_200`
-shots and about half the `_light` shots were not opened.
+## Coverage by catalogue screen
+
+"pass" means opened and no blocking finding; "pass*" means opened, no blocking finding, and a
+minor finding below names that variant. No cell is "fail" or "not-opened".
+
+| Screen | Dark | Light | 150 %/200 % | qps |
+|---|---|---|---|---|
+| main_window | pass | pass | pass (and `_200w` pass*) | pass |
+| empty_window | pass* | pass* | pass* | pass* |
+| console | pass | pass | pass | pass |
+| design_status | pass | pass | pass | pass |
+| history | pass* | pass* | pass* | pass* |
+| versions | pass* | pass* | pass* | pass* |
+| layers | pass | pass* | pass | pass* |
+| nets | pass | pass | pass | pass |
+| object_list | pass* | pass* | pass* | pass* |
+| overview | pass | pass | pass | pass |
+| properties | pass* | pass* | pass* | pass* |
+| query_builder | pass | pass | pass | pass |
+| route_settings | pass | pass | pass | pass |
+| search | pass | pass | pass | pass |
+| select_filter | pass | pass | pass | pass |
+| netlist_changes | pass | pass | pass | pass |
+| violations | pass* | pass* | pass* | pass* |
+| preferences | pass | pass | pass (and `_200w` pass*) | pass |
+| shortcuts | pass | pass | pass | pass |
+| toolbars | pass | pass | pass | pass |
+| board_setup | pass | pass | pass (and `_200w` pass*) | pass* |
+| drc_prefill | pass | pass | pass | pass |
+| close_confirmation | pass | pass | pass | pass |
+| main_toolbar | pass | pass | pass | pass |
+| tool_options | pass | pass | pass | pass |
+| select | pass* | pass* | pass* | pass* |
+| select.lasso | pass* | pass* | pass* | pass* |
+| move | pass* | pass* | pass* | pass* |
+| route | pass* | pass* | pass* | pass |
+| draw | pass* | pass* | pass* | pass* |
+| drag | pass* | pass* | pass* | pass* |
+| vertex | pass* | pass* | pass* | pass* |
+| measure | pass* | pass* | pass* | pass* |
+| recovery_bar | pass | pass | pass | pass |
+| file_change_bar | pass | pass | pass | pass |
+| violation_marker | pass* | pass* | pass* | pass* |
 
 ## Status of the fourth-review blocking findings
 
@@ -95,6 +142,32 @@ Leftovers of fourth-review finding 1 (judgement calls)
    any one-part hint that is elided (so drag and measure pass by exemption), and never looks at
    transient messages (so finding 1 is not seen).
 
+Found in the second pass (2026-12-20)
+
+4. `violation_marker_150`, `violation_marker_200`: canvas label offsets do not follow the UI
+   scale. At 200 % the "SIG_A" and "SIG_B" net labels overlap each other by about half their
+   height (they are on separate lines at 100 %), an extra "SIG_A" label appears under the
+   selected marker, and the "0.0000 mm" marker label touches the marker glyph (clear at 100 %,
+   touching at 150 %). Crops: `rev-final/crop_vm200_left.png`, `crop_vm150_left.png`,
+   `crop_vm100_left2x.png` (UIG-132, UIG-046).
+   - Why not blocking: the labels stay readable, the two tracks are shorted on purpose and lie
+     on top of each other, and earlier reviews did not count collisions between board text on
+     the canvas under UIG-132. A stricter reading of UIG-132 ("without overlapping text from
+     100 % to 200 %") would count it, so this is the item most open to being overruled.
+   - Source: `crates/ticad-edit/src/overlays/markers.rs:274-333` (`emit_marker_label` uses a
+     fixed 12 px offset and a 12 px font height in its clearance test, with no scale factor).
+     `marker_label_clear_of_glyph` checks 100 % only. The net label code was not located.
+5. `move_150`, `move_200`: the same cause puts the "Grid" snap label on the footprint outline
+   corner, where at 100 % it only touches it. Crop: `rev-final/crop_move200.png`.
+6. `empty_window_*` (all variants): with no board the zoom cell is gone and the layer cell
+   shrinks to "–", so units, tool and DRC sit about 70 px left of where they are with a board
+   (UIG-015). In qps Grid is at x = 608 here and 250 in the other shots without a cursor.
+7. `layers_light`: the F.Mask swatch is pale lilac, where `layers_dark` shows dark purple. The
+   translucent layer colour is blended with the panel fill, so the swatch differs between
+   themes and from the canvas.
+8. `history_*` (all variants): only the empty state is captured, so History rows (selection,
+   current-step mark) have not been reviewed in any variant. Harness gap, not a UI finding.
+
 Status bar
 - At 1280 px no tool shows its main keys: Route shows only "Click to add a corner" in English
   (the fourth review saw "· V via" as well), Move "Move selection", Vertex "Moving vertex 0",
@@ -136,7 +209,9 @@ Panels
   markers visible on the canvas.
 - qps: no English left apart from numbers, units, layer names, command ids, console output and
   DRC object text; no control outside its container; no elided header; no box glyph.
-- 150 % and 200 % (five shots): same logical layout as 100 %, crisp text and icons.
+- 150 % and 200 % (all 36 screens): same logical layout as 100 % in the chrome, panels and
+  dialogs, with no added elision; crisp text and icons where checked at native size. The
+  canvas label offsets are the exception (minor 4 and 5).
 - Dialogs: inside the window, verb-first titles, named confirm buttons, right-aligned buttons,
   searchable sidebar in Preferences and Board Setup, Reset to Defaults present.
 - Markers: triangle for warnings, diamond for errors, same size at 351 % and 1392 % zoom.
@@ -145,14 +220,16 @@ Panels
 
 ## Sign-off paragraph
 
-Reviewed on 2026-12-19 against the 183 conformance screenshots of main 4a73c79e
-(`ticad-diag/gate2/final/shots`: 36 screens in dark, light, 150 %, 200 % and the pseudo-locale,
-plus the 200 % fixed-window shots of the main window, Preferences and Board Setup), with the
-conformance suite passing (36 tests). The two blocking findings of the fourth review are fixed:
-the status bar keeps the Grid cell and shows the first tool hint part whole in the
-pseudo-locale, the tool options overflow button draws its arrow, and no table header is
-elided. The third-review minor items of T2.606 are fixed. No blocking finding remains and the
-UI guide checklist is met for the Stage 2A screens. Minor findings that stay open are recorded
-in `ticad-diag/gate2/final/uig-review.md`; the main ones are the elided hover and marker
-messages in the status bar and the Measure hint that cuts off its next expected input.
+Reviewed on 2026-12-19, with the full set opened by 2026-12-20, against the 183 conformance
+screenshots of main 4a73c79e (`ticad-diag/gate2/final/shots`: 36 screens in dark, light, 150 %,
+200 % and the pseudo-locale, plus the 200 % fixed-window shots of the main window, Preferences
+and Board Setup), with the conformance suite passing (36 tests). Every screen was opened in
+every variant. The two blocking findings of the fourth review are fixed: the status bar keeps
+the Grid cell and shows the first tool hint part whole in the pseudo-locale, the tool options
+overflow button draws its arrow, and no table header is elided. The third-review minor items of
+T2.606 are fixed. No blocking finding remains and the UI guide checklist is met for the
+Stage 2A screens. Minor findings that stay open are recorded in
+`ticad-diag/gate2/final/uig-review.md`; the main ones are the elided hover and marker messages
+in the status bar, the Measure hint that cuts off its next expected input, and canvas label
+offsets that do not follow the UI scale at 150 % and 200 %.
 Verdict: Approved.
