@@ -2388,6 +2388,8 @@ Part A is complete when all of the following hold on `main`:
    touching other jobs on it:
    - `ticad bench latency --check` on the corpus boards and the large reference board: maximum
      input-to-present time at most 5 ms, idle and while DRC and zone fill run (REQ_UI_281);
+     *Outcome 2026-12-20:* failed (160 ms idle, 859 ms loaded on the reference board); carried
+     over to stage 3 by the maintainer's decision, as T3.195 and a stage 3 gate item;
    - `ticad bench fps --check` on the large reference board (at least 20,000 components,
      200,000 track segments, 50 layers): 30 frames per second or more (REQ_UI_253);
    - the Vulkan 1.2 baseline test passes on both cards (REQ_UI_282).
