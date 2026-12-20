@@ -836,11 +836,11 @@ and the end-to-end scenario of the Gate section runs clean by GUI test, tl and M
 #### T3.199 Stage 2 UI polish: remaining review findings [M]
 - Requirements: none (infrastructure)
 - Architecture: ARCH_UI_003
-- Depends on: T3.198
+- Depends on: none
 - Files: crates/ticad-edit/src/overlays/markers.rs, crates/ticad-ui/src/overlays/,
   crates/ticad-ui/src/status.rs, crates/ticad-ui/src/panels/, crates/ticad-ui/src/tokens.rs,
   crates/ticad-ui/tests/conformance.rs, bench/stage2-uig-final.md (read)
-- Do: Fix the minor findings of the stage 2 final UI review that T3.198 does not cover (all are
+- Do: Fix (after T3.198 is merged; both edit `status.rs`) the minor findings of the stage 2 final UI review that T3.198 does not cover (all are
   listed in `bench/stage2-uig-final.md`). Chief among them: canvas label offsets do not follow the
   UI scale (at 150 % and 200 % the net labels in `violation_marker_*` overlap and the marker
   label touches its glyph; `emit_marker_label` uses a fixed 12 px offset; the move snap label sits
