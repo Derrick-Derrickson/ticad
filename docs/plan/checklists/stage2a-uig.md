@@ -225,7 +225,8 @@ every variant. The two blocking findings of the fourth review are fixed: the sta
 the Grid cell and shows the first tool hint part whole in the pseudo-locale, the tool options
 overflow button draws its arrow, and no table header is elided. The third-review minor items of
 T2.606 are fixed. No blocking finding remains and the UI guide checklist is met for the
-Stage 2A screens. Minor findings that stay open are recorded in
+Stage 2A screens, except UIG-106, UIG-107 and UIG-108 (latency, carried
+over to stage 3). Minor findings that stay open are recorded in
 `bench/stage2-uig-final.md`; the main ones are the elided hover and marker messages
 in the status bar, the Measure hint that cuts off its next expected input, and canvas label
 offsets that do not follow the UI scale at 150 % and 200 %.
