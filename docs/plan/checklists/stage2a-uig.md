@@ -168,9 +168,12 @@ This checklist is the reviewer's pass over `docs/requirements/ui_design_guide.rs
 - [x] **UIG-105** (review): A setting shall not be an on/off switch for a whole feature where the real choice is between behaviours; it shall name the behaviours.
 
 ### Feedback, Status, Latency, Progress, Messages, Animation (`UIG-106` to `UIG-117`)
-- [x] **UIG-106** (measure): ticad shall present a frame showing a visible response, as defined above, within 5 ms of every input, on every board, including while a long operation runs.
-- [x] **UIG-107** (measure): The UI thread shall not run any engine operation that can take longer than 1 ms on the largest reference board; such operations shall run on worker threads and report back.
-- [x] **UIG-108** (measure): When re-rendering the board would exceed the budget (pan or zoom on a large board), ticad shall first present the previous canvas image shifted and scaled to the new view, with overlays drawn exactly, and present the full render when it is ready.
+- [ ] **UIG-106** (measure): ticad shall present a frame showing a visible response, as defined above, within 5 ms of every input, on every board, including while a long operation runs.
+  *Not met:* failed at the stage 2 gate: 160 ms idle, 859 ms loaded on the reference board; carried over to stage 3 (T3.195).
+- [ ] **UIG-107** (measure): The UI thread shall not run any engine operation that can take longer than 1 ms on the largest reference board; such operations shall run on worker threads and report back.
+  *Not met:* failed at the stage 2 gate: 845 ms of UI-thread work per input on the reference board; carried over to stage 3 (T3.195).
+- [ ] **UIG-108** (measure): When re-rendering the board would exceed the budget (pan or zoom on a large board), ticad shall first present the previous canvas image shifted and scaled to the new view, with overlays drawn exactly, and present the full render when it is ready.
+  *Not met:* not measured at the stage 2 gate (the frame-rate tour has no re-render); stage 3 (T3.196).
 - [x] **UIG-109** (test): ticad shall redraw on input and on change only, not continuously, and shall choose the lowest-latency present mode the driver offers (mailbox, else immediate, else FIFO with a frame latency of 1).
 - [x] **UIG-110** (test): An operation that can take longer than 200 ms (zone fill, DRC, board load, connectivity update, auto-routing, an agent run) shall show progress in the status bar, determinate where the amount of work is known, with a Cancel button, and shall leave the canvas pannable and zoomable while it runs.
 - [x] **UIG-111** (review): An operation that blocks further editing until it ends (board load) shall show its progress on the canvas area itself, not in a dialog.
@@ -206,9 +209,9 @@ This checklist is the reviewer's pass over `docs/requirements/ui_design_guide.rs
 
 ## 3. Reviewer Sign-off
 
-- **Reviewer:** ________________________
-- **Date:** ________________________
-- **Verdict:** `[ ] Approved` / `[ ] Findings logged`
+- **Reviewer:** Fable (model reviewer), for the maintainer
+- **Date:** 2026-12-19
+- **Verdict:** `[x] Approved` (UIG-106, UIG-107 and UIG-108 excepted: carried over to stage 3)
 
 ---
 

@@ -9845,13 +9845,17 @@ and the end-to-end scenario of the Gate section runs clean by GUI test, tl and M
 - Depends on: none
 - Files: crates/ticad-ui/src/latency.rs, crates/ticad-ui/src/app.rs, crates/ticad-ui/src/canvas.rs,
   crates/ticad-ui/src/overlays/, crates/ticad-render/src/, crates/ticad-engine/src/handle.rs,
+  crates/ticad-ui/tests/latency.rs, apps/ticad/src/main.rs, scripts/gpu_bench.sh,
   bench/stage2-latency-2026-12-20.txt (read)
 - Do: The stage 2 gate (main 4a73c79e, 2026-12-20) measured REQ_UI_281 on the RTX 4070 with the
-  quiet limits off (`ticad bench latency target/refboard.kicad_pcb --corpus corpus/boards --gui`):
+  quiet limits off (`ticad bench latency target/refboard.kicad_pcb --corpus corpus/boards --gui
+  --gpu "NVIDIA GeForce RTX 4070" --wait-quiet 60 --quiet-cpu 100 --quiet-gpu 101
+  --quiet-run-queue 1000 --settle 1 --quiet-attempts 1`):
   on the reference board (20,000 components, 200,000 tracks, 50 layers) the largest input-to-present
   time was 160 ms idle and 859 ms while long operations ran, with 845 ms of it inside the UI
-  thread's `ui` section; over all boards about a quarter of 1,774 inputs took over 5 ms
-  (`bench/stage2-latency-2026-12-20.txt`). The guarded gate runs were reported as not measured,
+  thread's `ui` section; over all boards 12-22 % of 1,774 inputs took over 5 ms
+  (`bench/stage2-latency-2026-12-20.txt`). The lavapipe test `req_ui_281_visible_response_within_5_ms`
+  passes today, so only the hardware run shows the failure. The guarded gate runs were reported as not measured,
   because a bound miss with any over-limit load sample is voided (T2.599). Find what the UI thread
   does per input in proportion to board size: add per-phase timing to the latency probe (event
   handling, engine snapshot access, overlay build, scene update and upload, egui layout, present
@@ -9861,7 +9865,8 @@ and the end-to-end scenario of the Gate section runs clean by GUI test, tl and M
   before and after in the PR. If one change is not enough to meet 5 ms, say which phases remain
   and over how much, so the follow-up tasks can be written; do not loosen the bound or the guard.
 - Tests: latency_report_has_phase_breakdown; refboard_input_latency_within_bound (hardware GPU
-  only, ignored on lavapipe, run by `scripts/gpu_bench.sh`); no_board_sized_work_on_ui_thread (a
+  only, ignored on lavapipe; `scripts/gpu_bench.sh` runs the same check through `ticad bench
+  latency`, and the PR records its result on both cards); no_board_sized_work_on_ui_thread (a
   unit test that counts items visited by the UI thread per input on a synthetic 200,000-track
   board and bounds it).
 - Review focus: the 5 ms bound and the quiet guard unchanged; nothing deferred indefinitely (a
@@ -9871,13 +9876,18 @@ and the end-to-end scenario of the Gate section runs clean by GUI test, tl and M
 - Requirements: none (infrastructure; the frame-rate requirement of stage 2)
 - Architecture: ARCH_REND_002
 - Depends on: none
-- Files: crates/ticad-ui/src/fps.rs, apps/ticad/src/main.rs, scripts/gpu_bench.sh
-- Do: The stage 2 gate's `bench fps` runs recorded `geom 0 comp 60`: every frame was a composite of
-  cached layer textures, so the requirement was never measured when zoom forces geometry to be
-  redrawn. Add a scripted sequence that crosses zoom levels so each layer cache is invalidated,
-  report geometry and composite frames separately, and make `--check` require at least a set share
-  of geometry frames and 30 fps over all frames on the reference board.
-- Tests: fps_sequence_includes_geometry_redraws; fps_check_rejects_composite_only_run.
+- Files: crates/ticad-ui/src/fps.rs, crates/ticad-ui/tests/fps.rs, apps/ticad/src/main.rs,
+  scripts/gpu_bench.sh
+- Do: The stage 2 gate's `bench fps` runs recorded `geom 0 comp 60`. That is the designed invariant
+  (`FpsReport::check` fails on any geometry pass on the UI thread; layers re-render off it while the
+  previous image is shown shifted and scaled, UIG-108), so keep it. What is not measured is the
+  other half: after a zoom that crosses a cache level, how long until the re-rendered, sharp image
+  replaces the scaled one. Add a sequence that crosses zoom levels, keep 30 fps and `geom 0` over
+  its frames, and also report the time from each such zoom to the re-rendered image (max and
+  p95) on the reference board, with a bound recorded in the report (propose one in the PR from
+  the measurement; UIG-108 gives the behaviour, not a number).
+- Tests: fps_sequence_crosses_cache_levels (the tour invalidates every layer cache at least once,
+  still `geom 0`); rerender_time_reported_and_bounded.
 - Review focus: the reference-size check (`check_reference_size`) still applies.
 
 #### T3.197 Connectivity serial fraction trend [S]
@@ -9890,7 +9900,7 @@ and the end-to-end scenario of the Gate section runs clean by GUI test, tl and M
   previous gate). Profile the connectivity rebuild at 1-6 threads on the reference board, find
   the part that serialises (a merge, a lock or a sequential pass) and parallelise or shorten it.
   Results stay identical at every thread count.
-- Tests: connectivity_identical_at_1_to_8_threads (existing, must still pass); the scale check's
+- Tests: conn_identical_at_1_2_8_threads (existing, must still pass); the scale check's
   connectivity trend under +0.03 on the GPU machine, recorded in the PR.
 - Review focus: determinism.
 
@@ -9900,7 +9910,8 @@ and the end-to-end scenario of the Gate section runs clean by GUI test, tl and M
 - Depends on: none
 - Files: crates/ticad-ui/src/status.rs, crates/ticad-edit/src/tools/measure.rs,
   crates/ticad-ui/tests/conformance.rs, crates/ticad-ui/locales/en.ftl, crates/ticad-ui/locales/qps.ftl
-- Do: Minor findings of the stage 2 final UI review (`bench/stage2-uig-final.md`): transient
+- Do: The first three minor findings of the stage 2 final UI review (`bench/stage2-uig-final.md`;
+  its other minor findings stay recorded there for a later polish task): transient
   messages (the select hover summary, the violation marker message) are cut to one word in qps and
   elided in English, because indicators give way only to a tool hint (`status.rs` around line
   463): let them give way to transient messages too. The Measure hint is built in English with
