@@ -749,6 +749,110 @@ and the end-to-end scenario of the Gate section runs clean by GUI test, tl and M
 - Review focus: ends are pad UUIDs, never coordinates; lengths are integer nanometres; no per-kind
   code in the generic object commands; boards without bonds are byte-identical to before.
 
+#### T3.195 Input latency on the reference board: profile and fix the UI thread [M]
+- Requirements: none (infrastructure; the stage 2 input-latency requirement, carried over)
+- Architecture: ARCH_UI_001, ARCH_CORE_004, ARCH_REND_002
+- Depends on: none
+- Files: crates/ticad-ui/src/latency.rs, crates/ticad-ui/src/app.rs, crates/ticad-ui/src/canvas.rs,
+  crates/ticad-ui/src/overlays/, crates/ticad-render/src/, crates/ticad-engine/src/handle.rs,
+  crates/ticad-ui/tests/latency.rs, apps/ticad/src/main.rs, scripts/gpu_bench.sh,
+  bench/stage2-latency-2026-12-20.txt (read)
+- Do: The stage 2 gate (main 4a73c79e, 2026-12-20) measured REQ_UI_281 on the RTX 4070 with the
+  quiet limits off (`ticad bench latency target/refboard.kicad_pcb --corpus corpus/boards --gui
+  --gpu "NVIDIA GeForce RTX 4070" --wait-quiet 60 --quiet-cpu 100 --quiet-gpu 101
+  --quiet-run-queue 1000 --settle 1 --quiet-attempts 1`):
+  on the reference board (20,000 components, 200,000 tracks, 50 layers) the largest input-to-present
+  time was 160 ms idle and 859 ms while long operations ran, with 845 ms of it inside the UI
+  thread's `ui` section; over all boards 12-22 % of 1,774 inputs took over 5 ms
+  (`bench/stage2-latency-2026-12-20.txt`). The lavapipe test `req_ui_281_visible_response_within_5_ms`
+  passes today, so only the hardware run shows the failure. The guarded gate runs were reported as not measured,
+  because a bound miss with any over-limit load sample is voided (T2.599). Find what the UI thread
+  does per input in proportion to board size: add per-phase timing to the latency probe (event
+  handling, engine snapshot access, overlay build, scene update and upload, egui layout, present
+  wait) and record it in the report. Then move every board-sized piece off the UI thread or bound
+  it per frame, as ARCH_REND_002 and the stage 2a latency rule already require (workers build;
+  the UI thread uploads bounded pieces and shows the last image). Report the per-phase numbers
+  before and after in the PR. If one change is not enough to meet 5 ms, say which phases remain
+  and over how much, so the follow-up tasks can be written; do not loosen the bound or the guard.
+- Tests: latency_report_has_phase_breakdown; refboard_input_latency_within_bound (hardware GPU
+  only, ignored on lavapipe; `scripts/gpu_bench.sh` runs the same check through `ticad bench
+  latency`, and the PR records its result on both cards); no_board_sized_work_on_ui_thread (a
+  unit test that counts items visited by the UI thread per input on a synthetic 200,000-track
+  board and bounds it).
+- Review focus: the 5 ms bound and the quiet guard unchanged; nothing deferred indefinitely (a
+  pending result shows the previous image, UIG-108).
+
+#### T3.196 Frame rate when layers must be redrawn [S]
+- Requirements: none (infrastructure; the frame-rate requirement of stage 2)
+- Architecture: ARCH_REND_002
+- Depends on: none
+- Files: crates/ticad-ui/src/fps.rs, crates/ticad-ui/tests/fps.rs, apps/ticad/src/main.rs,
+  scripts/gpu_bench.sh
+- Do: The stage 2 gate's `bench fps` runs recorded `geom 0 comp 60`. That is the designed invariant
+  (`FpsReport::check` fails on any geometry pass on the UI thread; layers re-render off it while the
+  previous image is shown shifted and scaled, UIG-108), so keep it. What is not measured is the
+  other half: after a zoom that crosses a cache level, how long until the re-rendered, sharp image
+  replaces the scaled one. Add a sequence that crosses zoom levels, keep 30 fps and `geom 0` over
+  its frames, and also report the time from each such zoom to the re-rendered image (max and
+  p95) on the reference board, with a bound recorded in the report (propose one in the PR from
+  the measurement; UIG-108 gives the behaviour, not a number).
+- Tests: fps_sequence_crosses_cache_levels (the tour invalidates every layer cache at least once,
+  still `geom 0`); rerender_time_reported_and_bounded.
+- Review focus: the reference-size check (`check_reference_size`) still applies.
+
+#### T3.197 Connectivity serial fraction trend [S]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_CORE_009
+- Depends on: none
+- Files: crates/ticad-conn/src/, scripts/scale_check.sh (read)
+- Do: `scripts/scale_check.sh` at the stage 2 gate warned that connectivity's serial fraction rises
+  with threads, 0.041 at 2 threads to 0.091 at 6 (+0.050, flag at +0.03; it rose +0.039 at the
+  previous gate). Profile the connectivity rebuild at 1-6 threads on the reference board, find
+  the part that serialises (a merge, a lock or a sequential pass) and parallelise or shorten it.
+  Results stay identical at every thread count.
+- Tests: conn_identical_at_1_2_8_threads (existing, must still pass); the scale check's
+  connectivity trend under +0.03 on the GPU machine, recorded in the PR.
+- Review focus: determinism.
+
+#### T3.198 Status bar messages and the Measure hint [S]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_UI_003
+- Depends on: none
+- Files: crates/ticad-ui/src/status.rs, crates/ticad-edit/src/tools/measure.rs,
+  crates/ticad-ui/tests/conformance.rs, crates/ticad-ui/locales/en.ftl, crates/ticad-ui/locales/qps.ftl
+- Do: The first three minor findings of the stage 2 final UI review (`bench/stage2-uig-final.md`;
+  its other minor findings stay recorded there for a later polish task): transient
+  messages (the select hover summary, the violation marker message) are cut to one word in qps and
+  elided in English, because indicators give way only to a tool hint (`status.rs` around line
+  463): let them give way to transient messages too. The Measure hint is built in English with
+  " | " separators (`tools/measure.rs` around 548-556), so its next expected input is the part that
+  is cut: make it translated " · " parts with the next input first. The T2.608 check
+  (`check_status_bar_for_captured_screen` in `conformance.rs`) covers only dark en and qps and
+  ignores transient messages: extend it to transient messages and to the light variant.
+- Tests: transient_message_first_part_whole (select and violation_marker, en and qps);
+  measure_hint_next_input_shown; the extended captured-screen check.
+- Review focus: `select_*`, `violation_marker_*`, `measure_*` screenshots.
+
+#### T3.199 Stage 2 UI polish: remaining review findings [M]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_UI_003
+- Depends on: T3.198
+- Files: crates/ticad-edit/src/overlays/markers.rs, crates/ticad-ui/src/overlays/,
+  crates/ticad-ui/src/status.rs, crates/ticad-ui/src/panels/, crates/ticad-ui/src/tokens.rs,
+  crates/ticad-ui/tests/conformance.rs, bench/stage2-uig-final.md (read)
+- Do: Fix the minor findings of the stage 2 final UI review that T3.198 does not cover (all are
+  listed in `bench/stage2-uig-final.md`). Chief among them: canvas label offsets do not follow the
+  UI scale (at 150 % and 200 % the net labels in `violation_marker_*` overlap and the marker
+  label touches its glyph; `emit_marker_label` uses a fixed 12 px offset; the move snap label sits
+  on the footprint outline), so scale every canvas label offset by the UI scale; with no board the
+  status bar's zoom cell disappears and later cells shift (UIG-015); the F.Mask swatch differs
+  between themes and from the canvas; History rows are never captured (add a screen with rows);
+  plus the remaining elided cells, the Object List last row and the `_200w` toolbox scroll
+  indicator named in the review.
+- Tests: canvas_labels_clear_at_every_scale (100, 150 and 200 %); status_cells_stable_without_board;
+  layer_swatch_matches_canvas_colour; history_rows_screen_in_catalogue.
+- Review focus: the named screens at 150 % and 200 %.
+
 ### Wave 2
 
 #### T3.042 Delay model: layer velocity and via barrels [S]
@@ -3351,7 +3455,9 @@ Stage 3 ends when every item below holds on `main`.
 
 1. **Requirement tests.** `python3 scripts/stage_gate.py 3` reports every requirement of stages
    1, 2 and 3 as pass (no fail, no missing): the 247 requirements of this stage and the 705 of
-   the earlier stages.
+   the earlier stages. REQ_UI_281 (input latency within 5 ms), which failed at the stage 2 gate and
+   was carried over by the maintainer's decision of 2026-12-20, passes on both RTX cards of the GPU
+   machine through `scripts/gpu_bench.sh` (T3.195).
 2. **Plan check.** `python3 scripts/plan_check.py --reqs docs/plan/parts/stage3.txt
    docs/plan/stages/stage3.md` reports 0 problems.
 3. **Workspace tests.** `cargo test --workspace` passes, including the kicad-cli parity tests

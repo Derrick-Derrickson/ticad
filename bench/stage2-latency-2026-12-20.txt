@@ -1,0 +1,9 @@
+ticad-report 1 latency
+events 1774
+max_ns 858617977
+dropped 0
+histogram 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 128 685 562 182 82 86 1 0 4 7 37 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+
+# summary line from the run
+NVIDIA GeForce RTX 4070 (Hardware) | refboard.kicad_pcb | 96 events | idle max 160.13 ms | loaded max 858.62 ms | max 858.62 ms | ui-section ui 844.91 ms | load tasks 2029532 (overlapped 2029538)
+ticad bench latency: refboard.kicad_pcb bound missed: max input-to-present latency 858.618 ms (idle 160.132 ms, loaded 858.618 ms) exceeds 5.000 ms (UIG-106)
