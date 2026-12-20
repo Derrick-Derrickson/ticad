@@ -750,7 +750,7 @@ and the end-to-end scenario of the Gate section runs clean by GUI test, tl and M
   code in the generic object commands; boards without bonds are byte-identical to before.
 
 #### T3.195 Input latency on the reference board: profile and fix the UI thread [M]
-- Requirements: REQ_UI_281
+- Requirements: none (infrastructure; the stage 2 input-latency requirement, carried over)
 - Architecture: ARCH_UI_001, ARCH_CORE_004, ARCH_REND_002
 - Depends on: none
 - Files: crates/ticad-ui/src/latency.rs, crates/ticad-ui/src/app.rs, crates/ticad-ui/src/canvas.rs,
@@ -778,7 +778,7 @@ and the end-to-end scenario of the Gate section runs clean by GUI test, tl and M
   pending result shows the previous image, UIG-108).
 
 #### T3.196 Frame rate when layers must be redrawn [S]
-- Requirements: REQ_UI_253
+- Requirements: none (infrastructure; the frame-rate requirement of stage 2)
 - Architecture: ARCH_REND_002
 - Depends on: none
 - Files: crates/ticad-ui/src/fps.rs, apps/ticad/src/main.rs, scripts/gpu_bench.sh

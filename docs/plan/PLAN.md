@@ -9840,7 +9840,7 @@ and the end-to-end scenario of the Gate section runs clean by GUI test, tl and M
   code in the generic object commands; boards without bonds are byte-identical to before.
 
 #### T3.195 Input latency on the reference board: profile and fix the UI thread [M]
-- Requirements: REQ_UI_281
+- Requirements: none (infrastructure; the stage 2 input-latency requirement, carried over)
 - Architecture: ARCH_UI_001, ARCH_CORE_004, ARCH_REND_002
 - Depends on: none
 - Files: crates/ticad-ui/src/latency.rs, crates/ticad-ui/src/app.rs, crates/ticad-ui/src/canvas.rs,
@@ -9868,7 +9868,7 @@ and the end-to-end scenario of the Gate section runs clean by GUI test, tl and M
   pending result shows the previous image, UIG-108).
 
 #### T3.196 Frame rate when layers must be redrawn [S]
-- Requirements: REQ_UI_253
+- Requirements: none (infrastructure; the frame-rate requirement of stage 2)
 - Architecture: ARCH_REND_002
 - Depends on: none
 - Files: crates/ticad-ui/src/fps.rs, apps/ticad/src/main.rs, scripts/gpu_bench.sh
@@ -18942,14 +18942,14 @@ Every requirement, its stage and the tasks that deliver it. Statements are in
 | REQ_UI_221 | Session file restore | T2.146 |
 | REQ_UI_222 | Session view restore | T2.146 |
 | REQ_UI_234 | Macro recording and replay | T2.073 |
-| REQ_UI_253 | Large-board pan and zoom rate | T2.127, T3.196 |
+| REQ_UI_253 | Large-board pan and zoom rate | T2.127 |
 | REQ_UI_255 | Long operation progress indication | T2.120 |
 | REQ_UI_256 | Long operation cancellation | T2.120 |
 | REQ_UI_265 | Colour-blind colour presets | T2.048 |
 | REQ_UI_266 | Scalable UI fonts | T2.035 |
 | REQ_UI_268 | Command tooltips | T2.032 |
 | REQ_UI_279 | Command line in the main window | T2.139 |
-| REQ_UI_281 | Input response within 5 ms | T2.150, T3.195 |
+| REQ_UI_281 | Input response within 5 ms | T2.150 |
 | REQ_UI_282 | Linux on any current GPU | T2.028 |
 | REQ_UI_283 | Industry-standard default layer colours | T2.009 |
 | REQ_UI_285 | Software renderer notice | T2.121 |
