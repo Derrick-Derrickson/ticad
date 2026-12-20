@@ -833,6 +833,26 @@ and the end-to-end scenario of the Gate section runs clean by GUI test, tl and M
   measure_hint_next_input_shown; the extended captured-screen check.
 - Review focus: `select_*`, `violation_marker_*`, `measure_*` screenshots.
 
+#### T3.199 Stage 2 UI polish: remaining review findings [M]
+- Requirements: none (infrastructure)
+- Architecture: ARCH_UI_003
+- Depends on: T3.198
+- Files: crates/ticad-edit/src/overlays/markers.rs, crates/ticad-ui/src/overlays/,
+  crates/ticad-ui/src/status.rs, crates/ticad-ui/src/panels/, crates/ticad-ui/src/tokens.rs,
+  crates/ticad-ui/tests/conformance.rs, bench/stage2-uig-final.md (read)
+- Do: Fix the minor findings of the stage 2 final UI review that T3.198 does not cover (all are
+  listed in `bench/stage2-uig-final.md`). Chief among them: canvas label offsets do not follow the
+  UI scale (at 150 % and 200 % the net labels in `violation_marker_*` overlap and the marker
+  label touches its glyph; `emit_marker_label` uses a fixed 12 px offset; the move snap label sits
+  on the footprint outline), so scale every canvas label offset by the UI scale; with no board the
+  status bar's zoom cell disappears and later cells shift (UIG-015); the F.Mask swatch differs
+  between themes and from the canvas; History rows are never captured (add a screen with rows);
+  plus the remaining elided cells, the Object List last row and the `_200w` toolbox scroll
+  indicator named in the review.
+- Tests: canvas_labels_clear_at_every_scale (100, 150 and 200 %); status_cells_stable_without_board;
+  layer_swatch_matches_canvas_colour; history_rows_screen_in_catalogue.
+- Review focus: the named screens at 150 % and 200 %.
+
 ### Wave 2
 
 #### T3.042 Delay model: layer velocity and via barrels [S]
