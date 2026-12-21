@@ -88,6 +88,7 @@ pub mod markers;
 pub mod outline;
 pub mod pipeline;
 pub mod place_modes;
+pub mod place_auto;
 pub mod place_region;
 pub mod room_move;
 pub mod setup;
