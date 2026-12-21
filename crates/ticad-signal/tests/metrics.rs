@@ -37,11 +37,20 @@ fn reference_track_len(t: &Track) -> Nm {
 
 #[test]
 fn metrics_length_matches_segment_sum() {
+    let mut saw_arc = false;
     for name in [
         "pic_programmer/pic_programmer.kicad_pcb",
         "multichannel/multichannel_mixer.kicad_pcb",
+        "stickhub/StickHub.kicad_pcb",
     ] {
         let board = load_corpus(name);
+        if board
+            .tracks
+            .iter()
+            .any(|t| matches!(t.geom, TrackGeom::Arc { .. }))
+        {
+            saw_arc = true;
+        }
         let snap = Snapshot::new(1, Arc::new(board));
 
         for net_idx in 1..snap.board.nets.len() {
@@ -81,6 +90,56 @@ fn metrics_length_matches_segment_sum() {
             assert_eq!(m.via_count, expected_vias, "{name} net {net_idx} vias");
         }
     }
+    assert!(saw_arc, "expected at least one corpus board with arc tracks");
+}
+
+#[test]
+fn metrics_arc_length_and_path() {
+    let pcb = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
+  (general (thickness 1.6))
+  (paper "A4")
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+  (net 0 "")
+  (net 1 "SIG")
+  (footprint "Lib:Pad" (layer "F.Cu") (uuid "fp-1") (at 0 0)
+    (property "Reference" "U1" (at 0 0) (layer "F.Cu"))
+    (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "SIG") (uuid "pad-1")))
+  (footprint "Lib:Pad" (layer "F.Cu") (uuid "fp-2") (at 10 0)
+    (property "Reference" "U2" (at 0 0) (layer "F.Cu"))
+    (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "SIG") (uuid "pad-2")))
+  (footprint "Lib:Pad" (layer "F.Cu") (uuid "fp-3") (at 15 0)
+    (property "Reference" "U3" (at 0 0) (layer "F.Cu"))
+    (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "SIG") (uuid "pad-3")))
+  (arc (start 0 0) (mid 5 5) (end 10 0) (width 0.25) (layer "F.Cu") (net 1) (uuid "arc-1"))
+  (segment (start 10 0) (end 15 0) (width 0.25) (layer "F.Cu") (net 1) (uuid "seg-1"))
+)
+"#;
+    let dir = std::env::temp_dir().join(format!("ticad-sig-arc-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join("arc.kicad_pcb");
+    std::fs::write(&p, pcb).unwrap();
+    let (board, _) = ticad_model::load(&p).unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+
+    let net = board.net("SIG").unwrap();
+    let u1 = PinId::from_ref(&board, "U1", "1").unwrap();
+    let u2 = PinId::from_ref(&board, "U2", "1").unwrap();
+    let u3 = PinId::from_ref(&board, "U3", "1").unwrap();
+
+    let snap = Snapshot::new(1, Arc::new(board));
+    let m = NetMetrics::of(&snap, net);
+
+    // Semicircle of radius 5 mm: round(5e6 * pi) = 15_707_963 nm, plus 5 mm segment.
+    let expected_arc: Nm = 15_707_963;
+    let expected_seg: Nm = 5_000_000;
+    assert_eq!(m.total_length, expected_arc + expected_seg);
+    assert_eq!(
+        m.length_by_layer.get(&LayerId::F_CU).copied(),
+        Some(expected_arc + expected_seg)
+    );
+    assert_eq!(m.path(u1, u2), Some(expected_arc));
+    assert_eq!(m.path(u2, u3), Some(expected_seg));
+    assert_eq!(m.path(u1, u3), Some(expected_arc + expected_seg));
 }
 
 #[test]
