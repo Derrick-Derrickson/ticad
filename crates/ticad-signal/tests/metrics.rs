@@ -3,10 +3,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 use ticad_core::jobs::Jobs;
+use ticad_core::ops::ItemRef;
 use ticad_core::{Op, Session, Snapshot};
 use ticad_geom::prim::ArcC;
 use ticad_model::par::NoCtx;
-use ticad_model::{Board, LayerId, NetId, Nm, Point, Track, TrackGeom};
+use ticad_model::{Board, ItemKind, LayerId, NetId, Nm, Point, Track, TrackGeom};
 use ticad_signal::{MetricsCache, NetMetrics, PinId};
 
 fn load_corpus(name: &str) -> Board {
@@ -251,6 +252,82 @@ fn metrics_cache_recomputes_only_touched_nets() {
     assert_eq!(recomputed, vec![net_a]);
     assert_eq!(cache.get(net_a).unwrap().total_length, 15_000_000);
     assert_eq!(cache.get(net_b).unwrap().total_length, 20_000_000);
+}
+
+#[test]
+fn metrics_cache_handles_footprint_removal_and_undo() {
+    let pcb = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
+  (general (thickness 1.6))
+  (paper "A4")
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
+  (net 0 "")
+  (net 1 "NET_A")
+  (net 2 "NET_B")
+  (footprint "Lib:Pad" (layer "F.Cu") (uuid "fp-u1") (at 0 0)
+    (property "Reference" "U1" (at 0 0) (layer "F.Cu"))
+    (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "NET_A") (uuid "pad-u1")))
+  (footprint "Lib:Pad" (layer "F.Cu") (uuid "fp-u2") (at 0 10)
+    (property "Reference" "U2" (at 0 0) (layer "F.Cu"))
+    (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 2 "NET_B") (uuid "pad-u2")))
+  (footprint "Lib:Pad" (layer "F.Cu") (uuid "fp-u3") (at 10 10)
+    (property "Reference" "U3" (at 0 0) (layer "F.Cu"))
+    (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 2 "NET_B") (uuid "pad-u3")))
+  (footprint "Lib:Pad" (layer "F.Cu") (uuid "fp-u4") (at 25 10)
+    (property "Reference" "U4" (at 0 0) (layer "F.Cu"))
+    (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 2 "NET_B") (uuid "pad-u4")))
+  (segment (start 0 10) (end 10 10) (width 0.25) (layer "F.Cu") (net 2) (uuid "tb-1"))
+  (segment (start 10 10) (end 25 10) (width 0.25) (layer "F.Cu") (net 2) (uuid "tb-2"))
+)
+"#;
+    let dir = std::env::temp_dir().join(format!("ticad-sig-fp-shift-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join("fp_shift.kicad_pcb");
+    std::fs::write(&p, pcb).unwrap();
+    let mut session = Session::open(&p).unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+
+    let rx = session.subscribe();
+    let snap0 = session.snapshot();
+    let net_b = snap0.board.net("NET_B").unwrap();
+
+    let mut cache = MetricsCache::build(&snap0, &NoCtx).unwrap();
+    let u2_0 = PinId::from_ref(&snap0.board, "U2", "1").unwrap();
+    let u3_0 = PinId::from_ref(&snap0.board, "U3", "1").unwrap();
+    assert_eq!(cache.get(net_b).unwrap().path(u2_0, u3_0), Some(10_000_000));
+
+    // Remove U1 (NET_A), shifting U2, U3, U4 indices down by 1.
+    session
+        .apply(vec![Op::Remove(ItemRef::new(ItemKind::Footprint, "fp-u1"))])
+        .unwrap();
+    let dirty1 = rx.recv().unwrap();
+    let snap1 = session.snapshot();
+    cache.update(&snap1, &dirty1, &NoCtx).unwrap();
+
+    for idx in 1..snap1.board.nets.len() {
+        let net = NetId(idx as u32);
+        assert_eq!(cache.get(net), Some(&NetMetrics::of(&snap1, net)));
+    }
+    let u2_1 = PinId::from_ref(&snap1.board, "U2", "1").unwrap();
+    let u3_1 = PinId::from_ref(&snap1.board, "U3", "1").unwrap();
+    let u4_1 = PinId::from_ref(&snap1.board, "U4", "1").unwrap();
+    assert_eq!(cache.get(net_b).unwrap().path(u2_1, u3_1), Some(10_000_000));
+    assert_eq!(cache.get(net_b).unwrap().path(u2_1, u4_1), Some(25_000_000));
+
+    // Undo restores U1, shifting U2, U3, U4 indices back up by 1.
+    assert!(session.undo());
+    let dirty2 = rx.recv().unwrap();
+    let snap2 = session.snapshot();
+    cache.update(&snap2, &dirty2, &NoCtx).unwrap();
+
+    for idx in 1..snap2.board.nets.len() {
+        let net = NetId(idx as u32);
+        assert_eq!(cache.get(net), Some(&NetMetrics::of(&snap2, net)));
+    }
+    let u2_2 = PinId::from_ref(&snap2.board, "U2", "1").unwrap();
+    let u3_2 = PinId::from_ref(&snap2.board, "U3", "1").unwrap();
+    let u4_2 = PinId::from_ref(&snap2.board, "U4", "1").unwrap();
+    assert_eq!(cache.get(net_b).unwrap().path(u2_2, u3_2), Some(10_000_000));
+    assert_eq!(cache.get(net_b).unwrap().path(u2_2, u4_2), Some(25_000_000));
 }
 
 #[test]

@@ -10,7 +10,7 @@ use ticad_geom::prim::ArcC;
 use ticad_geom::index::via_layers;
 use ticad_geom::{CopperIndex, ItemRef};
 use ticad_model::par::{par_items, Cancelled, NoCtx, TaskCtx};
-use ticad_model::{Board, LayerId, NetId, Nm, Point, Track, TrackGeom};
+use ticad_model::{Board, ItemKind, LayerId, NetId, Nm, Point, Track, TrackGeom};
 
 /// Identifies a pad on a board by its footprint index and pad index within that footprint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -183,6 +183,14 @@ impl NetMetrics {
 
     /// Returns the shortest copper path length in nanometres between `pin_a` and `pin_b` on this
     /// net, or `None` if either pin is not on this net or they are not connected by copper.
+    ///
+    /// Notes on geometric precision and scope:
+    /// - Straight segments split at interior T-junctions are measured piece by piece, so `path()`
+    ///   along a split segment can differ from [`track_length`] by up to 1 nm per split.
+    /// - Arcs are not split at interior T-junctions.
+    /// - A track endpoint landing mid-way on another track's width (off its centerline) is not
+    ///   joined.
+    /// - Zone copper is not included in `path()`.
     pub fn path(&self, pin_a: PinId, pin_b: PinId) -> Option<Nm> {
         self.graph.shortest_path(pin_a, pin_b)
     }
@@ -468,6 +476,10 @@ impl MetricsCache {
 
     /// Updates the cache for `snapshot` using `dirty`, recomputing only the touched nets in
     /// parallel via `ctx`. Returns the sorted list of recomputed `NetId`s.
+    ///
+    /// Falls back to a full rebuild if the cache is empty, `dirty` is whole-board, any footprint
+    /// or pad was added or removed (which shifts positional [`PinId`]s), or `dirty.rev` does not
+    /// immediately follow the cached revision.
     pub fn update(
         &mut self,
         snapshot: &Snapshot,
@@ -480,7 +492,16 @@ impl MetricsCache {
         // Drop any nets that were removed by undo/abort.
         self.by_net.retain(|id, _| (id.0 as usize) < num_nets);
 
-        let full_rebuild = self.rev.is_none() || dirty.is_whole_board();
+        // Adding or removing a footprint or pad shifts positional PinId indices across the board
+        // or within that footprint, so cached graphs on untouched nets would hold stale keys.
+        let indices_shifted = dirty
+            .added
+            .iter()
+            .chain(dirty.removed.iter())
+            .any(|r| matches!(r.kind, ItemKind::Footprint | ItemKind::Pad));
+        let rev_skipped = self.rev.is_some_and(|r| dirty.rev != r + 1);
+        let full_rebuild =
+            self.rev.is_none() || dirty.is_whole_board() || indices_shifted || rev_skipped;
         let target_nets: Vec<NetId> = if full_rebuild {
             (1..num_nets).map(|i| NetId(i as u32)).collect()
         } else {
