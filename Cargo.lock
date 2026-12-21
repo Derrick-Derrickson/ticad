@@ -4005,6 +4005,16 @@ name = "ticad-sexpr"
 version = "0.3.0"
 
 [[package]]
+name = "ticad-signal"
+version = "0.3.0"
+dependencies = [
+ "ticad-conn",
+ "ticad-core",
+ "ticad-geom",
+ "ticad-model",
+]
+
+[[package]]
 name = "ticad-testkit"
 version = "0.3.0"
 dependencies = [
