@@ -24,6 +24,7 @@ pub mod live_optimise;
 pub mod loops;
 pub mod microvia;
 pub mod modes;
+pub mod multi;
 pub mod neck;
 pub mod net_tie;
 pub mod optimise;
@@ -42,6 +43,7 @@ pub mod walk;
 
 pub use endpoints::{head_ratsnest, snap_end, HeadRatsnest, SnapTarget, TrackSplit};
 pub use microvia::{chain_members, microvia_chain, remove_chain_ops, MicroviaChain, MicroviaStyle};
+pub use multi::{drag_set, MultiRoute};
 pub use posture::infer_posture;
 pub use session::*;
 pub use session_state::*;

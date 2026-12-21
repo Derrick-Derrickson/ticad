@@ -35,6 +35,17 @@ pub fn drag_multi_with_cancel(
     mode: DragMode,
     is_cancelled: &dyn Fn() -> bool,
 ) -> Result<Vec<Op>, String> {
+    drag_multi_with_push_set(snapshot, items, delta, mode, is_cancelled, false)
+}
+
+pub(crate) fn drag_multi_with_push_set(
+    snapshot: &Snapshot,
+    items: &[DragItem],
+    delta: Point,
+    mode: DragMode,
+    is_cancelled: &dyn Fn() -> bool,
+    couple_set: bool,
+) -> Result<Vec<Op>, String> {
     let mut unique: Vec<DragItem> = Vec::with_capacity(items.len());
     for item in items {
         if !unique.contains(item) {
@@ -56,7 +67,7 @@ pub fn drag_multi_with_cancel(
         delta,
         mode.conflict == ConflictMode::Reject,
         is_cancelled,
-        |d| try_drag_multi_at(snapshot, &resolved, d, mode),
+        |d| try_drag_multi_at(snapshot, &resolved, d, mode, couple_set),
     )
 }
 
@@ -343,6 +354,7 @@ fn try_drag_multi_at(
     resolved: &ResolvedMulti,
     delta: Point,
     mode: DragMode,
+    couple_set: bool,
 ) -> Result<Vec<Op>, String> {
     let b = &*snapshot.board;
     let mut removed_tracks: Vec<String> = Vec::new();
@@ -469,17 +481,15 @@ fn try_drag_multi_at(
             work.tracks.retain(|t| !removed_track_set.contains(&t.uuid));
             work.vias.retain(|v| !removed_via_set.contains(&v.uuid));
 
-            let p = shove::push_movers(
-                &work,
-                &[],
-                &[],
-                &new_tracks,
-                &moved_vias,
-                shove::ShoveOptions {
-                    max_lines: 12,
-                    shove_vias: true,
-                },
-            )?;
+            let shove_opts = shove::ShoveOptions {
+                max_lines: 12,
+                shove_vias: true,
+            };
+            let p = if couple_set {
+                shove::push_set(&work, &[], &[], &new_tracks, &moved_vias, shove_opts)?
+            } else {
+                shove::push_movers(&work, &[], &[], &new_tracks, &moved_vias, shove_opts)?
+            };
 
             let mut all_removed_tracks = removed_tracks;
             for u in p.removed {
