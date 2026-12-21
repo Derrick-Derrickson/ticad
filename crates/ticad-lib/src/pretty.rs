@@ -38,9 +38,22 @@ impl PrettyLibrary {
     }
 }
 
+fn is_empty_uuid(node: &Sexpr) -> bool {
+    node.is("uuid") && node.arg(0).and_then(|a| a.as_str()).unwrap_or("").is_empty()
+}
+
+fn strip_empty_uuids(node: &mut Sexpr) {
+    if let Some(list) = node.as_list_mut() {
+        list.retain(|c| !is_empty_uuid(c));
+        for child in list.iter_mut() {
+            strip_empty_uuids(child);
+        }
+    }
+}
+
 /// Ensure a serialised `.kicad_mod` tree carries the library header (`version`, `generator`,
 /// optional `generator_version`), uses `name` as the footprint name, and omits board-only
-/// footprint-level `(at ...)` and empty `(uuid "")` nodes.
+/// footprint-level `(at ...)` and empty `(uuid "")` nodes at every depth.
 fn normalize_kicad_mod_tree(
     tree: &mut Sexpr,
     name: &str,
@@ -52,15 +65,11 @@ fn normalize_kicad_mod_tree(
     if list.len() >= 2 {
         list[1] = Sexpr::Str(name.to_owned());
     }
-    list.retain(|c| {
-        if c.is("at") {
-            return false;
-        }
-        if c.is("uuid") && c.arg(0).and_then(|a| a.as_str()).unwrap_or("").is_empty() {
-            return false;
-        }
-        true
-    });
+    list.retain(|c| !c.is("at"));
+    strip_empty_uuids(tree);
+    let Some(list) = tree.as_list_mut() else {
+        return;
+    };
 
     let has_version = list.iter().skip(2).any(|c| c.is("version"));
     let has_generator = list.iter().skip(2).any(|c| c.is("generator"));

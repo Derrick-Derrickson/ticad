@@ -149,10 +149,15 @@ fn pretty_save_fresh_and_uncached_writes_valid_kicad_mod() {
     let dir = tmp_dir("fresh");
     let pretty_dir = dir.join("Fresh.pretty");
     std::fs::create_dir_all(&pretty_dir).unwrap();
-    std::fs::write(pretty_dir.join("R_0603.kicad_mod"), SAMPLE_KICAD_MOD).unwrap();
+    std::fs::write(
+        pretty_dir.join("R_0603_1608Metric.kicad_mod"),
+        include_bytes!("data/R_0603_1608Metric.kicad_mod"),
+    )
+    .unwrap();
 
     // Load from one instance, then save from a fresh PrettyLibrary instance (no cache entry).
-    let fp = PrettyLibrary::open(&pretty_dir).load("R_0603").unwrap();
+    let fp = PrettyLibrary::open(&pretty_dir).load("R_0603_1608Metric").unwrap();
+    assert!(!fp.graphics.is_empty(), "fixture must contain graphic items");
     let fresh_lib = PrettyLibrary::open(&pretty_dir);
     fresh_lib.save("R_0603_Fresh", &fp).unwrap();
 
@@ -169,6 +174,7 @@ fn pretty_save_fresh_and_uncached_writes_valid_kicad_mod() {
     let reloaded = fresh_lib.load("R_0603_Fresh").unwrap();
     assert_eq!(reloaded.lib_id, "R_0603_Fresh");
     assert_eq!(reloaded.pads.len(), 2);
+    assert_eq!(reloaded.graphics.len(), fp.graphics.len());
 }
 
 #[test]
