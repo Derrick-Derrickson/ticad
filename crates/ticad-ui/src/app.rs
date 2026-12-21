@@ -88,6 +88,7 @@ pub struct ShellState {
     pub log: Vec<String>,
     pub(crate) remote: Vec<Remote>,
     pub(crate) scene_cache: Option<(u64, Arc<ticad_model::Board>, Arc<GpuScene>)>,
+    scene_worker: Option<SceneWorker>,
     pub(crate) gpu: Option<Gpu>,
     pub editor: EditorState,
     pub overlays: crate::overlays::OverlayRegistry,
@@ -132,7 +133,9 @@ pub struct ShellState {
     pub journal_size: Option<u64>,
     last_autosave_check_ms: Option<u64>,
     pending_autosave: Option<Receiver<Result<bool, String>>>,
+    pub(crate) board_bbox_cache: Option<(u64, usize, ticad_model::units::Rect)>,
     pub frame_ms: f32,
+    pub(crate) frame_phases: crate::latency::PhaseTimings,
     pub status: crate::status::StatusBarState,
     pub progress: crate::progress::ProgressTracker,
     pub window_focused: bool,
@@ -397,6 +400,7 @@ impl ShellState {
             log,
             remote,
             scene_cache: None,
+            scene_worker: None,
             gpu: None,
             editor,
             overlays: crate::overlays::OverlayRegistry::with_shell_settings(
@@ -450,7 +454,9 @@ impl ShellState {
             journal_size,
             last_autosave_check_ms: None,
             pending_autosave: None,
+            board_bbox_cache: None,
             frame_ms: 0.0,
+            frame_phases: crate::latency::PhaseTimings::default(),
             status,
             progress: crate::progress::ProgressTracker::new(),
             drc_prefill: crate::drc_prefill::DrcPrefillDialog::new(),
@@ -2010,6 +2016,7 @@ impl ShellState {
         s.snapshot = self.snapshot.clone();
         s.board_path = self.board_path.clone();
         s.scene_cache = self.scene_cache.clone();
+        s.scene_worker = None;
         s.gpu = self.gpu.clone();
         s.fitted = self.fitted;
         s.hover_tracker = self.hover_tracker.clone();
@@ -2044,6 +2051,25 @@ impl ShellState {
         s
     }
 
+    pub(crate) fn board_bbox(&mut self) -> ticad_model::units::Rect {
+        let Some(snap) = self.snapshot.as_ref() else {
+            return ticad_model::units::Rect {
+                min: ticad_model::units::Point::ZERO,
+                max: ticad_model::units::Point::ZERO,
+            };
+        };
+        let ptr = Arc::as_ptr(&snap.board) as usize;
+        if let Some((rev, cached_ptr, rect)) = self.board_bbox_cache
+            && rev == snap.rev
+            && cached_ptr == ptr
+        {
+            return rect;
+        }
+        let rect = snap.board.bbox();
+        self.board_bbox_cache = Some((snap.rev, ptr, rect));
+        rect
+    }
+
     pub(crate) fn scene_for_draw(&mut self, gpu: &Gpu) -> Option<Arc<GpuScene>> {
         let snap = self.snapshot.as_ref()?;
         if let Some((rev, board, scene)) = &self.scene_cache
@@ -2052,10 +2078,92 @@ impl ShellState {
         {
             return Some(scene.clone());
         }
+
+        if let Some(worker) = &mut self.scene_worker
+            && let Some((built_rev, built_board, built_scene)) = worker.poll_latest()
+        {
+            let uploaded = Arc::new(gpu.upload(&built_scene));
+            self.scene_cache = Some((built_rev, built_board.clone(), uploaded.clone()));
+            if built_rev == snap.rev && Arc::ptr_eq(&built_board, &snap.board) {
+                return Some(uploaded);
+            }
+        }
+
+        // Keep showing the previous GpuScene while a worker builds the new revision off the UI
+        // thread (ARCH_REND_002, UIG-108). Only the very first frame builds synchronously.
+        if let Some((_, _, prev_scene)) = &self.scene_cache {
+            let prev = prev_scene.clone();
+            let worker = self.scene_worker.get_or_insert_with(SceneWorker::new);
+            worker.request(snap.rev, snap.board.clone(), self.wake.clone());
+            return Some(prev);
+        }
+
         let built = Scene::build(&snap.board, ticad_model::font::FontDb::system());
         let uploaded = Arc::new(gpu.upload(&built));
         self.scene_cache = Some((snap.rev, snap.board.clone(), uploaded.clone()));
         Some(uploaded)
+    }
+}
+
+type SceneJob = (u64, Arc<ticad_model::Board>, Arc<dyn Fn() + Send + Sync>);
+
+struct SceneWorker {
+    tx: std::sync::mpsc::Sender<SceneJob>,
+    rx: Receiver<(u64, Arc<ticad_model::Board>, Scene)>,
+    pending: Option<(u64, usize)>,
+}
+
+impl SceneWorker {
+    fn new() -> Self {
+        let (req_tx, req_rx) = std::sync::mpsc::channel::<SceneJob>();
+        let (res_tx, res_rx) = std::sync::mpsc::channel();
+        let _ = std::thread::Builder::new()
+            .name("ticad-scene".into())
+            .spawn(move || {
+                while let Ok(mut job) = req_rx.recv() {
+                    while let Ok(newer) = req_rx.try_recv() {
+                        job = newer;
+                    }
+                    let (rev, board, wake) = job;
+                    let built = Scene::build(&board, ticad_model::font::FontDb::system());
+                    if res_tx.send((rev, board, built)).is_err() {
+                        break;
+                    }
+                    wake();
+                }
+            });
+        Self {
+            tx: req_tx,
+            rx: res_rx,
+            pending: None,
+        }
+    }
+
+    fn request(
+        &mut self,
+        rev: u64,
+        board: Arc<ticad_model::Board>,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) {
+        let key = (rev, Arc::as_ptr(&board) as usize);
+        if self.pending == Some(key) {
+            return;
+        }
+        self.pending = Some(key);
+        let _ = self.tx.send((rev, board, wake));
+    }
+
+    fn poll_latest(&mut self) -> Option<(u64, Arc<ticad_model::Board>, Scene)> {
+        let mut latest = None;
+        while let Ok(item) = self.rx.try_recv() {
+            latest = Some(item);
+        }
+        if let Some((rev, ref board, _)) = latest
+            && self.pending == Some((rev, Arc::as_ptr(board) as usize))
+        {
+            self.pending = None;
+        }
+        latest
     }
 }
 
@@ -2857,6 +2965,7 @@ impl Shell {
             self.toolbars.open();
         }
         self.frame_regions = FrameRegions::default();
+        self.state.frame_phases = crate::latency::PhaseTimings::default();
         if let Some(ov) = self
             .workspace
             .panel_mut::<crate::panels::overview::OverviewPanel>(crate::panels::overview::PANEL_ID)
@@ -2881,12 +2990,18 @@ impl Shell {
             || self.board_setup.is_open()
             || self.documents.pending_close_confirmation().is_some()
             || self.state.pick_menu.is_open();
+        let t_key = Instant::now();
         crate::input::dispatch_key_events(
             root.ctx(),
             &mut self.state,
             self.last_canvas_id,
             suppress_keys,
         );
+        self.state.frame_phases.event_handling_ns = self
+            .state
+            .frame_phases
+            .event_handling_ns
+            .saturating_add(t_key.elapsed().as_nanos() as u64);
         let chrome_fill = self.state.ui_tokens.bg_window;
         let bar_alt = self.state.ui_tokens.bg_window_alt;
         let view_fill = self.state.ui_tokens.bg_view;
@@ -4330,7 +4445,7 @@ impl Core {
         });
 
         let t_egui_render = Instant::now();
-        render_egui_to_view(
+        let submit_ns = render_egui_to_view(
             &self.gpu,
             &mut self.egui_renderer,
             &self.egui_ctx,
@@ -4344,6 +4459,22 @@ impl Core {
         }
         let egui_render_ns = t_egui_render.elapsed().as_nanos() as u64;
         let total_ns = t0.elapsed().as_nanos() as u64;
+        let ui_accounted_ns = shell
+            .state
+            .frame_phases
+            .event_handling_ns
+            .saturating_add(shell.state.frame_phases.snapshot_access_ns)
+            .saturating_add(shell.state.frame_phases.overlay_build_ns);
+        let phases = crate::latency::PhaseTimings {
+            event_handling_ns: input_ns.saturating_add(shell.state.frame_phases.event_handling_ns),
+            snapshot_access_ns: sync_ns.saturating_add(shell.state.frame_phases.snapshot_access_ns),
+            overlay_build_ns: shell.state.frame_phases.overlay_build_ns,
+            scene_update_ns: scene_ns.saturating_add(canvas_ns),
+            egui_layout_ns: ui_ns
+                .saturating_sub(ui_accounted_ns)
+                .saturating_add(egui_render_ns.saturating_sub(submit_ns)),
+            present_wait_ns: submit_ns,
+        };
         let timings = crate::latency::FrameTimings {
             poll_ns: 0,
             sync_ns,
@@ -4353,6 +4484,7 @@ impl Core {
             canvas_ns,
             egui_render_ns,
             total_ns,
+            phases,
         };
         self.last_frame_timings = timings;
         self.max_frame_timings = crate::latency::FrameTimings::max_of(self.max_frame_timings, timings);
@@ -4379,7 +4511,7 @@ fn render_egui_to_view(
     target_view: &wgpu::TextureView,
     size: [u32; 2],
     clear_color: [f64; 4],
-) {
+) -> u64 {
     let shapes = std::mem::take(&mut out.shapes);
     let jobs = egui_ctx.tessellate(shapes, out.pixels_per_point);
     for (id, deltas) in &out.textures_delta.set {
@@ -4418,11 +4550,14 @@ fn render_egui_to_view(
         let mut pass = pass.forget_lifetime();
         egui_renderer.render(&mut pass, &jobs, &sd);
     }
+    let t_submit = Instant::now();
     gpu.queue.submit(extra.into_iter().chain([enc.finish()]));
+    let submit_ns = t_submit.elapsed().as_nanos() as u64;
     for id in &out.textures_delta.free {
         egui_renderer.free_texture(id);
     }
     out.textures_delta.clear();
+    submit_ns
 }
 
 struct ChildViewport {
@@ -4762,7 +4897,22 @@ impl App {
             }
             keep
         });
+        let t_present = Instant::now();
         g.core.gpu.queue.present(frame);
+        let present_ns = t_present.elapsed().as_nanos() as u64;
+        g.core.last_frame_timings.phases.present_wait_ns = g
+            .core
+            .last_frame_timings
+            .phases
+            .present_wait_ns
+            .saturating_add(present_ns);
+        g.core.max_frame_timings.phases.present_wait_ns = g
+            .core
+            .max_frame_timings
+            .phases
+            .present_wait_ns
+            .max(g.core.last_frame_timings.phases.present_wait_ns);
+        self.shell.latency.record_frame_timings(g.core.last_frame_timings);
         self.shell.latency.on_presented();
         self.redraw
             .record_presented(g.core.canvas_dirty, egui_next_repaint, state_changed);
@@ -5586,14 +5736,29 @@ impl HeadlessShell {
             self.core
                 .run(&mut self.shell, raw, &self.view, self.size);
         self.core.last_frame_timings.poll_ns = poll_ns;
+        self.core.last_frame_timings.phases.snapshot_access_ns = self
+            .core
+            .last_frame_timings
+            .phases
+            .snapshot_access_ns
+            .saturating_add(poll_ns);
         self.core.last_frame_timings.total_ns =
             self.core.last_frame_timings.total_ns.saturating_add(poll_ns);
         self.core.max_frame_timings.poll_ns = self.core.max_frame_timings.poll_ns.max(poll_ns);
+        self.core.max_frame_timings.phases.snapshot_access_ns = self
+            .core
+            .max_frame_timings
+            .phases
+            .snapshot_access_ns
+            .max(self.core.last_frame_timings.phases.snapshot_access_ns);
         self.core.max_frame_timings.total_ns = self
             .core
             .max_frame_timings
             .total_ns
             .max(self.core.last_frame_timings.total_ns);
+        self.shell
+            .latency
+            .record_frame_timings(self.core.last_frame_timings);
         for cmd in &out.commands {
             if let egui::OutputCommand::CopyText(text) = cmd {
                 self.last_copied_text = Some(text.clone());

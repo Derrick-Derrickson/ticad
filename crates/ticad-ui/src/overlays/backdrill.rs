@@ -87,12 +87,14 @@ impl OverlayProvider for BackdrillProvider {
         let stack = &board.stack;
         let total = barrel_length(stack);
         let unit = editor.display_unit();
+        const MAX_BACKDRILL_SCAN: usize = 1024;
         let mut emitted = 0usize;
 
-        for via in board.vias.iter() {
+        for via in board.vias.iter().take(MAX_BACKDRILL_SCAN) {
             if emitted >= self.max_vias {
                 break;
             }
+            crate::latency::record_ui_item_visit(1);
             let bd = &via.padstack.back_drill;
             if bd.is_empty() {
                 continue;

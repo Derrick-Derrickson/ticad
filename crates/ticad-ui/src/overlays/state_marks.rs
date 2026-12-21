@@ -84,12 +84,14 @@ impl OverlayProvider for StateMarksProvider {
         let nf_stroke: OverlayColor = OverlayToken::Error.into();
         let nf_fill: OverlayColor = NOT_FITTED_DIM_FILL.into();
 
+        const MAX_STATE_MARKS_SCAN: usize = 1024;
         let mut marked = 0usize;
 
-        for fp in board.footprints.iter() {
+        for fp in board.footprints.iter().take(MAX_STATE_MARKS_SCAN) {
             if marked >= self.max_marks {
                 return;
             }
+            crate::latency::record_ui_item_visit(1);
             let fitted = active_variant
                 .and_then(|v| v.overlay.get(&fp.uuid))
                 .and_then(|o| o.fitted)
@@ -156,10 +158,11 @@ impl OverlayProvider for StateMarksProvider {
             marked += 1;
         }
 
-        for trk in board.tracks.iter() {
+        for trk in board.tracks.iter().take(MAX_STATE_MARKS_SCAN) {
             if marked >= self.max_marks {
                 return;
             }
+            crate::latency::record_ui_item_visit(1);
             if !(trk.locked || board.locks.contains(&trk.uuid)) || !layer_visible(view, trk.layer) {
                 continue;
             }
@@ -204,10 +207,11 @@ impl OverlayProvider for StateMarksProvider {
             marked += 1;
         }
 
-        for via in board.vias.iter() {
+        for via in board.vias.iter().take(MAX_STATE_MARKS_SCAN) {
             if marked >= self.max_marks {
                 return;
             }
+            crate::latency::record_ui_item_visit(1);
             if !(via.locked || board.locks.contains(&via.uuid))
                 || !via_visible(view, &copper, via.layers)
             {
@@ -238,10 +242,11 @@ impl OverlayProvider for StateMarksProvider {
             marked += 1;
         }
 
-        for zone in board.zones.iter() {
+        for zone in board.zones.iter().take(MAX_STATE_MARKS_SCAN) {
             if marked >= self.max_marks {
                 return;
             }
+            crate::latency::record_ui_item_visit(1);
             let Some(outer) = zone.outline.first() else {
                 continue;
             };
@@ -274,10 +279,11 @@ impl OverlayProvider for StateMarksProvider {
             marked += 1;
         }
 
-        for g in board.graphics.iter() {
+        for g in board.graphics.iter().take(MAX_STATE_MARKS_SCAN) {
             if marked >= self.max_marks {
                 return;
             }
+            crate::latency::record_ui_item_visit(1);
             if !board.locks.contains(&g.uuid) || !layer_visible(view, g.layer) {
                 continue;
             }

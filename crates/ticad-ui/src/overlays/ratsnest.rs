@@ -90,12 +90,14 @@ impl OverlayProvider for RatsnestProvider {
             .move_context()
             .map(|ctx| MovedItems::from_context(board, &ctx));
         let mut net_vis_cache: HashMap<NetId, bool> = HashMap::new();
+        const MAX_RATSNEST_SCAN: usize = 2048;
         let mut emitted = 0usize;
 
-        for edge in &conn.ratsnest {
+        for edge in conn.ratsnest.iter().take(MAX_RATSNEST_SCAN) {
             if emitted >= self.max_lines {
                 break;
             }
+            crate::latency::record_ui_item_visit(1);
             if let Some(ref mv) = moved
                 && mv.touches_edge(edge)
             {

@@ -271,6 +271,8 @@ fn deoverlap_labels(primitives: &mut [ticad_render::overlay::OverlayPrimitive], 
     }
 }
 
+const MAX_LABELS_SCAN: usize = 1024;
+
 impl LabelsProvider {
     fn emit_tracks(
         &self,
@@ -280,10 +282,65 @@ impl LabelsProvider {
         mut emitted: usize,
         out: &mut OverlayList,
     ) -> usize {
-        for trk in snapshot.board.tracks.iter() {
-            if emitted >= self.max_labels {
+        let mut visited = 0usize;
+        let query_small = (bounds.2 - bounds.0) <= 50.0 && (bounds.3 - bounds.1) <= 50.0;
+        let mut track_indices: Vec<u32> = Vec::new();
+        let use_index = if query_small && let Some(idx) = snapshot.index() {
+            let query_rect = ticad_model::units::Rect {
+                min: ticad_model::Point::new(
+                    (bounds.0 * 1_000_000.0) as i64,
+                    (bounds.1 * 1_000_000.0) as i64,
+                ),
+                max: ticad_model::Point::new(
+                    (bounds.2 * 1_000_000.0) as i64,
+                    (bounds.3 * 1_000_000.0) as i64,
+                ),
+            };
+            let mut entries = Vec::new();
+            for (layer, _) in &view.layers {
+                if let ticad_render::SceneLayer::Board(l) = layer
+                    && l.is_copper()
+                {
+                    entries.clear();
+                    idx.query_nonfill(*l, &query_rect, &mut entries);
+                    for &(item_idx, _) in &entries {
+                        if let Some(cit) = idx.items.get(item_idx as usize)
+                            && let ticad_geom::ItemRef::Track(ti) = cit.item
+                        {
+                            track_indices.push(ti);
+                            if track_indices.len() >= MAX_LABELS_SCAN {
+                                break;
+                            }
+                        }
+                    }
+                    if track_indices.len() >= MAX_LABELS_SCAN {
+                        break;
+                    }
+                }
+            }
+            track_indices.sort_unstable();
+            track_indices.dedup();
+            true
+        } else {
+            false
+        };
+
+        let tracks_iter: Box<dyn Iterator<Item = &ticad_model::Track> + '_> = if use_index {
+            Box::new(
+                track_indices
+                    .into_iter()
+                    .filter_map(|i| snapshot.board.tracks.get(ticad_model::store::ItemId(i))),
+            )
+        } else {
+            Box::new(snapshot.board.tracks.iter())
+        };
+
+        for trk in tracks_iter {
+            if emitted >= self.max_labels || visited >= MAX_LABELS_SCAN {
                 break;
             }
+            visited += 1;
+            crate::latency::record_ui_item_visit(1);
             if trk.net.is_none() || !layer_visible(view, trk.layer) {
                 continue;
             }
@@ -384,10 +441,11 @@ impl LabelsProvider {
         mut emitted: usize,
         out: &mut OverlayList,
     ) -> usize {
-        for fp in snapshot.board.footprints.iter() {
+        for fp in snapshot.board.footprints.iter().take(MAX_LABELS_SCAN) {
             if emitted >= self.max_labels {
                 break;
             }
+            crate::latency::record_ui_item_visit(1);
             for pad in &fp.pads {
                 if emitted >= self.max_labels {
                     break;
@@ -439,10 +497,11 @@ impl LabelsProvider {
         mut emitted: usize,
         out: &mut OverlayList,
     ) -> usize {
-        for via in snapshot.board.vias.iter() {
+        for via in snapshot.board.vias.iter().take(MAX_LABELS_SCAN) {
             if emitted >= self.max_labels {
                 break;
             }
+            crate::latency::record_ui_item_visit(1);
             let pos_mm = (to_mm(via.pos.x), to_mm(via.pos.y));
             let size_mm = to_mm(via.size);
             if size_mm <= 0.0 || !point_in_view(pos_mm, bounds, size_mm * 0.5) {

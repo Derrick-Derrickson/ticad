@@ -119,14 +119,17 @@ impl TableSync {
         self.last_model_version = model_ver;
 
         let mut next_sel = HashSet::new();
-        for row in &model.rows {
-            let matched = match target_for_row(row.id) {
-                Some(TableRowTarget::Object(id)) => editor.selection.contains(&id),
-                Some(TableRowTarget::Net(net_id)) => editor.is_net_highlighted(net_id),
-                None => false,
-            };
-            if matched {
-                next_sel.insert(row.id);
+        if !editor.selection.is_empty() || !editor.highlighted_nets().is_empty() {
+            for row in &model.rows {
+                crate::latency::record_ui_item_visit(1);
+                let matched = match target_for_row(row.id) {
+                    Some(TableRowTarget::Object(id)) => editor.selection.contains(&id),
+                    Some(TableRowTarget::Net(net_id)) => editor.is_net_highlighted(net_id),
+                    None => false,
+                };
+                if matched {
+                    next_sel.insert(row.id);
+                }
             }
         }
 

@@ -653,7 +653,7 @@ fn bench_latency(args: &[String]) {
         let Some(combined) = combine_gui_latency_runs(&runs) else {
             std::process::exit(1)
         };
-        let text = combined.combined.to_text();
+        let text = combined.to_report_text();
         match flag(args, "--report") {
             Some(out) => {
                 if let Err(e) = std::fs::write(&out, &text) {

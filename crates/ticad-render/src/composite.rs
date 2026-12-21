@@ -154,6 +154,20 @@ impl LayerCache {
     /// state, so re-uploading or incrementally updating a layer automatically triggers re-rendering
     /// of only the modified layers.
     pub fn draw(&mut self, gpu: &Gpu, scene: &GpuScene, view: &View, params: &CompositeParams, target: &Target) -> PassStats {
+        self.draw_budgeted(gpu, scene, view, params, target, usize::MAX).0
+    }
+
+    /// Render at most `max_dirty_layers` stale layer textures and composite into `target`,
+    /// returning `(stats, remaining_dirty_layers)`.
+    pub fn draw_budgeted(
+        &mut self,
+        gpu: &Gpu,
+        scene: &GpuScene,
+        view: &View,
+        params: &CompositeParams,
+        target: &Target,
+        max_dirty_layers: usize,
+    ) -> (PassStats, usize) {
         let visible = params.ordered_visible();
         let active: Vec<(&CompositeLayerParam, usize)> = visible
             .iter()
@@ -184,7 +198,10 @@ impl LayerCache {
             }
         }
 
-        if !dirty.is_empty() {
+        let to_render = dirty.len().min(max_dirty_layers);
+        let remaining = dirty.len().saturating_sub(to_render);
+
+        if to_render > 0 {
             let sample_count = view.antialiasing.sample_count();
             let aa_mode = view.antialiasing.shader_mode();
             let msaa = if view.antialiasing.uses_msaa() {
@@ -206,7 +223,7 @@ impl LayerCache {
             let net_table = self.net_table.get_or_insert_with(|| GpuNetTable::new(gpu));
             net_table.update(gpu, &view.nets);
 
-            for (param, idx) in dirty {
+            for (param, idx) in dirty.into_iter().take(to_render) {
                 // When no net-table styles are active, cache layers in opaque white and tint
                 // during compositing so colour/opacity changes avoid re-rendering geometry. Note:
                 // if a layer colour has alpha < 1, overlapping shapes within that layer will not
@@ -241,7 +258,7 @@ impl LayerCache {
         self.encode_composite(gpu, &mut enc, view, &visible, params.background, target);
         stats.composite_passes = 1;
         gpu.queue.submit([enc.finish()]);
-        stats
+        (stats, remaining)
     }
 
     /// Composite already-cached layer textures shifted and scaled to `view` without running any

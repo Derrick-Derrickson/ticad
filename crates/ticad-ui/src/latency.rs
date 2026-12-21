@@ -32,6 +32,7 @@ pub struct ShellLatency {
     events_out: u64,
     report_path: Option<PathBuf>,
     overlay_visible: bool,
+    max_frame_timings: FrameTimings,
 }
 
 impl ShellLatency {
@@ -44,6 +45,7 @@ impl ShellLatency {
             events_out: 0,
             report_path,
             overlay_visible: false,
+            max_frame_timings: FrameTimings::default(),
         }
     }
 
@@ -68,6 +70,17 @@ impl ShellLatency {
         self.probe = LatencyProbe::new(self.capacity);
         self.events_in = 0;
         self.events_out = 0;
+        self.max_frame_timings = FrameTimings::default();
+    }
+
+    /// Record per-frame timings into the shell's element-wise maximum.
+    pub fn record_frame_timings(&mut self, timings: FrameTimings) {
+        self.max_frame_timings = FrameTimings::max_of(self.max_frame_timings, timings);
+    }
+
+    /// Element-wise maximum frame timings recorded since startup or last reset.
+    pub fn max_frame_timings(&self) -> FrameTimings {
+        self.max_frame_timings
     }
 
     /// Show or hide the latency histogram debug overlay.
@@ -90,15 +103,24 @@ impl ShellLatency {
         self.probe.report()
     }
 
-    /// Write the stage 1 report to `path`.
-    pub fn write_report(&self, path: &Path) -> std::io::Result<()> {
-        self.probe.write_report(path)
+    /// Format the stage 1 report followed by the per-phase latency breakdown.
+    pub fn report_text(&self) -> String {
+        format!(
+            "{}{}",
+            self.probe.report().to_text(),
+            self.max_frame_timings.phases.to_report_lines()
+        )
     }
 
-    /// Write the stage 1 report to the configured `report_path`, if any.
+    /// Write the stage 1 report with per-phase breakdown to `path`.
+    pub fn write_report(&self, path: &Path) -> std::io::Result<()> {
+        std::fs::write(path, self.report_text())
+    }
+
+    /// Write the stage 1 report with per-phase breakdown to the configured `report_path`, if any.
     pub fn flush_report(&self) -> std::io::Result<()> {
         if let Some(path) = &self.report_path {
-            self.probe.write_report(path)?;
+            std::fs::write(path, self.report_text())?;
         }
         Ok(())
     }
@@ -193,6 +215,92 @@ impl ShellLatency {
     }
 }
 
+/// Per-phase wall-clock durations (in nanoseconds) of one UI-thread frame (T3.195).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PhaseTimings {
+    pub event_handling_ns: u64,
+    pub snapshot_access_ns: u64,
+    pub overlay_build_ns: u64,
+    pub scene_update_ns: u64,
+    pub egui_layout_ns: u64,
+    pub present_wait_ns: u64,
+}
+
+impl PhaseTimings {
+    /// Named per-phase durations in frame order.
+    pub fn phases(&self) -> [(&'static str, u64); 6] {
+        [
+            ("event_handling", self.event_handling_ns),
+            ("snapshot_access", self.snapshot_access_ns),
+            ("overlay_build", self.overlay_build_ns),
+            ("scene_update", self.scene_update_ns),
+            ("egui_layout", self.egui_layout_ns),
+            ("present_wait", self.present_wait_ns),
+        ]
+    }
+
+    /// Element-wise maximum of two `PhaseTimings`.
+    pub fn max_of(a: Self, b: Self) -> Self {
+        Self {
+            event_handling_ns: a.event_handling_ns.max(b.event_handling_ns),
+            snapshot_access_ns: a.snapshot_access_ns.max(b.snapshot_access_ns),
+            overlay_build_ns: a.overlay_build_ns.max(b.overlay_build_ns),
+            scene_update_ns: a.scene_update_ns.max(b.scene_update_ns),
+            egui_layout_ns: a.egui_layout_ns.max(b.egui_layout_ns),
+            present_wait_ns: a.present_wait_ns.max(b.present_wait_ns),
+        }
+    }
+
+    /// Phase with the longest duration.
+    pub fn max_phase(&self) -> (&'static str, u64) {
+        self.phases()
+            .into_iter()
+            .max_by_key(|(_, ns)| *ns)
+            .unwrap_or(("none", 0))
+    }
+
+    /// Format the 6 phase lines for appending to a `ticad-report 1 latency` report.
+    pub fn to_report_lines(&self) -> String {
+        format!(
+            "phase_event_handling_ns {}\nphase_snapshot_access_ns {}\nphase_overlay_build_ns {}\nphase_scene_update_ns {}\nphase_egui_layout_ns {}\nphase_present_wait_ns {}\n",
+            self.event_handling_ns,
+            self.snapshot_access_ns,
+            self.overlay_build_ns,
+            self.scene_update_ns,
+            self.egui_layout_ns,
+            self.present_wait_ns,
+        )
+    }
+
+    /// Parse the 6 phase lines from a latency report string.
+    pub fn parse_from_report(text: &str) -> Option<Self> {
+        let mut out = Self::default();
+        let mut found = 0u8;
+        for line in text.lines() {
+            if let Some(v) = line.strip_prefix("phase_event_handling_ns ") {
+                out.event_handling_ns = v.parse().ok()?;
+                found |= 1 << 0;
+            } else if let Some(v) = line.strip_prefix("phase_snapshot_access_ns ") {
+                out.snapshot_access_ns = v.parse().ok()?;
+                found |= 1 << 1;
+            } else if let Some(v) = line.strip_prefix("phase_overlay_build_ns ") {
+                out.overlay_build_ns = v.parse().ok()?;
+                found |= 1 << 2;
+            } else if let Some(v) = line.strip_prefix("phase_scene_update_ns ") {
+                out.scene_update_ns = v.parse().ok()?;
+                found |= 1 << 3;
+            } else if let Some(v) = line.strip_prefix("phase_egui_layout_ns ") {
+                out.egui_layout_ns = v.parse().ok()?;
+                found |= 1 << 4;
+            } else if let Some(v) = line.strip_prefix("phase_present_wait_ns ") {
+                out.present_wait_ns = v.parse().ok()?;
+                found |= 1 << 5;
+            }
+        }
+        (found == 0b11_1111).then_some(out)
+    }
+}
+
 /// Wall-clock durations (in nanoseconds) of each UI-thread section in one frame (UIG-107).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FrameTimings {
@@ -204,6 +312,7 @@ pub struct FrameTimings {
     pub canvas_ns: u64,
     pub egui_render_ns: u64,
     pub total_ns: u64,
+    pub phases: PhaseTimings,
 }
 
 impl FrameTimings {
@@ -254,6 +363,7 @@ impl FrameTimings {
             canvas_ns: a.canvas_ns.max(b.canvas_ns),
             egui_render_ns: a.egui_render_ns.max(b.egui_render_ns),
             total_ns: a.total_ns.max(b.total_ns),
+            phases: PhaseTimings::max_of(a.phases, b.phases),
         }
     }
 }
@@ -334,12 +444,22 @@ impl GuiLatencyResult {
         }
     }
 
+    /// Full report text including the stage-1 latency report and per-phase breakdown.
+    pub fn to_report_text(&self) -> String {
+        format!(
+            "{}{}",
+            self.combined.to_text(),
+            self.max_frame_timings.phases.to_report_lines()
+        )
+    }
+
     /// One-line human summary for terminal output.
     pub fn summary(&self) -> String {
         let ms = |ns: u64| ns as f64 / 1e6;
         let (sec_name, sec_ns) = self.max_frame_timings.max_section();
+        let p = &self.max_frame_timings.phases;
         format!(
-            "{} ({:?}) | {} | {} events | idle max {:.2} ms | loaded max {:.2} ms | max {:.2} ms | ui-section {} {:.2} ms | load tasks {} (overlapped {})",
+            "{} ({:?}) | {} | {} events | idle max {:.2} ms | loaded max {:.2} ms | max {:.2} ms | ui-section {} {:.2} ms | phases [ev {:.2} snap {:.2} ovl {:.2} scn {:.2} egui {:.2} pres {:.2}] ms | load tasks {} (overlapped {})",
             self.adapter,
             self.kind,
             self.board,
@@ -349,6 +469,12 @@ impl GuiLatencyResult {
             ms(self.combined.max_ns),
             sec_name,
             ms(sec_ns),
+            ms(p.event_handling_ns),
+            ms(p.snapshot_access_ns),
+            ms(p.overlay_build_ns),
+            ms(p.scene_update_ns),
+            ms(p.egui_layout_ns),
+            ms(p.present_wait_ns),
             self.load_tasks_completed,
             self.load_tasks_overlapped,
         )
@@ -968,6 +1094,26 @@ pub fn run_gui_latency(
     })
 }
 
+thread_local! {
+    static UI_ITEMS_VISITED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Record `n` board items visited on the UI thread during the current frame (T3.195).
+#[inline]
+pub(crate) fn record_ui_item_visit(n: usize) {
+    UI_ITEMS_VISITED.with(|c| c.set(c.get().saturating_add(n)));
+}
+
+/// Reset the per-frame UI-thread board-item visit counter.
+pub fn reset_ui_item_visits() {
+    UI_ITEMS_VISITED.with(|c| c.set(0));
+}
+
+/// Read the number of board items visited on the UI thread since the last reset.
+pub fn ui_item_visits() -> usize {
+    UI_ITEMS_VISITED.with(std::cell::Cell::get)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -986,5 +1132,74 @@ mod tests {
         assert!(!lat.overlay_visible());
         lat.set_overlay_visible(true);
         assert!(lat.overlay_visible());
+    }
+
+    // Infrastructure test, no requirement (T3.195: UI thread must not scan board-sized lists per input).
+    #[test]
+    fn no_board_sized_work_on_ui_thread() {
+        use ticad_model::{Board, LayerId, NetId, Point, Track, TrackGeom};
+
+        let mut board = Board::new();
+        board.nets = vec![String::new(), "NET1".to_owned()].into();
+        for i in 0..200_000i64 {
+            let x = (i % 500) * 200_000;
+            let y = (i / 500) * 200_000;
+            board.tracks.push(Track {
+                uuid: format!("t-{i}"),
+                layer: LayerId::F_CU,
+                width: 150_000,
+                net: NetId(1),
+                locked: false,
+                geom: TrackGeom::Segment {
+                    a: Point::new(x, y),
+                    b: Point::new(x + 100_000, y),
+                },
+            });
+        }
+        let mut engine = ticad_engine::Engine::new();
+        let session = ticad_core::Session::from_board(board);
+        engine.session = Some(session);
+
+        let mut shell =
+            crate::app::HeadlessShell::new_with_engine(engine, [1024, 720]).expect("shell starts");
+        shell.render_initial();
+
+        // Enable labels so LabelsProvider is active too.
+        shell.shell.state.label_settings.set(crate::overlays::LabelSettings {
+            track_nets: true,
+            pad_nets: true,
+            via_nets: true,
+            pad_numbers: true,
+            via_spans: true,
+        });
+
+        let events = [
+            egui::Event::PointerMoved(egui::pos2(512.0, 360.0)),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: egui::vec2(0.0, 1.0),
+                modifiers: egui::Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+            },
+            egui::Event::PointerButton {
+                pos: egui::pos2(512.0, 360.0),
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ];
+
+        for (idx, ev) in events.into_iter().enumerate() {
+            reset_ui_item_visits();
+            let presented =
+                shell.step_input(ev, std::time::Duration::from_millis(100 + idx as u64 * 16));
+            assert!(presented);
+            let visited = ui_item_visits();
+            assert!(
+                visited <= 16_384,
+                "input {idx} visited {visited} board items on UI thread (must be bounded <= 16384, not 200000)"
+            );
+        }
     }
 }
