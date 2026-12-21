@@ -403,16 +403,20 @@ impl ShellState {
             scene_worker: None,
             gpu: None,
             editor,
-            overlays: crate::overlays::OverlayRegistry::with_shell_settings(
-                label_settings.clone(),
-                cursor_settings.clone(),
-                clearance_settings.clone(),
-                grid_settings.clone(),
-                hover_settings.clone(),
-                hover_tracker.clone(),
-                cursor_readout.clone(),
-                appearance_handle.clone(),
-            ),
+            overlays: {
+                let reg = crate::overlays::OverlayRegistry::with_shell_settings(
+                    label_settings.clone(),
+                    cursor_settings.clone(),
+                    clearance_settings.clone(),
+                    grid_settings.clone(),
+                    hover_settings.clone(),
+                    hover_tracker.clone(),
+                    cursor_readout.clone(),
+                    appearance_handle.clone(),
+                );
+                reg.set_wake(wake.clone());
+                reg
+            },
             label_settings,
             cursor_readout,
             cursor_settings,
@@ -2047,6 +2051,7 @@ impl ShellState {
             s.cursor_readout.clone(),
             appearance_handle,
         );
+        s.overlays.set_wake(self.wake.clone());
         let _ = crate::multi_view::sync_shared_selection(&mut s);
         s
     }
@@ -2065,18 +2070,25 @@ impl ShellState {
         {
             return rect;
         }
+        crate::latency::record_ui_item_visit(
+            snap.board.tracks.len()
+                + snap.board.vias.len()
+                + snap.board.footprints.len()
+                + snap.board.zones.len()
+                + snap.board.graphics.len(),
+        );
         let rect = snap.board.bbox();
         self.board_bbox_cache = Some((snap.rev, ptr, rect));
         rect
     }
 
-    pub(crate) fn scene_for_draw(&mut self, gpu: &Gpu) -> Option<Arc<GpuScene>> {
+    pub(crate) fn scene_for_draw_with_rev(&mut self, gpu: &Gpu) -> Option<(Arc<GpuScene>, u64)> {
         let snap = self.snapshot.as_ref()?;
         if let Some((rev, board, scene)) = &self.scene_cache
             && *rev == snap.rev
             && Arc::ptr_eq(board, &snap.board)
         {
-            return Some(scene.clone());
+            return Some((scene.clone(), *rev));
         }
 
         if let Some(worker) = &mut self.scene_worker
@@ -2085,23 +2097,31 @@ impl ShellState {
             let uploaded = Arc::new(gpu.upload(&built_scene));
             self.scene_cache = Some((built_rev, built_board.clone(), uploaded.clone()));
             if built_rev == snap.rev && Arc::ptr_eq(&built_board, &snap.board) {
-                return Some(uploaded);
+                return Some((uploaded, built_rev));
             }
         }
 
         // Keep showing the previous GpuScene while a worker builds the new revision off the UI
         // thread (ARCH_REND_002, UIG-108). Only the very first frame builds synchronously.
-        if let Some((_, _, prev_scene)) = &self.scene_cache {
+        if let Some((prev_rev, _, prev_scene)) = &self.scene_cache {
             let prev = prev_scene.clone();
+            let prev_rev = *prev_rev;
             let worker = self.scene_worker.get_or_insert_with(SceneWorker::new);
             worker.request(snap.rev, snap.board.clone(), self.wake.clone());
-            return Some(prev);
+            return Some((prev, prev_rev));
         }
 
+        crate::latency::record_ui_item_visit(
+            snap.board.tracks.len()
+                + snap.board.vias.len()
+                + snap.board.footprints.len()
+                + snap.board.zones.len()
+                + snap.board.graphics.len(),
+        );
         let built = Scene::build(&snap.board, ticad_model::font::FontDb::system());
         let uploaded = Arc::new(gpu.upload(&built));
         self.scene_cache = Some((snap.rev, snap.board.clone(), uploaded.clone()));
-        Some(uploaded)
+        Some((uploaded, snap.rev))
     }
 }
 
@@ -4350,10 +4370,13 @@ impl Core {
         }
 
         let t_scene = Instant::now();
-        let scene = shell.state.scene_for_draw(&self.gpu);
+        let scene_with_rev = shell.state.scene_for_draw_with_rev(&self.gpu);
         let scene_ns = t_scene.elapsed().as_nanos() as u64;
         let t_canvas = Instant::now();
-        let snap_rev = shell.state.snapshot.as_ref().map(|s| s.rev);
+        let (scene_ref, scene_rev) = match scene_with_rev.as_ref() {
+            Some((s, rev)) => (Some(&**s), Some(*rev)),
+            None => (None, None),
+        };
         let (view_ref, comp_ref, app_rev) = match view_for_draw.as_ref() {
             Some((v, c, rev)) => (Some(v), Some(c), *rev),
             None => (None, None, 0),
@@ -4361,11 +4384,11 @@ impl Core {
         self.canvas_dirty = self.canvas.render(
             &self.gpu,
             &mut self.egui_renderer,
-            scene.as_deref(),
+            scene_ref,
             view_ref,
             comp_ref,
             app_rev,
-            snap_rev,
+            scene_rev,
             want_canvas,
             view_changed,
         );
@@ -4380,8 +4403,11 @@ impl Core {
                 .find(|s| s.id == draw.doc_id)
                 && let Some(slot_state) = slot.state.as_mut()
             {
-                let extra_scene = slot_state.scene_for_draw(&self.gpu);
-                let extra_snap_rev = slot_state.snapshot.as_ref().map(|s| s.rev);
+                let extra_scene_with_rev = slot_state.scene_for_draw_with_rev(&self.gpu);
+                let (extra_scene_ref, extra_scene_rev) = match extra_scene_with_rev.as_ref() {
+                    Some((s, rev)) => (Some(&**s), Some(*rev)),
+                    None => (None, None),
+                };
                 let (ev, ec, er) = match draw.view_for_draw.as_ref() {
                     Some((v, c, rev)) => (Some(v), Some(c), *rev),
                     None => (None, None, 0),
@@ -4390,11 +4416,11 @@ impl Core {
                 if renderer.render(
                     &self.gpu,
                     &mut self.egui_renderer,
-                    extra_scene.as_deref(),
+                    extra_scene_ref,
                     ev,
                     ec,
                     er,
-                    extra_snap_rev,
+                    extra_scene_rev,
                     draw.want_canvas,
                     draw.view_changed,
                 ) {

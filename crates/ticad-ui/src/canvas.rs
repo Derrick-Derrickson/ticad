@@ -103,7 +103,7 @@ impl CanvasRenderer {
         view: Option<&View>,
         composite: Option<&CompositeParams>,
         appearance_rev: u64,
-        snap_rev: Option<u64>,
+        scene_rev: Option<u64>,
         px: Option<(u32, u32)>,
         view_changed: bool,
     ) -> bool {
@@ -147,7 +147,7 @@ impl CanvasRenderer {
         let params = composite
             .cloned()
             .unwrap_or_else(|| CompositeParams::from_view(&v));
-        let key = ViewKey::new(snap_rev.unwrap_or(0), appearance_rev, &v, &params);
+        let key = ViewKey::new(scene_rev.unwrap_or(0), appearance_rev, &v, &params);
         let state_changed = self.last_view.as_ref() != Some(&key);
 
         if self.layer_cache.cached_layer_count() == 0 {

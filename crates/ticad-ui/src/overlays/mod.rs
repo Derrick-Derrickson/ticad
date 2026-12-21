@@ -70,6 +70,116 @@ pub const DEFAULT_GLYPH_SIZE_PX: f32 = 14.0;
 pub trait OverlayProvider: Send + Sync {
     /// Append overlay primitives for the current frame into `out`.
     fn build(&self, snapshot: &Snapshot, editor: &EditorState, view: &View, out: &mut OverlayList);
+
+    /// Attach a wakeup callback invoked when an asynchronous overlay worker finishes.
+    fn set_wake(&self, _wake: std::sync::Arc<dyn Fn() + Send + Sync>) {}
+}
+
+struct OverlayWorkerCache<K> {
+    latest_key: Option<K>,
+    latest_list: OverlayList,
+    in_flight_key: Option<K>,
+}
+
+type OverlayJob = Box<dyn FnOnce() + Send>;
+type OverlayWake = std::sync::Arc<dyn Fn() + Send + Sync>;
+
+/// Background worker that builds heavy board-wide overlays off the UI thread and returns the
+/// last completed [`OverlayList`] immediately so UI input latency stays bounded (ARCH_REND_002).
+pub(crate) struct OverlayWorker<K> {
+    cache: std::sync::Arc<std::sync::Mutex<OverlayWorkerCache<K>>>,
+    tx: std::sync::Mutex<Option<std::sync::mpsc::Sender<OverlayJob>>>,
+    wake: std::sync::Arc<std::sync::Mutex<Option<OverlayWake>>>,
+}
+
+impl<K> Default for OverlayWorker<K> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<K> OverlayWorker<K> {
+    pub(crate) fn new() -> Self {
+        Self {
+            cache: std::sync::Arc::new(std::sync::Mutex::new(OverlayWorkerCache {
+                latest_key: None,
+                latest_list: OverlayList::new(),
+                in_flight_key: None,
+            })),
+            tx: std::sync::Mutex::new(None),
+            wake: std::sync::Arc::new(std::sync::Mutex::new(None)),
+        }
+    }
+
+    pub(crate) fn set_wake(&self, wake: std::sync::Arc<dyn Fn() + Send + Sync>) {
+        if let Ok(mut guard) = self.wake.lock() {
+            *guard = Some(wake);
+        }
+    }
+}
+
+impl<K: PartialEq + Clone + Send + 'static> OverlayWorker<K> {
+    /// Return the cached [`OverlayList`] for `key` if ready; otherwise enqueue `build` on the
+    /// background worker and return the most recent completed list (if any).
+    pub(crate) fn get_or_request(
+        &self,
+        key: K,
+        build: impl FnOnce() -> OverlayList + Send + 'static,
+    ) -> Option<OverlayList> {
+        let (hit, need_send, prev) = {
+            let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+            if cache.latest_key.as_ref() == Some(&key) {
+                (Some(cache.latest_list.clone()), false, None)
+            } else {
+                let need_send = cache.in_flight_key.as_ref() != Some(&key);
+                if need_send {
+                    cache.in_flight_key = Some(key.clone());
+                }
+                let prev = cache.latest_key.as_ref().map(|_| cache.latest_list.clone());
+                (None, need_send, prev)
+            }
+        };
+        if let Some(list) = hit {
+            return Some(list);
+        }
+        if need_send {
+            let cache_arc = std::sync::Arc::clone(&self.cache);
+            let wake_arc = std::sync::Arc::clone(&self.wake);
+            let job: Box<dyn FnOnce() + Send> = Box::new(move || {
+                let list = build();
+                {
+                    let mut cache = cache_arc.lock().unwrap_or_else(|e| e.into_inner());
+                    cache.latest_list = list;
+                    cache.latest_key = Some(key.clone());
+                    if cache.in_flight_key.as_ref() == Some(&key) {
+                        cache.in_flight_key = None;
+                    }
+                }
+                let wake_fn = wake_arc.lock().ok().and_then(|g| g.clone());
+                if let Some(wake) = wake_fn {
+                    wake();
+                }
+            });
+            let mut tx_guard = self.tx.lock().unwrap_or_else(|e| e.into_inner());
+            let tx = tx_guard.get_or_insert_with(|| {
+                let (req_tx, req_rx) =
+                    std::sync::mpsc::channel::<Box<dyn FnOnce() + Send>>();
+                let _ = std::thread::Builder::new()
+                    .name("ticad-overlay".into())
+                    .spawn(move || {
+                        while let Ok(mut job) = req_rx.recv() {
+                            while let Ok(newer) = req_rx.try_recv() {
+                                job = newer;
+                            }
+                            job();
+                        }
+                    });
+                req_tx
+            });
+            let _ = tx.send(job);
+        }
+        prev
+    }
 }
 
 struct ProviderEntry {
@@ -306,6 +416,13 @@ impl OverlayRegistry {
         let mut out = OverlayList::new();
         self.assemble_into(snapshot, editor, view, &mut out);
         out
+    }
+
+    /// Attach a wakeup callback to all registered overlay providers.
+    pub fn set_wake(&self, wake: std::sync::Arc<dyn Fn() + Send + Sync>) {
+        for entry in &self.providers {
+            entry.provider.set_wake(std::sync::Arc::clone(&wake));
+        }
     }
 
     /// Clear `out` and assemble all registered providers into it.

@@ -92,6 +92,7 @@ struct CachedLayer {
 /// Caches one resolved RGBA8 texture per board layer and composites them to a target.
 pub struct LayerCache {
     entries: HashMap<SceneLayer, CachedLayer>,
+    pending_entries: HashMap<SceneLayer, CachedLayer>,
     msaa: Option<MsaaScratch>,
     net_table: Option<GpuNetTable>,
     memory_budget_bytes: usize,
@@ -115,6 +116,7 @@ impl LayerCache {
     pub fn with_budget(memory_budget_bytes: usize) -> Self {
         Self {
             entries: HashMap::new(),
+            pending_entries: HashMap::new(),
             msaa: None,
             net_table: None,
             memory_budget_bytes: memory_budget_bytes.max(4096),
@@ -145,6 +147,7 @@ impl LayerCache {
     /// memory early or force a full re-render.
     pub fn invalidate(&mut self) {
         self.entries.clear();
+        self.pending_entries.clear();
         self.total_bytes = 0;
     }
 
@@ -185,6 +188,16 @@ impl LayerCache {
         let mut dirty: Vec<(&CompositeLayerParam, usize)> = Vec::new();
         for &(param, idx) in &active {
             let classes_present = scene.layer_classes_present(idx);
+            let valid_pending = self
+                .pending_entries
+                .get(&param.layer)
+                .is_some_and(|e| is_entry_valid(e, scene.layer_generation(idx), view, planned_px_mm, param.color, classes_present));
+            if valid_pending {
+                if let Some(e) = self.pending_entries.get_mut(&param.layer) {
+                    e.last_used = clock;
+                }
+                continue;
+            }
             let valid = self
                 .entries
                 .get(&param.layer)
@@ -247,16 +260,27 @@ impl LayerCache {
                 let entry = create_cached_layer(gpu, scene.layer_generation(idx), cache_px, view, cache_size_mm, baked_color, clock);
                 gpu.encode_layer_pass(&mut enc, scene, idx, &lu, net_table.view(), msaa, &entry.view);
                 stats.geometry_passes += 1;
-                if let Some(old) = self.entries.insert(param.layer, entry) {
+                let new_bytes = entry.bytes;
+                if let Some(old) = self.pending_entries.insert(param.layer, entry) {
                     self.total_bytes = self.total_bytes.saturating_sub(old.bytes);
                 }
-                self.total_bytes += self.entries[&param.layer].bytes;
+                self.total_bytes += new_bytes;
             }
-            self.evict_over_budget(clock);
         }
 
-        self.encode_composite(gpu, &mut enc, view, &visible, params.background, target);
-        stats.composite_passes = 1;
+        // Only commit staged layer textures and composite into `target` once every dirty layer
+        // for this view/revision has rendered, so the user never sees a mix of old and new
+        // revisions or highlight states (UIG-108).
+        if remaining == 0 {
+            for (layer, entry) in self.pending_entries.drain() {
+                if let Some(old) = self.entries.insert(layer, entry) {
+                    self.total_bytes = self.total_bytes.saturating_sub(old.bytes);
+                }
+            }
+            self.evict_over_budget(clock);
+            self.encode_composite(gpu, &mut enc, view, &visible, params.background, target);
+            stats.composite_passes = 1;
+        }
         gpu.queue.submit([enc.finish()]);
         (stats, remaining)
     }

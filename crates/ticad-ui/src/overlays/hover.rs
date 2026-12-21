@@ -792,6 +792,7 @@ fn emit_net_outlines(
     let mut candidates: Vec<(i128, NetOutlineItem<'_>)> = Vec::new();
 
     for t in &board.tracks {
+        crate::latency::record_ui_item_visit(1);
         if t.net != net {
             continue;
         }
@@ -803,6 +804,7 @@ fn emit_net_outlines(
     }
 
     for v in &board.vias {
+        crate::latency::record_ui_item_visit(1);
         if v.net != net {
             continue;
         }
@@ -818,6 +820,7 @@ fn emit_net_outlines(
     }
 
     for fp in board.footprints.iter() {
+        crate::latency::record_ui_item_visit(1);
         for p in &fp.pads {
             if p.net != net {
                 continue;
@@ -831,6 +834,7 @@ fn emit_net_outlines(
     }
 
     for z in &board.zones {
+        crate::latency::record_ui_item_visit(1);
         if z.net != net || z.outline.is_empty() {
             continue;
         }
@@ -1163,7 +1167,10 @@ fn summarize_candidate(board: &Board, c: &Candidate, unit: LengthUnit) -> HoverS
             let fp_ref = board
                 .footprints
                 .iter()
-                .find(|fp| fp.pads.iter().any(|cand| cand.uuid == p.uuid))
+                .find(|fp| {
+                    crate::latency::record_ui_item_visit(1);
+                    fp.pads.iter().any(|cand| cand.uuid == p.uuid)
+                })
                 .map(|fp| fp.reference.as_str())
                 .unwrap_or("");
             let net = net_display_name(board, p.net);
@@ -1391,6 +1398,7 @@ fn direct_copper_ref(board: &Board, id: ItemId) -> Option<(ticad_geom::ItemRef, 
         )),
         Item::Pad(p) => {
             for (fp_idx, fp) in board.footprints.iter().enumerate() {
+                crate::latency::record_ui_item_visit(1);
                 if let Some(pad_idx) = fp.pads.iter().position(|cand| cand.uuid == p.uuid) {
                     return Some((
                         ticad_geom::ItemRef::Pad {

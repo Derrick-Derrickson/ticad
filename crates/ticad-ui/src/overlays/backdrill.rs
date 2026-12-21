@@ -37,10 +37,31 @@ const TOP_RING_PATTERN: StrokePattern = StrokePattern::Dashed {
 };
 const BOTTOM_RING_PATTERN: StrokePattern = StrokePattern::Dotted { step_px: 4.0 };
 
+#[derive(Clone, PartialEq)]
+struct BackdrillWorkerKey {
+    rev: u64,
+    board_ptr: usize,
+    max_vias: usize,
+    unit: ticad_model::numeric::LengthUnit,
+    center_mm: (u64, u64),
+    size_mm: (u64, u64),
+    px: (u32, u32),
+    layers: Vec<SceneLayer>,
+}
+
 /// Overlay provider that displays back-drilled depth, remaining stub, and drilled-side rings.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct BackdrillProvider {
     max_vias: usize,
+    worker: std::sync::Arc<crate::overlays::OverlayWorker<BackdrillWorkerKey>>,
+}
+
+impl std::fmt::Debug for BackdrillProvider {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BackdrillProvider")
+            .field("max_vias", &self.max_vias)
+            .finish()
+    }
 }
 
 impl Default for BackdrillProvider {
@@ -54,6 +75,7 @@ impl BackdrillProvider {
     pub fn new() -> Self {
         Self {
             max_vias: DEFAULT_MAX_BACKDRILLS,
+            worker: std::sync::Arc::new(crate::overlays::OverlayWorker::new()),
         }
     }
 
@@ -65,6 +87,10 @@ impl BackdrillProvider {
 }
 
 impl OverlayProvider for BackdrillProvider {
+    fn set_wake(&self, wake: std::sync::Arc<dyn Fn() + Send + Sync>) {
+        self.worker.set_wake(wake);
+    }
+
     fn build(
         &self,
         snapshot: &Snapshot,
@@ -83,18 +109,127 @@ impl OverlayProvider for BackdrillProvider {
             return;
         }
 
-        let board = &snapshot.board;
-        let stack = &board.stack;
-        let total = barrel_length(stack);
         let unit = editor.display_unit();
-        const MAX_BACKDRILL_SCAN: usize = 1024;
-        let mut emitted = 0usize;
+        let query_small = (bounds.2 - bounds.0) <= 50.0 && (bounds.3 - bounds.1) <= 50.0;
 
-        for via in board.vias.iter().take(MAX_BACKDRILL_SCAN) {
-            if emitted >= self.max_vias {
-                break;
+        if query_small && let Some(idx) = snapshot.index() {
+            let query_rect = ticad_model::units::Rect {
+                min: ticad_model::Point::new(
+                    (bounds.0 * 1_000_000.0) as i64,
+                    (bounds.1 * 1_000_000.0) as i64,
+                ),
+                max: ticad_model::Point::new(
+                    (bounds.2 * 1_000_000.0) as i64,
+                    (bounds.3 * 1_000_000.0) as i64,
+                ),
+            };
+            let mut via_indices = Vec::new();
+            let mut entries = Vec::new();
+            for (layer, _) in &view.layers {
+                if let SceneLayer::Board(l) = layer
+                    && l.is_copper()
+                {
+                    entries.clear();
+                    idx.query_nonfill(*l, &query_rect, &mut entries);
+                    for &(item_idx, _) in &entries {
+                        if let Some(cit) = idx.items.get(item_idx as usize)
+                            && let ticad_geom::ItemRef::Via(vi) = cit.item
+                        {
+                            via_indices.push(vi);
+                        }
+                    }
+                }
             }
+            via_indices.sort_unstable();
+            via_indices.dedup();
+            let vias = via_indices
+                .into_iter()
+                .filter_map(|i| snapshot.board.vias.get(ticad_model::store::ItemId(i)));
+            emit_backdrills_from_iter(
+                vias,
+                &snapshot.board,
+                view,
+                bounds,
+                mm_per_px,
+                unit,
+                self.max_vias,
+                out,
+                true,
+            );
+            return;
+        }
+
+        if snapshot.board.vias.len() <= 1024 {
+            emit_backdrills_from_iter(
+                snapshot.board.vias.iter(),
+                &snapshot.board,
+                view,
+                bounds,
+                mm_per_px,
+                unit,
+                self.max_vias,
+                out,
+                true,
+            );
+            return;
+        }
+
+        let key = BackdrillWorkerKey {
+            rev: snapshot.rev,
+            board_ptr: std::sync::Arc::as_ptr(&snapshot.board) as usize,
+            max_vias: self.max_vias,
+            unit,
+            center_mm: (view.center_mm.0.to_bits(), view.center_mm.1.to_bits()),
+            size_mm: (view.size_mm.0.to_bits(), view.size_mm.1.to_bits()),
+            px: view.px,
+            layers: view.layers.iter().map(|(l, _)| *l).collect(),
+        };
+        let board_arc = std::sync::Arc::clone(&snapshot.board);
+        let view_clone = view.clone();
+        let max_vias = self.max_vias;
+        if let Some(cached) = self.worker.get_or_request(key, move || {
+            let mut list = OverlayList::new();
+            emit_backdrills_from_iter(
+                board_arc.vias.iter(),
+                &board_arc,
+                &view_clone,
+                bounds,
+                mm_per_px,
+                unit,
+                max_vias,
+                &mut list,
+                false,
+            );
+            list
+        }) {
+            out.primitives.extend(cached.primitives);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_backdrills_from_iter<'a>(
+    vias_iter: impl Iterator<Item = &'a ticad_model::Via>,
+    board: &ticad_model::Board,
+    view: &View,
+    bounds: (f64, f64, f64, f64),
+    mm_per_px: f64,
+    unit: ticad_model::numeric::LengthUnit,
+    max_vias: usize,
+    out: &mut OverlayList,
+    record_ui_visits: bool,
+) {
+    let stack = &board.stack;
+    let total = barrel_length(stack);
+    let mut emitted = 0usize;
+
+    for via in vias_iter {
+        if emitted >= max_vias {
+            break;
+        }
+        if record_ui_visits {
             crate::latency::record_ui_item_visit(1);
+        }
             let bd = &via.padstack.back_drill;
             if bd.is_empty() {
                 continue;
@@ -161,9 +296,8 @@ impl OverlayProvider for BackdrillProvider {
                 via_emitted = true;
             }
 
-            if via_emitted {
-                emitted += 1;
-            }
+        if via_emitted {
+            emitted += 1;
         }
     }
 }

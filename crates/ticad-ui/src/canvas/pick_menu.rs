@@ -955,7 +955,10 @@ fn describe_item(
             let fp_ref = board
                 .footprints
                 .iter()
-                .find(|fp| fp.pads.iter().any(|cand| cand.uuid == p.uuid))
+                .find(|fp| {
+                    crate::latency::record_ui_item_visit(1);
+                    fp.pads.iter().any(|cand| cand.uuid == p.uuid)
+                })
                 .map(|fp| fp.reference.as_str())
                 .unwrap_or("");
             let n = net_name(board, p.net);

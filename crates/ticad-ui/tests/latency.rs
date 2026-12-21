@@ -381,6 +381,9 @@ fn latency_report_has_phase_breakdown() {
 #[test]
 fn refboard_input_latency_within_bound() {
     if hardware_adapters().is_empty() {
+        eprintln!(
+            "SKIPPED refboard_input_latency_within_bound: no hardware GPU adapter available (lavapipe only)"
+        );
         return;
     }
     let _lock = MEASURE.lock().unwrap_or_else(|e| e.into_inner());
@@ -397,6 +400,10 @@ fn refboard_input_latency_within_bound() {
     let res = res.expect("run_gui_latency succeeds on reference board");
     eprintln!("{}", res.summary());
     if res.kind == DeviceKind::Software {
+        eprintln!(
+            "SKIPPED refboard_input_latency_within_bound: selected adapter is software ({})",
+            res.adapter
+        );
         return;
     }
     res.check_non_timing().expect("non-timing invariants");
