@@ -1164,13 +1164,19 @@ mod tests {
             crate::app::HeadlessShell::new_with_engine(engine, [1024, 720]).expect("shell starts");
         shell.render_initial();
 
-        // Enable labels so LabelsProvider is active too.
+        // Enable labels and Net hover mode so both LabelsProvider and HoverProvider::Net are active.
         shell.shell.state.label_settings.set(crate::overlays::LabelSettings {
             track_nets: true,
             pad_nets: true,
             via_nets: true,
             pad_numbers: true,
             via_spans: true,
+        });
+        shell.shell.state.hover_settings.set(crate::overlays::HoverSettings {
+            enabled: true,
+            mode: crate::overlays::HoverHighlightMode::Net,
+            card_enabled: true,
+            max_net_items: crate::overlays::hover::DEFAULT_MAX_NET_OUTLINES,
         });
 
         let events = [

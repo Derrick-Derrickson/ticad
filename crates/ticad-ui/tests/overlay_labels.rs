@@ -558,6 +558,195 @@ fn non_horizontal_track_labels_stay_inside_copper() {
     }
 }
 
+#[test]
+fn large_board_zoomed_query_labels_items_after_1024() {
+    let mut board = Board::new();
+    board.layers = vec![
+        ticad_model::board::LayerDef {
+            id: LayerId::F_CU,
+            kind: "signal".to_owned(),
+            user_name: None,
+            function: None,
+        },
+        ticad_model::board::LayerDef {
+            id: LayerId::B_CU,
+            kind: "signal".to_owned(),
+            user_name: None,
+            function: None,
+        },
+    ];
+    let filler_net = board.intern_net("FILL");
+    let target_net = board.intern_net("TARGET");
+
+    for i in 0..1100i64 {
+        let x = (i % 50) as f64 * 5.0;
+        let y = (i / 50) as f64 * 5.0;
+        board.tracks.push(make_track(
+            Point::mm(x, y),
+            Point::mm(x + 2.0, y),
+            500_000,
+            filler_net,
+            &format!("fill-trk-{i}"),
+        ));
+        let pad = make_pad(
+            &format!("F{i}"),
+            Point::mm(x, y + 1.0),
+            (500_000, 500_000),
+            0.0,
+            filler_net,
+        );
+        board
+            .footprints
+            .push(make_footprint(&format!("U{i}"), Point::mm(x, y + 1.0), vec![pad]));
+        board.vias.push(Via {
+            pos: Point::mm(x + 1.0, y + 2.0),
+            size: 600_000,
+            drill: 300_000,
+            layers: (LayerId::F_CU, LayerId::B_CU),
+            net: filler_net,
+            unused: UnusedLayers::default(),
+            padstack: Padstack::default(),
+            locked: false,
+            drill_info: DrillInfo::default(),
+            uuid: format!("fill-via-{i}"),
+        });
+    }
+
+    // Place target items after index 1024 in a zoomed-in region around (500, 500).
+    board.tracks.push(make_track(
+        Point::mm(495.0, 500.0),
+        Point::mm(505.0, 500.0),
+        2_000_000,
+        target_net,
+        "target-trk",
+    ));
+    let target_pad = make_pad(
+        "P99",
+        Point::mm(500.0, 496.0),
+        (3_000_000, 2_000_000),
+        0.0,
+        target_net,
+    );
+    board.footprints.push(make_footprint(
+        "UTARGET",
+        Point::mm(500.0, 496.0),
+        vec![target_pad],
+    ));
+    board.vias.push(Via {
+        pos: Point::mm(500.0, 504.0),
+        size: 3_000_000,
+        drill: 1_000_000,
+        layers: (LayerId::F_CU, LayerId::B_CU),
+        net: target_net,
+        unused: UnusedLayers::default(),
+        padstack: Padstack::default(),
+        locked: false,
+        drill_info: DrillInfo::default(),
+        uuid: "target-via".to_owned(),
+    });
+
+    let mut session = ticad_core::Session::from_board(board);
+    let _ = session.index();
+    let snapshot = session.snapshot();
+    assert!(snapshot.index().is_some(), "expected copper index on snapshot");
+
+    let editor = EditorState::new();
+    // 20 mm x 20 mm <= 50 mm so the viewport-query path is taken.
+    let mut view = test_view((500.0, 500.0), (20.0, 20.0), (1600, 1600));
+    view.layers = vec![
+        (ticad_render::SceneLayer::Board(LayerId::F_CU), [1.0; 4]),
+        (ticad_render::SceneLayer::Board(LayerId::B_CU), [1.0; 4]),
+    ];
+    let provider = LabelsProvider::new(LabelSettings {
+        track_nets: true,
+        pad_nets: true,
+        via_nets: true,
+        pad_numbers: true,
+        via_spans: true,
+    });
+    let mut list = OverlayList::new();
+    provider.build(&snapshot, &editor, &view, &mut list);
+    let texts: Vec<&str> = list
+        .primitives
+        .iter()
+        .filter_map(|p| match p {
+            OverlayPrimitive::TextLabel { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(texts.contains(&"TARGET"), "missing TARGET net label: {texts:?}");
+    assert!(texts.contains(&"P99"), "missing P99 pad number label: {texts:?}");
+    assert!(texts.contains(&"F.Cu-B.Cu"), "missing via span label: {texts:?}");
+}
+
+#[test]
+fn large_board_wide_view_worker_populates_after_wake() {
+    let mut board = Board::new();
+    let filler_net = board.intern_net("FILL");
+    let wide_net = board.intern_net("WIDE_NET");
+
+    for i in 0..1100i64 {
+        let x = (i % 50) as f64 * 2.0;
+        let y = (i / 50) as f64 * 2.0;
+        board.tracks.push(make_track(
+            Point::mm(x, y),
+            Point::mm(x + 1.0, y),
+            200_000,
+            filler_net,
+            &format!("wfill-{i}"),
+        ));
+    }
+    board.tracks.push(make_track(
+        Point::mm(20.0, 100.0),
+        Point::mm(180.0, 100.0),
+        10_000_000,
+        wide_net,
+        "wide-target",
+    ));
+
+    let snapshot = Snapshot::new(1, Arc::new(board));
+    let editor = EditorState::new();
+    // 200 mm > 50 mm so query_small is false and OverlayWorker is used.
+    let view = test_view((100.0, 100.0), (200.0, 200.0), (1600, 1600));
+    let provider = LabelsProvider::new(LabelSettings {
+        track_nets: true,
+        pad_nets: false,
+        via_nets: false,
+        pad_numbers: false,
+        via_spans: false,
+    });
+    let (tx, rx) = std::sync::mpsc::channel();
+    provider.set_wake(Arc::new(move || {
+        let _ = tx.send(());
+    }));
+
+    let mut initial = OverlayList::new();
+    provider.build(&snapshot, &editor, &view, &mut initial);
+    assert!(
+        initial.primitives.is_empty(),
+        "initial wide build should return immediately without blocking"
+    );
+
+    rx.recv_timeout(std::time::Duration::from_secs(5))
+        .expect("worker must signal wake after building labels");
+
+    let mut after_wake = OverlayList::new();
+    provider.build(&snapshot, &editor, &view, &mut after_wake);
+    let texts: Vec<&str> = after_wake
+        .primitives
+        .iter()
+        .filter_map(|p| match p {
+            OverlayPrimitive::TextLabel { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        texts.contains(&"WIDE_NET"),
+        "expected WIDE_NET label after worker wake, got {texts:?}"
+    );
+}
+
+
 // Infrastructure test, no requirement (T2.085 review: default registry includes labels and prefs sync works).
 #[test]
 fn default_registry_includes_labels_and_prefs_sync() {

@@ -198,6 +198,9 @@ impl LayerCache {
                 }
                 continue;
             }
+            if let Some(stale) = self.pending_entries.remove(&param.layer) {
+                self.total_bytes = self.total_bytes.saturating_sub(stale.bytes);
+            }
             let valid = self
                 .entries
                 .get(&param.layer)
@@ -273,8 +276,12 @@ impl LayerCache {
         // revisions or highlight states (UIG-108).
         if remaining == 0 {
             for (layer, entry) in self.pending_entries.drain() {
-                if let Some(old) = self.entries.insert(layer, entry) {
-                    self.total_bytes = self.total_bytes.saturating_sub(old.bytes);
+                if entry.last_used == clock {
+                    if let Some(old) = self.entries.insert(layer, entry) {
+                        self.total_bytes = self.total_bytes.saturating_sub(old.bytes);
+                    }
+                } else {
+                    self.total_bytes = self.total_bytes.saturating_sub(entry.bytes);
                 }
             }
             self.evict_over_budget(clock);
@@ -571,5 +578,86 @@ mod tests {
         assert!((off2[0] - 0.35).abs() < 1e-6);
         assert!((off2[1] - 0.20).abs() < 1e-6);
         assert_eq!(sc2, [0.5, 0.5]);
+    }
+
+    #[test]
+    fn draw_budgeted_drops_stale_pending_when_reverted() {
+        let gpu = match Gpu::new(None) {
+            Ok(g) => g,
+            Err(e) => {
+                assert!(
+                    std::env::var("TICAD_ALLOW_NO_SOFTWARE").is_ok(),
+                    "no graphics adapter ({e}); install mesa-vulkan-drivers or set TICAD_ALLOW_NO_SOFTWARE=1"
+                );
+                return;
+            }
+        };
+        let sx = ticad_sexpr::parse(
+            r#"(kicad_pcb (version 20240108) (generator ticad)
+                (layers
+                    (0 "F.Cu" signal)
+                    (31 "B.Cu" signal)
+                    (37 "F.SilkS" user)
+                )
+                (net 0 "")
+                (net 1 "SIG1")
+                (net 2 "SIG2")
+                (segment (start 10 15) (end 40 15) (width 4) (layer "F.Cu") (net 1))
+                (gr_line (start 10 25) (end 40 25) (layer "F.SilkS") (width 2))
+                (segment (start 10 35) (end 40 35) (width 4) (layer "B.Cu") (net 2))
+            )"#,
+        )
+        .expect("parse board");
+        let board = ticad_model::read::from_sexpr(&sx).expect("from_sexpr");
+        let scene = crate::Scene::build(&board, &ticad_model::font::FontDb::none());
+        let gs = gpu.upload(&scene);
+
+        let view_plain = View {
+            center_mm: (25.0, 25.0),
+            size_mm: (50.0, 50.0),
+            px: (100, 100),
+            layers: vec![
+                (SceneLayer::Board(LayerId::F_CU), [0.8, 0.2, 0.2, 1.0]),
+                (SceneLayer::Board(LayerId::F_SILKS), [0.2, 0.8, 0.2, 1.0]),
+                (SceneLayer::Board(LayerId::B_CU), [0.2, 0.2, 0.8, 1.0]),
+            ],
+            background: [0.0, 0.0, 0.0],
+            nets: NetTable::new(),
+            classes: ClassTable::default(),
+            antialiasing: Antialiasing::Off,
+        };
+        let params = CompositeParams::from_view(&view_plain);
+        let target = gpu.target(view_plain.px.0, view_plain.px.1);
+
+        let mut fresh_cache = LayerCache::new();
+        fresh_cache.draw(&gpu, &gs, &view_plain, &params, &target);
+        let expected = gpu.read(&target);
+
+        let mut cache = LayerCache::new();
+        let (stats_init, rem_init) = cache.draw_budgeted(&gpu, &gs, &view_plain, &params, &target, usize::MAX);
+        assert_eq!(rem_init, 0);
+        assert_eq!(stats_init.composite_passes, 1);
+
+        // Start a budgeted render with highlight ON, stopping before all 3 layers finish.
+        let mut view_hl = view_plain.clone();
+        view_hl.nets = NetTable::with_highlight(1);
+        let (stats_hl, rem_hl) = cache.draw_budgeted(&gpu, &gs, &view_hl, &params, &target, 2);
+        assert_eq!(stats_hl.geometry_passes, 2);
+        assert_eq!(stats_hl.composite_passes, 0);
+        assert_eq!(rem_hl, 1);
+        assert_eq!(cache.pending_entries.len(), 2);
+
+        // Revert to the original state before the batch finishes: stale pending entries must
+        // be dropped rather than overwriting valid entries.
+        let (stats_rev, rem_rev) = cache.draw_budgeted(&gpu, &gs, &view_plain, &params, &target, 2);
+        assert_eq!(rem_rev, 0);
+        assert_eq!(stats_rev.geometry_passes, 0);
+        assert_eq!(stats_rev.composite_passes, 1);
+        assert!(cache.pending_entries.is_empty());
+        let expected_bytes: usize = cache.entries.values().map(|e| e.bytes).sum();
+        assert_eq!(cache.total_bytes, expected_bytes);
+
+        let got = gpu.read(&target);
+        assert_eq!(got.rgba, expected.rgba, "reverted output must match fresh draw");
     }
 }
