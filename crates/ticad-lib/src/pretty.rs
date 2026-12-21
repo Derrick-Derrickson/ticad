@@ -1,11 +1,14 @@
 //! Native `.pretty` directory library of `.kicad_mod` footprint files.
 
-use crate::library::{LibError, Library};
+use crate::library::{LibError, LibId, Library};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use ticad_model::{Board, Footprint};
 use ticad_sexpr::{FormatMode, Sexpr};
+
+const KICAD_MOD_VERSION: u32 = 20241229;
+const KICAD_MOD_GENERATOR: &str = "ticad";
 
 /// A native KiCad `.pretty` directory holding `<name>.kicad_mod` footprint files.
 ///
@@ -35,28 +38,104 @@ impl PrettyLibrary {
     }
 }
 
+/// Ensure a serialised `.kicad_mod` tree carries the library header (`version`, `generator`,
+/// optional `generator_version`), uses `name` as the footprint name, and omits board-only
+/// footprint-level `(at ...)` and empty `(uuid "")` nodes.
+fn normalize_kicad_mod_tree(
+    tree: &mut Sexpr,
+    name: &str,
+    orig_header: (Option<Sexpr>, Option<Sexpr>, Option<Sexpr>),
+) {
+    let Some(list) = tree.as_list_mut() else {
+        return;
+    };
+    if list.len() >= 2 {
+        list[1] = Sexpr::Str(name.to_owned());
+    }
+    list.retain(|c| {
+        if c.is("at") {
+            return false;
+        }
+        if c.is("uuid") && c.arg(0).and_then(|a| a.as_str()).unwrap_or("").is_empty() {
+            return false;
+        }
+        true
+    });
+
+    let has_version = list.iter().skip(2).any(|c| c.is("version"));
+    let has_generator = list.iter().skip(2).any(|c| c.is("generator"));
+    let has_gen_ver = list.iter().skip(2).any(|c| c.is("generator_version"));
+
+    let mut idx = 2.min(list.len());
+    if !has_version {
+        let ver = orig_header.0.unwrap_or_else(|| {
+            Sexpr::List(vec![Sexpr::Atom("version".into()), Sexpr::Atom(KICAD_MOD_VERSION.to_string())])
+        });
+        list.insert(idx, ver);
+        idx += 1;
+    } else if let Some(pos) = list.iter().position(|c| c.is("version")) {
+        idx = pos + 1;
+    }
+    if !has_generator {
+        let generator = orig_header.1.unwrap_or_else(|| {
+            Sexpr::List(vec![Sexpr::Atom("generator".into()), Sexpr::Str(KICAD_MOD_GENERATOR.into())])
+        });
+        list.insert(idx, generator);
+        idx += 1;
+    } else if let Some(pos) = list.iter().position(|c| c.is("generator")) {
+        idx = pos + 1;
+    }
+    if !has_gen_ver
+        && let Some(gv) = orig_header.2
+    {
+        list.insert(idx, gv);
+    }
+}
+
 /// Render a footprint through `ticad_core::save::update_tree` so edits preserve unmodelled
-/// s-expression nodes and new footprints follow KiCad's canonical structure.
-fn render_footprint_sexpr(orig: Option<(&Sexpr, &Footprint)>, item: &Footprint) -> Result<Sexpr, LibError> {
+/// s-expression nodes and new footprints follow KiCad's canonical `.kicad_mod` structure.
+fn render_footprint_sexpr(orig: Option<(&Sexpr, &Footprint)>, name: &str, item: &Footprint) -> Result<Sexpr, LibError> {
+    if let Some((orig_tree, orig_fp)) = orig
+        && item == orig_fp
+        && orig_tree.arg(0).and_then(|a| a.as_str()) == Some(name)
+    {
+        return Ok(orig_tree.clone());
+    }
+
     let mut orig_board = Board::new();
     let mut new_board = Board::new();
-    let wrapped_orig = match orig {
+    let mut item_for_save = item.clone();
+    item_for_save.lib_id = name.to_owned();
+
+    let (wrapped_orig, orig_header) = match orig {
         Some((orig_tree, orig_fp)) => {
-            if item == orig_fp {
-                return Ok(orig_tree.clone());
-            }
+            item_for_save.uuid = orig_fp.uuid.clone();
+            let version = orig_tree.child_str("version").and_then(|v| v.parse().ok()).unwrap_or(KICAD_MOD_VERSION);
+            orig_board.version = version;
+            new_board.version = version;
+            let header = (
+                orig_tree.child("version").cloned(),
+                orig_tree.child("generator").cloned(),
+                orig_tree.child("generator_version").cloned(),
+            );
             orig_board.footprints.push(orig_fp.clone());
-            Sexpr::List(vec![Sexpr::Atom("kicad_pcb".into()), orig_tree.clone()])
+            (Sexpr::List(vec![Sexpr::Atom("kicad_pcb".into()), orig_tree.clone()]), header)
         }
-        None => Sexpr::List(vec![Sexpr::Atom("kicad_pcb".into())]),
+        None => {
+            new_board.version = KICAD_MOD_VERSION;
+            (Sexpr::List(vec![Sexpr::Atom("kicad_pcb".into())]), (None, None, None))
+        }
     };
-    new_board.footprints.push(item.clone());
+
+    new_board.footprints.push(item_for_save);
     let updated = ticad_core::save::update_tree(&wrapped_orig, &orig_board, &new_board);
-    updated
+    let mut fp_tree = updated
         .children("footprint")
         .next()
         .cloned()
-        .ok_or_else(|| LibError::Parse("failed to serialise footprint s-expression".into()))
+        .ok_or_else(|| LibError::Parse("failed to serialise footprint s-expression".into()))?;
+    normalize_kicad_mod_tree(&mut fp_tree, name, orig_header);
+    Ok(fp_tree)
 }
 
 impl Library<Footprint> for PrettyLibrary {
@@ -88,8 +167,9 @@ impl Library<Footprint> for PrettyLibrary {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(LibError::NotFound(name.to_owned())),
             Err(e) => return Err(LibError::Io(e)),
         };
-        let tree = ticad_sexpr::parse(&src).map_err(|e| LibError::Parse(e.to_string()))?;
+        let mut tree = ticad_sexpr::parse(&src).map_err(|e| LibError::Parse(e.to_string()))?;
         let (fp, _) = ticad_model::read::read_footprint_file(&src).map_err(|e| LibError::Parse(e.to_string()))?;
+        ticad_model::read::dedup_uuids(&mut tree);
         let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         cache.insert(name.to_owned(), (tree, fp.clone()));
         Ok(fp)
@@ -99,8 +179,19 @@ impl Library<Footprint> for PrettyLibrary {
         let path = self.item_path(name)?;
         let tree = {
             let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-            let orig = cache.get(name).map(|(t, f)| (t, f));
-            render_footprint_sexpr(orig, item)?
+            let orig = cache
+                .get(name)
+                .or_else(|| {
+                    if item.lib_id.is_empty() {
+                        return None;
+                    }
+                    cache.get(&item.lib_id).or_else(|| {
+                        let (_, bare) = LibId::split(&item.lib_id);
+                        cache.get(bare)
+                    })
+                })
+                .map(|(t, f)| (t, f));
+            render_footprint_sexpr(orig, name, item)?
         };
         let text = ticad_sexpr::to_kicad_string(&tree, FormatMode::Normal);
         std::fs::create_dir_all(&self.dir)?;

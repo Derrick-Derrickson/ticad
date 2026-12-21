@@ -89,9 +89,21 @@ fn pretty_library_list_load_save_delete() {
     assert_eq!(fp.pads.len(), 2);
     assert_eq!(fp.description, "Resistor SMD 0603");
 
-    // Save under a new name and verify list/load.
+    // Save under a new name and verify list/load and valid .kicad_mod header.
     fp.description = "Edited resistor".to_owned();
     lib.save("R_0603_Copy", &fp).unwrap();
+
+    let copy_text = std::fs::read_to_string(pretty_dir.join("R_0603_Copy.kicad_mod")).unwrap();
+    let after_name = copy_text
+        .strip_prefix("(footprint \"R_0603_Copy\"")
+        .expect("saved copy must start with (footprint \"R_0603_Copy\"");
+    assert!(
+        after_name.trim_start().starts_with("(version"),
+        "saved copy must have (version ...) right after the footprint name, got:\n{copy_text}"
+    );
+    assert!(!copy_text.contains("(uuid \"\")"), "saved copy must not contain empty (uuid \"\")");
+    let copy_tree = ticad_sexpr::parse(&copy_text).unwrap();
+    assert!(copy_tree.child("at").is_none(), "saved copy must not have footprint-level (at ...)");
 
     let names = lib.list().unwrap();
     assert_eq!(names, vec!["R_0603", "R_0603_Copy"]);
@@ -119,15 +131,10 @@ fn pretty_save_round_trips_bytes() {
     let pretty_dir = dir.join("RoundTrip.pretty");
     std::fs::create_dir_all(&pretty_dir).unwrap();
 
-    let kicad_file = Path::new("/usr/share/kicad/footprints/Resistor_SMD.pretty/R_0603_1608Metric.kicad_mod");
-    let (name, original_bytes) = if kicad_file.exists() {
-        ("R_0603_1608Metric", std::fs::read(kicad_file).unwrap())
-    } else {
-        ("R_0603", SAMPLE_KICAD_MOD.as_bytes().to_vec())
-    };
-
+    let name = "R_0603_1608Metric";
+    let original_bytes = include_bytes!("data/R_0603_1608Metric.kicad_mod");
     let dest = pretty_dir.join(format!("{name}.kicad_mod"));
-    std::fs::write(&dest, &original_bytes).unwrap();
+    std::fs::write(&dest, original_bytes).unwrap();
 
     let lib = PrettyLibrary::open(&pretty_dir);
     let fp = lib.load(name).unwrap();
@@ -135,6 +142,58 @@ fn pretty_save_round_trips_bytes() {
 
     let saved_bytes = std::fs::read(&dest).unwrap();
     assert_eq!(saved_bytes, original_bytes, "load then save must be byte-identical");
+}
+
+#[test]
+fn pretty_save_fresh_and_uncached_writes_valid_kicad_mod() {
+    let dir = tmp_dir("fresh");
+    let pretty_dir = dir.join("Fresh.pretty");
+    std::fs::create_dir_all(&pretty_dir).unwrap();
+    std::fs::write(pretty_dir.join("R_0603.kicad_mod"), SAMPLE_KICAD_MOD).unwrap();
+
+    // Load from one instance, then save from a fresh PrettyLibrary instance (no cache entry).
+    let fp = PrettyLibrary::open(&pretty_dir).load("R_0603").unwrap();
+    let fresh_lib = PrettyLibrary::open(&pretty_dir);
+    fresh_lib.save("R_0603_Fresh", &fp).unwrap();
+
+    let text = std::fs::read_to_string(pretty_dir.join("R_0603_Fresh.kicad_mod")).unwrap();
+    let after_name = text
+        .strip_prefix("(footprint \"R_0603_Fresh\"")
+        .expect("fresh save must start with (footprint \"R_0603_Fresh\"");
+    assert!(after_name.trim_start().starts_with("(version"), "missing (version ...) header:\n{text}");
+    assert!(text.contains("(generator \"ticad\")"), "missing (generator \"ticad\"):\n{text}");
+    assert!(!text.contains("(uuid \"\")"), "must not contain empty (uuid \"\"):\n{text}");
+    let tree = ticad_sexpr::parse(&text).unwrap();
+    assert!(tree.child("at").is_none(), "must not have footprint-level (at ...):\n{text}");
+
+    let reloaded = fresh_lib.load("R_0603_Fresh").unwrap();
+    assert_eq!(reloaded.lib_id, "R_0603_Fresh");
+    assert_eq!(reloaded.pads.len(), 2);
+}
+
+#[test]
+fn pretty_load_repairs_duplicate_uuids_before_caching() {
+    let dir = tmp_dir("dup_uuid");
+    let pretty_dir = dir.join("Dup.pretty");
+    std::fs::create_dir_all(&pretty_dir).unwrap();
+
+    let dup_mod = SAMPLE_KICAD_MOD.replace(
+        "00000000-0000-0000-0000-000000000004",
+        "00000000-0000-0000-0000-000000000003",
+    );
+    std::fs::write(pretty_dir.join("R_0603.kicad_mod"), dup_mod).unwrap();
+
+    let lib = PrettyLibrary::open(&pretty_dir);
+    let mut fp = lib.load("R_0603").unwrap();
+    assert_ne!(fp.pads[0].uuid, fp.pads[1].uuid, "load must repair duplicate pad uuids");
+
+    // Edit pad 2 and save; the cached tree must have the repaired uuid so pad 2 is updated.
+    fp.pads[1].number = "3".to_owned();
+    lib.save("R_0603", &fp).unwrap();
+
+    let reloaded = PrettyLibrary::open(&pretty_dir).load("R_0603").unwrap();
+    assert_eq!(reloaded.pads[0].number, "1");
+    assert_eq!(reloaded.pads[1].number, "3");
 }
 
 #[test]
